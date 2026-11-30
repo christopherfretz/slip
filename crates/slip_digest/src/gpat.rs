@@ -1561,7 +1561,12 @@ mod tests {
         parse_with_tables(&snippet, &Extra::default(), |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = crate::Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let mut w = crate::walk::Walk::new(&input, &rules);
             let f_decl = p
@@ -1661,7 +1666,12 @@ mod tests {
             assert!(s1_all.len() >= 2, "expected >=2 spec rows on slot 1: {s1_all:?}");
 
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = crate::Input { ast, sm: p.sm, subject_path: &path };
+            let input = crate::Input {
+                ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let mut w = crate::walk::Walk::new(&input, &rules);
 

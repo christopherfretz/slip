@@ -2547,7 +2547,12 @@ mod tests {
         slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
             let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             f(&input)
         })
         .expect("snippet parses")
@@ -2564,7 +2569,12 @@ mod tests {
         slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
             assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
             let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             f(&input)
         })
         .expect("snippet parses")
@@ -2609,7 +2619,12 @@ mod tests {
         slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
             let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let mut w = Walk::new(&input, &rules);
             // Locate the UnresolvedLookupExpr for `f` inside `g`.
@@ -3099,7 +3114,12 @@ template<class T> int templ(T t) { return f(t); }
         slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
             let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let o = opts(&rules, false);
             crate::walk::run_with_reach(&input, &o, |w, written_ref, output| {
@@ -3267,7 +3287,7 @@ template<class T> void g(T t) { f(t) + undeclared_xyz; }
         slip_kiln::snippet::parse(&snippet, |p| {
             assert!(p.errors > 0, "expected parse error for undeclared_xyz");
             let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
             let rules = RuleTable::empty();
             // Parsed without decl_extents so owner is None (ruling out
             // UnitAlreadyIndeterminate): only `has_recovery_parent` can account for `f`.
@@ -3855,7 +3875,12 @@ S<int> s;
             // Inject a tighter synthetic extent on the implicit instantiation `S<int>`.
             ast.decl_extents.set(spec_decl, field_ext);
 
-            let input = Input { ast: &ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: &ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             crate::walk::run_with_reach(&input, &o, |w, written, output| {
                 assert!(crate::templ::made_by_instantiation(w, spec_decl));
                 assert!(!is_own_explicit_instantiation(w, spec_decl));
@@ -3893,7 +3918,12 @@ S<int> s;
         slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
             let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let o = opts(&rules, false);
             crate::walk::run_with_reach(&input, &o, |w, written, output| {
@@ -4005,7 +4035,12 @@ template void Bq<sizeof(f(1L))>::g();
         slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
             assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
             let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             f(&input)
         })
         .expect("snippet parses")

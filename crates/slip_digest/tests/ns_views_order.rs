@@ -70,7 +70,8 @@ fn with_post<R>(
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
         let path = |f: FileId| paths.get(f.index()).cloned().unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let o = Ownership {
             owned: vec![ROOT.as_bytes().to_vec()],
             readonly: vec![format!("{ROOT}/dep.h").into_bytes()],

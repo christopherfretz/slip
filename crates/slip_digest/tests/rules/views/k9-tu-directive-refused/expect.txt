@@ -1,0 +1,17 @@
+# WP-106 fix round 5 (SF-B): `views/c7-both-directives-to-acme-o1` in a TU
+# refused whole for Kiln K9 (`walk::refuse_k9_tu`), under a namespace rule
+# with owned using-directives. No unit is indeterminate before the
+# refusal (K9 has no `templ::unkept_args`), so the refusal before the
+# alternates is what keeps them off: moved after `ns_refs::alternates`,
+# `groups::build`'s debug assertion fires.
+indeterminate <order>
+indeterminate <using_directive acme>
+indeterminate <using_directive legacy>
+indeterminate acme
+indeterminate acme::Dep
+indeterminate acme::g(int)
+indeterminate legacy
+indeterminate legacy (the owned part of acme)
+indeterminate legacy::g(int)
+indeterminate u()
+indeterminate z

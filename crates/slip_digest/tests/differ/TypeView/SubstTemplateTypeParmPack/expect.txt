@@ -1,0 +1,6 @@
+changed S
+changed S<int, long>
+removed template <class...> void S::f(Pair<type-parameter-0-0, type-parameter-1-0>...)
+added template <class...> void S::f(Pair<int, type-parameter-1-0>...)
+removed template <class...> void S<int, long>::f(Pair<Ts, type-parameter-0-0>...)
+added template <class...> void S<int, long>::f(Pair<int, type-parameter-0-0>...)

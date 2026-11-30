@@ -227,6 +227,7 @@ mod gpat;
 mod groups;
 mod keys;
 mod local;
+mod macro_walk;
 pub mod map;
 mod names;
 mod ns_refs;
@@ -278,6 +279,12 @@ pub struct Input<'a> {
     /// The subject path of a buffer (digest §11): the caller knows the
     /// roots. Empty for a buffer that is no file.
     pub subject_path: &'a dyn Fn(kiln::source::FileId) -> Vec<u8>,
+    /// The translation unit's inclusion directives (`spec/verify.md` §2.1,
+    /// WP-180), read under a non-empty rule table (or ownership query) to
+    /// account for guard-skipped inclusions. `None` when not recorded (empty
+    /// rule table walks do not read it; a walk under rules with per-file
+    /// ownership fails closed if absent).
+    pub inclusions: Option<&'a slip_kiln::inclusions::Inclusions>,
 }
 
 impl std::fmt::Debug for Input<'_> {
@@ -403,6 +410,12 @@ pub struct Output {
     /// section 34); empty when `rule_use` is not asked for or the table is
     /// empty.
     pub existing_use: slip_model::ExistingUse,
+    /// When `<order>` is indeterminate with
+    /// `ownership/skipped-group-in-tainted-file` (WP-180 fix round 1, W1) or
+    /// `ownership/skipped-group-reads-owned-macro` (WP-180 fix round 2,
+    /// WA1–WA3), the `(subject_path, line, column)` of the skipped group's
+    /// opener; `None` otherwise.
+    pub skipped_group_opener: Option<(Vec<u8>, u64, u64)>,
     /// Relaxed digest records of determinate units with at least one site
     /// in the groups this walk gives detail for (`spec/digest.md` §8;
     /// work package WP-187), sorted by `(class, key, digest)`. Empty when
@@ -431,6 +444,28 @@ pub struct Output {
     /// owned lists are incomplete and must not be trusted by enumeration.
     /// Empty when `Options::owned_lists` is false or `rules` is not empty.
     pub owned_causes: Vec<Cause>,
+    /// The skipped-group causes of `<order>` the walk dropped because no
+    /// rule matched a key of the translation unit (`spec/verify.md` §2.1
+    /// rule (2), "The deferral and the run"; `spec/digest.md` §3.4; WP-180
+    /// fix round 4, MF-D1), with their opener: never in the digests, so
+    /// they stay the empty table's, and read by the run (`slip verify`'s
+    /// report and every consumer of it), which is not verified while any
+    /// observer carries one. `None` under the empty table, when no such
+    /// cause was found, and when the causes were applied to `<order>`.
+    pub ownership_pending: Option<OwnershipPending>,
+}
+
+/// The skipped-group finding a walk dropped under the deferral of
+/// `spec/digest.md` §3.4 ([`Output::ownership_pending`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnershipPending {
+    /// The dropped causes, in the order the walk found them, without
+    /// duplicates: `ownership/skipped-group-in-tainted-file`,
+    /// `ownership/skipped-group-reads-owned-macro`.
+    pub causes: Vec<Cause>,
+    /// The `(subject_path, line, column)` of the first skipped group's
+    /// opener; `None` when the record gave it no line.
+    pub opener: Option<(Vec<u8>, u64, u64)>,
 }
 
 impl Output {

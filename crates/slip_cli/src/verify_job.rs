@@ -421,7 +421,10 @@ fn post_walk(
     base.lookups = true;
     // The digest's ledger of written names reads the table (L0, `image::parse_with`).
     base.written = true;
-    let parse_opts = job_parse_options_for(&params.declared, base, sites_on);
+    let mut parse_opts = job_parse_options_for(&params.declared, base, sites_on);
+    // The ownership walk's skipped-group checks, and section 44's pending
+    // causes, read the preprocessing record under any rule (WP-180).
+    parse_opts.pp_record |= !rules.is_empty();
     let (mut shard, walked) = params.image.parse_unit(
         observer,
         Side::Post,
@@ -581,7 +584,9 @@ fn overlay_walk<'o>(
         let l = &loaded;
         let mut base = l.parse_options();
         base.lookups = true;
-        let options = job_parse_options_for(&params.declared, base, sites_on);
+        let mut options = job_parse_options_for(&params.declared, base, sites_on);
+        // As in `post_walk`: the record under any rule (WP-180).
+        options.pp_record |= !rules.is_empty();
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -703,7 +708,14 @@ fn post_again<R: Send>(
     f: impl FnOnce(&slip_digest::Input<'_>) -> R + Send,
 ) -> Result<(Shard, Option<R>), String> {
     match through {
-        None => params.image.parse(observer, Side::Post, Phase::Verify, round, f),
+        None => params.image.parse_pp(
+            observer,
+            Side::Post,
+            Phase::Verify,
+            round,
+            !params.declared.rules().is_empty(),
+            f,
+        ),
         Some(t) => overlay_again(params, &t.loaded, observer, round, f),
     }
 }
@@ -722,12 +734,14 @@ fn overlay_again<R: Send>(
     round: u64,
     f: impl FnOnce(&slip_digest::Input<'_>) -> R + Send,
 ) -> Result<(Shard, Option<R>), String> {
+    let mut options = loaded.parse_options();
+    options.pp_record |= !params.declared.rules().is_empty();
     let (shard, ran) = params.image.parse_unit(
         observer,
         Side::Post,
         Phase::Verify,
         round,
-        loaded.parse_options(),
+        options,
         |unit, subject| (unit.errors() == 0).then(|| with_input(unit, subject, f)),
     )?;
     let value = ran.flatten().transpose()?;
@@ -987,10 +1001,14 @@ struct Post {
     relaxed_units: Vec<RelaxedUnit>,
     /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
     relax_scope: Option<RelaxScope>,
-    /// Section 44 (WP-187): accepted relaxed-pair differences from step 2r.
+    /// Section 45 (WP-187): accepted relaxed-pair differences from step 2r.
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,
+    /// Section 44 (WP-180 fix round 4, MF-D1): the skipped-group causes
+    /// step 1's walk dropped because no rule matched a key of the unit,
+    /// under a rule table that is not empty.
+    ownership_pending: Option<slip_model::ownership::Pending>,
 }
 
 impl Post {
@@ -1004,6 +1022,8 @@ impl Post {
         counters.extend(walk_counters(&output));
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
+        let ownership_pending =
+            output.ownership_pending.as_ref().filter(|_| counted).map(pending_section);
         Post {
             counters,
             rule_use: counted.then_some(RuleUse {
@@ -1037,6 +1057,7 @@ impl Post {
             relax_scope: output.relax_scope,
             relaxed: Vec::new(),
             relaxed_stats: RelaxedStats::default(),
+            ownership_pending,
         }
     }
 
@@ -1080,6 +1101,7 @@ impl Post {
             relax_scope: _,
             relaxed,
             relaxed_stats,
+            ownership_pending,
         } = self;
         let by_name = [
             ("verify.groups.differing", differing),
@@ -1142,8 +1164,22 @@ impl Post {
         out.existing_use = existing_use;
         out.ownership = ownership;
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
+        out.ownership_pending = ownership_pending;
         out
     }
+}
+
+/// Section 44 of the walk's dropped skipped-group finding (`spec/model.md`
+/// §8, `spec/verify.md` §9.3; WP-180 fix round 4, MF-D1): the causes as the
+/// walk prints them, sorted and without duplicates, and the opener.
+fn pending_section(p: &slip_digest::OwnershipPending) -> slip_model::ownership::Pending {
+    let mut causes: Vec<String> =
+        p.causes.iter().map(|c| clip_message(&c.to_string()).to_owned()).collect();
+    causes.sort();
+    causes.dedup();
+    let (file, line, column) = p.opener.clone().unwrap_or_default();
+    let (line, column) = if line == 0 || column == 0 { (0, 0) } else { (line, column) };
+    slip_model::ownership::Pending { causes, file, line, column }
 }
 
 /// Groups the walk's `made` and `fixed` entries by `(file, through)`,

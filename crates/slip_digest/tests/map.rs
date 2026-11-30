@@ -330,12 +330,14 @@ fn s8_5_cause_counters() {
         fixed: Vec::new(),
         rebuilt: slip_digest::RebuiltOutput::default(),
         existing_use: slip_model::ExistingUse::default(),
+        skipped_group_opener: None,
         relaxed: Vec::new(),
         relax_missing: Vec::new(),
         relax_scope: None,
         owned_lists: Vec::new(),
         owned_unkeyed: 0,
         owned_causes: Vec::new(),
+        ownership_pending: None,
     };
     let got: Vec<(String, u64)> =
         counters(&output).into_iter().map(|c| (c.name, c.value)).collect();
@@ -768,7 +770,13 @@ fn wp172_map_unit_owned_non_input_buffer_without_decl_succeeds() {
     // every buffer, so `"empty.cpp"` / `"has_decl.cpp"` are non-input buffers
     // whose names do not start with `<`).
     let (shard, res) =
-        parse_observer_with(&host, Phase::Map, 0, ParseOptions::default(), |_host_unit| {
+        parse_observer_with(&host, Phase::Map, 0, ParseOptions::default(), |host_unit| {
+            // WP-180 fix round 4, SF-D3: parsed without a preprocessing
+            // record (`ParseOptions::default()`), the unit has no lists to
+            // give, and says so.
+            assert!(host_unit.inclusions().is_none());
+            let no_record = map_unit_owned(host_unit, &ownership, &identity);
+            assert_eq!(no_record, Some(Err(slip_digest::map::NO_RECORD.to_owned())));
             let empty_snip = slip_kiln::snippet::Snippet {
                 files: &[("empty.cpp", "// no declarations\n")],
                 main: "empty.cpp",

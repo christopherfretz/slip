@@ -1,4 +1,4 @@
-//! Section 44 (`relaxed`; 42 retired by WP-189 FR2) of a verify shard (`spec/model.md` §8; work package
+//! Section 45 (`relaxed`; 42 retired by WP-189 FR2) of a verify shard (`spec/model.md` §8; work package
 //! WP-187): binary and JSON round-trips, reader guards, exact file offsets and
 //! JSON paths, and confirmation that unassigned section IDs are refused as
 //! `UnknownSection`.
@@ -102,6 +102,7 @@ fn verify_shard(verdict: Option<Verdict>, relaxed: Option<Vec<Accepted>>) -> Sha
         watched_rows: None,
         relaxed,
         owned_lists: None,
+        ownership_pending: None,
     }
 }
 
@@ -175,7 +176,7 @@ fn json_relaxed(entries: &[Accepted]) -> Value {
 }
 
 /// Builds binary and JSON forms of a shard whose only invalidity is in `relaxed`
-/// by encoding the valid base shard (without `relaxed`) and splicing section 44 in.
+/// by encoding the valid base shard (without `relaxed`) and splicing section 45 in.
 fn splice_relaxed(s: &Shard) -> (Vec<u8>, Value) {
     let mut base = s.clone();
     let entries = base.relaxed.take().expect("relaxed section to splice");
@@ -189,7 +190,7 @@ fn splice_relaxed(s: &Shard) -> (Vec<u8>, Value) {
             w.section(id, payload);
         }
     }
-    w.section(44, &encode_relaxed_payload(&entries));
+    w.section(45, &encode_relaxed_payload(&entries));
     let bin = w.finish();
 
     let mut json = base.to_json();
@@ -360,7 +361,7 @@ fn unassigned_section_ids_are_unknown() {
     let bin = base.to_bytes();
     let reader = Reader::open(&bin, Shard::KIND, Shard::VERSION).unwrap();
     let existing: Vec<(u64, Vec<u8>)> =
-        (1u64..=44).filter_map(|id| reader.section(id).map(|p| (id, p.to_vec()))).collect();
+        (1u64..=45).filter_map(|id| reader.section(id).map(|p| (id, p.to_vec()))).collect();
     for id in [30u64, 42u64, 63u64] {
         let mut w = Writer::new(Shard::KIND, Shard::VERSION);
         for (sid, payload) in &existing {

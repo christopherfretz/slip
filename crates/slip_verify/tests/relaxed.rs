@@ -1,5 +1,5 @@
 //! Tests for step 2r (`spec/verify.md` §4 step 2r) and the fold's checks for
-//! section 44 (`relaxed`, `spec/verify.md` §9.3; `m4-trusted-base-gaps.md`
+//! section 45 (`relaxed`, `spec/verify.md` §9.3; `m4-trusted-base-gaps.md`
 //! §1.2, §1.3, §5.1; work package WP-187).
 
 mod common;
@@ -1273,6 +1273,7 @@ fn verify_shard_with_relaxed(
         watched_rows: None,
         relaxed,
         owned_lists: None,
+        ownership_pending: None,
     };
     shard.validate().expect("valid shard");
     (header, shard, pre_id)

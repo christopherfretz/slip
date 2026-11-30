@@ -180,7 +180,12 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 return (p.errors, None, None);
             }
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let ro_ids: BTreeSet<slip_kiln::kiln::source::FileId> =
                 p.sm.file_ids()
                     .filter(|&f| {
@@ -269,12 +274,14 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             fixed: Vec::new(),
             rebuilt: slip_digest::RebuiltOutput::default(),
             existing_use: slip_model::ExistingUse::default(),
+            skipped_group_opener: None,
             relaxed: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,
             owned_lists: Vec::new(),
             owned_unkeyed: 0,
             owned_causes: Vec::new(),
+            ownership_pending: None,
         };
         return PairResult {
             pre_out: dummy.clone(),
@@ -304,7 +311,8 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
     let (pre_out, pre_base) = parse_with_tables(&pre_snippet, &Extra::default(), |p| {
         assert_eq!(p.errors, 0, "pre parse errors:\n{}", p.diagnostics);
         let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let ro_ids: BTreeSet<slip_kiln::kiln::source::FileId> =
             p.sm.file_ids()
                 .filter(|&f| {
@@ -539,6 +547,7 @@ fn fold_results(
             token_use: None,
             watched_rows: None,
             owned_lists: None,
+            ownership_pending: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.validate().expect("valid verify shard");
@@ -3227,13 +3236,13 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
         let mut popts = ParseOptions::default();
         popts.written = true;
         let (shard, out) = parse_observer_with(&observer, Phase::Map, 1, popts, |unit| {
-            let (ast, sm) = (unit.ast(), unit.sm());
+            let (ast, sm, inclusions) = (unit.ast(), unit.sm(), unit.inclusions());
             let sp = |_: slip_kiln::kiln::source::FileId| Vec::new();
             std::thread::scope(|scope| {
                 std::thread::Builder::new()
                     .stack_size(slip_digest::STACK_SIZE)
                     .spawn_scoped(scope, || {
-                        let input = Input { ast, sm, subject_path: &sp };
+                        let input = Input { ast, sm, subject_path: &sp, inclusions };
                         // 1) With a namespace rule: measure admitted set sites,
                         //    non_overloadable sites, and overloadable misses.
                         let opts_ns = Options {

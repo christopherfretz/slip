@@ -81,3 +81,25 @@ pub struct OwnershipList {
     /// Strictly ascending by `(key, as_)` (`T < M`).
     pub fixed: Vec<FixedEntry>,
 }
+
+/// Section 44 (`ownership_pending`) of a verify shard (`spec/model.md` §8,
+/// `spec/verify.md` §2.1 rule (2) and §9.3; work package WP-180 fix round 4,
+/// MF-D1): the skipped-group causes of `<order>` the post-image walk dropped
+/// because no rule matched a key of the translation unit (`spec/digest.md`
+/// §3.4), with the opener of the first skipped group. Outside the digests,
+/// which stay those of the empty table; the run reads it and is not verified
+/// while an observer carries one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Pending {
+    /// The causes as the walk prints them (`unsupported
+    /// ownership/skipped-group-reads-owned-macro`), strictly ascending, at
+    /// least one, each at most `MESSAGE_MAX` (4096) bytes.
+    pub causes: Vec<String>,
+    /// The subject path of the first skipped group's opener; empty when the
+    /// record gave it no line.
+    pub file: Vec<u8>,
+    /// 1-based line of the opener; 0 iff `column` is 0.
+    pub line: u64,
+    /// 1-based column of the opener; 0 iff `line` is 0.
+    pub column: u64,
+}

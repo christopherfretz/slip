@@ -1,0 +1,77 @@
+# WP-106 fix round 4 (MF): this unit holds a `__typeof_unqual__` the scan
+# does not prove harmless and an `_Atomic` or address-space type, so every
+# unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
+# wherever the sugar is.
+indeterminate <order>
+indeterminate Awaiter
+indeterminate Awaiter::Awaiter<_Atomic(int) *>(_Atomic(int) *)
+indeterminate Awaiter::await_ready()
+indeterminate Awaiter::await_resume()
+indeterminate Awaiter::await_suspend<std::coroutine_handle<std::coroutine_traits<Task>::promise_type>>(std::coroutine_handle<std::coroutine_traits<Task>::promise_type>)
+indeterminate CtadBox
+indeterminate CtadBox::CtadBox<T>(type-parameter-0-0)
+indeterminate Outer
+indeterminate Outer::Inner
+indeterminate Outer::Inner::p
+indeterminate Outer::plain
+indeterminate Outer<int>
+indeterminate Outer<int>::Inner
+indeterminate Outer<int>::plain
+indeterminate Task
+indeterminate U
+indeterminate __builtin_coro_frame()
+indeterminate __builtin_coro_frame()::<exception_spec>
+indeterminate __builtin_coro_free(void *)
+indeterminate __builtin_coro_free(void *)::<exception_spec>
+indeterminate __builtin_coro_size()
+indeterminate __builtin_coro_size()::<exception_spec>
+indeterminate coro_nondep()
+indeterminate operator delete(void *, unsigned long)
+indeterminate operator delete(void *, unsigned long)::<exception_spec>
+indeterminate operator new(unsigned long)
+indeterminate operator new(unsigned long)::<exception_spec>
+indeterminate std
+indeterminate std::coroutine_handle
+indeterminate std::coroutine_handle::address() const
+indeterminate std::coroutine_handle::from_address(void *)
+indeterminate std::coroutine_handle<std::coroutine_traits<Task>::promise_type>
+indeterminate std::coroutine_handle<std::coroutine_traits<Task>::promise_type>::<definition>
+indeterminate std::coroutine_handle<std::coroutine_traits<Task>::promise_type>::address() const
+indeterminate std::coroutine_handle<std::coroutine_traits<Task>::promise_type>::from_address(void *)
+indeterminate std::coroutine_traits
+indeterminate std::coroutine_traits::promise_type
+indeterminate std::coroutine_traits::promise_type::Await
+indeterminate std::coroutine_traits::promise_type::Await::await_ready()
+indeterminate std::coroutine_traits::promise_type::Await::await_resume()
+indeterminate std::coroutine_traits::promise_type::final_suspend()
+indeterminate std::coroutine_traits::promise_type::get_return_object()
+indeterminate std::coroutine_traits::promise_type::initial_suspend()
+indeterminate std::coroutine_traits::promise_type::return_void()
+indeterminate std::coroutine_traits::promise_type::unhandled_exception()
+indeterminate std::coroutine_traits<Task>
+indeterminate std::coroutine_traits<Task>::<definition>
+indeterminate std::coroutine_traits<Task>::promise_type
+indeterminate std::coroutine_traits<Task>::promise_type::<definition>
+indeterminate std::coroutine_traits<Task>::promise_type::Await
+indeterminate std::coroutine_traits<Task>::promise_type::Await::<definition>
+indeterminate std::coroutine_traits<Task>::promise_type::Await::await_ready()
+indeterminate std::coroutine_traits<Task>::promise_type::Await::await_resume()
+indeterminate std::coroutine_traits<Task>::promise_type::Await::await_suspend<std::coroutine_handle<std::coroutine_traits<Task>::promise_type>>(std::coroutine_handle<std::coroutine_traits<Task>::promise_type>)
+indeterminate std::coroutine_traits<Task>::promise_type::final_suspend()
+indeterminate std::coroutine_traits<Task>::promise_type::get_return_object()
+indeterminate std::coroutine_traits<Task>::promise_type::initial_suspend()
+indeterminate std::coroutine_traits<Task>::promise_type::promise_type()
+indeterminate std::coroutine_traits<Task>::promise_type::promise_type()::<exception_spec>
+indeterminate std::coroutine_traits<Task>::promise_type::return_void()
+indeterminate std::coroutine_traits<Task>::promise_type::unhandled_exception()
+indeterminate template <class> Awaiter::Awaiter(type-parameter-0-0)
+indeterminate template <class> Task coro_dep(type-parameter-0-0)
+indeterminate template <class> int Outer::Inner::mf(_BitInt(8 + __is_same(U<W>, int)))
+indeterminate template <class> int Outer::Inner::mf(_BitInt(8 + __is_same(U<W>, int)))::<operands>
+indeterminate template <class> void Awaiter::await_suspend(type-parameter-0-0)
+indeterminate template <class> void Outer::Inner::ctad_fn(type-parameter-2-0)
+indeterminate template <class> void std::coroutine_traits::promise_type::Await::await_suspend(type-parameter-1-0)
+indeterminate template <class> void std::coroutine_traits<Task>::promise_type::Await::await_suspend(type-parameter-0-0)
+indeterminate vt
+indeterminate vt<type-parameter-0-0 *>
+indeterminate vt<type-parameter-0-0 *>::<value>

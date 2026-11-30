@@ -91,10 +91,15 @@ pub(crate) fn each_input(dir: &Path, mut f: impl FnMut(&Input<'_>)) {
             include: &[""],
             std: &std,
         };
-        let extra = slip_kiln::snippet::Extra { args: &args, target };
+        let extra = slip_kiln::snippet::Extra { args: &args, target, ..Default::default() };
         slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
             let path = |_| Vec::new();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             f(&input);
         })
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
@@ -439,6 +444,11 @@ const PAIR_CEILINGS: &[(&str, usize)] = &[
     // call operator owned by that failed specialisation, never walked by
     // any unit; 6 of 79 983).
     ("Unaccounted(\"ref/failed-substitution\")", 1),
+    // WP-106 fix rounds 1–2 + adversarial sweep: `indeterminate/_/typeof-unqual-*`
+    // (written `__typeof_unqual__` in casts, functional casts, template args,
+    // traits, bit-ints, `_Atomic`/address-space pairs, and adversarial variants;
+    // 366 of 90 379).
+    ("Unaccounted(\"TypeView/TypeOf.unqual\")", 5),
 ];
 
 /// The same for `OWN`.
@@ -490,7 +500,8 @@ fn digest_all(src: &str) -> Vec<(slip_model::Digest, String, Vec<crate::Cause>)>
     slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let path = |_| Vec::new();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let rules = RuleTable::empty();
         let o = crate::digest(
             &input,
@@ -710,7 +721,8 @@ fn unit_digest(src: &str, name: &str) -> slip_model::Digest {
     };
     slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         let path = |_| Vec::new();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let rules = RuleTable::empty();
         let o = crate::digest(
             &input,
@@ -976,7 +988,8 @@ fn sample_bytes(src: &str) -> Result<(Vec<String>, HashSet<String>), String> {
             return Err(p.diagnostics.clone());
         }
         let path = |_| Vec::new();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let w = &mut Walk::new(&input, &rules);
         let named = crate::decl_func::tests::named;
         let mut fs = named(w, "f", DeclKind::Function);

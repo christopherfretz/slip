@@ -122,7 +122,7 @@ pub struct Shard {
     /// Section 37: what the map walk saw of watched dependent entries
     /// (`spec/model.md` §8.10, WP-154 §5.5); only for phase `Map` and status `Ok`.
     pub watched_rows: Option<WatchedRows>,
-    /// Section 44: accepted relaxed-pair differences (`spec/model.md` §8.11,
+    /// Section 45: accepted relaxed-pair differences (`spec/model.md` §8.11,
     /// work package WP-187); only for phase `Verify`, status `Ok`, verdict
     /// `Verified` or `Mismatch`, and non-empty.
     pub relaxed: Option<Vec<Accepted>>,
@@ -132,6 +132,11 @@ pub struct Shard {
     /// status `Ok`, present iff the map job carried the run's files (empty
     /// `lists` is valid).
     pub owned_lists: Option<OwnedLists>,
+    /// Section 44: the skipped-group causes the post-image walk dropped
+    /// because no rule matched a key of the translation unit, with their
+    /// opener (`spec/verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4);
+    /// only for phase `Verify` and status `Ok`.
+    pub ownership_pending: Option<crate::ownership::Pending>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

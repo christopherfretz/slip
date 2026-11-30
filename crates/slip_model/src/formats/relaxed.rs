@@ -1,6 +1,6 @@
-//! Section 44 (`relaxed`) of a verify shard (`spec/model.md` §8; work package
+//! Section 45 (`relaxed`) of a verify shard (`spec/model.md` §8; work package
 //! WP-187). WP-189 FR2 gave `ChangedSite` its `flags` and moved the section
-//! from id 42, now retired, to 44.
+//! from id 42, now retired, to 45 (44 is `ownership_pending`).
 //!
 //! Present only when `phase == Verify`, `status == Ok`, `verdict.kind` is
 //! `Verified` or `Mismatch`, and at least one pair was accepted by step 2r.
@@ -17,10 +17,10 @@ use super::common::{
 };
 use super::{At, MESSAGE_MAX};
 
-/// Section 44 (`spec/model.md` §8); 42 is retired (WP-189 FR2).
-pub(super) const ID: u64 = 44;
+/// Section 45 (`spec/model.md` §8); 42 is retired (WP-189 FR2).
+pub(super) const ID: u64 = 45;
 
-/// Where a section 44 invariant is violated.
+/// Where a section 45 invariant is violated.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Loc {
     Section,
@@ -41,7 +41,7 @@ impl Loc {
     }
 }
 
-/// Context from the enclosing shard for section 44's placement invariants.
+/// Context from the enclosing shard for section 45's placement invariants.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Context {
     pub phase: Phase,
@@ -49,7 +49,7 @@ pub(super) struct Context {
     pub verdict_kind: Option<VerdictKind>,
 }
 
-/// Section 44's invariants (`spec/model.md` §8):
+/// Section 45's invariants (`spec/model.md` §8):
 /// - phase `verify`, status `ok`, verdict `verified` or `mismatch`;
 /// - non-empty;
 /// - strictly ascending by `(class, key)`;
@@ -125,7 +125,7 @@ struct EntryOffsets {
     name: usize,
 }
 
-/// File offsets of what a section 44 invariant can name.
+/// File offsets of what a section 45 invariant can name.
 #[derive(Debug, Default)]
 pub(super) struct Offsets {
     section: usize,

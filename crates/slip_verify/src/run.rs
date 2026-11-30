@@ -377,22 +377,25 @@ pub use slip_model::result::RunVerdict;
 /// [`RunVerdict`]: the result (`spec/edits.md` §8.5) stores it.
 pub use slip_model::result::Stale;
 
-/// §9.3, §9.6: the verdict of the states, with the three conditions over all
+/// §9.3, §9.6: the verdict of the states, with the four conditions over all
 /// observers. `NotVerified` if `states` is, or if `stale` (stale pairs),
-/// `obligations_not_passed`, or `ownership_conflicts` (ownership conflicts plus
-/// unkeyable entries, WP-150 stage 3) is not 0: each is a fact about the
-/// post-image, like a `mismatch`, and makes the run not verified also when
+/// `obligations_not_passed`, `ownership_conflicts` (ownership conflicts plus
+/// unkeyable entries, WP-150 stage 3) or `ownership_pending` (observers whose
+/// shard has section 44, WP-180 fix round 4) is not 0: each is a fact about
+/// the post-image, like a `mismatch`, and makes the run not verified also when
 /// other observers are `unverifiable` or `failed`. Else `states`.
 pub fn combine(
     states: RunVerdict,
     stale: usize,
     obligations_not_passed: usize,
     ownership_conflicts: usize,
+    ownership_pending: usize,
 ) -> RunVerdict {
     if states == RunVerdict::NotVerified
         || stale != 0
         || obligations_not_passed != 0
         || ownership_conflicts != 0
+        || ownership_pending != 0
     {
         RunVerdict::NotVerified
     } else {
@@ -503,6 +506,16 @@ struct StaleAt {
     main: Vec<u8>,
 }
 
+/// One observer's section 44 (`ownership_pending`, §9.3; WP-180 fix round
+/// 4): the skipped-group causes its post-image walk dropped because no rule
+/// matched a key of it, and their opener.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingAt {
+    pub observer: Digest,
+    pub main: Vec<u8>,
+    pub pending: slip_model::ownership::Pending,
+}
+
 /// The overlay of a run of the overlay form (§9.5 `Report::overlay`).
 #[derive(Clone, Debug)]
 struct OverlayRun {
@@ -525,7 +538,7 @@ struct Identities {
     unknown: Option<Vec<u8>>,
 }
 
-/// Fold check configuration for section 44 (`relaxed`, `spec/verify.md` §9.3,
+/// Fold check configuration for section 45 (`relaxed`, `spec/verify.md` §9.3,
 /// `m4-trusted-base-gaps.md` §5.1; work package WP-187).
 #[derive(Clone, Debug)]
 struct RelaxedFold {
@@ -578,7 +591,7 @@ pub struct AcceptedPatternNote {
     pub sites: u64,
 }
 
-/// Cross-observer fold of section 44 accepted pattern differences (`WP-189`).
+/// Cross-observer fold of section 45 accepted pattern differences (`WP-189`).
 #[derive(Clone, Debug, Default)]
 struct PatternsFold {
     accepted_keys: BTreeMap<Digest, PatternKeyEntry>,
@@ -710,9 +723,15 @@ pub struct Report {
     /// Cross-observer ownership fold result (`spec/verify.md` §9.6, WP-150
     /// stage 3), attached by the caller after folding section 35 blobs.
     ownership: Option<OwnershipFoldResult>,
-    /// Cross-observer G-pat witness fold of section 44 (`spec/verify.md` §9.3,
+    /// Cross-observer G-pat witness fold of section 45 (`spec/verify.md` §9.3,
     /// `m4-trusted-base-gaps.md` §3.3; WP-189).
     patterns: PatternsFold,
+    /// Section 44 of every accepted `ok` shard that has one, whatever its
+    /// verdict, by plan position (§9.3; WP-180 fix round 4).
+    ownership_pending: BTreeMap<u64, PendingAt>,
+    /// Informational high-water counters from the cross-observer ownership fold
+    /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`).
+    ownership_counters: BTreeMap<String, u64>,
 }
 
 impl Report {
@@ -783,6 +802,8 @@ impl Report {
             unmarked_invalid_decls: 0,
             ownership: None,
             patterns: PatternsFold::default(),
+            ownership_pending: BTreeMap::new(),
+            ownership_counters: BTreeMap::new(),
         }
     }
 
@@ -1064,6 +1085,36 @@ impl Report {
         self.patterns.by_site.values().any(|s| !s.witnessed)
     }
 
+    /// The observers whose shard has section 44 (`ownership_pending`, §9.3;
+    /// WP-180 fix round 4), by plan position: each makes the run not
+    /// verified.
+    pub fn ownership_pending(&self) -> impl Iterator<Item = &PendingAt> {
+        self.ownership_pending.values()
+    }
+
+    /// Attaches informational resource counters from the cross-observer
+    /// ownership fold (`verify.ownership.peak.*`, `spec/verify.md` §9.6).
+    ///
+    /// # Panics
+    ///
+    /// If the run has no rules: a defect of the caller.
+    pub fn set_ownership_counters(
+        &mut self,
+        counters: impl IntoIterator<Item = (&'static str, u64)>,
+    ) {
+        assert!(self.has_rules(), "Report::set_ownership_counters in a run without rules");
+        self.ownership_counters.clear();
+        for (name, value) in counters {
+            self.ownership_counters.insert(name.to_owned(), value);
+        }
+    }
+
+    /// Informational ownership fold counters attached via
+    /// [`Report::set_ownership_counters`] (empty when not set).
+    pub fn ownership_counters(&self) -> &BTreeMap<String, u64> {
+        &self.ownership_counters
+    }
+
     /// Whether the run's image is an overlay with at least one obligation.
     fn has_obligations(&self) -> bool {
         self.overlay.as_ref().is_some_and(|o| !o.fold.is_empty())
@@ -1171,6 +1222,11 @@ impl Report {
                     ));
                 }
             }
+            if s.ownership_pending.is_some() && !self.has_rules() {
+                return Err(
+                    "the shard has an ownership_pending section and the run has no rule".to_owned()
+                );
+            }
             if let Some(surplus) = &s.surplus {
                 if !self.has_rules() {
                     return Err(
@@ -1221,7 +1277,7 @@ impl Report {
                 _ => {}
             }
             // WP-187 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §1.3, §5.1):
-            // section 44 (`relaxed`) fold checks.
+            // section 45 (`relaxed`) fold checks.
             if let Some(relaxed) = &s.relaxed {
                 self.check_relaxed(s, relaxed)?;
             }
@@ -1592,6 +1648,13 @@ impl Report {
                 return Err(refused_spellings(&e));
             }
         }
+        // Section 44 (WP-180 fix round 4): a fact about the post-image, read
+        // whatever the verdict (`ours` refused it under no rule), after
+        // the one check that can refuse the shard.
+        if let Some(p) = &s.ownership_pending {
+            let at = PendingAt { observer: *observer, main: main.to_vec(), pending: p.clone() };
+            self.ownership_pending.insert(index, at);
+        }
         if let (true, Some(u)) = (fold, &s.rule_use) {
             self.rule_use_folded += 1;
             for x in &u.uses {
@@ -1668,7 +1731,7 @@ impl Report {
             }
         }
         // WP-189 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3):
-        // fold section 44 (`relaxed`) over verified and mismatch shards,
+        // fold section 45 (`relaxed`) over verified and mismatch shards,
         // grouping changed set sites by `(Accepted.pattern, ChangedSite.index)`.
         if let (true, Some(relaxed)) = (fold, &s.relaxed) {
             self.fold_relaxed_patterns(index, relaxed);
@@ -1912,7 +1975,7 @@ impl Report {
         };
         let not_passed = self.spellings().iter().filter(|o| !o.passed()).count();
         let ownership = self.ownership.as_ref().map_or(0, OwnershipFoldResult::issue_count);
-        combine(states, self.stale_count, not_passed, ownership)
+        combine(states, self.stale_count, not_passed, ownership, self.ownership_pending.len())
     }
 
     /// Every stale pair (§9.2), sorted by `(rule, plan position)`.
@@ -2121,7 +2184,7 @@ impl Report {
             members.push(("agreement", self.agreement_json()));
         }
         if let Some(o) = &self.ownership {
-            members.push(("ownership", ownership_json(o)));
+            members.push(("ownership", ownership_json(o, &self.ownership_counters)));
         }
         if self.has_rebuilt() {
             members.push(("rebuilt", self.rebuilt_json()));
@@ -2334,6 +2397,28 @@ impl Report {
                 })
                 .collect();
             members.push(("surplus", Value::Array(surplus)));
+        }
+        if !self.ownership_pending.is_empty() {
+            let pending = self
+                .ownership_pending
+                .values()
+                .map(|p| {
+                    obj(vec![
+                        ("observer", digest(&p.observer)),
+                        ("main", bytes(&p.main)),
+                        (
+                            "causes",
+                            Value::Array(
+                                p.pending.causes.iter().map(|c| Value::Str(c.clone())).collect(),
+                            ),
+                        ),
+                        ("file", bytes(&p.pending.file)),
+                        ("line", uv(p.pending.line)),
+                        ("column", uv(p.pending.column)),
+                    ])
+                })
+                .collect();
+            members.push(("ownership_pending", Value::Array(pending)));
         }
         obj(members)
     }
@@ -2760,6 +2845,7 @@ impl Report {
             for r in unused {
                 let _ = writeln!(out, "unused rule {r}");
             }
+            self.ownership_pending_text(out);
             for (&rule, &(references, observers)) in &self.surplus {
                 let _ = writeln!(
                     out,
@@ -2774,6 +2860,31 @@ impl Report {
                     self.rule_use_folded, self.selected
                 );
             }
+        }
+    }
+
+    /// The `ownership pending` lines of §9.4 (WP-180 fix round 4): one per
+    /// observer whose shard has section 44, at most [`TEXT_MAX`], then
+    /// `ownership pending: <n> more (see the report)`. Also printed by
+    /// `slip check` among its detail lines.
+    pub fn ownership_pending_text(&self, out: &mut String) {
+        for p in self.ownership_pending.values().take(TEXT_MAX) {
+            let at = if p.pending.line == 0 {
+                path(&p.pending.file)
+            } else {
+                format!("{}:{}:{}", path(&p.pending.file), p.pending.line, p.pending.column)
+            };
+            let _ = writeln!(
+                out,
+                "ownership pending {} at {at} (no rule matched a key of {}; a dependency's own \
+                 build may enter the group)",
+                p.pending.causes.join(", "),
+                path(&p.main)
+            );
+        }
+        if self.ownership_pending.len() > TEXT_MAX {
+            let more = self.ownership_pending.len() - TEXT_MAX;
+            let _ = writeln!(out, "ownership pending: {more} more (see the report)");
         }
     }
 
@@ -3116,7 +3227,7 @@ fn place_text(file: &[u8], line_no: u64, col: u64) -> String {
 }
 
 /// §9.6 `ownership` JSON member (`slip.verify.v1`).
-fn ownership_json(o: &OwnershipFoldResult) -> Value {
+fn ownership_json(o: &OwnershipFoldResult, counters: &BTreeMap<String, u64>) -> Value {
     let conflicts = o
         .conflicts
         .iter()
@@ -3171,7 +3282,7 @@ fn ownership_json(o: &OwnershipFoldResult) -> Value {
             ])
         })
         .collect();
-    obj(vec![
+    let mut fields = vec![
         ("observers", uv(o.folded_observers)),
         (
             "conflicts",
@@ -3181,5 +3292,12 @@ fn ownership_json(o: &OwnershipFoldResult) -> Value {
             "unkeyable",
             obj(vec![("total", uv(o.total_unkeyable)), ("listed", Value::Array(unkeyable))]),
         ),
-    ])
+    ];
+    if !counters.is_empty() {
+        fields.push((
+            "counters",
+            Value::Object(counters.iter().map(|(k, &v)| (k.clone(), uv(v))).collect()),
+        ));
+    }
+    obj(fields)
 }

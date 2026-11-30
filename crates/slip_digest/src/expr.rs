@@ -841,6 +841,7 @@ fn cold(w: &Walk<'_>, e: ExprId, n: &Node, tail: Tail, out: &mut Vec<Item>) {
         let member = DeclId::try_new(n.b);
         out.push(Item::Bool(qualifier.is_some() && member.is_some_and(|m| virtual_fn(w, m))));
         crate::expr_core::decl_ref_extra(w, member, template_args, out);
+        crate::expr_core::decl_ref_extra_lost_sugar(w, member, qualifier, template_args, out);
         out.push(Item::Exec(crate::own_spelling::name_parts, e));
     } else {
         out.push(Item::Bool(false));
@@ -1021,7 +1022,12 @@ mod tests {
         const LEVELS_MEASURED: u32 = 200;
         let per_node = parse("int a;\nint v = a + 1;\n", |p| {
             let path = |_| Vec::new();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let mut w = Walk::new(&input, &rules);
             let e = ExprId::try_new(1).expect("an expression");
@@ -1050,7 +1056,12 @@ mod tests {
         };
         let at_depth_limit = parse(&deep_type, |p| {
             let path = |_| Vec::new();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let options = Options {
                 rules: &rules,
@@ -1093,7 +1104,7 @@ mod tests {
                     .stack_size(STACK_SIZE)
                     .spawn_scoped(scope, || {
                         let path = |_| Vec::new();
-                        let input = Input { ast, sm, subject_path: &path };
+                        let input = Input { ast, sm, subject_path: &path, inclusions: None };
                         let rules = RuleTable::empty();
                         let mut w = Walk::new(&input, &rules);
                         let e = ExprId::try_new(1).expect("an expression");
@@ -1118,7 +1129,12 @@ mod tests {
     fn a_type_digest_ignores_the_expression_state() {
         parse("struct S { int m; };\nS s;\nS *v = &s;\n", |p| {
             let path = |_| Vec::new();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             // The first expression, `s`: its type is `S`.
             let e = ExprId::try_new(1).expect("an expression");

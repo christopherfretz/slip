@@ -1,4 +1,4 @@
-//! The `relaxed` section of a verify shard (section 44, `spec/model.md` §8;
+//! The `relaxed` section of a verify shard (section 45, `spec/model.md` §8;
 //! `docs/design/notes/m4-trusted-base-gaps.md` §1.1, §1.3; work package WP-187).
 //!
 //! Plain data for accepted relaxed-pair differences and the four tagged

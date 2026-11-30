@@ -966,6 +966,7 @@ fn resolve_members(
     e: &Entity,
     pre: &Index<'_>,
     members: &mut BTreeSet<Digest>,
+    entries: &mut Vec<(u64, String, Digest, Key)>,
 ) -> Result<(), LineError> {
     let r = resolve_in(e, pre, "pre-images").map_err(|(k, d)| error(n, k, d))?;
     let Some(k) = r.key.as_ref() else { unreachable!("resolve_in gives a record with a Key") };
@@ -983,22 +984,60 @@ fn resolve_members(
             format!("a second `members` line for `{}`", e.text),
         ));
     }
+    entries.push((n, e.text.clone(), r.id, k.clone()));
     Ok(())
 }
 
 /// Resolves one `unlisted <entity>` line in `pre` (`spec/verify.md` §2.3,
-/// WP-172): an entity or namespace; duplicates are `Duplicate`. Records the
-/// enclosing namespace of any non-namespace entity so enumeration expands
-/// that namespace instead of listing it whole.
+/// WP-172): a namespace or direct member of a namespace; non-namespace members
+/// (such as class members, enumerators, global-scope, C-linkage, or builtin
+/// entities) are `Refused` (WP-172 Stage 2 S1 F5); duplicates are `Duplicate`.
+/// Records the enclosing namespace of any non-namespace entity so enumeration
+/// expands that namespace instead of listing it whole.
 fn resolve_unlisted(
     n: u64,
     e: &Entity,
     pre: &Index<'_>,
     unlisted: &mut BTreeSet<Digest>,
     unlisted_parents: &mut BTreeSet<Digest>,
+    entries: &mut Vec<(u64, String, Digest, Key)>,
 ) -> Result<(), LineError> {
     let r = resolve_in(e, pre, "pre-images").map_err(|(k, d)| error(n, k, d))?;
     let Some(k) = r.key.as_ref() else { unreachable!("resolve_in gives a record with a Key") };
+    if k.kind != KeyKind::Namespace {
+        match k.parent {
+            Parent::Unit(pid) => {
+                if pre.keys.get(&pid).is_some_and(|pk| pk.kind != KeyKind::Namespace) {
+                    return Err(error(
+                        n,
+                        ErrorKind::Refused,
+                        format!(
+                            "`{}` is not a direct member of a namespace (it follows its enclosing entity's key): `unlisted` applies to namespaces and direct namespace members only",
+                            e.text
+                        ),
+                    ));
+                }
+            }
+            Parent::Root | Parent::CLinkage | Parent::Builtin => {
+                let why = match k.parent {
+                    Parent::Root => "is at global scope (not in a namespace)",
+                    Parent::CLinkage => {
+                        "has C language linkage (its key's parent is C linkage, not a namespace)"
+                    }
+                    Parent::Builtin => "is a builtin (not in a namespace)",
+                    Parent::Unit(_) => unreachable!(),
+                };
+                return Err(error(
+                    n,
+                    ErrorKind::Refused,
+                    format!(
+                        "`{}` {why}: it is never enumerated and cannot be named in `unlisted`",
+                        e.text
+                    ),
+                ));
+            }
+        }
+    }
     if !unlisted.insert(r.id) {
         return Err(error(
             n,
@@ -1011,7 +1050,92 @@ fn resolve_unlisted(
     {
         unlisted_parents.insert(pid);
     }
+    entries.push((n, e.text.clone(), r.id, k.clone()));
     Ok(())
+}
+
+/// Finds the nearest enclosing hand-written whole `existing` namespace of `k`
+/// in `pre`, if any.
+fn enclosing_existing_ns<'a>(
+    k: &Key,
+    pre: &Index<'_>,
+    existing_ns: &HashMap<Digest, &'a str>,
+) -> Option<&'a str> {
+    let mut cur = k.parent;
+    for _ in 0..4096 {
+        let Parent::Unit(pid) = cur else {
+            return None;
+        };
+        if let Some(&ns_text) = existing_ns.get(&pid) {
+            return Some(ns_text);
+        }
+        cur = pre.keys.get(&pid)?.parent;
+    }
+    None
+}
+
+/// Checks that no `unlisted` or `members` line contradicts a hand-written
+/// `existing` entry (WP-172 Stage 2 S1: F3 & F4).
+fn finish_amendments(
+    existing: &ExistingState,
+    pre: &Index<'_>,
+    unlisted_entries: &[(u64, String, Digest, Key)],
+    members_entries: &[(u64, String, Digest, Key)],
+    first_err: &mut Option<LineError>,
+) {
+    if existing.keys.is_empty() && existing.local_keys.is_empty() {
+        return;
+    }
+    let existing_ns: HashMap<Digest, &str> =
+        existing.namespaces.iter().map(|(_, text, k)| (k.id(), text.as_str())).collect();
+    for (n, text, id, k) in unlisted_entries {
+        if existing.keys.contains(id) || existing.local_keys.contains(id) {
+            record_err(
+                first_err,
+                error(
+                    *n,
+                    ErrorKind::Refused,
+                    format!("`{text}` is listed by both `existing` and `unlisted`"),
+                ),
+            );
+        } else if let Some(ns_text) = enclosing_existing_ns(k, pre, &existing_ns) {
+            record_err(
+                first_err,
+                error(
+                    *n,
+                    ErrorKind::Refused,
+                    format!(
+                        "`{text}` is under hand-written whole `existing` namespace `{ns_text}`: `unlisted` cannot exclude an entry under an `existing` namespace (use `members {ns_text}` instead of `existing {ns_text}`)"
+                    ),
+                ),
+            );
+        }
+    }
+    for (n, text, id, k) in members_entries {
+        if let Some(&ns_text) = existing_ns.get(id) {
+            record_err(
+                first_err,
+                error(
+                    *n,
+                    ErrorKind::Refused,
+                    format!(
+                        "`{text}` is listed whole by `existing {ns_text}` and cannot also be named in `members`"
+                    ),
+                ),
+            );
+        } else if let Some(ns_text) = enclosing_existing_ns(k, pre, &existing_ns) {
+            record_err(
+                first_err,
+                error(
+                    *n,
+                    ErrorKind::Refused,
+                    format!(
+                        "`{text}` is under hand-written whole `existing` namespace `{ns_text}`: `members` has no effect under an `existing` namespace"
+                    ),
+                ),
+            );
+        }
+    }
 }
 
 fn build_table(rules: &[Rule], n: u64) -> Result<RuleTable, LineError> {
@@ -1069,8 +1193,10 @@ fn resolve_with_meta(
     let mut existing = ExistingState::default();
     let mut enumerate_line: Option<u64> = None;
     let mut members: BTreeSet<Digest> = BTreeSet::new();
+    let mut members_entries: Vec<(u64, String, Digest, Key)> = Vec::new();
     let mut unlisted: BTreeSet<Digest> = BTreeSet::new();
     let mut unlisted_parents: BTreeSet<Digest> = BTreeSet::new();
+    let mut unlisted_entries: Vec<(u64, String, Digest, Key)> = Vec::new();
     let mut target_parents: Vec<Parent> = Vec::new();
     let mut first_err: Option<LineError> = None;
     let mut relocate_ns_failed = false;
@@ -1218,12 +1344,19 @@ fn resolve_with_meta(
                 }
             }
             Line::Members(e) => {
-                if let Err(e) = resolve_members(n, e, &pre, &mut members) {
+                if let Err(e) = resolve_members(n, e, &pre, &mut members, &mut members_entries) {
                     record_err(&mut first_err, e);
                 }
             }
             Line::Unlisted(e) => {
-                if let Err(e) = resolve_unlisted(n, e, &pre, &mut unlisted, &mut unlisted_parents) {
+                if let Err(e) = resolve_unlisted(
+                    n,
+                    e,
+                    &pre,
+                    &mut unlisted,
+                    &mut unlisted_parents,
+                    &mut unlisted_entries,
+                ) {
                     record_err(&mut first_err, e);
                 }
             }
@@ -1241,6 +1374,7 @@ fn resolve_with_meta(
     {
         record_err(&mut first_err, e);
     }
+    finish_amendments(&existing, &pre, &unlisted_entries, &members_entries, &mut first_err);
     if let Some(en) = enumerate_line
         && !relocate_ns_failed
         && !table.rules().iter().any(|r| r.kind == KeyKind::Namespace)
@@ -1412,7 +1546,7 @@ impl InProcess {
         // guessed. O2 holds by construction here (`spec/exec.md` §8.8).
         let (shard, records) = if side == Side::Post && !self.image.is_identity() {
             let (shard, looked) =
-                self.image.parse_looking(o, side, Phase::Map, 0, walk).map_err(fail)?;
+                self.image.parse_looking_pp(o, side, Phase::Map, 0, true, walk).map_err(fail)?;
             if let Some((_, lookups)) = &looked {
                 let inputs = shard.inputs.as_deref().unwrap_or_default();
                 let mut resolver = self.image.resolver();
@@ -1428,7 +1562,7 @@ impl InProcess {
             }
             (shard, looked.map(|(records, _)| records))
         } else {
-            self.image.parse(o, side, Phase::Map, 0, walk).map_err(fail)?
+            self.image.parse_pp(o, side, Phase::Map, 0, true, walk).map_err(fail)?
         };
         match records {
             Some(Ok(records)) => Ok(Some(records)),

@@ -452,7 +452,7 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
             // The order unit: the key `units::order_unit` builds, mapped;
             // its operand unit (`operands::order`) is keyed under it.
             None => {
-                let k = w.rules.map(Key {
+                let k = w.map_rule(Key {
                     kind: KeyKind::Order,
                     parent: Parent::Root,
                     name: Name::Order,
@@ -630,7 +630,12 @@ mod tests {
             &slip_kiln::snippet::Extra::default(),
             |p| {
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = Walk::new(&input, &rules);
                 let s = w.entity(named(&w, "S", DeclKind::CXXRecord));
                 let m = w.entity(named(&w, "m", DeclKind::Field));
@@ -664,12 +669,14 @@ mod tests {
             fixed: Vec::new(),
             rebuilt: crate::RebuiltOutput::default(),
             existing_use: slip_model::ExistingUse::default(),
+            skipped_group_opener: None,
             relaxed: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,
             owned_lists: Vec::new(),
             owned_unkeyed: 0,
             owned_causes: Vec::new(),
+            ownership_pending: None,
         }
     }
 
@@ -719,7 +726,12 @@ mod tests {
             &slip_kiln::snippet::Extra::default(),
             |p| {
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = Walk::new(&input, &rules);
                 let s = w.entity(named(&w, "S", DeclKind::CXXRecord));
                 let m = w.entity(named(&w, "m", DeclKind::Field));
@@ -744,6 +756,7 @@ mod tests {
                     owned_lists: Vec::new(),
                     owned_unkeyed: 0,
                     owned_causes: Vec::new(),
+                    ownership_pending: None,
                     kept: Vec::new(),
                     name_strings: Vec::new(),
                     namespace_parts: Vec::new(),
@@ -753,6 +766,7 @@ mod tests {
                     fixed: Vec::new(),
                     rebuilt: crate::RebuiltOutput::default(),
                     existing_use: slip_model::ExistingUse::default(),
+                    skipped_group_opener: None,
                     relaxed: Vec::new(),
                     relax_missing: Vec::new(),
                     relax_scope: None,
@@ -809,7 +823,12 @@ mod tests {
         slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "parse errors");
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let plain =
                 super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
                     .unwrap();
@@ -903,7 +922,12 @@ mod tests {
         let cyc_rules = RuleTable::new(vec![acme_rule]).unwrap();
         slip_kiln::snippet::parse(&cyc_snippet, |p| {
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let plain =
                 super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
                     .unwrap();
@@ -967,7 +991,12 @@ mod tests {
         slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "parse errors");
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let plain =
                 super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
                     .unwrap();
@@ -1228,7 +1257,12 @@ mod tests {
             slip_kiln::snippet::parse(&snippet, |p| {
                 assert_eq!(p.errors, 0, "parse errors");
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let dummy_ex = [slip_model::Digest([1; 32])];
                 let probe_none = super::fresh_with_override(
                     &input,
@@ -1329,7 +1363,12 @@ mod tests {
             slip_kiln::snippet::parse(&snippet, |p| {
                 assert_eq!(p.errors, 0, "parse errors");
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let dummy_ex = [slip_model::Digest([1; 32])];
                 let cf_none = super::fresh_with_override(
                     &input,
