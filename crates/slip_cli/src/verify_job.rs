@@ -976,6 +976,12 @@ struct Post {
     /// step 1's walk dropped because no rule matched a key of the unit,
     /// under a rule table that is not empty.
     ownership_pending: Option<slip_model::ownership::Pending>,
+    /// Section 47 (WP-180 limit (iii) option (c)): read-only skipped
+    /// conditional groups hidden by a command-line `-D` or `-U` under a
+    /// non-empty rule table, and their summed count for
+    /// `verify.ownership.cmdline_skipped_groups`.
+    cmdline_skipped: Option<Vec<slip_model::ownership::CmdlineSkipped>>,
+    cmdline_skipped_count: u64,
 }
 
 impl Post {
@@ -991,6 +997,13 @@ impl Post {
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
         let ownership_pending =
             output.ownership_pending.as_ref().filter(|_| counted).map(pending_section);
+        let cmdline_skipped = if counted && !output.cmdline_skipped_groups.is_empty() {
+            cmdline_skipped_section(&output.cmdline_skipped_groups)
+        } else {
+            None
+        };
+        let cmdline_skipped_count: u64 =
+            cmdline_skipped.as_ref().map_or(0, |v| v.iter().map(|c| c.count).sum());
         Post {
             counters,
             rule_use: counted.then_some(RuleUse {
@@ -1024,6 +1037,8 @@ impl Post {
             relaxed: Vec::new(),
             relaxed_stats: RelaxedStats::default(),
             ownership_pending,
+            cmdline_skipped,
+            cmdline_skipped_count,
         }
     }
 
@@ -1067,6 +1082,8 @@ impl Post {
             relaxed,
             relaxed_stats,
             ownership_pending,
+            cmdline_skipped,
+            cmdline_skipped_count,
         } = self;
         let by_name = [
             ("verify.groups.differing", differing),
@@ -1089,6 +1106,7 @@ impl Post {
             ("verify.relaxed.patterns", relaxed_stats.patterns),
             ("verify.relaxed.strings", relaxed_stats.strings),
             ("verify.relaxed.refused", relaxed_stats.refused),
+            (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
         ] {
             if value > 0 {
                 counters.push(Counter { name: name.to_owned(), value });
@@ -1130,6 +1148,7 @@ impl Post {
         out.ownership = ownership;
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
         out.ownership_pending = ownership_pending;
+        out.cmdline_skipped = cmdline_skipped;
         out
     }
 }
@@ -1145,6 +1164,43 @@ fn pending_section(p: &slip_digest::OwnershipPending) -> slip_model::ownership::
     let (file, line, column) = p.opener.clone().unwrap_or_default();
     let (line, column) = if line == 0 || column == 0 { (0, 0) } else { (line, column) };
     slip_model::ownership::Pending { causes, file, line, column }
+}
+
+/// Section 47 of the walk's command-line-hidden read-only skipped groups
+/// (`spec/model.md` §8, `spec/verify.md` §2.1 limit (iii); WP-180 limit (iii)
+/// option (c)): strictly ascending by `(file, line, column)` with sorted,
+/// deduplicated, non-empty macro names clipped to `MESSAGE_MAX`.
+fn cmdline_skipped_section(
+    groups: &[slip_digest::CmdlineSkippedGroup],
+) -> Option<Vec<slip_model::ownership::CmdlineSkipped>> {
+    type SiteMap = BTreeMap<(Vec<u8>, u64, u64), (u64, std::collections::BTreeSet<String>)>;
+    let mut by_site: SiteMap = BTreeMap::new();
+    for g in groups {
+        if g.count == 0 {
+            continue;
+        }
+        let (line, column) = if g.line == 0 || g.column == 0 { (0, 0) } else { (g.line, g.column) };
+        let entry = by_site.entry((g.file.clone(), line, column)).or_default();
+        entry.0 = entry.0.saturating_add(g.count);
+        for m in &g.macros {
+            let clipped = clip_message(m);
+            if !clipped.is_empty() {
+                entry.1.insert(clipped.to_owned());
+            }
+        }
+    }
+    let out: Vec<slip_model::ownership::CmdlineSkipped> = by_site
+        .into_iter()
+        .filter(|(_, (count, macros))| *count > 0 && !macros.is_empty())
+        .map(|((file, line, column), (count, macros))| slip_model::ownership::CmdlineSkipped {
+            file,
+            line,
+            column,
+            count,
+            macros: macros.into_iter().collect(),
+        })
+        .collect();
+    (!out.is_empty()).then_some(out)
 }
 
 /// Groups the walk's `made` and `fixed` entries by `(file, through)`,
