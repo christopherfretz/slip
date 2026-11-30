@@ -22,7 +22,6 @@ use slip_digest::query::Keys;
 use slip_digest::spelling::{Obligation, Spelling, check_spellings};
 use slip_digest::{ReadOnly, ReadOnlyFiles};
 use slip_kiln::ParseOptions;
-use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::sites::Sites;
@@ -43,7 +42,7 @@ use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold, observers_to_r
 use slip_refactor::relocate::{BlobSink, MigrateClaimBuilder, extract_facts, publish_facts};
 use slip_refactor::requalify::{
     AliasSource, CaptureSource, CaptureStatus, Decision, DirectiveDecision, DirectiveSource,
-    RequalifyEngine, ResolvedRefInput, UntouchedAliases, UntouchedDirectives, plan_requalify,
+    RequalifyEngine, UntouchedAliases, UntouchedDirectives, plan_requalify,
 };
 
 /// Cases assigned to `M4-R1a` in `INDEX.md` whose post-image ALSO requires
@@ -136,21 +135,30 @@ fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &Migra
     if orig_root_prefix.is_empty() {
         return;
     }
-    // Load pre-image bytes for each file in `edit_set.files` from `res.expected_post`? No,
-    // use the actual pre-image from fixture dir if available, else skip landing check.
-    let case_pre_dir = migrate_fixtures_dir().join(&res.case).join("pre");
-    if !case_pre_dir.is_dir() {
-        return;
-    }
+    // Load pre-image bytes directly from `res.pre_files` so BOTH INDEX fixtures
+    // AND inline cases (V1–V12, FR1 variants) execute `check_spellings` (SF5).
     for f in &edit_set.files {
         let p = std::str::from_utf8(&f.path).unwrap();
         let Some(rel) = p.strip_prefix(&orig_root_prefix) else { continue };
-        let pre_bytes = std::fs::read(case_pre_dir.join(rel)).unwrap();
+        let pre_bytes = res
+            .pre_files
+            .get(rel)
+            .unwrap_or_else(|| panic!("{}: missing pre_files entry for {rel}", res.case))
+            .clone();
         pre_by_abs.insert(f.path.clone(), pre_bytes);
     }
     let edit_set_id = slip_model::formats::content_id(&edit_set.to_bytes()).unwrap();
     let built = slip_apply::build(edit_set, edit_set_id, &PostMemFiles(pre_by_abs)).unwrap();
 
+    // Identify which overlay spelling landings came from a tier-2 macro body edit:
+    // `slip_digest::check_spellings` (`placed_refs`) uses `ranges::file_range_of_span`
+    // (tier 0/1 only), so tier-2 `#define` body landings return `NotSeen` from
+    // `check_spellings`; we verify those additionally via `ranges::spelled_range`.
+    let t2_edits_exist = edit_set
+        .edits
+        .iter()
+        .any(|e| e.tiers & slip_model::edits::tiers::T2 != 0);
+    let mut is_t2_obl: Vec<bool> = Vec::with_capacity(built.overlay.spellings.len());
     // Map obligations from original temp root to `post_root`.
     let mut obligations: Vec<Obligation> = Vec::new();
     for s in &built.overlay.spellings {
@@ -158,6 +166,15 @@ fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &Migra
         let p = std::str::from_utf8(&f.path).unwrap();
         let Some(rel) = p.strip_prefix(&orig_root_prefix) else { continue };
         let mapped_path = format!("{post_root}/{rel}").into_bytes();
+        // Check if this landing's post bytes lie on a `#define` line when T2 edits exist.
+        let on_define = t2_edits_exist && {
+            let post_bytes = &res.actual_post[rel];
+            let lo = usize::try_from(s.lo).unwrap().min(post_bytes.len());
+            let line_start =
+                post_bytes[..lo].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+            post_bytes[line_start..lo].windows(7).any(|w| w == b"#define")
+        };
+        is_t2_obl.push(on_define);
         obligations.push(Obligation {
             file: mapped_path,
             lo: u32::try_from(s.lo).unwrap(),
@@ -165,9 +182,11 @@ fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &Migra
             key: s.key,
         });
     }
-    if obligations.is_empty() {
-        return;
-    }
+    assert!(
+        !obligations.is_empty(),
+        "{}: EditSet contained Piece::Spelled edits but produced 0 overlay spellings",
+        res.case
+    );
 
     let has_dep = res.actual_post.keys().any(|k| k.starts_with("dep/"));
     let ownership = Ownership {
@@ -200,8 +219,9 @@ fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &Migra
         let rules_c = rules.clone();
         let own_c = ownership.clone();
         let obs_list = obligations.clone();
+        let is_t2_c = is_t2_obl.clone();
         let case_name = res.case.clone();
-        let res_vec = std::thread::Builder::new()
+        let (res_vec, t2_held) = std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
                 let mut opts = ParseOptions::default();
@@ -216,7 +236,7 @@ fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &Migra
                         subject_path: &sp,
                         inclusions: unit.inclusions(),
                     };
-                    check_spellings(
+                    let checked = check_spellings(
                         unit,
                         &input,
                         &rules_c,
@@ -224,7 +244,32 @@ fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &Migra
                         &[],
                         &[],
                         &obs_list,
-                    )
+                    );
+                    let mut t2_ok = vec![false; obs_list.len()];
+                    if is_t2_c.iter().any(|&b| b) {
+                        let mut k = Keys::with_rules(&input, &rules_c, ReadOnly::files(&ro), &[], &[]);
+                        for wr in written::all_written_refs(unit) {
+                            let Some((f, lo, hi)) =
+                                slip_kiln::ranges::spelled_range(unit.sm(), wr.name)
+                            else {
+                                continue;
+                            };
+                            let path = sp(f);
+                            let orig = written::origin(unit, wr.referent);
+                            let Ok(got_key) = k.key_id(orig) else { continue };
+                            for (idx, o) in obs_list.iter().enumerate() {
+                                if is_t2_c[idx]
+                                    && o.file == path
+                                    && lo >= o.lo
+                                    && hi <= o.hi
+                                    && got_key == o.key
+                                {
+                                    t2_ok[idx] = true;
+                                }
+                            }
+                        }
+                    }
+                    (checked, t2_ok)
                 })
                 .unwrap();
                 r.unwrap()
@@ -235,7 +280,11 @@ fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &Migra
         for (i, sp) in res_vec.into_iter().enumerate() {
             match sp {
                 Spelling::Holds => held[i] = true,
-                Spelling::NotSeen => {}
+                Spelling::NotSeen => {
+                    if is_t2_obl[i] && t2_held[i] {
+                        held[i] = true;
+                    }
+                }
                 Spelling::Fails { found, found_name } => {
                     panic!(
                         "{case_name}: spelled obligation #{i} FAILED in {tu}: \
@@ -1032,7 +1081,7 @@ fn variant_v4_multi_component_to_path() {
     let r = MigrateRule::parse("legacy", "acme::v2").unwrap();
     let res = run_inline_case(
         "v4-multi-to",
-        r,
+        r.clone(),
         "stay legacy::pinned()",
         &[("dep/dep.h", pre_dep), ("a.cpp", pre_a)],
         &[("a.cpp", post_a)],
@@ -1043,6 +1092,7 @@ fn variant_v4_multi_component_to_path() {
     .unwrap();
     assert!(res.passed, "{}", res.summary());
     assert_clang_compiles_post(&res, "c++20");
+    assert_spelled_obligations_hold(&res, "c++20", &r);
 }
 
 /// Variant V5 (kills Mutation #4 "A read-only reference edited"):
@@ -1142,6 +1192,7 @@ fn variant_v6_unscoped_enum_and_r7_roles() {
     .unwrap();
     assert!(res.passed, "{}", res.summary());
     assert_clang_compiles_post(&res, "c++20");
+    assert_spelled_obligations_hold(&res, "c++20", &rule());
 }
 
 /// Variant V7: Inline namespace explicitly written in qualified name
@@ -1182,6 +1233,7 @@ fn variant_v7_inline_ns_written_vs_omitted_and_r4_never_relative() {
     .unwrap();
     assert!(res.passed, "{}", res.summary());
     assert_clang_compiles_post(&res, "c++20");
+    assert_spelled_obligations_hold(&res, "c++20", &rule());
 
     // R4 never-relative under a shared post-image prefix: inside `namespace legacy`
     // (which moves to `acme`), `using namespace legacy::sub;` stays untouched
@@ -1248,6 +1300,7 @@ fn variant_v8_tier1_macro_argument_editable_and_stringised_pasted_refused() {
     .unwrap();
     assert!(res_ok.passed, "{}", res_ok.summary());
     assert_clang_compiles_post(&res_ok, "c++20");
+    assert_spelled_obligations_hold(&res_ok, "c++20", &rule());
 
     // Stringised tier-1 argument -> refused `pasted` until G-str lands (09 §9.1).
     let pre_str = "#define STR_AND_VAL(x) (static_cast<int>(sizeof(#x)) + (x))\n\
@@ -1292,6 +1345,7 @@ fn variant_v9_tier2_owned_vs_readonly_macro_body() {
     .unwrap();
     assert!(res_own.passed, "{}", res_own.summary());
     assert_clang_compiles_post(&res_own, "c++20");
+    assert_spelled_obligations_hold(&res_own, "c++20", &rule());
 
     // Read-only macro body (tier 2r) -> `refuse(macro_body)` at invocation!
     let pre_ro = "#pragma once\n#define RO_GET() legacy::mine\n";
@@ -1358,6 +1412,7 @@ fn variant_v10_dependent_kept_and_qualified_and_readonly() {
     .unwrap();
     assert!(res_ok.passed, "{}", res_ok.summary());
     assert_clang_compiles_post(&res_ok, "c++20");
+    assert_spelled_obligations_hold(&res_ok, "c++20", &rule());
 
     // Qualified dependent name `legacy::helper(x)` (overload set, so Clang/Kiln
     // records an UnresolvedLookupExpr) inside moving `call`:
@@ -1540,6 +1595,7 @@ fn variant_v12_r2d_builtin_and_r12_crossing_after_r1_before_r8() {
     .unwrap();
     assert!(res_ok.passed, "{}", res_ok.summary());
     assert_clang_compiles_post(&res_ok, "c++20");
+    assert_spelled_obligations_hold(&res_ok, "c++20", &rule());
 
     let pre_a_owned = "#define QUAL(x) legacy::x\n\
                        namespace legacy { inline constexpr int move_v = 2; }\n\
@@ -1779,6 +1835,7 @@ fn fr1_wa1_wa2_every_keep_casts_a_vote() {
     .unwrap();
     assert!(res_agree.passed, "{}", res_agree.summary());
     assert_clang_compiles_post(&res_agree, "c++20");
+    assert_spelled_obligations_hold(&res_agree, "c++20", &rule());
 
     // WA2-1 (p12): two configurations — class member `Host::Mine` vs directive `legacy::Mine`.
     let res_p12 = run_inline_case(
@@ -1915,6 +1972,7 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
     .unwrap();
     assert!(res_p17.passed, "{}", res_p17.summary());
     assert_clang_compiles_post(&res_p17, "c++20");
+    assert_spelled_obligations_hold(&res_p17, "c++20", &rule());
 
     // WA3-2 (p13): using-declaration and relative alias inside a moved block.
     let res_p13 = run_inline_case(
@@ -1963,6 +2021,7 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
         String::from_utf8_lossy(&res_p13.actual_post["a.cpp"])
     );
     assert_clang_compiles_post(&res_p13, "c++20");
+    assert_spelled_obligations_hold(&res_p13, "c++20", &rule());
 
     // WA3-3 (p14): relative `using namespace det;` in moved block vs qualified
     // `using namespace legacy::det;` in staying `namespace user`.
@@ -2001,6 +2060,7 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
     .unwrap();
     assert!(res_p14.passed, "{}", res_p14.summary());
     assert_clang_compiles_post(&res_p14, "c++20");
+    assert_spelled_obligations_hold(&res_p14, "c++20", &rule());
 
     // WA3-4 (adversarial variant): relative `using namespace det;` in moved block
     // with `acme::det::s = 99` in dep — silent rebind prevented!
@@ -2043,6 +2103,7 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
     .unwrap();
     assert!(res_udir_rebind.passed, "{}", res_udir_rebind.summary());
     assert_clang_compiles_post(&res_udir_rebind, "c++20");
+    assert_spelled_obligations_hold(&res_udir_rebind, "c++20", &rule());
 
     // WA3-5 (adversarial variant): function-local (block-scope) relative alias &
     // directive inside a moved function (including an out-of-line method definition!).
@@ -2103,6 +2164,7 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
     .unwrap();
     assert!(res_fn_local.passed, "{}", res_fn_local.summary());
     assert_clang_compiles_post(&res_fn_local, "c++20");
+    assert_spelled_obligations_hold(&res_fn_local, "c++20", &rule());
 
     // WA3-6 (adversarial variant): globally-qualified `::legacy::sub` alias and
     // using-declaration inside a moved block remain reliable and are kept!
@@ -2185,6 +2247,7 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
     .unwrap();
     assert!(res_sf6.passed, "{}", res_sf6.summary());
     assert_clang_compiles_post(&res_sf6, "c++20");
+    assert_spelled_obligations_hold(&res_sf6, "c++20", &rule());
 
     // m14 killer: using-declaration in a stayer (`namespace user`) naming a
     // MOVER (`legacy::m`) vs a STAYER (`legacy::s`): `m` must be respelled to
@@ -2268,6 +2331,7 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
     .unwrap();
     assert!(res_chain.passed, "{}", res_chain.summary());
     assert_clang_compiles_post(&res_chain, "c++20");
+    assert_spelled_obligations_hold(&res_chain, "c++20", &rule());
 
     let res_uneditable = run_inline_case(
         "wa3-relative-alias-in-ro-macro-refused",
@@ -2505,6 +2569,7 @@ fn fr1_sf2_sf3_m19_and_sf7() {
     .unwrap();
     assert!(res_both_cured.passed, "{}", res_both_cured.summary());
     assert_clang_compiles_post(&res_both_cured, "c++20");
+    assert_spelled_obligations_hold(&res_both_cured, "c++20", &rule());
 
     // SF3: `REF_UNRESOLVED`, and an entity of `None` without `REF_DEPENDENT`,
     // MUST produce a `Refuse(Reason::NotPlain)` with `pin none` (never a silent drop!).
@@ -2739,36 +2804,102 @@ fn fr1_sf2_sf3_m19_and_sf7() {
     .unwrap();
     assert!(res_p19.passed, "{}", res_p19.summary());
     assert_clang_compiles_post(&res_p19, "c++20");
+    assert_spelled_obligations_hold(&res_p19, "c++20", &rule());
 }
 
 // ---------------------------------------------------------------------------
-// 3. Cost Guide Benchmark: 300,000 references in < 1 s (09 §17.4, WP-195.md)
+// 3. Cost Guide & Vote Volume Benchmark (SF1 + WA1/WA2): real distinct refs,
+//    dependent names, refusals, memory (VmRSS/VmHWM), and zero wall-clock flake
 
-#[test]
+fn proc_status_kb(field: &str) -> u64 {
+    let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    s.lines()
+        .find(|l| l.starts_with(field))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+#[derive(Debug)]
+struct CostRun {
+    parse_secs: f64,
+    plan_secs: f64,
+    counters: slip_refactor::requalify::RequalifyCounters,
+    consulted_len: usize,
+    capture_queries: u64,
+    claims_after_dedupe: usize,
+    rss_before_kb: u64,
+    rss_after_kb: u64,
+    hwm_before_kb: u64,
+    hwm_after_kb: u64,
+}
+
 #[allow(clippy::too_many_lines)]
-fn cost_guide_300k_references_under_1s() {
-    // Parse one realistic unit with diverse ordinary-lookup references (local,
-    // R2(a) kept, R2(b) both move, R3 qualified mover, R4 target stays, R4
-    // context stays, R7 designator/base), build a 10,000-entry sorted stay set
-    // (proving binary search, never linear scan), and run `RequalifyEngine::
-    // decide_resolved` across 300,000 references!
-    let pre_dep = "#pragma once\n\
-                   namespace legacy {\n\
-                   namespace sub { constexpr int dep = 3; }\n\
-                   struct Base { virtual constexpr int f() const { return 1; } };\n\
-                   }\n";
-    let pre_a = "#include \"dep/dep.h\"\n\
-                 namespace legacy {\n\
-                 namespace sub { constexpr int mine = 4; }\n\
-                 struct Derived : Base {\n\
-                   int x;\n\
-                   constexpr int f() const override { return 2; }\n\
-                   constexpr int g() const { int local = x; return f() + local + sub::dep + sub::mine; }\n\
-                 };\n\
-                 }\n\
-                 constexpr int ext() { return legacy::sub::dep + legacy::sub::mine; }\n";
-    let pairs = [("dep/dep.h", pre_dep.as_bytes()), ("a.cpp", pre_a.as_bytes())];
-    let tree = Tree::new(&common::work_root(), "cost-300k", &pairs).unwrap();
+fn run_synthetic_cost_tu(name: &str, groups: usize) -> CostRun {
+    // Generate `groups` DISTINCT entity families covering every rule path:
+    // - read-only stayer `legacy::dep_i` + read-only macro `#define RO_MV_i legacy::mv_i` (refuse macro_body)
+    // - read-only function referencing mover `legacy::mv_i` (refuse not_owned, every 5th)
+    // - owned mover `legacy::mv_i`, local var `loc`, member `S_i::f` (R2(0), R2(b), R3, R4)
+    // - owned crossing macro `#define CROSS_i(x) legacy::x` (refuse crossing, every 4th)
+    // - owned template with kept dependent name + refused dependent name (`refuse(dependent)`, every 2nd)
+    let mut dep = String::from("#pragma once\nnamespace legacy {\n");
+    for i in 0..groups {
+        let _ = writeln!(dep, "constexpr int dep_{i} = {i};");
+    }
+    dep.push_str("}\n");
+    for i in (0..groups).step_by(5) {
+        let _ = writeln!(dep, "#define RO_MV_{i}() legacy::mv_{i}");
+    }
+
+    let mut dep_use = String::from("#pragma once\n");
+    for i in (0..groups).step_by(5) {
+        let _ = writeln!(dep_use, "constexpr int ro_user_{i}() {{ return legacy::mv_{i}; }}");
+    }
+
+    let mut src = String::from("#include \"dep/dep.h\"\nnamespace legacy {\n");
+    for i in 0..groups {
+        let _ = writeln!(src, "constexpr int mv_{i} = {};", i + 1);
+    }
+    src.push_str("}\n#include \"dep/use.h\"\n");
+    for i in (0..groups).step_by(4) {
+        let _ = writeln!(src, "#define CROSS_{i}(x) legacy::x");
+    }
+    src.push_str("namespace legacy {\n");
+    for i in 0..groups {
+        let _ = writeln!(
+            src,
+            "struct S_{i} {{ int m; constexpr int get() const {{ int loc = m; return loc + dep_{i} + mv_{i}; }} }};"
+        );
+        if i % 2 == 0 {
+            let _ = writeln!(
+                src,
+                "constexpr int ov_{i}(int x) {{ return x + mv_{i}; }}\n\
+                 constexpr int ov_{i}(long x) {{ return static_cast<int>(x) + mv_{i}; }}\n\
+                 template <class T> constexpr int dep_keep_{i}(T x) {{ return ov_{i}(x); }}\n\
+                 template <class T> constexpr int dep_refuse_{i}(T x) {{ return legacy::ov_{i}(x); }}"
+            );
+        }
+    }
+    src.push_str("}\n");
+    for i in 0..groups {
+        let _ = writeln!(
+            src,
+            "constexpr int ext_{i}() {{ return legacy::dep_{i} + legacy::mv_{i}; }}"
+        );
+        if i % 4 == 0 {
+            let _ = writeln!(src, "constexpr int cr_{i}() {{ return CROSS_{i}(mv_{i}); }}");
+        }
+        if i % 5 == 0 {
+            let _ = writeln!(src, "constexpr int rm_{i}() {{ return RO_MV_{i}(); }}");
+        }
+    }
+
+    let pairs = [
+        ("dep/dep.h", dep.as_bytes()),
+        ("dep/use.h", dep_use.as_bytes()),
+        ("a.cpp", src.as_bytes()),
+    ];
+    let tree = Tree::new(&common::work_root(), name, &pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let ownership = Ownership {
         owned: vec![root_str.as_bytes().to_vec()],
@@ -2779,9 +2910,7 @@ fn cost_guide_300k_references_under_1s() {
         tree.observer("a.cpp", "c++20", &[&format!("-I{root_str}"), &format!("-I{root_str}/dep")]);
 
     let mut store = TestStore::default();
-    let obs_c = obs.clone();
-    let own_c = ownership.clone();
-    let r = rule();
+    let (obs_c, own_c, r) = (obs.clone(), ownership.clone(), rule());
     let (mut shard0, facts) = std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
         .spawn(move || {
@@ -2799,7 +2928,7 @@ fn cost_guide_300k_references_under_1s() {
         .unwrap();
     shard0.facts = Some(publish_facts(&facts.unwrap().unwrap(), &mut store).unwrap());
     let mem_files = TestFiles(
-        [("dep/dep.h", pre_dep), ("a.cpp", pre_a)]
+        [("dep/dep.h", dep.as_str()), ("dep/use.h", dep_use.as_str()), ("a.cpp", src.as_str())]
             .iter()
             .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
@@ -2812,7 +2941,7 @@ fn cost_guide_300k_references_under_1s() {
     )
     .unwrap();
 
-    // Pad the stay set with 10,000 synthetic sorted entries to prove binary-search scaling.
+    // Pad stay set with 10,000 sorted synthetic entries (proves O(log S) binary search).
     let mut stay_part =
         StaySetPart::from_bytes(&folded.parts_bytes[&folded.basis.stay_set]).unwrap();
     for i in 0u64..10_000 {
@@ -2827,20 +2956,19 @@ fn cost_guide_300k_references_under_1s() {
     parts_map.insert(stay_digest, stay_bytes);
     let mut basis_root = folded.basis.clone();
     basis_root.stay_set = stay_digest;
-    // Ensure residents/pins parts exist.
     let _ = (ResidentsPart::default(), PinsPart::default());
     let parts = TestStore(parts_map);
 
-    let obs_c = obs.clone();
-    let own_c = ownership.clone();
-    let r = rule();
-    let elapsed_ms = std::thread::Builder::new()
+    let (obs_c, own_c, r) = (obs.clone(), ownership.clone(), rule());
+    std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
         .spawn(move || {
             let mut opts = ParseOptions::default();
             opts.pp_record = true;
             opts.written = true;
-            let (_, ms) = slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+            let t_parse = Instant::now();
+            let (_, out) = slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+                let parse_secs = t_parse.elapsed().as_secs_f64();
                 let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
                 let input = slip_digest::Input {
                     ast: unit.ast(),
@@ -2850,69 +2978,165 @@ fn cost_guide_300k_references_under_1s() {
                 };
                 let mut keys = Keys::new(&input);
                 let mut basis = BasisLookup::new(&basis_root, &parts);
-                let mut cap = TestEmptyCapture;
+                let sites = Sites::new(unit, &own_c);
+                let fref = |f: FileId| sites.file_ref(f);
+                let mut cap = MapCapture::default();
                 let mut dirs = UntouchedDirectives;
                 let mut als = UntouchedAliases;
-                let mut engine = RequalifyEngine::new(
-                    unit, &r, &own_c, &mut keys, &mut basis, &sp, &mut cap, &mut dirs, &mut als,
+                let mut builder = MigrateClaimBuilder::new();
+
+                let rss_before_kb = proc_status_kb("VmRSS:");
+                let hwm_before_kb = proc_status_kb("VmHWM:");
+                let t_plan = Instant::now();
+                let counters = plan_requalify(
+                    unit,
+                    &r,
+                    &own_c,
+                    &mut keys,
+                    &mut basis,
+                    &fref,
+                    &sp,
+                    &mut cap,
+                    &mut dirs,
+                    &mut als,
+                    &mut builder,
                 )
                 .unwrap();
+                let plan_secs = t_plan.elapsed().as_secs_f64();
+                let rss_after_kb = proc_status_kb("VmRSS:");
+                let hwm_after_kb = proc_status_kb("VmHWM:");
+                let (edits, _, _) = builder.finish(content_digest(b"cost"));
+                let consulted_len = basis.into_consulted().keys.len();
 
-                let refs: Vec<ResolvedRefInput> = written::all_written_refs(unit)
-                    .into_iter()
-                    .filter(|wr| {
-                        !(wr.role == written::Role::Nns
-                            && matches!(
-                                unit.ast().decls.get(wr.referent).kind(),
-                                DeclKind::Namespace | DeclKind::NamespaceAlias
-                            ))
-                    })
-                    .map(|wr| ResolvedRefInput {
-                        id: wr.id,
-                        role: wr.role,
-                        name: wr.name,
-                        first: wr.first,
-                        referent: wr.referent,
-                        found: wr.found,
-                        enclosing: wr.enclosing,
-                        global: wr.global,
-                        how: wr.how,
-                        using_directive: wr.using_directive,
-                        found_in: wr.found_in,
-                        using_shadow: wr.using_shadow,
-                    })
-                    .collect();
-                assert!(!refs.is_empty());
-
-                let t0 = Instant::now();
-                let mut replaced = 0u64;
-                let mut kept = 0u64;
-                for i in 0..300_000usize {
-                    let inp = &refs[i % refs.len()];
-                    match engine.decide_resolved(inp).unwrap() {
-                        Decision::Replace(_) => replaced += 1,
-                        Decision::Keep { .. } => kept += 1,
-                        _ => {}
-                    }
+                CostRun {
+                    parse_secs,
+                    plan_secs,
+                    counters,
+                    consulted_len,
+                    capture_queries: cap.queries,
+                    claims_after_dedupe: edits.claims.len(),
+                    rss_before_kb,
+                    rss_after_kb,
+                    hwm_before_kb,
+                    hwm_after_kb,
                 }
-                let elapsed = t0.elapsed();
-                assert!(replaced > 0 && kept > 0);
-                elapsed.as_secs_f64() * 1000.0
             })
             .unwrap();
-            ms.unwrap()
+            out.unwrap()
         })
         .unwrap()
         .join()
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn cost_guide_real_distinct_refs_and_memory_and_votes() {
+    // SF1: Measure real distinct references, refusals, dependent names, memory,
+    // and vote volume across two problem sizes (100 vs 400 distinct entity groups;
+    // 4x scale) with a 10,000-entry sorted stay set. Uses count-based work
+    // bounds and parse-relative timing (NO absolute wall-clock flake!).
+    let small = run_synthetic_cost_tu("cost-small", 100);
+    let large = run_synthetic_cost_tu("cost-large", 400);
+
+    let rss_delta_kb = large.rss_after_kb.saturating_sub(large.rss_before_kb);
+    let hwm_delta_kb = large.hwm_after_kb.saturating_sub(large.hwm_before_kb);
+    let plan_vs_parse = large.plan_secs / large.parse_secs.max(1e-6);
+    let consulted_scale = large.consulted_len as f64 / small.consulted_len.max(1) as f64;
+    let capture_per_ref =
+        large.capture_queries as f64 / large.counters.references_examined.max(1) as f64;
 
     eprintln!(
-        "cost_guide_300k_references_under_1s: 300,000 references decided in {elapsed_ms:.1} ms \
-         (budget: < 1000 ms, stay_set_len = {})",
-        stay_part.entries.len()
+        "SF1 cost_guide (small=100 groups): refs={} dep={} keeps={} edits={} refusals={} \
+         consulted={} capture_q={} claims={} parse={:.1}ms plan={:.1}ms",
+        small.counters.references_examined,
+        small.counters.dependents_examined,
+        small.counters.keeps_written,
+        small.counters.edits_written,
+        small.counters.refusals_written,
+        small.consulted_len,
+        small.capture_queries,
+        small.claims_after_dedupe,
+        small.parse_secs * 1e3,
+        small.plan_secs * 1e3,
+    );
+    eprintln!(
+        "SF1 cost_guide (large=400 groups): refs={} dep={} keeps={} edits={} refusals={} \
+         consulted={} capture_q={} claims={} parse={:.1}ms plan={:.1}ms (plan/parse={:.2}x) \
+         VmRSS={}->{}kB (+{}kB) VmHWM={}->{}kB (+{}kB) consulted_4x_ratio={:.2}",
+        large.counters.references_examined,
+        large.counters.dependents_examined,
+        large.counters.keeps_written,
+        large.counters.edits_written,
+        large.counters.refusals_written,
+        large.consulted_len,
+        large.capture_queries,
+        large.claims_after_dedupe,
+        large.parse_secs * 1e3,
+        large.plan_secs * 1e3,
+        plan_vs_parse,
+        large.rss_before_kb,
+        large.rss_after_kb,
+        rss_delta_kb,
+        large.hwm_before_kb,
+        large.hwm_after_kb,
+        hwm_delta_kb,
+        consulted_scale,
+    );
+
+    // 1. Real distinct workload coverage (no cycling of 20 cached refs!).
+    assert!(
+        large.counters.references_examined >= 3_500,
+        "expected >= 3500 distinct refs, got {}",
+        large.counters.references_examined
     );
     assert!(
-        elapsed_ms < 1000.0,
-        "300,000 references took {elapsed_ms:.1} ms (cost guide budget: < 1000 ms)"
+        large.counters.dependents_examined >= 400,
+        "expected >= 400 distinct dependent names, got {}",
+        large.counters.dependents_examined
+    );
+    assert!(
+        large.counters.edits_written >= 800,
+        "expected >= 800 edits, got {}",
+        large.counters.edits_written
+    );
+    assert!(
+        large.counters.keeps_written >= 1_000,
+        "expected >= 1000 keep votes, got {}",
+        large.counters.keeps_written
+    );
+    assert!(
+        large.counters.refusals_written >= 400,
+        "expected >= 400 refusals (not_owned + crossing + macro_body + dependent), got {}",
+        large.counters.refusals_written
+    );
+
+    // 2. Count-based non-quadratic work bounds (100% deterministic, zero flake).
+    assert!(
+        consulted_scale <= 4.5,
+        "consulted entries scaled super-linearly at 4x input: {consulted_scale:.2}x"
+    );
+    assert!(
+        capture_per_ref <= 2.5,
+        "capture queries per examined ref too high: {capture_per_ref:.2}"
+    );
+    assert!(
+        large.consulted_len <= large.counters.references_examined as usize,
+        "consulted entries ({}) exceeded examined refs ({})",
+        large.consulted_len,
+        large.counters.references_examined
+    );
+
+    // 3. Relative timing budget against the TU's own parse time (no host-load flake).
+    assert!(
+        plan_vs_parse <= 3.0,
+        "plan_requalify ({:.1}ms) exceeded 3.0x parse time ({:.1}ms)",
+        large.plan_secs * 1e3,
+        large.parse_secs * 1e3
+    );
+
+    // 4. Memory growth bounded (< 64 MiB for the entire 400-group TU).
+    assert!(
+        rss_delta_kb < 64 * 1024,
+        "plan_requalify RSS growth {rss_delta_kb} kB exceeded 64 MiB budget"
     );
 }

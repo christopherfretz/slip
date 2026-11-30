@@ -528,7 +528,7 @@ fn move_m5_m6_complete_self_contained_cases() {
         "using namespace other;\n",
         "using other::x;\n",
         "namespace alias_other = other;\n",
-        "namespace { int hidden() { return x; } }\n",
+        "namespace { int hidden() { return other::x; } }\n",
         "extern \"C\" int c_fn() { return hidden(); }\n",
         "}\n",
         "namespace acme::a::b {\n",
@@ -547,7 +547,7 @@ fn move_m5_m6_complete_self_contained_cases() {
     )
     .unwrap();
     assert!(res.passed, "{}", res.summary());
-    assert_eq!(res.edit_set.as_ref().unwrap().edits.len(), 2);
+    assert_eq!(res.edit_set.as_ref().unwrap().edits.len(), 3);
 }
 
 #[test]

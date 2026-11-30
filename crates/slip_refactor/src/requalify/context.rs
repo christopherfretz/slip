@@ -646,8 +646,16 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             return Ok(false);
         }
 
-        let parent = self.unit.ast().decls.get(decl).ctx();
-        let in_moved = self.ctx_info(parent)?.moves;
+        let kind = self.unit.ast().decls.get(decl).kind();
+        let in_moved = if matches!(
+            kind,
+            DeclKind::NamespaceAlias | DeclKind::Using | DeclKind::UsingEnum
+        ) {
+            self.entity_info(decl)?.moves
+        } else {
+            let parent = self.unit.ast().decls.get(decl).ctx();
+            self.ctx_info(parent)?.moves
+        };
 
         // Collect target written ref ids for `decl`:
         // - `NamespaceAlias` and `Using` claim their target refs via `enclosed_by(decl)`.
@@ -750,11 +758,9 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
                 alias_decls.push(e);
             }
             for alias_decl in alias_decls {
-                // If an alias itself lives inside a moving context while `decl`
-                // accesses it from outside (or via a qualifier), its enclosing
-                // namespace moved, so fail closed.
-                let alias_parent = self.unit.ast().decls.get(alias_decl).ctx();
-                let alias_in_moved = self.ctx_info(alias_parent)?.moves;
+                // If an alias itself moves while `decl` accesses it from outside
+                // (or via a qualifier), its enclosing namespace moved, so fail closed.
+                let alias_in_moved = self.entity_info(alias_decl)?.moves;
                 if alias_in_moved && (!in_moved || !comps.is_empty()) {
                     return Ok(false);
                 }

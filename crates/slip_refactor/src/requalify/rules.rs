@@ -1107,6 +1107,14 @@ fn parent_namespace_post_path<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     decl: DeclId,
 ) -> Result<Vec<Vec<u8>>, String> {
+    let kind = ctx.ast().decls.get(decl).kind();
+    // Namespace aliases and using-declarations are units (WP-193 FR4 SF-D1):
+    // when staying inside a mixed block they remain in `from` rather than
+    // following the block's rename.
+    if matches!(kind, DeclKind::NamespaceAlias | DeclKind::Using | DeclKind::UsingEnum) {
+        let ent = ctx.entity_info(decl)?;
+        return Ok(canonical_visible_names(&ent.home_ns));
+    }
     let parent = ctx.ast().decls.get(decl).ctx();
     let Some(p) = parent else { return Ok(Vec::new()) };
     let Some(ns) = ctx.nearest_namespace(p) else { return Ok(Vec::new()) };

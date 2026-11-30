@@ -684,7 +684,8 @@ fn plan_observer_with(
                 let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
                 let sites = Sites::new(unit, &ownership);
                 let fref = |f: FileId| sites.file_ref(f);
-                plan_unit(unit, &r_p, &ownership, req_id, &basis, &parts, &fref, &sp)
+                let mut cap = common::migrate_driver::TestEmptyCapture;
+                plan_unit(unit, &r_p, &ownership, req_id, &basis, &parts, &fref, &sp, &mut cap)
             })
         })
         .unwrap()
@@ -1021,9 +1022,16 @@ fn probe_stay_on_a_macro_made_declaration() {
 
 #[test]
 fn probe_stay_on_a_friend_and_on_an_enumerator() {
+    // With WP-195 (SF2), `g(C{})` inside moving `k()` is `Lookup::Both` failing
+    // R2(b) (`g` stays, `k()` moves): round 1 refuses `unsupported_role` pinning
+    // `legacy::k()`, and round 2 converges cleanly with `k()` staying beside `g`.
     let a = "namespace legacy {\nstruct C { friend int g(C); };\ninline int g(C) { return 1; }\ninline int k() { return g(C{}); }\n}\n";
     let lp = probe("p-friend", &rule(), "stay legacy::g(legacy::C)\n", &[("a.cpp", a)], None);
-    assert_renamed_mixed("p-friend", &lp, "a.cpp", "namespace acme {\nstruct C");
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "p-friend: {:?}", lp.refusals);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(unsupported_role) a.cpp:4:25 pin legacy::k()".to_owned()])
+    );
     // An enumerator is not a unit; its enumeration is.
     let a = "namespace legacy {\nenum E { e0, e1 };\ninline int k() { return 2; }\n}\n";
     let lp = probe("p-enum", &rule(), "stay legacy::E\n", &[("a.cpp", a)], None);
@@ -1883,7 +1891,8 @@ fn wd2_renaming_the_opening_that_makes_the_root_inline_refuses() {
     let k = "#pragma once\nnamespace legacy {\ninline int b() { return 2; }\n}\n";
     let use_ = "#pragma once\ninline int u() { return b(); }\n";
     let m = "#include \"h.h\"\n#include \"k.h\"\n#include \"dep/use.h\"\n";
-    // Deviation 4's route: both openings refuse, each pins its own movers.
+    // Deviation 4's route: both openings refuse, each pins its own movers
+    // (with WP-195 R1 also refusing read-only `dep/use.h`'s call to moving `b()`).
     let files = [("h.h", h), ("k.h", k), ("dep/use.h", use_), ("a.cpp", m)];
     let lp = pin_loop("wd2-renamed-away", &rule(), "", &files, None);
     assert_refused_then_kept(
@@ -1892,6 +1901,7 @@ fn wd2_renaming_the_opening_that_makes_the_root_inline_refuses() {
         &[
             "refuse(inline_mismatch) h.h:2:1 pin legacy::a()",
             "refuse(inline_mismatch) k.h:2:1 pin legacy::b()",
+            "refuse(not_owned) dep/use.h:2:25 pin legacy::b()",
         ],
         &files,
         None,
@@ -1920,6 +1930,7 @@ fn wd2_renaming_the_opening_that_makes_the_root_inline_refuses() {
         &[
             "refuse(inline_mismatch) h.h:2:1 pin legacy::a()",
             "refuse(inline_mismatch) k.h:2:1 pin legacy::b()",
+            "refuse(not_owned) dep/use.h:2:25 pin legacy::b()",
         ],
         &files,
         None,
@@ -1934,6 +1945,7 @@ fn wd2_renaming_the_opening_that_makes_the_root_inline_refuses() {
         &[
             "refuse(inline_mismatch) a.cpp:1:1 pin legacy::a()",
             "refuse(inline_mismatch) a.cpp:4:1 pin legacy::b()",
+            "refuse(not_owned) dep/use.h:2:25 pin legacy::b()",
         ],
         &files,
         None,
@@ -2121,7 +2133,24 @@ fn wd4_readings_of_one_opening_share_its_close_brace_and_its_pins() {
 /// The fixtures whose run renders a refusal with `pin none`, each with the reason
 /// no stay set cures it (WD4's invariant). A `pin none` line absent from this
 /// table fails [`wd4_every_empty_pin_set_names_why_no_stay_cures_it`].
-const UNCURABLE: &[(&str, &str, &str)] = &[];
+///
+/// Until M4-R2 (R6a) lands, WP-195 FR1 SF2 fails closed on `Lookup::Adl` with
+/// `refuse(unsupported_role) ... pin none` (no stay set cures an unimplemented
+/// lookup route); M4-R2 removes these entries when R6a takes over `Lookup::Adl`.
+const UNCURABLE: &[(&str, &str, &str)] = &[
+    ("adl-home-is-associated-kept", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+    ("adl-hidden-friend-refused", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+    ("adl-hidden-friend-greedy-kept", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+    ("adl-greedy-in-home-refused", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+    ("friend-hidden-moves-with-class", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+    ("s5-hidden-friend-against-object-pins-class", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+    ("shape-s01-vector-targ-arrival", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+    ("shape-s02-hidden-friend-capture", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+    ("hazard-04-adl-staying-callee-moved-arg", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+    ("planted-swap-template", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+    ("planted-to-string-template", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+    ("planted-hash-value-template", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+];
 
 #[test]
 fn wd4_every_empty_pin_set_names_why_no_stay_cures_it() {
