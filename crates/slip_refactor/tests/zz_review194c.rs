@@ -769,3 +769,62 @@ fn zz_c_dbg_f1b() {
     dbg_run("dbg-f1b2-r0", V1S, &files2);
     dbg_run("dbg-f1b2-r1", "stay legacy::v1::s()\nstay legacy::v1::m()\n", &files2);
 }
+
+// ---------------------------------------------------------------------------
+// Q4/Q7: a mixed root with no mover anywhere (a hidden group).
+
+#[test]
+fn zz_c_q4_hidden_group_no_mover() {
+    let ps = vec![
+        // Nothing moves; a hidden group in a root whose nested opening is a plain
+        // reopening of an inline namespace.
+        p(
+            "h1-hidden-group-plain-reopening-of-inline-nothing-moves",
+            "stay legacy::v1::s()\nstay legacy::v1::t()\n",
+            vec![
+                ("a.h", "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int s() { return 1; }\n} }\n"),
+                ("b.h", "#pragma once\n#include \"a.h\"\nnamespace legacy {\n#if 0\nint hidden;\n#endif\nnamespace v1 {\ninline int t() { return 2; }\n} }\n"),
+                ("a.cpp", "#include \"b.h\"\n"),
+            ],
+            vec![("legacy::v1::s()", "s", None), ("legacy::v1::t()", "t", None)],
+            "",
+        ),
+        // The same reached by the cure loop (round 0 pins the mover m).
+        p(
+            "h2-hidden-group-plain-reopening-of-inline-cure",
+            V1S,
+            vec![
+                ("a.h", "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int s() { return 1; }\n} }\n"),
+                ("b.h", "#pragma once\n#include \"a.h\"\nnamespace legacy {\n#if 0\nint hidden;\n#endif\nnamespace v1 {\ninline int m() { return 2; }\n} }\n"),
+                ("a.cpp", "#include \"b.h\"\n"),
+            ],
+            vec![("legacy::v1::s()", "s", None), ("legacy::v1::m()", "m", None)],
+            "refuse(inline_reopening)",
+        ),
+        // A mover directly in the root, a plain reopening of the inline namespace
+        // holding a stayer, and a hidden group.
+        p(
+            "h3-hidden-group-root-mover-plain-reopening-stayer",
+            "stay legacy::v1::s()\nstay legacy::v1::t()\n",
+            vec![
+                ("a.h", "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int s() { return 1; }\n} }\n"),
+                ("b.h", "#pragma once\n#include \"a.h\"\nnamespace legacy {\n#if 0\nint hidden;\n#endif\ninline int x() { return 3; }\nnamespace v1 {\ninline int t() { return 2; }\n} }\n"),
+                ("a.cpp", "#include \"b.h\"\n"),
+            ],
+            vec![("legacy::v1::s()", "s", None), ("legacy::v1::t()", "t", None), ("legacy::x()", "x", None)],
+            "",
+        ),
+        // Control: the same hidden group, plain namespace (not inline), nothing moves.
+        p(
+            "h4-hidden-group-plain-nothing-moves",
+            "stay legacy::v1::t()\n",
+            vec![
+                ("b.h", "#pragma once\nnamespace legacy {\n#if 0\nint hidden;\n#endif\nnamespace v1 {\ninline int t() { return 2; }\n} }\n"),
+                ("a.cpp", "#include \"b.h\"\n"),
+            ],
+            vec![("legacy::v1::t()", "v1::t", None)],
+            "",
+        ),
+    ];
+    run_all(&ps);
+}
