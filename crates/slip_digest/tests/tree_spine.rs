@@ -4473,6 +4473,58 @@ fn fr4_locate_never_hides_a_change_outside_the_edit() {
             "a|,",
             true,
         ),
+        // Rule (b) on a pattern extent: a field of a local class in an
+        // instantiation carries its pattern's extent and is `PARTIAL`, so an
+        // edit of its name does not hole the whole declaration.
+        (
+            "inst-local-class-field",
+            "h",
+            1,
+            "template<class T> void h() { struct L { int m; }; }\ntemplate void h<int>();\n",
+            "template<class T> void h() { struct L { long m; }; }\ntemplate void h<int>();\n",
+            "m|;",
+            true,
+        ),
+        // An instantiated local declaration has no table extent (no link to
+        // its pattern), so neither it nor its `DeclStmt` has an extent (rule
+        // a): an edit of its written type does not hole the statement (it
+        // held the statement's first token only).
+        (
+            "inst-local-type",
+            "h",
+            1,
+            "template<class T> void h() { T x; (void)x; }\ntemplate void h<int>();\n",
+            "template<class T> void h() { static T x; (void)x; }\ntemplate void h<int>();\n",
+            "T| x",
+            false,
+        ),
+        (
+            "inst-local-name",
+            "h",
+            1,
+            "template<class T> void h() { T x; }\ntemplate void h<int>();\n",
+            "template<class T> void h() { T y; }\ntemplate void h<int>();\n",
+            "T| x",
+            false,
+        ),
+        (
+            "inst-local-static",
+            "h",
+            1,
+            "template<class T> void h() { T x; }\ntemplate void h<int>();\n",
+            "template<class T> void h() { static T x; }\ntemplate void h<int>();\n",
+            "T| x",
+            false,
+        ),
+        (
+            "inst-local-volatile",
+            "h",
+            1,
+            "template<class T> void h() { T x; }\ntemplate void h<int>();\n",
+            "template<class T> void h() { volatile T x; }\ntemplate void h<int>();\n",
+            "T| x",
+            false,
+        ),
     ];
     on_walk_stack(|| {
         let mut wrong = Vec::new();

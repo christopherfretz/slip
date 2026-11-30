@@ -3273,7 +3273,10 @@ Given a relative `ByteRange { offset, len }`:
      range equal to `n`'s extent is unaffected):
      - **(a)** a node whose extent would be a fallback (no `decl_extents`
        entry for the declaration or its pattern) has no extent, so it is
-       never a hole;
+       never a hole; nor has a declaration statement whose first
+       declaration has none (an instantiated local, which Kiln does not
+       link to its pattern: the statement's scanned extent would be its
+       first token);
      - **(b)** a range that falls in a part the tree does not hold — `n` is
        `PARTIAL` (§15.3) and `range` is strictly narrower than `n`'s extent,
        or empty — is `Unaligned` (an edit to the body of `A<3>::g`, whose

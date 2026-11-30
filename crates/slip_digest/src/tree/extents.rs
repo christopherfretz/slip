@@ -810,10 +810,18 @@ impl ExtentCtx<'_> {
             let ds = self.ast.lists.get(self.ast.stmts.decl_stmt_decls(st));
             if let Some(&raw_first) = ds.first()
                 && let Some(first_d) = DeclId::from_raw(raw_first)
-                && let Some(de) = self.ast.decl_extent(pattern_origin(self.ast, first_d))
-                && let Some(rel) = self.span_to_rel(de.full)
             {
-                return Some(rel);
+                if let Some(de) = self.ast.decl_extent(pattern_origin(self.ast, first_d))
+                    && let Some(rel) = self.span_to_rel(de.full)
+                {
+                    return Some(rel);
+                }
+                // No table extent for the declaration (an instantiated local
+                // with no link to its pattern): what the scan below finds is
+                // a fallback (the first token, or its children's fallbacks),
+                // and a hole over it would hide the rest of the statement
+                // (§15.5 rule a).
+                return None;
             }
         }
 
