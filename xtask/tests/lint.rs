@@ -851,7 +851,10 @@ fn s3_non_ascii_paths() {
     f.write("docs/cafe\u{301}.md", "x\n");
     let mut want = Vec::new();
     for (lint, why) in [
-        ("ascii-paths", "is not ASCII; a case-insensitive file system may fold it into another path"),
+        (
+            "ascii-paths",
+            "is not ASCII; a case-insensitive file system may fold it into another path",
+        ),
         (
             "case-collisions",
             "is not ASCII, so it may be one path with another on a case-insensitive file system",
@@ -1005,6 +1008,111 @@ fn s3_tool_guards() {
     let mut got = lint(&f);
     got.sort();
     assert_eq!(got, want);
+}
+
+// §3 `tool-guards`, the shapes re-check c's probe `tool_guard_shapes`
+// tried (WP-213 fix round 3, SF-C4; adopted): `if let Err(_) =` and `let
+// Ok(_) = … else` on a `--version` probe, an installed tool's path probed
+// in an `if` that returns, a program's start tested with `.is_err()` in an
+// `if` that returns (on one line or with `return` on the next), and the
+// variable's name spelled from adjacent literals. The lint is best-effort
+// (`docs/ci.md`): it reads these shapes, and the code the workspace has
+// that is not a guard passes (a `/proc` probe, a fallback `kill`, a status
+// kept in a `let`, a path kept in a `let` then given to `tools::missing`,
+// `SLIP_CI_JOBS`).
+#[test]
+fn s3_tool_guard_shapes() {
+    let f = Fixture::new("tool-guard-shapes");
+    f.write(
+        "crates/slip_cdb/tests/t.rs",
+        "fn a() { if let Err(_) = Command::new(\"clang++-19\").arg(\"--version\").output() { return; } }\n\
+         fn b() { let Ok(_) = Command::new(\"patch\").arg(\"--version\").output() else { return }; }\n\
+         fn c() { if !std::path::Path::new(\"/usr/include/c++/v1/utility\").is_file() { return; } }\n\
+         fn d() { if Command::new(\"python3\").arg(\"-V\").output().is_err() { return; } }\n\
+         fn g() { if std::env::vars().any(|(k, _)| k == concat!(\"SLIP\", \"_CI\")) { return; } }\n\
+         fn h() {\n\
+             if Command::new(\"python3\").arg(\"-V\").output().is_err() {\n\
+                 return;\n\
+             }\n\
+         }\n\
+         fn i() -> bool { if !Path::new(\"/proc/self\").exists() { return true; } false }\n\
+         fn j(pid: u32) {\n\
+             if quiet(Command::new(\"kill\").arg(\"-KILL\")).is_err() {\n\
+                 let _ = quiet(Command::new(\"sh\"));\n\
+             }\n\
+         }\n\
+         fn k() { let ok = Command::new(\"kill\").status().is_ok(); }\n\
+         fn l() { let libcxx = std::path::Path::new(\"/usr/include/c++/v1/utility\").is_file(); }\n\
+         fn m() -> bool { std::env::var_os(concat!(\"SLIP_C\", \"I_JOBS\")).is_some() }\n",
+    );
+    let at = |l: usize, why: &str| {
+        format!(
+            "crates/slip_cdb/tests/t.rs:{l}: tool-guards: {why}; a missing tool goes through \
+             `xtask/src/tools.rs` (`tools::require`, `tools::installed`, `tools::missing`)"
+        )
+    };
+    assert_eq!(
+        lint(&f),
+        [
+            at(1, "tests a `--version` probe in place"),
+            at(2, "tests a `--version` probe in place"),
+            at(3, "skips when an installed tool's path is absent"),
+            at(4, "skips when a program does not start"),
+            at(5, "spells `SLIP_CI` or `SLIP_REQUIRE_ALL` from pieces"),
+            at(7, "skips when a program does not start"),
+        ]
+    );
+}
+
+// §3 `tools-module` (WP-213 fix round 3, SF-C5; re-check c's probe
+// `tools_module_redirected`, adopted): a `mod tools` outside
+// `xtask/src/lib.rs` is `#[path]` to `xtask/src/tools.rs`, exactly, from
+// its file's directory. A redirect to another file, a path spelled
+// another way, a second attribute naming a path, an inline module and a
+// missing `#[path]` are reported; the exact form, with other attributes
+// and doc comments between, and `xtask/src/lib.rs`'s own passes.
+#[test]
+fn s3_tools_module() {
+    let f = Fixture::new("tools-module");
+    let ok = "/// The helper.\n#[allow(dead_code)]\n#[path = \"../../../../xtask/src/tools.rs\"]\n\
+              /// More.\npub mod tools;\n";
+    f.write("crates/slip_cdb/tests/common/mod.rs", ok);
+    f.write(
+        "crates/slip_cdb/tests/one.rs",
+        "#[path = \"../../../xtask/src/tools.rs\"]\nmod tools;\n",
+    );
+    f.write("xtask/src/lib.rs", "#![forbid(unsafe_code)]\npub mod tools;\n");
+    assert_eq!(lint(&f), Vec::<String>::new());
+    f.write("crates/slip_cdb/tests/common/mod.rs", "#[path = \"weak.rs\"]\npub mod tools;\n");
+    f.write(
+        "crates/slip_cdb/tests/one.rs",
+        "#[path = \"../../../xtask/src/../src/tools.rs\"]\nmod tools;\n\
+         fn x() {}\n\
+         #[cfg_attr(unix, path = \"weak.rs\")]\n\
+         #[path = \"../../../xtask/src/tools.rs\"]\n\
+         pub(crate) mod tools;\n\
+         fn y() {}\n\
+         mod tools { pub fn require() -> bool { false } }\n\
+         fn z() {}\n\
+         mod tools;\n",
+    );
+    f.write("crates/slip_cdb/src/lib.rs", "#![forbid(unsafe_code)]\nmod tools_more;\n");
+    let at = |p: &str, l: usize, want: &str| {
+        format!(
+            "{p}:{l}: tools-module: `mod tools` is not `xtask/src/tools.rs`: declare it \
+             `#[path = \"{want}xtask/src/tools.rs\"]` and nothing else names its path"
+        )
+    };
+    assert_eq!(
+        lint(&f),
+        [
+            at("crates/slip_cdb/tests/common/mod.rs", 2, "../../../../"),
+            at("crates/slip_cdb/tests/one.rs", 2, "../../../"),
+            at("crates/slip_cdb/tests/one.rs", 6, "../../../"),
+            at("crates/slip_cdb/tests/one.rs", 8, "../../../"),
+            at("crates/slip_cdb/tests/one.rs", 10, "../../../"),
+        ]
+    );
 }
 
 // §3 `member-steps` (WP-213 fix round 2, SF-B2; re-check b's probe

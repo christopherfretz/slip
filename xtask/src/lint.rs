@@ -46,6 +46,7 @@ pub const LINTS: &[&str] = &[
     "ci-env",
     "member-steps",
     "tool-guards",
+    "tools-module",
 ];
 
 /// One violation of one lint.
@@ -107,6 +108,7 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
         gate::ci_env(repo),
         crates::member_steps(repo),
         gate::tool_guards(repo),
+        gate::tools_module(repo),
     ];
     let mut all = Vec::new();
     for mut group in groups {

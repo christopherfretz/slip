@@ -238,7 +238,8 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `case-collisions` | No two tracked paths, or directories of them, are equal with ASCII case folded; a path that is not ASCII is reported. |
 | `ci-env` | No `.rs` file under `crates/` has the string `"CI"` or one starting `"GITHUB_"` or `"RUNNER_"` outside a `//` comment. |
 | `member-steps` | With `default-members` in the root `Cargo.toml`, every workspace member is one of them, in `KILN_LINKING`, or on `MEMBER_STEP_ALLOW` in `xtask/src/lint/crates.rs`. |
-| `tool-guards` | No `.rs` file under `crates/` or `xtask/`, outside `xtask/src/tools.rs` and its tests and the lint's own module and tests, names `"SLIP_CI"` or `"SLIP_REQUIRE_ALL"` by a string, reads either in place, looks a tool up with `which`, or tests a `--version` probe in place. |
+| `tool-guards` | No `.rs` file under `crates/` or `xtask/`, outside `xtask/src/tools.rs` and its tests and the lint's own module and tests, names `"SLIP_CI"` or `"SLIP_REQUIRE_ALL"` by a string or from pieces, reads either in place, looks a tool up with `which`, tests a `--version` probe in place, or skips when a program does not start or an installed tool's path is absent (best-effort; review is the backstop). |
+| `tools-module` | Every `mod tools` under `crates/` or `xtask/` but `xtask/src/lib.rs`'s is `#[path]` to `xtask/src/tools.rs`, spelled exactly. |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -426,10 +427,36 @@ in both places.
   `Command::new("which")`, `which::` or `command -v`; or has
   `"--version"` and its statement (to the line ending in `;`, `{` or
   `}`, at most ten lines) has `.is_ok()`, `.is_err()`, `.is_ok_and(`,
-  `.map_or(` or `.success()`. Message, at the line: ``<what>; a missing
-  tool goes through `xtask/src/tools.rs` (`tools::require`,
-  `tools::installed`, `tools::missing`)``. It reads the plain forms only;
-  a guard written another way is a review item.
+  `.map_or(` or `.success()`, or the line has `let Ok(` or `let Err(`
+  (`if let` included). A guard (the line has the word `if`, or the
+  statement has `else`, or the line has `let Ok(`/`let Err(`, and the
+  statement, or the line after a statement ending in `{`, has `return`)
+  is also reported when the line has `Command::new(` and the statement
+  has `.is_ok()`, `.is_err()`, `.is_ok_and(`, `.is_err_and(` or
+  `.map_or(`, or the `let` pattern (``skips when a program does not
+  start``); when the line has `Path::new("/`, `PathBuf::from("/` or
+  `metadata("/` with a path not under `/proc`, `/sys` or `/dev`, and the
+  statement has `.is_file()`, `.exists()`, `.is_dir()`, `try_exists(` or
+  `metadata(` (``skips when an installed tool's path is absent``). A line
+  without the string `"SLIP_CI"` or `"SLIP_REQUIRE_ALL"` whose adjacent
+  string literals join to exactly one of those names
+  (`concat!("SLIP", "_CI")`) is reported too (``spells `SLIP_CI` or
+  `SLIP_REQUIRE_ALL` from pieces``). Message, at the line: ``<what>; a
+  missing tool goes through `xtask/src/tools.rs` (`tools::require`,
+  `tools::installed`, `tools::missing`)``. The lint is best-effort: it
+  reads these forms only, a guard written another way is a review item,
+  and review is the backstop.
+- **`tools-module`.** A crate's tests reach the rule through `#[path]`;
+  a `mod tools` that names another file has another rule. Every `mod
+  tools` (`;` or `{`, any visibility) in a `.rs` file under `crates/` or
+  `xtask/`, outside the lint's module and tests, is reported unless it is
+  `xtask/src/lib.rs`'s own `mod tools;` with no attribute naming a path,
+  or it ends in `;` and the attributes directly above it (doc comments
+  between allowed) include exactly one that has `path`, and that one is
+  `#[path = "<../ once per directory of the file>xtask/src/tools.rs"]`,
+  spelled exactly so. Message, at the line: `` `mod tools` is not
+  `xtask/src/tools.rs`: declare it `#[path = "<want>"]` and nothing else
+  names its path``.
 
 ## 4. Work packages
 

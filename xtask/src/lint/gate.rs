@@ -122,8 +122,19 @@ pub fn ci_env(repo: &Repo) -> Vec<Violation> {
 /// `REQUIRE_ALL` outside a string; `tools::on(` too outside `xtask/src/`); looks a tool up
 /// with `which` or `command -v`; or tests a `--version` probe in place
 /// (`.is_ok()`, `.is_err()`, `.is_ok_and(`, `.map_or(`, `.success()` in
-/// the statement that passes `"--version"`). It reads the plain forms
-/// only: a guard written another way is a review item.
+/// the statement that passes `"--version"`). Fix round 3 (SF-C4) adds the
+/// shapes re-check c wrote, each as a guard (an `if`, or a `let Ok(`/`let
+/// Err(` with or without `else`, whose statement or next line returns): a
+/// `Command::new(` tested in place (`.is_ok()`, `.is_err()`,
+/// `.is_ok_and(`, `.is_err_and(`, `.map_or(`, or the `let` pattern); an
+/// absolute path outside `/proc`, `/sys` and `/dev` probed
+/// (`Path::new("/…")`, `PathBuf::from("/…")` or `metadata("/…")` with
+/// `.is_file()`, `.exists()`, `.is_dir()`, `try_exists(` or `metadata(`);
+/// and adjacent
+/// string literals on a line that spell `SLIP_CI` or `SLIP_REQUIRE_ALL`
+/// together (`concat!("SLIP", "_CI")`). It reads these forms only and is
+/// best-effort: a guard written another way is a review item, and review
+/// is the backstop (`docs/ci.md`).
 pub fn tool_guards(repo: &Repo) -> Vec<Violation> {
     const HELPER: &str = "xtask/src/tools.rs";
     let rust = |f: &&str| Path::new(f).extension().is_some_and(|e| e.eq_ignore_ascii_case("rs"));
@@ -152,6 +163,8 @@ pub fn tool_guards(repo: &Repo) -> Vec<Violation> {
                 say(
                     "names `SLIP_CI` or `SLIP_REQUIRE_ALL` by a string (the names are `tools::CI` and `tools::REQUIRE_ALL`)",
                 );
+            } else if spells_a_gate_variable(code) {
+                say("spells `SLIP_CI` or `SLIP_REQUIRE_ALL` from pieces");
             }
             let reads =
                 ["var_os(", "env::var(", "vars(", "vars_os("].iter().any(|r| code.contains(r))
@@ -168,21 +181,154 @@ pub fn tool_guards(repo: &Repo) -> Vec<Violation> {
             {
                 say("looks a tool up with `which`");
             }
-            if code.contains("\"--version\"") {
+            let version = code.contains("\"--version\"");
+            let spawns = code.contains("Command::new(");
+            // An absolute path outside the kernel's own trees (`/proc`,
+            // `/sys`, `/dev`), where a tool or its files are installed.
+            let probes_path =
+                ["Path::new(\"/", "PathBuf::from(\"/", "metadata(\"/"].iter().any(|p| {
+                    code.match_indices(p).any(|(at, _)| {
+                        let rest = &code[at + p.len()..];
+                        !["proc", "sys", "dev"].iter().any(|k| rest.starts_with(k))
+                    })
+                });
+            if version || spawns || probes_path {
                 let mut stmt = String::new();
-                for next in &lines[i..lines.len().min(i + 10)] {
+                let mut end = i;
+                for (k, next) in lines.iter().enumerate().take(lines.len().min(i + 10)).skip(i) {
                     stmt.push_str(next);
+                    end = k;
                     let t = next.trim_end();
                     if t.ends_with(';') || t.ends_with('{') || t.ends_with('}') {
                         break;
                     }
                 }
-                let tested = [".is_ok()", ".is_err()", ".is_ok_and(", ".map_or(", ".success()"]
-                    .iter()
-                    .any(|t| stmt.contains(t));
-                if tested {
+                let has = |marks: &[&str]| marks.iter().any(|m| stmt.contains(m));
+                let let_tested = code.contains("let Ok(") || code.contains("let Err(");
+                // A guard: an `if` or a `let … else` whose body returns (on
+                // the statement's lines or the line after its `{`).
+                let body_returns = stmt.contains("return")
+                    || (stmt.trim_end().ends_with('{')
+                        && lines
+                            .get(end + 1)
+                            .is_some_and(|l| l.trim_start().starts_with("return")));
+                let guard =
+                    (has_word(code, "if") || stmt.contains("else") || let_tested) && body_returns;
+                if version
+                    && (has(&[".is_ok()", ".is_err()", ".is_ok_and(", ".map_or(", ".success()"])
+                        || let_tested)
+                {
                     say("tests a `--version` probe in place");
+                } else if spawns
+                    && guard
+                    && (has(&[".is_ok()", ".is_err()", ".is_ok_and(", ".is_err_and(", ".map_or("])
+                        || let_tested)
+                {
+                    say("skips when a program does not start");
+                } else if probes_path
+                    && guard
+                    && has(&[".is_file()", ".exists()", ".is_dir()", "try_exists(", "metadata("])
+                {
+                    say("skips when an installed tool's path is absent");
                 }
+            }
+        }
+    }
+    out
+}
+
+/// Whether `code` has `word` as a whole word (outside strings).
+fn has_word(code: &str, word: &str) -> bool {
+    blank_strings(code).split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|t| t == word)
+}
+
+/// Whether adjacent string literals on `code` spell `SLIP_CI` or
+/// `SLIP_REQUIRE_ALL` together (`concat!("SLIP", "_CI")`).
+fn spells_a_gate_variable(code: &str) -> bool {
+    let strings = string_literals(code);
+    (0..strings.len()).any(|a| {
+        (a + 2..=strings.len()).any(|b| {
+            let joined: String = strings[a..b].concat();
+            joined == "SLIP_CI" || joined == "SLIP_REQUIRE_ALL"
+        })
+    })
+}
+
+/// The contents of each `"…"` string on `code` (a backslash escapes the
+/// next character, which is kept).
+fn string_literals(code: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current: Option<String> = None;
+    let mut escaped = false;
+    for c in code.chars() {
+        match current.as_mut() {
+            None if c == '"' => current = Some(String::new()),
+            None => {}
+            Some(_) if escaped => {
+                escaped = false;
+                if let Some(s) = current.as_mut() {
+                    s.push(c);
+                }
+            }
+            Some(_) if c == '\\' => escaped = true,
+            Some(_) if c == '"' => out.extend(current.take()),
+            Some(s) => s.push(c),
+        }
+    }
+    out
+}
+
+/// `tools-module` (WP-213 fix round 3, SF-C5): every `mod tools` under
+/// `crates/` or `xtask/` (but the lint's own module and tests) other than
+/// `xtask/src/lib.rs`'s is
+/// `#[path = "<../ to the root>xtask/src/tools.rs"]`, exactly, from the
+/// declaring file's directory; no other attribute above it names a path
+/// (`cfg_attr`), and it is not an inline `mod tools { … }`. A test that
+/// declared its own `tools` would skip by rules no gate file holds.
+pub fn tools_module(repo: &Repo) -> Vec<Violation> {
+    const HELPER: &str = "xtask/src/tools.rs";
+    let rust = |f: &&str| Path::new(f).extension().is_some_and(|e| e.eq_ignore_ascii_case("rs"));
+    // The lint's own module and tests hold `mod tools` in fixtures' text.
+    let scoped = |f: &&str| {
+        (f.starts_with("crates/") || f.starts_with("xtask/"))
+            && !f.starts_with("xtask/src/lint/")
+            && *f != "xtask/tests/lint.rs"
+    };
+    let mut out = Vec::new();
+    for path in repo.files().filter(rust).filter(scoped) {
+        let Some(text) = repo.read(path) else { continue };
+        let depth = path.matches('/').count();
+        let want = format!("#[path = \"{}{HELPER}\"]", "../".repeat(depth));
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            let code = line.split("//").next().unwrap_or(line).trim();
+            let Some(at) = code.find("mod tools") else { continue };
+            let (vis, rest) = (code[..at].trim(), code[at + "mod tools".len()..].trim_start());
+            if !(vis.is_empty() || vis.starts_with("pub"))
+                || !(rest.starts_with(';') || rest.starts_with('{'))
+            {
+                continue;
+            }
+            let mut attrs = Vec::new();
+            for above in lines[..i].iter().rev().map(|l| l.trim()) {
+                if above.starts_with("#[") || above.starts_with("#![") {
+                    attrs.push(above);
+                } else if !above.starts_with("///") {
+                    break;
+                }
+            }
+            let natural = path == "xtask/src/lib.rs"
+                && rest.starts_with(';')
+                && attrs.iter().all(|a| !a.contains("path"));
+            let pathed: Vec<&&str> = attrs.iter().filter(|a| a.contains("path")).collect();
+            let exact = pathed.len() == 1 && *pathed[0] == want && rest.starts_with(';');
+            if !(natural || exact) {
+                out.push(Violation::new(
+                    path,
+                    Some(i + 1),
+                    "tools-module",
+                    format!("`mod tools` is not `{HELPER}`: declare it `{want}` and nothing else names its path"),
+                ));
             }
         }
     }
