@@ -326,6 +326,10 @@ impl Walk<'_> {
             let (k, f) = self.key_abort_memo.get(&(e, view, self.depth))?;
             (*k, f, crate::walk::DEPTH_LIMIT)
         };
+        // For `depth_aborted_ns` the check never fails as far as is known
+        // (a namespace's key checks the namespaces around it, and none of
+        // their keys asks for a namespace inside), but it is one rule for
+        // every abort hit (`pure.rs`).
         if !self.pure_serves(f) {
             return None;
         }

@@ -120,6 +120,11 @@ impl Walk<'_> {
             self.op_refs += u64::from(t.refs);
             return Some(t);
         }
+        // The unit's own map: its entries were stored, and are served,
+        // while this unit is current, and every computation that puts an
+        // entity in progress takes the unit first (`take_unit`), so the
+        // sets are the same at both points and the check never fails. It
+        // is kept so that every abort hit passes one rule (`pure.rs`).
         if let Some((t, f)) = self.unit.abort_types.get(&at)
             && self.pure_serves(f)
         {
