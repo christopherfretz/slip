@@ -1257,8 +1257,10 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         no_builtin_names: _,
         dump_written_refs,
         decl_extents,
+        clause_extents,
         dump_decl_extents,
         pp_record,
+        pp_record_scope,
         dump_pp_record,
         host_call_test_handler,
         host_calls_visible,
@@ -1266,6 +1268,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         no_side_outputs,
         written_refs,
         dump_expr_extents,
+        dump_stmt_extents,
         dump_pp_record_source_order,
         working_directory,
         work_dir,
@@ -1400,6 +1403,13 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // Kiln 040bc36bf: static-initialization facts recorded for a tooling
         // client (`-fkiln-static-init-facts`, WP-3650).
         static_init_facts,
+        // Kiln fba458ceb: clause-extent table (`-fkiln-clause-extents`,
+        // WP-3703), statement-extent dump (`-fkiln-dump-stmt-extents`,
+        // WP-3702), and preprocessing-record scope (`-fkiln-pp-record=full` /
+        // `structure`, WP-3729).
+        clause_extents,
+        dump_stmt_extents,
+        pp_record_scope,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.

@@ -22,6 +22,13 @@
 # WP-3721); not read here (WP-191).
 # TemplateTables/explicit_inst_qualifiers: unsupported for WP-156 (Kiln
 # WP-3721); not read here (WP-191).
+# FriendForm/specs, FriendDeclSpecBits/0: function-friend decl-specifiers
+# follow from the target declaration (Kiln WP-3732); no valid pair changes
+# the form's copy alone.
+# OperLookups/by_stmt: unsupported for range-for follow-up after WP-191 FR4
+# (Kiln WP-3706).
+# TemplateTables/spec_written_args: unsupported for WP-156 / written-spelling
+# packages (Kiln WP-3766); not read here.
 AddrSpace/0
 ArgView/Null
 ArgView/Pack
@@ -91,9 +98,11 @@ ExprOperand/Profile
 ExprOperand/Profile.0
 FnSpec/0-immediate-escalating
 FpOptions/rounding_math
+FriendDeclSpecBits/0
 FriendForm/heads
 FriendForm/kind
 FriendForm/name
+FriendForm/specs
 FuncInfo/0-no-proto
 FuncInfo/0-regparm
 FuncInfo/0-sme
@@ -119,6 +128,7 @@ NonOdrUse/Discarded
 OffsetofNode/Field
 OffsetofNode/Index
 OffsetofNode/Index.position
+OperLookups/by_stmt
 ParamData/flags-static-array
 ProfileEntry/first_expr
 PtrBase/Absolute
@@ -169,6 +179,7 @@ TemplateName/Using.shadow
 TemplateName/Using.underlying
 TemplateTables/explicit_inst_qualifiers
 TemplateTables/pack_index_written
+TemplateTables/spec_written_args
 Thunk/method
 Thunk/ret
 Thunk/this

@@ -1363,6 +1363,7 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
     let FriendForm {
         kind,
         flags,
+        specs: _,
         name: _,
         name_loc: _,
         qualifier,
@@ -1419,6 +1420,7 @@ fn write_unresolved_friend_form(
     let FriendForm {
         kind,
         flags,
+        specs: _,
         name,
         name_loc: _,
         qualifier,

@@ -367,7 +367,7 @@ impl Walk<'_> {
             }
             TypeView::DependentBitInt { signed, width } => {
                 s.tag(type_view::DEPENDENT_BIT_INT).bool(signed);
-                crate::expr_dep::profile(self, s, width);
+                self.write_expr_operand(s, width);
             }
             TypeView::Pointer(x) => {
                 s.tag(type_view::POINTER);
