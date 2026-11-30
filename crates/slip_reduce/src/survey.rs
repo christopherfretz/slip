@@ -28,9 +28,7 @@ use slip_model::migrate::{
 use slip_model::{Shard, Status};
 
 use crate::Shards;
-use crate::capture::{
-    AdlWatchRecord, CaptureAndS5Handle, CaptureAndS5Rule, S5CollisionRecord,
-};
+use crate::capture::{AdlWatchRecord, CaptureAndS5Handle, CaptureAndS5Rule, S5CollisionRecord};
 use crate::fold::{EntityInfo, FoldContext, FoldOutput, FoldRule};
 
 /// JSON format identifier for `slip migrate survey --format json`.
@@ -180,12 +178,7 @@ impl SurveyCollector {
     pub fn new(handle: SurveyHandle) -> Self {
         let capture_handle = CaptureAndS5Handle::new();
         let capture_s5 = CaptureAndS5Rule::with_handle(capture_handle.clone());
-        SurveyCollector {
-            handle,
-            state: SurveySnapshot::default(),
-            capture_s5,
-            capture_handle,
-        }
+        SurveyCollector { handle, state: SurveySnapshot::default(), capture_s5, capture_handle }
     }
 
     fn ingest_root_entities(&mut self, file: &[u8], payload: &[u8]) -> Result<(), String> {
@@ -287,12 +280,7 @@ impl FoldRule for SurveyCollector {
         SURVEY_FACT_KINDS
     }
 
-    fn notice_blob(
-        &mut self,
-        blob_idx: u32,
-        file: &[u8],
-        multiplicity: u64,
-    ) -> Result<(), String> {
+    fn notice_blob(&mut self, blob_idx: u32, file: &[u8], multiplicity: u64) -> Result<(), String> {
         self.capture_s5.notice_blob(blob_idx, file, multiplicity)
     }
 
@@ -1613,21 +1601,24 @@ impl SurveyReport {
         } else {
             let _ = writeln!(s, "collisions: {}", self.collisions.len());
             for c in &self.collisions {
-                let mfiles =
-                    if c.mover_files.is_empty() { "-".to_owned() } else { c.mover_files.join(", ") };
+                let mfiles = if c.mover_files.is_empty() {
+                    "-".to_owned()
+                } else {
+                    c.mover_files.join(", ")
+                };
                 let dfiles =
                     if c.dest_files.is_empty() { "-".to_owned() } else { c.dest_files.join(", ") };
-                if c.unit != c.mover_decl {
-                    let _ = writeln!(
-                        s,
-                        "  {} ({}) collides with {} ({}) [unit {}]",
-                        c.mover_decl, mfiles, c.dest_decl, dfiles, c.unit
-                    );
-                } else {
+                if c.unit == c.mover_decl {
                     let _ = writeln!(
                         s,
                         "  {} ({}) collides with {} ({})",
                         c.mover_decl, mfiles, c.dest_decl, dfiles
+                    );
+                } else {
+                    let _ = writeln!(
+                        s,
+                        "  {} ({}) collides with {} ({}) [unit {}]",
+                        c.mover_decl, mfiles, c.dest_decl, dfiles, c.unit
                     );
                 }
             }

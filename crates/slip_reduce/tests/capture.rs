@@ -103,10 +103,7 @@ fn put_blob(blobs: &mut BTreeMap<Digest, Vec<u8>>, file: &[u8], mut rows: Vec<Fa
     id
 }
 
-fn load_file_part(
-    folded: &slip_reduce::fold::FoldOutput,
-    file: &[u8],
-) -> Option<FileBasisPart> {
+fn load_file_part(folded: &slip_reduce::fold::FoldOutput, file: &[u8]) -> Option<FileBasisPart> {
     let dig = folded.basis.file_part(file)?;
     let bytes = folded.parts_bytes.get(&dig)?;
     Some(FileBasisPart::from_bytes(bytes).unwrap())
@@ -209,7 +206,12 @@ fn opcapture_greedy_template() {
         &mut blobs,
         b"/proj/h.h",
         vec![
-            basic_ownership(k_mover, KeyKind::Function, "legacy::use_it()", vec![b"legacy".to_vec()]),
+            basic_ownership(
+                k_mover,
+                KeyKind::Function,
+                "legacy::use_it()",
+                vec![b"legacy".to_vec()],
+            ),
             basic_defined(vec![k_mover]),
             basic_members(k_mover, vec![b"legacy".to_vec()]),
             NamesFact {
@@ -271,11 +273,7 @@ fn opcapture_greedy_template() {
     );
 
     let shards = VecShards {
-        items: vec![(
-            d(1),
-            "/proj/a.cpp".to_owned(),
-            Some(make_shard(d(1), vec![b_h, b_acme])),
-        )],
+        items: vec![(d(1), "/proj/a.cpp".to_owned(), Some(make_shard(d(1), vec![b_h, b_acme])))],
     };
 
     let mut opts = FoldOptions::new(rule());
@@ -408,7 +406,12 @@ fn capture_merge_only_row() {
         &mut blobs,
         b"/proj/f.h",
         vec![
-            basic_ownership(k_mover, KeyKind::Function, "legacy::use_all()", vec![b"legacy".to_vec()]),
+            basic_ownership(
+                k_mover,
+                KeyKind::Function,
+                "legacy::use_all()",
+                vec![b"legacy".to_vec()],
+            ),
             basic_defined(vec![k_mover]),
             basic_members(k_mover, vec![b"legacy".to_vec()]),
             NamesFact {
@@ -475,11 +478,7 @@ fn capture_merge_only_row() {
     );
 
     let shards = VecShards {
-        items: vec![(
-            d(3),
-            "/proj/a.cpp".to_owned(),
-            Some(make_shard(d(3), vec![b_f, b_dest])),
-        )],
+        items: vec![(d(3), "/proj/a.cpp".to_owned(), Some(make_shard(d(3), vec![b_f, b_dest])))],
     };
 
     let mut opts = FoldOptions::new(rule());
@@ -507,6 +506,7 @@ fn capture_merge_only_row() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn s5_fixed_point_with_s7() {
     let mut blobs = BTreeMap::new();
     let k_primary = d(50);
@@ -525,7 +525,12 @@ fn s5_fixed_point_with_s7() {
         vec![
             OwnershipFact {
                 entities: vec![
-                    own_entry(k_primary, KeyKind::ClassTemplate, "legacy::Box", vec![b"legacy".to_vec()]),
+                    own_entry(
+                        k_primary,
+                        KeyKind::ClassTemplate,
+                        "legacy::Box",
+                        vec![b"legacy".to_vec()],
+                    ),
                     own_entry(
                         k_explicit_spec,
                         KeyKind::Class,
@@ -538,7 +543,12 @@ fn s5_fixed_point_with_s7() {
                         "legacy::Box<T*>",
                         vec![b"legacy".to_vec()],
                     ),
-                    own_entry(k_sibling, KeyKind::Class, "legacy::KeepMoving", vec![b"legacy".to_vec()]),
+                    own_entry(
+                        k_sibling,
+                        KeyKind::Class,
+                        "legacy::KeepMoving",
+                        vec![b"legacy".to_vec()],
+                    ),
                 ],
                 local: vec![],
             }
@@ -620,6 +630,7 @@ fn s5_fixed_point_with_s7() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn capture_observer_order_independent_and_observer_scoped() {
     let mut blobs = BTreeMap::new();
     let k_mover = d(60);
@@ -629,7 +640,12 @@ fn capture_observer_order_independent_and_observer_scoped() {
         &mut blobs,
         b"/proj/shared.h",
         vec![
-            basic_ownership(k_mover, KeyKind::Function, "legacy::fn_in_shared()", vec![b"legacy".to_vec()]),
+            basic_ownership(
+                k_mover,
+                KeyKind::Function,
+                "legacy::fn_in_shared()",
+                vec![b"legacy".to_vec()],
+            ),
             basic_defined(vec![k_mover]),
             basic_members(k_mover, vec![b"legacy".to_vec()]),
             NamesFact {
@@ -698,11 +714,8 @@ fn capture_observer_order_independent_and_observer_scoped() {
         ],
     );
 
-    let s1 = (
-        d(1),
-        "/proj/tu1.cpp".to_owned(),
-        Some(make_shard(d(1), vec![b_shared, b_obs1_acme])),
-    );
+    let s1 =
+        (d(1), "/proj/tu1.cpp".to_owned(), Some(make_shard(d(1), vec![b_shared, b_obs1_acme])));
     let s2 = (d(2), "/proj/tu2.cpp".to_owned(), Some(make_shard(d(2), vec![b_shared])));
     let s3 = (d(3), "/proj/tu3.cpp".to_owned(), Some(make_shard(d(3), vec![b_obs3_acme])));
 
@@ -718,7 +731,8 @@ fn capture_observer_order_independent_and_observer_scoped() {
 
     let mut opts_rev = FoldOptions::new(rule());
     opts_rev.rules.push(Box::new(CaptureAndS5Rule::new()));
-    let rev = fold(&VecShards { items: vec![s3, s2, s1] }, &blobs, &NoFiles, &mut opts_rev).unwrap();
+    let rev =
+        fold(&VecShards { items: vec![s3, s2, s1] }, &blobs, &NoFiles, &mut opts_rev).unwrap();
 
     assert_eq!(fwd.root_digest, rev.root_digest, "basis root digest must be order-independent");
 
@@ -764,7 +778,12 @@ fn capture_consulted_remaps_observer_when_pin_removes_arrival() {
         &mut blobs,
         b"/proj/legacy.h",
         vec![
-            basic_ownership(k_arriving, KeyKind::Function, "legacy::helper()", vec![b"legacy".to_vec()]),
+            basic_ownership(
+                k_arriving,
+                KeyKind::Function,
+                "legacy::helper()",
+                vec![b"legacy".to_vec()],
+            ),
             basic_defined(vec![k_arriving]),
             basic_members(k_arriving, vec![b"legacy".to_vec()]),
             S5DeclsFact {
@@ -833,6 +852,7 @@ fn capture_consulted_remaps_observer_when_pin_removes_arrival() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn survey_s5_collisions_and_adl_watch_list_populated() {
     let mut blobs = BTreeMap::new();
     let k_class = d(80);
@@ -849,7 +869,12 @@ fn survey_s5_collisions_and_adl_watch_list_populated() {
             OwnershipFact {
                 entities: vec![
                     own_entry(k_class, KeyKind::Class, "legacy::C", vec![b"legacy".to_vec()]),
-                    own_entry(k_fn_arr, KeyKind::Function, "legacy::swap(int)", vec![b"legacy".to_vec()]),
+                    own_entry(
+                        k_fn_arr,
+                        KeyKind::Function,
+                        "legacy::swap(int)",
+                        vec![b"legacy".to_vec()],
+                    ),
                 ],
                 local: vec![],
             }
@@ -946,8 +971,14 @@ fn survey_s5_collisions_and_adl_watch_list_populated() {
     let json = report.render_json().unwrap();
 
     // No pending M4-R1b / WP-196 placeholders left!
-    assert!(!text.contains("pending M4-R1b"), "text report must not contain pending M4-R1b:\n{text}");
-    assert!(!text.contains("pending WP-196"), "text report must not contain pending WP-196:\n{text}");
+    assert!(
+        !text.contains("pending M4-R1b"),
+        "text report must not contain pending M4-R1b:\n{text}"
+    );
+    assert!(
+        !text.contains("pending WP-196"),
+        "text report must not contain pending WP-196:\n{text}"
+    );
 
     // Section 2: S5 stay entry present for `legacy::C`.
     assert_eq!(report.stay_set.s5_list.as_deref(), Some(&["legacy::C".to_owned()][..]));
@@ -959,7 +990,9 @@ fn survey_s5_collisions_and_adl_watch_list_populated() {
     assert_eq!(report.collisions[0].unit, "legacy::C");
     assert_eq!(report.collisions[0].dest_decl, "acme::clash");
     assert!(
-        text.contains("legacy::clash(legacy::C) (a.cpp) collides with acme::clash (a.cpp) [unit legacy::C]"),
+        text.contains(
+            "legacy::clash(legacy::C) (a.cpp) collides with acme::clash (a.cpp) [unit legacy::C]"
+        ),
         "expected hidden friend collision in:\n{text}"
     );
 

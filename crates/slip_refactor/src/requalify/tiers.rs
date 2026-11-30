@@ -62,7 +62,7 @@ pub(crate) fn whole_name_span<L: BasisPartLoader>(
 
 /// Returns the spelled bytes slice of the final unqualified name token(s)
 /// (`name`), reading directly from the spelling buffer with zero allocation.
-pub(crate) fn written_unqual_slice<'a>(sm: &'a SourceManager, name: Span) -> Option<&'a [u8]> {
+pub(crate) fn written_unqual_slice(sm: &SourceManager, name: Span) -> Option<&[u8]> {
     let (file, lo, hi) = ranges::spelled_range(sm, name)?;
     sm.text(file).as_bytes().get(lo as usize..hi as usize)
 }

@@ -320,7 +320,8 @@ fn eval_unqualified<L: BasisPartLoader>(
     let Some(unqual_name) = written_unqual_bytes(ctx.sm(), input.name) else {
         return Ok(Decision::Skip);
     };
-    let text = build_from_root_spelling(capture, &ent.home_visible, false, &unqual_name, file_path)?;
+    let text =
+        build_from_root_spelling(capture, &ent.home_visible, false, &unqual_name, file_path)?;
 
     Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, false, arrival_pins, of_interest))
 }
@@ -546,6 +547,10 @@ fn matching_arrival_pins<L: BasisPartLoader>(
     Ok(map.into_iter().collect())
 }
 
+/// Outcome of checking the first identifier against `capture(F)`:
+/// `(is_captured, is_of_interest, arrival_pins)`.
+type FirstIdentCheck = (bool, bool, Vec<(Digest, String)>);
+
 /// Checks the first identifier of `W` against `capture(F)` (`09` §2, §6.2 R2,
 /// R5, R11). Returns `(is_captured, is_of_interest, arrival_pins)`.
 #[allow(clippy::too_many_arguments)]
@@ -557,7 +562,7 @@ fn check_first_identifier<L: BasisPartLoader>(
     file_path: Option<&[u8]>,
     ent: Option<&EntityInfo>,
     cinfo: &CtxInfo,
-) -> Result<(bool, bool, Vec<(Digest, String)>), String> {
+) -> Result<FirstIdentCheck, String> {
     if qual.global {
         // Leading `::` has no first identifier (`09` §2).
         return Ok((false, false, Vec::new()));
@@ -612,7 +617,7 @@ fn check_first_identifier<L: BasisPartLoader>(
 
 /// Checks R2(a): whether every namespace component in `qual` resolves post-image
 /// to the namespace on `home(E)`'s path (`expected_path`).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn qual_matches_post_image<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     directives: &mut dyn DirectiveSource,

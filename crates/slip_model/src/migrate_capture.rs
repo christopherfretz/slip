@@ -442,7 +442,10 @@ impl CapturePart {
     }
 
     pub fn entry(&self, ident: &[u8]) -> Option<&CaptureEntry> {
-        self.entries.binary_search_by(|e| e.ident.as_slice().cmp(ident)).ok().map(|i| &self.entries[i])
+        self.entries
+            .binary_search_by(|e| e.ident.as_slice().cmp(ident))
+            .ok()
+            .map(|i| &self.entries[i])
     }
 
     pub fn is_root_shadowed(&self, root_ident: &[u8]) -> bool {
@@ -493,7 +496,10 @@ impl CapturePart {
             let flags = d.u8()?;
             validate_capture_flags(flags).map_err(|msg| malformed(fl_at, msg))?;
             if i > 0 && entries[i - 1].ident >= ident {
-                return Err(malformed(at, "CapturePart entries are not strictly ascending by ident"));
+                return Err(malformed(
+                    at,
+                    "CapturePart entries are not strictly ascending by ident",
+                ));
             }
             entries.push(CaptureEntry { ident, flags });
         }
@@ -535,7 +541,10 @@ impl CapturePart {
                 movers.push(m);
             }
             if i > 0 && arrivals[i - 1].ident >= ident {
-                return Err(malformed(at, "CapturePart arrivals are not strictly ascending by ident"));
+                return Err(malformed(
+                    at,
+                    "CapturePart arrivals are not strictly ascending by ident",
+                ));
             }
             arrivals.push(ArrivalEntry { ident, movers });
         }
@@ -601,7 +610,10 @@ impl OpCapturePart {
     }
 
     pub fn entry(&self, name: &[u8]) -> Option<&OpCaptureEntry> {
-        self.entries.binary_search_by(|e| e.name.as_slice().cmp(name)).ok().map(|i| &self.entries[i])
+        self.entries
+            .binary_search_by(|e| e.name.as_slice().cmp(name))
+            .ok()
+            .map(|i| &self.entries[i])
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -641,12 +653,18 @@ impl OpCapturePart {
                 let p_at = d.offset();
                 let ns = decode_ns_path(&mut d)?;
                 if j > 0 && namespaces[j - 1] >= ns {
-                    return Err(malformed(p_at, "OpCaptureEntry namespaces are not strictly ascending"));
+                    return Err(malformed(
+                        p_at,
+                        "OpCaptureEntry namespaces are not strictly ascending",
+                    ));
                 }
                 namespaces.push(ns);
             }
             if i > 0 && entries[i - 1].name >= name {
-                return Err(malformed(at, "OpCapturePart entries are not strictly ascending by name"));
+                return Err(malformed(
+                    at,
+                    "OpCapturePart entries are not strictly ascending by name",
+                ));
             }
             entries.push(OpCaptureEntry { name, namespaces });
         }

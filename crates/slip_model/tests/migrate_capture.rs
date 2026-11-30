@@ -185,10 +185,7 @@ fn opcapture_and_opcapture_all_round_trip_and_guards() {
         entries: vec![
             OpCaptureEntry {
                 name: b"operator==".to_vec(),
-                namespaces: vec![
-                    vec![b"acme".to_vec()],
-                    vec![b"acme".to_vec(), b"sub".to_vec()],
-                ],
+                namespaces: vec![vec![b"acme".to_vec()], vec![b"acme".to_vec(), b"sub".to_vec()]],
             },
             OpCaptureEntry { name: b"swap".to_vec(), namespaces: vec![vec![b"acme".to_vec()]] },
         ],
@@ -209,11 +206,8 @@ fn opcapture_and_opcapture_all_round_trip_and_guards() {
     assert_eq!(OpCaptureAllPart::from_bytes(&r2.payload).unwrap(), opall);
 
     // Embedded in a FileBasisPart round-trips cleanly.
-    let fp = FileBasisPart {
-        file: b"/src/a.cpp".to_vec(),
-        blocks: vec![],
-        extensions: vec![r1, r2],
-    };
+    let fp =
+        FileBasisPart { file: b"/src/a.cpp".to_vec(), blocks: vec![], extensions: vec![r1, r2] };
     let bytes = fp.to_bytes();
     assert_eq!(FileBasisPart::from_bytes(&bytes).unwrap(), fp);
 

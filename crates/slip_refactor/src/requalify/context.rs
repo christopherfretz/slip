@@ -436,7 +436,12 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         Ok(info)
     }
 
-    fn compute_dest_chain_ns(&self, enclosing: Option<DeclId>, pre_ns: &[NsSegment], moves: bool) -> Vec<Vec<Vec<u8>>> {
+    fn compute_dest_chain_ns(
+        &self,
+        enclosing: Option<DeclId>,
+        pre_ns: &[NsSegment],
+        moves: bool,
+    ) -> Vec<Vec<Vec<u8>>> {
         if moves {
             return Vec::new();
         }
@@ -521,6 +526,7 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             .unwrap_or_else(|| format!("{key}"))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn compute_ctx_info(&mut self, enclosing: Option<DeclId>) -> Result<CtxInfo, String> {
         let Some(enc) = enclosing else {
             let dest_chain_ns = self.compute_dest_chain_ns(None, &[], false);

@@ -95,12 +95,8 @@ pub(super) fn collect(
     let mut ro_refs_by_file: PerFileReadOnlyRefs = BTreeMap::new();
     let mut gen_by_file: BTreeMap<Vec<u8>, PerFileGenerated> = BTreeMap::new();
     let mut s5_by_file: BTreeMap<Vec<u8>, PerFileS5Decls> = BTreeMap::new();
-    let common_prefix_len = rule
-        .from
-        .iter()
-        .zip(rule.to.iter())
-        .take_while(|(a, b)| a == b)
-        .count();
+    let common_prefix_len =
+        rule.from.iter().zip(rule.to.iter()).take_while(|(a, b)| a == b).count();
 
     // Ensure every rebuilt file read by this TU gets a `GeneratedFact` entry.
     for inp in unit.inputs() {
@@ -262,11 +258,9 @@ pub(super) fn collect(
                     && let Some((_, class)) = file_cache.loc_class(sm, node.loc())
                     && class != FileClass::ReadOnly
                 {
-                    let func_relocated_key = matches!(
-                        key_obj.kind,
-                        KeyKind::Function | KeyKind::FunctionTemplate
-                    )
-                    .then(|| relocated_func_key(&key_obj, &ns_path, rule));
+                    let func_relocated_key =
+                        matches!(key_obj.kind, KeyKind::Function | KeyKind::FunctionTemplate)
+                            .then(|| relocated_func_key(&key_obj, &ns_path, rule));
                     let s5_bucket = s5_by_file.entry(file).or_default();
                     s5_bucket
                         .movers
@@ -274,7 +268,7 @@ pub(super) fn collect(
                         .and_modify(|cur| {
                             cur.is_hidden_friend &= is_hidden_friend;
                             if name < cur.name {
-                                cur.name = name.clone();
+                                cur.name.clone_from(&name);
                             }
                         })
                         .or_insert(S5MoverDecl {
@@ -797,13 +791,8 @@ fn relocated_func_key(pre_key: &Key, ns_path: &[Vec<u8>], rule: &MigrateRule) ->
     }
     let post_ns = relocate_ns_path(ns_path, rule);
     let post_parent = namespace_path_parent(&post_ns);
-    Key {
-        kind: pre_key.kind,
-        parent: post_parent,
-        name: pre_key.name.clone(),
-        disc: pre_key.disc,
-    }
-    .id()
+    Key { kind: pre_key.kind, parent: post_parent, name: pre_key.name.clone(), disc: pre_key.disc }
+        .id()
 }
 
 fn relocate_ns_path(ns_path: &[Vec<u8>], rule: &MigrateRule) -> Vec<Vec<u8>> {
@@ -819,11 +808,8 @@ fn relocate_ns_path(ns_path: &[Vec<u8>], rule: &MigrateRule) -> Vec<Vec<u8>> {
 fn namespace_path_parent(path: &[Vec<u8>]) -> Parent {
     let mut parent = Parent::Root;
     for comp in path {
-        let name = if comp == b"(anonymous)" {
-            Name::Anonymous
-        } else {
-            Name::Identifier(comp.clone())
-        };
+        let name =
+            if comp == b"(anonymous)" { Name::Anonymous } else { Name::Identifier(comp.clone()) };
         let k = Key { kind: KeyKind::Namespace, parent, name, disc: None };
         parent = Parent::Unit(k.id());
     }

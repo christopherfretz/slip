@@ -470,8 +470,9 @@ fn fold_and_plan_tree(
 
 impl FoldedTree {
     fn stay_by_name(&self) -> BTreeMap<String, Vec<StayReason>> {
-        let stay = StaySetPart::from_bytes(&self.fold_out.parts_bytes[&self.fold_out.basis.stay_set])
-            .unwrap();
+        let stay =
+            StaySetPart::from_bytes(&self.fold_out.parts_bytes[&self.fold_out.basis.stay_set])
+                .unwrap();
         let mut out = BTreeMap::new();
         for e in &stay.entries {
             let name = self.entity_names.get(&e.key).cloned().unwrap_or_else(|| e.key.to_string());
@@ -545,6 +546,18 @@ fn strip_wrap_lines(bytes: &[u8]) -> String {
 // 1. ALL 22 `INDEX.md` M4-R1b cases end-to-end!
 // ---------------------------------------------------------------------------
 
+fn walk_pre_dir(base: &Path, cur: &Path, out: &mut Vec<(String, String)>) {
+    for ent in std::fs::read_dir(cur).unwrap() {
+        let p = ent.unwrap().path();
+        if p.is_dir() {
+            walk_pre_dir(base, &p, out);
+        } else {
+            let rel = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
+            out.push((rel, std::fs::read_to_string(&p).unwrap()));
+        }
+    }
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn m4_r1b_all_index_cases() {
@@ -565,10 +578,8 @@ fn m4_r1b_all_index_cases() {
         let case_dir = dir.join(case);
         let res = run_case(&case_dir).unwrap();
         let test_txt = std::fs::read_to_string(case_dir.join("test.txt")).unwrap();
-        let std = test_txt
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("std:"))
-            .map_or("c++20", str::trim);
+        let std =
+            test_txt.lines().find_map(|l| l.trim().strip_prefix("std:")).map_or("c++20", str::trim);
 
         if S5_MIXED_WRAP_CASES.contains(&case.as_str()) {
             // Must be Accepted with exact non-wrap post-image equality (only M4-M1b wrap
@@ -589,24 +600,16 @@ fn m4_r1b_all_index_cases() {
             // Also verify the basis itself recorded StayReason::S5Collision AND BlockDisposition::Mixed!
             let pre_dir = case_dir.join("pre");
             let mut files_owned: Vec<(String, String)> = Vec::new();
-            fn walk_pre(base: &Path, cur: &Path, out: &mut Vec<(String, String)>) {
-                for ent in std::fs::read_dir(cur).unwrap() {
-                    let p = ent.unwrap().path();
-                    if p.is_dir() {
-                        walk_pre(base, &p, out);
-                    } else {
-                        let rel = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
-                        out.push((rel, std::fs::read_to_string(&p).unwrap()));
-                    }
-                }
-            }
-            walk_pre(&pre_dir, &pre_dir, &mut files_owned);
+            walk_pre_dir(&pre_dir, &pre_dir, &mut files_owned);
             files_owned.sort();
             let file_refs: Vec<(&str, &str)> =
                 files_owned.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
             let tus: Vec<&str> = files_owned
                 .iter()
-                .filter(|(k, _)| k.ends_with(".cpp") && !k.starts_with("dep/"))
+                .filter(|(k, _)| {
+                    Path::new(k).extension().is_some_and(|e| e.eq_ignore_ascii_case("cpp"))
+                        && !k.starts_with("dep/")
+                })
                 .map(|(k, _)| k.as_str())
                 .collect();
             let ft = fold_and_plan_tree(case, &rule(), "", &file_refs, &tus);
@@ -635,12 +638,8 @@ fn m4_r1b_all_index_cases() {
             res.passed,
             "M4-R1b case failed: {}\nactual:\n{}\nexpected:\n{}",
             res.summary(),
-            res.actual_post
-                .get("a.cpp")
-                .map_or("", |b| std::str::from_utf8(b).unwrap_or("")),
-            res.expected_post
-                .get("a.cpp")
-                .map_or("", |b| std::str::from_utf8(b).unwrap_or(""))
+            res.actual_post.get("a.cpp").map_or("", |b| std::str::from_utf8(b).unwrap_or("")),
+            res.expected_post.get("a.cpp").map_or("", |b| std::str::from_utf8(b).unwrap_or(""))
         );
         if res.expected_state != "refused" {
             assert_clang_compiles_post(&res, std);
@@ -650,7 +649,11 @@ fn m4_r1b_all_index_cases() {
     }
 
     assert_eq!(full_pass.len(), 15, "expected 15 full-pass M4-R1b cases: {full_pass:?}");
-    assert_eq!(mixed_verified.len(), 7, "expected 7 S5 mixed-wrap M4-R1b cases: {mixed_verified:?}");
+    assert_eq!(
+        mixed_verified.len(),
+        7,
+        "expected 7 S5 mixed-wrap M4-R1b cases: {mixed_verified:?}"
+    );
     eprintln!(
         "m4_r1b_all_index_cases: 15/15 non-wrap cases PASSED (byte-for-byte + clang++-19 + check_spellings); \
          7/7 S5 mixed-wrap cases verified (S5Collision + Mixed + exact non-wrap post-image); \
@@ -662,10 +665,13 @@ fn m4_r1b_all_index_cases() {
 /// stayer sits in its own `namespace legacy {}` block and each moving sibling
 /// sits in its own `namespace legacy {}` block — proving 100% `SetState::Accepted`,
 /// byte-for-byte post-image, `clang++-19 -std=c++20`, and `check_spellings`!
+type InlineCase =
+    (&'static str, Vec<(&'static str, &'static str)>, Vec<(&'static str, &'static str)>);
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn m4_r1b_s5_split_block_end_to_end_twins() {
-    let cases: Vec<(&str, Vec<(&str, &str)>, Vec<(&str, &str)>)> = vec![
+    let cases: Vec<InlineCase> = vec![
         // 1. s5-same-signature-pinned (split)
         (
             "s5-split-same-sig",
@@ -780,7 +786,10 @@ fn m4_r1b_s5_split_block_end_to_end_twins() {
         (
             "s5-split-new-root-used",
             vec![
-                ("dep/acme.h", "#pragma once\nnamespace acme {\nint clash(int x) { return x + 10; }\n}\n"),
+                (
+                    "dep/acme.h",
+                    "#pragma once\nnamespace acme {\nint clash(int x) { return x + 10; }\n}\n",
+                ),
                 (
                     "a.cpp",
                     "#include \"acme.h\"\n\n\
@@ -836,7 +845,8 @@ template <typename T> requires (sizeof(T) >= 4) T constrained(T x) { return x; }
 extern \"C\" int c_fn(int x) { return x; }
 }
 ";
-    let tree = Tree::new(&common::work_root(), "reloc-key-196", &[("a.cpp", src.as_bytes())]).unwrap();
+    let tree =
+        Tree::new(&common::work_root(), "reloc-key-196", &[("a.cpp", src.as_bytes())]).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let ownership = Ownership {
         owned: vec![root_str.as_bytes().to_vec()],
@@ -944,7 +954,10 @@ fn variant_v1_r5_multi_observer_and_unrelated_observer_isolation() {
             "unrelated.h",
             "#pragma once\nnamespace acme {\nint unrelated_clash() { return 200; }\n}\n",
         ),
-        ("tu_a.cpp", "#include \"clash.h\"\n#include \"shared.h\"\nint fa() { return legacy::use_both(); }\n"),
+        (
+            "tu_a.cpp",
+            "#include \"clash.h\"\n#include \"shared.h\"\nint fa() { return legacy::use_both(); }\n",
+        ),
         ("tu_b.cpp", "#include \"shared.h\"\nint fb() { return legacy::use_both(); }\n"),
         ("tu_c.cpp", "#include \"unrelated.h\"\nint fc() { return acme::unrelated_clash(); }\n"),
     ];
@@ -958,7 +971,10 @@ fn variant_v1_r5_multi_observer_and_unrelated_observer_isolation() {
              inline int use_both() { return ::clash() + unrelated_clash(); }\n\
              }\n",
         ),
-        ("tu_a.cpp", "#include \"clash.h\"\n#include \"shared.h\"\nint fa() { return acme::use_both(); }\n"),
+        (
+            "tu_a.cpp",
+            "#include \"clash.h\"\n#include \"shared.h\"\nint fa() { return acme::use_both(); }\n",
+        ),
         ("tu_b.cpp", "#include \"shared.h\"\nint fb() { return acme::use_both(); }\n"),
     ];
     let res =
@@ -994,10 +1010,10 @@ fn variant_v2_r5_merge_only_exempt_vs_non_exempt_and_closure() {
            int operator+(OpTag, OpTag) { return 6; }\n\
          }\n\
          namespace legacy {\n\
+           int test_global_detail() { return detail::g(); }\n\
            namespace detail { int f() { return 10; } }\n\
            namespace via { int k() { return 20; } }\n\
            int test_merge() { return detail::f(); }\n\
-           int test_global_detail() { return detail::g(); }\n\
            int test_via_closure() { return via::k(); }\n\
            int test_deep() { return deep_hit(); }\n\
          }\n\
@@ -1006,11 +1022,6 @@ fn variant_v2_r5_merge_only_exempt_vs_non_exempt_and_closure() {
                 + legacy::test_via_closure() + legacy::test_deep();\n\
          }\n",
     )];
-    // Notice:
-    // - `detail::f()` in `legacy` (referencing `legacy::detail::f`, merging ns) -> KEPT (`detail::f()`)!
-    // - `detail::g()` in `legacy` (referencing global `::detail::g`, NOT merging ns!) -> `::detail::g()`!
-    // - `via::k()` in `legacy` (`via` is via directive closure, NOT merge-only) -> `acme::via::k()`!
-    // - `deep_hit()` in `legacy` (`deep_hit` via inline v1 -> using namespace extra) -> `::deep_hit()`!
     let post = [(
         "a.cpp",
         "namespace detail { int g() { return 1; } }\n\
@@ -1028,67 +1039,6 @@ fn variant_v2_r5_merge_only_exempt_vs_non_exempt_and_closure() {
            int operator+(OpTag, OpTag) { return 6; }\n\
          }\n\
          namespace acme {\n\
-           namespace detail { int f() { return 10; } }\n\
-           namespace via { int k() { return 20; } }\n\
-           int test_merge() { return detail::f(); }\n\
-           int test_global_detail() { return ::detail::g(); }\n\
-           int test_via_closure() { return acme::via::k(); }\n\
-           int test_deep() { return ::deep_hit(); }\n\
-         }\n\
-         int main() {\n\
-           return acme::test_merge() + acme::test_global_detail()\n\
-                + acme::test_via_closure() + acme::test_deep();\n\
-         }\n",
-    )];
-    // Note: in `pre`, `detail::g()` inside `legacy` would look up `legacy::detail` first in C++!
-    // Wait: let's put `test_global_detail` in `legacy::sub`? No, inside `legacy`, `namespace detail`
-    // is already declared above `test_global_detail`, so write `test_global_detail` BEFORE `namespace detail`!
-    let pre_fixed = [(
-        "a.cpp",
-        "namespace detail { int g() { return 1; } }\n\
-         int deep_hit() { return 2; }\n\
-         namespace ext { namespace via { int q() { return 3; } } }\n\
-         namespace extra { int deep_hit() { return 4; } }\n\
-         namespace acme {\n\
-           namespace detail { int resident() { return 5; } }\n\
-           struct box { int v; };\n\
-           using namespace ext;\n\
-           inline namespace v1 {\n\
-             using namespace extra;\n\
-           }\n\
-           struct OpTag {};\n\
-           int operator+(OpTag, OpTag) { return 6; }\n\
-         }\n\
-         namespace legacy {\n\
-           int test_global_detail() { return detail::g(); }\n\
-           namespace detail { int f() { return 10; } }\n\
-           namespace via { int k() { return 20; } }\n\
-           int test_merge() { return detail::f(); }\n\
-           int test_via_closure() { return via::k(); }\n\
-           int test_deep() { return deep_hit(); }\n\
-         }\n\
-         int main() {\n\
-           return legacy::test_merge() + legacy::test_global_detail()\n\
-                + legacy::test_via_closure() + legacy::test_deep();\n\
-         }\n",
-    )];
-    let post_fixed = [(
-        "a.cpp",
-        "namespace detail { int g() { return 1; } }\n\
-         int deep_hit() { return 2; }\n\
-         namespace ext { namespace via { int q() { return 3; } } }\n\
-         namespace extra { int deep_hit() { return 4; } }\n\
-         namespace acme {\n\
-           namespace detail { int resident() { return 5; } }\n\
-           struct box { int v; };\n\
-           using namespace ext;\n\
-           inline namespace v1 {\n\
-             using namespace extra;\n\
-           }\n\
-           struct OpTag {};\n\
-           int operator+(OpTag, OpTag) { return 6; }\n\
-         }\n\
-         namespace acme {\n\
            int test_global_detail() { return ::detail::g(); }\n\
            namespace detail { int f() { return 10; } }\n\
            namespace via { int k() { return 20; } }\n\
@@ -1101,13 +1051,12 @@ fn variant_v2_r5_merge_only_exempt_vs_non_exempt_and_closure() {
                 + acme::test_via_closure() + acme::test_deep();\n\
          }\n",
     )];
-    let _ = (pre, post);
     let res = run_inline_case(
         "v2-r5-merge-only-and-closure",
         rule(),
         "",
-        &pre_fixed,
-        &post_fixed,
+        &pre,
+        &post,
         "verified",
         &[],
         None,
@@ -1121,13 +1070,13 @@ fn variant_v2_r5_merge_only_exempt_vs_non_exempt_and_closure() {
         String::from_utf8_lossy(&res.expected_post["a.cpp"])
     );
     assert_clang_compiles_post(&res, "c++20");
-    let ft = fold_and_plan_tree("v2-cap-check", &rule(), "", &pre_fixed, &["a.cpp"]);
-    assert_spelled_obligations_hold(&res, Some(&pre_fixed), &ft.residents(), "c++20", &rule());
+    let ft = fold_and_plan_tree("v2-cap-check", &rule(), "", &pre, &["a.cpp"]);
+    assert_spelled_obligations_hold(&res, Some(&pre), &ft.residents(), "c++20", &rule());
 
     // Verify `operator+` is NEVER in `capture(a.cpp)`.
     let cap = ft.capture("a.cpp").expect("capture(a.cpp)");
     assert!(cap.entry(b"operator+").is_none(), "operator+ must never appear in capture(F)");
-    assert!(cap.entry(b"detail").is_some_and(|e| e.is_merge_only()));
+    assert!(cap.entry(b"detail").is_some_and(slip_model::migrate::CaptureEntry::is_merge_only));
     assert!(cap.entry(b"via").is_some_and(|e| !e.is_merge_only()));
     assert!(cap.entry(b"deep_hit").is_some());
 }
@@ -1163,9 +1112,17 @@ fn variant_v3_r10_root_shadowed_variants() {
          }\n\
          int main() { return acme::use_unqual() + acme::use_qual(); }\n",
     )];
-    let res_a =
-        run_inline_case("v3a-r10-legacy-in-acme", rule(), "", &pre_a, &post_a, "verified", &[], None)
-            .unwrap();
+    let res_a = run_inline_case(
+        "v3a-r10-legacy-in-acme",
+        rule(),
+        "",
+        &pre_a,
+        &post_a,
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
     assert!(res_a.passed, "{}", res_a.summary());
     assert_clang_compiles_post(&res_a, "c++20");
     assert_spelled_obligations_hold(&res_a, Some(&pre_a), &[], "c++20", &rule());
@@ -1260,9 +1217,17 @@ fn variant_v4_r11_arrivals_owned_readonly_and_precision() {
                 + acme::helper() + acme::existing(1.0) + acme::other::sub_only();\n\
          }\n",
     )];
-    let res_a =
-        run_inline_case("v4a-r11-using-and-precision", rule(), "", &pre_a, &post_a, "verified", &[], None)
-            .unwrap();
+    let res_a = run_inline_case(
+        "v4a-r11-using-and-precision",
+        rule(),
+        "",
+        &pre_a,
+        &post_a,
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
     assert!(res_a.passed, "{}", res_a.summary());
     assert_clang_compiles_post(&res_a, "c++20");
     let ft_a = fold_and_plan_tree("v4a-res", &rule(), "", &pre_a, &["a.cpp"]);
@@ -1271,7 +1236,10 @@ fn variant_v4_r11_arrivals_owned_readonly_and_precision() {
     // 4b: Read-only arrival via `using namespace acme;` refuses with `not_owned` pinning `legacy::helper()`,
     // and pinning `legacy::helper()` via policy `stay legacy::helper()` cures it cleanly!
     let pre_b = [
-        ("dep/ro_using.h", "#pragma once\nint helper() { return 1; }\nnamespace acme {}\nusing namespace acme;\ninline int ro_call() { return helper(); }\n"),
+        (
+            "dep/ro_using.h",
+            "#pragma once\nint helper() { return 1; }\nnamespace acme {}\nusing namespace acme;\ninline int ro_call() { return helper(); }\n",
+        ),
         (
             "a.cpp",
             "#include \"ro_using.h\"\n\
@@ -1311,7 +1279,7 @@ fn variant_v4_r11_arrivals_owned_readonly_and_precision() {
 }
 
 /// Variant V5: S5 collision matrix & policy non-override:
-/// - Function vs namespace (`legacy::sub()` vs `namespace acme::sub {}`) -> S5Collision!
+/// - Function vs namespace (`legacy::sub()` vs `namespace acme::sub {}`) -> `S5Collision`!
 /// - Hidden friend vs same-signature function -> pins class (`S5Collision`);
 ///   hidden friend vs DIFFERENT-overload function -> does NOT pin class (moves!).
 /// - Unscoped enumerator `enum Color { Red }` vs `acme::Red` -> pins `Color` (`S5Collision`);
@@ -1418,10 +1386,7 @@ fn variant_v6_opcapture_and_counter_m4_r1b_capture_entries() {
 
     let opcap = ft.opcapture("a.cpp").expect("opcapture(a.cpp)");
     assert!(opcap.entry(b"operator==").is_some(), "greedy template in acme -> in opcapture");
-    assert!(
-        opcap.entry(b"operator<").is_none(),
-        "non-greedy template Box<T> -> NOT in opcapture"
-    );
+    assert!(opcap.entry(b"operator<").is_none(), "non-greedy template Box<T> -> NOT in opcapture");
     assert!(
         opcap.entry(b"operator!=").is_none(),
         "greedy template in unrelated acme::unrelated -> NOT in opcapture"
@@ -1445,7 +1410,7 @@ fn variant_v6_opcapture_and_counter_m4_r1b_capture_entries() {
     );
 }
 
-/// Variant V7: End-to-end Kiln -> extract_facts -> SurveyCollector verifying
+/// Variant V7: End-to-end Kiln -> `extract_facts` -> `SurveyCollector` verifying
 /// real S5 collisions (incl. hidden friend) and R11 ADL watch list in text & JSON!
 #[test]
 fn variant_v7_survey_end_to_end_s5_and_adl_watch_list() {

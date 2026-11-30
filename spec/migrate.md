@@ -1469,15 +1469,15 @@ The report prints 12 sections in fixed order and headings (`09` §11.1):
 | # | Heading | JSON key | Status in M4-S0 |
 |---|---|---|---|
 | 1 | `## 1. closure` | `closure` | complete (read-only users of movers + owned files entered only via read-only) |
-| 2 | `## 2. stay set` | `stay_set` | S1, S2, S3, S6, S7 complete; S4 prints `pending M4-R2`, S5 prints `pending WP-196` |
+| 2 | `## 2. stay set` | `stay_set` | S1, S2, S3, S5 (WP-196), S6, S7 complete; S4 prints `pending M4-R2` |
 | 3 | `## 3. declared, never defined` | `declared_never_defined` | complete (S2 functions/variables + unimplemented classes) |
-| 4 | `## 4. collisions` | `collisions` | `pending M4-R1b` |
+| 4 | `## 4. collisions` | `collisions` | complete (WP-196: both declarations, files, and owning unit for hidden friends) |
 | 5 | `## 5. macro audit` | `macro_audit` | complete (owned macros with vote status, crossing macros, read-only macros naming owned entities) |
 | 6 | `## 6. generated` | `generated` | complete (`fragment`, `requalify`, `opens_root` for `--rebuilt` files) |
 | 7 | `## 7. uncovered` | `uncovered` | complete (per-file intersection across observers, directory byte/range totals, raw-token affected identifiers, unread owned files on disk) |
 | 8 | `## 8. strings, RTTI, symbols` | `strings_rtti_symbols` | complete (`string_literal`, `typeid_name`, `pretty_function`, `symbol_lookup`) |
 | 9 | `## 9. operator bridges` | `operator_bridges` | complete (moving owned enums used with staying dependency operators + suggested `using` bridge) |
-| 10 | `## 10. ADL watch list` | `adl_watch_list` | `pending WP-196` |
+| 10 | `## 10. ADL watch list` | `adl_watch_list` | complete (WP-196: R11 arriving moving functions matching destination ADL call names) |
 | 11 | `## 11. census` | `census` | complete (WP-166 census summary + `m4.s0.*` totals) |
 | 12 | `## 12. estimate` | `estimate` | complete (per-directory and total movers, stayers, expected edits, expected refusals) |
 
@@ -1485,6 +1485,151 @@ The report prints 12 sections in fixed order and headings (`09` §11.1):
 `"from"`, `"to"`, `"basis"` (64-hex root digest), `"observers"`, and the 12 section
 keys above. Both text and JSON outputs are byte-for-byte deterministic across `-j 1`
 and `-j N`.
+
+## 12. Capture sets, operator capture sets, R5, R10, R11 and S5 (M4-R1b, WP-196)
+
+WP-196 uses fact/basis-row kinds `56..=59` (within its reserved block `56..=63`)
+and counter `m4.r1b.capture_entries`; no new shard/EDTS/BASI section or `Reason`
+code is added.
+
+### 12.1 Raw fact kind 56 — `s5_decls` (`FACT_KIND_S5_DECLS`)
+
+Emitted per file during round-0 raw fact extraction (`survey_names.rs`) without
+consulting the policy or stay set:
+
+```
+S5DeclsFact := movers:     list<S5MoverDecl>  strictly ascending by (key, unit, ident)
+               dest_names: list<S5DestName>   strictly ascending by (ns_path, ident, func_key, name)
+                                              at least one of movers/dest_names non-empty
+
+S5MoverDecl := key:                digest
+               unit:               digest         enclosing namespace-scope unit (owning class for hidden friends, enum for unscoped enumerators)
+               namespace_path:     list<bytes>    non-empty; components non-empty, no NUL
+               ident:              bytes          non-empty, no NUL
+               name:               str            non-empty qualified display name
+               func_relocated_key: opt<digest>    Some(K_post) for functions/function templates; None otherwise
+               is_hidden_friend:   bool
+
+S5DestName  := ns_path:  list<bytes>   non-empty; under --to
+               ident:    bytes         non-empty, no NUL
+               func_key: opt<digest>   pre-image KeyId for functions/function templates; None otherwise
+               name:     str           non-empty display name (for survey §4)
+```
+
+`movers` records ONLY namespace-level declarations under `--from` (direct
+namespace members, hidden friends whose semantic context is the namespace,
+unscoped enumerators, anonymous-union `IndirectField`s, and block-scope
+`extern`/function declarations; never class members, scoped enumerators, local
+types, template patterns, or template instantiations/specialisations).
+`func_relocated_key` relocates the function's `Key` parent from `namespace_path`
+to `rule(namespace_path)` (preserving `Parent::CLinkage` and the discriminator
+`disc`, which agrees with `slip_digest` post-image keys for every non-colliding
+parameter type under S5).
+
+### 12.2 Per-file basis extension rows (kinds 57–59)
+
+Stored inside `FileBasisPart::extensions` (`09` §3.3, §14.3 — sharded by file,
+never per-observer or global across unrelated observers). Omitted when empty.
+
+- **Kind 57 — `capture(F)` (`BASIS_KIND_CAPTURE`, `CapturePart`)**:
+  ```
+  CapturePart  := entries:        list<CaptureEntry>  strictly ascending by ident
+                  shadowed_roots: list<bytes>         strictly ascending; non-empty plain idents (R10)
+                  arrivals:       list<ArrivalEntry>  strictly ascending by ident (R11)
+                                                      at least one of the three lists non-empty
+  CaptureEntry := ident: bytes   plain C++ identifier (operator spellings rejected!)
+                  flags: u8      bit 0 HAS_NAMESPACE; bit 1 HAS_FUNCTION;
+                                 bit 2 HAS_GREEDY_TEMPLATE; bit 3 HAS_NON_FUNCTION;
+                                 bit 4 FROM_ARRIVAL; bit 5 FROM_SHADOW;
+                                 bit 6 MERGE_ONLY; bit 7 reserved zero
+  ArrivalEntry := ident:  bytes              plain C++ identifier
+                  movers: list<ArrivalMover> non-empty, strictly ascending by (unit, post_ns)
+  ArrivalMover := unit:    digest
+                  post_ns: list<bytes>       destination namespace path under --to
+  ```
+  Computed per owned file `F` as the union over **only the observers that read `F`**
+  of:
+  - **(c1)** identifiers written in moving contexts of `F` that are declared in the
+    new-chain closure (`rule(ns)` and every merged nested namespace prefix, walking
+    inline namespace children and `using namespace` directives);
+  - **(c2)** declaration kind flags (`HAS_NAMESPACE`, `HAS_FUNCTION`,
+    `HAS_GREEDY_TEMPLATE`, `HAS_NON_FUNCTION`) for R5 and M4-R2 R6a (ii);
+  - **(c3)** R11 arrivals (`FROM_ARRIVAL` + `arrivals` entries with arriving
+    mover units and post-image namespaces) for identifiers written in non-moving
+    destination-chain contexts of `F` (`DestChainWrite`);
+  - **(c4)** after a new directive (U1, M4-R4): **left empty in WP-196**;
+  - **(c5)** R10 shadowed roots (`FROM_SHADOW` + `shadowed_roots`) from
+    `ShadowsFact` and from any declaration (including namespaces) of `from[0]` or
+    `to[0]` in the new-chain closure of `F`.
+  - **`MERGE_ONLY`** (bit 6): set iff the identifier is declared in (c1) ONLY as a
+    direct non-inline namespace in a new-chain namespace (not a closure edge, not
+    any non-namespace kind, not a root name `from[0]`/`to[0]`, not an arrival, and
+    not a shadow).
+  - Operator spellings (`operator+`, `operator==`, `operator""_x`, etc.) are NEVER
+    stored in `CapturePart` (enforced by reader guard `is_plain_capture_ident`).
+
+- **Kind 58 — `opcapture(F)` (`BASIS_KIND_OPCAPTURE`, `OpCapturePart`)**:
+  ```
+  OpCapturePart  := entries: list<OpCaptureEntry>  non-empty, strictly ascending by name
+  OpCaptureEntry := name:       bytes              identifier or operator spelling
+                    namespaces: list<list<bytes>>  non-empty, strictly ascending destination ns paths
+  ```
+  Union over observers that read `F` of every greedy function template (at least
+  one parameter whose type is a bare template type parameter `T` / `const T&` /
+  `T&&`) declared in the closure of `F`'s moving new-chain namespaces or any
+  moving associated entity's post-image namespace (`09` §6.2 R6a (iii), R6b (ii)).
+
+- **Kind 59 — `opcapture_all(F)` (`BASIS_KIND_OPCAPTURE_ALL`, `OpCaptureAllPart`)**:
+  ```
+  OpCaptureAllPart := names: list<bytes>  non-empty, strictly ascending
+  ```
+  Union over observers that read `F` of every greedy function template declared in
+  **any** destination namespace under `--to` or in its closure (`09` §6.2 R6b
+  unknown-set interim).
+
+### 12.3 S5 (`CaptureAndS5Rule`)
+
+`slip_reduce::capture::CaptureAndS5Rule` implements `FoldRule`:
+- In `step_stay` (iterated to fixed point alongside S7 in `fold_from_summary`),
+  every moving candidate unit under `--from` is checked by every namespace-level
+  name it declares (including hidden friends on classes and unscoped enumerators
+  on enums):
+  - functions and function templates match destination functions/function
+    templates by relocated key (`func_relocated_key`), and match non-functions
+    and namespaces by name;
+  - non-functions match everything (functions, non-functions, namespaces) by name;
+  - namespaces merge and never collide with destination namespaces.
+- Colliding units receive `StayReason::S5Collision` (`collides`). Policy `moves`
+  never overrides S5 (`09` §4, §10). S7 propagates `S5Collision` across template
+  primaries, specialisations, deduction guides, friend-first ties, and block-scope
+  ties in the same fixed point.
+- Both declarations (with file paths and owning unit for hidden friends) feed
+  survey Section 4 (`collisions`); arriving moving functions whose unqualified
+  name matches a destination ADL call feed survey Section 10 (`ADL watch list`).
+
+### 12.4 Engine wiring (R5, R10, R11) and counter
+
+- `slip_refactor::requalify::BasisCaptureSource` lazily loads `BASIS_KIND_CAPTURE`
+  (57) from `FileBasisPart`s, verifies each part's BLAKE3 content digest, and
+  records `consult_file_ext_key(F, BASIS_KIND_CAPTURE)` for every positive and
+  negative lookup into shard section 41 (`consulted`), so pin rounds remap
+  observers whenever `capture(F)` changes.
+- `plan_unit` constructs `BasisCaptureSource` directly (no test double on any
+  product path) and emits shard counter `m4.r1b.capture_entries` (largest
+  single-file `CapturePart::entries.len()` observed by the unit).
+- **R5**: applies only when `ctx(p)` moves; `MergeOnly` exempts only a leading
+  qualifier component naming a nested merging namespace strictly under `--from`
+  (never global namespaces, never root `--from`, never classes or unqualified
+  names).
+- **R10**: whenever R3 or R4 writes a full-from-root path whose leading component
+  `X` is in `shadowed_roots` or captured (`Captured | MergeOnly`) in `F`, Slip
+  prepends `::`.
+- **R11**: in a non-moving context whose chain already contains `--to` (resident,
+  dependency code in `--to`, or code under `using namespace <to>;`), a non-global
+  reference found outside `--to` whose first identifier matches arriving movers on
+  that chain is respelled by R3/R4 in owned files (pinning those arriving movers)
+  and refused with `refuse(not_owned)` pinning those arriving movers in read-only
+  files.
 
 ## Tests
 
@@ -1499,10 +1644,19 @@ and `-j N`.
 - `crates/slip_model/tests/migrate_survey.rs` — round trips and per-field reader
   guards for all 13 WP-192 survey fact kinds (`16..=28`) plus forward
   extensibility (`7`, `29`).
+- `crates/slip_model/tests/migrate_capture.rs` — round trips and reader guards
+  for WP-196 kinds `56..=59` (`S5DeclsFact`, `CapturePart`, `OpCapturePart`,
+  `OpCaptureAllPart`), including operator-name rejection in `CapturePart` and
+  reserved flag-bit rejection.
 - `crates/slip_reduce/tests/fold.rs` — fold engine unit tests, fixed-point S7
   chains, pluggable `FoldRule` extensibility, `basis_stale` checks,
   consulted-entry negative-lookup remapping, and the 2,400-shard / 3,000-blob
   cost-guide benchmark plus lazy per-file part loading verification.
+- `crates/slip_reduce/tests/capture.rs` — WP-196 fold tests:
+  `opcapture_greedy_template`, `opcapture_all_any_destination_namespace`,
+  `capture_merge_only_row`, `s5_fixed_point_with_s7`, observer-order independence
+  and observer-scoping, consulted remapping on R11 pin change, and survey S5 /
+  collisions / ADL watch list output (text & JSON).
 - `crates/slip_reduce/tests/pins.rs` — multi-observer pin-set join in
   `reduce`, absorbing `pin none` in both observer orders, absent vs empty
   distinction, unselected-subject refusal/pin dropping, and EDTS 3 omission.
@@ -1524,6 +1678,12 @@ and `-j N`.
   check_spellings` trusted-base verification), `engine_every_lookup_consulted`,
   adversarial variant probes `V1`–`V12`, and the 300,000-reference cost-guide
   benchmark.
+- `crates/slip_refactor/tests/capture.rs` — WP-196 (M4-R1b) end-to-end suite:
+  all 22 `M4-R1b` `INDEX.md` cases (15 full byte-for-byte + `clang++-19` +
+  `check_spellings`; 7 S5 mixed-wrap cases verified for `S5Collision`, `Mixed`,
+  non-wrap equality, and split-block `clang++-19` + `check_spellings` twins),
+  `relocated_func_key` bit-for-bit verification against `Keys::with_rules`, and
+  adversarial variants `V1`–`V7`.
 - `crates/slip_refactor/tests/relocate_survey.rs` — raw-fact invariance across
   all 13 survey fact kinds (`16..=28`) under differing policies/stay sets and
   `survey_directive_table_one_pass` (`m4.s0.directive_table_passes == 1`).
@@ -1540,6 +1700,5 @@ and `-j N`.
 - When WP-150 stage 3's ownership join lands on `main`, `ownership` folding in
   `slip_reduce::fold` can consume the shared join helper directly without
   changing `FactBlob` or shard section 40.
-- S4 (ADL preservation) and S5 (destination collision detection) will plug into
-  `FoldRule` and add fact kinds `>= 6` in later M4 packages without altering
-  the formats specified here.
+- S4 (ADL preservation, M4-R2) and (c4) / U1–U4 (M4-R4) will plug into `FoldRule`
+  and `RequalifyEngine` without altering the formats specified here.

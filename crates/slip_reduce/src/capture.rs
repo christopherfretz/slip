@@ -115,6 +115,11 @@ struct S5MoverAcc {
 ///   R10 `shadowed_roots`, R11 `arrivals`),
 /// - per-file observer-scoped **`opcapture(F)`** and **`opcapture_all(F)`**,
 /// - survey **`collisions`** and **`ADL watch list`** data via [`CaptureAndS5Handle`].
+type NsPath = Vec<Vec<u8>>;
+type DestDisplayKey = (NsPath, Vec<u8>, Option<Digest>);
+type RootEntityKey = (Digest, Digest, Vec<u8>);
+type RootEntityAcc = (RootEntityEntry, BTreeSet<Vec<u8>>);
+
 #[derive(Debug)]
 pub struct CaptureAndS5Rule {
     handle: Option<CaptureAndS5Handle>,
@@ -135,10 +140,10 @@ pub struct CaptureAndS5Rule {
     observer_mover_blobs: Vec<Vec<u32>>,
     observer_type_blobs: Vec<Vec<u32>>,
     // Global S5 index built during Pass 2.
-    dest_by_ns_ident: BTreeMap<(Vec<Vec<u8>>, Vec<u8>), DestIdentBucket>,
-    dest_display_names: BTreeMap<(Vec<Vec<u8>>, Vec<u8>, Option<Digest>), BTreeSet<String>>,
-    s5_movers_all: BTreeMap<(Digest, Digest, Vec<u8>), S5MoverAcc>,
-    root_entities_all: BTreeMap<(Digest, Digest, Vec<u8>), (RootEntityEntry, BTreeSet<Vec<u8>>)>,
+    dest_by_ns_ident: BTreeMap<(NsPath, Vec<u8>), DestIdentBucket>,
+    dest_display_names: BTreeMap<DestDisplayKey, BTreeSet<String>>,
+    s5_movers_all: BTreeMap<RootEntityKey, S5MoverAcc>,
+    root_entities_all: BTreeMap<RootEntityKey, RootEntityAcc>,
     // Destination ADL calls for R11 survey watch list: `unqual_name -> files`.
     dest_adl_call_files: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>>,
     // Recorded during `step_stay` / `finish_file`.
@@ -206,7 +211,8 @@ impl CaptureAndS5Rule {
             return first.clone();
         }
         if func_key.is_some()
-            && let Some(names) = self.dest_display_names.get(&(ns_path.to_vec(), ident.to_vec(), None))
+            && let Some(names) =
+                self.dest_display_names.get(&(ns_path.to_vec(), ident.to_vec(), None))
             && let Some(first) = names.iter().next()
         {
             return first.clone();
@@ -216,6 +222,7 @@ impl CaptureAndS5Rule {
 
     /// Evaluates S5 collision for one candidate declaration against
     /// `self.dest_by_ns_ident` and returns `(collided, collision_records)`.
+    #[allow(clippy::too_many_lines)]
     fn check_s5_mover(
         &self,
         m: &S5MoverDecl,
@@ -415,6 +422,7 @@ impl FoldRule for CaptureAndS5Rule {
         Ok(())
     }
 
+    #[allow(clippy::too_many_lines)]
     fn ingest_blob(
         &mut self,
         blob_idx: u32,
@@ -584,32 +592,14 @@ impl FoldRule for CaptureAndS5Rule {
 
         let mut additions: Vec<(Digest, StayReason)> = Vec::new();
 
-        // Primary path: exact namespace-level declarations from `FACT_KIND_S5_DECLS`.
-        if !self.s5_movers_all.is_empty() {
-            for acc in self.s5_movers_all.values() {
-                if !is_s5_candidate_unit(&acc.decl.unit, ctx) {
-                    continue;
-                }
-                let hits = self.check_s5_mover(&acc.decl, &acc.files, ctx);
-                if !hits.is_empty() {
-                    if !ctx
-                        .stay_set
-                        .get(&acc.decl.unit)
-                        .is_some_and(|r| r.contains(&StayReason::S5Collision))
-                    {
-                        additions.push((acc.decl.unit, StayReason::S5Collision));
-                    }
-                    self.collisions.extend(hits);
-                }
-            }
-        } else {
+        if self.s5_movers_all.is_empty() {
             // Fallback for synthetic fold tests supplying only WP-192's `RootEntitiesFact`.
             for (ent, files) in self.root_entities_all.values() {
                 if !is_s5_candidate_unit(&ent.unit, ctx) {
                     continue;
                 }
-                let func_key =
-                    matches!(ent.kind, KeyKind::Function | KeyKind::FunctionTemplate).then_some(ent.key);
+                let func_key = matches!(ent.kind, KeyKind::Function | KeyKind::FunctionTemplate)
+                    .then_some(ent.key);
                 let synth = S5MoverDecl {
                     key: ent.key,
                     unit: ent.unit,
@@ -631,6 +621,24 @@ impl FoldRule for CaptureAndS5Rule {
                     self.collisions.extend(hits);
                 }
             }
+        } else {
+            // Primary path: exact namespace-level declarations from `FACT_KIND_S5_DECLS`.
+            for acc in self.s5_movers_all.values() {
+                if !is_s5_candidate_unit(&acc.decl.unit, ctx) {
+                    continue;
+                }
+                let hits = self.check_s5_mover(&acc.decl, &acc.files, ctx);
+                if !hits.is_empty() {
+                    if !ctx
+                        .stay_set
+                        .get(&acc.decl.unit)
+                        .is_some_and(|r| r.contains(&StayReason::S5Collision))
+                    {
+                        additions.push((acc.decl.unit, StayReason::S5Collision));
+                    }
+                    self.collisions.extend(hits);
+                }
+            }
         }
 
         Ok(additions)
@@ -644,16 +652,10 @@ impl FoldRule for CaptureAndS5Rule {
         let Some(my_blobs) = self.file_blobs.get(file) else {
             return Ok(Vec::new());
         };
-        let my_obs: &[usize] =
-            self.file_observers.get(file).map_or(&[], Vec::as_slice);
+        let my_obs: &[usize] = self.file_observers.get(file).map_or(&[], Vec::as_slice);
 
-        let common_prefix_len = ctx
-            .rule
-            .from
-            .iter()
-            .zip(ctx.rule.to.iter())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let common_prefix_len =
+            ctx.rule.from.iter().zip(ctx.rule.to.iter()).take_while(|(a, b)| a == b).count();
         let from_root = &ctx.rule.from[0];
         let to_root = &ctx.rule.to[0];
 
@@ -750,7 +752,7 @@ impl FoldRule for CaptureAndS5Rule {
         }
 
         // Pre-compute moving new-chain namespaces per written identifier.
-        let written_moving_chains: Vec<(&[u8], BTreeSet<Vec<Vec<u8>>>)> = written
+        let written_moving_chains: Vec<(&[u8], BTreeSet<NsPath>)> = written
             .iter()
             .filter(|(ident, _)| is_plain_capture_ident(ident))
             .filter_map(|(ident, ctxs)| {
@@ -798,8 +800,7 @@ impl FoldRule for CaptureAndS5Rule {
                 // Build quick lookup `ident -> Vec<&DestDecl>` for this observer's `dest_blobs`
                 // ONLY for identifiers we actually query (`written_moving_chains` + roots).
                 if !all_moving_new_chains.is_empty() {
-                    let all_moving_closure =
-                        bfs_closure(&all_moving_new_chains, &closures_adj);
+                    let all_moving_closure = bfs_closure(&all_moving_new_chains, &closures_adj);
 
                     // Index `dest_decls` inside `all_moving_closure` by `ident` once for this signature.
                     let mut by_ident: HashMap<&[u8], Vec<&DestDecl>> = HashMap::new();
@@ -939,13 +940,12 @@ impl FoldRule for CaptureAndS5Rule {
         let entries: Vec<CaptureEntry> = capture_flags
             .into_iter()
             .map(|(ident, flags)| {
-                let final_flags = if flags == CAPTURE_FLAG_HAS_NAMESPACE
-                    && !non_merge_only.contains(&ident)
-                {
-                    CAPTURE_FLAG_HAS_NAMESPACE | CAPTURE_FLAG_MERGE_ONLY
-                } else {
-                    flags
-                };
+                let final_flags =
+                    if flags == CAPTURE_FLAG_HAS_NAMESPACE && !non_merge_only.contains(&ident) {
+                        CAPTURE_FLAG_HAS_NAMESPACE | CAPTURE_FLAG_MERGE_ONLY
+                    } else {
+                        flags
+                    };
                 CaptureEntry { ident, flags: final_flags }
             })
             .collect();
@@ -971,7 +971,10 @@ impl FoldRule for CaptureAndS5Rule {
             let op_part = OpCapturePart {
                 entries: opcapture_map
                     .into_iter()
-                    .map(|(name, nss)| OpCaptureEntry { name, namespaces: nss.into_iter().collect() })
+                    .map(|(name, nss)| OpCaptureEntry {
+                        name,
+                        namespaces: nss.into_iter().collect(),
+                    })
                     .collect(),
             };
             op_part.validate().map_err(|e| format!("internal OpCapturePart invalid: {e}"))?;
@@ -979,8 +982,7 @@ impl FoldRule for CaptureAndS5Rule {
         }
 
         if !opcapture_all_names.is_empty() {
-            let op_all_part =
-                OpCaptureAllPart { names: opcapture_all_names.into_iter().collect() };
+            let op_all_part = OpCaptureAllPart { names: opcapture_all_names.into_iter().collect() };
             op_all_part
                 .validate()
                 .map_err(|e| format!("internal OpCaptureAllPart invalid: {e}"))?;
@@ -1028,7 +1030,16 @@ impl FoldRule for CaptureAndS5Rule {
         // name is an ADL call name in the destination (`09` §6.2 R11).
         let mut watch_funcs: BTreeMap<Vec<u8>, BTreeSet<String>> = BTreeMap::new();
         if !dest_adl_calls.is_empty() {
-            if !self.s5_movers_all.is_empty() {
+            if self.s5_movers_all.is_empty() {
+                for (ent, _) in self.root_entities_all.values() {
+                    if matches!(ent.kind, KeyKind::Function | KeyKind::FunctionTemplate)
+                        && is_mover_unit(&ent.unit, ctx)
+                        && dest_adl_calls.contains_key(&ent.ident)
+                    {
+                        watch_funcs.entry(ent.ident.clone()).or_default().insert(ent.name.clone());
+                    }
+                }
+            } else {
                 for acc in self.s5_movers_all.values() {
                     if acc.decl.func_relocated_key.is_some()
                         && is_mover_unit(&acc.decl.unit, ctx)
@@ -1038,18 +1049,6 @@ impl FoldRule for CaptureAndS5Rule {
                             .entry(acc.decl.ident.clone())
                             .or_default()
                             .insert(acc.decl.name.clone());
-                    }
-                }
-            } else {
-                for (ent, _) in self.root_entities_all.values() {
-                    if matches!(ent.kind, KeyKind::Function | KeyKind::FunctionTemplate)
-                        && is_mover_unit(&ent.unit, ctx)
-                        && dest_adl_calls.contains_key(&ent.ident)
-                    {
-                        watch_funcs
-                            .entry(ent.ident.clone())
-                            .or_default()
-                            .insert(ent.name.clone());
                     }
                 }
             }
@@ -1129,10 +1128,7 @@ fn unit_display_name(ctx: &FoldContext<'_>, unit: &Digest) -> Option<String> {
 fn is_s5_candidate_unit(unit: &Digest, ctx: &FoldContext<'_>) -> bool {
     match find_entity_info(ctx, unit) {
         Some(info) => info.ever_owned && !info.ever_dependency,
-        None => !ctx
-            .stay_set
-            .get(unit)
-            .is_some_and(|r| r.contains(&StayReason::S1Dependency)),
+        None => !ctx.stay_set.get(unit).is_some_and(|r| r.contains(&StayReason::S1Dependency)),
     }
 }
 
