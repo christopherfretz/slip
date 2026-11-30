@@ -381,6 +381,11 @@ impl<'r> Unit<'r> {
         self.sm
     }
 
+    /// The unit's identifier interner.
+    pub fn interner(&self) -> &'r Interner {
+        self.interner
+    }
+
     /// The constant evaluator's state.
     pub fn oven(&self) -> &'r Oven {
         self.oven
@@ -604,6 +609,7 @@ fn new_shard(
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        cmdline_skipped: None,
     }
 }
 
@@ -716,10 +722,9 @@ fn parse_observer_hooked<R: Send>(
         let (inputs, buffers, respelled) =
             collect_inputs(fe, effective_dir, overlay_ref, overlaid_real_ref)?;
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
-        let inclusions = fe
-            .pp
-            .record()
-            .map(|rec| crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.main_file));
+        let inclusions = fe.pp.record().map(|rec| {
+            crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
+        });
         let main_exposure = main_exposure_of(&main_given, fe, &buffers, &inputs);
         let unit = Unit {
             ast: fe.ast,

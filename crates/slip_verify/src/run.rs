@@ -516,6 +516,36 @@ pub struct PendingAt {
     pub pending: slip_model::ownership::Pending,
 }
 
+/// One read-only skipped conditional group site hidden by a command-line `-D`
+/// definition or `-U` undefine, folded across the run's accepted `ok` verify
+/// shards (`spec/verify.md` §2.1 limit (iii), §9.4; WP-180 limit (iii)
+/// option (c)). Informational: does not refuse the run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CmdlineSkippedAt {
+    pub file: Vec<u8>,
+    pub line: u64,
+    pub column: u64,
+    pub macros: Vec<String>,
+    pub groups: u64,
+    pub observers: u64,
+    pub first_position: u64,
+    pub first: Vec<u8>,
+}
+
+/// Per-site accumulator for section 47 (`cmdline_skipped`) in [`Report`].
+#[derive(Clone, Debug)]
+struct CmdlineSite {
+    macros: BTreeSet<String>,
+    groups: u64,
+    observers: u64,
+    first_at: u64,
+    first: Vec<u8>,
+}
+
+/// Counter name for command-line-hidden read-only skipped conditional groups
+/// (`spec/verify.md` §7.2, §9.6; WP-180 limit (iii) option (c)).
+pub const CMDLINE_SKIPPED_COUNTER: &str = "verify.ownership.cmdline_skipped_groups";
+
 /// The overlay of a run of the overlay form (§9.5 `Report::overlay`).
 #[derive(Clone, Debug)]
 struct OverlayRun {
@@ -729,8 +759,16 @@ pub struct Report {
     /// Section 44 of every accepted `ok` shard that has one, whatever its
     /// verdict, by plan position (§9.3; WP-180 fix round 4).
     ownership_pending: BTreeMap<u64, PendingAt>,
+    /// Section 47 of every accepted `ok` shard that has one, folded by
+    /// `(file, line, column)` (§2.1 limit (iii), §9.4; WP-180 limit (iii)
+    /// option (c)). Informational: does not affect the verdict.
+    cmdline_skipped: BTreeMap<(Vec<u8>, u64, u64), CmdlineSite>,
+    /// Total command-line-hidden read-only skipped groups summed across
+    /// accepted `ok` shards (`verify.ownership.cmdline_skipped_groups`).
+    cmdline_skipped_groups: u64,
     /// Informational high-water counters from the cross-observer ownership fold
-    /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`).
+    /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`),
+    /// plus `verify.ownership.cmdline_skipped_groups` when non-zero.
     ownership_counters: BTreeMap<String, u64>,
 }
 
@@ -803,6 +841,8 @@ impl Report {
             ownership: None,
             patterns: PatternsFold::default(),
             ownership_pending: BTreeMap::new(),
+            cmdline_skipped: BTreeMap::new(),
+            cmdline_skipped_groups: 0,
             ownership_counters: BTreeMap::new(),
         }
     }
@@ -1092,6 +1132,34 @@ impl Report {
         self.ownership_pending.values()
     }
 
+    /// Total count of read-only skipped conditional groups hidden by a
+    /// command-line `-D` or `-U` across accepted `ok` observers of this run
+    /// (`verify.ownership.cmdline_skipped_groups`, `spec/verify.md` §2.1
+    /// limit (iii); WP-180 limit (iii) option (c)). Informational: 0 when none.
+    pub fn cmdline_skipped_groups(&self) -> u64 {
+        self.cmdline_skipped_groups
+    }
+
+    /// Distinct read-only skipped conditional group sites hidden by a
+    /// command-line `-D` or `-U`, sorted by `(file, line, column)`
+    /// (`spec/verify.md` §2.1 limit (iii), §9.4; WP-180 limit (iii)
+    /// option (c)).
+    pub fn cmdline_skipped(&self) -> Vec<CmdlineSkippedAt> {
+        self.cmdline_skipped
+            .iter()
+            .map(|((file, line, column), site)| CmdlineSkippedAt {
+                file: file.clone(),
+                line: *line,
+                column: *column,
+                macros: site.macros.iter().cloned().collect(),
+                groups: site.groups,
+                observers: site.observers,
+                first_position: site.first_at,
+                first: site.first.clone(),
+            })
+            .collect()
+    }
+
     /// Attaches informational resource counters from the cross-observer
     /// ownership fold (`verify.ownership.peak.*`, `spec/verify.md` §9.6).
     ///
@@ -1106,6 +1174,10 @@ impl Report {
         self.ownership_counters.clear();
         for (name, value) in counters {
             self.ownership_counters.insert(name.to_owned(), value);
+        }
+        if self.cmdline_skipped_groups > 0 {
+            self.ownership_counters
+                .insert(CMDLINE_SKIPPED_COUNTER.to_owned(), self.cmdline_skipped_groups);
         }
     }
 
@@ -1225,6 +1297,11 @@ impl Report {
             if s.ownership_pending.is_some() && !self.has_rules() {
                 return Err(
                     "the shard has an ownership_pending section and the run has no rule".to_owned()
+                );
+            }
+            if s.cmdline_skipped.is_some() && !self.has_rules() {
+                return Err(
+                    "the shard has a cmdline_skipped section and the run has no rule".to_owned()
                 );
             }
             if let Some(surplus) = &s.surplus {
@@ -1654,6 +1731,12 @@ impl Report {
         if let Some(p) = &s.ownership_pending {
             let at = PendingAt { observer: *observer, main: main.to_vec(), pending: p.clone() };
             self.ownership_pending.insert(index, at);
+        }
+        // Section 47 (WP-180 limit (iii) option (c)): informational count and
+        // per-site notes of command-line-hidden read-only skipped groups,
+        // folded across every accepted `ok` shard (does not affect verdict).
+        if let Some(cs) = &s.cmdline_skipped {
+            self.fold_cmdline_skipped(index, main, cs);
         }
         if let (true, Some(u)) = (fold, &s.rule_use) {
             self.rule_use_folded += 1;
@@ -2420,6 +2503,37 @@ impl Report {
                 .collect();
             members.push(("ownership_pending", Value::Array(pending)));
         }
+        if !self.cmdline_skipped.is_empty() {
+            let listed = self
+                .cmdline_skipped
+                .iter()
+                .take(TEXT_MAX)
+                .map(|((file, line, col), site)| {
+                    obj(vec![
+                        ("file", bytes(file)),
+                        ("line", uv(*line)),
+                        ("column", uv(*col)),
+                        (
+                            "macros",
+                            Value::Array(
+                                site.macros.iter().map(|m| Value::Str(m.clone())).collect(),
+                            ),
+                        ),
+                        ("groups", uv(site.groups)),
+                        ("observers", uv(site.observers)),
+                        ("first", bytes(&site.first)),
+                    ])
+                })
+                .collect();
+            members.push((
+                "cmdline_skipped",
+                obj(vec![
+                    ("groups", uv(self.cmdline_skipped_groups)),
+                    ("sites", uv(self.cmdline_skipped.len() as u64)),
+                    ("listed", Value::Array(listed)),
+                ]),
+            ));
+        }
         obj(members)
     }
 
@@ -2846,6 +2960,7 @@ impl Report {
                 let _ = writeln!(out, "unused rule {r}");
             }
             self.ownership_pending_text(out);
+            self.cmdline_skipped_text(out);
             for (&rule, &(references, observers)) in &self.surplus {
                 let _ = writeln!(
                     out,
@@ -2885,6 +3000,82 @@ impl Report {
         if self.ownership_pending.len() > TEXT_MAX {
             let more = self.ownership_pending.len() - TEXT_MAX;
             let _ = writeln!(out, "ownership pending: {more} more (see the report)");
+        }
+    }
+
+    /// Folds one observer's section 47 (`cmdline_skipped`, §2.1 limit (iii);
+    /// WP-180 limit (iii) option (c)) into the report, order-independently.
+    fn fold_cmdline_skipped(
+        &mut self,
+        index: u64,
+        main: &[u8],
+        entries: &[slip_model::ownership::CmdlineSkipped],
+    ) {
+        use std::collections::btree_map::Entry;
+        for x in entries {
+            self.cmdline_skipped_groups = self.cmdline_skipped_groups.saturating_add(x.count);
+            let key = (x.file.clone(), x.line, x.column);
+            match self.cmdline_skipped.entry(key) {
+                Entry::Vacant(e) => {
+                    e.insert(CmdlineSite {
+                        macros: x.macros.iter().cloned().collect(),
+                        groups: x.count,
+                        observers: 1,
+                        first_at: index,
+                        first: main.to_vec(),
+                    });
+                }
+                Entry::Occupied(mut e) => {
+                    let site = e.get_mut();
+                    site.groups = site.groups.saturating_add(x.count);
+                    site.observers += 1;
+                    for m in &x.macros {
+                        site.macros.insert(m.clone());
+                    }
+                    if index < site.first_at {
+                        site.first_at = index;
+                        site.first = main.to_vec();
+                    }
+                }
+            }
+        }
+        if self.cmdline_skipped_groups > 0 {
+            self.ownership_counters
+                .insert(CMDLINE_SKIPPED_COUNTER.to_owned(), self.cmdline_skipped_groups);
+        }
+    }
+
+    /// The `cmdline skipped group` note lines of §9.4 (WP-180 limit (iii)
+    /// option (c)): summary count line followed by up to [`TEXT_MAX`]
+    /// per-site lines, then `note: cmdline skipped group: <n> more (see the
+    /// report)`. Empty when none occurred. Also printed by `slip check` /
+    /// `slip rename` among their detail lines.
+    pub fn cmdline_skipped_text(&self, out: &mut String) {
+        if self.cmdline_skipped.is_empty() {
+            return;
+        }
+        let _ = writeln!(
+            out,
+            "note: {CMDLINE_SKIPPED_COUNTER} {} across {} site(s) (command-line macro skipped \
+             read-only conditional group; not refused, limit (iii))",
+            self.cmdline_skipped_groups,
+            self.cmdline_skipped.len(),
+        );
+        for ((file, line, col), site) in self.cmdline_skipped.iter().take(TEXT_MAX) {
+            let at =
+                if *line == 0 { path(file) } else { format!("{}:{}:{}", path(file), line, col) };
+            let macros: Vec<String> = site.macros.iter().map(|m| text(m)).collect();
+            let _ = writeln!(
+                out,
+                "note: cmdline skipped group at {at} ({}) in {} observer(s) (first {})",
+                macros.join(", "),
+                site.observers,
+                path(&site.first),
+            );
+        }
+        if self.cmdline_skipped.len() > TEXT_MAX {
+            let more = self.cmdline_skipped.len() - TEXT_MAX;
+            let _ = writeln!(out, "note: cmdline skipped group: {more} more (see the report)");
         }
     }
 

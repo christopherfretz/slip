@@ -1460,7 +1460,7 @@ fn front_end(
         let (tu, pp) =
             parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &popts, limits);
         let lex = *pp.lex_options();
-        let inclusions = extract_inclusions(pp.record(), &sm, main_file)?;
+        let inclusions = extract_inclusions(pp.record(), &sm, &interner, main_file)?;
         drop(pp);
         engine.flush();
         (tu, lex, inclusions, engine.error_count(), engine.warning_count())
@@ -1488,10 +1488,11 @@ fn front_end(
 fn extract_inclusions(
     record: Option<&kiln_pp::PpRecord>,
     sm: &SourceManager,
+    interner: &Interner,
     main_file: FileId,
 ) -> Result<crate::inclusions::Inclusions, String> {
     match record {
-        Some(r) => Ok(crate::inclusions::Inclusions::from_record(r, sm, Some(main_file))),
+        Some(r) => Ok(crate::inclusions::Inclusions::from_record(r, sm, interner, Some(main_file))),
         None => Err("the preprocessor recorded no preprocessing record".to_owned()),
     }
 }
@@ -2136,8 +2137,9 @@ mod tests {
     #[test]
     fn wp180_missing_pp_record_fails_closed() {
         let sm = SourceManager::new();
+        let interner = Interner::new();
         let main = sm.add_virtual("main.cpp", String::new()).unwrap();
-        let err = extract_inclusions(None, &sm, main)
+        let err = extract_inclusions(None, &sm, &interner, main)
             .expect_err("missing pp_record must fail closed, not return default");
         assert!(err.contains("preprocessing record"), "{err}");
     }

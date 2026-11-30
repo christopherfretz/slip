@@ -279,6 +279,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             rebuilt: slip_digest::RebuiltOutput::default(),
             existing_use: slip_model::ExistingUse::default(),
             skipped_group_opener: None,
+            cmdline_skipped_groups: Vec::new(),
             relaxed: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,
@@ -552,6 +553,7 @@ fn fold_results(
             watched_rows: None,
             owned_lists: None,
             ownership_pending: None,
+            cmdline_skipped: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.validate().expect("valid verify shard");
