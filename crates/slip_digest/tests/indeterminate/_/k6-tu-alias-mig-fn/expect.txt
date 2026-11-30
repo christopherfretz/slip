@@ -1,0 +1,19 @@
+# WP-191 fix round 5: every unit of side A is refused for Kiln K6 or
+# K-e1 (`walk::refuse_k6_tu`); see `t.cpp`.
+indeterminate <order>
+indeterminate G
+indeterminate G::G<T>(type-parameter-0-0)
+indeterminate G<old::X>
+indeterminate G<old::X>::<definition>
+indeterminate G<old::X>::G(old::X)
+indeterminate G<old::X>::G<old::X>(old::X, int)
+indeterminate GA
+indeterminate old
+indeterminate old::X
+indeterminate template <class> G::G<T>(type-parameter-1-0, int)
+indeterminate template <class> G<long> <deduction guide for G>(type-parameter-0-0)
+indeterminate template <class> G<long> <deduction guide for GA>(type-parameter-0-0)
+indeterminate template <class> G<old::X>::G(type-parameter-0-0, int)
+indeterminate template <class> bool old::tweak(const type-parameter-0-0 &)
+indeterminate tweak(...)
+indeterminate v1
