@@ -1105,25 +1105,77 @@ const SCAN_DIRTY: u8 = 2;
 const FN_CLEAN: u8 = 4;
 const FN_DIRTY: u8 = 8;
 
+/// The `Walk::op_clean_types` bits of type `q`. While a debug-build
+/// check scans afresh ([`check_clean_hit`]) every type reads as dirty:
+/// no hit and no fill.
+fn cached_bits(w: &Walk<'_>, q: QualType) -> (usize, u8) {
+    let idx = (q.ty().raw() as usize).saturating_sub(1);
+    #[cfg(debug_assertions)]
+    if w.op_cache_off {
+        return (idx, SCAN_DIRTY | FN_DIRTY);
+    }
+    (idx, w.op_clean_types.get(idx).copied().unwrap_or(0))
+}
+
+/// Debug builds: a clean hit of `Walk::op_clean_types` (`what`, `scan`
+/// or `function_type`) is what a fresh scan with the cache off gives
+/// (WP-210 fix round 2, SF-B): no operand, no instantiation-dependent
+/// count, no folded value and, unless the fresh scan met the depth limit
+/// (which only drops what it would give), no slot that depends on the
+/// declaration. Every fixture runs under it. The walk's state is as it
+/// was afterwards.
+#[cfg(debug_assertions)]
+fn check_clean_hit(
+    w: &mut Walk<'_>,
+    what: &str,
+    rescan: impl FnOnce(&mut Walk<'_>, &mut Vec<Op>) -> bool,
+) {
+    let off0 = w.op_cache_off;
+    let dep0 = w.op_counts.dependent;
+    let fold0 = w.unit.operands.folded;
+    let lim0 = w.op_scan_limited;
+    w.op_cache_off = true;
+    w.unit.operands.folded = false;
+    w.op_scan_limited = false;
+    let mut fresh = Vec::new();
+    let decl_dep = rescan(w, &mut fresh);
+    let (dep1, folded, limited) = (w.op_counts.dependent, w.unit.operands.folded, w.op_scan_limited);
+    w.op_cache_off = off0;
+    w.op_counts.dependent = dep0;
+    w.unit.operands.folded = fold0;
+    w.op_scan_limited = lim0;
+    assert!(
+        fresh.is_empty() && dep1 == dep0 && !folded && (limited || !decl_dep),
+        "operands/{what}-clean: a clean cache hit differs from a fresh scan \
+         (operands {fresh:?}, dependent {dep0} -> {dep1}, folded {folded}, \
+         declaration-dependent {decl_dep}, limited {limited})"
+    );
+}
+
 /// The type `q` of function declaration `d` as written: its return type,
 /// `noexcept(e)` and the types of a dynamic exception specification (not
 /// its parameters, read from their declarations, S7); nothing when the type
 /// is a typedef's (`F f;`). Read through [`slots`].
-#[allow(clippy::match_same_arms, reason = "the parameters apart from what is not written here")]
-fn function_type(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, depth: u32) {
+///
+/// Whether what it gives depends on `d` (it met a `throw` list or a
+/// `noexcept(e)`, read or not as `d` is local or deferrable, at any depth
+/// of sugar; or the depth limit): only a type for which it does not, and
+/// which gives nothing, is cached as clean (`FN_CLEAN`), since the cache is
+/// keyed on the type alone (WP-210 fix round 2, SF-B).
+fn function_type(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, depth: u32) -> bool {
     if depth > MAX_DEPTH {
         w.op_scan_limited = true;
-        return;
+        return true;
     }
-    let idx = (q.ty().raw() as usize).saturating_sub(1);
-    let cached = w.op_clean_types.get(idx).copied().unwrap_or(0);
+    let (idx, cached) = cached_bits(w, q);
     if (cached & FN_CLEAN) != 0 {
-        return;
+        #[cfg(debug_assertions)]
+        check_clean_hit(w, "function_type", |w, fresh| function_slots(w, d, q, fresh, depth));
+        return false;
     }
-    let ast = w.ast;
     if (cached & FN_DIRTY) == 0 && depth == 0 && counting(w) {
         if w.op_clean_types.is_empty() {
-            w.op_clean_types.resize(ast.types.len(), 0);
+            w.op_clean_types.resize(w.ast.types.len(), 0);
         }
         let len0 = out.len();
         let dep0 = w.op_counts.dependent;
@@ -1131,36 +1183,7 @@ fn function_type(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, de
         let lim0 = w.op_scan_limited;
         w.unit.operands.folded = false;
         w.op_scan_limited = false;
-        let mut decl_dep = false;
-        slots(&ast.types, q, &mut |s| match s {
-            Slot::Type(x, Part::Inner) => function_type(w, d, x, out, depth + 1),
-            Slot::Type(r, Part::Result) => scan(w, r, out, depth + 1),
-            Slot::Type(_, Part::Param) => {}
-            Slot::Type(t, Part::Thrown) => {
-                decl_dep = true;
-                if w.is_local(d) || !crate::demand::deferrable(w, d) {
-                    scan(w, t, out, depth + 1);
-                }
-            }
-            Slot::Operand(NOEXCEPT, expr) => {
-                decl_dep = true;
-                if w.is_local(d) {
-                    push(w, Op::Expr(NOEXCEPT, expr), out, depth);
-                } else if !crate::demand::deferrable(w, d) {
-                    push_own(w, Op::Expr(NOEXCEPT, expr), out);
-                }
-            }
-            Slot::Operand(..)
-            | Slot::Bound(_)
-            | Slot::Args(_)
-            | Slot::AliasArgs(_)
-            | Slot::Nns(_)
-            | Slot::Folded(_)
-            | Slot::Splice
-            | Slot::Unkept(_)
-            | Slot::Denotes(_)
-            | Slot::Plain(_) => {}
-        });
+        let decl_dep = function_slots(w, d, q, out, depth);
         let hit_fold = w.unit.operands.folded;
         let hit_lim = w.op_scan_limited;
         w.unit.operands.folded = fold0 || hit_fold;
@@ -1173,15 +1196,26 @@ fn function_type(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, de
                 FN_DIRTY
             };
         }
-        return;
+        return decl_dep;
     }
+    function_slots(w, d, q, out, depth)
+}
+
+/// The slots of [`function_type`]'s `q`; whether one depends on `d`
+/// (its result).
+#[allow(clippy::match_same_arms, reason = "the parameters apart from what is not written here")]
+fn function_slots(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, depth: u32) -> bool {
+    let ast = w.ast;
+    let mut decl_dep = false;
     slots(&ast.types, q, &mut |s| match s {
-        // Sugar around the function type (`Paren`, `Attributed`).
-        Slot::Type(x, Part::Inner) => function_type(w, d, x, out, depth + 1),
+        // Sugar around the function type (`Paren`, `Attributed`): what
+        // depends on `d` inside it does here too.
+        Slot::Type(x, Part::Inner) => decl_dep |= function_type(w, d, x, out, depth + 1),
         Slot::Type(r, Part::Result) => scan(w, r, out, depth + 1),
         Slot::Type(_, Part::Param) => {}
         // A5: `throw(decltype(make(x)))`; S4 as `noexcept(e)` below.
         Slot::Type(t, Part::Thrown) => {
+            decl_dep = true;
             if w.is_local(d) || !crate::demand::deferrable(w, d) {
                 scan(w, t, out, depth + 1);
             }
@@ -1193,6 +1227,7 @@ fn function_type(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, de
             // stream (`Walk::own_exception_spec`), but a local
             // declaration's, which is written as Kiln holds it (a
             // profile): its holders are read here.
+            decl_dep = true;
             if w.is_local(d) {
                 push(w, Op::Expr(NOEXCEPT, expr), out, depth);
             } else if !crate::demand::deferrable(w, d) {
@@ -1213,6 +1248,7 @@ fn function_type(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, de
         | Slot::Denotes(_)
         | Slot::Plain(_) => {}
     });
+    decl_dep
 }
 
 /// The operands of a resolved unit `exception_spec` (S4): its
@@ -1336,9 +1372,14 @@ pub(crate) fn scan(w: &mut Walk<'_>, q: QualType, out: &mut Vec<Op>, depth: u32)
         w.op_scan_limited = true;
         return;
     }
-    let idx = (q.ty().raw() as usize).saturating_sub(1);
-    let cached = w.op_clean_types.get(idx).copied().unwrap_or(0);
+    let (idx, cached) = cached_bits(w, q);
     if (cached & SCAN_CLEAN) != 0 {
+        #[cfg(debug_assertions)]
+        check_clean_hit(w, "scan", |w, fresh| {
+            let types = &w.ast.types;
+            slots(types, q, &mut |s| consume(w, Some(q), s, fresh, depth + 1));
+            false
+        });
         return;
     }
     let ast = w.ast;
@@ -3148,5 +3189,124 @@ G<n::R> gr;
             },
         )
         .expect("parse");
+    }
+
+    /// Runs `f` on the walk of `src` (C++20, `main.cpp`, no rules) after
+    /// it is done, its ledger and caches kept (`walk::run_with`).
+    fn after_walk(src: &str, f: impl FnOnce(&mut Walk<'_>) + Send) {
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let rules = slip_model::keys::RuleTable::empty();
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let (ast, sm) = (p.ast, p.sm);
+                std::thread::scope(|s| {
+                    std::thread::Builder::new()
+                        .stack_size(crate::STACK_SIZE)
+                        .spawn_scoped(s, || {
+                            let path = |_: slip_kiln::kiln::source::FileId| b"main.cpp".to_vec();
+                            let input =
+                                crate::Input { ast, sm, subject_path: &path, inclusions: None };
+                            let options = crate::Options {
+                                rules: &rules,
+                                read_only: crate::ReadOnly::NO_FILE,
+                                existing: &[],
+                                existing_local: &[],
+                                detail: crate::Detail::None,
+                                names: false,
+                                rule_use: false,
+                                reach_net: false,
+                                owned_lists: false,
+                            };
+                            crate::walk::run_with(&input, &options, |w, _, _| f(w));
+                        })
+                        .expect("spawn")
+                        .join()
+                        .expect("join");
+                });
+            },
+        )
+        .expect("parse");
+    }
+
+    // WP-210 fix round 2 (SF-B, mutants M7 and "decl_dep not passed
+    // up"). `function_type`'s clean cache is keyed on the type alone, so a
+    // type whose operands depend on the declaration (a `noexcept(e)` that
+    // a deferrable declaration does not read, at any depth of sugar) is
+    // never cached as clean. No input reaches the guard through the
+    // digest (the review's 12 probes: a deferrable and a non-deferrable
+    // declaration never share a function `TypeId` at Kiln's pin), so it is
+    // pinned here, on the cache function: the destructor's scan first,
+    // then a non-deferrable function's with the same type, which must
+    // still give its `noexcept(e)`. `h`'s type is the function type under
+    // the sugar of a written default calling convention (`Attributed`),
+    // so its `noexcept(e)` is met through `Part::Inner`.
+    #[test]
+    fn a_declaration_dependent_function_type_is_never_cached_clean() {
+        use slip_kiln::kiln::ast::types::TypeView;
+        after_walk(
+            "constexpr bool make(int) { return true; }
+struct S { ~S() noexcept(make(0)); };
+void g() noexcept(make(1));
+__attribute__((sysv_abi)) void h() noexcept(make(2));
+",
+            |w| {
+                let ast = w.ast;
+                let of_kind = |k: DeclKind| -> Vec<DeclId> {
+                    ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == k).collect()
+                };
+                let dtor = of_kind(DeclKind::CXXDestructor)[0];
+                let noexcept_of = |q: QualType| {
+                    let mut got = None;
+                    let find = |q: QualType, got: &mut Option<ExprId>| {
+                        slots(&ast.types, q, &mut |s| {
+                            if let Slot::Operand(NOEXCEPT, e) = s {
+                                *got = Some(e);
+                            }
+                        });
+                    };
+                    find(q, &mut got);
+                    if let TypeView::Attributed { modified, .. } = ast.types.view(q.ty()) {
+                        find(modified, &mut got);
+                    }
+                    got
+                };
+                let fns = of_kind(DeclKind::Function);
+                let ty = |d: DeclId| ast.decls.get(d).ty().expect("a type");
+                let attributed =
+                    |d: DeclId| matches!(ast.types.view(ty(d).ty()), TypeView::Attributed { .. });
+                let g = *fns
+                    .iter()
+                    .find(|&&d| !attributed(d) && noexcept_of(ty(d)).is_some())
+                    .expect("g");
+                let h = *fns.iter().find(|&&d| attributed(d)).expect("h: sugared");
+                assert!(crate::demand::deferrable(w, dtor), "a destructor is deferrable");
+                assert!(!w.is_local(dtor) && !w.is_local(g) && !w.is_local(h));
+                assert!(counting(w), "the cache is filled");
+                for (f, sugared) in [(g, false), (h, true)] {
+                    assert!(!crate::demand::deferrable(w, f));
+                    let q = ty(f);
+                    let e = noexcept_of(q).expect("its noexcept(e)");
+                    assert!(!is_dependent(w, Op::Expr(NOEXCEPT, e)));
+                    w.op_clean_types.clear();
+                    let mut first = Vec::new();
+                    assert!(function_type(w, dtor, q, &mut first, 0), "sugared {sugared}");
+                    assert!(first.is_empty(), "the destructor's is not read: {first:?}");
+                    let (_, bits) = cached_bits(w, q);
+                    assert_eq!(bits & FN_CLEAN, 0, "sugared {sugared}: not cached clean");
+                    let mut second = Vec::new();
+                    assert!(function_type(w, f, q, &mut second, 0));
+                    assert_eq!(second, vec![Op::Expr(NOEXCEPT, e)], "sugared {sugared}");
+                }
+            },
+        );
     }
 }

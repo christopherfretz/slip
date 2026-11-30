@@ -574,6 +574,11 @@ pub(crate) struct Walk<'a> {
     /// Set by `operands::scan` / `args` / `scan_nns` when `MAX_DEPTH` is hit
     /// so a truncated scan is never cached as clean.
     pub op_scan_limited: bool,
+    /// Debug builds: set while `operands::check_clean_hit` scans a type
+    /// afresh, so `op_clean_types` is neither read nor filled (WP-210 fix
+    /// round 2, SF-B).
+    #[cfg(debug_assertions)]
+    pub op_cache_off: bool,
     /// Interned subject paths per `FileId` (`Walk::cached_file_path`;
     /// WP-210): avoids calling `subject_path` and cloning `Vec<u8>` on
     /// every written unit.
@@ -731,6 +736,8 @@ impl<'a> Walk<'a> {
             order_names: None,
             op_clean_types: Vec::new(),
             op_scan_limited: false,
+            #[cfg(debug_assertions)]
+            op_cache_off: false,
             file_cache: RefCell::new(FastMap::default()),
             key_enc: Encoder::with_capacity(256),
             expr_flags: Vec::new(),
