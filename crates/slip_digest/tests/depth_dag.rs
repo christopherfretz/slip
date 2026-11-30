@@ -729,11 +729,22 @@ fn variant_7_mixed_types_and_values_dag() {
 /// The units of `files` by name (`<order>` left out), with their digest
 /// and cause, under `std`.
 fn units_by_name(files: Vec<(String, String)>, std: &'static str, names: bool) -> NamedUnits {
+    units_under(files, std, names, RuleTable::empty()).0
+}
+
+/// [`units_by_name`] under `rules` (rule use and the lists asked for when
+/// there are some), with what the run reports of the rules: rule use,
+/// kept, made and fixed.
+fn units_under(
+    files: Vec<(String, String)>,
+    std: &'static str,
+    names: bool,
+    rules: RuleTable,
+) -> (NamedUnits, String) {
     common::on_walk_stack(move || {
         let refs: Vec<(&str, &str)> = files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let snippet =
             slip_kiln::snippet::Snippet { files: &refs, main: "main.cpp", include: &[""], std };
-        let rules = RuleTable::empty();
         slip_kiln::snippet::parse_with_tables(
             &snippet,
             &slip_kiln::snippet::Extra::default(),
@@ -753,8 +764,8 @@ fn units_by_name(files: Vec<(String, String)>, std: &'static str, names: bool) -
                     existing_local: &[],
                     detail: Detail::All,
                     names,
-                    rule_use: false,
-                    owned_lists: false,
+                    rule_use: !rules.is_empty(),
+                    owned_lists: !rules.is_empty(),
                     reach_net: false,
                 };
                 let out = slip_digest::digest(&input, &opts);
@@ -782,7 +793,12 @@ fn units_by_name(files: Vec<(String, String)>, std: &'static str, names: bool) -
                 for v in by_name.values_mut() {
                     v.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
                 }
-                by_name
+                let made: Vec<_> = out.made.iter().map(|m| (m.rule, m.name.clone())).collect();
+                let rules = format!(
+                    "rule_use={:?} kept={:?} made={made:?} fixed={:?}",
+                    out.rule_use, out.kept, out.fixed
+                );
+                (by_name, rules)
             },
         )
         .expect("parses")
@@ -847,4 +863,71 @@ fn fr2_constant_child_deep_include_order() {
             }
         }
     }
+}
+
+/// `prefix.h`, then `b0.h` and `b1.h` in both orders, under `rules`: the
+/// units and what is reported of the rules, by order.
+fn both_orders(prefix: &str, blocks: [&str; 2], rules: &RuleTable) -> [(NamedUnits, String); 2] {
+    [[0usize, 1], [1, 0]].map(|order| {
+        let mut main = String::from("#include \"prefix.h\"\n");
+        for i in order {
+            writeln!(main, "#include \"b{i}.h\"").unwrap();
+        }
+        let files = vec![
+            ("prefix.h".to_owned(), prefix.to_owned()),
+            ("b0.h".to_owned(), blocks[0].to_owned()),
+            ("b1.h".to_owned(), blocks[1].to_owned()),
+            ("main.cpp".to_owned(), main),
+        ];
+        units_under(files, "c++20", true, rules.clone())
+    })
+}
+
+fn wrapped(inner: &str, m: usize) -> String {
+    format!("{}{inner}{}", "W<".repeat(m), ">".repeat(m))
+}
+
+/// WP-208 fix round 3, MF-C1 (the re-check's WA-C1): `f`'s key is a cycle
+/// (its type holds a closure, whose key's parent is `f`'s key). `r` asks
+/// for it 62 wrappers deep, `q` for `f`'s type 61 deep, and the cut-off
+/// falls inside the cycle. A pure depth abort stored for `r` (where `f`
+/// was not in progress) was served inside `q` (where it was): `q` was
+/// `walk/depth` with `b0.h` first and `key/cycle` with `b1.h` first. Both
+/// orders now give the cold walk's `key/cycle`.
+#[test]
+fn fr3_key_cycle_include_order() {
+    let prefix = format!(
+        "template <class T> struct W {{}};\ntemplate <auto F> struct A {{}};\nvoid f({}* p);\n",
+        wrapped("decltype([] {})", 1)
+    );
+    let b0 = format!("{}* r;\n", wrapped("A<&f>", 62));
+    let b1 = format!("{}* q;\n", wrapped("decltype(&f)", 61));
+    let [(a, _), (b, _)] = both_orders(&prefix, [&b0, &b1], &RuleTable::empty());
+    assert_eq!(a, b, "the two include orders differ");
+    let q = &a["q"];
+    assert!(q.iter().all(|u| u.2 == Some(Cause::Unaccounted("key/cycle"))), "q: {q:?}");
+}
+
+/// [`fr3_key_cycle_include_order`] with `f` in a namespace renamed by a
+/// rule, rule use and the lists on: the units and what is reported of the
+/// rules are the same in both orders.
+#[test]
+fn fr3_key_cycle_include_order_rules() {
+    let rules = RuleTable::new(vec![slip_model::keys::Rule {
+        kind: slip_model::keys::KeyKind::Namespace,
+        parent: slip_model::keys::Parent::Root,
+        name: slip_model::keys::Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: slip_model::keys::Parent::Root,
+        to_name: slip_model::keys::Name::Identifier(b"legacy".to_vec()),
+    }])
+    .unwrap();
+    let prefix = "template <class T> struct W {};\ntemplate <auto F> struct A {};\n\
+                  namespace acme { void f(W<decltype([] {})>* p); void g(); }\n";
+    let b0 = format!("{}* r;\n", wrapped("A<&acme::f>", 62));
+    let b1 = format!("{}* q;\n", wrapped("decltype(&acme::f)", 61));
+    let [a, b] = both_orders(prefix, [&b0, &b1], &rules);
+    assert_eq!(a, b, "the two include orders differ");
+    let q = &a.0["q"];
+    assert!(q.iter().all(|u| u.2 == Some(Cause::Unaccounted("key/cycle"))), "q: {q:?}");
 }

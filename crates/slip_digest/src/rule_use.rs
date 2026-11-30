@@ -867,6 +867,34 @@ mod tests {
         assert_eq!(finish(None), []);
     }
 
+    // A computation that met an abort entered at depth 0 is of a greater
+    // rank than any clean one (WP-208 fix round 3, SF-C2: mutant K1, the
+    // `+ 1` dropped, tied them, and the greater trace won). One is
+    // possible: `alias_due` writes at depth 0 with keys in progress, so a
+    // key entered there can meet a cycle.
+    #[test]
+    fn an_abort_at_depth_0_loses_to_a_clean_computation() {
+        use super::rank;
+        let e = DeclId::new(1);
+        assert!(rank(false, 0) > rank(true, 0));
+        assert!(rank(false, 0) > rank(true, 200));
+        for clean_first in [false, true] {
+            let mut c = Counting::default();
+            if clean_first {
+                c.record(e, rank(true, 0), Some(Trace::Via(0)));
+            }
+            c.record(e, rank(false, 0), Some(Trace::Direct(1)));
+            if !clean_first {
+                c.record(e, rank(true, 0), Some(Trace::Via(0)));
+            }
+            assert_eq!(
+                finish(Some(c)).0,
+                [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }],
+                "clean first: {clean_first}"
+            );
+        }
+    }
+
     // A namespace's level in the owned view, forgotten, is no level: not
     // the trace it had, and not its own entry's (WP-111 review, mutant D3:
     // forgetting a view did nothing).

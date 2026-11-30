@@ -245,7 +245,16 @@ fn collect_queries(
     (tys, qs)
 }
 
-fn check_every_memo(label: &str, src: &str, rules: &RuleTable, existing_names: &[&str]) {
+/// The depths `check_every_memo` asks at, when no others are given.
+const DEPTHS: [u32; 9] = [0, 1, 80, 140, 170, 195, 198, 199, 200];
+
+fn check_every_memo(
+    label: &str,
+    src: &str,
+    rules: &RuleTable,
+    existing_names: &[&str],
+    depths: &[u32],
+) {
     let files = [("main.cpp", src)];
     let snippet = slip_kiln::snippet::Snippet {
         files: &files,
@@ -274,13 +283,12 @@ fn check_every_memo(label: &str, src: &str, rules: &RuleTable, existing_names: &
             existing.sort();
         }
         let (tys, qs) = collect_queries(p, &input, rules);
-        let depths = [0u32, 1, 80, 140, 170, 195, 198, 199, 200];
         let mut cold: BTreeMap<(MemoQuery, u32), String> = BTreeMap::new();
         // The side channels of every cold query, joined: what any order of
         // them in one walk must end with.
         let mut cold_sides = Sides::default();
         for &q in &qs {
-            for &d in &depths {
+            for &d in depths {
                 let mut w = fresh_walk(&input, rules, &existing);
                 cold.insert((q, d), run_query(&mut w, q, d, &tys));
                 cold_sides.absorb(&w);
@@ -310,7 +318,7 @@ fn check_every_memo(label: &str, src: &str, rules: &RuleTable, existing_names: &
             for &q in &qs {
                 let _ = run_query(&mut w, q, 0, &tys);
             }
-            for &d in &depths {
+            for &d in depths {
                 for &q in &qs {
                     let r = run_query(&mut w, q, d, &tys);
                     if r != cold[&(q, d)] {
@@ -373,7 +381,7 @@ fn every_memo_at_every_depth_no_rules() {
             write!(ns_path, "::n{i}").unwrap();
         }
         writeln!(s, "using namespace {ns_path};").unwrap();
-        check_every_memo("norules", &s, &RuleTable::empty(), &[]);
+        check_every_memo("norules", &s, &RuleTable::empty(), &[], &DEPTHS);
     });
 }
 
@@ -409,7 +417,50 @@ fn every_memo_at_every_depth_rules_existing() {
             &s,
             &rules,
             &["acme::keep()", "acme::p10(", "acme::q1::q2::q3::m3("],
+            &DEPTHS,
         );
+    });
+}
+
+/// The depths at which the key cycle below is cut off past the limit
+/// (fix round 3's re-check found its wrong answers at 172 to 187), and 0.
+fn cycle_depths() -> Vec<u32> {
+    std::iter::once(0).chain(168..=192).collect()
+}
+
+/// WP-208 fix round 3, MF-C1 (the re-check's WA-C1): a key cycle through a
+/// closure in a signature (`f`'s key needs its type, which needs the
+/// closure's key, whose parent is `f`'s key), asked for at every depth
+/// where its cut-off is near the limit, in four orders against a cold
+/// walk. A pure abort stored where `f`'s key was not in progress was
+/// served where it was, and gave `walk/depth` (or other bytes) where the
+/// cold walk gives `key/cycle`.
+#[test]
+fn key_cycle_every_depth() {
+    on_stack(|| {
+        let s = format!(
+            "template <class T> struct W {{}};\ntemplate <auto F> struct A {{}};\n\
+             void f({}* p);\nA<&f>* r1;\nW<decltype(&f)>* r2;\n",
+            wrap("decltype([] {})", 3)
+        );
+        check_every_memo("cycle", &s, &RuleTable::empty(), &[], &cycle_depths());
+    });
+}
+
+/// [`key_cycle_every_depth`] under a rule, with `f` in the owned
+/// namespace and an existing name: the probe keys, the existing and
+/// listed answers and the views as well.
+#[test]
+fn key_cycle_every_depth_rules() {
+    on_stack(|| {
+        let s = format!(
+            "template <class T> struct W {{}};\ntemplate <auto F> struct A {{}};\n\
+             namespace acme {{ void f({}* p); void g(); }}\n\
+             A<&acme::f>* r1;\nW<decltype(&acme::f)>* r2;\n",
+            wrap("decltype([] {})", 3)
+        );
+        let rules = RuleTable::new(vec![ns_rule("legacy", "acme")]).unwrap();
+        check_every_memo("cycle-rules", &s, &rules, &["acme::g("], &cycle_depths());
     });
 }
 
@@ -954,5 +1005,75 @@ fn a_type_that_met_the_node_limit_is_not_kept() {
             }
         })
         .expect("parses");
+    });
+}
+
+/// WP-208 fix round 3, SF-C1 (kills K4: the operand unit kept from a
+/// computation entered at depth 1 too): the `static_assert` of
+/// [`content_side_channels_do_not_depend_on_the_deep_depth`] also names
+/// `h`, whose key is `m` levels deep, so that its operand unit differs
+/// between entry depths 0 and 1. A computation entered at depth 1 between
+/// the depth-0 computation and the depth-0 hit leaves what the unit reads
+/// as a walk that computed it at depth 0 only has it.
+#[test]
+fn content_operands_are_kept_from_depth_0_only() {
+    on_stack(|| {
+        for m in [196usize, 197] {
+            let (mut src, _) = d_chain_src(205);
+            for i in 1..=m {
+                writeln!(src, "struct E{i} {{").unwrap();
+            }
+            for _ in 1..=m {
+                src.push_str("};\n");
+            }
+            let path: Vec<String> = (1..=m).map(|i| format!("E{i}")).collect();
+            writeln!(src, "using ET = {};", path.join("::")).unwrap();
+            src.push_str(
+                "template <class T> constexpr bool ok = true;\nint g(DT*);\nint h(ET*);\n",
+            );
+            src.push_str("static_assert(ok<decltype(&g)> && ok<decltype(&h)>);\n");
+            let files = [("main.cpp", src.as_str())];
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &files,
+                main: "main.cpp",
+                include: &[""],
+                std: "c++20",
+            };
+            let rules = RuleTable::empty();
+            slip_kiln::snippet::parse(&snippet, |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                let sa = p
+                    .ast
+                    .decls
+                    .ids()
+                    .find(|&d| matches!(info(p.ast.decls.get(d).kind()).role, Role::Content(_)))
+                    .expect("the static_assert");
+                let seen = |depths: &[u32]| {
+                    let mut w = fresh_walk(&input, &rules, &[]);
+                    let mut last = None;
+                    for &d in depths {
+                        w.depth = d;
+                        w.max_depth = d;
+                        last = Some(w.content_hash(sa));
+                        w.depth = 0;
+                        w.max_depth = 0;
+                    }
+                    (last, w.content_operands.get(&sa).copied())
+                };
+                let cold = seen(&[0]);
+                assert!(cold.1.is_some(), "m={m}: the depth-0 computation keeps its operands");
+                for order in [&[0, 1, 0][..], &[1, 0, 1, 0]] {
+                    assert_eq!(seen(order), cold, "m={m} {order:?}");
+                }
+            })
+            .expect("parses");
+        }
     });
 }
