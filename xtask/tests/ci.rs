@@ -15,7 +15,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use xtask::ci::{self, KILN_CRATES, Options};
-use xtask::test_runner;
+use xtask::test_runner::{self, ShardConfig, ShardSpec};
 
 const FAKE: &str = "#!/bin/sh\n\
     [ \"$1\" = --probe ] && exit 0\n\
@@ -458,7 +458,7 @@ fn s2_full_gate_order() {
 fn s2_lint_step_fails_on_violations() {
     let f = Fixture::new("lintstep");
     f.write("docs/x.md", "[a](missing.md)\n");
-    let opts = Options { steps: vec!["lint"], keep_going: false };
+    let opts = Options { steps: vec!["lint"], keep_going: false, ..Options::default() };
     let step_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
     let mut out = Vec::new();
     assert!(!ci::run(&opts, f.root(), "/nonexistent/cargo".as_ref(), &step_env, &mut out));
@@ -473,7 +473,7 @@ fn s2_lint_step_fails_on_violations() {
 #[test]
 fn s2_missing_cargo_fails_the_step() {
     let f = Fixture::new("nocargo");
-    let opts = Options { steps: vec!["fmt"], keep_going: false };
+    let opts = Options { steps: vec!["fmt"], keep_going: false, ..Options::default() };
     let step_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
     let mut out = Vec::new();
     assert!(!ci::run(&opts, f.root(), "/nonexistent/cargo".as_ref(), &step_env, &mut out));
@@ -514,7 +514,7 @@ fn wp090_the_gate_never_blesses() {
 fn s2_transform_step_without_tests() {
     let env = FakeEnv::new("transform-none", &[("alpha", "echo ok")]);
     let wrap = env.wrapped("");
-    let opts = Options { steps: vec!["transform"], keep_going: false };
+    let opts = Options { steps: vec!["transform"], keep_going: false, ..Options::default() };
     let step_env = env.step_env();
     for _ in 0..2 {
         let mut out = Vec::new();
@@ -539,7 +539,7 @@ fn s2_transform_step_without_tests() {
 fn s2_transform_step_with_a_test() {
     let env = FakeEnv::new("transform-one", &[("alpha", "echo ok")]);
     env.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
-    let opts = Options { steps: vec!["transform"], keep_going: false };
+    let opts = Options { steps: vec!["transform"], keep_going: false, ..Options::default() };
     let step_env = env.step_env();
     let wrap = env.wrapped("");
     let mut out = Vec::new();
@@ -563,7 +563,7 @@ fn s2_transform_step_with_a_test() {
 #[test]
 fn s2_clang_lint_step() {
     let env = FakeEnv::new("clang-lint-step", &[("alpha", "echo ok")]);
-    let opts = Options { steps: vec!["clang-lint"], keep_going: false };
+    let opts = Options { steps: vec!["clang-lint"], keep_going: false, ..Options::default() };
     let step_env = env.step_env();
     let wrap = env.wrapped("");
     let mut out = Vec::new();
@@ -694,7 +694,7 @@ fn wp206_m12_runner_env_and_config_wrap_binaries() {
         ),
     );
     let wrap2 = env2.wrapped("");
-    let opts = Options { steps: vec!["test"], keep_going: false };
+    let opts = Options { steps: vec!["test"], keep_going: false, ..Options::default() };
     let step_env2 = env2.step_env();
     let mut buf = Vec::new();
     let ok = ci::run(&opts, env2.f.root(), wrap2.as_os_str(), &step_env2, &mut buf);
@@ -840,7 +840,7 @@ fn wp206_mfa_step_env_and_sfb_required_features_note() {
     step_env.cgroup_memory_max = Some(8 * (1u64 << 30));
 
     let wrap = env.wrapped("");
-    let opts = Options { steps: vec!["test"], keep_going: false };
+    let opts = Options { steps: vec!["test"], keep_going: false, ..Options::default() };
     let mut buf = Vec::new();
     let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut buf);
     let text = String::from_utf8(buf).unwrap();
@@ -855,3 +855,486 @@ fn wp206_mfa_step_env_and_sfb_required_features_note() {
 
 #[allow(dead_code)]
 fn _assert_types_imported(_: &Path, _: OsString) {}
+
+// WP-213: CLI parsing and usage-error variants for `--shard`,
+// `--record-durations`, `--parallel-steps`, and `--gate-files-unchanged`.
+#[test]
+fn wp213_parse_args_new_flags_and_usage_errors() {
+    let o = ci::parse_args(&args(&["--step", "kiln", "--shard", "2/4"])).unwrap();
+    assert_eq!(o.steps, vec!["kiln"]);
+    assert_eq!(o.shard, Some(ShardSpec { index: 2, total: 4 }));
+    assert!(!o.parallel_steps);
+
+    let o_rec = ci::parse_args(&args(&[
+        "--step",
+        "test",
+        "--shard",
+        "1/1",
+        "--record-durations",
+        "xtask/ci-shards.toml",
+    ]))
+    .unwrap();
+    assert_eq!(o_rec.record_durations, Some(PathBuf::from("xtask/ci-shards.toml")));
+
+    let o_par = ci::parse_args(&args(&["--parallel-steps"])).unwrap();
+    assert!(o_par.parallel_steps);
+    assert_eq!(o_par.steps.len(), ci::STEPS.len());
+
+    let o_gate = ci::parse_args(&args(&["--gate-files-unchanged", "origin/main"])).unwrap();
+    assert_eq!(o_gate.gate_files_unchanged.as_deref(), Some("origin/main"));
+    assert!(o_gate.steps.is_empty());
+
+    for bad in [
+        &["--shard"][..],
+        &["--shard", "0/4"],
+        &["--shard", "5/4"],
+        &["--shard", "1/0"],
+        &["--shard", "bad"],
+        &["--shard", "1/2", "--shard", "2/2"],
+        &["--record-durations"],
+        &["--record-durations", ""],
+        &["--record-durations", "a.toml", "--record-durations", "b.toml"],
+        &["--record-durations", "a.toml", "--shard", "1/2"],
+        &["--gate-files-unchanged"],
+        &["--gate-files-unchanged", ""],
+        &["--gate-files-unchanged", "-bad"],
+        &["--gate-files-unchanged", "main", "--gate-files-unchanged", "HEAD"],
+        &["--gate-files-unchanged", "main", "--quick"],
+        &["--gate-files-unchanged", "main", "--step", "fmt"],
+        &["--gate-files-unchanged", "main", "--shard", "1/2"],
+        &["--gate-files-unchanged", "main", "--parallel-steps"],
+        &["--gate-files-unchanged", "main", "--keep-going"],
+        &["--gate-files-unchanged", "main", "--record-durations", "a.toml"],
+    ] {
+        assert!(ci::parse_args(&args(bad)).is_err(), "expected usage error for {bad:?}");
+        let (code, out, log) = run_binary(bad, "", "wp213-usage");
+        assert_eq!((code, out.as_str(), log.as_str()), (Some(2), "", ""), "{bad:?}");
+    }
+}
+
+fn make_sharded_fake_env(tag: &str) -> (FakeEnv, PathBuf, PathBuf) {
+    let env = FakeEnv::new(tag, &[("alpha", ""), ("beta", ""), ("gamma", ""), ("ranges", "")]);
+    let unsplit_log_path = env.f.path("unsplit.log");
+    for name in ["alpha", "beta", "gamma"] {
+        let _ = write_script(
+            &env.f,
+            &format!("bins/{name}"),
+            &format!("echo {name} >> \"{}\"\n", unsplit_log_path.display()),
+        );
+    }
+    let split_log_path = env.f.path("split_ran.log");
+    let _ = write_script(
+        &env.f,
+        "bins/ranges",
+        &format!(
+            "if [ \"$1\" = --list ]; then\n\
+               for i in 00 01 02 03 04 05 06; do echo \"ranges::case_$i: test\"; done\n\
+               echo ''\n\
+               echo '7 tests, 0 benchmarks'\n\
+               exit 0\n\
+             fi\n\
+             if [ \"$1\" != --exact ]; then\n\
+               echo \"expected --exact, got $*\" >&2\n\
+               exit 99\n\
+             fi\n\
+             shift\n\
+             for t in \"$@\"; do\n\
+               echo \"$t\" >> \"{log}\"\n\
+             done\n\
+             exit 0\n",
+            log = split_log_path.display()
+        ),
+    );
+    env.f.write(
+        "xtask/ci-shards.toml",
+        "[splits]\n\
+         \"fake_default::test::ranges\" = 4\n\
+         \"stale_pkg::test::gone\" = 3\n\n\
+         [durations]\n\
+         \"fake_default::test::ranges\" = 313.0\n\
+         \"fake_default::test::alpha\" = 40.0\n\
+         \"fake_default::test::beta\" = 10.0\n\
+         \"stale_pkg::test::gone\" = 999.0\n",
+    );
+    (env, unsplit_log_path, split_log_path)
+}
+
+// WP-213: End-to-end sharding over unsplit + split binaries:
+// union across all shards runs every binary and every split test exactly once,
+// doc tests run on shard 1 only, step header names the shard, and a failing
+// test in one split slice fails only the owning shard.
+#[test]
+fn wp213_end_to_end_sharding_exact_union_and_failing_slice() {
+    let (env, unsplit_log, split_log_path) = make_sharded_fake_env("wp213-shard-e2e");
+    let wrap = env.wrapped("");
+    let step_env = env.step_env();
+    let mut doc_test_shards = Vec::new();
+
+    for i in 1..=4 {
+        let _ = std::fs::remove_file(&env.log);
+        let opts = Options {
+            steps: vec!["test"],
+            shard: Some(ShardSpec { index: i, total: 4 }),
+            ..Options::default()
+        };
+        let mut buf = Vec::new();
+        let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut buf);
+        let out = String::from_utf8(buf).unwrap();
+        assert!(ok, "shard {i}/4 failed:\n{out}");
+        assert!(out.contains(&format!("shard {i}/4")), "step header must name shard {i}/4:\n{out}");
+        if std::fs::read_to_string(&env.log).unwrap_or_default().contains("test --doc") {
+            doc_test_shards.push(i);
+        }
+    }
+    assert_eq!(doc_test_shards, vec![1], "doc tests must run on shard 1 only");
+
+    let mut unsplit_ran: Vec<String> =
+        std::fs::read_to_string(&unsplit_log).unwrap().lines().map(str::to_owned).collect();
+    unsplit_ran.sort();
+    assert_eq!(unsplit_ran, vec!["alpha", "beta", "gamma"]);
+
+    let mut split_ran: Vec<String> =
+        std::fs::read_to_string(&split_log_path).unwrap().lines().map(str::to_owned).collect();
+    let expected_split: Vec<String> = (0..7).map(|i| format!("ranges::case_{i:02}")).collect();
+    split_ran.sort();
+    assert_eq!(split_ran, expected_split);
+
+    // Failing test inside one split slice fails ONLY the owning shard.
+    let _ = write_script(
+        &env.f,
+        "bins/ranges",
+        "if [ \"$1\" = --list ]; then\n\
+           for i in 00 01 02 03 04 05 06; do echo \"ranges::case_$i: test\"; done\n\
+           exit 0\n\
+         fi\n\
+         shift\n\
+         for t in \"$@\"; do\n\
+           if [ \"$t\" = ranges::case_05 ]; then echo \"BOOM $t\" >&2; exit 1; fi\n\
+         done\n\
+         exit 0\n",
+    );
+    let mut failing_shards = Vec::new();
+    for i in 1..=4 {
+        let opts = Options {
+            steps: vec!["test"],
+            shard: Some(ShardSpec { index: i, total: 4 }),
+            ..Options::default()
+        };
+        let mut buf = Vec::new();
+        if !ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut buf) {
+            failing_shards.push(i);
+        }
+    }
+    assert_eq!(failing_shards.len(), 1, "exactly one shard must fail: {failing_shards:?}");
+}
+
+// WP-213: Empty shards pass and say so (skipping kiln clippy and doc tests on
+// shards > 1), and `--record-durations` records full binary timings while
+// preserving `[splits]`.
+#[test]
+fn wp213_empty_shard_passes_and_record_durations_preserves_splits() {
+    let (env, _, _) = make_sharded_fake_env("wp213-empty-rec");
+    let wrap = env.wrapped("");
+    let step_env = env.step_env();
+
+    let mut kiln_clippy_shards = Vec::new();
+    let mut kiln_doc_shards = Vec::new();
+    for i in 1..=3 {
+        let _ = std::fs::remove_file(&env.log);
+        let opts = Options {
+            steps: vec!["kiln"],
+            shard: Some(ShardSpec { index: i, total: 3 }),
+            ..Options::default()
+        };
+        let mut buf = Vec::new();
+        let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut buf);
+        let out = String::from_utf8(buf).unwrap();
+        assert!(ok, "kiln shard {i}/3 failed:\n{out}");
+        let cargo_log = std::fs::read_to_string(&env.log).unwrap_or_default();
+        if cargo_log.contains("clippy ") {
+            kiln_clippy_shards.push(i);
+        }
+        if cargo_log.contains("test --doc") {
+            kiln_doc_shards.push(i);
+        }
+        if i > 1 {
+            assert!(out.contains(&format!("kiln: shard {i}/3: 0 binaries assigned")), "{out}");
+            assert!(out.contains("0 binaries)"), "{out}");
+        }
+    }
+    assert_eq!(kiln_clippy_shards, vec![1], "kiln clippy must run on shard 1 only");
+    assert_eq!(kiln_doc_shards, vec![1], "kiln doc tests must run on shard 1 only");
+
+    let _ = write_script(&env.f, "bins/ranges", "exit 0\n");
+    let rec_path = env.f.path("recorded.toml");
+    env.f.write("recorded.toml", "[splits]\n\"fake_default::test::ranges\" = 4\n");
+    let opts_rec = Options {
+        steps: vec!["test"],
+        record_durations: Some(rec_path.clone()),
+        ..Options::default()
+    };
+    let mut buf = Vec::new();
+    assert!(
+        ci::run(&opts_rec, env.f.root(), wrap.as_os_str(), &step_env, &mut buf),
+        "{}",
+        String::from_utf8_lossy(&buf)
+    );
+    let cfg = ShardConfig::load(&rec_path).unwrap();
+    assert_eq!(cfg.split_parts("fake_default::test::ranges"), 4);
+    for name in ["alpha", "beta", "gamma", "ranges"] {
+        assert!(
+            cfg.duration_for(&format!("fake_default::test::{name}")).is_some(),
+            "missing recorded duration for {name}: {cfg:?}"
+        );
+    }
+}
+
+// WP-213: `--parallel-steps` is off by default (sequential execution).
+#[test]
+fn wp213_parallel_steps_default_off_is_sequential() {
+    let env_seq = FakeEnv::new("wp213-par-off", &[("alpha", "echo alpha-ok")]);
+    env_seq.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
+    let order_log = env_seq.f.path("order.log");
+    let _ = write_script(
+        &env_seq.f,
+        "bins/alpha",
+        &format!("echo test-done >> \"{}\"\n", order_log.display()),
+    );
+    let custom_cargo = write_script(
+        &env_seq.f,
+        "bin/seq-cargo",
+        &format!(
+            "if [ \"$1\" = xtask ] && [ \"$2\" = transform ]; then\n\
+               echo \"cargo-$3\" >> \"{}\"\n\
+               exit 0\n\
+             fi\n\
+             exec '{}' \"$@\"\n",
+            order_log.display(),
+            env_seq.wrapped("").display()
+        ),
+    );
+    let opts_seq =
+        ci::parse_args(&args(&["--step", "test", "--step", "transform", "--step", "clang-lint"]))
+            .unwrap();
+    assert!(!opts_seq.parallel_steps, "--parallel-steps must be off by default");
+    let mut out_seq = Vec::new();
+    assert!(ci::run(
+        &opts_seq,
+        env_seq.f.root(),
+        custom_cargo.as_os_str(),
+        &env_seq.step_env(),
+        &mut out_seq
+    ));
+    let events: Vec<String> =
+        std::fs::read_to_string(&order_log).unwrap().lines().map(str::to_owned).collect();
+    assert_eq!(events, vec!["test-done", "cargo-", "cargo---clang-lint"]);
+}
+
+// WP-213: With `--parallel-steps`, `test` and `transform` truly overlap
+// concurrently (verified by a two-file rendezvous barrier), while `clang-lint`
+// stays ordered after `transform` and output stays in canonical gate order.
+#[test]
+fn wp213_parallel_steps_overlaps_transform_with_test() {
+    let env_par = FakeEnv::new("wp213-par-on", &[("alpha", "")]);
+    env_par.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
+    let test_ready = env_par.f.path("test.ready");
+    let xform_ready = env_par.f.path("xform.ready");
+    let xform_done = env_par.f.path("xform.done");
+    let clang_saw_xform_done = env_par.f.path("clang.saw");
+
+    let _ = write_script(
+        &env_par.f,
+        "bins/alpha",
+        &format!(
+            ": > \"{tr}\"\n\
+             i=0\n\
+             while [ ! -f \"{xr}\" ]; do\n\
+               i=$((i+1))\n\
+               if [ \"$i\" -ge 200 ]; then echo 'rendezvous timeout in test' >&2; exit 1; fi\n\
+               sleep 0.05\n\
+             done\n",
+            tr = test_ready.display(),
+            xr = xform_ready.display()
+        ),
+    );
+    let par_cargo = write_script(
+        &env_par.f,
+        "bin/par-cargo",
+        &format!(
+            "if [ \"$1\" = xtask ] && [ \"$2\" = transform ] && [ \"$3\" != --clang-lint ]; then\n\
+               : > \"{xr}\"\n\
+               i=0\n\
+               while [ ! -f \"{tr}\" ]; do\n\
+                 i=$((i+1))\n\
+                 if [ \"$i\" -ge 200 ]; then echo 'rendezvous timeout in transform' >&2; exit 1; fi\n\
+                 sleep 0.05\n\
+               done\n\
+               : > \"{xd}\"\n\
+               exit 0\n\
+             fi\n\
+             if [ \"$1\" = xtask ] && [ \"$2\" = transform ] && [ \"$3\" = --clang-lint ]; then\n\
+               [ -f \"{xd}\" ] && : > \"{cs}\"\n\
+               exit 0\n\
+             fi\n\
+             exec '{}' \"$@\"\n",
+            env_par.wrapped("").display(),
+            xr = xform_ready.display(),
+            tr = test_ready.display(),
+            xd = xform_done.display(),
+            cs = clang_saw_xform_done.display(),
+        ),
+    );
+
+    let opts_par = ci::parse_args(&args(&[
+        "--parallel-steps",
+        "--step",
+        "test",
+        "--step",
+        "transform",
+        "--step",
+        "clang-lint",
+    ]))
+    .unwrap();
+    let mut out_par = Vec::new();
+    let ok = ci::run(
+        &opts_par,
+        env_par.f.root(),
+        par_cargo.as_os_str(),
+        &env_par.step_env(),
+        &mut out_par,
+    );
+    let text = String::from_utf8(out_par).unwrap();
+    assert!(ok, "parallel-steps rendezvous must succeed:\n{text}");
+    assert!(
+        clang_saw_xform_done.exists(),
+        "clang-lint must run after transform to avoid shared work-dir races"
+    );
+    assert_eq!(
+        normalise_gate_lines(&text),
+        [
+            "==> test",
+            "test: ok (Ts; 1 binary, longest alpha Ts)",
+            "==> transform",
+            "transform: ok (Ts)",
+            "==> clang-lint",
+            "clang-lint: ok (Ts)",
+            "ci: ok",
+        ]
+    );
+}
+
+fn git_ok(root: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+// WP-213: `--gate-files-unchanged <base>` passes when only non-gate files
+// change, and fails whenever any of `.github/`, `xtask/ci-shards.toml`,
+// `xtask/src/ci.rs`, or `xtask/src/test_runner.rs` is modified, added,
+// deleted, renamed away, dirty, or untracked, or when `<base>` is invalid.
+#[test]
+fn wp213_gate_files_unchanged_positive_negative_dirty_and_bad_base() {
+    let f = Fixture::new("gate-files-check");
+    let root = f.root();
+    f.write(".github/workflows/ci.yml", "name: ci\n");
+    f.write("xtask/ci-shards.toml", "[splits]\n[durations]\n");
+    f.write("xtask/src/ci.rs", "// ci\n");
+    f.write("xtask/src/test_runner.rs", "// runner\n");
+    f.write("crates/slip_model/src/lib.rs", "// model\n");
+
+    git_ok(root, &["init", "-q"]);
+    git_ok(root, &["add", "."]);
+    git_ok(root, &["commit", "-q", "-m", "base"]);
+    git_ok(root, &["tag", "base"]);
+
+    let run_check = |base: &str| -> (bool, String) {
+        let opts = Options { gate_files_unchanged: Some(base.to_owned()), ..Options::default() };
+        let step_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+        let mut buf = Vec::new();
+        let ok = ci::run(&opts, root, "/nonexistent/cargo".as_ref(), &step_env, &mut buf);
+        (ok, String::from_utf8(buf).unwrap())
+    };
+
+    // 1. Positive: untouched gate files, even after modifying non-gate files and
+    //    similar-prefix decoys (`.github_other/`, `xtask/src/ci_extra.rs`).
+    f.write("crates/slip_model/src/lib.rs", "// model v2\n");
+    f.write(".github_other/note.txt", "not .github/\n");
+    f.write("xtask/src/ci_extra.rs", "// not ci.rs\n");
+    git_ok(root, &["add", "."]);
+    git_ok(root, &["commit", "-q", "-m", "non-gate changes"]);
+    let (ok, out) = run_check("base");
+    assert!(ok, "non-gate changes must pass:\n{out}");
+    assert!(out.contains("gate-files-unchanged: ok (base base)"), "{out}");
+
+    // 2. Negative: modifying each guarded file individually.
+    for path in [
+        ".github/workflows/ci.yml",
+        "xtask/ci-shards.toml",
+        "xtask/src/ci.rs",
+        "xtask/src/test_runner.rs",
+    ] {
+        // Uncommitted dirty edit must fail.
+        f.write(path, "// dirty edit\n");
+        let (ok_dirty, out_dirty) = run_check("base");
+        assert!(!ok_dirty, "dirty edit to {path} must fail:\n{out_dirty}");
+        assert!(out_dirty.contains(&format!("changed: {path}")), "{out_dirty}");
+
+        // Committed edit must also fail.
+        git_ok(root, &["add", path]);
+        git_ok(root, &["commit", "-q", "-m", &format!("touch {path}")]);
+        let (ok_commit, out_commit) = run_check("base");
+        assert!(!ok_commit, "committed edit to {path} must fail:\n{out_commit}");
+        assert!(out_commit.contains(&format!("changed: {path}")), "{out_commit}");
+
+        // Revert back to `base` before testing the next path.
+        git_ok(root, &["checkout", "base", "--", path]);
+        git_ok(root, &["commit", "-q", "-m", &format!("revert {path}")]);
+        let (ok_rev, out_rev) = run_check("base");
+        assert!(ok_rev, "reverted {path} must pass:\n{out_rev}");
+    }
+
+    // 3. Negative: untracked file added under `.github/workflows/`.
+    f.write(".github/workflows/sneaky.yml", "name: sneaky\n");
+    let (ok_untracked, out_untracked) = run_check("base");
+    assert!(!ok_untracked, "untracked workflow file must fail:\n{out_untracked}");
+    assert!(out_untracked.contains("changed: .github/workflows/sneaky.yml"), "{out_untracked}");
+    std::fs::remove_file(f.path(".github/workflows/sneaky.yml")).unwrap();
+
+    // 4. Negative: renaming a gate file away (`--no-renames` must still report it).
+    git_ok(root, &["mv", "xtask/ci-shards.toml", "xtask/renamed-shards.toml"]);
+    git_ok(root, &["commit", "-q", "-m", "rename shards away"]);
+    let (ok_rename, out_rename) = run_check("base");
+    assert!(!ok_rename, "renaming gate file away must fail:\n{out_rename}");
+    assert!(out_rename.contains("changed: xtask/ci-shards.toml"), "{out_rename}");
+    git_ok(root, &["mv", "xtask/renamed-shards.toml", "xtask/ci-shards.toml"]);
+    git_ok(root, &["commit", "-q", "-m", "restore shards"]);
+
+    // 5. Negative: invalid base revision fails closed.
+    let (ok_bad, out_bad) = run_check("no-such-ref-xyz");
+    assert!(!ok_bad, "invalid base must fail closed:\n{out_bad}");
+    assert!(out_bad.contains("gate-files-unchanged: error:"), "{out_bad}");
+
+    // 6. Verify `is_gate_file` boundary cases directly.
+    assert!(ci::is_gate_file(".github"));
+    assert!(ci::is_gate_file(".github/workflows/ci.yml"));
+    assert!(ci::is_gate_file("./.github/CODEOWNERS"));
+    assert!(ci::is_gate_file("xtask/ci-shards.toml"));
+    assert!(ci::is_gate_file("xtask/src/ci.rs"));
+    assert!(ci::is_gate_file("xtask/src/test_runner.rs"));
+    assert!(!ci::is_gate_file(".github_other/ci.yml"));
+    assert!(!ci::is_gate_file("xtask/src/ci.rs.bak"));
+    assert!(!ci::is_gate_file("docs/ci.md"));
+}

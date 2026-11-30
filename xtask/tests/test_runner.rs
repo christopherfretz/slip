@@ -6,7 +6,7 @@ mod common;
 
 use common::Fixture;
 use slip_exec::jobserver::{self, Pool};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::OpenOptions;
 use std::io::Write as _;
@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use xtask::test_runner::{
     self, BinaryResult, BinarySpec, ConcurrencyLimit, FailureReason, PackageMeta, RunOptions,
-    RunSummary, SkippedTarget, TargetKey, TargetMeta, WorkspaceMeta,
+    RunSummary, ShardConfig, ShardSpec, SkippedTarget, TargetKey, TargetMeta, WorkspaceMeta,
 };
 
 fn script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
@@ -1508,8 +1508,8 @@ fn wp206_sfe_verify_results_match_expected_all_four_cases() {
     let k_a = key("alpha");
     let k_b = key("beta");
     let k_c = key("gamma");
-    let exp_ab: std::collections::BTreeSet<TargetKey> = [k_a.clone(), k_b.clone()].into();
-    let exp_a: std::collections::BTreeSet<TargetKey> = [k_a.clone()].into();
+    let exp_ab: BTreeSet<TargetKey> = [k_a.clone(), k_b.clone()].into();
+    let exp_a: BTreeSet<TargetKey> = [k_a.clone()].into();
 
     // Happy path.
     let ok_sum =
@@ -1590,4 +1590,367 @@ fn wp206_mfa_target_triple_does_not_leak_ambient_env() {
         }),
         Some("wasm32-unknown-unknown".to_owned())
     );
+}
+
+fn named_spec(pkg: &str, name: &str) -> BinarySpec {
+    let exe = PathBuf::from(format!("/fake/target/debug/deps/{pkg}-{name}"));
+    BinarySpec {
+        name: name.to_owned(),
+        timing_key: format!("{pkg}::test::{name}"),
+        display_path: format!("crates/{pkg}/tests/{name}.rs ({})", exe.display()),
+        target_key: Some(TargetKey {
+            package_id: format!("path+file:///fake/crates/{pkg}#0.0.0"),
+            name: name.to_owned(),
+            kind: vec!["test".to_owned()],
+            src_path: PathBuf::from(format!("/fake/crates/{pkg}/tests/{name}.rs")),
+        }),
+        executable: exe,
+        args: Vec::new(),
+        cwd: None,
+        env: Vec::new(),
+        env_remove: Vec::new(),
+    }
+}
+
+/// WP-213: `--shard <i>/<n>` parser accepts valid 1-based specs and rejects
+/// every malformed/out-of-range variant.
+#[test]
+fn wp213_shard_spec_parse_valid_and_adversarial() {
+    assert_eq!(ShardSpec::parse("1/1"), Ok(ShardSpec { index: 1, total: 1 }));
+    assert_eq!(ShardSpec::parse("2/4"), Ok(ShardSpec { index: 2, total: 4 }));
+    assert_eq!(ShardSpec::parse("8/8"), Ok(ShardSpec { index: 8, total: 8 }));
+    assert_eq!(ShardSpec::parse("3/10"), Ok(ShardSpec { index: 3, total: 10 }));
+
+    for bad in [
+        "",
+        "1",
+        "1/2/3",
+        "0/4",
+        "5/4",
+        "2/1",
+        "1/0",
+        "0/0",
+        "/4",
+        "1/",
+        "-1/4",
+        "+1/4",
+        "1/+4",
+        " 1/4",
+        "1/4 ",
+        "a/4",
+        "1/b",
+        "9999999999999999999999999999/1",
+    ] {
+        assert!(ShardSpec::parse(bad).is_err(), "expected invalid shard `{bad}`");
+    }
+}
+
+fn assert_exact_shard_partition(
+    mode_name: &str,
+    specs: &[BinarySpec],
+    test_names: &BTreeMap<String, Vec<String>>,
+    expected_all: &BTreeSet<(String, String)>,
+    cfg: &ShardConfig,
+) {
+    let prev_times = BTreeMap::new();
+    for n in 1..=8 {
+        let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+        for i in 1..=n {
+            let shard = ShardSpec { index: i, total: n };
+            let shard_specs =
+                test_runner::materialize_shard_specs(specs, cfg, shard, &prev_times, &mut |spec| {
+                    Ok(test_names[&spec.timing_key].clone())
+                })
+                .unwrap_or_else(|e| panic!("{mode_name} shard {shard}: {e}"));
+
+            for run_spec in shard_specs {
+                if run_spec.args.is_empty() {
+                    for t in &test_names[&run_spec.timing_key] {
+                        assert!(
+                            seen.insert((run_spec.timing_key.clone(), t.clone())),
+                            "{mode_name} n={n}: duplicate test ({}, {t}) on shard {i}",
+                            run_spec.timing_key
+                        );
+                    }
+                } else {
+                    assert_eq!(run_spec.args[0], OsStr::new("--exact"));
+                    assert!(run_spec.args.len() >= 2, "{mode_name} n={n}: empty --exact slice");
+                    for raw_name in &run_spec.args[1..] {
+                        let t = raw_name.to_str().unwrap().to_owned();
+                        assert!(
+                            seen.insert((run_spec.timing_key.clone(), t.clone())),
+                            "{mode_name} n={n}: duplicate split test ({}, {t}) on shard {i}",
+                            run_spec.timing_key
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(seen, *expected_all, "{mode_name} n={n}: union mismatch");
+    }
+}
+
+/// WP-213 Rules test 1: for a fixed binary list, fixed test names, and shard
+/// table (with durations, splits, stale entries, unknown binaries, small-test
+/// split binaries, and empty-test split binaries), the shards partition the
+/// exact test set with zero drops and zero duplicates for `n = 1..=8`, in both
+/// greedy-duration and round-robin modes.
+#[test]
+fn wp213_partition_exact_disjoint_union_for_n_1_through_8() {
+    let specs = vec![
+        named_spec("slip_kiln", "ranges"),
+        named_spec("slip_script", "subject_calls"),
+        named_spec("slip_kiln", "written_operators"),
+        named_spec("slip_digest", "rules"),
+        named_spec("slip_digest", "reach"),
+        named_spec("slip_cli", "rename"),
+        named_spec("slip_cli", "pitfalls"),
+        named_spec("slip_model", "small_split"),
+        named_spec("slip_model", "empty_split"),
+        named_spec("slip_model", "unknown_new"),
+    ];
+
+    let mut test_names: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    test_names.insert(
+        "slip_kiln::test::ranges".to_owned(),
+        (0..11).map(|i| format!("ranges::case_{i:02}")).collect(),
+    );
+    test_names.insert(
+        "slip_script::test::subject_calls".to_owned(),
+        (0..7).map(|i| format!("calls::t_{i:02}")).collect(),
+    );
+    test_names.insert(
+        "slip_model::test::small_split".to_owned(),
+        vec!["only_a".to_owned(), "only_b".to_owned()],
+    );
+    test_names.insert("slip_model::test::empty_split".to_owned(), Vec::new());
+    for spec in &specs {
+        test_names
+            .entry(spec.timing_key.clone())
+            .or_insert_with(|| vec!["test_1".to_owned(), "test_2".to_owned()]);
+    }
+
+    let expected_all: BTreeSet<(String, String)> = specs
+        .iter()
+        .flat_map(|s| {
+            test_names[&s.timing_key].iter().map(move |t| (s.timing_key.clone(), t.clone()))
+        })
+        .collect();
+
+    let mut full_cfg = ShardConfig::default();
+    full_cfg.splits.insert("slip_kiln::test::ranges".to_owned(), 4);
+    full_cfg.splits.insert("slip_script::subject_calls".to_owned(), 2);
+    full_cfg.splits.insert("slip_model::test::small_split".to_owned(), 4);
+    full_cfg.splits.insert("slip_model::test::empty_split".to_owned(), 3);
+    full_cfg.splits.insert("slip_removed::test::ghost".to_owned(), 5);
+    full_cfg.durations.insert("slip_kiln::test::ranges".to_owned(), 313.0);
+    full_cfg.durations.insert("slip_script::test::subject_calls".to_owned(), 121.0);
+    full_cfg.durations.insert("slip_kiln::test::written_operators".to_owned(), 85.0);
+    full_cfg.durations.insert("slip_digest::test::rules".to_owned(), 60.0);
+    full_cfg.durations.insert("slip_digest::test::reach".to_owned(), 40.0);
+    full_cfg.durations.insert("slip_cli::test::rename".to_owned(), 25.0);
+    full_cfg.durations.insert("slip_cli::test::pitfalls".to_owned(), 15.0);
+    full_cfg.durations.insert("slip_model::test::small_split".to_owned(), 4.0);
+    full_cfg.durations.insert("slip_model::test::empty_split".to_owned(), 0.5);
+    full_cfg.durations.insert("slip_removed::test::ghost".to_owned(), 999.0);
+
+    let empty_cfg = ShardConfig::default();
+    let split_only_cfg =
+        ShardConfig { durations: BTreeMap::new(), splits: full_cfg.splits.clone() };
+
+    for (mode_name, cfg) in [
+        ("durations+splits", &full_cfg),
+        ("round-robin-no-table", &empty_cfg),
+        ("round-robin-with-splits", &split_only_cfg),
+    ] {
+        assert_exact_shard_partition(mode_name, &specs, &test_names, &expected_all, cfg);
+    }
+
+    // Unknown binary goes to the lightest shard under greedy balance.
+    let small =
+        vec![named_spec("p", "heavy"), named_spec("p", "light"), named_spec("p", "unknown_bin")];
+    let mut cfg2 = ShardConfig::default();
+    cfg2.durations.insert("p::test::heavy".to_owned(), 100.0);
+    cfg2.durations.insert("p::test::light".to_owned(), 10.0);
+    let buckets = test_runner::assign_shards(&small, &cfg2, 2);
+    assert_eq!(buckets[0].len(), 1);
+    assert_eq!(small[buckets[0][0].spec_index].name, "heavy");
+    let shard2_names: Vec<&str> =
+        buckets[1].iter().map(|a| small[a.spec_index].name.as_str()).collect();
+    assert!(
+        shard2_names.contains(&"light") && shard2_names.contains(&"unknown_bin"),
+        "unknown binary must go to lightest shard: {shard2_names:?}"
+    );
+}
+
+/// WP-213 Rules test 2: `--shard 1/1` preserves today's exact `order_longest_first`
+/// order and does not split any binary even when `ci-shards.toml` has different
+/// durations and `[splits]` entries.
+#[test]
+fn wp213_shard_1_of_1_preserves_todays_order() {
+    let specs = vec![
+        named_spec("slip_kiln", "ranges"),
+        named_spec("slip_script", "subject_calls"),
+        named_spec("slip_digest", "rules"),
+        named_spec("slip_model", "alpha"),
+    ];
+    let mut prev_times = BTreeMap::new();
+    prev_times.insert("slip_digest::test::rules".to_owned(), 90.0);
+    prev_times.insert("slip_kiln::test::ranges".to_owned(), 30.0);
+    prev_times.insert("slip_script::test::subject_calls".to_owned(), 10.0);
+
+    let mut today = specs.clone();
+    test_runner::order_longest_first(&mut today, &prev_times);
+
+    // Opposite durations and split rules in ShardConfig must NOT alter `--shard 1/1`.
+    let mut cfg = ShardConfig::default();
+    cfg.splits.insert("slip_kiln::test::ranges".to_owned(), 4);
+    cfg.splits.insert("slip_script::test::subject_calls".to_owned(), 2);
+    cfg.durations.insert("slip_model::test::alpha".to_owned(), 999.0);
+
+    let sharded = test_runner::materialize_shard_specs(
+        &specs,
+        &cfg,
+        ShardSpec { index: 1, total: 1 },
+        &prev_times,
+        &mut |_| panic!("--shard 1/1 must never invoke --list"),
+    )
+    .unwrap();
+    assert_eq!(sharded, today);
+}
+
+/// WP-213: `ShardConfig` TOML parser/writer roundtrips cleanly, preserves
+/// `[splits]` on `save_durations`, ignores missing files, and fails closed on
+/// malformed TOML.
+#[test]
+fn wp213_shard_config_toml_roundtrip_and_fail_closed() {
+    let f = Fixture::new("shard-cfg");
+    let missing = f.path("does-not-exist.toml");
+    assert_eq!(ShardConfig::load(&missing).unwrap(), ShardConfig::default());
+
+    let path = f.path("ci-shards.toml");
+    f.write(
+        "ci-shards.toml",
+        "# comment\n\
+         [splits]\n\
+         \"slip_kiln::test::ranges\" = 4\n\
+         \"slip_script::test::subject_calls\" = 2\n\n\
+         [durations]\n\
+         \"slip_kiln::test::ranges\" = 313.0 # inline comment\n\
+         \"slip_model::test::keep_me\" = 1.5\n",
+    );
+    let mut updates = BTreeMap::new();
+    updates.insert("slip_kiln::test::ranges".to_owned(), 200.256);
+    updates.insert("slip_digest::test::rules".to_owned(), 12.5);
+    ShardConfig::save_durations(&path, &updates).unwrap();
+
+    let reloaded = ShardConfig::load(&path).unwrap();
+    assert_eq!(reloaded.split_parts("slip_kiln::test::ranges"), 4);
+    assert_eq!(reloaded.split_parts("slip_script::test::subject_calls"), 2);
+    assert_eq!(reloaded.duration_for("slip_kiln::test::ranges"), Some(200.26));
+    assert_eq!(reloaded.duration_for("slip_model::test::keep_me"), Some(1.5));
+    assert_eq!(reloaded.duration_for("slip_digest::test::rules"), Some(12.5));
+
+    for bad in [
+        "[unknown]\n\"a\" = 1\n",
+        "\"orphan\" = 1.0\n",
+        "[durations]\n\"a\" = -1.0\n",
+        "[durations]\n\"a\" = NaN\n",
+        "[durations]\n\"a\" = inf\n",
+        "[durations]\n\"a\" = 1.0\n\"a\" = 2.0\n",
+        "[splits]\n\"a\" = 0\n",
+        "[splits]\n\"a\" = 2.5\n",
+        "[splits]\n\"a\" = 2\n\"a\" = 3\n",
+        "[durations]\nnot_a_key_val_line\n",
+    ] {
+        assert!(ShardConfig::parse_toml(bad).is_err(), "must reject malformed TOML:\n{bad}");
+    }
+}
+
+/// WP-213: `parse_test_list` and `partition_test_names` accept valid libtest
+/// output and fail closed on non-libtest output, duplicates, or count mismatch.
+#[test]
+fn wp213_parse_test_list_and_partition_fail_closed() {
+    let ok_std = "b_test: test\na_test: test\nbench_x: benchmark\n\n2 tests, 1 benchmark\n";
+    assert_eq!(
+        test_runner::parse_test_list(ok_std).unwrap(),
+        vec!["a_test".to_owned(), "b_test".to_owned()]
+    );
+    let ok_empty = "\n0 tests, 0 benchmarks\n";
+    assert!(test_runner::parse_test_list(ok_empty).unwrap().is_empty());
+
+    for bad in [
+        "not libtest output\n",
+        "a: test\na: test\n",
+        "a: test\n\n2 tests, 0 benchmarks\n",
+        "a: test\n\n1 test, 0 benchmarks\nextra: test\n",
+        ": test\n",
+    ] {
+        assert!(test_runner::parse_test_list(bad).is_err(), "must reject `{bad}`");
+    }
+
+    assert!(test_runner::partition_test_names(&["a".to_owned()], 0).is_err());
+    assert!(test_runner::partition_test_names(&["a".to_owned(), "a".to_owned()], 2).is_err());
+}
+
+/// WP-213: `list_binary_tests` executes `--list` against a real stub binary,
+/// fails closed on non-zero exit, and `verify_shard_results_match_assigned`
+/// accepts multi-slice runs while catching missing/extra slices.
+#[test]
+fn wp213_real_list_binary_tests_and_verify_shard_results() {
+    let f = Fixture::new("list-bin");
+    let ok_exe = script(
+        &f,
+        "bin/list_ok",
+        "if [ \"$1\" = --list ]; then\n\
+           echo 'mod_b::z: test'\n\
+           echo 'mod_a::a: test'\n\
+           echo ''\n\
+           echo '2 tests, 0 benchmarks'\n\
+           exit 0\n\
+         fi\n\
+         exit 1\n",
+    );
+    let spec = spec_for("list_ok", ok_exe);
+    assert_eq!(
+        test_runner::list_binary_tests(&spec, None).unwrap(),
+        vec!["mod_a::a".to_owned(), "mod_b::z".to_owned()]
+    );
+
+    let bad_exe = script(&f, "bin/list_bad", "echo boom >&2; exit 2\n");
+    assert!(test_runner::list_binary_tests(&spec_for("list_bad", bad_exe), None).is_err());
+
+    // Two slices of the same binary on one shard must verify cleanly.
+    let mut s1 = named_spec("slip_kiln", "ranges");
+    s1.name = "ranges [1/4]".to_owned();
+    let mut s2 = named_spec("slip_kiln", "ranges");
+    s2.name = "ranges [3/4]".to_owned();
+    let assigned = vec![s1.clone(), s2.clone()];
+
+    let mk_res = |s: &BinarySpec| BinaryResult {
+        name: s.name.clone(),
+        timing_key: s.timing_key.clone(),
+        display_path: s.display_path.clone(),
+        target_key: s.target_key.clone(),
+        duration: Duration::from_millis(10),
+        failure: None,
+    };
+    let good = RunSummary {
+        ok: true,
+        binaries_run: 2,
+        longest: None,
+        results: vec![mk_res(&s1), mk_res(&s2)],
+        failures: Vec::new(),
+    };
+    assert!(test_runner::verify_shard_results_match_assigned(&good, &assigned).is_ok());
+
+    // Duplicate slice instead of second distinct slice must fail.
+    let dup = RunSummary {
+        ok: true,
+        binaries_run: 2,
+        longest: None,
+        results: vec![mk_res(&s1), mk_res(&s1)],
+        failures: Vec::new(),
+    };
+    assert!(test_runner::verify_shard_results_match_assigned(&dup, &assigned).is_err());
 }

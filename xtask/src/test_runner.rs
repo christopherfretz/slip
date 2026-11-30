@@ -19,9 +19,9 @@ use slip_exec::signals;
 use slip_model::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::{OsStr, OsString};
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,6 +31,10 @@ use std::time::{Duration, Instant};
 /// Name of the per-binary duration cache written under the Cargo target
 /// directory. Never affects a step's verdict.
 pub const TIMES_FILE: &str = "slip-ci-times.json";
+
+/// Relative path of the checked-in shard durations and split table
+/// (`docs/wp/WP-213.md`).
+pub const SHARDS_CONFIG_FILE: &str = "xtask/ci-shards.toml";
 
 /// Default upper bound on concurrent test binaries when `SLIP_CI_JOBS` is unset.
 pub const DEFAULT_CI_JOBS: usize = 4;
@@ -1052,6 +1056,19 @@ pub fn format_step_header(
     pool: &Pool,
     runner: Option<&[OsString]>,
 ) -> String {
+    format_step_header_with_shard(step_name, binary_count, None, limit, pool, runner)
+}
+
+/// Formats the step header line announcing binary count, optional shard, `N`,
+/// jobserver, and runner.
+pub fn format_step_header_with_shard(
+    step_name: &str,
+    binary_count: usize,
+    shard: Option<ShardSpec>,
+    limit: ConcurrencyLimit,
+    pool: &Pool,
+    runner: Option<&[OsString]>,
+) -> String {
     let word = if binary_count == 1 { "binary" } else { "binaries" };
     let js = pool.describe().unwrap_or_else(|| "none".to_owned());
     let runner_desc = match runner {
@@ -1060,15 +1077,19 @@ pub fn format_step_header(
         }
         _ => "none".to_owned(),
     };
+    let shard_prefix = match shard {
+        Some(s) => format!("shard {}/{}, ", s.index, s.total),
+        None => String::new(),
+    };
     match limit.memory_cap {
         Some(mc) => format!(
             "{step_name}: running {binary_count} {word} \
-             (N={}, ci_jobs={}, mem_cap={mc}, jobserver={js}, runner={runner_desc})",
+             ({shard_prefix}N={}, ci_jobs={}, mem_cap={mc}, jobserver={js}, runner={runner_desc})",
             limit.max_parallel, limit.ci_jobs
         ),
         None => format!(
             "{step_name}: running {binary_count} {word} \
-             (N={}, ci_jobs={}, mem_cap=unbounded, jobserver={js}, runner={runner_desc})",
+             ({shard_prefix}N={}, ci_jobs={}, mem_cap=unbounded, jobserver={js}, runner={runner_desc})",
             limit.max_parallel, limit.ci_jobs
         ),
     }
@@ -1713,6 +1734,628 @@ pub fn order_longest_first(binaries: &mut [BinarySpec], times: &BTreeMap<String,
         .then_with(|| a.timing_key.cmp(&b.timing_key))
         .then_with(|| a.executable.cmp(&b.executable))
     });
+}
+
+/// 1-based shard selector (`<i>/<n>` with `1 <= index <= total`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShardSpec {
+    pub index: usize,
+    pub total: usize,
+}
+
+impl fmt::Display for ShardSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.index, self.total)
+    }
+}
+
+impl ShardSpec {
+    /// Parses `<index>/<total>` (strict ASCII positive integers, `1 <= index <= total`).
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let Some((lhs, rhs)) = raw.split_once('/') else {
+            return Err(format!("invalid --shard `{raw}`: expected <i>/<n>"));
+        };
+        if rhs.contains('/') {
+            return Err(format!("invalid --shard `{raw}`: expected <i>/<n>"));
+        }
+        let parse_pos = |part: &str| -> Option<usize> {
+            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            part.parse::<usize>().ok().filter(|&v| v >= 1)
+        };
+        let Some(index) = parse_pos(lhs) else {
+            return Err(format!("invalid --shard `{raw}`: index must be a positive integer >= 1"));
+        };
+        let Some(total) = parse_pos(rhs) else {
+            return Err(format!("invalid --shard `{raw}`: total must be a positive integer >= 1"));
+        };
+        if index > total {
+            return Err(format!("invalid --shard `{raw}`: index {index} exceeds total {total}"));
+        }
+        Ok(Self { index, total })
+    }
+}
+
+/// Checked-in shard configuration loaded from [`SHARDS_CONFIG_FILE`]
+/// (`[durations]` in seconds and `[splits]` part counts).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ShardConfig {
+    pub durations: BTreeMap<String, f64>,
+    pub splits: BTreeMap<String, usize>,
+}
+
+/// Nominal duration weight (seconds) added to a shard when placing an unknown
+/// binary (one not in `[durations]`) so multiple unknown binaries spread across
+/// the lightest shards instead of piling onto one.
+const UNKNOWN_BINARY_WEIGHT_SECS: f64 = 1.0;
+
+impl ShardConfig {
+    /// Loads a [`ShardConfig`] from `path`. A missing file is not an error and
+    /// yields an empty configuration (round-robin, no splits). Malformed files
+    /// fail closed.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Self::parse_toml(&text).map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+        }
+    }
+
+    /// Parses the `[durations]` and `[splits]` tables of `ci-shards.toml`.
+    pub fn parse_toml(text: &str) -> Result<Self, String> {
+        #[derive(Clone, Copy)]
+        enum Section {
+            None,
+            Durations,
+            Splits,
+        }
+
+        let mut cfg = Self::default();
+        let mut section = Section::None;
+        for (idx, line) in text.lines().enumerate() {
+            let lineno = idx + 1;
+            let trimmed = strip_toml_comment(line).trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.starts_with('[') && trimmed.ends_with(']') && !trimmed.starts_with("[[") {
+                let header = trimmed[1..trimmed.len() - 1].trim();
+                section = match header {
+                    "durations" => Section::Durations,
+                    "splits" => Section::Splits,
+                    other => return Err(format!("line {lineno}: unknown section `[{other}]`")),
+                };
+                continue;
+            }
+            let Some((raw_key, raw_val)) = trimmed.split_once('=') else {
+                return Err(format!("line {lineno}: expected `key = value` or `[section]`"));
+            };
+            let key = unquote_toml_key(raw_key.trim())
+                .map_err(|e| format!("line {lineno}: invalid key: {e}"))?;
+            if key.is_empty() {
+                return Err(format!("line {lineno}: key must not be empty"));
+            }
+            let val = raw_val.trim();
+            match section {
+                Section::None => {
+                    return Err(format!(
+                        "line {lineno}: entry `{key}` outside `[durations]`/`[splits]`"
+                    ));
+                }
+                Section::Durations => {
+                    let secs = val.parse::<f64>().map_err(|_| {
+                        format!("line {lineno}: invalid duration `{val}` for `{key}`")
+                    })?;
+                    if !secs.is_finite() || secs < 0.0 {
+                        return Err(format!(
+                            "line {lineno}: duration for `{key}` must be finite and >= 0"
+                        ));
+                    }
+                    if cfg.durations.insert(key.clone(), secs).is_some() {
+                        return Err(format!("line {lineno}: duplicate duration key `{key}`"));
+                    }
+                }
+                Section::Splits => {
+                    if val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err(format!(
+                            "line {lineno}: split count `{val}` for `{key}` must be a positive integer"
+                        ));
+                    }
+                    let parts = val.parse::<usize>().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                        format!(
+                            "line {lineno}: split count `{val}` for `{key}` must be a positive integer >= 1"
+                        )
+                    })?;
+                    if cfg.splits.insert(key.clone(), parts).is_some() {
+                        return Err(format!("line {lineno}: duplicate split key `{key}`"));
+                    }
+                }
+            }
+        }
+        Ok(cfg)
+    }
+
+    /// Formats this configuration as deterministic TOML.
+    pub fn format_toml(&self) -> String {
+        let mut out = String::new();
+        out.push_str(
+            "# Per-binary durations (seconds) and split table for `cargo xtask ci --shard`.\n\
+             # Regenerate durations with:\n\
+             #   cargo xtask ci --record-durations xtask/ci-shards.toml\n\n",
+        );
+        out.push_str("[splits]\n");
+        for (k, v) in &self.splits {
+            let escaped = k.replace('\\', "\\\\").replace('"', "\\\"");
+            let _ = writeln!(out, "\"{escaped}\" = {v}");
+        }
+        out.push_str("\n[durations]\n");
+        for (k, v) in &self.durations {
+            let escaped = k.replace('\\', "\\\\").replace('"', "\\\"");
+            let rounded = (v * 100.0).round() / 100.0;
+            let _ = writeln!(out, "\"{escaped}\" = {rounded:.2}");
+        }
+        out
+    }
+
+    /// Merges measured per-binary durations into `path` (preserving any
+    /// existing `[splits]` table and unmeasured `[durations]` entries), writing
+    /// atomically via a sibling temporary file.
+    pub fn save_durations(path: &Path, updates: &BTreeMap<String, f64>) -> Result<(), String> {
+        let mut cfg = Self::load(path)?;
+        for (k, &v) in updates {
+            if v.is_finite() && v >= 0.0 {
+                let rounded = (v * 100.0).round() / 100.0;
+                cfg.durations.insert(k.clone(), rounded);
+            }
+        }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+        let text = cfg.format_toml();
+        let file_name = path.file_name().and_then(OsStr::to_str).unwrap_or("ci-shards.toml");
+        let tmp = path.with_file_name(format!("{file_name}.tmp.{}", std::process::id()));
+        std::fs::write(&tmp, text.as_bytes())
+            .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("cannot rename {} to {}: {e}", tmp.display(), path.display())
+        })
+    }
+
+    /// Returns the recorded duration (seconds) for `timing_key`, checking exact
+    /// `pkg::kind::target` first and `pkg::target` shorthand second.
+    pub fn duration_for(&self, timing_key: &str) -> Option<f64> {
+        self.durations.get(timing_key).copied().or_else(|| {
+            shorthand_timing_key(timing_key).and_then(|k| self.durations.get(&k).copied())
+        })
+    }
+
+    /// Returns the split part count for `timing_key` (`>= 1`), checking exact
+    /// `pkg::kind::target` first and `pkg::target` shorthand second.
+    pub fn split_parts(&self, timing_key: &str) -> usize {
+        self.splits
+            .get(timing_key)
+            .copied()
+            .or_else(|| shorthand_timing_key(timing_key).and_then(|k| self.splits.get(&k).copied()))
+            .unwrap_or(1)
+            .max(1)
+    }
+}
+
+/// Converts a 3-part `pkg::kind::target` timing key into its `pkg::target`
+/// shorthand.
+fn shorthand_timing_key(timing_key: &str) -> Option<String> {
+    let mut parts = timing_key.split("::");
+    let pkg = parts.next()?;
+    let _kind = parts.next()?;
+    let target = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(format!("{pkg}::{target}"))
+}
+
+/// One work item assigned to a shard by [`assign_shards`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShardAssignment {
+    /// Index into the `specs` slice passed to [`assign_shards`].
+    pub spec_index: usize,
+    /// `None` for an unsplit binary; `Some((part_index, total_parts))` (0-based
+    /// `part_index`) for one slice of a split binary.
+    pub split: Option<(usize, usize)>,
+}
+
+/// Deterministically partitions `specs` across `total_shards` buckets.
+///
+/// - For `total_shards == 1`: returns every spec unsplit in its input order.
+/// - For `total_shards >= 2`: sorts binaries by `(timing_key, executable)`,
+///   expands any binary in `config.splits` into `parts` slice items, and
+///   assigns items via greedy longest-processing-time balance when
+///   `config.durations` is non-empty (placing unknown binaries on the lightest
+///   shard) or round-robin when `config.durations` is empty.
+pub fn assign_shards(
+    specs: &[BinarySpec],
+    config: &ShardConfig,
+    total_shards: usize,
+) -> Vec<Vec<ShardAssignment>> {
+    struct WorkItem<'a> {
+        spec_index: usize,
+        timing_key: &'a str,
+        executable: &'a Path,
+        split: Option<(usize, usize)>,
+        duration: Option<f64>,
+    }
+
+    assert!(total_shards >= 1, "total_shards must be >= 1");
+    if total_shards == 1 {
+        return vec![
+            (0..specs.len())
+                .map(|spec_index| ShardAssignment { spec_index, split: None })
+                .collect(),
+        ];
+    }
+
+    let mut ordered_indices: Vec<usize> = (0..specs.len()).collect();
+    ordered_indices.sort_by(|&a, &b| {
+        specs[a]
+            .timing_key
+            .cmp(&specs[b].timing_key)
+            .then_with(|| specs[a].executable.cmp(&specs[b].executable))
+            .then_with(|| a.cmp(&b))
+    });
+
+    let mut items: Vec<WorkItem<'_>> = Vec::new();
+    for spec_index in ordered_indices {
+        let spec = &specs[spec_index];
+        let parts = config.split_parts(&spec.timing_key);
+        let dur = config.duration_for(&spec.timing_key);
+        if parts <= 1 {
+            items.push(WorkItem {
+                spec_index,
+                timing_key: &spec.timing_key,
+                executable: &spec.executable,
+                split: None,
+                duration: dur,
+            });
+        } else {
+            let slice_dur = dur.map(|d| d / f64::from(u32::try_from(parts).unwrap_or(u32::MAX)));
+            for part_idx in 0..parts {
+                items.push(WorkItem {
+                    spec_index,
+                    timing_key: &spec.timing_key,
+                    executable: &spec.executable,
+                    split: Some((part_idx, parts)),
+                    duration: slice_dur,
+                });
+            }
+        }
+    }
+
+    let mut buckets: Vec<Vec<ShardAssignment>> = vec![Vec::new(); total_shards];
+    if config.durations.is_empty() {
+        for (idx, item) in items.into_iter().enumerate() {
+            buckets[idx % total_shards]
+                .push(ShardAssignment { spec_index: item.spec_index, split: item.split });
+        }
+        return buckets;
+    }
+
+    // Greedy LPT: known-duration items longest-first, then unknown items by key.
+    items.sort_by(|a, b| {
+        match (a.duration, b.duration) {
+            (Some(da), Some(db)) => db.total_cmp(&da),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        }
+        .then_with(|| a.timing_key.cmp(b.timing_key))
+        .then_with(|| a.executable.cmp(b.executable))
+        .then_with(|| a.split.cmp(&b.split))
+    });
+
+    let mut loads = vec![0.0_f64; total_shards];
+    let mut counts = vec![0_usize; total_shards];
+    for item in items {
+        let target = (0..total_shards)
+            .min_by(|&a, &b| {
+                loads[a]
+                    .total_cmp(&loads[b])
+                    .then_with(|| counts[a].cmp(&counts[b]))
+                    .then_with(|| a.cmp(&b))
+            })
+            .unwrap_or(0);
+        buckets[target].push(ShardAssignment { spec_index: item.spec_index, split: item.split });
+        loads[target] += item.duration.unwrap_or(UNKNOWN_BINARY_WEIGHT_SECS);
+        counts[target] += 1;
+    }
+    buckets
+}
+
+/// Strictly parses `libtest`'s `--list` stdout into a sorted, deduplicated list
+/// of test names, failing closed on unexpected lines, duplicates, or footer
+/// count mismatches.
+pub fn parse_test_list(stdout: &str) -> Result<Vec<String>, String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut benchmarks: usize = 0;
+    let mut saw_summary = false;
+
+    for (idx, raw_line) in stdout.lines().enumerate() {
+        let lineno = idx + 1;
+        let line = raw_line.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        if saw_summary {
+            return Err(format!(
+                "test --list line {lineno}: unexpected content after summary: `{line}`"
+            ));
+        }
+        if let Some(name) = line.strip_suffix(": test") {
+            if name.is_empty() {
+                return Err(format!("test --list line {lineno}: empty test name"));
+            }
+            if !seen.insert(name.to_owned()) {
+                return Err(format!("test --list line {lineno}: duplicate test name `{name}`"));
+            }
+            names.push(name.to_owned());
+        } else if let Some(name) = line.strip_suffix(": benchmark") {
+            if name.is_empty() {
+                return Err(format!("test --list line {lineno}: empty benchmark name"));
+            }
+            benchmarks += 1;
+        } else if let Some((t_count, b_count)) = parse_libtest_summary(line) {
+            if t_count != names.len() || b_count != benchmarks {
+                return Err(format!(
+                    "test --list line {lineno}: summary reported {t_count} tests and {b_count} benchmarks, parsed {} tests and {benchmarks} benchmarks",
+                    names.len()
+                ));
+            }
+            saw_summary = true;
+        } else {
+            return Err(format!("test --list line {lineno}: unexpected output `{line}`"));
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+fn parse_libtest_summary(line: &str) -> Option<(usize, usize)> {
+    let (lhs, rhs) = line.trim().split_once(", ")?;
+    let t_str = lhs.strip_suffix(" tests").or_else(|| lhs.strip_suffix(" test"))?;
+    let b_str = rhs.strip_suffix(" benchmarks").or_else(|| rhs.strip_suffix(" benchmark"))?;
+    if !t_str.bytes().all(|b| b.is_ascii_digit()) || !b_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((t_str.parse().ok()?, b_str.parse().ok()?))
+}
+
+/// Deterministically partitions `names` into `parts` pairwise-disjoint subsets
+/// and verifies that the union of the partitions equals the full input list.
+pub fn partition_test_names(names: &[String], parts: usize) -> Result<Vec<Vec<String>>, String> {
+    if parts == 0 {
+        return Err("partition parts must be >= 1".into());
+    }
+    let mut sorted = names.to_vec();
+    sorted.sort();
+    for pair in sorted.windows(2) {
+        if pair[0] == pair[1] {
+            return Err(format!("duplicate test name `{}` in split partition input", pair[0]));
+        }
+    }
+
+    let mut buckets: Vec<Vec<String>> = vec![Vec::new(); parts];
+    for (idx, name) in sorted.iter().enumerate() {
+        buckets[idx % parts].push(name.clone());
+    }
+
+    // Self-check: disjoint union must equal `sorted` exactly.
+    let mut union: Vec<String> = Vec::with_capacity(sorted.len());
+    for bucket in &buckets {
+        union.extend(bucket.iter().cloned());
+    }
+    if union.len() != sorted.len() {
+        return Err(format!(
+            "internal split invariant failed: union has {} names, expected {}",
+            union.len(),
+            sorted.len()
+        ));
+    }
+    union.sort();
+    if union != sorted {
+        return Err(
+            "internal split invariant failed: partition union does not equal full test list".into(),
+        );
+    }
+    Ok(buckets)
+}
+
+/// Invokes `spec` with `--list` (through `runner` if configured) and returns
+/// its sorted list of test names.
+pub fn list_binary_tests(
+    spec: &BinarySpec,
+    runner: Option<&[OsString]>,
+) -> Result<Vec<String>, String> {
+    let mut cmd = match runner {
+        Some([program, args @ ..]) => {
+            let mut c = Command::new(program);
+            c.args(args).arg(&spec.executable);
+            c
+        }
+        _ => Command::new(&spec.executable),
+    };
+    cmd.args(&spec.args).arg("--list");
+    if let Some(cwd) = &spec.cwd {
+        cmd.current_dir(cwd);
+    }
+    for var in &spec.env_remove {
+        cmd.env_remove(var);
+    }
+    for (k, v) in &spec.env {
+        cmd.env(k, v);
+    }
+    let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
+    let mut child = Child::spawn(&cmd, io, &Limits::default())
+        .map_err(|e| format!("cannot run `{} --list`: {e}", spec.executable.display()))?;
+    let mut out_pipe = child.take_stdout();
+    let mut err_pipe = child.take_stderr();
+    let (out_res, err_res) = std::thread::scope(|s| {
+        let h_out = s.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut r) = out_pipe {
+                r.read_to_end(&mut buf)?;
+            }
+            Ok::<Vec<u8>, std::io::Error>(buf)
+        });
+        let h_err = s.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut r) = err_pipe {
+                r.read_to_end(&mut buf)?;
+            }
+            Ok::<Vec<u8>, std::io::Error>(buf)
+        });
+        (
+            h_out
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("stdout reader thread panicked"))),
+            h_err
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("stderr reader thread panicked"))),
+        )
+    });
+    let status = child
+        .wait()
+        .map_err(|e| format!("cannot wait for `{} --list`: {e}", spec.executable.display()))?;
+    let stdout = out_res
+        .map_err(|e| format!("error reading `{} --list` stdout: {e}", spec.executable.display()))?;
+    let stderr_bytes = err_res.unwrap_or_default();
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
+        let detail =
+            if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
+        return Err(format!("`{} --list` failed ({status}){detail}", spec.executable.display()));
+    }
+    let text = String::from_utf8(stdout).map_err(|e| {
+        format!("non-UTF-8 stdout from `{} --list`: {e}", spec.executable.display())
+    })?;
+    parse_test_list(&text).map_err(|e| format!("{}: {e}", spec.timing_key))
+}
+
+/// Materializes the runnable [`BinarySpec`] list for a single `shard` from the
+/// full step `specs`.
+///
+/// - For `shard.total == 1`: preserves today's exact behavior and order
+///   ([`order_longest_first`] over `prev_times`, with no splitting).
+/// - For `shard.total >= 2`: selects this shard's [`assign_shards`] bucket,
+///   partitions split binaries' `--list` test names via
+///   [`partition_test_names`] (skipping any empty partition so a binary is
+///   never run unfiltered), attaches `--exact <names...>`, and orders the
+///   shard's runnable specs longest-first.
+pub fn materialize_shard_specs(
+    specs: &[BinarySpec],
+    config: &ShardConfig,
+    shard: ShardSpec,
+    prev_times: &BTreeMap<String, f64>,
+    list_tests: &mut dyn FnMut(&BinarySpec) -> Result<Vec<String>, String>,
+) -> Result<Vec<BinarySpec>, String> {
+    if shard.total == 1 {
+        let mut out = specs.to_vec();
+        order_longest_first(&mut out, prev_times);
+        return Ok(out);
+    }
+
+    let buckets = assign_shards(specs, config, shard.total);
+    let my_bucket = &buckets[shard.index - 1];
+    let mut cached_lists: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut runnable: Vec<(BinarySpec, Option<f64>)> = Vec::with_capacity(my_bucket.len());
+
+    for item in my_bucket {
+        let base = &specs[item.spec_index];
+        let base_dur = prev_times
+            .get(&base.timing_key)
+            .copied()
+            .or_else(|| config.duration_for(&base.timing_key));
+        match item.split {
+            None => runnable.push((base.clone(), base_dur)),
+            Some((part_idx, total_parts)) => {
+                let names = if let Some(cached) = cached_lists.get(&item.spec_index) {
+                    cached
+                } else {
+                    let listed = list_tests(base)?;
+                    cached_lists.insert(item.spec_index, listed);
+                    &cached_lists[&item.spec_index]
+                };
+                let partitions = partition_test_names(names, total_parts)?;
+                let slice = &partitions[part_idx];
+                // Never invoke a libtest binary with `--exact` and 0 filter args,
+                // as that would run every test in the binary.
+                if slice.is_empty() {
+                    continue;
+                }
+                let mut spec = base.clone();
+                spec.args.push(OsString::from("--exact"));
+                for name in slice {
+                    spec.args.push(OsString::from(name));
+                }
+                spec.name = format!("{} [{}/{}]", base.name, part_idx + 1, total_parts);
+                spec.display_path = format!(
+                    "{} [part {}/{total_parts}, {} {}]",
+                    base.display_path,
+                    part_idx + 1,
+                    slice.len(),
+                    if slice.len() == 1 { "test" } else { "tests" }
+                );
+                let slice_dur =
+                    base_dur.map(|d| d / f64::from(u32::try_from(total_parts).unwrap_or(u32::MAX)));
+                runnable.push((spec, slice_dur));
+            }
+        }
+    }
+
+    runnable.sort_by(|(a, da), (b, db)| {
+        match (da, db) {
+            (Some(ta), Some(tb)) => tb.total_cmp(ta),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        }
+        .then_with(|| a.timing_key.cmp(&b.timing_key))
+        .then_with(|| a.name.cmp(&b.name))
+        .then_with(|| a.executable.cmp(&b.executable))
+    });
+    Ok(runnable.into_iter().map(|(s, _)| s).collect())
+}
+
+/// Verifies after sharded execution that every assigned spec (including
+/// distinct slices of a split binary) ran exactly once.
+pub fn verify_shard_results_match_assigned(
+    summary: &RunSummary,
+    assigned: &[BinarySpec],
+) -> Result<(), String> {
+    if summary.binaries_run != assigned.len() || summary.results.len() != assigned.len() {
+        return Err(format!(
+            "ran {} test binaries ({} results), expected {} for shard",
+            summary.binaries_run,
+            summary.results.len(),
+            assigned.len()
+        ));
+    }
+    let mut expected: BTreeMap<(Option<TargetKey>, String), usize> = BTreeMap::new();
+    for spec in assigned {
+        *expected.entry((spec.target_key.clone(), spec.name.clone())).or_insert(0) += 1;
+    }
+    let mut ran: BTreeMap<(Option<TargetKey>, String), usize> = BTreeMap::new();
+    for res in &summary.results {
+        *ran.entry((res.target_key.clone(), res.name.clone())).or_insert(0) += 1;
+    }
+    if ran != expected {
+        return Err("executed shard test binaries did not match assigned set".into());
+    }
+    Ok(())
 }
 
 /// Installs [`slip_exec::signals`] (idempotently) so `SIGINT`/`SIGTERM`/
