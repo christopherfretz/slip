@@ -29,6 +29,7 @@ struct FileMetaAcc {
 }
 
 /// Collects per-file [`NsWrapMetaFact`] rows (fact kind 40) for `unit`.
+#[allow(clippy::too_many_lines)]
 pub(super) fn collect(
     unit: &Unit<'_>,
     rule: &MigrateRule,

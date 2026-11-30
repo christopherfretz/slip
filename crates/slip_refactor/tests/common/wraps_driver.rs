@@ -204,6 +204,7 @@ pub fn run(name: &str, policy: &str, files: Files, views: Option<Views>) -> Case
 /// Runs `v` through its cure loop ([`cure_loop`]), checking that the last round
 /// is accepted, then compiles the pre-image and the final post-image in every view.
 /// Returns every round.
+#[allow(clippy::too_many_lines)]
 pub fn run_variant(v: &Variant) -> Vec<CaseResult> {
     if v.pre_ill_formed {
         let r = run_once(&format!("fr1-{}-r0", v.name), v.policy, v.files, v.views);

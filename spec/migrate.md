@@ -295,8 +295,15 @@ MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= bod
 UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
 MemberBarrier := lo: uv, hi: uv, kind: BarrierKind     body_lo <= lo <= hi <= body_hi
 BarrierKind   := directive = 1 | include = 2 | macro_expansion = 3 | unrecognised = 4 | skipped_group = 5
-               | foreign_opening = 6
+               | foreign_opening = 6 | conditional_split = 7
 ```
+
+`conditional_split` (WP-194 fix round 2, ruling 3) is over a member's span:
+the member's first and last tokens lie in different conditional groups, or
+either lies inside a conditional directive line (read on the unit's
+conditional map, `FileCondMap`, built from Kiln's preprocessing record). No
+wrap may serve such a member (`09` §5.3 `conditional_split`); the fold reads
+it here (§4.4, "Unservable stayer, no mover"), never from one unit's plan.
 
 Offsets must satisfy `open_offset <= body_lo <= body_hi <= close_offset`.
 
@@ -544,7 +551,8 @@ an unlisted code (`unlisted BarrierKind value`, malformed), so a reader
 that predates code 6 fails closed on a blob that carries it rather than
 folding the opening as if it had no barrier. Any later code follows the
 same rule until the first release; after it, a new code bumps
-`FACT_BLOB_FORMAT`.
+`FACT_BLOB_FORMAT`. `conditional_split = 7` (WP-194 fix round 2) is such a
+code.
 
 #### Kind 4 — `primaries` (`FACT_KIND_PRIMARIES`)
 
@@ -629,7 +637,8 @@ OwnedMacroSite    := def_file:    path       owned file defining the macro
                      def_lo:      uv
                      def_hi:      uv         def_lo < def_hi
                      open_offset: uv         opening byte offset in the blob's file
-                     header_exact: u8        0 or 1 (any other value is malformed)
+                     flags:       u8         bit 0 = header_exact, bit 1 = foreign; bits 2..7 = 0
+                                             (any other value is malformed)
 ```
 
 `header_exact` (WP-194 fix round 1, ruling 4) is `1` iff, in this TU, the
@@ -638,6 +647,15 @@ nested form) as tokens of one expansion of an owned macro, or its brace is a
 file byte and its name a copyable range (a file token, or an owned
 object-like macro whose replacement is exactly the name), so a wrap can
 reproduce it (`09` §5.1, header copy).
+
+`foreign` (WP-194 fix round 2, ruling 2, N-B1) marks a row that is not a root
+site: an owned object-like macro whose body holds the old root's name
+(`#define NSNAME legacy`) and which this TU expands somewhere other than as
+the name of an opening under `from` (`NSNAME::s()`, `#define STR(x) #x`
+applied to it, a qualifier in another file). Renaming its definition would
+rebind that use, so the fold refuses `macro_body` at every renaming expansion
+of the macro (§4.4, "Foreign expansion"). A foreign row has `header_exact =
+0` and `open_offset = 0` (malformed otherwise).
 
 At least one of `inline_entries` or `owned_macro_sites` must be non-empty.
 The fold merges all kind-40 rows across observers into root basis extension
@@ -848,7 +866,12 @@ child.close_offset <= parent.body_hi`):
   takes those runs and never rebuilds them from one unit's parse. A reader
   rejects runs only on an `AllMovers` block.
 - **M3 (`Mixed`)**: otherwise — including when every visible member is a stayer
-  and `has_skipped_group == true` (`09` §5.2), or when a nested opening holding
+  and `has_skipped_group == true` (`09` §5.2) for a group that **hides text
+  from every observer** (WP-194 fix round 2, ruling 3: a `skipped_group`
+  barrier inside which no observer records a member, another barrier or a
+  nested opening; a group some observer parses hides nothing, and that
+  observer's members decide; an opening that skipped a group whose span was
+  not recorded hides text), or when a nested opening holding
   stayers sits inside a `Mixed` outer opening (so its stayers are wrapped at
   the innermost level up to the root).
 
@@ -961,6 +984,20 @@ included inside another namespace) is not a block of the migration and has no
   pinning the root's subtree movers, and no block of its subtree has runs; a
   root with no mover is kept whole as under "Empty pin sets". Once the pins
   hold, no expansion renames the macro and nothing is wrapped.
+- **Foreign expansion** (WP-194 fix round 2, ruling 2). An owned macro with a
+  `foreign` row (kind 40) in some reading is never renamed by its definition:
+  every expansion that would rename it (not `AllStayers`, no root refusal)
+  refuses `macro_body` at its root as under "Inexact owned macro", pinning
+  the root's subtree movers.
+- **Unservable stayer, no mover** (WP-194 fix round 2, ruling 3). A `Mixed`
+  root with no subtree mover over every observer (mixed only for a group that
+  hides text) whose subtree holds a direct stayer no wrap may serve (its span
+  is a `macro_expansion` barrier's, `09` §5.3 `crossing`, or carries a
+  `conditional_split` barrier) is kept whole (every opening of its subtree
+  `AllStayers`) as under "Empty pin sets": a wrap refusal there would pin
+  nothing. The decision is the fold's, on the members facts, never one
+  unit's. A shape the facts do not show (a copied header with a directive,
+  §10) refuses `pin none` in the map with a note naming the user action.
 
 Pre-image file bytes are read **only** for files containing at least one `Mixed`
 block, and are mandatory for every such file (missing file bytes fail closed
@@ -1080,6 +1117,22 @@ BlockRefusalKind := include_split = 1 | macro_body = 2 | unkeyed_unit = 3
 StayerRun        := lo: uv, hi: uv, keys: list<digest>
                     body_lo <= lo < hi <= body_hi; non-overlapping; keys non-empty, strictly ascending
 ```
+
+**Per-file extension kind 41** (`BASIS_FILE_EXT_MIXED_ROOT_MOVERS`, WP-194
+fix round 2, ruling 3): the subtree movers, over every observer, of each
+`Mixed` root opening of the file that has any (omitted when none has):
+
+```
+MixedRootMovers   := roots: list<MixedRootMoverSet>   non-empty, strictly ascending by open_offset
+MixedRootMoverSet := open_offset: uv                  the root's BlockDecision.open_offset
+                     movers:      list<digest>        non-empty, strictly ascending
+```
+
+A wrap refusal inside a mixed root that no mover of the unit's own parse can
+pin (the unit parsed no mover of that root: another observer did) pins these,
+so no unit keeps a root whole that the basis calls mixed (`09` §5.3, "A
+refusal pins something"). Map observers read it through the file part's
+extensions (recording the per-file extension's consult key, §6.2).
 
 ## 6. Staleness (`basis_stale`) and consulted entries (shard section 41)
 
@@ -1451,21 +1504,28 @@ anchor, and pin set:
 |---|---|---|---|
 | `macro_body` (1) | An opening of the chain written by a macro (`OtherMacro`), an owned macro whose header is not exactly `[inline] namespace name {` (detail: the extra token), or partial-macro stayer member inside one macro body | Outermost macro invocation | Block/root movers; for an `AllStayers` owned-macro root, the basis's `RenamingMacro.movers` |
 | `crossing` (3) | Stayer declaration starts inside macro and ends outside it (or vice versa) | Outermost macro invocation / start token | Block/root movers |
-| `directive` (10) | `#include` directive has no terminating line ending, or a directive (`#` at a line start, `%:`, `_Pragma`, `__pragma`) in a copied header `[open_offset, body_lo)` | `#` token / opening header start | Block/root movers |
+| `directive` (10) | `#include` directive has no terminating line ending, or a directive (`#` at a line start, `%:`, `_Pragma`, `__pragma`) in a copied header `[open_offset, body_lo)`, or (WP-194 fix round 2, ruling 7, class D) a copied header holding an expansion that would not mean the same at the copy point: a builtin's (`_Pragma` from a macro, `__LINE__`), or one of a name that a `#define`, `#undef` or `pop_macro` changes between the header's `{` and the insertion (in that inclusion of the file or in a file it includes there), read from Kiln's preprocessing record | `#` token / opening header start | Block/root movers |
 | `include_split` (24) | `#include` at member level holding both stayers and movers, or cross-observer/cross-inclusion split | `#` token of `#include` | Basis refusal pins (movers in that `#include`) |
 | `unkeyed_unit` (26) | Unkeyed member unit inside block | Opening / member first token | Basis refusal pins |
 | `mixed_expansion` (32) | One macro invocation expands both a stayer and a mover | Invocation name token | Basis refusal pins (movers in that expansion) |
 | `mixed_declaration` (33) | Multi-declarator declaration (`int s = 1, m = 2;`) holding both stayer and mover | First token of declaration | Basis refusal pins (only movers in that declaration) |
 | `conditional_split` (34) | Leading and trailing insertion offsets lie in different conditional groups (or strictly inside a conditional directive) | First token of run | Block/root movers; for an `AllStayers` owned-macro root, the basis's `RenamingMacro.movers` |
-| `inline_reopening` (35) | Owned non-inline reopening of a namespace semantically inline under `rule.from` whose first opening is in a read-only file (`NsWrapMetaBasis`) and whose subtree has movers; or (WP-194 fix round 1, ruling 6) a namespace under `rule.from` whose openings in this unit disagree on the written `inline` keyword (owned, read-only or dependency files, at any depth) while one of its openings moves | Opening header start (`opening_anchor`) | Movers of each moving opening of that namespace |
+| `inline_reopening` (35) | Owned non-inline reopening of a namespace semantically inline under `rule.from` whose first opening is in a read-only file (`NsWrapMetaBasis`) and whose subtree has movers; or (WP-194 fix round 2, rulings 5 and 6, the **first-opening rule**) for a namespace under `rule.from` whose openings in this unit disagree on the written `inline` keyword, in a target (`acme`, `legacy`) the first opening in this unit's order that lands there does not write `inline`. An opening lands by the basis: not owned, or its root not renamed, in `legacy`; else by its own block's disposition (`AllMovers`: `acme`; `AllStayers`: `legacy`; `Mixed`: both). An empty opening counts (spec row 35) | Opening header start (`opening_anchor`) | For `legacy`: the openings landing in `acme` before the first one landing in `legacy`; for `acme`: the plain openings landing in `acme` before the first inline one landing there (all, if none). Each pins its movers (an empty opening its root's, then kind 41's) |
 | `not_owned` (5) | `plan_wrap_member` (`08` §4.9): an opening of the chain is not in an owned file | Opening header start | Member subjects |
 | `inline_mismatch` (36) | Owned opening under `rule.from` whose `inline` flag disagrees with an opening at the same relative path under `rule.to` (`NsWrapMetaBasis`) and whose subtree has movers | Opening header start (`opening_anchor`) | Opening subtree movers |
 | `linkage_block` (37) | Braced linkage specification (`extern "C" { ... }`) holding both stayer and mover | `extern` token | Basis refusal pins (only movers in that linkage block) |
 
-**Invariant (WP-194 fix round 1, ruling 3).** `plan_wraps` never emits a
-refusal with an empty pin set (`pin none`): with no mover to pin, the root is
-kept whole (M2) and nothing is written. Only `nested_opening` (§9) is exempt.
-The check is an error in the planner, not a skipped claim.
+**Invariant (WP-194 fix round 1, ruling 3; fix round 2, ruling 3).**
+`plan_wraps` never emits a refusal with an empty pin set (`pin none`) where a
+pin could cure it: the pins are the block's movers, else the root's, else the
+basis's movers of the mixed root (kind 41), and a refusal in a mixed root that
+finds none is an error in the planner (`inconsistent basis`). Keep-whole is
+the fold's decision (§4.4), never one unit's. Exempt: `nested_opening` (§9),
+and a root mixed only for a group that hides text from every observer, with no
+mover anywhere, where a wrap refuses for a reason the facts do not show (a
+copied header with a directive): its refusal pins nothing and its claim note
+names the user action ("add an observer that parses the group, or remove the
+group").
 
 ### 10.3 Counters (`m4.m1b.*`)
 

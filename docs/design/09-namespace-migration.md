@@ -391,6 +391,26 @@ rather than synthesise a header that drops it. A header whose range
 `[opening, {)` holds a directive or a `_Pragma` is refused `directive`: a
 copy would repeat it.
 
+A copy repeats bytes, so a copied header that **expands a macro** must
+mean the same at the copy point as at the opening (WP-194 fix round 2,
+ruling 7, class D): the expansion is allowed only if the definition it
+used is still the active one where the copy is written. This is read from
+Kiln's preprocessing record, never by reading the bytes again: the
+expansions whose name lies in `[opening, {)` of that inclusion, and every
+`#define`, `#undef` and `pop_macro` of the same name between the `{` and
+the copy point (in that inclusion, or in a file it includes there). A
+builtin's expansion (`__LINE__`, `_Pragma` written by a macro) never means
+the same twice. Any of these, or a record that is missing or incomplete
+where the header expands something, refuses `directive`. An unchanged
+macro (`namespace NS_ATTR legacy {` with `NS_ATTR` defined once) is still
+copied.
+
+From fix round 2, an owned object-like macro that names the root
+(`#define NSNAME legacy`) and that some unit expands elsewhere than as the
+name of an opening (`NSNAME::f()`, `#NSNAME` through a stringising macro)
+is never renamed by its definition: every renaming expansion refuses
+`macro_body` (ruling 2; kind 40's `foreign` flag).
+
 ### 5.2 Why observers agree
 
 - The stay set is the basis's, the same in every observer.
@@ -407,6 +427,18 @@ copy would repeat it.
   skipped group at member level may hold a mover no observer parsed.
   It is then treated as mixed: renamed, with its visible stayers
   wrapped. (The skipped group is reported as uncovered either way.)
+  From WP-194 fix round 2 (ruling 3) a skipped group counts only if it
+  **hides text from every observer**: when some observer parses inside
+  it, that observer's members decide.
+- Keep-whole, runs and mixedness are the basis's, never one unit's
+  (WP-194 fix round 2, class B). A root that is mixed only for a group
+  hiding text and has no mover anywhere, whose stayer no wrap can serve
+  (it crosses a macro boundary, or splits a conditional), is kept whole by
+  the fold; a unit never decides to keep a root whole from what it parsed.
+- Which opening writes `inline` is decided once (class A), by
+  `OpeningWriter`: whether a wrap copies or respells the header, whether a
+  macro owns it, whether the opening writes `inline` and where it lands all
+  read that one predicate.
 
 ### 5.3 Refusals of a wrap
 
@@ -417,8 +449,8 @@ copy would repeat it.
 | `crossing` | the member's extent is not a file range (it starts in one expansion and ends outside it) | the movers of the block |
 | `mixed_expansion` | one macro invocation declares a stayer and a mover (`DEFINE_BOTH(Dep, Mine)`) | the movers it declares |
 | `mixed_declaration` | one declaration with several declarators declares a stayer and a mover | the movers it declares |
-| `conditional_split` | the two insertion points of a wrap are in different conditional groups, or a `#if`, `#else` or `#endif` lies between a run's members and the brace M4 would rely on (under M4's byte reading that brace is never relied on across a directive; the clause is the guard that an implementation which decides M4 otherwise must refuse rather than write a half-wrap) | the movers of the block; with none, the root's subtree movers; with none there either, the root is kept whole (M2) and nothing is refused (see "A refusal pins something") |
-| `inline_reopening` | the block reopens an inline namespace without the keyword, and the first opening of that namespace in some observer is in a read-only file: the movers' view would not be inline. Extended by WP-194 fix round 1 (ruling 6): in one observer, a namespace on the moved chain some of whose openings **write** `inline` and some do not, where some opening moves (it is owned and holds a mover) while another stays (it is not owned, or holds a stayer): the moved part would be first declared in `acme` by an opening whose `inline` differs from the namespace's, or what stays in `legacy` would lose its inline opening (`a.h` = `namespace legacy { inline namespace v1 { s } }`, all stayers; `b.h` = `namespace legacy { namespace v1 { m } }`: `acme::m` would not be found). Whether the opening that writes `inline` is owned, read-only or in another dependency, nested at any depth, before or after (`inline` after a plain opening is ill-formed before Slip runs), or written in one `-D` view only, it is the same refusal. Each moving opening is refused at its header | the movers of each moving opening: once they stay, no opening of the namespace moves (pinning only the openings without `inline` would not cure the shape whose `inline` opening moves) |
+| `conditional_split` | the two insertion points of a wrap are in different conditional groups, or (WP-194 fix round 2, ruling 3) a member whose first and last tokens are in different conditional groups (recorded as a `conditional_split` barrier, `spec/migrate.md` §2.2, so the fold sees it), or a `#if`, `#else` or `#endif` lies between a run's members and the brace M4 would rely on (under M4's byte reading that brace is never relied on across a directive; the clause is the guard that an implementation which decides M4 otherwise must refuse rather than write a half-wrap) | the movers of the block; with none, the root's subtree movers; with none there either, the root is kept whole (M2) and nothing is refused (see "A refusal pins something") |
+| `inline_reopening` | the block reopens an inline namespace without the keyword, and the first opening of that namespace in some observer is in a read-only file: the movers' view would not be inline. Extended by WP-194 fix round 1 (ruling 6): in one observer, a namespace on the moved chain some of whose openings **write** `inline` and some do not, where some opening moves (it is owned and holds a mover) while another stays (it is not owned, or holds a stayer): the moved part would be first declared in `acme` by an opening whose `inline` differs from the namespace's, or what stays in `legacy` would lose its inline opening (`a.h` = `namespace legacy { inline namespace v1 { s } }`, all stayers; `b.h` = `namespace legacy { namespace v1 { m } }`: `acme::m` would not be found). Whether the opening that writes `inline` is owned, read-only or in another dependency, nested at any depth, before or after (`inline` after a plain opening is ill-formed before Slip runs), or written in one `-D` view only, it is the same refusal. Each moving opening is refused at its header. Replaced by WP-194 fix round 2 (rulings 5 and 6) with the **first-opening rule**: when the openings of such a namespace disagree on `inline`, in each target (`acme`, `legacy`) the first opening in the unit's order that lands there must write `inline`; landing is read from the basis (not owned or root not renamed: `legacy`; else its block's disposition, a mixed block landing in both). An empty opening counts. | the movers of the culprits: for `legacy`, the openings landing in `acme` before the first one landing in `legacy`; for `acme`, the plain openings landing there before its first inline one. An empty opening pins its root's movers, then the basis's (kind 41). Every round moves at least the inline opening's view back, so the loop ends with something still moving where a mover is not a culprit |
 | `inline_mismatch` | the moved namespace is inline and the destination's namespace of that name is declared non-inline in some observer, or the reverse. Forward, the post-image is ill-formed ("cannot be reopened as inline"); in the reverse it is well-formed, clang only warns, but the inline namespace's members become reachable through the destination, which changes lookup (WP-177 review) | the movers of that namespace |
 | `include_split` | an owned or rebuilt file included at member level declares a stayer and a mover there; or (WP-175 fix round 4) **one text read two ways**: a member that one inclusion or one observer reads as a stayer and another as a mover (a header included twice in one translation unit under different macros), or a block that does not stay whose observers or inclusions see it under two views (two namespace paths, or included and not), a view outside the rule root included (`namespace other { #include "x.h" }`); or (WP-175 fix round 5) **one text nested two ways**: a nested or inline opening that exists in one reading and not in another (`#ifdef V2` around `namespace v2 {`, or a macro written as `namespace v2 {` or as nothing, as `ABSL_NAMESPACE_BEGIN` is), or under another name, so that one member text is a direct member of different blocks in different readings and a wrap written for one reading lands inside an opening of the other; it is refused when such a member stays in some reading or the opening it lies in holds a stayer; or (WP-175 fix round 6) **an opening the facts do not record**: a namespace opened by one included file and closed by another (`open.h` = `namespace v2 {`, `close.h` = `}`), whose braces the fold never sees, so a wrap could land inside it (always refused, also with no stayer: deliberately conservative), or one opening whose close brace is placed by configuration so that its bounds differ by reading, when its root holds a stayer. A root written by headers (`begin.h` = `namespace legacy {`, `end.h` = `}`) has no opening in any file: an owned unit in it fails the extract closed (`unit_unknown`), and an owned mover that no members fact records fails the fold closed, the mirror of the stayer check (`spec/migrate.md` §4.3). From WP-175 fix round 7 the same holds for **every declaration whose text spans inclusions**, not namespaces only: a linkage specification (`lopen.h` = `extern "C++" {`), a class or an explicit or partial specialisation whose body is opened in one file and closed in another or in a `.inc` (MF-G1); and **every opening of an owned file not under the rule root is a view**, wherever its encloser is written (`#ifdef O namespace other { #endif` in the same file, a macro, a root present in one reading only; MF-G2). Every declaration under the root in an owned file is a member at its own span, a member at a home span behind a barrier, `outside`, or no unit of its own; otherwise the extract fails closed (`unit_unknown`, the completeness check of `spec/migrate.md` §2.2, kind 3). From WP-175 fix round 8, an entity declared by a **block-scope** `extern` variable or function declaration is its own unit, recorded at the spans of the unit whose text writes the declaration and tied to it (§8), so a header's block declaration and a member of another view are never split; an anonymous union's members are units of the union; and an opening included inside a linkage block in the root is read as included in the root, one view with a direct inclusion. From WP-175 fix round 9, a closure owned by a template parameter or a function parameter writes its block declarations in the text of the template or function it parameterises (MF-I1); a class first declared by an elaborated-type-specifier inside another declaration (`struct C { struct F *p; };`, a parameter, a template argument, a base, a friend, an alias, an initialiser) is recorded at that declaration's spans and tied to it (MF-I2); a tie the extract knows of and cannot record, and two member spans that overlap without being equal, fail the extract closed (`unit_unknown`) | the movers it declares; for two views, the movers of every view; for one text nested two ways or an opening the facts do not record, the movers of the root opening's subtree (no block of it is wrapped) |
 | `linkage_block` | the stayer is inside a `extern "C" { … }` block that also holds movers, inside the namespace. Recorded (WP-175 fix round 7, SF-G1) by giving every unit of a linkage specification or `export` block inside the root (braced or not, namespaces inside it included) the block's span as one member: a stayer and a mover at one span refuse as `include_split` (one text, `spec/migrate.md` §4.4), so the wire has no `linkage_block` code | the movers in the linkage block |
@@ -448,6 +480,15 @@ reason cannot be cured by pins (`nested_opening`). A cure may take more than
 one round when a refusal inside a nested opening pins that opening's movers
 first and the root's next (`a5`, `d7` of the round's tests), but every
 round pins something and the loop ends.
+
+From WP-194 fix round 2 (ruling 3) a unit never keeps a root whole on its
+own: a refusal in a mixed root none of whose movers the unit parsed pins
+the movers the basis records for that root (per-file extension kind 41),
+and keep-whole is the fold's (§5.2). The one remaining `pin none` is a
+root mixed only for a hidden group with no mover anywhere, refused for a
+reason the facts do not show (a copied header holding a directive): its
+claim note names the user action (add an observer that parses the group,
+or remove the group).
 
 A member that is **a whole macro invocation** (the declaration's first
 and last tokens are the invocation's first and last file tokens) is

@@ -748,7 +748,8 @@ fn class_d_copied_header_means_the_same() {
 const SF_B1_VARIANTS: &[Variant] = &[
     // B1: the writer predicate reads the closing brace. A file opening closed by a
     // read-only macro's `}` is not written by the file: its wrap refuses
-    // `macro_body` (`08` §4.9 rule 4) and the refusal cures.
+    // `macro_body` (`08` §4.9 rule 4) and the refusal cures. (Another check refuses
+    // this shape too; `b1b` below, an owned `}`, is the one that kills B1.)
     Variant {
         class: "A",
         name: "b1-read-only-closing-brace",
@@ -847,6 +848,218 @@ fn sf_b1_surviving_mutants_are_killed() {
         let last = rounds.last().unwrap();
         for &(k, text) in v.files {
             assert_eq!(last.actual_post[k], text.as_bytes(), "{}: {k}", v.name);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mutants the variants above did not kill, each killed here: K4, K7e, re-check
+// b's B1 and B3, and K1 together with the kind-40 gate K1m (alone, K1 is caught by
+// that gate: the refusal and its pins are the same).
+
+const KILL_VARIANTS: &[Variant] = &[
+    // K1 (ruling 1): a read-only `RO_BEGIN` expanding the owned `OWN_BEGIN` is the
+    // only path to the owned body. The writer is `OtherMacro`: the owned body is
+    // not a rename point (`09` §9.3 row 2), whatever else the block holds.
+    Variant {
+        class: "A",
+        name: "k1-ro-begin-only-path-to-owned-body",
+        policy: "",
+        files: &[
+            ("dep/cfg.h", "#pragma once\n#define RO_BEGIN OWN_BEGIN\n"),
+            (
+                "a.h",
+                "#pragma once\n#define OWN_BEGIN namespace legacy {\n#include <cfg.h>\nRO_BEGIN\ninline int m() { return 0; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::m()", "m")],
+        first: &[],
+        pre_ill_formed: false,
+    },
+    // K4 (ruling 4): a nested block of stayers whose conditional groups each view
+    // parses hides nothing: it is `AllStayers`, a stayer member of its root.
+    Variant {
+        class: "C",
+        name: "k4-nested-stayers-groups-parsed-by-each-view",
+        policy: "stay legacy::in::s1()\nstay legacy::in::s2()\n",
+        files: &[
+            (
+                "h.h",
+                "#pragma once\nnamespace legacy {\ninline int m() { return 0; }\nnamespace in {\n#ifdef A\ninline int s1() { return 0; }\n#else\ninline int s2() { return 0; }\n#endif\n}\n}\n",
+            ),
+            ("a.cpp", "#include \"h.h\"\n"),
+            ("b.cpp", "#include \"h.h\"\n"),
+        ],
+        views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
+        include: &["h.h"],
+        checks: &[
+            f("legacy::m()", "m"),
+            f_if("legacy::in::s1()", "in::s1", "A"),
+            f_if("legacy::in::s2()", "in::s2", "B"),
+        ],
+        first: &[],
+        pre_ill_formed: false,
+    },
+    // K4 at the root: a root of stayers whose conditional groups each view parses
+    // hides nothing; it is `AllStayers` and its file is not touched, while a mover
+    // in another file moves.
+    Variant {
+        class: "C",
+        name: "k4b-root-stayers-groups-parsed-by-each-view",
+        policy: "stay legacy::s1()\nstay legacy::s2()\n",
+        files: &[
+            (
+                "h.h",
+                "#pragma once\nnamespace legacy {\n#ifdef A\ninline int s1() { return 0; }\n#else\ninline int s2() { return 0; }\n#endif\n}\n",
+            ),
+            ("m.h", "#pragma once\nnamespace legacy {\ninline int m() { return 0; }\n}\n"),
+            ("a.cpp", "#include \"h.h\"\n#include \"m.h\"\n"),
+            ("b.cpp", "#include \"h.h\"\n#include \"m.h\"\n"),
+        ],
+        views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
+        include: &["h.h", "m.h"],
+        checks: &[
+            f("legacy::m()", "m"),
+            f_if("legacy::s1()", "s1", "A"),
+            f_if("legacy::s2()", "s2", "B"),
+        ],
+        first: &[],
+        pre_ill_formed: false,
+    },
+    // B3: a refusal in a nested block with no mover pins its root's movers in this
+    // unit first (`m0`), and only with none there the basis's (kind 41, `mA`, seen
+    // by the other view): the spec's order (`09` §5.3, "A refusal pins something").
+    Variant {
+        class: "C",
+        name: "b3-nested-refusal-pins-local-root-movers-first",
+        policy: "stay legacy::in::s()\n",
+        files: &[
+            (
+                "h.h",
+                "#pragma once\nnamespace legacy {\ninline int m0() { return 0; }\n#ifdef A\ninline int mA() { return 0; }\n#else\nnamespace in\n#define X 1\n{\ninline int s() { return 0; }\n}\n#endif\n}\n",
+            ),
+            ("a.cpp", "#include \"h.h\"\n"),
+            ("b.cpp", "#include \"h.h\"\n"),
+        ],
+        views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
+        include: &["h.h"],
+        checks: &[
+            f("legacy::m0()", "m0"),
+            f_if("legacy::mA()", "mA", "A"),
+            f_if("legacy::in::s()", "in::s", "B"),
+        ],
+        first: &["refuse(directive) h.h:7:1 pin legacy::m0()"],
+        pre_ill_formed: false,
+    },
+    // K7e (ruling 7): a header macro `#undef`ined in the body (no redefinition).
+    Variant {
+        class: "D",
+        name: "q4l-header-macro-undefined-in-body",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define VIS __attribute__((visibility(\"hidden\")))\nnamespace VIS legacy {\ninline int m() { return 0; }\n#undef VIS\ninline int s() { return 0; }\ninline int m2() { return 0; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m"), f("legacy::m2()", "m2")],
+        first: &["refuse(directive) a.h:3:1 pin legacy::m(), legacy::m2()"],
+        pre_ill_formed: false,
+    },
+    // B1: an owned `#define END_NS }` closes a file opening. The writer reads the
+    // closing brace: the opening is the owned macro's, so M4 relies on no brace and
+    // the wrap is written in full.
+    Variant {
+        class: "A",
+        name: "b1b-owned-closing-brace",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define END_NS }\nnamespace legacy {\ninline int m() { return 0; }\ninline int s() { return 0; }\nEND_NS\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m")],
+        first: &[],
+        pre_ill_formed: false,
+    },
+];
+
+#[test]
+fn fr2_mutant_kills() {
+    for v in KILL_VARIANTS {
+        let rounds = run_variant(v);
+        let last = rounds.last().unwrap();
+        let post = |k: &str| String::from_utf8_lossy(&last.actual_post[k]).into_owned();
+        let unchanged =
+            |k: &str| v.files.iter().any(|&(f, t)| f == k && last.actual_post[k] == t.as_bytes());
+        match v.name {
+            // K1/K1m: refused and cured; the owned definition is not renamed.
+            "k1-ro-begin-only-path-to-owned-body" => {
+                assert_eq!(
+                    rounds[0].rendered_refusals.iter().cloned().collect::<Vec<_>>(),
+                    vec!["refuse(macro_body) a.h:4:1 pin legacy::m()".to_owned()],
+                    "{}",
+                    v.name
+                );
+                assert!(unchanged("a.h") && unchanged("dep/cfg.h"), "{}: {}", v.name, post("a.h"));
+            }
+            // `M3`'s nested rule: a nested block of stayers in a mixed root is mixed.
+            "k4-nested-stayers-groups-parsed-by-each-view" => {
+                assert_eq!(rounds.len(), 1, "{}", v.name);
+            }
+            // K4: nothing in `h.h` changes; `m.h` moves.
+            "k4b-root-stayers-groups-parsed-by-each-view" => {
+                assert_eq!(rounds.len(), 1, "{}", v.name);
+                assert!(unchanged("h.h"), "{}: {}", v.name, post("h.h"));
+                assert_eq!(
+                    post("m.h"),
+                    "#pragma once\nnamespace acme {\ninline int m() { return 0; }\n}\n",
+                    "{}",
+                    v.name
+                );
+            }
+            // B3: local root movers first, then the basis's.
+            "b3-nested-refusal-pins-local-root-movers-first" => {
+                let r: Vec<Vec<String>> =
+                    rounds.iter().map(|r| r.rendered_refusals.iter().cloned().collect()).collect();
+                assert_eq!(
+                    r,
+                    vec![
+                        vec!["refuse(directive) h.h:7:1 pin legacy::m0()".to_owned()],
+                        vec!["refuse(directive) h.h:7:1 pin legacy::mA()".to_owned()],
+                        vec![],
+                    ],
+                    "{}",
+                    v.name
+                );
+                assert!(unchanged("h.h"), "{}", v.name);
+            }
+            // K7e: refused (first round, above) and cured with nothing written.
+            "q4l-header-macro-undefined-in-body" => {
+                assert!(unchanged("a.h"), "{}: {}", v.name, post("a.h"));
+            }
+            // B1: an owned closing-brace macro makes the opening the owned macro's:
+            // the full wrap, no M4 omission and no refusal.
+            "b1b-owned-closing-brace" => {
+                assert_eq!(rounds.len(), 1, "{}", v.name);
+                assert_eq!(
+                    post("a.h"),
+                    "#pragma once\n#define END_NS }\nnamespace acme {\ninline int m() { return 0; }\n} namespace legacy {\ninline int s() { return 0; }\n} namespace acme {\nEND_NS\n",
+                    "{}",
+                    v.name
+                );
+            }
+            other => panic!("unexpected variant {other}"),
         }
     }
 }

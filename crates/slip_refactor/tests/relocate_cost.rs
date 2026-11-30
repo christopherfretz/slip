@@ -311,7 +311,9 @@ fn migrate_map_cost_on_lib_support() {
 /// counts once over every unit (refused if any unit refuses).
 #[test]
 #[ignore = "by hand, in release mode: needs the LLVM corpus (SLIP_CORPUS_DIR)"]
+#[allow(clippy::too_many_lines)]
 fn class_d_over_refusal_on_corpus() {
+    type Row = ((Vec<u8>, u64), (bool, bool, bool));
     let Some(corpus) = std::env::var_os("SLIP_CORPUS_DIR").map(PathBuf::from) else {
         eprintln!("SKIP: SLIP_CORPUS_DIR is not set");
         return;
@@ -328,7 +330,6 @@ fn class_d_over_refusal_on_corpus() {
         o.written = true;
         o
     };
-    type Row = ((Vec<u8>, u64), (bool, bool, bool));
     let per_unit: Vec<Option<Vec<Row>>> = par_map(&obs, jobs, &|o: &Observer| {
         let (_, res) = slip_kiln::parse_observer_with(o, Phase::Map, 0, opts(), |unit| {
             let ast = unit.ast();
