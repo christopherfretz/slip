@@ -32,13 +32,13 @@ use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{
-    Claim, Edits, InsertClaim, MacroSite, Piece, PinEntry, PinSite, Place, Reason, Role, SCHEME,
-    Stance, Subject, tiers,
+    Claim, Edits, GroupMember, InsertClaim, MacroSite, Piece, PinEntry, PinSite, Place, Reason,
+    Role, SCHEME, Stance, Subject, tiers,
 };
 use slip_model::editset::InsertSite;
 use slip_model::migrate::{
-    BasisLookup, BasisPartLoader, BasisRoot, BlockDisposition, BlockRefusalKind, Consulted,
-    MigrateRule,
+    BASIS_EXT_NS_WRAP_META, BasisLookup, BasisPartLoader, BasisRoot, BlockDisposition,
+    BlockRefusalKind, Consulted, MigrateRule, NsWrapMetaBasis,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
@@ -99,6 +99,7 @@ pub struct MigrateClaimBuilder {
     subjects: BTreeMap<Digest, Subject>,
     claims: Vec<RawClaim>,
     insertions: Vec<RawInsertClaim>,
+    insert_groups: Vec<Vec<GroupMember>>,
     pins: BTreeMap<RawPinSite, BTreeSet<Digest>>,
     counters: BTreeMap<String, u64>,
 }
@@ -111,6 +112,7 @@ impl MigrateClaimBuilder {
             subjects: BTreeMap::new(),
             claims: Vec::new(),
             insertions: Vec::new(),
+            insert_groups: Vec::new(),
             pins: BTreeMap::new(),
             counters: BTreeMap::new(),
         }
@@ -229,14 +231,17 @@ impl MigrateClaimBuilder {
         Ok(())
     }
 
-    /// Records an insertion claim (and its pin set if `stance == Refuse`).
+    /// Records an insertion claim (and its pin set if `stance == Refuse`),
+    /// returning its pre-normalise index for [`Self::push_insert_group`].
+    ///
+    /// Any `Piece::Copy` inside `claim.pieces` is remapped to `file` on [`Self::finish`].
     pub fn push_insertion(
         &mut self,
         file: FileId,
         claim: InsertClaim,
         pin_set: Option<Vec<Digest>>,
         files: &dyn Fn(FileId) -> Option<FileRef>,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         self.ensure_file(file, files)?;
         if let Some(ps) = pin_set {
             merge_pin_set(
@@ -245,8 +250,17 @@ impl MigrateClaimBuilder {
                 ps,
             );
         }
+        let idx = self.insertions.len() as u64;
         self.insertions.push(RawInsertClaim { file, claim });
-        Ok(())
+        Ok(idx)
+    }
+
+    /// Records an atomic insertion group of two or more claim members (carried
+    /// through [`Edits::normalise`]).
+    pub fn push_insert_group(&mut self, members: Vec<GroupMember>) {
+        if members.len() >= 2 {
+            self.insert_groups.push(members);
+        }
     }
 
     /// Increments a shard counter by `delta`.
@@ -291,7 +305,13 @@ impl MigrateClaimBuilder {
             .insertions
             .into_iter()
             .map(|mut ic| {
-                ic.claim.file = file_idx(ic.file);
+                let idx = file_idx(ic.file);
+                ic.claim.file = idx;
+                for p in &mut ic.claim.pieces {
+                    if let Piece::Copy(place) = p {
+                        place.file = idx;
+                    }
+                }
                 ic.claim
             })
             .collect();
@@ -339,7 +359,7 @@ impl MigrateClaimBuilder {
             renamed: Vec::new(),
             instances: Vec::new(),
             insertions,
-            insert_groups: Vec::new(),
+            insert_groups: self.insert_groups,
         };
         edits.normalise();
 
@@ -392,19 +412,15 @@ pub fn plan_blocks<L: BasisPartLoader>(
     let ties = friend_ties(unit, keys, &mut ns_cache, &mut file_cache);
 
     let old_ident = rule.from.last().ok_or("migrate rule `from` is empty")?.as_slice();
-    let new_tail = if rule.from.len() == 1 {
-        rule.to.as_slice()
-    } else {
-        let parent_len = rule.from.len() - 1;
-        if rule.to.len() < rule.from.len() || rule.to[..parent_len] != rule.from[..parent_len] {
-            return Err(
-                "plan_blocks: multi-component `--from` with a different parent prefix than `--to` is not supported"
-                    .to_owned(),
-            );
-        }
-        &rule.to[parent_len..]
-    };
+    let new_tail = rule_new_tail(rule)?;
     let replacement_pieces = qualified_name_pieces(new_tail);
+
+    let meta_basis = match basis.root_extension(BASIS_EXT_NS_WRAP_META) {
+        Some(bytes) => NsWrapMetaBasis::from_bytes(bytes)
+            .map_err(|e| format!("decode root extension kind 40 (ns_wrap_meta): {e}"))?,
+        None => NsWrapMetaBasis::default(),
+    };
+    let mut cond_maps: BTreeMap<FileId, super::wrap::FileCondMap> = BTreeMap::new();
 
     let mut openings_seen = 0u64;
     let mut renamed = 0u64;
@@ -556,12 +572,31 @@ pub fn plan_blocks<L: BasisPartLoader>(
             }
         }
 
+        // `09` §5.1 M4: if a Mixed non-owned-macro root opening begins directly with
+        // a stayer run (nothing but whitespace/comments after `{`), the root opening
+        // keeps its name (`legacy`) and only the trailing half is inserted by M4-M1b.
+        let m4_keeps_root = if decision.disposition == BlockDisposition::Mixed {
+            let owned_macro =
+                ext.full.lo.is_macro() || ext.body.lo.is_macro() || ext.name.lo.is_macro();
+            let cond_map = cond_maps
+                .entry(open_file)
+                .or_insert_with(|| super::wrap::FileCondMap::build(unit, open_file));
+            super::wrap::m4_leading_omitted_for_root(
+                sm.text(open_file).as_bytes(),
+                &decision,
+                owned_macro,
+                cond_map,
+            )
+        } else {
+            false
+        };
+
         // Classify the root opening's name token (`ext.name`).
         let located = sites.name_token(ext.name, old_ident);
         match located {
-            // Tier 0 in an owned file: M1 / M3 rename, or M2 keep vote.
+            // Tier 0 in an owned file: M1 / M3 rename, or M2 / M4 keep vote.
             Located::At { file: name_file, lo, hi, tier: tiers::T0, macro_site: None } => {
-                if needs_rename {
+                if needs_rename && !m4_keeps_root {
                     builder.push_replace(
                         name_file,
                         lo,
@@ -616,8 +651,14 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 {
                     // §9.3 row 1: owned macro body -> vote at the body token (`tiers::T2`,
                     // `spec/edits.md` §4.7); `macro_site` is set iff the invocation is in `def_file`.
+                    // If some other expansion of this owned macro renames, an `AllStayers`
+                    // expansion wraps its stayers whole (in `plan_wraps`) and votes `replace`
+                    // so the macro definition edit is unanimous.
+                    let macro_renames_elsewhere = file_cache
+                        .path(def_file)
+                        .is_some_and(|p| meta_basis.is_renaming_macro(p, def_lo, def_hi));
                     let body_macro = invocation_macro_site(unit, ext.name.lo, def_file);
-                    if needs_rename {
+                    if needs_rename || macro_renames_elsewhere {
                         builder.push_replace(
                             def_file,
                             def_lo,
@@ -738,6 +779,16 @@ pub fn plan_unit<L: BasisPartLoader>(
     let mut builder = MigrateClaimBuilder::new();
 
     plan_blocks(unit, rule, ownership, &mut keys, &mut basis, files, subject_path, &mut builder)?;
+    super::wrap::plan_wraps(
+        unit,
+        rule,
+        ownership,
+        &mut keys,
+        &mut basis,
+        files,
+        subject_path,
+        &mut builder,
+    )?;
 
     let (edits, pins, counters) = builder.finish(transform_id);
     let consulted = basis.into_consulted();
@@ -769,9 +820,25 @@ fn merge_pin_set<K: Ord>(
     }
 }
 
+/// Returns the replaced destination tail components for `rule`.
+pub(super) fn rule_new_tail(rule: &MigrateRule) -> Result<&[Vec<u8>], String> {
+    if rule.from.len() == 1 {
+        Ok(rule.to.as_slice())
+    } else {
+        let parent_len = rule.from.len() - 1;
+        if rule.to.len() < rule.from.len() || rule.to[..parent_len] != rule.from[..parent_len] {
+            return Err(
+                "plan_blocks: multi-component `--from` with a different parent prefix than `--to` is not supported"
+                    .to_owned(),
+            );
+        }
+        Ok(&rule.to[parent_len..])
+    }
+}
+
 /// Builds a qualified namespace tail as structured `Piece`s (`Identifier`,
 /// interleaved with `Literal("::")`), never string-joined code (WP-193 W2).
-fn qualified_name_pieces(components: &[Vec<u8>]) -> Vec<Piece> {
+pub(super) fn qualified_name_pieces(components: &[Vec<u8>]) -> Vec<Piece> {
     let mut pieces = Vec::with_capacity(components.len().saturating_mul(2).saturating_sub(1));
     for (i, comp) in components.iter().enumerate() {
         if i > 0 {
@@ -784,7 +851,7 @@ fn qualified_name_pieces(components: &[Vec<u8>]) -> Vec<Piece> {
 
 /// Start `(file, open_offset)` of a namespace opening's `ext.full`, independent
 /// of whether `ext.full.hi` resides in the same file (W3).
-fn opening_start(sm: &SourceManager, span: Span) -> Option<(FileId, u64)> {
+pub(super) fn opening_start(sm: &SourceManager, span: Span) -> Option<(FileId, u64)> {
     if !span.lo.is_valid() {
         return None;
     }
@@ -796,7 +863,7 @@ fn opening_start(sm: &SourceManager, span: Span) -> Option<(FileId, u64)> {
 /// Refusal anchor `(file, lo, hi, tier, macro_site)` for a block-level refusal
 /// at opening `open_loc` (`09` §11.2): outermost macro invocation when expanded
 /// from a macro, otherwise the opening's first token in `open_file`.
-fn opening_anchor(
+pub(super) fn opening_anchor(
     unit: &Unit<'_>,
     open_loc: Loc,
     open_file: FileId,
@@ -818,7 +885,7 @@ fn opening_anchor(
 /// Returns `true` when namespace opening `d` is `inline` or carries written
 /// attributes (`[[...]]`, GNU `__attribute__`, etc.) that make a multi-component
 /// `--to` tail ill-formed in C++ (`inline namespace a::b` / `namespace [[attr]] a::b`).
-fn opening_forbids_multi_component_tail(
+pub(super) fn opening_forbids_multi_component_tail(
     ast: &Ast,
     sm: &SourceManager,
     d: DeclId,
@@ -915,7 +982,7 @@ fn header_has_attribute_tokens(slice: &str) -> bool {
 
 /// File span `(file, open_offset, close_offset)` of a namespace opening's `ext.full`,
 /// matching `members.rs`'s `file_span_offsets`.
-fn opening_file_span(sm: &SourceManager, span: Span) -> Option<(FileId, u64, u64)> {
+pub(super) fn opening_file_span(sm: &SourceManager, span: Span) -> Option<(FileId, u64, u64)> {
     if !span.lo.is_valid() || !span.hi.is_valid() {
         return None;
     }
@@ -933,7 +1000,7 @@ fn opening_file_span(sm: &SourceManager, span: Span) -> Option<(FileId, u64, u64
 
 /// If `name` is spelled as a plain token matching `old_ident` inside a clean,
 /// owned macro definition file, returns `Some((def_file, lo, hi))`.
-fn owned_macro_body_token(
+pub(super) fn owned_macro_body_token(
     sm: &SourceManager,
     name: Span,
     old_ident: &[u8],
@@ -952,7 +1019,7 @@ fn owned_macro_body_token(
 
 /// Range of the outermost macro invocation's name token for `loc`, when `loc` is
 /// a macro location expanding in a clean real file.
-fn invocation_range(unit: &Unit<'_>, loc: Loc) -> Option<(FileId, u64, u64)> {
+pub(super) fn invocation_range(unit: &Unit<'_>, loc: Loc) -> Option<(FileId, u64, u64)> {
     if !loc.is_macro() {
         return None;
     }
@@ -967,7 +1034,11 @@ fn invocation_range(unit: &Unit<'_>, loc: Loc) -> Option<(FileId, u64, u64)> {
 
 /// Builds a `MacroSite` for `loc`'s outermost invocation iff that invocation
 /// resides in `claim_file`.
-fn invocation_macro_site(unit: &Unit<'_>, loc: Loc, claim_file: FileId) -> Option<MacroSite> {
+pub(super) fn invocation_macro_site(
+    unit: &Unit<'_>,
+    loc: Loc,
+    claim_file: FileId,
+) -> Option<MacroSite> {
     let (f, lo, hi) = invocation_range(unit, loc)?;
     if f != claim_file {
         return None;
@@ -1000,7 +1071,7 @@ fn refusal_anchor(
 /// (including nested namespaces, unnamed namespaces, and `extern "C"` linkage
 /// blocks), consulting `basis.is_stay(&k)` for every unit so both positive and
 /// negative lookups are recorded and no stayer is ever returned.
-fn collect_block_movers<L: BasisPartLoader>(
+pub(super) fn collect_block_movers<L: BasisPartLoader>(
     ast: &Ast,
     sm: &SourceManager,
     ns_decl: DeclId,

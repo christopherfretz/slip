@@ -57,6 +57,12 @@ pub const FACT_KIND_PRIMARIES: u64 = 4;
 pub const FACT_KIND_EXISTING: u64 = 5;
 /// Built-in fact kind 6: declared-only class members used (or incomplete use record) (`09` §4 S2).
 pub const FACT_KIND_USED_DECLARED_ONLY: u64 = 6;
+/// WP-194 fact kind 40: namespace inline metadata (`inline_reopening`, `inline_mismatch`)
+/// and owned-macro root opening sites (`09` §5.3, §9.3 row 1).
+pub const FACT_KIND_NS_WRAP_META: u64 = 40;
+/// WP-194 root basis extension kind 40: folded namespace inline flags and renaming
+/// owned-macro definitions (`09` §5.3, §9.3 row 1).
+pub const BASIS_EXT_NS_WRAP_META: u64 = 40;
 
 fn malformed(offset: usize, what: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, offset, what)
@@ -658,6 +664,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         }
         FACT_KIND_USED_DECLARED_ONLY => {
             UsedDeclaredOnlyFact::from_bytes(payload)?;
+        }
+        FACT_KIND_NS_WRAP_META => {
+            NsWrapMetaFact::from_bytes(payload)?;
         }
         // Unknown future fact kinds (`kind >= 7`) are admitted without error
         // so later packages never require a FactBlob version change.
@@ -2788,5 +2797,361 @@ impl<'a, L: BasisPartLoader> BasisLookup<'a, L> {
     /// Consumes the lookup handle and produces the shard's [`Consulted`] section.
     pub fn into_consulted(self) -> Consulted {
         Consulted { basis: self.root.root_digest(), keys: self.consulted.into_iter().collect() }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fact kind 40 & root basis extension kind 40: NsWrapMeta (WP-194 / M4-M1b)
+
+/// One namespace inline-ness observation in a file (`FACT_KIND_NS_WRAP_META = 40`,
+/// `09` §5.3 `inline_reopening` & `inline_mismatch`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NsInlineFactEntry {
+    /// `false` = namespace under `rule.from`; `true` = namespace under `rule.to`.
+    pub is_dest: bool,
+    /// Path components relative to `rule.from` or `rule.to` (`[]` = the root itself).
+    pub rel_path: Vec<Vec<u8>>,
+    /// `true` iff some opening of this namespace in this TU is semantically `inline`.
+    pub has_inline: bool,
+    /// `true` iff some opening of this namespace in this TU is semantically non-inline.
+    pub has_non_inline: bool,
+    /// For `is_dest == false`: `true` iff the first opening of this namespace in this TU
+    /// lies in a read-only file (`09` §5.3 `inline_reopening`).
+    pub first_is_readonly: bool,
+}
+
+/// One owned-macro root opening in a file (`FACT_KIND_NS_WRAP_META = 40`,
+/// `09` §9.3 row 1).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct OwnedMacroSite {
+    /// Canonical path of the owned file defining the macro.
+    pub def_file: Vec<u8>,
+    /// Byte offset of the root name token in `def_file`.
+    pub def_lo: u64,
+    /// Exclusive byte offset of the root name token in `def_file` (`def_lo < def_hi`).
+    pub def_hi: u64,
+    /// `open_offset` of the expanded root opening in this `FactBlob`'s file.
+    pub open_offset: u64,
+}
+
+/// Raw per-file fact kind 40 (`FACT_KIND_NS_WRAP_META`): namespace inline metadata
+/// and owned-macro root opening sites. Pure function of one TU, rule, and ownership.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NsWrapMetaFact {
+    /// Strictly ascending by `(is_dest, rel_path)`.
+    pub inline_entries: Vec<NsInlineFactEntry>,
+    /// Strictly ascending by `(def_file, def_lo, def_hi, open_offset)`.
+    pub owned_macro_sites: Vec<OwnedMacroSite>,
+}
+
+impl NsWrapMetaFact {
+    /// Validates canonical ordering and invariants.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.inline_entries.is_empty() && self.owned_macro_sites.is_empty() {
+            return Err("NsWrapMetaFact must have at least one entry");
+        }
+        for (i, e) in self.inline_entries.iter().enumerate() {
+            for seg in &e.rel_path {
+                if seg.is_empty() || seg.contains(&0) {
+                    return Err("NsInlineFactEntry rel_path segment empty or contains NUL");
+                }
+            }
+            if !e.has_inline && !e.has_non_inline {
+                return Err("NsInlineFactEntry must set has_inline or has_non_inline");
+            }
+            if e.is_dest && e.first_is_readonly {
+                return Err("NsInlineFactEntry dest entry cannot set first_is_readonly");
+            }
+            if i > 0
+                && (self.inline_entries[i - 1].is_dest, &self.inline_entries[i - 1].rel_path)
+                    >= (e.is_dest, &e.rel_path)
+            {
+                return Err("NsWrapMetaFact inline_entries not strictly ascending");
+            }
+        }
+        for (i, s) in self.owned_macro_sites.iter().enumerate() {
+            if !is_file_path(&s.def_file) {
+                return Err("OwnedMacroSite def_file is not a canonical file path");
+            }
+            if s.def_lo >= s.def_hi {
+                return Err("OwnedMacroSite def range is empty");
+            }
+            if i > 0 && self.owned_macro_sites[i - 1] >= *s {
+                return Err("NsWrapMetaFact owned_macro_sites not strictly ascending");
+            }
+        }
+        Ok(())
+    }
+
+    /// Encodes `self` into canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok());
+        let mut e = Encoder::new();
+        e.count(self.inline_entries.len());
+        for ent in &self.inline_entries {
+            let flags = u8::from(ent.is_dest)
+                | (u8::from(ent.has_inline) << 1)
+                | (u8::from(ent.has_non_inline) << 2)
+                | (u8::from(ent.first_is_readonly) << 3);
+            e.u8(flags).count(ent.rel_path.len());
+            for seg in &ent.rel_path {
+                e.bytes(seg);
+            }
+        }
+        e.count(self.owned_macro_sites.len());
+        for site in &self.owned_macro_sites {
+            e.bytes(&site.def_file).uv(site.def_lo).uv(site.def_hi).uv(site.open_offset);
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from canonical bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<NsWrapMetaFact, Error> {
+        let mut d = Decoder::new(bytes);
+        let n_inl = d.count()?;
+        let mut inline_entries: Vec<NsInlineFactEntry> = Vec::with_capacity(n_inl.min(64));
+        for _ in 0..n_inl {
+            let at = d.offset();
+            let flags = d.u8()?;
+            if flags > 0x0f {
+                return Err(malformed(at, "NsInlineFactEntry flags byte has reserved bit set"));
+            }
+            let is_dest = flags & 1 != 0;
+            let has_inline = flags & 2 != 0;
+            let has_non_inline = flags & 4 != 0;
+            let first_is_readonly = flags & 8 != 0;
+            if !has_inline && !has_non_inline {
+                return Err(malformed(at, "NsInlineFactEntry must set has_inline or has_non_inline"));
+            }
+            if is_dest && first_is_readonly {
+                return Err(malformed(at, "NsInlineFactEntry dest entry cannot set first_is_readonly"));
+            }
+            let n_seg = d.count()?;
+            let mut rel_path = Vec::with_capacity(n_seg.min(16));
+            for _ in 0..n_seg {
+                let s_at = d.offset();
+                let seg = d.bytes()?.to_vec();
+                if seg.is_empty() || seg.contains(&0) {
+                    return Err(malformed(
+                        s_at,
+                        "NsInlineFactEntry rel_path segment empty or contains NUL",
+                    ));
+                }
+                rel_path.push(seg);
+            }
+            if let Some(prev) = inline_entries.last()
+                && (prev.is_dest, &prev.rel_path) >= (is_dest, &rel_path)
+            {
+                return Err(malformed(at, "NsWrapMetaFact inline_entries not strictly ascending"));
+            }
+            inline_entries.push(NsInlineFactEntry {
+                is_dest,
+                rel_path,
+                has_inline,
+                has_non_inline,
+                first_is_readonly,
+            });
+        }
+        let n_mac = d.count()?;
+        let mut owned_macro_sites = Vec::with_capacity(n_mac.min(64));
+        for _ in 0..n_mac {
+            let at = d.offset();
+            let def_file = d.bytes()?.to_vec();
+            if !is_file_path(&def_file) {
+                return Err(malformed(at, "OwnedMacroSite def_file is not a canonical file path"));
+            }
+            let def_lo = d.uv()?;
+            let def_hi = d.uv()?;
+            if def_lo >= def_hi {
+                return Err(malformed(at, "OwnedMacroSite def range is empty"));
+            }
+            let open_offset = d.uv()?;
+            let site = OwnedMacroSite { def_file, def_lo, def_hi, open_offset };
+            if let Some(prev) = owned_macro_sites.last()
+                && *prev >= site
+            {
+                return Err(malformed(
+                    at,
+                    "NsWrapMetaFact owned_macro_sites not strictly ascending",
+                ));
+            }
+            owned_macro_sites.push(site);
+        }
+        if inline_entries.is_empty() && owned_macro_sites.is_empty() {
+            return Err(malformed(0, "NsWrapMetaFact must have at least one entry"));
+        }
+        d.finish()?;
+        Ok(NsWrapMetaFact { inline_entries, owned_macro_sites })
+    }
+
+    /// Wraps `self` into a [`FactRow`] of kind [`FACT_KIND_NS_WRAP_META`].
+    pub fn into_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_NS_WRAP_META, payload: self.to_bytes() }
+    }
+}
+
+/// Folded namespace inline flags for one relative path (`BASIS_EXT_NS_WRAP_META = 40`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NsInlineBasisEntry {
+    /// Path components relative to `rule.from` / `rule.to` (`[]` = root).
+    pub rel_path: Vec<Vec<u8>>,
+    /// `true` iff `rule.from :: rel_path` is semantically inline in some observer.
+    pub from_is_inline: bool,
+    /// `true` iff the first opening of `rule.from :: rel_path` is in a read-only file
+    /// in some observer.
+    pub from_first_readonly: bool,
+    /// `true` iff `rule.to :: rel_path` is declared inline in some observer.
+    pub dest_has_inline: bool,
+    /// `true` iff `rule.to :: rel_path` is declared non-inline in some observer.
+    pub dest_has_non_inline: bool,
+}
+
+/// Owned macro definition whose expanded blocks include at least one block that
+/// renames (`AllMovers` or `Mixed`, `09` §9.3 row 1).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RenamingMacroDef {
+    /// Canonical path of the owned file defining the macro.
+    pub def_file: Vec<u8>,
+    /// Byte range `[def_lo, def_hi)` of the root name token in `def_file`.
+    pub def_lo: u64,
+    pub def_hi: u64,
+}
+
+/// Root basis extension kind 40 (`BASIS_EXT_NS_WRAP_META`, WP-194 / M4-M1b).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct NsWrapMetaBasis {
+    /// Strictly ascending by `rel_path`.
+    pub inline_entries: Vec<NsInlineBasisEntry>,
+    /// Strictly ascending by `(def_file, def_lo, def_hi)`.
+    pub renaming_macros: Vec<RenamingMacroDef>,
+}
+
+impl NsWrapMetaBasis {
+    /// Looks up folded inline metadata for `rel_path`.
+    pub fn inline_entry(&self, rel_path: &[Vec<u8>]) -> Option<&NsInlineBasisEntry> {
+        self.inline_entries
+            .binary_search_by(|e| e.rel_path.as_slice().cmp(rel_path))
+            .ok()
+            .map(|i| &self.inline_entries[i])
+    }
+
+    /// Returns `true` iff the owned macro definition token `(def_file, def_lo, def_hi)`
+    /// opens at least one block that wants rename across the observers (`09` §9.3 row 1).
+    pub fn is_renaming_macro(&self, def_file: &[u8], def_lo: u64, def_hi: u64) -> bool {
+        self.renaming_macros
+            .binary_search_by(|m| {
+                m.def_file
+                    .as_slice()
+                    .cmp(def_file)
+                    .then(m.def_lo.cmp(&def_lo))
+                    .then(m.def_hi.cmp(&def_hi))
+            })
+            .is_ok()
+    }
+
+    /// Whether both lists are empty (when empty, the extension row is omitted).
+    pub fn is_empty(&self) -> bool {
+        self.inline_entries.is_empty() && self.renaming_macros.is_empty()
+    }
+
+    /// Encodes `self` into canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut e = Encoder::new();
+        e.count(self.inline_entries.len());
+        for ent in &self.inline_entries {
+            let flags = u8::from(ent.from_is_inline)
+                | (u8::from(ent.from_first_readonly) << 1)
+                | (u8::from(ent.dest_has_inline) << 2)
+                | (u8::from(ent.dest_has_non_inline) << 3);
+            e.u8(flags).count(ent.rel_path.len());
+            for seg in &ent.rel_path {
+                e.bytes(seg);
+            }
+        }
+        e.count(self.renaming_macros.len());
+        for m in &self.renaming_macros {
+            e.bytes(&m.def_file).uv(m.def_lo).uv(m.def_hi);
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from canonical bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<NsWrapMetaBasis, Error> {
+        let mut d = Decoder::new(bytes);
+        let n_inl = d.count()?;
+        let mut inline_entries: Vec<NsInlineBasisEntry> = Vec::with_capacity(n_inl.min(64));
+        for _ in 0..n_inl {
+            let at = d.offset();
+            let flags = d.u8()?;
+            if flags > 0x0f {
+                return Err(malformed(at, "NsInlineBasisEntry flags byte has reserved bit set"));
+            }
+            let from_is_inline = flags & 1 != 0;
+            let from_first_readonly = flags & 2 != 0;
+            let dest_has_inline = flags & 4 != 0;
+            let dest_has_non_inline = flags & 8 != 0;
+            let n_seg = d.count()?;
+            let mut rel_path = Vec::with_capacity(n_seg.min(16));
+            for _ in 0..n_seg {
+                let s_at = d.offset();
+                let seg = d.bytes()?.to_vec();
+                if seg.is_empty() || seg.contains(&0) {
+                    return Err(malformed(
+                        s_at,
+                        "NsInlineBasisEntry rel_path segment empty or contains NUL",
+                    ));
+                }
+                rel_path.push(seg);
+            }
+            if let Some(prev) = inline_entries.last()
+                && prev.rel_path >= rel_path
+            {
+                return Err(malformed(
+                    at,
+                    "NsWrapMetaBasis inline_entries not strictly ascending",
+                ));
+            }
+            inline_entries.push(NsInlineBasisEntry {
+                rel_path,
+                from_is_inline,
+                from_first_readonly,
+                dest_has_inline,
+                dest_has_non_inline,
+            });
+        }
+        let n_mac = d.count()?;
+        let mut renaming_macros = Vec::with_capacity(n_mac.min(64));
+        for _ in 0..n_mac {
+            let at = d.offset();
+            let def_file = d.bytes()?.to_vec();
+            if !is_file_path(&def_file) {
+                return Err(malformed(at, "RenamingMacroDef def_file is not a canonical file path"));
+            }
+            let def_lo = d.uv()?;
+            let def_hi = d.uv()?;
+            if def_lo >= def_hi {
+                return Err(malformed(at, "RenamingMacroDef def range is empty"));
+            }
+            let m = RenamingMacroDef { def_file, def_lo, def_hi };
+            if let Some(prev) = renaming_macros.last()
+                && *prev >= m
+            {
+                return Err(malformed(
+                    at,
+                    "NsWrapMetaBasis renaming_macros not strictly ascending",
+                ));
+            }
+            renaming_macros.push(m);
+        }
+        if inline_entries.is_empty() && renaming_macros.is_empty() {
+            return Err(malformed(0, "NsWrapMetaBasis must have at least one entry"));
+        }
+        d.finish()?;
+        Ok(NsWrapMetaBasis { inline_entries, renaming_macros })
+    }
+
+    /// Wraps `self` into a root extension [`FactRow`] of kind [`BASIS_EXT_NS_WRAP_META`].
+    pub fn into_row(&self) -> FactRow {
+        FactRow { kind: BASIS_EXT_NS_WRAP_META, payload: self.to_bytes() }
     }
 }

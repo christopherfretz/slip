@@ -341,14 +341,11 @@ fn move_two_observers_one_claim() {
 
 #[test]
 fn move_mixed_block_header_renamed() {
-    // SF5: M3's rename half renames a mixed block's header `namespace legacy {` ->
-    // `namespace acme {`, while the stayer's wrap belongs to WP-194 (M4-M1b).
-    // This test is explicitly `xfail` waiting on WP-194: `expected_post` is the true
-    // wrapped C++20 post-image (so an unwrapped post-image placing a stayer in `acme`
-    // is NEVER asserted as "verified"), while still asserting M4-M1a's own half
-    // (kills mutation N1: "The header of a mixed block left unrenamed").
-    let res = run_inline_case(
-        "mixed-header-renamed",
+    // Un-xfailed in WP-194 (M4-M1b):
+    // 1. Stayer first (`09` §5.1 M4): root opening keeps `legacy` and only the
+    //    trailing half `} namespace acme {` is inserted after `stayer()`.
+    let res_m4 = run_inline_case(
+        "mixed-header-m4-stayer-first",
         rule(),
         "stay legacy::stayer()",
         &[(
@@ -357,24 +354,49 @@ fn move_mixed_block_header_renamed() {
         )],
         &[(
             "a.cpp",
-            "namespace legacy {\nint stayer() { return 1; }\n}\nnamespace acme {\nint mover() { return 2; }\n}\n",
+            "namespace legacy {\nint stayer() { return 1; }\n} namespace acme {\nint mover() { return 2; }\n}\n",
         )],
         "verified",
         &[],
         None,
     )
     .unwrap();
-    // Waiting (xfail) on WP-194 wraps: full post-image must not yet pass!
-    assert!(!res.passed, "expected xfail waiting on WP-194 wraps, but passed unexpectedly");
-    let set = res.edit_set.as_ref().unwrap();
+    assert!(res_m4.passed, "{}", res_m4.summary());
+    assert_post_compiles_cxx20("mixed-m4-cxx20", &res_m4.actual_post);
+
+    // 2. Stayer in the middle (`09` §5.1 M3): root opening IS renamed to `acme`
+    //    and `stayer()` is wrapped with both halves in an indivisible group.
+    //    Kills WP-193 mutation N1 ("The header of a mixed block left unrenamed").
+    let res_m3 = run_inline_case(
+        "mixed-header-renamed",
+        rule(),
+        "stay legacy::stayer()",
+        &[(
+            "a.cpp",
+            "namespace legacy {\nint mover1() { return 1; }\nint stayer() { return 2; }\nint mover2() { return 3; }\n}\n",
+        )],
+        &[(
+            "a.cpp",
+            "namespace acme {\nint mover1() { return 1; }\n} namespace legacy {\nint stayer() { return 2; }\n} namespace acme {\nint mover2() { return 3; }\n}\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_m3.passed, "{}", res_m3.summary());
+    let set = res_m3.edit_set.as_ref().unwrap();
     assert_eq!(set.edits.len(), 1);
     assert_eq!(set.edits[0].pieces, vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]);
-    let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
-    assert!(actual_a.starts_with("namespace acme {\n"), "mixed header must be renamed: {actual_a}");
-    // Claim's subject must be strictly the mover (never the stayer!).
-    assert_eq!(set.edits[0].subjects.len(), 1);
-    assert_eq!(set.subjects.len(), 1);
-    assert_eq!(set.subjects[0].display, "legacy::mover()");
+    assert_eq!(set.insertions.edits.len(), 2);
+    // Replace claim's subjects must be strictly the movers (never the stayer!).
+    let mover_displays: Vec<&str> = set.edits[0]
+        .subjects
+        .iter()
+        .map(|k| set.subjects.iter().find(|s| &s.id == k).unwrap().display.as_str())
+        .collect();
+    assert_eq!(mover_displays, vec!["legacy::mover1()", "legacy::mover2()"]);
+    assert_post_compiles_cxx20("mixed-m3-cxx20", &res_m3.actual_post);
 }
 
 #[test]
@@ -424,10 +446,11 @@ fn move_owned_macro_block_name_votes() {
     assert_eq!(set.edits[0].observers, 2);
     assert_eq!(set.edits[0].tiers, tiers::T2, "owned macro-body edit must carry tiers::T2");
 
-    // 2. Disagreement: one expansion is AllMovers (votes Replace) and another is AllStayers
-    //    (votes Keep) -> reduce rejects the body site as `contested` and does NOT edit `ns.h`!
-    let res_contested = run_inline_case(
-        "owned-macro-contested",
+    // 2. One expansion is AllMovers and another is AllStayers (`09` §9.3 row 1 / WP-194):
+    //    the AllStayers expansion wraps its stayers whole at tier 0 and votes rename on
+    //    the owned macro body so the vote is unanimous and both TUs compile cleanly!
+    let res_mixed_exp = run_inline_case(
+        "owned-macro-mixed-expansions",
         rule(),
         "stay legacy::s()",
         &[
@@ -435,22 +458,31 @@ fn move_owned_macro_block_name_votes() {
             ("a.cpp", "#include \"ns.h\"\nnamespace NSNAME {\nint m1() { return 1; }\n}\n"),
             ("b.cpp", "#include \"ns.h\"\nnamespace NSNAME {\nint s() { return 2; }\n}\n"),
         ],
+        &[
+            ("ns.h", "#pragma once\n#define NSNAME acme\n"),
+            (
+                "b.cpp",
+                "#include \"ns.h\"\nnamespace NSNAME {\n} namespace legacy {\nint s() { return 2; }\n} namespace acme {\n}\n",
+            ),
+        ],
+        "verified",
         &[],
-        "refused",
-        &["refuse(contested) ns.h:2:16 pin none"],
         None,
     )
     .unwrap();
-    assert!(res_contested.passed, "{}", res_contested.summary());
-    let set_c = res_contested.edit_set.as_ref().unwrap();
-    assert_eq!(set_c.state, SetState::Refused);
-    assert!(set_c.refusals.iter().any(|r| r.cause == Cause::Contested));
+    assert!(res_mixed_exp.passed, "{}", res_mixed_exp.summary());
+    let set_c = res_mixed_exp.edit_set.as_ref().unwrap();
+    assert_eq!(set_c.state, SetState::Accepted);
+    assert_eq!(set_c.edits.len(), 1);
+    assert_eq!(set_c.edits[0].observers, 2);
+    assert_eq!(set_c.edits[0].tiers, tiers::T2);
+    assert_eq!(set_c.insertions.edits.len(), 2);
+    assert_post_compiles_cxx20("owned-macro-mixed-exp-cxx20", &res_mixed_exp.actual_post);
 
     // 3. p05 & p05b (owned BEGIN_NS macro that also supplies `{`):
-    //    With WP-175 FR9 (`052bd2dff`), fold's N3 no longer attaches `MacroBody` to
-    //    owned-macro `AllMovers` blocks, so `p05` renames `BEGIN_NS` cleanly to `acme`
-    //    (with `tiers::T2`, single edit), while `p05b` (SF1) refuses `contested` at
-    //    `ns.h:2:28` waiting on WP-194 wraps.
+    //    `p05` renames `BEGIN_NS` cleanly to `acme` (`tiers::T2`, single edit), and
+    //    `p05b` (SF1, resolved in WP-194 per `09` §9.3 row 1) wraps the `AllStayers`
+    //    expansion whole at tier 0 so `BEGIN_NS` renames unanimously!
     let res_p05 = run_inline_case(
         "p05-owned-begin-macro",
         rule(),
@@ -488,13 +520,20 @@ fn move_owned_macro_block_name_votes() {
                 "#include \"ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\nEND_NS\nBEGIN_NS\ninline int s() { return 2; }\nEND_NS\n",
             ),
         ],
+        &[
+            ("ns.h", "#pragma once\n#define BEGIN_NS namespace acme {\n#define END_NS }\n"),
+            (
+                "a.cpp",
+                "#include \"ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\nEND_NS\nBEGIN_NS\n} namespace legacy {\ninline int s() { return 2; }\n} namespace acme {\nEND_NS\n",
+            ),
+        ],
+        "verified",
         &[],
-        "refused",
-        &["refuse(contested) ns.h:2:28 pin none"],
         None,
     )
     .unwrap();
-    assert!(res_p05b.passed, "p05b (SF1) current contested refusal stands: {}", res_p05b.summary());
+    assert!(res_p05b.passed, "p05b (SF1) must wrap AllStayers block whole: {}", res_p05b.summary());
+    assert_post_compiles_cxx20("p05b-cxx20", &res_p05b.actual_post);
 }
 
 #[test]
@@ -783,7 +822,7 @@ fn driver_runs_assigned_cases() {
     // Check whether any case NOT assigned to a merged package passes unexpectedly
     // (WP-193.md: "a case that passes and is not assigned to a merged package is
     // reported, not hidden").
-    let merged = cases_assigned_to_merged(&index_path, &["M4-M1a"]).unwrap();
+    let merged = cases_assigned_to_merged(&index_path, &["M4-M1a", "M4-M1b"]).unwrap();
     let all_entries = parse_index(&index_path).unwrap();
     let mut unassigned_passing = Vec::new();
     // Sample check across all cases that could plausibly pass without R1a/M1b (purely

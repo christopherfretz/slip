@@ -544,7 +544,8 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
     // 12 is unlisted (`spec/edits.md` §4.2); `rebuilt` is 13 (WP-118),
     // `captured_at_instance` is 14 (WP-152), `unsupported_role` is 15 (WP-149),
     // `outcome_only` is 16 (WP-154), `include_split` is 24 (WP-193),
-    // `nested_opening` is 25 (WP-193), `unkeyed_unit` is 26 (WP-193).
+    // `nested_opening` is 25 (WP-193), `unkeyed_unit` is 26 (WP-193),
+    // `mixed_expansion`..=`linkage_block` are 32..=37 (WP-194).
     .or(match v {
         13 => Some(Reason::Rebuilt),
         14 => Some(Reason::CapturedAtInstance),
@@ -553,6 +554,12 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
         24 => Some(Reason::IncludeSplit),
         25 => Some(Reason::NestedOpening),
         26 => Some(Reason::UnkeyedUnit),
+        32 => Some(Reason::MixedExpansion),
+        33 => Some(Reason::MixedDeclaration),
+        34 => Some(Reason::ConditionalSplit),
+        35 => Some(Reason::InlineReopening),
+        36 => Some(Reason::InlineMismatch),
+        37 => Some(Reason::LinkageBlock),
         _ => None,
     })
 }

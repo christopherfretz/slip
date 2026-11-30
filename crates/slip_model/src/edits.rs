@@ -162,6 +162,25 @@ pub enum Reason {
     /// A namespace opening holds a unit under `from` with no unit key
     /// (`09-namespace-migration.md` §5.3, WP-175 FR10). Added by WP-193.
     UnkeyedUnit = 26,
+    /// A single macro invocation declares both a stayer and a mover
+    /// (`09-namespace-migration.md` §5.3). Added by WP-194.
+    MixedExpansion = 32,
+    /// A single declaration with several declarators declares both a stayer
+    /// and a mover (`09-namespace-migration.md` §5.3). Added by WP-194.
+    MixedDeclaration = 33,
+    /// The two insertion points of a wrap lie in different conditional groups
+    /// (`09-namespace-migration.md` §5.3). Added by WP-194.
+    ConditionalSplit = 34,
+    /// A block reopens an inline namespace without the `inline` keyword when
+    /// the first opening of that namespace in some observer is in a read-only
+    /// file (`09-namespace-migration.md` §5.3). Added by WP-194.
+    InlineReopening = 35,
+    /// A moved namespace and the destination's namespace of the same name
+    /// disagree on inline-ness (`09-namespace-migration.md` §5.3). Added by WP-194.
+    InlineMismatch = 36,
+    /// A stayer lies inside an `extern "C" { … }` / linkage specification
+    /// block that also holds movers (`09-namespace-migration.md` §5.3). Added by WP-194.
+    LinkageBlock = 37,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

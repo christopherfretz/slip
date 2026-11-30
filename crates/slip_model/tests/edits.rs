@@ -1240,6 +1240,12 @@ fn edits_reason_values() {
         (Reason::IncludeSplit, 24, "include_split"),
         (Reason::NestedOpening, 25, "nested_opening"),
         (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
+        (Reason::MixedExpansion, 32, "mixed_expansion"),
+        (Reason::MixedDeclaration, 33, "mixed_declaration"),
+        (Reason::ConditionalSplit, 34, "conditional_split"),
+        (Reason::InlineReopening, 35, "inline_reopening"),
+        (Reason::InlineMismatch, 36, "inline_mismatch"),
+        (Reason::LinkageBlock, 37, "linkage_block"),
     ];
     for (reason, n, name) in all {
         assert_eq!(reason as u64, n, "{name}");

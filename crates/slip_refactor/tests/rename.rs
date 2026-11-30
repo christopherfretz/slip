@@ -687,6 +687,12 @@ fn reason_name(r: Reason) -> &'static str {
         Reason::IncludeSplit => "include_split",
         Reason::NestedOpening => "nested_opening",
         Reason::UnkeyedUnit => "unkeyed_unit",
+        Reason::MixedExpansion => "mixed_expansion",
+        Reason::MixedDeclaration => "mixed_declaration",
+        Reason::ConditionalSplit => "conditional_split",
+        Reason::InlineReopening => "inline_reopening",
+        Reason::InlineMismatch => "inline_mismatch",
+        Reason::LinkageBlock => "linkage_block",
     }
 }
 

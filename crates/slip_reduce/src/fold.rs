@@ -14,13 +14,14 @@ use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition,
-    BlockRefusal, BlockRefusalKind, Consulted, DefinedFact, ExistingEntry, ExistingFact,
-    FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart,
-    LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, OwnershipFact, PinsPart,
-    Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart, StayEntry, StayReason,
-    StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
+    BASIS_EXT_NS_WRAP_META, BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot,
+    BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
+    ExistingEntry, ExistingFact, FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
+    FACT_KIND_NS_WRAP_META, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY,
+    FactBlob, FactRow, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact,
+    MigrateRule, NsInlineBasisEntry, NsWrapMetaBasis, NsWrapMetaFact, OwnershipFact, PinsPart,
+    Policy, PolicyEntry, PolicyKind, PrimariesFact, RenamingMacroDef, ResidentsPart, StayEntry,
+    StayReason, StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
     consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
     consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
     parse_namespace_path,
@@ -605,6 +606,10 @@ fn fold_from_summary(
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
+    // WP-194 (fact kind 40): namespace inline metadata and owned-macro block sites.
+    let mut inline_meta: BTreeMap<Vec<Vec<u8>>, NsInlineBasisEntry> = BTreeMap::new();
+    let mut owned_macro_blocks: BTreeMap<(Vec<u8>, u64), BTreeSet<RenamingMacroDef>> =
+        BTreeMap::new();
 
     for (&blob_id, &(multiplicity, blob_idx)) in &blob_counts {
         let bytes = blobs
@@ -805,6 +810,42 @@ fn fold_from_summary(
                                 }
                             })
                             .or_insert(ent);
+                    }
+                }
+                FACT_KIND_NS_WRAP_META => {
+                    let fact = NsWrapMetaFact::from_bytes(&row.payload).map_err(|e| {
+                        FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("ns_wrap_meta row: {e}"),
+                        }
+                    })?;
+                    for ent in fact.inline_entries {
+                        let acc = inline_meta.entry(ent.rel_path.clone()).or_insert_with(|| {
+                            NsInlineBasisEntry {
+                                rel_path: ent.rel_path,
+                                from_is_inline: false,
+                                from_first_readonly: false,
+                                dest_has_inline: false,
+                                dest_has_non_inline: false,
+                            }
+                        });
+                        if ent.is_dest {
+                            acc.dest_has_inline |= ent.has_inline;
+                            acc.dest_has_non_inline |= ent.has_non_inline;
+                        } else {
+                            acc.from_is_inline |= ent.has_inline;
+                            acc.from_first_readonly |= ent.first_is_readonly;
+                        }
+                    }
+                    for site in fact.owned_macro_sites {
+                        owned_macro_blocks
+                            .entry((blob.file.clone(), site.open_offset))
+                            .or_default()
+                            .insert(RenamingMacroDef {
+                                def_file: site.def_file,
+                                def_lo: site.def_lo,
+                                def_hi: site.def_hi,
+                            });
                     }
                 }
                 _ => {}
@@ -1335,17 +1376,16 @@ fn fold_from_summary(
                 // N3 & MF-A: macro-written braces (`body_lo == open_offset` or
                 // `body_hi == close_offset`) on a Mixed block or a root AllMovers block must
                 // refuse `macro_body`, recorded on the root opening and pinning the root's
-                // subtree movers so the whole block stays intact (`09` §5.3). Not a root
-                // AllMovers block whose macro is owned in every reading (WP-175 FR9, from
-                // WP-193's review): it is renamed through the macro body's vote (`09` §9.3
-                // row 1). A Mixed one is still refused: a wrap there spells the chain the
-                // expansion opened, which the fold does not build.
-                let owned_movers = disposition == BlockDisposition::AllMovers && acc.owned_macro;
+                // subtree movers so the whole block stays intact (`09` §5.3).
+                // Owned-macro root openings (`09` §9.3 row 1; WP-175 FR9 for `AllMovers`,
+                // WP-194 for `Mixed` with full tier-0 wraps in the expanding file) are NOT
+                // refused here: `plan_blocks` votes at the owned macro body and `plan_wraps`
+                // builds full wraps from Kiln's AST row.
+                let owned_root_macro = acc.owned_macro && enclosing[i].is_none();
                 if (acc.body_lo == open_offset || acc.body_hi == acc.close_offset)
+                    && !owned_root_macro
                     && (disposition == BlockDisposition::Mixed
-                        || (disposition == BlockDisposition::AllMovers
-                            && enclosing[i].is_none()
-                            && !owned_movers))
+                        || (disposition == BlockDisposition::AllMovers && enclosing[i].is_none()))
                 {
                     let root = root_of[i];
                     let (root_open, root_acc) = ordered[root];
@@ -1550,8 +1590,35 @@ fn fold_from_summary(
         }
     }
 
-    // Root-level basis extensions (SF4).
+    // Root-level basis extensions (SF4 + WP-194 kind 40).
     let mut root_ext_map: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+    {
+        let inline_entries: Vec<NsInlineBasisEntry> = inline_meta
+            .into_values()
+            .filter(|e| {
+                e.dest_has_inline
+                    || e.dest_has_non_inline
+                    || (e.from_is_inline && e.from_first_readonly)
+            })
+            .collect();
+        let mut renaming_macros: BTreeSet<RenamingMacroDef> = BTreeSet::new();
+        for ((block_file, open_offset), defs) in owned_macro_blocks {
+            if let Some(fp) = file_parts.get(&block_file)
+                && let Some(bd) = fp.block(open_offset)
+                && bd.disposition != BlockDisposition::AllStayers
+                && !bd.refusals.iter().any(|r| r.lo == open_offset)
+            {
+                renaming_macros.extend(defs);
+            }
+        }
+        let meta_basis = NsWrapMetaBasis {
+            inline_entries,
+            renaming_macros: renaming_macros.into_iter().collect(),
+        };
+        if !meta_basis.is_empty() {
+            root_ext_map.insert(BASIS_EXT_NS_WRAP_META, meta_basis.to_bytes());
+        }
+    }
     for rule in &mut options.rules {
         let rows = rule
             .finish_root(&ctx)

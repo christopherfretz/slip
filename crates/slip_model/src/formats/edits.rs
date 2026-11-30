@@ -71,13 +71,20 @@ impl Enumeration for Reason {
         (Reason::IncludeSplit, 24, "include_split"),
         (Reason::NestedOpening, 25, "nested_opening"),
         (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
+        (Reason::MixedExpansion, 32, "mixed_expansion"),
+        (Reason::MixedDeclaration, 33, "mixed_declaration"),
+        (Reason::ConditionalSplit, 34, "conditional_split"),
+        (Reason::InlineReopening, 35, "inline_reopening"),
+        (Reason::InlineMismatch, 36, "inline_mismatch"),
+        (Reason::LinkageBlock, 37, "linkage_block"),
     ];
     const UNLISTED: &'static str = "unlisted Reason value";
     const EXPECTED: &'static str = "expected one of \"none\", \"macro_body\", \"pasted\", \
          \"crossing\", \"not_a_file\", \"not_owned\", \"file_recoded\", \"not_plain\", \
          \"mixed_set\", \"mixed_instances\", \"directive\", \"instantiated\", \"rebuilt\", \
          \"captured_at_instance\", \"unsupported_role\", \"outcome_only\", \"include_split\", \
-         \"nested_opening\", \"unkeyed_unit\"";
+         \"nested_opening\", \"unkeyed_unit\", \"mixed_expansion\", \"mixed_declaration\", \
+         \"conditional_split\", \"inline_reopening\", \"inline_mismatch\", \"linkage_block\"";
 }
 
 impl Enumeration for Severity {

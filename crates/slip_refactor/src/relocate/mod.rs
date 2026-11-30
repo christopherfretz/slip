@@ -11,8 +11,14 @@ mod existing;
 mod members;
 mod ownership;
 mod primaries;
+pub mod wrap;
+mod wrap_meta;
 
 pub use blocks::{MigrateClaimBuilder, MigratePlan, plan_blocks, plan_unit};
+pub use wrap::{
+    ChainOpening, FileCondMap, WRAP_CLOSE_RANK, WRAP_REOPEN_RANK, WrapHalf, WrapPlan, WrapTarget,
+    build_header_copy_pieces, plan_wrap, plan_wrap_member, plan_wraps,
+};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -132,6 +138,7 @@ pub fn extract_facts_from_digest(
         members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
+    let meta_rows = wrap_meta::collect(unit, rule, &mut ns_cache, &mut file_cache);
 
     // Group rows by canonical file path.
     let mut by_file: BTreeMap<Vec<u8>, Vec<FactRow>> = BTreeMap::new();
@@ -151,6 +158,9 @@ pub fn extract_facts_from_digest(
         by_file.entry(file).or_default().push(fact.into_row());
     }
     for (file, fact) in used_rows {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
+    for (file, fact) in meta_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
 

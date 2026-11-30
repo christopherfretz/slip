@@ -1408,7 +1408,9 @@ fn fold_n3_owned_macro_braces_refuse_nothing() {
     assert_eq!(disp, vec![BlockDisposition::AllMovers, BlockDisposition::AllStayers], "{fp_b:?}");
     assert!(fp_b.blocks.iter().all(|b| b.refusals.is_empty()), "p05b: {fp_b:?}");
 
-    // One block of both: still `macro_body` at the root, pinning its movers.
+    // One block of both under an owned macro (09 §9.3 row 1 / WP-194 `s13`):
+    // no block-level `MacroBody` refusal; fold emits `Mixed` + 1 stayer run so
+    // M4-M1b wraps `s()` at tier 0 in the expanding file.
     let fx_m = Fixture::build(
         "fold_n3_owned_macro_mixed",
         &[
@@ -1425,11 +1427,33 @@ fn fold_n3_owned_macro_braces_refuse_nothing() {
     opts.policy = Policy::parse("stay legacy::s()\n").unwrap();
     let out_m = fx_m.fold_with(&mut opts).unwrap();
     let fp_m = out_m.file_parts.get(&fx_m.path("a.cpp")).unwrap();
-    let r: Vec<_> = fp_m.blocks[0].refusals.iter().map(|r| (r.kind, r.pins.clone())).collect();
+    assert_eq!(fp_m.blocks[0].disposition, BlockDisposition::Mixed, "{fp_m:?}");
+    assert!(fp_m.blocks[0].refusals.is_empty(), "{fp_m:?}");
+    assert_eq!(fp_m.blocks[0].runs.len(), 1, "{fp_m:?}");
+    assert_eq!(fp_m.blocks[0].runs[0].keys, vec![fx_m.key_named("legacy::s()")]);
+
+    // Same shape under a read-only macro (`dep/ns.h`): still `macro_body` at the root.
+    let fx_ro = Fixture::build(
+        "fold_n3_ro_macro_mixed",
+        &[
+            ("dep/ns.h", ns),
+            (
+                "a.cpp",
+                "#include \"dep/ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\n\
+                 inline int s() { return 2; }\nEND_NS\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let mut opts = FoldOptions::new(rule());
+    opts.policy = Policy::parse("stay legacy::s()\n").unwrap();
+    let out_ro = fx_ro.fold_with(&mut opts).unwrap();
+    let fp_ro = out_ro.file_parts.get(&fx_ro.path("a.cpp")).unwrap();
+    let r: Vec<_> = fp_ro.blocks[0].refusals.iter().map(|r| (r.kind, r.pins.clone())).collect();
     assert_eq!(
         r,
-        vec![(BlockRefusalKind::MacroBody, vec![fx_m.key_named("legacy::m1()")])],
-        "{fp_m:?}"
+        vec![(BlockRefusalKind::MacroBody, vec![fx_ro.key_named("legacy::m1()")])],
+        "{fp_ro:?}"
     );
 }
 
