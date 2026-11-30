@@ -1974,9 +1974,12 @@ no `RelaxedUnit` is emitted.
     - In the pre-image (step 4): for a member of a source (`produced`)
       namespace of a used namespace rule (or nested in one) that is owned (not
       read-only) in pre **and** actually moved into a destination namespace in
-      post (`RelaxScope::moved_keys`: owned, not `existing`, mapped key
-      distinct from unmapped key `U(e)`, and not remaining unmoved in a source
-      namespace in post), `2` when the site's context moved and `4` otherwise
+      post (`RelaxScope::moved_keys`: the mapped keys of the post-image's
+      destination members that are owned, not `existing`, with a key and
+      no cause, and not remaining unmoved in a source namespace in post; a
+      mover is told by ownership and mapping, not by its key changing, so an
+      entity with C language linkage, whose key the rule leaves as it is
+      (`digest-kinds.md` §5.2), is a mover too, WP-189 FR5), `2` when the site's context moved and `4` otherwise
       (a stayer that loses a mover, WA-S); any other member of a source
       namespace (read-only dependency member OR owned-but-pinned/unmoved), and
       a destination member present in pre, gets `3`. Outside target

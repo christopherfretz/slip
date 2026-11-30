@@ -5636,6 +5636,68 @@ fn wp189_fr4_main_file_exposure_by_build_shape_e2e() {
     println!("{table}");
 }
 
+/// WP-189 FR5 ruling 1 end-to-end (re-check d WA-d1, its shape): an owned
+/// `extern "C"` mover declared after the template in the pre-image and
+/// before it in the post-image. Its key does not change under the rule (C
+/// linkage), yet it is a mover. Clang (`.build/review-189/d/cxx/q2c_use.cpp`):
+/// out of the run `g(1)` binds 2 before and 1 after.
+/// - In an owned header `tpl.h`: `Mismatch` (was `Verified`, class 5).
+/// - In the main file: `Verified` by the main-file exemption.
+/// - Control, the same with C++ linkage in the header: `Mismatch`.
+#[test]
+fn wp189_fr5_extern_c_gained_mover_e2e() {
+    use slip_model::relaxed::CHANGED_MAIN_FILE;
+    let w = "#pragma once\ninline int f(long) { return 2; }\n\
+             namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let tpl = |ns: &str, c: &str, gained: bool| {
+        let t = format!("namespace {ns} {{ template <class T> int g(T t) {{ return f(t); }} }}\n");
+        let m = format!("namespace {ns} {{ {c}inline int f(int) {{ return 1; }} }}\n");
+        if gained { format!("{m}{t}") } else { format!("{t}{m}") }
+    };
+    let call = |ns: &str| format!("int in_run() {{ return {ns}::g(adl::S{{}}); }}\n");
+    let by_main = |v: &Shard| {
+        v.relaxed.as_ref().is_some_and(|r| {
+            r.iter().any(|a| a.changed.iter().any(|c| c.flags & CHANGED_MAIN_FILE != 0))
+        })
+    };
+    for (label, c) in [("c", "extern \"C\" "), ("cxx", "")] {
+        let hp = format!("#pragma once\n#include \"w.h\"\n{}", tpl("legacy", c, false));
+        let hq = format!("#pragma once\n#include \"w.h\"\n{}", tpl("acme", c, true));
+        let (mp, mq) = (
+            format!("#include \"tpl.h\"\n{}", call("legacy")),
+            format!("#include \"tpl.h\"\n{}", call("acme")),
+        );
+        let v = wp189_fr4_run(
+            &format!("wp189_fr5_{label}_header"),
+            &[("w.h", w), ("tpl.h", &hp), ("main.cpp", &mp)],
+            &[("tpl.h", &hq), ("main.cpp", &mq)],
+            &[],
+            "main.cpp",
+            &[],
+        );
+        let findings = &v.verdict.as_ref().expect("a verdict").findings;
+        assert_eq!(kind(&v), VerdictKind::Mismatch, "{label} header: {findings:?} {:?}", v.relaxed);
+        assert!(
+            findings.iter().any(|f| f.kind == FindingKind::Changed && f.name.contains("g(")),
+            "{label} header: the template's changed finding: {findings:?}"
+        );
+    }
+    let c = "extern \"C\" ";
+    let ap = format!("#include \"w.h\"\n{}{}", tpl("legacy", c, false), call("legacy"));
+    let aq = format!("#include \"w.h\"\n{}{}", tpl("acme", c, true), call("acme"));
+    let v = wp189_fr4_run(
+        "wp189_fr5_c_main",
+        &[("w.h", w), ("main.cpp", &ap)],
+        &[("main.cpp", &aq)],
+        &[],
+        "main.cpp",
+        &[],
+    );
+    let findings = &v.verdict.as_ref().expect("a verdict").findings;
+    assert_eq!(kind(&v), VerdictKind::Verified, "c main: {findings:?}");
+    assert!(by_main(&v), "c main: accepted by the main-file exemption: {:?}", v.relaxed);
+}
+
 /// WP-189 FR2 MF3 end-to-end (probe R1): `w == 0` in a moved `ELFT` template
 /// whose found set loses a read-only `legacy::operator==`.
 /// 1. The template is written in `a.cpp`, the observer's main file, and no

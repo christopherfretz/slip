@@ -5835,6 +5835,241 @@ fn fr4_closure_context_follows_its_owner() {
     }
 }
 
+/// A WP-189 FR5 variant: label, prelude (before the template), the mover
+/// (inside `namespace NS`), extra files (name, text, read-only; included
+/// after the template, or first when the name starts with `top_`), the
+/// existing names, and whether the move is a gain (`true`: the mover is
+/// after the template in pre and before it in post) or a loss (the reverse).
+type Fr5Case<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, &'a str, bool)], &'a [&'a str], bool);
+
+/// Runs one FR5 variant in `place` (`header`: the template and mover in an
+/// owned `tpl.h`; `main`: in `main.cpp`). Returns the result and `g`'s key.
+fn fr5_run(case: &Fr5Case<'_>, place: &str) -> (PairResult, Digest) {
+    let (_, prelude, mover, extra, existing, gain) = *case;
+    let w = "#pragma once\ninline int f(long) { return 2; }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let tpl = "namespace NS { template <class T> int g(T t) { return f(t); } }\n";
+    let mv = format!("namespace NS {{ {mover} }}\n");
+    let incs: String = extra
+        .iter()
+        .filter(|(n, _, _)| !n.starts_with("top_"))
+        .map(|(n, _, _)| format!("#include \"{n}\"\n"))
+        .collect();
+    let tops: String = extra
+        .iter()
+        .filter(|(n, _, _)| n.starts_with("top_"))
+        .map(|(n, _, _)| format!("#include \"{n}\"\n"))
+        .collect();
+    let (first, second) = if gain { (tpl, mv.as_str()) } else { (mv.as_str(), tpl) };
+    let body = |a: &str, b: &str| format!("#include \"w.h\"\n{tops}{prelude}{a}{b}{incs}");
+    let use_ = "int in_run() { return NS::g(adl::S{}); }\n";
+    let mut files: Vec<(String, String)> = vec![("w.h".into(), w.into())];
+    for (n, t, _) in extra {
+        files.push(((*n).into(), (*t).into()));
+    }
+    let (pre_body, post_body) = (body(first, second), body(second, first));
+    let side = |b: &str, ns: &str| -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = files
+            .iter()
+            .map(|(n, t)| {
+                let ro = n == "w.h" || extra.iter().any(|(m, _, r)| m == n && *r);
+                (n.clone(), if ro { t.clone() } else { t.replace("NS", ns) })
+            })
+            .collect();
+        let b = b.replace("NS", ns);
+        let u = use_.replace("NS", ns);
+        if place == "header" {
+            v.push(("tpl.h".into(), format!("#pragma once\n{b}")));
+            v.push(("main.cpp".into(), format!("#include \"tpl.h\"\n{u}")));
+        } else {
+            v.push(("main.cpp".into(), format!("{b}{u}")));
+        }
+        v
+    };
+    let (pre, post) = (side(&pre_body, "legacy"), side(&post_body, "acme"));
+    let mut ro: Vec<&str> = vec!["w.h"];
+    ro.extend(extra.iter().filter(|e| e.2).map(|e| e.0));
+    let res = run_pair(&PairSpec {
+        pre_files: &fr2_borrow(&pre),
+        post_files: &fr2_borrow(&post),
+        read_only_files: &ro,
+        rules: vec![ns_rule("acme", "legacy")],
+        existing_names: existing,
+        ..PairSpec::base()
+    });
+    let key = fr2_key(&res, "::g(");
+    (res, key)
+}
+
+/// The out-of-run binding of `g(1)` before and after each FR5 variant
+/// (clang++-19 `-std=c++20`; `.build/impl-189-fr5/cxx/<label>/use.cpp`,
+/// log `cxx/run.log`) is in the doc comment of the test that runs it.
+fn fr5_outcome(res: &PairResult, key: Digest) -> (bool, bool) {
+    let acc = res.accepted().iter().find(|a| a.key == key);
+    let main = acc.is_some_and(|a| a.changed.iter().any(|c| c.flags & CHANGED_MAIN_FILE != 0));
+    (acc.is_some() && res.findings().iter().all(|f| f.key != Some(key)), main)
+}
+
+const FR5_C_FN: &str = "extern \"C\" inline int f(int) { return 1; }";
+
+/// WP-189 FR5 ruling 1 (re-check d WA-d1): a mover is told by ownership and
+/// mapping, not by its key changing. An owned entity with C language
+/// linkage keeps its key across the rule (its parent is `c_linkage`), yet
+/// it moves with its declaration: it is `scoped` 2, refused in an owned
+/// header and accepted in the main file with `CHANGED_MAIN_FILE`, lost or
+/// gained. Out of the run, clang (`g(1)`, before -> after): `c-fn`,
+/// `c-block`, `cxx-in-c`, `c-friend` 2 -> 1; `c-fn-lost`, `c-block-lost`
+/// 1 -> 2.
+///
+/// Control: an existing destination member with C linkage (`acme::f(int)`
+/// in a read-only header, gained by the move; clang 2 -> 1, §8's limit) is
+/// still `scoped` 5 and passes in a header without the main-file flag.
+#[test]
+fn fr5_extern_c_mover_is_a_mover() {
+    let block = "extern \"C\" { inline int f(int) { return 1; } }";
+    let cases: &[Fr5Case<'_>] = &[
+        ("c-fn", "", FR5_C_FN, &[], &[], true),
+        ("c-fn-lost", "", FR5_C_FN, &[], &[], false),
+        ("c-block", "", block, &[], &[], true),
+        ("c-block-lost", "", block, &[], &[], false),
+        (
+            "cxx-in-c",
+            "",
+            "extern \"C\" { extern \"C++\" { inline int f(int) { return 1; } } }",
+            &[],
+            &[],
+            true,
+        ),
+        (
+            "c-friend",
+            "",
+            "extern \"C\" inline int f(int) { return 1; } struct K { friend int f(int); };",
+            &[],
+            &[],
+            true,
+        ),
+    ];
+    for case in cases {
+        for place in ["header", "main"] {
+            let label = format!("{}/{place}", case.0);
+            let (res, key) = fr5_run(case, place);
+            assert!(res.ns_used, "{label}: the namespace rule is used");
+            let (pre_only, post_only) = fr2_diff(&res, key);
+            let moved = if case.5 { &post_only } else { &pre_only };
+            assert!(
+                moved.iter().any(|&(c, _)| c == SCOPED_RULE)
+                    && !moved.iter().any(|&(c, _)| c == SCOPED_EXISTING || c == SCOPED_NON_MOVING),
+                "{label}: the C-linkage mover is scoped 2: {pre_only:?} {post_only:?}"
+            );
+            let (accepted, by_main) = fr5_outcome(&res, key);
+            if place == "main" {
+                assert!(res.findings().is_empty(), "{label}: no finding: {:?}", res.findings());
+                assert!(accepted && by_main, "{label}: accepted by the main-file exemption");
+            } else {
+                assert!(
+                    fr2_refused(&res, key),
+                    "{label}: a C-linkage mover outside the main file MUST be refused \
+                     (findings {:?}, accepted {:?})",
+                    res.findings(),
+                    res.accepted()
+                );
+            }
+        }
+    }
+
+    // Control: an existing (read-only) destination member with C linkage.
+    let dest = "#pragma once\nnamespace acme { extern \"C\" inline int f(int) { return 1; } }\n";
+    let control: Fr5Case<'_> = (
+        "c-existing-ro-dest",
+        "",
+        "inline int unrelated_(int) { return 0; }",
+        &[("top_dest.h", dest, true)],
+        &[],
+        true,
+    );
+    for place in ["header", "main"] {
+        let (res, key) = fr5_run(&control, place);
+        let (_, post_only) = fr2_diff(&res, key);
+        assert!(
+            post_only.iter().any(|&(c, _)| c == SCOPED_EXISTING)
+                && !post_only.iter().any(|&(c, _)| c == SCOPED_RULE),
+            "control/{place}: an existing C-linkage destination member is scoped 5: {post_only:?}"
+        );
+        assert!(res.findings().is_empty(), "control/{place}: {:?}", res.findings());
+        assert_eq!(fr5_outcome(&res, key), (true, false), "control/{place}: §8's limit");
+    }
+
+    // Recorded over-refusal (fail closed): an owned C-linkage member already
+    // in the destination is never `existing` (its key names no namespace),
+    // so it is mapped, a mover, and refused in a header.
+    let owned: Fr5Case<'_> = (
+        "c-existing-owned-dest",
+        "",
+        "inline int unrelated_(int) { return 0; }",
+        &[("top_dest.h", dest, false)],
+        &[],
+        true,
+    );
+    let (res, key) = fr5_run(&owned, "header");
+    let (_, post_only) = fr2_diff(&res, key);
+    assert!(post_only.iter().any(|&(c, _)| c == SCOPED_RULE), "owned existing: {post_only:?}");
+    assert!(fr2_refused(&res, key), "owned existing: refused in a header");
+}
+
+/// WP-189 FR5 (variants of WA-d1 beyond ruling 1): an entity with C language
+/// linkage is a member of every namespace one of its declarations is in,
+/// so neither its key nor its first declaration's namespace tells whether
+/// the edit moved it. When its declarations lie in more than one namespace,
+/// or it is not owned yet a declaration lies in a file that is not
+/// read-only, its element is `scoped` 0 and never passes, in a header or in
+/// the main file. Clang (`g(1)`, before -> after):
+/// - `c-redecl-ro-global` (a read-only global definition, the owned
+///   redeclaration moves before the template; was `scoped` 5, accepted
+///   anywhere): 2 -> 1;
+/// - `c-redecl-ro-dest` (a read-only `acme` declaration, the owned
+///   definition moves; was 5, accepted anywhere): 2 -> 1;
+/// - `c-hider-ro-global-mv`, `c-hider-owned-global-mv` (a global first
+///   declaration, an owned redeclaration moves in front of the template
+///   past `f(double)`; was `scoped` 1 passing by the pre-image's hider): 4 -> 1;
+/// - `c-redecl-owned-global` (owned global definition; was 2, accepted in
+///   the main file): 2 -> 1, now refused in the main file too (fail closed).
+#[test]
+fn fr5_c_linkage_split_never_passes() {
+    let c_def = "#pragma once\nextern \"C\" inline int f(int) { return 1; }\n";
+    let redecl = "extern \"C\" int f(int);";
+    let hider = "namespace NS { inline int f(double) { return 4; } }\n";
+    let cases: &[Fr5Case<'_>] = &[
+        ("c-redecl-ro-global", "", redecl, &[("c.h", c_def, true)], &[], true),
+        ("c-redecl-owned-global", "", redecl, &[("c.h", c_def, false)], &[], true),
+        (
+            "c-redecl-ro-dest",
+            "",
+            FR5_C_FN,
+            &[("dest.h", "#pragma once\nnamespace acme { extern \"C\" int f(int); }\n", true)],
+            &[],
+            true,
+        ),
+        ("c-hider-ro-global-mv", hider, redecl, &[("top_c.h", c_def, true)], &[], true),
+        ("c-hider-owned-global-mv", hider, redecl, &[("top_c.h", c_def, false)], &[], true),
+    ];
+    for case in cases {
+        for place in ["header", "main"] {
+            let label = format!("{}/{place}", case.0);
+            let (res, key) = fr5_run(case, place);
+            let (_, post_only) = fr2_diff(&res, key);
+            assert!(
+                post_only.iter().any(|&(c, _)| c == SCOPED_UNRELATED),
+                "{label}: the split C-linkage element is scoped 0: {post_only:?}"
+            );
+            assert!(
+                fr2_refused(&res, key),
+                "{label}: MUST be refused (findings {:?}, accepted {:?})",
+                res.findings(),
+                res.accepted()
+            );
+        }
+    }
+}
+
 // spec/harness.md §11.5: this test binary's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {

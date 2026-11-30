@@ -24,7 +24,6 @@ use slip_model::Digest;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 
 use crate::keys::{KeyRes, Role, info};
-use crate::owned::ProbeKey;
 use crate::relax::CandidateKind;
 use crate::stream::Stream;
 use crate::walk::Walk;
@@ -648,8 +647,12 @@ impl RuleScope {
 
     /// Collects the sorted list of mapped `KeyId`s for entities in step 1
     /// (post-image) that genuinely moved into a destination (`dest_keys`)
-    /// namespace under the rules (`owned && !existing`, mapped key != unmapped
-    /// key `U(e)`, and not also remaining unmoved in a source namespace).
+    /// namespace under the rules: `mapped` (`owned && !existing`, no cause),
+    /// a clean key, and not also remaining unmoved in a source namespace.
+    /// A mover is told by ownership and mapping, not by its key changing
+    /// (WP-189 FR5, re-check d WA-d1): an entity with C language linkage keeps
+    /// its key across the rule (`digest-kinds.md` §5.2, its parent is
+    /// `c_linkage`, not the namespace), yet moves with its declaration.
     fn collect_moved_keys(&self, w: &mut Walk<'_>) -> Vec<Digest> {
         let ast = w.ast;
         let rules = w.rules;
@@ -690,8 +693,6 @@ impl RuleScope {
                 && mapped
                 && mapped_cause.is_none()
                 && let KeyRes::Key { id, cause: None, .. } = w.key(e)
-                && let ProbeKey::Key(unmapped) = w.probe_u(e)
-                && unmapped != id
             {
                 moved_candidates.insert(id);
             }
@@ -778,6 +779,9 @@ impl RuleScope {
         // its innermost enclosing namespace (or `None` for the global namespace).
         let innermost_ns = semantic_enclosing_namespace(ast, e);
         let rule_member = if ctx_moved { SCOPED_RULE } else { SCOPED_STAYER };
+        if Self::c_linkage_split(w, e) {
+            return SCOPED_UNRELATED;
+        }
 
         if let Some(ns) = innermost_ns {
             let (in_dest, in_source) = self.ns_dest_source(ast, rules, ns);
@@ -844,6 +848,42 @@ impl RuleScope {
                 }
             }
         }
+    }
+
+    /// Whether `e` has C language linkage and its declarations do not give
+    /// it one class (WP-189 FR5): they lie in more than one namespace (the
+    /// global namespace counts as one), or it is not owned yet one of them
+    /// lies in a file that is not read-only by its own path. Such an entity
+    /// is a member of every namespace one of its declarations is in
+    /// (`digest.md` §3, `c_linkage`) and keeps its key across the rule, so
+    /// neither its first declaration's namespace nor its key tells whether
+    /// the edit moved it: its element never passes (fail closed). A chain
+    /// longer than `REDECL_LIMIT` is split.
+    fn c_linkage_split(w: &mut Walk<'_>, e: DeclId) -> bool {
+        let ast = w.ast;
+        if !(info(ast.decls.get(e).kind()).c_linkage && w.in_c_linkage(e)) {
+            return false;
+        }
+        let chain = w.chain(e);
+        if chain.len() > crate::units::REDECL_LIMIT {
+            return true;
+        }
+        let ns = semantic_enclosing_namespace(ast, e);
+        if chain.iter().any(|&d| semantic_enclosing_namespace(ast, d) != ns) {
+            return true;
+        }
+        let owned = {
+            let saved = w.owned_state.query;
+            w.owned_state.query = true;
+            let ok = w.owned(e);
+            w.owned_state.query = saved;
+            ok
+        };
+        !owned
+            && chain.iter().any(|&d| {
+                let loc = w.sm.expansion_loc(ast.decls.get(d).loc());
+                w.buffer_of(loc).is_some_and(|f| !w.file_read_only(f))
+            })
     }
 
     /// Whether the context of a site moved (WP-189 FR2 MF2): the outermost
