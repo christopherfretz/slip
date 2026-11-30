@@ -666,7 +666,8 @@ pub(super) fn block_scope_ties(
             continue;
         }
         let name = || slip_digest::display_name(ast, target);
-        let mut writer = namespace_scope_unit(ast, keys, function);
+        let mut writer =
+            past_requires_body(ast, keys, function, namespace_scope_unit(ast, keys, function));
         // A lambda at namespace scope (a variable's initializer, a default argument, a
         // template parameter's default argument): its closure is no unit; the declaration
         // its text is part of is (`Ast::closure_owner`, mapped as `slip_digest`'s
@@ -696,7 +697,12 @@ pub(super) fn block_scope_ties(
                     name()
                 ));
             };
-            writer = namespace_scope_unit(ast, keys, text_owner);
+            writer = past_requires_body(
+                ast,
+                keys,
+                text_owner,
+                namespace_scope_unit(ast, keys, text_owner),
+            );
         }
         if writer == target {
             continue;
@@ -728,6 +734,34 @@ pub(super) fn block_scope_ties(
         out.links.insert((tk, wk, file));
     }
     Ok(())
+}
+
+/// N-L3 (WP-175 re-check l): the unit whose text holds declaration `d`, given `w`, its
+/// [`namespace_scope_unit`]: `w`, unless `w` is a requires-expression's body
+/// (`RequiresExprBody`) at namespace scope (`concept C = requires { [] {...}; };`, a
+/// requires-expression in a template's requires-clause). The body is no declaration a
+/// reader names and has no closure owner, so the walk does not stop there: it takes the
+/// outermost closure type between `d` and the body, whose `Ast::closure_owner` is the
+/// declaration holding the requires-expression (the concept, or the template whose
+/// requires-clause it is), as Kiln's `closure_owner_default` looks past the body. The
+/// body itself when no closure is on the way (a requires-expression's parameter).
+pub(super) fn past_requires_body(ast: &Ast, keys: &Keys<'_>, d: DeclId, w: DeclId) -> DeclId {
+    if ast.decls.get(w).kind() != DeclKind::RequiresExprBody {
+        return w;
+    }
+    let mut cur = keys.entity(d);
+    let mut closure = None;
+    for _ in 0..256 {
+        if cur == w {
+            return closure.unwrap_or(w);
+        }
+        if ast.closure_lambda(cur).is_some() {
+            closure = Some(cur);
+        }
+        let Some(p) = ast.decls.get(cur).ctx() else { break };
+        cur = keys.entity(p);
+    }
+    w
 }
 
 /// MF-I1 (FR9): the declaration whose text holds closure owner `o`
