@@ -1055,6 +1055,7 @@ fn verify_shard_with_relaxed(
         owned_lists: None,
         ownership_pending: None,
         pins: None,
+        cmdline_skipped: None,
     };
     shard.validate().expect("valid shard");
     (header, shard, pre_id)

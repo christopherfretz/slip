@@ -343,6 +343,7 @@ fn verify_shard(post: &Digests, full: &Comparison) -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pins: None,
+        cmdline_skipped: None,
     }
 }
 
