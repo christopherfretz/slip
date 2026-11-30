@@ -664,7 +664,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         let Some(root) = self.root_extent else { return };
         for f in &self.w.unit.facts {
             match f {
-                Fact::Found(x, _) | Fact::Oper(x, _) => {
+                Fact::Found(x, _, _) | Fact::Oper(x, _, _) => {
                     if let Some(src) = self.ext.expr_extent(*x)
                         && holds(root, src)
                     {
