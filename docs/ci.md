@@ -14,27 +14,35 @@ The full gate has eight steps (`lint`, `fmt`, `clippy`, `test`, `kiln`, `transfo
 | `transform` | `cargo xtask ci --step transform` | 1 | Transform fixture suite and oracles |
 | `clang-lint` | `cargo xtask ci --step clang-lint` | 1 | Clang-19 pre/post syntax lint over `migrate` fixtures |
 | `release` | `cargo xtask ci --step release` | 1 | `cargo check --workspace --release --all-targets` |
-| `gate` | — | 1 | `needs: [quick, test, kiln, transform, clang-lint, release]`, `if: always()`; passes **only** if every upstream job concluded `success` |
+| `gate-files` | `cargo xtask ci --gate-files-unchanged origin/main --head <commit>` | 1 | On pull requests only (on `main` it says `main` defines the gate and passes) |
+| `gate` | — | 1 | `needs: [gate-files, quick, test, kiln, transform, clang-lint, release]`, `if: always()`; passes **only** if every upstream job concluded `success` |
 
-Triggers: `pull_request` to `main`, `push` to `main` and `wp/**`, and `workflow_dispatch`. `concurrency` allows one active run per ref and cancels superseded runs.
+**Which commit.** Every job checks out the same commit, `${{ github.event.pull_request.head.sha || github.sha }}`: the pull request's head commit for `pull_request` (not the merge commit GitHub would make), else the pushed or dispatched commit. The `gate` job prints it; its verdict is about that commit and no other. A pull request's head that is behind `main` is gated as it is, so merge `main` into the branch first when `main` has moved (the coordinator's rule: one gate per code merge).
+
+Triggers: `pull_request` to `main`, `push` to `main`, and `workflow_dispatch`. `concurrency` allows one active run per ref and cancels superseded runs, except on `main` (`cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}`), where every merge keeps its own verdict.
+
+The shard of a matrix job is its place in the matrix: `--shard $((strategy.job-index + 1))/${{ strategy.job-total }}`, checked against `matrix.shard`, so a matrix and its shard count cannot disagree. The union of a step's shards is the unsharded step's binaries and tests (spec/harness.md §2), so adding a shard is a one-line matrix change and `xtask/ci-shards.toml` only moves work between them.
 
 ## Runner environment, `clang-19`, and `libc++`
 
 Hosted `ubuntu-24.04` runners (pinned: `ubuntu-latest` moved to 26.04, which apt.llvm.org does not serve for LLVM 19) have 4 vCPU, 16 GiB RAM, and no make jobserver:
 
 - `SLIP_CI_JOBS=4`: up to 4 test binaries concurrently per shard.
-- `RUST_TEST_THREADS=1`: avoids multiplying libtest threads across concurrent binaries.
-- `SLIP_TEST_RSS_CAP_KB=4194304`: 4 GiB per-binary RSS cap (well above `kiln` binaries' ~1.5 GiB peak).
+- `RUST_TEST_THREADS=1`: avoids multiplying libtest threads across concurrent binaries (the local default is 8).
+- `SLIP_CI=1`: a test that would skip for lack of a tool these jobs install (clang 19, libc++ 19, `patch`, `git`, `python3`, a C++26 compiler) fails instead ([`spec/harness.md`](../spec/harness.md) §1). Skips for properties of the file system (hard links, case folding, inode reuse) and corpus tests (`#[ignore]`) are unchanged. `SLIP_REQUIRE_ALL=1` is not set: it also errors on transform tests that `require: case-insensitive`, which ext4 runners cannot give.
+- **No per-binary RSS cap.** The local `SLIP_TEST_RSS_CAP_KB` is enforced by `scripts/capped-run.sh`, the cargo runner of the development host (`scripts/env.sh`); Actions runs no such wrapper, so the variable would only change how many binaries run at once. A runaway test on Actions is stopped by the job's `timeout-minutes` and the runner's memory, not by a cap.
+- `SLIP_TEST_ROOT` and `CARGO_TARGET_DIR` are not set: cargo's target directory is `target/` in the checkout, and test scratch directories fall back to it (`crates/slip_cli/src/ownership_fold.rs` reads `SLIP_TEST_ROOT`, then `CARGO_TARGET_DIR`, at run time, then the workspace's `target/`; nothing goes to `/tmp`).
 - `CARGO_INCREMENTAL=0`: matches the local gate and keeps target caches compact.
 - `MAKEFLAGS` is explicitly unset before every `cargo xtask ci` invocation.
 - Rust toolchain version is parsed directly from [`rust-toolchain.toml`](../rust-toolchain.toml) (`1.95.0` with `rustfmt` and `clippy`); `latest` is never used.
-- Every GitHub Action is pinned by full 40-hex commit SHA with a version comment.
-- Cargo caching uses `Swatinem/rust-cache` keyed on the Kiln submodule commit (`git -C kiln rev-parse HEAD`), `Cargo.lock`, and `rust-toolchain.toml`, with `save-if: ${{ matrix.shard == 1 }}` on matrix jobs.
+- Every GitHub Action is pinned by full 40-hex commit SHA with a version comment. Every checkout sets `persist-credentials: false`: no step needs the token after checkout.
+- Cargo caching uses `Swatinem/rust-cache` keyed on the Kiln submodule commit (`git -C kiln rev-parse HEAD`), `Cargo.lock`, and `rust-toolchain.toml`. Caches are saved only from `main` (`save-if: ${{ github.ref == 'refs/heads/main' }}`, and only by the first job of a matrix), so a pull request reads `main`'s caches and never writes one another run would restore.
 
 ### Compiler and standard library availability
 
-- **`clang-19`:** installed from `apt.llvm.org` in `test`, `kiln`, `transform`, and `clang-lint`. All tests that invoke `clang++-19` (`slip_apply::insertions`, `slip_script::subject_calls`, `slip_cli::pitfalls`, `transform`, and `clang-lint`) find and run against `clang++-19`.
-- **`libc++`:** `slip_digest::k6_tu` checks `/usr/include/c++/v1/utility`. On runners without `libc++` headers installed at that path, it runs all `libstdc++` cases and prints `k6_tu: no libc++ headers at /usr/include/c++/v1; libc++ cases not run`, skipping the `libc++` cases identically to a local container without `libc++`.
+- **`clang-19`, `libc++-19-dev`, `libc++abi-19-dev`:** installed from `apt.llvm.org` in `test`, `kiln`, `transform`, and `clang-lint`, after checking that the downloaded signing key is exactly one key with fingerprint `6084F3CF814B57C1CF12EFD515CF4D18AF4F7421` (`LLVM_KEY_FPR`); any other key fails the job. The step then checks `/usr/include/c++/v1/utility` exists.
+- Tests that invoke `clang++-19` (`slip_apply::insertions`, `slip_script::subject_calls`, `slip_cli::pitfalls`, `transform`, and `clang-lint`) and tests that need libc++ headers (`slip_digest::k6_tu`, `slip_kiln::parse`) find them; under `SLIP_CI=1` a missing one fails the test instead of skipping it.
+- `slip_script::header` needs a C++26 compiler (`g++-14` or newer); `ubuntu-24.04` runners ship `g++-14`.
 
 ## Reproducing a shard locally
 
@@ -47,15 +55,19 @@ cargo xtask ci --step kiln --shard 2/4
 
 Key properties of `--shard <i>/<n>` (1-based):
 
-- `--shard 1/1` matches unsharded `cargo xtask ci` behavior and binary order exactly.
+- `--shard 1/1` is no shard: the same code path as a run without `--shard` (no `--list`, no `--exact`, no shard note, the same binaries in the same order).
 - When [`xtask/ci-shards.toml`](../xtask/ci-shards.toml) has `[durations]`, work items are assigned greedily longest-first to the lightest shard; unknown binaries go to the lightest shard, and missing or stale entries never fail the run. When no `[durations]` table is present, sorted binaries are assigned round-robin.
-- Binaries listed in `[splits]` are queried via `--list`, partitioned deterministically into pairwise-disjoint subsets (self-checked to equal the full `--list` set), and executed with `--exact <names...>`. Empty partitions are never invoked unfiltered.
+- Binaries listed in `[splits]` are queried via `--list`, partitioned deterministically into pairwise-disjoint subsets (self-checked to equal the full `--list` set), and executed with `--exact <names...>`. Empty partitions are never invoked unfiltered. The `--list` output must end with exactly one libtest summary line whose count equals the names listed, and list at least one test; each slice must print exactly one `test result:` line whose passed + failed + ignored equals the slice's size. A binary that ignores `--list` or `--exact` (a custom harness) therefore fails instead of passing with nothing run.
 - Doc tests (and `kiln` clippy) run on shard 1 only.
 - A shard that receives 0 binaries prints a note naming the shard and passes.
 
 ## Local overlap (`--parallel-steps`)
 
-`cargo xtask ci --parallel-steps` overlaps the `[transform, clang-lint]` lane concurrently with `[test, kiln]` (after `lint`, `fmt`, `clippy` pass, and before `release`). Both lanes share the host jobserver (`MAKEFLAGS`), while `transform` and `clang-lint` stay sequential relative to each other so they never collide on shared transform work directories. `--parallel-steps` is **off by default**.
+`cargo xtask ci --parallel-steps` overlaps the `[transform, clang-lint]` lane concurrently with `[test, kiln]` (after `lint`, `fmt`, `clippy` pass, and before `release`). `transform` and `clang-lint` stay sequential relative to each other so they never collide on shared transform work directories. `--parallel-steps` is **off by default**.
+
+- **Output.** The `[test, kiln]` lane writes live. The other lane captures its lines and its children's output and prints them after the first lane, each step's under its own `==> <step>` header, so the log reads like the sequential gate's.
+- **Failure.** A failing step in either lane is named in `ci: FAILED (...)`, in gate order; without `--keep-going`, the other lane starts no new step and `release` does not run.
+- **Tokens.** Under a jobserver (`MAKEFLAGS`), the process's implicit token belongs to the first lane (its cargo and its first test binary). While one of its steps runs, the second lane holds a byte of the fifo for its own child, so the process never runs more jobs than it holds tokens; once the first lane is done it stops waiting for the byte. The `test` step's memory bound (`SLIP_CI_EST_RSS_KB`) does not count the `transform` lane.
 
 ## Regenerating `xtask/ci-shards.toml`
 
@@ -69,20 +81,30 @@ cargo xtask ci --step test --step kiln --record-durations xtask/ci-shards.toml
 
 ## Security and gate-files trusted-base rule
 
-- The workflow uses `permissions: contents: read`, no secrets, no `pull_request_target`, and no merge/approve/label/push or write-intent GitHub API step. Merging stays with the coordinator.
-- **Gate definition changes require local gating and trusted-base review.** A green Actions `gate` job counts for a PR **only** when the PR does not modify any gate-defining path relative to `main`:
-  - `.github/`
-  - `xtask/ci-shards.toml`
-  - `xtask/src/ci.rs`
-  - `xtask/src/test_runner.rs`
+- The workflow uses `permissions: contents: read`, no secrets, no `pull_request_target`, no persisted checkout credentials, and no merge/approve/label/push or write-intent GitHub API step. Merging stays with the coordinator.
+- **Gate definition changes require local gating and trusted-base review.** A green Actions `gate` job counts for a commit **only** when its gate files equal `main`'s. The gate files are what decides what "green" means:
+  - `.github/` (the workflow)
+  - `.cargo/` (a `config.toml` can set a test runner, rustflags or an alias)
+  - `xtask/` (the gate itself, its tests, its manifest, `ci-shards.toml`, the lint allow lists)
+  - the root `Cargo.toml` (workspace members, lints, profiles, `[patch]`)
+  - `rust-toolchain.toml`
+  - `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml`, `.clippy.toml` at any depth
+  - `crates/slip_exec/` (the process and jobserver code `xtask` runs its children with)
+  - `crates/slip_model/src/json*` (the JSON reader `xtask` reads cargo's output with)
 
-The coordinator checks this with:
+  Member manifests are not gate files, but the `test-targets` lint ([`spec/harness.md`](../spec/harness.md) §3) refuses one that drops the workspace's lints or takes a target out of `cargo test` (`test`, `doctest`, `harness`, `autotests`, `autobins`, `autolib` = `false`, or `required-features`) outside its allow list, which is in `xtask/`. The `gate-modules` lint refuses an attribute (`#[path]`, `#[cfg]`) on `pub mod json;` in `crates/slip_model/src/lib.rs`, which would move the JSON reader out of the gate files.
+
+The check:
 
 ```bash
-cargo xtask ci --gate-files-unchanged origin/main
+cargo xtask ci --gate-files-unchanged origin/main --head <commit>
 ```
 
-It exits `0` (`gate-files-unchanged: ok (base origin/main)`) only when none of those paths differ from `<base>` (including committed diffs, renames, working-tree edits, and untracked files under `.github/`), and exits `1` naming every changed path otherwise.
+It judges the commit `<commit>` (default `HEAD`), not the working tree: it prints the commit ids of the base and the head, and exits `0` (`gate-files-unchanged: ok (head <sha> against base origin/main)`) only when `git diff --no-renames origin/main <commit>` names no gate file (content, mode, addition, deletion; a rename is a deletion and an addition); else it exits `1` naming each changed path. When the commits agree but the index or working tree differs from `<commit>` under the gate files (staged, unstaged, untracked or ignored files), it is an error, exit `1`: the tree on disk would not be the commit judged.
+
+The `gate-files` job runs it on every pull request, and `gate` fails when it does: such a pull request changes what the gate is, so its Actions verdict does not count and it is gated locally. The job runs the pull request's own `xtask`, which a pull request can change, so **the coordinator's check is the one that counts**: run it with `main`'s `xtask`, from a clean checkout of `main` with the pull request's head fetched, naming that head (`--head <sha>`, the commit the `gate` job printed). A head whose gate files differ is then reported as changed or, if only the tree differs, refused.
+
+What the gate files do not cover (checked by review, not by the tool): code under test (a build script, a proc-macro, a test) can write files, gate files included, while the gate runs; and `Cargo.lock` can move a dependency of `xtask` (`signal-hook`).
 
 ## Timings
 
@@ -97,4 +119,23 @@ Recorded into [`xtask/ci-shards.toml`](../xtask/ci-shards.toml) via `cargo xtask
 
 ### GitHub Actions shard timings
 
-*(To be recorded from the first green Actions runs.)*
+Run [46371143909](https://github.com/christopherfretz/slip/actions/runs/46371143909) (2026-11-30, branch `wp/213-actions-ci-coord` before fix round 1, no cache: "No cache found" in every job). Build is `cargo test --no-run` inside the step; tests is the step's test phase; wall is the whole job, setup included.
+
+| Job | Wall | Build | Tests |
+|---|---|---|---|
+| `quick` | 53 s | | |
+| `test (1/3)` | 100 s | 24 s | 14 s |
+| `test (2/3)` | 85 s | 27 s | 15 s |
+| `test (3/3)` | 97 s | 28 s | 25 s |
+| `kiln (1/4)` | 670 s | 437 s | 163 s |
+| `kiln (2/4)` | 657 s | 466 s | 138 s |
+| `kiln (3/4)` | 576 s | 416 s | 114 s |
+| `kiln (4/4)` | 798 s | 388 s | 338 s |
+| `transform` | 275 s | | |
+| `clang-lint` | 51 s | | |
+| `release` | 81 s | | |
+| `gate` | 2 s | | |
+
+`[durations]` in `xtask/ci-shards.toml` now holds that run's per-binary times (Actions is about 1.2 to 2.5 times slower per binary than this host), so the balance is computed for the runners it is used on.
+
+**The floor of `kiln`.** `kiln (4/4)` was not unbalanced by the table: one test, `slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_shard_01`, takes 281 s alone on this host (the binary's other 51 tests take about 25 s together) and about 300 s on Actions. The split gives every `ranges` slice the same estimate, so the slice holding that test (`ranges [2/4]`, 338 s) is about three times its estimate. Its shard's test phase cannot be shorter than that test, whatever the shard count: a fifth `kiln` shard would not shorten the longest job, and is not added. The longest job is therefore cold build (390–470 s) plus about 340 s, about 13 minutes, over the 10-minute target; with a cache restored from `main`, the build part shrinks. Shortening it below that needs the test itself split (a product change, outside this package). The coordinator adds the next run's per-job times here.

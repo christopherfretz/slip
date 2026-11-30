@@ -1,10 +1,13 @@
 name: ci
 
+# The gate (`cargo xtask ci`, spec/harness.md §2) on hosted runners; see
+# docs/ci.md. The `gate` job's verdict is about the commit every job checks
+# out: the pull request's head commit for `pull_request`, else `github.sha`.
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "wp/**"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -12,29 +15,34 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main is never cancelled: each merge keeps its own verdict.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
   SLIP_CI_JOBS: "4"
   RUST_TEST_THREADS: "1"
-  SLIP_TEST_RSS_CAP_KB: "4194304"
-  # Some test helpers read CARGO_TARGET_DIR at compile time (env!), as
-  # scripts/env.sh sets it locally; keep the default location so rust-cache
-  # still caches it.
-  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  # A test that needs a tool these jobs install fails without it instead of
+  # skipping (docs/ci.md).
+  SLIP_CI: "1"
+  # apt.llvm.org's signing key (docs/ci.md).
+  LLVM_KEY_FPR: 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
 
 jobs:
-  quick:
-    name: quick
+  gate-files:
+    name: gate-files
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Checkout (recursive submodules over HTTPS)
+      - name: Checkout the judged commit (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
+          persist-credentials: false
+          # Every branch, so origin/main is here without a credentialed fetch.
+          fetch-depth: 0
       - name: Read toolchain and Kiln revision
         id: meta
         run: |
@@ -54,13 +62,56 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: quick-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          save-if: false
+      - name: Gate files unchanged against main
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          unset MAKEFLAGS
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "gate-files: $HEAD_SHA is on main, which defines the gate"
+            exit 0
+          fi
+          cargo xtask ci --gate-files-unchanged origin/main --head "$HEAD_SHA"
+
+  quick:
+    name: quick
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout the judged commit (recursive submodules over HTTPS)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Read toolchain and Kiln revision
+        id: meta
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "failed to parse channel from rust-toolchain.toml" >&2
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from rust-toolchain.toml
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ steps.meta.outputs.channel }}
+          components: rustfmt, clippy
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: quick-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run lint, fmt, clippy
         run: |
           unset MAKEFLAGS
           cargo xtask ci --step lint --step fmt --step clippy
 
   test:
-    name: test (${{ matrix.shard }}/3)
+    name: test (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -68,10 +119,12 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
-      - name: Checkout (recursive submodules over HTTPS)
+      - name: Checkout the judged commit (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
+          persist-credentials: false
       - name: Read toolchain and Kiln revision
         id: meta
         run: |
@@ -87,31 +140,50 @@ jobs:
         with:
           toolchain: ${{ steps.meta.outputs.channel }}
           components: rustfmt, clippy
-      - name: Install clang-19 from apt.llvm.org
+      - name: Install clang-19 and libc++ 19 from apt.llvm.org (key fingerprint pinned)
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends curl gnupg lsb-release ca-certificates
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
-            | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          key="$RUNNER_TEMP/llvm-snapshot.gpg.key"
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$key"
+          pubs=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "pub"' | wc -l)
+          fpr=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10; exit }')
+          if [ "$pubs" != 1 ] || [ "$fpr" != "$LLVM_KEY_FPR" ]; then
+            echo "apt.llvm.org key: $pubs primary key(s), fingerprint '$fpr'; expected one key, $LLVM_KEY_FPR" >&2
+            exit 1
+          fi
+          sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg < "$key"
           codename="$(lsb_release -cs)"
           echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-19 main" \
             | sudo tee /etc/apt/sources.list.d/llvm-19.list >/dev/null
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-19
+          sudo apt-get install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev
           clang++-19 --version
+          test -f /usr/include/c++/v1/utility
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          save-if: ${{ matrix.shard == 1 }}
-      - name: Run test shard ${{ matrix.shard }}/3
+          save-if: ${{ github.ref == 'refs/heads/main' && strategy.job-index == 0 }}
+      - name: Run test shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        env:
+          JOB_INDEX: ${{ strategy.job-index }}
+          JOB_TOTAL: ${{ strategy.job-total }}
+          MATRIX_SHARD: ${{ matrix.shard }}
         run: |
           unset MAKEFLAGS
-          cargo xtask ci --step test --shard ${{ matrix.shard }}/3
+          # The shard is the job's place in the matrix, so the matrix and the
+          # shard count cannot disagree (docs/ci.md).
+          index=$((JOB_INDEX + 1))
+          if [ "$index" != "$MATRIX_SHARD" ]; then
+            echo "matrix shard $MATRIX_SHARD is job $index of $JOB_TOTAL" >&2
+            exit 1
+          fi
+          cargo xtask ci --step test --shard "$index/$JOB_TOTAL"
 
   kiln:
-    name: kiln (${{ matrix.shard }}/4)
+    name: kiln (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -119,10 +191,12 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - name: Checkout (recursive submodules over HTTPS)
+      - name: Checkout the judged commit (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
+          persist-credentials: false
       - name: Read toolchain and Kiln revision
         id: meta
         run: |
@@ -138,38 +212,59 @@ jobs:
         with:
           toolchain: ${{ steps.meta.outputs.channel }}
           components: rustfmt, clippy
-      - name: Install clang-19 from apt.llvm.org
+      - name: Install clang-19 and libc++ 19 from apt.llvm.org (key fingerprint pinned)
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends curl gnupg lsb-release ca-certificates
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
-            | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          key="$RUNNER_TEMP/llvm-snapshot.gpg.key"
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$key"
+          pubs=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "pub"' | wc -l)
+          fpr=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10; exit }')
+          if [ "$pubs" != 1 ] || [ "$fpr" != "$LLVM_KEY_FPR" ]; then
+            echo "apt.llvm.org key: $pubs primary key(s), fingerprint '$fpr'; expected one key, $LLVM_KEY_FPR" >&2
+            exit 1
+          fi
+          sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg < "$key"
           codename="$(lsb_release -cs)"
           echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-19 main" \
             | sudo tee /etc/apt/sources.list.d/llvm-19.list >/dev/null
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-19
+          sudo apt-get install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev
           clang++-19 --version
+          test -f /usr/include/c++/v1/utility
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: kiln-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          save-if: ${{ matrix.shard == 1 }}
-      - name: Run kiln shard ${{ matrix.shard }}/4
+          save-if: ${{ github.ref == 'refs/heads/main' && strategy.job-index == 0 }}
+      - name: Run kiln shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        env:
+          JOB_INDEX: ${{ strategy.job-index }}
+          JOB_TOTAL: ${{ strategy.job-total }}
+          MATRIX_SHARD: ${{ matrix.shard }}
         run: |
           unset MAKEFLAGS
-          cargo xtask ci --step kiln --shard ${{ matrix.shard }}/4
+          # The shard is the job's place in the matrix, so the matrix and the
+          # shard count cannot disagree (docs/ci.md).
+          index=$((JOB_INDEX + 1))
+          if [ "$index" != "$MATRIX_SHARD" ]; then
+            echo "matrix shard $MATRIX_SHARD is job $index of $JOB_TOTAL" >&2
+            exit 1
+          fi
+          cargo xtask ci --step kiln --shard "$index/$JOB_TOTAL"
 
   transform:
     name: transform
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Checkout (recursive submodules over HTTPS)
+      - name: Checkout the judged commit (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
+          persist-credentials: false
       - name: Read toolchain and Kiln revision
         id: meta
         run: |
@@ -185,23 +280,32 @@ jobs:
         with:
           toolchain: ${{ steps.meta.outputs.channel }}
           components: rustfmt, clippy
-      - name: Install clang-19 from apt.llvm.org
+      - name: Install clang-19 and libc++ 19 from apt.llvm.org (key fingerprint pinned)
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends curl gnupg lsb-release ca-certificates
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
-            | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          key="$RUNNER_TEMP/llvm-snapshot.gpg.key"
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$key"
+          pubs=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "pub"' | wc -l)
+          fpr=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10; exit }')
+          if [ "$pubs" != 1 ] || [ "$fpr" != "$LLVM_KEY_FPR" ]; then
+            echo "apt.llvm.org key: $pubs primary key(s), fingerprint '$fpr'; expected one key, $LLVM_KEY_FPR" >&2
+            exit 1
+          fi
+          sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg < "$key"
           codename="$(lsb_release -cs)"
           echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-19 main" \
             | sudo tee /etc/apt/sources.list.d/llvm-19.list >/dev/null
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-19
+          sudo apt-get install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev
           clang++-19 --version
+          test -f /usr/include/c++/v1/utility
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: transform-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run transform
         run: |
           unset MAKEFLAGS
@@ -212,10 +316,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Checkout (recursive submodules over HTTPS)
+      - name: Checkout the judged commit (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
+          persist-credentials: false
       - name: Read toolchain and Kiln revision
         id: meta
         run: |
@@ -231,23 +337,32 @@ jobs:
         with:
           toolchain: ${{ steps.meta.outputs.channel }}
           components: rustfmt, clippy
-      - name: Install clang-19 from apt.llvm.org
+      - name: Install clang-19 and libc++ 19 from apt.llvm.org (key fingerprint pinned)
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends curl gnupg lsb-release ca-certificates
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
-            | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          key="$RUNNER_TEMP/llvm-snapshot.gpg.key"
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$key"
+          pubs=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "pub"' | wc -l)
+          fpr=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10; exit }')
+          if [ "$pubs" != 1 ] || [ "$fpr" != "$LLVM_KEY_FPR" ]; then
+            echo "apt.llvm.org key: $pubs primary key(s), fingerprint '$fpr'; expected one key, $LLVM_KEY_FPR" >&2
+            exit 1
+          fi
+          sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg < "$key"
           codename="$(lsb_release -cs)"
           echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-19 main" \
             | sudo tee /etc/apt/sources.list.d/llvm-19.list >/dev/null
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-19
+          sudo apt-get install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev
           clang++-19 --version
+          test -f /usr/include/c++/v1/utility
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: clang-lint-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run clang-lint
         run: |
           unset MAKEFLAGS
@@ -258,10 +373,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - name: Checkout (recursive submodules over HTTPS)
+      - name: Checkout the judged commit (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
+          persist-credentials: false
       - name: Read toolchain and Kiln revision
         id: meta
         run: |
@@ -281,6 +398,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run release check
         run: |
           unset MAKEFLAGS
@@ -290,19 +408,23 @@ jobs:
     name: gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [quick, test, kiln, transform, clang-lint, release]
+    needs: [gate-files, quick, test, kiln, transform, clang-lint, release]
     if: always()
     steps:
       - name: Verify all gate jobs succeeded
         env:
+          GATE_FILES: ${{ needs.gate-files.result }}
           QUICK: ${{ needs.quick.result }}
           TEST: ${{ needs.test.result }}
           KILN: ${{ needs.kiln.result }}
           TRANSFORM: ${{ needs.transform.result }}
           CLANG_LINT: ${{ needs.clang-lint.result }}
           RELEASE: ${{ needs.release.result }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          echo "quick=$QUICK test=$TEST kiln=$KILN transform=$TRANSFORM clang-lint=$CLANG_LINT release=$RELEASE"
+          echo "commit $HEAD_SHA"
+          echo "gate-files=$GATE_FILES quick=$QUICK test=$TEST kiln=$KILN transform=$TRANSFORM clang-lint=$CLANG_LINT release=$RELEASE"
+          status=0
           for pair in \
             "quick:$QUICK" \
             "test:$TEST" \
@@ -315,7 +437,14 @@ jobs:
             res="${pair#*:}"
             if [ "$res" != "success" ]; then
               echo "gate FAILED: job '$name' ended with '$res'" >&2
-              exit 1
+              status=1
             fi
           done
-          echo "gate: ok"
+          if [ "$GATE_FILES" != "success" ]; then
+            echo "gate FAILED: gate-files ended with '$GATE_FILES': this commit changes what the gate is, so this run's verdict does not count; gate it locally (docs/ci.md)" >&2
+            status=1
+          fi
+          if [ "$status" = 0 ]; then
+            echo "gate: ok ($HEAD_SHA)"
+          fi
+          exit "$status"
