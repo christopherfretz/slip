@@ -4223,25 +4223,41 @@ column)` with unioned sorted macro names, observer count, and least
 plan-position `first` observer. Section 47 is **informational**: it
 never changes any observer's state or the run's verdict.
 
-**Read-only includers cutting owned headers** (section 48, `read_only_cuts`).
-Under a non-empty rule table, step 1's walk records each read-only cutter
-file that made an owned or rebuilt file read-only — either by directly
-including a non-read-only boundary file (`entered`, e.g. a vendored test
-framework header such as `gtest/gtest-printers.h` including an owned
-customization hook `gtest/internal/custom/gtest-printers.h`) or by WP-180
-guard-skip tainting a non-read-only file (`tainted`, e.g. `llvm/ADT/bit.h`
-included via an earlier owned chain and guard-skipped inside the read-only
-chain). Unlike WP-118's `rebuilt_use.hints` (section 33), section 48 is
-not restricted to files under the observer's command `directory` or
-uncovered by `--readonly`: it fires for any read-only cutter outside or
-inside the build directory, up to 16 cutters per shard and 16 `entered` /
-16 `tainted` paths per cutter. The run folds section 48 from every
-accepted `ok` shard (rejecting it when the run has no rules) into the
-report's `"read_only_cuts"` JSON array (omitted when empty) and renders
-`note: read-only includer ...` lines in text only for `mismatch` or
-stale observers (so clean `verified` runs emit no noise). Section 48 is
-**informational**: it never changes any observer's state or the run's
-verdict.
+**Read-only includers cutting owned headers** (section 64, `read_only_cuts`,
+ignorable). Under a non-empty rule table, step 1's walk records every
+read-only file on an include chain that made an owned or rebuilt file
+read-only — either by directly including a non-read-only boundary file
+(`entered`, e.g. a vendored test framework header such as
+`gtest/gtest-printers.h` including an owned customization hook
+`gtest/internal/custom/gtest-printers.h`, or every read-only link on a
+multi-link read-only include chain `outer.h -> inner.h -> hook.h` in one
+run) or by WP-180 guard-skip tainting a non-read-only file (`tainted`,
+e.g. `llvm/ADT/bit.h` included via an earlier owned chain and guard-skipped
+inside the read-only chain). When a file is already entered directly through
+a read-only cutter on its own include chain (including an include cycle
+beneath that cutter), that cutter reports the boundary under `entered` rather
+than falsely under `tainted`. Unlike WP-118's `rebuilt_use.hints` (section
+33), section 64 is not restricted to files under the observer's command
+`directory` or uncovered by `--readonly`: it fires for any read-only cutter
+outside or inside the build directory, keeping up to 16 cutters per shard
+plus an exact `cuts_more` count of omitted cutters, and up to 16 `entered` /
+16 `tainted` paths per cutter plus exact `entered_more` / `tainted_more`
+counts. Because section 64 is ignorable (`>= FIRST_IGNORABLE`), older readers
+skip it without refusing the shard. The run folds section 64 from every
+accepted `ok` shard (rejecting it when the run has no rules) order-independently
+(taking the union of `entered` / `tainted` paths and the per-cutter / per-run
+maximum of `entered_more`, `tainted_more`, and `cuts_more`) into the report's
+`agreement.read_only_cuts` JSON object (omitted when empty) and renders
+`note: read-only includer ...` lines in text only for `mismatch` or stale
+observers (so clean `verified` runs emit no noise). For a cutter covered by
+an explicit `--readonly` entry, the note states that it is read-only by the
+user's `--readonly` choice and does not advise `--rebuilt` or `--owned`.
+Section 64 is **informational**: it never changes any observer's state or the
+run's verdict. *(LLVM `BitTest` note: on LLVM's `BitTest.cpp`, marking
+`third-party/unittest` rebuilt or owned eliminates all 19 `Changed` and 45
+`Removed` findings from the gtest read-only cuts, but `BitTest` still ends
+`mismatch` with 64 `Indeterminate` findings in gtest headers from Kiln
+WP-3026 `kiln/pattern-mem-initializers`, tracked by WP-214.)*
 
 **Which `rule_use` is folded** (WP-114, as §10.6 does for `spellings`).
 Stale pairs, used rules and seen `kept` keys are read from the
@@ -4292,7 +4308,13 @@ the M1 document. Members added, each present only when it applies:
                "cmdline_skipped": { "groups": <n>, "sites": <n>,
                                     "listed": [ { "file": <path>, "line": <n>, "column": <n>,
                                                   "macros": [ <name>, … ], "groups": <n>,
-                                                  "observers": <n>, "first": <main file> }, … ] } }  /* omitted when empty; WP-180 limit (iii) option (c) */
+                                                  "observers": <n>, "first": <main file> }, … ] },  /* omitted when empty; WP-180 limit (iii) option (c) */
+               "read_only_cuts": { "cuts": [ { "file": <path>,
+                                               "entered": [ <path>, … ], "entered_more": <n>,
+                                               "tainted": [ <path>, … ], "tainted_more": <n>,
+                                               "observers": <n>, "affected_observers": <n>,
+                                               "first": <main file> }, … ],
+                                   "cuts_more": <n> } }  /* omitted when empty; section 64 (ignorable) */
 "rebuilt": { "entries":  [ { "path": <entry>, "observers": <n> }, … ],
              "declares": [ { "file": <path>, "rule": <index>, "observers": <n>, "mapped": <n>, "left": <n>, "left_kept": <n> }, … ],
              "hints":    [ { "file": <path>, "directory": <path>, "observers": <n>, "first": <main file> }, … ] }
@@ -4332,7 +4354,8 @@ rebuilt <entry> relied on by <n> observer(s)
 unused rebuilt <entry>
 rebuilt file <file> still declares <n> entit(y|ies) under the name rule <index> says was left (not regenerated)    at most 100
 hint: <file> is read-only, is under the build directory <directory>, and makes code of the run read-only in <n> observer(s) (first <main file>); if the build writes it again from source, pass --rebuilt <file> (only if no binary outside this run was compiled against it)     at most 20
-note: read-only includer <file> made owned header(s) read-only in <n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); pass --rebuilt <file> (or its directory) if built from source with this run, or add it to --owned     at most 20, then `note: read-only includer: <n> more (see the report)` (mismatch or stale observers only; fires inside or outside `directory`)
+note: read-only includer <file> made owned or rebuilt header(s) read-only in <n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); this cut may explain the mismatch — pass --rebuilt <file> (or its directory) if compiled from source in every binary that holds its names, or add it (or its directory) to --owned if Slip may edit it and rename its entities (in either case, only if no binary outside this run was compiled against it or that directory)     at most 20, then `note: read-only includer: <n> more (see the report)` (counts cutters past 20 plus `cuts_more` omitted at a shard's 16-cutter cap; mismatch or stale observers only; fires inside or outside `directory`)
+note: read-only includer <file> made owned or rebuilt header(s) read-only in <n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); this cut may explain the mismatch (read-only by your --readonly choice)     when `<file>` is covered by an explicit `--readonly` entry (never advises `--rebuilt` or `--owned`)
 pattern differences accepted <n keys> in <n> observers, sites <n>, unwitnessed <n>   only when pairs > 0 (WP-189)
 note: pattern_accepted: <name> @ <file> (<n> observer(s), <n> site(s))               at most 100, then `note: pattern_accepted: <n> more (see the report)` (all in JSON)
   unwitnessed pattern: <name> #<index> @ <file>                                      at most 100, then `  unwitnessed pattern: <n> more (see the report)`

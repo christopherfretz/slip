@@ -125,12 +125,24 @@ pub struct CmdlineSkipped {
     pub macros: Vec<String>,
 }
 
-/// One entry of section 48 (`read_only_cuts`) of a verify shard (`spec/model.md`
-/// §8, `spec/verify.md` §2.1, §9.1, §9.4): a read-only file that cut an include
-/// chain to owned or rebuilt code (entered directly through it, or WP-180
-/// guard-skip tainted by it), whether or not the read-only file lies under the
-/// observer's command's `directory` or is covered by `--readonly`.
+/// Section 64 (`read_only_cuts`, ignorable) of a verify shard (`spec/model.md`
+/// §8, `spec/verify.md` §9.3, §9.4): read-only files that cut an include chain
+/// to owned or rebuilt code (entered directly through them, or WP-180
+/// guard-skip tainted by them), whether or not the read-only file lies under
+/// the observer's command's `directory` or is covered by `--readonly`.
 /// Informational: never affects the verdict.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ReadOnlyCuts {
+    /// Cutters kept on this shard, non-empty, strictly ascending by `file`,
+    /// at most [`ReadOnlyCut::CUTS_MAX`].
+    pub cuts: Vec<ReadOnlyCut>,
+    /// How many more cutters were omitted on this shard; 0 unless `cuts` has
+    /// [`ReadOnlyCut::CUTS_MAX`] entries.
+    pub cuts_more: u64,
+}
+
+/// One entry of [`ReadOnlyCuts`] (section 64, `spec/model.md` §8,
+/// `spec/verify.md` §9.3, §9.4).
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ReadOnlyCut {
     /// Subject path of the read-only cutter file (canonical file path).

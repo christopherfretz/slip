@@ -496,7 +496,7 @@ pub struct Declares {
 
 /// One read-only cutter file and the non-read-only files it made read-only
 /// (directly entered boundary files and/or WP-180 guard-skip tainted files),
-/// for section 48 (`read_only_cuts`).
+/// for section 64 (`read_only_cuts`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CutDetail {
     /// Subject path of the read-only cutter file.
@@ -520,7 +520,7 @@ pub struct RebuiltOutput {
     /// (R1.3 rule 3), strictly ascending; for the hints.
     pub cutters: Vec<Vec<u8>>,
     /// Detailed read-only cuts (cutter -> entered boundary files and WP-180
-    /// tainted files), strictly ascending by `file`; for section 48.
+    /// tainted files), strictly ascending by `file`; for section 64.
     pub cut_details: Vec<CutDetail>,
 }
 

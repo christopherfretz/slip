@@ -298,7 +298,7 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::CmdlineSkipped(l), what));
     }
-    // `read_only_cuts`, id 48: last.
+    // `read_only_cuts`, id 64 (ignorable): last.
     if let Some(c) = &s.read_only_cuts
         && let Some((l, what)) = read_only_cuts::violation(c, phase, status)
     {
@@ -380,7 +380,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
             CMDLINE_SKIPPED,
             section(s.cmdline_skipped.as_ref(), |e, x| cmdline_skipped::encode(e, x)),
         ),
-        (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), |e, x| read_only_cuts::encode(e, x))),
+        (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {

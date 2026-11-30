@@ -1615,7 +1615,7 @@ fn vendored_hook_and_wp180_taint_hint_and_verified() {
     assert!(lines_with(&ran.text, "note: read-only includer").is_empty(), "{}", ran.text);
 }
 
-/// Variant sweep for section 48 (`read_only_cuts`):
+/// Variant sweep for section 64 (`read_only_cuts`):
 /// - V1: cutter inside `cmd.directory` (both WP-118 `hint:` and `note: read-only includer` fire).
 /// - V2: direct include of owned header (entered only, no WP-180 tainted clause).
 /// - V3: WP-180 guard-skip taint only (no entered clause, WP-180 tainted clause present).
@@ -1691,8 +1691,9 @@ fn read_only_cuts_variant_sweep() {
     assert!(notes[0].contains(&format!("WP-180 tainted: {}", t.path("s/lib.h").display())));
     drop(t);
 
-    // V4: explicitly `--readonly` cutter still gets `note: read-only includer` on Mismatch,
-    //     while WP-118 `hint:` remains empty.
+    // V4: explicitly `--readonly` cutter still gets `note: read-only includer` on Mismatch
+    //     (while WP-118 `hint:` remains empty), and MUST NOT advise `--rebuilt` or `--owned`
+    //     (WA4: passing `--rebuilt` on a `--readonly` file is refused by Slip).
     let t = Tree::new("roc-v4-explicit-ro", &pre_v1, &post_v1);
     let ran = run(
         &t,
@@ -1703,11 +1704,23 @@ fn read_only_cuts_variant_sweep() {
     );
     assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{}", ran.text);
     assert!(lines_with(&ran.text, "hint:").is_empty(), "{}", ran.text);
-    assert_eq!(lines_with(&ran.text, "note: read-only includer").len(), 1, "{}", ran.text);
+    let notes = lines_with(&ran.text, "note: read-only includer");
+    assert_eq!(notes.len(), 1, "{}", ran.text);
+    assert!(
+        notes[0].contains("read-only by your --readonly choice"),
+        "explicit --readonly cutter should cite user's choice: {}",
+        notes[0]
+    );
+    assert!(
+        !notes[0].contains("--rebuilt") && !notes[0].contains("--owned"),
+        "explicit --readonly cutter must not advise --rebuilt/--owned: {}",
+        notes[0]
+    );
 }
 
-/// Variant sweep (part 2) for section 48 (`read_only_cuts`):
-/// - V5: verified observer with read-only cutter on unrelated owned header (no false text note).
+/// Variant sweep (part 2) for section 64 (`read_only_cuts`):
+/// - V5: verified observer with read-only cutter on unrelated owned header (no false text note,
+///   and run verdict stays `Verified`, SF2 Q1).
 /// - V6: clean rename with read-only header that includes no owned header (no note, no JSON member).
 /// - V7: pure-forwarding owned hook (`opt/dep.h -> s/hook.h -> s/lib.h`): boundary file reported.
 #[test]
@@ -1720,7 +1733,7 @@ fn read_only_cuts_variant_sweep_no_false_hint_and_forwarding() {
     let flags_opt: &[&str] = &["-I{base}/s", "-I{base}/opt"];
 
     // V5: Verified observer where read-only file includes an unrelated owned header ->
-    //     ZERO false text notes (JSON records affected_observers=0).
+    //     ZERO false text notes, JSON records affected_observers=0, and RUN stays Verified (Q1).
     let unrel = "#pragma once\nint unrelated_fn();\n";
     let dep_unrel = "#include \"unrel.h\"\n";
     let main_v5_pre =
@@ -1742,6 +1755,7 @@ fn read_only_cuts_variant_sweep_no_false_hint_and_forwarding() {
         &[("s/main.cpp", flags_opt, "b")],
     );
     assert_eq!(ran.kinds[0].0, VerdictKind::Verified, "{}", ran.text);
+    assert_eq!(ran.verdict, RunVerdict::Verified, "{}", ran.text);
     assert!(lines_with(&ran.text, "note: read-only includer").is_empty(), "{}", ran.text);
     assert!(ran.json.contains("\"affected_observers\":0"), "{}", ran.json);
     drop(t);
@@ -1764,6 +1778,7 @@ fn read_only_cuts_variant_sweep_no_false_hint_and_forwarding() {
         &[("s/main.cpp", flags_opt, "b")],
     );
     assert_eq!(ran.kinds[0].0, VerdictKind::Verified, "{}", ran.text);
+    assert_eq!(ran.verdict, RunVerdict::Verified, "{}", ran.text);
     assert!(lines_with(&ran.text, "note: read-only includer").is_empty(), "{}", ran.text);
     assert!(!ran.json.contains("\"read_only_cuts\""), "{}", ran.json);
     drop(t);
@@ -1799,5 +1814,579 @@ fn read_only_cuts_variant_sweep_no_false_hint_and_forwarding() {
         !notes[0].contains(&t.path("s/lib.h").display().to_string()),
         "leaf file s/lib.h should not replace boundary s/hook.h: {}",
         notes[0]
+    );
+}
+
+/// MF1: an observer that mismatches for a reason unrelated to any cut still gets
+/// the `note: read-only includer` line, which MUST say the cut "may explain" the
+/// mismatch and carry the required `hint:` safety condition for both `--rebuilt`
+/// and `--owned` (and `(or its directory)`).
+#[test]
+fn read_only_cuts_unrelated_mismatch_safe_wording() {
+    let lib_pre = "#pragma once\nnamespace old { int f(); }\n";
+    let lib_post = "#pragma once\nnamespace fresh { int f(); }\n";
+    let unrel = "#pragma once\nint unrelated_fn();\n";
+    let dep = "#include \"unrel.h\"\n";
+    let main_pre =
+        "#include \"lib.h\"\n#include \"dep.h\"\nint use() { return old::f() + unrelated_fn(); }\n";
+    let main_post = "#include \"lib.h\"\n#include \"dep.h\"\nint use() { return fresh::f() + 1 + unrelated_fn(); }\n";
+    let pre =
+        [("s/lib.h", lib_pre), ("s/unrel.h", unrel), ("s/main.cpp", main_pre), ("opt/dep.h", dep)];
+    let post = [("s/lib.h", lib_post), ("s/main.cpp", main_post)];
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/opt"];
+    let t = Tree::new("roc-mf1-unrelated", &pre, &post);
+    let ran = run(
+        &t,
+        old_to_fresh(),
+        t.files(&[], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags, "b")],
+    );
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{}", ran.text);
+    let notes = lines_with(&ran.text, "note: read-only includer");
+    assert_eq!(notes.len(), 1, "{}", ran.text);
+    let n = &notes[0];
+    assert!(n.contains(&format!("includer {} ", t.path("opt/dep.h").display())), "{n}");
+    assert!(n.contains("this cut may explain the mismatch"), "{n}");
+    assert!(n.contains("if compiled from source in every binary that holds its names"), "{n}");
+    assert!(n.contains("if Slip may edit it and rename its entities"), "{n}");
+    assert!(
+        n.contains("only if no binary outside this run was compiled against it or that directory"),
+        "{n}"
+    );
+}
+
+/// WA1: every read-only file on an include chain MUST be named in ONE run
+/// (not one link per run):
+/// - (a) 2-link RO chain (`opt/outer.h -> opt2/inner.h -> s/lib.h`);
+/// - (b) partial fix (`opt2/inner.h` rebuilt) reports `opt/outer.h` with `entered: opt2/inner.h`;
+/// - (c) 3-link RO chain (`opt1/a.h -> opt2/b.h -> opt3/c.h -> s/hook.h -> s/lib.h`).
+#[test]
+fn read_only_cuts_chain_names_every_link_in_one_run() {
+    let lib_pre = "#pragma once\nnamespace old { int f(); }\n";
+    let lib_post = "#pragma once\nnamespace fresh { int f(); }\n";
+    let outer = "#include \"inner.h\"\n";
+    let inner = "#include \"lib.h\"\n";
+    let main_pre = "#include \"outer.h\"\nint use() { return old::f(); }\n";
+    let main_post = "#include \"outer.h\"\nint use() { return fresh::f(); }\n";
+    let pre = [
+        ("s/lib.h", lib_pre),
+        ("s/main.cpp", main_pre),
+        ("opt/outer.h", outer),
+        ("opt2/inner.h", inner),
+    ];
+    let post = [("s/lib.h", lib_post), ("s/main.cpp", main_post)];
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/opt", "-I{base}/opt2"];
+    let obs: &[(&str, &[&str], &str)] = &[("s/main.cpp", flags, "b")];
+
+    // (a) 2-link RO chain: BOTH opt/outer.h and opt2/inner.h named in one run.
+    let tree = Tree::new("roc-wa1-2link-a", &pre, &post);
+    let ran_both = run(&tree, old_to_fresh(), tree.files(&[], &[]), &Form::SubjectRoot, obs);
+    assert_eq!(ran_both.kinds[0].0, VerdictKind::Mismatch, "{}", ran_both.text);
+    let notes_both = lines_with(&ran_both.text, "note: read-only includer");
+    assert_eq!(notes_both.len(), 2, "expected both RO links in one run:\n{}", ran_both.text);
+    let outer_p = tree.path("opt/outer.h").display().to_string();
+    let inner_p = tree.path("opt2/inner.h").display().to_string();
+    let lib_p = tree.path("s/lib.h").display().to_string();
+    assert!(
+        notes_both.iter().any(|l| l.contains(&format!("includer {outer_p} "))
+            && l.contains(&format!("entered: {lib_p}"))),
+        "{notes_both:?}"
+    );
+    assert!(
+        notes_both.iter().any(|l| l.contains(&format!("includer {inner_p} "))
+            && l.contains(&format!("entered: {lib_p}"))),
+        "{notes_both:?}"
+    );
+    drop(tree);
+
+    // (b) Partial fix (only inner rebuilt): outer reports rebuilt inner as entered.
+    let tree = Tree::new("roc-wa1-2link-b", &pre, &post);
+    let ran_part =
+        run(&tree, old_to_fresh(), tree.files(&[], &["opt2/inner.h"]), &Form::SubjectRoot, obs);
+    assert_eq!(ran_part.kinds[0].0, VerdictKind::Mismatch, "{}", ran_part.text);
+    let notes_part = lines_with(&ran_part.text, "note: read-only includer");
+    assert_eq!(notes_part.len(), 1, "{}", ran_part.text);
+    assert!(
+        notes_part[0].contains(&format!("includer {} ", tree.path("opt/outer.h").display()))
+            && notes_part[0].contains("made owned or rebuilt header(s) read-only")
+            && notes_part[0].contains(&format!("entered: {}", tree.path("opt2/inner.h").display())),
+        "{}",
+        notes_part[0]
+    );
+    drop(tree);
+
+    // Marking both rebuilt verifies on the next run.
+    let tree = Tree::new("roc-wa1-2link-c", &pre, &post);
+    let ran_ok = run(
+        &tree,
+        old_to_fresh(),
+        tree.files(&[], &["opt/outer.h", "opt2/inner.h"]),
+        &Form::SubjectRoot,
+        obs,
+    );
+    assert_eq!(ran_ok.kinds[0].0, VerdictKind::Verified, "{}", ran_ok.text);
+    assert_eq!(ran_ok.verdict, RunVerdict::Verified, "{}", ran_ok.text);
+    drop(tree);
+
+    // (c) 3-link RO chain with forwarding hook (`opt1/a.h -> opt2/b.h -> opt3/c.h -> s/hook.h -> s/lib.h`).
+    let pre3 = [
+        ("s/lib.h", lib_pre),
+        ("s/hook.h", "#pragma once\n#include \"lib.h\"\n"),
+        ("s/main.cpp", "#include \"a.h\"\nint use() { return old::f(); }\n"),
+        ("opt1/a.h", "#include \"b.h\"\n"),
+        ("opt2/b.h", "#include \"c.h\"\n"),
+        ("opt3/c.h", "#include \"hook.h\"\n"),
+    ];
+    let post3 = [
+        ("s/lib.h", lib_post),
+        ("s/main.cpp", "#include \"a.h\"\nint use() { return fresh::f(); }\n"),
+    ];
+    let flags3: &[&str] = &["-I{base}/s", "-I{base}/opt1", "-I{base}/opt2", "-I{base}/opt3"];
+    let tree = Tree::new("roc-wa1-3link", &pre3, &post3);
+    let ran3 = run(
+        &tree,
+        old_to_fresh(),
+        tree.files(&[], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags3, "b")],
+    );
+    assert_eq!(ran3.kinds[0].0, VerdictKind::Mismatch, "{}", ran3.text);
+    let notes3 = lines_with(&ran3.text, "note: read-only includer");
+    assert_eq!(notes3.len(), 3, "expected all 3 RO links in one run:\n{}", ran3.text);
+    let hook_p = tree.path("s/hook.h").display().to_string();
+    for rel in ["opt1/a.h", "opt2/b.h", "opt3/c.h"] {
+        let cutter_p = tree.path(rel).display().to_string();
+        assert!(
+            notes3.iter().any(|l| {
+                l.contains(&format!("includer {cutter_p} "))
+                    && l.contains(&format!("entered: {hook_p}"))
+            }),
+            "missing {rel} in {notes3:?}"
+        );
+    }
+}
+
+/// WA1 + WA4 chain variants:
+/// - (a) non-adjacent RO chain with owned bridge (`opt/outer.h -> s/mid.h -> opt2/inner.h -> s/lib.h`);
+/// - (b) mixed implicit RO + explicit `--readonly` on one chain (WA4 on inner, MF1 on outer);
+/// - (c) 2-link RO chain causing WP-180 guard-skip taint (`opt/outer.h -> opt2/inner.h -> skip s/lib.h`).
+#[test]
+fn read_only_cuts_chain_variants_bridge_readonly_and_taint() {
+    let lib_pre = "#pragma once\nnamespace old { int f(); }\n";
+    let lib_post = "#pragma once\nnamespace fresh { int f(); }\n";
+    let outer = "#include \"inner.h\"\n";
+    let inner = "#include \"lib.h\"\n";
+    let main_pre = "#include \"outer.h\"\nint use() { return old::f(); }\n";
+    let main_post = "#include \"outer.h\"\nint use() { return fresh::f(); }\n";
+    let pre = [
+        ("s/lib.h", lib_pre),
+        ("s/main.cpp", main_pre),
+        ("opt/outer.h", outer),
+        ("opt2/inner.h", inner),
+    ];
+    let post = [("s/lib.h", lib_post), ("s/main.cpp", main_post)];
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/opt", "-I{base}/opt2"];
+    let obs: &[(&str, &[&str], &str)] = &[("s/main.cpp", flags, "b")];
+
+    // (a) Non-adjacent RO files with an owned bridge (`opt/outer.h -> s/mid.h -> opt2/inner.h -> s/lib.h`).
+    let pre_bridge = [
+        ("s/lib.h", lib_pre),
+        ("s/mid.h", "#pragma once\n#include \"inner.h\"\n"),
+        ("s/main.cpp", main_pre),
+        ("opt/outer.h", "#include \"mid.h\"\n"),
+        ("opt2/inner.h", inner),
+    ];
+    let tree = Tree::new("roc-wa1-bridge", &pre_bridge, &post);
+    let ran_bridge = run(&tree, old_to_fresh(), tree.files(&[], &[]), &Form::SubjectRoot, obs);
+    let notes_bridge = lines_with(&ran_bridge.text, "note: read-only includer");
+    assert_eq!(notes_bridge.len(), 2, "{notes_bridge:?}");
+    assert!(
+        notes_bridge.iter().any(|l| {
+            l.contains(&format!("includer {} ", tree.path("opt/outer.h").display()))
+                && l.contains(&format!("entered: {}", tree.path("s/mid.h").display()))
+        }),
+        "{notes_bridge:?}"
+    );
+    assert!(
+        notes_bridge.iter().any(|l| {
+            l.contains(&format!("includer {} ", tree.path("opt2/inner.h").display()))
+                && l.contains(&format!("entered: {}", tree.path("s/lib.h").display()))
+        }),
+        "{notes_bridge:?}"
+    );
+    drop(tree);
+
+    // (b) Mixed implicit RO (`opt/outer.h`) + explicit `--readonly` (`opt2/inner.h`) on one chain.
+    let tree = Tree::new("roc-wa1-wa4-mixed", &pre, &post);
+    let ran_mixed =
+        run(&tree, old_to_fresh(), tree.files(&["opt2/inner.h"], &[]), &Form::SubjectRoot, obs);
+    let notes_mixed = lines_with(&ran_mixed.text, "note: read-only includer");
+    assert_eq!(notes_mixed.len(), 2, "{notes_mixed:?}");
+    let outer_line = notes_mixed
+        .iter()
+        .find(|l| l.contains(&format!("includer {} ", tree.path("opt/outer.h").display())))
+        .expect("outer note");
+    let inner_line = notes_mixed
+        .iter()
+        .find(|l| l.contains(&format!("includer {} ", tree.path("opt2/inner.h").display())))
+        .expect("inner note");
+    assert!(outer_line.contains("--rebuilt"), "{outer_line}");
+    assert!(
+        !inner_line.contains("--rebuilt")
+            && inner_line.contains("read-only by your --readonly choice"),
+        "{inner_line}"
+    );
+    drop(tree);
+
+    // (c) 2-link RO chain causing WP-180 guard-skip taint (`s/lib.h` included first from main.cpp,
+    //     then skipped inside `opt/outer.h -> opt2/inner.h`): BOTH RO links named in one run.
+    let pre_taint = [
+        ("s/lib.h", lib_pre),
+        (
+            "s/main.cpp",
+            "#include \"lib.h\"\n#include \"outer.h\"\nint use() { return old::f(); }\n",
+        ),
+        ("opt/outer.h", outer),
+        ("opt2/inner.h", inner),
+    ];
+    let post_taint = [
+        ("s/lib.h", lib_post),
+        (
+            "s/main.cpp",
+            "#include \"lib.h\"\n#include \"outer.h\"\nint use() { return fresh::f(); }\n",
+        ),
+    ];
+    let tree = Tree::new("roc-wa1-2link-taint", &pre_taint, &post_taint);
+    let ran_taint = run(&tree, old_to_fresh(), tree.files(&[], &[]), &Form::SubjectRoot, obs);
+    assert_eq!(ran_taint.kinds[0].0, VerdictKind::Mismatch, "{}", ran_taint.text);
+    let notes_taint = lines_with(&ran_taint.text, "note: read-only includer");
+    assert_eq!(
+        notes_taint.len(),
+        2,
+        "expected both RO links for WP-180 taint:\n{}",
+        ran_taint.text
+    );
+    let lib_p = tree.path("s/lib.h").display().to_string();
+    for rel in ["opt/outer.h", "opt2/inner.h"] {
+        let cutter_p = tree.path(rel).display().to_string();
+        assert!(
+            notes_taint.iter().any(|l| {
+                l.contains(&format!("includer {cutter_p} "))
+                    && l.contains(&format!("WP-180 tainted: {lib_p}"))
+            }),
+            "missing taint cutter {rel} in {notes_taint:?}"
+        );
+    }
+}
+
+/// WA5: include cycle under a read-only file (`opt/dep.h -> s/a.h -> s/b.h -> skip s/a.h`)
+/// reports `entered: s/a.h` and NOT false `WP-180 tainted`; when a separate header
+/// `s/bit.h` is genuinely WP-180 tainted inside the cycle, `s/bit.h` IS reported under
+/// `WP-180 tainted` while `s/a.h` stays under `entered`.
+#[test]
+fn read_only_cuts_include_cycle_not_false_taint() {
+    let lib_pre = "#pragma once\nnamespace old { int f(); }\n";
+    let lib_post = "#pragma once\nnamespace fresh { int f(); }\n";
+    let flags_opt: &[&str] = &["-I{base}/s", "-I{base}/opt"];
+
+    // (a) WA5: pure include cycle under a read-only cutter -> entered: a.h, NO false taint.
+    let alpha_pre =
+        "#ifndef A_H\n#define A_H\n#include \"b.h\"\nnamespace old { int fa(); }\n#endif\n";
+    let beta_pre =
+        "#ifndef B_H\n#define B_H\n#include \"a.h\"\nnamespace old { int fb(); }\n#endif\n";
+    let alpha_post =
+        "#ifndef A_H\n#define A_H\n#include \"b.h\"\nnamespace fresh { int fa(); }\n#endif\n";
+    let beta_post =
+        "#ifndef B_H\n#define B_H\n#include \"a.h\"\nnamespace fresh { int fb(); }\n#endif\n";
+    let pre_cyc = [
+        ("s/a.h", alpha_pre),
+        ("s/b.h", beta_pre),
+        ("s/main.cpp", "#include \"dep.h\"\nint use() { return old::fa() + old::fb(); }\n"),
+        ("opt/dep.h", "#include \"a.h\"\n"),
+    ];
+    let post_cyc = [
+        ("s/a.h", alpha_post),
+        ("s/b.h", beta_post),
+        ("s/main.cpp", "#include \"dep.h\"\nint use() { return fresh::fa() + fresh::fb(); }\n"),
+    ];
+    let tree = Tree::new("roc-wa5-cycle", &pre_cyc, &post_cyc);
+    let ran = run(
+        &tree,
+        old_to_fresh(),
+        tree.files(&[], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags_opt, "b")],
+    );
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{}", ran.text);
+    let notes = lines_with(&ran.text, "note: read-only includer");
+    assert_eq!(notes.len(), 1, "{}", ran.text);
+    assert!(
+        notes[0].contains(&format!("includer {} ", tree.path("opt/dep.h").display())),
+        "{}",
+        notes[0]
+    );
+    assert!(
+        notes[0].contains(&format!("entered: {}", tree.path("s/a.h").display())),
+        "{}",
+        notes[0]
+    );
+    assert!(
+        !notes[0].contains("WP-180 tainted"),
+        "cycle must not be reported as WP-180 taint: {}",
+        notes[0]
+    );
+    drop(tree);
+
+    // (b) WA5 variant: include cycle PLUS separate real WP-180 taint on `s/bit.h`.
+    let cycle_b_pre = "#ifndef B_H\n#define B_H\n#include \"a.h\"\n#include \"bit.h\"\nnamespace old { int fb(); }\n#endif\n";
+    let cycle_b_post = "#ifndef B_H\n#define B_H\n#include \"a.h\"\n#include \"bit.h\"\nnamespace fresh { int fb(); }\n#endif\n";
+    let pre_both = [
+        ("s/bit.h", lib_pre),
+        ("s/a.h", alpha_pre),
+        ("s/b.h", cycle_b_pre),
+        (
+            "s/main.cpp",
+            "#include \"bit.h\"\n#include \"dep.h\"\nint use() { return old::f() + old::fa() + old::fb(); }\n",
+        ),
+        ("opt/dep.h", "#include \"a.h\"\n"),
+    ];
+    let post_both = [
+        ("s/bit.h", lib_post),
+        ("s/a.h", alpha_post),
+        ("s/b.h", cycle_b_post),
+        (
+            "s/main.cpp",
+            "#include \"bit.h\"\n#include \"dep.h\"\nint use() { return fresh::f() + fresh::fa() + fresh::fb(); }\n",
+        ),
+    ];
+    let tree = Tree::new("roc-wa5-cycle-and-taint", &pre_both, &post_both);
+    let ran = run(
+        &tree,
+        old_to_fresh(),
+        tree.files(&[], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags_opt, "b")],
+    );
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{}", ran.text);
+    let notes = lines_with(&ran.text, "note: read-only includer");
+    assert_eq!(notes.len(), 1, "{}", ran.text);
+    assert!(
+        notes[0].contains(&format!(
+            "entered: {}; WP-180 tainted: {})",
+            tree.path("s/a.h").display(),
+            tree.path("s/bit.h").display()
+        )),
+        "{}",
+        notes[0]
+    );
+}
+
+/// Preprocessor include forms promoted to permanent non-zz tests:
+/// `#include MACRO`, `#include_next`, `-include`, and `#pragma once` reached two ways.
+#[test]
+fn read_only_cuts_preprocessor_forms() {
+    let lib_pre = "#pragma once\nnamespace old { int f(); }\n";
+    let lib_post = "#pragma once\nnamespace fresh { int f(); }\n";
+    let flags_opt: &[&str] = &["-I{base}/s", "-I{base}/opt"];
+    let check_entered = |name: &str,
+                         pre: &[(&str, &str)],
+                         post: &[(&str, &str)],
+                         flags: &[&str],
+                         cutter: &str,
+                         entered: &str| {
+        let tree = Tree::new(name, pre, post);
+        let ran = run(
+            &tree,
+            old_to_fresh(),
+            tree.files(&[], &[]),
+            &Form::SubjectRoot,
+            &[("s/main.cpp", flags, "b")],
+        );
+        let notes = lines_with(&ran.text, "note: read-only includer");
+        assert_eq!(notes.len(), 1, "{name}:\n{}", ran.text);
+        assert!(
+            notes[0].contains(&format!("includer {} ", tree.path(cutter).display())),
+            "{name}: {}",
+            notes[0]
+        );
+        assert!(
+            notes[0].contains(&format!("entered: {})", tree.path(entered).display())),
+            "{name}: {}",
+            notes[0]
+        );
+        assert!(!notes[0].contains("tainted"), "{name}: {}", notes[0]);
+    };
+
+    let main_pre = "#include \"dep.h\"\nint use() { return old::f(); }\n";
+    let main_post = "#include \"dep.h\"\nint use() { return fresh::f(); }\n";
+    check_entered(
+        "roc-macro-inc",
+        &[
+            ("s/lib.h", lib_pre),
+            ("s/main.cpp", main_pre),
+            ("opt/dep.h", "#define DEP_TARGET \"lib.h\"\n#include DEP_TARGET\n"),
+        ],
+        &[("s/lib.h", lib_post), ("s/main.cpp", main_post)],
+        flags_opt,
+        "opt/dep.h",
+        "s/lib.h",
+    );
+    check_entered(
+        "roc-inc-next",
+        &[
+            ("s/lib.h", lib_pre),
+            ("s/main.cpp", "#include <lib.h>\nint use() { return old::f(); }\n"),
+            ("opt/lib.h", "#include_next <lib.h>\n"),
+        ],
+        &[
+            ("s/lib.h", lib_post),
+            ("s/main.cpp", "#include <lib.h>\nint use() { return fresh::f(); }\n"),
+        ],
+        &["-I{base}/opt", "-I{base}/s"],
+        "opt/lib.h",
+        "s/lib.h",
+    );
+    check_entered(
+        "roc-cmdline-inc",
+        &[
+            ("s/lib.h", lib_pre),
+            ("s/main.cpp", "int use() { return old::f(); }\n"),
+            ("opt/pre.h", "#include \"lib.h\"\n"),
+        ],
+        &[("s/lib.h", lib_post), ("s/main.cpp", "int use() { return fresh::f(); }\n")],
+        &["-I{base}/s", "-include", "{base}/opt/pre.h"],
+        "opt/pre.h",
+        "s/lib.h",
+    );
+    check_entered(
+        "roc-pragma-once",
+        &[
+            ("s/lib.h", lib_pre),
+            ("s/hook.h", "#pragma once\n#include \"lib.h\"\n"),
+            (
+                "s/main.cpp",
+                "#include \"dep.h\"\n#include \"hook.h\"\nint use() { return old::f(); }\n",
+            ),
+            ("opt/dep.h", "#include \"lib.h\"\n"),
+        ],
+        &[
+            ("s/lib.h", lib_post),
+            (
+                "s/main.cpp",
+                "#include \"dep.h\"\n#include \"hook.h\"\nint use() { return fresh::f(); }\n",
+            ),
+        ],
+        flags_opt,
+        "opt/dep.h",
+        "s/lib.h",
+    );
+}
+
+/// WA2 + SF2 (`N6`, `Q3b`, `Q3`): producer caps (16 cutters + `cuts_more`, 16
+/// entered files + `entered_more`), exact `"N more"` reporting in text and JSON,
+/// and order-independent folding across observers `[m1, m2, m3]` vs `[m3, m2, m1]`.
+#[test]
+fn read_only_cuts_caps_and_order_independence() {
+    use std::fmt::Write as _;
+
+    let flags_opt: &[&str] = &["-I{base}/s", "-I{base}/opt"];
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut posts: Vec<(String, String)> = Vec::new();
+    let mut big = String::new();
+    let mut uses = String::new();
+    let mut uses_post = String::new();
+    for i in 0..20 {
+        files.push((
+            format!("s/h{i:02}.h"),
+            format!("#pragma once\nnamespace old {{ int f{i:02}(); }}\n"),
+        ));
+        posts.push((
+            format!("s/h{i:02}.h"),
+            format!("#pragma once\nnamespace fresh {{ int f{i:02}(); }}\n"),
+        ));
+        let _ = writeln!(big, "#include \"h{i:02}.h\"");
+        let _ = write!(uses, " + old::f{i:02}()");
+        let _ = write!(uses_post, " + fresh::f{i:02}()");
+    }
+    let mut many = String::new();
+    let mut u17 = String::new();
+    let mut u17_post = String::new();
+    for i in 0..17 {
+        files.push((format!("opt/c{i:02}.h"), format!("#include \"h{i:02}.h\"\n")));
+        let _ = writeln!(many, "#include \"c{i:02}.h\"");
+        let _ = write!(u17, " + old::f{i:02}()");
+        let _ = write!(u17_post, " + fresh::f{i:02}()");
+    }
+    files.push(("opt/big.h".to_owned(), big));
+    // m1: 17 distinct cutters -> 16 recorded + cuts_more=1 (kills Q3b).
+    files.push(("s/m1.cpp".into(), format!("{many}int use() {{ return 0{u17}; }}\n")));
+    posts.push(("s/m1.cpp".into(), format!("{many}int use() {{ return 0{u17_post}; }}\n")));
+    // m2: big.h enters 20 owned headers -> 16 recorded + entered_more=4 (kills N6).
+    files.push((
+        "s/m2.cpp".into(),
+        format!("#include \"big.h\"\nint use() {{ return 0{uses}; }}\n"),
+    ));
+    posts.push((
+        "s/m2.cpp".into(),
+        format!("#include \"big.h\"\nint use() {{ return 0{uses_post}; }}\n"),
+    ));
+    // m3: big.h only touches h00.h (entered_more=0) -> folding with m2 kills Q3 (last-wins).
+    files
+        .push(("s/m3.cpp".into(), "#include \"big.h\"\nint use() { return old::f00(); }\n".into()));
+    posts.push((
+        "s/m3.cpp".into(),
+        "#include \"big.h\"\nint use() { return fresh::f00(); }\n".into(),
+    ));
+
+    let pre: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let post: Vec<(&str, &str)> = posts.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let fwd_obs: &[(&str, &[&str], &str)] =
+        &[("s/m1.cpp", flags_opt, "b"), ("s/m2.cpp", flags_opt, "b"), ("s/m3.cpp", flags_opt, "b")];
+    let rev_obs: &[(&str, &[&str], &str)] =
+        &[("s/m3.cpp", flags_opt, "b"), ("s/m2.cpp", flags_opt, "b"), ("s/m1.cpp", flags_opt, "b")];
+    let tree_fwd = Tree::new("roc-caps-fwd", &pre, &post);
+    let ran_fwd =
+        run(&tree_fwd, old_to_fresh(), tree_fwd.files(&[], &[]), &Form::SubjectRoot, fwd_obs);
+    let base_fwd = tree_fwd.path("").display().to_string();
+    drop(tree_fwd);
+    let tree_rev = Tree::new("roc-caps-rev", &pre, &post);
+    let ran_rev =
+        run(&tree_rev, old_to_fresh(), tree_rev.files(&[], &[]), &Form::SubjectRoot, rev_obs);
+    let base_rev = tree_rev.path("").display().to_string();
+    drop(tree_rev);
+
+    let norm = |j: &str, base: &str| {
+        let at = j.find("\"read_only_cuts\":").map_or("", |i| &j[i..]);
+        at.replace(base, "<B>/")
+            .replace("\"first\":\"<B>/s/m1.cpp\"", "\"first\":M")
+            .replace("\"first\":\"<B>/s/m2.cpp\"", "\"first\":M")
+            .replace("\"first\":\"<B>/s/m3.cpp\"", "\"first\":M")
+    };
+    let json_fwd = norm(&ran_fwd.json, &base_fwd);
+    let json_rev = norm(&ran_rev.json, &base_rev);
+    assert_eq!(
+        json_fwd, json_rev,
+        "folded read_only_cuts JSON must be identical across plan orders"
+    );
+    assert!(json_fwd.contains("c15.h"), "{json_fwd}");
+    assert!(!json_fwd.contains("c16.h"), "17th cutter must be capped at shard cap: {json_fwd}");
+    assert!(
+        json_fwd.contains("\"cuts_more\":1"),
+        "omitted 17th cutter must be counted in cuts_more: {json_fwd}"
+    );
+    assert!(
+        json_fwd.contains("\"entered_more\":4"),
+        "entered_more must be numeric count 4: {json_fwd}"
+    );
+    let notes_fwd = lines_with(&ran_fwd.text, "note: read-only includer");
+    let big_note = notes_fwd.iter().find(|l| l.contains("opt/big.h")).expect("big.h note");
+    assert!(big_note.contains("+16 more)"), "expected exact +16 more on big.h: {big_note}");
+    assert!(!big_note.contains("+12+ more"), "must not print +12+ more: {big_note}");
+    assert_eq!(
+        notes_fwd.last().copied(),
+        Some("note: read-only includer: 1 more (see the report)"),
+        "text must report cuts_more=1 via N more line:\n{}",
+        ran_fwd.text
     );
 }

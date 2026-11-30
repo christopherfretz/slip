@@ -181,7 +181,7 @@ pub(super) fn open<const N: usize>(
     let sections = ids.map(|id| reader.decoder(id));
     let extras = reader
         .ids()
-        .filter(|&id| id >= FIRST_IGNORABLE)
+        .filter(|&id| id >= FIRST_IGNORABLE && !ids.contains(&id))
         .filter_map(|id| reader.section(id).map(|p| (id, p)))
         .collect();
     let content_id = reader.content_id();
@@ -200,7 +200,8 @@ pub(super) fn required<'a>(
     section.ok_or(Error::new(ErrorKind::Malformed, end, what))
 }
 
-/// A whole file: the known sections in ascending id order, then `extras`.
+/// A whole file: the known sections and unknown ignorable `extras`, merged in
+/// strictly ascending id order.
 pub(super) fn seal(
     kind: [u8; 4],
     version: u32,
@@ -208,7 +209,20 @@ pub(super) fn seal(
     extras: &[Extra<'_>],
 ) -> Vec<u8> {
     let mut w = Writer::new(kind, version);
-    for &(id, payload) in sections.iter().chain(extras) {
+    let (mut i, mut j) = (0, 0);
+    while i < sections.len() && j < extras.len() {
+        if sections[i].0 < extras[j].0 {
+            w.section(sections[i].0, sections[i].1);
+            i += 1;
+        } else {
+            w.section(extras[j].0, extras[j].1);
+            j += 1;
+        }
+    }
+    for &(id, payload) in &sections[i..] {
+        w.section(id, payload);
+    }
+    for &(id, payload) in &extras[j..] {
         w.section(id, payload);
     }
     w.finish()
@@ -285,7 +299,9 @@ pub(super) fn read_container<'v, const N: usize>(
             known[i] = Some(value);
             names[i].id
         } else {
-            let id = unknown_section_id(key).ok_or_else(|| here.error("unknown member"))?;
+            let id = unknown_section_id(key)
+                .filter(|id| !names.iter().any(|n| n.id == *id))
+                .ok_or_else(|| here.error("unknown member"))?;
             extras.push((id, read_hex(value, &here)?));
             id
         };

@@ -1017,10 +1017,10 @@ struct Post {
     /// `verify.ownership.cmdline_skipped_groups`.
     cmdline_skipped: Option<Vec<slip_model::ownership::CmdlineSkipped>>,
     cmdline_skipped_count: u64,
-    /// Section 48: read-only files that cut an include chain to owned or
-    /// rebuilt code (entered directly or WP-180 guard-skip tainted), regardless
-    /// of `cmd.directory` or `--readonly`.
-    read_only_cuts: Option<Vec<slip_model::ownership::ReadOnlyCut>>,
+    /// Section 64 (ignorable): read-only files that cut an include chain to
+    /// owned or rebuilt code (entered directly or WP-180 guard-skip tainted),
+    /// regardless of `cmd.directory` or `--readonly`.
+    read_only_cuts: Option<slip_model::ownership::ReadOnlyCuts>,
 }
 
 impl Post {
@@ -1406,18 +1406,28 @@ fn rebuilt_section(
     (!section.is_empty()).then_some(section)
 }
 
-/// Section 48 (`read_only_cuts`) of an `ok` verify shard (`spec/model.md` §8,
-/// `spec/verify.md` §2.1, §9.1, §9.4): read-only files that cut an include
-/// chain to owned or rebuilt code (entered directly or WP-180 guard-skip
-/// tainted), regardless of `cmd.directory` or `--readonly`.
+/// Section 64 (`read_only_cuts`, ignorable) of an `ok` verify shard
+/// (`spec/model.md` §8, `spec/verify.md` §9.3, §9.4): read-only files that cut
+/// an include chain to owned or rebuilt code (entered directly or WP-180
+/// guard-skip tainted), regardless of `cmd.directory` or `--readonly`.
 fn read_only_cuts_section(
     details: &[slip_digest::CutDetail],
-) -> Option<Vec<slip_model::ownership::ReadOnlyCut>> {
-    use slip_model::ownership::ReadOnlyCut;
+) -> Option<slip_model::ownership::ReadOnlyCuts> {
+    use slip_model::ownership::{ReadOnlyCut, ReadOnlyCuts};
     use slip_model::transform::is_file_path;
-    let mut out = Vec::new();
+    let mut cuts = Vec::new();
+    let mut cuts_more: u64 = 0;
     for d in details {
         if !is_file_path(&d.file) {
+            continue;
+        }
+        let has_any =
+            d.entered.iter().any(|p| is_file_path(p)) || d.tainted.iter().any(|p| is_file_path(p));
+        if !has_any {
+            continue;
+        }
+        if cuts.len() >= ReadOnlyCut::CUTS_MAX {
+            cuts_more = cuts_more.saturating_add(1);
             continue;
         }
         let mut entered: Vec<Vec<u8>> =
@@ -1428,21 +1438,15 @@ fn read_only_cuts_section(
             d.tainted.iter().filter(|p| is_file_path(p)).cloned().collect();
         let tainted_more = tainted.len().saturating_sub(ReadOnlyCut::FILES_MAX) as u64;
         tainted.truncate(ReadOnlyCut::FILES_MAX);
-        if entered.is_empty() && tainted.is_empty() {
-            continue;
-        }
-        out.push(ReadOnlyCut {
+        cuts.push(ReadOnlyCut {
             file: d.file.clone(),
             entered,
             entered_more,
             tainted,
             tainted_more,
         });
-        if out.len() >= ReadOnlyCut::CUTS_MAX {
-            break;
-        }
     }
-    (!out.is_empty()).then_some(out)
+    (!cuts.is_empty()).then_some(ReadOnlyCuts { cuts, cuts_more })
 }
 
 /// Guard RB (WP-118 R6.3): no `declares` row with `left > 0` names a file

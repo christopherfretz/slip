@@ -296,10 +296,17 @@ enum SkippedInclusions {
     ///   skipped or body-not-read read-only inclusion or its transitive
     ///   closure), mapped to the first read-only file that cut the chain
     ///   (for WP-118 hints and WP-150 `Fixed.through`).
+    /// - `tainted_cutters`: every read-only file on any read-only include chain
+    ///   that seeded or transitively propagated taint to a file, for section 64
+    ///   (`read_only_cuts`, WA1). Never read for ownership or verdict decisions.
     /// - `skipped_rebuilt`: non-tainted files that would have been tainted
     ///   had a rebuilt includer (directly or transitively) been read-only,
     ///   mapped to the union of those rebuilt entries (WP-180 S1 `relied`).
-    Ready { tainted: HashMap<FileId, Option<FileId>>, skipped_rebuilt: HashMap<FileId, SetId> },
+    Ready {
+        tainted: HashMap<FileId, Option<FileId>>,
+        tainted_cutters: HashMap<FileId, BTreeSet<FileId>>,
+        skipped_rebuilt: HashMap<FileId, SetId>,
+    },
     /// Fail closed (Decision 5): absent/incomplete record or unmatched target;
     /// every file answers read-only (never owned by default) and `<order>` is
     /// tainted.
@@ -355,11 +362,11 @@ pub(crate) struct OwnedState {
     /// first read-only file met above an inclusion of a file that is not
     /// read-only by its own path. For the hints.
     pub(crate) cutters: BTreeSet<FileId>,
-    /// Detailed read-only cuts for section 48 (`read_only_cuts`): per cutter,
+    /// Detailed read-only cuts for section 64 (`read_only_cuts`): per cutter,
     /// `(entered boundary non-RO files, WP-180 guard-skip tainted non-RO files)`.
     pub(crate) cut_details: BTreeMap<FileId, (BTreeSet<FileId>, BTreeSet<FileId>)>,
-    /// Memo for `(cutter, file)` already resolved by `boundary_file_below`.
-    cut_entered_seen: HashSet<(FileId, FileId)>,
+    /// Memo for `(file, include_loc)` sites already recorded into `cut_details`.
+    cut_site_seen: HashSet<(FileId, Loc)>,
     /// Cycles met (an entity asked again while its ownership is being
     /// decided): what is decided while one is met is not memoised.
     pub(crate) cycles: u64,
@@ -1089,6 +1096,7 @@ impl Walk<'_> {
         if self.read_only.is_every_file() || self.read_only.is_no_file() {
             self.owned_state.skipped = SkippedInclusions::Ready {
                 tainted: HashMap::new(),
+                tainted_cutters: HashMap::new(),
                 skipped_rebuilt: HashMap::new(),
             };
             return;
@@ -1109,30 +1117,18 @@ impl Walk<'_> {
         {
             self.owned_state.skipped = SkippedInclusions::Ready {
                 tainted: HashMap::new(),
+                tainted_cutters: HashMap::new(),
                 skipped_rebuilt: HashMap::new(),
             };
             return;
         }
 
-        let mut entered: HashSet<FileId> = HashSet::new();
-        let mut entered_count: HashMap<FileId, usize> = HashMap::new();
-        if let Some(main) = inc.main_file {
-            entered.insert(main);
-            *entered_count.entry(main).or_default() += 1;
-        }
-        for row in &inc.rows {
-            if matches!(row.outcome, InclusionOutcome::Entered { .. })
-                && let Some(f) = row.file
-            {
-                entered.insert(f);
-                *entered_count.entry(f).or_default() += 1;
-            }
-        }
-
+        let (entered, entered_count) = Self::collect_entered(inc);
         let body_not_read = Self::entered_body_not_read(inc, &entered_count);
         let mut row_sites: Vec<SiteChain> = Vec::with_capacity(inc.rows.len());
         let mut edges: HashMap<FileId, Vec<usize>> = HashMap::new();
         let mut tainted: HashMap<FileId, Option<FileId>> = HashMap::new();
+        let mut tainted_cutters: HashMap<FileId, BTreeSet<FileId>> = HashMap::new();
         let mut queue: VecDeque<(FileId, Option<FileId>)> = VecDeque::new();
         let mut rebuilt_seeds: Vec<(FileId, SetId)> = Vec::new();
         let mut unmatched = false;
@@ -1142,7 +1138,7 @@ impl Walk<'_> {
                 row_sites.push(SiteChain::Clear(SetId::EMPTY));
                 continue;
             }
-            let (includer, site) = self.inclusion_site(inc, row);
+            let (includer, site_loc, site) = self.inclusion_site(inc, row);
             row_sites.push(site);
             if let Some(from) = includer {
                 edges.entry(from).or_default().push(idx);
@@ -1154,11 +1150,13 @@ impl Walk<'_> {
             match site {
                 SiteChain::ReadOnly(site_cutter) if is_seed => match row.file {
                     Some(target) if entered.contains(&target) => {
-                        if self.file_class(target) != Class::ReadOnly
-                            && let Entry::Vacant(e) = tainted.entry(target)
-                        {
-                            e.insert(site_cutter);
-                            queue.push_back((target, site_cutter));
+                        if self.file_class(target) != Class::ReadOnly {
+                            if let Entry::Vacant(e) = tainted.entry(target) {
+                                e.insert(site_cutter);
+                                queue.push_back((target, site_cutter));
+                            }
+                            let all = self.all_ro_cutters_on_chain(includer, site_loc);
+                            tainted_cutters.entry(target).or_default().extend(all);
                         }
                     }
                     _ => unmatched = true,
@@ -1182,11 +1180,13 @@ impl Walk<'_> {
             return;
         }
 
+        self.close_tainted_cutters(inc, &entered, &edges, &mut tainted_cutters);
         let skipped_rebuilt =
             self.propagate_skipped_rebuilt(inc, &entered, &edges, &tainted, rebuilt_seeds);
         self.check_tainted_skipped_groups(inc, &tainted);
         self.check_read_only_skipped_groups(inc, &row_sites, &tainted);
-        self.owned_state.skipped = SkippedInclusions::Ready { tainted, skipped_rebuilt };
+        self.owned_state.skipped =
+            SkippedInclusions::Ready { tainted, tainted_cutters, skipped_rebuilt };
     }
 
     /// Decision 2: transitive closure over every inclusion (entered or
@@ -1218,6 +1218,82 @@ impl Walk<'_> {
             }
         }
         all_matched
+    }
+
+    /// Propagates every read-only cutter on a seeding chain across the same
+    /// `edges` graph for section 64 (`read_only_cuts`, WA1). Never affects
+    /// `tainted` or any ownership decision.
+    fn close_tainted_cutters(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        entered: &HashSet<FileId>,
+        edges: &HashMap<FileId, Vec<usize>>,
+        tainted_cutters: &mut HashMap<FileId, BTreeSet<FileId>>,
+    ) {
+        let mut queue: VecDeque<(FileId, FileId)> = VecDeque::new();
+        for (&target, cutters) in tainted_cutters.iter() {
+            for &c in cutters {
+                queue.push_back((target, c));
+            }
+        }
+        while let Some((from, cutter)) = queue.pop_front() {
+            let Some(out) = edges.get(&from) else { continue };
+            for &idx in out {
+                if let Some(target) = inc.rows[idx].file
+                    && entered.contains(&target)
+                    && self.file_class(target) != Class::ReadOnly
+                    && tainted_cutters.entry(target).or_default().insert(cutter)
+                {
+                    queue.push_back((target, cutter));
+                }
+            }
+        }
+    }
+
+    /// Every read-only file on the include chain of a directive site
+    /// `(includer, site_loc)` (WA1), from nearest to outermost.
+    fn all_ro_cutters_on_chain(&mut self, includer: Option<FileId>, site_loc: Loc) -> Vec<FileId> {
+        let mut out = Vec::new();
+        if let Some(f) = includer
+            && self.file_class(f) == Class::ReadOnly
+        {
+            out.push(f);
+        }
+        let mut at = if site_loc.is_valid() { self.sm.include_loc(site_loc) } else { Loc::INVALID };
+        for _ in 0..=INCLUDE_CHAIN_LIMIT {
+            if !at.is_valid() {
+                break;
+            }
+            if let Some(f) = self.buffer_of(at)
+                && self.file_class(f) == Class::ReadOnly
+                && !out.contains(&f)
+            {
+                out.push(f);
+            }
+            at = self.sm.include_loc(at);
+        }
+        out
+    }
+
+    /// Collects the entered file set and per-file entry counts from `inc`.
+    fn collect_entered(
+        inc: &slip_kiln::inclusions::Inclusions,
+    ) -> (HashSet<FileId>, HashMap<FileId, usize>) {
+        let mut entered: HashSet<FileId> = HashSet::new();
+        let mut entered_count: HashMap<FileId, usize> = HashMap::new();
+        if let Some(main) = inc.main_file {
+            entered.insert(main);
+            *entered_count.entry(main).or_default() += 1;
+        }
+        for row in &inc.rows {
+            if matches!(row.outcome, InclusionOutcome::Entered { .. })
+                && let Some(f) = row.file
+            {
+                entered.insert(f);
+                *entered_count.entry(f).or_default() += 1;
+            }
+        }
+        (entered, entered_count)
     }
 
     /// WP-180 M1 / fix round 2 MF1: marks each `Entered` row whose body was
@@ -1647,14 +1723,15 @@ impl Walk<'_> {
             .collect()
     }
 
-    /// The includer file of `row` and whether its directive site is on a
-    /// read-only chain (with the first read-only cutter file) or a clear chain
-    /// (with the `rebuilt` entries of the includer and its chain).
+    /// The includer file of `row`, its directive site location, and whether its
+    /// directive site is on a read-only chain (with the first read-only cutter
+    /// file) or a clear chain (with the `rebuilt` entries of the includer and
+    /// its chain).
     fn inclusion_site(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
         row: &slip_kiln::inclusions::InclusionRow,
-    ) -> (Option<FileId>, SiteChain) {
+    ) -> (Option<FileId>, Loc, SiteChain) {
         let raw_loc = self.sm.expansion_loc(row.hash);
         let (includer, site_loc) = match self.buffer_of(raw_loc) {
             Some(f) => (Some(f), raw_loc),
@@ -1670,7 +1747,7 @@ impl Walk<'_> {
             },
         };
         let chain = self.site_chain_of_file(includer, site_loc);
-        (includer, chain)
+        (includer, site_loc, chain)
     }
 
     fn site_chain_of_loc(&mut self, loc: Loc) -> SiteChain {
@@ -1732,12 +1809,12 @@ impl Walk<'_> {
         let mut skipped_rebuilt_set = SetId::EMPTY;
         match &self.owned_state.skipped {
             SkippedInclusions::Unmatched => return Some(At::ReadOnly),
-            SkippedInclusions::Ready { tainted, skipped_rebuilt } => {
+            SkippedInclusions::Ready { tainted, skipped_rebuilt, .. } => {
                 if let Some(&cutter) = tainted.get(&file) {
                     if let Some(c) = cutter {
                         self.owned_state.cutters.insert(c);
-                        self.owned_state.cut_details.entry(c).or_default().1.insert(file);
                     }
+                    self.record_cut_details_for(file, loc, true);
                     return Some(At::ReadOnly);
                 }
                 if let Some(&rset) = skipped_rebuilt.get(&file) {
@@ -1751,11 +1828,8 @@ impl Walk<'_> {
             (Chain::ReadOnly, cutter) => {
                 if let Some(c) = cutter {
                     self.owned_state.cutters.insert(c);
-                    if self.owned_state.cut_entered_seen.insert((c, file)) {
-                        let boundary = self.boundary_file_below(file, inc, c);
-                        self.owned_state.cut_details.entry(c).or_default().0.insert(boundary);
-                    }
                 }
+                self.record_cut_details_for(file, loc, false);
                 Some(At::ReadOnly)
             }
             (Chain::Clear(set), _) => {
@@ -1850,25 +1924,50 @@ impl Walk<'_> {
         (Chain::Clear(set), None)
     }
 
-    /// Climbs from `file` along `include_loc` starting at `inc` until `cutter`
-    /// is reached, returning the non-read-only file immediately below `cutter`
-    /// (the boundary file directly included by `cutter`).
-    fn boundary_file_below(&self, file: FileId, inc: Loc, cutter: FileId) -> FileId {
-        let mut below = file;
+    /// Records section 64 (`read_only_cuts`) details for a non-read-only `file`
+    /// accessed at `loc` (memoised per `(file, include_loc)`).
+    ///
+    /// - Climbs the ENTIRE include chain above `loc` (WA1), naming every
+    ///   read-only file on the chain with the non-read-only boundary file below
+    ///   it (`entered`).
+    /// - When `from_taint` is true, records `file` under `tainted` only for
+    ///   taint cutters NOT already on `loc`'s direct include chain (WA5: an
+    ///   include cycle under a read-only file is reported as `entered`, not
+    ///   falsely as WP-180 guard-skip taint).
+    fn record_cut_details_for(&mut self, file: FileId, loc: Loc, from_taint: bool) {
+        let inc = self.sm.include_loc(loc);
+        if !self.owned_state.cut_site_seen.insert((file, inc)) {
+            return;
+        }
+        let mut direct_cutters: Vec<FileId> = Vec::new();
+        let mut last_non_ro = file;
         let mut at = inc;
         for _ in 0..=INCLUDE_CHAIN_LIMIT {
             if !at.is_valid() {
                 break;
             }
             if let Some(f) = self.buffer_of(at) {
-                if f == cutter {
-                    return below;
+                if self.file_class(f) == Class::ReadOnly {
+                    self.owned_state.cut_details.entry(f).or_default().0.insert(last_non_ro);
+                    direct_cutters.push(f);
+                } else {
+                    last_non_ro = f;
                 }
-                below = f;
             }
             at = self.sm.include_loc(at);
         }
-        below
+        if from_taint {
+            let OwnedState { skipped, cut_details, .. } = &mut self.owned_state;
+            if let SkippedInclusions::Ready { tainted_cutters, .. } = skipped
+                && let Some(cutters) = tainted_cutters.get(&file)
+            {
+                for &tc in cutters {
+                    if !direct_cutters.contains(&tc) {
+                        cut_details.entry(tc).or_default().1.insert(file);
+                    }
+                }
+            }
+        }
     }
 }
 

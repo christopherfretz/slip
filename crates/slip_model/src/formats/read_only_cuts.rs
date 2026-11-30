@@ -1,24 +1,26 @@
-//! Section 48 (`read_only_cuts`) of a verify shard (`spec/model.md` §8;
-//! `spec/verify.md` §2.1, §9.1, §9.4): read-only files that cut an include
-//! chain to owned or rebuilt code (entered directly through them, or WP-180
+//! Section 64 (`read_only_cuts`, ignorable) of a verify shard (`spec/model.md`
+//! §8; `spec/verify.md` §9.3, §9.4): read-only files that cut an include chain
+//! to owned or rebuilt code (entered directly through them, or WP-180
 //! guard-skip tainted by them), regardless of whether the read-only file lies
 //! under the observer's command's `directory` or is covered by `--readonly`.
 //!
 //! ```text
-//! ReadOnlyCutList := list<ReadOnlyCut>     non-empty, at most 16, strictly ascending by file
-//! ReadOnlyCut     := file:         path    canonical file path of the read-only cutter
-//!                    entered:      list<path>  strictly ascending, at most 16
-//!                    entered_more: uv      0 unless entered has 16
-//!                    tainted:      list<path>  strictly ascending, at most 16
-//!                    tainted_more: uv      0 unless tainted has 16
+//! ReadOnlyCuts := cuts:      list<ReadOnlyCut>  non-empty, at most 16, strictly ascending by file
+//!                 cuts_more: uv                 0 unless cuts has 16
+//! ReadOnlyCut  := file:         path            canonical file path of the read-only cutter
+//!                 entered:      list<path>      strictly ascending, at most 16
+//!                 entered_more: uv              0 unless entered has 16
+//!                 tainted:      list<path>      strictly ascending, at most 16
+//!                 tainted_more: uv              0 unless tainted has 16
 //! ```
 //!
 //! At least one of `entered` or `tainted` is non-empty. Informational (never
 //! affects the verdict). Present only on an `ok` verify shard under a
-//! non-empty rule table.
+//! non-empty rule table. Because section 64 is ignorable (`>= FIRST_IGNORABLE`),
+//! older readers skip it without refusing the shard.
 
 use crate::json::Value;
-use crate::ownership::ReadOnlyCut;
+use crate::ownership::{ReadOnlyCut, ReadOnlyCuts};
 use crate::transform::is_file_path;
 use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Status};
@@ -29,13 +31,14 @@ use super::common::{
     read_uv,
 };
 
-/// The section id (`spec/model.md` §8).
-pub(super) const ID: u64 = 48;
+/// The ignorable section id (`spec/model.md` §8; `>= FIRST_IGNORABLE`).
+pub(super) const ID: u64 = 64;
 
 /// Where an invariant is violated.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Loc {
     Section,
+    Cuts,
     Entry(usize),
     Entered(usize),
     EnteredItem(usize, usize),
@@ -43,6 +46,7 @@ pub(super) enum Loc {
     Tainted(usize),
     TaintedItem(usize, usize),
     TaintedMore(usize),
+    CutsMore,
 }
 
 impl Loc {
@@ -50,20 +54,22 @@ impl Loc {
         const S: &str = "sections.read_only_cuts";
         match self {
             Loc::Section => S.to_owned(),
-            Loc::Entry(i) => format!("{S}[{i}]"),
-            Loc::Entered(i) => format!("{S}[{i}].entered"),
-            Loc::EnteredItem(i, j) => format!("{S}[{i}].entered[{j}]"),
-            Loc::EnteredMore(i) => format!("{S}[{i}].entered_more"),
-            Loc::Tainted(i) => format!("{S}[{i}].tainted"),
-            Loc::TaintedItem(i, j) => format!("{S}[{i}].tainted[{j}]"),
-            Loc::TaintedMore(i) => format!("{S}[{i}].tainted_more"),
+            Loc::Cuts => format!("{S}.cuts"),
+            Loc::Entry(i) => format!("{S}.cuts[{i}]"),
+            Loc::Entered(i) => format!("{S}.cuts[{i}].entered"),
+            Loc::EnteredItem(i, j) => format!("{S}.cuts[{i}].entered[{j}]"),
+            Loc::EnteredMore(i) => format!("{S}.cuts[{i}].entered_more"),
+            Loc::Tainted(i) => format!("{S}.cuts[{i}].tainted"),
+            Loc::TaintedItem(i, j) => format!("{S}.cuts[{i}].tainted[{j}]"),
+            Loc::TaintedMore(i) => format!("{S}.cuts[{i}].tainted_more"),
+            Loc::CutsMore => format!("{S}.cuts_more"),
         }
     }
 }
 
 /// The first violation, in order.
 pub(super) fn violation(
-    entries: &[ReadOnlyCut],
+    section: &ReadOnlyCuts,
     phase: Phase,
     status: Status,
 ) -> Option<(Loc, &'static str)> {
@@ -76,11 +82,12 @@ pub(super) fn violation(
     if status != Status::Ok {
         return Some((Loc::Section, "a read_only_cuts section in a shard whose status is not ok"));
     }
+    let entries = &section.cuts;
     if entries.is_empty() {
-        return Some((Loc::Section, "a read_only_cuts section is empty"));
+        return Some((Loc::Cuts, "a read_only_cuts section is empty"));
     }
     if entries.len() > ReadOnlyCut::CUTS_MAX {
-        return Some((Loc::Section, "more than 16 read_only_cuts entries"));
+        return Some((Loc::Cuts, "more than 16 read_only_cuts entries"));
     }
     for (i, e) in entries.iter().enumerate() {
         if i > 0 && entries[i - 1].file >= e.file {
@@ -121,15 +128,18 @@ pub(super) fn violation(
             return Some((Loc::TaintedMore(i), "tainted_more without 16 tainted files"));
         }
     }
+    if section.cuts_more != 0 && entries.len() != ReadOnlyCut::CUTS_MAX {
+        return Some((Loc::CutsMore, "cuts_more without 16 read_only_cuts entries"));
+    }
     None
 }
 
 // ---------------------------------------------------------------------------
 // Binary
 
-pub(super) fn encode(e: &mut Encoder, entries: &[ReadOnlyCut]) {
-    e.count(entries.len());
-    for x in entries {
+pub(super) fn encode(e: &mut Encoder, section: &ReadOnlyCuts) {
+    e.count(section.cuts.len());
+    for x in &section.cuts {
         e.bytes(&x.file);
         e.count(x.entered.len());
         for f in &x.entered {
@@ -142,13 +152,16 @@ pub(super) fn encode(e: &mut Encoder, entries: &[ReadOnlyCut]) {
         }
         e.uv(x.tainted_more);
     }
+    e.uv(section.cuts_more);
 }
 
 /// File offsets of what an invariant can name.
 #[derive(Debug, Default)]
 pub(super) struct Offsets {
     section: usize,
+    cuts: usize,
     entries: Vec<EntryOffsets>,
+    cuts_more: usize,
 }
 
 #[derive(Debug, Default)]
@@ -166,6 +179,7 @@ impl Offsets {
     pub(super) fn of(&self, l: Loc) -> usize {
         match l {
             Loc::Section => self.section,
+            Loc::Cuts => self.cuts,
             Loc::Entry(i) => self.entries[i].entry,
             Loc::Entered(i) => self.entries[i].entered_list,
             Loc::EnteredItem(i, j) => self.entries[i].entered[j],
@@ -173,13 +187,14 @@ impl Offsets {
             Loc::Tainted(i) => self.entries[i].tainted_list,
             Loc::TaintedItem(i, j) => self.entries[i].tainted[j],
             Loc::TaintedMore(i) => self.entries[i].tainted_more,
+            Loc::CutsMore => self.cuts_more,
         }
     }
 }
 
-pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Vec<ReadOnlyCut>, Offsets)> {
-    let mut o = Offsets { section: d.offset(), entries: Vec::new() };
-    let entries = dec_list(d, None, |d| {
+pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(ReadOnlyCuts, Offsets)> {
+    let mut o = Offsets { section: d.offset(), cuts: d.offset(), ..Offsets::default() };
+    let cuts = dec_list(d, None, |d| {
         let mut eo = EntryOffsets { entry: d.offset(), ..EntryOffsets::default() };
         let file = d.bytes()?.to_vec();
         eo.entered_list = d.offset();
@@ -193,31 +208,34 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Vec<ReadOnlyCut>, Offsets)>
         o.entries.push(eo);
         Ok(ReadOnlyCut { file, entered, entered_more, tainted, tainted_more })
     })?;
-    Ok((entries, o))
+    o.cuts_more = d.offset();
+    let cuts_more = d.uv()?;
+    Ok((ReadOnlyCuts { cuts, cuts_more }, o))
 }
 
 // ---------------------------------------------------------------------------
 // JSON
 
-pub(super) fn render(entries: &[ReadOnlyCut]) -> Value {
-    Value::Array(
-        entries
-            .iter()
-            .map(|x| {
-                object(vec![
-                    ("file", json_bytes(&x.file)),
-                    ("entered", Value::Array(x.entered.iter().map(|f| json_bytes(f)).collect())),
-                    ("entered_more", json_uv(x.entered_more)),
-                    ("tainted", Value::Array(x.tainted.iter().map(|f| json_bytes(f)).collect())),
-                    ("tainted_more", json_uv(x.tainted_more)),
-                ])
-            })
-            .collect(),
-    )
+pub(super) fn render(section: &ReadOnlyCuts) -> Value {
+    let cuts = section
+        .cuts
+        .iter()
+        .map(|x| {
+            object(vec![
+                ("file", json_bytes(&x.file)),
+                ("entered", Value::Array(x.entered.iter().map(|f| json_bytes(f)).collect())),
+                ("entered_more", json_uv(x.entered_more)),
+                ("tainted", Value::Array(x.tainted.iter().map(|f| json_bytes(f)).collect())),
+                ("tainted_more", json_uv(x.tainted_more)),
+            ])
+        })
+        .collect();
+    object(vec![("cuts", Value::Array(cuts)), ("cuts_more", json_uv(section.cuts_more))])
 }
 
-pub(super) fn read(v: &Value, at: &At) -> JResult<Vec<ReadOnlyCut>> {
-    read_list(v, at, |e, at| {
+pub(super) fn read(v: &Value, at: &At) -> JResult<ReadOnlyCuts> {
+    let [cuts, cuts_more] = read_record(v, at, ["cuts", "cuts_more"])?;
+    let cuts = read_list(cuts, &at.key("cuts"), |e, at| {
         let [file, entered, entered_more, tainted, tainted_more] =
             read_record(e, at, ["file", "entered", "entered_more", "tainted", "tainted_more"])?;
         Ok(ReadOnlyCut {
@@ -227,5 +245,7 @@ pub(super) fn read(v: &Value, at: &At) -> JResult<Vec<ReadOnlyCut>> {
             tainted: read_list(tainted, &at.key("tainted"), read_bytes)?,
             tainted_more: read_uv(tainted_more, &at.key("tainted_more"))?,
         })
-    })
+    })?;
+    let cuts_more = read_uv(cuts_more, &at.key("cuts_more"))?;
+    Ok(ReadOnlyCuts { cuts, cuts_more })
 }
