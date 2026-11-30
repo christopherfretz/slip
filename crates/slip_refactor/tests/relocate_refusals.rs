@@ -3805,16 +3805,268 @@ fn audit_a1_an_inline_the_text_does_not_join_to_the_name_refuses() {
         &files,
         None,
     );
-    // Controls: a comment or a line splice in a plain opening tells nothing about
-    // `inline`, and the rename stands.
+    // A comment or a line splice in a plain opening is outside the whitelist too
+    // (fix round 7): see `fr7_over_refusals_until_kiln_records_the_written_inline`.
+}
+
+// ---------------------------------------------------------------------------
+// WP-193 fix round 7: the written-`inline` reader is a whitelist that fails
+// closed by construction (`opening_inline`; re-check g's GA1 and G-C1). Until
+// Kiln records a written-inline bit (ledger `docs/requests/kiln-workarounds.md`
+// row 1), an opening answers `Inline` or `Plain` only when the text from its first
+// token to its name is one of [namespace.def]'s forms in letters, digits, `_`,
+// `:` and blanks, with its own written name components; anything else refuses
+// `inline_mismatch` with the block's movers as pins.
+
+/// Round 1 refuses `inline_mismatch` at `site` pinning `pin`, round 2 keeps the
+/// pre-image, and clang accepts it under every observer.
+fn assert_a1_refused(
+    name: &str,
+    r: &MigrateRule,
+    files: &[(&str, &str)],
+    obs: Obs<'_>,
+    site: &str,
+    pin: &str,
+) {
+    let lp = pin_loop(name, r, "", files, obs);
+    let refused = format!("refuse(inline_mismatch) {site} pin {pin}");
+    assert_refused_then_kept(name, &lp, &[refused.as_str()], files, obs);
+}
+
+/// The destination `inline namespace acme`, with a global `g(long)` that an
+/// unqualified `g(0)` after the block finds only while `legacy` is not inline.
+const DEP_INLINE_ACME_G: &str =
+    "#pragma once\ninline namespace acme {}\nconstexpr int g(long) { return 1; }\n";
+const DEP_ACME: &str = "#pragma once\nnamespace acme {}\n";
+const DEP_A_ACME: &str = "#pragma once\nnamespace a { namespace acme {} }\n";
+const G2: &str = "constexpr int g() { return 2; }";
+
+#[test]
+fn ga1_openings_the_whitelist_does_not_read_refuse() {
+    // Re-check g's eight shapes. In each, the round-6 reader answered `Inline` or
+    // `Plain` wrongly and the renamed image is one clang rejects or that changes
+    // meaning (`.build/review-193/g/cxx/a1_*`).
+    let g_int = "legacy::g(int)";
+    // `g4-line-comment-inline-dest-inline`: a line comment ends in `inline`.
+    // `g4-block-then-line-comment-inline`: a block comment, then such a line comment.
+    // `g5-define-line-inline`: a directive line ends in `inline`.
     for (t, open) in [
-        ("plain-comment", "namespace outer:: /* v1 */ legacy {\n"),
-        ("plain-splice", "namespace outer::\\\nlegacy {\n"),
+        ("g4-line-comment-inline-dest-inline", "namespace // was inline\nlegacy"),
+        ("g4-block-then-line-comment-inline", "namespace /* x */ // inline\n  legacy"),
+        ("g5-define-line-inline", "namespace\n#define Q inline\nlegacy"),
     ] {
-        let name = format!("a1-{t}");
-        let h = format!("#pragma once\n{open}inline int a() {{ return 1; }}\n}}\n");
-        let files = [("h.h", h.as_str()), ("a.cpp", "#include \"h.h\"\n")];
-        let lp = pin_loop(&name, &r, "", &files, None);
-        assert_converged(&name, &lp, None);
+        let a = format!(
+            "#include \"dep/o.h\"\n{open} {{ constexpr int g(int) {{ return 2; }} }}\nstatic_assert(g(0) == 1);\n"
+        );
+        let files = [("dep/o.h", DEP_INLINE_ACME_G), ("a.cpp", a.as_str())];
+        assert_a1_refused(t, &rule(), &files, None, "a.cpp:2:1", g_int);
     }
+    // `g5-extern-cxx-inline`: an `extern "C++"` prefix.
+    let a = format!("#include \"dep/o.h\"\nextern \"C++\" inline namespace legacy {{ {G2} }}\n");
+    let files = [("dep/o.h", DEP_ACME), ("a.cpp", a.as_str())];
+    assert_a1_refused("g5-extern-cxx-inline", &rule(), &files, None, "a.cpp:2:1", "legacy::g()");
+    // `g6-export-inline`: an `export` prefix in a module interface unit.
+    let a = format!(
+        "module;\n#include \"dep/o.h\"\nexport module m;\nexport inline namespace legacy {{ {G2} }}\n"
+    );
+    let files = [("dep/o.h", DEP_ACME), ("a.cpp", a.as_str())];
+    let o: &[(&str, &[&str])] = &[("a.cpp", &["-xc++-module"])];
+    assert_a1_refused("g6-export-inline", &rule(), &files, Some(o), "a.cpp:4:1", "legacy::g()");
+    // `g4-macro-inline-nested`, `g4-macro-inline-name-nested`: `inline` from a
+    // macro in a nested-form opening.
+    let ra = rr("a::legacy", "a::acme");
+    // `legacy` is inline, so its member displays as `a::g()`.
+    for (t, mac) in [
+        ("g4-macro-inline-nested", "#define INL inline\nnamespace a::INL legacy"),
+        ("g4-macro-inline-name-nested", "#define IL inline legacy\nnamespace a::IL"),
+    ] {
+        let a = format!("#include \"dep/o.h\"\n{mac} {{ {G2} }}\n");
+        let files = [("dep/o.h", DEP_A_ACME), ("a.cpp", a.as_str())];
+        assert_a1_refused(t, &ra, &files, None, "a.cpp:3:1", "a::g()");
+    }
+    // `g4-trigraph-splice`: `??/` splices the keyword under `-trigraphs`.
+    // `g-c1-crlf-splice`: a backslash, `\r\n` splice in the keyword (G-C1; it kills
+    // re-check g's mutant G1 on the round-6 reader).
+    let o: &[(&str, &[&str])] = &[("a.cpp", &["-trigraphs"])];
+    for (t, open, obs) in [
+        ("g4-trigraph-splice", "inl??/\nine namespace legacy", Some(o)),
+        ("g-c1-crlf-splice", "inl\\\r\nine namespace legacy", None),
+        ("g-c1-lf-splice", "inl\\\nine namespace legacy", None),
+    ] {
+        let a = format!("#include \"dep/o.h\"\n{open} {{ {G2} }}\n");
+        let files = [("dep/o.h", DEP_ACME), ("a.cpp", a.as_str())];
+        assert_a1_refused(t, &rule(), &files, obs, "a.cpp:2:1", "legacy::g()");
+    }
+    // An attribute before the name, with an inline destination.
+    let a = format!(
+        "#include \"dep/o.h\"\nnamespace [[deprecated]] legacy {{ constexpr int g(int) {{ return 2; }} }}\nstatic_assert(g(0) == 1);\n"
+    );
+    let files = [("dep/o.h", DEP_INLINE_ACME_G), ("a.cpp", a.as_str())];
+    assert_a1_refused("ga1-attribute-dest-inline", &rule(), &files, None, "a.cpp:2:1", g_int);
+}
+
+#[test]
+fn fr7_over_refusals_until_kiln_records_the_written_inline() {
+    // Openings the whitelist refuses although the rename is sound: accepted until
+    // Kiln's written-inline bit lands (`docs/wp/WP-193.md` "Fix round 7"). Each
+    // refuses `inline_mismatch` with the block's movers, and staying them (the pin
+    // loop's round 2) cures it by keeping the block. No destination is declared,
+    // so nothing else refuses.
+    let g = "legacy::g()";
+    for (t, open, obs) in [
+        // An attribute (`namespace [[attr]] X`).
+        ("fr7-over-attribute", "namespace [[deprecated]] legacy", None),
+        // `extern "C++"` around an opening.
+        ("fr7-over-extern-cxx", "extern \"C++\" namespace legacy", None),
+        // A comment or a line splice in a plain opening (round 6's controls).
+        ("fr7-over-comment", "namespace /**/ legacy", None),
+        // (A splice right before the name is in the name's token, not in the run:
+        // `namespace \\\nlegacy` reads `Plain` and its rename refuses `not_plain`.)
+        ("fr7-over-splice", "namespace\\\n legacy", None),
+        // A macro that expands to nothing.
+        ("fr7-over-empty-macro", "#define E\nnamespace E legacy", None),
+    ] {
+        let a = format!("{open} {{ {G2} }}\n");
+        let files = [("a.cpp", a.as_str())];
+        let line = if t == "fr7-over-empty-macro" { "a.cpp:2:1" } else { "a.cpp:1:1" };
+        assert_a1_refused(t, &rule(), &files, obs, line, g);
+    }
+    // `export inline namespace` and `export namespace` in a module interface unit.
+    let o: &[(&str, &[&str])] = &[("a.cpp", &["-xc++-module"])];
+    for (t, open) in [
+        ("fr7-over-export-inline", "export inline namespace legacy"),
+        ("fr7-over-export", "export namespace legacy"),
+    ] {
+        let a = format!("export module m;\n{open} {{ {G2} }}\n");
+        let files = [("a.cpp", a.as_str())];
+        assert_a1_refused(t, &rule(), &files, Some(o), "a.cpp:2:1", g);
+    }
+    // A macro spelling an enclosing component: the form holds, the word is not the
+    // component's written name.
+    let a = format!("#define A outer\nnamespace A::legacy {{ {G2} }}\n");
+    let files = [("a.cpp", a.as_str())];
+    let r = rr("outer::legacy", "outer::acme");
+    assert_a1_refused(
+        "fr7-over-component-macro",
+        &r,
+        &files,
+        None,
+        "a.cpp:2:1",
+        "outer::legacy::g()",
+    );
+}
+
+#[test]
+fn fr7_a_macro_named_like_a_keyword_cannot_pass_the_whitelist() {
+    // `#define inline` (empty): `namespace a::inline legacy` is written plain. The
+    // text is a whitelisted form read `Inline`; the record condition refuses it,
+    // the opening being the entity's first declaration whose AST flag is plain.
+    // Read `Inline`, the inline destination would match and the block be renamed
+    // to `namespace a::acme`, reopening an inline namespace as non-inline.
+    let ra = rr("a::legacy", "a::acme");
+    let dep = "#pragma once\nnamespace a { inline namespace acme {} }\n";
+    let a =
+        format!("#include \"dep/o.h\"\n#define inline\nnamespace a::inline legacy {{ {G2} }}\n");
+    let files = [("dep/o.h", dep), ("a.cpp", a.as_str())];
+    assert_a1_refused("fr7-keyword-macro-first", &ra, &files, None, "a.cpp:3:1", "a::legacy::g()");
+    // The same text in a non-first declaration of an inline root: the form check
+    // refuses `namespace inline legacy` (an `inline` before the first component).
+    let dep = "#pragma once\ninline namespace legacy {}\n";
+    let a = format!("#include \"dep/o.h\"\n#define inline\nnamespace inline legacy {{ {G2} }}\n");
+    let files = [("dep/o.h", dep), ("a.cpp", a.as_str())];
+    assert_a1_refused("fr7-keyword-macro-form", &rule(), &files, None, "a.cpp:3:1", "legacy::g()");
+}
+
+#[test]
+fn fr7_the_whitelisted_forms_read_and_rename() {
+    // Controls: each form of [namespace.def], with every whitelisted blank, renames.
+    for (t, r, open) in [
+        ("fr7-form-plain", rule(), "namespace legacy"),
+        ("fr7-form-inline", rule(), "inline namespace legacy"),
+        ("fr7-form-nested", rr("outer::legacy", "outer::acme"), "namespace outer::legacy"),
+        (
+            "fr7-form-nested-inline",
+            rr("outer::legacy", "outer::acme"),
+            "namespace outer::inline legacy",
+        ),
+        (
+            "fr7-form-nested-inline-inner",
+            rr("outer::v1::legacy", "outer::v1::acme"),
+            "namespace outer::inline v1::legacy",
+        ),
+        (
+            "fr7-form-blanks",
+            rr("outer::legacy", "outer::acme"),
+            "namespace \t\r\n\x0b\x0c outer \t:: \r\n legacy",
+        ),
+        ("fr7-form-blanks-inline", rule(), "inline\r\n\t\x0b\x0cnamespace\r\nlegacy"),
+    ] {
+        let a = format!("{open} {{ {G2} }}\n");
+        let files = [("a.cpp", a.as_str())];
+        let lp = pin_loop(t, &r, "", &files, None);
+        assert_converged(t, &lp, None);
+        assert!(post(&lp, "a.cpp").contains("acme {"), "{t}: {}", post(&lp, "a.cpp"));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WP-193 re-check g, G-DEP: a spelled call to a `--to` component that no
+// declaration in the unit has. The destination class goes to the redesign
+// (`docs/wp/WP-193.md` "Redesign", item 1: refuse when any identifier spells a
+// `--to` component); these are in its verify set (item 3).
+//
+// Each test is ignored today and FAILS when run with `--ignored`: Slip converges
+// in round 1 with the block renamed. It checks first that clang rejects the
+// rename with no refusal ("unexpected namespace name 'acme': expected
+// expression"), so `slip verify` on that post-image fails loudly, and then
+// asserts the refusal the redesign must give: `to_ambiguous` at the opening,
+// pinning the block's movers, with the pre-image kept in round 2.
+
+/// A dependent call `acme(t)` in a dependency's function template after the block.
+#[test]
+#[ignore = "WP-193 redesign item 1: a spelled call to a --to component with no declaration"]
+fn g_dep_a_dependent_call_with_no_declaration() {
+    let dep = "#pragma once\ntemplate <class T> constexpr int h(T t) { return acme(t); }\n";
+    let a = format!("{LG}#include \"dep/o.h\"\n");
+    let files = [("dep/o.h", dep), ("a.cpp", a.as_str())];
+    assert_wf("g1-dependent-no-decl", &rule(), &files, None, "a.cpp:1:1", "legacy::g()");
+}
+
+/// The call with explicit template arguments, `acme<int>(t)`.
+#[test]
+#[ignore = "WP-193 redesign item 1: a spelled call to a --to component with no declaration"]
+fn g_dep_a_dependent_call_with_template_arguments() {
+    let dep = "#pragma once\ntemplate <class T> constexpr int h(T t) { return acme<int>(t); }\n";
+    let a = format!("{LG}#include \"dep/o.h\"\n");
+    let files = [("dep/o.h", dep), ("a.cpp", a.as_str())];
+    assert_wf("g1-dependent-no-decl-targs", &rule(), &files, None, "a.cpp:1:1", "legacy::g()");
+}
+
+/// The call in owned code after the block.
+#[test]
+#[ignore = "WP-193 redesign item 1: a spelled call to a --to component with no declaration"]
+fn g_dep_a_dependent_call_in_owned_code() {
+    let a = format!("{LG}template <class T> constexpr int h(T t) {{ return acme(t); }}\n");
+    let files = [("a.cpp", a.as_str())];
+    assert_wf("g1-dependent-no-decl-owned", &rule(), &files, None, "a.cpp:1:1", "legacy::g()");
+}
+
+/// The call in a class template's member function.
+#[test]
+#[ignore = "WP-193 redesign item 1: a spelled call to a --to component with no declaration"]
+fn g_dep_a_dependent_call_in_a_class_template_member() {
+    let dep = "#pragma once\ntemplate <class T> struct K { static constexpr int f(T t) { return acme(t); } };\n";
+    let a = format!("{LG}#include \"dep/o.h\"\n");
+    let files = [("dep/o.h", dep), ("a.cpp", a.as_str())];
+    assert_wf("g1-dependent-no-decl-member", &rule(), &files, None, "a.cpp:1:1", "legacy::g()");
+}
+
+/// `--to acme::v2`, with a dependent `v2(t)` inside an existing `acme`.
+#[test]
+#[ignore = "WP-193 redesign item 1: a spelled call to a --to component with no declaration"]
+fn g_dep_a_dependent_call_to_an_inner_component() {
+    let dep = "#pragma once\nnamespace acme { template <class T> constexpr int h(T t) { return v2(t); } }\n";
+    let a = format!("{LG}#include \"dep/o.h\"\n");
+    let files = [("dep/o.h", dep), ("a.cpp", a.as_str())];
+    assert_wf("g1-dependent-no-decl-multi", &multi(), &files, None, "a.cpp:1:1", "legacy::g()");
 }
