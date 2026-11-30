@@ -2105,13 +2105,31 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             .map(|a| unpeel_implicit(ast, a))
             .collect();
         let expr_range = self.expr_span(e);
-        if self.check_kiln_rows && self.current_spec.is_none() {
-            debug_assert!(
-                !is_type_dependent,
-                "walked type-dependent CXXOperatorCallExpr {:?} at {:?}",
-                op,
-                n.loc()
-            );
+        // WP-191 fix round 5 SF-e1: a subscript with a braced-init-list
+        // index (`m[{a, b}]`) is a `CXXOperatorCallExpr` even when it is
+        // type-dependent ([over.sub]: no built-in candidate takes a list;
+        // as clang builds it). It is a dependent subscript, in a pattern or
+        // in a template still dependent under a specialization (a generic
+        // lambda's body), walked under each specialization that resolves
+        // it, as `emit_builtin_or_dependent` gives a dependent
+        // `ArraySubscriptExpr`. Any other type-dependent form fails closed
+        // below, in every build.
+        if is_type_dependent
+            && op == OO::Subscript
+            && raw_args
+                .iter()
+                .any(|&a| ex.get(unpeel_implicit(ast, a)).kind() == ExprKind::InitListExpr)
+        {
+            self.push_out(OperatorExpr {
+                expr: Some(e),
+                spec: self.current_spec,
+                kind,
+                expr_range,
+                op_range: self.token_span(n.loc()),
+                callee: OperatorCallee::Dependent,
+                assoc: AssocSetResult::Unknown(AssocUnknown::DependentOrError),
+            });
+            return;
         }
         if is_type_dependent {
             // WP-191 fix round 2 MF-A: no Kiln row backs a set here.
@@ -4084,7 +4102,7 @@ bool run(m::S a, m::S b) {
             let written: Vec<ExprId> =
                 ast.lists.iter::<ExprId>(list).map(|a| unpeel_implicit(ast, a)).collect();
 
-            // 1. Type-dependent CXXOperatorCallExpr (release mode: emits Unknown).
+            // 1. Type-dependent CXXOperatorCallExpr (every build: emits Unknown).
             let mut w1 = OpWalker::new(u);
             w1.check_kiln_rows = false;
             w1.handle_operator_call_resolved(op_call, true, Some(op_callee));
@@ -4126,11 +4144,11 @@ bool run(m::S a, m::S b) {
             // Debug builds must also trip the `debug_assert!` when `check_kiln_rows` is true.
             #[cfg(debug_assertions)]
             {
-                let p1 = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut w = OpWalker::new(u);
-                    w.handle_operator_call_resolved(op_call, true, Some(op_callee));
-                }));
-                assert!(p1.is_err(), "expected debug_assert on type-dependent CXXOperatorCallExpr");
+                // WP-191 fix round 5 SF-e1: a type-dependent one fails
+                // closed in every build, never panics.
+                let mut w = OpWalker::new(u);
+                w.handle_operator_call_resolved(op_call, true, Some(op_callee));
+                assert_eq!(w.out[0].callee, OperatorCallee::Unknown(CAUSE_DEPENDENT_OPERATOR_CALL));
 
                 let p2 = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut w = OpWalker::new(u);

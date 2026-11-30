@@ -5520,6 +5520,53 @@ static_assert(!__is_convertible(a::X, T<true>));
 static_assert(!__is_convertible(a::X, T3<long>));
 ";
 
+/// WP-191 fix round 5 SF-e1: a subscript with a braced-init-list index
+/// (`m[{a, b}]`, `llvm/Support/CFGUpdate.h:80`) is a type-dependent
+/// `CXXOperatorCallExpr` in a template; the walk reads it as a dependent
+/// subscript (never a debug-build panic): `Dependent` in the pattern and
+/// in a generic lambda still dependent under `f7<int>`, and the member
+/// `operator[]` under each specialization that resolves it. No entry is
+/// `Unknown`. Clang 19 accepts the unit
+/// (`.build/impl-191-fr5/clang/sfe1_variants.cpp`).
+#[test]
+fn wp191_fr5_sfe1_braced_subscript_is_dependent() {
+    with_unit("wp191_fr5_sfe1", SFE1_SRC, |u| {
+        let all = operator_exprs(u);
+        assert!(all.iter().all(|e| !matches!(e.callee, OperatorCallee::Unknown(_))), "{all:#?}");
+        let brackets: Vec<usize> = SFE1_SRC.match_indices("[{").map(|(i, _)| i).collect();
+        assert_eq!(brackets.len(), 6);
+        for b in brackets {
+            let at: Vec<&OperatorExpr> =
+                all.iter().filter(|e| off(u, e.op_range.lo) == b).collect();
+            assert!(
+                at.iter().any(|e| e.spec.is_none()
+                    && e.kind == OperatorKind::Subscript
+                    && e.callee == OperatorCallee::Dependent),
+                "{b}: {at:#?}"
+            );
+            assert!(
+                at.iter().any(
+                    |e| e.spec.is_some() && matches!(e.callee, OperatorCallee::Function { .. })
+                ),
+                "{b}: {at:#?}"
+            );
+        }
+    });
+}
+
+const SFE1_SRC: &str = r"template <class A, class B> struct Pr { A a; B b; };
+template <class K, class V> struct M { V &operator[](const K &); M &operator=(const K &); M &operator+=(const K &); V operator()(const K &); };
+template <class T> void f1(T a, T b) { M<Pr<T, T>, int> m; m[{a, b}] += 1; }
+template <class T> void f2(T a, T b) { M<Pr<T, T>, int> m; m = {a, b}; }
+template <class T> void f3(T a, T b) { M<Pr<T, T>, int> m; m += {a, b}; }
+template <class T> void f4(T a, T b) { M<Pr<T, T>, int> m; m({a, b}); }
+template <class T> void f5(T a, T b) { M<Pr<T, T>, int> m; m[{}] = m[{a, b}]; }
+template <class T> void f6(T &m, int a) { m[{a, a}] += 1; }
+template <class T> struct C { M<Pr<T, T>, int> m; int g(T a) { return m[{a, a}]; } };
+template <class T> void f7(T a) { auto l = [&](auto x) { M<Pr<T, decltype(x)>, int> m; return m[{a, x}]; }; l(1); }
+void use() { f1(1, 2); f2(1, 2); f3(1, 2); f4(1, 2); f5(1, 2); M<Pr<int, int>, int> mm; f6(mm, 1); C<int>{}.g(1); f7(1); }
+";
+
 /// WP-191 fix round 2 N-2: every `Dependent` entry's `op_range` is its
 /// operator token: a call rebuilt in an instantiated generic lambda (whose
 /// `loc` is `begin_loc(callee)`) gives the `(`, and a dependent member

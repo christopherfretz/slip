@@ -1832,6 +1832,8 @@ read_elsewhere sema_resolved_lookup equal/_/rev112b-z01-reach-depth-order (B) ma
 read_elsewhere sema_resolved_lookup equal/_/rev112b-z01-reach-depth-order (B) main.cpp:8:17 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/rev112b-z01-reach-depth-order (B) main.cpp:9:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/rev112b-z01-reach-depth-order (B) main.cpp:9:17 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/sfe1-braced-subscript (A) main.cpp:15:14 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/sfe1-braced-subscript (B) main.cpp:15:14 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/spelling-requalified-name (A) main.cpp:9:44 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/stmt-unqualified-call (B) main.cpp:5:27 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/subst-failed-class-partial-ambiguity (A) main.cpp:18:12 UnresolvedLookupExpr
