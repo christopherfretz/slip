@@ -3618,6 +3618,34 @@ fn fr2_qualified_names_found_through_directives() {
     fr2_correct("c20-moved-qualifier-through-directive");
 }
 
+/// A name found through a namespace-scope using-declaration beside a
+/// template overload (`std::isalpha` with `<locale>`'s templates). Kiln
+/// records no using-shadow on such a row or found set (Kiln request 6), so
+/// R2(a) compares the qualifier with `home(E)`. c22 (kills R5b): untouched
+/// code `wrap::isal(1)` is kept by ruling 5 and never respelled; moved code
+/// is respelled by its referent (`::isal(2)`, the same function). c24 (kills
+/// R5d): the qualifier's namespace `legacy::wrap` moves while `::isal`
+/// stays; R3 respells it `::isal(1)` instead of refusing `pin none`. c23:
+/// the dependent form in a moving template is refused (the interim), pinning
+/// its context, which cures it (it was `pin none`); the untouched one keeps.
+#[test]
+fn fr2_names_found_through_a_shadow_beside_an_overload() {
+    fr2_correct("c22-shadow-beside-template-overload");
+    fr2_correct("c24-shadow-scope-under-from-entity-stays");
+    fr2_run("c23-dependent-qualified-through-shadow");
+    fr2_cured("c23-dependent-qualified-through-shadow", "stay legacy::m");
+}
+
+/// WB7 in the dependent loop (c25, kills R5g): `wrap::g(t)` in a moving
+/// template finds both `other::g` overloads through `wrap`'s
+/// using-declaration (Kiln records the shadows: nothing else overloads
+/// them); the qualifier is compared with `wrap`, which stays, so it is kept
+/// (it was refused `pin none`).
+#[test]
+fn fr2_dependent_qualified_name_found_through_a_shadow() {
+    fr2_correct("c25-dependent-qualified-through-shadow-alone");
+}
+
 /// The claims inside `lo..hi`: the `Replace` texts and the `Refuse` reasons.
 fn r5_claims_in(
     edits: &slip_model::edits::Edits,
@@ -3744,6 +3772,62 @@ struct Fr2Probe {
 }
 
 const FR2_PROBES: &[Fr2Probe] = &[
+    Fr2Probe {
+        name: "c25-dependent-qualified-through-shadow-alone",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            r"namespace other { constexpr int g(int) { return 1; } constexpr int g(double) { return 2; } }
+namespace wrap { using ::other::g; }
+namespace legacy { template <class T> constexpr int m(T t) { return wrap::g(t); } }
+static_assert(legacy::m(0) == 1);
+",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c24-shadow-scope-under-from-entity-stays",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            r"constexpr int isal(int c) { return c + 1; }
+namespace legacy { namespace wrap { using ::isal; template <class C> constexpr int isal(C, long) { return 0; } } }
+namespace stays { constexpr int h() { return legacy::wrap::isal(1); } }
+static_assert(stays::h() == 2);
+",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c22-shadow-beside-template-overload",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            r"constexpr int isal(int c) { return c + 1; }
+namespace wrap { using ::isal; template <class C> constexpr int isal(C, long) { return 0; } }
+namespace legacy { constexpr int m() { return wrap::isal(2); } }
+namespace stays { constexpr int h() { return wrap::isal(1); } }
+static_assert(stays::h() == 2);
+static_assert(legacy::m() == 3);
+",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c23-dependent-qualified-through-shadow",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            r"namespace other { constexpr int g(int) { return 1; } }
+namespace wrap { using ::other::g; template <class T> constexpr int g(T, long) { return 0; } }
+namespace legacy { template <class T> constexpr int m(T t) { return wrap::g(t); } }
+namespace stays { template <class T> constexpr int h(T t) { return wrap::g(t); } }
+static_assert(legacy::m(0) == 1);
+static_assert(stays::h(0) == 1);
+",
+        )],
+        observers: None,
+    },
     Fr2Probe {
         name: "c19-untouched-qualified-captured-identifier",
         policy: "",
@@ -4726,6 +4810,53 @@ static_assert(legacy::D<legacy::K>::w == 1);\n",
 /// What each probe gives: `(name, state, refusals, post-image overrides)`.
 #[allow(clippy::type_complexity)]
 const FR2_EXPECT: &[(&str, &str, &[&str], &[(&str, &str)])] = &[
+    (
+        "c25-dependent-qualified-through-shadow-alone",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            r"namespace other { constexpr int g(int) { return 1; } constexpr int g(double) { return 2; } }
+namespace wrap { using ::other::g; }
+namespace acme { template <class T> constexpr int m(T t) { return wrap::g(t); } }
+static_assert(acme::m(0) == 1);
+",
+        )],
+    ),
+    (
+        "c24-shadow-scope-under-from-entity-stays",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            r"constexpr int isal(int c) { return c + 1; }
+namespace acme { namespace wrap { using ::isal; template <class C> constexpr int isal(C, long) { return 0; } } }
+namespace stays { constexpr int h() { return ::isal(1); } }
+static_assert(stays::h() == 2);
+",
+        )],
+    ),
+    (
+        "c22-shadow-beside-template-overload",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            r"constexpr int isal(int c) { return c + 1; }
+namespace wrap { using ::isal; template <class C> constexpr int isal(C, long) { return 0; } }
+namespace acme { constexpr int m() { return ::isal(2); } }
+namespace stays { constexpr int h() { return wrap::isal(1); } }
+static_assert(stays::h() == 2);
+static_assert(acme::m() == 3);
+",
+        )],
+    ),
+    (
+        "c23-dependent-qualified-through-shadow",
+        "refused",
+        &["refuse(dependent) a.cpp:3:69 pin legacy::m"],
+        &[],
+    ),
     (
         "c19-untouched-qualified-captured-identifier",
         "verified",

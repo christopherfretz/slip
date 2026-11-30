@@ -1825,8 +1825,11 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
   `refuse(not_owned)` (R1, pinning the moving members of the found set); in an
   owned file it emits `refuse(dependent)` (`Reason::Dependent = 40`) pinning
   the moving members of the found set plus `ctx(p)`'s unit if `ctx(p)` moves
-  (or the moving members of the found set alone when qualified; **`pin none`**
-  when captured under R5 per `09` §11.3, WP-195 FR1 SF4).
+  (or the moving members of the found set alone when qualified, and
+  `ctx(p)`'s unit when none of them moves: c23; **`pin none`**
+  when captured under R5 per `09` §11.3, WP-195 FR1 SF4). A qualified member
+  found through a namespace-scope using-declaration is compared with that
+  declaration's scope (WB7, c23), when Kiln records the shadow.
 - **Macro-body name keeps (ruling 7)**: a kept name whose qualifier is in a
   macro argument and whose name token is in the macro body (a crossing whole
   name) votes `keep` on the body's name token, so another expansion's edit of

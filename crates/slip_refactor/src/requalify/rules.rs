@@ -1216,7 +1216,19 @@ fn verdict_dependent<L: BasisPartLoader>(
         let member_ok = if first_captured {
             false
         } else if qualified {
-            let expected_path = visible_names(&ent.home_ns, Some(&written_inline));
+            // WB7 in the dependent loop (c25): a member found through a
+            // namespace-scope using-declaration was found in that
+            // declaration's scope, which the written qualifier is compared
+            // with (`std::remove`, found through `<cstdio>`'s `using
+            // ::remove;`).
+            let shadow_scope = match ctx.ast().shadow_using(found_decl) {
+                Some(u) if found_decl != decl && decl_at_namespace_scope(ctx, u) => {
+                    Some(ctx.entity_info(u)?)
+                }
+                _ => None,
+            };
+            let scope = shadow_scope.as_ref().unwrap_or(&ent);
+            let expected_path = visible_names(&scope.home_ns, Some(&written_inline));
             qual_matches_post_image(
                 ctx,
                 directives,
@@ -1337,8 +1349,10 @@ fn verdict_dependent<L: BasisPartLoader>(
         Vec::new()
     } else {
         let mut pin_map = if needs_edit { found_movers } else { BTreeMap::new() };
+        // Ruling 0 (c23): a qualified name none of whose found members moves
+        // changes only because its context moves; staying the context cures.
         if needs_edit
-            && !qualified
+            && (!qualified || pin_map.is_empty())
             && cinfo.moves
             && let Some(ck) = cinfo.unit_key
         {
