@@ -1,3 +1,0 @@
-indeterminate U
-indeterminate template <class> decltype((void)static_cast<U<T> &>(t) , 0) g(type-parameter-0-0)
-indeterminate template <class> decltype((void)static_cast<U<T> &>(t) , 0) g(type-parameter-0-0)::<operands>

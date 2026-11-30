@@ -1,4 +1,2 @@
-# pending
-# needs: kiln (Kiln WP-3026, as differ/_/mem-initializer-in-template; until then indeterminate/_/mem-initializer-base-in-template)
 added f(long)
 changed S::S<T>()

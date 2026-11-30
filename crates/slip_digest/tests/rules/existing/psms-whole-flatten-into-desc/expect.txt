@@ -1,0 +1,7 @@
+# Flattening legacy::a::b into acme::mid::flat empties legacy::a and opens moved view legacy::mid.
+added legacy::mid (the moved part of acme::mid)
+removed acme::mid::flat
+removed legacy::a
+use 1 via 1 direct 0
+use 2 via 1 direct 1
+use 3 via 1 direct 0

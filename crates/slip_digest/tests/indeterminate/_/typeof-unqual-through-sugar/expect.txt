@@ -1,7 +1,0 @@
-indeterminate S::Td
-indeterminate S::Inner::K
-indeterminate S::D::b
-indeterminate S::a
-indeterminate S::x
-indeterminate S::c
-indeterminate S::c::<operands>

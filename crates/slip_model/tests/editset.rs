@@ -1635,7 +1635,7 @@ fn unlisted_values() {
     let bytes = raw_file(&x);
     let off = at(&x, "sections.set.refusals[0]");
     assert_eq!(
-        error(EditSet::from_bytes(&patch(&bytes, off, 0x00, 18))),
+        error(EditSet::from_bytes(&patch(&bytes, off, 0x00, 19))),
         (ErrorKind::Malformed, off)
     );
     let x = result();
@@ -2822,6 +2822,45 @@ fn set_state() {
     assert_eq!(rejected(&x, "sections.set.state"), "a refused edit set has no refusal");
     x.refusals.push(refusal(Cause::Buried, Some(0), 10, 20));
     x.validate().unwrap();
+}
+
+// Guard G1 (`spec/edits.md` §4.2, §6; WP-174 I0): `header_units` is a
+// refusal of the set, with no subject and the observers G1 named, and a
+// set with one is refused.
+#[test]
+fn set_header_units_refusal() {
+    let g1 = Refusal {
+        observers: 3,
+        first: vec![d(0xa1), d(0xa2)],
+        ..refusal(Cause::HeaderUnits, None, 0, 0)
+    };
+    let x = EditSet { refusals: vec![g1.clone()], ..refused() };
+    x.validate().unwrap();
+    round_trip(&x);
+    assert_eq!(Cause::HeaderUnits.name(), "header_units");
+    assert_eq!(Cause::HeaderUnits as u64, 18);
+    assert!(!Cause::HeaderUnits.is_of_site() && !Cause::HeaderUnits.is_of_subject());
+    let with_subject =
+        EditSet { refusals: vec![Refusal { subject: Some(d(0x10)), ..g1.clone() }], ..refused() };
+    assert_eq!(
+        rejected(&with_subject, "sections.set.refusals[0].subject"),
+        "a header_units refusal has a subject"
+    );
+    let with_file = EditSet {
+        refusals: vec![Refusal { file: Some(0), lo: 1, hi: 2, ..g1.clone() }],
+        ..refused()
+    };
+    assert_eq!(
+        rejected(&with_file, "sections.set.refusals[0].file"),
+        "file is absent for a refusal of a site or present for another cause"
+    );
+    let mut accepted = sample();
+    accepted.refusals.push(g1);
+    accepted.refusals.sort_by(Refusal::cmp_key);
+    assert_eq!(
+        rejected(&accepted, "sections.set.state"),
+        "an edit set with a header_units refusal is not refused"
+    );
 }
 
 /// A change that breaks one rule, and the path of the violation.

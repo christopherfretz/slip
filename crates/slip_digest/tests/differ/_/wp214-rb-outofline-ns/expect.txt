@@ -1,0 +1,2 @@
+# clang 19: A's Z is N::Z (X), found in the class's namespace before the global Z (Y); B initialises Y.
+changed N::S::S<T>()

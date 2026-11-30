@@ -1,4 +1,4 @@
-# The pattern is indeterminate; the instantiation Bs<int>::Bs(int) is determinate on both sides and the same, its definition differs.
+# WP-214: the pattern is determinate and changed; the instantiation Bs<int>::Bs(int) is determinate on both sides and the same, its definition differs.
 exact derived
-indeterminate Bs::Bs<T>(int) (unsupported kiln/pattern-mem-initializers)
+changed Bs::Bs<T>(int)
 derived-changed Bs<int>::Bs(int)::<definition>

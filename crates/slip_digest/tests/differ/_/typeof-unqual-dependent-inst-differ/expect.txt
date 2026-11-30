@@ -1,0 +1,9 @@
+changed BS2::m
+changed E2::n
+changed Q2::n
+changed R2::type
+changed template <class> void h2()
+changed z3()
+changed z5
+derived-changed BS2<const int>::m
+derived-changed R2<const int>::type

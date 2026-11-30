@@ -7,10 +7,9 @@
 // §3.5 in Kiln). Nothing here is a template whose return type is
 // deduced. The four constructors defined in a template (initializer_list's
 // and optional's default constructors, vector's move constructor and
-// optional's converting one) are indeterminate,
-// kiln/pattern-mem-initializers, until Kiln's WP-3026 puts their
-// mem-initializers on the AST (spec/landed/digest/WP-124.md): every
-// indeterminate test that includes this file lists them.
+// optional's converting one) were indeterminate under WP-124
+// (kiln/pattern-mem-initializers); since WP-214 their mem-initializers
+// are digested from Kiln's pattern record (spec/landed/digest/WP-214.md).
 #pragma once
 
 namespace std {

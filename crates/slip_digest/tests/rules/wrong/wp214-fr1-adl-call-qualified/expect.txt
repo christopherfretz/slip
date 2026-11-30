@@ -1,0 +1,2 @@
+# WP-214 fix round 1 (review Q3): f(T()) is an unqualified dependent call, which each instantiation completes by ADL; requalified as legacy::f(T()) it finds legacy::f only (for T = N::Z, convertible to long, with N::f(Z), clang 19 calls N::f on side A, legacy::f(long) on side B): the pattern differs.
+changed legacy::Mine::Mine<T>()

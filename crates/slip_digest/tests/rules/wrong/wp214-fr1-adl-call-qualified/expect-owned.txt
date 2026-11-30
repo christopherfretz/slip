@@ -1,0 +1,13 @@
+# Every file owned: the dependency's legacy names move onto its acme twins, collisions (not verified, correctly).
+collisions 3
+indeterminate legacy::X
+indeterminate legacy::X::X(int)
+indeterminate legacy::f(long)
+indeterminate acme::X
+indeterminate acme::X::X(int)
+indeterminate acme::f(long)
+removed acme::X
+removed acme::X::X(int)
+removed acme::f(long)
+changed legacy::Mine::Mine<T>()
+removed acme
