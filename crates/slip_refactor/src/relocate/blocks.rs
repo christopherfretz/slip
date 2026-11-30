@@ -249,6 +249,42 @@ impl MigrateClaimBuilder {
         Ok(())
     }
 
+    /// Records a `refuse` claim that no pin can cure (`pin none`) because the block
+    /// is mixed only by a conditional group that no observer parses (`09` §5.2) and
+    /// holds a stayer no wrap can serve, with no mover anywhere to pin (WP-194 fix
+    /// round 2, ruling 3). The note names the user action that cures it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `file` is unknown to `files`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_refuse_hidden_group(
+        &mut self,
+        file: FileId,
+        lo: u64,
+        hi: u64,
+        reason: Reason,
+        tiers: u64,
+        macro_site: Option<MacroSite>,
+        files: &dyn Fn(FileId) -> Option<FileRef>,
+    ) -> Result<(), String> {
+        self.ensure_file(file, files)?;
+        self.claims.push(RawClaim {
+            file,
+            lo,
+            hi,
+            stance: Stance::Refuse,
+            pieces: Vec::new(),
+            subjects: Vec::new(),
+            reason,
+            tiers,
+            macro_site,
+            notes: vec![HIDDEN_GROUP_NOTE.to_vec()],
+        });
+        merge_pin_set(&mut self.pins, RawPinSite::Range(file, lo, hi), Vec::new());
+        Ok(())
+    }
+
     /// Adds `note` to the last claim pushed (a refusal's detail), keeping the
     /// notes sorted and distinct.
     pub fn note_last_claim(&mut self, note: Vec<u8>) {
@@ -424,7 +460,6 @@ pub fn plan_blocks<L: BasisPartLoader>(
     basis: &mut BasisLookup<'_, L>,
     files: &dyn Fn(FileId) -> Option<FileRef>,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
-    kept_whole: &BTreeSet<(FileId, u64)>,
     builder: &mut MigrateClaimBuilder,
 ) -> Result<(), String> {
     rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
@@ -529,11 +564,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
             continue;
         };
 
-        // A root `plan_wraps` keeps whole (a refusal in it would pin nothing, `09`
-        // §5.3; WP-194 fix round 1, ruling 3) is not renamed: M2.
-        let keep_whole = kept_whole.contains(&(open_file, open_offset));
-        let needs_rename = !keep_whole
-            && matches!(
+        let needs_rename = matches!(
                 decision.disposition,
                 BlockDisposition::AllMovers | BlockDisposition::Mixed
             );
@@ -742,7 +773,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         .path(def_file)
                         .is_some_and(|p| meta_basis.is_renaming_macro(p, def_lo, def_hi));
                     let body_macro = invocation_macro_site(unit, ext.name.lo, def_file);
-                    if needs_rename || (macro_renames_elsewhere && !keep_whole) {
+                    if needs_rename || macro_renames_elsewhere {
                         builder.push_replace(
                             def_file,
                             def_lo,
@@ -868,8 +899,9 @@ pub fn plan_unit<L: BasisPartLoader>(
     let mut basis = BasisLookup::new(basis_root, part_loader);
     let mut builder = MigrateClaimBuilder::new();
 
-    // `plan_wraps` runs first: the roots it keeps whole are not renamed by `plan_blocks`.
-    let kept_whole = super::wrap::plan_wraps(
+    // Both writers read whether a root is renamed from the basis alone (WP-194 fix
+    // round 2, ruling 3).
+    super::wrap::plan_wraps(
         unit,
         rule,
         ownership,
@@ -887,7 +919,6 @@ pub fn plan_unit<L: BasisPartLoader>(
         &mut basis,
         files,
         subject_path,
-        &kept_whole,
         &mut builder,
     )?;
 
@@ -901,6 +932,11 @@ pub fn plan_unit<L: BasisPartLoader>(
 
 /// `true` iff no pin cures a refusal for `reason`, so it may pin nothing: a
 /// multi-component `--to` tail on an opening that cannot take it (`09` §5.3).
+/// The note of [`MigrateClaimBuilder::push_refuse_hidden_group`]: the user action.
+pub(super) const HIDDEN_GROUP_NOTE: &[u8] = b"no pin cures this: the block is mixed only by a \
+conditional group no observer parses (09 5.2), and this stayer cannot be wrapped; add an \
+observer that parses the group, or remove the group";
+
 fn refusal_uncurable(reason: Reason) -> bool {
     matches!(reason, Reason::NestedOpening)
 }

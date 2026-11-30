@@ -37,8 +37,8 @@ use slip_model::edits::{
     TokenRange, tiers,
 };
 use slip_model::migrate::{
-    BASIS_EXT_NS_WRAP_META, BasisLookup, BasisPartLoader, BlockDecision, BlockDisposition,
-    BlockRefusalKind, MigrateRule, NsWrapMetaBasis, StayerRun,
+    BASIS_EXT_NS_WRAP_META, BASIS_FILE_EXT_MIXED_ROOT_MOVERS, BasisLookup, BasisPartLoader, BlockDecision, BlockDisposition,
+    BlockRefusalKind, MigrateRule, MixedRootMovers, NsWrapMetaBasis, StayerRun,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, FileRef};
@@ -975,9 +975,6 @@ struct RootStage {
     ops: Vec<Staged>,
     /// Runs planned (wrapped or refused) in the block.
     runs: u64,
-    /// Some refusal in the block would pin nothing: the root is kept whole
-    /// (`09` §5.3, M2), and no wrap is written in it.
-    keep_whole: bool,
 }
 
 /// Plans all M4-M1b stayer wraps, member-level §5.3 refusals (`mixed_expansion`,
@@ -986,17 +983,17 @@ struct RootStage {
 /// (`inline_reopening`, `inline_mismatch`) for `unit` under `basis`, appending
 /// to `builder`.
 ///
-/// Returns the root openings `(file, open_offset)` it keeps whole: a root
-/// opening's block where some refusal would pin nothing (no mover of the block
-/// or its root in this unit) writes none of its wraps and none of those
-/// refusals, and [`super::blocks::plan_blocks`] votes `keep` on its name (`09`
-/// §5.3, "a refusal pins something"; WP-194 fix round 1, ruling 3). It runs
-/// before `plan_blocks`.
+/// Whether a root is renamed and kept whole is the basis's decision alone (WP-194
+/// fix round 2, ruling 3): a refusal in a block with no mover in this unit pins
+/// the root's movers over every observer (per-file extension kind 41), or the
+/// renaming macro's (root extension kind 40).
 ///
 /// # Errors
 ///
 /// Returns `Err` if the rule is invalid, `unit` lacks declaration extents,
-/// a basis part fails to load, or a claim references an unknown file.
+/// a basis part fails to load, a claim references an unknown file, or a refusal
+/// would pin nothing although the basis says the block is mixed (an
+/// inconsistent basis).
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn plan_wraps<L: BasisPartLoader>(
     unit: &Unit<'_>,
@@ -1007,7 +1004,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
     files: &dyn Fn(FileId) -> Option<FileRef>,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
     builder: &mut MigrateClaimBuilder,
-) -> Result<BTreeSet<(FileId, u64)>, String> {
+) -> Result<(), String> {
     rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
     let ast = unit.ast();
     let sm = unit.sm();
@@ -1042,7 +1039,6 @@ pub fn plan_wraps<L: BasisPartLoader>(
     let mut insertions_emitted = 0u64;
     let mut m4_omissions = 0u64;
     let mut refused = 0u64;
-    let mut kept_whole: BTreeSet<(FileId, u64)> = BTreeSet::new();
 
     // Pass 1: check `inline_reopening` and `inline_mismatch` (`09` §5.3) on every
     // owned namespace opening under `rule.from`, and collect all owned openings by
@@ -1292,7 +1288,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
 
     if openings_by_key.is_empty() {
         record_m1b_counters(builder, 0, 0, 0, 0, refused);
-        return Ok(kept_whole);
+        return Ok(());
     }
 
     // Group openings by `FileId` (already ascending by `open_offset`).
@@ -1484,6 +1480,22 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 .as_ref()
                 .and_then(|(df, dlo, dhi)| meta_basis.renaming_macro(df, *dlo, *dhi))
                 .map_or(&[], |m| m.movers.as_slice());
+            // WP-194 FR2 (ruling 3): with no mover in this unit, the root's movers over
+            // every observer (the basis, kind 41), never a unit-local keep-whole.
+            let basis_root_movers: Vec<Digest> = if decision.disposition
+                == BlockDisposition::Mixed
+                || root_decision.is_some_and(|rd| rd.disposition == BlockDisposition::Mixed)
+            {
+                mixed_root_movers(basis, &root_rec.file_path, root_rec.chain_op.open_offset)?
+            } else {
+                Vec::new()
+            };
+            let fallback_movers: &[Digest] =
+                if basis_root_movers.is_empty() { macro_movers } else { &basis_root_movers };
+            // A mixed root with no mover over every observer is mixed by a conditional
+            // group no observer parses (`09` §5.2): a refusal there has nothing to pin.
+            let hides_text = fallback_movers.is_empty()
+                && root_decision.is_some_and(|rd| rd.disposition == BlockDisposition::Mixed);
 
             let mut stayer_displays: BTreeMap<Digest, String> = BTreeMap::new();
             for dm in &direct_members {
@@ -1502,7 +1514,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                                 sm,
                                 rec.chain_op.decl,
                                 root_rec.chain_op.decl,
-                                macro_movers,
+                                fallback_movers,
                                 keys,
                                 &mut file_cache,
                                 &ties,
@@ -1511,11 +1523,8 @@ pub fn plan_wraps<L: BasisPartLoader>(
                             block_pins = Some(p.clone());
                             p
                         };
-                        if pins.is_empty() {
-                            // `09` §5.3: a refusal pins something; with no mover the
-                            // root is kept whole (M2), so the stayer is not touched.
-                            stage.keep_whole = true;
-                            continue;
+                        if pins.is_empty() && !hides_text {
+                            return Err(no_pins_error(rec, dm.lo));
                         }
                         let (rf, rlo, rhi, rtier, rmacro) =
                             member_macro_refusal_anchor(unit, dm.full_span, file);
@@ -1597,7 +1606,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                                 sm,
                                 rec.chain_op.decl,
                                 root_rec.chain_op.decl,
-                                macro_movers,
+                                fallback_movers,
                                 keys,
                                 &mut file_cache,
                                 &ties,
@@ -1606,9 +1615,8 @@ pub fn plan_wraps<L: BasisPartLoader>(
                             block_pins = Some(p.clone());
                             p
                         };
-                        if pins.is_empty() {
-                            stage.keep_whole = true;
-                            continue;
+                        if pins.is_empty() && !hides_text {
+                            return Err(no_pins_error(rec, lo));
                         }
                         stage.ops.push(Staged::Refuse {
                             file: rf,
@@ -1626,14 +1634,16 @@ pub fn plan_wraps<L: BasisPartLoader>(
 
         // Write each root's staged claims; a root kept whole writes only its
         // refusals that pin something (none of its wraps).
-        for (root_idx, stage) in stages {
-            if stage.keep_whole {
-                kept_whole.insert((file, recs[root_idx].chain_op.open_offset));
-            } else {
-                runs_planned += stage.runs;
-            }
+        for stage in stages.into_values() {
+            runs_planned += stage.runs;
             for op in stage.ops {
                 match op {
+                    Staged::Refuse { file: rf, lo, hi, reason, pins, tier, macro_site }
+                        if pins.is_empty() =>
+                    {
+                        builder.push_refuse_hidden_group(rf, lo, hi, reason, tier, macro_site, files)?;
+                        refused += 1;
+                    }
                     Staged::Refuse { file: rf, lo, hi, reason, pins, tier, macro_site } => {
                         let keys_of: Vec<Digest> = pins.iter().map(|(k, _)| *k).collect();
                         for (k, disp) in pins {
@@ -1652,7 +1662,6 @@ pub fn plan_wraps<L: BasisPartLoader>(
                         )?;
                         refused += 1;
                     }
-                    Staged::Wrap { .. } if stage.keep_whole => {}
                     Staged::Wrap { leading, trailing, subjects } => {
                         for (k, disp) in subjects {
                             builder.ensure_subject(k, disp);
@@ -1692,7 +1701,33 @@ pub fn plan_wraps<L: BasisPartLoader>(
         m4_omissions,
         refused,
     );
-    Ok(kept_whole)
+    Ok(())
+}
+
+/// The movers of the mixed root opening at `open_offset` of `file`, over every
+/// observer (per-file basis extension kind 41); empty when the basis lists none.
+fn mixed_root_movers<L: BasisPartLoader>(
+    basis: &mut BasisLookup<'_, L>,
+    file: &[u8],
+    open_offset: u64,
+) -> Result<Vec<Digest>, String> {
+    let Some(bytes) = basis.file_extension(file, BASIS_FILE_EXT_MIXED_ROOT_MOVERS)? else {
+        return Ok(Vec::new());
+    };
+    let roots =
+        MixedRootMovers::from_bytes(&bytes).map_err(|e| format!("mixed root movers basis: {e}"))?;
+    Ok(roots.movers(open_offset).map(<[Digest]>::to_vec).unwrap_or_default())
+}
+
+/// The error of a refusal in a mixed block that would pin nothing: the basis
+/// says the block is mixed, so some observer has a mover in its root (WP-194 fix
+/// round 2, ruling 3).
+fn no_pins_error(rec: &OpeningRec, at: u64) -> String {
+    format!(
+        "inconsistent basis: a refusal at {}:{at} in the mixed block at {} pins nothing",
+        String::from_utf8_lossy(&rec.file_path),
+        rec.chain_op.open_offset
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -2326,17 +2361,17 @@ fn collect_direct_members_with_spans<L: BasisPartLoader>(
 
 /// The movers a refusal inside block `block_decl` pins, with their displays: the
 /// block's own movers, or its root's (`root_decl`) when the block has none, or,
-/// when neither has a mover in this unit, `macro_movers` (the movers that make
-/// the owned macro writing the root rename, from the basis: kind 40). Empty when
-/// all three are; the caller then keeps the root whole rather than write a
-/// refusal that pins nothing (`09` §5.3; WP-194 fix round 1, ruling 3).
+/// when neither has a mover in this unit, `fallback_movers`: the root's movers over
+/// every observer (per-file extension kind 41), or the movers that make the owned
+/// macro writing the root rename (root extension kind 40). Empty only when the
+/// basis is inconsistent; the caller then fails (WP-194 fix round 2, ruling 3).
 #[allow(clippy::too_many_arguments)]
 fn block_refusal_pins<L: BasisPartLoader>(
     ast: &Ast,
     sm: &SourceManager,
     block_decl: DeclId,
     root_decl: DeclId,
-    macro_movers: &[Digest],
+    fallback_movers: &[Digest],
     keys: &mut Keys<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &FriendTies,
@@ -2347,7 +2382,7 @@ fn block_refusal_pins<L: BasisPartLoader>(
         movers = collect_block_movers(ast, sm, root_decl, keys, file_cache, ties, basis)?;
     }
     if movers.is_empty() {
-        return Ok(macro_movers.iter().map(|&k| (k, format!("{k}"))).collect());
+        return Ok(fallback_movers.iter().map(|&k| (k, format!("{k}"))).collect());
     }
     Ok(movers.into_iter().collect())
 }

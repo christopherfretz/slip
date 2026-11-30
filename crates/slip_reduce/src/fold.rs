@@ -14,12 +14,12 @@ use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BASIS_EXT_NS_WRAP_META, BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot,
+    BASIS_EXT_NS_WRAP_META, BASIS_FILE_EXT_MIXED_ROOT_MOVERS, BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot,
     BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
     ExistingEntry, ExistingFact, FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
     FACT_KIND_NS_WRAP_META, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY,
     FactBlob, FactRow, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact,
-    MigrateRule, NsInlineBasisEntry, NsWrapMetaBasis, NsWrapMetaFact, OwnershipFact, PinsPart,
+    MigrateRule, MixedRootMoverSet, MixedRootMovers, NsInlineBasisEntry, NsWrapMetaBasis, NsWrapMetaFact, OwnershipFact, PinsPart,
     Policy, PolicyEntry, PolicyKind, PrimariesFact, RenamingMacro, RenamingMacroDef, ResidentsPart,
     StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact,
     consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
@@ -1150,6 +1150,8 @@ fn fold_from_summary(
     let mut owned_root_movers: BTreeMap<(Vec<u8>, u64), BTreeSet<Digest>> = BTreeMap::new();
     for file in &touched_files {
         let mut block_decisions: Vec<BlockDecision> = Vec::new();
+        // WP-194 FR2 (ruling 3): each mixed root's subtree movers over every observer.
+        let mut mixed_roots: Vec<MixedRootMoverSet> = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
             // MF2: an opening that no observer sees under `--from` (every view is a
             // context-dependent view outside it) is not a block of the migration.
@@ -1209,6 +1211,24 @@ fn fold_from_summary(
                     }
                 }
                 let _ = oi;
+            }
+            // WP-194 FR2 (ruling 3, WB2): a skipped group makes a block `Mixed` (`09`
+            // §5.2) only when it hides text: some group that no observer parsed. A group
+            // one observer skips and another parses (`#ifdef A` across two views) hides
+            // nothing; the members the parsing observer saw are counted as they are.
+            for i in 0..n {
+                let (_, ai) = ordered[i];
+                total_skipped[i] = ai.has_skipped_group && hides_group(ai, &nested_spans[i]);
+                for j in (i + 1)..n {
+                    let (oj, aj) = ordered[j];
+                    if oj >= ai.body_hi {
+                        break;
+                    }
+                    if ai.body_lo <= oj && aj.close_offset <= ai.body_hi {
+                        total_skipped[i] |=
+                            aj.has_skipped_group && hides_group(aj, &nested_spans[j]);
+                    }
+                }
             }
 
             // Compute base dispositions, then propagate Mixed down to nested openings that hold
@@ -1582,6 +1602,15 @@ fn fold_from_summary(
                 } else {
                     Vec::new()
                 };
+                if enclosing[i].is_none()
+                    && disposition == BlockDisposition::Mixed
+                    && !subtree_movers[i].is_empty()
+                {
+                    mixed_roots.push(MixedRootMoverSet {
+                        open_offset,
+                        movers: subtree_movers[i].iter().copied().collect(),
+                    });
+                }
                 block_decisions.push(BlockDecision {
                     open_offset,
                     body_lo: acc.body_lo,
@@ -1595,6 +1624,12 @@ fn fold_from_summary(
         }
 
         let mut ext_map: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+        if !mixed_roots.is_empty() {
+            ext_map.insert(
+                BASIS_FILE_EXT_MIXED_ROOT_MOVERS,
+                MixedRootMovers { roots: mixed_roots }.to_bytes(),
+            );
+        }
         for rule in &mut options.rules {
             let rows = rule
                 .finish_file(file, &ctx)
@@ -2037,6 +2072,28 @@ fn nesting_split_roots(
         }
     }
     flagged
+}
+
+/// Whether some skipped conditional group of the opening `acc` hides text from
+/// every observer (WP-194 fix round 2, ruling 3): a `SkippedGroup` barrier with no
+/// member, no other barrier and no nested opening (`nested`) recorded inside it by
+/// any observer. An observer that parses the group records what it holds there. An
+/// opening that skipped a group whose span was not recorded hides text.
+fn hides_group(acc: &BlockAcc, nested: &[(u64, u64)]) -> bool {
+    let groups: Vec<&MemberBarrier> =
+        acc.barriers.iter().filter(|b| b.kind == BarrierKind::SkippedGroup).collect();
+    if groups.is_empty() {
+        return true;
+    }
+    groups.iter().any(|g| {
+        let inside = |lo: u64, hi: u64| g.lo <= lo && hi <= g.hi && (lo, hi) != (g.lo, g.hi);
+        !(acc.members.iter().any(|m| inside(m.lo, m.hi))
+            || acc
+                .barriers
+                .iter()
+                .any(|b| b.kind != BarrierKind::SkippedGroup && inside(b.lo, b.hi))
+            || nested.iter().any(|&(lo, hi)| inside(lo, hi)))
+    })
 }
 
 /// Ruling 4 of WP-194 fix round 1 (see the call site).

@@ -63,6 +63,9 @@ pub const FACT_KIND_NS_WRAP_META: u64 = 40;
 /// WP-194 root basis extension kind 40: folded namespace inline flags and renaming
 /// owned-macro definitions (`09` §5.3, §9.3 row 1).
 pub const BASIS_EXT_NS_WRAP_META: u64 = 40;
+/// WP-194 fix round 2 per-file basis extension kind 41: the subtree movers, over
+/// every observer, of each mixed root opening in the file ([`MixedRootMovers`]).
+pub const BASIS_FILE_EXT_MIXED_ROOT_MOVERS: u64 = 41;
 
 fn malformed(offset: usize, what: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, offset, what)
@@ -3235,5 +3238,87 @@ impl NsWrapMetaBasis {
     /// Wraps `self` into a root extension [`FactRow`] of kind [`BASIS_EXT_NS_WRAP_META`].
     pub fn into_row(&self) -> FactRow {
         FactRow { kind: BASIS_EXT_NS_WRAP_META, payload: self.to_bytes() }
+    }
+}
+
+/// One mixed root opening's subtree movers over every observer (kind 41).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MixedRootMoverSet {
+    /// The root opening's `open_offset` (its [`BlockDecision`]'s).
+    pub open_offset: u64,
+    /// Strictly ascending and nonempty: a mixed root has a mover.
+    pub movers: Vec<Digest>,
+}
+
+/// Per-file basis extension kind 41 ([`BASIS_FILE_EXT_MIXED_ROOT_MOVERS`], WP-194 fix
+/// round 2, ruling 3): for each `Mixed` root opening of the file, its subtree movers
+/// over every observer. A refusal inside the root that no local mover can pin pins
+/// these (`09` §5.3, "a refusal pins something"), so a unit never decides from its
+/// own parse to keep a root whole that the basis says is mixed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct MixedRootMovers {
+    /// Strictly ascending by `open_offset`; nonempty when encoded.
+    pub roots: Vec<MixedRootMoverSet>,
+}
+
+impl MixedRootMovers {
+    /// The movers of the mixed root at `open_offset`, if any.
+    pub fn movers(&self, open_offset: u64) -> Option<&[Digest]> {
+        self.roots
+            .binary_search_by_key(&open_offset, |r| r.open_offset)
+            .ok()
+            .map(|i| self.roots[i].movers.as_slice())
+    }
+
+    /// Encodes `self` into canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut e = Encoder::new();
+        e.count(self.roots.len());
+        for r in &self.roots {
+            e.uv(r.open_offset).count(r.movers.len());
+            for k in &r.movers {
+                e.digest(k);
+            }
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from canonical bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<MixedRootMovers, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        if n == 0 {
+            return Err(malformed(0, "MixedRootMovers must have at least one root"));
+        }
+        let mut roots: Vec<MixedRootMoverSet> = Vec::with_capacity(n.min(64));
+        for _ in 0..n {
+            let at = d.offset();
+            let open_offset = d.uv()?;
+            if roots.last().is_some_and(|p| p.open_offset >= open_offset) {
+                return Err(malformed(at, "MixedRootMovers roots not strictly ascending"));
+            }
+            let m = d.count()?;
+            if m == 0 {
+                return Err(malformed(at, "MixedRootMoverSet movers empty"));
+            }
+            let mut movers: Vec<Digest> = Vec::with_capacity(m.min(64));
+            for _ in 0..m {
+                let k_at = d.offset();
+                let k = d.digest()?;
+                if movers.last().is_some_and(|p| *p >= k) {
+                    return Err(malformed(k_at, "MixedRootMoverSet movers not strictly ascending"));
+                }
+                movers.push(k);
+            }
+            roots.push(MixedRootMoverSet { open_offset, movers });
+        }
+        d.finish()?;
+        Ok(MixedRootMovers { roots })
+    }
+
+    /// Wraps `self` into a per-file extension [`FactRow`] of kind
+    /// [`BASIS_FILE_EXT_MIXED_ROOT_MOVERS`].
+    pub fn into_row(&self) -> FactRow {
+        FactRow { kind: BASIS_FILE_EXT_MIXED_ROOT_MOVERS, payload: self.to_bytes() }
     }
 }
