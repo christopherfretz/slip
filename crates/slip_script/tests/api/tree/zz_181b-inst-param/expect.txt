@@ -1,0 +1,5 @@
+transform <id>
+report - note "  decl syntax_is_none=no parent=yes name_range=u"
+report - note "Y::g param u declarations=1"
+report - note "Y<int>::g<int>(int) param u declarations=0"
+report - note "callee=Y<int>::g<int>(int) class=Y<int>"

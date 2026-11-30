@@ -1,0 +1,3 @@
+transform <id>
+report - note "child#1 part=pattern name=AL at=AL"
+report - note "child#2 part=template_parameters name=T at=T"

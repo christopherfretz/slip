@@ -1,0 +1,9 @@
+transform <id>
+report - note "  pattern tparams=1"
+report - note "param name=`T` named=T"
+report - note "param name=`a` named=a"
+report - note "param name=`expr-type` named=<null>"
+report - note "param name=`t` named=t"
+report - note "template C tparams=1"
+report - note "template D tparams=2"
+report - note "template f tparams=1"

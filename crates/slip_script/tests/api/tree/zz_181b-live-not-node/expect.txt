@@ -1,0 +1,5 @@
+transform <id>
+report - note "call f(1) syntax_is_none=yes parent=null enclosing=null"
+report - note "call f(2) syntax_is_none=yes parent=null enclosing=null"
+report - note "call f(3) syntax_is_none=yes parent=null enclosing=null"
+report - note "call f(4) syntax_is_none=yes parent=null enclosing=null"
