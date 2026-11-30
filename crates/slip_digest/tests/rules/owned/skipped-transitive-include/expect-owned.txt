@@ -1,0 +1,4 @@
+# Every file owned: equal, and made agrees with the walk.
+use 1 via 1 direct 0
+made acme::TransitiveY
+made acme::ChainedZ

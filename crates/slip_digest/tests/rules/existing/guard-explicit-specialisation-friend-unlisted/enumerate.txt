@@ -1,2 +1,2 @@
-differs: deliberately omits explicit-specialisation friend acme::hf2(acme::S<legacy::Tag>) from existing.txt (guard G5a)
+differs: deliberately-wrong guard G5a omits explicit-specialisation friend acme::hf2(acme::S<legacy::Tag>) from existing.txt on purpose
 +wide acme::hf2(acme::S<legacy::Tag>)

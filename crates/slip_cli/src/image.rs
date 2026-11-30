@@ -537,7 +537,25 @@ impl Image {
         round: u64,
         f: impl FnOnce(&Input<'_>) -> R + Send,
     ) -> Result<(Shard, Option<R>), String> {
-        let (shard, value) = self.parse_with(observer, side, phase, round, false, f)?;
+        self.parse_pp(observer, side, phase, round, false, f)
+    }
+
+    /// [`Image::parse`], recording Kiln's preprocessing record when `pp_record`
+    /// is set (`spec/verify.md` §2.1, WP-180).
+    ///
+    /// # Errors
+    ///
+    /// As [`Image::parse`].
+    pub fn parse_pp<R: Send>(
+        &self,
+        observer: &Observer,
+        side: Side,
+        phase: Phase,
+        round: u64,
+        pp_record: bool,
+        f: impl FnOnce(&Input<'_>) -> R + Send,
+    ) -> Result<(Shard, Option<R>), String> {
+        let (shard, value) = self.parse_with(observer, side, phase, round, false, pp_record, f)?;
         Ok((shard, value.map(|(value, _)| value)))
     }
 
@@ -555,7 +573,25 @@ impl Image {
         round: u64,
         f: impl FnOnce(&Input<'_>) -> R + Send,
     ) -> Result<(Shard, Option<(R, Lookups)>), String> {
-        let (shard, value) = self.parse_with(observer, side, phase, round, true, f)?;
+        self.parse_looking_pp(observer, side, phase, round, false, f)
+    }
+
+    /// [`Image::parse_looking`], recording Kiln's preprocessing record when
+    /// `pp_record` is set (`spec/verify.md` §2.1, WP-180).
+    ///
+    /// # Errors
+    ///
+    /// As [`Image::parse_looking`].
+    pub fn parse_looking_pp<R: Send>(
+        &self,
+        observer: &Observer,
+        side: Side,
+        phase: Phase,
+        round: u64,
+        pp_record: bool,
+        f: impl FnOnce(&Input<'_>) -> R + Send,
+    ) -> Result<(Shard, Option<(R, Lookups)>), String> {
+        let (shard, value) = self.parse_with(observer, side, phase, round, true, pp_record, f)?;
         let value = match value {
             Some((value, Some(lookups))) => Some((value, lookups)),
             Some((_, None)) => return Err("the front end recorded no lookup log".to_owned()),
@@ -564,6 +600,7 @@ impl Image {
         Ok((shard, value))
     }
 
+    #[allow(clippy::too_many_arguments, reason = "internal parse helper forwarding options")]
     fn parse_with<R: Send>(
         &self,
         observer: &Observer,
@@ -571,6 +608,7 @@ impl Image {
         phase: Phase,
         round: u64,
         lookups: bool,
+        pp_record: bool,
         f: impl FnOnce(&Input<'_>) -> R + Send,
     ) -> Result<Parsed<R>, String> {
         if side == Side::Post && self.overlay.is_some() {
@@ -581,6 +619,7 @@ impl Image {
         }
         let mut options = ParseOptions::default();
         options.lookups = lookups;
+        options.pp_record = pp_record;
         // The digest's ledger of written names reads `written_refs` alone,
         // never `decl_extents` (L0, WP-210).
         options.written_refs = true;

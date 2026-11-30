@@ -1365,7 +1365,7 @@ fn run_pair_side<R>(side: &Side, label: &str, f: impl FnOnce(&Parsed<'_>) -> R) 
         side.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: &side.std };
     let args: Vec<&str> = side.args.iter().map(String::as_str).collect();
-    let extra = Extra { args: &args, target: side.target.as_deref() };
+    let extra = Extra { args: &args, target: side.target.as_deref(), ..Default::default() };
     match parse_with_tables(&snippet, &extra, f) {
         Ok(got) => Some(got),
         Err(e) if e.contains("panicked:") => panic!("{label}: {e}"),

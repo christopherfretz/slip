@@ -307,6 +307,15 @@ pub fn map_observer(observer: &Observer, round: u64, negatives: bool) -> Result<
     map_shard(observer, round, negatives, None, None)
 }
 
+/// Enforces that `ParseOptions::written` is enabled whenever
+/// `Options::reach_net` is on (WP-122 FR2 M1): without `decl_extents`,
+/// `UnitLocator` has no exact extents and `reach_net` fails closed TU-wide.
+pub(crate) fn ensure_reach_net_written(parse: &mut ParseOptions, reach_net: bool) {
+    if reach_net {
+        parse.written = true;
+    }
+}
+
 /// [`map_observer`], and with `transform` (the request and its id) the map
 /// job of a transform (`spec/edits.md` §8.1; work package WP-074): the
 /// parse also records Kiln's preprocessing record (`ParseOptions::pp_record`;
@@ -333,6 +342,17 @@ fn map_shard(
     transform: Option<(&Transform, Digest)>,
     owned: Option<(Digest, &Ownership, &Store, &mut HashSet<Digest>)>,
 ) -> Result<Shard, String> {
+    map_shard_with_reach_net(observer, round, negatives, transform, owned, false)
+}
+
+fn map_shard_with_reach_net(
+    observer: &Observer,
+    round: u64,
+    negatives: bool,
+    transform: Option<(&Transform, Digest)>,
+    owned: Option<(Digest, &Ownership, &Store, &mut HashSet<Digest>)>,
+    reach_net: bool,
+) -> Result<Shard, String> {
     let rules = RuleTable::empty();
     let options = Options {
         rules: &rules,
@@ -342,6 +362,7 @@ fn map_shard(
         detail: Detail::None,
         names: false,
         rule_use: false,
+        reach_net,
         owned_lists: false,
     };
     let identity = |path: &[u8]| path.to_vec();
@@ -350,13 +371,19 @@ fn map_shard(
     // Every digested parse records the written-reference table: the
     // digest's ledger of written names reads it (`spec/digest.md` §2.4,
     // WP-156 fix round 3, L0). Plain `slip parse` never reads
-    // `decl_extents` (WP-210); transform map jobs enable full `written`
-    // (both tables) plus `pp_record`.
+    // `decl_extents` (WP-210); transform map jobs, and the reach net
+    // (`ensure_reach_net_written`), enable full `written` (both tables).
     if transform.is_some() {
         parse.written = true;
-        parse.pp_record = true;
     } else {
         parse.written_refs = true;
+    }
+    ensure_reach_net_written(&mut parse, options.reach_net);
+    // An owned walk classifies files under per-file ownership, which reads
+    // the inclusion rows of the preprocessing record (`spec/verify.md`
+    // §2.1, WP-180); without them every file is read-only.
+    if transform.is_some() || owned.is_some() {
+        parse.pp_record = true;
     }
     let ownership = owned.as_ref().map(|(_, o, _, _)| *o);
     let directory = &observer.command.directory;
@@ -595,6 +622,15 @@ mod tests {
 
     use super::{checked_edits, map_observer};
 
+    /// The directory test files go under: `SLIP_TEST_ROOT` when set and not
+    /// empty (the host's build volume), else the system temporary directory
+    /// (WP-122 FR3 N3).
+    fn test_root() -> PathBuf {
+        std::env::var_os("SLIP_TEST_ROOT")
+            .filter(|v| !v.is_empty())
+            .map_or_else(std::env::temp_dir, PathBuf::from)
+    }
+
     /// Writes `files` to a directory of its own and returns the map shard
     /// of `argv` there.
     fn map_in(
@@ -602,8 +638,7 @@ mod tests {
         files: &[(&str, &str)],
         argv: &[&str],
     ) -> Result<slip_model::Shard, String> {
-        let dir: PathBuf =
-            std::env::temp_dir().join(format!("slip-cli-map-{}-{name}", std::process::id()));
+        let dir: PathBuf = test_root().join(format!("slip-cli-map-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let dir = std::fs::canonicalize(&dir).unwrap();
@@ -779,6 +814,134 @@ mod tests {
         assert_eq!(e, "the unit is ok and the transform did not run");
     }
 
+    /// WP-122 FR2 M1: enabling `reach_net` forces `parse.written = true` so
+    /// exact `decl_extents` are populated and the net scopes refusals instead
+    /// of refusing the whole TU.
+    #[test]
+    fn m1_reach_net_forces_parse_written() {
+        let mut parse = super::ParseOptions::default();
+        assert!(!parse.written, "ParseOptions::default starts with written=false");
+        super::ensure_reach_net_written(&mut parse, false);
+        assert!(!parse.written);
+        super::ensure_reach_net_written(&mut parse, true);
+        assert!(parse.written, "reach_net=true must force parse.written=true");
+
+        // End-to-end worker map parse with reach_net=true and transform=None:
+        // must populate decl_extents and emit 0 TU-wide triggers.
+        let src = "\
+char f(int);
+int ok_fn() { return 1; }
+template <class T> struct P;
+template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
+template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
+";
+        let root = test_root().join(format!("slip-worker-m1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.cpp"), src).unwrap();
+        let obs = Observer {
+            id: Digest([7; 32]),
+            command: Command {
+                directory: root.to_str().unwrap().as_bytes().to_vec(),
+                argv: vec![b"c++".to_vec(), b"-std=c++20".to_vec(), b"a.cpp".to_vec()],
+                env: Vec::new(),
+            },
+            language: Language::Cxx,
+            main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let shard = super::map_shard_with_reach_net(&obs, 1, false, None, None, true).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+        let tu_wide = shard
+            .counters
+            .iter()
+            .find(|c| c.name == "digest.reach.tu_wide_triggers")
+            .map_or(u64::MAX, |c| c.value);
+        let unowned = shard
+            .counters
+            .iter()
+            .find(|c| c.name == "digest.reach.unowned_unaccounted")
+            .map_or(u64::MAX, |c| c.value);
+        assert_eq!(tu_wide, 0, "worker with reach_net=true must not trigger TU-wide refusal");
+        assert_eq!(unowned, 0, "worker with reach_net=true must have exact decl_extents");
+        let unreached = shard
+            .counters
+            .iter()
+            .find(|c| c.name == "digest.cause.unaccounted.spelling.unreached")
+            .map_or(0, |c| c.value);
+        assert_eq!(
+            unreached, 1,
+            "expected exact 1 unit-scoped refusal, got {unreached}; counters={:?}",
+            shard.counters
+        );
+    }
+
+    /// Adversarial M1 + M2 variant (Axis: #include + Macro expansion):
+    /// Worker map parse with `reach_net=true` over a header defining a two-decl
+    /// macro plus a unit-scoped partial-spec hole must populate `decl_extents`,
+    /// keep `tu_wide_triggers == 0`, keep `unowned_unaccounted == 0`, and emit
+    /// zero over-refusals on the macro-expanded pair.
+    #[test]
+    fn adv_m1_worker_reach_net_include_and_macro_pair() {
+        let hdr = "\
+char f(int);
+#define DEF_PAIR(tag) \\
+    int tag##_a() { return (int)f(1); } \\
+    int tag##_b() { return (int)f(2); }
+DEF_PAIR(hdr)
+";
+        let main = "\
+#include \"hdr.h\"
+template <class T> struct P;
+template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
+template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
+int use() { return hdr_a() + hdr_b(); }
+";
+        let root = test_root().join(format!("slip-worker-m1-adv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("hdr.h"), hdr).unwrap();
+        std::fs::write(root.join("a.cpp"), main).unwrap();
+        let obs = Observer {
+            id: Digest([8; 32]),
+            command: Command {
+                directory: root.to_str().unwrap().as_bytes().to_vec(),
+                argv: vec![b"c++".to_vec(), b"-std=c++20".to_vec(), b"a.cpp".to_vec()],
+                env: Vec::new(),
+            },
+            language: Language::Cxx,
+            main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let shard = super::map_shard_with_reach_net(&obs, 1, false, None, None, true).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+        let tu_wide = shard
+            .counters
+            .iter()
+            .find(|c| c.name == "digest.reach.tu_wide_triggers")
+            .map_or(u64::MAX, |c| c.value);
+        let unowned = shard
+            .counters
+            .iter()
+            .find(|c| c.name == "digest.reach.unowned_unaccounted")
+            .map_or(u64::MAX, |c| c.value);
+        let unreached = shard
+            .counters
+            .iter()
+            .find(|c| c.name == "digest.cause.unaccounted.spelling.unreached")
+            .map_or(0, |c| c.value);
+        assert_eq!(tu_wide, 0, "worker reach_net with #include+macro must not trigger TU-wide");
+        assert_eq!(unowned, 0, "worker reach_net with #include+macro must have exact extents");
+        assert_eq!(
+            unreached, 1,
+            "only P<T*> (not macro-expanded hdr_a/hdr_b) may be refused, got {unreached}"
+        );
+    }
+
     /// WP-172 item 3: a script transform forms owned lists under the request's
     /// ownership (encoded in v3 form); a native rename does not.
     #[test]
@@ -827,9 +990,7 @@ mod tests {
         use slip_model::keys::{Key, KeyKind, Name, Parent};
         use slip_model::owned_lists::{OwnedList, Space};
 
-        let root = std::env::var_os("SLIP_TEST_ROOT")
-            .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("slip-cli-wp172-pub-fail-{}", std::process::id()));
+        let root = test_root().join(format!("slip-cli-wp172-pub-fail-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Store::open(&root, Access::Exclusive).unwrap();
         // Replace `<store>/blobs` with a regular file so `publish_blob` fails

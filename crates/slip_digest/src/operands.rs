@@ -84,7 +84,7 @@ pub(crate) mod census;
 pub(crate) mod ledger;
 mod slots;
 
-pub(crate) use slots::{Part, Slot, slots};
+pub(crate) use slots::{Part, Slot, arg_slots, nns_slots, slots};
 
 /// The sites (digest-kinds §11.11). 3 (array bound), 5 (pack index) and 7
 /// (`explicit(e)`) are reserved.
@@ -245,6 +245,7 @@ impl SmallCovered {
 
     #[inline]
     fn clear(&mut self) {
+        self.inline = [None; 4];
         self.len = 0;
         if self.overflow.capacity() > 16 {
             self.overflow = Vec::new();
@@ -314,39 +315,60 @@ pub(crate) struct State {
 impl State {
     /// Resets all fields while keeping modest `Vec` capacities for reuse in
     /// `Walk::unit_pool` (WP-210).
+    /// The destructuring names every field, so one added to the struct
+    /// fails to compile here until its reset is written.
     pub(crate) fn clear_for_pool(&mut self) {
-        self.on = false;
-        self.covered.clear();
-        if self.ops.capacity() > 64 {
-            self.ops = Vec::new();
+        let State {
+            on,
+            covered,
+            ops,
+            group_slices,
+            own_pos,
+            own_ops,
+            nested,
+            writing,
+            folded,
+            news,
+            numbering,
+            need_marks,
+            need_bare_marks,
+            entity,
+            from,
+            part,
+            marks,
+        } = self;
+        *on = false;
+        covered.clear();
+        if ops.capacity() > 64 {
+            *ops = Vec::new();
         } else {
-            self.ops.clear();
+            ops.clear();
         }
-        if self.group_slices.capacity() > 16 {
-            self.group_slices = Vec::new();
+        if group_slices.capacity() > 16 {
+            *group_slices = Vec::new();
         } else {
-            self.group_slices.clear();
+            group_slices.clear();
         }
-        self.own_pos = 0;
-        if self.own_ops.capacity() > 64 {
-            self.own_ops = Vec::new();
+        *own_pos = 0;
+        if own_ops.capacity() > 64 {
+            *own_ops = Vec::new();
         } else {
-            self.own_ops.clear();
+            own_ops.clear();
         }
-        self.nested = None;
-        self.writing = 0;
-        self.folded = false;
-        self.news = false;
-        self.numbering = false;
-        self.need_marks = false;
-        self.need_bare_marks = false;
-        self.entity = None;
-        self.from = None;
-        self.part = None;
-        if self.marks.capacity() > 256 {
-            self.marks = Vec::new();
+        *nested = None;
+        *writing = 0;
+        *folded = false;
+        *news = false;
+        *numbering = false;
+        *need_marks = false;
+        *need_bare_marks = false;
+        *entity = None;
+        *from = None;
+        *part = None;
+        if marks.capacity() > 256 {
+            *marks = Vec::new();
         } else {
-            self.marks.clear();
+            marks.clear();
         }
     }
 }
@@ -1397,7 +1419,7 @@ fn args(w: &mut Walk<'_>, l: ArgListId, out: &mut Vec<Op>, depth: u32) {
         return;
     }
     let ast = w.ast;
-    slots::arg_slots(&ast.types, l, &mut |s| consume(w, None, s, out, depth + 1));
+    arg_slots(&ast.types, l, &mut |s| consume(w, None, s, out, depth + 1));
 }
 
 /// The operands written in nested-name-specifier `n`: the types it names.
@@ -1407,7 +1429,7 @@ fn scan_nns(w: &mut Walk<'_>, n: NnsId, out: &mut Vec<Op>, depth: u32) {
         return;
     }
     let ast = w.ast;
-    slots::nns_slots(&ast.types, n, &mut |s| consume(w, None, s, out, depth + 1));
+    nns_slots(&ast.types, n, &mut |s| consume(w, None, s, out, depth + 1));
 }
 
 /// Where an operand met now goes: the entry being walked's nested list,
@@ -1889,59 +1911,6 @@ fn write_name_entry(w: &mut Walk<'_>, gs: &mut Stream, scratch: &mut Stream, op:
     }
 }
 
-/// Fast path of [`finish`] when no signature or stream operands were
-/// collected (WP-210): decides ledger rows directly without taking
-/// `facts`/`emits` or constructing a `Stream` unless site-9 names exist.
-fn finish_names_only(w: &mut Walk<'_>) -> Option<Hashed> {
-    let mut names = decide(w);
-    if names.is_empty() {
-        w.unit.operands.on = false;
-        return None;
-    }
-    settle(w, &mut names);
-    let facts = std::mem::take(&mut w.unit.facts);
-    let facts_due = std::mem::take(&mut w.unit.facts_due);
-    let emits = std::mem::take(&mut w.unit.emits);
-    let mut s = Stream::new();
-    let mut gs = Stream::new();
-    let mut scratch = Stream::new();
-    let mut count = 0usize;
-    let mut entries = 0usize;
-    let mut at = Vec::new();
-    for op in names {
-        entries += 1;
-        if entries > MAX_ENTRIES {
-            s.indeterminate(TOO_MANY);
-            break;
-        }
-        let ahead = gs.as_bytes().len();
-        if !write_name_entry(w, &mut gs, &mut scratch, op) {
-            continue;
-        }
-        count += 1;
-        if let Some(r) = op.named_entry() {
-            at.push((ahead, w.ast.written_refs.name_lo(r)));
-        }
-    }
-    w.unit.operands.on = false;
-    let h = if count > 0 {
-        s.count(count);
-        for (ahead, loc) in at {
-            s.mark_name(ahead, loc);
-        }
-        s.raw(gs.as_bytes()).absorb(gs.cause());
-        crate::own_spelling::write_unit_list(w, &mut s);
-        let h = s.finish(UNIT_TAG);
-        Some(w.hashed(h))
-    } else {
-        None
-    };
-    w.unit.facts = facts;
-    w.unit.facts_due = facts_due;
-    w.unit.emits = emits;
-    h
-}
-
 /// Ends the operand unit of the unit being written, whose stream is
 /// finished and whose state is still live: writes its groups (the module
 /// documentation) and returns its hashed stream, or `None` when no
@@ -1954,10 +1923,11 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
     let slices = std::mem::take(&mut w.unit.operands.group_slices);
     let own_ops = std::mem::take(&mut w.unit.operands.own_ops);
     let own_pos = w.unit.operands.own_pos as usize;
-    let has_groups = !ops.is_empty() || !own_ops.is_empty();
-    if !has_groups {
-        return finish_names_only(w);
-    }
+    // One path for every unit (WP-210 fix round 2): the names-only fast
+    // path FR1 added here wrote the same bytes, but missed the reach
+    // net's site-9 record main added since (`site9_reached`), and took
+    // `facts` and `emits` after `decide`. A unit with no groups costs two
+    // pooled streams more.
     // The parent's own-spelling list and mark are written: what the
     // entries meet is the operand unit's.
     let facts = std::mem::take(&mut w.unit.facts);
@@ -2027,6 +1997,7 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
             count += 1;
             if let Some(r) = op.named_entry() {
                 at.push((ahead, w.ast.written_refs.name_lo(r)));
+                site9_reached(w, r, w.unit.operands.entity);
             }
         }
         if count > 0 {
@@ -2050,6 +2021,18 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
     w.unit.facts_due = facts_due;
     w.unit.emits = emits;
     h
+}
+
+/// The reach audit's record of a site-9 entry written into the operand
+/// unit of `unit`'s unit (`None`: `<order>`'s), by its written name's
+/// location (WP-122 FR3, MF2): a lookup Kiln keeps in no declaration's
+/// syntax is accounted by it (`reach::SemaLookupCtx::site9_written`).
+/// Only the name's own location: the proof is read for an
+/// `UnresolvedLookupExpr` alone, whose location is its name's, never its
+/// qualifier's (WP-122 FR4 N3; the `qualified_lo` record it had was dead).
+fn site9_reached(w: &mut Walk<'_>, r: WrittenRefId, unit: Option<DeclId>) {
+    let lo = w.ast.written_refs.name_lo(r);
+    w.record_site9(lo, unit);
 }
 
 /// The ledger of the translation unit ([`ledger::build`]), built on first
@@ -2538,6 +2521,7 @@ pub(crate) fn order_names(w: &mut Walk<'_>) {
         }
         if let Some(r) = op.named_entry() {
             marks.push((ahead, w.ast.written_refs.name_lo(r)));
+            site9_reached(w, r, None);
         }
         stream.raw(es.as_bytes()).absorb(es.cause());
     }
@@ -2816,7 +2800,7 @@ fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> 
         name: Name::Operands,
         disc: None,
     };
-    let key = w.rules.map(key);
+    let key = w.map_rule(key);
     let key_id = w.key_id(&key);
     w.op_counts.units += 1;
     let file = match parent.class {
@@ -2846,6 +2830,7 @@ fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> 
         view: None,
         stays: false,
         emitted: false,
+        templated_stream: parent.templated_stream,
         operands: Some(parent.kind),
         part: Some(Box::new(WrittenPart {
             owner: parent.key,
@@ -2935,6 +2920,7 @@ mod tests {
             view: None,
             stays: false,
             emitted: false,
+            templated_stream: false,
             operands: (kind == KeyKind::Operands).then_some(KeyKind::Class),
             part: owner.map(|o| {
                 Box::new(WrittenPart { owner: d(o), resolved: None, default_argument: None })
@@ -2983,13 +2969,18 @@ mod tests {
             &snippet,
             &slip_kiln::snippet::Extra::default(),
             |p| {
-                let (ast, sm) = (p.ast, p.sm);
+                let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
                 std::thread::scope(|s| {
                     std::thread::Builder::new()
                         .stack_size(crate::STACK_SIZE)
                         .spawn_scoped(s, || {
                             let path = |_: slip_kiln::kiln::source::FileId| Vec::new();
-                            let input = crate::Input { ast, sm, subject_path: &path };
+                            let input = crate::Input {
+                                ast,
+                                sm,
+                                subject_path: &path,
+                                inclusions: Some(inclusions),
+                            };
                             let options = crate::Options {
                                 rules: &rules,
                                 read_only: crate::ReadOnly::NO_FILE,
@@ -2998,6 +2989,7 @@ mod tests {
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             let out = crate::digest(&input, &options);
@@ -3095,7 +3087,8 @@ G<n::R> gr;
                         .stack_size(crate::STACK_SIZE)
                         .spawn_scoped(s, || {
                             let path = |_: slip_kiln::kiln::source::FileId| b"main.cpp".to_vec();
-                            let input = crate::Input { ast, sm, subject_path: &path };
+                            let input =
+                                crate::Input { ast, sm, subject_path: &path, inclusions: None };
                             let options = crate::Options {
                                 rules: &rules,
                                 read_only: crate::ReadOnly::NO_FILE,
@@ -3104,6 +3097,7 @@ G<n::R> gr;
                                 detail: crate::Detail::None,
                                 names: false,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             crate::walk::run_with(&input, &options, |w, written, _| {

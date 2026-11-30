@@ -930,6 +930,81 @@ pub(crate) fn stmt_attrs(w: &mut Walk<'_>, s: &mut Stream, l: ListId) {
     }
 }
 
+/// Visits every `ExprId` and `QualType` directly held by the attribute nodes
+/// of `l` (`reach::ExprOwnerMap`, WP-122 FR2 M2).
+pub(crate) fn attr_list_exprs_types(
+    ast: &slip_kiln::kiln::ast::Ast,
+    list: ListId,
+    on_expr: &mut impl FnMut(ExprId),
+    on_type: &mut impl FnMut(QualType),
+) {
+    if list.index() as usize > ast.lists.count() + 1 {
+        return;
+    }
+    for &raw in ast.lists.get(list) {
+        let Some(aid) = AttrId::from_raw(raw).filter(|_| (raw as usize) <= ast.attrs.len()) else {
+            continue;
+        };
+        let node = *ast.attrs.get(aid);
+        let Some(row) = kind_row(node.kind) else { continue };
+        let word = |slot: Word| match slot {
+            Word::A => node.a,
+            Word::B => node.b,
+        };
+        for op in row.ops {
+            match op.enc {
+                Enc::Child(slot) | Enc::ChildOpt(slot) => {
+                    let val = word(slot);
+                    if let Some(expr) =
+                        ExprId::from_raw(val).filter(|_| val as usize <= ast.exprs.len())
+                    {
+                        on_expr(expr);
+                    }
+                }
+                Enc::ChildIfFlag(slot, mask) if node.flags & mask != 0 => {
+                    let val = word(slot);
+                    if let Some(expr) =
+                        ExprId::from_raw(val).filter(|_| val as usize <= ast.exprs.len())
+                    {
+                        on_expr(expr);
+                    }
+                }
+                Enc::Children(slot, _) => {
+                    let val = word(slot);
+                    if let Some(elist) = ListId::try_new(val)
+                        .filter(|id| id.index() as usize <= ast.lists.count() + 1)
+                    {
+                        for &eraw in ast.lists.get(elist) {
+                            if let Some(expr) =
+                                ExprId::from_raw(eraw).filter(|_| eraw as usize <= ast.exprs.len())
+                            {
+                                on_expr(expr);
+                            }
+                        }
+                    }
+                }
+                Enc::Type(slot) | Enc::TypeOpt(slot) => {
+                    let val = word(slot);
+                    if let Some(qty) = QualType::from_raw(val)
+                        .filter(|qty| qty.ty().index() as usize <= ast.types.len())
+                    {
+                        on_type(qty);
+                    }
+                }
+                Enc::TypeIfFlag(slot, mask) if node.flags & mask != 0 => {
+                    let val = word(slot);
+                    if let Some(qty) = QualType::from_raw(val)
+                        .filter(|qty| qty.ty().index() as usize <= ast.types.len())
+                    {
+                        on_type(qty);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// The ids of the attribute list `l`; a word that is no attribute makes
 /// the stream indeterminate and is left out.
 fn attr_ids(w: &Walk<'_>, s: &mut Stream, l: ListId) -> Vec<AttrId> {
@@ -1475,7 +1550,12 @@ mod tests {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |_| Vec::new();
-                let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = crate::Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let rules = slip_model::keys::RuleTable::empty();
                 let mut w = Walk::new(&input, &rules);
                 f(&mut w)

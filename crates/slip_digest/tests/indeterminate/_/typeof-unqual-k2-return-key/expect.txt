@@ -1,0 +1,3 @@
+indeterminate U
+indeterminate template <class> int caller(type-parameter-0-0)
+indeterminate template <class> type-parameter-0-0 h(type-parameter-0-0)

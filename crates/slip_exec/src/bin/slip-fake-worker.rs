@@ -111,6 +111,7 @@ fn ok_shard(job: &Job) -> Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     }
 }
 

@@ -1411,7 +1411,7 @@ pub(crate) fn surplus(w: &mut Walk<'_>, written: &[crate::units::Written]) -> Ve
         for _ in 0..ROUTE_LIMIT {
             let Some(ns_cur) = cur else { break };
             if let Ok((key, _)) = w.compute_view_key(ns_cur, true)
-                && let (_, Some(rule_idx)) = w.rules.map_traced(key)
+                && let (_, Some(rule_idx)) = w.map_rule_traced(key)
             {
                 let rule_idx = rule_idx as u64;
                 if !matched.contains(&rule_idx) {

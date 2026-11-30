@@ -18,7 +18,8 @@ fn walk_with(files: &[(&str, &str)], rules: &RuleTable, detail: Detail<'_>) -> O
     slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         crate::digest(
             &input,
             &Options {
@@ -29,6 +30,7 @@ fn walk_with(files: &[(&str, &str)], rules: &RuleTable, detail: Detail<'_>) -> O
                 detail,
                 names: true,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             },
         )
@@ -227,6 +229,7 @@ fn written(key: u8, digest: u8, kind: KeyKind) -> Written {
         view: None,
         stays: false,
         emitted: false,
+        templated_stream: false,
         operands: None,
         part: None,
         cold: None,
@@ -491,7 +494,8 @@ fn with_walk_std<R>(src: &str, std: &str, f: impl FnOnce(&mut crate::walk::Walk<
     slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let mut w = crate::walk::Walk::new(&input, &rules);
         f(&mut w)
     })
@@ -584,7 +588,12 @@ fn a_key_keeps_its_parents_cause() {
         |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             crate::digest(
                 &input,
                 &Options {
@@ -595,6 +604,7 @@ fn a_key_keeps_its_parents_cause() {
                     detail: Detail::All,
                     names: true,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: false,
                 },
             )
@@ -732,7 +742,8 @@ fn view_units_of(
         assert_eq!(ro.len(), read_only.len(), "every read-only file is a buffer");
         let pred = move |f: slip_kiln::kiln::source::FileId| ro.contains(&f);
         let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let options = Options {
             rules,
             read_only: crate::ReadOnly::new(&pred),
@@ -741,6 +752,7 @@ fn view_units_of(
             detail: Detail::None,
             names: false,
             rule_use: true,
+            reach_net: false,
             owned_lists: false,
         };
         crate::walk::run_with(&input, &options, |_, written, out| {

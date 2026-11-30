@@ -196,26 +196,29 @@ pub(crate) struct UnitLocals {
 
 impl UnitLocals {
     /// Resets all fields for reuse in `Walk::unit_pool` (WP-210).
+    /// The destructuring names every field, so one added to the struct
+    /// fails to compile here until its reset is written.
     pub(crate) fn clear_for_pool(&mut self) {
-        self.holder = None;
-        self.content = None;
-        if self.written.capacity() > 64 {
-            self.written = crate::walk::FastSet::default();
+        let UnitLocals { holder, content, written, next, scopes, generic, detached } = self;
+        *holder = None;
+        *content = None;
+        if written.capacity() > 64 {
+            *written = crate::walk::FastSet::default();
         } else {
-            self.written.clear();
+            written.clear();
         }
-        if self.next.capacity() > 64 {
-            self.next = crate::walk::FastMap::default();
+        if next.capacity() > 64 {
+            *next = crate::walk::FastMap::default();
         } else {
-            self.next.clear();
+            next.clear();
         }
-        if self.scopes.capacity() > 64 {
-            self.scopes = Vec::new();
+        if scopes.capacity() > 64 {
+            *scopes = Vec::new();
         } else {
-            self.scopes.clear();
+            scopes.clear();
         }
-        self.generic = 0;
-        self.detached = false;
+        *generic = 0;
+        *detached = false;
     }
 }
 
@@ -1463,6 +1466,9 @@ pub(crate) fn lambda_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
         .filter(|l| l.index() as usize <= w.ast.exprs.lambdas.len())
         .and_then(|l| w.ast.exprs.lambdas.get(l).call_op)
         .is_none_or(|op| w.ast.described_template(op).is_some());
+    if generic {
+        w.unit.has_templated_stream = true;
+    }
     w.unit.local.generic += u32::from(generic);
     write_decl(w, s, closure);
     w.unit.local.generic -= u32::from(generic);
@@ -1738,7 +1744,12 @@ mod tests {
                                 return None;
                             }
                             let path = |_| Vec::new();
-                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                            let input = Input {
+                                ast: p.ast,
+                                sm: p.sm,
+                                subject_path: &path,
+                                inclusions: Some(p.inclusions()),
+                            };
                             let rules = RuleTable::empty();
                             let options = Options {
                                 rules: &rules,
@@ -1748,6 +1759,7 @@ mod tests {
                                 detail: Detail::None,
                                 names: true,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             Some(crate::walk::run_with(&input, &options, |w, u, o| f(w, u, &o)))
@@ -2159,7 +2171,12 @@ mod tests {
                         |p| {
                             assert_eq!(p.errors, 0, "{}", p.diagnostics);
                             let path = |_| Vec::new();
-                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                            let input = Input {
+                                ast: p.ast,
+                                sm: p.sm,
+                                subject_path: &path,
+                                inclusions: Some(p.inclusions()),
+                            };
                             let rules = RuleTable::empty();
                             let options = Options {
                                 rules: &rules,
@@ -2169,6 +2186,7 @@ mod tests {
                                 detail: Detail::None,
                                 names: false,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             let normal = crate::walk::run_with(&input, &options, |_, u, _| {
@@ -2249,7 +2267,12 @@ mod tests {
                         |p| {
                             assert_eq!(p.errors, 0, "{}", p.diagnostics);
                             let path = |_| Vec::new();
-                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                            let input = Input {
+                                ast: p.ast,
+                                sm: p.sm,
+                                subject_path: &path,
+                                inclusions: Some(p.inclusions()),
+                            };
                             let rules = RuleTable::empty();
                             let options = Options {
                                 rules: &rules,
@@ -2259,6 +2282,7 @@ mod tests {
                                 detail: Detail::None,
                                 names: false,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             let normal = crate::walk::run_with(&input, &options, |_, u, _| {

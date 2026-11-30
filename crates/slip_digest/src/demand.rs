@@ -213,6 +213,7 @@ fn write_part(
     crate::own_spelling::write_unit_list(w, &mut stream);
     let relaxed = w.relax_finish(&stream);
     let emits = std::mem::take(&mut w.unit.emits);
+    let stream_generic = w.unit.has_templated_stream;
     // The part's stream ends before its operand unit's begins (an armed
     // stream module records one stream at a time, `trace.rs`).
     let finished = stream.finish(UNIT_TAG);
@@ -227,7 +228,7 @@ fn write_part(
         w.hashed(d).digest
     });
     let key = Key { kind, parent: Parent::Unit(owner.key), name, disc: disc_digest };
-    let key = w.rules.map(key);
+    let key = w.map_rule(key);
     let key_id = w.key_id(&key);
     // The cause the owner's key carries, which its parent passes on.
     let key_cause = match w.key(e) {
@@ -265,6 +266,7 @@ fn write_part(
         view: None,
         stays: false,
         emitted,
+        templated_stream: owner.templated_stream || stream_generic,
         operands: None,
         part: Some(Box::new(crate::units::WrittenPart {
             owner: owner.key,
@@ -308,7 +310,7 @@ pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
             name: Name::Parameter(i),
             disc: None,
         };
-        key = w.rules.map(k);
+        key = w.map_rule(k);
     }
     if let Some(r) = u.resolved() {
         let k = Key {
@@ -317,7 +319,7 @@ pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
             name: Name::Property(u64::from(r.property.number())),
             disc: r.disc.map(|n| disc_hashed(n).digest),
         };
-        key = w.rules.map(k);
+        key = w.map_rule(k);
     }
     // An operand unit is keyed under its parent (`operands::unit`).
     if u.operands.is_some() {
@@ -327,7 +329,7 @@ pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
             name: Name::Operands,
             disc: None,
         };
-        key = w.rules.map(k);
+        key = w.map_rule(k);
     }
     Some(key)
 }
@@ -1216,6 +1218,7 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         view: None,
         stays: false,
         emitted: false,
+        templated_stream: crate::own_spelling::templated_decl_chain(w, e),
         operands: None,
         part: None,
         cold: None,
@@ -1442,7 +1445,12 @@ mod tests {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = crate::Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let options = crate::Options {
                     rules: &rules,
                     read_only: crate::ReadOnly::NO_FILE,
@@ -1451,6 +1459,7 @@ mod tests {
                     detail: crate::Detail::All,
                     names: true,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: false,
                 };
                 let o = crate::digest(&input, &options);

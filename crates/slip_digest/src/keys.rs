@@ -390,7 +390,19 @@ impl Walk<'_> {
     /// (rule 1: the entity is owned, or `view` says so), else as it is.
     /// Every place that applies the rules to an entity's key calls this.
     pub(crate) fn map_key(&mut self, d: DeclId, view: Option<bool>, key: Key) -> Key {
-        if self.rule_applies(d, view) { self.rules.map(key) } else { key }
+        if self.rule_applies(d, view) {
+            self.map_rule(key)
+        } else {
+            // No test kills this note's removal (WP-180 fix round 4, SF-D4):
+            // every key that reaches it before the decision is, in the
+            // suites, also an entity's own key that `rule_use::unmapped`
+            // notes. That is not a proof (a namespace's dependency-view key
+            // can differ from its own key where an ancestor is mapped), so
+            // it stays: a redundant note costs nothing, a missing one drops
+            // the pending causes.
+            self.note_key(&key);
+            key
+        }
     }
 
     /// The bytes of the mapped key of `d`'s entity, which `canonical_decl`
@@ -500,7 +512,7 @@ impl Walk<'_> {
             }
             Some((TemplLinkKind::PartialSpecialization, _)) => {
                 if let Some((_, pi)) = ast.partial_spec_info(e) {
-                    let (template, params, args) = (pi.template, pi.params, pi.canonical);
+                    let (template, params, args) = (pi.template, pi.params, pi.args);
                     return self.spec_key(template, Some(params), args);
                 }
             }
@@ -654,7 +666,7 @@ impl Walk<'_> {
         if !self.rule_applies(e, view) {
             return Ok((followed, cause));
         }
-        match self.rules.map_traced(key.clone()) {
+        match self.map_rule_traced(key.clone()) {
             // A rule on the plain key that gives exactly the followed key
             // (parent, kind, name and discriminator: a rule keeps kind and
             // discriminator, so parent and name) says what the pattern says
@@ -671,7 +683,7 @@ impl Walk<'_> {
             // No rule on the plain key: a rule on the followed key alone is
             // a second step after the pattern's, which no source can carry
             // out apart from the pattern (WP-119 item 2).
-            (_, None) if self.rules.map_traced(followed.clone()).1.is_some() => {
+            (_, None) if self.map_rule_traced(followed.clone()).1.is_some() => {
                 Err(Some(RULE_ON_INSTANTIATED_MEMBER))
             }
             (_, None) => Ok((followed, cause)),
@@ -703,8 +715,7 @@ impl Walk<'_> {
         } else {
             KeyKind::Specialisation
         };
-        let canonical = self.ast.types.canonical_args(args);
-        self.write_args(&mut s, canonical);
+        self.write_args(&mut s, args);
         let h = s.finish(DISC_TAG);
         let h = self.hashed(h);
         cause = merge(cause, h.cause);
@@ -1533,6 +1544,11 @@ impl Walk<'_> {
                             ast.types.proto(q).map(slip_kiln::kiln::ast::types::FuncProto::ret)
                         });
                         self.write_type_opt(s, ret);
+                        for r in ast.redecls_of(p) {
+                            if let Some(wp) = written_func_proto(ast, r) {
+                                s.absorb(self.lost_sugar(wp.ret()));
+                            }
+                        }
                     }
                     None => {
                         s.indeterminate(Cause::Unaccounted("key/function-template"));
@@ -1742,6 +1758,25 @@ impl Walk<'_> {
         };
         let params = ast.types.params(&p).to_vec();
         self.write_types(s, &params);
+        for r in ast.redecls_of(f) {
+            if let Some(wp) = written_func_proto(ast, r) {
+                for &pt in ast.types.params(&wp) {
+                    s.absorb(self.lost_sugar(pt));
+                }
+            }
+            if let Some(fd) = ast.decls.function(r) {
+                for param in ast.lists.iter::<DeclId>(fd.params) {
+                    if let Some(pt) = ast.decls.get(param).ty() {
+                        s.absorb(self.lost_sugar(pt));
+                    }
+                    if let Some(pd) = ast.decls.param(param)
+                        && let Some(orig) = pd.original_ty
+                    {
+                        s.absorb(self.lost_sugar(orig));
+                    }
+                }
+            }
+        }
         let fi = p.info();
         s.bool(fi.variadic());
         let q = fi.this_quals();
@@ -1758,6 +1793,26 @@ impl Walk<'_> {
             s.uv(1);
         }
     }
+}
+
+/// First written `FuncProto` of declaration `d` (desugaring outer sugar
+/// without jumping straight to `TypeContext::canonical`, WP-106).
+fn written_func_proto(
+    ast: &slip_kiln::kiln::ast::Ast,
+    d: DeclId,
+) -> Option<slip_kiln::kiln::ast::types::FuncProto> {
+    let mut cur = ast.decls.get(d).ty()?;
+    for _ in 0..256 {
+        if let Some(w) = ast.types.proto_of(cur.ty()) {
+            return Some(*w);
+        }
+        let next = ast.types.desugar_once(cur);
+        if next.ty() == cur.ty() {
+            break;
+        }
+        cur = next;
+    }
+    None
 }
 
 /// Collisions that the rules make among keys no unit has, or between such
@@ -1936,7 +1991,12 @@ mod tests {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = Walk::new(&input, &rules);
                 let (mut seen, mut names) = (BTreeSet::new(), BTreeSet::new());
                 for d in p.ast.decls.ids() {

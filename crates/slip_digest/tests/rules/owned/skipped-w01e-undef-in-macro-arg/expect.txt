@@ -1,0 +1,5 @@
+# WP-180 fix round 4, SF-D1 variant: an influenced #undef in a macro argument (a directive at its own
+# file location, placed after the #ifdef): refused.
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

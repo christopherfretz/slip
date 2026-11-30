@@ -449,6 +449,7 @@ impl Spaces {
         // Compute states parents-first (`order`).
         let mut states: HashMap<Digest, State> = HashMap::with_capacity(spaces_count);
         let mut in_unlisted_scope: HashMap<Digest, bool> = HashMap::with_capacity(spaces_count);
+        let mut in_produced_scope: HashMap<Digest, bool> = HashMap::with_capacity(spaces_count);
         let mut whole_ancestor: HashMap<Digest, Digest> = HashMap::new();
         let mut whole_descendant_spaces: HashMap<Digest, u64> = HashMap::new();
         let mut unlisted_root: HashMap<Digest, Digest> = HashMap::new();
@@ -456,21 +457,66 @@ impl Spaces {
 
         for &sid in &order {
             let info = &self.spaces[&sid];
-            let (parent_state, parent_unlisted_scope, parent_whole, parent_unlisted_root) =
-                match info.key.parent {
-                    Parent::Root => (None, false, None, None),
-                    Parent::Unit(pid) => (
-                        Some(states[&pid]),
-                        in_unlisted_scope[&pid],
-                        whole_ancestor.get(&pid).copied(),
-                        unlisted_root.get(&pid).copied(),
-                    ),
-                    _ => unreachable!(),
-                };
+            let (
+                parent_state,
+                parent_unlisted_scope,
+                parent_produced_scope,
+                parent_whole,
+                parent_unlisted_root,
+            ) = match info.key.parent {
+                Parent::Root => (None, false, false, None, None),
+                Parent::Unit(pid) => (
+                    Some(states[&pid]),
+                    in_unlisted_scope[&pid],
+                    in_produced_scope[&pid],
+                    whole_ancestor.get(&pid).copied(),
+                    unlisted_root.get(&pid).copied(),
+                ),
+                _ => unreachable!(),
+            };
             let scope_unlisted = parent_unlisted_scope || unlisted_set.contains(&sid);
-            in_unlisted_scope.insert(sid, scope_unlisted);
+            // A space whose own key a rule produces, and every descendant under
+            // it, is not listed — except a descendant that is itself a rule's
+            // target (`matched[&sid]` and not itself produced), as in an
+            // expanding move `relocate outer => outer :: inner` where `outer`
+            // is the source and `outer::inner` is the target.
+            let scope_produced = if produced.contains(&sid) {
+                true
+            } else if matched[&sid] {
+                false
+            } else {
+                parent_produced_scope
+            };
+            in_produced_scope.insert(sid, scope_produced);
 
             let parent_covered = matches!(parent_state, Some(State::Whole | State::Covered));
+
+            // WP-172 Stage 2 S1 (F4): refuse `unlisted` (or `members`) naming a
+            // hand-written whole `existing` space or any space beneath it.
+            if unlisted_set.contains(&sid) && (given_set.contains(&sid) || parent_covered) {
+                let whole_name =
+                    parent_whole.map_or_else(|| names[&sid].as_str(), |w| names[&w].as_str());
+                return Err(Error {
+                    list: info.list_id,
+                    space: Some(sid),
+                    message: format!(
+                        "space `{}` is `unlisted` under hand-written whole `existing` space `{whole_name}`",
+                        names[&sid]
+                    ),
+                });
+            }
+            if members_set.contains(&sid) && (given_set.contains(&sid) || parent_covered) {
+                let whole_name =
+                    parent_whole.map_or_else(|| names[&sid].as_str(), |w| names[&w].as_str());
+                return Err(Error {
+                    list: info.list_id,
+                    space: Some(sid),
+                    message: format!(
+                        "space `{}` is marked `members` under hand-written whole `existing` space `{whole_name}`",
+                        names[&sid]
+                    ),
+                });
+            }
 
             let w1_to_w6 = |check_w5_w6: bool| -> bool {
                 let w1 = info.key.name != Name::Anonymous && info.opened;
@@ -488,6 +534,10 @@ impl Spaces {
                 // Item 7: "a namespace an `existing` line lists whole is `whole`
                 // before the states are computed."
                 State::Whole
+            } else if scope_produced {
+                // WP-172 Stage 2 S2: a space whose own key a rule produces, and
+                // everything under it, is not listed.
+                State::Produced
             } else if !moved[&sid] {
                 State::Plain
             } else if scope_unlisted {
@@ -497,6 +547,11 @@ impl Spaces {
             } else {
                 State::Members
             };
+
+            // A hand-written `given` whole space resets any inherited `unlisted`
+            // scope from an ancestor so its own children are `Covered` by it
+            // (unless a child itself is directly named `unlisted`, caught above).
+            in_unlisted_scope.insert(sid, state != State::Whole && scope_unlisted);
 
             states.insert(sid, state);
             match state {
@@ -522,7 +577,7 @@ impl Spaces {
                     };
                     unlisted_root.insert(sid, root_u);
                 }
-                State::Plain | State::Members => {}
+                State::Plain | State::Produced | State::Members => {}
             }
         }
 
@@ -556,6 +611,7 @@ impl Spaces {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     Plain,
+    Produced,
     Unlisted,
     Covered,
     Whole,
@@ -682,7 +738,7 @@ impl Decided {
                 continue;
             };
             match state {
-                State::Plain => {}
+                State::Plain | State::Produced => {}
                 State::Whole | State::Covered => {
                     let w = self.whole_ancestor[&sid];
                     if !sp.wide.is_empty() {

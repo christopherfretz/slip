@@ -1,0 +1,6 @@
+added template <class...> void H<L<A, K>, L<A, K>>::f(type-parameter-1<type-parameter-0-0>...)
+added template <class...> void H<L<template-parameter-0-0...>, L<template-parameter-0-1...>>::f(template-parameter-0-1<type-parameter-1-0>...)
+changed H<L<A, K>, L<A, K>>
+changed H<L<template-parameter-0-0...>, L<template-parameter-0-1...>>
+removed template <class...> void H<L<A, K>, L<A, K>>::f(type-parameter-0<type-parameter-0-0>...)
+removed template <class...> void H<L<template-parameter-0-0...>, L<template-parameter-0-1...>>::f(template-parameter-0-0<type-parameter-1-0>...)
