@@ -3113,3 +3113,107 @@ int u() { return acme::g() + acme::sub::h() + modern::z() + acme::sub::y() + acm
         assert!(String::from_utf8_lossy(&v.stdout).contains("verdict not verified"));
     }
 }
+
+/// WP-180 re-check e SF-E3 (M2 end-to-end under real cause names): a real
+/// read-only skipped conditional group reading an owned macro marks the owned
+/// lists incomplete during `slip parse --owned` with the real counter
+/// `map.owned.cause.unsupported.ownership.skipped_group_reads_owned_macro=1`
+/// and `map.owned.incomplete=1`, and `slip declare` fails closed (exit 3)
+/// naming that real cause and writing nothing. Control without the owned
+/// `#define` succeeds (exit 0).
+#[test]
+fn wp180_sf_e3_m2_real_pending_cause_through_declare() {
+    let fx = Fixture::new("wp180_sf_e3_m2");
+    fx.write(
+        "src/a.cpp",
+        "#define DEP_NO_Y 1\n#include \"dep/dep.h\"\nnamespace legacy { int g() { return 2; } }\n",
+    );
+    fx.write(
+        "src/dep/dep.h",
+        "#ifndef DEP_NO_Y\nnamespace depns { int off(); }\n#endif\n\
+         namespace depns { void take(int); }\n",
+    );
+    let db = fx.db("cdb.json", &[("src/a.cpp", "clang++ -std=c++20 -c src/a.cpp")]);
+    let src = fx.path("src");
+    let dep = fx.path("src/dep");
+    let text = fx.write("decl.txt", "relocate legacy => :: acme\nenumerate\n");
+    let store = fx.path("store");
+    let parsed = fx.slip(&[
+        "parse", "--db", s(&db), "--store", s(&store), "--owned", s(&src), "--readonly", s(&dep),
+    ]);
+    assert_code(&parsed, 0, "parse");
+    let plan_id = parse_hex_line(&parsed.stdout, "plan ");
+    let st = Store::open(&store, Access::Shared).unwrap();
+    let plan = read_plan(&st, &plan_id);
+    let sh = Shard::from_bytes(
+        &st.read_shard(&plan_id, Phase::Map, 0, &plan.observers[0].id).unwrap().unwrap(),
+    )
+    .unwrap();
+    let counter_of = |name: &str| sh.counters.iter().find(|c| c.name == name).map(|c| c.value);
+    assert_eq!(
+        counter_of("map.owned.cause.unsupported.ownership.skipped_group_reads_owned_macro"),
+        Some(1),
+        "counters: {:?}",
+        sh.counters
+    );
+    assert_eq!(counter_of("map.owned.incomplete"), Some(1));
+
+    let out = fx.path("o.decl");
+    let rev = fx.path("o.rev");
+    let r = fx.slip(&[
+        "declare",
+        "--plan",
+        &plan_id.to_string(),
+        "--from",
+        s(&text),
+        "--out",
+        s(&out),
+        "--existing-list",
+        s(&rev),
+        "--owned",
+        s(&src),
+        "--readonly",
+        s(&dep),
+        "--store",
+        s(&store),
+    ]);
+    let err = String::from_utf8_lossy(&r.stderr);
+    assert_code(&r, 3, "declare must refuse incomplete owned lists");
+    assert!(
+        err.contains("incomplete owned lists")
+            && err.contains("unsupported.ownership.skipped_group_reads_owned_macro"),
+        "{err}"
+    );
+    assert!(!out.exists(), "DECL must not be written");
+    assert!(!rev.exists(), "review must not be written");
+
+    // Control: without the owned `#define`, the lists are complete and declare exits 0.
+    fx.write("src/a.cpp", "#include \"dep/dep.h\"\nnamespace legacy { int g() { return 2; } }\n");
+    let store2 = fx.path("store2");
+    let parsed = fx.slip(&[
+        "parse", "--db", s(&db), "--store", s(&store2), "--owned", s(&src), "--readonly", s(&dep),
+    ]);
+    assert_code(&parsed, 0, "parse control");
+    let plan_id = parse_hex_line(&parsed.stdout, "plan ");
+    let out2 = fx.path("o2.decl");
+    let rev2 = fx.path("o2.rev");
+    let r = fx.slip(&[
+        "declare",
+        "--plan",
+        &plan_id.to_string(),
+        "--from",
+        s(&text),
+        "--out",
+        s(&out2),
+        "--existing-list",
+        s(&rev2),
+        "--owned",
+        s(&src),
+        "--readonly",
+        s(&dep),
+        "--store",
+        s(&store2),
+    ]);
+    assert_code(&r, 0, "declare control");
+    assert!(out2.exists());
+}

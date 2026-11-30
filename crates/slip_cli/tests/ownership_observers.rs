@@ -2111,18 +2111,45 @@ fn wp180_fr4_variant_where_the_macro_is_defined() {
     let v = Fr4Variant { name: "fr4_cmdline", ro: RO_FILES, owned: BARE, observers: D };
     // `-D` is not an owned definition: named limit (iii) of §2.1
     // (`wp180_fr3_command_line_macros_are_a_named_limit`), not this class.
-    // No cause is pending, and the run is verified, in both orders.
+    // Option (c): no refusal, no section 44, run is verified, AND counter
+    // `verify.ownership.cmdline_skipped_groups` + per-site note are emitted.
     for reversed in [false, true] {
         let ran = run(v.shape(reversed));
         assert_eq!(ran.verdict, RunVerdict::Verified, "\n{}", ran.summary);
         assert!(!ran.summary.contains("[pending"), "\n{}", ran.summary);
+        assert!(
+            ran.text.contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
+            "{}",
+            ran.text
+        );
+        assert!(
+            ran.text.contains("note: cmdline skipped group at ")
+                && ran.text.contains("dep/dep.h:1:1 (DEP_NO_Y) in 1 observer(s)"),
+            "{}",
+            ran.text
+        );
+        let cs = ran
+            .json
+            .get("agreement")
+            .and_then(|a| a.get("cmdline_skipped"))
+            .expect("agreement.cmdline_skipped");
+        assert_eq!(cs.get("groups").and_then(Value::as_u64), Some(1));
+        assert_eq!(cs.get("sites").and_then(Value::as_u64), Some(1));
+        assert_eq!(
+            ran.json
+                .get("ownership")
+                .and_then(|o| o.get("counters"))
+                .and_then(|c| c.get("verify.ownership.cmdline_skipped_groups"))
+                .and_then(Value::as_u64),
+            Some(1)
+        );
     }
     let v = Fr4Variant { name: "fr4_ownhdr", ro: RO_FILES, owned: HDR, observers: U0_U2 };
     v.check(&[FR4_U0, &fr4_pending_line("u2.cpp", at)], 1, at);
 }
 
 /// The empty table (no files, `spec/verify.md` §2.3): no walk counts, no
-/// section 44, and the identity run verified as before.
+/// section 44, no section 45, and the identity run verified as before.
 #[test]
 fn wp180_fr4_variant_empty_table() {
     let pre: &'static [(&str, &str)] = &[
@@ -2141,4 +2168,302 @@ fn wp180_fr4_variant_empty_table() {
     let ran = run(shape);
     assert_eq!(ran.summary, "u2.cpp: Verified\nrun: Verified stale 0 unused 0\n");
     assert!(!ran.text.contains("ownership pending"), "{}", ran.text);
+    assert!(!ran.text.contains("cmdline"), "{}", ran.text);
+}
+
+/// WP-180 re-check e SF-E1: an observer whose pre-image map shard is missing
+/// (verdict `Unverifiable`, "pre-image: no map shard") STILL carries section 44
+/// (`ownership_pending`) on its post shard, and folding it into `Report`
+/// reports the `ownership pending` line and makes the run `NotVerified`
+/// (never merely `Incomplete`). Kills mutant `M5_only_det`.
+#[test]
+fn wp180_sf_e1_unverifiable_witness_still_carries_section_44() {
+    let shape = wp180_fr4_witness("sf_e1_unv", X1C_DEP, X1C_U2, U0_U2);
+    let tree = Tree::new(shape.name, shape.pre, shape.post);
+    let declared = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![]).unwrap();
+    let files = Some(tree.files(shape.readonly));
+    let declared = declared.with_files(files);
+    let params = tree.params(declared.clone());
+    let o0 = tree.observer_of("u0.cpp", &[]);
+    let o2 = tree.observer_of("u2.cpp", &[]);
+    // u0 is mapped and verified; u2 has NO map shard -> Unverifiable.
+    let m0 = tree.map(&o0);
+    let v0 = tree.verify_with(&o0, &params);
+    let v2 = tree.verify_with(&o2, &params);
+    assert_eq!(
+        v2.verdict.as_ref().map(|x| x.kind),
+        Some(slip_model::verdict::VerdictKind::Unverifiable)
+    );
+    let pending = v2.ownership_pending.as_ref().expect("unverifiable shard still carries s44");
+    assert!(pending.causes.iter().any(|c| c.contains(PENDING)), "{pending:?}");
+
+    let header = Header {
+        plan: Digest([7; 32]),
+        round: 1,
+        declared: content_id(&declared.to_bytes()).unwrap(),
+        rules: declared.rules_id(),
+        image: vec![(bytes(&tree.subject), bytes(&tree.post))],
+        limit: 64,
+        locate: 64,
+        plan_observers: 2,
+        run: Vec::new(),
+    };
+    let mut report = Report::new(header, &declared);
+    let mut folder = OwnershipFolder::new(&tree.store);
+    let m0_id = content_id(&m0.to_bytes()).unwrap();
+    folder
+        .add_observer(
+            &mut report,
+            0,
+            &o0.id,
+            &o0.main.path,
+            Some(&v0),
+            Some(MapShard::Read { status: m0.outcome.status, id: m0_id }),
+        )
+        .unwrap();
+    folder.add_observer(&mut report, 1, &o2.id, &o2.main.path, Some(&v2), None).unwrap();
+    let _ = folder.finish(&mut report, 64, &|_| Vec::new()).unwrap();
+    assert_eq!(report.verdict(), RunVerdict::NotVerified);
+    let text = report.to_text();
+    assert!(
+        text.contains("ownership pending")
+            && text.contains(PENDING)
+            && text.contains("dep/dep.h:1:1"),
+        "{text}"
+    );
+    let pending_json = report
+        .to_json()
+        .get("agreement")
+        .and_then(|a| a.get("ownership_pending"))
+        .and_then(Value::as_array)
+        .expect("agreement.ownership_pending")
+        .len();
+    assert_eq!(pending_json, 1);
+}
+
+/// WP-180 re-check e SF-E2: the other dropped cause,
+/// `ownership/skipped-group-in-tainted-file`, is carried in section 44 when no
+/// rule matches a key of `u2` (tainted owned `own/x.h` included first, then
+/// skipped via read-only `dep/dep.h`). Kills mutant `M5_tainted_only`.
+#[test]
+fn wp180_sf_e2_tainted_skipped_group_dropped_and_carried() {
+    const X: &str = "#pragma once\n#if DEP_WANTS_Y\n#include \"user_types.h\"\n\
+                     namespace depns { void consume(old::UserData*); }\n#endif\n\
+                     namespace cfgns { int z(); }\n";
+    const DEP: &str =
+        "#define DEP_WANTS_Y 1\n#include \"../own/x.h\"\nnamespace depns { void other(int); }\n";
+    const U2: &str =
+        "#include \"own/x.h\"\n#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n";
+    const TAINTED: &str = "unsupported ownership/skipped-group-in-tainted-file";
+
+    for obs in [U0_U2, U2_U0] {
+        let mut shape = wp180_fr4_witness("sf_e2_taint2", DEP, U2, obs);
+        let mut pre = shape.pre.to_vec();
+        pre.push(("own/x.h", X));
+        shape.pre = Box::leak(pre.into_boxed_slice());
+        let mut post = shape.post.to_vec();
+        post.push(("own/x.h", X));
+        shape.post = Box::leak(post.into_boxed_slice());
+        let ran = run(shape);
+        assert_eq!(ran.verdict, RunVerdict::NotVerified, "\n{}", ran.summary);
+        assert!(
+            ran.summary.contains(&format!("u2.cpp: Verified [pending {TAINTED} own/x.h:2:1]")),
+            "\n{}",
+            ran.summary
+        );
+        assert!(
+            ran.text.contains("ownership pending")
+                && ran.text.contains(TAINTED)
+                && ran.text.contains("own/x.h:2:1"),
+            "{}",
+            ran.text
+        );
+        let pending = ran
+            .json
+            .get("agreement")
+            .and_then(|a| a.get("ownership_pending"))
+            .and_then(Value::as_array)
+            .expect("agreement.ownership_pending");
+        assert_eq!(pending.len(), 1);
+    }
+}
+
+/// WP-180 limit (iii) option (c): `x1c_D` (`-DDEP_NO_Y=1`, `-DDEP_NO_Y`,
+/// `-UDEP_WANT_Y`, `-DDEP_WANT_Y=1 -UDEP_WANT_Y`, both orders), `-include`
+/// owned control (refused), mixed `-D` + owned `#define` (refused AND counted),
+/// multi-TU aggregation & order-independence, and absence when no cmdline
+/// read-only skipped group occurs.
+#[test]
+fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
+    const BARE: &str = "#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n";
+    const DEP_IFDEF: &str = "#ifdef DEP_WANT_Y\n#include \"../own/user_types.h\"\n\
+                             namespace depns { void consume(old::UserData*); }\n#endif\n\
+                             namespace depns { void other(int); }\n";
+
+    // 1. x1c_D with `-DDEP_NO_Y=1` and `-DDEP_NO_Y` (both orders): Verified + counter 1 + note.
+    for (tag, dep, flags, macro_name) in [
+        ("D_eq1", X1C_DEP, &["-DDEP_NO_Y=1"][..], "DEP_NO_Y"),
+        ("D_empty", X1C_DEP, &["-DDEP_NO_Y"][..], "DEP_NO_Y"),
+        ("U_only", DEP_IFDEF, &["-UDEP_WANT_Y"][..], "DEP_WANT_Y"),
+        ("D_then_U", DEP_IFDEF, &["-DDEP_WANT_Y=1", "-UDEP_WANT_Y"][..], "DEP_WANT_Y"),
+    ] {
+        for rev in [false, true] {
+            let obs: Vec<(&str, &[&str])> = if rev {
+                vec![("u2.cpp", flags), ("u0.cpp", &[])]
+            } else {
+                vec![("u0.cpp", &[]), ("u2.cpp", flags)]
+            };
+            let shape =
+                wp180_fr4_witness("iii_x1c", dep, BARE, Box::leak(obs.into_boxed_slice()));
+            let ran = run(shape);
+            assert_eq!(ran.verdict, RunVerdict::Verified, "{tag} rev={rev}:\n{}", ran.summary);
+            assert!(!ran.summary.contains("[pending"), "{tag} rev={rev}:\n{}", ran.summary);
+            assert!(
+                ran.text.contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
+                "{tag} rev={rev}:\n{}",
+                ran.text
+            );
+            assert!(
+                ran.text.contains(&format!("dep/dep.h:1:1 ({macro_name}) in 1 observer(s)")),
+                "{tag} rev={rev}:\n{}",
+                ran.text
+            );
+            assert_eq!(
+                ran.json
+                    .get("ownership")
+                    .and_then(|o| o.get("counters"))
+                    .and_then(|c| c.get("verify.ownership.cmdline_skipped_groups"))
+                    .and_then(Value::as_u64),
+                Some(1),
+                "{tag} rev={rev}"
+            );
+        }
+    }
+
+    // 2. Verify shard carries exact counter `verify.ownership.cmdline_skipped_groups = 1`
+    // and section 45, while clean u0 shard carries NEITHER!
+    let shape = wp180_fr4_witness("iii_shard", X1C_DEP, BARE, &[("u0.cpp", &[]), ("u2.cpp", &["-DDEP_NO_Y=1"])]);
+    let tree = Tree::new(shape.name, shape.pre, shape.post);
+    let declared = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(tree.files(shape.readonly)));
+    let params = tree.params(declared);
+    let o0 = tree.observer_of("u0.cpp", &[]);
+    let o2 = tree.observer_of("u2.cpp", &["-DDEP_NO_Y=1"]);
+    let _ = tree.map(&o0);
+    let _ = tree.map(&o2);
+    let v0 = tree.verify_with(&o0, &params);
+    let v2 = tree.verify_with(&o2, &params);
+    assert!(
+        v0.counters.iter().all(|c| c.name != "verify.ownership.cmdline_skipped_groups"),
+        "u0 must not emit cmdline counter: {:?}",
+        v0.counters
+    );
+    assert!(v0.cmdline_skipped.is_none());
+    assert_eq!(
+        v2.counters
+            .iter()
+            .find(|c| c.name == "verify.ownership.cmdline_skipped_groups")
+            .map(|c| c.value),
+        Some(1)
+    );
+    let s45 = v2.cmdline_skipped.as_ref().expect("u2 section 45");
+    assert_eq!(s45.len(), 1);
+    assert_eq!((s45[0].line, s45[0].column, s45[0].count), (1, 1, 1));
+    assert_eq!(s45[0].macros, vec!["DEP_NO_Y"]);
+
+    // 3. `-include own/cfg.h` (forced include of an owned header): REFUSED (section 44), NOT cmdline!
+    let mut shape_inc = wp180_fr4_witness(
+        "iii_inc_own",
+        X1C_DEP,
+        BARE,
+        &[("u0.cpp", &[]), ("u2.cpp", &["-include", "own/cfg.h"])],
+    );
+    let mut pre = shape_inc.pre.to_vec();
+    pre.push(("own/cfg.h", "#define DEP_NO_Y 1\n"));
+    shape_inc.pre = Box::leak(pre.into_boxed_slice());
+    let mut post = shape_inc.post.to_vec();
+    post.push(("own/cfg.h", "#define DEP_NO_Y 1\n"));
+    shape_inc.post = Box::leak(post.into_boxed_slice());
+    let ran_inc = run(shape_inc);
+    assert_eq!(ran_inc.verdict, RunVerdict::NotVerified);
+    assert!(!ran_inc.text.contains("cmdline"), "{}", ran_inc.text);
+
+    // 4. Mixed: u2 uses `-DDEP_NO_Y=1` (counted+noted), u3 uses `#define DEP_NO_Y 1` (refused).
+    let mut shape_mix = wp180_fr4_witness(
+        "iii_mixed",
+        X1C_DEP,
+        BARE,
+        &[("u0.cpp", &[]), ("u2.cpp", &["-DDEP_NO_Y=1"]), ("u3.cpp", &[])],
+    );
+    let mut pre = shape_mix.pre.to_vec();
+    pre.push(("u3.cpp", X1C_U2));
+    shape_mix.pre = Box::leak(pre.into_boxed_slice());
+    let mut post = shape_mix.post.to_vec();
+    post.push(("u3.cpp", X1C_U2));
+    shape_mix.post = Box::leak(post.into_boxed_slice());
+    let ran_mix = run(shape_mix);
+    assert_eq!(ran_mix.verdict, RunVerdict::NotVerified);
+    assert!(ran_mix.text.contains("ownership pending"), "{}", ran_mix.text);
+    assert!(
+        ran_mix.text.contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
+        "{}",
+        ran_mix.text
+    );
+
+    // 5. Multi-TU (u2 and u3 both use `-DDEP_NO_Y=1`): summed groups == 2, 1 site, 2 observers,
+    // `first` = least plan position (u2.cpp when [u0, u2, u3], u3.cpp when [u3, u2, u0]).
+    let mut shape_multi = wp180_fr4_witness(
+        "iii_multi",
+        X1C_DEP,
+        BARE,
+        &[("u0.cpp", &[]), ("u2.cpp", &["-DDEP_NO_Y=1"]), ("u3.cpp", &["-DDEP_NO_Y=1"])],
+    );
+    let mut pre = shape_multi.pre.to_vec();
+    pre.push(("u3.cpp", BARE));
+    shape_multi.pre = Box::leak(pre.into_boxed_slice());
+    let mut post = shape_multi.post.to_vec();
+    post.push(("u3.cpp", BARE));
+    shape_multi.post = Box::leak(post.into_boxed_slice());
+    let ran_multi = run(shape_multi);
+    assert_eq!(ran_multi.verdict, RunVerdict::Verified);
+    assert!(
+        ran_multi
+            .text
+            .contains("note: verify.ownership.cmdline_skipped_groups 2 across 1 site(s)"),
+        "{}",
+        ran_multi.text
+    );
+    assert!(
+        ran_multi.text.contains("dep/dep.h:1:1 (DEP_NO_Y) in 2 observer(s)")
+            && ran_multi.text.contains("u2.cpp)"),
+        "{}",
+        ran_multi.text
+    );
+    assert_eq!(
+        ran_multi
+            .json
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|c| c.get("verify.ownership.cmdline_skipped_groups"))
+            .and_then(Value::as_u64),
+        Some(2)
+    );
+
+    // 6. Clean control (no cmdline read-only skipped groups): counter & notes completely absent!
+    const CLEAN_DEP: &str = "namespace depns { void other(int); }\n";
+    let shape_clean =
+        wp180_fr4_witness("iii_clean", CLEAN_DEP, BARE, &[("u0.cpp", &[]), ("u2.cpp", &[])]);
+    let ran_clean = run(shape_clean);
+    assert_eq!(ran_clean.verdict, RunVerdict::Verified);
+    assert!(!ran_clean.text.contains("cmdline"), "{}", ran_clean.text);
+    assert!(ran_clean.json.get("agreement").and_then(|a| a.get("cmdline_skipped")).is_none());
+    assert!(
+        ran_clean
+            .json
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|c| c.get("verify.ownership.cmdline_skipped_groups"))
+            .is_none()
+    );
 }

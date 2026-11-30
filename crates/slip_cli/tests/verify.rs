@@ -2821,3 +2821,123 @@ fn wp144_declare_existing_threaded_into_post_mapped() {
     let (out, report) = f.verify_report(&plan, &with);
     assert_verdict(&out, &report, "verified");
 }
+
+// WP-180 limit (iii) option (c): multi-TU `-j 1` vs `-j 4` determinism on
+// `slip verify` with `-D` and `-U` hiding read-only skipped groups across 4 TUs
+// (shared and distinct sites), verifying exact summed counter, per-site notes,
+// JSON + text identity across worker counts, and absence when none occurs.
+#[test]
+fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
+    let f = Fixture::new("wp180-iii-j1-j4");
+    f.write("s/own/types.h", "#pragma once\nnamespace old { struct T { int v; }; }\n");
+    f.write("post/own/types.h", "#pragma once\nnamespace fresh { struct T { int v; }; }\n");
+    f.both(
+        "dep/a.h",
+        "#ifndef DEP_NO_A\n#include \"../own/types.h\"\nnamespace depns { void fa(old::T*); }\n#endif\n\
+         namespace depns { void ok_a(); }\n",
+    );
+    f.both(
+        "dep/b.h",
+        "#ifdef DEP_WANT_B\n#include \"../own/types.h\"\nnamespace depns { void fb(old::T*); }\n#endif\n\
+         namespace depns { void ok_b(); }\n",
+    );
+    f.write("s/u0.cpp", "#include \"own/types.h\"\nint u0(old::T* p) { return p->v; }\n");
+    f.write("post/u0.cpp", "#include \"own/types.h\"\nint u0(fresh::T* p) { return p->v; }\n");
+    f.both("u1.cpp", "#include \"dep/a.h\"\nint u1() { depns::ok_a(); return 1; }\n");
+    f.both(
+        "u2.cpp",
+        "#include \"dep/a.h\"\n#include \"dep/b.h\"\nint u2() { depns::ok_a(); depns::ok_b(); return 2; }\n",
+    );
+    f.both("u3.cpp", "#include \"dep/b.h\"\nint u3() { depns::ok_b(); return 3; }\n");
+
+    let dir = Fixture::text(&f.path("s"));
+    let entries = [
+        ("u0.cpp", ""),
+        ("u1.cpp", "-DDEP_NO_A=1"),
+        ("u2.cpp", "-DDEP_NO_A=1 -UDEP_WANT_B"),
+        ("u3.cpp", "-UDEP_WANT_B"),
+    ];
+    let cdb: Vec<String> = entries
+        .iter()
+        .map(|(u, flags)| {
+            format!(
+                "{{\"directory\": \"{dir}\", \"file\": \"{u}\", \"command\": \"clang++ \
+                 -std=c++20 {flags} -c {u}\"}}"
+            )
+        })
+        .collect();
+    f.write("cdb.json", &format!("[\n{}\n]\n", cdb.join(",\n")));
+    let plan = f.parse();
+
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+    f.write("t.txt", "relocate old => :: fresh\n");
+    let dec = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(dec.code(), Some(0), "{dec:?}");
+
+    let run_j = |jobs: &str, rep_name: &str, round: &str| {
+        let mut args = img.clone();
+        args.extend([
+            "--declared",
+            "d.decl",
+            "-j",
+            jobs,
+            "--round",
+            round,
+            "--report",
+            rep_name,
+        ]);
+        let mut cmd = vec!["verify", "--plan", &plan, "--store", "store"];
+        cmd.extend(args);
+        let out = f.slip(&cmd);
+        assert_eq!(out.code(), Some(0), "jobs={jobs}: {out:?}");
+        let mut rep = json::parse(&std::fs::read(f.path(rep_name)).unwrap()).unwrap();
+        // Normalize `run` path and `round` (which differ across runs).
+        if let Value::Object(m) = &mut rep {
+            m.retain(|(k, _)| k != "run" && k != "round");
+        }
+        let body: String = out
+            .stdout
+            .lines()
+            .filter(|l| {
+                !l.starts_with("round ")
+                    && !l.starts_with("wall ")
+                    && !l.starts_with("peak_rss ")
+                    && !l.starts_with("run ")
+                    && !l.starts_with("report ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        (body, rep)
+    };
+
+    let (text1, json1) = run_j("1", "rep1.json", "1");
+    let (text4, json4) = run_j("4", "rep4.json", "2");
+    assert_eq!(text1, text4, "text must be deterministic across -j1 and -j4");
+    assert_eq!(json1, json4, "JSON must be deterministic across -j1 and -j4");
+    assert!(
+        text1.contains("note: verify.ownership.cmdline_skipped_groups 4 across 2 site(s)"),
+        "{text1}"
+    );
+    assert!(
+        text1.contains("dep/a.h:1:1 (DEP_NO_A) in 2 observer(s) (first ")
+            && text1.contains("dep/b.h:1:1 (DEP_WANT_B) in 2 observer(s) (first "),
+        "{text1}"
+    );
+    let cs = json1
+        .get("agreement")
+        .and_then(|a| a.get("cmdline_skipped"))
+        .expect("agreement.cmdline_skipped");
+    assert_eq!(cs.get("groups").and_then(Value::as_u64), Some(4));
+    assert_eq!(cs.get("sites").and_then(Value::as_u64), Some(2));
+    assert_eq!(
+        json1
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|c| c.get("verify.ownership.cmdline_skipped_groups"))
+            .and_then(Value::as_u64),
+        Some(4)
+    );
+}

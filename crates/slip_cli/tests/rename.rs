@@ -2169,3 +2169,264 @@ fn s2_1_rename_relative_to_through_symlink() {
     let patch = std::fs::read_to_string(p.path("out.patch")).unwrap();
     assert!(patch.starts_with("--- a.cpp\n+++ a.cpp\n"), "{patch}");
 }
+
+/// Helper for WP-180 re-check e (SF-E3, N-E2, WA-E1): `src/h.h` declares
+/// `int f(int);`, `src/a.cpp` defines it, read-only `src/dep/dep.h` includes
+/// `h.h` and calls `f(1)` inside `#ifndef DEP_NO_F`, and `src/b.cpp` sets
+/// `DEP_NO_F` either via `#define` in source (`b_define`) or via command-line
+/// flags (`b_flags`).
+fn wp180_rename_f_tree(name: &str, b_flags: &str, b_define: bool) -> Tree {
+    let t = Tree::new(name);
+    t.write("src/h.h", "#pragma once\nint f(int);\n");
+    t.write("src/a.cpp", "#include \"h.h\"\nint f(int x) { return x + 1; }\n");
+    t.write(
+        "src/dep/dep.h",
+        "#ifndef DEP_NO_F\n#include \"../h.h\"\ninline int dep_call() { return f(1); }\n#endif\n\
+         int dep_other();\n",
+    );
+    let def = if b_define { "#define DEP_NO_F 1\n" } else { "" };
+    t.write(
+        "src/b.cpp",
+        &format!("{def}#include \"dep/dep.h\"\nint g() {{ return dep_other(); }}\n"),
+    );
+    let dir = t.root.to_str().unwrap().to_owned();
+    let items: Vec<String> = ["src/a.cpp", "src/b.cpp"]
+        .iter()
+        .map(|u| {
+            let flags = if *u == "src/b.cpp" { b_flags } else { "" };
+            format!(
+                "{{\"directory\": \"{dir}\", \"file\": \"{u}\", \"command\": \"clang++ \
+                 -std=c++17 {flags} -c {u}\"}}"
+            )
+        })
+        .collect();
+    t.write("cdb.json", &format!("[\n{}\n]\n", items.join(",\n")));
+    t
+}
+
+/// WP-180 re-check e SF-E3 + N-E2: section 44 (`ownership_pending`) driven end
+/// to end through `slip rename --write` / `slip check` / `conclude::permits`.
+/// Prints `ownership pending: 1 observer(s)` BEFORE `state not_verified`, prints
+/// the `ownership pending ... dep/dep.h:1:1` detail line, refuses `--write` with
+/// stderr naming `ownership pending 1`, and leaves the tree untouched. Also
+/// verifies `slip apply --write` names a cause on stderr.
+#[test]
+fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
+    let t = wp180_rename_f_tree("wp180-sf-e3-pending", "", true);
+    let plan = t.plan("store");
+    let before = t.snapshot();
+    let out = rename(&t, &plan, &["--readonly", "src/dep", "--write"]);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert_eq!(last_state(&out), Some("not_verified"), "{out:?}");
+    // N-E2 tally line appears BEFORE `state not_verified`.
+    let tally_pos = out
+        .stdout
+        .find("ownership pending: 1 observer(s)\n")
+        .unwrap_or_else(|| panic!("missing ownership pending tally before state:\n{}", out.stdout));
+    let state_pos = out.stdout.find("state not_verified\n").unwrap();
+    assert!(tally_pos < state_pos, "tally must precede state:\n{}", out.stdout);
+    // Detail line after state names the cause and opener location.
+    assert!(
+        out.stdout.contains("ownership pending unsupported ownership/skipped-group-reads-owned-macro at ")
+            && out.stdout.contains("dep/dep.h:1:1"),
+        "{}",
+        out.stdout
+    );
+    // N-E2 stderr refusal names `ownership pending 1`.
+    assert!(
+        out.stderr.contains("its state `not_verified` (ownership pending 1) does not permit `--write`"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(t.snapshot(), before, "tree must not be written");
+
+    // `slip apply --write` on the stored result also names the cause on stderr.
+    let result_id = out.id("result");
+    let app = t.slip(&["apply", "--result", &result_id, "--write", "--store", "store"]);
+    assert_eq!(app.code(), Some(1), "{app:?}");
+    assert!(
+        app.stderr.contains("its state `not_verified` (ownership check) does not permit `--write`"),
+        "{}",
+        app.stderr
+    );
+    assert_eq!(t.snapshot(), before, "tree must still not be written");
+}
+
+/// WP-180 limit (iii) option (c) — WA-E1 (`rename_f` with `-DDEP_NO_F=1`):
+/// does NOT refuse (`state verified`, exit 0), records
+/// `verify.ownership.cmdline_skipped_groups` and per-site note naming
+/// `dep/dep.h:1:1 (DEP_NO_F)`, and emits neither counter nor note on a clean
+/// rename without cmdline-hidden read-only skipped groups.
+#[test]
+fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
+    let t = wp180_rename_f_tree("wp180-wa-e1-cmdline", "-DDEP_NO_F=1", false);
+    let plan = t.plan("store");
+    let rep = t.path("report.json");
+    let out = rename(
+        &t,
+        &plan,
+        &["--readonly", "src/dep", "--report", rep.to_str().unwrap()],
+    );
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+    assert!(!out.stdout.contains("ownership pending"), "{out:?}");
+    assert!(
+        out.stdout.contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("note: cmdline skipped group at ")
+            && out.stdout.contains("dep/dep.h:1:1 (DEP_NO_F) in 1 observer(s)"),
+        "{}",
+        out.stdout
+    );
+    let report = slip_model::json::parse(&std::fs::read(&rep).unwrap()).unwrap();
+    let cs = report
+        .get("agreement")
+        .and_then(|a| a.get("cmdline_skipped"))
+        .expect("agreement.cmdline_skipped");
+    assert_eq!(cs.get("groups").and_then(slip_model::json::Value::as_u64), Some(1));
+    assert_eq!(cs.get("sites").and_then(slip_model::json::Value::as_u64), Some(1));
+    assert_eq!(
+        report
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|c| c.get("verify.ownership.cmdline_skipped_groups"))
+            .and_then(slip_model::json::Value::as_u64),
+        Some(1)
+    );
+
+    // Control: clean rename with a read-only header that has no cmdline-skipped group.
+    let c = Tree::new("wp180-wa-e1-clean");
+    c.write("src/h.h", "#pragma once\nint f(int);\n");
+    c.write("src/a.cpp", "#include \"h.h\"\nint f(int x) { return x + 1; }\n");
+    c.write("src/dep/dep.h", "int dep_other();\n");
+    c.write("src/b.cpp", "#include \"dep/dep.h\"\nint g() { return dep_other(); }\n");
+    c.db(&["src/a.cpp", "src/b.cpp"]);
+    let cplan = c.plan("store");
+    let crep = c.path("report.json");
+    let cout = rename(
+        &c,
+        &cplan,
+        &["--readonly", "src/dep", "--report", crep.to_str().unwrap()],
+    );
+    assert_eq!(cout.code(), Some(0), "{cout:?}");
+    assert_eq!(last_state(&cout), Some("verified"), "{cout:?}");
+    assert!(!cout.stdout.contains("cmdline"), "{}", cout.stdout);
+    let creport = slip_model::json::parse(&std::fs::read(&crep).unwrap()).unwrap();
+    assert!(creport.get("agreement").and_then(|a| a.get("cmdline_skipped")).is_none());
+    assert!(
+        creport
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|x| x.get("verify.ownership.cmdline_skipped_groups"))
+            .is_none()
+    );
+}
+
+/// WP-180 re-check e N-E2: stderr refusal names its concrete cause across
+/// non-permitted states (`residue`, `partial selection`, and `not_verified`
+/// mismatch/not_parsed) for both `slip rename --write` and `slip apply --write`.
+#[test]
+fn wp180_ne2_refusal_names_cause_across_paths() {
+    // 1. Residue (`verified_with_residue` without `--allow-residue`).
+    let t = dependent_tree("ne2-residue");
+    let plan = t.plan("store");
+    let out = t.slip(&[
+        "rename", "--plan", &plan, "--from", "m::h", "--to", "k", "--owned", "src", "--store",
+        "store", "--dependent", "offer", "--write",
+    ]);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(
+        out.stderr.contains("its state `verified_with_residue` (residue ")
+            || out.stderr.contains("its state `not_verified` ("),
+        "{}",
+        out.stderr
+    );
+    // Dependent-leave produces `not_verified` with `not_parsed 1`.
+    let out_leave = rename_dependent(&t, &["--write"]);
+    assert_eq!(out_leave.code(), Some(1), "{out_leave:?}");
+    assert!(
+        out_leave.stderr.contains("its state `not_verified` (not_parsed 1) does not permit `--write`"),
+        "{}",
+        out_leave.stderr
+    );
+    let rid = out_leave.id("result");
+    let app = t.slip(&["apply", "--result", &rid, "--write", "--store", "store"]);
+    assert_eq!(app.code(), Some(1), "{app:?}");
+    assert!(
+        app.stderr.contains("its state `not_verified` (not_parsed 1) does not permit `--write`"),
+        "{}",
+        app.stderr
+    );
+
+    // 2. Partial selection (`--only a.cpp` leaves `b.cpp` as `not_compiled` residue too):
+    // without `--allow-residue` names both `residue 1, partial selection`; with
+    // `--allow-residue` names `partial selection` alone.
+    let p = Tree::three_files("ne2-partial");
+    let pplan = p.plan("store");
+    let pout = rename(&p, &pplan, &["--only", "a.cpp", "--write"]);
+    assert_eq!(pout.code(), Some(1), "{pout:?}");
+    assert!(
+        pout.stderr.contains(
+            "its state `verified_with_residue` (residue 1, partial selection) does not permit `--write`"
+        ),
+        "{}",
+        pout.stderr
+    );
+    let prid = pout.id("result");
+    let papp = p.slip(&[
+        "apply",
+        "--result",
+        &prid,
+        "--write",
+        "--allow-residue",
+        "--store",
+        "store",
+    ]);
+    assert_eq!(papp.code(), Some(1), "{papp:?}");
+    assert!(
+        papp.stderr.contains(
+            "its state `verified_with_residue` (partial selection) does not permit `--write`"
+        ),
+        "{}",
+        papp.stderr
+    );
+
+    // 3. `refused` (`edit set refused` — read-only code calls owned `f` without `-DDEP_NO_F`).
+    let m = wp180_rename_f_tree("ne2-refused", "", false);
+    let mplan = m.plan("store");
+    let mout = rename(&m, &mplan, &["--readonly", "src/dep", "--write"]);
+    assert_eq!(mout.code(), Some(1), "{mout:?}");
+    assert!(
+        mout.stderr.contains("its state `refused` (edit set refused) does not permit `--write`"),
+        "{}",
+        mout.stderr
+    );
+
+    // 4. `not_verified` from `stale 1` (checked edit set drops a.cpp's edits so a.cpp stays stale).
+    let s = Tree::three_files("ne2-stale");
+    let splan = s.plan("store");
+    let sren = rename(&s, &splan, &[]);
+    let mut set = edit_set(&s, "store", &sren.id("edits"));
+    let a = file_of(&set, &s, "src/a.cpp");
+    set.edits.retain(|e| e.file != a);
+    set.files.remove(a as usize);
+    for e in &mut set.edits {
+        if e.file > a {
+            e.file -= 1;
+        }
+    }
+    let chk = check_with(&s, &splan, &set, "stale.edts");
+    let srid = chk.id("result");
+    let sapp = s.slip(&["apply", "--result", &srid, "--write", "--store", "store"]);
+    assert_eq!(sapp.code(), Some(1), "{sapp:?}");
+    assert!(
+        sapp.stderr.contains("its state `not_verified` (")
+            && sapp.stderr.contains("stale 1")
+            && sapp.stderr.contains("does not permit `--write`"),
+        "{}",
+        sapp.stderr
+    );
+}
