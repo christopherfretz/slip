@@ -5641,12 +5641,17 @@ const FR10_DIRS: [&str; 2] = [
 /// ud-suffix). The whole literal takes an insertion after it, and clang
 /// compiles the image. Look-alikes that are no prefix (`Lx`, `l`, `U8`,
 /// `u8L`, `LL`) are an identifier and a literal, and a digit after a
-/// literal is no suffix: each takes an insertion between the two.
+/// literal is no suffix: each takes an insertion between the two. Fix
+/// round 11 (SF-k1) adds suffixes with no `_`: `"x"s`, `"x"sv`, `u8"a"s`,
+/// `R"(a)"s` and `'a'x`.
 #[test]
 fn fr10_prefixed_literals_and_ud_suffixes_are_one_token() {
     let path: &[u8] = b"/src/a.cc";
     let decls = "constexpr int operator\"\"_s(const char *, decltype(sizeof 0)) { return 1; }\n\
-                 constexpr int operator\"\"_c(char) { return 2; }\n";
+                 constexpr int operator\"\"_c(char) { return 2; }\n\
+                 constexpr int operator\"\"s(const char *, decltype(sizeof 0)) { return 3; }\n\
+                 constexpr int operator\"\"sv(const char *, decltype(sizeof 0)) { return 4; }\n\
+                 constexpr int operator\"\"s(const char8_t *, decltype(sizeof 0)) { return 5; }\n";
     for (k, (lit_, cut)) in [
         ("L\"x\"", 1),
         ("u\"x\"", 1),
@@ -5664,6 +5669,14 @@ fn fr10_prefixed_literals_and_ud_suffixes_are_one_token() {
         ("\"ab\"\\\n_s", 4),
         ("u8\"ab\"_s", 6),
         ("L'a'_c", 4),
+        // Fix round 11, SF-k1 (mutant MK1 joined only `_`, UCN and UTF-8
+        // suffixes): a suffix that starts with an ASCII letter.
+        ("\"x\"s", 3),
+        ("\"x\"sv", 3),
+        ("\"x\"sv", 4),
+        ("u8\"a\"s", 5),
+        ("R\"(a)\"s", 6),
+        ("'a'x", 3),
     ]
     .into_iter()
     .enumerate()
@@ -5681,12 +5694,16 @@ fn fr10_prefixed_literals_and_ud_suffixes_are_one_token() {
                 fr9_refused(&format!("{lit_:?}-{side}-{text}"), f, vec![], vec![ie], &FR9_CAUSES);
             }
         }
-        // `u8"ab"_s` and `L'a'_c` name no operator declared here.
-        if !matches!(lit_, "u8\"ab\"_s" | "L'a'_c") {
-            let ie = ins(hi, Side::After, 0, (lo, hi), lit("/*INS*/"));
-            let (img, _) = fr3_image(f, vec![], vec![ie], 0)
-                .unwrap_or_else(|e| panic!("{lit_:?} whole: {e:?}"));
-            fr3_clang(&format!("fr10-lit-{k}"), &[("a.cc", &img)], &["-std=c++20"]);
+        // `u8"ab"_s` and `L'a'_c` name no operator declared here. Clang
+        // reads `'a'x` as `'a'` and `x`, an error by default (a suffix with
+        // no `_` that is not a standard one, `reserved-user-defined-literal`):
+        // apply's one token only refuses more.
+        let ie = ins(hi, Side::After, 0, (lo, hi), lit("/*INS*/"));
+        let (img, _) =
+            fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{lit_:?} whole: {e:?}"));
+        if !matches!(lit_, "u8\"ab\"_s" | "L'a'_c" | "'a'x") {
+            let args = ["-std=c++20", "-Wno-user-defined-literals"];
+            fr3_clang(&format!("fr10-lit-{k}"), &[("a.cc", &img)], &args);
         }
     }
     let pre = "auto v = 1_\\u00e9;\n";
@@ -5823,6 +5840,22 @@ fn fr10_white_space_clang_skips() {
         let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{dir}: {e:?}"));
         fr3_clang(&format!("fr10-bom-dir-after-{k}"), &[("a.cc", &img)], &["-std=c++20"]);
     }
+    // Fix round 11, SF-k2 (mutant MK2 read Unicode white space as a token,
+    // the re-check's `k6-nbsp-dir-at3` and `k7-nbsp-dir-at-line-start`): a
+    // no-break space between the offset and a directive bound `before` is
+    // white space, in a BOM file at offset 3 and at a line start.
+    for (k, (lead, dir)) in
+        [(bom, "\u{a0}#define G 1\n"), ("int q;\n", "\u{a0}#define G 1\n")].into_iter().enumerate()
+    {
+        let pre = format!("{lead}{dir}int a = G;\n");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let at = lead.len() as u64;
+        let (h, dh) = (fr3_find(&pre, "#"), fr3_find(&pre, "\nint a"));
+        let ie = ins(at, Side::Before, 0, (h, dh), lit("int b;"));
+        let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{k}: {e:?}"));
+        assert_eq!(String::from_utf8_lossy(&img), format!("{lead}int b;\n{dir}int a = G;\n"));
+        fr3_clang(&format!("fr11-nbsp-dir-{k}"), &[("a.cc", &img)], &["-std=c++23"]);
+    }
 }
 
 /// Fix round 10, WA-j3 (the re-check's `q1-bcnul-*`): clang's
@@ -5909,5 +5942,272 @@ fn fr10_comment_before_a_hash_and_a_directive_only_kiln_sees() {
                 fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("control: {e:?}"));
             fr3_clang("fr10-narrow-control", &[("a.cc", &img)], &["-std=c++20"]);
         }
+    }
+}
+
+/// The three insertions of a fix round 11 directive probe around `op` on
+/// the directive's second line (` /* c⏎*/ + 1`): `/*INS*/` before and
+/// after `op`, and `int c = 3;` after the `1` that follows it.
+fn fr11_three(pre: &str, op: &str) -> [(&'static str, InsertEdit); 3] {
+    let o = fr3_find(pre, op);
+    let n = op.len() as u64;
+    [
+        ("before-op", ins(o, Side::Before, 0, (o, o + n), lit("/*INS*/"))),
+        ("after-op", ins(o + n, Side::After, 0, (o, o + n), lit("/*INS*/"))),
+        ("after-1", ins(o + n + 2, Side::After, 0, (o + n + 1, o + n + 2), lit("int c = 3;"))),
+    ]
+}
+
+/// Fix round 11, WA-k1 (the re-check's `k5-*`): `directive_end` read
+/// literals with its own logic, apart from `scan`'s readers. It read a raw
+/// string as an ordinary one that ends at the line's end, and the `'` of a
+/// digit separator as a quote, so it ended a directive at its first line
+/// where clang continues it: through a raw string over lines (`#define X
+/// R"(` … `)"`, text inserted inside it changed the string), or through a
+/// comment after `R"(a"b)"` or `1'000` (`/* c⏎*/ + 1` is part of the
+/// directive). It now reads each element with `scan`'s readers. Each
+/// shape is refused, for each raw prefix and delimiter (one of 16
+/// characters, a `"`, a `$`), a raw string with a ud-suffix, through a
+/// splice, holding `//`, `'` or `"`; digit separators in decimal, hex,
+/// binary, floating and hex floating pp-numbers, with a ud-suffix and
+/// through splices; prefixed character and string literals holding the
+/// other quote; ud-suffixes (`"a"_s`, `"a"sv`); and a raw string after a
+/// literal (`"a"R"(b'c)"`, two literals, not a literal and its suffix).
+/// The control without the separator stays refused. A `//` after a raw
+/// string, a `/*` inside one and a `//` after one holding a `"` end the
+/// directive at its first line: accepted, and clang compiles the images.
+#[test]
+fn fr11_directive_end_reads_literals_as_scan_does() {
+    let path: &[u8] = b"/src/a.cc";
+    let refused = |name: &str, pre: &str, ie: InsertEdit| {
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        fr9_refused(name, f, vec![], vec![ie], &FR10_DIRS);
+    };
+    for (m, open) in [("R", "R\"("), ("u8R", "u8R\"("), ("LR", "LR\"("), ("Rd", "R\"d(")] {
+        let close = if m == "Rd" { ")d\"" } else { ")\"" };
+        let pre = format!("#define X {open}\nint b = 2;\n{close}\nint a = 1;\n");
+        let two = fr3_find(&pre, "2;");
+        let ib = fr3_find(&pre, "int b");
+        refused(
+            &format!("k5-raw-{m}-after2"),
+            &pre,
+            ins(two + 1, Side::After, 0, (two, two + 1), lit("/*INS*/")),
+        );
+        refused(
+            &format!("k5-raw-{m}-aftersemi"),
+            &pre,
+            ins(two + 2, Side::After, 0, (two + 1, two + 2), lit("int c = 3;")),
+        );
+        refused(
+            &format!("k5-raw-{m}-beforeint"),
+            &pre,
+            ins(ib, Side::Before, 0, (ib, ib + 3), lit("int c = 3;")),
+        );
+    }
+    let pre = "#define X R\"(a\"b)\" /* c\n*/ + 1\nconstexpr const char* x = X;\nint a = 1;\n";
+    for (shape, ie) in &fr11_three(pre, "+")[..2] {
+        refused(&format!("k5-rawq-comment-{shape}"), pre, ie.clone());
+    }
+    for (m, d) in
+        [("define", "#define N 1'000"), ("if", "#if 1'000 > 2"), ("hex", "#define N 0x1'0")]
+    {
+        let pre = format!("{d} /* c\n*/ + 1\nconstexpr int n = 1;\n#if 1\n#endif\n");
+        let pre = if m == "if" {
+            pre.replace("+ 1\n", "+ 1\nconstexpr int k = 1;\n#endif\n")
+        } else {
+            pre
+        };
+        for (shape, ie) in fr11_three(&pre, "+") {
+            refused(&format!("k5-sep-{m}-{shape}"), &pre, ie);
+        }
+    }
+    let pre = "#define N 1000 /* c\n*/ + 1\nconstexpr int n = N;\n";
+    refused("k5-nosep-before-op", pre, fr11_three(pre, "+")[0].1.clone());
+    for body in [
+        "#define X uR\"(a)\"",
+        "#define X UR\"(a)\"",
+        "#define X R\"abcdefghijklmnop(a)abcdefghijklmnop\"",
+        "#define X R\"\"(a)\"\"",
+        "#define X R\"$(a)$\"",
+        "#define X R\"(a)\"_s",
+        "#define X R\\\n\"(a)\"",
+        "#define X R\"(a//b)\"",
+        "#define X R\"(a'b)\"",
+        "#define X R\"(a\"b)\" R\"(c'd)\"",
+        "#define N 0b1'0",
+        "#define N 1'0.5",
+        "#define N 1.5'0e+1'0",
+        "#define N .5'0",
+        "#define N 0x1'0.8p+1'0",
+        "#define N 1'0_km",
+        "#define N 1\\\n'0",
+        "#define N 1'\\\n0",
+        "#define C u8'a'",
+        "#define C L'\\''",
+        "#define C u'\"'",
+        "#define C U'\\\\'",
+        "#define C '\"'",
+        "#define C \"'\"",
+        "#define C L\"'\"",
+        "#define C x1'b'",
+        "#define S \"a\"_s",
+        "#define S 'a'_c",
+        "#define S \"a\"sv",
+        "#define S u8\"a\"_s",
+        "#define S \"a\"R\"(b'c)\"",
+    ] {
+        let pre = format!("{body} /* c\n*/ + 1\nint z = 0;\n");
+        for (shape, ie) in fr11_three(&pre, "+") {
+            refused(&format!("{body:?}-{shape}"), &pre, ie);
+        }
+    }
+    for (k, pre) in [
+        "#define X R\"(a)\" // c\nint b = 2;\n",
+        "#define X R\"(a/*b)\" + 1\nint b = 2;\n",
+        "#define X R\"(a\"b)\" // c\nint b = 2;\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let ib = fr3_find(pre, "int b");
+        let ie = ins(ib, Side::Before, 0, (ib, ib + 3), lit("int c = 3;"));
+        let (img, _) =
+            fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{pre:?}: {e:?}"));
+        fr3_clang(&format!("fr11-raw-control-{k}"), &[("a.cc", &img)], &["-std=c++20"]);
+    }
+}
+
+/// Fix round 11, variants of WA-k1 found by this round's own probes
+/// (`zz_r11_directive_bodies`). Clang reads two things in a directive
+/// differently from code, and `directive_end` takes the later end of
+/// each pair:
+///
+/// - A header name: after `#include`, `#include_next`, `#import` (`%:`
+///   too, and a comment before it), after `__has_include`,
+///   `__has_include_next` and `__has_embed` (or their `(`) in `#if`,
+///   after `#pragma GCC dependency`, and as either argument of `#pragma
+///   include_alias` (MS extensions), `<a'b.h>` is one token, so a `/*`
+///   after it opens a comment that continues the directive. Apply read
+///   the `'` as a character literal to the line's end, and accepted text
+///   on the second line, which clang reads as part of the directive
+///   (`#if __has_include(<a'c.h>) /* c⏎*/ || 1` is true for clang).
+/// - Digit separators exist in C++14 and later and C23 only: in C++11,
+///   `#define N 1'0 '` is `1` and the character literal `'0 '`, and a
+///   comment after it continues the directive.
+///
+/// Each is refused. Where clang reads `<` as a punctuator (in `#define`,
+/// as the second name of `#include`, in `#if 1 <`) or a `'` after an
+/// identifier as a literal, the directive ends at its first line, and
+/// the insertions on the second line are accepted. In a skipped group
+/// (`#if 0`) and in `#warning`, clang ends the directive at the first line
+/// too, but apply reads the header name or the comment, so it refuses
+/// (conservative).
+#[test]
+fn fr11_header_names_and_both_separator_readings() {
+    let path: &[u8] = b"/src/a.cc";
+    let tail = " /* c\n*/ + 1\nint z = 0;\n";
+    let tail_if = " /* c\n*/ || 1\n#define Y 1\n#endif\nint z = 0;\n";
+    for (body, tail, op) in [
+        ("#include <a'b.h>", tail, "+"),
+        ("#include <a\"b.h>", tail, "+"),
+        ("#include <a//b.h>", tail, "+"),
+        ("#include_next <a'b.h>", tail, "+"),
+        ("#import <a'b.h>", tail, "+"),
+        ("%:include <a'b.h>", tail, "+"),
+        ("#include /* x */ <a'b.h>", tail, "+"),
+        ("#pragma GCC dependency <a'b.h>", tail, "+"),
+        ("#pragma include_alias(<a'b.h>, <a'c.h>)", tail, "+"),
+        ("#pragma include_alias(<x.h>, <a'b.h>)", tail, "+"),
+        ("#define N 1'0 '", tail, "+"),
+        ("#if __has_include(<a'c.h>)", tail_if, "||"),
+        ("#if __has_include_next(<a'c.h>)", tail_if, "||"),
+        ("#if __has_embed(<a'c.h>)", tail_if, "||"),
+        ("#if 1'0 > 2", tail_if, "||"),
+        ("#if 0\n#include <a'b.h>", " /* c\n*/ + 1\n#endif\nint z = 0;\n", "+"),
+        ("#warning a", tail, "+"),
+    ] {
+        let pre = format!("{body}{tail}");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        for (shape, ie) in fr11_three(&pre, op) {
+            fr9_refused(&format!("{body:?}-{shape}"), f, vec![], vec![ie], &FR10_DIRS);
+        }
+    }
+    for body in [
+        "#define H <a'b.h>",
+        "#define H __has_include(<a'b.h>)",
+        "#define A x1'000",
+        "#include <a.h> <a'b.h>",
+        "#if 1 <a'b",
+    ] {
+        let pre = format!("{body}{tail}");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        for (shape, ie) in fr11_three(&pre, "+") {
+            fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{body:?}-{shape}: {e:?}"));
+        }
+    }
+}
+
+/// Fix round 11, variants of WA-k1 in `raw_string_end` (this round's
+/// `zz_r11_raw_lines`). A raw string's delimiter is at most 16 characters
+/// of `!` to `~` other than `(`, `)` and `\`, a `"` included, as clang
+/// reads it. With no `(` after it, clang reads one token from the
+/// delimiter to the next `"` (or the file's end), where apply read an
+/// ordinary string to the line's end. In a skipped group that token can
+/// cover a `#else` (`#if 0⏎R"a b⏎#else⏎// "`: no `#else` for clang), so
+/// text with a `"` inserted before that `#else` changes which group is
+/// kept. A delimiter of a byte clang rejects (`é`, a control character)
+/// ends at it too, so the `#else` after it is a directive, and an
+/// insertion before it is accepted (apply read a raw string to `)é"`).
+/// And a word that is a prefix right before a quote, after a literal,
+/// begins a new literal (`"a"R"(`), so the raw string continues over
+/// lines in code as in a directive. Each raw string over lines is refused,
+/// with each prefix and delimiter.
+#[test]
+fn fr11_raw_string_delimiters_as_clang_reads_them() {
+    let path: &[u8] = b"/src/a.cc";
+    for (open, close) in [
+        ("uR\"(", ")\""),
+        ("UR\"(", ")\""),
+        ("R\"abcdefghijklmnop(", ")abcdefghijklmnop\""),
+        ("R\"\"(", ")\"\""),
+        ("R\"~(", ")~\""),
+        ("R\"a b(", ")a b\""),
+        ("R\"abcdefghijklmnopq(", ")abcdefghijklmnopq\""),
+        ("R\"", "\""),
+    ] {
+        let pre = format!("#define X {open}\nint b = 2;\n{close}\nint a = 1;\n");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let two = fr3_find(&pre, "2;");
+        let ib = fr3_find(&pre, "int b");
+        for ie in [
+            ins(two + 1, Side::After, 0, (two, two + 1), lit("/*INS*/")),
+            ins(ib, Side::Before, 0, (ib, ib + 3), lit("int c = 3;")),
+        ] {
+            fr9_refused(&format!("{open:?}"), f, vec![], vec![ie], &FR10_DIRS);
+        }
+    }
+    for lead in ["\"a\"R", "'a'R", "\"a\"u8R"] {
+        let pre = format!("const char *s = {lead}\"(\nint b = 2;\n)\";\nint a = 1;\n");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let ib = fr3_find(&pre, "int b");
+        let ie = ins(ib, Side::Before, 0, (ib, ib + 3), lit("int c = 3;"));
+        fr9_refused(&format!("{lead:?}"), f, vec![], vec![ie], &[FR4_INSIDE]);
+    }
+    for d in ["a b", "abcdefghijklmnopq"] {
+        let pre = format!("#if 0\nR\"{d}\n#else\n// \"\n#define Y 1\n#endif\nint r = 0;\n");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let q = fr3_find(&pre, "R\"") + 1;
+        let e = fr3_find(&pre, "\n#else");
+        let ie = ins(e, Side::After, 0, (q, e), lit("/*\"*/"));
+        fr9_refused(&format!("{d:?}"), f, vec![], vec![ie], &[FR4_INSIDE]);
+    }
+    for (k, d) in ["\u{e9}", "\u{1}"].into_iter().enumerate() {
+        let pre = format!("#if 0\nR\"{d}(a\"\n#else\n#define Y 1\n#endif\n// ){d}\"\nint r = Y;\n");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let h = fr3_find(&pre, "#else");
+        let ie = ins(h, Side::Before, 0, (h, h + 5), lit("/*INS*/"));
+        let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{d:?}: {e:?}"));
+        fr3_clang(&format!("fr11-badraw-{k}"), &[("a.cc", &img)], &["-std=c++20"]);
     }
 }

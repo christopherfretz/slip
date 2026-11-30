@@ -661,6 +661,16 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   comment's closer (`*\`, NUL, `\n`, `/` closes it, as clang's
   `isEndOfBlockCommentWithEscapedNewLine` reads it); Kiln's does not, so
   a file holding a NUL is read under both readings too (fix round 10).
+  The narrow reading is Kiln's, not GCC's in every case: GCC also
+  splices `\`, NUL, newline (`#define X 1 \`, a NUL, then `+ 2` on the
+  next line is `1 + 2` to g++), which neither reading does. That needs
+  a NUL in a source file and is out of scope (fix round 11, SF-k3).
+  A raw string's delimiter is at most 16 characters of `!` to `~` other
+  than `(`, `)` and `\`, as clang reads it; with no `(` after it, clang
+  reads one token from the delimiter to the next `"` (or the file's
+  end), and so does apply. A word that is an encoding or raw prefix
+  right before a quote, after a literal, begins a new literal, not a
+  ud-suffix (`"a"R"(b)"` is two literals) (fix round 11).
   One cut inside a punctuator is allowed here: right
   after one of its leading `>`s, where Kiln splits a `>>`, `>=` or `>>=`
   that closes a template argument list into two tokens (apply does not
@@ -670,7 +680,19 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   directive is a logical line whose first token is `#`, `%:` or `??=`
   (trigraphs on), or an `import`, `export import`, `module` or
   `export module` line ([cpp.pre]). It ends before its line's line
-  ending, `\n` or `\r\n` alike. An `after` insertion bound to a
+  ending, `\n` or `\r\n` alike, and that end is found with the readers
+  used for the rest of the file: a line ending inside a comment, a
+  literal (raw strings with every prefix) or a token does not end it.
+  Two of clang's readings differ inside a directive, and apply takes the
+  later end of each pair: a header name (`<a'b.h>` is one token after
+  `#include`, `#include_next`, `#import`, `#embed`,
+  `#__include_macros`, `import` and `export import`, after
+  `__has_include`, `__has_include_next` and `__has_embed` or their `(`
+  in `#if` and `#elif`, after `#pragma GCC dependency`, and as either
+  argument of `#pragma include_alias`), or `<` as a punctuator; and a
+  pp-number with digit separators (C++14 and later, C23) or without
+  them, where `'` begins a character literal (fix round 11). A
+  later end than clang's only refuses more. An `after` insertion bound to a
   directive's last token (the closing `>` of an `#include <…>` wrapped
   as a unit, `docs/design/09-namespace-migration.md` §5.3) cannot have
   `at` at that line's end: the run would be written inside the
@@ -1571,7 +1593,9 @@ wide reading; §4.2); when the file holds a NUL, the wide reading also
 takes NULs in the white space of a block comment closer's splices. Apply does not know whether trigraphs are on, so it
 lexes the file under each splice reading twice, once reading `??/` and
 `??=` as trigraphs and once not; a failure under any reading refuses the
-set, §4.2's rule on directives included. An insertion travels with every copy whose range
+set, §4.2's rule on directives included. A directive's end is found
+with the same readers, header names and both digit-separator readings
+included (§4.2; fix round 11). An insertion travels with every copy whose range
 contains its bound token (unless a replace edit properly inside that copy
 strictly contains its offset, or a replace edit properly inside that copy
 covers the bound token and has a copy of its own within its range that

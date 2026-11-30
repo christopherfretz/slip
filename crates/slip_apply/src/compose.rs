@@ -1466,10 +1466,13 @@ impl Near<'_> {
 }
 
 /// How the lexer reads the bytes: with or without trigraphs, and as clang
-/// reads them (the wide reading) or as Kiln and GCC do (the narrow one).
+/// reads them (the wide reading) or as Kiln does (the narrow one).
 /// Apply does not know whether trigraphs are on, nor which compiler reads
 /// the image, so a check counts the finding of each reading it is made
-/// under.
+/// under. GCC reads neither way in one case: it also splices `\`, NUL,
+/// newline (`#define X 1 \<NUL>` then `+ 2` on the next line is `1 + 2`
+/// to g++), which neither reading does; that needs a NUL in a source
+/// file, and is out of scope (spec/edits.md §4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Reading {
     trigraphs: bool,
@@ -1477,7 +1480,7 @@ struct Reading {
     /// 9, WA-i1), and a NUL may lie in the white space of a splice between
     /// the `*` and the `/` that close a block comment (fix round 10,
     /// WA-j3: clang's `isEndOfBlockCommentWithEscapedNewLine`). Otherwise
-    /// the splice ends at the `\n`, as Kiln and GCC read it, and the `\r`
+    /// the splice ends at the `\n`, as Kiln reads it, and the `\r`
     /// is a line ending of its own; and a NUL there keeps the comment open.
     wide: bool,
 }
@@ -1886,11 +1889,37 @@ fn comment_close(bytes: &[u8], mut i: usize, rd: Reading) -> Option<usize> {
 /// none starts there. For clang, in C++11 and later, it is one token with
 /// the literal ([lex.ext]; fix round 10, WA-j1); in C, or where clang takes
 /// it for a macro, it is a token of its own, and the wider element only
-/// refuses more.
-fn ud_suffix_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
-    match logical(bytes, i, rd) {
-        Some((c, _)) if c.is_ascii_digit() => i,
-        _ => identifier(bytes, i, rd).0,
+/// refuses more. An encoding or raw prefix right before a quote is no
+/// suffix for clang but the start of the next literal (`"a"R"(…)"`, whose
+/// raw string may span lines): that literal is read, and kept in the one
+/// element (fix round 11).
+fn ud_suffix_end(bytes: &[u8], mut i: usize, rd: Reading) -> usize {
+    loop {
+        if logical(bytes, i, rd).is_some_and(|c| c.0.is_ascii_digit()) {
+            return i;
+        }
+        let (end, word, len) = identifier(bytes, i, rd);
+        match prefixed_literal_end(bytes, end, &word[..len.min(8)], rd) {
+            Some(lit_end) => i = lit_end,
+            None => return end,
+        }
+    }
+}
+
+/// The end, without its ud-suffix, of the literal that an identifier
+/// `word` ending at `end` begins as its prefix: a raw string after `R`,
+/// `uR`, `UR`, `LR` or `u8R` and a `"`; a string or character literal
+/// after `L`, `u`, `U` or `u8` and a quote (fix round 10, WA-j1); or
+/// `None`.
+fn prefixed_literal_end(bytes: &[u8], end: usize, word: &[u8], rd: Reading) -> Option<usize> {
+    match logical(bytes, end, rd) {
+        Some((b'"', after)) if matches!(word, b"R" | b"uR" | b"UR" | b"LR" | b"u8R") => {
+            Some(raw_string_end(bytes, after - 1))
+        }
+        Some((b'"' | b'\'', after)) if matches!(word, b"L" | b"u" | b"U" | b"u8") => {
+            Some(quoted_end(bytes, after - 1, rd))
+        }
+        _ => None,
     }
 }
 
@@ -1918,19 +1947,24 @@ fn quoted_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
 }
 
 /// The end of the raw string literal whose `"` is at `q`
-/// (`"delim( ... )delim"`), or `None` when no valid delimiter and `(`
-/// follow. Splices are not read inside a raw string.
-fn raw_string_end(bytes: &[u8], q: usize) -> Option<usize> {
+/// (`"delim( ... )delim"`), as clang's `LexRawStringLiteral` reads it: a
+/// delimiter of at most 16 of `isRawStringDelimBody`'s characters
+/// (printable ASCII but space, `(`, `)` and `\\`), then `(`; or else, as
+/// clang and Kiln recover, one bad token to the next `"` after the opening
+/// one (fix round 11). Splices are not read inside a raw string; an
+/// unclosed one runs to the end.
+fn raw_string_end(bytes: &[u8], q: usize) -> usize {
     let d0 = q + 1;
     let mut d = d0;
     while d < bytes.len()
         && d - d0 < 16
-        && !matches!(bytes[d], b'(' | b')' | b'\\' | b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c)
+        && matches!(bytes[d], 0x21..=0x7e)
+        && !matches!(bytes[d], b'(' | b')' | b'\\')
     {
         d += 1;
     }
     if bytes.get(d) != Some(&b'(') {
-        return None;
+        return bytes[d0..].iter().position(|&b| b == b'"').map_or(bytes.len(), |k| d0 + k + 1);
     }
     let delim = &bytes[d0..d];
     let mut j = d + 1;
@@ -1939,19 +1973,20 @@ fn raw_string_end(bytes: &[u8], q: usize) -> Option<usize> {
             && bytes[j + 1..].starts_with(delim)
             && bytes.get(j + 1 + delim.len()) == Some(&b'"')
         {
-            return Some(j + 2 + delim.len());
+            return j + 2 + delim.len();
         }
         j += 1;
     }
-    Some(bytes.len())
+    bytes.len()
 }
 
 /// The end of the pp-number starting at `i` (a digit, or `.` before one):
 /// digits, letters, `_`, `.`, `'` before a digit or letter (a digit
 /// separator, not a character literal), `e`, `E`, `p` or `P` with a sign,
 /// and universal character names, up to white space ([`other_space`]
-/// included), as clang's `LexNumericConstant` reads them.
-fn pp_number_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
+/// included), as clang's `LexNumericConstant` reads them. Without
+/// `separators` (C++11 and C before C23), `'` ends it.
+fn pp_number_end(bytes: &[u8], i: usize, rd: Reading, separators: bool) -> usize {
     let mut end = i + 1;
     while let Some((c, next)) = logical(bytes, end, rd) {
         if other_space(bytes, skip_splices(bytes, end, rd), rd) > 0 {
@@ -1965,6 +2000,7 @@ fn pp_number_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
         } else if ident_char(c) || c == b'.' {
             end = next;
         } else if c == b'\''
+            && separators
             && let Some((d, after)) = logical(bytes, next, rd)
             && (d.is_ascii_alphanumeric() || d == b'_')
         {
@@ -2047,9 +2083,94 @@ fn starts_directive(bytes: &[u8], i: usize, readings: &[Reading]) -> bool {
 
 /// The end of the directive starting at `i`: its line ending, `\n` or
 /// `\r\n` (one line ending, as `\n` is: fix round 6, SF-2), read through
-/// splices, comments and quotes. A lone `\r` is taken not to end it,
-/// which only widens it.
-fn directive_end(bytes: &[u8], mut i: usize, rd: Reading) -> usize {
+/// splices, comments and elements as [`scan`] reads them ([`element_end`]:
+/// a raw string may span lines, and `'` in a pp-number is no quote; fix
+/// round 11, WA-k1). A lone `\r` is taken not to end it, which only widens
+/// it. Two things clang reads one way or the other, by context or
+/// dialect, are read both ways and the wider end taken (a wider directive
+/// only refuses more): a header name (`<…>` where clang lexes one: after
+/// `include`, `include_next`, `import`, `embed` and `__include_macros`,
+/// after `__has_include`, `__has_include_next` and `__has_embed` or their
+/// `(` in `#if` and `#elif`, after `#pragma GCC dependency`, and in
+/// `#pragma include_alias(…, …)`; elsewhere, and in a skipped group, `<`
+/// is a punctuator), and digit separators (C++14 and C23; before, `'`
+/// after a digit is a quote).
+fn directive_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
+    let end = directive_end_as(bytes, i, rd, true, true);
+    // The readings differ only at a `'` or a `<`.
+    if !bytes[i..end].iter().any(|&b| b == b'\'' || b == b'<') {
+        return end;
+    }
+    [(true, false), (false, true), (false, false)]
+        .into_iter()
+        .map(|(headers, separators)| directive_end_as(bytes, i, rd, headers, separators))
+        .fold(end, usize::max)
+}
+
+/// A word of a directive that decides where clang lexes a header name
+/// ([`directive_end`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DirWord {
+    /// `include`, `include_next`, `import`, `embed`, `__include_macros`.
+    Include,
+    Export,
+    If,
+    Pragma,
+    Gcc,
+    Dependency,
+    IncludeAlias,
+    /// `__has_include`, `__has_include_next`, `__has_embed`.
+    Has,
+    LParen,
+    Comma,
+    Other,
+}
+
+impl DirWord {
+    fn of(bytes: &[u8], lo: usize, hi: usize, rd: Reading) -> DirWord {
+        let mut w = [0u8; 20];
+        let (mut n, mut j) = (0, lo);
+        while j < hi
+            && let Some((c, next)) = logical(bytes, j, rd)
+        {
+            if n == w.len() {
+                return DirWord::Other;
+            }
+            w[n] = c;
+            n += 1;
+            j = next;
+        }
+        match &w[..n] {
+            b"include" | b"include_next" | b"import" | b"embed" | b"__include_macros" => {
+                DirWord::Include
+            }
+            b"export" => DirWord::Export,
+            b"if" | b"elif" => DirWord::If,
+            b"pragma" => DirWord::Pragma,
+            b"GCC" => DirWord::Gcc,
+            b"dependency" => DirWord::Dependency,
+            b"include_alias" => DirWord::IncludeAlias,
+            b"__has_include" | b"__has_include_next" | b"__has_embed" => DirWord::Has,
+            b"(" => DirWord::LParen,
+            b"," => DirWord::Comma,
+            _ => DirWord::Other,
+        }
+    }
+}
+
+/// [`directive_end`] under one reading: with `headers`, a `<` where clang
+/// lexes a header name is one (to its `>` on the line; without one, a
+/// `<`); with `separators`, pp-numbers take digit separators.
+fn directive_end_as(
+    bytes: &[u8],
+    mut i: usize,
+    rd: Reading,
+    headers: bool,
+    separators: bool,
+) -> usize {
+    // The directive's first words, and the two tokens before `i`.
+    let mut words = [DirWord::Other; 5];
+    let (mut n, mut p1, mut p2) = (0usize, DirWord::Other, DirWord::Other);
     while i < bytes.len() {
         let sl = splice_len(bytes, i, rd);
         if sl > 0 {
@@ -2059,12 +2180,95 @@ fn directive_end(bytes: &[u8], mut i: usize, rd: Reading) -> usize {
         match bytes[i] {
             b'\n' => break,
             b'\r' if bytes.get(i + 1) == Some(&b'\n') => break,
-            b'/' => i = comment_at(bytes, i, rd).map_or(i + 1, |c| c.0),
-            b'"' | b'\'' => i = quoted_end(bytes, i, rd),
-            _ => i += 1,
+            b' ' | b'\t' | 0x0b | 0x0c | b'\r' => {
+                i += 1;
+                continue;
+            }
+            _ => {}
         }
+        let w = other_space(bytes, i, rd);
+        if w > 0 {
+            i += w;
+            continue;
+        }
+        if let Some((end, _)) = comment_at(bytes, i, rd) {
+            i = end;
+            continue;
+        }
+        let header = headers
+            && bytes[i] == b'<'
+            && match words {
+                // `import <…>`.
+                [DirWord::Include, ..] => n == 1,
+                // `# include <…>`, `export import <…>`.
+                [_, DirWord::Include, ..] => n == 2,
+                [_, DirWord::If, ..] => {
+                    p1 == DirWord::Has || p1 == DirWord::LParen && p2 == DirWord::Has
+                }
+                [_, DirWord::Pragma, DirWord::Gcc, DirWord::Dependency, ..] => n == 4,
+                [_, DirWord::Pragma, DirWord::IncludeAlias, DirWord::LParen, ..] => {
+                    n == 4 || n == 6 && p1 == DirWord::Comma
+                }
+                _ => false,
+            };
+        let end = match header.then(|| header_name_end(bytes, i, rd)).flatten() {
+            Some(end) => end,
+            None => element_end(bytes, i, rd, separators).1,
+        };
+        let word = DirWord::of(bytes, i, end, rd);
+        if n < words.len() {
+            words[n] = word;
+        }
+        (n, p2, p1) = (n + 1, p1, word);
+        i = end;
     }
     i
+}
+
+/// The end of the header name whose `<` is at `i`, read as clang's
+/// `LexAngledStringLiteral` reads it (through splices and, with
+/// `rd.trigraphs`, trigraphs; a `\\` takes the next character): after its
+/// `>`, or `None` when a line ending or the end comes first (then it is a
+/// `<`).
+fn header_name_end(bytes: &[u8], i: usize, rd: Reading) -> Option<usize> {
+    let mut j = i + 1;
+    loop {
+        let (c, next) = pchar(bytes, j, rd)?;
+        j = match c {
+            b'>' => return Some(next),
+            b'\n' | b'\r' => return None,
+            b'\\' => match pchar(bytes, next, rd)? {
+                (b'\n' | b'\r', _) => return None,
+                (_, after) => after,
+            },
+            _ => next,
+        };
+    }
+}
+
+/// The element that starts at `i` (a byte that is no white space, splice,
+/// line ending or comment opener) as [`scan`] reads it: its kind and end.
+/// An identifier, or a literal with its encoding or raw prefix and its
+/// ud-suffix; a pp-number (with digit separators when `separators`); a
+/// string or character literal with its ud-suffix; or a punctuator.
+fn element_end(bytes: &[u8], i: usize, rd: Reading, separators: bool) -> (Lex, usize) {
+    let b = bytes[i];
+    if ident_start(b) || ucn_end(bytes, i, rd).is_some() {
+        let (end, word, len) = identifier(bytes, i, rd);
+        return match prefixed_literal_end(bytes, end, &word[..len.min(8)], rd) {
+            Some(lit_end) => (Lex::Literal, ud_suffix_end(bytes, lit_end, rd)),
+            None => (Lex::Token, end),
+        };
+    }
+    if b.is_ascii_digit()
+        || (b == b'.' && logical(bytes, i + 1, rd).is_some_and(|c| c.0.is_ascii_digit()))
+    {
+        return (Lex::Token, pp_number_end(bytes, i, rd, separators));
+    }
+    if b == b'"' || b == b'\'' {
+        return (Lex::Literal, ud_suffix_end(bytes, quoted_end(bytes, i, rd), rd));
+    }
+    (Lex::Token, punctuator_end(bytes, i, rd))
 }
 
 /// Scans `bytes` as C/C++ under one [`Reading`]: every preprocessing
@@ -2128,47 +2332,11 @@ fn scan(bytes: &[u8], rd: Reading, keep: &[(u64, u64)], buffer: bool) -> Lexed {
             continue;
         }
         at_bol = false;
-        if ident_start(b) || ucn_end(bytes, i, rd).is_some() {
-            let (end, word, len) = identifier(bytes, i, rd);
-            let word = &word[..len.min(8)];
-            // A raw string literal, and a string or character literal
-            // after an encoding prefix, are one literal with the prefix
-            // and any ud-suffix (fix round 10, WA-j1).
-            let lit_end = match logical(bytes, end, rd) {
-                Some((b'"', after)) if matches!(word, b"R" | b"uR" | b"UR" | b"LR" | b"u8R") => {
-                    raw_string_end(bytes, after - 1)
-                }
-                Some((b'"' | b'\'', after)) if matches!(word, b"L" | b"u" | b"U" | b"u8") => {
-                    Some(quoted_end(bytes, after - 1, rd))
-                }
-                _ => None,
-            };
-            if let Some(lit_end) = lit_end {
-                let lit_end = ud_suffix_end(bytes, lit_end, rd);
-                near.emit(Lex::Literal, i, lit_end);
-                i = lit_end;
-                continue;
-            }
-            near.emit(Lex::Token, i, end);
-            i = end;
-            continue;
-        }
-        if b.is_ascii_digit()
-            || (b == b'.' && logical(bytes, i + 1, rd).is_some_and(|c| c.0.is_ascii_digit()))
-        {
-            let end = pp_number_end(bytes, i, rd);
-            near.emit(Lex::Token, i, end);
-            i = end;
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            let end = ud_suffix_end(bytes, quoted_end(bytes, i, rd), rd);
-            near.emit(Lex::Literal, i, end);
-            i = end;
-            continue;
-        }
-        let end = punctuator_end(bytes, i, rd);
-        near.emit(Lex::Token, i, end);
+        // A raw string literal, and a string or character literal after an
+        // encoding prefix, are one literal with the prefix and any
+        // ud-suffix (fix round 10, WA-j1).
+        let (kind, end) = element_end(bytes, i, rd, true);
+        near.emit(kind, i, end);
         i = end;
     }
     Lexed { directives, near: near.out }
