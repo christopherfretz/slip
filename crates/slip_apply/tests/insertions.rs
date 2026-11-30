@@ -6430,6 +6430,29 @@ fn fr12_header_names_after_a_macro() {
     }
 }
 
+/// Fix round 12, mutant K4d': the own directive's tail is exempt only if
+/// every reading's last element ends at the bound token, not only the
+/// reading whose last element ends furthest. In `#include E < " >//" x
+/// // c` (`E` empty) clang reads the header name `< " >` and then a
+/// comment, so `x` is no token; the punctuator reading has `<`, the
+/// string `" >//"`, `x` and the comment `// c`. An insertion bound after
+/// `x` at the next line's start (the comment in its gap) is refused, in
+/// `#include` and in `#if` after a macro for `__has_include`.
+#[test]
+fn fr12_own_directive_tail_under_every_reading() {
+    let path: &[u8] = b"/src/a.cc";
+    for pre in [
+        "#define E\n#include E < \" >//\" x // c\nint z;\n",
+        "#define HI __has_include\n#if HI(< \" >//\") || x // c\nint z;\n#endif\n",
+    ] {
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let x = fr3_find(pre, "x //");
+        let at = fr3_find(pre, "int z");
+        let ie = ins(at, Side::After, 0, (x, x + 1), lit("int b;"));
+        fr9_refused(&format!("{pre:?}"), f, vec![], vec![ie], &FR10_DIRS);
+    }
+}
+
 /// Fix round 12, WA-l2 (the re-check's `l1d-c17-*`): clang 19 has no raw
 /// strings in ISO C (`-std=c89` to `c23`; the GNU C modes from gnu99 have
 /// them), where `R"x(a" /* ")x"` is `R`, the string `"x(a"` and a comment
