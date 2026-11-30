@@ -946,10 +946,20 @@ mod tests {
 
     fn scratch_dir(name: &str) -> PathBuf {
         static N: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::var_os("SLIP_TEST_ROOT").map_or_else(
-            || PathBuf::from(env!("CARGO_TARGET_DIR")).join("test-root"),
-            PathBuf::from,
-        );
+        // `SLIP_TEST_ROOT`, else the target directory at run time (cargo
+        // does not set `CARGO_TARGET_DIR` for a build, so it cannot be read
+        // at compile time), else the workspace's `target/`. Never `/tmp`.
+        let root = std::env::var_os("SLIP_TEST_ROOT")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("CARGO_TARGET_DIR")
+                    .filter(|v| !v.is_empty())
+                    .map(|t| PathBuf::from(t).join("test-root"))
+            })
+            .unwrap_or_else(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-root")
+            });
         let dir = root.join(format!(
             "wp150-part-{name}-{}-{}",
             std::process::id(),
