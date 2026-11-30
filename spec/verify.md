@@ -3357,7 +3357,12 @@ empty message.
   post-image and is refused (`changed`) outside the main file, since an
   instantiation outside the run with an argument that converts to the
   mover's parameter type gains it (`fr4_gained_mover`), the mirror of the
-  lost mover. A **lost mover** is not inside this limit (WP-189 FR3): a
+  lost mover. A mover is told by ownership and mapping, not by its key
+  changing (WP-189 FR5, re-check d WA-d1): an owned `extern "C"` function
+  or variable keeps its key across the rule and is a mover all the same;
+  an element with C language linkage whose declarations lie in more than
+  one namespace, or that is not owned yet is declared in a file that is
+  not read-only, never passes (`digest.md` §8.1). A **lost mover** is not inside this limit (WP-189 FR3): a
   mover the pre-image's set held and the post-image's lacks, at a site whose
   context moved (an edit that declares the mover after the template instead
   of before), is `scoped = 2` in the pre-image and is refused (`changed`)
@@ -3383,10 +3388,17 @@ empty message.
   not a precompile, PCH emit or module-file write, not a module interface
   unit or partition, and a source extension on the path given and the real
   path; fail closed otherwise, WP-189 FR4). Its residual limit is exactly
-  **a translation unit outside the database that `#include`s (or
-  `-include`s) that `.cpp` file** (an observer in the run that does sees the
-  site in an inclusion and is refused there): its instantiations are not in
-  the run.
+  **a translation unit outside the run that `#include`s (or `-include`s)
+  that `.cpp` file** (an observer in the run that does sees the site in an
+  inclusion and is refused there): its instantiations are not in the run.
+  Outside the run means outside the compile database, or in it but not
+  selected (`--only`, `--limit`; WP-189 FR5, re-check d N-d2): the
+  exemption is decided from the observer's own facts, never from the other
+  entries of the database. "That file" is the file by identity, under any
+  name: the check reads paths, not file identity, so a hard link `hl.cpp`
+  to a header `foo.h`, compiled as `hl.cpp`, keeps the exemption, and a
+  unit that includes `foo.h` is the same residual (refused when it is in
+  the run; re-check d N-d1).
   Only keys with an `exposed` changed site get the note (WP-189 FR2 N-d);
   a key whose changed sites are all `non_overloadable` or
   `constraint_spine` carries no exposure. For

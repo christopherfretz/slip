@@ -1979,12 +1979,21 @@ no `RelaxedUnit` is emitted.
       no cause, and not remaining unmoved in a source namespace in post; a
       mover is told by ownership and mapping, not by its key changing, so an
       entity with C language linkage, whose key the rule leaves as it is
-      (`digest-kinds.md` §5.2), is a mover too, WP-189 FR5), `2` when the site's context moved and `4` otherwise
-      (a stayer that loses a mover, WA-S); any other member of a source
-      namespace (read-only dependency member OR owned-but-pinned/unmoved), and
-      a destination member present in pre, gets `3`. Outside target
-      namespaces, `1` for an enclosing namespace (including the global
-      namespace) and `0` otherwise.
+      (`digest-kinds.md` §5.2), is a mover too, WP-189 FR5), `2` when the
+      site's context moved and `4` otherwise (a stayer that loses a mover,
+      WA-S); any other member of a source namespace (read-only dependency
+      member OR owned-but-pinned/unmoved), and a destination member present
+      in pre, gets `3`. Outside target namespaces, `1` for an enclosing
+      namespace (including the global namespace) and `0` otherwise.
+    - In either image, before the rules above (WP-189 FR5): `0` for an
+      entity with C language linkage (`c_linkage`, §3) whose declarations
+      lie in more than one namespace (the global namespace counts as one),
+      or that is not owned yet has a declaration whose expansion location
+      is in a file that is not read-only by its own path, or whose chain is
+      longer than the redeclaration limit. Such an entity is a member of
+      every namespace one of its declarations is in, and its key does not
+      change under the rule, so neither its first declaration's namespace
+      nor its key tells whether the edit moved it (fail closed).
     - Condition 2 (`spec/verify.md` §4 step 2r) passes `5` when gained (in
       the post-image only); `2`, lost or gained, only under the main-file
       exemption (WP-189 FR3, FR4); `1` only with `hider` in the lacking
