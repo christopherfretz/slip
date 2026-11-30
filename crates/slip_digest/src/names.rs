@@ -49,15 +49,16 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::RawId;
 use slip_kiln::kiln::ast::consts::{
-    ConstValue, IntBits, PrintEnv, PrintOptions as ValueOptions, PrintStyle, Scalar, Shape,
+    ConstValue, IntBits, PrintEnv, PrintOptions as ValueOptions, PrintStyle, PtrBase, Scalar,
+    Shape, union_path_member,
 };
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget, NamespaceData};
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget, NamespaceData, VarStorage};
 use slip_kiln::kiln::ast::dump::AstNames;
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::{ArgListId, ConstValueId, ExprId, QualType, ReflectionId};
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::templates::TtpKind;
-use slip_kiln::kiln::ast::types::{BuiltinType, ExcSpec, RefQual, TypeNames, TypeView};
+use slip_kiln::kiln::ast::types::{BuiltinType, ExcSpec, Quals, RefQual, TypeNames, TypeView};
 use slip_kiln::kiln::ast::types::{
     PrintOptions, print_type, write_arg_list_scoped, write_nns, write_template_arg,
 };
@@ -833,43 +834,311 @@ impl<'a> TypedNull<'a> {
         }
     }
 
+    /// Writes `(T)` for canonical type `ty`.
+    fn write_cast(&self, ty: QualType, out: &mut String) {
+        let c = self.ast.types.canonical(ty);
+        out.push('(');
+        out.push_str(&print_type(&self.ast.types, self, c, PrintOptions::CANONICAL));
+        out.push(')');
+    }
+
+    /// Whether a `Scalar::MemberPtr` value's canonical type differs from the
+    /// natural member-pointer type of `member` (after any base-class conversion
+    /// `path`): e.g. `noexcept` stripped, cv-qualification added, or a base-to-
+    /// derived conversion with an empty `path`.
+    fn needs_member_ptr_cast(&self, ty: QualType, member: DeclId, path: &[DeclId]) -> bool {
+        let ast = self.ast;
+        let c_ty = ast.types.canonical(ty);
+        let TypeView::MemberPointer { class, pointee } = ast.types.view(c_ty.ty()) else {
+            return false;
+        };
+        let member = ast.first(ast.strip_shadow(member));
+        let expected_class = path.last().copied().or_else(|| ast.decls.get(member).ctx());
+        let expected_pointee = ast.decls.get(member).ty().map(|q| ast.types.canonical(q));
+        let actual_class =
+            ast.types.as_record(ast.types.canonical(QualType::unqual(class))).map(|d| ast.first(d));
+        let expected_class = expected_class.map(|d| ast.first(d));
+        let actual_pointee = ast.types.canonical(pointee);
+        actual_class != expected_class || Some(actual_pointee) != expected_pointee
+    }
+
+    /// Mirrors Kiln's `consts::print` designator walk to determine whether
+    /// Kiln's printed form uniquely carries the pointer's canonical pointee
+    /// type and base-subobject identity.
+    #[allow(clippy::too_many_arguments, reason = "recursive designator walk matching Kiln")]
+    fn walk_designator(
+        &self,
+        kiln: &AstNames<'_>,
+        mut ty: QualType,
+        mut offset: u64,
+        mut inh_quals: u8,
+        pointee: QualType,
+        sel: &[DeclId],
+        depth: u32,
+        mut ended_unnamed_base: bool,
+        nonzero_unnamed_base: bool,
+    ) -> Option<DesignatorInfo> {
+        let ast = self.ast;
+        for _ in depth..256 {
+            ty = ast.types.canonical(ty);
+            let cur_quals = ast.types.effective_quals(ty).bits() | inh_quals;
+            if offset == 0 && kiln.same_unqualified(pointee, ty) {
+                let exact_natural =
+                    !ended_unnamed_base && ast.types.effective_quals(pointee).bits() == cur_quals;
+                return Some(DesignatorInfo {
+                    exact_natural,
+                    ended_unnamed_base,
+                    nonzero_unnamed_base,
+                });
+            }
+            match kiln.shape(ty) {
+                Shape::Array { elem, stride, len } if stride != 0 => {
+                    let i = offset / stride;
+                    if i > len || (i == len && !offset.is_multiple_of(stride)) {
+                        return None;
+                    }
+                    if i == len {
+                        let elem = ast.types.canonical(elem);
+                        if !kiln.same_unqualified(pointee, elem) {
+                            return None;
+                        }
+                        let elem_quals = ast.types.effective_quals(elem).bits() | cur_quals;
+                        let exact_natural = ast.types.effective_quals(pointee).bits() == elem_quals;
+                        return Some(DesignatorInfo {
+                            exact_natural,
+                            ended_unnamed_base: false,
+                            nonzero_unnamed_base,
+                        });
+                    }
+                    offset -= i * stride;
+                    ty = elem;
+                    inh_quals = cur_quals;
+                    ended_unnamed_base = false;
+                }
+                Shape::Record { members, union } => {
+                    let first = if union {
+                        union_path_member(kiln, &members, offset, Some(pointee), sel)
+                    } else {
+                        None
+                    };
+                    let hits = first.into_iter().chain(members.iter().filter(|m| {
+                        let at = m.offset_bits / 8;
+                        m.bit_width.is_none()
+                            && m.offset_bits % 8 == 0
+                            && at <= offset
+                            && (offset < at + m.size || (offset == at && m.size == 0))
+                            && first.is_none_or(|f| f.field != m.field)
+                    }));
+                    for m in hits {
+                        let unnamed_base = m.name.is_empty();
+                        let step_nonzero =
+                            nonzero_unnamed_base || (unnamed_base && m.offset_bits != 0);
+                        let is_mut = m
+                            .field
+                            .is_some_and(|f| ast.decls.field(f).is_some_and(|fd| fd.is_mutable()));
+                        let next_inh =
+                            if is_mut { cur_quals & !Quals::CONST.bits() } else { cur_quals };
+                        let at = offset - m.offset_bits / 8;
+                        if let Some(info) = self.walk_designator(
+                            kiln,
+                            m.ty,
+                            at,
+                            next_inh,
+                            pointee,
+                            sel,
+                            depth + 1,
+                            unnamed_base,
+                            step_nonzero,
+                        ) {
+                            return Some(info);
+                        }
+                    }
+                    return None;
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Computes what cast prefix (if any), designated base type (for a `void *`
+    /// designating an unnamed base), and non-zero base offset a `Scalar::Pointer`
+    /// needs beyond Kiln's `consts.print` output (MF1, MF2).
+    fn pointer_disambig(
+        &self,
+        kiln: &AstNames<'_>,
+        ty: QualType,
+        base: PtrBase,
+        offset: u64,
+        designated: Option<QualType>,
+        sel: &[DeclId],
+    ) -> PointerDisambig {
+        let ast = self.ast;
+        let c_ty = ast.types.canonical(ty);
+        let pointee = match ast.types.view(c_ty.ty()) {
+            TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => {
+                ast.types.canonical(p)
+            }
+            _ => return PointerDisambig::default(),
+        };
+        let is_void = matches!(ast.types.view(pointee.ty()), TypeView::Builtin(BuiltinType::Void));
+        let root_ty = match base {
+            PtrBase::Function(f) => {
+                let f = ast.first(ast.strip_shadow(f));
+                let fn_ty = ast.decls.get(f).ty().map(|q| ast.types.canonical(q));
+                return PointerDisambig {
+                    cast_ty: (is_void || Some(pointee) != fn_ty).then_some(c_ty),
+                    designated_base: None,
+                    nonzero_base_offset: None,
+                };
+            }
+            PtrBase::Decl(d) | PtrBase::Temporary(d) => {
+                let d_canon = ast.holding_object_binding(d).unwrap_or(d);
+                ast.decls.get(d_canon).ty().or_else(|| kiln.decl_type(d))
+            }
+            PtrBase::Const(c) => Some(ast.consts.ty(c)),
+            PtrBase::TypeInfo(_) => {
+                return PointerDisambig {
+                    cast_ty: is_void.then_some(c_ty),
+                    designated_base: None,
+                    nonzero_base_offset: None,
+                };
+            }
+            PtrBase::Absolute => {
+                return PointerDisambig {
+                    cast_ty: Some(c_ty),
+                    designated_base: None,
+                    nonzero_base_offset: None,
+                };
+            }
+            PtrBase::StringLit { .. } | PtrBase::Label { .. } | PtrBase::LabelDiff { .. } => {
+                return PointerDisambig {
+                    cast_ty: is_void.then_some(c_ty),
+                    designated_base: None,
+                    nonzero_base_offset: None,
+                };
+            }
+        };
+        let Some(root_ty) = root_ty else {
+            return PointerDisambig {
+                cast_ty: is_void.then_some(c_ty),
+                designated_base: None,
+                nonzero_base_offset: None,
+            };
+        };
+        let walk_pointee = designated.map_or(pointee, |d| ast.types.canonical(d));
+        let info =
+            self.walk_designator(kiln, root_ty, offset, 0, walk_pointee, sel, 0, false, false);
+        let cast_ty =
+            if is_void || info.is_none_or(|i| !i.exact_natural) { Some(c_ty) } else { None };
+        let designated_base = if is_void && info.is_some_and(|i| i.ended_unnamed_base) {
+            designated.map(|d| ast.types.canonical(d))
+        } else {
+            None
+        };
+        let nonzero_base_offset =
+            if info.is_some_and(|i| i.nonzero_unnamed_base) { Some(offset) } else { None };
+        PointerDisambig { cast_ty, designated_base, nonzero_base_offset }
+    }
+
     /// Writes constant value `value`, naming every function, variable
-    /// template specialisation, member pointer (with base path) and
-    /// template parameter object by its referent (WP-212).
+    /// template specialisation, member pointer (with base path), pointer type
+    /// cast, one-past-the-end flag, and template parameter object by its
+    /// referent (WP-212).
     fn write_const(&self, value: ConstValueId, include_type: bool, out: &mut String) {
         if self.typed_null(value, out) {
             return;
         }
         let ast = self.ast;
+        let kiln = scoped_names(ast);
         let printer = ValuePrinter { names: self, kiln: scoped_names(ast) };
-        if let Some(Scalar::MemberPtr { member, path, .. }) = ast.consts.scalar(value)
-            && !path.is_empty()
-        {
+        if let Some(Scalar::MemberPtr { ty, member, path, .. }) = ast.consts.scalar(value) {
+            if self.needs_member_ptr_cast(ty, member, path) {
+                self.write_cast(ty, out);
+            }
             out.push('&');
             printer.decl_name(member, out);
-            self.write_member_path(path, out);
+            if !path.is_empty() {
+                self.write_member_path(path, out);
+            }
+            return;
+        }
+        if let Some(Scalar::Pointer { ty, base, offset, designated, past, unions }) =
+            ast.consts.scalar(value)
+        {
+            let sel = ast.consts.union_path(unions);
+            let disambig = self.pointer_disambig(&kiln, ty, base, offset, designated, sel);
+            if let Some(cast_ty) = disambig.cast_ty {
+                self.write_cast(cast_ty, out);
+            }
+            if let Some(base_ty) = disambig.designated_base {
+                out.push('(');
+                out.push_str(&print_type(&ast.types, self, base_ty, PrintOptions::CANONICAL));
+                out.push_str(" *)");
+            }
+            let opts =
+                ValueOptions { include_type, ..ValueOptions::with_style(PrintStyle::TemplateArg) };
+            ast.consts.print(value, &ast.strings, &printer, &opts, out);
+            if let Some(off) = disambig.nonzero_base_offset {
+                out.push_str(" [offset ");
+                out.push_str(&off.to_string());
+                out.push(']');
+            }
+            if past {
+                out.push_str(" (past-the-end)");
+            }
             return;
         }
         let opts =
             ValueOptions { include_type, ..ValueOptions::with_style(PrintStyle::TemplateArg) };
         ast.consts.print(value, &ast.strings, &printer, &opts, out);
-        // Append disambiguating base-conversion paths for any member pointer
-        // relocations inside a class-type NTTP aggregate.
+        // Append disambiguating annotations for relocations inside a class-type
+        // NTTP aggregate that Kiln's printer omits: member-pointer base
+        // conversion paths, one-past-the-end subobject pointers, and unnamed
+        // base subobject pointers (designated base / non-zero base offset).
         if let ConstValue::Aggregate(img) = ast.consts.get(value) {
             let mut first = true;
+            let mut sep = |out: &mut String, at: u32| {
+                if first {
+                    out.push_str(" [");
+                    first = false;
+                } else {
+                    out.push_str(", ");
+                }
+                out.push_str(&at.to_string());
+                out.push(':');
+            };
             for r in img.relocs {
-                if let Some(Scalar::MemberPtr { path, .. }) = ast.consts.scalar(r.value)
-                    && !path.is_empty()
-                {
-                    if first {
-                        out.push_str(" [");
-                        first = false;
-                    } else {
-                        out.push_str(", ");
+                match ast.consts.scalar(r.value) {
+                    Some(Scalar::MemberPtr { path, .. }) if !path.is_empty() => {
+                        sep(out, r.at);
+                        self.write_member_path(path, out);
                     }
-                    out.push_str(&r.at.to_string());
-                    out.push(':');
-                    self.write_member_path(path, out);
+                    Some(Scalar::Pointer { ty, base, offset, designated, past, unions }) => {
+                        let sel = ast.consts.union_path(unions);
+                        let disambig =
+                            self.pointer_disambig(&kiln, ty, base, offset, designated, sel);
+                        if past {
+                            sep(out, r.at);
+                            out.push_str(" past-the-end");
+                        }
+                        if let Some(base_ty) = disambig.designated_base {
+                            sep(out, r.at);
+                            out.push_str(" designated ");
+                            out.push_str(&print_type(
+                                &ast.types,
+                                self,
+                                base_ty,
+                                PrintOptions::CANONICAL,
+                            ));
+                        }
+                        if let Some(off) = disambig.nonzero_base_offset {
+                            sep(out, r.at);
+                            out.push_str(" offset ");
+                            out.push_str(&off.to_string());
+                        }
+                    }
+                    _ => {}
                 }
             }
             if !first {
@@ -877,6 +1146,37 @@ impl<'a> TypedNull<'a> {
             }
         }
     }
+}
+
+/// Outcome of walking a pointer's designator against Kiln's printed form.
+#[derive(Clone, Copy)]
+struct DesignatorInfo {
+    exact_natural: bool,
+    ended_unnamed_base: bool,
+    nonzero_unnamed_base: bool,
+}
+
+/// Extra disambiguation a `Scalar::Pointer` needs beyond Kiln's `consts.print`.
+#[derive(Default)]
+struct PointerDisambig {
+    cast_ty: Option<QualType>,
+    designated_base: Option<QualType>,
+    nonzero_base_offset: Option<u64>,
+}
+
+/// True when `d` is a block-scope `extern` variable or function declaration
+/// (belongs to its enclosing namespace, not the enclosing function's local
+/// scope; mirrors `Walk::is_local_extern`).
+fn is_local_extern_decl(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    if n.misc().local_extern() {
+        return true;
+    }
+    let kind = n.kind();
+    let candidate = kind == DeclKind::Function
+        || (kind == DeclKind::Var
+            && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
+    candidate && n.ctx().is_some_and(|c| info(ast.decls.get(c).kind()).function)
 }
 
 /// [`PrintEnv`] that prints every declaration referent (functions with
@@ -933,6 +1233,21 @@ impl PrintEnv for ValuePrinter<'_> {
             out.push('(');
             out.push_str(&print_type(&ast.types, &next, r, PrintOptions::CANONICAL));
             out.push(' ');
+        }
+        // SF3 (WP-212 FR1): a local static variable's referent includes its
+        // enclosing function scope (`f1()::s` vs `f2()::s`); block-scope
+        // `extern` declarations belong to their namespace, not the function.
+        if !is_fn
+            && !is_local_extern_decl(ast, decl)
+            && let Some(ctx) = ast.decls.get(decl).ctx()
+            && ast.decls.get(ctx).kind().is_function()
+        {
+            next.write_qualified_decl(ctx, out);
+            if next.depth <= DEPTH {
+                spec_args(ast, &next, ctx, out);
+            }
+            function_suffix(ast, &next, ctx, out);
+            out.push_str("::");
         }
         next.write_qualified_decl(decl, out);
         if next.depth <= DEPTH {

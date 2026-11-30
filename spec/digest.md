@@ -3156,8 +3156,9 @@ true by mechanism, not by review alone.
     across the TU, under its own cause `Cause::Unaccounted("reach/locator-broken")`,
     counted by `digest.reach.locator_broken`. Known Kiln AST gaps that leave
     an unreached `UnresolvedLookupExpr` (including `For Kiln #2` redeclared
-    partial specialisations and `For Kiln #3` explicit-instantiation NTTP
-    overload/template lookups from WP-212) are tracked in
+    partial specialisations and `For Kiln #3` explicit-instantiation /
+    explicit-template-argument-call NTTP overload/template lookups — including
+    a single non-overloaded function template — from WP-212) are tracked in
     `spec/landed/digest/WP-122.md` "Origin & For Kiln" with no workaround in
     `reach.rs`.
 
