@@ -90,6 +90,56 @@ impl Walk<'_> {
     /// of its own (`DeclNode` `ty-type`). Memoised per parse, or per unit
     /// when the type holds a reference to one of the unit's local
     /// entities (digest §4.2).
+    fn lookup_type_memo(&mut self, raw: u32, unit_key: u64, no_exc: bool) -> Option<TypeRef> {
+        let memo = if no_exc { &self.type_memo_no_exc } else { &self.type_memo };
+        if let Some(&(t, height)) = memo.get(&raw)
+            && self.fits_depth(height)
+        {
+            self.left_out += u64::from(t.spelling);
+            self.op_refs += u64::from(t.refs);
+            return Some(t);
+        }
+        if let Some(&(t, height)) = self.unit.types.get(&unit_key)
+            && self.fits_depth(height)
+        {
+            self.unit.local_uses += 1;
+            self.left_out += u64::from(t.spelling);
+            self.op_refs += u64::from(t.refs);
+            return Some(t);
+        }
+        // A pure abort that may be served here (`pure.rs`).
+        let at = (raw, no_exc, self.depth);
+        if let Some((t, f)) = self.abort_memo.get(&at)
+            && self.pure_serves(f)
+        {
+            let (t, f) = (*t, f.clone());
+            self.pure_hit(&f);
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            self.left_out += u64::from(t.spelling);
+            self.op_refs += u64::from(t.refs);
+            return Some(t);
+        }
+        // The unit's own map: its entries were stored, and are served,
+        // while this unit is current, and every computation that puts an
+        // entity in progress takes the unit first (`take_unit`), so the
+        // sets are the same at both points and the check never fails. It
+        // is kept so that every abort hit passes one rule (`pure.rs`).
+        if let Some((t, f)) = self.unit.abort_types.get(&at)
+            && self.pure_serves(f)
+        {
+            let (t, f) = (*t, f.clone());
+            self.pure_hit(&f);
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            self.unit.local_uses += 1;
+            self.left_out += u64::from(t.spelling);
+            self.op_refs += u64::from(t.refs);
+            return Some(t);
+        }
+        None
+    }
+
     #[allow(
         clippy::many_single_char_names,
         reason = "the names of digest-kinds: s stream, d declaration, e entity, n node, q type"
@@ -125,30 +175,12 @@ impl Walk<'_> {
         // non-dependent type was otherwise written once per use).
         let use_memo = self.head_depth_base.is_none()
             || !self.ast.types.flags(c.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION);
-        if use_memo {
-            let memo = if no_exc { &self.type_memo_no_exc } else { &self.type_memo };
-            if let Some(&t) = memo.get(&raw) {
-                self.left_out += u64::from(t.spelling);
-                self.op_refs += u64::from(t.refs);
-                return t;
-            }
-            if let Some(&t) = self.unit.types.get(&unit_key) {
-                self.unit.local_uses += 1;
-                self.left_out += u64::from(t.spelling);
-                self.op_refs += u64::from(t.refs);
-                return t;
-            }
-            if let Some(&(t, local)) = self.abort_memo.get(&(raw, no_exc)) {
-                // Computed below a limit hit within this outermost call: the
-                // same result, the same hit (F4).
-                self.aborts += 1;
-                self.unit.local_uses += u64::from(local);
-                self.left_out += u64::from(t.spelling);
-                self.op_refs += u64::from(t.refs);
-                return t;
-            }
+        if use_memo && let Some(t) = self.lookup_type_memo(raw, unit_key, no_exc) {
+            return t;
         }
+        let h_mark = self.start_height();
         if !self.enter() {
+            let _ = self.finish_height(h_mark);
             return TypeRef {
                 digest: Digest([0; 32]),
                 cause: Some(TOO_DEEP),
@@ -157,10 +189,13 @@ impl Walk<'_> {
             };
         }
         let aborts = self.aborts;
+        let cycle_aborts = self.cycle_aborts;
+        let node_aborts = self.node_aborts;
         let uses = self.unit.local_uses;
         let rooted = self.local.self_rooted;
         let left_out = self.left_out;
         let refs = self.op_refs;
+        let mark = self.pure_start();
         let mut s = Stream::new();
         // The expression state is the unit's: a memoised type must not
         // depend on it (`Walk::take_expr_state`).
@@ -182,6 +217,8 @@ impl Walk<'_> {
         self.local.in_type -= 1;
         self.unit.expr = expr;
         self.leave();
+        let height = self.finish_height(h_mark);
+        let filter = self.pure_end(mark, self.aborts == aborts);
         let h = s.finish(TYPE_TAG);
         let h = self.hashed(h);
         let t = TypeRef {
@@ -190,22 +227,28 @@ impl Walk<'_> {
             spelling: self.left_out != left_out,
             refs: self.op_refs != refs,
         };
-        let local = self.unit.local_uses != uses || self.local.self_rooted != rooted;
+        let used_local = self.unit.local_uses != uses;
+        let same_root = self.local.self_rooted == rooted;
+        let local = used_local || !same_root;
         if use_memo {
             if self.aborts == aborts {
                 if local {
-                    self.unit.types.insert(unit_key, t);
+                    self.unit.types.insert(unit_key, (t, height));
                 } else if no_exc {
-                    self.type_memo_no_exc.insert(raw, t);
+                    self.type_memo_no_exc.insert(raw, (t, height));
                 } else {
-                    self.type_memo.insert(raw, t);
+                    self.type_memo.insert(raw, (t, height));
                 }
-            } else if self.type_nesting > 0 {
-                self.abort_memo.insert((raw, no_exc), (t, local));
+            } else if self.cycle_aborts == cycle_aborts
+                && self.node_aborts == node_aborts
+                && same_root
+            {
+                if used_local {
+                    self.unit.abort_types.insert((raw, no_exc, h_mark.1), (t, filter));
+                } else {
+                    self.abort_memo.insert((raw, no_exc, h_mark.1), (t, filter));
+                }
             }
-        }
-        if self.type_nesting == 0 {
-            self.abort_memo.clear();
         }
         t
     }
@@ -264,9 +307,6 @@ impl Walk<'_> {
         self.leave();
         let h = s.finish(TYPE_TAG);
         let h = self.hashed(h);
-        if self.type_nesting == 0 {
-            self.abort_memo.clear();
-        }
         Some(TypeRef { digest: h.digest, cause: h.cause, spelling: inner.spelling, refs: false })
     }
 
@@ -341,7 +381,7 @@ impl Walk<'_> {
             return None;
         };
         let elem_c = self.ast.types.canonical(elem);
-        let tr = self.type_memo.get(&elem_c.to_raw())?;
+        let &(tr, _) = self.type_memo.get(&elem_c.to_raw())?;
         tr.cause.is_none().then_some(tr.digest)
     }
 
