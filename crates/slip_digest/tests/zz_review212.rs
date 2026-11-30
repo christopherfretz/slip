@@ -424,8 +424,9 @@ void h() { g(1); }
 ";
     let d = diff(src);
     show("concept-id", &d);
-    assert!(!d.removed.is_empty() || !d.changed.is_empty(), "{d:#?}");
-    assert!(d.removed.iter().any(|n| n.starts_with("g")) || d.changed.iter().any(|n| n.starts_with("g")), "{d:#?}");
+    // Same template `g` (same key); its digest changes because `Cn<f>` now
+    // names another `f`.
+    assert!(d.changed.iter().any(|n| n.contains("void g(")), "{d:#?}");
 }
 
 #[test]
@@ -952,4 +953,27 @@ int a = f1() + f2();
     }
     let d = diff(src);
     show("local-static", &d);
+}
+
+#[test]
+fn q2_redeclaration_spelling_keeps_the_name() {
+    // One extern "C" entity, named through either namespace: one key, one name.
+    let src = r#"
+namespace a { extern "C" void f(int); }
+namespace b { extern "C" void f(int); }
+extern "C" void f(int) {}
+template <void (*p)(int)> struct S {};
+#ifdef B
+void use(S<&b::f>) {}
+#else
+void use(S<&a::f>) {}
+#endif
+"#;
+    let a = side(src, "c++20", &[], false);
+    let b = side(src, "c++20", &["B=1"], false);
+    for ra in a.iter().filter(|r| r.name.starts_with("S<") || r.name.starts_with("use")) {
+        let rb = b.iter().find(|r| r.key == ra.key).unwrap_or_else(|| panic!("{} not in B", ra.name));
+        eprintln!("{} | {}", ra.name, rb.name);
+        assert_eq!(ra.name, rb.name, "one key, two names");
+    }
 }
