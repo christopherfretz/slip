@@ -95,7 +95,7 @@ cargo xtask ci --step test --step kiln --record-durations xtask/ci-shards.toml
   - the root `Cargo.toml` (workspace members, lints, profiles, `[patch]`)
   - `rust-toolchain.toml`, `rust-toolchain`, `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml`, `.clippy.toml` at any depth
 
-  Paths match with ASCII case folded, since a case-insensitive checkout reads `.CARGO/config` as `.cargo/config`; the `case-collisions` lint (in the `quick` step) refuses two tracked paths that are equal so folded.
+  Paths match with ASCII case folded, since a case-insensitive checkout reads `.CARGO/config` as `.cargo/config`; the `case-collisions` lint (in the `quick` step) refuses two tracked paths that are equal so folded. A path that is not ASCII is a gate file whatever it names (a case-insensitive file system folds Unicode case and normalization too: `xta\u{17f}k/` can be `xtask/`), and the `ascii-paths` lint refuses it.
 
   `xtask`'s dependencies (`slip_model`, `slip_exec`, `slip_verify`) are not gate files: on Actions the judge is built from the base commit, so the pull request's copies of them are code under test. Member manifests are not gate files, but the `test-targets` lint ([`spec/harness.md`](../spec/harness.md) §3) refuses one that drops the workspace's lints or takes a target out of `cargo test` (`test`, `doctest`, `harness`, `autotests`, `autobins`, `autolib` = `false`, or `required-features`) outside its allow list, which is in `xtask/`.
 

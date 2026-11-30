@@ -6,15 +6,55 @@ use crate::repo::Repo;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// `ascii-paths`: every tracked path is ASCII (WP-213 fix round 3, WC2).
+/// A case-insensitive file system folds Unicode case and normalization
+/// (`\u{17f}` long s is `s`, `\u{212a}` Kelvin sign is `k`, a decomposed
+/// letter is its composed one), which the gate's matching and
+/// `case-collisions` do not; the gate takes such a path for a gate file.
+pub fn ascii_paths(repo: &Repo) -> Vec<Violation> {
+    repo.files()
+        .chain(repo.gitlinks())
+        .filter(|p| !p.is_ascii())
+        .map(|p| {
+            Violation::new(
+                p,
+                None,
+                "ascii-paths",
+                format!(
+                    "`{}` is not ASCII; a case-insensitive file system may fold it into another \
+                     path",
+                    p.escape_default()
+                ),
+            )
+        })
+        .collect()
+}
+
 /// `case-collisions`: no two tracked paths, or directories of them, that
 /// are equal with ASCII case folded. On a case-insensitive checkout (the
 /// development host's workspace volume is one) they are one path, so a
 /// tracked `.CARGO/config` would be read as `.cargo/config` while git
-/// reports it under a name no gate-file pattern names.
+/// reports it under a name no gate-file pattern names. A path that is not
+/// ASCII cannot be folded here and is reported as colliding (fail closed;
+/// `ascii-paths` refuses it too).
 pub fn case_collisions(repo: &Repo) -> Vec<Violation> {
     // Every path and every directory above one, by its folded spelling.
     let mut spellings: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut out = Vec::new();
     for path in repo.files().chain(repo.gitlinks()) {
+        if !path.is_ascii() {
+            out.push(Violation::new(
+                path,
+                None,
+                "case-collisions",
+                format!(
+                    "`{}` is not ASCII, so it may be one path with another on a \
+                     case-insensitive file system",
+                    path.escape_default()
+                ),
+            ));
+            continue;
+        }
         let mut at = 0;
         loop {
             let end = path[at..].find('/').map_or(path.len(), |i| at + i);
@@ -29,7 +69,6 @@ pub fn case_collisions(repo: &Repo) -> Vec<Violation> {
             at = end + 1;
         }
     }
-    let mut out = Vec::new();
     for names in spellings.values_mut().filter(|n| n.len() > 1) {
         names.sort();
         let (first, rest) = names.split_first().expect("more than one name");

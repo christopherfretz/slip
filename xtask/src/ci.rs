@@ -84,7 +84,17 @@ pub const GATE_FILES: &[&str] = &[
 ];
 
 /// Returns whether a repository-relative path belongs to [`GATE_FILES`].
+///
+/// A path that is not ASCII is one, whatever it names (fail closed; WP-213
+/// fix round 3, WC2): a case-insensitive file system folds Unicode case
+/// and normalization, so `xta\u{17f}k/` (long s), `xtas\u{212a}/` (Kelvin
+/// sign) or a decomposed spelling can be `xtask/` on disk, and folding
+/// ASCII case here would not see it. The `ascii-paths` lint refuses such a
+/// tracked path.
 pub fn is_gate_file(path: &str) -> bool {
+    if !path.is_ascii() {
+        return true;
+    }
     let folded = path.to_ascii_lowercase();
     let norm = folded.strip_prefix("./").unwrap_or(&folded);
     GATE_FILES.iter().any(|pattern| gate_pattern_matches(&pattern.to_ascii_lowercase(), norm))

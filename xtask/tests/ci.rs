@@ -2049,6 +2049,38 @@ fn wp213_fr1_gate_file_set() {
     }
 }
 
+// WP-213 fix round 3, WC2 (re-check c's probe `unicode_fold_gate_file`,
+// adopted): a case-insensitive file system folds Unicode case and
+// normalization, so a path that is not ASCII is a gate file whatever it
+// names (fail closed): U+017F (long s), U+212A (Kelvin sign), decomposed
+// (NFD) and composed spellings, and names no gate file would match. A
+// commit adding one fails `--gate-files-unchanged`.
+#[test]
+fn wp213_fr3_non_ascii_paths_are_gate_files() {
+    for path in [
+        "xta\u{17f}k/src/ci.rs",
+        "xtas\u{212a}/src/ci.rs",
+        "ru\u{17f}t-toolchain",
+        "ru\u{17f}tfmt.toml",
+        "crates/slip_cdb/ru\u{17f}t-toolchain.toml",
+        ".\u{212a}argo/config.toml",
+        // NFD and NFC spellings of one name, and a name of no gate file.
+        "docs/cafe\u{301}.md",
+        "docs/caf\u{e9}.md",
+        "crates/slip_cdb/src/\u{e9}.rs",
+    ] {
+        assert!(ci::is_gate_file(path), "{} must be a gate file", path.escape_default());
+    }
+    assert!(!ci::is_gate_file("docs/cafe.md"));
+
+    let f = gate_files_repo("gate-files-unicode");
+    f.write("xta\u{17f}k/src/ci.rs", "// FAKE\n");
+    commit_all(&f, "long s");
+    let (ok, out) = gate_check(&f, "base", None);
+    assert!(!ok, "{out}");
+    assert!(out.contains("changed: xta\u{17f}k/src/ci.rs"), "{out}");
+}
+
 // WP-213: Checked-in Actions workflow (`.github/workflows/ci.yml`, or
 // `xtask/ci/ci.yml` while awaiting coordinator placement under the workflow-scope
 // fallback) and `xtask/ci-shards.toml` satisfy every WP-213 security, SHA-pinning,

@@ -836,6 +836,48 @@ fn s3_case_collisions() {
     );
 }
 
+// §3 `ascii-paths` and `case-collisions` on a path that is not ASCII
+// (WP-213 fix round 3, WC2; re-check c's probe
+// `unicode_fold_case_collision_lint`, adopted): a case-insensitive file
+// system folds U+017F (long s) to `s`, U+212A (Kelvin sign) to `k`, and a
+// decomposed (NFD) letter to the composed one, so each such tracked path is
+// refused by `ascii-paths` and reported by `case-collisions` (fail closed),
+// with or without an ASCII spelling beside it, in a tree or a checkout.
+#[test]
+fn s3_non_ascii_paths() {
+    let f = Fixture::new("unicode");
+    f.write("xta\u{17f}k/src/zz.rs", "x\n");
+    f.write("xtas\u{212a}/src/zz.rs", "x\n");
+    f.write("docs/cafe\u{301}.md", "x\n");
+    let mut want = Vec::new();
+    for (lint, why) in [
+        ("ascii-paths", "is not ASCII; a case-insensitive file system may fold it into another path"),
+        (
+            "case-collisions",
+            "is not ASCII, so it may be one path with another on a case-insensitive file system",
+        ),
+    ] {
+        for (path, escaped) in [
+            ("docs/cafe\u{301}.md", "docs/cafe\\u{301}.md"),
+            ("xtas\u{212a}/src/zz.rs", "xtas\\u{212a}/src/zz.rs"),
+            ("xta\u{17f}k/src/zz.rs", "xta\\u{17f}k/src/zz.rs"),
+        ] {
+            want.push(format!("{path}: {lint}: `{escaped}` {why}"));
+        }
+    }
+    assert_eq!(lint(&f), want);
+
+    let g = Fixture::new("unicode-git");
+    git(g.root(), &["init", "-q"]);
+    g.write("xtask/src/zz.rs", "x\n");
+    g.write("xta\u{17f}k/src/zz.rs", "x\n");
+    git(g.root(), &["add", "-A"]);
+    let found = lint(&g);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].starts_with("xta\u{17f}k/src/zz.rs: ascii-paths: "), "{found:?}");
+    assert!(found[1].starts_with("xta\u{17f}k/src/zz.rs: case-collisions: "), "{found:?}");
+}
+
 // §3 `test-targets`, the forms it does not read (WP-213 fix round 2, SF-B1;
 // re-check b's three probes, adopted): an inline table, a dotted key and an
 // inline array of tables take a target out of `cargo test` as the plain

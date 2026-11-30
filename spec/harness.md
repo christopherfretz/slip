@@ -162,8 +162,9 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   `xtask/`, the root `Cargo.toml`, and any `rust-toolchain.toml`,
   `rust-toolchain`, `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml` or
   `.clippy.toml` (`docs/ci.md`), matched with ASCII case folded (a
-  case-insensitive checkout reads `.CARGO/config` as `.cargo/config`).
-  `xtask`'s own dependencies are not gate files: on Actions the judge is
+  case-insensitive checkout reads `.CARGO/config` as `.cargo/config`);
+  a path that is not ASCII is a gate file whatever it names (such a file
+  system folds Unicode too; the `ascii-paths` lint, §3). `xtask`'s own dependencies are not gate files: on Actions the judge is
   built from the base commit. `Cargo.lock` is not one either, but a
   change to an entry of `xtask`'s closure in it (followed through
   `dependencies` from `xtask`) is reported as `changed: Cargo.lock
@@ -233,7 +234,8 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 | `test-targets` | Every workspace member's manifest has `[lints] workspace = true`, and none sets `test`, `doctest`, `harness`, `autotests`, `autobins` or `autolib` to `false`, or `required-features`, outside the allow list in `xtask/src/lint/crates.rs`. |
-| `case-collisions` | No two tracked paths, or directories of them, are equal with ASCII case folded. |
+| `ascii-paths` | Every tracked path and gitlink is ASCII. |
+| `case-collisions` | No two tracked paths, or directories of them, are equal with ASCII case folded; a path that is not ASCII is reported. |
 | `ci-env` | No `.rs` file under `crates/` has the string `"CI"` or one starting `"GITHUB_"` or `"RUNNER_"` outside a `//` comment. |
 | `member-steps` | With `default-members` in the root `Cargo.toml`, every workspace member is one of them, in `KILN_LINKING`, or on `MEMBER_STEP_ALLOW` in `xtask/src/lint/crates.rs`. |
 | `tool-guards` | No `.rs` file under `crates/` or `xtask/`, outside `xtask/src/tools.rs` and its tests and the lint's own module and tests, names `"SLIP_CI"` or `"SLIP_REQUIRE_ALL"` by a string, reads either in place, looks a tool up with `which`, or tests a `--version` probe in place. |
@@ -379,13 +381,24 @@ in both places.
   array, which this lint does not read; write it as a plain key under its
   table header`` (at that line). The gate also reads `test`, `doctest`
   and `required-features` from `cargo metadata` (§2).
+- **`ascii-paths`.** A case-insensitive file system folds Unicode case
+  and normalization (U+017F long s is `s`, U+212A Kelvin sign is `k`, a
+  decomposed letter is the composed one), which no matching of the gate
+  does, so a tracked `xta\u{17f}k/src/ci.rs` could replace
+  `xtask/src/ci.rs` on such a checkout. Every tracked path and gitlink
+  that is not ASCII is reported at that path (no line, the path written
+  with Rust's `escape_default`): `` `<path>` is not ASCII; a
+  case-insensitive file system may fold it into another path``. The gate
+  takes a path that is not ASCII for a gate file (§2).
 - **`case-collisions`.** On a case-insensitive file system two spellings
   of one path are one file, so a tracked `.CARGO/config` would be read as
   `.cargo/config`. Every tracked path and gitlink, and every directory
   above one, is grouped by its ASCII-folded spelling; in each group of more
   than one, every spelling after the first in byte order is reported at
   that spelling (no line): `` `<other>` and `<first>` are one path on a
-  case-insensitive file system``.
+  case-insensitive file system``. A path that is not ASCII is not folded
+  but reported (fail closed), at the path: `` `<path>` is not ASCII, so
+  it may be one path with another on a case-insensitive file system``.
 - **`ci-env`.** Code under test that read the Actions runner's
   environment could pass there and fail locally, or the reverse; the
   jobs' own switch is `SLIP_CI`. Message, at the line: ``names the Actions
