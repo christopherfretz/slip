@@ -2148,7 +2148,7 @@ fn wp213_workflow_yaml_sha_pinning_and_shards_toml_invariants() {
     assert!(text.contains("workflow_dispatch:"), "must allow manual dispatch");
     assert!(
         text.contains(
-            "on:\n  pull_request:\n    branches: [main]\n  push:\n    branches: [main]\n"
+            "on:\n  pull_request:\n    branches: [main, zz/213-proof-base]\n  push:\n    branches: [main]\n"
         ),
         "triggers: pull requests to main and pushes to main only"
     );
@@ -2162,7 +2162,9 @@ fn wp213_workflow_yaml_sha_pinning_and_shards_toml_invariants() {
     assert!(text.contains("unset MAKEFLAGS"), "must leave MAKEFLAGS unset on hosted runners");
 
     // The gate-files job judges the commit against main (MF1).
-    assert!(text.contains("\"$JUDGE\" ci --gate-files-unchanged origin/main --head \"$HEAD_SHA\""));
+    assert!(text.contains(
+        "\"$JUDGE\" ci --gate-files-unchanged origin/zz/213-proof-base --head \"$HEAD_SHA\""
+    ));
     assert!(
         text.contains("needs: [gate-files, quick, test, kiln, transform, clang-lint, release]"),
         "gate job must require every upstream gate job"

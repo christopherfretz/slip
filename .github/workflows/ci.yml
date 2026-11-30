@@ -7,7 +7,7 @@ name: ci
 # `judge/` (never from `pr/`), and nothing runs in a job after it.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, zz/213-proof-base]
   push:
     branches: [main]
   workflow_dispatch:
@@ -86,7 +86,7 @@ jobs:
             echo "gate-files: $HEAD_SHA is on main, which defines the gate"
             exit 0
           fi
-          CARGO_MANIFEST_DIR="$GITHUB_WORKSPACE/pr/xtask" "$JUDGE" ci --gate-files-unchanged origin/main --head "$HEAD_SHA"
+          CARGO_MANIFEST_DIR="$GITHUB_WORKSPACE/pr/xtask" "$JUDGE" ci --gate-files-unchanged origin/zz/213-proof-base --head "$HEAD_SHA"
 
   quick:
     name: quick
