@@ -95,8 +95,10 @@ pub enum ReviewLine {
     Given { key: Digest, name: String, file: Option<Vec<u8>> },
     /// `members <key, 16 hex> <name> <entries>` for each explicit `members`
     /// line in a produced space's scope; `entries` counts the entries it gave
-    /// from that space itself, and is `0` when the space is not moved or is
-    /// `unlisted` (WP-172 Stage 2 follow-ups round 2, S2; round 3, N1).
+    /// from that space itself, and is `0` when the space is not moved, is
+    /// `unlisted`, or is a moved overridden space whose members are all
+    /// produced or `unlisted` (or has no direct members) (WP-172 Stage 2
+    /// follow-ups round 2, S2; round 3, N1; round 4, N2).
     Members { key: Digest, name: String, entries: u64 },
 }
 

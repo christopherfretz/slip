@@ -3244,3 +3244,247 @@ fn wp180_sf_e3_m2_real_pending_cause_through_declare() {
     assert_code(&r, 0, "declare control");
     assert!(out2.exists());
 }
+
+/// WP-172 Stage 2 follow-ups round 4 (SF2 & N2):
+/// - SF2: pins all three empirically verified CLI behaviors for an unnamed
+///   namespace inside a produced space's scope (`spec/verify.md` §2.1 limit 9):
+///   1. Opting in the enclosing produced space (`members acme`) does NOT opt in
+///      the nested unnamed namespace (descendants stay `Produced`) -> fails closed.
+///   2. Listing the staying member by hand (`existing` + `kept`) -> `verdict verified`.
+///   3. Opting in the unnamed namespace itself via its display name
+///      (`members acme::(anonymous namespace)` + `kept`) -> prints `members ...
+///      acme::(anonymous) 1`, writes a byte-identical `DECL` to (2), and
+///      `verdict verified` (while a wrong edit still fails closed).
+/// - N2: pins that a moved overridden produced space whose direct members are
+///   all `unlisted` (or produced) prints `members <hex> <name> 0` on both
+///   stdout and `--existing-list` (`spec/verify.md` §2.3, `spec/exec.md` §8.8).
+#[allow(clippy::too_many_lines, reason = "end-to-end CLI pin for round-4 SF2 and N2")]
+#[test]
+fn wp172_round4_sf2_unnamed_ns_in_produced_scope_and_n2_zero_entries() {
+    let members_stdout = |out: &[u8]| -> Vec<String> {
+        String::from_utf8_lossy(out)
+            .lines()
+            .filter(|l| l.starts_with("members "))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    let fx = Fixture::new("r4-sf2-n2");
+    let pre_src = "\
+namespace legacy { int g() { return 1; } }
+namespace acme {
+  namespace { int helper() { return 2; } }
+  int z() { return 3; }
+}
+int u() { return legacy::g() + acme::helper() + acme::z(); }
+";
+    let post_ok = "\
+namespace acme {
+  int g() { return 1; }
+  namespace { int helper() { return 2; } }
+}
+namespace modern { int z() { return 3; } }
+int u() { return acme::g() + acme::helper() + modern::z(); }
+";
+    let post_bad = "\
+namespace acme {
+  int g() { return 1; }
+  namespace { int helper() { return 99; } }
+}
+namespace modern { int z() { return 3; } }
+int u() { return acme::g() + acme::helper() + modern::z(); }
+";
+    fx.write("pre/a.cpp", pre_src);
+    fx.write("post/a.cpp", post_ok);
+    fx.write("post_bad/a.cpp", post_bad);
+    let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+    let store = fx.path("store");
+    let pre = fx.path("pre");
+    let post = fx.path("post");
+    let post_b = fx.path("post_bad");
+
+    let p = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+    assert_code(&p, 0, "r4 sf2/n2 parse");
+    let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+    // SF2 case 1 + N2: `members acme` + `unlisted acme::z()` opts in `acme`
+    // alone (its sole direct member `acme::z()` is `unlisted`, so N2 prints
+    // `members <hex> acme 0`), while nested `acme::(anonymous namespace)` stays
+    // `Produced`, so `verify` fails closed (`verdict not verified`).
+    let text_enclosing = fx.write(
+        "decl_enclosing.txt",
+        "relocate legacy => :: acme\nrelocate acme => :: modern\nenumerate\nmembers acme\nunlisted acme::z()\n",
+    );
+    let decl_enclosing = fx.path("enclosing.decl");
+    let rev_enclosing = fx.path("enclosing.rev");
+    let d_enc = fx.slip(&[
+        "declare",
+        "--plan",
+        &plan_id.to_string(),
+        "--from",
+        s(&text_enclosing),
+        "--out",
+        s(&decl_enclosing),
+        "--existing-list",
+        s(&rev_enclosing),
+        "--owned",
+        s(&pre),
+        "--root",
+        s(&pre),
+        "--post",
+        s(&post),
+        "--store",
+        s(&store),
+    ]);
+    assert_code(&d_enc, 0, "r4 sf2/n2 enclosing members declare");
+    let enc_stdout = String::from_utf8_lossy(&d_enc.stdout);
+    assert!(enc_stdout.contains("enumerated 0 0 0"), "stdout:\n{enc_stdout}");
+    let enc_mlines = members_stdout(&d_enc.stdout);
+    assert_eq!(enc_mlines.len(), 1, "expected 1 members line:\n{enc_stdout}");
+    assert!(
+        enc_mlines[0].ends_with(" acme 0"),
+        "N2: moved overridden `acme` with all members unlisted must print 0 entries: {enc_mlines:?}"
+    );
+    let rev_enc_txt = std::fs::read_to_string(&rev_enclosing).unwrap();
+    assert!(rev_enc_txt.contains(&enc_mlines[0]), "review:\n{rev_enc_txt}");
+    let v_enc = fx.slip(&[
+        "verify",
+        "--plan",
+        &plan_id.to_string(),
+        "--round",
+        "0",
+        "--declared",
+        s(&decl_enclosing),
+        "--root",
+        s(&pre),
+        "--post",
+        s(&post),
+        "--store",
+        s(&store),
+    ]);
+    assert_code(&v_enc, 1, "r4 sf2 enclosing members must fail closed for unnamed child");
+    assert!(String::from_utf8_lossy(&v_enc.stdout).contains("verdict not verified"));
+
+    // SF2 case 2: hand `existing` + `kept` for the staying unnamed-namespace
+    // member -> `declare` succeeds and `verify` returns `verdict verified`.
+    let text_hand = fx.write(
+        "decl_hand.txt",
+        "relocate legacy => :: acme\nrelocate acme => :: modern\nenumerate\nexisting acme::(anonymous namespace)::helper()\nkept acme::(anonymous namespace)::helper()\n",
+    );
+    let decl_hand = fx.path("hand.decl");
+    let rev_hand = fx.path("hand.rev");
+    let d_hand = fx.slip(&[
+        "declare",
+        "--plan",
+        &plan_id.to_string(),
+        "--from",
+        s(&text_hand),
+        "--out",
+        s(&decl_hand),
+        "--existing-list",
+        s(&rev_hand),
+        "--owned",
+        s(&pre),
+        "--root",
+        s(&pre),
+        "--post",
+        s(&post),
+        "--store",
+        s(&store),
+    ]);
+    assert_code(&d_hand, 0, "r4 sf2 hand existing declare");
+    assert!(members_stdout(&d_hand.stdout).is_empty());
+    let v_hand = fx.slip(&[
+        "verify",
+        "--plan",
+        &plan_id.to_string(),
+        "--round",
+        "1",
+        "--declared",
+        s(&decl_hand),
+        "--root",
+        s(&pre),
+        "--post",
+        s(&post),
+        "--store",
+        s(&store),
+    ]);
+    assert_code(&v_hand, 0, "r4 sf2 hand existing verify");
+    assert!(String::from_utf8_lossy(&v_hand.stdout).contains("verdict verified"));
+
+    // SF2 case 3: `members acme::(anonymous namespace)` + `kept` opts in the
+    // unnamed namespace itself, writes a byte-identical `DECL` to case 2,
+    // prints `members <hex> acme::(anonymous) 1`, and verifies cleanly (while
+    // mutating `helper()`'s body still fails closed).
+    let text_anon_m = fx.write(
+        "decl_anon_members.txt",
+        "relocate legacy => :: acme\nrelocate acme => :: modern\nenumerate\nmembers acme::(anonymous namespace)\nkept acme::(anonymous namespace)::helper()\n",
+    );
+    let decl_anon_m = fx.path("anon_m.decl");
+    let rev_anon_m = fx.path("anon_m.rev");
+    let d_anon_m = fx.slip(&[
+        "declare",
+        "--plan",
+        &plan_id.to_string(),
+        "--from",
+        s(&text_anon_m),
+        "--out",
+        s(&decl_anon_m),
+        "--existing-list",
+        s(&rev_anon_m),
+        "--owned",
+        s(&pre),
+        "--root",
+        s(&pre),
+        "--post",
+        s(&post),
+        "--store",
+        s(&store),
+    ]);
+    assert_code(&d_anon_m, 0, "r4 sf2 members anon declare");
+    let anon_mlines = members_stdout(&d_anon_m.stdout);
+    assert_eq!(anon_mlines.len(), 1, "{anon_mlines:?}");
+    assert!(anon_mlines[0].ends_with(" acme::(anonymous) 1"), "{anon_mlines:?}");
+    let rev_anon_txt = std::fs::read_to_string(&rev_anon_m).unwrap();
+    assert!(rev_anon_txt.contains(&anon_mlines[0]), "{rev_anon_txt}");
+    assert_eq!(
+        std::fs::read(&decl_hand).unwrap(),
+        std::fs::read(&decl_anon_m).unwrap(),
+        "hand `existing` and `members acme::(anonymous namespace)` must write byte-identical DECL"
+    );
+    let v_anon_ok = fx.slip(&[
+        "verify",
+        "--plan",
+        &plan_id.to_string(),
+        "--round",
+        "2",
+        "--declared",
+        s(&decl_anon_m),
+        "--root",
+        s(&pre),
+        "--post",
+        s(&post),
+        "--store",
+        s(&store),
+    ]);
+    assert_code(&v_anon_ok, 0, "r4 sf2 members anon verify ok");
+    assert!(String::from_utf8_lossy(&v_anon_ok.stdout).contains("verdict verified"));
+
+    let v_anon_bad = fx.slip(&[
+        "verify",
+        "--plan",
+        &plan_id.to_string(),
+        "--round",
+        "3",
+        "--declared",
+        s(&decl_anon_m),
+        "--root",
+        s(&pre),
+        "--post",
+        s(&post_b),
+        "--store",
+        s(&store),
+    ]);
+    assert_code(&v_anon_bad, 1, "r4 sf2 members anon verify bad body");
+    assert!(String::from_utf8_lossy(&v_anon_bad.stdout).contains("verdict not verified"));
+}

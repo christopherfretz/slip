@@ -1018,9 +1018,13 @@ moves a key away from the pre-image's (a finding):
    members stay, so it leaves the produced space unlisted by default (fails
    closed). List staying members by hand with `existing`, or opt in for the
    space with an explicit `members <namespace>` line (and `unlisted` for
-   its moving members), together with `kept` (§2.3). An unnamed namespace
-   in a produced space's scope cannot be opted in, so its staying members
-   always fail closed.
+   its moving members), together with `kept` (§2.3). Opting in an enclosing
+   produced space (`members acme`) does not opt in a nested unnamed
+   namespace (descendants stay in the produced scope); its staying members
+   must either be listed by hand with `existing` and `kept`, or the unnamed
+   namespace itself opted in via
+   `members <namespace>::(anonymous namespace)` (its display name) and
+   `kept`, otherwise they fail closed.
 
 A pre-existing entity that a rule would capture is caught by the same
 comparison: if the pre-image already had an entity with the key a rule
@@ -1167,7 +1171,9 @@ Line order between `existing` and `relocate` does not matter.
   descendants stay in the produced scope), enumerates its own non-produced,
   non-unlisted members, and is reported both in `--existing-list` and on
   standard output (`members <key, 16 hex> <name> <entries>`, printing `0`
-  entries when the space is not moved or is `unlisted`, `spec/exec.md` §8.8);
+  entries when the space is not moved, is `unlisted`, or is a moved
+  overridden space whose members are all produced or `unlisted` (or has no
+  direct members), `spec/exec.md` §8.8);
   the implicit parent expansion of a non-namespace `unlisted` entity never
   overrides `Produced`. Without `enumerate` it is `Syntax` (`members
   without enumerate`); naming a non-namespace, or a namespace listed whole

@@ -1669,3 +1669,148 @@ fn wp172_round2_f3_refused_in_decide() {
     want.sort();
     assert_eq!(res.existing, want);
 }
+
+/// WP-172 Stage 2 follow-ups round 4 (N2): a moved space in a produced
+/// space's scope overridden by an explicit `members` line prints `0` entries
+/// when all of its direct members are `unlisted`, all are produced, a mix of
+/// produced and `unlisted` leaves none, or it has no direct members.
+#[test]
+fn wp172_round4_n2_moved_overridden_zero_entries() {
+    let members_lines = |res: &Enumerated| -> Vec<(String, u64)> {
+        res.review
+            .iter()
+            .filter_map(|r| match r {
+                ReviewLine::Members { name, entries, .. } => Some((name.clone(), *entries)),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let legacy = ns(Parent::Root, "legacy");
+    let acme = ns(Parent::Root, "acme");
+    let acme_empty = ns(Parent::Unit(acme.id()), "empty_sub");
+    let acme_empty_child = ns(Parent::Unit(acme_empty.id()), "child");
+
+    let k_g = fn_key(&legacy, "g", 1).id();
+    let y_key = fn_key(&acme, "y", 2);
+    let z_key = fn_key(&acme, "z", 3);
+    let k_s = fn_key(&acme, "s", 4).id();
+    let k_c = fn_key(&acme_empty_child, "c", 5).id();
+
+    let list = make_list(
+        "/src/n2.cpp",
+        vec![
+            Space {
+                space: legacy.clone(),
+                opened: true,
+                wide: vec![entry(k_g, 1, 1, "legacy::g()")],
+                local: vec![],
+            },
+            Space {
+                space: acme.clone(),
+                opened: true,
+                wide: vec![
+                    entry(y_key.id(), 2, 1, "acme::y()"),
+                    entry(z_key.id(), 3, 1, "acme::z()"),
+                ],
+                local: vec![entry(k_s, 4, 1, "acme::s()")],
+            },
+            Space { space: acme_empty.clone(), opened: true, wide: vec![], local: vec![] },
+            Space {
+                space: acme_empty_child.clone(),
+                opened: true,
+                wide: vec![entry(k_c, 5, 1, "acme::empty_sub::child::c()")],
+                local: vec![],
+            },
+        ],
+    );
+
+    let chain_rules = RuleTable::new(vec![
+        relocate_ns(Parent::Root, "legacy", Parent::Root, "acme"),
+        relocate_ns(Parent::Root, "acme", Parent::Root, "modern"),
+    ])
+    .unwrap();
+
+    // 1. Moved overridden `acme` whose direct members are ALL `unlisted`: 0 entries.
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &chain_rules,
+        &Amend {
+            members: &[acme.id()],
+            unlisted: &[y_key.id(), z_key.id(), k_s],
+            unlisted_parents: &[acme.id()],
+            ..Amend::default()
+        },
+    );
+    assert!(res.existing.is_empty() && res.existing_local.is_empty(), "{res:?}");
+    assert_eq!(members_lines(&res), [("acme".to_owned(), 0)]);
+
+    // 2. Moved overridden `acme` whose direct members are a mix of produced
+    //    (`y`, `z`) and `unlisted` (`s`): 0 entries.
+    let produce_fn = |k: &Key, new_name: &str| Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Function,
+        name: ident(new_name),
+        disc: k.disc,
+        to_parent: k.parent,
+        to_name: k.name.clone(),
+    };
+    let rules_prod_yz = RuleTable::new(vec![
+        relocate_ns(Parent::Root, "legacy", Parent::Root, "acme"),
+        relocate_ns(Parent::Root, "acme", Parent::Root, "modern"),
+        produce_fn(&y_key, "yy"),
+        produce_fn(&z_key, "zz"),
+    ])
+    .unwrap();
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules_prod_yz,
+        &Amend {
+            members: &[acme.id()],
+            unlisted: &[k_s],
+            unlisted_parents: &[acme.id()],
+            ..Amend::default()
+        },
+    );
+    assert!(res.existing.is_empty() && res.existing_local.is_empty(), "{res:?}");
+    assert_eq!(members_lines(&res), [("acme".to_owned(), 0)]);
+
+    // 3. Moved overridden `acme` whose members are ALL produced (no local `s`).
+    let list_wide_only = make_list(
+        "/src/n2_wide.cpp",
+        vec![
+            Space {
+                space: legacy,
+                opened: true,
+                wide: vec![entry(k_g, 1, 1, "legacy::g()")],
+                local: vec![],
+            },
+            Space {
+                space: acme.clone(),
+                opened: true,
+                wide: vec![
+                    entry(y_key.id(), 2, 1, "acme::y()"),
+                    entry(z_key.id(), 3, 1, "acme::z()"),
+                ],
+                local: vec![],
+            },
+        ],
+    );
+    let res = run_enum(
+        std::slice::from_ref(&list_wide_only),
+        &rules_prod_yz,
+        &Amend { members: &[acme.id()], ..Amend::default() },
+    );
+    assert!(res.existing.is_empty() && res.existing_local.is_empty(), "{res:?}");
+    assert_eq!(members_lines(&res), [("acme".to_owned(), 0)]);
+
+    // 4. Moved overridden `acme::empty_sub` with no direct members (its nested
+    //    `child` remains `Produced`): 0 entries.
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &chain_rules,
+        &Amend { members: &[acme_empty.id()], ..Amend::default() },
+    );
+    assert!(res.existing.is_empty() && res.existing_local.is_empty(), "{res:?}");
+    assert_eq!(members_lines(&res), [("acme::empty_sub".to_owned(), 0)]);
+}
