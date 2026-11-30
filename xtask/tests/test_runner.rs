@@ -1892,6 +1892,8 @@ fn wp213_parse_test_list_and_partition_fail_closed() {
         "",
         "\n\n",
         "a: test\n\n1 test, 0 benchmarks\n1 test, 0 benchmarks\n",
+        // A line that is not libtest's, before a summary that matches.
+        "a: test\nnot libtest output\n\n1 test, 0 benchmarks\n",
     ] {
         assert!(test_runner::parse_test_list(bad).is_err(), "must reject `{bad}`");
     }
