@@ -989,6 +989,61 @@ fn friend_form_class_requires_is_indeterminate() {
     assert_eq!(s.cause(), Some(Cause::Unaccounted("FriendForm/class-requires")));
 }
 
+/// Builds one side of a cell in the WP-211 Q4 72-cell matrix.
+fn q4_matrix_src(setup: &str, ns: &str, inst: &str, kind: &str, side_b: bool) -> String {
+    let mut src = String::new();
+    if matches!(setup, "udir" | "udecl") {
+        src.push_str("namespace M { template<class T> constexpr int peek(const T &); }\n");
+    }
+    src.push_str("namespace N {\n");
+    match setup {
+        "direct" => src.push_str("template<class T> constexpr int peek(const T &);\n"),
+        "inline" => src
+            .push_str("inline namespace I { template<class T> constexpr int peek(const T &); }\n"),
+        "both" => src.push_str(
+            "inline namespace I { template<class T> constexpr int peek(const T &); }\n\
+             template<class T> constexpr int peek(const T &);\n",
+        ),
+        "bothrev" => src.push_str(
+            "template<class T> constexpr int peek(const T &);\n\
+             inline namespace I { template<class T> constexpr int peek(const T &); }\n",
+        ),
+        "udir" => src.push_str("using namespace M;\n"),
+        "udecl" => src.push_str("using M::peek;\n"),
+        _ => unreachable!(),
+    }
+    match ns {
+        "N::K" => src.push_str("namespace K {\n"),
+        "inline N::J" => src.push_str("inline namespace J {\n"),
+        _ => {}
+    }
+    let friend_decl = if side_b {
+        "template<class T> friend constexpr int N::peek(const T &);"
+    } else {
+        "template<class T> friend constexpr int peek(const T &);"
+    };
+    if kind == "tmpl" {
+        src.push_str("template<class V> class S {\n  static constexpr int secret = 7;\n  ");
+        src.push_str(friend_decl);
+        src.push_str("\n};\n");
+        if inst == "inst" {
+            src.push_str("S<int> s;\n");
+        }
+    } else {
+        src.push_str("class S {\n  static constexpr int secret = 7;\n  ");
+        src.push_str(friend_decl);
+        src.push_str("\n};\n");
+        if inst == "inst" {
+            src.push_str("S s;\n");
+        }
+    }
+    if ns != "N" {
+        src.push_str("}\n");
+    }
+    src.push_str("}\n");
+    src
+}
+
 /// WP-211 follow-up (WB1 + SF-B1): pins all 72 cells of the Q4 friend-function-template
 /// matrix `{direct, inline, both, udir, udecl, bothrev} x {N, N::K, inline N::J} x
 /// {inst, noinst} x {tmpl, plain}`. Only the 4 `direct x N` cells are `equal`; the
@@ -1020,84 +1075,15 @@ fn wp211_q4_72_cell_matrix() {
         .expect("snippet parses")
     };
 
-    let setups = ["direct", "inline", "both", "udir", "udecl", "bothrev"];
-    let nss = ["N", "N::K", "inline N::J"];
-    let insts = ["inst", "noinst"];
-    let kinds = ["tmpl", "plain"];
-
     let mut equal_cells = Vec::new();
     let mut total = 0usize;
-    for setup in setups {
-        for ns in nss {
-            for inst in insts {
-                for kind in kinds {
+    for setup in ["direct", "inline", "both", "udir", "udecl", "bothrev"] {
+        for ns in ["N", "N::K", "inline N::J"] {
+            for inst in ["inst", "noinst"] {
+                for kind in ["tmpl", "plain"] {
                     total += 1;
-                    let build = |side_b: bool| -> String {
-                        let mut src = String::new();
-                        if matches!(setup, "udir" | "udecl") {
-                            src.push_str(
-                                "namespace M { template<class T> constexpr int peek(const T &); }\n",
-                            );
-                        }
-                        src.push_str("namespace N {\n");
-                        match setup {
-                            "direct" => src.push_str(
-                                "template<class T> constexpr int peek(const T &);\n",
-                            ),
-                            "inline" => src.push_str(
-                                "inline namespace I { template<class T> constexpr int peek(const T &); }\n",
-                            ),
-                            "both" => src.push_str(
-                                "inline namespace I { template<class T> constexpr int peek(const T &); }\n\
-                                 template<class T> constexpr int peek(const T &);\n",
-                            ),
-                            "bothrev" => src.push_str(
-                                "template<class T> constexpr int peek(const T &);\n\
-                                 inline namespace I { template<class T> constexpr int peek(const T &); }\n",
-                            ),
-                            "udir" => src.push_str("using namespace M;\n"),
-                            "udecl" => src.push_str("using M::peek;\n"),
-                            _ => unreachable!(),
-                        }
-                        match ns {
-                            "N::K" => src.push_str("namespace K {\n"),
-                            "inline N::J" => src.push_str("inline namespace J {\n"),
-                            _ => {}
-                        }
-                        let friend_decl = if side_b {
-                            "template<class T> friend constexpr int N::peek(const T &);"
-                        } else {
-                            "template<class T> friend constexpr int peek(const T &);"
-                        };
-                        if kind == "tmpl" {
-                            src.push_str(&format!(
-                                "template<class V> class S {{\n\
-                                   static constexpr int secret = 7;\n\
-                                   {friend_decl}\n\
-                                 }};\n"
-                            ));
-                            if inst == "inst" {
-                                src.push_str("S<int> s;\n");
-                            }
-                        } else {
-                            src.push_str(&format!(
-                                "class S {{\n\
-                                   static constexpr int secret = 7;\n\
-                                   {friend_decl}\n\
-                                 }};\n"
-                            ));
-                            if inst == "inst" {
-                                src.push_str("S s;\n");
-                            }
-                        }
-                        if ns != "N" {
-                            src.push_str("}\n");
-                        }
-                        src.push_str("}\n");
-                        src
-                    };
-                    let (ea, ua) = parse_units(&build(false));
-                    let (eb, ub) = parse_units(&build(true));
+                    let (ea, ua) = parse_units(&q4_matrix_src(setup, ns, inst, kind, false));
+                    let (eb, ub) = parse_units(&q4_matrix_src(setup, ns, inst, kind, true));
                     let cell = format!("{setup}/{ns}/{inst}/{kind}");
                     let is_equal = ea == 0 && eb == 0 && ua == ub;
                     let want_equal = setup == "direct" && ns == "N";
