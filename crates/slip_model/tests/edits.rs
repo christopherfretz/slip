@@ -1239,6 +1239,7 @@ fn edits_reason_values() {
         (Reason::UnsupportedRole, 15, "unsupported_role"),
         (Reason::IncludeSplit, 24, "include_split"),
         (Reason::NestedOpening, 25, "nested_opening"),
+        (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
     ];
     for (reason, n, name) in all {
         assert_eq!(reason as u64, n, "{name}");

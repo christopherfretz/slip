@@ -447,10 +447,10 @@ fn move_owned_macro_block_name_votes() {
     assert!(set_c.refusals.iter().any(|r| r.cause == Cause::Contested));
 
     // 3. p05 & p05b (owned BEGIN_NS macro that also supplies `{`):
-    //    On WP-175 FR8 (`bb5542b31`), fold's N3 still attaches a block-level `MacroBody`
-    //    refusal on owned-macro `AllMovers` blocks; W1 honours `decision.refusals` without
-    //    special-casing so `p05` fails closed until WP-175 FR9 drops N3 on owned macros,
-    //    and `p05b` (SF1) stays refused / waiting on WP-194.
+    //    With WP-175 FR9 (`052bd2dff`), fold's N3 no longer attaches `MacroBody` to
+    //    owned-macro `AllMovers` blocks, so `p05` renames `BEGIN_NS` cleanly to `acme`
+    //    (with `tiers::T2`, single edit), while `p05b` (SF1) refuses `contested` at
+    //    `ns.h:2:28` waiting on WP-194 wraps.
     let res_p05 = run_inline_case(
         "p05-owned-begin-macro",
         rule(),
@@ -462,20 +462,20 @@ fn move_owned_macro_block_name_votes() {
                 "#include \"ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\nEND_NS\nBEGIN_NS\ninline int m2() { return 2; }\nEND_NS\n",
             ),
         ],
+        &[("ns.h", "#pragma once\n#define BEGIN_NS namespace acme {\n#define END_NS }\n")],
+        "verified",
         &[],
-        "refused",
-        &[
-            "refuse(macro_body) a.cpp:2:1 pin legacy::m1()",
-            "refuse(macro_body) a.cpp:5:1 pin legacy::m2()",
-        ],
         None,
     )
     .unwrap();
     assert!(
         res_p05.passed,
-        "p05 must fail closed on bb5542b31 without special-casing: {}",
+        "p05 must rename owned BEGIN_NS cleanly after 175 FR9: {}",
         res_p05.summary()
     );
+    assert_eq!(res_p05.edit_set.as_ref().unwrap().edits.len(), 1);
+    assert_eq!(res_p05.edit_set.as_ref().unwrap().edits[0].tiers, tiers::T2);
+    assert_post_compiles_cxx20("p05-cxx20", &res_p05.actual_post);
 
     let res_p05b = run_inline_case(
         "p05b-owned-begin-stayer-block",
@@ -490,11 +490,11 @@ fn move_owned_macro_block_name_votes() {
         ],
         &[],
         "refused",
-        &["refuse(macro_body) a.cpp:2:1 pin legacy::m1()"],
+        &["refuse(contested) ns.h:2:28 pin none"],
         None,
     )
     .unwrap();
-    assert!(res_p05b.passed, "p05b (SF1) current refusal stands: {}", res_p05b.summary());
+    assert!(res_p05b.passed, "p05b (SF1) current contested refusal stands: {}", res_p05b.summary());
 }
 
 #[test]
@@ -1421,8 +1421,9 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
 #[test]
 fn fr1_sf2_p19_refused_block_pins_nested_namespace_movers() {
     // SF2 (`p19`): a refused opening whose movers sit ONLY inside a nested namespace
-    // MUST still collect and pin `legacy::sub::m()`.
-    // 1. Exact `p19` (`OPEN(legacy)` with macro `{`): refused via `decision.refusals` (`macro_body`).
+    // MUST still collect and pin `legacy::sub::m()` (kills reviewer mutant M12!).
+    // 1. Exact `p19` (`OPEN(legacy)`): with WP-175 FR9, owned macro `OPEN` is no longer
+    //    N3-refused by fold, so `plan_blocks` refuses `crossing` pinning `legacy::sub::m()`.
     let a = "#define OPEN(N) namespace N {\nOPEN(legacy)\nnamespace sub {\ninline int m() { return 1; }\n}\n}\n";
     let res = run_inline_case(
         "p19-nested-mover-pin",
@@ -1431,7 +1432,7 @@ fn fr1_sf2_p19_refused_block_pins_nested_namespace_movers() {
         &[("a.cpp", a)],
         &[],
         "refused",
-        &["refuse(macro_body) a.cpp:2:1 pin legacy::sub::m()"],
+        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::m()"],
         None,
     )
     .unwrap();

@@ -503,6 +503,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     let reason = match rf.kind {
                         BlockRefusalKind::IncludeSplit => Reason::IncludeSplit,
                         BlockRefusalKind::MacroBody => Reason::MacroBody,
+                        BlockRefusalKind::UnkeyedUnit => Reason::UnkeyedUnit,
                     };
                     for &k in &rf.pins {
                         let disp = movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));

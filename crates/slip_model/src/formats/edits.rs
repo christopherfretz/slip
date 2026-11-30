@@ -70,13 +70,14 @@ impl Enumeration for Reason {
         (Reason::OutcomeOnly, 16, "outcome_only"),
         (Reason::IncludeSplit, 24, "include_split"),
         (Reason::NestedOpening, 25, "nested_opening"),
+        (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
     ];
     const UNLISTED: &'static str = "unlisted Reason value";
     const EXPECTED: &'static str = "expected one of \"none\", \"macro_body\", \"pasted\", \
          \"crossing\", \"not_a_file\", \"not_owned\", \"file_recoded\", \"not_plain\", \
          \"mixed_set\", \"mixed_instances\", \"directive\", \"instantiated\", \"rebuilt\", \
          \"captured_at_instance\", \"unsupported_role\", \"outcome_only\", \"include_split\", \
-         \"nested_opening\"";
+         \"nested_opening\", \"unkeyed_unit\"";
 }
 
 impl Enumeration for Severity {

@@ -24,8 +24,8 @@ use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
-    BlockDecision, BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
-    MembersFact, MigrateRule, OwnershipFact, Policy, StayReason,
+    BarrierKind, BlockDecision, BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS,
+    FACT_KIND_OWNERSHIP, MembersFact, MigrateRule, OwnershipFact, Policy, StayReason,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
@@ -3329,4 +3329,972 @@ fn render_mfh1_writers() {
         e.starts_with("extract: unit_unknown: aa under --from is declared at block scope in a lambda owned by no declaration"),
         "{e}"
     );
+}
+
+// ===================================================================================
+// WP-175 fix round 9 (M4-F2): units and ties the extract cannot see from the
+// declaration it is looking at.
+
+const DH9: (&str, &str) = ("d.cpp", "namespace legacy {\nint h() { return 3; }\n}\n");
+const DX9: (&str, &str) = ("d.cpp", "namespace legacy {\nint x = 3;\n}\n");
+
+/// The three policies of a tie `(name, owner)`: none, stay the target, stay the owner.
+fn pols9(target: &str, owner: &str) -> [(&'static str, String); 3] {
+    [
+        ("none", String::new()),
+        ("stay_target", format!("stay {target}\n")),
+        ("stay_owner", format!("stay {owner}\n")),
+    ]
+}
+
+/// One case of a tie: `target` and `owner` have one disposition under every policy, both
+/// stay under a stay of either, and the pre and post images link.
+fn tie9(
+    tag: &str,
+    files: &[(&str, &str)],
+    obs: &[(&str, &[&str])],
+    mains: &[&str],
+    target: &str,
+    owner: &str,
+) {
+    for (pn, pol) in pols9(target, owner) {
+        let tag = format!("{tag}_{pn}");
+        let r = run(&tag, files, obs, &pol);
+        let s = r.summary();
+        let (st, so) = (stays_either(&r, target), stays_either(&r, owner));
+        assert_eq!((st, so), (pn != "none", pn != "none"), "{tag}: {s}");
+        link(&tag, &r, mains);
+    }
+}
+
+/// MF-I1 (WI1): a block-scope declaration in a closure owned by a template parameter (a
+/// default template argument) is written by the template's text: its tie is to the
+/// template, also when a namespace-scope declaration of the target in the same TU hides
+/// a dropped tie from the completeness check (the re-check's `zzi_tparmdecl_*`,
+/// `zzi_tparm_vt`).
+#[test]
+fn render_mfi1_wi1_template_parameter_owners() {
+    let m =
+        |call: &str| format!("#include \"x.h\"\nint main() {{ return {call} == 3 ? 0 : 1; }}\n");
+    let obs: [(&str, &[&str]); 2] = [("d.cpp", &[]), ("m.cpp", &[])];
+    let mains = ["d.cpp", "m.cpp"];
+    for (tag, x, call, target, owner, d) in [
+        (
+            "mfi1_tparmdecl_fn",
+            "namespace legacy {\nint h();\ntemplate <class T = decltype([] { int h(); return h(); })>\n\
+             int f() { return T{}(); }\n}\n",
+            "$(legacy::f)()",
+            "legacy::h",
+            "legacy::f",
+            DH9,
+        ),
+        (
+            "mfi1_tparmdecl_after",
+            "namespace legacy {\ntemplate <class T = decltype([] { int h(); return h(); })>\n\
+             int f() { return T{}(); }\nint h();\n}\n",
+            "$(legacy::f)()",
+            "legacy::h",
+            "legacy::f",
+            DH9,
+        ),
+        (
+            "mfi1_tparmdecl_cls",
+            "namespace legacy {\nint h();\ntemplate <class T = decltype([] { int h(); return h(); })>\n\
+             struct S { int v() { return T{}(); } };\n}\n",
+            "$(legacy::S)<>{}.v()",
+            "legacy::h",
+            "legacy::S",
+            DH9,
+        ),
+        (
+            "mfi1_tparmdecl_var",
+            "namespace legacy {\nextern int x;\ntemplate <class T = decltype([] { extern int x; return x; })>\n\
+             int f() { return T{}(); }\n}\n",
+            "$(legacy::f)()",
+            "legacy::x",
+            "legacy::f",
+            DX9,
+        ),
+        (
+            "mfi1_tparm_vt",
+            "namespace legacy {\nint h();\ntemplate <class T = decltype([] { int h(); return h(); })>\n\
+             int (*vt)() = +T{};\n}\n",
+            "$(legacy::vt)<>()",
+            "legacy::h",
+            "legacy::vt",
+            DH9,
+        ),
+    ] {
+        let mm = m(call);
+        tie9(tag, &[("x.h", x), d, ("m.cpp", &mm)], &obs, &mains, target, owner);
+    }
+}
+
+/// MF-I1 variants: a block declaration `int h();` in a closure owned by a template type
+/// parameter (of a function template, of a class template), a non-type template
+/// parameter, a template template parameter's own parameter, a function parameter's
+/// default argument, a variable template's initializer and its template parameter,
+/// {with a namespace-scope declaration of `h` beside, block only} × {no policy, stay
+/// `h`, stay the owner}. The alias template and the requires-clause are below.
+#[test]
+fn render_mfi1_variants() {
+    let forms = [
+        (
+            "ttp_fn",
+            "template <class T = decltype([] { int h(); return h(); })>\nint f() { return T{}(); }\n",
+            "$(legacy::f)()",
+            "legacy::f",
+        ),
+        (
+            "ttp_cls",
+            "template <class T = decltype([] { int h(); return h(); })>\n\
+             struct S { int v() { return T{}(); } };\n",
+            "$(legacy::S)<>{}.v()",
+            "legacy::S",
+        ),
+        (
+            "nttp",
+            "template <int (*P)() = +[] { int h(); return h(); }>\nint f() { return P(); }\n",
+            "$(legacy::f)()",
+            "legacy::f",
+        ),
+        (
+            "tmpl_tmpl",
+            "template <template <class U = decltype([] { int h(); return h(); })> class TT>\n\
+             int f() { return 3; }\ntemplate <class U> struct W {};\n",
+            "$(legacy::f)<$(legacy::W)>()",
+            "legacy::f",
+        ),
+        (
+            "defarg",
+            "int f(int = [] { int h(); return h(); }());\ninline int f(int a) { return a; }\n",
+            "$(legacy::f)()",
+            "legacy::f",
+        ),
+        (
+            "vartmpl",
+            "template <class T> int (*vt)() = +[] { int h(); return h(); };\n",
+            "$(legacy::vt)<int>()",
+            "legacy::vt",
+        ),
+        (
+            "vartmpl_ttp",
+            "template <class T = decltype([] { int h(); return h(); })>\nint (*vt)() = +T{};\n",
+            "$(legacy::vt)<>()",
+            "legacy::vt",
+        ),
+    ];
+    let obs: [(&str, &[&str]); 2] = [("d.cpp", &[]), ("m.cpp", &[])];
+    for (n, w, call, owner) in forms {
+        for (dn, pre) in [("nsdecl", "int h();\n"), ("blockonly", "")] {
+            let x = format!("namespace legacy {{\n{pre}{w}struct K {{ int v; }};\n}}\n");
+            let m = format!(
+                "#include \"x.h\"\nint main() {{ return {call} == 3 && $(legacy::K){{}}.v == 0 ? 0 : 1; }}\n"
+            );
+            let files = [("x.h", x.as_str()), DH9, ("m.cpp", m.as_str())];
+            tie9(&format!("mfi1_{n}_{dn}"), &files, &obs, &["d.cpp", "m.cpp"], "legacy::h", owner);
+        }
+    }
+}
+
+/// MF-I1: an alias template's closure (`using A = decltype([] { int h(); ... })`) is tied
+/// to the alias as the other template parameter owners are; clang 19 binds its block
+/// `int h();` to `::h`, not `legacy::h` (Kiln binds it to `legacy::h`), so the images
+/// compile and are not linked. A requires-clause's closure: the template carries no unit
+/// key of its own there (its whole declaration is an `Unrecognised` barrier), so the
+/// extract fails closed naming the tie it cannot record (N-I2).
+#[test]
+fn render_mfi1_alias_and_requires() {
+    let obs: [(&str, &[&str]); 2] = [("d.cpp", &[]), ("m.cpp", &[])];
+    for (dn, pre) in [("nsdecl", "int h();\n"), ("blockonly", "")] {
+        let x = format!(
+            "namespace legacy {{\n{pre}template <class T> using A = decltype([] {{ int h(); \
+             return h(); }});\nstruct K {{ int v; }};\n}}\n"
+        );
+        let m = "#include \"x.h\"\nint main() { return $(legacy::A)<int>{}() == 3 && \
+                 $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+        for (pn, pol) in pols9("legacy::h", "legacy::A") {
+            let tag = format!("mfi1_alias_{dn}_{pn}");
+            let r = run(&tag, &[("x.h", &x), DH9, ("m.cpp", m)], &obs, &pol);
+            let s = r.summary();
+            let (st, so) = (stays_either(&r, "legacy::h"), r.stays("legacy::A"));
+            assert_eq!((st, so), (pn != "none", pn != "none"), "{tag}: {s}");
+        }
+    }
+    let x = "namespace legacy {\nint h();\ntemplate <class T> requires ([] { int h(); return true; }()) \
+             int rf(T) { return 0; }\n}\n";
+    let e = fold_error(
+        "mfi1_requires",
+        &[("x.h", x), DH9, ("m.cpp", "#include \"x.h\"\nint main() { return legacy::rf(0); }\n")],
+        &obs,
+        "",
+    );
+    assert!(
+        e.starts_with(
+            "extract: unit_unknown: legacy::h() under --from is declared at block scope, \
+                       and the unit whose text writes it has no unit key"
+        ),
+        "{e}"
+    );
+}
+
+/// SF-I4 (Y2): a lambda in a lambda's default argument, beside a namespace-scope
+/// declaration of the target, which hides a dropped tie from the completeness check: the
+/// owner chain is walked to the namespace-scope unit (`legacy::u`), not one step.
+#[test]
+fn render_sfi4_lambda_in_lambda_default_argument() {
+    let x = "namespace legacy {\nextern int x;\nint u(int = [](int b = [] { extern int x; return x; }()) \
+             { return b; }());\nstruct K { int v; };\n}\n";
+    let u = "#include \"x.h\"\nnamespace legacy {\nint u(int a) { return a; }\n}\n";
+    let m = "#include \"x.h\"\nint main() { return $(legacy::u)() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let obs: [(&str, &[&str]); 3] = [("d.cpp", &[]), ("u.cpp", &[]), ("m.cpp", &[])];
+    tie9(
+        "sfi4_lamlam",
+        &[("x.h", x), DX9, ("u.cpp", u), ("m.cpp", m)],
+        &obs,
+        &["d.cpp", "u.cpp", "m.cpp"],
+        "legacy::x",
+        "legacy::u",
+    );
+}
+
+/// SF-I3 and SF-I4 (Y6): an entity seen only at block scope is named by its
+/// namespace-qualified name only, in a nested namespace too: `stay legacy::inner::x` and
+/// `moves legacy::inner::x` name the inner one (declared only, S2), and a bare `stay x` or
+/// `moves x` names nothing, though nothing else is called `x`.
+#[test]
+fn render_sfi3_block_first_bare_names() {
+    let files = [
+        (
+            "x.h",
+            "namespace legacy {\nint g();\nnamespace inner { int g3(); }\nstruct K { int v; };\n}\n",
+        ),
+        (
+            "g.cpp",
+            "#include \"x.h\"\nnamespace legacy {\nint g() { extern int x; return sizeof(x); }\n\
+             namespace inner { int g3() { extern int x; return sizeof(x); } }\n}\n",
+        ),
+        (
+            "m.cpp",
+            "#include \"x.h\"\nint main() { return $(legacy::g)() == 4 && $(legacy::inner::g3)() == 4 \
+             && $(legacy::K){}.v == 0 ? 0 : 1; }\n",
+        ),
+    ];
+    let obs: [(&str, &[&str]); 2] = [("g.cpp", &[]), ("m.cpp", &[])];
+    let r = run("sfi4_inner_stay", &files, &obs, "stay legacy::inner::x\n");
+    let s = r.summary();
+    let (lx, ix) = (key_at(&r, "x", &["legacy"]), key_at(&r, "x", &["legacy", "inner"]));
+    let reasons = r.out.stay_set.get(&ix).map(<[StayReason]>::to_vec).unwrap_or_default();
+    assert!(reasons.contains(&StayReason::S3Policy), "sfi4_inner_stay: {s}");
+    let reasons = r.out.stay_set.get(&lx).map(<[StayReason]>::to_vec).unwrap_or_default();
+    assert!(!reasons.contains(&StayReason::S3Policy), "sfi4_inner_stay: {s}");
+    assert!(r.stays("legacy::inner::g3") && !r.stays("legacy::K"), "sfi4_inner_stay: {s}");
+    link("sfi4_inner_stay", &r, &["g.cpp", "m.cpp"]);
+    let r = run("sfi4_inner_moves", &files, &obs, "moves legacy::inner::x\n");
+    let s = r.summary();
+    let (lx, ix) = (key_at(&r, "x", &["legacy"]), key_at(&r, "x", &["legacy", "inner"]));
+    assert!(
+        !r.out.stay_set.contains(&ix) && !r.stays("legacy::inner::g3"),
+        "sfi4_inner_moves: {s}"
+    );
+    assert!(r.out.stay_set.contains(&lx) && r.stays("legacy::g"), "sfi4_inner_moves: {s}");
+    link("sfi4_inner_moves", &r, &["g.cpp", "m.cpp"]);
+    for pol in ["stay x\n", "moves x\n"] {
+        let e = fold_error("sfi3_bare", &files, &obs, pol);
+        assert_eq!(e, format!("policy: {} names no entity", pol.trim_end()), "{pol}");
+    }
+}
+
+/// The key of the entity displayed as `name` whose enclosing namespace path is `ns`.
+fn key_at(r: &Done, name: &str, ns: &[&str]) -> Digest {
+    let ns: Vec<Vec<u8>> = ns.iter().map(|c| c.as_bytes().to_vec()).collect();
+    let mut hits: BTreeSet<Digest> = BTreeSet::new();
+    for obs in &r.fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
+                for ent in OwnershipFact::from_bytes(pl).unwrap().entities {
+                    if ent.name.split('(').next() == Some(name) && ent.namespace_path == ns {
+                        hits.insert(ent.key);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(hits.len(), 1, "no single entity `{name}` in {ns:?}");
+    hits.into_iter().next().unwrap()
+}
+
+/// SF-I2: a policy entry naming an anonymous union's member (`stay legacy::au`, and a
+/// member of an anonymous struct nested in one, `stay legacy::na`) applies to the
+/// union, the unit whose text writes it, and the fold says so; the union and every member
+/// stay together and their uses keep their spelling. Once a hard error of the whole fold
+/// (`unit_unknown: owned stay-set unit legacy::au`).
+#[test]
+fn render_sfi2_policy_names_a_member() {
+    let bcpp = (
+        "b.cpp",
+        "#include \"x.h\"\nnamespace legacy {\nint s = 1;\n}\nint b() { return $(legacy::Z){}.v + $(legacy::s); }\n",
+    );
+    let mcpp = ("m.cpp", "int a();\nint b();\nint main() { return a() + b() == 3 ? 0 : 1; }\n");
+    let obs: [(&str, &[&str]); 3] = [("a.cpp", &[]), ("b.cpp", &[]), ("m.cpp", &[])];
+    for (tag, union_, uses, members) in [
+        (
+            "sfi2_au",
+            "static union { int au; float af; };",
+            "$(legacy::au) = 2; return $(legacy::au) + $(legacy::Y){}.v;",
+            &["legacy::au"][..],
+        ),
+        (
+            "sfi2_na",
+            "static union { struct { int na; int nb; }; int nc; };",
+            "$(legacy::na) = 2; return $(legacy::nc) + $(legacy::Y){}.v;",
+            &["legacy::na", "legacy::nc"][..],
+        ),
+    ] {
+        let xh = format!(
+            "namespace legacy {{\nstruct Y {{ int v; }};\n{union_}\nstruct Z {{ int v; }};\n}}\n"
+        );
+        let acpp = format!("#include \"x.h\"\nint a() {{ {uses} }}\n");
+        let files = [("x.h", xh.as_str()), ("a.cpp", acpp.as_str()), bcpp, mcpp];
+        let pol = format!("stay {}\n", members[0]);
+        let r = run(tag, &files, &obs, &pol);
+        let sum = r.summary();
+        for mem in members {
+            assert!(r.stays(mem), "{tag}: {mem} moves: {sum}");
+        }
+        assert!(
+            !r.stays("legacy::Y") && !r.stays("legacy::Z") && !r.stays("legacy::s"),
+            "{tag}: {sum}"
+        );
+        let want = format!("policy: {}: `{}` is a member of unit ", pol.trim_end(), members[0]);
+        assert!(
+            r.out
+                .notes
+                .iter()
+                .any(|n| n.starts_with(&want) && n.ends_with("; the policy applies to the unit")),
+            "{tag}: {:?}",
+            r.out.notes
+        );
+        link(tag, &r, &["a.cpp", "b.cpp", "m.cpp"]);
+    }
+}
+
+/// The re-check's elaborated-type-specifier forms (`09` §2): `struct F` first declared
+/// inside another declaration of `x.h`, `F` defined in `f.cpp` (`other`) or after it in
+/// `x.h` (`same`), as `(name, x.h text, f.cpp text, the declaration that writes F)`.
+fn mfi2_forms() -> [(&'static str, &'static str, &'static str, &'static str); 10] {
+    [
+        (
+            "member",
+            "struct C { struct F *p; int m(); };\n",
+            "int C::m() { $(F|legacy::F) f; p = &f; return p->v; }\n",
+            "legacy::C",
+        ),
+        (
+            "param",
+            "int use(struct F *p);\nstruct C { int m(); };\n",
+            "int use($(F|legacy::F) *p) { return p->v; }\nint C::m() { $(F|legacy::F) f; return \
+             $(use|legacy::use)(&f); }\n",
+            "legacy::use",
+        ),
+        (
+            "ret",
+            "struct F *get();\nstruct C { int m(); };\n",
+            "$(F|legacy::F) *get() { static $(F|legacy::F) f; return &f; }\nint C::m() { return \
+             $(get|legacy::get)()->v; }\n",
+            "legacy::get",
+        ),
+        (
+            "targ",
+            "template <class T> struct Box { T *t; };\nint tuse($(Box|legacy::Box)<struct F> *b);\n\
+             struct C { int m(); };\n",
+            "int tuse($(Box|legacy::Box)<$(F|legacy::F)> *b) { return b->t->v; }\nint C::m() { \
+             $(F|legacy::F) f; $(Box|legacy::Box)<$(F|legacy::F)> b{&f}; return $(tuse|legacy::tuse)(&b); }\n",
+            "legacy::tuse",
+        ),
+        (
+            "base",
+            "template <class T> struct Base { T *t = nullptr; };\nstruct C : $(Base|legacy::Base)<struct F> \
+             { int m(); };\n",
+            "int C::m() { $(F|legacy::F) f; t = &f; return t->v; }\n",
+            "legacy::C",
+        ),
+        (
+            "friend",
+            "struct C { friend int fr(struct F *); int m(); };\n",
+            "int fr($(F|legacy::F) *p) { return p->v; }\nint C::m() { $(F|legacy::F) f; return \
+             $(fr|legacy::fr)(&f); }\n",
+            "legacy::C",
+        ),
+        (
+            "alias",
+            "using FP = struct F *;\nstruct C { $(FP|legacy::FP) p; int m(); };\n",
+            "int C::m() { $(F|legacy::F) f; p = &f; return p->v; }\n",
+            "legacy::FP",
+        ),
+        (
+            "varinit",
+            "inline int n = sizeof(struct F *);\nstruct C { int m(); };\n",
+            "int C::m() { $(F|legacy::F) f; return f.v + $(n|legacy::n) - (int)sizeof(void *); }\n",
+            "legacy::n",
+        ),
+        (
+            "typedef",
+            "typedef struct F *FP;\nstruct C { $(FP|legacy::FP) p; int m(); };\n",
+            "int C::m() { $(F|legacy::F) f; p = &f; return p->v; }\n",
+            "legacy::FP",
+        ),
+        (
+            "cidiom",
+            "typedef struct F F;\nstruct C { $(F|legacy::F) *p; int m(); };\n",
+            "int C::m() { $(F|legacy::F) f; p = &f; return p->v; }\n",
+            "legacy::F",
+        ),
+    ]
+}
+
+/// MF-I2 (WI2): a class first declared by an elaborated-type-specifier inside another
+/// declaration (`struct C { struct F *p; };`) is written by that declaration's text: it
+/// is recorded at the enclosing unit's spans and tied to it (as WB4 ties a friend-first
+/// class), so the two have one disposition. Every form of `mfi2_forms` × {F defined in
+/// another TU, in the same header} × {no policy, stay F, stay the writer, stay C}; the
+/// pre and post images link. `typedef struct F *FP;` and `typedef struct F F;` share the
+/// typedef's span, as before (one span, refused and pinned whole, S6); a return type's
+/// tag shares the function's span the same way.
+#[test]
+fn render_mfi2_variants() {
+    for (n, x, f, outer) in mfi2_forms() {
+        for (dn, same) in [("other", false), ("same", true)] {
+            let fdef = "struct F { int v = 3; };\n";
+            let xh = if same {
+                format!("namespace legacy {{\n{x}{fdef}}}\n")
+            } else {
+                format!("namespace legacy {{\n{x}}}\n")
+            };
+            let fc = if same {
+                format!("#include \"x.h\"\nnamespace legacy {{\n{f}}}\n")
+            } else {
+                format!("#include \"x.h\"\nnamespace legacy {{\n{fdef}{f}}}\n")
+            };
+            let m = "#include \"x.h\"\nint main() { return $(legacy::C){}.m() == 3 ? 0 : 1; }\n";
+            let files = [("x.h", xh.as_str()), ("f.cpp", fc.as_str()), ("m.cpp", m)];
+            let obs: [(&str, &[&str]); 2] = [("f.cpp", &[]), ("m.cpp", &[])];
+            for (pn, pol) in [
+                ("none", String::new()),
+                ("stay_f", "stay legacy::F\n".to_owned()),
+                ("stay_outer", format!("stay {outer}\n")),
+                ("stay_c", "stay legacy::C\n".to_owned()),
+            ] {
+                let tag = format!("mfi2_{n}_{dn}_{pn}");
+                let r = run(&tag, &files, &obs, &pol);
+                let s = r.summary();
+                let (sf, so) = (r.stays("legacy::F"), r.stays(outer));
+                assert_eq!(sf, so, "{tag}: F and {outer} split: {s}");
+                if pn == "stay_f" || pn == "stay_outer" {
+                    assert!(sf, "{tag}: {s}");
+                }
+                if pn == "none" {
+                    assert!(!sf, "{tag}: {s}");
+                }
+                if matches!(n, "member" | "base" | "friend") {
+                    assert_eq!(r.stays("legacy::C"), sf, "{tag}: {s}");
+                }
+                link(&tag, &r, &["f.cpp", "m.cpp"]);
+            }
+        }
+    }
+}
+
+/// MF-I2, the LLVM model: `LTOCodeGenerator.h:81` and `:88` write `struct LTOModule *` in
+/// class `LTOCodeGenerator`, the first declaration of `LTOModule` in each TU that includes
+/// `LTOCodeGenerator.h` before `LTOModule.h` (`lib/LTO/LTOCodeGenerator.cpp`,
+/// `tools/lto/lto.cpp`, `tools/llvm-lto/llvm-lto.cpp`); `o.cpp` includes them the other
+/// way. `M` and `CG` have one disposition under every policy, and the images link (the
+/// re-check's `zzi_lto`; `struct M` in the class is not respelled by the rendering).
+#[test]
+fn render_mfi2_lto_model() {
+    let x = ("x.h", "namespace legacy {\nstruct CG { bool add(struct M *); int v(); };\n}\n");
+    let mh = ("mh.h", "namespace legacy {\nstruct M { int v = 3; };\n}\n");
+    let cg = (
+        "cg.cpp",
+        "#include \"x.h\"\n#include \"mh.h\"\nnamespace legacy {\nbool CG::add($(M|legacy::M) *) \
+         { return true; }\nint CG::v() { $(M|legacy::M) m; return add(&m) ? m.v : 0; }\n}\n",
+    );
+    let o = (
+        "o.cpp",
+        "#include \"mh.h\"\n#include \"x.h\"\nint o() { $(legacy::M) m; return $(legacy::CG){}.add(&m) ? 0 : 1; }\n",
+    );
+    let m = (
+        "m.cpp",
+        "#include \"x.h\"\nint o();\nint main() { return $(legacy::CG){}.v() == 3 && o() == 0 ? 0 : 1; }\n",
+    );
+    let obs: [(&str, &[&str]); 3] = [("cg.cpp", &[]), ("o.cpp", &[]), ("m.cpp", &[])];
+    tie9(
+        "mfi2_lto",
+        &[x, mh, cg, o, m],
+        &obs,
+        &["cg.cpp", "o.cpp", "m.cpp"],
+        "legacy::M",
+        "legacy::CG",
+    );
+}
+
+/// SF-I1: the ties of a hidden friend's block declaration (`friend int f(C) { extern int
+/// x; ... }`) reach the class through the friend: `x`, `f` and `C` have one
+/// disposition. Once `unit_unknown` for the whole TU under every policy.
+#[test]
+fn render_sfi1_hidden_friend_writer() {
+    let x = "namespace legacy {\nstruct C { friend int f(C) { extern int x; return x; } };\nstruct K { int v; };\n}\n";
+    let m = "#include \"x.h\"\nint main() { return f($(legacy::C){}) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let obs: [(&str, &[&str]); 2] = [("d.cpp", &[]), ("m.cpp", &[])];
+    for (pn, pol) in pols9("legacy::x", "legacy::C") {
+        let tag = format!("sfi1_hfriend_{pn}");
+        let r = run(&tag, &[("x.h", x), DX9, ("m.cpp", m)], &obs, &pol);
+        let s = r.summary();
+        let (sx, sc) = (stays_either(&r, "legacy::x"), r.stays("legacy::C"));
+        assert_eq!((sx, sc), (pn != "none", pn != "none"), "{tag}: {s}");
+        assert!(!r.stays("legacy::K"), "{tag}: {s}");
+        link(&tag, &r, &["d.cpp", "m.cpp"]);
+    }
+}
+
+/// WP-197's possible item (FR9 item 8): a function template declared in owned code and
+/// defined only in a dependency (`dep/impl.cpp`, explicitly instantiated there and not
+/// rebuilt) is declared only: S2 holds it, beside a defined overload and a defined
+/// function template, whether or not an observer uses it, and so is a variable template
+/// declared `extern` only (a dependency's `dep/use.cpp`,
+/// which no observer reads, calls it), so its uses keep calling the symbol the
+/// dependency defines.
+#[test]
+fn render_item8_declared_only_function_template() {
+    let xh = "namespace legacy {\ntemplate <class T> int tf(T *);\nint tf(int);\n\
+             template <class T> int td(T) { return 1; }\ntemplate <class T> extern int vt;\n\
+             struct K { int v; };\n}\n";
+    let dep = "namespace legacy {\ntemplate <class T> int tf(T *) { return 3; }\ntemplate int tf<int>(int *);\n\
+               template <class T> int vt = 0;\ntemplate int vt<int>;\n}\n";
+    let use_ =
+        "#include \"x.h\"\nint u() { int i = 0; return legacy::tf(&i) + legacy::vt<int>; }\n";
+    let dcpp = "#include \"x.h\"\nnamespace legacy {\nint tf(int) { return 0; }\n}\n";
+    for (n, call) in [("used", "$(legacy::tf)(&i) + $(legacy::vt)<int> + "), ("unused", "u() + ")] {
+        let m = format!(
+            "#include \"x.h\"\nint u();\nint main() {{ int i = 0; return {call}$(legacy::tf|legacy::tf(int))(0) + \
+             $(legacy::td)(0) + $(legacy::K){{}}.v == 4 ? 0 : 1; }}\n"
+        );
+        let files = [
+            ("x.h", xh),
+            ("dep/impl.cpp", dep),
+            ("dep/use.cpp", use_),
+            ("d.cpp", dcpp),
+            ("m.cpp", &m),
+        ];
+        let obs: [(&str, &[&str]); 2] = [("d.cpp", &[]), ("m.cpp", &[])];
+        for (pn, pol) in [("none", ""), ("stay_k", "stay legacy::K\n")] {
+            let tag = format!("item8_tf_{n}_{pn}");
+            let r = run(&tag, &files, &obs, pol);
+            let sum = r.summary();
+            assert_eq!(r.reasons("legacy::tf"), vec![StayReason::S2DeclaredOnly], "{tag}: {sum}");
+            assert_eq!(r.reasons("legacy::vt"), vec![StayReason::S2DeclaredOnly], "{tag}: {sum}");
+            assert!(!r.stays("legacy::tf(int)") && !r.stays("legacy::td"), "{tag}: {sum}");
+            assert_eq!(r.stays("legacy::K"), pn == "stay_k", "{tag}: {sum}");
+            link(&tag, &r, &["dep/impl.cpp", "dep/use.cpp", "d.cpp", "m.cpp"]);
+        }
+    }
+}
+
+// ===================================================================================
+// WP-175 FR10: a unit under `--from` with no unit key (a function or class template
+// whose requires-clause holds a lambda: `NoKey::Indeterminate`) never moves silently.
+// Every path that records it gives an `unrecognised` barrier and an `unkeyed` entry at
+// its span; the fold keeps its root block under `legacy` (`refuse(unkeyed_unit)`
+// pinning the root's subtree movers, or the root kept whole with none) and names the
+// unit in the plan.
+
+const RF: &str = "template <class T> requires ([] { return true; }()) int rf(T) { return 3; }\n";
+const KC: &str =
+    "template <class T> requires ([] { return true; }()) struct C { int m() { return 3; } };\n";
+const UKU: BlockRefusalKind = BlockRefusalKind::UnkeyedUnit;
+
+/// The `unkeyed` entries every observer recorded for `rel`'s openings, as
+/// `(open_offset, lo, hi, name)`, and whether each has an `unrecognised` or
+/// `macro_expansion` barrier at its span.
+fn unkeyed_of(r: &Done, rel: &str) -> Vec<(u64, u64, u64, String, bool)> {
+    let path = r.fx.path(rel);
+    let mut out = BTreeSet::new();
+    for obs in &r.fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if blob.file != path {
+                continue;
+            }
+            let Some(pl) = blob.row(FACT_KIND_MEMBERS) else { continue };
+            for op in MembersFact::from_bytes(pl).unwrap().openings {
+                for u in &op.unkeyed {
+                    let barred = op.barriers.iter().any(|b| {
+                        (b.lo, b.hi) == (u.lo, u.hi)
+                            && matches!(
+                                b.kind,
+                                BarrierKind::Unrecognised | BarrierKind::MacroExpansion
+                            )
+                    });
+                    out.insert((op.open_offset, u.lo, u.hi, u.name.clone(), barred));
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// One FR10 case: converged, `rel` (the file holding the keyless unit `unit`) stays whole
+/// under `legacy`, its root refused `unkeyed_unit` in round 1 exactly when `refused`,
+/// the plan names the unit, and the pre and post images compile and link.
+fn kl_case(
+    tag: &str,
+    files: &[(&str, &str)],
+    mains: &[&str],
+    policy: &str,
+    rel: &str,
+    unit: &str,
+    refused: bool,
+) -> Done {
+    let obs: Vec<(&str, &[&str])> = mains.iter().map(|m| (*m, &[][..])).collect();
+    let r = run(tag, files, &obs, policy);
+    let sum = r.summary();
+    let uk = unkeyed_of(&r, rel);
+    assert!(
+        uk.iter().any(|(_, _, _, n, barred)| n.starts_with(unit) && *barred),
+        "{tag}: no barred `unkeyed` entry for {unit} in {rel}: {uk:?}\n{sum}"
+    );
+    assert!(all_stay(&r, rel), "{tag}: {rel} does not stay whole:\n{sum}");
+    assert_eq!(r.refused(0, rel, UKU), refused, "{tag}: unkeyed_unit refusal:\n{sum}");
+    assert!(r.out.unkeyed_blocks >= 1, "{tag}: unkeyed_blocks = 0:\n{sum}");
+    let note = format!("refuse(unkeyed_unit): `{unit}");
+    assert!(
+        r.out.notes.iter().any(|n| n.contains(&note) && n.contains("keeps its name")),
+        "{tag}: no plan note for {unit}: {:?}",
+        r.out.notes
+    );
+    link(tag, &r, mains);
+    r
+}
+
+const KL_POLS: [(&str, &str); 2] = [("none", ""), ("stay_k", "stay legacy::K\n")];
+
+/// FR9's audit cases, each under `none` and `stay legacy::K`: the keyless template
+/// directly in the opening (3a), in an `#include`d file (W1), beside a keyed unit in the
+/// included file, in a linkage block beside a keyed unit (SF-G1), and in a nested
+/// namespace (written in the file, or in an `#include`d file). Before FR10, 7 of FR9's 10
+/// post images did not compile.
+#[test]
+fn render_fr10_keyless_unit_paths() {
+    let m = "#include \"x.h\"\nint main() { return legacy::rf(0) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let m2 = "#include \"x.h\"\nint main() { return legacy::rf(0) == 3 && $(legacy::g)() == 0 && \
+              $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let d = ("d.cpp", "#include \"x.h\"\nnamespace legacy {\nint g() { return 0; }\n}\n");
+    let x0 = format!("namespace legacy {{\n{RF}struct K {{ int v; }};\n}}\n");
+    let x1 = "namespace legacy {\n#include \"in.h\"\nstruct K { int v; };\n}\n";
+    let in2 = format!("{RF}int g();\n");
+    let x3 = format!(
+        "namespace legacy {{\nextern \"C++\" {{\n{RF}int g();\n}}\nstruct K {{ int v; }};\n}}\n"
+    );
+    let x4 = format!("namespace legacy {{\nnamespace in {{\n{RF}}}\nstruct K {{ int v; }};\n}}\n");
+    let m4 = "#include \"x.h\"\nint main() { return legacy::in::rf(0) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    for (pn, pol) in KL_POLS {
+        let stay = pn == "stay_k";
+        kl_case(
+            &format!("fr10_kl_direct_{pn}"),
+            &[("x.h", &x0), ("m.cpp", m)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::rf",
+            !stay,
+        );
+        kl_case(
+            &format!("fr10_kl_include_{pn}"),
+            &[("x.h", x1), ("in.h", RF), ("m.cpp", m)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::rf",
+            !stay,
+        );
+        kl_case(
+            &format!("fr10_kl_include_sib_{pn}"),
+            &[("x.h", x1), ("in.h", &in2), d, ("m.cpp", m2)],
+            &["d.cpp", "m.cpp"],
+            pol,
+            "x.h",
+            "legacy::rf",
+            true,
+        );
+        let r = kl_case(
+            &format!("fr10_kl_linkage_{pn}"),
+            &[("x.h", &x3), d, ("m.cpp", m2)],
+            &["d.cpp", "m.cpp"],
+            pol,
+            "x.h",
+            "legacy::rf",
+            true,
+        );
+        // `d.cpp`'s block holds `g`, pinned with `x.h`'s root: it stays too.
+        assert!(r.stays("legacy::g") && all_stay(&r, "d.cpp"), "{}", r.summary());
+        // A nested namespace written in an `#include`d file (W1: its units at the
+        // directive's range).
+        let in3 = format!("namespace in {{\n{RF}}}\n");
+        kl_case(
+            &format!("fr10_kl_include_nested_{pn}"),
+            &[("x.h", x1), ("in.h", &in3), ("m.cpp", m4)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::in::rf",
+            !stay,
+        );
+        kl_case(
+            &format!("fr10_kl_nested_{pn}"),
+            &[("x.h", &x4), ("m.cpp", m4)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::in::rf",
+            !stay,
+        );
+    }
+}
+
+/// The keyless unit written by a macro invocation as a nested namespace (W2), with a
+/// skipped group and no mover (the root is kept whole, not refused), and alone in its
+/// opening (no member at all).
+#[test]
+fn render_fr10_keyless_macro_skipped_alone() {
+    let mk = "#define MK namespace in { template <class T> requires ([] { return true; }()) int rf(T) \
+              { return 3; } }\n";
+    let x = format!("{mk}namespace legacy {{\nMK\nstruct K {{ int v; }};\n}}\n");
+    let m4 = "#include \"x.h\"\nint main() { return legacy::in::rf(0) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    for (pn, pol) in KL_POLS {
+        kl_case(
+            &format!("fr10_kl_macro_{pn}"),
+            &[("x.h", &x), ("m.cpp", m4)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::in::rf",
+            pn == "none",
+        );
+    }
+    let m = "#include \"x.h\"\nint main() { return legacy::rf(0) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let xs =
+        format!("namespace legacy {{\n{RF}#if 0\nint z;\n#endif\nstruct K {{ int v; }};\n}}\n");
+    kl_case(
+        "fr10_kl_skipped_stay_k",
+        &[("x.h", &xs), ("m.cpp", m)],
+        &["m.cpp"],
+        "stay legacy::K\n",
+        "x.h",
+        "legacy::rf",
+        false,
+    );
+    let xa = format!("namespace legacy {{\n{RF}}}\n");
+    let ma = "#include \"x.h\"\nint main() { return legacy::rf(0) == 3 ? 0 : 1; }\n";
+    kl_case(
+        "fr10_kl_alone",
+        &[("x.h", &xa), ("m.cpp", ma)],
+        &["m.cpp"],
+        "",
+        "x.h",
+        "legacy::rf",
+        false,
+    );
+}
+
+/// Pass 3b: a keyless class template whose explicit instantiation is written directly in
+/// the opening, through an `#include` at member level, and at file scope (`outside`,
+/// qualified: no opening holds it, so the class's own opening carries the pin); and the
+/// keyless template inside a namespace whose braces are written by two headers (MF-F1,
+/// recorded at the foreign home span).
+#[test]
+fn render_fr10_keyless_pass_3b() {
+    let m = "#include \"x.h\"\nint main() { return legacy::C<int>{}.m() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let xd =
+        format!("namespace legacy {{\n{KC}template struct C<int>;\nstruct K {{ int v; }};\n}}\n");
+    let xi = format!("namespace legacy {{\n{KC}#include \"inst.h\"\nstruct K {{ int v; }};\n}}\n");
+    let inst = ("inst.h", "template struct C<int>;\n");
+    let xo = format!("namespace legacy {{\n{KC}struct K {{ int v; }};\n}}\n");
+    let mo = format!("{m}template struct legacy::C<long>;\n");
+    for (pn, pol) in KL_POLS {
+        let none = pn == "none";
+        kl_case(
+            &format!("fr10_kl_inst_direct_{pn}"),
+            &[("x.h", &xd), ("m.cpp", m)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::C",
+            none,
+        );
+        let r = kl_case(
+            &format!("fr10_kl_inst_include_{pn}"),
+            &[("x.h", &xi), inst, ("m.cpp", m)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::C",
+            none,
+        );
+        let inc = xi.find("#include").unwrap() as u64;
+        assert!(
+            unkeyed_of(&r, "x.h")
+                .iter()
+                .any(|(_, lo, _, n, b)| *lo == inc && n.starts_with("legacy::C") && *b),
+            "fr10_kl_inst_include_{pn}: no entry at the #include: {:?}",
+            unkeyed_of(&r, "x.h")
+        );
+        kl_case(
+            &format!("fr10_kl_outside_{pn}"),
+            &[("x.h", &xo), ("m.cpp", &mo)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::C",
+            none,
+        );
+    }
+    // Rows that are no member of the namespace (WA1): a member's explicit
+    // instantiation, directly (3b's direct row) and through an `#include` (3b's
+    // explicit-instantiation path).
+    let xm =
+        format!("namespace legacy {{\n{KC}template int C<int>::m();\nstruct K {{ int v; }};\n}}\n");
+    let xmi =
+        format!("namespace legacy {{\n{KC}#include \"minst.h\"\nstruct K {{ int v; }};\n}}\n");
+    let minst = ("minst.h", "template int C<int>::m();\n");
+    for (pn, pol) in KL_POLS {
+        let none = pn == "none";
+        let tag = format!("fr10_kl_member_inst_direct_{pn}");
+        let r =
+            kl_case(&tag, &[("x.h", &xm), ("m.cpp", m)], &["m.cpp"], pol, "x.h", "legacy::C", none);
+        let at = xm.find("template int").unwrap() as u64;
+        assert!(
+            unkeyed_of(&r, "x.h")
+                .iter()
+                .any(|(_, lo, _, n, b)| *lo == at && n.starts_with("legacy::C") && *b),
+            "{tag}: no entry at the instantiation: {:?}",
+            unkeyed_of(&r, "x.h")
+        );
+        let tag = format!("fr10_kl_member_inst_include_{pn}");
+        let r = kl_case(
+            &tag,
+            &[("x.h", &xmi), minst, ("m.cpp", m)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::C",
+            none,
+        );
+        let inc = xmi.find("#include").unwrap() as u64;
+        assert!(
+            unkeyed_of(&r, "x.h")
+                .iter()
+                .any(|(_, lo, _, n, b)| *lo == inc && n.starts_with("legacy::C") && *b),
+            "{tag}: no entry at the #include: {:?}",
+            unkeyed_of(&r, "x.h")
+        );
+    }
+    let xf = format!(
+        "namespace legacy {{\n#include \"open.h\"\n{RF}#include \"close.h\"\nstruct K {{ int v; }};\n}}\n"
+    );
+    let mf = "#include \"x.h\"\nint main() { return legacy::v2::rf(0) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    for (pn, pol) in KL_POLS {
+        let tag = format!("fr10_kl_foreign_{pn}");
+        let obs: Vec<(&str, &[&str])> = vec![("m.cpp", &[][..])];
+        let r = run(&tag, &[("x.h", &xf), OPEN_V2, CLOSE_V2, ("m.cpp", mf)], &obs, pol);
+        let uk = unkeyed_of(&r, "x.h");
+        assert!(
+            uk.iter().any(|(_, _, _, n, b)| n.starts_with("legacy::v2::rf") && *b),
+            "{tag}: no barred entry at the foreign home: {uk:?}\n{}",
+            r.summary()
+        );
+        assert!(all_stay(&r, "x.h") && r.out.unkeyed_blocks >= 1, "{tag}: {}", r.summary());
+        link(&tag, &r, &["m.cpp"]);
+    }
+}
+
+/// WB4 with a class with no unit key: FR9's friend-first class in a keyless class
+/// template (which failed the extract closed on `F`).
+#[test]
+fn render_fr10_keyless_class_friend() {
+    let x5 = "namespace legacy {\ntemplate <class T> requires ([] { return true; }()) struct C { friend struct F; \
+              int m() { return 3; } };\nstruct K { int v; };\n}\n";
+    let f5 = (
+        "f.cpp",
+        "#include \"x.h\"\nnamespace legacy {\nstruct F { int v = 3; };\nint fv() { return $(F|legacy::F){}.v; }\n}\n",
+    );
+    let m5 = "#include \"x.h\"\nnamespace legacy { int fv(); }\nint main() { return legacy::C<int>{}.m() == 3 && \
+              $(legacy::fv)() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let ps5 = [("none", ""), ("stay_k", "stay legacy::K\n"), ("stay_f", "stay legacy::F\n")];
+    for (pn, pol) in ps5 {
+        let r = kl_case(
+            &format!("fr10_kl_friend_{pn}"),
+            &[("x.h", x5), f5, ("m.cpp", m5)],
+            &["f.cpp", "m.cpp"],
+            pol,
+            "x.h",
+            "legacy::C",
+            true,
+        );
+        // `F` stays with `C`; `fv` moves and requalifies its use of `F`.
+        assert!(r.stays("legacy::F") && !r.stays("legacy::fv"), "{}", r.summary());
+    }
+}
+
+/// The case FR9 flagged as unbuilt: the class has no unit key and the TU also declares
+/// `F` at namespace scope (in another header, defined by another TU), so the
+/// completeness check passes; the tie must keep `F` with the pinned class, or the
+/// friendship grants the wrong `F` (before FR10: silent, and `F::get` cannot reach the
+/// private member).
+#[test]
+fn render_fr10_keyless_class_friend_nsdecl() {
+    let x6 = "namespace legacy {\ntemplate <class T> requires ([] { return true; }()) struct C { friend struct F; \
+              private: int p = 3; };\nstruct K { int v; };\n}\n";
+    let fd = ("fd.h", "namespace legacy {\nstruct F { int get(); };\n}\n");
+    let f6 = (
+        "f.cpp",
+        "#include \"x.h\"\n#include \"fd.h\"\nnamespace legacy {\nint F::get() { return ::legacy::C<int>{}.p; }\n}\n",
+    );
+    let m6 = "#include \"x.h\"\n#include \"fd.h\"\nint main() { return $(legacy::F){}.get() == 3 && \
+              $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    for (pn, pol) in KL_POLS {
+        let r = kl_case(
+            &format!("fr10_kl_friend_nsdecl_{pn}"),
+            &[("x.h", x6), fd, f6, ("m.cpp", m6)],
+            &["f.cpp", "m.cpp"],
+            pol,
+            "x.h",
+            "legacy::C",
+            true,
+        );
+        assert!(
+            r.stays("legacy::F") && all_stay(&r, "fd.h") && all_stay(&r, "f.cpp"),
+            "{}",
+            r.summary()
+        );
+    }
+}
+
+/// A keyless hidden friend of a keyed class: an `unkeyed` entry at the class's span.
+#[test]
+fn render_fr10_keyless_hidden_friend() {
+    let x7 = "namespace legacy {\nstruct H { template <class T> requires ([] { return true; }()) \
+              friend int ff(T) { return 3; } };\nstruct K { int v; };\n}\n";
+    let m7 = "#include \"x.h\"\nint main() { return ff($(legacy::H){}) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    for (pn, pol) in KL_POLS {
+        let r = kl_case(
+            &format!("fr10_kl_friend_keyless_{pn}"),
+            &[("x.h", x7), ("m.cpp", m7)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::ff",
+            true,
+        );
+        assert!(r.stays("legacy::H"), "{}", r.summary());
+    }
 }

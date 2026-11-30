@@ -516,7 +516,7 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | file_recoded = 6 | not_plain = 7 | mixed_set = 8 | mixed_instances = 9
         | directive = 10 | instantiated = 11 | rebuilt = 13 | captured_at_instance = 14
         | unsupported_role = 15 | outcome_only = 16
-        | include_split = 24 | nested_opening = 25
+        | include_split = 24 | nested_opening = 25 | unkeyed_unit = 26
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -551,7 +551,9 @@ namespace block or included header split across `#include` boundaries or
 read under disagreeing views (`09-namespace-migration.md` §5.3).
 `nested_opening` = 25 (WP-193): a multi-component `--to` tail cannot be
 written onto an `inline` or attributed namespace opening (`inline
-namespace a::b` and `namespace [[attr]] a::b` are ill-formed in C++). All
+namespace a::b` and `namespace [[attr]] a::b` are ill-formed in C++).
+`unkeyed_unit` = 26 (WP-193 / WP-175 FR10): a namespace opening holds a
+unit under `from` with no unit key (`09-namespace-migration.md` §5.3). All
 were added without a change of shard format version, as `instantiated`,
 `rebuilt` and `captured_at_instance` were.
 

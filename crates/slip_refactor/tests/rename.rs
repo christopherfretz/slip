@@ -686,6 +686,7 @@ fn reason_name(r: Reason) -> &'static str {
         Reason::OutcomeOnly => "outcome_only",
         Reason::IncludeSplit => "include_split",
         Reason::NestedOpening => "nested_opening",
+        Reason::UnkeyedUnit => "unkeyed_unit",
     }
 }
 
