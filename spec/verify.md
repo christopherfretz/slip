@@ -4261,7 +4261,8 @@ accepted `ok` shard (rejecting it when the run has no rules) order-independently
 maximum of `entered_more`, `tainted_more`, and `cuts_more`) into the report's
 `agreement.read_only_cuts` JSON object (omitted when empty) and renders
 `note: read-only includer ...` lines in text only for `mismatch` or stale
-observers (so clean `verified` runs emit no noise). For a cutter covered by
+observers (so clean `verified` runs emit no noise); the text's lists fold
+the same way, but only over the shards of `mismatch` or stale observers. For a cutter covered by
 an explicit `--readonly` entry, the note states that it is read-only by the
 user's `--readonly` choice and does not advise `--rebuilt` or `--owned`.
 Section 64 is **informational**: it never changes any observer's state or the
@@ -4378,9 +4379,11 @@ path order (§9.3) and counts the rest. A count folded across shards whose
 inputs are capped cannot be exact: a file one shard dropped may be listed by
 another, or several shards may have dropped different files. So each folded
 count is exact only when no shard it folds dropped anything; otherwise it is
-written as a bound, never as an exact-looking number. A note's counts cover
-every `mismatch` or stale observer that holds the cutter, including one that
-dropped it at its 16-cutter cap:
+written as a bound, never as an exact-looking number. A note's counts and
+lists cover one scope: the `mismatch` or stale observers that hold the
+cutter, including one that dropped it at its 16-cutter cap. A `verified`
+observer is outside it, whether its shard listed the cutter or dropped it,
+so no cap decides whether its files are in the note:
 
 - `in <n> observer(s)` counts the `mismatch` or stale observers whose shard
   listed the cutter. It reads `in at least <n> observer(s)` when some other
@@ -4389,17 +4392,18 @@ dropped it at its 16-cutter cap:
   dropped; call such a cutter's observer count **open**. `first` is the
   least plan position among those that listed it.
 - `<paths>` of `entered` (and, the same way, of `tainted`) shows the first 4
-  of the union of the paths listed by the shards that listed the cutter. Let
-  `u` be the union's size and `m` the greatest `entered_more` of those
-  shards. When `m` is 0 and the observer count is not open, `+<u − 4> more`
-  follows (exact; nothing when `u <= 4`), and the list is left out when `u`
-  is 0. Otherwise the true number is unknown: an observer that dropped the
-  cutter may have entered more files through it, and a shard that omitted
-  `m` files entered `16 + m` distinct ones. Then `at least <n> more`
-  follows, `n = max(u, 16 + m) − 4` when `m > 0` and `n = u − 4` when `m` is
-  0, or `maybe more` when `n` would be 0 or less; and a list whose `u` is 0
-  is not left out but reads `entered: maybe more`. So an open observer
-  count gives both lists, neither of them exact.
+  of the union of the paths listed by the shards of the `mismatch` or stale
+  observers that listed the cutter. Let `u` be the union's size and `m` the
+  greatest `entered_more` of those shards. When `m` is 0 and the observer
+  count is not open, `+<u − 4> more` follows (exact; nothing when `u <= 4`),
+  and the list is left out when `u` is 0. Otherwise the true number is
+  unknown: a `mismatch` or stale observer that dropped the cutter may have
+  entered more files through it, and a shard that omitted `m` files entered
+  `16 + m` distinct ones. Then `at least <n> more` follows,
+  `n = max(u, 16 + m) − 4` when `m > 0` and `n = u − 4` when `m` is 0, or
+  `maybe more` when `n` would be 0 or less; and a list whose `u` is 0 is not left out but
+  reads `entered: maybe more`. So an open observer count gives both lists,
+  neither of them exact.
 - The last line counts the cutters not named: the `s` shown cutters past
   the 20 printed, plus the cutters the `mismatch` or stale observers with
   `cuts_more > 0` dropped and no such observer listed. Observer `i` dropped
@@ -4409,17 +4413,18 @@ dropped it at its 16-cutter cap:
   `<s + h> more` when `l = h` (exact), `at least <s + l> more` when they
   differ and `s + l > 0`, and `up to <s + h> more` otherwise; nothing when
   `s + h` is 0.
-- In JSON, `entered` and `tainted` are the unions of the listed paths
-  (they may hold more than 16), `entered_more`, `tainted_more` and
-  `cuts_more` are the greatest count any one shard omitted (`cuts_more`
-  over every shard, not only `mismatch` or stale ones), `observers` counts
-  the observers whose shard listed the cutter, and `affected_observers` only
-  the `mismatch` or stale ones among them. Each is exact as so defined, over
-  the shards that listed the cutter; when any `*_more` (or `cuts_more`) is
-  above 0, the true number of files or cutters is unknown, and is at least
-  the bound above. The JSON does not mark an open observer count: its
-  lists are those of the shards that listed the cutter, and an observer
-  that dropped the cutter adds nothing to them.
+- In JSON, `entered` and `tainted` are the unions of the paths listed by
+  every shard that listed the cutter, `verified` ones included, so they may
+  hold paths the note's lists do not (and more than 16); `entered_more`,
+  `tainted_more` and `cuts_more` are the greatest count any one shard
+  omitted, over the same shards (`cuts_more` over every shard), `observers`
+  counts the observers whose shard listed the cutter, and
+  `affected_observers` only the `mismatch` or stale ones among them. Each is
+  exact as so defined, over the shards that listed the cutter; when any
+  `*_more` (or `cuts_more`) is above 0, the true number of files or cutters
+  is unknown, and is at least the bound above. The JSON does not mark an
+  open observer count: its lists are those of the shards that listed the
+  cutter, and an observer that dropped the cutter adds nothing to them.
 
 An entry is **relied on** by an observer whose `rebuilt_use.relied`
 has it; the fold is over every `ok` verify shard that has the

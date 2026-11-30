@@ -2016,7 +2016,8 @@ impl Walk<'_> {
     /// space, and not a buffer Kiln names as its own (`<built-in>`,
     /// `<command line>`, `<stdin>`), which Kiln's `is_predefined` decides
     /// by the name until Kiln records a buffer's kind
-    /// (`docs/requests/kiln-workarounds.md` row 41, KR21).
+    /// (`docs/requests/kiln-workarounds.md` row 41, KR21). The scratch-space
+    /// check is load-bearing: `is_predefined` does not refuse the scratch space.
     pub(crate) fn buffer_of(&self, loc: Loc) -> Option<FileId> {
         if self.sm.is_written_in_scratch_space(loc) {
             return None;

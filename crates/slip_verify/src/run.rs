@@ -3237,10 +3237,11 @@ impl Report {
     /// read-only cutter that made owned or rebuilt headers read-only in at
     /// least one `mismatch` or stale observer, regardless of whether the
     /// cutter lies under `cmd.directory`, at most [`HINT_MAX`], then
-    /// `note: read-only includer: <n> more (see the report)`. Every count
-    /// folded across shards is exact only when no shard it folds dropped
-    /// items at a cap; otherwise it is printed as a bound (§9.4, "Folded
-    /// counts"). Also printed by `slip check` / `slip rename` among their
+    /// `note: read-only includer: <n> more (see the report)`. The counts
+    /// and the lists cover the `mismatch` or stale observers only (the
+    /// lists fold `ReadOnlyCutFold::affected`). Every count folded across
+    /// shards is exact only when no shard it folds dropped items at a cap;
+    /// otherwise it is printed as a bound (§9.4, "Folded counts"). Also printed by `slip check` / `slip rename` among their
     /// detail lines.
     pub fn read_only_cuts_text(&self, out: &mut String) {
         type ShownCuts<'a> = Vec<(&'a Vec<u8>, &'a ReadOnlyCutFold, Vec<(&'a u64, &'a Vec<u8>)>)>;
