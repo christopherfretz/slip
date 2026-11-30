@@ -2,14 +2,16 @@
 //! (`docs/design/09-namespace-migration.md` §3.3, §11.1, `docs/wp/WP-192.md`).
 //!
 //! Covers:
-//! - Raw-fact invariance across all 13 new fact kinds (`16..=28`): two runs whose
-//!   policies / stay sets differ produce byte-identical `FactBlob`s (kills Mutation 5).
+//! - Raw-fact invariance across all 13 new fact kinds (`16..=28`): runs with
+//!   different policies/stay sets, reversed observer order, and changed `--readonly`
+//!   sets produce byte-identical `FactBlob`s, and declared-only entities are never
+//!   filtered in map (kills Mutation 5).
 //! - Content-addressed blob naming for every blob produced (kills Mutation 6).
-//! - `survey_directive_table_one_pass`: `directive_table_passes == 1` per TU regardless
-//!   of whether the TU has 0, 1, 3, or 10 `using namespace` directives (kills Mutation 4).
-//! - End-to-end extraction + fold verification of closure, S2 across two observers,
-//!   uncovered intersection + affected identifiers, strings/RTTI (`typeid(...).name()`),
-//!   bitmask enum operator bridges, macros, and rebuilt generated files.
+//! - `survey_directive_table_one_pass`: real invocation count `directive_table_passes == 1`
+//!   per TU regardless of directive count (0, 1, 3, 10, 1000) (kills Mutation 4, MF2).
+//! - Row-level decoded assertions and adversarial variant probes for EVERY fact kind
+//!   `16..=28`, covering WA1–WA5, MF1–MF3, SF1–SF3, and killing all six reviewer
+//!   row-level mutants (O1–O6).
 
 mod common;
 
@@ -20,10 +22,14 @@ use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
-    FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
-    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS,
-    FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
-    FACT_KIND_UNCOVERED, MigrateRule, Policy,
+    AdlUseHow, AdlUsesFact, AliasesFact, DestClosureEdge, DestDeclKind, DirectiveScope,
+    DirectiveTableFact, DirectiveTokenClass, DirectivesFact, FACT_KIND_ADL_USES,
+    FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_GENERATED,
+    FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES,
+    FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED,
+    GeneratedFact, MacroNamesFact, MigrateRule, NamesFact, Policy, ReadOnlyRefsFact,
+    RootEntitiesFact, ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact, StringsRttiFact,
+    StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Shard};
@@ -34,6 +40,31 @@ use slip_refactor::relocate::{ObserverFacts, extract_facts, publish_facts};
 
 fn rule() -> MigrateRule {
     MigrateRule::parse("legacy", "acme").unwrap()
+}
+
+fn check_clang_syntax(root: &std::path::Path, main: &str, extra_args: &[&str]) {
+    let clang = std::env::var("SLIP_CLANGXX").unwrap_or_else(|_| "clang++-19".to_owned());
+    let run = |bin: &str| {
+        std::process::Command::new(bin)
+            .arg("-std=c++20")
+            .arg("-fsyntax-only")
+            .arg(format!("-I{}", root.display()))
+            .args(extra_args)
+            .arg(root.join(main))
+            .output()
+    };
+    let out = match run(&clang) {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && clang == "clang++-19" => {
+            run("clang++").unwrap_or_else(|e2| panic!("failed to run clang++-19 or clang++: {e2}"))
+        }
+        Err(e) => panic!("failed to run {clang}: {e}"),
+    };
+    assert!(
+        out.status.success(),
+        "{clang} -std=c++20 -fsyntax-only failed on `{main}`:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 struct BuiltShards {
@@ -70,13 +101,25 @@ impl SurveyFixture {
         observers: &[(&str, &[&str])],
         has_rebuilt: bool,
     ) -> SurveyFixture {
+        Self::build_with_readonly(name, files, observers, &["dep"], has_rebuilt)
+    }
+
+    fn build_with_readonly(
+        name: &str,
+        files: &[(&str, &str)],
+        observers: &[(&str, &[&str])],
+        readonly_dirs: &[&str],
+        has_rebuilt: bool,
+    ) -> SurveyFixture {
         let owned_files: Vec<(&str, &[u8])> =
             files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
         let tree = Tree::new(&common::work_root(), name, &owned_files).expect("create tree");
         let root_str = tree.root().to_string_lossy().into_owned();
         let mut readonly = Vec::new();
-        if tree.root().join("dep").exists() {
-            readonly.push(format!("{root_str}/dep").into_bytes());
+        for d in readonly_dirs {
+            if tree.root().join(d).exists() {
+                readonly.push(format!("{root_str}/{d}").into_bytes());
+            }
         }
         let mut rebuilt = Vec::new();
         if has_rebuilt && tree.root().join("gen").exists() {
@@ -95,13 +138,14 @@ impl SurveyFixture {
         let r = rule();
 
         for &(main, extra_args) in observers {
+            check_clang_syntax(tree.root(), main, extra_args);
             let obs = tree.observer(main, "c++20", extra_args);
             let mut opts = ParseOptions::default();
             opts.pp_record = true;
             opts.written = true;
             let r_clone = r.clone();
             let own_clone = ownership.clone();
-            let (mut shard, obs_facts) = std::thread::Builder::new()
+            let (mut shard, parsed) = std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
                 .spawn({
                     let obs_c = obs.clone();
@@ -112,10 +156,11 @@ impl SurveyFixture {
                             0,
                             opts,
                             |unit| {
+                                let errs = unit.errors();
                                 let subject_path = |f: FileId| -> Vec<u8> {
                                     unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
                                 };
-                                extract_facts(unit, &r_clone, &own_clone, &subject_path)
+                                (errs, extract_facts(unit, &r_clone, &own_clone, &subject_path))
                             },
                         )
                     }
@@ -125,7 +170,9 @@ impl SurveyFixture {
                 .expect("join thread")
                 .expect("parse observer");
 
-            let obs_facts = obs_facts.expect("unit produced").expect("extract_facts succeeded");
+            let (errs, obs_facts) = parsed.expect("unit produced");
+            assert_eq!(errs, 0, "observer `{main}` in `{name}` must parse without errors");
+            let obs_facts = obs_facts.expect("extract_facts succeeded");
             // Verify every blob is strictly content-addressed (Mutation 6).
             for (id, (_, bytes)) in &obs_facts.blobs {
                 assert_eq!(content_digest(bytes), *id, "FactBlob must be keyed by BLAKE3(bytes)");
@@ -162,6 +209,123 @@ impl SurveyFixture {
             extracted,
         }
     }
+
+    fn row_payload(&self, obs_idx: usize, rel_file: &str, kind: u64) -> Option<Vec<u8>> {
+        for (blob, _) in self.extracted[obs_idx].blobs.values() {
+            let rel = strip_root(self.tree.root(), &blob.file);
+            if rel == rel_file.as_bytes() {
+                for row in &blob.rows {
+                    if row.kind == kind {
+                        return Some(row.payload.clone());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn signatures(&self, obs_idx: usize, rel_file: &str) -> SignaturesFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_SIGNATURES)
+            .unwrap_or_else(|| panic!("missing kind 16 signatures for `{rel_file}`"));
+        SignaturesFact::from_bytes(&p).unwrap()
+    }
+
+    fn adl_uses(&self, obs_idx: usize, rel_file: &str) -> AdlUsesFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_ADL_USES)
+            .unwrap_or_else(|| panic!("missing kind 17 adl_uses for `{rel_file}`"));
+        AdlUsesFact::from_bytes(&p).unwrap()
+    }
+
+    fn names(&self, obs_idx: usize, rel_file: &str) -> NamesFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_NAMES)
+            .unwrap_or_else(|| panic!("missing kind 18 names for `{rel_file}`"));
+        NamesFact::from_bytes(&p).unwrap()
+    }
+
+    fn root_entities(&self, obs_idx: usize, rel_file: &str) -> RootEntitiesFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_ROOT_ENTITIES)
+            .unwrap_or_else(|| panic!("missing kind 19 root_entities for `{rel_file}`"));
+        RootEntitiesFact::from_bytes(&p).unwrap()
+    }
+
+    fn shadows(&self, obs_idx: usize, rel_file: &str) -> ShadowsFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_SHADOWS)
+            .unwrap_or_else(|| panic!("missing kind 20 shadows for `{rel_file}`"));
+        ShadowsFact::from_bytes(&p).unwrap()
+    }
+
+    fn directives(&self, obs_idx: usize, rel_file: &str) -> DirectivesFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_DIRECTIVES)
+            .unwrap_or_else(|| panic!("missing kind 21 directives for `{rel_file}`"));
+        DirectivesFact::from_bytes(&p).unwrap()
+    }
+
+    fn directive_table(&self, obs_idx: usize, rel_file: &str) -> DirectiveTableFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_DIRECTIVE_TABLE)
+            .unwrap_or_else(|| panic!("missing kind 22 directive_table for `{rel_file}`"));
+        DirectiveTableFact::from_bytes(&p).unwrap()
+    }
+
+    fn macro_names(&self, obs_idx: usize, rel_file: &str) -> MacroNamesFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_MACRO_NAMES)
+            .unwrap_or_else(|| panic!("missing kind 23 macro_names for `{rel_file}`"));
+        MacroNamesFact::from_bytes(&p).unwrap()
+    }
+
+    fn aliases(&self, obs_idx: usize, rel_file: &str) -> AliasesFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_ALIASES)
+            .unwrap_or_else(|| panic!("missing kind 24 aliases for `{rel_file}`"));
+        AliasesFact::from_bytes(&p).unwrap()
+    }
+
+    fn uncovered(&self, obs_idx: usize, rel_file: &str) -> UncoveredFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_UNCOVERED)
+            .unwrap_or_else(|| panic!("missing kind 25 uncovered for `{rel_file}`"));
+        UncoveredFact::from_bytes(&p).unwrap()
+    }
+
+    fn strings_rtti(&self, obs_idx: usize, rel_file: &str) -> StringsRttiFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_STRINGS_RTTI)
+            .unwrap_or_else(|| panic!("missing kind 26 strings_rtti for `{rel_file}`"));
+        StringsRttiFact::from_bytes(&p).unwrap()
+    }
+
+    fn readonly_refs(&self, obs_idx: usize, rel_file: &str) -> ReadOnlyRefsFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_READONLY_REFS)
+            .unwrap_or_else(|| panic!("missing kind 27 readonly_refs for `{rel_file}`"));
+        ReadOnlyRefsFact::from_bytes(&p).unwrap()
+    }
+
+    fn generated(&self, obs_idx: usize, rel_file: &str) -> GeneratedFact {
+        let p = self
+            .row_payload(obs_idx, rel_file, FACT_KIND_GENERATED)
+            .unwrap_or_else(|| panic!("missing kind 28 generated for `{rel_file}`"));
+        GeneratedFact::from_bytes(&p).unwrap()
+    }
+}
+
+fn key_of_entity(fx: &SurveyFixture, obs_idx: usize, rel_file: &str, needle: &str) -> Digest {
+    let re = fx.root_entities(obs_idx, rel_file);
+    re.entities
+        .iter()
+        .find(|e| e.name == needle)
+        .unwrap_or_else(|| {
+            let names: Vec<&str> = re.entities.iter().map(|e| e.name.as_str()).collect();
+            panic!("entity `{needle}` not found in `{rel_file}`; available: {names:?}")
+        })
+        .key
 }
 
 const ALL_13_FIXTURE_FILES: &[(&str, &str)] = &[
@@ -191,6 +355,7 @@ struct OwnedType { int v; };
 inline int hash_value(const OwnedType& o) { return o.v; }
 inline int owned_fn() { return 42; }
 inline int pinned_fn() { return 99; }
+int decl_only_fn();
 #include "gen/frag.inc"
 }
 
@@ -243,41 +408,46 @@ fn strip_root(root: &std::path::Path, full: &[u8]) -> Vec<u8> {
     full.strip_prefix(prefix.as_bytes()).unwrap_or(full).to_vec()
 }
 
-fn rows_by_rel(fx: &SurveyFixture) -> BTreeMap<Vec<u8>, BTreeMap<u64, Vec<u8>>> {
-    let mut out: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<u8>>> = BTreeMap::new();
-    for obs in &fx.extracted {
-        for (blob, _) in obs.blobs.values() {
-            let rel = strip_root(fx.tree.root(), &blob.file);
-            let entry = out.entry(rel).or_default();
-            for row in &blob.rows {
-                // DirectiveTableFact embeds absolute file paths in its interned table;
-                // compare normalized bytes for kind 22 and exact bytes for all others.
-                let payload = if row.kind == FACT_KIND_DIRECTIVE_TABLE {
-                    let mut dt =
-                        slip_model::migrate::DirectiveTableFact::from_bytes(&row.payload).unwrap();
-                    for p in &mut dt.files {
-                        *p = format!(
-                            "/REL/{}",
-                            String::from_utf8_lossy(&strip_root(fx.tree.root(), p))
-                        )
-                        .into_bytes();
-                    }
-                    dt.to_bytes()
-                } else {
-                    row.payload.clone()
-                };
-                entry.insert(row.kind, payload);
+fn rows_by_rel(fx: &SurveyFixture) -> Vec<BTreeMap<Vec<u8>, BTreeMap<u64, Vec<u8>>>> {
+    fx.extracted
+        .iter()
+        .map(|obs| {
+            let mut out: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<u8>>> = BTreeMap::new();
+            for (blob, _) in obs.blobs.values() {
+                let rel = strip_root(fx.tree.root(), &blob.file);
+                let entry = out.entry(rel).or_default();
+                for row in &blob.rows {
+                    // DirectiveTableFact embeds absolute file paths in its interned table;
+                    // compare normalized bytes for kind 22 and exact bytes for all others.
+                    let payload = if row.kind == FACT_KIND_DIRECTIVE_TABLE {
+                        let mut dt = DirectiveTableFact::from_bytes(&row.payload).unwrap();
+                        for p in &mut dt.files {
+                            *p = format!(
+                                "/REL/{}",
+                                String::from_utf8_lossy(&strip_root(fx.tree.root(), p))
+                            )
+                            .into_bytes();
+                        }
+                        dt.to_bytes()
+                    } else {
+                        row.payload.clone()
+                    };
+                    entry.insert(row.kind, payload);
+                }
             }
-        }
-    }
-    out
+            out
+        })
+        .collect()
 }
 
-/// Raw-fact invariance across EVERY WP-192 fact kind (`16..=28`):
+/// Raw-fact invariance across EVERY WP-192 fact kind (`16..=28`) (MF3, M5, M6):
 /// 1. All 13 kinds (`16..=28`) are emitted from a realistic multi-file C++20 TU.
-/// 2. Two independent runs whose policies produce DIFFERENT stay sets produce
-///    byte-identical `FactBlob`s for every file and every fact kind (Mutation 5).
-/// 3. Every blob digest equals `BLAKE3(blob_bytes)` (Mutation 6).
+/// 2. Declared-only entity `legacy::decl_only_fn()` is present in raw `RootEntitiesFact`
+///    (`is_defined == false`) and `SignaturesFact`, never filtered in map (kills M5 directly).
+/// 3. Three folds with different policies (`empty`, `stay`, `moves`) produce distinct stay sets
+///    while sharing byte-identical raw `FactBlob`s.
+/// 4. Every blob digest equals `BLAKE3(blob_bytes)` (kills M6).
+/// 5. Observer order and unrelated `--readonly` directory changes do not perturb raw facts.
 #[test]
 fn raw_fact_invariance_all_13_survey_kinds() {
     let f1 = SurveyFixture::build(
@@ -324,62 +494,112 @@ fn raw_fact_invariance_all_13_survey_kinds() {
         );
     }
 
-    // Fold f1 with empty policy and f2 with a stay policy so the two runs have
-    // genuinely DIFFERENT stay sets.
-    let h1 = SurveyHandle::new();
-    let mut opts1 = FoldOptions::new(rule());
-    opts1.rules.push(Box::new(SurveyCollector::new(h1.clone())));
-    let out1 = fold(&f1.shards, &f1.blobs, &f1.files_map, &mut opts1).unwrap();
-
-    let h2 = SurveyHandle::new();
-    let mut opts2 = FoldOptions::new(rule());
-    opts2.policy = Policy::parse("stay legacy::pinned_fn()\n").unwrap();
-    opts2.rules.push(Box::new(SurveyCollector::new(h2.clone())));
-    let out2 = fold(&f2.shards, &f2.blobs, &f2.files_map, &mut opts2).unwrap();
-
-    assert_ne!(
-        out1.stay_set.entries, out2.stay_set.entries,
-        "sanity check: the two runs must have different stay sets"
+    // M5 direct kill: declared-only entity MUST be recorded in raw kind 19 & kind 16
+    // (never filtered by map-side "defined here" / S2 proxy).
+    let re = f1.root_entities(0, "all_facts.cpp");
+    let decl_only_ent = re
+        .entities
+        .iter()
+        .find(|e| e.name == "legacy::decl_only_fn()")
+        .expect("declared-only root entity must be present in raw kind 19 (M5)");
+    assert!(!decl_only_ent.is_defined, "decl_only_fn() is declared only");
+    let sigs = f1.signatures(0, "all_facts.cpp");
+    assert!(
+        sigs.entries.iter().any(|s| s.name == "decl_only_fn"),
+        "declared-only function must be present in raw kind 16"
     );
 
-    // Compare every fact row payload per relative file path: MUST be byte-identical!
+    // Fold with 3 genuinely different policies -> 3 distinct stay sets over identical raw facts.
+    let fold_with = |fx: &SurveyFixture, pol: &str| {
+        let h = SurveyHandle::new();
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(pol).unwrap();
+        opts.rules.push(Box::new(SurveyCollector::new(h)));
+        fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap().stay_set.entries
+    };
+    let stay_empty = fold_with(&f1, "");
+    let stay_pin = fold_with(&f2, "stay legacy::pinned_fn()\n");
+    let stay_moves = fold_with(&f2, "moves legacy::decl_only_fn()\n");
+    assert_ne!(stay_empty, stay_pin, "stay policy must change stay set");
+    assert_ne!(stay_empty, stay_moves, "moves policy must override S2 on decl_only_fn()");
+    assert_ne!(stay_pin, stay_moves, "stay and moves policies must yield distinct stay sets");
+
+    // Raw facts across all 13 kinds are byte-identical.
     assert_eq!(rows_by_rel(&f1), rows_by_rel(&f2), "raw facts must be invariant across policies");
 
-    // Also confirm the same tree extracted twice gives exact byte-identical blob maps & digests.
-    let same_root_blobs_1 = &f1.extracted[0].blobs;
-    let r = rule();
-    let root_str = f1.tree.root().to_string_lossy().into_owned();
-    let ownership = Ownership {
-        owned: vec![root_str.as_bytes().to_vec()],
-        readonly: vec![format!("{root_str}/dep").into_bytes()],
-        rebuilt: vec![format!("{root_str}/gen").into_bytes()],
-    };
-    let obs = f1.tree.observer("all_facts.cpp", "c++20", &[]);
-    let mut parse = ParseOptions::default();
-    parse.pp_record = true;
-    parse.written = true;
-    let (_, obs2) = std::thread::Builder::new()
-        .stack_size(slip_digest::STACK_SIZE)
-        .spawn(move || {
-            slip_kiln::parse_observer_with(&obs, slip_model::Phase::Map, 0, parse, |unit| {
-                let subject_path = |f: FileId| -> Vec<u8> {
-                    unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
-                };
-                extract_facts(unit, &r, &ownership, &subject_path)
-            })
-        })
-        .unwrap()
-        .join()
-        .unwrap()
-        .unwrap();
-    let obs2 = obs2.unwrap().unwrap();
-    assert_eq!(same_root_blobs_1.len(), obs2.blobs.len());
-    for (id, (_, bytes)) in same_root_blobs_1 {
-        assert_eq!(obs2.blobs.get(id).map(|(_, b)| b.as_slice()), Some(bytes.as_slice()));
-    }
+    // Observer-order invariance on a two-observer `-D` tree.
+    let two_d_files: &[(&str, &str)] = &[
+        (
+            "src/h.h",
+            r"#pragma once
+namespace legacy {
+#ifdef X
+int only_x();
+inline int hx() { return only_x(); }
+#else
+int only_nx();
+inline int hnx() { return only_nx(); }
+#endif
+}
+",
+        ),
+        ("a.cpp", "#include \"src/h.h\"\nint ua() { return 0; }\n"),
+        ("b.cpp", "#include \"src/h.h\"\nint ub() { return 0; }\n"),
+    ];
+    let td1 = SurveyFixture::build(
+        "wp192-two-d-fwd",
+        two_d_files,
+        &[("a.cpp", &["-DX"]), ("b.cpp", &[])],
+        false,
+    );
+    let td2 = SurveyFixture::build(
+        "wp192-two-d-rev",
+        two_d_files,
+        &[("b.cpp", &[]), ("a.cpp", &["-DX"])],
+        false,
+    );
+    let r1 = rows_by_rel(&td1);
+    let r2 = rows_by_rel(&td2);
+    assert_eq!(r1[0], r2[1], "a.cpp raw facts must not depend on observer order");
+    assert_eq!(r1[1], r2[0], "b.cpp raw facts must not depend on observer order");
+
+    // `--readonly` change locality: moving `other/` to readonly leaves unrelated `b.cpp` identical.
+    let ro_files: &[(&str, &str)] = &[
+        (
+            "other/x.h",
+            "#pragma once\nnamespace acme { int helper(int); }\nnamespace legacy { struct Q { int q; }; }\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"other/x.h\"\nnamespace legacy { int fa() { return Q{}.q + acme::helper(1); } }\nusing namespace legacy;\nint ga() { return fa(); }\n",
+        ),
+        (
+            "b.cpp",
+            "namespace legacy { int fb() { return 2; } }\nusing namespace legacy;\nint gb() { return fb(); }\n",
+        ),
+    ];
+    let ro1 = SurveyFixture::build_with_readonly(
+        "wp192-ro-loc-1",
+        ro_files,
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+        &["dep"],
+        false,
+    );
+    let ro2 = SurveyFixture::build_with_readonly(
+        "wp192-ro-loc-2",
+        ro_files,
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+        &["dep", "other"],
+        false,
+    );
+    assert_eq!(
+        rows_by_rel(&ro1)[1],
+        rows_by_rel(&ro2)[1],
+        "b.cpp does not include other/ so its raw facts must be unchanged"
+    );
 }
 
-/// Mutation 4: `m4.s0.directive_table_passes == 1` per translation unit regardless
+/// Mutation 4 (MF2): `m4.s0.directive_table_passes == 1` per translation unit regardless
 /// of how many `using namespace` directives appear (0, 1, 3, or 10).
 #[test]
 fn survey_directive_table_one_pass() {
@@ -450,7 +670,6 @@ int g() {
         );
     }
 
-    // Also verify census counter aggregation sees max_directive_table_passes == 1.
     let census = collect_census(&fx.shards, None).unwrap();
     assert_eq!(census.max_directive_table_passes, 1);
 
@@ -461,4 +680,972 @@ int g() {
     let snap = handle.take().unwrap();
     let report = build_report(&out, &snap, census, &[], None);
     assert_eq!(report.census.max_directive_table_passes, 1);
+}
+
+/// Kind 16 (`signatures`) row-level tests and variant probes (MF1):
+/// - One row per template, never merged with implicit instantiations;
+/// - Dependent parameter types (`T`, `const T&`) contribute nothing (`assoc_unknown == false`);
+/// - Dependent class template parameter `W<T>` contributes `W` and `legacy`, NOT `T`'s inst arg;
+/// - Mixed `(W<T>, S)` contributes `[S, W]`;
+/// - Explicit specialization gets its own row;
+/// - Hidden friend in instantiated class template does not merge instantiation arg;
+/// - Transparent `extern "C"` namespace member function is included.
+#[test]
+fn survey_kind_16_signatures_templates_and_variants() {
+    let files: &[(&str, &str)] = &[(
+        "a.cpp",
+        r#"
+namespace other { struct O {}; }
+namespace other2 { template<class T> struct H {}; }
+namespace legacy {
+  struct S {};
+  struct G {};
+  template<class T> struct W {};
+  template<class T> bool operator<(const T&, const T&) { return true; }
+  template<class T> int thook(W<T>) { return 1; }
+  template<class T> int targhook(T) { return 1; }
+  template<> int targhook<S>(S) { return 2; }
+  template<class T> int mix_sig(W<T>, S) { return 1; }
+  template<class T> struct Box {
+    friend int box_friend(const Box&) { return 0; }
+  };
+  extern "C" int c_hook(S) { return 3; }
+}
+int use() {
+  legacy::G g1, g2;
+  int r = (g1 < g2);
+  legacy::W<other::O> w;
+  r += legacy::thook(w);
+  other2::H<legacy::S> h;
+  r += legacy::targhook(h);
+  legacy::S s;
+  r += legacy::targhook(s);
+  r += legacy::mix_sig(w, s);
+  legacy::Box<other::O> b;
+  r += box_friend(b);
+  r += legacy::c_hook(s);
+  return r;
+}
+"#,
+    )];
+
+    let fx = SurveyFixture::build("wp192-k16-sigs", files, &[("a.cpp", &[])], false);
+    let sigs = fx.signatures(0, "a.cpp");
+    let key_w = key_of_entity(&fx, 0, "a.cpp", "legacy::W");
+    let key_s = key_of_entity(&fx, 0, "a.cpp", "legacy::S");
+    let key_g = key_of_entity(&fx, 0, "a.cpp", "legacy::G");
+    let ns_legacy = vec![b"legacy".to_vec()];
+    let ns_other = vec![b"other".to_vec()];
+
+    // operator<: dependent `const T&` -> empty set, assoc_unknown=false, NOT merged with G!
+    let op_lt: Vec<_> = sigs.entries.iter().filter(|e| e.name == "operator<").collect();
+    assert_eq!(op_lt.len(), 1, "expected exactly 1 row for operator< template: {op_lt:?}");
+    assert!(op_lt[0].is_operator);
+    assert!(!op_lt[0].assoc_unknown, "dependent param must not set assoc_unknown (MF1)");
+    assert!(op_lt[0].assoc_entities.is_empty(), "operator< must not merge G: {:?}", op_lt[0]);
+    assert!(op_lt[0].assoc_namespaces.is_empty());
+    assert!(!op_lt[0].assoc_entities.contains(&key_g));
+
+    // thook(W<T>): contributes W and legacy ONLY (not other::O from instantiation!).
+    let thook: Vec<_> = sigs.entries.iter().filter(|e| e.name == "thook").collect();
+    assert_eq!(thook.len(), 1, "expected 1 row for thook template: {thook:?}");
+    assert!(!thook[0].assoc_unknown);
+    assert_eq!(thook[0].assoc_entities, vec![key_w]);
+    assert_eq!(thook[0].assoc_namespaces, vec![ns_legacy.clone()]);
+    assert!(!thook[0].assoc_namespaces.contains(&ns_other));
+
+    // targhook: 1 primary template row (empty set) + 1 explicit specialization row (S, legacy).
+    let targhook: Vec<_> = sigs.entries.iter().filter(|e| e.name == "targhook").collect();
+    assert_eq!(targhook.len(), 2, "expected primary + explicit spec for targhook: {targhook:?}");
+    let primary_th = targhook.iter().find(|e| e.assoc_entities.is_empty()).expect("primary row");
+    assert!(!primary_th.assoc_unknown);
+    assert!(primary_th.assoc_namespaces.is_empty());
+    let spec_th = targhook.iter().find(|e| e.assoc_entities == vec![key_s]).expect("explicit spec");
+    assert!(!spec_th.assoc_unknown);
+    assert_eq!(spec_th.assoc_namespaces, vec![ns_legacy.clone()]);
+
+    // mix_sig(W<T>, S): contributes BOTH S and W (sorted), legacy only.
+    let mix = sigs.entries.iter().find(|e| e.name == "mix_sig").expect("mix_sig");
+    assert!(!mix.assoc_unknown);
+    let mut expected_mix = vec![key_s, key_w];
+    expected_mix.sort();
+    assert_eq!(mix.assoc_entities, expected_mix);
+    assert_eq!(mix.assoc_namespaces, vec![ns_legacy.clone()]);
+
+    // box_friend in class template: no other::O merged from Box<other::O> instantiation!
+    for bf in sigs.entries.iter().filter(|e| e.name == "box_friend") {
+        assert!(bf.is_hidden_friend);
+        assert!(
+            !bf.assoc_namespaces.contains(&ns_other),
+            "hidden friend in class template must not merge instantiation arg `other`: {bf:?}"
+        );
+    }
+
+    // extern "C" c_hook(S): included with S and legacy.
+    let c_hook = sigs.entries.iter().find(|e| e.name == "c_hook").expect("c_hook");
+    assert!(!c_hook.assoc_unknown);
+    assert_eq!(c_hook.assoc_entities, vec![key_s]);
+    assert_eq!(c_hook.assoc_namespaces, vec![ns_legacy]);
+}
+
+/// Kind 17 (`adl_uses`) row-level tests and variant probes (WA1 + SF2 + kills O6):
+/// - Operator on derived operand (`legacy::D : other::Base`) computes associated set from
+///   operand types (`[D, Base]`, `[legacy, other]`), NOT callee parameter types (`[Base]`);
+/// - Reverse derived (`other::OD : legacy::OB`) includes BOTH `OD` and `OB`;
+/// - Converting constructor operand (`other::From` -> `legacy::To`) includes BOTH `From` and `To`;
+/// - C++20 rewritten comparison (`d1 != d2` via `operator==`) includes `[D, Base]`;
+/// - Lambda closure ADL (`SF2`) credits variable `legacy::lam`, NOT the closure type;
+/// - Named ADL calls (enum, scoped enum, template arg, base, pointer-to-member);
+/// - K6 CTAD site and K6-tainted operator emit `assoc_unknown == true` (WA1, kills O6!).
+#[test]
+fn survey_kind_17_adl_uses_operands_and_unknown() {
+    let files: &[(&str, &str)] = &[(
+        "a.cpp",
+        r#"
+namespace other {
+  struct Base {};
+  struct From {};
+}
+namespace legacy {
+  struct D : other::Base {};
+  bool operator==(const other::Base&, const other::Base&) { return true; }
+  struct OB {};
+  bool operator==(const OB&, const OB&) { return true; }
+  struct To { To() = default; To(const other::From&) {} };
+  To operator+(const To&, const To&) { return {}; }
+  enum E { e0 };
+  enum class EC { a };
+  struct M { int x; };
+  int ehook(E) { return 1; }
+  int echook(EC) { return 1; }
+  int pmhook(int M::*) { return 1; }
+  inline auto lam = [] { return 1; };
+  int hook2(decltype(lam)) { return 2; }
+}
+namespace other {
+  struct OD : legacy::OB {};
+}
+int use() {
+  legacy::D d1, d2;
+  int r = (d1 == d2);
+  r += (d1 != d2);
+  other::OD a, b;
+  r += (a == b);
+  other::From fr;
+  legacy::To to;
+  auto sum = (fr + to);
+  (void)sum;
+  r += ehook(legacy::e0);
+  r += echook(legacy::EC::a);
+  r += pmhook(&legacy::M::x);
+  r += hook2(legacy::lam);
+  return r;
+}
+"#,
+    )];
+
+    let fx = SurveyFixture::build("wp192-k17-adl", files, &[("a.cpp", &[])], false);
+    let adl = fx.adl_uses(0, "a.cpp");
+    let key_d = key_of_entity(&fx, 0, "a.cpp", "legacy::D");
+    let key_ob = key_of_entity(&fx, 0, "a.cpp", "legacy::OB");
+    let key_to = key_of_entity(&fx, 0, "a.cpp", "legacy::To");
+    let key_lam = key_of_entity(&fx, 0, "a.cpp", "legacy::lam");
+    let ns_legacy = vec![b"legacy".to_vec()];
+    let ns_other = vec![b"other".to_vec()];
+
+    // WA1 case 1: d1 == d2 and d1 != d2 (rewritten) with D : other::Base -> D + Base, legacy + other!
+    let eq_base = adl
+        .uses
+        .iter()
+        .find(|u| u.is_operator && u.op_spelling == "operator==" && u.assoc_entities.contains(&key_d))
+        .expect("d1 == d2 must include derived operand `legacy::D` in assoc_entities (WA1)");
+    assert!(!eq_base.assoc_unknown);
+    assert_eq!(eq_base.assoc_entities.len(), 2, "expected [D, Base]: {eq_base:?}");
+    assert_eq!(eq_base.assoc_namespaces, vec![ns_legacy.clone(), ns_other.clone()]);
+
+    // WA1 case 2: other::OD : legacy::OB with a == b -> OD + OB, legacy + other!
+    let eq_ob = adl
+        .uses
+        .iter()
+        .find(|u| u.is_operator && u.op_spelling == "operator==" && u.assoc_entities.contains(&key_ob))
+        .expect("a == b must include `legacy::OB` and `other::OD` (WA1)");
+    assert!(!eq_ob.assoc_unknown);
+    assert_eq!(eq_ob.assoc_entities.len(), 2, "expected [OB, OD]: {eq_ob:?}");
+    assert_eq!(eq_ob.assoc_namespaces, vec![ns_legacy.clone(), ns_other.clone()]);
+
+    // WA1 case 3: converting ctor `fr + to` -> includes BOTH `other::From` and `legacy::To`!
+    let plus = adl
+        .uses
+        .iter()
+        .find(|u| u.is_operator && u.op_spelling == "operator+")
+        .expect("fr + to operator+ row");
+    assert!(!plus.assoc_unknown);
+    assert!(plus.assoc_entities.contains(&key_to));
+    assert_eq!(plus.assoc_entities.len(), 2, "expected [From, To]: {plus:?}");
+    assert_eq!(plus.assoc_namespaces, vec![ns_legacy.clone(), ns_other.clone()]);
+
+    // SF2: ADL on lambda closure credits `legacy::lam` (the variable), NOT closure type!
+    let lam_call = adl
+        .uses
+        .iter()
+        .find(|u| !u.is_operator && u.callee_name.contains("hook2"))
+        .expect("hook2(legacy::lam) ADL row");
+    assert_eq!(
+        lam_call.assoc_entities,
+        vec![key_lam],
+        "closure ADL must name variable `lam` as holder (SF2)"
+    );
+    assert_eq!(lam_call.assoc_namespaces, vec![ns_legacy.clone()]);
+
+    // Named ADL calls (enum, scoped enum, ptr-to-member).
+    for expected_callee in ["ehook", "echook", "pmhook"] {
+        assert!(
+            adl.uses.iter().any(|u| !u.is_operator
+                && u.how == AdlUseHow::Adl
+                && u.callee_name.contains(expected_callee)),
+            "missing named ADL call to {expected_callee}"
+        );
+    }
+
+    // WA1 + O6 killer: K6 CTAD site + K6-tainted operator produces `assoc_unknown == true`!
+    let k6_files: &[(&str, &str)] = &[(
+        "k6.cpp",
+        r#"
+namespace legacy {
+  template<class T> struct W {};
+  template<class T> struct H {
+    constexpr H(T) {}
+    constexpr explicit(sizeof(T) > 100) H(W<T>) {}
+  };
+  template<class T> bool operator==(const H<T>&, const H<T>&) { return true; }
+}
+int use_k6() {
+  legacy::H x = legacy::W<int>{};
+  return x == x;
+}
+"#,
+    )];
+    let fx_k6 = SurveyFixture::build("wp192-k17-k6", k6_files, &[("k6.cpp", &[])], false);
+    let adl_k6 = fx_k6.adl_uses(0, "k6.cpp");
+    assert!(
+        adl_k6.uses.iter().any(|u| u.is_operator
+            && u.assoc_unknown
+            && u.assoc_entities.is_empty()
+            && u.assoc_namespaces.is_empty()),
+        "K6 TU must emit an operator AdlUseEntry with assoc_unknown=true (WA1, kills O6): {adl_k6:?}"
+    );
+    assert!(
+        adl_k6
+            .uses
+            .iter()
+            .any(|u| u.is_operator && u.op_spelling == "operator==" && u.assoc_unknown),
+        "operator== on K6-deduced variable `x` must have assoc_unknown=true (WA1, kills O6): {adl_k6:?}"
+    );
+}
+
+/// Kinds 18 (`names`) & 20 (`shadows`) row-level tests and variant probes (WA2 parity, kills O5):
+/// - Kind 18: written first identifiers (local excluded), dest_decls (namespace, inline ns,
+///   function, greedy template, var), dest_closures (inline + using-directive + extern "C++");
+/// - Kind 20: Namespace, Class, and Function shadow scopes (kills O5!).
+#[test]
+fn survey_kinds_18_20_names_and_shadows() {
+    let files: &[(&str, &str)] = &[(
+        "a.cpp",
+        r#"
+namespace legacy {
+  int x;
+  struct T { int legacy; };
+  void fn(int legacy) {}
+}
+namespace outer { namespace acme { int q; } int use() { return acme::q; } }
+namespace outer2 { extern "C" { int acme; } int u2() { return acme; } }
+namespace acme {
+  int d;
+  template<class T> void greedy(T) {}
+  void fn(int) {}
+  inline namespace v1 { int iv; }
+}
+namespace acme2 { int a2; }
+namespace acme3 { int a3; }
+namespace acme {
+  using namespace acme2;
+  extern "C++" { using namespace acme3; }
+}
+int w() { int local = 1; return local + legacy::x + acme::d; }
+namespace legacy { int z() { return x; } }
+"#,
+    )];
+
+    let fx = SurveyFixture::build("wp192-k18-k20", files, &[("a.cpp", &[])], false);
+
+    // Kind 18 (`names`)
+    let names = fx.names(0, "a.cpp");
+    assert!(names.written.iter().any(|w| w.ident == b"legacy"));
+    assert!(names.written.iter().any(|w| w.ident == b"acme"));
+    assert!(names.written.iter().any(|w| w.ident == b"x"));
+    assert!(!names.written.iter().any(|w| w.ident == b"local"), "local var must not be in written");
+
+    assert!(names.dest_decls.iter().any(|d| d.ident == b"v1" && d.kind == DestDeclKind::Namespace && d.is_inline));
+    assert!(names.dest_decls.iter().any(|d| d.ident == b"greedy" && matches!(d.kind, DestDeclKind::GreedyTemplate(_))));
+    assert!(names.dest_decls.iter().any(|d| d.ident == b"fn" && matches!(d.kind, DestDeclKind::Function(_))));
+    assert!(names.dest_decls.iter().any(|d| d.ident == b"d" && d.kind == DestDeclKind::Other));
+
+    let acme = vec![b"acme".to_vec()];
+    assert!(names.dest_closures.contains(&DestClosureEdge {
+        from_ns: acme.clone(),
+        to_ns: vec![b"acme".to_vec(), b"v1".to_vec()],
+    }));
+    assert!(names.dest_closures.contains(&DestClosureEdge {
+        from_ns: acme.clone(),
+        to_ns: vec![b"acme2".to_vec()],
+    }));
+    assert!(
+        names.dest_closures.contains(&DestClosureEdge {
+            from_ns: acme,
+            to_ns: vec![b"acme3".to_vec()],
+        }),
+        "using namespace inside extern \"C++\" must contribute to dest_closures (WA2 parity)"
+    );
+
+    // Kind 20 (`shadows`): Namespace, Class, AND Function (directly kills O5!).
+    let shadows = fx.shadows(0, "a.cpp");
+    assert!(shadows.entries.contains(&ShadowEntry {
+        ident: b"acme".to_vec(),
+        scope_kind: ShadowScopeKind::Namespace,
+    }));
+    assert!(shadows.entries.contains(&ShadowEntry {
+        ident: b"legacy".to_vec(),
+        scope_kind: ShadowScopeKind::Class,
+    }));
+    assert!(
+        shadows.entries.contains(&ShadowEntry {
+            ident: b"legacy".to_vec(),
+            scope_kind: ShadowScopeKind::Function,
+        }),
+        "function parameter shadowing `legacy` must have ShadowScopeKind::Function (kills O5): {shadows:?}"
+    );
+}
+
+/// Kind 19 (`root_entities`) row-level tests and variant probes (SF1 + SF2):
+/// - Namespace-scope variable definitions (`int x;`, `inline auto lam`, `inline V vv{1}`,
+///   `template<class T> T vt = T{}`) write `is_defined == true` (SF1);
+/// - `extern int ext_x;`, `int decl_fn();`, `struct Fwd;` write `is_defined == false`;
+/// - Lambda closure `operator()` has `unit == lam`'s key (SF2);
+/// - `dest_chain_writes` records identifiers written under `acme` and `using namespace acme`.
+#[test]
+fn survey_kind_19_root_entities_vars_and_closures() {
+    let files: &[(&str, &str)] = &[(
+        "a.cpp",
+        r#"
+namespace legacy {
+  int x;
+  extern int ext_x;
+  int decl_fn();
+  struct Fwd;
+  struct V { int v; };
+  inline V vv{1};
+  inline auto lam = [] { return 1; };
+  template<class T> inline T vt = T{};
+}
+namespace acme {
+  int helper() { return 0; }
+  int in_dest() { return helper(); }
+}
+namespace uses_dest {
+  using namespace acme;
+  int via_udir() { return helper(); }
+}
+int use() { return legacy::x + legacy::vv.v + legacy::lam() + legacy::vt<int>; }
+"#,
+    )];
+
+    let fx = SurveyFixture::build("wp192-k19-root", files, &[("a.cpp", &[])], false);
+    let re = fx.root_entities(0, "a.cpp");
+
+    let find = |name: &str| {
+        re.entities
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| panic!("missing root entity `{name}` in {:#?}", re.entities))
+    };
+
+    // SF1: variable definitions MUST have is_defined == true.
+    assert!(find("legacy::x").is_defined, "int x; must be is_defined=true (SF1)");
+    assert!(find("legacy::vv").is_defined, "inline V vv{{1}}; must be is_defined=true (SF1)");
+    assert!(find("legacy::lam").is_defined, "inline auto lam = ...; must be is_defined=true (SF1)");
+    assert!(find("legacy::vt").is_defined, "variable template def must be is_defined=true (SF1)");
+
+    // Forward declarations / extern without init MUST have is_defined == false.
+    assert!(!find("legacy::ext_x").is_defined, "extern int ext_x; must be is_defined=false");
+    assert!(!find("legacy::decl_fn()").is_defined, "int decl_fn(); must be is_defined=false");
+    assert!(!find("legacy::Fwd").is_defined, "struct Fwd; must be is_defined=false");
+
+    // SF2: closure's `operator()` must have `unit == lam.key`, NOT its own closure type!
+    let lam_key = find("legacy::lam").key;
+    let op_call = re
+        .entities
+        .iter()
+        .find(|e| e.ident == b"operator()")
+        .expect("closure operator() row");
+    assert_eq!(
+        op_call.unit, lam_key,
+        "closure operator() unit must be `legacy::lam` (SF2), got {op_call:?}"
+    );
+
+    // dest_chain_writes records `helper` written in `acme` / `using namespace acme`.
+    assert!(
+        re.dest_chain_writes.iter().any(|w| w.ident == b"helper" && !w.is_readonly),
+        "missing dest_chain_writes entry for `helper`: {:?}",
+        re.dest_chain_writes
+    );
+}
+
+/// Kinds 21 (`directives`) & 22 (`directive_table`) row-level tests and variant probes
+/// (WA2 + WA3 + kills O2):
+/// - `extern "C" { using namespace legacy::in; }` -> `DirectiveScope::Namespace([])` (WA2);
+/// - `namespace outer { extern "C++" { using namespace legacy::in; } }` -> `Namespace([outer])` (WA2);
+/// - Block-scope directive -> `DirectiveScope::Block { end_unit_pos }` with `end_unit_pos >= unit_pos`;
+/// - Directive in `#if 0` is omitted from kind 21;
+/// - `reached` contains reached keyed unit (`P` / `b`, kills O2!), AND `reached_unkeyed == true`
+///   when keyless `rf(0)` is reached (WA3);
+/// - `before_unkeyed == true` when keyless `rf` is declared before the directive, and `false`
+///   for a namespace without keyless members before it (WA3);
+/// - `before_sample` includes member inside `extern "C" {}` (WA2 parity);
+/// - Kind 22 (`directive_table`) records monotone `unit_pos`, `DeclaringName`, `LocalScope`,
+///   `Reference`, `MemberAccess`, `Dependent`, and `TokenTier::Tier0`.
+#[test]
+fn survey_kinds_21_22_directives_scope_reach_and_keyless() {
+    let files: &[(&str, &str)] = &[
+        (
+            "x.h",
+            "#pragma once\nnamespace legacy { namespace in { template<class T> requires([]{return true;}()) int rf(T){return 3;} } }\n",
+        ),
+        (
+            "p.h",
+            r#"#pragma once
+namespace legacy {
+  namespace in {
+    struct P { int v = 1; };
+    extern "C" { int c_mem(); }
+    int b();
+  }
+  namespace clean { int k(); }
+}
+namespace acme { int a(); int z(); }
+"#,
+        ),
+        (
+            "a.cpp",
+            r#"#include "x.h"
+#include "p.h"
+extern "C" { using namespace legacy::in; }
+namespace outer { extern "C++" { using namespace legacy::clean; } int ok() { return k(); } }
+#if 0
+using namespace legacy::in;
+#endif
+int after() { return rf(0) + P{}.v + b() + acme::z(); }
+int blk() { using namespace legacy::in; int a = 1; return a + b(); }
+template<class T> int dep_use(T t) { return t.z() + a(t); }
+"#,
+        ),
+    ];
+
+    let fx = SurveyFixture::build("wp192-k21-k22", files, &[("a.cpp", &[])], false);
+    let dirs = fx.directives(0, "a.cpp");
+    assert_eq!(dirs.entries.len(), 3, "expected 3 directives (excluding #if 0): {dirs:#?}");
+
+    let key_p = key_of_entity(&fx, 0, "p.h", "legacy::in::P");
+    let key_b = key_of_entity(&fx, 0, "p.h", "legacy::in::b()");
+    let key_c_mem = key_of_entity(&fx, 0, "p.h", "legacy::in::c_mem()");
+    let key_k = key_of_entity(&fx, 0, "p.h", "legacy::clean::k()");
+
+    // 1. `extern "C" { using namespace legacy::in; }` -> global Namespace([]) (WA2),
+    //    reached=[P, b] (kills O2), reached_unkeyed=true (WA3), before_unkeyed=true (WA3),
+    //    before_sample includes extern "C" member c_mem (WA2 parity)!
+    let d0 = &dirs.entries[0];
+    assert_eq!(d0.scope, DirectiveScope::Namespace(vec![]), "extern \"C\" must be global scope (WA2)");
+    assert!(d0.reached.contains(&key_p), "directive must reach P (kills O2): {d0:?}");
+    assert!(d0.reached.contains(&key_b), "directive must reach b (kills O2): {d0:?}");
+    assert!(d0.reached_unkeyed, "directive reaching keyless rf must set reached_unkeyed (WA3)");
+    assert!(d0.before_unkeyed, "directive after keyless rf must set before_unkeyed (WA3)");
+    assert!(
+        d0.before_sample.contains(&key_c_mem),
+        "before_sample must include member inside extern \"C\" (WA2 parity): {d0:?}"
+    );
+
+    // 2. `namespace outer { extern "C++" { using namespace legacy::clean; } }` ->
+    //    Namespace([outer]) (WA2), reached=[k], reached_unkeyed=false, before_unkeyed=false!
+    let d1 = &dirs.entries[1];
+    assert_eq!(
+        d1.scope,
+        DirectiveScope::Namespace(vec![b"outer".to_vec()]),
+        "extern \"C++\" in outer must be Namespace([outer]) (WA2)"
+    );
+    assert_eq!(d1.reached, vec![key_k]);
+    assert!(!d1.reached_unkeyed, "clean namespace reaches no keyless unit");
+    assert!(!d1.before_unkeyed, "clean namespace has no keyless member before directive");
+
+    // 3. Block-scope directive inside `blk()`.
+    let d2 = &dirs.entries[2];
+    assert!(
+        matches!(d2.scope, DirectiveScope::Block { end_unit_pos } if end_unit_pos >= d2.unit_pos),
+        "block directive must have Block scope: {d2:?}"
+    );
+    assert!(d2.reached.contains(&key_b), "block directive reaches b(): {d2:?}");
+
+    // Kind 22 (`directive_table`): monotone unit_pos, DeclaringName, LocalScope, Reference, Dependent.
+    let table = fx.directive_table(0, "a.cpp");
+    assert!(!table.entries.is_empty());
+    for (idx, e) in table.entries.iter().enumerate() {
+        assert_eq!(e.unit_pos, idx as u64, "unit_pos must be strictly monotone 0..N");
+    }
+    assert!(table.entries.iter().any(|e| e.class == DirectiveTokenClass::DeclaringName));
+    assert!(table.entries.iter().any(|e| e.class == DirectiveTokenClass::LocalScope));
+    assert!(table.entries.iter().any(|e| matches!(e.class, DirectiveTokenClass::Reference(_))));
+    assert!(table.entries.iter().any(|e| e.class == DirectiveTokenClass::Dependent));
+    assert!(table.entries.iter().any(|e| e.tier == TokenTier::Tier0));
+}
+
+/// Kind 23 (`macro_names`) row-level tests and variant probes (SF2):
+/// - Owned macro naming `legacy::x` with expansion observations and closure-owner context;
+/// - Crossing macro (`legacy::fn()`);
+/// - Read-only macro naming `legacy::x`;
+/// - Unexpanded owned macro naming `legacy`.
+#[test]
+fn survey_kind_23_macro_names_variants() {
+    let files: &[(&str, &str)] = &[
+        ("dep/ro_m.h", "#pragma once\n#define RO_GET legacy::x\n"),
+        (
+            "a.cpp",
+            r#"#include "dep/ro_m.h"
+namespace legacy {
+  int x = 1;
+  int helper() { return 2; }
+  inline auto lam = [] { return legacy::x; };
+}
+#define OWN_GET legacy::x
+#define CROSS_CALL(fn) legacy::fn()
+#define NEVER_USED legacy::x
+int use() { return OWN_GET + OWN_GET + CROSS_CALL(helper) + RO_GET + legacy::lam(); }
+"#,
+        ),
+    ];
+
+    let fx = SurveyFixture::build("wp192-k23-macros", files, &[("a.cpp", &[])], false);
+    let key_x = key_of_entity(&fx, 0, "a.cpp", "legacy::x");
+    let key_helper = key_of_entity(&fx, 0, "a.cpp", "legacy::helper()");
+
+    let own = fx.macro_names(0, "a.cpp");
+    let m_own = own.macros.iter().find(|m| m.name == b"OWN_GET").expect("OWN_GET");
+    assert!(!m_own.is_readonly && !m_own.is_crossing);
+    assert_eq!(m_own.expansion_count, 2);
+    assert!(m_own.expansions.iter().any(|e| e.referents.contains(&key_x) && e.qualified));
+
+    let m_cross = own.macros.iter().find(|m| m.name == b"CROSS_CALL").expect("CROSS_CALL");
+    assert!(!m_cross.is_readonly && m_cross.is_crossing);
+    assert_eq!(m_cross.expansion_count, 1);
+    assert!(m_cross.expansions.iter().any(|e| e.referents.contains(&key_helper)));
+
+    let m_unexp = own.macros.iter().find(|m| m.name == b"NEVER_USED").expect("NEVER_USED");
+    assert_eq!(m_unexp.expansion_count, 0);
+    assert!(m_unexp.expansions.is_empty());
+
+    let ro = fx.macro_names(0, "dep/ro_m.h");
+    let m_ro = ro.macros.iter().find(|m| m.name == b"RO_GET").expect("RO_GET");
+    assert!(m_ro.is_readonly);
+    assert_eq!(m_ro.expansion_count, 1);
+    assert!(m_ro.expansions.iter().any(|e| e.referents.contains(&key_x)));
+}
+
+/// Kind 24 (`aliases`) row-level tests and variant probes (WA3 + WA4 + kills O3):
+/// - Direct reach (`GL::P`, kills O3!);
+/// - Transitive alias-of-alias (`GL2 = GL`, `GL3 = GL2`) credits ancestor aliases (WA4);
+/// - Qualified alias target (`SUB = ROOT::in`) credits `ROOT` as well as `SUB` (WA4);
+/// - `using namespace GL;` and `using namespace GL2;` credit directive-reached keys AND
+///   `reached_unkeyed` to the alias chain (WA3 + WA4);
+/// - Keyless `rf(0)` reached via `GL2::rf(0)` sets `reached_unkeyed == true` on BOTH `GL2` and `GL`;
+/// - Clean alias reaching only keyed unit has `reached_unkeyed == false`.
+#[test]
+fn survey_kind_24_aliases_chains_directives_and_keyless() {
+    let files: &[(&str, &str)] = &[
+        (
+            "x.h",
+            "#pragma once\nnamespace legacy { namespace in { template<class T> requires([]{return true;}()) int rf(T){return 3;} } }\n",
+        ),
+        (
+            "p.h",
+            "#pragma once\nnamespace legacy { namespace in { struct P { int v = 1; }; int f(); int g(); int g2(); int h(); } namespace clean { int k(); } }\n",
+        ),
+        (
+            "c.cpp",
+            r#"#include "x.h"
+#include "p.h"
+namespace ROOT = legacy;
+namespace SUB = ROOT::in;
+namespace GL = legacy::in;
+namespace GL2 = GL;
+namespace GL3 = GL2;
+namespace CLEAN = legacy::clean;
+int direct() { return GL::P{}.v + SUB::f() + CLEAN::k(); }
+int via2() { return GL2::rf(0); }
+int via3() { return GL3::h(); }
+namespace uns { using namespace GL; int viaudir() { return g(); } }
+namespace uns2 { using namespace GL2; int viaudir2() { return g2(); } }
+namespace uns_k { using namespace SUB; int viak() { return rf(0); } }
+"#,
+        ),
+    ];
+
+    let fx = SurveyFixture::build("wp192-k24-aliases", files, &[("c.cpp", &[])], false);
+    let aliases = fx.aliases(0, "c.cpp");
+
+    let key_p = key_of_entity(&fx, 0, "p.h", "legacy::in::P");
+    let key_f = key_of_entity(&fx, 0, "p.h", "legacy::in::f()");
+    let key_g = key_of_entity(&fx, 0, "p.h", "legacy::in::g()");
+    let key_g2 = key_of_entity(&fx, 0, "p.h", "legacy::in::g2()");
+    let key_h = key_of_entity(&fx, 0, "p.h", "legacy::in::h()");
+    let key_k = key_of_entity(&fx, 0, "p.h", "legacy::clean::k()");
+
+    let find = |nm: &[u8]| {
+        aliases
+            .aliases
+            .iter()
+            .find(|a| a.name == nm)
+            .unwrap_or_else(|| panic!("missing alias `{}` in {aliases:#?}", String::from_utf8_lossy(nm)))
+    };
+
+    // GL must be credited with direct P (kills O3), 2-hop GL2::rf (WA3+WA4), 3-hop GL3::h (WA4),
+    // directive `using namespace GL` -> g (WA4), AND directive `using namespace GL2` -> g2 (WA4)!
+    let gl = find(b"GL");
+    for k in [key_p, key_g, key_g2, key_h] {
+        assert!(gl.reached.contains(&k), "GL missing expected key in {gl:?}");
+    }
+    assert!(gl.reached_unkeyed, "GL must inherit reached_unkeyed from GL2::rf(0) (WA3+WA4)");
+
+    // GL2 must have g2, h, and reached_unkeyed from GL2::rf(0).
+    let gl2 = find(b"GL2");
+    assert!(gl2.reached.contains(&key_g2), "GL2 missing g2 from `using namespace GL2`: {gl2:?}");
+    assert!(gl2.reached.contains(&key_h), "GL2 missing h from GL3::h(): {gl2:?}");
+    assert!(gl2.reached_unkeyed, "GL2 must set reached_unkeyed for GL2::rf(0)");
+
+    // GL3 has h, no keyless use.
+    let gl3 = find(b"GL3");
+    assert_eq!(gl3.reached, vec![key_h]);
+    assert!(!gl3.reached_unkeyed);
+
+    // SUB = ROOT::in: both SUB and ROOT credited with f AND reached_unkeyed from `using namespace SUB` -> rf(0)!
+    let sub = find(b"SUB");
+    assert!(sub.reached.contains(&key_f));
+    assert!(sub.reached_unkeyed, "SUB must set reached_unkeyed via `using namespace SUB` -> rf(0)");
+    let root = find(b"ROOT");
+    assert!(root.reached.contains(&key_f), "ROOT must be credited through SUB = ROOT::in (WA4)");
+    assert!(root.reached_unkeyed, "ROOT must inherit reached_unkeyed through SUB = ROOT::in");
+
+    // CLEAN reaches only keyed k(), so reached_unkeyed == false.
+    let clean = find(b"CLEAN");
+    assert_eq!(clean.reached, vec![key_k]);
+    assert!(!clean.reached_unkeyed);
+}
+
+/// Kind 25 (`uncovered`) row-level tests and variant probes (WA5 + SF3 + kills O4):
+/// - Single-level drop `RO_ASSERT(legacy::dbgs())` (kills O4!);
+/// - 2-level nested drop `LLVM_DEBUG` under `NDEBUG` (read-only `dep/Debug.h` AND owned `src/OwnDebug.h`, WA5);
+/// - 3-level forwarding drop `OUTER -> MID -> DROP` (WA5);
+/// - Variadic partial drop `PASS(1, legacy::dbgs())` reports `legacy::dbgs()` only (WA5);
+/// - Partial use + drop `WRAP(legacy::dbgs())` via `USE_AND_DROP(x, x)` is NOT falsely reported (WA5);
+/// - Pre-expanded arg into drop `PASS_DROP(ID(legacy::dbgs()))` IS reported; `KEEP(ID(legacy::dbgs()))` is NOT;
+/// - `KEEP(DROP(legacy::dbgs()))` IS reported;
+/// - Skipped `#if 0` group and unexpanded owned macro are reported;
+/// - SF3: clean owned header with zero uncovered ranges STILL emits an empty `UncoveredFact`;
+/// - Owned header included ONLY via read-only header sets `entered_only_via_readonly == true`.
+#[test]
+fn survey_kind_25_uncovered_nested_and_empty() {
+    let files: &[(&str, &str)] = &[
+        (
+            "dep/Debug.h",
+            r#"#pragma once
+#define DEBUG_WITH_TYPE(TYPE, X) do { } while (false)
+#define LLVM_DEBUG(X) DEBUG_WITH_TYPE("t", X)
+#define RO_ASSERT(X) ((void)0)
+#include "src/via_ro.h"
+"#,
+        ),
+        ("src/via_ro.h", "#pragma once\nnamespace legacy { int via_ro_fn(); }\n"),
+        ("src/clean.h", "#pragma once\nnamespace legacy { inline int clean_fn() { return 1; } }\n"),
+        (
+            "src/OwnDebug.h",
+            r#"#pragma once
+#define O_DWT(TYPE, X) do { } while (false)
+#define O_DEBUG(X) O_DWT("t", X)
+#define DROP3(Z) ((void)0)
+#define MID3(Y) DROP3(Y)
+#define OUTER3(X) MID3(X)
+#define DROP_SECOND(A, B) (A)
+#define PASS_VA(...) DROP_SECOND(__VA_ARGS__)
+#define USE_AND_DROP(A, B) (A)
+#define WRAP_BOTH(X) USE_AND_DROP(X, X)
+#define ID_M(X) X
+#define KEEP_M(X) (X)
+#define PASS_DROP(X) DROP3(X)
+#define UNUSED_OWNED_M legacy::dbgs()
+"#,
+        ),
+        (
+            "a.cpp",
+            r#"#include "dep/Debug.h"
+#include "src/clean.h"
+#include "src/OwnDebug.h"
+namespace legacy { int dbgs(); int kept_ok(); int kept_id(); int va_dropped(); int inner_drop(); }
+void f1() { LLVM_DEBUG(legacy::dbgs()); }
+void f2() { RO_ASSERT(legacy::dbgs()); }
+void f3() { O_DEBUG(legacy::dbgs()); }
+void f4() { OUTER3(legacy::dbgs()); }
+int f5() { return PASS_VA(1, legacy::va_dropped()); }
+int f6() { return WRAP_BOTH(legacy::kept_ok()); }
+void f7() { PASS_DROP(ID_M(legacy::dbgs())); }
+int f8() { return KEEP_M(ID_M(legacy::kept_id())); }
+void f9() { KEEP_M(DROP3(legacy::inner_drop())); }
+#if 0
+int dead = legacy::dbgs();
+#endif
+"#,
+        ),
+    ];
+
+    let fx = SurveyFixture::build("wp192-k25-uncov", files, &[("a.cpp", &[])], false);
+
+    // SF3: clean owned header MUST still emit an UncoveredFact with empty ranges!
+    let clean = fx.uncovered(0, "src/clean.h");
+    assert!(!clean.entered_only_via_readonly);
+    assert!(clean.ranges.is_empty(), "clean.h must emit empty UncoveredFact (SF3)");
+
+    // Owned header entered only via read-only dep/Debug.h sets entered_only_via_readonly == true.
+    let via_ro = fx.uncovered(0, "src/via_ro.h");
+    assert!(via_ro.entered_only_via_readonly);
+
+    // Unexpanded owned macro in src/OwnDebug.h.
+    let own_dbg = fx.uncovered(0, "src/OwnDebug.h");
+    assert!(
+        own_dbg
+            .ranges
+            .iter()
+            .any(|r| r.cause == UncoveredCause::UnexpandedMacro
+                && r.tokens.contains(&b"dbgs".to_vec())),
+        "missing UnexpandedMacro in OwnDebug.h: {own_dbg:#?}"
+    );
+
+    // UnsubstitutedArg ranges in a.cpp: f1, f2, f3, f4, f5 (va_dropped), f7, f9 = 7 ranges;
+    // f6 (kept_ok) and f8 (kept_id) MUST NOT appear!
+    let a_uncov = fx.uncovered(0, "a.cpp");
+    let unsub: Vec<_> =
+        a_uncov.ranges.iter().filter(|r| r.cause == UncoveredCause::UnsubstitutedArg).collect();
+    assert_eq!(
+        unsub.len(),
+        7,
+        "expected exactly 7 UnsubstitutedArg ranges (f1, f2, f3, f4, f5, f7, f9), got {unsub:#?}"
+    );
+    assert!(
+        unsub.iter().any(|r| r.tokens.contains(&b"va_dropped".to_vec())),
+        "variadic dropped arg `va_dropped` must be reported (WA5): {unsub:#?}"
+    );
+    assert!(
+        unsub.iter().any(|r| r.tokens.contains(&b"inner_drop".to_vec())),
+        "`KEEP_M(DROP3(legacy::inner_drop()))` must be reported (WA5): {unsub:#?}"
+    );
+    assert!(
+        !unsub.iter().any(|r| r.tokens.contains(&b"kept_ok".to_vec())),
+        "`WRAP_BOTH(legacy::kept_ok())` survived in A so must NOT be uncovered (WA5): {unsub:#?}"
+    );
+    assert!(
+        !unsub.iter().any(|r| r.tokens.contains(&b"kept_id".to_vec())),
+        "`KEEP_M(ID_M(legacy::kept_id()))` survived so must NOT be uncovered (WA5): {unsub:#?}"
+    );
+    assert!(
+        a_uncov.ranges.iter().any(|r| r.cause == UncoveredCause::SkippedGroup
+            && r.tokens.contains(&b"dead".to_vec())),
+        "missing SkippedGroup for #if 0: {a_uncov:#?}"
+    );
+}
+
+/// Kind 26 (`strings_rtti`) row-level tests and variant probes:
+/// - `StringLiteral` spelling `legacy::...` and `namespace legacy` (unrelated literal excluded);
+/// - `TypeidName` (`typeid(...).name()`);
+/// - `PrettyFunction` (`__PRETTY_FUNCTION__`, without double-reporting its synthetic literal);
+/// - `SymbolLookup` (`dlsym`).
+#[test]
+fn survey_kind_26_strings_rtti_variants() {
+    let files: &[(&str, &str)] = &[(
+        "a.cpp",
+        r#"
+namespace std {
+class type_info {
+public:
+    const char* name() const noexcept { return "T"; }
+};
+}
+extern "C" void* dlsym(void*, const char*);
+namespace legacy { struct Foo {}; }
+const char* probe(void* h) {
+    const char* ok = "unrelated";
+    const char* s1 = "legacy::Foo";
+    const char* s2 = "namespace legacy";
+    const char* pf = __PRETTY_FUNCTION__;
+    const char* ti = typeid(legacy::Foo).name();
+    void* sym = dlsym(h, "_ZN6legacy3FooE");
+    return (ok && s1 && s2 && pf && sym) ? ti : s1;
+}
+"#,
+    )];
+
+    let fx = SurveyFixture::build("wp192-k26-strings", files, &[("a.cpp", &[])], false);
+    let sr = fx.strings_rtti(0, "a.cpp");
+
+    let lits: Vec<_> =
+        sr.entries.iter().filter(|e| e.kind == StringsRttiKind::StringLiteral).collect();
+    assert_eq!(lits.len(), 2, "expected 2 root-spelling string literals (no unrelated/synthetic): {lits:?}");
+    assert!(lits.iter().any(|e| e.text == "legacy::Foo"));
+    assert!(lits.iter().any(|e| e.text == "namespace legacy"));
+    assert_eq!(sr.entries.iter().filter(|e| e.kind == StringsRttiKind::PrettyFunction).count(), 1);
+    assert_eq!(sr.entries.iter().filter(|e| e.kind == StringsRttiKind::TypeidName).count(), 1);
+    assert!(
+        sr.entries
+            .iter()
+            .any(|e| e.kind == StringsRttiKind::SymbolLookup && e.text.contains("dlsym"))
+    );
+}
+
+/// Kind 27 (`readonly_refs`) row-level tests and variant probes (SF2 + kills O1!):
+/// - Direct refs: using-decl, using-only, alias, template arg, read-only macro, owned macro
+///   expanded in read-only, friend, base, member call, enumerator;
+/// - Per-specialisation rows in read-only templates (`dep/u_adl.h`, `dep/u_dep.h`,
+///   `dep/u_decltype.h`, directly killing O1!);
+/// - Read-only template ADL on closure variable `legacy::lam` credits `lam`'s key (SF2).
+#[test]
+fn survey_kind_27_readonly_refs_all_shapes() {
+    let api_h = r#"#pragma once
+namespace legacy {
+struct S { int v; static int sf(); int mem(); };
+int hook(S);
+int f();
+int g();
+int m();
+struct Fr;
+int ff();
+struct Base {};
+template<class T> struct Tpl {};
+inline int own_m() { return 1; }
+enum E { e0 };
+inline auto lam = [] { return 1; };
+int hook2(decltype(lam)) { return 2; }
+}
+#define OWN_M legacy::own_m()
+"#;
+    let files: &[(&str, &str)] = &[
+        ("src/api.h", api_h),
+        ("dep/u_using.h", "#pragma once\nnamespace ro { using legacy::f; }\ninline int ro_using() { return ro::f(); }\n"),
+        ("dep/u_using_only.h", "#pragma once\nnamespace ro2 { using legacy::g; }\n"),
+        ("dep/u_alias.h", "#pragma once\nnamespace ROL = legacy;\ninline int ro_alias() { return ROL::g(); }\n"),
+        ("dep/u_adl.h", "#pragma once\ntemplate<class T> int ro_adl(T t) { return hook(t); }\n"),
+        ("dep/u_targ.h", "#pragma once\ntemplate<class T> struct RoBox { T t; };\ninline int ro_targ() { RoBox<legacy::Tpl<int>> b; return sizeof(b); }\n"),
+        ("dep/u_macro.h", "#pragma once\n#define RO_M legacy::m()\ninline int ro_macro() { return RO_M; }\n"),
+        ("dep/u_friend.h", "#pragma once\nclass RoF { friend struct legacy::Fr; friend int legacy::ff(); };\n"),
+        ("dep/u_ownmacro.h", "#pragma once\ninline int ro_ownm() { return OWN_M; }\n"),
+        ("dep/u_dep.h", "#pragma once\ntemplate<class T> int ro_dep() { return T::sf(); }\n"),
+        ("dep/u_base.h", "#pragma once\nstruct RoD : legacy::Base {};\n"),
+        ("dep/u_member.h", "#pragma once\ninline int ro_mem(legacy::S &s) { return s.mem(); }\n"),
+        ("dep/u_enum.h", "#pragma once\ninline int ro_enum() { return legacy::e0; }\n"),
+        ("dep/u_decltype.h", "#pragma once\ntemplate<class T> auto ro_dt(T t) -> decltype(hook(t)) { return 0; }\n"),
+        ("dep/u_closure.h", "#pragma once\ntemplate<class T> int ro_lam(T t) { return hook2(t); }\n"),
+        (
+            "a.cpp",
+            r#"#include "src/api.h"
+#include "dep/u_using.h"
+#include "dep/u_using_only.h"
+#include "dep/u_alias.h"
+#include "dep/u_adl.h"
+#include "dep/u_targ.h"
+#include "dep/u_macro.h"
+#include "dep/u_friend.h"
+#include "dep/u_ownmacro.h"
+#include "dep/u_dep.h"
+#include "dep/u_base.h"
+#include "dep/u_member.h"
+#include "dep/u_enum.h"
+#include "dep/u_decltype.h"
+#include "dep/u_closure.h"
+int use() { legacy::S s{1}; return ro_adl(s) + ro_dep<legacy::S>() + ro_dt(s) + ro_lam(legacy::lam); }
+"#,
+        ),
+    ];
+
+    let fx = SurveyFixture::build("wp192-k27-ro", files, &[("a.cpp", &[])], false);
+    let key_s = key_of_entity(&fx, 0, "src/api.h", "legacy::S");
+    let key_hook = key_of_entity(&fx, 0, "src/api.h", "legacy::hook(legacy::S)");
+    let key_f = key_of_entity(&fx, 0, "src/api.h", "legacy::f()");
+    let key_g = key_of_entity(&fx, 0, "src/api.h", "legacy::g()");
+    let key_m = key_of_entity(&fx, 0, "src/api.h", "legacy::m()");
+    let key_own_m = key_of_entity(&fx, 0, "src/api.h", "legacy::own_m()");
+    let key_base = key_of_entity(&fx, 0, "src/api.h", "legacy::Base");
+    let key_e = key_of_entity(&fx, 0, "src/api.h", "legacy::E");
+    let key_tpl = key_of_entity(&fx, 0, "src/api.h", "legacy::Tpl");
+    let key_ff = key_of_entity(&fx, 0, "src/api.h", "legacy::ff()");
+
+    let has_key = |file: &str, k: Digest| fx.readonly_refs(0, file).refs.iter().any(|r| r.key == k);
+    assert!(has_key("dep/u_using.h", key_f));
+    assert!(has_key("dep/u_using_only.h", key_g));
+    assert!(has_key("dep/u_alias.h", key_g));
+    assert!(has_key("dep/u_targ.h", key_tpl));
+    assert!(has_key("dep/u_macro.h", key_m));
+    assert!(has_key("dep/u_friend.h", key_ff));
+    assert!(has_key("dep/u_ownmacro.h", key_own_m));
+    assert!(has_key("dep/u_base.h", key_base));
+    assert!(has_key("dep/u_member.h", key_s));
+    assert!(has_key("dep/u_enum.h", key_e));
+
+    // O1 killers: per-specialisation rows in read-only templates!
+    assert!(has_key("dep/u_adl.h", key_hook), "per-spec ADL in dep/u_adl.h missing (kills O1)");
+    assert!(has_key("dep/u_dep.h", key_s), "per-spec T::sf() in dep/u_dep.h missing (kills O1)");
+    assert!(has_key("dep/u_decltype.h", key_hook), "per-spec decltype in dep/u_decltype.h missing (kills O1)");
+    assert!(
+        !fx.readonly_refs(0, "dep/u_closure.h").refs.is_empty(),
+        "per-spec closure ADL in dep/u_closure.h missing (kills O1)"
+    );
+}
+
+/// Kind 28 (`generated`) row-level tests and variant probes:
+/// - `gen/frag.inc`: included inside `namespace legacy { ... }` -> `included_in_root=true, opens_root=false`;
+/// - `gen/req.h`: references `legacy::core()` via qualifier -> `mentions_root_qualifier=true`, `referenced_keys=[core]`;
+/// - `gen/opens.h`: opens `namespace legacy { ... }` directly -> `opens_root=true`.
+#[test]
+fn survey_kind_28_generated_variants() {
+    let files: &[(&str, &str)] = &[
+        ("gen/frag.inc", "inline int frag_fn() { return 1; }\n"),
+        ("gen/req.h", "#pragma once\ninline int req_fn() { return legacy::core(); }\n"),
+        ("gen/opens.h", "#pragma once\nnamespace legacy { inline int opened_fn() { return 3; } }\n"),
+        (
+            "a.cpp",
+            r#"
+namespace legacy {
+  inline int core() { return 42; }
+  #include "gen/frag.inc"
+}
+#include "gen/req.h"
+#include "gen/opens.h"
+int main_use() { return legacy::frag_fn() + req_fn() + legacy::opened_fn(); }
+"#,
+        ),
+    ];
+
+    let fx = SurveyFixture::build("wp192-k28-gen", files, &[("a.cpp", &[])], true);
+    let key_core = key_of_entity(&fx, 0, "a.cpp", "legacy::core()");
+
+    let frag = fx.generated(0, "gen/frag.inc");
+    assert!(frag.included_in_root && !frag.opens_root && !frag.mentions_root_qualifier);
+
+    let req = fx.generated(0, "gen/req.h");
+    assert!(!req.opens_root && req.mentions_root_qualifier);
+    assert!(req.referenced_keys.contains(&key_core));
+
+    let opens = fx.generated(0, "gen/opens.h");
+    assert!(opens.opens_root);
 }

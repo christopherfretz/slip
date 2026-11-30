@@ -375,13 +375,15 @@ fn collect_uncovered(
         if expanded_defs.contains(&def_ix) {
             continue;
         }
-        let body_span = def.def.span();
-        let span = if body_span.lo.is_valid() && body_span.hi.is_valid() {
-            body_span
-        } else if def.end.is_valid() {
+        let span = if def.end.is_valid() {
             Span::new(def.hash, def.end)
         } else {
-            continue;
+            let name_span = def.def.span();
+            if name_span.lo.is_valid() && name_span.hi.is_valid() {
+                name_span
+            } else {
+                continue;
+            }
         };
         if let Some((file, fid, lo, hi)) = span_with_fid_in_owned_file(sm, span, file_cache) {
             push_range(file, fid, lo, hi, UncoveredCause::UnexpandedMacro);
@@ -518,8 +520,26 @@ fn collect_unsubstituted_args(
         }
     }
 
+    // 1b. Track tokens eaten by a child expansion during pre-expansion of a parent
+    //     expansion's argument (e.g. `KEEP_M(DROP3(x))` or `KEEP_M(ID_M(x))`): the child
+    //     expansion (not the parent) owns whether those tokens survive.
+    let mut preexpanded_arg_toks: HashMap<ExpIx, HashSet<Loc>> = HashMap::new();
+    for &child_exp in &owned_exps {
+        if let Some(parent_exp) = pp.parent(child_exp) {
+            let set = preexpanded_arg_toks.entry(parent_exp).or_default();
+            for arg in pp.args(child_exp) {
+                for &tok_loc in arg.toks {
+                    if !tok_loc.is_macro() {
+                        set.insert(tok_loc);
+                    }
+                }
+            }
+        }
+    }
+
     // 2. Every argument with at least one unconsumed substitution use reaches the final
-    //    expansion stream; mark all underlying owned file tokens of its `arg.toks` covered.
+    //    expansion stream; mark all underlying owned file tokens of its `arg.toks` covered
+    //    (excluding raw tokens eaten by a pre-expanded child macro in that argument).
     let mut covered_file_locs: HashSet<Loc> = HashSet::new();
     let mut direct_surviving: HashSet<(ExpIx, usize)> = HashSet::new();
     for &exp_ix in &owned_exps {
@@ -527,6 +547,7 @@ fn collect_unsubstituted_args(
         if !pp.defs()[def_ix.index()].def.is_function_like() {
             continue;
         }
+        let eaten_by_child = preexpanded_arg_toks.get(&exp_ix);
         for (p, arg) in pp.args(exp_ix).enumerate() {
             if arg.toks.is_empty() {
                 continue;
@@ -537,6 +558,11 @@ fn collect_unsubstituted_args(
             if survives_here {
                 direct_surviving.insert((exp_ix, p));
                 for &tok_loc in arg.toks {
+                    if !tok_loc.is_macro()
+                        && eaten_by_child.is_some_and(|s| s.contains(&tok_loc))
+                    {
+                        continue;
+                    }
                     if let Some(floc) = trace_to_file_loc(pp, sm, tok_loc) {
                         covered_file_locs.insert(floc);
                     }
