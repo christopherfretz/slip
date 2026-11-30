@@ -113,22 +113,28 @@ fn stop_at_equal_written(flags: NodeFlags, extent: Option<RelExtent>, range: Byt
 /// - (b) at a [`NodeFlags::PARTIAL`] node, whose extent spells source the
 ///   node does not hold (an uninstantiated body);
 /// - (c) at the root: the root is a hole only for its whole extent;
-/// - (d) at a node with children: the range lies in the node's own part,
-///   a written type, keyword or punctuation the tree has no node for, and a
-///   hole over the node would hide its children. Rule (d) goes when written
-///   types are nodes (`08` D17, Kiln KR13).
+/// - (d) at every stop node, with children or not: the range lies in the
+///   node's own part, a written type, name, keyword, specifier, attribute or
+///   punctuation the tree has no node for, and a hole over the node would
+///   hide the rest of it (its other own facts, its children). Rule (d) goes
+///   when written types are nodes (`08` D17, Kiln KR13); (b) and (c), which
+///   it subsumes until then, stay.
 ///
-/// So only a childless node is a hole for a range narrower than its extent
-/// (a name inside a `DeclRefExpr`, a literal).
+/// So a hole is a node's exact extent or a list run.
 fn narrower_stop_unaligned(
     is_root: bool,
     flags: NodeFlags,
-    has_children: bool,
     ext: RelExtent,
     range: ByteRange,
 ) -> bool {
     let narrower = range.is_empty() || ext.range() != range;
-    narrower && (flags.partial() || is_root || has_children)
+    let rule_b = flags.partial();
+    let rule_c = is_root;
+    // Rule (d) once held only at a node with children; a childless
+    // declaration's own facts (`int x;` with the edit on `int`) were then
+    // hidden (WP-185 fix round 4 part b).
+    let rule_d = true;
+    narrower && (rule_b || rule_c || rule_d)
 }
 
 /// Finds the hole for `range` in an [`EntityTree`].
@@ -194,8 +200,7 @@ pub(crate) fn locate_in_tree_node(root: &TreeNode, range: ByteRange) -> Result<H
 
         // §15.5 rules (b)-(d) (WP-185 fix round 4; they subsume WA6's
         // straddling-child guard): never widen the hole past the edit.
-        if narrower_stop_unaligned(path.is_empty(), cur.flags, !cur.children.is_empty(), ext, range)
-        {
+        if narrower_stop_unaligned(path.is_empty(), cur.flags, ext, range) {
             return Err(TreeError::Unaligned);
         }
 
@@ -476,7 +481,7 @@ fn locate_in_spine_node(
         }
 
         // §15.5 rules (b)-(d), as `locate_in_tree_node`.
-        if narrower_stop_unaligned(path.is_empty(), cur.flags, cur.child_count > 0, ext, range) {
+        if narrower_stop_unaligned(path.is_empty(), cur.flags, ext, range) {
             return Err(TreeError::Unaligned);
         }
 

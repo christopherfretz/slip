@@ -4473,6 +4473,63 @@ fn fr4_locate_never_hides_a_change_outside_the_edit() {
             "a|,",
             true,
         ),
+        // Rule (d) at a childless node (fix round 4 part b): a declaration's
+        // type, name, specifiers and attributes are facts of its node, not
+        // children, so an edit of one part must not hole the whole node.
+        (
+            "leaf-local-var-type",
+            "h",
+            0,
+            "void h() { int x; (void)x; }\n",
+            "void h() { int x [[maybe_unused]]; (void)x; }\n",
+            "int| x",
+            true,
+        ),
+        (
+            "leaf-local-class-field-name",
+            "h",
+            0,
+            "void h() { struct D { int m; }; }\n",
+            "void h() { struct D { long m; }; }\n",
+            "m|;",
+            true,
+        ),
+        (
+            "leaf-pattern-local-type",
+            "h",
+            0,
+            "template<class T> void h() { T x; }\n",
+            "template<class T> void h() { static T x; }\n",
+            "T| x",
+            true,
+        ),
+        (
+            "leaf-param-type",
+            "h",
+            0,
+            "void h(int p) { (void)p; }\n",
+            "void h(int p [[maybe_unused]]) { (void)p; }\n",
+            "int| p",
+            true,
+        ),
+        (
+            "leaf-param-name",
+            "h",
+            0,
+            "void h(int pp) { (void)pp; }\n",
+            "void h(int pp [[maybe_unused]]) { (void)pp; }\n",
+            "p|p)",
+            true,
+        ),
+        (
+            "leaf-param-of-declaration",
+            "h",
+            0,
+            "void h(int p);\n",
+            "void h(int p [[maybe_unused]]);\n",
+            "int| p",
+            true,
+        ),
         // Rule (b) on a pattern extent: a field of a local class in an
         // instantiation carries its pattern's extent and is `PARTIAL`, so an
         // edit of its name does not hole the whole declaration.

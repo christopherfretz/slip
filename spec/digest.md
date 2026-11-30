@@ -3283,15 +3283,19 @@ Given a relative `ByteRange { offset, len }`:
        tree has no body);
      - **(c)** the root is a hole only when `range` equals the root's
        extent;
-     - **(d)** at a stop node that has children and is not a list, a range
-       strictly narrower than the node's extent (or empty) is `Unaligned`:
-       written types, keywords and operators have no node of their own, so
-       a hole over the enclosing node would hide its other children. This
-       rule subsumes the earlier one (a narrower sub-range overlapping a
-       child). It is to be **removed when D17 / Kiln KR13 make written types
-       nodes**; until then edits that touch only a written type, a keyword or
-       an operator are refused (the cost is measured in WP-185's fix round 4
-       section).
+     - **(d)** at every stop node that is not a list, with children or
+       without, a range strictly narrower than the node's extent (or empty)
+       is `Unaligned`: written types, names, keywords, specifiers,
+       attributes and operators have no node of their own, so a hole over
+       the enclosing node would hide its other children and its other own
+       facts (a childless `int x;` against `int x [[maybe_unused]];`, the
+       edit on `int`). A hole is therefore a node's exact extent or a list
+       run, and (b) and (c) add nothing while (d) stands. This rule
+       subsumes the earlier one (a narrower sub-range overlapping a child).
+       It is to be **removed when D17 / Kiln KR13 make written types
+       nodes**; until then edits that touch only part of a node (a written
+       type, a name, a keyword, an operator) are refused (the cost is
+       measured in WP-185's fix round 4 section).
 2. **Global tie rules.**
    - **Rule A (implicit nodes):** an implicit node (`flags.WRITTEN == 0`) is
      never returned as a hole. Descent passes transparently through implicit
