@@ -2093,6 +2093,14 @@ no `RelaxedUnit` is emitted.
       namespace or in one a global directive nominates;
     - a read-only `acme::f(double)` with a global `using namespace acme;`
       (the pre-image reaches the hider): 1, 4.
+    - the other image reaching only part of the hider (WP-189 FR7,
+      re-check f SF-F1): a member of an inline namespace `v1` that a global
+      `using namespace NS::v1;` nominates, a member a later reopening adds,
+      or the overloads a global using-declaration written between two
+      reopenings sees; the other members are functions or function
+      templates (with an explicit specialisation, which is no member of its
+      own). `hider_refs` holds every member, of every kind, so one held
+      member is enough: 1, 4 (or 8) and 4 (or 8), 1.
 
     Each is refused in a header and in the main file. Without a global
     path the hider is a differing element itself and passes only by its
@@ -2102,6 +2110,7 @@ no `RelaxedUnit` is emitted.
     definition-context set holds no ADL result: a hider the post-image
     reaches only by ADL at the run's instantiation is lost (`3`). Tests:
     `gpat::fr6_hider_reached_off_chain_never_passes`,
+    `gpat::fr7_hider_reached_in_part_never_passes`,
     `verify_job::wp189_fr6_global_using_keeps_the_hider_e2e`,
     `relaxed::step_2r_fr6_hider_in_the_having_set_refuses`.
 - **Strict-walk invariance.** Set-site joins during the walk are strictly
