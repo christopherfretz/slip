@@ -5453,7 +5453,7 @@ WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
 | `Member.0` | entity | in | ref | the member: its key, as `CtorInit` `Field.target` |
 | `Type` | entity | in | tag 2 | a base or the class itself (a delegating constructor), dependent types included |
 | `Type.ty` | type | in | type | the type as the definition resolved it, canonical like every type (`B<type-parameter-0-0>`, `decltype(e)` by its operand, a dependent name by its qualifier and identifier); its written names are the operand unit's (digest §2.4: the written type is a holder, as a base specifier's) |
-| `Type.ident` | name | in | sym? | the identifier each instantiation looks up again ([class.base.init]/2; Kiln `Sema::mem_init_named`), absent when the type is bound at the definition (a qualified name, a template-id, `decltype`, a template parameter, a typedef found outside a class with dependent bases). Written only when that lookup can find something else (rule below); a bound lookup writes as absent, so `X(1)` and `legacy::X(1)` for a base X of a class without a dependent base are equal |
+| `Type.ident` | written | out | - | the identifier the type was written as (absent for a qualified name, a template-id, `decltype`); a mem-initializer-id is a non-dependent name, bound at the definition ([temp.res.general]), and `Type.ty` is what it found, so `X(1)` and `legacy::X(1)` for the same base are equal (rule below) |
 | `Ident` | name | unsupported | - | an identifier the definition could not resolve: diagnosed there and the record is `failed` (Kiln §8.6), so the stream is already indeterminate; `Unsupported("PatternMemInitId/Ident")` |
 | `Ident.0` | name | out | - | read only with `Ident`, which is unsupported |
 
@@ -5557,25 +5557,18 @@ pattern whatever their lists hold.
   `decl_class::tests::pattern_record_on_a_resolved_constructor_is_unaccounted`).
 - `failed` is indeterminate (its row). So is an `Ident`, which Kiln
   makes only in a `failed` record.
-- `Type.ident` is written only when the lookup an instantiation repeats
-  can find another declaration than the definition's
-  (`decl_class::relookup_is_bound`). Kiln's lookup takes a data member
-  of the class, then the class-scope step (class member lookup in the
-  class and its bases; used when it finds one type declaration), then
-  ordinary lookup from where Kiln instantiates. The lookup is bound, and
-  the identifier written as absent, when the class-scope step, done as
-  Kiln does it, searches no dependent base and finds only typedefs,
-  aliases and classes that designate one class (Kiln merges the paths
-  by designated type): the class's own members (whatever its bases),
-  else its injected-class-name, else what its bases find. Otherwise it
-  is written: a dependent base searched can hide the name or make it
-  ambiguous (`differ/_/wp214-fr1-relookup-virtual-dominance`), and the
-  last step can find a member of an enclosing class's dependent base
-  (`differ/_/wp214-fr1-relookup-enclosing-dependent-base`) or a
-  declaration made after the definition
-  (`differ/_/wp214-fr1-relookup-later-namespace-typedef`). Clang binds
-  each of these at the definition and Kiln does not, a Kiln defect; the
-  digest follows Kiln, on the safe side.
+- `Type.ident` is out (WP-214 fix round 2). A mem-initializer-id is a
+  non-dependent name, so the definition binds it ([temp.res.general])
+  and every instantiation initialises what `Type.ty` names (clang 19
+  agrees on every pair tried, `spec/landed/digest/WP-214.md` §6–7).
+  Kiln looks the identifier up again on each instantiation
+  (`Sema::mem_init_named`), so that a member of a dependent base, a
+  dominating typedef or a later declaration can change what it
+  initialises; that is a Kiln defect, reported, not a meaning. The
+  digest does not repeat Kiln's lookup to guess where that happens (it
+  would be a second reader of a Kiln decision). The defect still shows
+  where it acts: the instantiation's resolved list (its `definition`
+  unit) differs, as `differ/_/wp214-fr1-relookup-*` pin.
 - `inits` is in written order, not in initialisation order as
   `ctor_inits` is. At the definition the initialisation order is not
   known: a dependent base (`B<T>`), a pack expansion (`Bs(a)...`) and an
