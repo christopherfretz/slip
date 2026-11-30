@@ -18,6 +18,10 @@
 //!   are G1's evidence. Skipped loudly when `clang++-19` is not installed.
 //! - `g1_insertions_alone`: an observer G1 names does not refuse a set of
 //!   replacements only.
+//! - Review o's probes (fix round 1): `g1_names_every_observer_in_plan_order`,
+//!   `config_dirs_refused`, `implicit_pch_is_not_g1_but_rejected` (a pinned
+//!   premise: it fails the day Kiln accepts an implicit PCH, and G1 must
+//!   then be revisited) and `check_side_refuses_a_mixed_set`.
 
 #![forbid(unsafe_code)]
 
@@ -124,6 +128,9 @@ fn g1_arguments_table() {
         &["@"],
         &["--config", "x.cfg"],
         &["--config=x.cfg"],
+        // A directory clang reads `clang++.cfg` from (review o, SF-o2).
+        &["--config-user-dir=d"],
+        &["--config-system-dir=/etc"],
         // `-x` and `--language`, joined and separate.
         &["-x", "c++-module"],
         &["-xc++-module"],
@@ -201,7 +208,7 @@ fn g1_arguments_table() {
         &["-MF", "a.cppm.d"],
         &["-Xclangx"],
         &["-cc1x"],
-        &["--config-system-dir=/etc"],
+        &["--no-default-config"],
         &["-Wp,-MD,a.d"],
         &["/clang:-O2"],
     ];
@@ -688,4 +695,245 @@ fn g1_corpus_count() {
     drop(store);
     let _ = fs::remove_dir_all(&root);
     assert!(hits.is_empty(), "G1 names {} observer(s) of the corpus plan", hits.len());
+}
+
+// ---------------------------------------------------------------------------
+// Review o of I0 (fix round 1): its four probes, as permanent tests
+
+/// An observer of `/src` with command `argv` and main file `main`, for a
+/// plan held in memory (G1 reads the plan alone).
+fn plain_observer(argv: &[&str], main: &str) -> Observer {
+    let cmd = Cmd {
+        directory: b"/src".to_vec(),
+        argv: argv.iter().map(|a| a.as_bytes().to_vec()).collect(),
+        env: vec![],
+    };
+    Observer {
+        id: cmd.observer_id(),
+        command: cmd,
+        language: Language::Cxx,
+        main: FileRef { path: main.as_bytes().to_vec(), size: 1, content: content_digest(b"x") },
+        cost_hint: 0,
+        origins: vec![Origin { configuration: 0, entry: 0 }],
+    }
+}
+
+fn plain_plan(observers: Vec<Observer>) -> Plan {
+    Plan {
+        tool_slip: "slip test".into(),
+        tool_kiln: "kiln test".into(),
+        configurations: vec![Configuration {
+            name: "default".into(),
+            database: FileRef {
+                path: b"/src/compile_commands.json".to_vec(),
+                size: 0,
+                content: content_digest(b""),
+            },
+        }],
+        observers,
+        excluded: vec![],
+    }
+}
+
+/// SF-o3 (kills O1, O2, O4): G1 names every observer of the plan, not the
+/// first only, in plan order, and counts them. The plan: plain,
+/// `-fmodules`, plain, a `.cppm` main file.
+#[test]
+fn g1_names_every_observer_in_plan_order() {
+    let p = plain_plan(vec![
+        plain_observer(&["clang++", "-std=c++20", "-c", "/src/a.cpp"], "/src/a.cpp"),
+        plain_observer(&["clang++", "-std=c++20", "-fmodules", "-c", "/src/b.cpp"], "/src/b.cpp"),
+        plain_observer(&["clang++", "-std=c++20", "-c", "/src/c.cpp"], "/src/c.cpp"),
+        plain_observer(&["clang++", "-std=c++20", "-c", "/src/m.cppm"], "/src/m.cppm"),
+    ]);
+    let hits = guard::hits(&p);
+    assert_eq!(
+        hits,
+        [(1, Hit::Argument(b"-fmodules".to_vec())), (3, Hit::MainFile(b"/src/m.cppm".to_vec())),]
+    );
+    let g = guard::header_units(&p).expect("G1 names two observers");
+    assert_eq!(g.observers, 2);
+    assert_eq!(g.first, [p.observers[1].id, p.observers[3].id]);
+}
+
+/// SF-o2: `--config-user-dir=<d>` and `--config-system-dir=<d>` make clang
+/// 19 read `<d>/clang++.cfg`, a file of arguments, as `--config` does, so
+/// G1 refuses every argument that starts with `--config`. The clang half
+/// is the evidence: with a `clang++.cfg` holding `-fmodule-file=…`, WA-n1's
+/// source compiles (rc 0) through either flag, the case G1 exists to
+/// refuse. `clang++-19` absent: the clang half says so and is skipped.
+#[test]
+fn config_dirs_refused() {
+    let mut passed = Vec::new();
+    for a in ["--config-user-dir=d", "--config-system-dir=/etc"] {
+        let argv: Vec<Vec<u8>> = ["clang++", "-std=c++20", a, "-c", "/src/a.cpp"]
+            .iter()
+            .map(|x| x.as_bytes().to_vec())
+            .collect();
+        if guard::observer(&argv, b"/src/a.cpp") != Some(Hit::Argument(a.as_bytes().to_vec())) {
+            passed.push(a);
+        }
+    }
+    assert!(passed.is_empty(), "G1 lets pass: {passed:?}");
+    if Command::new(CLANG).arg("--version").output().is_err() {
+        eprintln!("SKIPPED the clang half of config_dirs_refused: `{CLANG}` is not installed");
+        return;
+    }
+    let root = fs::canonicalize(scratch("cfg")).unwrap();
+    fs::write(root.join("a\".h"), "int hdr;\n").unwrap();
+    fs::copy(data("mid.cc"), root.join("mid.cc")).unwrap();
+    let o = clang(
+        &root,
+        &["-std=c++20", "-fmodule-header=user", "-xc++-user-header", "a\".h", "-o", "dq.pcm"],
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    fs::create_dir_all(root.join("d")).unwrap();
+    fs::write(root.join("d/clang++.cfg"), format!("-fmodule-file={}/dq.pcm\n", root.display()))
+        .unwrap();
+    let syntax = |extra: &[&str]| {
+        let mut a = vec!["-std=c++20", "-fsyntax-only", "-I."];
+        a.extend_from_slice(extra);
+        a.push("mid.cc");
+        clang(&root, &a)
+    };
+    let base = syntax(&[]);
+    assert_ne!(base.status.code(), Some(0), "premise: {}", text(&base));
+    for a in ["--config-user-dir=d".to_owned(), format!("--config-system-dir={}/d", root.display())]
+    {
+        let o = syntax(&[&a]);
+        assert_eq!(o.status.code(), Some(0), "{a}: {}", text(&o));
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// SF-o1: a pinned premise. `-include p.h` with `p.h.pch` (or a `p.h.gch`
+/// holding a PCH) next to it, the PCH built with `-fmodule-file=…`, makes
+/// clang know the header unit: WA-n1's source compiles (rc 0). G1 does
+/// not name the command (it reads arguments, not the file system), and
+/// `slip plan` keeps it as an observer. It is safe today only because
+/// Kiln's driver makes clang's probe and rejects the observer
+/// (`drv_front_end_unsupported`, `-include-pch`): `slip units` reports the
+/// pre-image rejected, so the observer is unparsed and the run
+/// `incomplete` unless `--allow-unparsed` (`spec/edits.md` §4.2).
+///
+/// THE DAY KILN ACCEPTS THIS OBSERVER, THIS TEST FAILS, AND G1 MUST BE
+/// REVISITED: G1 would then have to refuse an implicit PCH (read the file
+/// system beside `-include`), or the redesign (design 10) must have
+/// landed. Do not "fix" this test by changing its expectation.
+///
+/// The same command without `-include` is not parsed cleanly by Kiln
+/// either (`diagnosed`): no module is known, so the `import` does not
+/// compile. That is the premise for the routes no plan records (default
+/// configuration files, the environment), which Kiln does not read.
+#[test]
+fn implicit_pch_is_not_g1_but_rejected() {
+    if Command::new(CLANG).arg("--version").output().is_err() {
+        eprintln!("SKIPPED implicit_pch_is_not_g1_but_rejected: `{CLANG}` is not installed");
+        return;
+    }
+    for suffix in ["pch", "gch"] {
+        let root = fs::canonicalize(scratch(&format!("pch-{suffix}"))).unwrap();
+        fs::write(root.join("a\".h"), "int hdr;\n").unwrap();
+        fs::write(root.join("p.h"), "import <a\".h>;\nint p;\n").unwrap();
+        fs::copy(data("mid.cc"), root.join("mid.cc")).unwrap();
+        let o = clang(
+            &root,
+            &["-std=c++20", "-fmodule-header=user", "-xc++-user-header", "a\".h", "-o", "dq.pcm"],
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let pch = format!("p.h.{suffix}");
+        let o = clang(
+            &root,
+            &["-std=c++20", "-I.", "-fmodule-file=dq.pcm", "-xc++-header", "p.h", "-o", &pch],
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = clang(&root, &["-std=c++20", "-I.", "-include", "p.h", "-fsyntax-only", "mid.cc"]);
+        assert_eq!(o.status.code(), Some(0), "{suffix}: clang compiles WA-n1: {}", text(&o));
+        let with: &[&str] = &["clang++", "-std=c++20", "-I.", "-include", "p.h", "-c", "mid.cc"];
+        let without: &[&str] = &["clang++", "-std=c++20", "-I.", "-c", "mid.cc"];
+        for (n, (case, args)) in
+            [("with -include", with), ("without -include", without)].into_iter().enumerate()
+        {
+            let argv: Vec<Vec<u8>> = args.iter().map(|x| x.as_bytes().to_vec()).collect();
+            let main = root.join("mid.cc");
+            assert_eq!(
+                guard::observer(&argv, main.as_os_str().as_encoded_bytes()),
+                None,
+                "{suffix} {case}: G1 names it"
+            );
+            let db = format!(
+                "[{{\"directory\": \"{}\", \"file\": \"mid.cc\", \"arguments\": [{}]}}]",
+                root.display(),
+                args.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", ")
+            );
+            fs::write(root.join("cc.json"), db).unwrap();
+            let store = root.join(format!("store-{n}"));
+            let db = root.join("cc.json");
+            let out =
+                slip(&["plan", "--db", db.to_str().unwrap(), "--store", store.to_str().unwrap()]);
+            assert_eq!(out.status.code(), Some(0), "{suffix} {case}: {}", text(&out));
+            let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert_eq!(line(&stdout, "observers "), Some("1"), "{suffix} {case}: {}", text(&out));
+            let plan_id = line(&stdout, "plan ").expect("plan line").to_owned();
+            let out = slip(&["units", "--plan", &plan_id, "--store", store.to_str().unwrap()]);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            // With the `-include`: Kiln's PCH probe, then the refusal of
+            // `-include-pch`. Without it: Kiln parses the source, the
+            // `import` has no module, and the shard is `diagnosed`. Both are
+            // unparsed observers (`check`: any shard that is not `ok`).
+            let unparsed = if n == 0 {
+                stderr.contains("the pre-image is rejected")
+            } else {
+                stderr.contains("the pre-image is diagnosed")
+                    || stderr.contains("the pre-image is rejected")
+            };
+            assert!(
+                unparsed,
+                "{suffix} {case}: Kiln parses the observer; revisit G1 (spec/edits.md §4.2): {}",
+                text(&out)
+            );
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+/// SF-o4 (kills O3): `check`'s side of G1 refuses a whole set that has a
+/// replacement as well as an insertion edit.
+#[test]
+fn check_side_refuses_a_mixed_set() {
+    let src = source("mid");
+    let ins = wa_n1_insertion(&src);
+    let rep = Claim {
+        file: 0,
+        lo: 4,
+        hi: 5,
+        stance: Stance::Replace,
+        pieces: vec![Piece::Literal(b"y".to_vec())],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    };
+    let (req, req_id) = script_request(b"/src");
+    let fref = FileRef {
+        path: b"/src/a.cc".to_vec(),
+        size: src.len() as u64,
+        content: content_digest(&src),
+    };
+    let p = plain_plan(vec![plain_observer(
+        &["clang++", "-std=c++20", "-fmodule-file=dq.pcm", "-c", "/src/a.cc"],
+        "/src/a.cc",
+    )]);
+    let obs = p.observers[0].id;
+    let shard = map_shard(obs, req_id, fref, vec![rep], vec![ins]).to_bytes();
+    let dir = scratch("mixed");
+    let reduced =
+        reduce(&req, req_id, d(9), 1, &OneShard(obs, shard), &Options::new(dir.clone())).unwrap();
+    assert_eq!(reduced.edits.state, SetState::Accepted);
+    assert_eq!((reduced.edits.edits.len(), reduced.edits.insertions.edits.len()), (1, 1));
+    let why = guard::refuses_set(&p, &reduced.edits).expect("check lets a mixed set pass");
+    assert!(why.contains("the argument `-fmodule-file=dq.pcm`"), "{why}");
+    let _ = fs::remove_dir_all(&dir);
 }

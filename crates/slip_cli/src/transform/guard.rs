@@ -7,11 +7,16 @@
 //! Why: after an `import` at top level, anywhere on a line or from a
 //! macro, clang 19 with C++20 modules lexes a header name. A translation
 //! unit clang compiles keeps that header name only when a module is known
-//! for the header, and a module is known only through a module map or a
-//! header-unit module file, which reach clang only through these
-//! arguments. Without them, apply's reading of `import` (a line directive
-//! only) is clang's. G1 is decided from the plan alone: no Kiln, no
-//! lexing. It leaves with apply's scanner (design 10 §8), not before.
+//! for the header, through a module map or a header-unit module file.
+//! Of the ways clang 19 learns of those, these arguments are the only
+//! ones a plan records in full; without them, apply's reading of
+//! `import` (a line directive only) is clang's. The ways G1 does not see
+//! (an implicit PCH next to an `-include`, default configuration files,
+//! the environment) are safe today because Kiln does not parse such an
+//! observer cleanly (rejected or diagnosed), so it is unparsed and the
+//! run `incomplete` unless `--allow-unparsed` (`spec/edits.md` §4.2). G1 is
+//! decided from the plan alone: no Kiln, no lexing, no file system. It
+//! leaves with apply's scanner (design 10 §8), not before.
 //!
 //! The decision is [`header_units`]; [`argument`] and [`main_file`] are
 //! its two halves, public for the table test. `reduce_round` gives it to
@@ -92,7 +97,9 @@ fn refused_language(language: &[u8]) -> bool {
 /// `--language` are read joined (`-xc++-module`, `--language=c++-module`)
 /// and separate (`-x c++-module`); `-Wp,` passes each of its comma-separated
 /// pieces to the front end as an argument of its own, and each is read
-/// as one; `--config` names a file of arguments, as `@file` does;
+/// as one; every argument that starts with `--config` (`--config`,
+/// `--config=`, `--config-user-dir=`, `--config-system-dir=`) names a file
+/// of arguments, or a directory clang reads one from, as `@file` does;
 /// `-Xclang=<arg>` is `-Xclang`; clang-cl's `/clang:<arg>` is read as
 /// `<arg>`.
 pub fn argument(a: &[u8], next: Option<&[u8]>) -> bool {
@@ -119,7 +126,10 @@ pub fn argument(a: &[u8], next: Option<&[u8]>) -> bool {
         let pieces: Vec<&[u8]> = pieces.split(|&b| b == b',').collect();
         return (0..pieces.len()).any(|i| argument(pieces[i], pieces.get(i + 1).copied()));
     }
-    if a == b"--config" || a.starts_with(b"--config=") {
+    // `--config`, `--config=`, `--config-user-dir=`, `--config-system-dir=`
+    // (and anything else spelled so): each makes clang read a file of
+    // arguments (review o, SF-o2).
+    if a.starts_with(b"--config") {
         return true;
     }
     if let Some(rest) = a.strip_prefix(b"/").or_else(|| a.strip_prefix(b"-")) {

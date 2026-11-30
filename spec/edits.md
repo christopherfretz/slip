@@ -718,7 +718,9 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   `-fprebuilt-module`, `-fprebuilt-implicit-modules`,
   `-fbuiltin-module-map` or `-fcxx-modules`; or is `-Xclang` (or
   `-Xclang=…`), `-cc1` or `-include-pch`; or is an unexpanded `@file` (anywhere, `argv[0]`
-  included) or a `--config` file; or `-x` (joined or separate, or its
+  included); or starts with `--config` (`--config`, `--config=`,
+  `--config-user-dir=`, `--config-system-dir=`: a file of arguments,
+  or a directory clang reads one from); or `-x` (joined or separate, or its
   alias `--language`) with a language that starts with `c++-module` or
   `c++-header-unit`, or `c++-user-header` or `c++-system-header`; or
   `/headerUnit…` or `/translateInclude…` (any case, with `/` or `-`);
@@ -730,10 +732,30 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   translation unit only if a module is known for the header (else
   "file not found", `err_header_import_not_header_unit`, or a
   `header_name` the parser rejects outside an import declaration), and
-  a module is known only through those arguments. `reduce` refuses the
+  of the ways a module becomes known to clang 19, those arguments are
+  the only ones a plan records in full. Three ways are not covered, and
+  each is safe today for a reason outside G1:
+  - an implicit PCH: the first `-include <h>` (or `--include`) with
+    `<h>.pch`, or a `<h>.gch` holding a PCH, next to `<h>`, which clang
+    loads as `-include-pch`. The `-include` is in the plan, the file
+    next to it is not. Kiln's driver makes the same probe and rejects
+    the observer (`drv_front_end_unsupported`), so it is unparsed and
+    the run `incomplete` unless `--allow-unparsed`;
+  - default configuration files (`clang++.cfg`, `<triple>-clang++.cfg`,
+    … in the compiler's directory or the configuration directories
+    clang was built with);
+  - the environment: `CCC_OVERRIDE_OPTIONS` edits the command line;
+    `CL` and `_CL_` do so for clang-cl only, which never reaches G1
+    (`unsupported_compiler`).
+
+  No plan records the last two, and Kiln reads neither: it parses the
+  observer without the module, and a translation unit whose `import`
+  needs a module does not compile without one, so Kiln reports errors
+  (a `diagnosed` shard) and the observer is unparsed, as for the PCH. With `--allow-unparsed`,
+  none of the three is guarded. `reduce` refuses the
   set (`slip_reduce::reduce_guarded`); `check` refuses a set given whole
-  that G1 would refuse, as an input error (§10.2). It leaves with
-  apply's lexing, not before. It ends before its line's line
+  that G1 would refuse, as an input error (§10.2). G1 leaves with
+  apply's lexing, not before. A directive ends before its line's line
   ending, `\n`, `\r\n` or a lone `\r` (fix round 13: a lone `\r` ends a
   line for clang and Kiln), and that end is found with the readers used
   for the rest of the file: a line ending inside a comment, a literal
