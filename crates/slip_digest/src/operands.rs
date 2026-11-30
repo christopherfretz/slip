@@ -1111,7 +1111,7 @@ const FN_DIRTY: u8 = 8;
 fn cached_bits(w: &Walk<'_>, q: QualType) -> (usize, u8) {
     let idx = (q.ty().raw() as usize).saturating_sub(1);
     #[cfg(debug_assertions)]
-    if w.op_cache_off {
+    if w.checks.cache_off {
         return (idx, SCAN_DIRTY | FN_DIRTY);
     }
     (idx, w.op_clean_types.get(idx).copied().unwrap_or(0))
@@ -1130,18 +1130,18 @@ fn check_clean_hit(
     what: &str,
     rescan: impl FnOnce(&mut Walk<'_>, &mut Vec<Op>) -> bool,
 ) {
-    let off0 = w.op_cache_off;
+    let off0 = w.checks.cache_off;
     let dep0 = w.op_counts.dependent;
     let fold0 = w.unit.operands.folded;
     let lim0 = w.op_scan_limited;
-    w.op_cache_off = true;
+    w.checks.cache_off = true;
     w.unit.operands.folded = false;
     w.op_scan_limited = false;
     let mut fresh = Vec::new();
     let decl_dep = rescan(w, &mut fresh);
     let (dep1, folded, limited) =
         (w.op_counts.dependent, w.unit.operands.folded, w.op_scan_limited);
-    w.op_cache_off = off0;
+    w.checks.cache_off = off0;
     w.op_counts.dependent = dep0;
     w.unit.operands.folded = fold0;
     w.op_scan_limited = lim0;
@@ -1178,7 +1178,7 @@ fn function_type(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, de
         if w.op_clean_types.is_empty() {
             #[cfg(debug_assertions)]
             assert!(
-                !w.operands_released,
+                !w.checks.released,
                 "walk/released: the clean-type cache is filled after <order>"
             );
             w.op_clean_types.resize(w.ast.types.len(), 0);
@@ -1393,7 +1393,7 @@ pub(crate) fn scan(w: &mut Walk<'_>, q: QualType, out: &mut Vec<Op>, depth: u32)
         if w.op_clean_types.is_empty() {
             #[cfg(debug_assertions)]
             assert!(
-                !w.operands_released,
+                !w.checks.released,
                 "walk/released: the clean-type cache is filled after <order>"
             );
             w.op_clean_types.resize(ast.types.len(), 0);
@@ -2143,7 +2143,7 @@ fn site9_reached(w: &mut Walk<'_>, r: WrittenRefId, unit: Option<DeclId>) {
 pub(crate) fn ensure_ledger(w: &mut Walk<'_>) {
     if w.ledger.is_none() {
         #[cfg(debug_assertions)]
-        assert!(!w.operands_released, "walk/released: the ledger is built again after <order>");
+        assert!(!w.checks.released, "walk/released: the ledger is built again after <order>");
         let l = ledger::build(w);
         w.ledger = Some(l);
     }
@@ -2176,6 +2176,10 @@ pub(crate) fn ensure_ledger(w: &mut Walk<'_>) {
 /// resolved unit `definition` when the unit has one (digest-kinds §11.9:
 /// the instantiated body or initialiser, written right after the unit),
 /// which writes it if its stream did not meet it either.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass over the slice's rows; the debug check of the need flags"
+)]
 fn decide(w: &mut Walk<'_>) -> Vec<Op> {
     let st = &w.unit.operands;
     let (Some(e), part, from) = (st.entity, st.part, st.from) else {
@@ -3559,6 +3563,8 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
     // fails here. A change of the digest format updates them on purpose.
     #[test]
     fn operand_unit_digests_are_pinned() {
+        use std::fmt::Write as _;
+
         let cases: [(&str, String, &str, &str); 2] = [
             (
                 "macro shapes",
@@ -3586,7 +3592,7 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
         for (what, src, tu, all) in &cases {
             let (t, a) = pinned_digests(src);
             ok &= t == *tu && a == *all;
-            got += &format!("{what}: tu {t} all {a}\n");
+            let _ = writeln!(got, "{what}: tu {t} all {a}");
         }
         assert!(ok, "pinned digests changed:\n{got}");
     }
@@ -3595,7 +3601,7 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
     // `keep_ledger`) the ledger, the clean-type cache, the presence masks,
     // the unit-class memo are released once `<order>`'s operand unit is
     // finished, and nothing after it builds them again (in debug builds,
-    // `Walk::operands_released` stops a rebuild on every fixture): at the
+    // `DebugChecks::released` stops a rebuild on every fixture): at the
     // end of the walk they hold nothing.
     #[test]
     fn wp210_operand_structures_are_released_after_order() {
@@ -3638,7 +3644,7 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
                                     "the source has operand units"
                                 );
                                 #[cfg(debug_assertions)]
-                                assert!(w.operands_released, "released after <order>");
+                                assert!(w.checks.released, "released after <order>");
                                 assert!(w.ledger.is_none(), "the ledger is released");
                                 assert_eq!(w.op_clean_types.capacity(), 0, "the clean-type cache");
                                 assert_eq!(w.expr_flags.capacity(), 0, "the expression masks");

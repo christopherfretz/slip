@@ -1104,12 +1104,14 @@ mod tests {
     fn mf_a_the_first_holder_of_a_group_is_kept() {
         use slip_kiln::kiln::ast::decl::DeclKind;
 
+        use std::fmt::Write as _;
+
         use super::{RowState, first_of_each};
 
         const N: usize = 400;
         let mut src = String::from("struct A {}; void f();\n");
         for i in 0..N {
-            src.push_str(&format!("A v{i};\n"));
+            let _ = writeln!(src, "A v{i};");
         }
         let files = [("main.cpp", src.as_str())];
         let snippet = slip_kiln::snippet::Snippet {
@@ -1148,8 +1150,8 @@ mod tests {
                 // Each group's first holder alternates; the groups are
                 // pushed in a scattered order, and a group's second row
                 // comes after every first one.
-                let first = |i: usize| if i % 2 == 0 { class } else { function };
-                let other = |i: usize| if i % 2 == 0 { function } else { class };
+                let first = |i: usize| if i.is_multiple_of(2) { class } else { function };
+                let other = |i: usize| if i.is_multiple_of(2) { function } else { class };
                 let order: Vec<usize> = (0..N).map(|k| (k * 7919) % N).collect();
                 let mut rows: Vec<Row> = Vec::new();
                 for &i in &order {

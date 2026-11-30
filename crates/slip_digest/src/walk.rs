@@ -323,6 +323,19 @@ impl ExprState {
     }
 }
 
+/// Debug builds: the state of the fast-path checks (WP-210 fix round 2).
+#[cfg(debug_assertions)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DebugChecks {
+    /// Set while `operands::check_clean_hit` scans a type afresh, so
+    /// `op_clean_types` is neither read nor filled (SF-B).
+    pub cache_off: bool,
+    /// Set once `<order>`'s operand unit is finished and the ledger, the
+    /// clean-type cache and the presence masks are released (`run_decided`
+    /// without `keep_ledger`): nothing may build them again (SF-E).
+    pub released: bool,
+}
+
 /// The context of one walk: the memo, the key table, the worklist and the
 /// unit being written.
 pub(crate) struct Walk<'a> {
@@ -574,17 +587,10 @@ pub(crate) struct Walk<'a> {
     /// Set by `operands::scan` / `args` / `scan_nns` when `MAX_DEPTH` is hit
     /// so a truncated scan is never cached as clean.
     pub op_scan_limited: bool,
-    /// Debug builds: set while `operands::check_clean_hit` scans a type
-    /// afresh, so `op_clean_types` is neither read nor filled (WP-210 fix
-    /// round 2, SF-B).
+    /// Debug builds: the state of the fast-path checks (WP-210 fix
+    /// round 2).
     #[cfg(debug_assertions)]
-    pub op_cache_off: bool,
-    /// Debug builds: set once `<order>`'s operand unit is finished and the
-    /// ledger, the clean-type cache and the presence masks are released
-    /// (`run_decided` without `keep_ledger`): nothing may build them again
-    /// (WP-210 fix round 2, SF-E).
-    #[cfg(debug_assertions)]
-    pub operands_released: bool,
+    pub checks: DebugChecks,
     /// Interned subject paths per `FileId` (`Walk::cached_file_path`;
     /// WP-210): avoids calling `subject_path` and cloning `Vec<u8>` on
     /// every written unit.
@@ -743,9 +749,7 @@ impl<'a> Walk<'a> {
             op_clean_types: Vec::new(),
             op_scan_limited: false,
             #[cfg(debug_assertions)]
-            op_cache_off: false,
-            #[cfg(debug_assertions)]
-            operands_released: false,
+            checks: DebugChecks::default(),
             file_cache: RefCell::new(FastMap::default()),
             key_enc: Encoder::with_capacity(256),
             expr_flags: Vec::new(),
@@ -930,7 +934,7 @@ impl<'a> Walk<'a> {
     /// empty `ColdMap` hash lookups in O(1).
     pub(crate) fn init_presence(&mut self) {
         #[cfg(debug_assertions)]
-        assert!(!self.operands_released, "walk/released: presence masks built after <order>");
+        assert!(!self.checks.released, "walk/released: presence masks built after <order>");
         self.expr_flags = build_expr_presence(self.ast);
         self.decl_flags = build_decl_presence(self.ast);
     }
@@ -1402,7 +1406,11 @@ pub(crate) fn run_relaxed<R>(
 /// whole walk runs again with `force`, so they have the effect they have
 /// when a rule matched early. Never a determinate unit from a cause
 /// decided before every match was known.
-#[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
+#[allow(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "top-level walk driver sequencing all phases; its callers' switches"
+)]
 fn run_decided<R>(
     input: &Input<'_>,
     options: &Options<'_>,
@@ -1455,7 +1463,7 @@ fn run_decided<R>(
         w.unit_pool = Vec::new();
         #[cfg(debug_assertions)]
         {
-            w.operands_released = true;
+            w.checks.released = true;
         }
     }
     // What Kiln instantiated that no unit holds (`demand::unheld`,
