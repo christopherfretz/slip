@@ -3057,7 +3057,7 @@ impl Report {
         let _ = writeln!(
             out,
             "note: {CMDLINE_SKIPPED_COUNTER} {} across {} site(s) (command-line macro skipped \
-             read-only conditional group; not refused, limit (iii))",
+             read-only conditional group; indeterminate, limit (iii))",
             self.cmdline_skipped_groups,
             self.cmdline_skipped.len(),
         );

@@ -485,7 +485,7 @@ fn wp180_limit_iii_cmdline_skipped_folds_deterministically_without_refusal() {
     assert!(
         txt.contains(
             "note: verify.ownership.cmdline_skipped_groups 4 across 2 site(s) (command-line macro \
-             skipped read-only conditional group; not refused, limit (iii))\n"
+             skipped read-only conditional group; indeterminate, limit (iii))\n"
         ),
         "{txt}"
     );

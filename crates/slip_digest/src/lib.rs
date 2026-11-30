@@ -485,7 +485,7 @@ pub struct CmdlineSkippedGroup {
 pub struct OwnershipPending {
     /// The dropped causes, in the order the walk found them, without
     /// duplicates: `ownership/skipped-group-in-tainted-file`,
-    /// `ownership/skipped-group-reads-owned-macro`.
+    /// `ownership/skipped-group-reads-owned-macro`, `kiln/skipped-include-rows` (WP-216).
     pub causes: Vec<Cause>,
     /// The `(subject_path, line, column)` of the first skipped group's
     /// opener; `None` when the record gave it no line.

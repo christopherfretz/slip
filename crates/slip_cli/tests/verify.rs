@@ -2884,7 +2884,12 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
         let mut cmd = vec!["verify", "--plan", &plan, "--store", "store"];
         cmd.extend(args);
         let out = f.slip(&cmd);
-        assert_eq!(out.code(), Some(0), "jobs={jobs}: {out:?}");
+        // Limit (iii) is indeterminate since WP-216 (D2): not verified.
+        assert_eq!(out.code(), Some(1), "jobs={jobs}: {out:?}");
+        assert!(
+            out.stdout.contains("ownership pending unsupported kiln/skipped-include-rows at "),
+            "jobs={jobs}: {out:?}"
+        );
         let mut rep = json::parse(&std::fs::read(f.path(rep_name)).unwrap()).unwrap();
         // Normalize `run` path and `round` (which differ across runs).
         if let Value::Object(m) = &mut rep {

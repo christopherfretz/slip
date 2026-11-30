@@ -406,6 +406,16 @@ const SKIPPED_GROUP_IN_TAINTED: Cause =
 const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
     Cause::Unsupported("ownership/skipped-group-reads-owned-macro");
 
+/// Limit (iii) (`spec/verify.md` §2.1; WP-216, operator decision D2 of
+/// 2026-11-30): a skipped conditional group in a read-only file or on a
+/// read-only include chain whose condition (or an earlier branch) read a
+/// command-line `-D` definition or `-U` undefine. Another build of that
+/// file may take the group, and Kiln at Slip's pin does not record the
+/// inclusion directives in a skipped group (Kiln WP-3728, request KR15),
+/// so whether the group brings in owned code is unknown: `<order>` is
+/// indeterminate until Kiln records them (ledger row 15).
+const SKIPPED_GROUP_READS_CMDLINE_MACRO: Cause = Cause::Unsupported("kiln/skipped-include-rows");
+
 /// A probe key could not be formed without a more specific cause.
 const PROBE_ABORT: Cause = Cause::Unaccounted("existing/probe");
 
@@ -452,6 +462,31 @@ pub(crate) struct ExistingState {
     pub(crate) probe_override: Option<(bool, HashSet<DeclId>)>,
     /// Entities whose probe aborted while `probe_override` was active.
     pub(crate) override_hits: BTreeSet<DeclId>,
+}
+
+/// The first skipped group of each pending cause in
+/// `check_read_only_skipped_groups`: rule (2)'s owned-macro read, and
+/// limit (iii)'s command-line macro (WP-216).
+#[derive(Default)]
+struct SkippedOpeners {
+    owned: Option<Loc>,
+    cmdline: Option<Loc>,
+}
+
+impl SkippedOpeners {
+    /// Notes a group that `hit` rule (2), or was recorded for limit (iii)
+    /// (`cmdline`); true when the walk may stop: a hit when limit (iii) is
+    /// not tracked.
+    fn note(&mut self, hit: bool, cmdline: bool, hash: Loc, track_cmdline: bool) -> bool {
+        if hit {
+            self.owned.get_or_insert(hash);
+            return !track_cmdline;
+        }
+        if cmdline {
+            self.cmdline.get_or_insert(hash);
+        }
+        false
+    }
 }
 
 impl Walk<'_> {
@@ -1330,9 +1365,11 @@ impl Walk<'_> {
     /// `pop_macro` cleared ([`crate::macro_walk`]), makes `<order>`
     /// indeterminate with `ownership/skipped-group-reads-owned-macro`. Any
     /// other skipped group there whose condition (or an earlier branch) read a
-    /// command-line `-D` definition or `-U` undefine is not refused; instead it
-    /// is recorded for the `verify.ownership.cmdline_skipped_groups` counter
-    /// and per-site notes.
+    /// command-line `-D` definition or `-U` undefine is recorded for the
+    /// `verify.ownership.cmdline_skipped_groups` counter and per-site notes,
+    /// and makes `<order>` indeterminate with `kiln/skipped-include-rows`
+    /// (limit (iii), WP-216: until Kiln records the inclusion directives in
+    /// a skipped group).
     fn check_read_only_skipped_groups(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
@@ -1340,7 +1377,7 @@ impl Walk<'_> {
         tainted: &HashMap<FileId, Option<FileId>>,
     ) {
         let mut walk: Option<crate::macro_walk::WalkResult> = None;
-        let mut opener: Option<Loc> = None;
+        let mut first = SkippedOpeners::default();
         let track_cmdline = inc.stream.has_cmdline;
         if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
             for cond in &inc.main_skipped_conds {
@@ -1353,19 +1390,15 @@ impl Walk<'_> {
                     &cond.read_def_files,
                     None,
                 );
-                if hit {
-                    if opener.is_none() {
-                        opener = Some(cond.hash);
-                    }
-                    if !track_cmdline {
-                        break;
-                    }
-                } else if track_cmdline {
-                    self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond.cond, cond.hash);
+                let cmdline = !hit
+                    && track_cmdline
+                    && self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond.cond, cond.hash);
+                if first.note(hit, cmdline, cond.hash, track_cmdline) {
+                    break;
                 }
             }
         }
-        if opener.is_none() || track_cmdline {
+        if first.owned.is_none() || track_cmdline {
             'rows: for (idx, row) in inc.rows.iter().enumerate() {
                 if row.skipped_conds.is_empty() {
                     continue;
@@ -1393,20 +1426,21 @@ impl Walk<'_> {
                         &cond.read_def_files,
                         exempt_self,
                     );
-                    if hit {
-                        if opener.is_none() {
-                            opener = Some(cond.hash);
-                        }
-                        if !track_cmdline {
-                            break 'rows;
-                        }
-                    } else if track_cmdline {
-                        self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond.cond, cond.hash);
+                    let cmdline = !hit
+                        && track_cmdline
+                        && self.maybe_record_cmdline_skipped(
+                            walk.as_ref(),
+                            inc,
+                            cond.cond,
+                            cond.hash,
+                        );
+                    if first.note(hit, cmdline, cond.hash, track_cmdline) {
+                        break 'rows;
                     }
                 }
             }
         }
-        if opener.is_none() || track_cmdline {
+        if first.owned.is_none() || track_cmdline {
             for ic in &inc.imported_skipped_conds {
                 let is_ro_file = ic.file.is_some_and(|f| self.file_class(f) == Class::ReadOnly);
                 let on_ro_chain = self.import_site_is_ro(ic.import_at, tainted);
@@ -1420,41 +1454,43 @@ impl Walk<'_> {
                         &ic.read_def_files,
                         None,
                     );
-                    if hit {
-                        if opener.is_none() {
-                            opener = Some(ic.hash);
-                        }
-                        if !track_cmdline {
-                            break;
-                        }
-                    } else if track_cmdline {
-                        self.maybe_record_cmdline_skipped(walk.as_ref(), inc, ic.cond, ic.hash);
+                    let cmdline = !hit
+                        && track_cmdline
+                        && self.maybe_record_cmdline_skipped(walk.as_ref(), inc, ic.cond, ic.hash);
+                    if first.note(hit, cmdline, ic.hash, track_cmdline) {
+                        break;
                     }
                 }
             }
         }
-        if let Some(loc) = opener {
+        if let Some(loc) = first.owned {
             self.owned_state.pending.push(SKIPPED_GROUP_READS_OWNED_MACRO);
+            self.record_skipped_group_opener(loc);
+        }
+        if let Some(loc) = first.cmdline {
+            self.owned_state.pending.push(SKIPPED_GROUP_READS_CMDLINE_MACRO);
             self.record_skipped_group_opener(loc);
         }
     }
 
     /// Records a read-only skipped conditional group that was not refused by
     /// rule (2) when [`crate::macro_walk`] flagged it with [`CMDLINE`]
-    /// (`spec/verify.md` §2.1 limit (iii); WP-180 limit (iii)).
+    /// (`spec/verify.md` §2.1 limit (iii); WP-180 limit (iii)), for the
+    /// counter and the notes; true when it did, and the caller makes
+    /// `<order>` indeterminate with `kiln/skipped-include-rows` (WP-216).
     fn maybe_record_cmdline_skipped(
         &mut self,
         walk: Option<&crate::macro_walk::WalkResult>,
         inc: &slip_kiln::inclusions::Inclusions,
         cond: u32,
         hash: Loc,
-    ) {
-        let Some(res) = walk else { return };
+    ) -> bool {
+        let Some(res) = walk else { return false };
         let bits = res.bits.get(cond as usize).copied().unwrap_or(0);
         if bits & crate::macro_walk::CMDLINE == 0 {
-            return;
+            return false;
         }
-        let Some(name_ids) = res.cmdline_macros.get(&cond) else { return };
+        let Some(name_ids) = res.cmdline_macros.get(&cond) else { return false };
         let (file, line, col) = self.sm.line_col(hash).map_or_else(
             || (Vec::new(), 0, 0),
             |p| {
@@ -1470,6 +1506,7 @@ impl Walk<'_> {
                 entry.1.insert(s.to_string());
             }
         }
+        true
     }
 
     /// Whether skipped conditional `cond` (on a read-only chain or in a

@@ -2111,12 +2111,13 @@ fn wp180_fr4_variant_where_the_macro_is_defined() {
     let v = Fr4Variant { name: "fr4_cmdline", ro: RO_FILES, owned: BARE, observers: D };
     // `-D` is not an owned definition: named limit (iii) of §2.1
     // (`wp180_fr3_command_line_macros_are_a_named_limit`), not this class.
-    // Option (c): no refusal, no section 44, run is verified, AND counter
+    // Since WP-216 (D2) it is indeterminate: the pending cause
+    // `kiln/skipped-include-rows` makes the run not verified, and counter
     // `verify.ownership.cmdline_skipped_groups` + per-site note are emitted.
     for reversed in [false, true] {
         let ran = run(v.shape(reversed));
-        assert_eq!(ran.verdict, RunVerdict::Verified, "\n{}", ran.summary);
-        assert!(!ran.summary.contains("[pending"), "\n{}", ran.summary);
+        assert_eq!(ran.verdict, RunVerdict::NotVerified, "\n{}", ran.summary);
+        assert!(ran.summary.lines().any(|l| l == LIMIT_III_U2), "\n{}", ran.summary);
         assert!(
             ran.text.contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
             "{}",
@@ -2287,7 +2288,12 @@ fn wp180_sf_e2_tainted_skipped_group_dropped_and_carried() {
     }
 }
 
-/// WP-180 limit (iii) option (c): `x1c_D` (`-DDEP_NO_Y=1`, `-DDEP_NO_Y`,
+/// u2's summary line when limit (iii) makes it indeterminate (WP-216, D2).
+const LIMIT_III_U2: &str =
+    "u2.cpp: Verified [pending unsupported kiln/skipped-include-rows dep/dep.h:1:1]";
+
+/// WP-180 limit (iii) option (c), indeterminate since WP-216 (D2):
+/// `x1c_D` (`-DDEP_NO_Y=1`, `-DDEP_NO_Y`,
 /// `-UDEP_WANT_Y`, `-DDEP_WANT_Y=1 -UDEP_WANT_Y`, both orders), `-include`
 /// owned control (refused), mixed `-D` + owned `#define` (refused AND counted),
 /// multi-TU aggregation & order-independence, and absence when no cmdline
@@ -2303,7 +2309,8 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
                              namespace depns { void consume(old::UserData*); }\n#endif\n\
                              namespace depns { void other(int); }\n";
 
-    // 1. x1c_D with `-DDEP_NO_Y=1` and `-DDEP_NO_Y` (both orders): Verified + counter 1 + note.
+    // 1. x1c_D with `-DDEP_NO_Y=1` and `-DDEP_NO_Y` (both orders): pending
+    // `kiln/skipped-include-rows` (not verified) + counter 1 + note.
     for (tag, dep, flags, macro_name) in [
         ("D_eq1", X1C_DEP, &["-DDEP_NO_Y=1"][..], "DEP_NO_Y"),
         ("D_empty", X1C_DEP, &["-DDEP_NO_Y"][..], "DEP_NO_Y"),
@@ -2318,8 +2325,12 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
             };
             let shape = wp180_fr4_witness("iii_x1c", dep, BARE, Box::leak(obs.into_boxed_slice()));
             let ran = run(shape);
-            assert_eq!(ran.verdict, RunVerdict::Verified, "{tag} rev={rev}:\n{}", ran.summary);
-            assert!(!ran.summary.contains("[pending"), "{tag} rev={rev}:\n{}", ran.summary);
+            assert_eq!(ran.verdict, RunVerdict::NotVerified, "{tag} rev={rev}:\n{}", ran.summary);
+            assert!(
+                ran.summary.lines().any(|l| l == LIMIT_III_U2),
+                "{tag} rev={rev}:\n{}",
+                ran.summary
+            );
             assert!(
                 ran.text
                     .contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
@@ -2434,7 +2445,7 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
     post.push(("u3.cpp", BARE));
     shape_multi.post = Box::leak(post.into_boxed_slice());
     let ran_multi = run(shape_multi);
-    assert_eq!(ran_multi.verdict, RunVerdict::Verified);
+    assert_eq!(ran_multi.verdict, RunVerdict::NotVerified);
     assert!(
         ran_multi.text.contains("note: verify.ownership.cmdline_skipped_groups 2 across 1 site(s)"),
         "{}",

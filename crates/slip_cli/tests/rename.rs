@@ -2255,7 +2255,8 @@ fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
 }
 
 /// WP-180 limit (iii) option (c) — WA-E1 (`rename_f` with `-DDEP_NO_F=1`):
-/// does NOT refuse (`state verified`, exit 0), records
+/// indeterminate since WP-216 (D2: `state not_verified`, exit 1, the
+/// pending cause `kiln/skipped-include-rows`), records
 /// `verify.ownership.cmdline_skipped_groups` and per-site note naming
 /// `dep/dep.h:1:1 (DEP_NO_F)`, and emits neither counter nor note on a clean
 /// rename without cmdline-hidden read-only skipped groups.
@@ -2265,9 +2266,12 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
     let plan = t.plan("store");
     let rep = t.path("report.json");
     let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
-    assert_eq!(out.code(), Some(0), "{out:?}");
-    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
-    assert!(!out.stdout.contains("ownership pending"), "{out:?}");
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert_eq!(last_state(&out), Some("not_verified"), "{out:?}");
+    assert!(
+        out.stdout.contains("ownership pending unsupported kiln/skipped-include-rows at "),
+        "{out:?}"
+    );
     assert!(
         out.stdout.contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
         "{}",

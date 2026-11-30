@@ -10,3 +10,7 @@ removed legacy::UserData
 removed legacy::UserData::v
 removed legacy::consume(legacy::UserData *)
 removed user(legacy::UserData *)
+# WP-216, limit (iii): the side switch is a command-line `-D` that a read-only
+# skipped group reads: indeterminate (`kiln/skipped-include-rows`) until Kiln
+# records the inclusion directives of skipped groups.
+indeterminate <order>
