@@ -1,0 +1,3 @@
+differs: key-entry-does-not-cover-local deliberately wrong existing.txt puts local static acme::x() in existing instead of existing_local
++local acme::x()
+-extra-key acme::x()

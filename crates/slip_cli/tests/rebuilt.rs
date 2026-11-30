@@ -189,7 +189,12 @@ impl Tree {
                             |p| std::fs::read(p).unwrap_or_else(|_| pre.clone()),
                         );
                         self.store.publish_blob(&post).unwrap();
-                        OverlayFile { path: self.b(rel), pre: content(&pre), post: content(&post) }
+                        OverlayFile {
+                            path: self.b(rel),
+                            pre: content(&pre),
+                            post: content(&post),
+                            spans: Vec::new(),
+                        }
                     })
                     .collect();
                 entries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -274,13 +279,13 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let r = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
@@ -289,6 +294,7 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
                         ast,
                         sm,
                         subject_path: &|file| paths.get(file.index()).cloned().unwrap_or_default(),
+                        inclusions: Some(inclusions),
                     };
                     slip_digest::records::records(
                         &input,
@@ -1316,5 +1322,181 @@ fn t_cli_7_the_command_line() {
             "slip: warning: declare: --rebuilt {genp} covers no file of the selected observers"
         )),
         "{out:?}"
+    );
+}
+
+/// WP-180 FR1 S1 & S4 (`m13`): hints and `relied` on skipped chains (both
+/// direct `gen.inc -> lib.h` and transitive `gen.inc -> x.h -> lib.h`).
+#[test]
+fn wp180_m13_hints_and_relied_on_skipped_chains() {
+    let lib_pre = "#pragma once\nnamespace old { int f(); }\n";
+    let lib_post = "#pragma once\nnamespace fresh { int f(); }\n";
+    let main_pre = "#include \"lib.h\"\n#include \"gen.inc\"\nint u() { return old::f(); }\n";
+    let main_post = "#include \"lib.h\"\n#include \"gen.inc\"\nint u() { return fresh::f(); }\n";
+    let gen_inc = "#include \"lib.h\"\n";
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/b"];
+    let observers: &[(&str, &[&str], &str)] = &[("s/main.cpp", flags, "b")];
+
+    // 1. Direct skipped chain, undeclared `b/gen.inc` (read-only): Mismatch + hint naming b/gen.inc.
+    let pre = [("s/lib.h", lib_pre), ("s/main.cpp", main_pre), ("b/gen.inc", gen_inc)];
+    let post = [("s/lib.h", lib_post), ("s/main.cpp", main_post)];
+    let t = Tree::new("wp180-m13-direct-hint", &pre, &post);
+    let ran = run(&t, old_to_fresh(), t.files(&[], &[]), &Form::TwoRoots, observers);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{:?}\n{}", ran.kinds, ran.text);
+    let genp = t.path("b/gen.inc").display().to_string();
+    let hints = lines_with(&ran.text, "hint:");
+    assert!(
+        hints.iter().any(|l| l.contains(&genp)),
+        "expected hint naming {genp}, got {hints:?}\n{}",
+        ran.text
+    );
+    drop(t);
+
+    // 2. Direct skipped chain, declared `--rebuilt b/gen.inc`: Verified + `relied` naming b/gen.inc.
+    let t = Tree::new("wp180-m13-direct-relied", &pre, &post);
+    let ran = run(&t, old_to_fresh(), t.files(&[], &["b/gen.inc"]), &Form::TwoRoots, observers);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Verified, "{:?}\n{}", ran.kinds, ran.text);
+    let genp = t.path("b/gen.inc").display().to_string();
+    assert_eq!(
+        lines_with(&ran.text, "rebuilt "),
+        [format!("rebuilt {genp} relied on by 1 observer(s)")],
+        "{}",
+        ran.text
+    );
+    drop(t);
+
+    // 3. Transitive skipped chain (`b/gen.inc` skips `s/x.h` which includes `s/lib.h`):
+    //    undeclared -> Mismatch + hint; declared rebuilt -> Verified + relied.
+    let x_h = "#pragma once\n#include \"lib.h\"\n";
+    let main_tr_pre = "#include \"x.h\"\n#include \"gen.inc\"\nint u() { return old::f(); }\n";
+    let main_tr_post = "#include \"x.h\"\n#include \"gen.inc\"\nint u() { return fresh::f(); }\n";
+    let gen_tr = "#include \"x.h\"\n";
+    let pre_tr =
+        [("s/lib.h", lib_pre), ("s/x.h", x_h), ("s/main.cpp", main_tr_pre), ("b/gen.inc", gen_tr)];
+    let post_tr = [("s/lib.h", lib_post), ("s/main.cpp", main_tr_post)];
+
+    let t = Tree::new("wp180-m13-trans-hint", &pre_tr, &post_tr);
+    let ran = run(&t, old_to_fresh(), t.files(&[], &[]), &Form::TwoRoots, observers);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{:?}\n{}", ran.kinds, ran.text);
+    let genp = t.path("b/gen.inc").display().to_string();
+    let hints = lines_with(&ran.text, "hint:");
+    assert!(
+        hints.iter().any(|l| l.contains(&genp)),
+        "expected transitive hint naming {genp}, got {hints:?}\n{}",
+        ran.text
+    );
+    drop(t);
+
+    let t = Tree::new("wp180-m13-trans-relied", &pre_tr, &post_tr);
+    let ran = run(&t, old_to_fresh(), t.files(&[], &["b/gen.inc"]), &Form::TwoRoots, observers);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Verified, "{:?}\n{}", ran.kinds, ran.text);
+    let genp = t.path("b/gen.inc").display().to_string();
+    assert_eq!(
+        lines_with(&ran.text, "rebuilt "),
+        [format!("rebuilt {genp} relied on by 1 observer(s)")],
+        "{}",
+        ran.text
+    );
+}
+
+/// WP-180 FR1 W1 end-to-end: localized finding on `<order>` names both
+/// `ownership/skipped-group-in-tainted-file` and the opener's `file:line`.
+#[test]
+fn wp180_w1_located_cause_reports_opener_file_line() {
+    let x_h = "#pragma once\n#if DEP_WANTS_Y\n#include \"y.h\"\n#endif\n";
+    let y_pre = "#pragma once\nnamespace old { struct CondY { int v; }; }\n";
+    let y_post = "#pragma once\nnamespace fresh { struct CondY { int v; }; }\n";
+    let dep_h = "#define DEP_WANTS_Y 1\n#include \"x.h\"\n";
+    let main_pre = "#include \"x.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(old::CondY* p) { return p->v; }\n";
+    let main_post = "#include \"x.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(fresh::CondY* p) { return p->v; }\n";
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/d"];
+    let observers: &[(&str, &[&str], &str)] = &[("s/main.cpp", flags, "s")];
+    let pre = [("s/x.h", x_h), ("s/y.h", y_pre), ("s/main.cpp", main_pre), ("d/dep.h", dep_h)];
+    let post = [("s/y.h", y_post), ("s/main.cpp", main_post)];
+    let t = Tree::new("wp180-w1-locate", &pre, &post);
+    let ran = run(&t, old_to_fresh(), t.files(&["d/dep.h"], &[]), &Form::SubjectRoot, observers);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{:?}\n{}", ran.kinds, ran.text);
+    assert_eq!(ran.verdict, RunVerdict::NotVerified, "{}", ran.text);
+    let xp = t.path("s/x.h").display().to_string();
+    assert!(
+        ran.text.contains("ownership/skipped-group-in-tainted-file"),
+        "expected W1 cause in report:\n{}",
+        ran.text
+    );
+    assert!(
+        ran.text.contains(&format!("{xp}:2")),
+        "expected opener {xp}:2 in report:\n{}",
+        ran.text
+    );
+}
+
+/// WP-180 FR2 WA1 end-to-end: localized finding on `<order>` names both
+/// `ownership/skipped-group-reads-owned-macro` and the opener's `file:line`.
+#[test]
+fn wp180_fr2_wa1_located_cause_reports_opener_file_line() {
+    let y_pre = "#ifndef Y_H\n#define Y_H\nnamespace old { struct CondY { int v; }; }\n#endif\n";
+    let y_post = "#ifndef Y_H\n#define Y_H\nnamespace fresh { struct CondY { int v; }; }\n#endif\n";
+    let dep_h = "#ifndef Y_H\n#include \"y.h\"\n#endif\nnamespace dep_ns { void take(int); }\n";
+    let main_pre = "#include \"y.h\"\n#include \"dep.h\"\nint u(old::CondY* p) { return p->v; }\n";
+    let main_post =
+        "#include \"y.h\"\n#include \"dep.h\"\nint u(fresh::CondY* p) { return p->v; }\n";
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/d"];
+    let observers: &[(&str, &[&str], &str)] = &[("s/main.cpp", flags, "s")];
+    let pre = [("s/y.h", y_pre), ("s/main.cpp", main_pre), ("d/dep.h", dep_h)];
+    let post = [("s/y.h", y_post), ("s/main.cpp", main_post)];
+    let t = Tree::new("wp180-fr2-wa1-locate", &pre, &post);
+    let ran = run(&t, old_to_fresh(), t.files(&["d/dep.h"], &[]), &Form::SubjectRoot, observers);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{:?}\n{}", ran.kinds, ran.text);
+    assert_eq!(ran.verdict, RunVerdict::NotVerified, "{}", ran.text);
+    let dp = t.path("d/dep.h").display().to_string();
+    assert!(
+        ran.text.contains("ownership/skipped-group-reads-owned-macro"),
+        "expected WA1 cause in report:\n{}",
+        ran.text
+    );
+    assert!(
+        ran.text.contains(&format!("{dp}:1")),
+        "expected opener {dp}:1 in report:\n{}",
+        ran.text
+    );
+}
+
+/// WP-180 FR2 sweep: owned `#undef` suppressing a read-only macro before a
+/// read-only `#ifdef` triggers `ownership/skipped-group-reads-owned-macro`
+/// localized to the read-only header's opener `file:line`.
+#[test]
+fn wp180_sweep_undef_located_cause_reports_opener_file_line() {
+    let y_pre = "#pragma once\nnamespace old { struct CondY { int v; }; }\n";
+    let y_post = "#pragma once\nnamespace fresh { struct CondY { int v; }; }\n";
+    let dep_cfg = "#define DEP_WANTS_Y 1\n";
+    let dep_h =
+        "\n#ifdef DEP_WANTS_Y\n#include \"y.h\"\n#endif\nnamespace dep_ns { void take(int); }\n";
+    let main_pre = "#include \"y.h\"\n#include \"dep_cfg.h\"\n#undef DEP_WANTS_Y\n#include \"dep.h\"\nint u(old::CondY* p) { return p->v; }\n";
+    let main_post = "#include \"y.h\"\n#include \"dep_cfg.h\"\n#undef DEP_WANTS_Y\n#include \"dep.h\"\nint u(fresh::CondY* p) { return p->v; }\n";
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/d"];
+    let observers: &[(&str, &[&str], &str)] = &[("s/main.cpp", flags, "s")];
+    let pre =
+        [("s/y.h", y_pre), ("s/main.cpp", main_pre), ("d/dep_cfg.h", dep_cfg), ("d/dep.h", dep_h)];
+    let post = [("s/y.h", y_post), ("s/main.cpp", main_post)];
+    let t = Tree::new("wp180-sweep-undef-locate", &pre, &post);
+    let ran = run(
+        &t,
+        old_to_fresh(),
+        t.files(&["d/dep_cfg.h", "d/dep.h"], &[]),
+        &Form::SubjectRoot,
+        observers,
+    );
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{:?}\n{}", ran.kinds, ran.text);
+    assert_eq!(ran.verdict, RunVerdict::NotVerified, "{}", ran.text);
+    let dp = t.path("d/dep.h").display().to_string();
+    assert!(
+        ran.text.contains("ownership/skipped-group-reads-owned-macro"),
+        "expected WA1 cause in report:\n{}",
+        ran.text
+    );
+    assert!(
+        ran.text.contains(&format!("{dp}:2")),
+        "expected opener {dp}:2 in report:\n{}",
+        ran.text
     );
 }

@@ -1,0 +1,13 @@
+# WP-180 trusted base: own.h has a #ifndef ... #else ... #endif guard that
+# Kiln does not optimize as SkippedGuard; dep.h enters own.h with zero
+# declarations, and the closure still marks own.h read-only.
+added acme
+added acme::NonMiGuarded
+added acme::NonMiGuarded::v
+added use(acme::NonMiGuarded *)
+removed legacy
+removed legacy::NonMiGuarded
+removed legacy::NonMiGuarded::v
+removed use(legacy::NonMiGuarded *)
+use 1 via 0 direct 0
+fixed M acme::NonMiGuarded

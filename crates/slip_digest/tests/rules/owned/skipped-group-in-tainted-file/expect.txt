@@ -1,0 +1,6 @@
+# WP-180 FR1 W1 (interim fail-closed): x.h is tainted (skipped from read-only
+# dep.h) and its entered instance has a skipped group (`#if DEP_WANTS_Y`), so
+# `<order>` is indeterminate with `ownership/skipped-group-in-tainted-file`.
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

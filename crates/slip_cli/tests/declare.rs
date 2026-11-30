@@ -351,6 +351,9 @@ fn exemptions_resolve_in_the_pre_image() {
             removed: vec![p.c.id()],
             existing: vec![],
             existing_local: vec![],
+            enumerate: false,
+            members: vec![],
+            unlisted: vec![],
             unwritten: vec![],
         }
     );
@@ -824,13 +827,13 @@ fn with_input<R: Send>(source: &str, f: impl FnOnce(&Input<'_>) -> R + Send) -> 
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let r = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
@@ -839,6 +842,7 @@ fn with_input<R: Send>(source: &str, f: impl FnOnce(&Input<'_>) -> R + Send) -> 
                         ast,
                         sm,
                         subject_path: &|file| paths.get(file.index()).cloned().unwrap_or_default(),
+                        inclusions: Some(inclusions),
                     })
                 })
                 .expect("a thread for the walk")
@@ -869,6 +873,7 @@ fn digest_of(source: &str, rules: &RuleTable) -> Output {
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             },
         )
@@ -1147,6 +1152,9 @@ fn records_in_any_order() {
         removed: vec![],
         existing: vec![],
         existing_local: vec![],
+        enumerate: false,
+        members: vec![],
+        unlisted: vec![],
         unwritten: vec![],
     };
     let want = finish(&lines, r.clone(), &mapped).unwrap();
@@ -1744,7 +1752,7 @@ fn with_files<R: Send>(
     f: impl FnOnce(&Input<'_>) -> R + Send,
 ) -> R {
     let snippet = slip_kiln::snippet::Snippet { files, main, include: &[""], std: "c++20" };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     // With the written-reference table, as every digested parse (WP-156):
     // without it `<order>::<operands>` is `kiln/written-refs-not-recorded`.
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
@@ -1753,7 +1761,7 @@ fn with_files<R: Send>(
             .file_ids()
             .map(|f| p.path(f).map(|s: &str| format!("/case/{s}").into_bytes()).unwrap_or_default())
             .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let r = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
@@ -1762,6 +1770,7 @@ fn with_files<R: Send>(
                         ast,
                         sm,
                         subject_path: &|file| paths.get(file.index()).cloned().unwrap_or_default(),
+                        inclusions: Some(inclusions),
                     })
                 })
                 .expect("a thread for the walk")
@@ -1794,6 +1803,7 @@ fn digest_files(
                 detail: Detail::All,
                 names: true,
                 rule_use,
+                reach_net: false,
                 owned_lists: false,
             },
         )
@@ -2090,4 +2100,192 @@ fn existing_namespace_with_member_moved_out_verifies_equal() {
         let e = resolve_with(&read(text).unwrap(), &pre_recs, &post_recs, &pre_facts).unwrap_err();
         assert_eq!((e.line, e.kind), (line, ErrorKind::Refused), "SA4: {text}: {e}");
     }
+}
+
+// WP-172 item 8: `enumerate`, `members`, `unlisted` text parsing, resolution,
+// and every error (`Syntax`, `Duplicate`, `Refused`, `NoUnit`).
+#[test]
+fn wp172_enumerate_members_unlisted_syntax_and_resolution() {
+    let p = pre();
+
+    // Valid forms (in any line order).
+    let lines = read("members n\nunlisted n::f(char)\nenumerate\nrelocate n => :: m\n").unwrap();
+    assert_eq!(
+        lines,
+        vec![
+            (1, Line::Members(ent(None, "n"))),
+            (2, Line::Unlisted(ent(None, "n::f(char)"))),
+            (3, Line::Enumerate),
+            (4, Line::Relocate { entity: ent(None, "n"), parent: None, name: Some("m".into()) }),
+        ]
+    );
+    let r = resolve(&lines, &p.recs, &[]).unwrap();
+    assert!(r.enumerate);
+    assert_eq!(r.members, vec![p.n.id()]);
+    assert_eq!(r.unlisted, vec![p.f_char.id()]);
+
+    // Syntax errors: `enumerate` with argument, missing entity, without `enumerate`.
+    let e = read("enumerate extra").unwrap_err();
+    assert_eq!((e.line, e.kind), (1, ErrorKind::Syntax));
+    let e = read("enumerate\nmembers").unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Syntax));
+    let e = read("enumerate\nunlisted   ").unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Syntax));
+    let e = read("members n").unwrap_err();
+    assert_eq!((e.line, e.kind), (1, ErrorKind::Syntax));
+    assert!(e.detail.contains("members without enumerate"), "{e}");
+    let e = read("changed n::C\nunlisted n").unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Syntax));
+    assert!(e.detail.contains("unlisted without enumerate"), "{e}");
+
+    // Duplicate `enumerate`, `members`, `unlisted`.
+    let e = err("relocate n => :: m\nenumerate\nenumerate", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (3, ErrorKind::Duplicate));
+    let e = err("relocate n => :: m\nenumerate\nmembers n\nmembers n", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (4, ErrorKind::Duplicate));
+    let e = err("relocate n => :: m\nenumerate\nunlisted n::C\nunlisted n::C", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (4, ErrorKind::Duplicate));
+
+    // Refused: `members` of non-namespace.
+    let e = err("relocate n => :: m\nenumerate\nmembers n::C", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (3, ErrorKind::Refused));
+    assert!(e.detail.contains("not a namespace"), "{e}");
+
+    // Refused: `enumerate` without a namespace rule (no rules, or only non-namespace rule).
+    let e = err("enumerate", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (1, ErrorKind::Refused));
+    assert!(e.detail.contains("enumerate without a namespace rule"), "{e}");
+    let e = err("relocate n::C => :: D\nenumerate", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Refused));
+    assert!(e.detail.contains("enumerate without a namespace rule"), "{e}");
+
+    // NoUnit for unknown `members` / `unlisted`.
+    let e = err("relocate n => :: m\nenumerate\nmembers nosuch", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (3, ErrorKind::NoUnit));
+    let e = err("relocate n => :: m\nenumerate\nunlisted nosuch", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (3, ErrorKind::NoUnit));
+}
+
+// WP-172 Stage 2 follow-up (review S1): refuse silent `unlisted` and `members`
+// amendments — F3 (`unlisted` entity under hand-written whole `existing` ns),
+// F4 (`unlisted` ns on or under hand-written whole `existing` ns), direct
+// `existing`+`unlisted`, `members` on/under whole `existing`, and F5
+// (`unlisted` of class member, nested class member, enumerator, global,
+// extern "C", builtin). Valid `unlisted` of a namespace & direct namespace
+// member still succeed.
+#[test]
+fn wp172_followup_silent_amendments_f3_f4_f5() {
+    let legacy = key(KeyKind::Namespace, Parent::Root, ident("legacy"), None);
+    let acme = key(KeyKind::Namespace, Parent::Root, ident("acme"), None);
+    let newlib = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("newlib"), None);
+    let inner = key(KeyKind::Namespace, Parent::Unit(newlib.id()), ident("inner"), None);
+    let q = key(KeyKind::Function, Parent::Unit(newlib.id()), ident("q"), Some(Digest([1; 32])));
+    let z = key(KeyKind::Function, Parent::Unit(inner.id()), ident("z"), Some(Digest([2; 32])));
+    let cls = key(KeyKind::Class, Parent::Unit(newlib.id()), ident("C"), None);
+    let method = key(KeyKind::Function, Parent::Unit(cls.id()), ident("m"), Some(Digest([3; 32])));
+    let nested_cls = key(KeyKind::Class, Parent::Unit(cls.id()), ident("Inner"), None);
+    let nested_m =
+        key(KeyKind::Function, Parent::Unit(nested_cls.id()), ident("n"), Some(Digest([4; 32])));
+    let enm = key(KeyKind::Enumeration, Parent::Unit(newlib.id()), ident("E"), None);
+    let enumerator = key(KeyKind::Enumerator, Parent::Unit(enm.id()), ident("V"), None);
+    let top = key(KeyKind::Function, Parent::Root, ident("top"), Some(Digest([5; 32])));
+    let c_fn = key(KeyKind::Function, Parent::CLinkage, ident("c_fn"), Some(Digest([6; 32])));
+    let recs = sorted(vec![
+        rec(&legacy, "legacy"),
+        rec(&acme, "acme"),
+        rec(&newlib, "acme::newlib"),
+        rec(&inner, "acme::newlib::inner"),
+        rec(&q, "acme::newlib::q()"),
+        rec(&z, "acme::newlib::inner::z()"),
+        rec(&cls, "acme::newlib::C"),
+        rec(&method, "acme::newlib::C::m()"),
+        rec(&nested_cls, "acme::newlib::C::Inner"),
+        rec(&nested_m, "acme::newlib::C::Inner::n()"),
+        rec(&enm, "acme::newlib::E"),
+        rec(&enumerator, "acme::newlib::E::V"),
+        rec(&top, "top()"),
+        rec(&c_fn, "c_fn()"),
+    ]);
+
+    // F3: `unlisted` of direct child or deeper child under hand-written whole `existing`.
+    let e = err(
+        "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib::q()",
+        &recs,
+        &[],
+    );
+    assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
+    assert!(e.detail.contains("acme::newlib"), "{e}");
+
+    let e = err(
+        "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib::inner::z()",
+        &recs,
+        &[],
+    );
+    assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
+    assert!(e.detail.contains("acme::newlib"), "{e}");
+
+    // F4: `unlisted` of nested namespace under hand-written whole `existing` (or same ns).
+    let e = err(
+        "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib::inner",
+        &recs,
+        &[],
+    );
+    assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
+    assert!(e.detail.contains("acme::newlib"), "{e}");
+
+    let e = err(
+        "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib",
+        &recs,
+        &[],
+    );
+    assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
+    assert!(e.detail.contains("both `existing` and `unlisted`"), "{e}");
+
+    let e = err(
+        "relocate legacy => :: acme\nenumerate\nexisting acme::newlib::q()\nunlisted acme::newlib::q()",
+        &recs,
+        &[],
+    );
+    assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
+    assert!(e.detail.contains("both `existing` and `unlisted`"), "{e}");
+
+    // `members` on or under hand-written whole `existing` is also refused.
+    let e = err(
+        "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nmembers acme::newlib",
+        &recs,
+        &[],
+    );
+    assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
+    assert!(e.detail.contains("members"), "{e}");
+
+    let e = err(
+        "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nmembers acme::newlib::inner",
+        &recs,
+        &[],
+    );
+    assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
+    assert!(e.detail.contains("members"), "{e}");
+
+    // F5: class member, nested class member, enum enumerator, global-scope, extern "C".
+    for (name, want) in [
+        ("acme::newlib::C::m()", "not a direct member of a namespace"),
+        ("acme::newlib::C::Inner::n()", "not a direct member of a namespace"),
+        ("acme::newlib::E::V", "not a direct member of a namespace"),
+        ("top()", "global scope"),
+        ("c_fn()", "C language linkage"),
+    ] {
+        let txt = format!("relocate legacy => :: acme\nenumerate\nunlisted {name}");
+        let e = err(&txt, &recs, &[]);
+        assert_eq!((e.line, e.kind), (3, ErrorKind::Refused), "{name}: {e}");
+        assert!(e.detail.contains(want), "{name}: {e}");
+    }
+
+    // Valid `unlisted` of namespace and direct namespace members still succeed!
+    let ok = resolve(
+        &read("relocate legacy => :: acme\nenumerate\nunlisted acme::newlib::inner\nunlisted acme::newlib::q()\nunlisted acme::newlib::C\n").unwrap(),
+        &recs,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(ok.unlisted.len(), 3);
 }

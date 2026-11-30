@@ -482,6 +482,7 @@ fn s8_usage_text() {
         "slip units --plan",
         "--post-image",
         "--strict-names",
+        "--strict-strings",
         "--declared <file>",
         "--match <substring>",
         "slip --version",
@@ -544,6 +545,7 @@ fn s8_7_verify_options() {
         "--report",
         "r.json",
         "--strict-names",
+        "--strict-strings",
         "--store=s",
         "-j3",
         "--only",
@@ -569,6 +571,7 @@ fn s8_7_verify_options() {
             locate: 0,
             report: Some("r.json".into()),
             strict_names: true,
+            strict_strings: true,
             run: RunArgs {
                 store: "s".into(),
                 jobs: Some(3),
@@ -595,6 +598,7 @@ fn s8_7_verify_options() {
             locate: DEFAULT_LOCATE,
             report: None,
             strict_names: false,
+            strict_strings: false,
             run: default_run(),
         }
     );
@@ -624,6 +628,17 @@ fn s8_7_verify_usage_errors() {
             .contains("more than once")
     );
     assert!(usage_error(&["units", "--plan", "p", "--strict-names"]).contains("unknown option"));
+    // `--strict-strings` takes no value, is `verify`'s alone, and is given once.
+    assert_eq!(
+        usage_error(&["verify", "--plan", "p", "--strict-strings=1"]),
+        "`--strict-strings` takes no value"
+    );
+    assert!(verify_args(&["verify", "--strict-strings", "--plan", "p"]).strict_strings);
+    assert!(
+        usage_error(&["verify", "--plan", "p", "--strict-strings", "--strict-strings"])
+            .contains("more than once")
+    );
+    assert!(usage_error(&["units", "--plan", "p", "--strict-strings"]).contains("unknown option"));
     for twice in ["--round", "--declared", "--findings", "--locate", "--report", "--plan"] {
         let line = usage_error(&["verify", "--plan", "p", twice, "1", twice, "1"]);
         assert!(line.contains("more than once"), "{twice}: {line}");
@@ -682,6 +697,11 @@ fn s8_8_declare_options() {
             "/s/a/build",
             "--owned",
             "/s/b",
+            "--existing-list",
+            "existing.txt",
+            "--members-only",
+            "-j",
+            "4",
             "--root",
             "/s",
             "--post",
@@ -702,6 +722,9 @@ fn s8_8_declare_options() {
             owned: vec!["/s/a".into(), "/s/b".into()],
             readonly: vec!["/s/a/dep".into()],
             rebuilt: vec!["/s/a/build".into()],
+            existing_list: Some("existing.txt".into()),
+            members_only: true,
+            jobs: Some(4),
             image: image(&[("/s", "/p")]),
             store: "s".into(),
             only: vec![b"a".to_vec(), b"b".to_vec()],
@@ -710,8 +733,8 @@ fn s8_8_declare_options() {
     );
     let d = declare_args(&["declare", "--plan", "p", "--from", "t", "--out", "o"]);
     assert_eq!(
-        (d.store, d.image, d.limit),
-        (PathBuf::from(DEFAULT_STORE), ImageArgs::default(), None)
+        (d.store, d.image, d.limit, d.existing_list, d.members_only, d.jobs),
+        (PathBuf::from(DEFAULT_STORE), ImageArgs::default(), None, None, false, None)
     );
     assert!(d.owned.is_empty() && d.readonly.is_empty() && d.rebuilt.is_empty());
     // `--readonly` carves out of what `--owned` gives (`spec/edits.md` §2.1).
@@ -727,7 +750,7 @@ fn s8_8_declare_options() {
     assert_eq!(usage_error(&["declare", "--from", "t", "--out", "o"]), "`declare` needs `--plan`");
     assert_eq!(usage_error(&["declare", "--plan", "p", "--out", "o"]), "`declare` needs `--from`");
     assert_eq!(usage_error(&["declare", "--plan", "p", "--from", "t"]), "`declare` needs `--out`");
-    for other in ["-j", "--memory", "--declared", "--report", "--match", "--round"] {
+    for other in ["--memory", "--declared", "--report", "--match", "--round"] {
         let line =
             usage_error(&["declare", "--plan", "p", "--from", "t", "--out", "o", other, "1"]);
         assert!(line.contains("unknown option"), "{other}: {line}");

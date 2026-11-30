@@ -21,7 +21,7 @@ use slip_digest::query::Keys;
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, VarStorage};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::DeclNameView;
@@ -85,6 +85,7 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
         detail: Detail::None,
         names: false,
         rule_use: true,
+        reach_net: false,
         owned_lists: false,
     }
 }
@@ -117,7 +118,12 @@ pub fn extract_facts_from_digest(
 
     let pp_complete = is_pp_complete(unit);
     let ro_files = ReadOnlyFiles::new(Some(ownership), unit.sm(), subject_path);
-    let input = slip_digest::Input { ast: unit.ast(), sm: unit.sm(), subject_path };
+    let input = slip_digest::Input {
+        ast: unit.ast(),
+        sm: unit.sm(),
+        subject_path,
+        inclusions: unit.inclusions(),
+    };
     let mut keys = Keys::with_read_only(&input, ReadOnly::files(&ro_files));
 
     let mut ns_cache = NsCache::new(rule);
@@ -127,8 +133,10 @@ pub fn extract_facts_from_digest(
         ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache);
     let (def_rows, used_rows) =
         defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
-    let ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
-    let mem_rows = members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties)?;
+    let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
+    block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    let mem_rows =
+        members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
 
@@ -308,7 +316,12 @@ pub fn extract_facts(
     let key_rule = rule.to_key_rule();
     let rules = RuleTable::new(vec![key_rule]).map_err(|e| format!("rule table: {e}"))?;
     let ro_files = ReadOnlyFiles::new(Some(ownership), unit.sm(), subject_path);
-    let input = slip_digest::Input { ast: unit.ast(), sm: unit.sm(), subject_path };
+    let input = slip_digest::Input {
+        ast: unit.ast(),
+        sm: unit.sm(),
+        subject_path,
+        inclusions: unit.inclusions(),
+    };
     let options = digest_options(&rules, &ro_files);
     let out = slip_digest::digest(&input, &options);
     extract_facts_from_digest(unit, &out, rule, ownership, subject_path)
@@ -549,16 +562,29 @@ impl<'a> FileCache<'a> {
 // ---------------------------------------------------------------------------
 // Friend ties (`09` §7 U4 as amended by WP-175 FR4, WB4)
 
-/// Entities whose declaration in this observer is an unqualified friend declaration
-/// not visible to ordinary lookup (`FriendKind::Undeclared`: the entity's first
-/// declaration, or a redeclaration while it is still hidden) in class `C`, tied to
-/// `C`'s unit: same side, both ways (S7-style "iff").
+/// Entities declared in this observer by a declaration written in another unit's text
+/// that cannot be requalified, tied to that unit: same side, both ways (S7-style "iff").
+///
+/// - WB4: an unqualified friend declaration not visible to ordinary lookup
+///   (`FriendKind::Undeclared`: the entity's first declaration, or a redeclaration while
+///   it is still hidden) in class `C`, tied to `C`'s unit.
+/// - MF-H1 (FR8): a block-scope `extern` variable or block-scope function declaration,
+///   which names a member of the innermost enclosing namespace, tied to the unit of its
+///   function ([`block_scope_ties`]).
 #[derive(Default)]
 pub(super) struct FriendTies {
-    /// `(friend unit key, class unit key, file of the friend declaration)`.
+    /// `(tied entity's unit key, writing unit's key, file of the declaration)`.
     pub links: BTreeSet<(Digest, Digest, Vec<u8>)>,
-    /// Class unit key -> friend unit keys it writes.
+    /// Writing unit key (the class, or the block declaration's function's unit) -> the
+    /// tied unit keys its text writes.
     pub by_class: HashMap<Digest, BTreeSet<Digest>>,
+    /// FR10: a class with no unit key (its unit entity) -> the unit keys its friend
+    /// declarations first declare. Recorded at the class's spans, where the class's own
+    /// `unkeyed` entry pins the block, so the friend stays with it.
+    pub by_keyless_class: HashMap<DeclId, BTreeSet<Digest>>,
+    /// FR10: a class's unit key -> the friends it first declares that have no unit key
+    /// (`(name, cause)`), each recorded as an `unkeyed` entry at the class's spans.
+    pub unkeyed_by_class: HashMap<Digest, BTreeSet<(String, String)>>,
 }
 
 /// Collects the [`FriendTies`] of one translation unit: functions, function templates,
@@ -591,8 +617,25 @@ pub(super) fn friend_ties(
         if class_ent == friend_ent || !ns_cache.under_from(ast, class_ent) {
             continue;
         }
-        let Some(fk) = unit_key(ast, sm, keys, file_cache, friend_ent) else { continue };
-        let Some(ck) = unit_key(ast, sm, keys, file_cache, class_ent) else { continue };
+        // FR10: a friend with no key moves with its class's block while nothing tracks
+        // it: it is an `unkeyed` entry at the class's spans, which pins the block. A
+        // class with no key is one itself (`members.rs`); its keyed friends are recorded
+        // at its spans so the pin keeps them with it.
+        let fk = match unit_key_why(ast, sm, keys, file_cache, friend_ent) {
+            Ok(fk) => fk,
+            Err(why) => {
+                if let Ok(ck) = unit_key_why(ast, sm, keys, file_cache, class_ent) {
+                    let name = slip_digest::display_name(ast, friend_ent);
+                    let cause = why.unwrap_or_else(|| "no unit key".to_owned());
+                    out.unkeyed_by_class.entry(ck).or_default().insert((name, cause));
+                }
+                continue;
+            }
+        };
+        let Ok(ck) = unit_key_why(ast, sm, keys, file_cache, class_ent) else {
+            out.by_keyless_class.entry(class_ent).or_default().insert(fk);
+            continue;
+        };
         if fk == ck {
             continue;
         }
@@ -601,6 +644,173 @@ pub(super) fn friend_ties(
         out.links.insert((fk, ck, file));
     }
     out
+}
+
+/// MF-H1 (FR8, WH1): ties every block-scope `extern` variable and block-scope function
+/// declaration whose entity is under `--from` to the namespace-scope unit of the function
+/// it is written in. Such a declaration names a member of the innermost enclosing namespace
+/// and its declarator cannot be qualified ([basic.link], [dcl.meaning]), so the entity and
+/// the function's unit must have one disposition in every observer: the tie is emitted
+/// whatever the declaration order (block first, or after a namespace-scope declaration),
+/// and the entity is recorded at the function's unit's spans, as a friend is at its class
+/// (`spec/migrate.md` §2.2, kind 3; `09` §5.3). A lambda's body is written by the
+/// closure's owner (a namespace-scope variable initialised by it, a function whose default
+/// argument it is, MF-I1 (FR9): the template whose template parameter's default argument
+/// it is); a closure owned by no declaration fails the extract closed.
+///
+/// MF-I1 (FR9): once the entity is known to be under `--from`, the tie is written or the
+/// extract fails closed (`unit_unknown`): a writer not under `--from`, a unit with no key
+/// and a declaration with no file are never skipped. Only a writer that is the entity's own
+/// unit (`int h() { int h(); }`) writes no tie.
+pub(super) fn block_scope_ties(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    out: &mut FriendTies,
+) -> Result<(), String> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut params: Option<HashMap<DeclId, DeclId>> = None;
+    for d in ast.decls.ids() {
+        if !is_block_scope_namespace_member(ast, d) || is_synthetic_or_invalid(ast, d) {
+            continue;
+        }
+        let node = ast.decls.get(d);
+        let Some(function) = node.ctx() else { continue };
+        let target = keys.entity(d);
+        if !ns_cache.under_from(ast, target) {
+            continue;
+        }
+        let name = || slip_digest::display_name(ast, target);
+        let mut writer = namespace_scope_unit(ast, keys, function);
+        // A lambda at namespace scope (a variable's initializer, a default argument, a
+        // template parameter's default argument): its closure is no unit; the declaration
+        // its text is part of is (`Ast::closure_owner`, mapped as `slip_digest`'s
+        // `closure_owner` maps it: a parameter to its function, a template parameter to
+        // its template).
+        for _ in 0..64 {
+            let Some(owner) = ast.closure_owner(writer) else { break };
+            if matches!(
+                ast.decls.get(owner).kind(),
+                DeclKind::Namespace
+                    | DeclKind::TranslationUnit
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+            ) {
+                return Err(format!(
+                    "unit_unknown: {} under --from is declared at block scope in a lambda \
+                     owned by no declaration, so no unit carries its text and it cannot be \
+                     requalified (`spec/migrate.md` §2.2, kind 3)",
+                    name()
+                ));
+            }
+            let Some(text_owner) = closure_text_owner(ast, &mut params, owner) else {
+                return Err(format!(
+                    "unit_unknown: {} under --from is declared at block scope in a lambda \
+                     whose owner (a parameter or a template parameter) has no function or \
+                     template, so no unit carries its text (`spec/migrate.md` §2.2, kind 3)",
+                    name()
+                ));
+            };
+            writer = namespace_scope_unit(ast, keys, text_owner);
+        }
+        if writer == target {
+            continue;
+        }
+        let fail = |what: &str| {
+            format!(
+                "unit_unknown: {} under --from is declared at block scope, and {what}, so its \
+                 tie to the unit whose text writes the declaration cannot be recorded \
+                 (`spec/migrate.md` §2.2, kind 3)",
+                name()
+            )
+        };
+        if !ns_cache.under_from(ast, writer) {
+            return Err(fail("the unit whose text writes it is not under --from"));
+        }
+        let Some(tk) = unit_key(ast, sm, keys, file_cache, target) else {
+            return Err(fail("it has no unit key"));
+        };
+        let Some(wk) = unit_key(ast, sm, keys, file_cache, writer) else {
+            return Err(fail("the unit whose text writes it has no unit key"));
+        };
+        if tk == wk {
+            continue;
+        }
+        let Some((file, _)) = file_cache.loc_file(sm, node.loc()) else {
+            return Err(fail("the declaration is in no file"));
+        };
+        out.by_class.entry(wk).or_default().insert(tk);
+        out.links.insert((tk, wk, file));
+    }
+    Ok(())
+}
+
+/// MF-I1 (FR9): the declaration whose text holds closure owner `o`
+/// (`Ast::closure_owner`), as `slip_digest`'s `closure_owner` maps it: a function
+/// parameter's function, a template parameter's template (Kiln gives a template parameter
+/// the template's context, not the template), and otherwise `o` itself. `None` for a
+/// parameter with no function or a template parameter of no template. `params` is the
+/// template-parameter map, built once per translation unit when first needed.
+fn closure_text_owner(
+    ast: &Ast,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    o: DeclId,
+) -> Option<DeclId> {
+    match ast.decls.get(o).kind() {
+        DeclKind::ParmVar => ast.decls.get(o).ctx().filter(|&f| ast.decls.function(f).is_some()),
+        DeclKind::TemplateTypeParm
+        | DeclKind::NonTypeTemplateParm
+        | DeclKind::TemplateTemplateParm => {
+            // A parameter of a template template parameter's own head
+            // (`template <template <class U = ...> class TT>`) belongs to `TT`, whose
+            // template is the one to take.
+            let map = params.get_or_insert_with(|| template_params(ast));
+            let mut cur = o;
+            for _ in 0..64 {
+                let t = map.get(&cur).copied()?;
+                if ast.template_parm(t).is_none() {
+                    return Some(t);
+                }
+                cur = t;
+            }
+            None
+        }
+        _ => Some(o),
+    }
+}
+
+/// Template parameter -> the template (or partial specialisation) whose head declares it.
+fn template_params(ast: &Ast) -> HashMap<DeclId, DeclId> {
+    let mut m = HashMap::new();
+    for d in ast.decls.ids() {
+        let list = ast
+            .template_info(d)
+            .map(|i| i.params)
+            .or_else(|| ast.partial_spec_info(d).map(|(_, i)| i.params))
+            .or_else(|| ast.template_parm(d).and_then(|p| p.params));
+        if let Some(l) = list {
+            for x in ast.lists.iter::<DeclId>(ast.templates.param_list(l).params) {
+                m.entry(x).or_insert(d);
+            }
+        }
+    }
+    m
+}
+
+/// True iff `d` is a block-scope `extern` variable or block-scope function declaration:
+/// Kiln's `local_extern` bit, or (as `slip_digest` reads it, the way Kiln's mangler does)
+/// a function, or a variable declared `extern`, whose semantic context is a function.
+fn is_block_scope_namespace_member(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    if n.misc().local_extern() {
+        return true;
+    }
+    let candidate = n.kind() == DeclKind::Function
+        || (n.kind() == DeclKind::Var
+            && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
+    candidate && n.ctx().is_some_and(|c| ast.decls.function(c).is_some())
 }
 
 // ---------------------------------------------------------------------------
@@ -640,12 +850,35 @@ pub(super) fn unit_key(
     file_cache: &mut FileCache<'_>,
     unit_ent: DeclId,
 ) -> Option<Digest> {
-    let raw = keys.key_id(unit_ent).ok()?;
+    unit_key_why(ast, sm, keys, file_cache, unit_ent).ok()
+}
+
+/// [`unit_key`], with why a unit has none (WP-175 fix round 10): `Err(Some(cause))`
+/// for a unit nothing can track, whose block must keep its name (an indeterminate key,
+/// `NoKey::Indeterminate`, or a TU-local unit whose declaration is in no file);
+/// `Err(None)` for text that is no unit keyed by name (content-keyed: `static_assert`,
+/// a using-directive, `asm`; or no unit at all), which moves with its block as text.
+pub(super) fn unit_key_why(
+    ast: &Ast,
+    sm: &SourceManager,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    unit_ent: DeclId,
+) -> Result<Digest, Option<String>> {
+    let raw = match keys.key_id(unit_ent) {
+        Ok(raw) => raw,
+        Err(slip_digest::query::NoKey::Indeterminate(cause)) => {
+            return Err(Some(format!("indeterminate: {cause}")));
+        }
+        Err(_) => return Err(None),
+    };
     if is_internal_linkage(ast, unit_ent) {
-        let (decl_file, _) = file_cache.loc_file(sm, ast.decls.get(unit_ent).loc())?;
-        Some(local_unit_key(&raw, &decl_file))
+        let Some((decl_file, _)) = file_cache.loc_file(sm, ast.decls.get(unit_ent).loc()) else {
+            return Err(Some("a TU-local unit declared in no file".to_owned()));
+        };
+        Ok(local_unit_key(&raw, &decl_file))
     } else {
-        Some(raw)
+        Ok(raw)
     }
 }
 
@@ -660,6 +893,22 @@ pub(super) fn unit_key(
 /// Used by MF1 (`members.rs`) and SF2 (`defined.rs`).
 pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> DeclId {
     let mut cur = keys.entity(d);
+    // MF-H1 (FR8): an entity first declared at block scope (`extern int x;`, `int h();`
+    // in a function body) is a member of the innermost enclosing namespace, its own unit
+    // in every observer whatever the declaration order; its tie to the function it is
+    // declared in is [`block_scope_ties`].
+    if is_block_scope_namespace_member(ast, cur) {
+        return cur;
+    }
+    // SF-H1 (FR8): a member of an anonymous union or struct (an `IndirectField`, which a
+    // namespace-scope `static union { int au; };` puts in the namespace) is written by the
+    // anonymous record's text: its unit is that record's (the outermost one, for a nested
+    // anonymous union), never its own.
+    if ast.decls.get(cur).kind() == DeclKind::IndirectField
+        && let Some(field) = ast.lists.iter::<DeclId>(ast.indirect_field_chain(cur)).last()
+    {
+        cur = field;
+    }
     for _ in 0..256 {
         let Some(parent) = ast.decls.get(cur).ctx() else {
             return canonical_unit_entity(ast, keys, cur);

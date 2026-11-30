@@ -1,0 +1,4 @@
+relocate legacy => :: acme
+# WP-180 FR1 M1 (zz_p13): owned funcs.def included in dep_ns by read-only dep.h
+# and in legacy/acme by main.cpp with no row skipped; per-inclusion rule keeps
+# main.cpp's inclusion owned (`made`).

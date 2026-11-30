@@ -1,0 +1,2 @@
+differs: deliberately-wrong F2 fixture hand-writes existing.txt with only acme::S and acme::si, omitting source pattern block-scope extern lf(type-parameter-0-0) (a real owned candidate under acme)
++wide lf(type-parameter-0-0)

@@ -115,16 +115,19 @@ pub fn overlay() -> Overlay {
                 path: b"/s/a.h".to_vec(),
                 pre: Content { size: 10, content: d(0x51) },
                 post: Content { size: 12, content: d(0x61) },
+                spans: Vec::new(),
             },
             OverlayFile {
                 path: b"/s/b.h".to_vec(),
                 pre: Content { size: 20, content: d(0x52) },
                 post: Content { size: 21, content: d(0x62) },
+                spans: Vec::new(),
             },
             OverlayFile {
                 path: b"/s/c.h".to_vec(),
                 pre: Content { size: 30, content: d(0x53) },
                 post: Content { size: 30, content: d(0x53) },
+                spans: Vec::new(),
             },
         ],
         spellings: vec![
@@ -256,6 +259,7 @@ impl Run {
             consulted: None,
             relaxed: None,
             owned_lists: None,
+            ownership_pending: None,
         }
     }
 

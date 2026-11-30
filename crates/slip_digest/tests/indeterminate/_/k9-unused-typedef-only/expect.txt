@@ -1,0 +1,4 @@
+indeterminate <order>
+indeterminate G
+indeterminate f(int)
+indeterminate v

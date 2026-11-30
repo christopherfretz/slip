@@ -165,9 +165,16 @@ pub(crate) fn unresolved_lookup_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId
     name_word(w, s, n.a, row("ExprNode/UnresolvedLookupExpr.a"));
     let ds = decl_list(w, s, n.b, row("ExprNode/UnresolvedLookupExpr.b"));
     let start = s.as_bytes().len();
-    w.write_refs_sorted(s, &ds);
+    let encoded = w.write_refs_sorted_encoded(s, &ds);
     let end = s.as_bytes().len();
-    w.relax_set_candidate(s, crate::relax::CandidateKind::UnresolvedLookup, e, start, end);
+    w.relax_set_candidate(
+        s,
+        crate::relax::CandidateKind::UnresolvedLookup,
+        e,
+        start,
+        end,
+        &encoded,
+    );
 }
 
 /// `DependentScopeDeclRefExpr`: `a` the qualifier, `b` the name.
@@ -442,6 +449,14 @@ pub(crate) fn profile(w: &mut Walk<'_>, s: &mut Stream, p: ProfileId) {
             w.spelling_off += 1;
             profile_expr(w, s, e);
             w.spelling_off -= 1;
+            // Kiln WP-3736 (K2): until Kiln keeps a dependent `typeof_unqual`
+            // distinct in profiles and retains `DependentBitInt`'s written
+            // width, scan `first_expr` once per `ProfileId` (memoised and
+            // independent of unit walk order) and poison if any lost sugar is
+            // present.
+            if let Some(cause) = w.lost_sugar_expr(e) {
+                s.indeterminate(cause);
+            }
             if unit && w.left_out != left_out {
                 s.indeterminate(Cause::Unaccounted("spelling/profile"));
             }

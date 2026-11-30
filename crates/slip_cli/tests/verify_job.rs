@@ -3153,10 +3153,12 @@ fn run_report(
         }
     }
     if let Some(f) = folder {
-        f.finish(&mut r, params.limit, &|pos| {
-            shards.get(pos as usize).map_or_else(Vec::new, |(o, _)| o.main.path.clone())
-        })
-        .expect("ownership fold finish");
+        let peak = f
+            .finish(&mut r, params.limit, &|pos| {
+                shards.get(pos as usize).map_or_else(Vec::new, |(o, _)| o.main.path.clone())
+            })
+            .expect("ownership fold finish");
+        r.set_ownership_counters(peak.counters());
     }
     r
 }
@@ -4982,29 +4984,66 @@ fn wp187_step4_parse_options_and_production_invariance() {
     };
     let cls_decl = Declared::new(vec![cls_rule], vec![], vec![], vec![]).unwrap();
 
-    // Production WP-187 (`Relax::any_site_enabled() == false`): all off (SF5).
-    assert!(!slip_digest::Relax::any_site_enabled());
+    // WP-188: G-str is on (`string_sites_enabled() == true`), G-pat/G-dep stay
+    // off (`set_sites_enabled() == false`). With no site kind enabled
+    // (`sites_enabled == false`, e.g. tree form), `job_parse_options_for` leaves
+    // `written` and `pp_record` off (SF5 / S2, kills B6).
+    assert!(slip_digest::Relax::string_sites_enabled());
+    assert!(!slip_digest::Relax::set_sites_enabled());
+    assert!(slip_digest::Relax::any_site_enabled());
     for decl in [&empty, &ns_decl, &cls_decl] {
-        let p = slip_cli::verify_job::step4_parse_options(decl);
-        assert!(!p.written && !p.pp_record, "production with no site kind on leaves recording off");
+        assert!(
+            !slip_cli::verify_job::relaxed_active_for(decl, false),
+            "relaxed_active_for(false) must be off (B6)"
+        );
+        let p = slip_cli::verify_job::job_parse_options_for(
+            decl,
+            slip_kiln::ParseOptions::default(),
+            false,
+        );
+        assert!(
+            !p.written && !p.pp_record,
+            "job_parse_options_for(false) leaves recording off (B6)"
+        );
+        let s4 = slip_cli::verify_job::step4_parse_options_for(decl, false);
+        assert!(!s4.written && !s4.pp_record, "with no site kind on, step4 leaves recording off");
     }
 
     // With a site kind enabled (`sites_enabled == true`): on iff namespace rule present.
-    let e_none = slip_cli::verify_job::step4_parse_options_for(&empty, true);
+    assert!(!slip_cli::verify_job::relaxed_active_for(&empty, true));
+    assert!(slip_cli::verify_job::relaxed_active_for(&ns_decl, true));
+    assert!(!slip_cli::verify_job::relaxed_active_for(&cls_decl, true));
+    let e_none = slip_cli::verify_job::job_parse_options_for(
+        &empty,
+        slip_kiln::ParseOptions::default(),
+        true,
+    );
     assert!(!e_none.written && !e_none.pp_record);
-    let e_ns = slip_cli::verify_job::step4_parse_options_for(&ns_decl, true);
+    let e_ns = slip_cli::verify_job::job_parse_options_for(
+        &ns_decl,
+        slip_kiln::ParseOptions::default(),
+        true,
+    );
     assert!(e_ns.written && e_ns.pp_record);
-    let e_cls = slip_cli::verify_job::step4_parse_options_for(&cls_decl, true);
+    let e_cls = slip_cli::verify_job::job_parse_options_for(
+        &cls_decl,
+        slip_kiln::ParseOptions::default(),
+        true,
+    );
     assert!(!e_cls.written && !e_cls.pp_record);
 
-    // End-to-end verify job with a namespace rule and a genuine mismatch
-    // (entering step 4): production Relax admits no sites, writes no
-    // section 42, emits no relax/relaxed counters, and keeps the verdict.
+    // End-to-end verify job with a namespace rule, a StringLiteral (so B7's
+    // forced `relax_on = true` in `post_walk` with `pp_record = false` emits
+    // `digest.relax.no_tables.pp_record`), and a genuine mismatch (entering
+    // step 4): production Relax admits no sites, writes no section 42, emits
+    // no relax/relaxed counters, and keeps the verdict.
     let pre = "namespace old { void f(int); }\n\
-               template <class T> void pat(T x) { old::f(x); }\n\
+               void sink(const char*);\n\
+               template <class T> void pat(T x) { old::f(x); sink(\"hi\"); }\n\
                void g() { pat(1); }\n";
     let post = "namespace fresh { void f(int); void f(double); }\n\
-                template <class T> void pat(T x) { fresh::f(x); }\n\
+                void sink(const char*);\n\
+                template <class T> void pat(T x) { fresh::f(x); sink(\"hi\"); }\n\
                 void g() { pat(1); }\n";
     let tree = Tree::new("wp187_prod", &[("a.cpp", pre)]);
     write(&tree.post.join("a.cpp"), post);

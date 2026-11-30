@@ -1,0 +1,2 @@
+differs: mock-other-observer single-observer fixture mocks another observer's acme::x() via `post acme::x()`
+-extra-key acme::x()

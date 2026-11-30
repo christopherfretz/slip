@@ -1,0 +1,2 @@
+differs: no-namespace-rule rules.txt has only a class relocation (no namespace rule), so enumerate lists nothing while hand-written existing.txt lists acme::x()
+-wide acme::x()

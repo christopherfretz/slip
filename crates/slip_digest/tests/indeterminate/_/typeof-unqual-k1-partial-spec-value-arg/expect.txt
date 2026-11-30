@@ -1,0 +1,14 @@
+indeterminate <order>
+indeterminate F
+indeterminate F<type-parameter-0-0, 0>
+indeterminate F<type-parameter-0-0, 0>::<operands>
+indeterminate F<type-parameter-0-0, 0>::m
+indeterminate F<type-parameter-0-0, 0>::m::<value>
+indeterminate UQ
+indeterminate k
+indeterminate k::<value>
+indeterminate mark
+indeterminate v
+indeterminate v<_Atomic(int)>
+indeterminate v<_Atomic(int)>::<definition>
+indeterminate v<_Atomic(int)>::<value>

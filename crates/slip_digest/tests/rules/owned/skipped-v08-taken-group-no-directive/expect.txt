@@ -1,0 +1,3 @@
+# WP-180 fix round 3 variant (a taken group that reads an owned macro but holds no directive influences nothing): determinate.
+use 1 via 1 direct 0
+made acme::CondY

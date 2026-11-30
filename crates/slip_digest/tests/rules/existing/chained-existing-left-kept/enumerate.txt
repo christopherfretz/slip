@@ -1,0 +1,2 @@
+differs: hand-lists-unmoved-space produced source namespace acme (relocate acme => modern) is excluded by enumeration; hand-written existing.txt lists acme::y() deliberately left behind and kept in acme
+-wide acme::y()

@@ -12,18 +12,20 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
+use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::pp::{CondIx, CondOutcome, DefSource, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_model::Digest;
 use slip_model::migrate::{
-    BarrierKind, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
+    BarrierKind, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, UnkeyedUnit,
 };
+use slip_model::transform::FileClass;
 
 use super::{
     FileCache, FriendTies, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key,
+    unit_key_why,
 };
 
 /// One view of an opening in a file: `(open_offset, namespace_path, in_included_root)` (MF1).
@@ -49,6 +51,7 @@ struct FilePpRecords {
 }
 
 /// Candidate namespace opening discovered in Pass 1 before querying bucketed PP records.
+#[allow(clippy::struct_excessive_bools, reason = "independent facts of one opening")]
 struct OpeningCandidate {
     decl: DeclId,
     file: FileId,
@@ -61,6 +64,8 @@ struct OpeningCandidate {
     file_path: Vec<u8>,
     ns_path: Vec<Vec<u8>>,
     is_inline: bool,
+    /// N3 (FR9): `NamespaceOpening::owned_macro`.
+    owned_macro: bool,
     in_included_root: bool,
     open_offset: u64,
     body_lo: u64,
@@ -74,6 +79,42 @@ struct OpeningState {
     members_set: BTreeSet<MemberUnit>,
     barriers_set: BTreeSet<MemberBarrier>,
     member_spans: Vec<(u64, u64)>,
+    /// MF-I2 (FR9): members recorded at their own span that are a class declared by an
+    /// elaborated-type-specifier with no body (`struct F` in `struct F *p;`), as
+    /// `(lo, hi, key)`: candidates for a first declaration written inside another member.
+    elaborated: Vec<(u64, u64, Digest)>,
+    /// FR10: units with no key written at member level (`NamespaceOpening::unkeyed`).
+    unkeyed_set: BTreeSet<UnkeyedUnit>,
+    /// FR10: `(lo, hi, unit entity)` of every unit with no key recorded here, for the
+    /// friends a keyless class first declares (`FriendTies::by_keyless_class`).
+    keyless_ents: Vec<(u64, u64, DeclId)>,
+}
+
+impl OpeningState {
+    /// FR10: records a unit under `--from` with no unit key at member span `[lo, hi)`:
+    /// a barrier there (`unrecognised`, or `macro_expansion` for text a macro writes),
+    /// so nothing treats its text as a unit's, and, when nothing can track the unit
+    /// (`why` is a cause, [`unit_key_why`]), an `unkeyed` entry, which pins the root
+    /// block (`spec/migrate.md` §2.2, `09` §5.3 `unkeyed_unit`).
+    fn record_keyless(
+        &mut self,
+        ast: &Ast,
+        span: (u64, u64),
+        is_macro: bool,
+        unit_ent: DeclId,
+        why: Option<String>,
+    ) {
+        let (lo, hi) = span;
+        let kind = if is_macro { BarrierKind::MacroExpansion } else { BarrierKind::Unrecognised };
+        self.barriers_set.insert(MemberBarrier { lo, hi, kind });
+        self.keyless_ents.push((lo, hi, unit_ent));
+        if let Some(cause) = why
+            && lo < hi
+        {
+            let name = slip_digest::display_name(ast, unit_ent);
+            self.unkeyed_set.insert(UnkeyedUnit { lo, hi, name, cause });
+        }
+    }
 }
 
 #[allow(
@@ -86,7 +127,7 @@ pub(super) fn collect(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    ties: &FriendTies,
+    ties: &mut FriendTies,
 ) -> Result<BTreeMap<Vec<u8>, MembersFact>, String> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -100,33 +141,55 @@ pub(super) fn collect(
     // one file (`open.h` = `namespace v2 {`, `close.h` = `}`). They are no opening of
     // their own; their enclosing opening and every opening inside them carry a
     // `foreign_opening` barrier, and their units are never that opening's direct members.
-    let mut foreign: Vec<DeclId> = Vec::new();
+    // MF-G1 (FR7): the same for every other declaration written at namespace scope
+    // under `--from` (a linkage specification or `export` block, a class, a
+    // specialisation, a function): one row `(decl, full)` per written row whose text
+    // spans inclusions. Its units are recorded at its home span with a barrier, never
+    // at their own spans, or the extract fails closed.
+    let mut foreign: Vec<(DeclId, Span)> = Vec::new();
+    for (raw_d, ext) in ast.decl_extents.iter() {
+        let kind = ast.decls.get(raw_d).kind();
+        if kind == DeclKind::Namespace
+            || !(spans_inclusions(sm, ext.full) || spans_inclusions(sm, ext.body))
+            || is_synthetic_or_invalid(ast, raw_d)
+            || !written_in_from(ast, ns_cache, raw_d)
+        {
+            continue;
+        }
+        foreign.push((raw_d, ext.full));
+    }
 
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
             continue;
         }
-        // MF2: an opening not under `--from` is still a view of an owned block when
-        // it is context-dependent (some enclosing namespace lies in an includer, e.g.
-        // `namespace other { #include "x.h" }`): the same text is under `--from` when
-        // `x.h` is included at file scope, and an edit there would break this view.
         let under_from = ns_cache.under_from(ast, d);
-        if !under_from && !enclosing_namespace_in_other_file(ast, sm, d) {
+        let Some(ext) = ast.decl_extents.get(d) else { continue };
+        if under_from && (spans_inclusions(sm, ext.full) || spans_inclusions(sm, ext.body)) {
+            foreign.push((d, ext.full));
+            continue;
+        }
+        let Some((file, open_offset, close_offset)) = file_span_offsets(sm, ext.full) else {
+            continue;
+        };
+        // MF2 / MF-G2 (FR7): an opening not under `--from` in an owned file is a view of
+        // that text, whatever encloses it and wherever the encloser is written (an
+        // includer, `namespace other { #include "x.h" }`; this file under `#ifdef` or
+        // through a macro, `#ifdef O namespace other { #endif`; or a root `legacy`
+        // present in one reading only). The same text may be under `--from` in another
+        // reading, and an edit made for that reading would break this one; the fold
+        // sees the two readings disagree. A view records no members.
+        if !file_cache.is_owned(file) {
             continue;
         }
         let ns_path = ns_cache.path_with_anon(ast, d);
         if ns_path.is_empty() {
             continue;
         }
-        let Some(ext) = ast.decl_extents.get(d) else { continue };
-        if under_from && (spans_inclusions(sm, ext.full) || spans_inclusions(sm, ext.body)) {
-            foreign.push(d);
-            continue;
-        }
-        let Some((file, open_offset, close_offset)) = file_span_offsets(sm, ext.full) else {
-            continue;
-        };
-        if !file_cache.is_owned(file) {
+        // SF-G1 (FR7): a namespace written inside a linkage specification or `export`
+        // block of this file under `--from` is no opening of its own: the block is one
+        // member of its enclosing opening, recorded with all its units at its span.
+        if under_from && in_linkage_block(ast, sm, ns_cache, d, file) {
             continue;
         }
         // W2: a nested namespace opening written wholly by a single macro invocation
@@ -176,12 +239,15 @@ pub(super) fn collect(
 
         // N2: check whether any enclosing lexical namespace under `--from` lies in a
         // different file (i.e. this file was `#include`d inside the root opening).
-        // A view outside `--from` (MF2) is context-dependent by construction.
+        // A view outside `--from` (MF2) is context-dependent by construction. SF-H2 (FR8):
+        // the walk goes through linkage specifications and `export` blocks under `--from`,
+        // as `written_in_from` does (`extern "C++" {` around the `#include`).
         let mut in_included_root = !under_from;
         let mut lex = ast.decls.lexical_ctx(d);
         for _ in 0..64 {
             let Some(parent) = lex else { break };
-            if ast.decls.get(parent).kind() != DeclKind::Namespace
+            let kind = ast.decls.get(parent).kind();
+            if !matches!(kind, DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export)
                 || !ns_cache.under_from(ast, parent)
             {
                 break;
@@ -196,6 +262,22 @@ pub(super) fn collect(
         }
 
         let is_inline = ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
+        // N3 (FR9, `09` §9.3 row 1): the opening's macro-written tokens (its name, its
+        // braces) are all spelled in owned files, as an owned `#define BEGIN_NS namespace
+        // legacy {` writes them.
+        let mut macro_tokens = 0u32;
+        let mut owned_macro = true;
+        for l in [ast.decls.get(d).loc(), ext.full.lo, ext.body.lo, ext.body.hi] {
+            if !l.is_macro() {
+                continue;
+            }
+            macro_tokens += 1;
+            let sp = sm.spelling_loc(l);
+            let owned =
+                sp.is_valid() && sm.offset_of(sp).is_some_and(|(f, _)| file_cache.is_owned(f));
+            owned_macro &= owned;
+        }
+        let owned_macro = owned_macro && macro_tokens > 0;
         let open_loc =
             if ext.full.lo.is_macro() { sm.expansion_loc(ext.full.lo) } else { ext.full.lo };
         let incl = sm.entry_bounds(open_loc).map_or(open_loc, |(lo, _)| lo);
@@ -211,6 +293,7 @@ pub(super) fn collect(
             file_path,
             ns_path,
             is_inline,
+            owned_macro,
             in_included_root,
             open_offset,
             body_lo,
@@ -244,7 +327,7 @@ pub(super) fn collect(
 
     // MF-F1: where the units of each foreign namespace are recorded (`(cand_idx, lo, hi)`,
     // the part of its text in its enclosing opening's inclusion), and the barriers it puts.
-    let foreign_set: HashSet<DeclId> = foreign.iter().copied().collect();
+    let foreign_set: HashSet<DeclId> = foreign.iter().map(|&(d, _)| d).collect();
     let mut foreign_home: HashMap<DeclId, (usize, u64, u64)> = HashMap::new();
     let mut cand_of_decl: HashMap<DeclId, usize> = HashMap::new();
     let mut foreign_barriers: Vec<(usize, u64, u64)> = Vec::new();
@@ -254,13 +337,12 @@ pub(super) fn collect(
                 cand_of_decl.insert(c.decl, i);
             }
         }
-        for &f in &foreign {
+        for &(f, full) in &foreign {
             let Some(ci) = enclosing_candidate(ast, f, &cand_of_decl) else { continue };
             let c = &candidates[ci];
             let incs: &[(u64, u64)] = pp_by_file.get(&c.file).map_or(&[], |p| p.incs.as_slice());
-            let ext = ast.decl_extents.get(f);
-            let lo = ext.and_then(|e| map_into_inclusion(sm, e.full.lo, c.incl, incs, false));
-            let hi = ext.and_then(|e| map_into_inclusion(sm, e.full.hi, c.incl, incs, true));
+            let lo = map_into_inclusion(sm, full.lo, c.incl, incs, false);
+            let hi = map_into_inclusion(sm, full.hi, c.incl, incs, true);
             let (lo, hi) = match (lo, hi) {
                 (Some(lo), Some(hi)) => {
                     let lo = lo.clamp(c.body_lo, c.body_hi);
@@ -271,7 +353,7 @@ pub(super) fn collect(
             let (lo, hi) = if lo < hi { (lo, hi) } else { (c.body_lo, c.body_hi) };
             foreign_barriers.push((ci, lo, hi));
             if lo < hi {
-                foreign_home.insert(f, (ci, lo, hi));
+                foreign_home.entry(f).or_insert((ci, lo, hi));
             }
         }
         // An opening inside a foreign namespace (`begin.h` = `namespace legacy {` around
@@ -335,9 +417,21 @@ pub(super) fn collect(
                         include_span_in_file(sm, file, body_lo, body_hi, file_incs, m_loc)
                     {
                         let mut sub_keys = Vec::new();
-                        collect_subtree_units(ast, sm, keys, file_cache, m, &mut sub_keys);
+                        let mut keyless = Vec::new();
+                        collect_subtree_units(
+                            ast,
+                            sm,
+                            keys,
+                            file_cache,
+                            m,
+                            &mut sub_keys,
+                            &mut keyless,
+                        );
                         for key in sub_keys {
                             st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                        }
+                        for (ent, why) in keyless {
+                            st.record_keyless(ast, (ilo, ihi), false, ent, why);
                         }
                     }
                     continue;
@@ -353,11 +447,24 @@ pub(super) fn collect(
                 {
                     st.member_spans.push((mlo, mhi));
                     let mut sub_keys = Vec::new();
-                    collect_subtree_units(ast, sm, keys, file_cache, m, &mut sub_keys);
+                    let mut keyless = Vec::new();
+                    collect_subtree_units(
+                        ast,
+                        sm,
+                        keys,
+                        file_cache,
+                        m,
+                        &mut sub_keys,
+                        &mut keyless,
+                    );
                     for key in sub_keys {
                         st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
                     }
-                    if m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro() {
+                    let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
+                    for (ent, why) in keyless {
+                        st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
+                    }
+                    if is_macro {
                         st.barriers_set.insert(MemberBarrier {
                             lo: mlo,
                             hi: mhi,
@@ -367,8 +474,56 @@ pub(super) fn collect(
                 }
                 continue;
             }
+            if matches!(mk, DeclKind::LinkageSpec | DeclKind::Export) {
+                // MF-G1: a block whose text spans inclusions is recorded at its home (3b).
+                if foreign_set.contains(&m) {
+                    continue;
+                }
+                // SF-G1 (FR7): a linkage specification or `export` block (braced or not)
+                // is one member: every unit in it, nested openings included, is recorded
+                // at the block's span, so the fold moves or keeps the block whole and no
+                // wrap lands inside its braces. A block in an `#include`d file is recorded
+                // at the directive's range (W1).
+                let Some(m_ext) = ast.decl_extents.get(m) else { continue };
+                let span = match file_span_offsets(sm, m_ext.full) {
+                    Some((mf, mlo, mhi)) if mf == file => {
+                        (body_lo <= mlo && mlo < mhi && mhi <= body_hi).then_some((mlo, mhi))
+                    }
+                    Some(_) => {
+                        include_span_in_file(sm, file, body_lo, body_hi, file_incs, m_ext.full.lo)
+                    }
+                    None => None,
+                };
+                let Some((mlo, mhi)) = span else { continue };
+                st.member_spans.push((mlo, mhi));
+                let mut sub_keys = Vec::new();
+                let mut keyless = Vec::new();
+                collect_subtree_units(ast, sm, keys, file_cache, m, &mut sub_keys, &mut keyless);
+                let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
+                for (ent, why) in keyless {
+                    st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
+                }
+                if sub_keys.is_empty() || is_macro {
+                    let kind = if is_macro {
+                        BarrierKind::MacroExpansion
+                    } else {
+                        BarrierKind::Unrecognised
+                    };
+                    st.barriers_set.insert(MemberBarrier { lo: mlo, hi: mhi, kind });
+                }
+                for key in sub_keys {
+                    st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                }
+                continue;
+            }
             for m_ext in ast.decl_extents.rows_of(m) {
                 let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
+                // MF-G1: a row whose text spans inclusions is recorded at its home (3b).
+                if spans_inclusions(sm, m_ext.full) || spans_inclusions(sm, m_ext.body) {
+                    continue;
+                }
+                // Any other row with no file range of its own is no text the fold could
+                // move or wrap; a unit left unrecorded by this fails the completeness check.
                 let Some((mf, mlo, mhi)) = file_span_offsets(sm, m_ext.full) else { continue };
                 if mf != file {
                     // W1: member declared in an `#include`d file -> record its unit at the
@@ -377,8 +532,11 @@ pub(super) fn collect(
                         include_span_in_file(sm, file, body_lo, body_hi, file_incs, m_ext.full.lo)
                     {
                         let unit_ent = namespace_scope_unit(ast, keys, m);
-                        if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) {
-                            st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                        match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                            Ok(key) => {
+                                st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                            }
+                            Err(why) => st.record_keyless(ast, (ilo, ihi), false, unit_ent, why),
                         }
                     }
                     continue;
@@ -391,22 +549,21 @@ pub(super) fn collect(
 
                 // MF1 / W4 / WA3 / MF-B: key each member by its enclosing namespace-scope unit.
                 let unit_ent = namespace_scope_unit(ast, keys, m);
-                if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) {
-                    st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
-                    if is_macro {
-                        st.barriers_set.insert(MemberBarrier {
-                            lo: mlo,
-                            hi: mhi,
-                            kind: BarrierKind::MacroExpansion,
-                        });
+                match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                    Ok(key) => {
+                        st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                        if mk == DeclKind::CXXRecord && unit_ent == m && !m_ext.body.lo.is_valid() {
+                            st.elaborated.push((mlo, mhi, key));
+                        }
+                        if is_macro {
+                            st.barriers_set.insert(MemberBarrier {
+                                lo: mlo,
+                                hi: mhi,
+                                kind: BarrierKind::MacroExpansion,
+                            });
+                        }
                     }
-                } else {
-                    let bkind = if is_macro {
-                        BarrierKind::MacroExpansion
-                    } else {
-                        BarrierKind::Unrecognised
-                    };
-                    st.barriers_set.insert(MemberBarrier { lo: mlo, hi: mhi, kind: bkind });
+                    Err(why) => st.record_keyless(ast, (mlo, mhi), is_macro, unit_ent, why),
                 }
             }
         }
@@ -449,27 +606,49 @@ pub(super) fn collect(
         ) {
             continue;
         }
-        // MF-F1: a unit inside a foreign namespace (before any opening inside it) is
-        // recorded at the foreign namespace's home span, never as a direct member at its
-        // own span. With no home (the root written by headers: `begin.h` =
-        // `namespace legacy {`, `end.h` = `}`) no opening of any file holds its text, so
-        // nothing could move it: an owned unit there fails the extract closed.
-        if !foreign_set.is_empty()
-            && let Some(f) = foreign_owner(ast, raw_d, &cand_of_decl, &foreign_set)
-        {
+        // MF-F1 / MF-G1: a unit inside a foreign declaration (before any opening inside
+        // it), or a foreign row itself, is recorded at the foreign declaration's home span,
+        // never as a direct member at its own span. With no home (the root written by
+        // headers: `begin.h` = `namespace legacy {`, `end.h` = `}`) no opening of any file
+        // holds its text, so nothing could move it: an owned unit there fails the extract
+        // closed.
+        let own_row_foreign = !foreign_set.is_empty()
+            && foreign_set.contains(&raw_d)
+            && (spans_inclusions(sm, ext.full) || spans_inclusions(sm, ext.body));
+        let owner = if own_row_foreign {
+            Some(raw_d)
+        } else if foreign_set.is_empty() {
+            None
+        } else {
+            foreign_owner(ast, raw_d, &cand_of_decl, &foreign_set)
+        };
+        if let Some(f) = owner {
             if !is_synthetic_or_invalid(ast, raw_d) {
                 let unit_ent = namespace_scope_unit(ast, keys, raw_d);
                 if ns_cache.under_from(ast, unit_ent) {
                     if let Some(&(ci, lo, hi)) = foreign_home.get(&f) {
-                        if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) {
-                            states[ci].members_set.insert(MemberUnit { lo, hi, key });
+                        match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                            Ok(key) => {
+                                states[ci].members_set.insert(MemberUnit { lo, hi, key });
+                            }
+                            Err(why) => {
+                                states[ci].record_keyless(ast, (lo, hi), false, unit_ent, why);
+                            }
                         }
                     } else if keys.owned(unit_ent) {
                         let name = slip_digest::display_name(ast, unit_ent);
+                        let what = match ast.decls.get(f).kind() {
+                            DeclKind::Namespace => "a namespace",
+                            DeclKind::LinkageSpec => "a linkage specification",
+                            DeclKind::Export => "an export block",
+                            _ => "a declaration",
+                        };
                         return Err(format!(
-                            "unit_unknown: owned unit {name} is written in a namespace opened by \
-                             one included file and closed by another, inside no opening of any \
-                             file; nothing could move its text (spec/migrate.md §4.3)"
+                            "unit_unknown: owned unit {name} is written in {what} whose text \
+                             is not within one inclusion of one file (its two ends, or its \
+                             name and its braces, are in different files), inside no opening \
+                             of any file; nothing could move its text (spec/migrate.md §2.2, \
+                             kind 3)"
                         ));
                     }
                 }
@@ -531,22 +710,18 @@ pub(super) fn collect(
                 if ns_cache.under_from(ast, unit_ent) {
                     let st = &mut states[cand_idx];
                     st.member_spans.push((mlo, mhi));
-                    if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) {
-                        st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
-                        if is_macro {
-                            st.barriers_set.insert(MemberBarrier {
-                                lo: mlo,
-                                hi: mhi,
-                                kind: BarrierKind::MacroExpansion,
-                            });
+                    match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                        Ok(key) => {
+                            st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                            if is_macro {
+                                st.barriers_set.insert(MemberBarrier {
+                                    lo: mlo,
+                                    hi: mhi,
+                                    kind: BarrierKind::MacroExpansion,
+                                });
+                            }
                         }
-                    } else {
-                        let bkind = if is_macro {
-                            BarrierKind::MacroExpansion
-                        } else {
-                            BarrierKind::Unrecognised
-                        };
-                        st.barriers_set.insert(MemberBarrier { lo: mlo, hi: mhi, kind: bkind });
+                        Err(why) => st.record_keyless(ast, (mlo, mhi), is_macro, unit_ent, why),
                     }
                 }
             }
@@ -555,11 +730,62 @@ pub(super) fn collect(
         // 2. Explicit instantiation written inside a file `#include`d at member level (W1 + WA1).
         if is_explicit_inst && !inc_targets.is_empty() {
             let unit_ent = namespace_scope_unit(ast, keys, raw_d);
-            if ns_cache.under_from(ast, unit_ent)
-                && let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent)
-            {
-                for &(cand_idx, ilo, ihi) in inc_targets.iter() {
-                    states[cand_idx].members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+            if ns_cache.under_from(ast, unit_ent) {
+                match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                    Ok(key) => {
+                        for &(cand_idx, ilo, ihi) in inc_targets.iter() {
+                            states[cand_idx].members_set.insert(MemberUnit {
+                                lo: ilo,
+                                hi: ihi,
+                                key,
+                            });
+                        }
+                    }
+                    Err(why) => {
+                        for &(cand_idx, ilo, ihi) in inc_targets.iter() {
+                            states[cand_idx].record_keyless(
+                                ast,
+                                (ilo, ihi),
+                                false,
+                                unit_ent,
+                                why.clone(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MF-I2 (FR9): a class first declared by an elaborated-type-specifier inside another
+    // member's declaration (`struct C { struct F *p; };`, `int use(struct F *p);`, a return
+    // type, a template argument, a base specifier, an initializer) is a member of the
+    // namespace whose text is part of that member: no wrap may land inside it, and it cannot
+    // be requalified (`struct ::acme::F *` declares nothing). It is recorded at the
+    // enclosing member's span and tied to every unit there, as a friend-first declaration
+    // is to its class (WB4): the two have one disposition in every observer.
+    for (ci, st) in states.iter_mut().enumerate() {
+        if st.elaborated.is_empty() {
+            continue;
+        }
+        let outer =
+            merge_non_contained_spans(st.members_set.iter().map(|m| (m.lo, m.hi)).collect());
+        let mut at: BTreeMap<(u64, u64), Vec<Digest>> = BTreeMap::new();
+        for m in &st.members_set {
+            at.entry((m.lo, m.hi)).or_default().push(m.key);
+        }
+        for &(lo, hi, key) in &std::mem::take(&mut st.elaborated) {
+            let idx = outer.partition_point(|&(olo, _)| olo <= lo);
+            let Some(&(olo, ohi)) = idx.checked_sub(1).map(|i| &outer[i]) else { continue };
+            if hi > ohi || (olo, ohi) == (lo, hi) {
+                continue;
+            }
+            st.members_set.remove(&MemberUnit { lo, hi, key });
+            st.members_set.insert(MemberUnit { lo: olo, hi: ohi, key });
+            for &k in at.get(&(olo, ohi)).map_or(&[][..], Vec::as_slice) {
+                if k != key {
+                    ties.by_class.entry(k).or_default().insert(key);
+                    ties.links.insert((key, k, candidates[ci].file_path.clone()));
                 }
             }
         }
@@ -579,6 +805,7 @@ pub(super) fn collect(
             by_file.entry(cand.file_path).or_default().entry(key).or_insert(NamespaceOpening {
                 namespace_path: cand.ns_path,
                 is_inline: cand.is_inline,
+                owned_macro: cand.owned_macro,
                 open_offset: cand.open_offset,
                 body_lo,
                 body_hi,
@@ -587,20 +814,51 @@ pub(super) fn collect(
                 barriers: Vec::new(),
                 has_skipped_group: false,
                 in_included_root: cand.in_included_root,
+                unkeyed: Vec::new(),
             });
             continue;
         }
-        // WB4: an entity first declared by a friend declaration in class `C` is written
-        // by `C`'s text: record it as a member at each of `C`'s spans.
-        if !ties.by_class.is_empty() {
-            let extra: Vec<MemberUnit> = st
-                .members_set
-                .iter()
-                .filter_map(|m| ties.by_class.get(&m.key).map(|fs| (m.lo, m.hi, fs)))
-                .flat_map(|(lo, hi, fs)| fs.iter().map(move |&key| MemberUnit { lo, hi, key }))
-                .collect();
-            st.members_set.extend(extra);
+        // FR10: friends first declared by a class are written by its text. A keyless
+        // class's keyed friends are recorded at its spans (its `unkeyed` entry pins the
+        // block, so they stay with it), and a keyed class's keyless friends are `unkeyed`
+        // entries at its spans.
+        if !ties.by_keyless_class.is_empty() {
+            for &(lo, hi, ent) in &st.keyless_ents {
+                for &key in ties.by_keyless_class.get(&ent).into_iter().flatten() {
+                    st.members_set.insert(MemberUnit { lo, hi, key });
+                }
+            }
         }
+        // WB4: an entity first declared by a friend declaration in class `C` is written
+        // by `C`'s text: record it as a member at each of `C`'s spans. SF-I1 (FR9): to a
+        // fixed point, so a tie of a tied entity (a hidden friend's block-scope
+        // declaration: `C` writes `f`, `f` writes `x`) is recorded at `C`'s spans too.
+        if !ties.by_class.is_empty() {
+            expand_ties(&mut st.members_set, &ties.by_class);
+        }
+        if !ties.unkeyed_by_class.is_empty() {
+            for m in &st.members_set {
+                for (name, cause) in ties.unkeyed_by_class.get(&m.key).into_iter().flatten() {
+                    st.barriers_set.insert(MemberBarrier {
+                        lo: m.lo,
+                        hi: m.hi,
+                        kind: BarrierKind::Unrecognised,
+                    });
+                    if m.lo < m.hi {
+                        st.unkeyed_set.insert(UnkeyedUnit {
+                            lo: m.lo,
+                            hi: m.hi,
+                            name: name.clone(),
+                            cause: cause.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        // MF-I2 (FR9): two member spans of one opening that overlap without being equal
+        // mean one unit's text lies inside another's: a wrap at the inner span would land
+        // inside the outer declaration. Fail closed.
+        check_member_spans(&st.members_set, &cand.file_path, &cand.ns_path)?;
 
         // Collapse member spans into sorted non-contained intervals for O(log M) containment tests.
         let merged_members = merge_non_contained_spans(st.member_spans);
@@ -671,6 +929,7 @@ pub(super) fn collect(
                 v.insert(NamespaceOpening {
                     namespace_path: cand.ns_path,
                     is_inline: cand.is_inline,
+                    owned_macro: cand.owned_macro,
                     open_offset: cand.open_offset,
                     body_lo,
                     body_hi,
@@ -679,6 +938,7 @@ pub(super) fn collect(
                     barriers: st.barriers_set.into_iter().collect(),
                     has_skipped_group,
                     in_included_root: cand.in_included_root,
+                    unkeyed: st.unkeyed_set.into_iter().collect(),
                 });
             }
             std::collections::btree_map::Entry::Occupied(mut o) => {
@@ -689,22 +949,45 @@ pub(super) fn collect(
                     std::mem::take(&mut op.barriers).into_iter().chain(st.barriers_set).collect();
                 op.members = members.into_iter().collect();
                 op.barriers = barriers.into_iter().collect();
+                let unkeyed: BTreeSet<UnkeyedUnit> =
+                    std::mem::take(&mut op.unkeyed).into_iter().chain(st.unkeyed_set).collect();
+                op.unkeyed = unkeyed.into_iter().collect();
                 op.has_skipped_group |= has_skipped_group;
+                op.owned_macro &= cand.owned_macro;
             }
         }
     }
 
-    // WB4: friend-first entities of a class written outside every opening are outside too.
+    // WB4: friend-first entities of a class written outside every opening are outside too
+    // (SF-I1, FR9: to a fixed point).
     if !ties.by_class.is_empty() {
         for keys_here in outside_by_file.values_mut() {
-            let extra: Vec<Digest> = keys_here
-                .iter()
-                .filter_map(|k| ties.by_class.get(k))
-                .flat_map(|fs| fs.iter().copied())
-                .collect();
-            keys_here.extend(extra);
+            let mut work: Vec<Digest> = keys_here.iter().copied().collect();
+            while let Some(k) = work.pop() {
+                for &t in ties.by_class.get(&k).into_iter().flatten() {
+                    if keys_here.insert(t) {
+                        work.push(t);
+                    }
+                }
+            }
         }
     }
+
+    // SF-G2 (FR7): the completeness check. Every unit under `--from` declared by a
+    // declaration written in an owned file is recorded in this translation unit, as a
+    // member of some opening or in `outside`; otherwise nothing tells the fold where its
+    // text is, and a mover would be requalified with its text left behind (or a stayer
+    // moved with its opening). Fail closed (`spec/migrate.md` §2.2, kind 3).
+    let mut recorded: HashSet<Digest> = HashSet::new();
+    for views in by_file.values() {
+        for op in views.values() {
+            recorded.extend(op.members.iter().map(|m| m.key));
+        }
+    }
+    for keys_here in outside_by_file.values() {
+        recorded.extend(keys_here.iter().copied());
+    }
+    check_complete(ast, sm, keys, ns_cache, file_cache, &recorded)?;
 
     let mut out = BTreeMap::new();
     let files: BTreeSet<Vec<u8>> = by_file.keys().chain(outside_by_file.keys()).cloned().collect();
@@ -739,23 +1022,108 @@ fn written_outside_from(ast: &Ast, ns_cache: &mut NsCache<'_>, d: DeclId) -> boo
     false
 }
 
-/// True iff some enclosing lexical namespace of namespace `d` lies in another file than
-/// `d` (the file was `#include`d inside a namespace of an includer; MF2).
-fn enclosing_namespace_in_other_file(ast: &Ast, sm: &SourceManager, d: DeclId) -> bool {
-    let Some((file, _)) = loc_offset(sm, ast.decls.get(d).loc()) else { return false };
-    let mut cur = ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx());
+/// SF-G2 (FR7): every entity under `--from` that is its own namespace-scope unit
+/// (`namespace_scope_unit(d) == keys.entity(d)`) and has a declaration written in an owned
+/// file has its unit key in `recorded` (this translation unit's members and `outside`), or
+/// the extract fails closed with `unit_unknown` naming it and the file.
+fn check_complete(
+    ast: &Ast,
+    sm: &SourceManager,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    recorded: &HashSet<Digest>,
+) -> Result<(), String> {
+    let mut checked: HashSet<DeclId> = HashSet::new();
+    for (d, ext) in ast.decl_extents.iter() {
+        if !ext.full.lo.is_valid() {
+            continue;
+        }
+        if matches!(
+            ast.decls.get(d).kind(),
+            DeclKind::Namespace
+                | DeclKind::LinkageSpec
+                | DeclKind::Export
+                | DeclKind::Field
+                | DeclKind::ParmVar
+                | DeclKind::TemplateTypeParm
+                | DeclKind::NonTypeTemplateParm
+                | DeclKind::TemplateTemplateParm
+                | DeclKind::AccessSpec
+                | DeclKind::StaticAssert
+                | DeclKind::EnumConstant
+                | DeclKind::UsingDirective
+        ) || is_synthetic_or_invalid(ast, d)
+            || matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _)))
+            || !ns_cache.under_from(ast, d)
+        {
+            continue;
+        }
+        let Some((path, class)) = file_cache.loc_file(sm, ext.full.lo) else { continue };
+        if class != FileClass::Owned {
+            continue;
+        }
+        let e = keys.entity(d);
+        if !checked.insert(e) || namespace_scope_unit(ast, keys, d) != e {
+            continue;
+        }
+        let Some(key) = unit_key(ast, sm, keys, file_cache, e) else { continue };
+        if !recorded.contains(&key) {
+            let name = slip_digest::display_name(ast, e);
+            return Err(format!(
+                "unit_unknown: unit {name} under --from is declared in owned file {} but is \
+                 recorded as no member of any opening and not as outside one; its text \
+                 could not be moved or kept (spec/migrate.md §2.2, kind 3)",
+                String::from_utf8_lossy(&path)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// True iff `d` is written at namespace scope under `--from`: its lexical scope, through
+/// linkage specifications and `export` blocks, is a namespace under `--from` (MF-G1).
+fn written_in_from(ast: &Ast, ns_cache: &mut NsCache<'_>, d: DeclId) -> bool {
+    let mut cur = lexical_parent(ast, d);
+    for _ in 0..64 {
+        let Some(c) = cur else { return false };
+        match ast.decls.get(c).kind() {
+            DeclKind::Namespace => return ns_cache.under_from(ast, c),
+            DeclKind::LinkageSpec | DeclKind::Export => cur = lexical_parent(ast, c),
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// True iff namespace `d` (in `file`) is written inside a linkage specification or
+/// `export` block under `--from` whose text is in `file` (SF-G1): that block, not `d`, is
+/// the member of the enclosing opening.
+fn in_linkage_block(
+    ast: &Ast,
+    sm: &SourceManager,
+    ns_cache: &mut NsCache<'_>,
+    d: DeclId,
+    file: FileId,
+) -> bool {
+    let mut cur = lexical_parent(ast, d);
     for _ in 0..256 {
         let Some(c) = cur else { return false };
         match ast.decls.get(c).kind() {
             DeclKind::TranslationUnit => return false,
-            DeclKind::Namespace => {
-                if loc_offset(sm, ast.decls.get(c).loc()).is_some_and(|(f, _)| f != file) {
-                    return true;
-                }
+            DeclKind::LinkageSpec | DeclKind::Export
+                if ns_cache.under_from(ast, c)
+                    && ast
+                        .decl_extents
+                        .get(c)
+                        .and_then(|e| file_span_offsets(sm, e.full))
+                        .is_some_and(|(f, _, _)| f == file) =>
+            {
+                return true;
             }
             _ => {}
         }
-        cur = ast.decls.lexical_ctx(c).or_else(|| ast.decls.get(c).ctx());
+        cur = lexical_parent(ast, c);
     }
     false
 }
@@ -972,6 +1340,61 @@ fn merge_non_contained_spans(mut spans: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     out
 }
 
+/// SF-I1 (FR9): records every entity tied to a unit of `members` (`by_class`, WB4 and
+/// MF-H1) at that unit's spans, to a fixed point: a tied entity's own ties are recorded
+/// there as well. `O((M + T) log M)` for `M` members and `T` added rows.
+fn expand_ties(members: &mut BTreeSet<MemberUnit>, by_class: &HashMap<Digest, BTreeSet<Digest>>) {
+    let mut work: Vec<MemberUnit> =
+        members.iter().filter(|m| by_class.contains_key(&m.key)).cloned().collect();
+    while let Some(m) = work.pop() {
+        for &key in by_class.get(&m.key).into_iter().flatten() {
+            let row = MemberUnit { lo: m.lo, hi: m.hi, key };
+            if members.insert(row.clone()) && by_class.contains_key(&key) {
+                work.push(row);
+            }
+        }
+    }
+}
+
+/// MF-I2 (FR9): fails the extract closed when two member spans of one opening overlap
+/// without being equal (one unit recorded inside another's text, or two that cross).
+/// `O(M)` over `members`, which is ordered by `(lo, hi, key)`.
+fn check_member_spans(
+    members: &BTreeSet<MemberUnit>,
+    file: &[u8],
+    ns_path: &[Vec<u8>],
+) -> Result<(), String> {
+    let mut last: Option<(u64, u64)> = None;
+    let mut reach: Option<(u64, u64)> = None;
+    for m in members {
+        let span = (m.lo, m.hi);
+        if last == Some(span) {
+            continue;
+        }
+        if let Some((rlo, rhi)) = reach
+            && m.lo < rhi
+        {
+            let path: Vec<String> =
+                ns_path.iter().map(|c| String::from_utf8_lossy(c).into_owned()).collect();
+            return Err(format!(
+                "unit_unknown: overlapping_members: in {} (namespace {}), the member spans \
+                 {rlo}..{rhi} and {}..{} overlap without being equal: one unit's text lies \
+                 inside another declaration, where no wrap may land (`spec/migrate.md` §2.2, \
+                 kind 3)",
+                String::from_utf8_lossy(file),
+                path.join("::"),
+                m.lo,
+                m.hi
+            ));
+        }
+        if reach.is_none_or(|(_, rhi)| m.hi > rhi) {
+            reach = Some(span);
+        }
+        last = Some(span);
+    }
+    Ok(())
+}
+
 /// O(log M) test for whether `(lo, hi)` lies strictly inside some span
 /// `(mlo, mhi)` (`mlo < lo && hi < mhi`) in a list built by
 /// [`merge_non_contained_spans`].
@@ -1142,7 +1565,8 @@ fn include_span_in_file(
 }
 
 /// Recursively collects the namespace-scope unit keys of all declarations inside
-/// namespace (or transparent linkage-spec) `container` (W1 & W2 & MF-B).
+/// namespace (or transparent linkage-spec) `container` (W1 & W2 & MF-B), and (FR10) the
+/// units with no key there, with why ([`unit_key_why`]), into `keyless`.
 fn collect_subtree_units(
     ast: &Ast,
     sm: &SourceManager,
@@ -1150,6 +1574,7 @@ fn collect_subtree_units(
     file_cache: &mut FileCache<'_>,
     container: DeclId,
     out: &mut Vec<Digest>,
+    keyless: &mut Vec<(DeclId, Option<String>)>,
 ) {
     let mut stack = vec![container];
     while let Some(cur) = stack.pop() {
@@ -1163,8 +1588,9 @@ fn collect_subtree_units(
                 }
                 _ => {
                     let unit_ent = namespace_scope_unit(ast, keys, m);
-                    if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) {
-                        out.push(key);
+                    match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                        Ok(key) => out.push(key),
+                        Err(why) => keyless.push((unit_ent, why)),
                     }
                 }
             }
@@ -1210,4 +1636,46 @@ fn file_span_offsets_allow_empty(sm: &SourceManager, span: Span) -> Option<(File
     let (f1, lo) = loc_offset(sm, span.lo)?;
     let (f2, hi) = loc_offset(sm, span.hi)?;
     (f1 == f2 && lo <= hi).then_some((f1, lo, hi))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use slip_model::Digest;
+    use slip_model::migrate::MemberUnit;
+
+    use super::check_member_spans;
+
+    fn set(spans: &[(u64, u64, u8)]) -> BTreeSet<MemberUnit> {
+        spans.iter().map(|&(lo, hi, k)| MemberUnit { lo, hi, key: Digest([k; 32]) }).collect()
+    }
+
+    /// MF-I2 (FR9): the guard behind the elaborated-type-specifier fix. Equal spans (one
+    /// declaration of several units, a tie recorded at its writer's span) and disjoint
+    /// or abutting spans pass; a span inside another, or two crossing, fail closed with
+    /// the cause named.
+    #[test]
+    fn member_spans_overlapping_without_being_equal_fail_closed() {
+        let ns = [b"legacy".to_vec()];
+        for ok in [
+            vec![(0, 10, 1), (0, 10, 2), (10, 20, 3)],
+            vec![(0, 10, 1), (11, 12, 2), (11, 12, 3), (30, 40, 4)],
+            vec![],
+        ] {
+            assert!(check_member_spans(&set(&ok), b"/x.h", &ns).is_ok(), "{ok:?}");
+        }
+        for bad in [
+            vec![(0, 10, 1), (5, 8, 2)],
+            vec![(0, 10, 1), (0, 10, 2), (5, 12, 3)],
+            vec![(0, 10, 1), (2, 4, 2), (12, 14, 3)],
+            vec![(0, 10, 1), (0, 4, 2)],
+        ] {
+            let e = check_member_spans(&set(&bad), b"/x.h", &ns).unwrap_err();
+            assert!(
+                e.starts_with("unit_unknown: overlapping_members: in /x.h (namespace legacy), the member spans "),
+                "{bad:?}: {e}"
+            );
+        }
+    }
 }

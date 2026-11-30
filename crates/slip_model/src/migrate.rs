@@ -695,6 +695,19 @@ pub struct OwnershipEntry {
     pub kind: KeyKind,
     /// `true` iff this declaration makes the entity a dependency entity (S1).
     pub dependency: bool,
+    /// `true` iff the entity is its own namespace-scope unit (`09` §2); `false` for a
+    /// class member the digest lists (a member specialisation such as
+    /// `template <> template <> int S<int>::mt<int>(int)`), whose unit is its class
+    /// (WP-175 fix round 7, SF-G2). Encoded as bit 1 of the flags byte, set when
+    /// `false`, so a blob written before the bit reads every entry as a unit.
+    pub is_unit: bool,
+    /// The fold key of the namespace-scope unit whose text writes the entity, for an
+    /// entry that is no unit of its own (`is_unit == false`) when the extractor knows it
+    /// (an anonymous union's member: the union's; a member specialisation: its class's).
+    /// Policy resolution maps an entry naming such an entity to this unit (WP-175 fix
+    /// round 9, SF-I2). Encoded after the flags byte, which sets bit 2 when present; a
+    /// blob written before the field has none. `None` when `is_unit`.
+    pub unit: Option<Digest>,
     /// Qualified display name (for policy resolution and diagnostics).
     pub name: String,
     /// Enclosing namespace path (or own path for a namespace), for `stay-namespace`.
@@ -721,6 +734,9 @@ fn validate_ownership_list(
         if e.name.is_empty() {
             return Err("OwnershipEntry has an empty name");
         }
+        if e.is_unit && e.unit.is_some() {
+            return Err("OwnershipEntry names a unit for an entity that is one");
+        }
         if e.namespace_path.iter().any(|c| c.is_empty() || c.contains(&0)) {
             return Err("OwnershipEntry has an invalid namespace_path component");
         }
@@ -736,7 +752,14 @@ fn encode_ownership_list(e: &mut Encoder, list: &[OwnershipEntry]) {
     for ent in list {
         e.digest(&ent.key);
         ent.kind.encode(e);
-        e.u8(u8::from(ent.dependency)).str(&ent.name).count(ent.namespace_path.len());
+        let flags = u8::from(ent.dependency)
+            | (u8::from(!ent.is_unit) << 1)
+            | (u8::from(ent.unit.is_some()) << 2);
+        e.u8(flags);
+        if let Some(unit) = &ent.unit {
+            e.digest(unit);
+        }
+        e.str(&ent.name).count(ent.namespace_path.len());
         for comp in &ent.namespace_path {
             e.bytes(comp);
         }
@@ -754,11 +777,16 @@ fn decode_ownership_list(
         let key = d.digest()?;
         let kind = KeyKind::decode(d)?;
         let dep_at = d.offset();
-        let dependency = match d.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err(malformed(dep_at, "boolean byte is not 0 or 1")),
-        };
+        let flags = d.u8()?;
+        if flags > 7 {
+            return Err(malformed(dep_at, "OwnershipEntry flags byte has a bit above 2 set"));
+        }
+        let dependency = flags & 1 != 0;
+        let is_unit = flags & 2 == 0;
+        if is_unit && flags & 4 != 0 {
+            return Err(malformed(dep_at, "OwnershipEntry names a unit for an entity that is one"));
+        }
+        let unit = if flags & 4 != 0 { Some(d.digest()?) } else { None };
         let name_at = d.offset();
         let name = d.str()?.to_owned();
         if name.is_empty() {
@@ -780,7 +808,7 @@ fn decode_ownership_list(
         if i > 0 && list[i - 1].key >= key {
             return Err(malformed(entry_at, not_sorted_msg));
         }
-        list.push(OwnershipEntry { key, kind, dependency, name, namespace_path });
+        list.push(OwnershipEntry { key, kind, dependency, is_unit, unit, name, namespace_path });
     }
     Ok(list)
 }
@@ -1071,13 +1099,40 @@ pub struct MemberBarrier {
     pub kind: BarrierKind,
 }
 
+/// A unit under `--from` written at member level in an opening that has no unit key
+/// (`slip_digest::query::NoKey::Indeterminate`, or a TU-local unit whose declaration is in
+/// no file; WP-175 fix round 10): nothing can requalify or track its uses, so it must not
+/// move. The fold pins the root opening that holds it (`refuse(unkeyed_unit)`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnkeyedUnit {
+    /// The member span its text is recorded at (its own, an `#include` directive's, a
+    /// linkage block's, a macro invocation's, a foreign home's): `body_lo <= lo < hi <= body_hi`.
+    pub lo: u64,
+    pub hi: u64,
+    /// The unit's qualified display name (not empty).
+    pub name: String,
+    /// Why it has no key (the digest's cause), for the plan.
+    pub cause: String,
+}
+
 /// One namespace opening under `--from` observed in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one opening, each its own wire bit"
+)]
 pub struct NamespaceOpening {
     /// Full namespace path opened (e.g. `["legacy"]` or `["legacy", "detail"]`).
     pub namespace_path: Vec<Vec<u8>>,
     /// Whether this opening has the `inline` keyword.
     pub is_inline: bool,
+    /// Whether some of the opening's tokens (its name, its braces) are written by a macro,
+    /// and every such token is spelled in an owned file: an owned
+    /// `#define BEGIN_NS namespace legacy {` (`09` §9.3 row 1), whose block is renamed
+    /// through the macro body's vote, so macro-written braces refuse nothing on their own
+    /// (WP-175 fix round 9, N3). Encoded as bit 1 of the `is_inline` byte, so a blob
+    /// written before the bit reads `false`, the refusing reading.
+    pub owned_macro: bool,
     /// File byte offset of the start of the opening (`namespace` / `inline`).
     pub open_offset: u64,
     /// File byte offset immediately after `{`.
@@ -1095,6 +1150,9 @@ pub struct NamespaceOpening {
     /// True when this opening's enclosing root opening under `--from` lies in an
     /// includer file rather than this file (`09` §5.3 `include_split`, N2).
     pub in_included_root: bool,
+    /// Units with no unit key written at member level, strictly ascending (WP-175 fix
+    /// round 10). Each span also carries an `unrecognised` barrier.
+    pub unkeyed: Vec<UnkeyedUnit>,
 }
 
 /// Built-in fact kind 3 (`FACT_KIND_MEMBERS`): namespace openings and members.
@@ -1163,6 +1221,17 @@ impl MembersFact {
                     return Err("NamespaceOpening barriers are not strictly ascending");
                 }
             }
+            for (j, u) in op.unkeyed.iter().enumerate() {
+                if !(op.body_lo <= u.lo && u.lo < u.hi && u.hi <= op.body_hi) {
+                    return Err("UnkeyedUnit range is empty or outside opening body");
+                }
+                if u.name.is_empty() {
+                    return Err("UnkeyedUnit has an empty name");
+                }
+                if j > 0 && op.unkeyed[j - 1] >= *u {
+                    return Err("NamespaceOpening unkeyed units are not strictly ascending");
+                }
+            }
         }
         Ok(())
     }
@@ -1177,7 +1246,7 @@ impl MembersFact {
             for comp in &op.namespace_path {
                 e.bytes(comp);
             }
-            e.u8(u8::from(op.is_inline))
+            e.u8(u8::from(op.is_inline) | (u8::from(op.owned_macro) << 1))
                 .uv(op.open_offset)
                 .uv(op.body_lo)
                 .uv(op.body_hi)
@@ -1191,6 +1260,10 @@ impl MembersFact {
                 e.uv(b.lo).uv(b.hi).uv(b.kind.code());
             }
             e.u8(u8::from(op.has_skipped_group)).u8(u8::from(op.in_included_root));
+            e.count(op.unkeyed.len());
+            for u in &op.unkeyed {
+                e.uv(u.lo).uv(u.hi).str(&u.name).str(&u.cause);
+            }
         }
         e.count(self.outside.len());
         for k in &self.outside {
@@ -1228,11 +1301,12 @@ impl MembersFact {
                 namespace_path.push(comp);
             }
             let inl_at = d.offset();
-            let is_inline = match d.u8()? {
-                0 => false,
-                1 => true,
-                _ => return Err(malformed(inl_at, "boolean byte is not 0 or 1")),
-            };
+            let opening_flags = d.u8()?;
+            if opening_flags > 3 {
+                return Err(malformed(inl_at, "NamespaceOpening flags byte has a bit above 1 set"));
+            }
+            let is_inline = opening_flags & 1 != 0;
+            let owned_macro = opening_flags & 2 != 0;
             let open_offset = d.uv()?;
             let body_lo = d.uv()?;
             let body_hi = d.uv()?;
@@ -1295,9 +1369,36 @@ impl MembersFact {
                 1 => true,
                 _ => return Err(malformed(inc_root_at, "boolean byte is not 0 or 1")),
             };
+            let un = d.count()?;
+            let mut unkeyed: Vec<UnkeyedUnit> = Vec::with_capacity(un.min(64));
+            for j in 0..un {
+                let u_at = d.offset();
+                let lo = d.uv()?;
+                let hi = d.uv()?;
+                let name = d.str()?.to_owned();
+                let cause = d.str()?.to_owned();
+                if !(body_lo <= lo && lo < hi && hi <= body_hi) {
+                    return Err(malformed(
+                        u_at,
+                        "UnkeyedUnit range is empty or outside opening body",
+                    ));
+                }
+                if name.is_empty() {
+                    return Err(malformed(u_at, "UnkeyedUnit has an empty name"));
+                }
+                let u = UnkeyedUnit { lo, hi, name, cause };
+                if j > 0 && unkeyed[j - 1] >= u {
+                    return Err(malformed(
+                        u_at,
+                        "NamespaceOpening unkeyed units are not strictly ascending",
+                    ));
+                }
+                unkeyed.push(u);
+            }
             let op = NamespaceOpening {
                 namespace_path,
                 is_inline,
+                owned_macro,
                 open_offset,
                 body_lo,
                 body_hi,
@@ -1306,6 +1407,7 @@ impl MembersFact {
                 barriers,
                 has_skipped_group,
                 in_included_root,
+                unkeyed,
             };
             if i > 0 && opening_order(&openings[i - 1]) >= opening_order(&op) {
                 return Err(malformed(
@@ -2136,6 +2238,10 @@ pub enum BlockRefusalKind {
     /// Block braces/header or a mixed macro-expanded member/opening come from a
     /// macro body (`09` §5.3 `macro_body`).
     MacroBody = 2,
+    /// The root opening holds a unit under `from` with no unit key (an [`UnkeyedUnit`]):
+    /// its uses cannot be requalified, so the root keeps its name and its movers are
+    /// pinned (WP-175 fix round 10).
+    UnkeyedUnit = 3,
 }
 
 impl BlockRefusalKind {
@@ -2147,6 +2253,7 @@ impl BlockRefusalKind {
         match code {
             1 => Some(BlockRefusalKind::IncludeSplit),
             2 => Some(BlockRefusalKind::MacroBody),
+            3 => Some(BlockRefusalKind::UnkeyedUnit),
             _ => None,
         }
     }
@@ -2155,6 +2262,7 @@ impl BlockRefusalKind {
         match self {
             BlockRefusalKind::IncludeSplit => "include_split",
             BlockRefusalKind::MacroBody => "macro_body",
+            BlockRefusalKind::UnkeyedUnit => "unkeyed_unit",
         }
     }
 }

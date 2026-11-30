@@ -20,9 +20,10 @@ use slip_model::migrate::{
     FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart,
     LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, OwnershipFact, PinsPart,
     Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart, StayEntry, StayReason,
-    StaySetPart, StayerRun, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key,
-    consult_pin_key, consult_resident_key, consult_resident_local_key, consult_root_ext_key,
-    consult_stay_key, local_unit_key, normalise_signature, parse_namespace_path,
+    StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
+    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
+    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
+    parse_namespace_path,
 };
 use slip_model::{Phase, Shard, Status};
 
@@ -84,6 +85,12 @@ pub struct EntityInfo {
     pub ever_dependency: bool,
     /// True if any observer/file saw this entity as owned.
     pub ever_owned: bool,
+    /// True if any observer/file saw this entity as its own namespace-scope unit
+    /// (`OwnershipEntry::is_unit`; WP-175 fix round 7, SF-G2).
+    pub ever_unit: bool,
+    /// SF-I2 (WP-175 FR9): the units whose text writes the entity, as the observers that
+    /// saw it as no unit of its own recorded them (`OwnershipEntry::unit`).
+    pub units: BTreeSet<Digest>,
 }
 
 /// Read-only view of fold state passed to each [`FoldRule`] during the
@@ -227,8 +234,9 @@ pub enum FoldError {
     MoverUnknown { key: Digest, name: Option<String> },
     /// A file read from [`FileSource`] failed or was absent for a mixed block.
     FileRead { file: Vec<u8>, detail: String },
-    /// After the fixed point, a tie link (a friend-first tie of `09` §7 U4, or any S7
-    /// link: the fold cannot tell them apart) has one end staying and the other moving
+    /// After the fixed point, a tie link (a friend-first tie of `09` §7 U4, a block-scope
+    /// declaration's tie of `spec/migrate.md` §2.2 (WP-175 FR8), or any S7 link: the fold
+    /// cannot tell them apart) has one end staying and the other moving
     /// (`friend_first_declaration`, `spec/migrate.md` §4.3). Unreachable by S7's iff; the
     /// fail-closed guard of a fold that would not hold it.
     FriendFirstDeclaration { dependent: Digest, primary: Digest },
@@ -295,7 +303,7 @@ impl fmt::Display for FoldError {
             }
             FoldError::FriendFirstDeclaration { dependent, primary } => write!(
                 f,
-                "fold: friend_first_declaration: tie {dependent} -> {primary} has one end staying and one moving"
+                "fold: friend_first_declaration: tie {dependent} -> {primary} (a friend-first or block-scope declaration, or an S7 link) has one end staying and one moving"
             ),
         }
     }
@@ -324,6 +332,14 @@ pub struct FoldOutput {
     pub total_blob_refs: u64,
     /// Number of fixed-point iterations executed.
     pub fixed_point_steps: u64,
+    /// What the fold did that the plan should say, in policy order: a policy entry naming
+    /// an entity that is no unit of its own applies to its unit (SF-I2, WP-175 FR9); then,
+    /// in file and offset order, each root block kept under its old name for a unit with
+    /// no unit key (`refuse(unkeyed_unit)`, WP-175 FR10), one note per such unit.
+    pub notes: Vec<String>,
+    /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
+    /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
+    pub unkeyed_blocks: u64,
 }
 
 // ---------------------------------------------------------------------------
@@ -335,7 +351,12 @@ struct BlockAcc {
     close_offset: u64,
     members: BTreeSet<MemberUnit>,
     barriers: BTreeSet<MemberBarrier>,
+    /// FR10: units with no unit key written at member level, across observers.
+    unkeyed: BTreeSet<UnkeyedUnit>,
     has_skipped_group: bool,
+    /// N3 (WP-175 FR9): every reading saw the opening's macro-written tokens spelled in
+    /// owned files (`NamespaceOpening::owned_macro`).
+    owned_macro: bool,
     /// Distinct `(namespace_path, in_included_root)` views observed across all blobs (WA2).
     views: BTreeSet<(Vec<Vec<u8>>, bool)>,
     /// SF-F1 (FR6): readings disagree on the bounds of the opening at this offset (a
@@ -617,6 +638,8 @@ fn fold_from_summary(
                             .and_modify(|cur| {
                                 cur.ever_dependency |= ent.dependency;
                                 cur.ever_owned |= !ent.dependency;
+                                cur.ever_unit |= ent.is_unit;
+                                cur.units.extend(ent.unit);
                                 if ent.name < cur.name {
                                     cur.name.clone_from(&ent.name);
                                 }
@@ -631,6 +654,8 @@ fn fold_from_summary(
                                 namespace_path: ent.namespace_path,
                                 ever_dependency: ent.dependency,
                                 ever_owned: !ent.dependency,
+                                ever_unit: ent.is_unit,
+                                units: ent.unit.into_iter().collect(),
                             });
                     }
                     // MF-B: internal-linkage units are keyed by `(raw_key, blob.file)`.
@@ -643,6 +668,8 @@ fn fold_from_summary(
                             .and_modify(|cur| {
                                 cur.ever_dependency |= ent.dependency;
                                 cur.ever_owned |= !ent.dependency;
+                                cur.ever_unit |= ent.is_unit;
+                                cur.units.extend(ent.unit);
                                 if ent.name < cur.name {
                                     cur.name.clone_from(&ent.name);
                                 }
@@ -657,6 +684,8 @@ fn fold_from_summary(
                                 namespace_path: ent.namespace_path,
                                 ever_dependency: ent.dependency,
                                 ever_owned: !ent.dependency,
+                                ever_unit: ent.is_unit,
+                                units: ent.unit.into_iter().collect(),
                             });
                     }
                 }
@@ -708,10 +737,13 @@ fn fold_from_summary(
                             close_offset: op.close_offset,
                             members: BTreeSet::new(),
                             barriers: BTreeSet::new(),
+                            unkeyed: BTreeSet::new(),
                             has_skipped_group: false,
+                            owned_macro: op.owned_macro,
                             views: BTreeSet::new(),
                             bounds_conflict: false,
                         });
+                        acc.owned_macro &= op.owned_macro;
                         // SF-F1: one opening whose bounds differ by reading is one text
                         // nested two ways: the union of its bounds, and a nesting split
                         // at its root (below), never a hard error.
@@ -729,6 +761,7 @@ fn fold_from_summary(
                         }
                         acc.members.extend(op.members);
                         acc.barriers.extend(op.barriers);
+                        acc.unkeyed.extend(op.unkeyed);
                         acc.has_skipped_group |= op.has_skipped_group;
                         // WA2: retain `(namespace_path, in_included_root)` per view.
                         acc.views.insert((op.namespace_path, op.in_included_root));
@@ -805,7 +838,8 @@ fn fold_from_summary(
     drop(incomplete_blob_ids);
 
     // Pass 3: resolve policy entries against observed entities (program-wide and file-local).
-    let (policy_stay, policy_moves) = resolve_policy(&options.policy, &entities, &local_entities)?;
+    let (policy_stay, policy_moves, mut notes) =
+        resolve_policy(&options.policy, &entities, &local_entities)?;
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
     let mut stay_set: BTreeMap<Digest, BTreeSet<StayReason>> = BTreeMap::new();
@@ -927,6 +961,44 @@ fn fold_from_summary(
     // side after the fixed point; fail closed otherwise.
     check_ties(&primary_to_dependents, &|k: &Digest| stay_set.contains_key(k))?;
 
+    // SF-I2 (WP-175 FR9): an entity no observer saw as its own unit (an anonymous union's
+    // member, a member specialisation) is written by its unit's text, so it stays exactly
+    // when that unit does: its uses keep their spelling with it (S7, the unit's tie). Its
+    // units all on one side, or the fold fails closed as a split tie would.
+    let mut joined: Vec<Digest> = Vec::new();
+    let locals = local_entities.iter().map(|((raw, file), info)| (local_unit_key(raw, file), info));
+    for (key, info) in entities.iter().map(|(k, i)| (*k, i)).chain(locals) {
+        if info.ever_unit || info.units.is_empty() {
+            continue;
+        }
+        let staying = info.units.iter().filter(|u| stay_set.contains_key(*u)).count();
+        if staying == 0 {
+            continue;
+        }
+        if staying < info.units.len() {
+            let moving = info.units.iter().find(|u| !stay_set.contains_key(*u)).copied();
+            return Err(FoldError::FriendFirstDeclaration {
+                dependent: key,
+                primary: moving.unwrap_or(key),
+            });
+        }
+        joined.push(key);
+    }
+    for key in joined {
+        stay_set.entry(key).or_default().insert(StayReason::S7Primary);
+    }
+    // The units check below takes such an entity through its units.
+    let units_known = |k: &Digest| {
+        let info = entities
+            .get(k)
+            .or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)));
+        info.is_some_and(|i| {
+            !i.ever_unit
+                && !i.units.is_empty()
+                && i.units.iter().all(|u| all_member_units.contains(u))
+        })
+    };
+
     // Pass 5: build canonical parts and root.
     let mut entries_vec: Vec<StayEntry> = Vec::with_capacity(stay_set.len());
     let mut kept_vec: Vec<Digest> = Vec::new();
@@ -943,7 +1015,7 @@ fn fold_from_summary(
         if !dep_in_every_observer {
             // WA3: an owned stay-set key that no `MembersFact` records as a unit is a
             // fail-closed error (`unit_unknown`), never a silent move.
-            if !all_member_units.contains(key) {
+            if !all_member_units.contains(key) && !units_known(key) {
                 return Err(FoldError::UnitUnknown {
                     key: *key,
                     name: entity_info.map(|info| info.name.clone()),
@@ -959,17 +1031,12 @@ fn fold_from_summary(
     }
     // MF-F1 (FR6), the mirror of WA3: an owned mover that no `MembersFact` records as a
     // unit (in an opening or in `outside`) would be requalified at its uses with nothing
-    // moving its text (a root opening written by included headers). Fail closed.
-    // Specialisations and deduction guides are not checked here: one may be a class
-    // member whose unit is its class (`template<> void S<int>::f<int>()`), which the
-    // facts do not tell apart; the extract fails closed for those (`spec/migrate.md` §4.3).
-    let checked = |info: &EntityInfo| {
-        info.ever_owned
-            && !matches!(
-                info.kind,
-                KeyKind::Specialisation | KeyKind::PartialSpecialisation | KeyKind::DeductionGuide
-            )
-    };
+    // moving its text (a root opening written by included headers). Fail closed. SF-G2
+    // (FR7): every kind is checked; an entry the ownership fact marks as no unit of its own
+    // (a member specialisation `template <> void S<int>::f<int>()`, whose unit is its
+    // class) is not. The extract's completeness check is the first line (`spec/migrate.md`
+    // §2.2, kind 3); this is the second.
+    let checked = |info: &EntityInfo| info.ever_owned && info.ever_unit;
     for (key, info) in &entities {
         if checked(info) && !stay_set.contains_key(key) && !all_member_units.contains(key) {
             return Err(FoldError::MoverUnknown { key: *key, name: Some(info.name.clone()) });
@@ -1024,6 +1091,7 @@ fn fold_from_summary(
         local_residents: &local_residents,
     };
 
+    let mut unkeyed_blocks: u64 = 0;
     for file in &touched_files {
         let mut block_decisions: Vec<BlockDecision> = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
@@ -1267,10 +1335,17 @@ fn fold_from_summary(
                 // N3 & MF-A: macro-written braces (`body_lo == open_offset` or
                 // `body_hi == close_offset`) on a Mixed block or a root AllMovers block must
                 // refuse `macro_body`, recorded on the root opening and pinning the root's
-                // subtree movers so the whole block stays intact (`09` §5.3).
+                // subtree movers so the whole block stays intact (`09` §5.3). Not a root
+                // AllMovers block whose macro is owned in every reading (WP-175 FR9, from
+                // WP-193's review): it is renamed through the macro body's vote (`09` §9.3
+                // row 1). A Mixed one is still refused: a wrap there spells the chain the
+                // expansion opened, which the fold does not build.
+                let owned_movers = disposition == BlockDisposition::AllMovers && acc.owned_macro;
                 if (acc.body_lo == open_offset || acc.body_hi == acc.close_offset)
                     && (disposition == BlockDisposition::Mixed
-                        || (disposition == BlockDisposition::AllMovers && enclosing[i].is_none()))
+                        || (disposition == BlockDisposition::AllMovers
+                            && enclosing[i].is_none()
+                            && !owned_movers))
                 {
                     let root = root_of[i];
                     let (root_open, root_acc) = ordered[root];
@@ -1341,6 +1416,51 @@ fn fold_from_summary(
                         block_refused[idx] = true;
                         cur = enclosing[idx];
                     }
+                }
+            }
+            // WP-175 FR10: a unit under `--from` with no unit key (`unkeyed`) moves with its
+            // block's text, and nothing can requalify or track its uses: its block, and so
+            // its root (a wrap reopens the old name only around stayers, and a renamed
+            // ancestor renames it), keeps its name. `refuse(unkeyed_unit)` at the root pins
+            // the root's subtree movers, which then stay by the pinned-block rules; with no
+            // mover the root is kept whole. The cost is that root block, not the extract.
+            let mut unkeyed_roots: BTreeMap<usize, Vec<&UnkeyedUnit>> = BTreeMap::new();
+            for i in 0..n {
+                if !ordered[i].1.unkeyed.is_empty() {
+                    unkeyed_roots
+                        .entry(root_of[i])
+                        .or_default()
+                        .extend(ordered[i].1.unkeyed.iter());
+                }
+            }
+            for (&r, held) in &unkeyed_roots {
+                let (root_open, root_acc) = ordered[r];
+                if subtree_movers[r].is_empty() {
+                    keep_whole[r] = true;
+                } else {
+                    refusal_maps[r]
+                        .entry((root_open, root_acc.close_offset, BlockRefusalKind::UnkeyedUnit))
+                        .or_default()
+                        .extend(subtree_movers[r].iter().copied());
+                    for b in 0..n {
+                        if root_of[b] == r {
+                            block_refused[b] = true;
+                        }
+                    }
+                }
+                unkeyed_blocks += 1;
+                for u in held {
+                    notes.push(format!(
+                        "block {}@{}..{}: refuse(unkeyed_unit): `{}` at {}..{} has no unit key \
+                         ({}); the block keeps its name",
+                        String::from_utf8_lossy(file),
+                        root_open,
+                        root_acc.close_offset,
+                        u.name,
+                        u.lo,
+                        u.hi,
+                        u.cause
+                    ));
                 }
             }
             for i in 0..n {
@@ -1478,21 +1598,27 @@ fn fold_from_summary(
         distinct_blobs: blob_counts.len() as u64,
         total_blob_refs,
         fixed_point_steps,
+        notes,
+        unkeyed_blocks,
     })
 }
 
 // ---------------------------------------------------------------------------
 // Policy resolution (SF6: normalised signature spelling + O(1) name index)
 
+type Resolved = (BTreeSet<Digest>, BTreeSet<Digest>, Vec<String>);
+
+#[allow(clippy::too_many_lines, reason = "one index, three directive kinds, the SF-I2 unit map")]
 fn resolve_policy(
     policy: &Policy,
     entities: &BTreeMap<Digest, EntityInfo>,
     local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
-) -> Result<(BTreeSet<Digest>, BTreeSet<Digest>), FoldError> {
+) -> Result<Resolved, FoldError> {
     let mut stay = BTreeSet::new();
     let mut moves = BTreeSet::new();
+    let mut notes = Vec::new();
     if policy.entries.is_empty() {
-        return Ok((stay, moves));
+        return Ok((stay, moves, notes));
     }
 
     let need_ns = policy.entries.iter().any(|e| {
@@ -1507,10 +1633,33 @@ fn resolve_policy(
 
     let mut index_one = |key: Digest, info: &EntityInfo| {
         let norm = normalise_signature(&info.name);
-        if let Some(paren) = norm.find('(') {
-            by_base.entry(norm[..paren].to_owned()).or_default().push(key);
+        // SF-H3 (WP-175 FR8): an entity first declared at block scope (`extern int x;`,
+        // `int h();` in a function body) displays unqualified, as clang's qualified name
+        // does (`slip_digest::display_name`, which digests depend on, is unchanged), and the
+        // merged name is the least observed: index it under its enclosing-namespace-
+        // qualified name instead, so `stay legacy::x` names it. SF-I3 (WP-175 FR9): only
+        // that name: a bare `stay x` or `moves x` names nothing, even when no other entity
+        // is called `x` (`spec/migrate.md` §4.2).
+        let base = norm.find('(').map_or(norm.as_str(), |paren| &norm[..paren]);
+        let block_first = !base.contains("::") && !info.namespace_path.is_empty();
+        if block_first {
+            let mut qualified = String::new();
+            for seg in &info.namespace_path {
+                qualified.push_str(&String::from_utf8_lossy(seg));
+                qualified.push_str("::");
+            }
+            qualified.push_str(&norm);
+            let qualified = normalise_signature(&qualified);
+            if let Some(paren) = qualified.find('(') {
+                by_base.entry(qualified[..paren].to_owned()).or_default().push(key);
+            }
+            by_full.entry(qualified).or_default().push(key);
+        } else {
+            if let Some(paren) = norm.find('(') {
+                by_base.entry(norm[..paren].to_owned()).or_default().push(key);
+            }
+            by_full.entry(norm).or_default().push(key);
         }
-        by_full.entry(norm).or_default().push(key);
         if need_ns {
             for len in 1..=info.namespace_path.len() {
                 by_ns.entry(info.namespace_path[..len].to_vec()).or_default().push(key);
@@ -1521,9 +1670,43 @@ fn resolve_policy(
     for (&key, info) in entities {
         index_one(key, info);
     }
+    let mut local_by_key: HashMap<Digest, &EntityInfo> = HashMap::new();
     for ((raw_key, file), info) in local_entities {
-        index_one(local_unit_key(raw_key, file), info);
+        let scoped = local_unit_key(raw_key, file);
+        index_one(scoped, info);
+        local_by_key.insert(scoped, info);
     }
+    let info_of = |k: &Digest| entities.get(k).or_else(|| local_by_key.get(k).copied());
+    // SF-I2 (WP-175 FR9): a policy entry naming an entity that no observer saw as its own
+    // unit (an anonymous union's member, a member specialisation) applies to the units
+    // whose text writes it, and the plan says so. One no observer gave a unit for keeps
+    // its own key, which the stay set's unit check refuses (`spec/migrate.md` §4.2).
+    let mut to_units = |entry: &PolicyEntry, keys: &[Digest], out: &mut BTreeSet<Digest>| {
+        for k in keys {
+            match info_of(k) {
+                Some(info) if !info.ever_unit && !info.units.is_empty() => {
+                    out.extend(info.units.iter().copied());
+                    if !entry.target.ends_with("::*") {
+                        let units: Vec<String> = info
+                            .units
+                            .iter()
+                            .map(|u| info_of(u).map_or_else(|| u.to_string(), |i| i.name.clone()))
+                            .collect();
+                        notes.push(format!(
+                            "policy: {} {}: `{}` is a member of unit {}; the policy applies to the unit",
+                            entry.kind.directive(),
+                            entry.target,
+                            info.name,
+                            units.join(", ")
+                        ));
+                    }
+                }
+                _ => {
+                    out.insert(*k);
+                }
+            }
+        }
+    };
 
     for entry in &policy.entries {
         match entry.kind {
@@ -1534,7 +1717,7 @@ fn resolve_policy(
                     let prefix =
                         parse_namespace_path(ns_part).map_err(FoldError::InvalidOptions)?;
                     if let Some(keys) = by_ns.get(&prefix) {
-                        stay.extend(keys.iter().copied());
+                        to_units(entry, keys, &mut stay);
                     } else {
                         return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
                     }
@@ -1543,13 +1726,13 @@ fn resolve_policy(
                 let norm = normalise_signature(&entry.target);
                 let mut matched = false;
                 if let Some(keys) = by_full.get(&norm) {
-                    stay.extend(keys.iter().copied());
+                    to_units(entry, keys, &mut stay);
                     matched = true;
                 }
                 if !norm.contains('(')
                     && let Some(keys) = by_base.get(&norm)
                 {
-                    stay.extend(keys.iter().copied());
+                    to_units(entry, keys, &mut stay);
                     matched = true;
                 }
                 if !matched {
@@ -1560,13 +1743,13 @@ fn resolve_policy(
                 let norm = normalise_signature(&entry.target);
                 let mut matched = false;
                 if let Some(keys) = by_full.get(&norm) {
-                    moves.extend(keys.iter().copied());
+                    to_units(entry, keys, &mut moves);
                     matched = true;
                 }
                 if !norm.contains('(')
                     && let Some(keys) = by_base.get(&norm)
                 {
-                    moves.extend(keys.iter().copied());
+                    to_units(entry, keys, &mut moves);
                     matched = true;
                 }
                 if !matched {
@@ -1579,7 +1762,8 @@ fn resolve_policy(
         }
     }
 
-    Ok((stay, moves))
+    notes.dedup();
+    Ok((stay, moves, notes))
 }
 
 /// SF-E3: the `friend_first_declaration` guard (`09` §7 U4). Every primaries link (a

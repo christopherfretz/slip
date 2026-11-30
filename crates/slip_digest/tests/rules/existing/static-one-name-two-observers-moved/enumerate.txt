@@ -1,0 +1,2 @@
+differs: mock-other-observer single-observer fixture mocks another observer's static acme::helper() via `post acme::helper() @ other.cpp`
+-extra-local acme::helper() @ other.cpp

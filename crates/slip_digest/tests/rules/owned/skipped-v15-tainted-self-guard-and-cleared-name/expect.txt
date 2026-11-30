@@ -1,0 +1,14 @@
+# WP-180 fix round 3 variant (kills F_compound): own.h's second entry
+# (through read-only dep.h) is skipped reading its own OWN_G from the
+# first entry (reads_earlier_self, exempt) and DEP_WANT_Y, which an owned
+# #undef cleared after read-only dep_cfg.h defined it: refused, cause
+# ownership/skipped-group-reads-owned-macro.
+indeterminate <order>
+added acme
+added acme::CondY
+added acme::CondY::v
+added u(acme::CondY *)
+removed legacy
+removed legacy::CondY
+removed legacy::CondY::v
+removed u(legacy::CondY *)

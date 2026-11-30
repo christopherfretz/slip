@@ -16,7 +16,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use slip_digest::FixedAs;
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::{DeclKind, TemplLinkKind};
+use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::Digest;
@@ -26,7 +27,7 @@ use slip_model::transform::{FileClass, is_file_path};
 
 use super::{
     FileCache, NsCache, deduction_guide_template, is_internal_linkage, is_synthetic_or_invalid,
-    namespace_scope_unit,
+    namespace_scope_unit, unit_key,
 };
 
 type LocKey = (Vec<u8>, u64, u64);
@@ -40,6 +41,10 @@ struct EntityMeta {
     /// namespace opening in a `FileClass::Owned` file (e.g. a rebuilt fragment
     /// `#include`d inside an owned namespace block).
     in_owned_opening: bool,
+    /// SF-G2 (FR7): the entity is its own namespace-scope unit.
+    is_unit: bool,
+    /// SF-I2 (FR9): the fold key of its unit when it is no unit of its own.
+    unit: Option<Digest>,
 }
 
 fn in_owned_from_opening(
@@ -130,7 +135,7 @@ pub(super) fn collect(
                 | DeclKind::StaticAssert
                 | DeclKind::UsingDirective
                 | DeclKind::LinkageSpec
-        ) || is_synthetic_or_invalid(ast, d)
+        ) || is_skipped_row(ast, kind, d)
         {
             continue;
         }
@@ -165,11 +170,14 @@ pub(super) fn collect(
                         .canonical_path(ast, e)
                         .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
                     let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+                    let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
                     EntityMeta {
                         pre_key: id,
                         kind: key_kind,
                         namespace_path: ns,
                         in_owned_opening: owned_opening,
+                        is_unit,
+                        unit: unit_of,
                     }
                 },
             );
@@ -195,10 +203,13 @@ pub(super) fn collect(
                 if name.is_empty() {
                     name = format!("{id}");
                 }
+                let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
                 let entry = OwnershipEntry {
                     key: id,
                     kind: key_kind,
                     dependency,
+                    is_unit,
+                    unit: unit_of,
                     name,
                     namespace_path: ns,
                 };
@@ -281,6 +292,7 @@ pub(super) fn collect(
                     .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
                 let ns = if ns.is_empty() { rule.from.clone() } else { ns };
                 let owned_opening = in_owned_from_opening(ast, sm, d, ns_cache, file_cache);
+                let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
                 meta.insert(
                     list_key,
                     EntityMeta {
@@ -288,6 +300,8 @@ pub(super) fn collect(
                         kind: key_kind,
                         namespace_path: ns,
                         in_owned_opening: owned_opening,
+                        is_unit,
+                        unit: unit_of,
                     },
                 );
             }
@@ -308,10 +322,20 @@ pub(super) fn collect(
         } else {
             continue;
         };
-        let (pre_key, kind, namespace_path, in_owned_opening) = meta.get(&list_key).map_or_else(
-            || (list_key, KeyKind::Class, rule.from.clone(), false),
-            |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.in_owned_opening),
-        );
+        let (pre_key, kind, namespace_path, in_owned_opening, is_unit, unit_of) =
+            meta.get(&list_key).map_or_else(
+                || (list_key, KeyKind::Class, rule.from.clone(), false, true, None),
+                |em| {
+                    (
+                        em.pre_key,
+                        em.kind,
+                        em.namespace_path.clone(),
+                        em.in_owned_opening,
+                        em.is_unit,
+                        em.unit,
+                    )
+                },
+            );
         // A rebuilt file that opens `--from` itself (`opens_root`, `09` §10)
         // cannot be edited by Slip and has no owned `MembersFact` opening;
         // mark its entities non-owned (`dependency: true`) unless they sit
@@ -323,6 +347,8 @@ pub(super) fn collect(
             key: pre_key,
             kind,
             dependency: rebuilt_outside_owned,
+            is_unit,
+            unit: unit_of,
             name,
             namespace_path,
         });
@@ -340,9 +366,9 @@ pub(super) fn collect(
         } else {
             continue;
         };
-        let (pre_key, kind, namespace_path) = meta.get(&list_key).map_or_else(
-            || (list_key, KeyKind::Class, rule.from.clone()),
-            |em| (em.pre_key, em.kind, em.namespace_path.clone()),
+        let (pre_key, kind, namespace_path, is_unit, unit_of) = meta.get(&list_key).map_or_else(
+            || (list_key, KeyKind::Class, rule.from.clone(), true, None),
+            |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.is_unit, em.unit),
         );
         let name = if f.name.is_empty() { format!("{pre_key}") } else { f.name.clone() };
         by_file
@@ -360,6 +386,8 @@ pub(super) fn collect(
                 key: pre_key,
                 kind,
                 dependency: true,
+                is_unit,
+                unit: unit_of,
                 name,
                 namespace_path,
             });
@@ -373,6 +401,8 @@ pub(super) fn collect(
             .entry(ent.key)
             .and_modify(|cur| {
                 cur.dependency |= ent.dependency;
+                cur.is_unit |= ent.is_unit;
+                cur.unit = if cur.is_unit { None } else { cur.unit.or(ent.unit) };
                 if ent.name < cur.name {
                     cur.name.clone_from(&ent.name);
                 }
@@ -390,6 +420,8 @@ pub(super) fn collect(
             .entry(ent.key)
             .and_modify(|cur| {
                 cur.dependency |= ent.dependency;
+                cur.is_unit |= ent.is_unit;
+                cur.unit = if cur.is_unit { None } else { cur.unit.or(ent.unit) };
                 if ent.name < cur.name {
                     cur.name.clone_from(&ent.name);
                 }
@@ -410,4 +442,33 @@ pub(super) fn collect(
         }
     }
     result
+}
+
+/// SF-I2 (FR9): whether `e` (seen at declaration `d`) is its own namespace-scope unit,
+/// and, when it is not, the fold key of the unit whose text writes it (`None` when that
+/// unit has no key or no file: the policy then cannot name the entity through it, and
+/// says so).
+fn unit_of(
+    ast: &Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    d: DeclId,
+    e: DeclId,
+) -> (bool, Option<Digest>) {
+    let u = namespace_scope_unit(ast, keys, d);
+    if u == e {
+        return (true, None);
+    }
+    (false, unit_key(ast, sm, keys, file_cache, u))
+}
+
+/// A synthetic or invalid declaration has no row of its own, except (SF-H1, FR8) an
+/// anonymous union's member (`IndirectField`): Kiln marks it implicit, but the digest
+/// lists it, and its metadata says it is no unit of its own (its unit is the union's).
+fn is_skipped_row(ast: &Ast, kind: DeclKind, d: DeclId) -> bool {
+    if kind == DeclKind::IndirectField {
+        return ast.decls.get(d).has(DeclFlags::INVALID);
+    }
+    is_synthetic_or_invalid(ast, d)
 }

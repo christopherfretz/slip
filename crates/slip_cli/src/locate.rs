@@ -58,6 +58,9 @@ pub struct Side {
     /// Informational notes per wanted key from `Output::namespace_openings`
     /// (WP-143 F3) and `Output::namespace_parts` (WP-141), sorted by key.
     notes: Vec<(Digest, String)>,
+    /// When `<order>` is indeterminate due to `ownership/skipped-group-in-tainted-file`,
+    /// the `(subject_path, line, column)` of the skipped group's opener (WP-180 W1).
+    skipped_group_opener: Option<(Vec<u8>, u64, u64)>,
     unstable: u64,
     /// The second writing panicked: the walk stopped tracing there, and
     /// the wanted units it had not traced have no trace.
@@ -142,6 +145,7 @@ pub fn take(
         detail: Detail::All,
         names: true,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
     let run = trace(input, &options, keys);
@@ -181,8 +185,25 @@ pub fn take(
     let mut names: Vec<(Digest, String)> =
         output.names.into_iter().filter(|(k, _)| shown.binary_search(k).is_ok()).collect();
     names.sort();
-    let causes =
-        output.causes.iter().filter(|(k, _)| wanted(k)).map(|(k, c)| (*k, c.to_string())).collect();
+    let skipped_group_opener = output.skipped_group_opener.clone();
+    let causes = output
+        .causes
+        .iter()
+        .filter(|(k, _)| wanted(k))
+        .map(|(k, c)| {
+            let text = match (c, &skipped_group_opener) {
+                (
+                    slip_digest::Cause::Unsupported(
+                        "ownership/skipped-group-in-tainted-file"
+                        | "ownership/skipped-group-reads-owned-macro",
+                    ),
+                    Some((file, line, _)),
+                ) => format!("{c} ({}:{line})", String::from_utf8_lossy(file)),
+                _ => c.to_string(),
+            };
+            (*k, text)
+        })
+        .collect();
     // WP-143 SF3 & WP-141 F6: carry `Output::namespace_openings` and
     // `Output::namespace_parts` notes into `Where.post.what` for wanted keys.
     let mut raw_notes: Vec<(Digest, String)> = Vec::new();
@@ -208,7 +229,17 @@ pub fn take(
             _ => notes.push((k, text)),
         }
     }
-    Side { tu: output.digests.tu, names, units, traces, causes, notes, unstable, panicked }
+    Side {
+        tu: output.digests.tu,
+        names,
+        units,
+        traces,
+        causes,
+        notes,
+        skipped_group_opener,
+        unstable,
+        panicked,
+    }
 }
 
 /// `verify.traces.unstable` and `verify.traces.panicked` (§7.2) of a
@@ -300,7 +331,18 @@ fn place(f: &Finding, key: &Digest, pre: Option<&Side>, post: &Side) -> Option<W
                     return Some(Site::default());
                 }
                 let mut site = first_of_least(s, key, |u| u.indeterminate)?;
-                s.cause(key).clone_into(&mut site.what);
+                let cause = s.cause(key);
+                cause.clone_into(&mut site.what);
+                if site.file.is_empty()
+                    && (cause.starts_with("unsupported ownership/skipped-group-in-tainted-file")
+                        || cause
+                            .starts_with("unsupported ownership/skipped-group-reads-owned-macro"))
+                    && let Some((file, line, col)) = &s.skipped_group_opener
+                {
+                    site.file.clone_from(file);
+                    site.line = *line;
+                    site.column = *col;
+                }
                 Some(site)
             };
             Some(Where { pre: side(pre)?, post: side(Some(post))? })
@@ -423,6 +465,7 @@ mod tests {
             traces: Vec::new(),
             causes: Vec::new(),
             notes: Vec::new(),
+            skipped_group_opener: None,
             unstable: 0,
             panicked: false,
         }

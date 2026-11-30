@@ -1,0 +1,7 @@
+#define NS acme
+#include "y.h"
+#include "dep_cfg.h"
+#undef DEP_WANT_Y
+#include "dep_off.h"
+#include "dep.h"
+int u(acme::CondY* p) { return p->v; }

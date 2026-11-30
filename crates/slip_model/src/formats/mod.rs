@@ -52,6 +52,7 @@ mod negatives;
 mod overlay;
 mod owned_lists;
 mod ownership;
+mod ownership_pending;
 mod plan;
 mod rebuilt_use;
 mod relaxed;
@@ -387,7 +388,7 @@ format_impl!(RunRecord, run, b"RUNR", 1);
 format_impl!(Declared, declared, b"DECL", 5);
 format_impl!(Transform, transform, b"TRFM", 3);
 format_impl!(EditSet, editset, b"EDTS", 4);
-format_impl!(Overlay, overlay, b"OVLY", 1);
+format_impl!(Overlay, overlay, b"OVLY", 2);
 format_impl!(TransformResult, result, b"RSLT", 3);
 format_impl!(TransformRun, transform_run, b"RUNT", 1);
 format_impl!(BasisRoot, basis, b"BASI", 1);
@@ -438,8 +439,8 @@ pub fn dump(bytes: &[u8]) -> std::result::Result<String, Error> {
             editset::render(&x, &extras)
         }
         Some(k) if k == Overlay::KIND => {
-            let (x, extras, _) = overlay::decode(bytes)?;
-            overlay::render(&x, &extras)
+            let (x, extras, _, version) = overlay::decode_versioned(bytes)?;
+            overlay::render_as(&x, &extras, version)
         }
         Some(k) if k == TransformResult::KIND => {
             let (x, extras, _) = result::decode(bytes)?;
@@ -495,8 +496,8 @@ pub fn undump(value: &Value) -> std::result::Result<Vec<u8>, JsonFormError> {
             Ok(editset::encode(&x, &extras_ref(&extras)))
         }
         "OVLY" => {
-            let (x, extras) = overlay::read(value)?;
-            Ok(overlay::encode(&x, &extras_ref(&extras)))
+            let (x, extras, version) = overlay::read_versioned(value)?;
+            Ok(overlay::encode_as(&x, &extras_ref(&extras), version))
         }
         "RSLT" => {
             let (x, extras) = result::read(value)?;
