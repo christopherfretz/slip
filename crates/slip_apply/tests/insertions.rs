@@ -6783,7 +6783,7 @@ fn fr13_spaceship_then_equals_refused() {
 /// no comment, and `int ins_t;` lies in the comment the next line opens.
 /// Apply read that `/*` as a comment of the `#define` and accepted. Now
 /// refused; and code after a directive's lone `\r` takes an insertion,
-/// which clang compiles.
+/// which clang compiles, after a `#warning` line read raw too.
 #[test]
 fn fr13_lone_cr_ends_a_directive() {
     fr13_refused_before_ins_t(
@@ -6801,6 +6801,13 @@ fn fr13_lone_cr_ends_a_directive() {
         "#define X 1 // c\r\nint INSM = 7;\nint ins_t = X;\n"
     );
     fr3_clang("fr13-lone-cr", &[("a.cc", &img)], &["-std=c++17"]);
+    let pre = "#warning w\rint ins_t = 1;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let t = fr3_find(pre, "int ins_t");
+    let ie = ins(t, Side::Before, 0, (t, t + 3), lit("int INSM = 7;"));
+    let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(String::from_utf8_lossy(&img), "#warning w\r\nint INSM = 7;\nint ins_t = 1;\n");
+    fr3_clang("fr13-lone-cr-warning", &[("a.cc", &img)], &["-std=c++17"]);
 }
 
 /// Fix round 13: where more than 16 readings of a file are live at once,

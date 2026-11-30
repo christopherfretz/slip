@@ -1566,9 +1566,10 @@ impl Near<'_> {
 /// string literals (C++11 and later, and the GNU C modes from gnu99; not
 /// ISO C, where `R"x(a" /* ")x"` is `R`, a string and a comment), and
 /// digit separators (C++14 and later, and C23; in C++11 and C17, `1'0 '`
-/// is `1` and the character literal `'0 '`). Inside a directive each
-/// element is read with and without both, whatever the reading
-/// ([`directive_reach`]).
+/// is `1` and the character literal `'0 '`). A reading reads its own
+/// dialect throughout, in directives too (fix round 13: round 12 read each
+/// element of a directive in every dialect, which gave ends no dialect
+/// gives).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -2942,5 +2943,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Fix round 13: whether a line starts at a state's position is part
+    /// of the state. In `#if 1 </*>`, the punctuator way opens a comment to
+    /// the `*/` two lines down, and the header-name way reads a raw string
+    /// from the next line to `)x"`, then `*` and `/`. Both stand after
+    /// `/*)x"*/` on the fourth line, one at a line start (after a comment)
+    /// and one not, and only the first reads the `#define` after it as a
+    /// directive. Clang takes the punctuator way here (`#if` reads no
+    /// header name), so merging the two drops its directive.
+    #[test]
+    fn a_line_start_is_part_of_a_state() {
+        let s = "#if 1 </*>\nR\"x(\n*/ 2\n/*)x\"*/ #define Z 1\nint tail;\n";
+        let lexed = scan(s.as_bytes(), Reading::CXX, &[(0, s.len() as u64)], true);
+        let define = s.find("#define").unwrap() as u64;
+        let tail = s.find("int tail").unwrap() as u64;
+        let starts: Vec<u64> = lexed.directives.items.iter().map(|d| d.0).collect();
+        assert_eq!(starts, [0, 0, define], "{:?}", lexed.directives.items);
+        assert!(lexed.near.items.iter().any(|&(lo, _, _)| lo == define), "the token reading");
+        assert!(lexed.near.items.iter().any(|&(lo, _, _)| lo == tail));
     }
 }
