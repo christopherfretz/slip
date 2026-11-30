@@ -247,6 +247,8 @@ fn migrate_map_cost_on_lib_support() {
     let out =
         fold(&Table { items }, &store, &Disk, &mut fo).unwrap_or_else(|e| panic!("fold: {e}"));
     let folded = t1.elapsed();
+    // The basis's size: its per-file parts (kind 41 among their extensions).
+    let parts_bytes: usize = out.parts_bytes.values().map(Vec::len).sum();
     let mut parts = Store::default();
     for (id, bytes) in &out.parts_bytes {
         parts.blobs.insert(*id, bytes.clone());
@@ -290,7 +292,7 @@ fn migrate_map_cost_on_lib_support() {
         }
     }
     eprintln!(
-        "COST|units={}|skipped_with_errors={skipped}|round1_failed={failed}|jobs={jobs}|round0_s={:.2}|fold_s={:.2}|round1_s={:.2}|total_s={:.2}|peak_rss_mib={}",
+        "COST|units={}|skipped_with_errors={skipped}|round1_failed={failed}|jobs={jobs}|round0_s={:.2}|fold_s={:.2}|round1_s={:.2}|total_s={:.2}|peak_rss_mib={}|basis_parts_bytes={parts_bytes}",
         obs.len(),
         round0.as_secs_f64(),
         folded.as_secs_f64(),

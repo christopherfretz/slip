@@ -64,8 +64,8 @@ pub const FACT_KIND_NS_WRAP_META: u64 = 40;
 /// owned-macro definitions (`09` §5.3, §9.3 row 1).
 pub const BASIS_EXT_NS_WRAP_META: u64 = 40;
 /// WP-194 fix round 2 per-file basis extension kind 41: the subtree movers, over
-/// every observer, of each mixed root opening in the file ([`MixedRootMovers`]).
-pub const BASIS_FILE_EXT_MIXED_ROOT_MOVERS: u64 = 41;
+/// every observer, of each renamed root opening in the file ([`RootMovers`]).
+pub const BASIS_FILE_EXT_ROOT_MOVERS: u64 = 41;
 
 fn malformed(offset: usize, what: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, offset, what)
@@ -3246,28 +3246,29 @@ impl NsWrapMetaBasis {
     }
 }
 
-/// One mixed root opening's subtree movers over every observer (kind 41).
+/// One renamed root opening's subtree movers over every observer (kind 41).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct MixedRootMoverSet {
+pub struct RootMoverSet {
     /// The root opening's `open_offset` (its [`BlockDecision`]'s).
     pub open_offset: u64,
-    /// Strictly ascending and nonempty: a mixed root has a mover.
+    /// Strictly ascending and nonempty: a renamed root has a mover.
     pub movers: Vec<Digest>,
 }
 
-/// Per-file basis extension kind 41 ([`BASIS_FILE_EXT_MIXED_ROOT_MOVERS`], WP-194 fix
-/// round 2, ruling 3): for each `Mixed` root opening of the file, its subtree movers
-/// over every observer. A refusal inside the root that no local mover can pin pins
-/// these (`09` §5.3, "a refusal pins something"), so a unit never decides from its
-/// own parse to keep a root whole that the basis says is mixed.
+/// Per-file basis extension kind 41 ([`BASIS_FILE_EXT_ROOT_MOVERS`], WP-194 fix
+/// round 2, ruling 3; fix round 4, MF-D1): for each renamed root opening of the
+/// file (`Mixed` or `AllMovers`), its subtree movers over every observer. A
+/// refusal inside the root that no local mover can pin pins these (`09` §5.3, "a
+/// refusal pins something"), so a unit never decides from its own parse that no
+/// pin cures a refusal, nor keeps whole a root that the basis renames.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct MixedRootMovers {
+pub struct RootMovers {
     /// Strictly ascending by `open_offset`; nonempty when encoded.
-    pub roots: Vec<MixedRootMoverSet>,
+    pub roots: Vec<RootMoverSet>,
 }
 
-impl MixedRootMovers {
-    /// The movers of the mixed root at `open_offset`, if any.
+impl RootMovers {
+    /// The movers of the renamed root at `open_offset`, if any.
     pub fn movers(&self, open_offset: u64) -> Option<&[Digest]> {
         self.roots
             .binary_search_by_key(&open_offset, |r| r.open_offset)
@@ -3289,41 +3290,41 @@ impl MixedRootMovers {
     }
 
     /// Decodes and validates from canonical bytes.
-    pub fn from_bytes(bytes: &[u8]) -> Result<MixedRootMovers, Error> {
+    pub fn from_bytes(bytes: &[u8]) -> Result<RootMovers, Error> {
         let mut d = Decoder::new(bytes);
         let n = d.count()?;
         if n == 0 {
-            return Err(malformed(0, "MixedRootMovers must have at least one root"));
+            return Err(malformed(0, "RootMovers must have at least one root"));
         }
-        let mut roots: Vec<MixedRootMoverSet> = Vec::with_capacity(n.min(64));
+        let mut roots: Vec<RootMoverSet> = Vec::with_capacity(n.min(64));
         for _ in 0..n {
             let at = d.offset();
             let open_offset = d.uv()?;
             if roots.last().is_some_and(|p| p.open_offset >= open_offset) {
-                return Err(malformed(at, "MixedRootMovers roots not strictly ascending"));
+                return Err(malformed(at, "RootMovers roots not strictly ascending"));
             }
             let m = d.count()?;
             if m == 0 {
-                return Err(malformed(at, "MixedRootMoverSet movers empty"));
+                return Err(malformed(at, "RootMoverSet movers empty"));
             }
             let mut movers: Vec<Digest> = Vec::with_capacity(m.min(64));
             for _ in 0..m {
                 let k_at = d.offset();
                 let k = d.digest()?;
                 if movers.last().is_some_and(|p| *p >= k) {
-                    return Err(malformed(k_at, "MixedRootMoverSet movers not strictly ascending"));
+                    return Err(malformed(k_at, "RootMoverSet movers not strictly ascending"));
                 }
                 movers.push(k);
             }
-            roots.push(MixedRootMoverSet { open_offset, movers });
+            roots.push(RootMoverSet { open_offset, movers });
         }
         d.finish()?;
-        Ok(MixedRootMovers { roots })
+        Ok(RootMovers { roots })
     }
 
     /// Wraps `self` into a per-file extension [`FactRow`] of kind
-    /// [`BASIS_FILE_EXT_MIXED_ROOT_MOVERS`].
+    /// [`BASIS_FILE_EXT_ROOT_MOVERS`].
     pub fn into_row(&self) -> FactRow {
-        FactRow { kind: BASIS_FILE_EXT_MIXED_ROOT_MOVERS, payload: self.to_bytes() }
+        FactRow { kind: BASIS_FILE_EXT_ROOT_MOVERS, payload: self.to_bytes() }
     }
 }

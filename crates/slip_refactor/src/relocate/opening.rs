@@ -470,7 +470,7 @@ pub(super) fn header_bytes_plain(header: &[u8]) -> bool {
 // `97e296031` (branch `wp/193-fr4`), so WP-194 asks the same question the same
 // way. At the WP-193/WP-194 stack merge this block is deleted and
 // [`opening_writes_inline`] calls `super::blocks::opening_inline`: one predicate.
-// Ledger `docs/requests/kiln-workarounds.md` (WP-193 row 1): it goes when Kiln
+// Ledger `docs/requests/kiln-workarounds.md` row 37: it goes when Kiln
 // records a written-inline bit on each namespace declaration (Kiln WP-3840).
 
 /// How the opening of a namespace declaration is written (`opening_inline`).
@@ -486,7 +486,7 @@ pub(super) enum WrittenInline {
 /// [`opening_written_inline`]'s reading: a whitelist that fails closed by
 /// construction (audit A1; WP-193 fix round 7, GA1). It is a second reader, kept
 /// only until Kiln records a written-inline bit or the keyword's `Loc` on a
-/// namespace declaration (ledger `docs/requests/kiln-workarounds.md` row 1); then
+/// namespace declaration (ledger `docs/requests/kiln-workarounds.md` row 37); then
 /// this reads that bit and the whitelist goes.
 ///
 /// The run is the text from the opening's first token to its name: where both

@@ -253,6 +253,11 @@ impl MigrateClaimBuilder {
     /// naming the action the user takes to cure it (WP-194 fix round 3, ruling 3:
     /// never one the user cannot take).
     ///
+    /// The claim must be global, decided from the basis and never from this
+    /// unit's parse alone: the join absorbs every other observer's pins into an
+    /// empty set (`spec/migrate.md` §8.3), so a per-observer "no pin" would make
+    /// a curable refusal incurable (WP-194 fix round 4, MF-D1).
+    ///
     /// # Errors
     ///
     /// Returns `Err` if `file` is unknown to `files`.

@@ -484,11 +484,16 @@ round pins something and the loop ends.
 From WP-194 fix round 2 (ruling 3) a unit never keeps a root whole on its
 own: a refusal in a mixed root none of whose movers the unit parsed pins
 the movers the basis records for that root (per-file extension kind 41),
-and keep-whole is the fold's (§5.2). The one remaining `pin none` is a
-root mixed only for a hidden group with no mover anywhere, refused for a
-reason the facts do not show (a copied header holding a directive): its
-claim note names the user action (add an observer that parses the group,
-or remove the group).
+and keep-whole is the fold's (§5.2). From fix round 4 (MF-D1) the claim
+that no pin cures a refusal is global, so it is decided from the basis,
+never from one observer's parse: "this observer parsed no mover" is not "no
+pin cures", and a per-observer `pin none` would absorb every other
+observer's pins in the join. Kind 41 lists every renamed root's movers, and
+an inline refusal of an opening with no mover in the unit pins them. The
+one remaining `pin none` (besides `nested_opening`) is an inline refusal in
+a root that declares no entity in any observer (renamed whole, with no
+mover to pin): its claim note names the user action (write `inline` on the
+opening, or remove it).
 
 A member that is **a whole macro invocation** (the declaration's first
 and last tokens are the invocation's first and last file tokens) is

@@ -37,9 +37,9 @@ use slip_model::edits::{
     TokenRange, tiers,
 };
 use slip_model::migrate::{
-    BASIS_EXT_NS_WRAP_META, BASIS_FILE_EXT_MIXED_ROOT_MOVERS, BasisLookup, BasisPartLoader,
-    BlockDecision, BlockDisposition, BlockRefusalKind, MigrateRule, MixedRootMovers,
-    NsWrapMetaBasis, StayerRun,
+    BASIS_EXT_NS_WRAP_META, BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader,
+    BlockDecision, BlockDisposition, BlockRefusalKind, MigrateRule, NsWrapMetaBasis, RootMovers,
+    StayerRun,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, FileRef};
@@ -1474,48 +1474,78 @@ pub fn plan_wraps<L: BasisPartLoader>(
             let is_reopening = wrote == WroteInline::No;
 
             if is_mismatch || is_reopening {
-                let movers = collect_block_movers(ast, sm, d, keys, &mut file_cache, &ties, basis)?;
-                if !movers.is_empty() {
+                // WP-194 fix round 4 (MF-D1, "every refusal cures"): an opening with
+                // no mover in this unit is refused all the same when it lands in
+                // `acme` by the basis (an empty opening in a renamed root, or one
+                // whose movers another observer parses), pinning its root's movers,
+                // over every observer when this unit parses none; never skipped on
+                // this unit's parse alone.
+                let mut movers =
+                    collect_block_movers(ast, sm, d, keys, &mut file_cache, &ties, basis)?;
+                let mut lands_acme = !movers.is_empty();
+                if movers.is_empty() {
+                    let land =
+                        opening_landing(ast, sm, rule, d, &mut ns_cache, &mut file_cache, basis)?;
+                    if land.acme {
+                        lands_acme = true;
+                        movers = moverless_opening_pins(
+                            ast,
+                            sm,
+                            &land,
+                            keys,
+                            &mut file_cache,
+                            &ties,
+                            basis,
+                        )?;
+                    }
+                }
+                if lands_acme {
                     for (&k, disp) in &movers {
                         builder.ensure_subject(k, disp.clone());
                     }
                     let mover_keys: Vec<Digest> = movers.keys().copied().collect();
                     let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
                         opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
-                    if is_mismatch
-                        && inline_checked_anchors.insert((anc_file, anc_lo, Reason::InlineMismatch))
-                    {
-                        builder.push_refuse(
-                            anc_file,
-                            anc_lo,
-                            anc_hi,
-                            Reason::InlineMismatch,
-                            mover_keys.clone(),
-                            mover_keys.clone(),
-                            anc_tier,
-                            anc_macro.clone(),
-                            files,
-                        )?;
-                        refused += 1;
-                    }
-                    if is_reopening
-                        && inline_checked_anchors.insert((
-                            anc_file,
-                            anc_lo,
-                            Reason::InlineReopening,
-                        ))
-                    {
-                        builder.push_refuse(
-                            anc_file,
-                            anc_lo,
-                            anc_hi,
-                            Reason::InlineReopening,
-                            mover_keys.clone(),
-                            mover_keys,
-                            anc_tier,
-                            anc_macro,
-                            files,
-                        )?;
+                    let dest_disagrees = (from_is_inline && dest_has_non_inline)
+                        || (!from_is_inline && dest_has_inline);
+                    for (on, reason) in [
+                        (is_mismatch, Reason::InlineMismatch),
+                        (is_reopening, Reason::InlineReopening),
+                    ] {
+                        if !on || !inline_checked_anchors.insert((anc_file, anc_lo, reason)) {
+                            continue;
+                        }
+                        if mover_keys.is_empty() {
+                            // The basis lists no mover of the root in any observer
+                            // (the root declares no entity, yet it is renamed).
+                            let note = if reason == Reason::InlineMismatch && dest_disagrees {
+                                MISMATCH_NO_PIN_NOTE
+                            } else {
+                                INLINE_NO_PIN_NOTE
+                            };
+                            builder.push_refuse_no_pin(
+                                anc_file,
+                                anc_lo,
+                                anc_hi,
+                                reason,
+                                anc_tier,
+                                anc_macro.clone(),
+                                note.to_vec(),
+                                files,
+                            )?;
+                        } else {
+                            builder.push_refuse(
+                                anc_file,
+                                anc_lo,
+                                anc_hi,
+                                reason,
+                                mover_keys.clone(),
+                                mover_keys.clone(),
+                                anc_tier,
+                                anc_macro.clone(),
+                                files,
+                            )?;
+                        }
                         refused += 1;
                     }
                 }
@@ -1659,25 +1689,28 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 continue;
             }
             // The opening's movers; an empty opening's are its root's (`lands.acme`
-            // means its root is renamed, so the root has a mover).
+            // means its root is renamed, so the root has a mover): in this unit,
+            // else over every observer (kind 41). WP-194 fix round 4 (MF-D1, "every
+            // refusal cures"): "this unit parsed no mover" is not "no pin cures",
+            // so the root's movers come from the basis, never from this parse alone.
             let mut movers = collect_block_movers(ast, sm, d, keys, &mut file_cache, &ties, basis)?;
-            if movers.is_empty()
-                && let Some(root) = lands[i].root
-            {
-                movers = collect_block_movers(ast, sm, root, keys, &mut file_cache, &ties, basis)?;
-                if movers.is_empty()
-                    && let Some((path, off)) = lands[i].root_at.as_ref()
-                {
-                    for k in mixed_root_movers(basis, path, *off)? {
-                        movers.insert(k, format!("{k}"));
-                    }
-                }
+            if movers.is_empty() {
+                movers = moverless_opening_pins(
+                    ast,
+                    sm,
+                    &lands[i],
+                    keys,
+                    &mut file_cache,
+                    &ties,
+                    basis,
+                )?;
             }
             if movers.is_empty() {
-                // No pin this unit can name cures it (the root moves in another
-                // observer only): the user writes `inline` on the opening, which
-                // [namespace.def.general]/3 allows on an extension of an inline
-                // namespace.
+                // The basis lists no mover of the root over every observer, so no
+                // pin cures it (a renamed root always has one: only an
+                // inconsistent basis reaches here): the user writes `inline` on the
+                // opening, which [namespace.def.general]/3 allows on an extension of
+                // an inline namespace.
                 builder.push_refuse_no_pin(
                     anc_file,
                     anc_lo,
@@ -1906,15 +1939,15 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 .map_or(&[], |m| m.movers.as_slice());
             // WP-194 FR2 (ruling 3): with no mover in this unit, the root's movers over
             // every observer (the basis, kind 41), never a unit-local keep-whole.
-            let basis_root_movers: Vec<Digest> = if decision.disposition == BlockDisposition::Mixed
+            let all_root_movers: Vec<Digest> = if decision.disposition == BlockDisposition::Mixed
                 || root_decision.is_some_and(|rd| rd.disposition == BlockDisposition::Mixed)
             {
-                mixed_root_movers(basis, &root_rec.file_path, root_rec.chain_op.open_offset)?
+                basis_root_movers(basis, &root_rec.file_path, root_rec.chain_op.open_offset)?
             } else {
                 Vec::new()
             };
             let fallback_movers: &[Digest] =
-                if basis_root_movers.is_empty() { macro_movers } else { &basis_root_movers };
+                if all_root_movers.is_empty() { macro_movers } else { &all_root_movers };
 
             let mut stayer_displays: BTreeMap<Digest, String> = BTreeMap::new();
             for dm in &direct_members {
@@ -2117,18 +2150,17 @@ pub fn plan_wraps<L: BasisPartLoader>(
     Ok(())
 }
 
-/// The movers of the mixed root opening at `open_offset` of `file`, over every
+/// The movers of the renamed root opening at `open_offset` of `file`, over every
 /// observer (per-file basis extension kind 41); empty when the basis lists none.
-fn mixed_root_movers<L: BasisPartLoader>(
+fn basis_root_movers<L: BasisPartLoader>(
     basis: &mut BasisLookup<'_, L>,
     file: &[u8],
     open_offset: u64,
 ) -> Result<Vec<Digest>, String> {
-    let Some(bytes) = basis.file_extension(file, BASIS_FILE_EXT_MIXED_ROOT_MOVERS)? else {
+    let Some(bytes) = basis.file_extension(file, BASIS_FILE_EXT_ROOT_MOVERS)? else {
         return Ok(Vec::new());
     };
-    let roots =
-        MixedRootMovers::from_bytes(&bytes).map_err(|e| format!("mixed root movers basis: {e}"))?;
+    let roots = RootMovers::from_bytes(&bytes).map_err(|e| format!("root movers basis: {e}"))?;
     Ok(roots.movers(open_offset).map(<[Digest]>::to_vec).unwrap_or_default())
 }
 
@@ -2272,10 +2304,44 @@ fn inline_culprits(
     (some.into_iter().collect(), every.unwrap_or_default().into_iter().collect())
 }
 
+/// The pins of an inline refusal (pass 1 or the first-opening rule) of an opening
+/// that holds no mover in this unit and lands in `acme` (`land`): its root's
+/// movers in this unit, else over every observer (per-file extension kind 41;
+/// WP-194 fix round 4, MF-D1). Empty only when the basis lists no mover of the
+/// root in any observer (a root that declares no entity is renamed whole).
+#[allow(clippy::too_many_arguments)]
+fn moverless_opening_pins<L: BasisPartLoader>(
+    ast: &Ast,
+    sm: &SourceManager,
+    land: &Landing,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    ties: &FriendTies,
+    basis: &mut BasisLookup<'_, L>,
+) -> Result<BTreeMap<Digest, String>, String> {
+    let Some(root) = land.root else { return Ok(BTreeMap::new()) };
+    let mut movers = collect_block_movers(ast, sm, root, keys, file_cache, ties, basis)?;
+    if movers.is_empty()
+        && let Some((path, off)) = land.root_at.as_ref()
+    {
+        for k in basis_root_movers(basis, path, *off)? {
+            movers.insert(k, format!("{k}"));
+        }
+    }
+    Ok(movers)
+}
+
+/// The note of an `inline_mismatch` refusal with nothing to pin whose cause is
+/// `acme`'s namespace of the same path (pass 1): the user action.
+const MISMATCH_NO_PIN_NOTE: &[u8] = b"no pin cures this: the basis lists no mover of this \
+opening's root in any observer (the root declares no entity, and is renamed whole); the \
+namespace of the same path under `acme` disagrees with it on `inline`: remove this opening, \
+or make the two agree by hand";
+
 /// The note of a first-opening refusal with nothing to pin: the user action.
-const INLINE_NO_PIN_NOTE: &[u8] = b"no pin cures this: no mover of this opening's root \
-is parsed here; write `inline` on this opening (it reopens an inline namespace, \
-[namespace.def.general]/3)";
+const INLINE_NO_PIN_NOTE: &[u8] = b"no pin cures this: the basis lists no mover of this \
+opening's root in any observer; write `inline` on this opening (it reopens an inline \
+namespace, [namespace.def.general]/3)";
 
 /// The error of a refusal in a mixed block that would pin nothing: the basis
 /// says the block is mixed, so some observer has a mover in its root (WP-194 fix

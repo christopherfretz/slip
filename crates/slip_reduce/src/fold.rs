@@ -14,18 +14,17 @@ use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BASIS_EXT_NS_WRAP_META, BASIS_FILE_EXT_MIXED_ROOT_MOVERS, BarrierKind, BasisFilePartRef,
+    BASIS_EXT_NS_WRAP_META, BASIS_FILE_EXT_ROOT_MOVERS, BarrierKind, BasisFilePartRef,
     BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind,
     Consulted, DefinedFact, ExistingEntry, ExistingFact, FACT_KIND_DEFINED, FACT_KIND_EXISTING,
     FACT_KIND_MEMBERS, FACT_KIND_NS_WRAP_META, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES,
     FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, LocalResident, MemberBarrier,
-    MemberUnit, MembersFact, MigrateRule, MixedRootMoverSet, MixedRootMovers, NsInlineBasisEntry,
-    NsWrapMetaBasis, NsWrapMetaFact, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
-    PrimariesFact, RenamingMacro, RenamingMacroDef, ResidentsPart, StayEntry, StayReason,
-    StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
-    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
-    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
-    parse_namespace_path,
+    MemberUnit, MembersFact, MigrateRule, NsInlineBasisEntry, NsWrapMetaBasis, NsWrapMetaFact,
+    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, RenamingMacro,
+    RenamingMacroDef, ResidentsPart, RootMoverSet, RootMovers, StayEntry, StayReason, StaySetPart,
+    StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key,
+    consult_pin_key, consult_resident_key, consult_resident_local_key, consult_root_ext_key,
+    consult_stay_key, local_unit_key, normalise_signature, parse_namespace_path,
 };
 use slip_model::{Phase, Shard, Status};
 
@@ -1151,8 +1150,9 @@ fn fold_from_summary(
     let mut owned_root_movers: BTreeMap<(Vec<u8>, u64), BTreeSet<Digest>> = BTreeMap::new();
     for file in &touched_files {
         let mut block_decisions: Vec<BlockDecision> = Vec::new();
-        // WP-194 FR2 (ruling 3): each mixed root's subtree movers over every observer.
-        let mut mixed_roots: Vec<MixedRootMoverSet> = Vec::new();
+        // WP-194 FR2 (ruling 3), FR4 (MF-D1): each renamed root's subtree movers
+        // over every observer.
+        let mut root_movers: Vec<RootMoverSet> = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
             // MF2: an opening that no observer sees under `--from` (every view is a
             // context-dependent view outside it) is not a block of the migration.
@@ -1585,11 +1585,14 @@ fn fold_from_summary(
                 } else {
                     Vec::new()
                 };
+                // Every renamed root's movers (`Mixed` or `AllMovers`; a root kept
+                // whole is `AllStayers` here): a refusal whose observer parsed no
+                // mover of the root pins these (WP-194 fix round 4, MF-D1).
                 if enclosing[i].is_none()
-                    && disposition == BlockDisposition::Mixed
+                    && disposition != BlockDisposition::AllStayers
                     && !subtree_movers[i].is_empty()
                 {
-                    mixed_roots.push(MixedRootMoverSet {
+                    root_movers.push(RootMoverSet {
                         open_offset,
                         movers: subtree_movers[i].iter().copied().collect(),
                     });
@@ -1607,11 +1610,9 @@ fn fold_from_summary(
         }
 
         let mut ext_map: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
-        if !mixed_roots.is_empty() {
-            ext_map.insert(
-                BASIS_FILE_EXT_MIXED_ROOT_MOVERS,
-                MixedRootMovers { roots: mixed_roots }.to_bytes(),
-            );
+        if !root_movers.is_empty() {
+            ext_map
+                .insert(BASIS_FILE_EXT_ROOT_MOVERS, RootMovers { roots: root_movers }.to_bytes());
         }
         for rule in &mut options.rules {
             let rows = rule
