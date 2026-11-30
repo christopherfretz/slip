@@ -864,15 +864,19 @@ fn check_level(raw: &Expansion, l: &Level, top: bool, path: &[u8]) -> Result<(),
                     })
                 })
             };
-            let k = lexed.directives.partition_point(|d| d.1 < p);
-            if let Some(&(d_lo, d_hi)) = lexed.directives.get(k)
-                && d_lo < p
-                && (p < d_hi || token_in(d_lo, d_hi))
+            if blind_meets(&lexed.blind, p, p) {
+                return refuse("where apply follows too many readings at once");
+            }
+            let Some(before) = p.checked_sub(1) else { continue };
+            // The directives and elements that hold `p` or end at it.
+            if lexed
+                .directives
+                .meeting(before, p)
+                .any(|(d_lo, d_hi, _)| d_lo < p && (p < d_hi || token_in(d_lo, d_hi)))
             {
                 return refuse("inside a preprocessing directive");
             }
-            let first = lexed.near.partition_point(|e| e.1 < p);
-            for &(lo, hi, kind) in lexed.near[first..].iter().take_while(|e| e.0 < p) {
+            for (lo, hi, kind) in lexed.near.meeting(before, p).filter(|e| e.0 < p) {
                 if p < hi && kind == Lex::Token && kiln_split(&text, lo, p, rd) {
                     return Err(ApplyError::Invalid(format!(
                         "{}: a run of insertions would land inside a `>>`, `>=` or `>>=` of the \
@@ -1341,9 +1345,27 @@ fn check_file_insertions(
     );
     for &rd in Reading::of(bytes) {
         let lexed = scan(bytes, rd, &keep, true);
-        check_directives(bytes, rd, &lexed.directives, lo, &ins_ed[lo..hi])?;
+        check_blind(&lexed.blind, lo, &ins_ed[lo..hi])?;
+        check_directives(&lexed.directives, lo, &ins_ed[lo..hi])?;
         check_gaps(bytes, rd, &lexed.near, lo, &ins_ed[lo..hi])?;
         check_clamps(bytes, &lexed.near, &clamps)?;
+    }
+    Ok(())
+}
+
+/// [`Lexed::blind`]: an insertion whose offset, bound token or the bytes
+/// between them meet a stretch where [`scan`] followed more than
+/// [`LIVE_BOUND`] states refuses the set (fix round 13).
+fn check_blind(blind: &[(u64, u64)], lo: usize, ins: &[InsertEdit]) -> Result<(), ApplyError> {
+    for (idx, ie) in ins.iter().enumerate() {
+        let (g_lo, g_hi) = gap(ie);
+        if blind_meets(blind, g_lo.min(ie.token.lo), g_hi.max(ie.token.hi)) {
+            return Err(ApplyError::Invalid(format!(
+                "sections.insertions.edits[{}]: the insertion lies where apply follows more \
+                 than {LIVE_BOUND} readings of the file at once (spec/edits.md §4.2)",
+                lo + idx
+            )));
+        }
     }
     Ok(())
 }
@@ -1352,41 +1374,27 @@ fn check_file_insertions(
 /// The bound token's own directive is not "between" for an `after`
 /// insertion whose offset lies after that directive's end (a line ending
 /// between them) when the bound token is the directive's last token:
-/// under every reading of it, only white space, comments and splices
-/// follow the token ([`directive_tokens_end_at`]; [`scan`] does not lex
-/// inside a directive, so [`check_gaps`] does not see its tail). Fix round
-/// 11: `#include <a.h> // c⏎` bound to `>`, `at` at the next line's
-/// start, had been refused.
-fn check_directives(
-    bytes: &[u8],
-    rd: Reading,
-    dirs: &[(u64, u64)],
-    lo: usize,
-    ins: &[InsertEdit],
-) -> Result<(), ApplyError> {
-    if dirs.is_empty() {
-        return Ok(());
-    }
+/// on every path of it, only white space, comments and splices follow the
+/// token (the path's last element ends at the token's end; [`scan`] does
+/// not lex inside a directive, so [`check_gaps`] does not see its tail).
+/// Fix round 11: `#include <a.h> // c⏎` bound to `>`, `at` at the next
+/// line's start, had been refused.
+fn check_directives(dirs: &Spans<u64>, lo: usize, ins: &[InsertEdit]) -> Result<(), ApplyError> {
     for (idx, ie) in ins.iter().enumerate() {
         let edit_idx = lo + idx;
         let (gap_lo, gap_hi) = gap(ie);
-        let own = |d: &&(u64, u64)| {
+        let own = |d: &(u64, u64, u64)| {
             ie.side == Side::After
                 && d.0 <= ie.token.lo
                 && ie.token.hi <= d.1
                 && d.1 < ie.at
-                && directive_tokens_end_at(bytes, d.0 as usize, rd, ie.token.hi as usize)
+                && d.2 == ie.token.hi
         };
-        let hits_gap = gap_lo < gap_hi && {
-            // Any directive `(d_lo, d_hi)` with `d_lo < gap_hi && gap_lo < d_hi`
-            // other than the bound token's own (sorted, disjoint).
-            let k = dirs.partition_point(|d| d.1 <= gap_lo);
-            dirs[k..].iter().take_while(|d| d.0 < gap_hi).any(|d| !own(&d))
-        };
-        let inside_dir = {
-            let k = dirs.partition_point(|d| d.1 <= ie.at);
-            dirs.get(k).is_some_and(|d| d.0 < ie.at && ie.at < d.1)
-        };
+        // Any directive path `(d_lo, d_hi)` with `d_lo < gap_hi && gap_lo <
+        // d_hi` other than the bound token's own.
+        let hits_gap =
+            gap_lo < gap_hi && dirs.meeting(gap_lo, gap_hi).any(|d| d.0 < gap_hi && !own(&d));
+        let inside_dir = dirs.meeting(ie.at, ie.at).any(|d| d.0 < ie.at);
         if hits_gap || inside_dir {
             return Err(ApplyError::Invalid(format!(
                 "sections.insertions.edits[{edit_idx}]: a preprocessing directive lies between \
@@ -1411,15 +1419,14 @@ fn check_directives(
 fn check_gaps(
     bytes: &[u8],
     rd: Reading,
-    near: &[(u64, u64, Lex)],
+    near: &Spans<Lex>,
     lo: usize,
     ins: &[InsertEdit],
 ) -> Result<(), ApplyError> {
     for (idx, ie) in ins.iter().enumerate() {
         let (g_lo, g_hi) = gap(ie);
         let (h_lo, h_hi) = (g_lo.min(ie.token.lo), g_hi.max(ie.token.hi));
-        let first = near.partition_point(|e| e.1 <= h_lo);
-        for &(e_lo, e_hi, kind) in near[first..].iter().take_while(|e| e.0 <= h_hi) {
+        for (e_lo, e_hi, kind) in near.meeting(h_lo, h_hi) {
             // An empty gap is never in an element: one around it is across.
             let in_gap = e_lo < g_hi && e_hi > g_lo && g_lo < g_hi;
             let across = |x: u64| {
@@ -1450,12 +1457,11 @@ fn check_gaps(
 /// literal, a line ending, a splice) the set is refused.
 fn check_clamps(
     bytes: &[u8],
-    near: &[(u64, u64, Lex)],
+    near: &Spans<Lex>,
     clamps: &[(usize, (u64, u64))],
 ) -> Result<(), ApplyError> {
     for &(idx, (c_lo, c_hi)) in clamps {
-        let first = near.partition_point(|e| e.1 <= c_lo);
-        let in_element = near.get(first).is_some_and(|e| e.0 < c_hi);
+        let in_element = near.meeting(c_lo, c_hi).any(|e| e.0 < c_hi);
         if in_element || !blank(&bytes[c_lo as usize..c_hi as usize]) {
             return Err(ApplyError::Invalid(format!(
                 "sections.insertions.edits[{idx}]: a copy carries the insertion from outside its \
@@ -1475,20 +1481,62 @@ enum Lex {
     Token,
 }
 
-/// What [`scan`] finds: every directive, and the elements that meet the
-/// kept intervals.
+/// What [`scan`] finds, over all its states (fix round 13).
 #[derive(Debug, Default)]
 struct Lexed {
-    directives: Vec<(u64, u64)>,
-    near: Vec<(u64, u64, Lex)>,
+    /// Every directive a state reads: its span `[lo, hi)` from its first
+    /// token to its line ending, and the end of its last element that is
+    /// not a comment, one entry per path ([`directive_paths`]).
+    directives: Spans<u64>,
+    /// The elements that meet the kept intervals.
+    near: Spans<Lex>,
+    /// Where more than [`LIVE_BOUND`] states were live: closed intervals
+    /// in which every offset is refused.
+    blind: Vec<(u64, u64)>,
+}
+
+/// Spans `[lo, hi)` with a value each, by their start, which may overlap:
+/// the states of a [`scan`] read the same bytes differently.
+#[derive(Debug)]
+struct Spans<T> {
+    items: Vec<(u64, u64, T)>,
+    /// `reach[k]`: the latest end of `items[..=k]`.
+    reach: Vec<u64>,
+}
+
+impl<T> Default for Spans<T> {
+    fn default() -> Self {
+        Spans { items: Vec::new(), reach: Vec::new() }
+    }
+}
+
+impl<T: Copy> Spans<T> {
+    fn push(&mut self, lo: u64, hi: u64, value: T) {
+        debug_assert!(self.items.last().is_none_or(|e| e.0 <= lo), "spans come by their start");
+        let reach = self.reach.last().map_or(hi, |&r| r.max(hi));
+        self.items.push((lo, hi, value));
+        self.reach.push(reach);
+    }
+
+    /// The spans that end after `x` and start at or before `y`.
+    fn meeting(&self, x: u64, y: u64) -> impl Iterator<Item = (u64, u64, T)> + '_ {
+        let k = self.reach.partition_point(|&r| r <= x);
+        self.items[k..].iter().take_while(move |e| e.0 <= y).filter(move |e| e.1 > x).copied()
+    }
+}
+
+/// Whether a closed interval of `blind` meets the closed interval `[lo,
+/// hi]`.
+fn blind_meets(blind: &[(u64, u64)], lo: u64, hi: u64) -> bool {
+    blind.iter().any(|&(b_lo, b_hi)| b_lo <= hi && lo <= b_hi)
 }
 
 /// The elements of a scan worth keeping: those that meet one of `keep`'s
-/// closed intervals (sorted, disjoint). Elements come in ascending order.
+/// closed intervals (sorted, disjoint). Elements come by their start.
 struct Near<'k> {
     keep: &'k [(u64, u64)],
     k: usize,
-    out: Vec<(u64, u64, Lex)>,
+    out: Spans<Lex>,
 }
 
 impl Near<'_> {
@@ -1498,7 +1546,7 @@ impl Near<'_> {
             self.k += 1;
         }
         if self.keep.get(self.k).is_some_and(|u| u.0 < hi) {
-            self.out.push((lo, hi, kind));
+            self.out.push(lo, hi, kind);
         }
     }
 }
@@ -2201,32 +2249,14 @@ fn starts_directive(bytes: &[u8], i: usize, readings: &[Reading]) -> bool {
         .any(|&rd| next_token(bytes, i, rd).is_some_and(|j| introduces_directive(bytes, j, rd)))
 }
 
-/// The end of the directive starting at `i`: its line ending, `\n` or
-/// `\r\n` (one line ending, as `\n` is: fix round 6, SF-2), read through
-/// splices, comments and elements as [`scan`] reads them ([`element_end`]:
-/// a raw string may span lines, and `'` in a pp-number is no quote; fix
-/// round 11, WA-k1). A lone `\r` is taken not to end it, which only widens
-/// it. Where clang reads an element one way or another, by context or
-/// dialect, every way is read and the latest end taken (a wider directive
-/// only refuses more; [`directive_reach`]).
-fn directive_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
-    let mut p = i;
-    let end = loop {
-        match directive_next(bytes, p, rd) {
-            Ok(q) => p = element_end(bytes, q, rd).1,
-            Err(end) => break end,
-        }
-    };
-    // The readings differ only at a `'`, a `<` or a `"`.
-    if !bytes[i..end].iter().any(|&b| matches!(b, b'\'' | b'<' | b'"')) {
-        return end;
-    }
-    directive_reach(bytes, i, rd, None).0
-}
-
 /// From `p` in a directive, the start of its next element past white
 /// space, splices and comments (`Ok`), or the directive's end (`Err`): a
-/// `\n`, a `\r\n` or the end of `bytes`.
+/// `\n`, a `\r` (alone or in `\r\n`) or the end of `bytes`. Fix round
+/// 13: a lone `\r` ends a directive, as it ends a line for clang and Kiln.
+/// Round 6 read on past it, taking a later end to refuse only more; but
+/// clang reads the next line as code, or as a directive of its own whose
+/// rest may be read raw (`#define X 1`, `\r`, `#warning w /* x`), so a
+/// comment or literal apply read across the line ending was not clang's.
 fn directive_next(bytes: &[u8], mut p: usize, rd: Reading) -> Result<usize, usize> {
     loop {
         let sl = splice_len(bytes, p, rd);
@@ -2235,9 +2265,8 @@ fn directive_next(bytes: &[u8], mut p: usize, rd: Reading) -> Result<usize, usiz
             continue;
         }
         match bytes.get(p) {
-            None | Some(b'\n') => return Err(p),
-            Some(b'\r') if bytes.get(p + 1) == Some(&b'\n') => return Err(p),
-            Some(b' ' | b'\t' | 0x0b | 0x0c | b'\r') => {
+            None | Some(b'\n' | b'\r') => return Err(p),
+            Some(b' ' | b'\t' | 0x0b | 0x0c) => {
                 p += 1;
                 continue;
             }
@@ -2255,79 +2284,175 @@ fn directive_next(bytes: &[u8], mut p: usize, rd: Reading) -> Result<usize, usiz
     }
 }
 
-/// Every reading of the directive starting at `i` that clang may make,
-/// by context or dialect, element by element (fix round 12, WA-l1):
+/// What a directive's first words tell about how clang reads the rest of
+/// it (fix round 13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DirKind {
+    /// `#define`: clang lexes its body as tokens, never a header name
+    /// (`HandleDefineDirective`; in a skipped group, raw lexing).
+    Define,
+    /// `#error`, `#warning` or `#pragma mark`: in a group clang takes,
+    /// clang reads the line's rest raw from this index to its line ending
+    /// (`ReadToEndOfLine`: no comments, no literals); in a skipped group,
+    /// as tokens.
+    RawFrom(usize),
+    /// Any other directive.
+    Other,
+}
+
+/// The [`DirKind`] of the directive starting at `i`.
+fn directive_kind(bytes: &[u8], i: usize, rd: Reading) -> DirKind {
+    if !matches!(bytes[i], b'#' | b'%' | b'?') {
+        return DirKind::Other;
+    }
+    let Some((word, end)) = directive_word(bytes, element_end(bytes, i, rd).1, rd) else {
+        return DirKind::Other;
+    };
+    match &word[..] {
+        b"define" => DirKind::Define,
+        b"warning" | b"error" => DirKind::RawFrom(end),
+        b"pragma" => match directive_word(bytes, end, rd) {
+            Some((mark, mark_end)) if mark == b"mark" => DirKind::RawFrom(mark_end),
+            _ => DirKind::Other,
+        },
+        _ => DirKind::Other,
+    }
+}
+
+/// The identifier that is a directive's next element after `p`, read
+/// through splices (its first 8 logical bytes, all of them when it has no
+/// more), and its end; or `None`.
+fn directive_word(bytes: &[u8], p: usize, rd: Reading) -> Option<(Vec<u8>, usize)> {
+    let q = directive_next(bytes, p, rd).ok()?;
+    if !ident_start(bytes[q]) {
+        return None;
+    }
+    let (end, word, len) = identifier(bytes, q, rd);
+    Some((word[..len.min(word.len())].to_vec(), end))
+}
+
+/// Every way clang may read the directive starting at `i` under the
+/// reading `rd` (fix round 13): one `(end, last)` pair per path, sorted
+/// and distinct, where `end` is the directive's end (its line ending) and
+/// `last` the end of its last element that is not a comment.
+///
+/// The paths fork where clang reads the same bytes one way or another by
+/// context apply does not know:
 ///
 /// - a `<` with a `>` later on its logical line is a header name to that
 ///   `>` ([`header_name_end`]) or a punctuator. Clang lexes a header name
 ///   wherever `include` (and its kin), `__has_include` (and its kin) or
 ///   their `(` came before it, from the file or from a macro, with an
 ///   empty macro or none between (`#define HI __has_include` then `#if
-///   HI(<a'b.h>)`); apply does not expand macros, so it reads both ways at
-///   each `<`, and so also covers a skipped group, where clang reads `<`
-///   as a punctuator;
-/// - raw strings and digit separators are read and not read
-///   ([`Reading`]).
+///   HI(<a'b.h>)`); apply does not expand macros, so each such `<` is
+///   read both ways, which also covers a skipped group, where clang reads
+///   `<` as a punctuator (fix round 12, WA-l1). Not in a `#define`, whose
+///   body clang never reads a header name in ([`DirKind::Define`]);
+/// - the rest of an `#error`, `#warning` or `#pragma mark` line is read
+///   raw to its line ending ([`raw_line_end`]) and as elements
+///   ([`DirKind::RawFrom`]; re-check m, WA-m2).
 ///
-/// Returns the latest end of the directive over every reading, and, for
-/// `x`, whether under every reading the directive's last element that is
-/// not a comment ends at `x` (then `x` ends a token of the directive,
-/// and only white space, comments and splices follow it to the
-/// directive's end; fix round 11). The readings are walked as a set of
-/// positions in the directive, each with whether the last element read
-/// before it ends at `x`, so each position is read once.
-fn directive_reach(bytes: &[u8], i: usize, rd: Reading, x: Option<usize>) -> (usize, bool) {
-    let dialects = [(true, true), (true, false), (false, true), (false, false)]
-        .map(|(raw, separators)| Reading { raw, separators, ..rd });
-    let mut todo = std::collections::BTreeSet::from([(i, false)]);
-    let (mut end, mut at_x) = (i, true);
-    while let Some((p, ends_x)) = todo.pop_first() {
-        let p = match directive_next(bytes, p, rd) {
-            Ok(p) => p,
-            Err(e) => {
-                end = end.max(e);
-                at_x &= ends_x;
+/// Each path keeps its own end: the latest end over the paths is not
+/// conservative. Clang reads the bytes between an earlier end and a later
+/// one as code, where a comment or literal it opens can run past the later
+/// end (re-check m, WA-m1 and WA-m3), so [`scan`] follows each end as its
+/// own state. The dialect is the reading's own throughout (fix round 13:
+/// round 12 mixed every dialect's element ends here). The paths are
+/// walked as a set of element ends, each read once; [`header_name_end`]'s
+/// scans are shared, so the walk is linear in the directive's length.
+fn directive_paths(bytes: &[u8], i: usize, rd: Reading, out: &mut Vec<(usize, usize)>) {
+    out.clear();
+    let kind = directive_kind(bytes, i, rd);
+    let mut todo = std::collections::BTreeSet::from([i]);
+    let mut memo = None;
+    while let Some(e) = todo.pop_first() {
+        if kind == DirKind::RawFrom(e) {
+            out.push(raw_line_end(bytes, e, rd));
+        }
+        let q = match directive_next(bytes, e, rd) {
+            Ok(q) => q,
+            Err(end) => {
+                out.push((end, e));
                 continue;
             }
         };
-        for d in dialects {
-            let e = element_end(bytes, p, d).1;
-            todo.insert((e, Some(e) == x));
-        }
-        if bytes[p] == b'<'
-            && let Some(e) = header_name_end(bytes, p, rd)
+        todo.insert(element_end(bytes, q, rd).1);
+        if kind != DirKind::Define
+            && bytes[q] == b'<'
+            && let Some(h) = header_name_end(bytes, q, rd, &mut memo)
         {
-            todo.insert((e, Some(e) == x));
+            todo.insert(h);
         }
     }
-    (end, at_x)
+    out.sort_unstable();
+    out.dedup();
 }
 
-/// Whether, under every reading of [`directive_reach`], the last element
-/// of the directive starting at `i` that is not a comment ends at `x`.
-fn directive_tokens_end_at(bytes: &[u8], i: usize, rd: Reading, x: usize) -> bool {
-    directive_reach(bytes, i, rd, Some(x)).1
+/// The end of a line clang reads raw from `p` (`Lexer::ReadToEndOfLine`):
+/// the first `\n` or `\r` that is not part of a splice, or the end of
+/// `bytes`; and the end of its last byte that is not `[ \t\f\v]` or a
+/// splice (`p` when it has none).
+fn raw_line_end(bytes: &[u8], mut p: usize, rd: Reading) -> (usize, usize) {
+    let mut last = p;
+    loop {
+        let sl = splice_len(bytes, p, rd);
+        if sl > 0 {
+            p += sl;
+            continue;
+        }
+        match bytes.get(p) {
+            None | Some(b'\n' | b'\r') => return (p, last),
+            Some(b' ' | b'\t' | 0x0b | 0x0c) => p += 1,
+            Some(_) => {
+                p += 1;
+                last = p;
+            }
+        }
+    }
 }
+
+/// A scan of [`header_name_end`] that later `<`s share: `(from, stop,
+/// end)`.
+type HeaderScan = (usize, usize, Option<usize>);
 
 /// The end of the header name whose `<` is at `i`, read as clang's
 /// `LexAngledStringLiteral` reads it (through splices and, with
 /// `rd.trigraphs`, trigraphs; a `\\` takes the next character): after its
 /// `>`, or `None` when a line ending or the end comes first (then it is a
 /// `<`).
-fn header_name_end(bytes: &[u8], i: usize, rd: Reading) -> Option<usize> {
+///
+/// A scan from a `<` at `from` reads every later `<` before the index
+/// `stop` where it ended as one of its characters, and goes on from the
+/// index right after it, as a scan from that `<` does; so their header
+/// names end alike, and `memo` keeps the last scan for them (re-check m,
+/// SF-m1: a directive with many `<` and a far `>` was quadratic).
+fn header_name_end(
+    bytes: &[u8],
+    i: usize,
+    rd: Reading,
+    memo: &mut Option<HeaderScan>,
+) -> Option<usize> {
+    if let Some((from, stop, end)) = *memo
+        && from < i
+        && i < stop
+    {
+        return end;
+    }
     let mut j = i + 1;
-    loop {
-        let (c, next) = pchar(bytes, j, rd)?;
+    let (stop, end) = loop {
+        let Some((c, next)) = pchar(bytes, j, rd) else { break (j, None) };
         j = match c {
-            b'>' => return Some(next),
-            b'\n' | b'\r' => return None,
-            b'\\' => match pchar(bytes, next, rd)? {
-                (b'\n' | b'\r', _) => return None,
-                (_, after) => after,
+            b'>' => break (j, Some(next)),
+            b'\n' | b'\r' => break (j, None),
+            b'\\' => match pchar(bytes, next, rd) {
+                None | Some((b'\n' | b'\r', _)) => break (j, None),
+                Some((_, after)) => after,
             },
             _ => next,
         };
-    }
+    };
+    *memo = Some((i, stop, end));
+    end
 }
 
 /// The element that starts at `i` (a byte that is no white space, splice,
@@ -2356,75 +2481,163 @@ fn element_end(bytes: &[u8], i: usize, rd: Reading) -> (Lex, usize) {
     (Lex::Token, punctuator_end(bytes, i, rd))
 }
 
+/// More states than this live at once in [`scan`] (fix round 13): every
+/// offset from the earliest of them to the latest, once they are this many
+/// or fewer again, is refused ([`Lexed::blind`]). Each state is a whole
+/// reading of the bytes that a directive's paths gave
+/// ([`directive_paths`]); in real code they rejoin at the next line
+/// ending outside a comment or literal, so two or three are live at once.
+/// More than 16 takes a directive with that many paths whose ends lie
+/// apart, or as many such directives whose ends lie inside each other's
+/// literals: no code apply was measured on (the migration sample, the
+/// differentials) comes near it.
+const LIVE_BOUND: usize = 16;
+
+/// More states than this live at once in [`scan`]: every offset from the
+/// earliest of them to the end of the bytes is refused, and the scan stops
+/// (fix round 13). It bounds the work at this many scans of the bytes.
+const LIVE_CEILING: usize = 64;
+
+/// `bytes[i..end]` is the punctuator `<=>` and a `=` follows it: the end of
+/// that `=` (fix round 13, re-check m's Q4). Before C++20, `<=>=` is `<=`
+/// and `>=`, so an offset between the `<=>` and the `=` is inside a
+/// token there.
+fn spaceship_then_equals(bytes: &[u8], i: usize, end: usize, rd: Reading) -> Option<usize> {
+    let (b'<', j) = pchar(bytes, i, rd)? else { return None };
+    let (b'=', j) = pchar(bytes, j, rd)? else { return None };
+    let (b'>', j) = pchar(bytes, j, rd)? else { return None };
+    if j != end {
+        return None;
+    }
+    match pchar(bytes, end, rd)? {
+        (b'=', after) => Some(after),
+        _ => None,
+    }
+}
+
 /// Scans `bytes` as C/C++ under one [`Reading`]: every preprocessing
-/// directive, as sorted, disjoint spans `[lo, hi)` (from its first token to
-/// its line's `\n`), and the comments, literals and tokens that meet one of
-/// `keep`'s closed intervals. A directive starts at a logical line start
-/// ([`introduces_directive`]); a line splice (`\\` or, with `rd.trigraphs`,
-/// `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n` or `\r`, and with `rd.wide`
-/// `\n\r`: [`splice_len`]) joins lines, and a lone `\r` ends one, as Kiln
-/// and clang read them. White space is `[ \t\f\v]`, a NUL and Unicode
-/// white space ([`other_space`]), and, when `buffer` is set (`bytes` are a
-/// whole file or post-image), a BOM at offset 0, which keeps the line
-/// start and is reported as a token. Comments, string, character and raw
-/// string literals (with their encoding prefixes and ud-suffixes) and
-/// pp-numbers (with digit separators) are read whole, two-byte openers and
-/// closers through splices.
+/// directive (from its first token to its line's `\n`), and the comments,
+/// literals and tokens that meet one of `keep`'s closed intervals. A
+/// directive starts at a logical line start ([`introduces_directive`]); a
+/// line splice (`\\` or, with `rd.trigraphs`, `??/`, then `[ \t\f\v]*`,
+/// then `\n`, `\r\n` or `\r`, and with `rd.wide` `\n\r`: [`splice_len`])
+/// joins lines, and a lone `\r` ends one, as Kiln and clang read them.
+/// White space is `[ \t\f\v]`, a NUL and Unicode white space
+/// ([`other_space`]), and, when `buffer` is set (`bytes` are a whole file
+/// or post-image), a BOM at offset 0, which keeps the line start and is
+/// reported as a token. Comments, string, character and raw string
+/// literals (with their encoding prefixes and ud-suffixes) and pp-numbers
+/// (with digit separators) are read whole, two-byte openers and closers
+/// through splices. A `<=>` with a `=` right after it is also reported as
+/// one token with it ([`spaceship_then_equals`]).
+///
+/// Fix round 13: one scan per reading, as a set of states. A state is a
+/// position at which the scan reads code (comments and literals are read
+/// whole, so it is never inside one) and whether a line starts there; the
+/// reading's dialect is the same for all of them. A directive whose paths
+/// end apart ([`directive_paths`]) forks the state, one per end, and
+/// states at the same position with the same line start are one, so they
+/// rejoin. The earliest state is always stepped first, so the elements
+/// and directives come by their start. What every state reads is
+/// reported, and the checks refuse an offset that any of them reads
+/// inside an element or a directive: an offset is accepted only where
+/// every state reads it as code at the same boundary. More than
+/// [`LIVE_BOUND`] states refuse every offset until they collapse to it,
+/// and more than [`LIVE_CEILING`] the rest of the bytes ([`Lexed::blind`]).
 fn scan(bytes: &[u8], rd: Reading, keep: &[(u64, u64)], buffer: bool) -> Lexed {
     let n = bytes.len();
-    let mut directives = Vec::new();
-    let mut near = Near { keep, k: 0, out: Vec::new() };
-    let mut i = 0usize;
-    let mut at_bol = true;
+    let mut directives = Spans::default();
+    let mut near = Near { keep, k: 0, out: Spans::default() };
+    let mut blind = Vec::new();
+    let mut start = 0;
     if buffer && bytes.starts_with(BOM) {
         // Skipped by clang and Kiln, the line start kept (fix round 10,
         // OR-j1). An element of its own: text written before it or inside
         // it would move it off the start, where clang rejects it.
         near.emit(Lex::Token, 0, BOM.len());
-        i = BOM.len();
+        start = BOM.len();
     }
-    while i < n {
+    // The states besides the one being stepped, distinct, by position.
+    let mut others = std::collections::BTreeSet::new();
+    let mut cur = Some((start, true));
+    let mut blind_from = None;
+    let mut ends = Vec::new();
+    while let Some((mut i, mut at_bol)) = cur.take().or_else(|| others.pop_first()) {
+        // Step the earliest state; two states alike are one.
+        while let Some(&first) = others.first()
+            && first <= (i, at_bol)
+        {
+            others.pop_first();
+            if first < (i, at_bol) {
+                others.insert((i, at_bol));
+                (i, at_bol) = first;
+            }
+        }
+        let live = 1 + others.len();
+        match blind_from {
+            None if live > LIVE_BOUND => blind_from = Some(i),
+            Some(from) if live <= LIVE_BOUND => {
+                let latest = others.last().map_or(i, |s: &(usize, bool)| s.0.max(i));
+                blind.push((from as u64, latest as u64));
+                blind_from = None;
+            }
+            _ => {}
+        }
+        if live > LIVE_CEILING {
+            break;
+        }
+        if i >= n {
+            continue;
+        }
         let sl = splice_len(bytes, i, rd);
         if sl > 0 {
-            i += sl;
+            cur = Some((i + sl, at_bol));
             continue;
         }
         let b = bytes[i];
         if b == b'\n' || b == b'\r' {
-            i += 1;
-            at_bol = true;
+            cur = Some((i + 1, true));
             continue;
         }
         if matches!(b, b' ' | b'\t' | 0x0b | 0x0c) {
-            i += 1;
+            cur = Some((i + 1, at_bol));
             continue;
         }
         let w = other_space(bytes, i, rd);
         if w > 0 {
-            i += w;
+            cur = Some((i + w, at_bol));
             continue;
         }
         if let Some((end, saw_eol)) = comment_at(bytes, i, rd) {
             near.emit(Lex::Comment, i, end);
-            at_bol |= saw_eol;
-            i = end;
+            cur = Some((end, at_bol || saw_eol));
             continue;
         }
         if at_bol && introduces_directive(bytes, i, rd) {
-            let end = directive_end(bytes, i, rd);
-            directives.push((i as u64, end as u64));
-            i = end;
+            directive_paths(bytes, i, rd, &mut ends);
+            for &(end, last) in &ends {
+                directives.push(i as u64, end as u64, last as u64);
+                others.insert((end, true));
+            }
             continue;
         }
-        at_bol = false;
         // A raw string literal, and a string or character literal after an
         // encoding prefix, are one literal with the prefix and any
         // ud-suffix (fix round 10, WA-j1).
         let (kind, end) = element_end(bytes, i, rd);
         near.emit(kind, i, end);
-        i = end;
+        if kind == Lex::Token
+            && b == b'<'
+            && let Some(after) = spaceship_then_equals(bytes, i, end, rd)
+        {
+            near.emit(Lex::Token, i, after);
+        }
+        cur = Some((end, false));
     }
-    Lexed { directives, near: near.out }
+    if let Some(from) = blind_from {
+        blind.push((from as u64, n as u64));
+    }
+    Lexed { directives, near: near.out, blind }
 }
 
 #[cfg(test)]
@@ -2616,7 +2829,12 @@ mod tests {
     fn wide_reading_pairs_lf_cr_after_a_splice() {
         let tokens = |b: &[u8], rd: Reading| -> Vec<Vec<u8>> {
             let lexed = scan(b, rd, &[(0, b.len() as u64)], true);
-            lexed.near.iter().map(|&(lo, hi, _)| b[lo as usize..hi as usize].to_vec()).collect()
+            lexed
+                .near
+                .items
+                .iter()
+                .map(|&(lo, hi, _)| b[lo as usize..hi as usize].to_vec())
+                .collect()
         };
         for (s, trigraphs) in [("\\", false), ("\\", true), ("\\ \t", false), ("??/", true)] {
             for e in ["\n", "\r\n", "\n\r", "\r"] {
@@ -2639,6 +2857,89 @@ mod tests {
                 assert_eq!(narrow, if e == "\n\r" { split } else { joined }, "{src:?} narrow");
                 let readings = if e == "\n\r" { &Reading::ALL[..] } else { &Reading::NARROW[..] };
                 assert_eq!(Reading::of(b), readings, "{src:?}");
+            }
+        }
+    }
+
+    /// `k` directives whose two paths end apart, each read where the one
+    /// before it ended its header-name path: `#include <R"dj(>` ends after
+    /// its `>` read as a header name, and after the line of `)dj"` read as
+    /// a `<` and a raw string literal. After the last directive `k + 1`
+    /// states are live, and `int tail;` is read where they have rejoined.
+    fn forks(k: usize) -> String {
+        let lines = (0..k).map(|j| format!("#include <R\"d{j}(>\n"));
+        let closers = (0..k).map(|j| format!(")d{j}\"\n"));
+        lines.chain(closers).collect::<String>() + "int tail;\n"
+    }
+
+    /// Fix round 13: more than [`LIVE_BOUND`] live states refuse every
+    /// offset from the earliest to the latest of them until they collapse,
+    /// and more than [`LIVE_CEILING`] the rest of the bytes, where the
+    /// scan stops.
+    #[test]
+    fn live_states_past_the_bound_are_blind() {
+        let lex = |k: usize| {
+            let s = forks(k);
+            let lexed = scan(s.as_bytes(), Reading::CXX, &[(0, s.len() as u64)], true);
+            let tail = s.find("tail").unwrap() as u64;
+            let read_tail = lexed.near.items.iter().any(|&(lo, _, _)| lo == tail);
+            (s, lexed, read_tail)
+        };
+        let (_, lexed, read_tail) = lex(LIVE_BOUND - 1);
+        assert!(lexed.blind.is_empty(), "{:?}", lexed.blind);
+        assert!(read_tail);
+        assert_eq!(lexed.directives.items.len(), 2 * (LIVE_BOUND - 1));
+
+        let (s, lexed, read_tail) = lex(LIVE_BOUND);
+        let last_directive = s.rfind("#include").unwrap();
+        let closers = s.find(")d0").unwrap();
+        let tail = s.find("tail").unwrap();
+        assert_eq!(lexed.blind.len(), 1, "{:?}", lexed.blind);
+        let (lo, hi) = lexed.blind[0];
+        assert!(lo as usize > last_directive && (lo as usize) < closers, "{lo} {s:?}");
+        assert!(hi as usize >= closers && (hi as usize) < tail, "{hi} {s:?}");
+        assert!(read_tail, "the scan goes on once the states collapse");
+
+        let (s, lexed, read_tail) = lex(LIVE_CEILING);
+        assert_eq!(lexed.blind.last().map(|b| b.1), Some(s.len() as u64));
+        assert!(!read_tail, "the scan stops past the ceiling");
+    }
+
+    /// Fix round 13 (re-check m, SF-m1): a scan of [`header_name_end`]
+    /// shared through its memo ends every header name where a scan of its
+    /// own does, over every string of up to six bytes of an alphabet that
+    /// holds `<`, `>`, escapes, line endings and the `??/` trigraph, in
+    /// both orders.
+    #[test]
+    fn header_name_scans_are_shared_soundly() {
+        let alphabet = b"<>\\a\n?/";
+        let mut buf = Vec::new();
+        for len in 1..=6u32 {
+            for code in 0..alphabet.len().pow(len) {
+                buf.clear();
+                let mut c = code;
+                for _ in 0..len {
+                    buf.push(alphabet[c % alphabet.len()]);
+                    c /= alphabet.len();
+                }
+                let lts: Vec<usize> = (0..buf.len()).filter(|&i| buf[i] == b'<').collect();
+                for trigraphs in [false, true] {
+                    let rd = Reading { trigraphs, ..Reading::CXX };
+                    let fresh: Vec<_> =
+                        lts.iter().map(|&i| header_name_end(&buf, i, rd, &mut None)).collect();
+                    let mut memo = None;
+                    let up: Vec<_> =
+                        lts.iter().map(|&i| header_name_end(&buf, i, rd, &mut memo)).collect();
+                    let mut memo = None;
+                    let mut down: Vec<_> = lts
+                        .iter()
+                        .rev()
+                        .map(|&i| header_name_end(&buf, i, rd, &mut memo))
+                        .collect();
+                    down.reverse();
+                    assert_eq!(up, fresh, "{buf:?} {trigraphs}");
+                    assert_eq!(down, fresh, "{buf:?} {trigraphs}");
+                }
             }
         }
     }

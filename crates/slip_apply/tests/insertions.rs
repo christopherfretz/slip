@@ -6128,9 +6128,11 @@ fn fr11_directive_end_reads_literals_as_scan_does() {
 /// Each is refused. Where clang reads a `'` after an identifier as a
 /// literal, or `<` with no `>` after it as a punctuator (`#if 1 <a'b`),
 /// the directive ends at its first line, and the insertions on the
-/// second line are accepted. (Until fix round 12, `<a'b.h>` in `#define`
-/// and as the second name of `#include` was read as a punctuator only and
-/// accepted; it is read both ways now, WA-l1.) In a skipped group
+/// second line are accepted. (Until fix round 12, `<a'b.h>` as the second
+/// name of `#include` was read as a punctuator only and accepted; it is
+/// read both ways now, WA-l1. Round 12 read it both ways in `#define` too;
+/// fix round 13 reads it as clang does there, a punctuator.) In a skipped
+/// group
 /// (`#if 0`) and in `#warning`, clang ends the directive at the first line
 /// too, but apply reads the header name or the comment, so it refuses
 /// (conservative).
@@ -6158,10 +6160,8 @@ fn fr11_header_names_and_both_separator_readings() {
         ("#if 0\n#include <a'b.h>", " /* c\n*/ + 1\n#endif\nint z = 0;\n", "+"),
         ("#warning a", tail, "+"),
         // Fix round 12 (WA-l1): every `<` with a `>` after it on its line
-        // is read as a header name too, so these are refused now
+        // is read as a header name too, so this is refused now
         // (conservative: clang reads `<` here as a punctuator).
-        ("#define H <a'b.h>", tail, "+"),
-        ("#define H __has_include(<a'b.h>)", tail, "+"),
         ("#include <a.h> <a'b.h>", tail, "+"),
     ] {
         let pre = format!("{body}{tail}");
@@ -6170,7 +6170,12 @@ fn fr11_header_names_and_both_separator_readings() {
             fr9_refused(&format!("{body:?}-{shape}"), f, vec![], vec![ie], &FR10_DIRS);
         }
     }
-    for body in ["#define A x1'000", "#if 1 <a'b"] {
+    // Fix round 13: never in a `#define`, whose body clang lexes as
+    // tokens, so `'b.h> /* c` is a character literal cut off at the line's
+    // end, and the directive ends there (fix round 12 refused these).
+    for body in
+        ["#define A x1'000", "#if 1 <a'b", "#define H <a'b.h>", "#define H __has_include(<a'b.h>)"]
+    {
         let pre = format!("{body}{tail}");
         let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
         for (shape, ie) in fr11_three(&pre, "+") {
@@ -6575,4 +6580,255 @@ fn fr12_offset_inside_a_crlf_refused() {
     let x = fr3_find(pre, "int x");
     let ie = ins(x - 1, Side::Before, 0, (x, x + 3), lit("int ins;"));
     fr9_refused("before-mid-crlf", f, vec![], vec![ie], &[FR12_CRLF]);
+}
+
+/// The causes a fix round 13 refusal may name: a directive, an element or a
+/// token across the offset or in the gap.
+const FR13_CAUSES: [&str; 4] = [FR10_DIRS[0], FR10_DIRS[1], FR4_INSIDE, FR4_TOKEN];
+
+/// `int INSM = 7;` and `/*INS*/`, each inserted before the `int` of `int
+/// ins_t`, are refused.
+fn fr13_refused_before_ins_t(name: &str, pre: &str) {
+    let path: &[u8] = b"/src/a.cc";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let t = fr3_find(pre, "int ins_t");
+    for text in ["int INSM = 7;", "/*INS*/"] {
+        let ie = ins(t, Side::Before, 0, (t, t + 3), lit(text));
+        fr9_refused(&format!("{name} {pre:?} {text}"), f, vec![], vec![ie], &FR13_CAUSES);
+    }
+}
+
+/// `int INSM = 7;` inserted before the `int` of `int ins_t` is accepted,
+/// written on a line of its own, and clang compiles the image under each
+/// of `dialects`.
+fn fr13_accepted_before_ins_t(name: &str, pre: &str, dialects: &[&[&str]]) {
+    let path: &[u8] = b"/src/a.cc";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let t = fr3_find(pre, "int ins_t");
+    let ie = ins(t, Side::Before, 0, (t, t + 3), lit("int INSM = 7;"));
+    let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let t = t as usize;
+    assert_eq!(String::from_utf8_lossy(&img), format!("{}int INSM = 7;\n{}", &pre[..t], &pre[t..]));
+    for (k, args) in dialects.iter().enumerate() {
+        fr3_clang(&format!("fr13-{name}-{k}"), &[("a.cc", &img)], args);
+    }
+}
+
+/// Fix round 13 (re-check m, WA-m1 and WA-m3): round 12 read a directive
+/// every way clang may (header names or not, raw strings and digit
+/// separators on and off) and took the latest end, which it took to refuse
+/// only more. It does not: clang reads the bytes between its own, earlier
+/// end and that later one as code, and a comment it opens there can run
+/// past the later end. Apply then went on in code inside clang's comment,
+/// and accepted `int INSM = 7;` before `int ins_t`, which clang swallows
+/// (each source compiles, and `clang -E` of each image has no `INSM`).
+/// Now each end is a state of its own, and an offset is accepted only
+/// where every state reads code. Each shape is refused: a raw string in
+/// ISO C, a digit separator in C++11 and C17, a header name after
+/// `__has_include` and `__has_embed` (also from a macro, and with a raw
+/// string in it), and round 12's own header names in a `#define` and an
+/// `#if` comparison.
+#[test]
+fn fr13_each_directive_end_is_a_state_of_its_own() {
+    let hide = "const char *s = \"*/\"; /*\nint ins_t; */\nint z;\n";
+    let cases = [
+        ("raw", "#define X R\"x(\nint a; /* )x\"\nint ins_t; */\nint z;\n".to_string()),
+        ("raw-u8", "#define X u8R\"x(\nint a; /* )x\"\nint ins_t; */\nint z;\n".to_string()),
+        ("sep", format!("#define N 1'0 /*\n{hide}")),
+        ("sep-if", format!("#if 1'0 /*\n*/ > 0\n#endif\n{hide}")),
+        ("hn", format!("#if __has_include(<q/*.h>) || 1\nint a = 1;\n#endif\n{hide}")),
+        (
+            "hn-macro",
+            format!("#define HI __has_include\n#if HI(<q/*.h>) || 1\nint a = 1;\n#endif\n{hide}"),
+        ),
+        (
+            "hn-raw",
+            "#if __has_include(<qR\"x(.h>) || 1\nint a = 1;\n#endif\nint b; /* )x\"\nint ins_t; \
+             */\nint z;\n"
+                .to_string(),
+        ),
+        ("embed", format!("#if __has_embed(<q/*.h>) || 1\nint a = 1;\n#endif\n{hide}")),
+        ("def-real", format!("#define CMP(a) a < 0 ? \"> /* x\" : \"ok\"\n{hide}")),
+        ("def-dq", format!("#define X <a\"> /* x\n{hide}")),
+        ("def-sq", format!("#define X <a'> /* x\n{hide}")),
+        ("def-raw", format!("#define X <R\"q(> /* x\n{hide}")),
+        ("if-dq", "#if 1 <a\"> /* x\nconst char *s = \"*/\"; /*\nint ins_t; */\n#endif\n".into()),
+    ];
+    for (name, pre) in &cases {
+        fr13_refused_before_ins_t(name, pre);
+    }
+}
+
+/// Fix round 13: paths of a directive that end apart rejoin as one state,
+/// so code after them takes insertions. In `#if __has_include(<q/*.h>) ||
+/// 1` the header-name path ends on the first line and the punctuator path
+/// at the `*/` of the `#define` after it; both read the next line alike.
+/// Seventeen such directives in a row are 18 states unless they rejoin
+/// (more than the bound). A `#define` body is never read with a header name
+/// (clang lexes it as tokens: `#define X(a) a < 0 ? "> /*" : "x"` is one
+/// line, and `clang -E -dM` prints it whole), so the line after it takes
+/// an insertion (round 12 refused it). And a directive whose elements are
+/// read in one dialect throughout ends on its line in each: `1'2 3'4
+/// '/*'` is `1'2`, `3'4` and `'/*'` with digit separators, and `1`,
+/// `'2 3'`, `4` and `'/*'` without; only a mix of the two (round 12's
+/// `directive_reach`) opens a comment. Clang compiles each image in each
+/// dialect named.
+#[test]
+fn fr13_paths_rejoin_and_read_one_dialect() {
+    let cxx17: &[&str] = &["-std=c++17"];
+    let c17: &[&str] = &["-x", "c", "-std=c17"];
+    let cxx11: &[&str] = &["-std=c++11", "-Wno-multichar"];
+    let one = "#if __has_include(<q/*.h>) || 1\n#define ZZ */\n#undef ZZ\n#endif\n";
+    fr13_accepted_before_ins_t("rejoin", &format!("{one}int ins_t = 1;\n"), &[cxx17, c17]);
+    fr13_accepted_before_ins_t(
+        "rejoin17",
+        &format!("{}int ins_t = 1;\n", one.repeat(17)),
+        &[cxx17],
+    );
+    fr13_accepted_before_ins_t(
+        "define",
+        "#define X(a) a < 0 ? \"> /*\" : \"x\"\nint ins_t = 0; // */\nconst char *y = X(1);\n",
+        &[cxx17, c17],
+    );
+    fr13_accepted_before_ins_t(
+        "dialects",
+        "#define X 1'2 3'4 '/*'\nint ins_t; // */\n",
+        &[cxx17, cxx11, &["-x", "c", "-std=c23"]],
+    );
+}
+
+/// Fix round 13 (re-check m, WA-m2): in a group clang takes, `#error`,
+/// `#warning` and `#pragma mark` read the rest of their line raw
+/// (`ReadToEndOfLine`: no comments, no literals); in a skipped group clang
+/// lexes them as tokens. Apply read them as tokens only, so a `/*` on such
+/// a line opened a comment for apply that clang never saw, and the
+/// insertion before `int ins_t` (in clang's comment) was accepted. Both
+/// readings are paths now. Refused: `#warning` with a comment, a raw
+/// string, a quote; `%:warning`; `#error`; `#pragma mark`, with a comment
+/// before `mark`; a splice in the word. A line whose two readings end
+/// alike still takes an insertion after it.
+#[test]
+fn fr13_lines_read_raw_and_as_tokens() {
+    let hide = "const char *s = \"*/\"; /*\nint ins_t; */\nint z;\n";
+    for (name, pre) in [
+        ("warn", format!("#warning w /* x\n{hide}")),
+        ("warn-raw", "#warning R\"x(\nint a; /* )x\"\nint ins_t; */\nint z;\n".to_string()),
+        ("warn-q", "#warning don\"t /* x\nint a; /* \"\nint ins_t; */\nint z;\n".to_string()),
+        ("warn-pct", format!("%:warning w /* x\n{hide}")),
+        ("warn-sp", format!("#  warning w /* x\n{hide}")),
+        ("warn-splice", format!("#warn\\\ning w /* x\n{hide}")),
+        ("error", format!("#error w /* x\n{hide}")),
+        ("pmark", format!("#pragma mark w /* x\n{hide}")),
+        ("pmark-cm", format!("#pragma /* c */ mark w /* x\n{hide}")),
+    ] {
+        fr13_refused_before_ins_t(name, &pre);
+    }
+    let cxx17: &[&str] = &["-std=c++17"];
+    for (name, pre) in [
+        ("warn-1line", "#warning a /* b */ c\nint ins_t;\nint z;\n"),
+        ("warn-apos", "#warning don't /* x\nint ins_t;\nint z;\n"),
+        ("pmark-1line", "#pragma mark - a /* b */\nint ins_t;\n"),
+    ] {
+        fr13_accepted_before_ins_t(name, pre, &[cxx17]);
+    }
+}
+
+/// Fix round 13 (re-check m, SF-m2): clang reads a header name through
+/// splices (`LexAngledStringLiteral` reads characters as `getCharAndSize`
+/// does), so in `#include <q\⏎//.h> /* c⏎*/ int ins_t;` the `/*` opens a
+/// comment that continues the directive, and `int ins_t;` is its extra
+/// tokens (discarded with a warning). Re-check m's mutant MM2 (no splices
+/// in a header name) read `//.h> /* c` as a line comment and accepted the
+/// insertion. Refused, with `\`, `\` and spaces, CRLF, and `??/`.
+#[test]
+fn fr13_header_names_read_through_splices() {
+    for (name, splice) in
+        [("bs", "\\\n"), ("bs-sp", "\\  \n"), ("crlf", "\\\r\n"), ("tri", "??/\n")]
+    {
+        fr13_refused_before_ins_t(name, &format!("#include <q{splice}//.h> /* c\n*/ int ins_t;\n"));
+    }
+}
+
+/// Fix round 13 (re-check m, Q4): `<=>` is one token from C++20 on; before
+/// it, `<=>=` is `<=` and `>=` (`&operator<=>=fp` compiles in C++17). An
+/// offset between a `<=>` and a `=` right after it is inside `>=` there,
+/// and is refused, bound to either side. An insertion after a `<=>` that
+/// no `=` follows is accepted, and clang compiles it as C++20.
+#[test]
+fn fr13_spaceship_then_equals_refused() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "struct S {};\nbool operator<=(S, S);\nusing F = bool (*)(S, S);\nF fp, q, r;\n\
+               bool z = &operator<=>=fp;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let s = fr3_find(pre, "<=>");
+    for text in ["/*INS*/", "fp ? q : r"] {
+        let ie = ins(s + 3, Side::After, 0, (s, s + 3), lit(text));
+        fr9_refused(&format!("after {text}"), f, vec![], vec![ie], &[FR4_INSIDE]);
+        let ie = ins(s + 3, Side::Before, 0, (s + 3, s + 4), lit(text));
+        fr9_refused(&format!("before {text}"), f, vec![], vec![ie], &[FR4_INSIDE]);
+    }
+    let pre = "#include <compare>\nauto c = (1 <=> 2);\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let s = fr3_find(pre, "<=>");
+    let ie = ins(s + 3, Side::After, 0, (s, s + 3), lit("/*INS*/"));
+    let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(String::from_utf8_lossy(&img), pre.replace("<=> ", "<=>\n/*INS*/\n "));
+    fr3_clang("fr13-spaceship", &[("a.cc", &img)], &["-std=c++20"]);
+}
+
+/// Fix round 13: a lone `\r` ends a directive, as it ends a line for clang
+/// and Kiln. Round 6 read on past it (N-4), taking the wider span to
+/// refuse only more; but after `#define X 1⏎` with a lone `\r`, clang reads
+/// `#warning w /* x` as a directive of its own, raw, so the `/*` on it is
+/// no comment, and `int ins_t;` lies in the comment the next line opens.
+/// Apply read that `/*` as a comment of the `#define` and accepted. Now
+/// refused; and code after a directive's lone `\r` takes an insertion,
+/// which clang compiles.
+#[test]
+fn fr13_lone_cr_ends_a_directive() {
+    fr13_refused_before_ins_t(
+        "cr",
+        "#define X 1\r#warning w /* x\nconst char *s = \"*/\"; /*\nint ins_t; */\nint z;\n",
+    );
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "#define X 1 // c\rint ins_t = X;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let t = fr3_find(pre, "int ins_t");
+    let ie = ins(t, Side::Before, 0, (t, t + 3), lit("int INSM = 7;"));
+    let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        String::from_utf8_lossy(&img),
+        "#define X 1 // c\r\nint INSM = 7;\nint ins_t = X;\n"
+    );
+    fr3_clang("fr13-lone-cr", &[("a.cc", &img)], &["-std=c++17"]);
+}
+
+/// Fix round 13: where more than 16 readings of a file are live at once,
+/// apply refuses every offset from the earliest to the latest of them
+/// until they are 16 or fewer again. Sixteen `#include <R"dj(>` lines are
+/// each read with a header name to their `>`, and as a `<` and a raw
+/// string literal to a `// )dj"` line below; the header-name reading reads
+/// those lines as comments. After the last, 17 readings are live; they
+/// collapse once the first `// )d0"` line is read, when the latest stands
+/// at the end of the last `// )d15"` line. Every reading reads that offset
+/// as the end of a comment or a directive, before a line ending; it is
+/// refused all the same (the stretch is defense in depth: a reading past
+/// an offset in it took one element or directive over it, which refuses
+/// it already, but at its end).
+#[test]
+fn fr13_offsets_while_many_readings_are_live_refused() {
+    let lines = (0..16).map(|j| format!("#include <R\"d{j}(>\n"));
+    let closers = (0..16).map(|j| format!("// )d{j}\"\n"));
+    let pre = lines.chain(closers).collect::<String>() + "int ins_t;\n";
+    let path: &[u8] = b"/src/a.cc";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let t = fr3_find(&pre, "int ins_t");
+    let ie = ins(t - 1, Side::Before, 0, (t, t + 3), lit("int INSM = 7;"));
+    fr9_refused("blind", f, vec![], vec![ie], &["readings of the file at once"]);
+    // With fifteen, the same offset is taken.
+    let pre = pre.replacen("#include <R\"d15(>\n", "", 1).replacen("// )d15\"\n", "", 1);
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let t = fr3_find(&pre, "int ins_t");
+    let ie = ins(t - 1, Side::Before, 0, (t, t + 3), lit("int INSM = 7;"));
+    fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("fifteen: {e:?}"));
 }
