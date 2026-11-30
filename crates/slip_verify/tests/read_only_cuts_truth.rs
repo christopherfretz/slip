@@ -361,7 +361,7 @@ fn c16(w: &World) -> String {
 #[test]
 fn read_only_cuts_lists_are_bounds_while_the_observer_count_is_open() {
     let mut t0 = plain(0, 17);
-    t0.get_mut(&b"/v/c16.h".to_vec()).unwrap().0.insert(b"/s/e05.h".to_vec());
+    t0.get_mut(b"/v/c16.h".as_slice()).unwrap().0.insert(b"/s/e05.h".to_vec());
     let t1: Truth = [(b"/v/c16.h".to_vec(), (files("e", 0..5), BTreeSet::new()))].into();
     let w = World { truths: vec![t0, t1], bad: vec![true, true] };
     assert_eq!(
@@ -391,7 +391,7 @@ fn read_only_cuts_open_observer_count_variants() {
     // Two droppers (observers 0 and 2), observer 1 lists c16 with six files:
     // at least 2 more from what is known, however much the droppers hold.
     let mut t2 = plain(0, 18);
-    t2.get_mut(&b"/v/c16.h".to_vec()).unwrap().0.extend(files("e", 20..25));
+    t2.get_mut(b"/v/c16.h".as_slice()).unwrap().0.extend(files("e", 20..25));
     let t1: Truth = [(b"/v/c16.h".to_vec(), (files("e", 0..6), BTreeSet::new()))].into();
     let w = World { truths: vec![t0.clone(), t1, t2], bad: vec![true, true, true] };
     assert_eq!(
