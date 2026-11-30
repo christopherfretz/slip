@@ -1818,4 +1818,154 @@ mod tests {
             );
         });
     }
+
+    /// WP-208 re-check d, SF-D1 (Q7: the `cf_all` flake on main). Beyond
+    /// the depth limit a warm namespace key memo was served whatever its
+    /// height, so the counterfactual verdict depended on the order the views
+    /// were asked in (a `HashMap` order on main). The verdict must be the same
+    /// in every order, and every namespace's dependency-view key must be the
+    /// same asked warm (outside-in, one walk) and cold (a fresh walk each).
+    #[test]
+    fn counterfactual_verdict_does_not_depend_on_view_order() {
+        use std::fmt::Write as _;
+
+        fn prefix(inner: &str) -> String {
+            let mut src = String::from("namespace acme {\n");
+            for _ in 0..100 {
+                src.push_str("namespace {\n");
+            }
+            src.push_str("int mid_warm();\nint mid_warm_mapped();\n");
+            for _ in 0..101 {
+                src.push_str("namespace {\n");
+            }
+            src.push_str(inner);
+            for _ in 0..201 {
+                src.push_str("}\n");
+            }
+            src.push_str("}\n");
+            src
+        }
+        let mut src = String::from("template <class T> struct W {};\n");
+        for i in 0..=150 {
+            writeln!(src, "struct D{i} {{").unwrap();
+        }
+        for _ in 0..=150 {
+            src.push_str("};\n");
+        }
+        let mut d150 = String::from("D0");
+        for i in 1..=150 {
+            write!(d150, "::D{i}").unwrap();
+        }
+        let mut w60 = d150.clone();
+        for _ in 0..60 {
+            w60 = format!("W<{w60}>");
+        }
+        writeln!(src, "using D150_t = {d150};\nusing W60_t = {w60};").unwrap();
+        src.push_str(&prefix(
+            "namespace target_a { int x_a(); int warm_fn(D150_t); }\n\
+             namespace target_b { int x_b(); }\n",
+        ));
+        src.push_str(
+            "namespace acme {\n\
+               int y(W60_t);\n\
+               int late_warm(D150_t);\n\
+               template <class T> auto mid_warm_caller(T t) -> decltype(acme::mid_warm_mapped(), t);\n\
+             }\n\
+             namespace gate {\n\
+               template <class T> auto b(T t) -> decltype(acme::target_a::x_a() + acme::target_b::x_b() + acme::y(W60_t{}), t);\n\
+             }\n",
+        );
+        on_walk_stack(move || {
+            let rules =
+                RuleTable::new(vec![ns_rule("legacy", "acme"), ns_rule("gate_old", "gate")])
+                    .unwrap();
+            let files = [("main.cpp", src.as_str())];
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &files,
+                main: "main.cpp",
+                include: &[""],
+                std: "c++20",
+            };
+            let dummy_local = [slip_model::declared::ExistingLocal {
+                key: slip_model::Digest([9; 32]),
+                file: b"/dummy.cpp".to_vec(),
+            }];
+            slip_kiln::snippet::parse(&snippet, |p| {
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                let existing = [slip_model::Digest([1; 32])];
+                let (memo, views) = run_memo_views(&input, &rules, &existing, &dummy_local);
+                let mut views = views;
+                views.sort_by_key(|&(n, bb, own, _)| (n.index(), bb, own));
+                let run = |v: &[(DeclId, bool, bool, KeyRes)]| {
+                    super::check_counterfactuals(
+                        &input,
+                        &rules,
+                        crate::ReadOnly::NO_FILE,
+                        &existing,
+                        &dummy_local,
+                        &memo,
+                        v,
+                    )
+                };
+                let mut orders: Vec<(String, Vec<_>)> = vec![
+                    ("asc".to_owned(), views.clone()),
+                    ("desc".to_owned(), views.iter().rev().copied().collect()),
+                ];
+                for seed in 1..=2u64 {
+                    let mut v = views.clone();
+                    let mut st = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+                    for i in (1..v.len()).rev() {
+                        st = st.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                        let j = usize::try_from(st >> 33).unwrap() % (i + 1);
+                        v.swap(i, j);
+                    }
+                    orders.push((format!("shuf{seed}"), v));
+                }
+                for (name, v) in &orders {
+                    match run(v) {
+                        Ok(r) => assert!(r, "order {name}: the oracle answered false"),
+                        Err(e) => panic!("order {name}: the verdict depends on the order the views are asked in: {e}"),
+                    }
+                }
+                // The deep namespaces' dependency-view keys: cold, against
+                // after every namespace outside-in, in fresh walks.
+                let ns: Vec<DeclId> = input
+                    .ast
+                    .decls
+                    .ids()
+                    .filter(|&d| input.ast.decls.get(d).kind() == DeclKind::Namespace)
+                    .collect();
+                let mut warm = super::fresh(&input, crate::ReadOnly::NO_FILE, &rules, &existing, &dummy_local);
+                let mut differ = 0;
+                let mut first = String::new();
+                let mut kinds = (0, 0);
+                for &n in &ns {
+                    let w = warm.view_key(n, false);
+                    let mut c = super::fresh(&input, crate::ReadOnly::NO_FILE, &rules, &existing, &dummy_local);
+                    let cold = c.view_key(n, false);
+                    if matches!(cold, KeyRes::None(_)) { kinds.0 += 1; } else { kinds.1 += 1; }
+                    if format!("{w:?}") != format!("{cold:?}") {
+                        differ += 1;
+                        if first.is_empty() {
+                            first = format!("{} warm {w:?} cold {cold:?}", n.index());
+                        }
+                    }
+                }
+                assert!(kinds.0 > 0 && kinds.1 > 0, "the source must hold namespaces on both sides of the depth limit: {kinds:?}");
+                assert_eq!(
+                    differ, 0,
+                    "a namespace's dependency-view key depends on what was asked before it ({} of {}); first: {first}",
+                    differ,
+                    ns.len()
+                );
+            })
+            .expect("parses");
+        });
+    }
 }
