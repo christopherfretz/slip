@@ -1,0 +1,2 @@
+differs: produced-space-member-stays acme::sub is moved and in acme's produced scope in a 3-step chain while receiving mid_ns::sub; hand-written existing.txt lists staying acme::sub::y()
+-wide acme::sub::y()

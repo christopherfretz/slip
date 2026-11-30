@@ -11,18 +11,17 @@ indeterminate U
 indeterminate caller_atomic()
 indeterminate fn_ref
 indeterminate fn_ref::<operands>
-indeterminate hdr_atomic(const _Atomic(int) *)
+indeterminate hdr_atomic(const int *)
 indeterminate hdr_generic(int)
 indeterminate hdr_generic(int)::<operands>
 indeterminate hdr_stmtexpr()
-indeterminate hdr_stmtexpr()::<operands>
 indeterminate template <class> decltype(static_cast<U<T>>(t)) hdr_profile(type-parameter-0-0)
 indeterminate template <class> decltype(static_cast<U<T>>(t)) hdr_profile(type-parameter-0-0)::<operands>
-indeterminate template <class> decltype(static_cast<U<T>>(t)) main_profile(type-parameter-0-0)
-indeterminate template <class> decltype(static_cast<U<T>>(t)) main_profile(type-parameter-0-0)::<operands>
+indeterminate template <class> decltype(static_cast<T>(t)) main_profile(type-parameter-0-0)
+indeterminate template <class> decltype(static_cast<T>(t)) main_profile(type-parameter-0-0)::<operands>
 indeterminate template <class> int caller_ret(type-parameter-0-0)
-indeterminate template <class> type-parameter-0-0 hdr_ret(type-parameter-0-0)
+indeterminate template <class> typeof_unqual(type-parameter-0-0) hdr_ret(type-parameter-0-0)
 indeterminate template <class> void caller_clean(type-parameter-0-0 *)
 indeterminate template <class> void caller_param(type-parameter-0-0 *)
 indeterminate template <class> void hdr_clean(type-parameter-0-0 *)
-indeterminate template <class> void hdr_param(const type-parameter-0-0 *)
+indeterminate template <class> void hdr_param(const typeof_unqual(type-parameter-0-0) *)

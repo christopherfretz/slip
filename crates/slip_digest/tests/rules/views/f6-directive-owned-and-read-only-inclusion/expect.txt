@@ -5,7 +5,3 @@
 added <using_directive acme>
 removed <using_directive legacy>
 use 1 via 1 direct 0
-# WP-216, limit (iii): the side switch is a command-line `-D` that a read-only
-# skipped group reads: indeterminate (`kiln/skipped-include-rows`) until Kiln
-# records the inclusion directives of skipped groups.
-indeterminate <order>

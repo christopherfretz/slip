@@ -1,0 +1,4 @@
+differs: produced-space-member-stays acme::sib receives legacy::sib (listed by member) while sibling acme::sub receives nothing and stays whole
+-whole acme::sub
+-wide acme::sib::w()
+-wide acme::sub::y()

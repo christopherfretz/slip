@@ -182,13 +182,12 @@ pub(crate) fn decl_ref(w: &Walk<'_>, s: &mut Stream, e: ExprId, n: &Node, out: &
     ));
     non_odr(out, n.aux, Cause::Unaccounted("ExprNode/DeclRefExpr.aux"));
     entity(out, n.a, Cause::Unaccounted("ExprNode/DeclRefExpr.a"));
-    let (qualifier, args) = w.ast.exprs.decl_ref_extra(e).map_or((None, None), |x| {
-        let &DeclRefExtra { qualifier, template_args, found_decl: _ } = x;
-        (qualifier, template_args)
+    let args = w.ast.exprs.decl_ref_extra(e).and_then(|x| {
+        let &DeclRefExtra { qualifier: _, template_args, found_decl: _ } = x;
+        template_args
     });
     let named = DeclId::try_new(n.a);
     decl_ref_extra(w, named, args, out);
-    decl_ref_extra_lost_sugar(w, named, qualifier, args, out);
     out.push(Item::Exec(crate::own_spelling::name_parts, e));
     out.push(Item::Exec(local_value, e));
 }
@@ -240,28 +239,6 @@ pub(crate) fn decl_ref_extra(
     out.push(Item::Opt(template_args.is_some()));
     if let Some(l) = template_args {
         out.push(Item::Args(l));
-    }
-}
-
-/// Scans `qualifier` and skipped non-template `template_args` of a
-/// `DeclRefExtra` for lost sugar (`WP-106`).
-pub(crate) fn decl_ref_extra_lost_sugar(
-    w: &Walk<'_>,
-    named: Option<DeclId>,
-    qualifier: Option<slip_kiln::kiln::ast::NnsId>,
-    template_args: Option<ArgListId>,
-    out: &mut Vec<Item>,
-) {
-    if let Some(q) = qualifier
-        && let Some(c) = w.lost_sugar_nns(q)
-    {
-        out.push(Item::Cause(c));
-    }
-    if let Some(l) = template_args
-        && !named.is_some_and(|d| names_template(w, d))
-        && let Some(c) = w.lost_sugar_args(l)
-    {
-        out.push(Item::Cause(c));
     }
 }
 

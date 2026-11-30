@@ -1,0 +1,6 @@
+differs: produced-space-member-stays acme and acme::(anonymous namespace) are moved and in acme's produced scope, so enumerate lists none of their members; hand-written existing.txt lists staying wide acme::y() and local acme::s() / acme::(anonymous namespace)::h()
+-extra-local acme::(anonymous namespace)::h() @ main.cpp
+-extra-local acme::s() @ main.cpp
+-local acme::(anonymous namespace)::h()
+-local acme::s()
+-wide acme::y()

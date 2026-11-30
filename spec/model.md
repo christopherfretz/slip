@@ -496,7 +496,7 @@ The plan, kind `PLAN`, version 1. All sections are required.
 
 | Id | Section | Payload |
 |---|---|---|
-| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.3.0+fd3b10ed0`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
+| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.3.0+fba458ceb`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
 | 2 | configurations | `list<Configuration>` in the order given on the command line |
 | 3 | observers | `list<Observer>` in plan order (below) |
 | 4 | excluded | `list<Excluded>` sorted by (`configuration`, `entry`) |
@@ -609,7 +609,7 @@ the same bytes.
 | 43 | owned_lists | no | `OwnedLists` (§8.12): `files: digest` (the `Ownership` blob id) and `lists: list<digest>` (content ids of the observer's `OwnedList` blobs, strictly ascending; WP-172); phase `map`, status `ok` |
 | 44 | ownership_pending | no | `Pending` (`verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4): `causes: list<str>` (strictly ascending, not empty, each 1 to 4096 bytes), `file: bytes` (the first opener's subject path; empty if unknown), `line: uv`, `column: uv` (0 exactly when the other is 0): the skipped-group causes step 1's walk dropped in a translation unit none of whose keys a rule matches (`digest.md` §3.4); phase `verify`, status `ok` |
 | 45 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187; id 45 since WP-189 FR2); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
-| 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` or `-U` macro (and were not already refused by rule (2)); informational (the section does not refuse; each such group is also a `kiln/skipped-include-rows` cause of `<order>`, WP-216); phase `verify`, status `ok` |
+| 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` or `-U` macro (and were not already refused by rule (2)); informational (the section does not refuse; each such group that holds a skipped inclusion directive is also a `kiln/skipped-include-rows` cause of `<order>`, WP-216); phase `verify`, status `ok` |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -1509,7 +1509,9 @@ Accepted    := class:   GroupClass  0 declared, 1 derived, 2 tu
                name:    str         as a finding's name, at most 4096 bytes
 ChangedSite := index: uv, rows: uv, flags: uv
                                     rows is the post-image's selection row count (kind 1 or 2);
-                                    flags bit 0 exposed (neither non_overloadable nor constraint_spine),
+                                    flags bit 0 exposed (always set since Kiln pin fba458ceb retired
+                                    WP-189's non_overloadable and constraint_spine sites; a reader
+                                    honours a record without it),
                                     bit 1 main_file (a lost non-moving member passed by the main-file
                                     exemption, verify.md §4 step 2r); no other bit (WP-189 FR2)
 ```

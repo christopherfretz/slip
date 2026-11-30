@@ -1,4 +1,1 @@
 # gen.h read-only.
-# WP-216, limit (iii): side B's switch is a command-line `-D` that read-only
-# gen.h's skipped group reads: indeterminate (`kiln/skipped-include-rows`).
-indeterminate <order>

@@ -9,16 +9,15 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, TemplLinkKind};
 use slip_kiln::kiln::ast::expr::{BinaryOp, ExprKind, UnaryOp};
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId};
 use slip_kiln::kiln::ast::names::{DeclName, OverloadedOperator};
-use slip_kiln::kiln::ast::types::{BuiltinType, TypeContext, TypeKind, TypeView};
 use slip_kiln::kiln::ast::written_refs::{
     PatternNode, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, SPEC_BUILTIN, SpecRef, SpecRefId,
     WrittenRefId,
 };
-use slip_kiln::kiln::ast::{Ast, QualType};
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
@@ -89,9 +88,15 @@ pub struct RelaxScope {
     pub moved_keys: Vec<Digest>,
 }
 
-/// Result of joining a set candidate against Kiln's written-reference table
-/// (and Option 2's `non_overloadable` check for operators without a pattern
-/// node).
+/// Result of joining a set candidate against Kiln's written-reference table.
+///
+/// WP-189's interim classes `non_overloadable` (Option 2) and
+/// `constraint_spine` (Option A) were retired at Kiln pin `fba458ceb`: Kiln
+/// records no operator lookup where no user-defined operator can be selected
+/// (`spec/ast.md` §8.5: no operand can instantiate to a class or enumeration
+/// type, or `&&`/`||` on a constraint's normalization spine; WP-3717,
+/// WP-3775), so those operators are no set sites at all. An `oper_lookups`
+/// expression without its `PatternNode::Oper` is `NotAdmitted` (fail closed).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SetJoin {
     /// Not a G-pat candidate (closed/qualified lookup, ADL bit off, or TTP):
@@ -105,61 +110,12 @@ pub(crate) enum SetJoin {
     /// each paired with its `PatternNode` slot (`0` for `Expr` or `Oper(_, 0)`,
     /// `1` for `Oper(_, 1)`).
     Pattern { entries: Vec<(u8, WrittenRefId)>, site_name: Option<DeclName> },
-    /// Candidate is an `oper_lookups` expression with no `PatternNode::Oper`
-    /// whose operands are all provably non-overloadable per C++
-    /// `[over.match.oper]/1` (WP-189 Option 2 ruling). Carries an empty `sel`,
-    /// is vacuously witnessed (`rows = 1`), and still goes through conditions 1
-    /// and 2 on `elems`.
-    NonOverloadable { site_name: Option<DeclName>, site_loc: Loc, enclosing: Option<DeclId> },
-    /// Candidate is an unparenthesized `BinaryOp::LAnd` / `LOr` on the
-    /// top-level constraint spine of a non-lambda `requires`-clause or
-    /// `concept` definition (WP-189 Option A ruling; C++20
-    /// `[temp.constr.normal]/1`, `[temp.constr.op]`). Carries an empty `sel`,
-    /// is vacuously witnessed (`rows = 1`), and still goes through conditions 1
-    /// and 2 on `elems`.
-    ConstraintSpine { site_name: Option<DeclName>, site_loc: Loc, enclosing: Option<DeclId> },
 }
 
 impl SetJoin {
     pub(crate) const fn is_admitted(&self) -> bool {
-        matches!(
-            self,
-            SetJoin::Pattern { .. }
-                | SetJoin::NonOverloadable { .. }
-                | SetJoin::ConstraintSpine { .. }
-        )
+        matches!(self, SetJoin::Pattern { .. })
     }
-}
-
-/// Collects every `BinaryOperator(LAnd | LOr)` on the unparenthesized top-level
-/// constraint spine rooted at `root` (a `requires`-clause or a `concept`
-/// definition's constraint-expression; C++20 `[temp.constr.normal]/1`,
-/// `[temp.constr.op]`).
-///
-/// Any other node (`ParenExpr`, `CXXFoldExpr`, `UnaryOperator`, `CallExpr`,
-/// casts, `RequiresExpr`, etc.) clears the spine flag / stops traversal
-/// immediately and is NOT collected.
-pub(crate) fn collect_constraint_spine(ast: &Ast, root: ExprId) -> Vec<ExprId> {
-    let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut stack = vec![root];
-    for _ in 0..CHAIN_LIMIT {
-        let Some(e) = stack.pop() else { break };
-        let n = ast.exprs.get(e);
-        if n.kind() == ExprKind::BinaryOperator
-            && matches!(ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr)
-            && seen.insert(e)
-        {
-            out.push(e);
-            if let Some(lhs) = ExprId::try_new(n.a()) {
-                stack.push(lhs);
-            }
-            if let Some(rhs) = ExprId::try_new(n.b()) {
-                stack.push(rhs);
-            }
-        }
-    }
-    out
 }
 
 /// Stage 1: joins a set candidate (`UnresolvedLookup`, `OperLookup`,
@@ -173,8 +129,6 @@ pub(crate) fn join_set_entries(
     kind: CandidateKind,
     expr: ExprId,
     walk_decls: &[DeclId],
-    enclosing: Option<DeclId>,
-    on_constraint_spine: bool,
 ) -> SetJoin {
     let n = ast.exprs.get(expr);
     let wr = &ast.written_refs;
@@ -201,16 +155,6 @@ pub(crate) fn join_set_entries(
             if ast.templates.oper_lookups.of(expr).is_none() {
                 return SetJoin::NotSite;
             }
-            if on_constraint_spine
-                && n.kind() == ExprKind::BinaryOperator
-                && matches!(ast.exprs.binary_op(expr), BinaryOp::LAnd | BinaryOp::LOr)
-            {
-                return SetJoin::ConstraintSpine {
-                    site_name: oper_decl_name(ast, expr),
-                    site_loc: n.loc(),
-                    enclosing,
-                };
-            }
             let is_binary_fold = n.kind() == ExprKind::CXXFoldExpr
                 && ExprId::try_new(n.a()).is_some()
                 && ExprId::try_new(n.b()).is_some();
@@ -219,26 +163,12 @@ pub(crate) fn join_set_entries(
             let entries = if is_binary_fold {
                 match (slot0, slot1) {
                     (Some(a), Some(b)) => vec![(0u8, a), (1u8, b)],
-                    (None, None) if is_non_overloadable_oper(ast, expr) => {
-                        return SetJoin::NonOverloadable {
-                            site_name: oper_decl_name(ast, expr),
-                            site_loc: n.loc(),
-                            enclosing,
-                        };
-                    }
                     _ => return SetJoin::NotAdmitted,
                 }
             } else {
                 match (slot0, slot1) {
                     (Some(a), Some(b)) => vec![(0u8, a), (1u8, b)],
                     (Some(a), None) => vec![(0u8, a)],
-                    (None, None) if is_non_overloadable_oper(ast, expr) => {
-                        return SetJoin::NonOverloadable {
-                            site_name: oper_decl_name(ast, expr),
-                            site_loc: n.loc(),
-                            enclosing,
-                        };
-                    }
                     _ => return SetJoin::NotAdmitted,
                 }
             };
@@ -270,156 +200,6 @@ pub(crate) fn join_set_entries(
         }
     }
     SetJoin::Pattern { entries, site_name }
-}
-
-/// WP-189 Option 2 predicate: true iff `expr` is a binary, compound-assignment,
-/// unary, or fold operator expression whose every operand, as written at the
-/// definition after stripping references and cv-qualifiers, has a canonical type
-/// that can NEVER be a class or enumeration type for any template arguments
-/// (C++ `[over.match.oper]/1`).
-pub(crate) fn is_non_overloadable_oper(ast: &Ast, expr: ExprId) -> bool {
-    let n = ast.exprs.get(expr);
-    let ops: [Option<ExprId>; 2] = match n.kind() {
-        ExprKind::BinaryOperator => {
-            let (Some(lhs), Some(rhs)) = (ExprId::try_new(n.a()), ExprId::try_new(n.b())) else {
-                return false;
-            };
-            [Some(lhs), Some(rhs)]
-        }
-        ExprKind::CompoundAssignOperator => {
-            let Some(lhs) = ExprId::try_new(n.a()) else { return false };
-            let rhs = ast.exprs.compound_assign(expr).rhs;
-            [Some(lhs), Some(rhs)]
-        }
-        ExprKind::UnaryOperator => {
-            let Some(op) = ExprId::try_new(n.a()) else { return false };
-            [Some(op), None]
-        }
-        ExprKind::CXXFoldExpr => {
-            let lhs = ExprId::try_new(n.a());
-            let rhs = ExprId::try_new(n.b());
-            if lhs.is_none() && rhs.is_none() {
-                return false;
-            }
-            [lhs, rhs]
-        }
-        // `DependentCoawaitExpr` and any other kind fail closed: `co_await` on a
-        // pointer can still invoke `promise.await_transform`.
-        _ => return false,
-    };
-    ops.into_iter().flatten().all(|op| {
-        let mut cur = op;
-        for _ in 0..64 {
-            let cn = ast.exprs.get(cur);
-            if cn.kind() == ExprKind::ImplicitCastExpr
-                && let Some(inner) = ExprId::try_new(cn.a())
-            {
-                cur = inner;
-                continue;
-            }
-            break;
-        }
-        non_overloadable_type(&ast.types, ast.exprs.get(cur).ty())
-    })
-}
-
-/// Positive allowlist of canonical types (after stripping references and cv)
-/// that can never be a class or enumeration type regardless of template
-/// arguments: concrete scalar `Builtin` types (explicitly excluding
-/// `Dependent`, `Overload`, `BoundMember`, `BuiltinFn`, `Error`, `Void`,
-/// `MetaInfo`, and `Enum`), `Pointer`, `MemberPointer`, arrays, and `Function`.
-///
-/// Explicitly rejects `Record`, `Enum`, `TemplateTypeParm`,
-/// `CanonTemplateTypeParm`, `DependentName`, `DependentTemplateSpecialization`,
-/// `DependentDecltype`, `Auto`, `DeducedTemplateSpecialization`,
-/// `PackExpansion`, `PackIndexing`, `UnaryTransform`, `Invalid`, and any other
-/// dependent or unknown type.
-pub(crate) fn non_overloadable_type(types: &TypeContext, mut q: QualType) -> bool {
-    for _ in 0..64 {
-        // Placeholders (`auto` / `decltype(auto)` / CTAD) never qualify.
-        if matches!(types.kind(q.ty()), TypeKind::Auto | TypeKind::DeducedTemplateSpecialization) {
-            return false;
-        }
-        // Unwrap sugar (`Typedef`, `Using`, `Elaborated`, `Paren`, `Attributed`,
-        // etc.) before inspecting `Decltype` / `TypeOf` / canonical kind.
-        let desugared = types.desugar_top(q);
-        if desugared != q {
-            q = desugared;
-            continue;
-        }
-        // `decltype(expr)` of an instantiation-dependent but non-type-dependent
-        // expression (such as `decltype(sizeof(T))`) has canonical form
-        // `DependentDecltype(profile)` in Kiln, while its `underlying` is the
-        // known concrete type (`size_t`). A type-dependent `decltype(t)` has
-        // `underlying == QualType::DEPENDENT`, which fails below.
-        match types.view(q.ty()) {
-            TypeView::Decltype { underlying, .. } => {
-                q = underlying;
-                continue;
-            }
-            TypeView::TypeOf { underlying: Some(u), .. } => {
-                q = u;
-                continue;
-            }
-            _ => {}
-        }
-        let canon = types.canonical(q).ty();
-        match types.kind(canon) {
-            TypeKind::LValueRef | TypeKind::RValueRef => {
-                let Some(inner) = types.pointee(QualType::unqual(canon)) else {
-                    return false;
-                };
-                q = inner;
-            }
-            TypeKind::Builtin => {
-                return matches!(
-                    types.builtin(QualType::unqual(canon)),
-                    Some(
-                        BuiltinType::Bool
-                            | BuiltinType::Char
-                            | BuiltinType::SChar
-                            | BuiltinType::UChar
-                            | BuiltinType::WChar
-                            | BuiltinType::Char8
-                            | BuiltinType::Char16
-                            | BuiltinType::Char32
-                            | BuiltinType::Short
-                            | BuiltinType::UShort
-                            | BuiltinType::Int
-                            | BuiltinType::UInt
-                            | BuiltinType::Long
-                            | BuiltinType::ULong
-                            | BuiltinType::LongLong
-                            | BuiltinType::ULongLong
-                            | BuiltinType::Int128
-                            | BuiltinType::UInt128
-                            | BuiltinType::Float16
-                            | BuiltinType::BFloat16
-                            | BuiltinType::Float
-                            | BuiltinType::Double
-                            | BuiltinType::LongDouble
-                            | BuiltinType::Float128
-                            | BuiltinType::Half
-                            | BuiltinType::NullPtr
-                            | BuiltinType::Float32
-                            | BuiltinType::Float64
-                            | BuiltinType::StdFloat128
-                            | BuiltinType::Float32x
-                            | BuiltinType::Float64x
-                    )
-                );
-            }
-            TypeKind::Pointer
-            | TypeKind::MemberPointer
-            | TypeKind::ConstantArray
-            | TypeKind::IncompleteArray
-            | TypeKind::VariableArray
-            | TypeKind::DependentSizedArray
-            | TypeKind::Function => return true,
-            _ => return false,
-        }
-    }
-    false
 }
 
 /// The operator's own [`DeclName`] for an `oper_lookups` expression (singular:
@@ -1446,11 +1226,20 @@ mod tests {
     use slip_kiln::kiln::ast::expr::ExprKind;
     use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 
-    use super::is_non_overloadable_oper;
+    use slip_kiln::kiln::ast::written_refs::PatternNode;
 
-    /// Parses `header + "\n" + fn_src` and returns `(expr_kind, is_non_overloadable)`
-    /// for every binary / compound-assign / fold operator expression in `fn_src`.
-    fn oper_verdicts_in(header: &str, fn_src: &str) -> Vec<(ExprKind, bool)> {
+    /// What Kiln records for an operator expression: its kind, whether it has
+    /// an `oper_lookups` set, and whether it has its `PatternNode::Oper(_, 0)`.
+    #[derive(Clone, Copy, Debug)]
+    struct OperShape {
+        kind: ExprKind,
+        lookups: bool,
+        pattern: bool,
+    }
+
+    /// Parses `header + "\n" + fn_src` and returns the [`OperShape`] of every
+    /// binary / compound-assign / fold operator expression in `fn_src`.
+    fn oper_shapes_in(header: &str, fn_src: &str) -> Vec<OperShape> {
         let full = format!("{header}\n{fn_src}\n");
         let min_off = header.len() as u32;
         let files = [("main.cpp", full.as_str())];
@@ -1479,25 +1268,40 @@ mod tests {
                 {
                     continue;
                 }
-                out.push((n.kind(), is_non_overloadable_oper(ast, e)));
+                out.push(OperShape {
+                    kind: n.kind(),
+                    lookups: ast.templates.oper_lookups.of(e).is_some(),
+                    pattern: ast.written_refs.pattern_entry(PatternNode::Oper(e, 0)).is_some(),
+                });
             }
             out
         })
         .expect("snippet parses")
     }
 
-    /// Directly tests WP-189 Option 2's `is_non_overloadable_oper` predicate on
-    /// every qualifying and non-qualifying C++ type/operand combination.
-    /// Kills Option 2 mutants:
-    /// - Admit `Dependent` types
-    /// - Admit enums
-    /// - Check only the first operand
+    /// The Kiln shape WP-189's retired interims (`non_overloadable`,
+    /// `constraint_spine`) relied on, pinned so that a Kiln change fails here
+    /// loudly instead of silently (retired at Kiln pin `fba458ceb`,
+    /// `docs/wp/WP-189.md` "Retired at pin fba458ceb"):
+    /// - where no user-defined operator can be selected for any template
+    ///   arguments (every operand a pointer, array, function, pointer to
+    ///   member or non-enumeration scalar, `[over.match.oper]/1`; or `&&`/`||`
+    ///   on a constraint's normalization spine, `[temp.constr.op]`), Kiln
+    ///   records no `oper_lookups` set and no `PatternNode::Oper`: no set site;
+    /// - where one can in a type-dependent expression (a dependent `T`, or a
+    ///   class or enumeration operand beside a dependent one), Kiln records
+    ///   both, and the site joins through `PatternNode::Oper`;
+    /// - a non-dependent operator expression is bound at the definition: no
+    ///   lookup set.
+    ///
+    /// Were Kiln to record a set again on the first list without its pattern
+    /// node, `join_set_entries` keeps the site strict (`NotAdmitted`).
     #[test]
     #[allow(
         clippy::too_many_lines,
-        reason = "table-driven Option 2 qualifying and adversarial non-qualifying type cases"
+        reason = "table-driven Kiln-shape cases of the retired WP-189 interims"
     )]
-    fn opt2_predicate_qualifying_and_adversarial_non_qualifying() {
+    fn kiln_records_no_operator_lookup_where_no_user_operator_can_be_selected() {
         let header = r"
             enum E { E0 = 0 };
             enum class SE { A = 0 };
@@ -1517,10 +1321,6 @@ mod tests {
                 "template <class T> bool f(typename Wrap<T>::type* a, typename Wrap<T>::type* b) { return a != b; }",
             ),
             (
-                "q_decltype_sizeof",
-                "template <class T> auto f() { decltype(sizeof(T)) x = 1; decltype(sizeof(T)) y = 2; return x + y; }",
-            ),
-            (
                 "q_req_bool",
                 "template <class T> int f(T) requires (decltype(sizeof(T) > 0)(sizeof(T) > 0) && decltype(sizeof(T) < 16)(sizeof(T) < 16)) { return 0; }",
             ),
@@ -1534,20 +1334,66 @@ mod tests {
             ),
             ("q_mem_ptr", "template <class T> bool f(int T::*a, int T::*b) { return a == b; }"),
             ("q_arr", "template <class T> bool f(T (&a)[2], T (&b)[2]) { return a != b; }"),
+            // Constraint normalization spine (WP-3775): top-level,
+            // parenthesized, trailing, concept definition, nested requirement.
+            ("s_head", "template <class T> requires flag<T> && flag<T> int f(T) { return 0; }"),
+            ("s_paren", "template <class T> int f(T) requires (flag<T> && flag<T>) { return 0; }"),
+            (
+                "s_nested_paren",
+                "template <class T> requires ((flag<T> || flag<T>) && flag<T>) int f(T) { return 0; }",
+            ),
+            ("s_concept", "template <class T> concept C = flag<T> || flag<T>;"),
+            (
+                "s_nested_req",
+                "template <class T> requires requires { requires flag<T> && flag<T>; } int f(T) { return 0; }",
+            ),
         ];
 
         for (name, fn_src) in qualifying {
-            let v = oper_verdicts_in(header, fn_src);
+            let v = oper_shapes_in(header, fn_src);
             assert!(!v.is_empty(), "{name}: expected at least one operator expression");
-            for &(k, ok) in &v {
-                assert!(ok, "{name} ({k:?}): MUST qualify as non_overloadable");
+            for o in &v {
+                assert!(
+                    !o.lookups && !o.pattern,
+                    "{name} ({:?}): Kiln MUST record no operator lookup and no pattern node \
+                     (a user-defined operator can never be selected): {o:?}",
+                    o.kind
+                );
+            }
+        }
+
+        // Not type-dependent: overload resolution runs at the definition
+        // ([temp.res]) and the selected operator is in the strict digest,
+        // so Kiln records no dependent lookup set (WP-189's Option 2 predicate
+        // refused these only because it never saw them as candidates).
+        let non_dependent = [
+            ("d_enum_unscoped", "template <class T> auto f(T, E e) { return e + 1; }"),
+            ("d_enum_scoped", "template <class T> auto f(T, SE a, SE b) { return a == b; }"),
+            (
+                "d_decltype_scoped_enum",
+                "template <class T> auto f(T) { decltype(SE::A) a = SE::A; decltype(SE::A) b = SE::A; return a == b; }",
+            ),
+            ("d_int_then_enum", "template <class T> auto f(T, int x, E e) { return x + e; }"),
+        ];
+        for (name, fn_src) in non_dependent {
+            let v = oper_shapes_in(header, fn_src);
+            assert!(!v.is_empty(), "{name}: expected at least one operator expression");
+            for o in &v {
+                assert!(
+                    !o.lookups && !o.pattern,
+                    "{name} ({:?}): a non-dependent operator is bound at the definition: {o:?}",
+                    o.kind
+                );
             }
         }
 
         let non_qualifying = [
+            // `decltype(sizeof(T))` is `size_t` for every `T`, but its type is
+            // `DependentDecltype` at the definition: Kiln records the lookup
+            // (conservative), and the site joins through its pattern node.
             (
-                "n_var_template_bool",
-                "template <class T> int f(T) requires (flag<T> && flag<T>) { return 0; }",
+                "n_decltype_sizeof",
+                "template <class T> auto f() { decltype(sizeof(T)) x = 1; decltype(sizeof(T)) y = 2; return x + y; }",
             ),
             ("n_dep_t", "template <class T> auto f(T a, T b) { return a + b; }"),
             ("n_dep_ref", "template <class T> auto f(T& a, T& b) { return a + b; }"),
@@ -1564,10 +1410,8 @@ mod tests {
                 "template <class T> auto f(T t) { decltype(t) a = t; decltype(t) b = t; return a + b; }",
             ),
             ("n_abbrev_auto", "auto f(auto a, auto b) { return a + b; }"),
-            ("n_enum_unscoped", "template <class T> auto f(T, E e) { return e + 1; }"),
-            ("n_enum_scoped", "template <class T> auto f(T, SE a, SE b) { return a == b; }"),
-            // SF2 (q2_enum.cpp, kills X1 and X2): typedef / decltype / auto of enum
-            // MUST NOT qualify as non_overloadable (`[over.match.oper]/1`).
+            // Typedef / decltype / auto of an enumeration (WP-189 SF2): an
+            // enumeration operand can select a user-defined operator.
             (
                 "n_typedef_enum",
                 "using EE = E; template <class T> auto f(T* p, EE e) { return p + e; }",
@@ -1576,14 +1420,8 @@ mod tests {
                 "n_decltype_enum",
                 "template <class T> auto f(T* p) { decltype(E0) e = E0; return p + e; }",
             ),
-            (
-                "n_decltype_scoped_enum",
-                "template <class T> auto f(T) { decltype(SE::A) a = SE::A; decltype(SE::A) b = SE::A; return a == b; }",
-            ),
-            // Instantiation-dependent (non-type-dependent) `decltype` of an enum:
-            // canonical form is `DependentDecltype`, so `desugar_top` does NOT
-            // unwrap it and execution directly hits the `TypeView::Decltype` arm
-            // (`non_overloadable_type`, killing mutant X2!).
+            // Instantiation-dependent (non-type-dependent) `decltype` of an
+            // enumeration: canonical form `DependentDecltype`.
             (
                 "n_decltype_inst_dep_enum",
                 "template <class T> auto f(T* p) { decltype(sizeof(T) ? E0 : E0) e = E0; return p + e; }",
@@ -1595,7 +1433,6 @@ mod tests {
             ("n_auto_enum", "template <class T> auto f(T* p) { auto e = E0; return p + e; }"),
             ("n_ptr_then_dep", "template <class T> auto f(T* p, T b) { return p + b; }"),
             ("n_ptr_then_class", "template <class T> auto f(T* p, Box b) { return p + b; }"),
-            ("n_int_then_enum", "template <class T> auto f(T, int x, E e) { return x + e; }"),
             ("n_ptr_assign_dep", "template <class T> auto f(T* p, T b) { p += b; return p; }"),
             (
                 "n_fold_dep_init",
@@ -1607,22 +1444,27 @@ mod tests {
             ),
         ];
 
+        let mut missing = Vec::new();
         for (name, fn_src) in non_qualifying {
-            let v = oper_verdicts_in(header, fn_src);
+            let v = oper_shapes_in(header, fn_src);
             assert!(!v.is_empty(), "{name}: expected at least one operator expression");
-            if name.starts_with("n_fold_") {
-                let fold_v: Vec<_> =
-                    v.iter().copied().filter(|&(k, _)| k == ExprKind::CXXFoldExpr).collect();
-                assert!(!fold_v.is_empty(), "{name}: expected CXXFoldExpr");
-                for (k, ok) in fold_v {
-                    assert!(!ok, "{name} ({k:?}): MUST NOT qualify as non_overloadable");
-                }
+            let checked: Vec<OperShape> = if name.starts_with("n_fold_") {
+                v.iter().copied().filter(|o| o.kind == ExprKind::CXXFoldExpr).collect()
             } else {
-                for &(k, ok) in &v {
-                    assert!(!ok, "{name} ({k:?}): MUST NOT qualify as non_overloadable");
+                v
+            };
+            assert!(!checked.is_empty(), "{name}: expected an operator expression to check");
+            for o in &checked {
+                if !(o.lookups && o.pattern) {
+                    missing.push(format!("{name} ({:?}): {o:?}", o.kind));
                 }
             }
         }
+        assert!(
+            missing.is_empty(),
+            "Kiln MUST record the operator lookup and its pattern node where a \
+             user-defined operator can be selected: {missing:#?}"
+        );
     }
 
     /// Kills §6.2 mutation: "the entry's-set check dropped".
@@ -1673,8 +1515,6 @@ mod tests {
                     crate::relax::CandidateKind::UnresolvedLookup,
                     expr,
                     &[f_decl],
-                    None,
-                    false,
                 ),
                 super::SetJoin::Pattern { .. }
             ));
@@ -1685,8 +1525,6 @@ mod tests {
                     crate::relax::CandidateKind::UnresolvedLookup,
                     expr,
                     &[other_decl],
-                    None,
-                    false,
                 ),
                 super::SetJoin::NotAdmitted
             );

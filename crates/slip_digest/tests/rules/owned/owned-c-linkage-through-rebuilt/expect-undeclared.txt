@@ -2,7 +2,3 @@
 changed user()
 removed gen_start()
 added gen_init()
-# WP-216, limit (iii): the side switch is a command-line `-D` that a read-only
-# skipped group reads: indeterminate (`kiln/skipped-include-rows`) until Kiln
-# records the inclusion directives of skipped groups.
-indeterminate <order>

@@ -1014,19 +1014,24 @@ impl KilnSubject<'_> {
 
     // ---- extents (§6.6 rules 3 and 4; Kiln WP-2327 `ExprExtents`) ------------
 
-    /// Kiln's exact expression extents for this unit, built once on first use.
-    fn expr_extents(&self) -> &ExprExtents<'_> {
-        self.expr_extents.get_or_init(|| {
-            ExprExtents::new(self.ast, self.sm, self.tokens.interner(), self.tokens.lex_options())
-        })
-    }
-
     /// The first and last token locations of `e` as written, from Kiln's
     /// `kiln_parse::ExprExtents` (Kiln WP-2327; explicit-object-parameter
     /// member calls `s.f(2)` start at `s` since Kiln WP-3691).
     fn expr_tokens(&self, e: ExprId) -> Result<(Loc, Loc), NoExtent> {
         let kind = self.ast.exprs.get(e).kind();
-        self.expr_extents().written_extent(e).ok_or(NoExtent::new(kind, "no written extent"))
+        let extents = self
+            .expr_extents
+            .get_or_init(|| {
+                std::sync::Mutex::new(ExprExtents::new(
+                    self.ast,
+                    self.sm,
+                    self.tokens.interner(),
+                    self.tokens.lex_options(),
+                ))
+            })
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        extents.written_extent(e).ok_or(NoExtent::new(kind, "no written extent"))
     }
 
     /// The location of the first token of `e`.
