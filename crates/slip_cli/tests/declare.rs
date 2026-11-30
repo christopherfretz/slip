@@ -2173,6 +2173,7 @@ fn wp172_enumerate_members_unlisted_syntax_and_resolution() {
 // (`unlisted` of class member, nested class member, enumerator, global,
 // extern "C", builtin). Valid `unlisted` of a namespace & direct namespace
 // member still succeed.
+#[allow(clippy::too_many_lines, reason = "tests F3, F4, and F5 refusals across depths 0-2")]
 #[test]
 fn wp172_followup_silent_amendments_f3_f4_f5() {
     let legacy = key(KeyKind::Namespace, Parent::Root, ident("legacy"), None);
