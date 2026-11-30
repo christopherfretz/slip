@@ -321,6 +321,9 @@ pub struct Unit<'r> {
     /// offset, ascending.
     token_starts: TokenStarts,
     main_file: Option<FileId>,
+    /// Why another translation unit may include or import the main file
+    /// (`crate::main_file`), `None` when Kiln's facts say none can.
+    main_exposure: Option<&'static str>,
     /// Each buffer that is one of `inputs`, and the index of its entry.
     buffers: &'r [(FileId, usize)],
     inputs: &'r [FileRef],
@@ -331,6 +334,10 @@ impl<'r> Unit<'r> {
     /// The unit of a parsed snippet (`snippet::Parsed::unit`): no
     /// preprocessing record, no lookups, no inputs (so [`Unit::real_path`] is `None`
     /// for every buffer).
+    /// `main_path` is the snippet's main path: what decides
+    /// [`Unit::main_exposure`] with the module declaration (a snippet's
+    /// command line cannot compile a header or a module file).
+    #[allow(clippy::too_many_arguments, reason = "the snippet's parts, each once")]
     pub(crate) fn of_snippet(
         ast: &'r Ast,
         sm: &'r SourceManager,
@@ -338,8 +345,11 @@ impl<'r> Unit<'r> {
         interner: &'r Interner,
         lex: LexOptions,
         main_file: FileId,
+        main_path: &str,
         errors: u32,
     ) -> Unit<'r> {
+        let main_exposure =
+            crate::main_file::exposed_by(&[main_path.as_bytes()], crate::main_file::main_kind(ast));
         Unit {
             ast,
             sm,
@@ -351,6 +361,7 @@ impl<'r> Unit<'r> {
             lex,
             token_starts: TokenStarts::default(),
             main_file: Some(main_file),
+            main_exposure,
             buffers: &[],
             inputs: &[],
             errors,
@@ -460,6 +471,21 @@ impl<'r> Unit<'r> {
         self.main_file
     }
 
+    /// The main file when no other translation unit can include or import
+    /// it, by Kiln's facts (`spec/verify.md` §8, the main-file exemption;
+    /// `crate::main_file`): `None` when one can, or when that is not known
+    /// (fail closed). What G-pat's `Relax::with_main` takes.
+    pub fn private_main_file(&self) -> Option<FileId> {
+        if self.main_exposure.is_none() { self.main_file } else { None }
+    }
+
+    /// Why another translation unit may include or import the main file
+    /// (the job compiles it as a header or a module file, its module
+    /// declaration, its extension); `None` when none can.
+    pub fn main_exposure(&self) -> Option<&'static str> {
+        self.main_exposure
+    }
+
     /// For a buffer that is one of the shard's `inputs`: that entry's
     /// `path` (the real path). `None` for any other buffer (the
     /// predefines, the command line's macros, a lazy buffer never read).
@@ -508,6 +534,7 @@ impl std::fmt::Debug for Unit<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Unit")
             .field("main_file", &self.main_file)
+            .field("main_exposure", &self.main_exposure)
             .field("pp_record", &self.pp_record.is_some())
             .field("inputs", &self.inputs.len())
             .field("errors", &self.errors)
@@ -633,6 +660,28 @@ pub fn parse_observer_with<R: Send>(
     parse_observer_hooked(observer, phase, round, options, f, |_| {})
 }
 
+/// Why another unit may see the main file: by the job's options (`given`
+/// is `Err`, `crate::main_file::given_main`), else by its paths (the one the
+/// command names and its real path, a symbolic link resolved) and its module
+/// declaration (`crate::main_file::exposed_by`); a path not known is refused.
+fn main_exposure_of(
+    given: &Result<Vec<u8>, &'static str>,
+    fe: &FrontEnd<'_, '_>,
+    buffers: &[(FileId, usize)],
+    inputs: &[FileRef],
+) -> Option<&'static str> {
+    let given = match given {
+        Ok(given) => given.as_slice(),
+        Err(why) => return Some(why),
+    };
+    let real = fe.main_file.and_then(|m| {
+        let at = buffers.binary_search_by_key(&m, |&(f, _)| f).ok()?;
+        Some(inputs[buffers[at].1].path.as_slice())
+    });
+    let paths: Vec<&[u8]> = real.map_or_else(Vec::new, |real| vec![given, real]);
+    crate::main_file::exposed_by(&paths, crate::main_file::main_kind(fe.ast))
+}
+
 /// [`parse_observer_with`] with a hook run on the finished front end
 /// immediately before [`collect_inputs`] (used by tests to mutate a file
 /// between parsing and input collection).
@@ -670,6 +719,7 @@ fn parse_observer_hooked<R: Send>(
     if let Some(var) = kiln_switch_in_environment() {
         return Ok((shard(rejected(&switch_message(var)), None), None));
     }
+    let main_given = crate::main_file::given_main(&args);
     let dir: &Path = &work_dir_path;
     let (program_ref, line_ref) = (&program, &line);
     let overlay_ref = overlay.as_deref();
@@ -683,6 +733,7 @@ fn parse_observer_hooked<R: Send>(
         let inclusions = fe.pp.record().map(|rec| {
             crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
         });
+        let main_exposure = main_exposure_of(&main_given, fe, &buffers, &inputs);
         let unit = Unit {
             ast: fe.ast,
             sm: fe.sm,
@@ -694,6 +745,7 @@ fn parse_observer_hooked<R: Send>(
             lex: *fe.pp.lex_options(),
             token_starts: TokenStarts::default(),
             main_file: fe.main_file,
+            main_exposure,
             buffers: &buffers,
             inputs: &inputs,
             errors: fe.diags.error_count(),
@@ -1421,5 +1473,149 @@ mod tests {
             .expect_err("regular file as Command.directory must be rejected");
         assert!(err.contains("not a directory"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WP-189 FR4 (WA-c1, WA-c2): the main-file exemption is granted only
+    /// when no other translation unit can include or import the main file,
+    /// by Kiln's facts (driver options, module declaration, extension of the
+    /// path given and of its real path). Each row: the command, then whether
+    /// the unit's main file is private (`Some(true)`), exposed
+    /// (`Some(false)`), or the shard is not `Ok` (`None`: no relaxed output,
+    /// fail closed). The table is printed for the work package's record.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "one table of commands")]
+    fn wp189_fr4_main_file_private_by_kiln_facts() {
+        use std::fmt::Write as _;
+        use std::io;
+
+        use kiln_driver::{Io, SharedWriter};
+
+        let base = test_dir("fr4-main-private");
+        let body = "namespace NS { template <class T> int g(T t) { return t; } }\n\
+                    inline int in_run() { return NS::g(1); }\n";
+        for name in [
+            "a.cpp", "a.cc", "a.cxx", "a.c++", "a.cp", "a.C", "a.CPP", "foo.h", "foo.hpp",
+            "foo.hh", "foo.hxx", "foo.inc", "foo.ipp", "foo.tcc", "foo",
+        ] {
+            std::fs::write(base.join(name), body).unwrap();
+        }
+        let other = "namespace OTHER { inline int h() { return 2; } }\n";
+        std::fs::write(base.join("x.cpp"), other).unwrap();
+        std::fs::write(base.join("main.cpp"), format!("#include \"x.cpp\"\n{body}")).unwrap();
+        std::fs::write(base.join("m.cppm"), format!("export module m;\nexport {body}")).unwrap();
+        std::fs::write(base.join("m.ixx"), format!("export module mx;\nexport {body}")).unwrap();
+        std::fs::write(base.join("mi.cpp"), format!("export module mi;\nexport {body}")).unwrap();
+        std::fs::write(base.join("p.cpp"), format!("export module m:part;\n{body}")).unwrap();
+        std::fs::write(base.join("pi.cpp"), format!("module m:impl;\n{body}")).unwrap();
+        std::fs::write(base.join("impl.cpp"), format!("module m;\n{other}")).unwrap();
+        std::fs::write(base.join("use.cpp"), format!("import m;\n{other}")).unwrap();
+        std::fs::write(base.join("hu.h"), "#pragma once\ninline int hu() { return 1; }\n").unwrap();
+        let usehu = format!("import \"{}/hu.h\";\n{body}", base.to_str().unwrap());
+        std::fs::write(base.join("usehu.cpp"), usehu).unwrap();
+        std::os::unix::fs::symlink(base.join("foo.h"), base.join("link.cpp")).unwrap();
+        std::os::unix::fs::symlink(base.join("a.cpp"), base.join("link.h")).unwrap();
+
+        let run = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            let io = Io {
+                stdout: Box::new(io::sink()),
+                stderr: SharedWriter::new(io::sink()),
+                stdin: Box::new(io::empty()),
+            };
+            kiln_driver::run_as("kiln++", &args, io)
+        };
+        let dir = base.to_str().unwrap().to_owned();
+        let at = |f: &str| format!("{dir}/{f}");
+        let (m_pcm, hu_pcm) = (at("m.pcm"), at("hu.pcm"));
+        let code = run(&["-std=c++20", "--precompile", &at("m.cppm"), "-o", &m_pcm]);
+        assert_eq!(code, 0, "precompiling m.cppm");
+        let hu_code = run(&["-std=c++20", "-fmodule-header", &at("hu.h"), "-o", &hu_pcm]);
+        let fm = format!("-fmodule-file=m={m_pcm}");
+        let fh = format!("-fmodule-file={hu_pcm}");
+
+        let probe = |argv: &[&str]| -> (Option<bool>, String) {
+            let mut line = vec!["c++", "-std=c++20"];
+            line.extend_from_slice(argv);
+            let obs = test_observer(&base, &line);
+            let (shard, seen) =
+                super::parse_observer_with(&obs, Phase::Map, 1, ParseOptions::default(), |unit| {
+                    (unit.private_main_file().is_some(), unit.main_exposure())
+                })
+                .expect("parse_observer_with");
+            match seen {
+                Some((private, why)) if shard.outcome.status == Status::Ok => {
+                    assert_eq!(private, why.is_none());
+                    (Some(private), why.unwrap_or("private").to_owned())
+                }
+                _ => (None, format!("{:?}: {}", shard.outcome.status, shard.outcome.message)),
+            }
+        };
+        let private: &[&[&str]] = &[
+            &["a.cpp"],
+            &["-x", "c++", "a.cpp"],
+            &["a.cc"],
+            &["a.cxx"],
+            &["a.c++"],
+            &["a.cp"],
+            &["a.C"],
+            &["main.cpp"],
+            &["-include", "x.cpp", "a.cpp"],
+            &[&fm, "use.cpp"],
+            &[&fm, "impl.cpp"],
+        ];
+        let exposed: &[&[&str]] = &[
+            &["-x", "c++-header", "foo.h"],
+            &["-xc++-header", "foo.h"],
+            &["-x", "c++-header", "a.cpp"],
+            &["-x", "c++", "foo.h"],
+            &["foo.h"],
+            &["-x", "c++", "foo.hpp"],
+            &["-x", "c++", "foo.hh"],
+            &["-x", "c++", "foo.hxx"],
+            &["-x", "c++", "foo.inc"],
+            &["-x", "c++", "foo.ipp"],
+            &["-x", "c++", "foo.tcc"],
+            &["-x", "c++", "foo"],
+            &["-x", "c++", "a.CPP"],
+            &["-x", "c++-header", "foo.h", "-o", "foo.h.pch"],
+            &["-Xclang", "-emit-pch", "a.cpp"],
+            &["--precompile", "m.cppm"],
+            &["m.cppm"],
+            &["m.ixx"],
+            &["-x", "c++-module", "mi.cpp"],
+            &["mi.cpp"],
+            &["p.cpp"],
+            &["pi.cpp"],
+            &["-fmodule-header=user", "foo.h"],
+            &["-x", "c++-user-header", "foo.h"],
+            &["link.cpp"],
+            &["-x", "c++", "link.h"],
+        ];
+        let mut table = String::new();
+        let mut bad = Vec::new();
+        for (want, rows) in [(true, private), (false, exposed)] {
+            for argv in rows {
+                let (got, why) = probe(argv);
+                writeln!(table, "{argv:?}\t{got:?}\t{why}").unwrap();
+                let ok = if want { got == Some(true) } else { got != Some(true) };
+                if !ok {
+                    bad.push(format!("{argv:?}: want private={want}, got {got:?} ({why})"));
+                }
+            }
+        }
+        // A header unit import (`import "hu.h";`), when Kiln builds the
+        // header unit: the importer's main file stays private (the header
+        // unit is another unit's buffer).
+        if hu_code == 0 {
+            let (got, why) = probe(&[&fh, "usehu.cpp"]);
+            writeln!(table, "[\"-fmodule-file=hu.pcm\", \"usehu.cpp\"]\t{got:?}\t{why}").unwrap();
+            if got != Some(true) {
+                bad.push(format!("usehu.cpp: want private, got {got:?} ({why})"));
+            }
+        } else {
+            writeln!(table, "header unit hu.h: kiln exit {hu_code}, not probed").unwrap();
+        }
+        println!("{table}");
+        assert!(bad.is_empty(), "{bad:#?}\n{table}");
     }
 }

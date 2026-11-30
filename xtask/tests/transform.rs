@@ -318,6 +318,7 @@ fn result_of(
         residue: Vec::new(),
         exempt: Vec::new(),
         tokens: result::Tokens::default(),
+        unwitnessed_patterns: Vec::new(),
     }
 }
 

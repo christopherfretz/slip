@@ -372,6 +372,7 @@ fn parse_on<R>(
             &done.interner,
             done.lex,
             done.main_file,
+            snippet.main,
             done.errors,
         )
         .with_inclusions(&done.inclusions),
