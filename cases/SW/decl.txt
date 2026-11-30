@@ -1,0 +1,4 @@
+relocate legacy => :: acme
+relocate acme => :: modern
+enumerate
+members acme

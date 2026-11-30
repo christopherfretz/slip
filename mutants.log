@@ -1,0 +1,24 @@
+M-R2-1: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..
+M-R2-2: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..
+M-R2-3: KILLED by -p slip_reduce --test existing: wp172_round2_members_on_partial_flatten ..; wp172_round2_members_overrides_produced ..
+M-R2-4: KILLED by -p slip_reduce --test existing: wp172_round2_members_overrides_produced ..
+M-R2-5: KILLED by -p slip_reduce --test existing: wp172_round2_members_on_partial_flatten ..; wp172_round2_members_overrides_produced ..
+M-R2-6: KILLED by -p slip_reduce --test existing: wp172_round2_members_on_partial_flatten ..; wp172_round2_members_overrides_produced ..
+M-R2-7: KILLED by -p slip_reduce --test existing: wp172_round2_members_on_partial_flatten ..; wp172_round2_members_overrides_produced ..
+M-R2-8: KILLED by -p slip_cli --test enumerate: wp172_round2_s2_members_overrides_produced_and_s3_reset_end_to_end ..
+M-R2-9: KILLED by -p slip_reduce --test existing: wp172_round2_f3_refused_in_decide ..
+O1: KILLED by -p slip_reduce --test existing: wp172_followup_chained_rules_and_produced_spaces ..; wp172_round2_members_on_partial_flatten ..; wp172_round2_members_overrides_produced ..
+O2: KILLED by -p slip_reduce --test existing: wp172_followup_chained_rules_and_produced_spaces ..; wp172_round2_members_on_partial_flatten ..; wp172_round2_members_overrides_produced ..
+N-chained-expand: KILLED by -p slip_reduce --test existing: wp172_followup_chained_rules_and_produced_spaces ..; wp172_round2_reset_at_matched_descendant ..
+R-M2: KILLED by -p slip_reduce --test existing: wp172_followup_unlisted_three_and_four_levels_down ..
+Q1a-overridden-lists-produced-key: KILLED by -p slip_reduce --test existing: wp172_round2_members_overrides_produced ..
+Q1b-decide-f3-depth1: SURVIVED
+Q1c-reset-before-produced: KILLED by -p slip_reduce --test existing: wp172_followup_chained_rules_and_produced_spaces ..; wp172_round2_members_overrides_produced ..; wp172_round2_reset_at_matched_descendant ..
+Q1d-local-count-by-key: KILLED by -p slip_reduce --test existing: wp172_round2_members_overrides_produced ..
+Q1e-override-on-moved-only: KILLED by -p slip_reduce --test existing: wp172_round2_members_overrides_produced ..
+Q2a-test-oracle-no-reset: SURVIVED
+Q2b-psms-any-kind: SURVIVED
+Q2c-unmoved-accepts-moved: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..
+Q2d-fixture-lists-moving-z: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..
+Q2e-fixture-psms-to-dummy: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..; wp172_item9_enumerate_existing_fixtures ..
+status after: clean

@@ -1,0 +1,7 @@
+relocate legacy => :: acme
+relocate acme => :: modern
+relocate legacy2 => acme :: sub
+enumerate
+members acme
+kept acme::sub::y()
+kept acme::k()

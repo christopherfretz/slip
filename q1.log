@@ -1,0 +1,34 @@
+A | enumerated 0 2 0 | members fc1b29dc5bdbba22 acme 2; | verdict verified | 0 group(s); | 
+A0 | enumerated 0 1 0 | members fc1b29dc5bdbba22 acme 1; | verdict not verified | 0 group(s); | 
+AN | enumerated 0 1 0 |  | verdict verified | 0 group(s); | 
+AN0 | enumerated 0 1 0 |  | verdict verified | 0 group(s); | 
+ANm | enumerated 0 1 0 | members e7e4687f68275f45 outer::acme 1; | verdict verified | 0 group(s); | 
+B | enumerated 0 1 0 | members fc1b29dc5bdbba22 acme 1; | verdict verified | 0 group(s); | 
+Bw1 | enumerated 0 1 0 | members fc1b29dc5bdbba22 acme 1; | verdict not verified | removed acme::z();added acme::z();2 group(s); | 
+Bw2 |  |  | NO-VERIFY |  | slip: decl.txt:6: no unit: no unit of the post-images is named `acme::y()`; units whose name contains `y`: `modern::y()` 
+Bw3 | enumerated 0 1 0 | members fc1b29dc5bdbba22 acme 1; | verdict not verified | removed acme::y();1 group(s); | 
+Bw4 | enumerated 0 2 0 | members fc1b29dc5bdbba22 acme 2; | verdict not verified | changed acme::u();1 group(s); | 
+Bw5 | enumerated 0 2 0 | members fc1b29dc5bdbba22 acme 2; | verdict not verified | 0 group(s); | 
+D | enumerated 0 2 0 | members fc1b29dc5bdbba22 acme 1;members ad861c71bb820d5b acme::sub 1; | verdict verified | 0 group(s); | 
+Dsub | enumerated 0 2 0 | members ad861c71bb820d5b acme::sub 1; | verdict verified | 0 group(s); | 
+Dw | enumerated 0 1 0 | members fc1b29dc5bdbba22 acme 1; | verdict not verified | removed acme::sub::w();added acme::sub;added acme::sub::w();3 group(s); | 
+FL2p | enumerated 0 2 0 |  | verdict not verified | changed llvm::use();removed llvm::cl::z();added llvm::cl;added llvm::cl::z();4 group(s); | 
+FL2ph | enumerated 0 3 0 |  | verdict verified | 0 group(s); | 
+FLm | enumerated 0 3 0 | members 58baabcbfde13481 llvm::cl 1; | verdict verified | 0 group(s); | 
+FLmw |  |  | NO-VERIFY |  | slip: decl.txt:5: no unit: no unit of the post-images is named `llvm::cl::z()`; units whose name contains `z`: `llvm::z()` 
+FLmw2 | enumerated 0 4 0 | members 58baabcbfde13481 llvm::cl 2; | verdict verified | 0 group(s); | 
+H1 | enumerated 0 0 0 |  | verdict verified | 0 group(s); | 
+IN |  |  | NO-VERIFY |  | slip: decl.txt:6: no unit: no unit of the post-images is named `acme::y()`; units whose name contains `y`: `acme::v1::y()`, `legacy (the moved part of acme)` 
+INw |  |  | NO-VERIFY |  | slip: decl.txt:6: no unit: no unit of the post-images is named `acme::y()`; units whose name contains `y`: `acme::v1::y()`, `legacy (the moved part of acme)`, `legacy::v1 (the moved part of acme::v1)`
+P1 | enumerated 0 0 0 |  | verdict not verified | removed acme::y();added acme::y();2 group(s); | 
+P1h | enumerated 0 1 0 |  | verdict verified | 0 group(s); | 
+R3c | enumerated 0 1 0 |  | verdict verified | 0 group(s); | 
+R3cm | enumerated 0 2 0 | members fc1b29dc5bdbba22 acme 1; | verdict verified | 0 group(s); | 
+R3cmw | enumerated 0 2 0 | members fc1b29dc5bdbba22 acme 1; | verdict verified | 0 group(s); | 
+S | enumerated 0 1 0 | members fc1b29dc5bdbba22 acme 1; | verdict not verified | removed bcme::p();added bcme::p();2 group(s); | 
+S0 | enumerated 0 2 0 |  | verdict verified | 0 group(s); | 
+SW | enumerated 0 1 0 | members fc1b29dc5bdbba22 acme 1; | verdict not verified | removed legacy;removed legacy::g();indeterminate acme::g();3 group(s); | 
+SWu | enumerated 0 0 0 | members fc1b29dc5bdbba22 acme 0; | verdict verified | 0 group(s); | 
+SWw | enumerated 0 1 0 | members fc1b29dc5bdbba22 acme 1; | verdict not verified | removed legacy;removed legacy::g();2 group(s); | 
+Sv | enumerated 0 2 0 | members fc1b29dc5bdbba22 acme 1; | verdict verified | 0 group(s); | 
+UN | enumerated 0 2 0 | members fc1b29dc5bdbba22 acme 2; | verdict not verified | changed acme::u();removed namespace);removed namespace)::s();added namespace);added namespace)::s();5 group(s); | 

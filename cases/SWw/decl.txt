@@ -1,0 +1,5 @@
+relocate legacy => :: acme
+relocate acme => :: modern
+enumerate
+members acme
+kept acme::g()

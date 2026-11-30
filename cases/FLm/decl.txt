@@ -1,0 +1,5 @@
+relocate llvm::cl => :: llvm
+enumerate
+members llvm::cl
+unlisted llvm::cl::y()
+kept llvm::cl::z()

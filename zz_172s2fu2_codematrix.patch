@@ -1,0 +1,29 @@
+diff --git a/crates/slip_digest/tests/rules.rs b/crates/slip_digest/tests/rules.rs
+index 228f57b51..37589f4e3 100644
+--- a/crates/slip_digest/tests/rules.rs
++++ b/crates/slip_digest/tests/rules.rs
+@@ -6075,3 +6075,24 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
+     item9_code_semantics("no-namespace-rule", &diffs, &sp).unwrap_err();
+     item9_code_semantics("whole-namespace-receives-moved", &diffs, &sp).unwrap_err();
+ }
++
++#[test]
++fn zz_172s2fu2_code_matrix() {
++    let mut out = String::new();
++    for (f, want) in ITEM9_FIXTURE_CODES {
++        let d = common::dirs("rules")
++            .into_iter()
++            .find(|d| common::rel(d) == format!("rules/existing/{f}"))
++            .unwrap();
++        let (diffs, sp) = item9_fixture_coverage(&d).unwrap();
++        let pass: Vec<&str> = ITEM9_ALLOWED_DIFFERS_CODES
++            .iter()
++            .copied()
++            .filter(|c| *c != "whole-namespace-dep-opened-dep-only")
++            .filter(|c| item9_code_semantics(c, &diffs, &sp).is_ok())
++            .collect();
++        let own = item9_code_semantics(want, &diffs, &sp).is_ok();
++        out.push_str(&format!("ZZ {f} [{want}] own_ok={own} also_pass={:?}\n", pass.iter().filter(|c| *c != want).collect::<Vec<_>>()));
++    }
++    println!("{out}");
++}

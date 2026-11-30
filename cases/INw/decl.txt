@@ -1,0 +1,6 @@
+relocate legacy => :: acme
+relocate acme => :: modern
+enumerate
+members acme::v1
+unlisted acme::v1::z()
+kept acme::y()

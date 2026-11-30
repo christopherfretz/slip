@@ -1,0 +1,9 @@
+relocate legacy => :: acme
+relocate acme => :: modern
+relocate old => :: bcme
+relocate bcme => :: newb
+enumerate
+members acme
+unlisted acme::z()
+kept acme::y()
+kept bcme::p()

@@ -1,0 +1,5 @@
+relocate legacy => outer :: acme
+relocate outer::acme => :: modern
+enumerate
+existing outer::acme::y()
+kept outer::acme::y()
