@@ -403,7 +403,7 @@ fn collect_adl_refs_and_ops(
 
     // WA1: index operand expressions for candidate operator locs in one linear pass over
     // `ast.exprs` (only decoding expressions whose `loc` is in `candidate_locs`).
-    let mut expr_operands_by_loc: HashMap<Loc, Vec<(Option<DeclId>, Vec<ExprId>)>> = HashMap::new();
+    let mut expr_operands_by_loc: OpExprOperandsMap = HashMap::new();
     for raw_idx in 1..=ast.exprs.len() {
         let Some(eid) = ExprId::try_new(u32::try_from(raw_idx).unwrap_or(0)) else { continue };
         let node = ast.exprs.get(eid);
@@ -445,6 +445,8 @@ fn collect_adl_refs_and_ops(
     }
 }
 
+type OpExprOperandsMap = HashMap<Loc, Vec<(Option<DeclId>, Vec<ExprId>)>>;
+
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -458,7 +460,7 @@ fn record_operator_use(
     params: &mut Option<HashMap<DeclId, DeclId>>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    expr_operands_by_loc: &HashMap<Loc, Vec<(Option<DeclId>, Vec<ExprId>)>>,
+    expr_operands_by_loc: &OpExprOperandsMap,
     synth_k6_sites: &HashSet<DeclId>,
     walked_ops_lazy: &mut Option<Vec<OperatorExpr>>,
     op_assoc_cache: &mut HashMap<Vec<TypeId>, CachedOpAssoc>,
@@ -624,7 +626,11 @@ fn expr_refs_k6_site(ast: &Ast, e: ExprId, k6_sites: &HashSet<DeclId>) -> bool {
     false
 }
 
-#[allow(clippy::too_many_arguments, reason = "shared per-TU extraction caches")]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "per-specialisation ADL and operator extraction with shared per-TU caches"
+)]
 fn collect_adl_specs(
     unit: &Unit<'_>,
     rule: &MigrateRule,
@@ -795,7 +801,11 @@ fn assoc_from_param_types(
     (unknown, ent_keys.into_iter().collect(), ns_paths.into_iter().collect())
 }
 
-#[allow(clippy::too_many_arguments, reason = "recursive signature-type walk with shared caches")]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "recursive signature-type walk across TypeView variants with shared caches"
+)]
 fn expand_sig_type(
     ast: &Ast,
     sm: &SourceManager,
@@ -941,6 +951,7 @@ fn expand_sig_type(
                 file_cache,
                 (out.0, out.1),
             );
+            let mut sub_out = out;
             expand_sig_args(
                 ast,
                 sm,
@@ -951,7 +962,7 @@ fn expand_sig_type(
                 ns_cache,
                 file_cache,
                 unknown,
-                out,
+                &mut sub_out,
             );
         }
         TypeView::Invalid => {
@@ -974,7 +985,7 @@ fn expand_sig_args(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     unknown: &mut bool,
-    out: AssocOut<'_>,
+    out: &mut AssocOut<'_>,
 ) {
     if depth > 64 {
         *unknown = true;
@@ -1008,7 +1019,7 @@ fn expand_sig_args(
                     ns_cache,
                     file_cache,
                     unknown,
-                    (out.0, out.1),
+                    out,
                 );
             }
             ArgView::Template(tn) => {

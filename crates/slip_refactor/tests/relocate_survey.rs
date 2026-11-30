@@ -408,7 +408,9 @@ fn strip_root(root: &std::path::Path, full: &[u8]) -> Vec<u8> {
     full.strip_prefix(prefix.as_bytes()).unwrap_or(full).to_vec()
 }
 
-fn rows_by_rel(fx: &SurveyFixture) -> Vec<BTreeMap<Vec<u8>, BTreeMap<u64, Vec<u8>>>> {
+type ObserverRowsByRel = Vec<BTreeMap<Vec<u8>, BTreeMap<u64, Vec<u8>>>>;
+
+fn rows_by_rel(fx: &SurveyFixture) -> ObserverRowsByRel {
     fx.extracted
         .iter()
         .map(|obs| {
@@ -449,6 +451,10 @@ fn rows_by_rel(fx: &SurveyFixture) -> Vec<BTreeMap<Vec<u8>, BTreeMap<u64, Vec<u8
 /// 4. Every blob digest equals `BLAKE3(blob_bytes)` (kills M6).
 /// 5. Observer order and unrelated `--readonly` directory changes do not perturb raw facts.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end raw-fact invariance across all 13 survey kinds"
+)]
 fn raw_fact_invariance_all_13_survey_kinds() {
     let f1 = SurveyFixture::build(
         "wp192-invariance-1",
@@ -798,10 +804,14 @@ int use() {
 /// - Named ADL calls (enum, scoped enum, template arg, base, pointer-to-member);
 /// - K6 CTAD site and K6-tainted operator emit `assoc_unknown == true` (WA1, kills O6!).
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers kind 17 operand-based ADL, conversions, and K6 unknown"
+)]
 fn survey_kind_17_adl_uses_operands_and_unknown() {
     let files: &[(&str, &str)] = &[(
         "a.cpp",
-        r#"
+        r"
 namespace other {
   struct Base {};
   struct From {};
@@ -841,7 +851,7 @@ int use() {
   r += hook2(legacy::lam);
   return r;
 }
-"#,
+",
     )];
 
     let fx = SurveyFixture::build("wp192-k17-adl", files, &[("a.cpp", &[])], false);
@@ -914,7 +924,7 @@ int use() {
     // WA1 + O6 killer: K6 CTAD site + K6-tainted operator produces `assoc_unknown == true`!
     let k6_files: &[(&str, &str)] = &[(
         "k6.cpp",
-        r#"
+        r"
 namespace legacy {
   template<class T> struct W {};
   template<class T> struct H {
@@ -927,7 +937,7 @@ int use_k6() {
   legacy::H x = legacy::W<int>{};
   return x == x;
 }
-"#,
+",
     )];
     let fx_k6 = SurveyFixture::build("wp192-k17-k6", k6_files, &[("k6.cpp", &[])], false);
     let adl_k6 = fx_k6.adl_uses(0, "k6.cpp");
@@ -948,8 +958,8 @@ int use_k6() {
 }
 
 /// Kinds 18 (`names`) & 20 (`shadows`) row-level tests and variant probes (WA2 parity, kills O5):
-/// - Kind 18: written first identifiers (local excluded), dest_decls (namespace, inline ns,
-///   function, greedy template, var), dest_closures (inline + using-directive + extern "C++");
+/// - Kind 18: written first identifiers (local excluded), `dest_decls` (namespace, inline ns,
+///   function, greedy template, var), `dest_closures` (inline + using-directive + extern "C++");
 /// - Kind 20: Namespace, Class, and Function shadow scopes (kills O5!).
 #[test]
 fn survey_kinds_18_20_names_and_shadows() {
@@ -1057,7 +1067,7 @@ namespace legacy { int z() { return x; } }
 fn survey_kind_19_root_entities_vars_and_closures() {
     let files: &[(&str, &str)] = &[(
         "a.cpp",
-        r#"
+        r"
 namespace legacy {
   int x;
   extern int ext_x;
@@ -1077,7 +1087,7 @@ namespace uses_dest {
   int via_udir() { return helper(); }
 }
 int use() { return legacy::x + legacy::vv.v + legacy::lam() + legacy::vt<int>; }
-"#,
+",
     )];
 
     let fx = SurveyFixture::build("wp192-k19-root", files, &[("a.cpp", &[])], false);
@@ -1546,8 +1556,9 @@ const char* probe(void* h) {
 ///   `dep/u_decltype.h`, directly killing O1!);
 /// - Read-only template ADL on closure variable `legacy::lam` credits `lam`'s key (SF2).
 #[test]
+#[allow(clippy::too_many_lines, reason = "covers all 15 read-only reference shapes for kind 27")]
 fn survey_kind_27_readonly_refs_all_shapes() {
-    let api_h = r#"#pragma once
+    let api_h = r"#pragma once
 namespace legacy {
 struct S { int v; static int sf(); int mem(); };
 int hook(S);
@@ -1564,7 +1575,7 @@ inline auto lam = [] { return 1; };
 int hook2(decltype(lam)) { return 2; }
 }
 #define OWN_M legacy::own_m()
-"#;
+";
     let files: &[(&str, &str)] = &[
         ("src/api.h", api_h),
         (

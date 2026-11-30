@@ -450,6 +450,22 @@ fn collect_uncovered(
 /// underlying file tokens reachable through `Origin::Arg` chains as covered. An owned
 /// argument range whose tokens are never covered is reported as `UnsubstitutedArg`.
 #[allow(clippy::too_many_lines, reason = "transitive multi-depth macro argument survival analysis")]
+fn get_use_toks<'a>(
+    pp: &PpRecord,
+    cache: &'a mut HashMap<(DefIx, usize), Vec<u32>>,
+    def_ix: DefIx,
+    p: usize,
+) -> &'a [u32] {
+    cache
+        .entry((def_ix, p))
+        .or_insert_with(|| pp.param_uses(def_ix, p).into_iter().map(|u| u.tok).collect())
+        .as_slice()
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "three-phase nested macro argument survival and pre-expansion liveness walk"
+)]
 fn collect_unsubstituted_args(
     unit: &Unit<'_>,
     pp: &PpRecord,
@@ -471,17 +487,6 @@ fn collect_unsubstituted_args(
 
     // Lazily cache `param_uses(def, p)` body-token indices per `(DefIx, param_idx)`.
     let mut param_uses_cache: HashMap<(DefIx, usize), Vec<u32>> = HashMap::new();
-    fn get_use_toks<'a>(
-        pp: &PpRecord,
-        cache: &'a mut HashMap<(DefIx, usize), Vec<u32>>,
-        def_ix: DefIx,
-        p: usize,
-    ) -> &'a [u32] {
-        cache
-            .entry((def_ix, p))
-            .or_insert_with(|| pp.param_uses(def_ix, p).into_iter().map(|u| u.tok).collect())
-            .as_slice()
-    }
 
     // 1. Mark every `(exp, arg, use_tok)` substitution that was consumed as an argument of
     //    an inner function-like macro expansion (following `Origin::Arg` transitively, plus
