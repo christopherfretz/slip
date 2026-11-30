@@ -6643,10 +6643,10 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
                 .unwrap_or_else(|| panic!("missing space `{name}`"))
                 .0
         };
-        let acme_id = find_space("acme");
+        let reset_acme = find_space("acme");
         let sub_id = find_space("sub");
         let deep_id = find_space("deep");
-        assert_eq!(reset_sp.produced_scope(acme_id), Some(true));
+        assert_eq!(reset_sp.produced_scope(reset_acme), Some(true));
         assert_eq!(reset_sp.moved(sub_id), Some(true));
         assert_eq!(reset_sp.produced_scope(sub_id), Some(false));
         assert_eq!(reset_sp.moved(deep_id), Some(true));
