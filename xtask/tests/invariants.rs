@@ -136,6 +136,7 @@ fn shard(observer: Digest, status: Status, digest: u8) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        cmdline_skipped: None,
     }
 }
 

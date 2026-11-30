@@ -13,10 +13,10 @@ use super::common::{
     read_list, read_record, read_str, read_uv,
 };
 use super::{
-    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, consulted, digests, edits,
-    existing_use, facts, found, insertions, names, negatives, open, owned_lists, ownership,
-    ownership_pending, read_container, rebuilt_use, relaxed, render_container, seal, spellings,
-    token_use, verdict, watched,
+    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, cmdline_skipped, consulted,
+    digests, edits, existing_use, facts, found, insertions, names, negatives, open, owned_lists,
+    ownership, ownership_pending, read_container, rebuilt_use, relaxed, render_container, seal,
+    spellings, token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -44,6 +44,7 @@ const CONSULTED: u64 = consulted::ID;
 const RELAXED: u64 = relaxed::ID;
 const OWNED_LISTS: u64 = owned_lists::ID;
 const OWNERSHIP_PENDING: u64 = ownership_pending::ID;
+const CMDLINE_SKIPPED: u64 = cmdline_skipped::ID;
 
 use super::MESSAGE_MAX;
 
@@ -78,6 +79,7 @@ enum Loc {
     Relaxed(relaxed::Loc),
     OwnedLists(owned_lists::Loc),
     OwnershipPending(ownership_pending::Loc),
+    CmdlineSkipped(cmdline_skipped::Loc),
 }
 
 impl Loc {
@@ -108,6 +110,7 @@ impl Loc {
             Loc::Relaxed(l) => l.path(),
             Loc::OwnedLists(l) => l.path(),
             Loc::OwnershipPending(l) => l.path(),
+            Loc::CmdlineSkipped(l) => l.path(),
         }
     }
 }
@@ -280,11 +283,17 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::OwnedLists(l), what));
     }
-    // `ownership_pending`, id 44 (WP-180 fix round 4): last.
+    // `ownership_pending`, id 44 (WP-180 fix round 4).
     if let Some(p) = &s.ownership_pending
         && let Some((l, what)) = ownership_pending::violation(p, phase, status)
     {
         return Some((Loc::OwnershipPending(l), what));
+    }
+    // `cmdline_skipped`, id 47 (WP-180 limit (iii)): last.
+    if let Some(c) = &s.cmdline_skipped
+        && let Some((l, what)) = cmdline_skipped::violation(c, phase, status)
+    {
+        return Some((Loc::CmdlineSkipped(l), what));
     }
     None
 }
@@ -357,6 +366,10 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
         (OWNERSHIP_PENDING, section(s.ownership_pending.as_ref(), ownership_pending::encode)),
+        (
+            CMDLINE_SKIPPED,
+            section(s.cmdline_skipped.as_ref(), |e, x| cmdline_skipped::encode(e, x)),
+        ),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -408,6 +421,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             RELAXED,
             OWNED_LISTS,
             OWNERSHIP_PENDING,
+            CMDLINE_SKIPPED,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -440,6 +454,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         relaxed,
         owned_lists,
         ownership_pending,
+        cmdline_skipped,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -654,6 +669,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (cmdline_skipped, cmdline_skipped_at) = match cmdline_skipped {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = cmdline_skipped::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -682,6 +705,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         relaxed,
         owned_lists,
         ownership_pending,
+        cmdline_skipped,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -768,6 +792,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an ownership_pending violation without ownership_pending"),
                 |o| o.of(l),
             ),
+            Loc::CmdlineSkipped(l) => cmdline_skipped_at.as_ref().map_or_else(
+                || unreachable!("a cmdline_skipped violation without cmdline_skipped"),
+                |o| o.of(l),
+            ),
         };
         return Err(malformed(at, what));
     }
@@ -777,7 +805,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 25] = [
+const SECTION_NAMES: [SectionName; 26] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -803,6 +831,7 @@ const SECTION_NAMES: [SectionName; 25] = [
     SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
     SectionName { id: OWNERSHIP_PENDING, name: "ownership_pending", required: false },
+    SectionName { id: CMDLINE_SKIPPED, name: "cmdline_skipped", required: false },
 ];
 
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
@@ -899,6 +928,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.ownership_pending {
         sections.push(("ownership_pending", ownership_pending::render(x)));
     }
+    if let Some(x) = &s.cmdline_skipped {
+        sections.push(("cmdline_skipped", cmdline_skipped::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, sections, extras)
 }
 
@@ -935,6 +967,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         relaxed,
         owned_lists,
         ownership_pending,
+        cmdline_skipped,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -1014,6 +1047,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let ownership_pending = ownership_pending
         .map(|v| ownership_pending::read(v, &sections.key("ownership_pending")))
         .transpose()?;
+    let cmdline_skipped = cmdline_skipped
+        .map(|v| cmdline_skipped::read(v, &sections.key("cmdline_skipped")))
+        .transpose()?;
 
     let shard = Shard {
         observer,
@@ -1042,6 +1078,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         relaxed,
         owned_lists,
         ownership_pending,
+        cmdline_skipped,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
