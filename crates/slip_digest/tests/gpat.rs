@@ -2352,6 +2352,173 @@ fn n_c2_pointer_and_enumeration_operand_pairs_stay_changed() {
     assert!(res.accepted().is_empty(), "{:?}", accepted_names(&res));
 }
 
+/// The cause of a pattern's fold over `->*` without a set
+/// (`spec/digest.md` §8.1; `docs/requests/kiln-workarounds.md` row 2).
+const FOLD_ARROW_STAR_NO_SET: slip_digest::Cause =
+    slip_digest::Cause::Unsupported("kiln/fold-arrow-star-no-oper-set");
+
+/// `dep.h` of the WD1 pairs: `::operator->*(const D&, int C::*)` and
+/// `::operator->*(C*, const D&)` are visible to every definition.
+const WD1_DEP: &str = r"
+struct D { int v; };
+struct C { D d; int i; C* next; };
+int operator->*(const D&, int C::*);
+int operator->*(C*, const D&);
+";
+
+/// A pair whose two sides differ only in where `lib`'s `op` is declared:
+/// after the template `body` (pre) or before it (post). No rule.
+fn wd1_order_pair(body: &str, op: &str, call: &str) -> PairResult {
+    let pre =
+        format!("#include \"dep.h\"\nnamespace lib {{\n{body}\n{op}\n}}\nint use() {{ {call} }}\n");
+    let post =
+        format!("#include \"dep.h\"\nnamespace lib {{\n{op}\n{body}\n}}\nint use() {{ {call} }}\n");
+    run_pair(&PairSpec {
+        pre_files: &[("dep.h", WD1_DEP), ("main.cpp", &pre)],
+        post_files: &[("dep.h", WD1_DEP), ("main.cpp", &post)],
+        read_only_files: &["dep.h"],
+        ..PairSpec::base()
+    })
+}
+
+/// PR #61 re-check d, WD1 (`docs/requests/kiln-workarounds.md` row 2).
+/// Kiln WP-3717 records no `operator->*` set for a fold none of whose
+/// written operands (the pattern `X T::*`, the init `T*`) can overload,
+/// but built-in `p->*m` yields the member's type, here the class `D`, and
+/// the next `->*` of the fold resolves a user `operator->*` on that
+/// intermediate result. clang++-19 compiles each pre to a program selecting
+/// the `::` operator and each post to one selecting `lib::`'s
+/// (`docs/requests/repros/fold-arrow-star.cpp` is the standalone Kiln
+/// repro). Without the set the pattern's digest is the same on both sides,
+/// so the pair was "equal". Slip makes a pattern `CXXFoldExpr` over `->*`
+/// with no `oper_lookups` entry indeterminate
+/// (`kiln/fold-arrow-star-no-oper-set`), decided from Kiln's fold node and
+/// its operator field. The controls keep their set (or are no fold) and
+/// stay `Changed`.
+#[test]
+fn wd1_fold_arrow_star_without_a_set_is_indeterminate() {
+    const LEFT_OP: &str = "int operator->*(D&, int C::*);";
+    const RIGHT_OP: &str = "int operator->*(C*, D&);";
+    // (tag, body, lib's operator, call, the pattern's name). Each is
+    // refused: no finding on the pattern would be a wrong equal.
+    let refused: [(&str, &str, &str, &str, &str); 7] = [
+        // The reviewer's pair; clang: pre `::`, post `lib::`.
+        (
+            "left-fold",
+            "template <class T, class... X> auto f(T* p, X T::*... m) { return (p ->* ... ->* m); }",
+            LEFT_OP,
+            "C c; return lib::f(&c, &C::d, &C::i);",
+            "lib::f(",
+        ),
+        // `p1 ->* (p2 ->* m)`: the intermediate `D` is the right operand;
+        // clang: pre `::`, post `lib::`.
+        (
+            "right-fold",
+            "template <class T, class... U> auto f(D T::* m, U*... p) { return (p ->* ... ->* m); }",
+            RIGHT_OP,
+            "C c; return lib::f(&C::d, &c, &c);",
+            "lib::f(",
+        ),
+        // The fold in the signature only (a profile): clang's return type
+        // is `int` before (`::`), `long` after (`lib::`).
+        (
+            "signature-decltype",
+            "template <class T, class... X> auto f(T* p, X T::*... m) -> decltype((p ->* ... ->* m)) { return 0; }",
+            "long operator->*(D&, int C::*);",
+            "C c; return sizeof(lib::f(&c, &C::d, &C::i));",
+            "lib::f(",
+        ),
+        // A fold in an explicit-template generic lambda; clang: pre `::`,
+        // post `lib::`.
+        (
+            "generic-lambda",
+            "inline int f(C* c) { auto l = []<class... X>(C* p, X C::*... m) { return (p ->* ... ->* m); }; return l(c, &C::d, &C::i); }",
+            LEFT_OP,
+            "C c; return lib::f(&c);",
+            "lib::f(",
+        ),
+        // The same in an abbreviated generic lambda (`auto C::*...`);
+        // clang: pre `::`, post `lib::`.
+        (
+            "generic-lambda-auto",
+            "inline int f(C* c) { auto l = [](auto* p, auto C::*... m) { return (p ->* ... ->* m); }; return l(c, &C::d, &C::i); }",
+            LEFT_OP,
+            "C c; return lib::f(&c);",
+            "lib::f(",
+        ),
+        // Over-refusal: every intermediate is a pointer (`C*`), so no user
+        // operator applies; clang selects the built-in on both sides. The
+        // pattern alone cannot tell, so it is refused (the cost of the
+        // workaround; with a set it would be Changed).
+        (
+            "non-class-intermediates",
+            "template <class T, class... X> auto f(T* p, X T::*... m) { return (p ->* ... ->* m); }",
+            LEFT_OP,
+            "C c; c.next = &c; c.i = 5; return lib::f(&c, &C::next, &C::next, &C::i);",
+            "lib::f(",
+        ),
+        // Over-refusal: a right fold instantiated with one element
+        // (`p1 ->* m`, no intermediate); clang: the built-in on both sides.
+        (
+            "right-fold-one-element",
+            "template <class T, class... U> auto f(D T::* m, U*... p) { return (p ->* ... ->* m).v; }",
+            RIGHT_OP,
+            "C c; return lib::f(&C::d, &c);",
+            "lib::f(",
+        ),
+    ];
+    for (tag, body, op, call, name) in refused {
+        let res = wd1_order_pair(body, op, call);
+        let keys = keys_named(&res, name);
+        assert!(!keys.is_empty(), "{tag}: no pattern key");
+        assert!(
+            res.findings().iter().any(|f| f.kind == FindingKind::Indeterminate
+                && f.key.is_some_and(|k| keys.contains(&k))),
+            "{tag}: the pattern MUST be indeterminate (Kiln records no `operator->*` set for the \
+             fold), never equal: {:?}",
+            res.findings()
+        );
+        for (side, out) in [("pre", &res.pre_out), ("post", &res.post_out)] {
+            assert!(
+                out.causes.iter().any(|(k, c)| keys.contains(k) && *c == FOLD_ARROW_STAR_NO_SET),
+                "{tag}: {side}'s pattern MUST name `kiln/fold-arrow-star-no-oper-set`: {:?}",
+                out.causes
+            );
+        }
+    }
+    // (tag, body, call, the pattern's name). clang: pre `::`, post `lib::`.
+    let controls: [(&str, &str, &str, &str); 2] = [
+        // The pack's type `X` could overload: Kiln keeps the set.
+        (
+            "pack-x",
+            "template <class T, class... X> auto g(T* p, X... m) { return (p ->* ... ->* m); }",
+            "C c; return lib::g(&c, &C::d, &C::i);",
+            "lib::g(",
+        ),
+        // No fold: the outer `->*`'s left operand `p ->* m1` is written and
+        // dependent, so Kiln keeps the set.
+        (
+            "nested-non-fold",
+            "template <class T> auto h(T* p, D T::* m1, int T::* m2) { return (p ->* m1) ->* m2; }",
+            "C c; return lib::h(&c, &C::d, &C::i);",
+            "lib::h(",
+        ),
+    ];
+    for (tag, body, call, name) in controls {
+        let res = wd1_order_pair(body, LEFT_OP, call);
+        assert!(
+            changed_named(&res, name),
+            "{tag}: the set is recorded: the pattern MUST be Changed: {:?}",
+            res.findings()
+        );
+        assert!(
+            !res.has_finding(FindingKind::Indeterminate),
+            "{tag}: a pattern with a set (or no fold) MUST NOT be refused: {:?}",
+            res.findings()
+        );
+    }
+}
+
 // ===========================================================================
 // Adversarial Variants (Lexical Chain, Using Directives, Macros, Includes,
 // Unnamed & Inline Namespaces, Hidden Friends, Declaration Order, Operators)

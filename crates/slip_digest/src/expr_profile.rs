@@ -730,13 +730,14 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
         }
         K::CXXFoldExpr => {
             tag(s, k);
-            aux_tag(
-                s,
-                BinaryOp::from_u8(aux).map(|o| binary_op::row(&o)),
-                "profile/CXXFoldExpr.aux",
-            );
+            let op = BinaryOp::from_u8(aux);
+            aux_tag(s, op.map(|o| binary_op::row(&o)), "profile/CXXFoldExpr.aux");
             // The fold's definition-context operator set (`oper_lookups`,
-            // Kiln WP-2625) is left out as a dependent operator's is (WP-138).
+            // Kiln WP-2625) is left out as a dependent operator's is (WP-138);
+            // a fold over `->*` without one is refused, as in the full walk.
+            if let Some(op) = op {
+                crate::expr_dep::fold_set_or_refuse(w, s, e, op);
+            }
             oper_left_out(w, e);
             stack.extend([P::Opt(id(n.a())), P::Opt(id(n.b()))]);
         }

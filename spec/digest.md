@@ -805,7 +805,9 @@ the digest's tests (§13 item 9).
 read from a module image); `kiln/bit-int-width` (a pattern's
 `_BitInt(e)`, whose width Kiln keeps as a profile);
 `kiln/coawait-no-oper-set` (a pattern's `co_await` or `co_yield` with
-no `operator co_await` set, §8.1); `operands/splice`;
+no `operator co_await` set, §8.1); `kiln/fold-arrow-star-no-oper-set`
+(a pattern's fold over `->*` with no `operator->*` set, §8.1);
+`operands/splice`;
 `operands/dependent-body`; `operands/limit`; `operands/unwalked-local`
 (a site-9 entry naming a local the unit's numbering never met, which
 is not self-contained). A local no numbering met is declared in an
@@ -1941,6 +1943,34 @@ no `RelaxedUnit` is emitted.
     row 1): once Kiln records the set for every pattern `co_await` and
     `co_yield`, it is removed and such pairs differ (`Changed`) through
     their sets.
+    The cost: a coroutine template whose `co_await` or `co_yield` operand
+    cannot overload (a pointer, a scalar) never verifies, even between
+    identical trees, until Kiln WP-3842 lands. LLVM 19.1.7's
+    `llvm/lib/Support` and the libc++ headers have no `co_await` or
+    `co_yield` (`llvm/lib` and `llvm/include` name them only in comments
+    and in the demangler's strings), so the corpus does not pay it.
+  - **Except a fold over `->*` (PR #61 fix round 3, WD1).** Kiln's gate
+    asks whether a fold's written operands (the pattern, the init) can
+    overload, but a fold's later `->*` takes an intermediate result as an
+    argument: built-in `p->*m` is an lvalue of the member's type, which
+    can be a class or an enumeration whatever the written operands are
+    (`(p ->* ... ->* m)` with `T* p` and `X T::*... m`, where `p->*m1` is
+    a class `D` and the next `->*` calls a user `operator->*(D&, int C::*)`).
+    Kiln at `fba458ceb` drops that set, and its instantiation then looks
+    the operator up at the point of instantiation. So a pattern's
+    `CXXFoldExpr` whose operator is `->*`, with no `oper_lookups` entry, is
+    **indeterminate**, `kiln/fold-arrow-star-no-oper-set`, in the full
+    walk and in a profile, never equal in the strict digest; it is decided
+    from Kiln's fold node and its operator field. No other fold-operator
+    makes a class or an enumeration from operands of neither: comma gives
+    the right operand's type, an assignment the left's, `.*` is not
+    overloadable, and the rest give arithmetic, pointer or `bool` results
+    (`<=>` is no fold-operator). This is a workaround while Kiln is frozen
+    (`docs/requests/kiln-workarounds.md` row 2): once Kiln records the set
+    for every pattern fold over `->*`, it is removed and such pairs differ
+    (`Changed`) through their sets. A fold over `->*` whose intermediates
+    are all pointers, or that is instantiated with one element, is refused
+    too (the pattern alone cannot tell).
 - **`sel`, `rows`, `scoped`, and `hider`.**
   - For each `SpecRef` row of a joined pattern site's `(slot, entry)` pairs
     (`slot = 0` for `PatternNode::Expr` and `PatternNode::Oper(_, 0)`, `slot = 1`

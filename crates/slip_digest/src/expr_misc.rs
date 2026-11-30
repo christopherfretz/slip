@@ -857,7 +857,7 @@ fn suspend(aux: u8) -> Option<SuspendKind> {
 ///
 /// `a` of a resolved expression is elements two to five of the list
 /// `[operand, common, ready, suspend, resume, opaque]` (`kiln_sema`
-/// coroutine.rs:716, `kiln_ast` builder.rs:3345). The operand is a node
+/// `build_resolved_coawait`, `kiln_ast` `Builder::coawait_expr`). The operand is a node
 /// of `common`: `common` is the operand itself, its materialisation, or
 /// a call with it as argument (`build_resolved_coawait`,
 /// `build_unresolved_coawait`, `build_coyield`), so it is not written
@@ -865,7 +865,8 @@ fn suspend(aux: u8) -> Option<SuspendKind> {
 /// and the three calls name it: `common` takes its opaque number before
 /// it is written, so the calls' opaque values write the number alone and
 /// `common` is written once. A `CoyieldExpr` of a template pattern holds the operand alone
-/// (builder.rs:3376), written as a list of one.
+/// (`kiln_ast` `Builder::dependent_coawait`, builder.rs:3459-3472 at pin
+/// `fba458ceb`), written as a list of one.
 fn coawait(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, n: Node, yield_: bool) {
     let (bits, aux, suspend_row, list) = if yield_ {
         (

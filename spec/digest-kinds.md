@@ -1484,7 +1484,9 @@ The rest of profile mode:
      `operator==` for `!=` and `operator<=>` for `<`, `>`, `<=`, `>=`;
      empty when nothing is found, absent for `.*` and `=`, and recorded
      even when no operand is type-dependent, which can only add
-     differences). In the full
+     differences; from Kiln pin `fba458ceb` absent too when no written
+     operand can overload, and then a fold over `->*` is indeterminate,
+     `kiln/fold-arrow-star-no-oper-set`, `digest.md` §8.1). In the full
      walk `templ::expr_maps` writes that set (`ref*sorted?`), and in
      profile mode `oper_left_out` raises the mark while `own_spelling`
      reads it as a `Fact::Oper` entry, identically to a dependent binary
@@ -4096,7 +4098,7 @@ Rules the rows refer to:
 | `ConceptSpecializationExpr.b` | value | in | enum ArgView* | a raw `ArgListId` |
 | `LambdaExpr.a` | child | in | decl | the closure type of the `LambdaData` that `a` indexes, written whole (§2.4); its `RecordData` `lambda` row writes the rest of the record (§10.4) |
 | `PackExpansionExpr.a` | child | in | child |  |
-| `CXXFoldExpr.aux` | flag | in | enum BinaryOp | definition-context operator set in `TemplateTables` `oper_lookups` (§9.5, WP-138) |
+| `CXXFoldExpr.aux` | flag | in | enum BinaryOp | definition-context operator set in `TemplateTables` `oper_lookups` (§9.5, WP-138); a fold over `->*` with no `oper_lookups` entry is indeterminate, `kiln/fold-arrow-star-no-oper-set`, in the full walk and in a profile (`digest.md` §8.1, WD1) |
 | `CXXFoldExpr.a` | child | in | child? |  |
 | `CXXFoldExpr.b` | child | in | child? |  |
 | `PackIndexingExpr.a` | child | in | child |  |
