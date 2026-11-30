@@ -4,7 +4,7 @@ Slip has **one definition of the gate**: `cargo xtask ci` ([`spec/harness.md`](.
 
 ## What runs where
 
-The full gate has eight steps (`lint`, `fmt`, `clippy`, `test`, `kiln`, `transform`, `clang-lint`, `release`). In the GitHub Actions workflow (`.github/workflows/ci.yml`; staged at [`xtask/ci/ci.yml`](../xtask/ci/ci.yml) until placed under `.github/workflows/` by a token with `workflows` permission):
+The full gate has eight steps (`lint`, `fmt`, `clippy`, `test`, `kiln`, `transform`, `clang-lint`, `release`). In the GitHub Actions workflow ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml); the coordinator placed it there, since the implementers' app has no `workflows` permission):
 
 | Job | Command | Matrix | Notes |
 |---|---|---|---|
@@ -97,4 +97,4 @@ Recorded into [`xtask/ci-shards.toml`](../xtask/ci-shards.toml) via `cargo xtask
 
 ### GitHub Actions shard timings
 
-*(To be recorded from the first green Actions runs once the coordinator moves `xtask/ci/ci.yml` to `.github/workflows/ci.yml`.)*
+*(To be recorded from the first green Actions runs.)*
