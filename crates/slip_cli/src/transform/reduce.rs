@@ -67,9 +67,9 @@ pub fn reduce_round(
                     path.display()
                 ))
             }
-            e @ (ReduceError::Io(_) | ReduceError::Options(_)) => {
-                CommandError::Input(e.to_string())
-            }
+            e @ (ReduceError::Io(_)
+            | ReduceError::Options(_)
+            | ReduceError::DependentWithInsertions) => CommandError::Input(e.to_string()),
         })?;
     // An overlay names a file once (`spec/edits.md` §7.1; WP-151 item 3):
     // two files of the set that are one file (two hard links) are refused

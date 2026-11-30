@@ -630,22 +630,34 @@ that holds its holder (for a declarator group's shared entry, each
 declaration's); one the translation unit holds, or a declaration no
 unit holds (a parameter of a function type), belongs to `<order>`.
 
-**A friend class template's own head** (WP-126 fix round 3). An entry
+**A friend class template's own head** (WP-126 fix round 3, WP-211). An entry
 written in the template-head of a friend that names a class template of
 no class is the friend's unit's, on both spellings of the friend. An
 unqualified friend (`FriendFormAnswer::None`) redeclares its target, and
 the redeclaration holds the entries of its head (Kiln `spec/ast.md`
-§18.3), so each entry that redeclaration holds is the friend's. A
-qualified one (a resolved `Class` row of `Ast::friend_form` with a head
-of its own) leaves them to the befriending class, so an entry that class
-holds is the friend's when its expansion location lies in exactly one
-such friend's span, from its first head's `template` through its name
-(one macro invocation that writes two such friends gives no entry to
-either). The friend's key-form head (`own_spelling::write_friend_heads_key`)
-meets the names its expressions write in its own stream, concept-ids
-included, not those of a key or a type's digest it computes: a name in
-a written type of the head (`decltype(n)` in a parameter's type) is a
-site-9 entry of the friend's operand unit on both sides.
+§18.3), so each entry that redeclaration holds is the friend's, and
+`operands::begin` skips that redeclaration on the target's own unit while
+`operands::friend_form` scans the head of an uninstantiated unqualified
+friend class template on the friend's unit (never scanning defaults, since a
+friend template cannot carry default template arguments and member targets'
+defaults belong to their own declaration). A qualified one (a resolved `Class` row of
+`Ast::friend_form` with a head of its own) leaves them to the befriending
+class, so an entry that class holds is the friend's when its preprocessed
+translation-unit position (`operands::ledger::tu_path`, climbing macro
+expansions and `#include` sites from outermost to innermost) lies in
+exactly one such friend's span, from its first head's `template` through
+its name (covering several friends in one macro invocation and an
+`#include` in the middle of a head; any overlapping span still fails
+closed to `None`). The friend's key-form head
+(`own_spelling::write_friend_heads_key`) meets the names its expressions
+write in its own stream, concept-ids included, not those of a key or a
+type's digest it computes (`type_nesting == 0`): a non-dependent name in a
+dependent written type of the head (`decltype(U{}, K)*`) stays a site-9
+entry of the friend's operand unit on both sides. An instantiated friend
+of a class template whose `FriendFormAnswer` is `None` normalises its head
+to the target's representative (`Walk::representative`) so unqualified and
+qualified spellings agree in the specialisation (while dependent member
+types in an instantiated friend head still wait on Kiln K1).
 
 **A specialisation's own rows** (WP-156 fix round 4, the fourth
 review's WRONG-ANSWER 1). A dependent entry of a pattern takes no part
@@ -2551,6 +2563,22 @@ instantiates the friend definition in `rules/wp158/friend-two-classes-rev`
 indeterminate to equal). No existing determinate non-defective unit's
 stream, key or tag changes (`spec/landed/digest-kinds/WP-191.md`);
 `scheme` stays 3 (to be confirmed by the supervisor at the merge).
+
+WP-211 closes the friend-head over-refusals left by WP-126's re-check d
+(`spec/landed/digest/WP-211.md`): friend-head written-type operands belong to
+the friend unit on both spellings (MF-A), instantiated friend class templates
+normalise to `Walk::representative` on `FriendFormAnswer::None` (MF-B; dependent
+member-type spec rows wait on Kiln K1), friend-head spans compare in
+preprocessed translation-unit order `tu_path` (MF-C and mid-head `#include`),
+and friend function templates in class templates whose qualifier names the
+befriending class's innermost enclosing namespace (`home_namespace`, inline
+namespaces not transparent) agree across unqualified and qualified spellings
+when every other `lookup_local` entry in that namespace is a direct visible
+`FunctionTemplate` and one matches by relative-depth signature including
+trailing `requires` (Q4; non-template non-dependent friend functions wait on
+Kiln's chaining asymmetry at `kiln_sema/src/decl.rs:5561` vs `:5620`). No
+baseline of scheme 3 has been recorded since WP-050, so WP-211 shares
+`scheme = 3`.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
