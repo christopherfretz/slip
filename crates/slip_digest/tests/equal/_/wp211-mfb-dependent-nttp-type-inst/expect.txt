@@ -1,0 +1,2 @@
+# pending
+# needs: kiln (K1: check_friend_class_head in kiln_sema/src/templ/subst/decls.rs:2315,2388-2416 substitutes the pattern redecl on the unqualified side with spec = Y_redecl producing a SpecRef on N::Y, while skipping FriendForm::heads altogether on the qualified side at `prev == t` with zero SpecRefs)

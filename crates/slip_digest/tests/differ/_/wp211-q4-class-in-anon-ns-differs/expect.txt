@@ -1,0 +1,4 @@
+changed N::(anonymous namespace)::S
+changed N::(anonymous namespace)::S::friend template <class> int N::(anonymous namespace)::peek(const type-parameter-1-0 &)
+added N::(anonymous namespace)::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+removed N::(anonymous namespace)::S::<friend template <class> int N::(anonymous namespace)::peek(const type-parameter-1-0 &)>

@@ -532,6 +532,16 @@ fn counting(w: &Walk<'_>) -> bool {
     !crate::local::numbering_mode(w)
 }
 
+/// The group of declaration `x` of a unit's entity ([`begin`]): its
+/// [`signature`], but none for a friend class template's own
+/// redeclaration, whose head operands belong to the friend's unit
+/// (`friend_form`), not the target's (WP-211, MF-A).
+fn group_signature(w: &mut Walk<'_>, x: DeclId, out: &mut Vec<Op>) {
+    if ledger::redeclaring_friend(w.ast, x).is_none() {
+        signature(w, x, true, out);
+    }
+}
+
 /// Starts the operand unit of the unit of entity `e` being written (its
 /// state fresh): `from`, the declaration an entity's or content-keyed
 /// unit's stream is read from, gives the groups of every declaration of
@@ -564,9 +574,9 @@ pub(crate) fn begin(w: &mut Walk<'_>, e: DeclId, from: Option<DeclId>) {
         if single_decl {
             if e == from {
                 own_pos = Some(0);
-                signature(w, e, true, &mut own_ops);
+                group_signature(w, e, &mut own_ops);
             } else {
-                signature(w, e, true, &mut ops);
+                group_signature(w, e, &mut ops);
                 if !ops.is_empty() {
                     group_slices.push((0, u32::try_from(ops.len()).expect("ops fit in u32")));
                 }
@@ -583,10 +593,10 @@ pub(crate) fn begin(w: &mut Walk<'_>, e: DeclId, from: Option<DeclId>) {
             for &x in &decls {
                 if x == from {
                     own_pos = Some(u32::try_from(group_slices.len()).expect("groups fit in u32"));
-                    signature(w, x, true, &mut own_ops);
+                    group_signature(w, x, &mut own_ops);
                 } else {
                     let start = u32::try_from(ops.len()).expect("ops fit in u32");
-                    signature(w, x, true, &mut ops);
+                    group_signature(w, x, &mut ops);
                     let end = u32::try_from(ops.len()).expect("ops fit in u32");
                     if end > start {
                         group_slices.push((start, end));
@@ -974,6 +984,16 @@ fn signature(w: &mut Walk<'_>, d: DeclId, params: bool, out: &mut Vec<Op>) {
 /// A default non-type argument is walked by the unit's own stream
 /// (`templ::head`).
 fn head(w: &mut Walk<'_>, l: TemplateParamListId, out: &mut Vec<Op>, depth: u32) {
+    head_with_defaults(w, l, out, depth, true);
+}
+
+fn head_with_defaults(
+    w: &mut Walk<'_>,
+    l: TemplateParamListId,
+    out: &mut Vec<Op>,
+    depth: u32,
+    scan_defaults: bool,
+) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -988,12 +1008,13 @@ fn head(w: &mut Walk<'_>, l: TemplateParamListId, out: &mut Vec<Op>, depth: u32)
             }
             DeclKind::TemplateTemplateParm => {
                 if let Some(inner) = ast.template_parm(p).and_then(|i| i.params) {
-                    head(w, inner, out, depth + 1);
+                    head_with_defaults(w, inner, out, depth + 1, scan_defaults);
                 }
             }
             _ => {}
         }
-        if let Some(a) = ast.templates.defaults.get(p).copied()
+        if scan_defaults
+            && let Some(a) = ast.templates.defaults.get(p).copied()
             && let ArgView::Type(t) = a.view()
         {
             scan(w, t, out, 0);
@@ -1029,7 +1050,28 @@ fn friend_form(w: &mut Walk<'_>, d: DeclId, out: &mut Vec<Op>) {
             // names are written by L4's trigger T5 ([`decide`]).
         }
         FriendFormAnswer::NotCarried => out.push(Op::Unkept(FRIEND_FORM)),
-        FriendFormAnswer::None => {}
+        FriendFormAnswer::None => {
+            // An unqualified friend class template carries no friend-form row:
+            // its head is on its redeclaration (namespace template) or on the
+            // target (member template). Scan it here so written types in the
+            // head (`decltype(K)`, `Arr<K> *`) land in the friend's operand
+            // unit on both spellings, and skipping instantiated friends whose
+            // target is the pattern's redeclaration (WP-211, MF-A). Defaults
+            // are never scanned: when `t` is a member class template, its
+            // defaults are its own declaration's, not the friend's; when `t`
+            // is the friend's own redeclaration, it holds none, since a
+            // default template argument on a friend class template
+            // declaration is ill-formed ([temp.param]; clang: "default
+            // template argument not permitted on a friend template") and Kiln records
+            // no inherited ones (WP-211 fix round 1; the review's R1).
+            if !crate::templ::made_by_instantiation(w, d)
+                && let FriendTarget::Decl(t) = slip_kiln::written::friend_target(ast, d)
+                && ast.decls.get(t).kind() == DeclKind::ClassTemplate
+                && let Some(info) = ast.template_info(t)
+            {
+                head_with_defaults(w, info.params, out, 0, false);
+            }
+        }
     }
 }
 

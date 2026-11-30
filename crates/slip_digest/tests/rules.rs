@@ -4818,6 +4818,14 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DOWN_H"], |_| {});
     assert_eq!(cause(&out, ok), None, "K1: {:?}", out.causes);
     assert!(made(&out), "K1 (named limit (b), known wrong): {:?}", out.made);
+    assert_eq!(
+        out.cmdline_skipped_groups.len(),
+        1,
+        "K1 cmdline note: {:?}",
+        out.cmdline_skipped_groups
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["OWN_H"]);
+    assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (1, 1));
 
     // K2: a dependency switch on the observer's command line (named limit).
     let dep2 =
@@ -4829,6 +4837,13 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_NO_OWN"], |_| {});
     assert_eq!(cause(&out, ok), None, "K2: {:?}", out.causes);
     assert!(made(&out), "K2 (named limit (b), known wrong): {:?}", out.made);
+    assert_eq!(
+        out.cmdline_skipped_groups.len(),
+        1,
+        "K2 cmdline note: {:?}",
+        out.cmdline_skipped_groups
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_NO_OWN"]);
 
     // K3: an owned #undef and #define of the command-line macro: refused.
     let main3 = format!("#undef DEP_NO_OWN\n#define DEP_NO_OWN 1\n{main}");
@@ -4838,6 +4853,11 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
     );
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_NO_OWN"], |_| {});
     assert_eq!(cause(&out, ok), wa1, "K3: {:?}", out.causes);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "K3 refused, not cmdline: {:?}",
+        out.cmdline_skipped_groups
+    );
 
     // V11: `-D` then `-U` on the command line: the name is left undefined
     // by the command line, not cleared by an owned directive (named limit).
@@ -4851,6 +4871,13 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
         wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_WANT_Y=1", b"-UDEP_WANT_Y"], |_| {});
     assert_eq!(cause(&out, ok), None, "V11: {:?}", out.causes);
     assert!(made(&out), "V11: {:?}", out.made);
+    assert_eq!(
+        out.cmdline_skipped_groups.len(),
+        1,
+        "V11 cmdline note: {:?}",
+        out.cmdline_skipped_groups
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_WANT_Y"]);
 
     // V11b: an owned #undef of a command-line definition (WA-C2): refused.
     let main11b = "#include \"own/own.h\"\n#undef DEP_WANT_Y\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
@@ -4860,6 +4887,230 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
     );
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_WANT_Y=1"], |_| {});
     assert_eq!(cause(&out, ok), wa1, "V11b: {:?}", out.causes);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "V11b refused, not cmdline: {:?}",
+        out.cmdline_skipped_groups
+    );
+}
+
+/// WP-180 limit (iii) option (c) adversarial variant sweep across macro
+/// origins (`-D`, `-U`, `-U -D`, `<built-in>` predefines, read-only override,
+/// `push_macro`/`pop_macro`), directive forms (`#if`, `#ifdef`/`#else`,
+/// `#ifndef`, `#elif`), owned vs read-only headers & chains & main file,
+/// compound conditions, multiplicity, and mixed owned+cmdline headers.
+#[allow(clippy::too_many_lines, reason = "12-case adversarial variant sweep for limit (iii)")]
+#[test]
+fn wp180_limit_iii_cmdline_skipped_variants() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
+    let main =
+        "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+
+    // 1. Plain `-U` (never defined) on `#ifdef` -> counted + noted, not refused.
+    let dep_u =
+        "#ifdef DEP_WANT_Y\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-plain-u",
+        &[("own/own.h", own), ("dep/dep.h", dep_u), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-UDEP_WANT_Y"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_WANT_Y"]);
+    assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (1, 1));
+
+    // 2. `-U` then `-D` on `#ifndef` -> counted + noted, not refused.
+    let dep_ud =
+        "#ifndef DEP_NO_Y\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-u-then-d",
+        &[("own/own.h", own), ("dep/dep.h", dep_ud), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-UDEP_NO_Y", b"-DDEP_NO_Y=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_NO_Y"]);
+
+    // 3. `<built-in>` predefines (`__cplusplus`, `_WIN32`, `__linux__`) -> ZERO cmdline groups!
+    let dep_predef = "#ifndef __cplusplus\nint never1();\n#endif\n\
+                      #ifdef _WIN32\nint never2();\n#endif\n\
+                      #if !defined(__cplusplus)\nint never3();\n#endif\n\
+                      namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-predef",
+        &[("own/own.h", own), ("dep/dep.h", dep_predef), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "predefines must not count as cmdline: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 4. Directive forms: `#ifdef ... #else`, `#if ... #elif ... #else`, `#if 0 / #elif defined(CMD) / #else`.
+    let dep_forms = "#ifdef CMD_A\nint a_on();\n#else\nint a_off();\n#endif\n\
+                     #if CMD_B == 1\nint b1();\n#elif CMD_C\nint b2();\n#else\nint b3();\n#endif\n\
+                     #if 0\nint zero();\n#elif defined(CMD_D)\nint d_on();\n#else\nint d_off();\n#endif\n\
+                     namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-forms",
+        &[("own/own.h", own), ("dep/dep.h", dep_forms), ("main.cpp", main)],
+    );
+    let (out, ok) =
+        wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_A=1", b"-DCMD_B=1", b"-DCMD_D=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    // Skipped sites: line 3 (#else of CMD_A), line 8 (#elif of CMD_B), line 10 (#else of CMD_B),
+    // line 17 (#else of CMD_D). Line 13 (#if 0) read no cmdline macro so must NOT be recorded!
+    let lines_and_macros: Vec<(u64, Vec<String>)> =
+        out.cmdline_skipped_groups.iter().map(|g| (g.line, g.macros.clone())).collect();
+    assert_eq!(
+        lines_and_macros,
+        vec![
+            (3, vec!["CMD_A".to_owned()]),
+            (8, vec!["CMD_B".to_owned()]),
+            (10, vec!["CMD_B".to_owned()]),
+            (17, vec!["CMD_D".to_owned()]),
+        ],
+        "unexpected sites: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 5. Compound `-DA=1 -DB=1` -> one site with sorted `["A", "B"]`; compound owned + cmdline -> refused, not cmdline.
+    let dep_cmp = "#if !defined(B_CMD) && !defined(A_CMD)\nint skipped();\n#endif\n\
+                   namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-compound",
+        &[("own/own.h", own), ("dep/dep.h", dep_cmp), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DB_CMD=1", b"-DA_CMD=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["A_CMD", "B_CMD"]);
+
+    let dep_own_cmd = "#if !defined(OWN_M) && !defined(CMD_M)\nint skipped();\n#endif\n\
+                       namespace dep_ns { void k(); }\n";
+    let main_own = format!("#define OWN_M 1\n{main}");
+    let root = wp180_fr3_case(
+        "wp180-iii-own-and-cmd",
+        &[("own/own.h", own), ("dep/dep.h", dep_own_cmd), ("main.cpp", &main_own)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_M=1"], |_| {});
+    assert_eq!(cause(&out, ok), wa1);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "already refused: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 6. Two separate groups in one read-only header: group 1 hits owned (refused),
+    // group 2 hits `-D` (still counted & noted!).
+    let dep_both = "#ifdef OWN_M\n#else\nint g1();\n#endif\n\
+                    #ifndef CMD_M\nint g2();\n#endif\n\
+                    namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-both-groups",
+        &[("own/own.h", own), ("dep/dep.h", dep_both), ("main.cpp", &main_own)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_M=1"], |_| {});
+    assert_eq!(cause(&out, ok), wa1);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(
+        (out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].macros.as_slice()),
+        (5, &["CMD_M".to_owned()][..])
+    );
+
+    // 7. Read-only `#undef` of `-D` and read-only `#define` overriding `-U`: NOT cmdline.
+    let dep_override = "#undef CMD_D\n#ifdef CMD_D\nint s1();\n#endif\n\
+                        #define CMD_U 1\n#ifndef CMD_U\nint s2();\n#endif\n\
+                        namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-ro-override",
+        &[("own/own.h", own), ("dep/dep.h", dep_override), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_D=1", b"-UCMD_U"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(out.cmdline_skipped_groups.is_empty(), "{:?}", out.cmdline_skipped_groups);
+
+    // 8. `push_macro`/`pop_macro` restoring `-D` and restoring `-U` in read-only header -> counted!
+    let dep_pushpop = "#pragma push_macro(\"CMD_D\")\n#undef CMD_D\n#pragma pop_macro(\"CMD_D\")\n\
+                       #ifndef CMD_D\nint s1();\n#endif\n\
+                       #pragma push_macro(\"CMD_U\")\n#define CMD_U 1\n#pragma pop_macro(\"CMD_U\")\n\
+                       #ifdef CMD_U\nint s2();\n#endif\n\
+                       namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-pushpop",
+        &[("own/own.h", own), ("dep/dep.h", dep_pushpop), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_D=1", b"-UCMD_U"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    let lm: Vec<(u64, Vec<String>)> =
+        out.cmdline_skipped_groups.iter().map(|g| (g.line, g.macros.clone())).collect();
+    assert_eq!(lm, vec![(4, vec!["CMD_D".to_owned()]), (10, vec!["CMD_U".to_owned()])]);
+
+    // 9. Owned header and owned main file reading `-D` -> ZERO cmdline groups!
+    let own_cmd = "#pragma once\n#ifndef CMD_OWN\nint skipped_in_own();\n#endif\n\
+                   namespace acme { struct T { int v; }; }\n";
+    let main_cmd = "#ifndef CMD_OWN\nint skipped_in_main();\n#endif\n\
+                    #include \"own/own.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let root =
+        wp180_fr3_case("wp180-iii-owned-only", &[("own/own.h", own_cmd), ("main.cpp", main_cmd)]);
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_OWN=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "owned must not count: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 10. Owned header entered on a read-only chain reading `-D` -> counted!
+    let mid =
+        "#ifndef CMD_CHAIN\nint skipped_on_ro_chain();\n#endif\nnamespace dep_ns { void m(); }\n";
+    let dep_chain = "#include \"../own/mid.h\"\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-ro-chain",
+        &[("own/own.h", own), ("own/mid.h", mid), ("dep/dep.h", dep_chain), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_CHAIN=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert!(
+        String::from_utf8_lossy(&out.cmdline_skipped_groups[0].file).ends_with("own/mid.h"),
+        "{:?}",
+        out.cmdline_skipped_groups[0]
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["CMD_CHAIN"]);
+
+    // 11. Read-only main file reading `-D` -> counted!
+    let ro_main =
+        "#ifndef CMD_RO_MAIN\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root =
+        wp180_fr3_case("wp180-iii-ro-main", &[("own/own.h", own), ("dep/main.cpp", ro_main)]);
+    let (out, ok) = wp180_disk_digest(&root, "dep/main.cpp", &[b"-DCMD_RO_MAIN=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert!(
+        String::from_utf8_lossy(&out.cmdline_skipped_groups[0].file).ends_with("dep/main.cpp"),
+        "{:?}",
+        out.cmdline_skipped_groups[0]
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["CMD_RO_MAIN"]);
+
+    // 12. Unguarded read-only header included TWICE in one TU -> 1 merged site with count == 2!
+    let dep_twice = "#ifndef CMD_TWICE\nint skipped();\n#endif\n";
+    let main_twice = "#include \"own/own.h\"\n#include \"dep/twice.h\"\n#include \"dep/twice.h\"\n\
+                      int u(acme::T* p) { return p->v; }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-twice",
+        &[("own/own.h", own), ("dep/twice.h", dep_twice), ("main.cpp", main_twice)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_TWICE=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (1, 2));
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["CMD_TWICE"]);
 }
 
 /// WP-180 fix round 3, SF-C3 (review C probe H2): an import of a
@@ -4980,7 +5231,12 @@ fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::ti
         let inc = unit.inclusions().expect("pp_record");
         let rec = unit.pp_record().expect("pp_record");
         let t = std::time::Instant::now();
-        let again = slip_kiln::inclusions::Inclusions::from_record(rec, unit.sm(), inc.main_file);
+        let again = slip_kiln::inclusions::Inclusions::from_record(
+            rec,
+            unit.sm(),
+            unit.interner(),
+            inc.main_file,
+        );
         let from = t.elapsed();
         assert_eq!(again.rows.len(), inc.rows.len());
         let subject = |p: &[u8]| p.to_vec();
@@ -5082,8 +5338,7 @@ fn enumerate_pre_lists(
 }
 
 /// Coverage comparison between hand-written `existing.txt` and generated
-/// enumeration over the pre-image's owned lists (WP-172 item 9).
-#[allow(clippy::too_many_lines, reason = "compares wide, local, and whole-space coverage")]
+/// enumeration over the pre-image's owned lists (WP-172 item 9), as text.
 fn compare_existing_coverage(
     lists: &[slip_model::owned_lists::OwnedList],
     hand_ex: &[slip_model::Digest],
@@ -5093,6 +5348,34 @@ fn compare_existing_coverage(
     pre_recs: &[Record],
     plain_recs: &[Record],
 ) -> Vec<String> {
+    coverage_diffs(lists, hand_ex, hand_loc, gen_ex, gen_loc, pre_recs, plain_recs)
+        .into_iter()
+        .map(|d| d.text)
+        .collect()
+}
+
+/// One coverage difference of item 9: its text (`+wide acme::x()`), the key
+/// of the entry, and the space that holds it (the space itself for a
+/// `-whole`, `-space` or `+space` entry; `None` when no record says).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct CoverageDiff {
+    text: String,
+    key: slip_model::Digest,
+    space: Option<slip_model::Digest>,
+}
+
+/// [`compare_existing_coverage`], with each difference's key and space
+/// (WP-172 Stage 2 follow-ups round 2, S1: the per-code checks).
+#[allow(clippy::too_many_lines, reason = "compares wide, local, and whole-space coverage")]
+fn coverage_diffs(
+    lists: &[slip_model::owned_lists::OwnedList],
+    hand_ex: &[slip_model::Digest],
+    hand_loc: &[slip_model::declared::ExistingLocal],
+    gen_ex: &[slip_model::Digest],
+    gen_loc: &[slip_model::declared::ExistingLocal],
+    pre_recs: &[Record],
+    plain_recs: &[Record],
+) -> Vec<CoverageDiff> {
     use slip_model::Digest;
     use slip_model::keys::{Name, Parent};
     use std::collections::{BTreeMap, HashMap, HashSet};
@@ -5160,6 +5443,16 @@ fn compare_existing_coverage(
             .find(|r| r.id == k)
             .map_or_else(|| k.to_string()[..16].to_owned(), |r| r.name.clone())
     };
+    // The space a record of `k` is keyed under, for an entry no list holds.
+    let space_of = |k: Digest| -> Option<Digest> {
+        pre_recs.iter().chain(plain_recs.iter()).find(|r| r.id == k).and_then(|r| {
+            match r.key.as_ref()?.parent {
+                Parent::Unit(p) => Some(p),
+                _ => None,
+            }
+        })
+    };
+    let diff = |text: String, key: Digest, space: Option<Digest>| CoverageDiff { text, key, space };
 
     let mut diffs = Vec::new();
 
@@ -5168,9 +5461,9 @@ fn compare_existing_coverage(
         let in_hand = space_listed(*sid, &hand_ex_set) || hand_ex_set.contains(&k);
         let in_gen = space_listed(*sid, &gen_ex_set) || gen_ex_set.contains(&k);
         if in_gen && !in_hand {
-            diffs.push(format!("+wide {name}"));
+            diffs.push(diff(format!("+wide {name}"), k, Some(*sid)));
         } else if in_hand && !in_gen {
-            diffs.push(format!("-wide {name}"));
+            diffs.push(diff(format!("-wide {name}"), k, Some(*sid)));
         }
     }
 
@@ -5181,9 +5474,9 @@ fn compare_existing_coverage(
         let in_gen = space_listed(*sid, &gen_ex_set)
             || files.iter().all(|f| gen_loc_set.contains(&(k, f.clone())));
         if in_gen && !in_hand {
-            diffs.push(format!("+local {name}"));
+            diffs.push(diff(format!("+local {name}"), k, Some(*sid)));
         } else if in_hand && !in_gen {
-            diffs.push(format!("-local {name}"));
+            diffs.push(diff(format!("-local {name}"), k, Some(*sid)));
         }
     }
 
@@ -5199,16 +5492,16 @@ fn compare_existing_coverage(
             // it, or it is empty and omitted), report the whole-space diff.
             if !space_listed(k, &gen_ex_set) {
                 if space_subtree_has_cand.contains(&k) {
-                    diffs.push(format!("-whole {}", name_of(k)));
+                    diffs.push(diff(format!("-whole {}", name_of(k)), k, Some(k)));
                 } else {
-                    diffs.push(format!("-space {}", name_of(k)));
+                    diffs.push(diff(format!("-space {}", name_of(k)), k, Some(k)));
                 }
             }
         } else {
             // Key not a wide candidate and not a space (e.g. `post` key, local key in
             // `existing`, instantiated friend, or dependency/unopened namespace).
             if !gen_ex_set.contains(&k) {
-                diffs.push(format!("-extra-key {}", name_of(k)));
+                diffs.push(diff(format!("-extra-key {}", name_of(k)), k, space_of(k)));
             }
         }
     }
@@ -5218,10 +5511,12 @@ fn compare_existing_coverage(
                 files.contains(&gl.file) && space_listed(*sid, &gen_ex_set)
             });
         if !covered_by_gen {
-            diffs.push(format!(
-                "-extra-local {} @ {}",
-                name_of(gl.key),
-                String::from_utf8_lossy(&gl.file)
+            let space =
+                local_cands.get(&gl.key).map(|(sid, _, _)| *sid).or_else(|| space_of(gl.key));
+            diffs.push(diff(
+                format!("-extra-local {} @ {}", name_of(gl.key), String::from_utf8_lossy(&gl.file)),
+                gl.key,
+                space,
             ));
         }
     }
@@ -5232,12 +5527,12 @@ fn compare_existing_coverage(
             && !space_subtree_has_cand.contains(&k)
             && !space_listed(k, &hand_ex_set)
         {
-            diffs.push(format!("+space {}", name_of(k)));
+            diffs.push(diff(format!("+space {}", name_of(k)), k, Some(k)));
         }
     }
 
     diffs.sort();
-    diffs.dedup();
+    diffs.dedup_by(|a, b| a.text == b.text);
     diffs
 }
 
@@ -5328,7 +5623,7 @@ fn wp172_item9_enumerate_existing_fixtures() {
                     ));
                 }
 
-                let diffs = compare_existing_coverage(
+                let cov = coverage_diffs(
                     &pre_lists,
                     &hand_ex,
                     &hand_loc,
@@ -5337,6 +5632,7 @@ fn wp172_item9_enumerate_existing_fixtures() {
                     &pre_recs,
                     &plain,
                 );
+                let diffs: Vec<String> = cov.iter().map(|d| d.text.clone()).collect();
 
                 if inspect {
                     if diffs.is_empty() {
@@ -5352,6 +5648,20 @@ fn wp172_item9_enumerate_existing_fixtures() {
                     .map_err(|e| format!("missing enumerate.txt ({e}); actual diffs: {diffs:?}"))?;
                 let parsed = parse_enumerate_txt(&enum_text)?;
                 validate_enumerate_expect(&parsed, &diffs)?;
+                // Round 2, S1: each fixture is tied to its one code.
+                match &parsed {
+                    EnumerateExpect::Differs { code, .. } => {
+                        let sp = Item9Spaces::new(&pre_lists, &pre_recs, &t.table);
+                        item9_check_code(&rel, code, &cov, &sp)?;
+                    }
+                    EnumerateExpect::Same => {
+                        if let Some(c) = item9_table_code(&rel) {
+                            return Err(format!(
+                                "enumerate.txt says `same`, but ITEM9_FIXTURE_CODES gives `{c}`"
+                            ));
+                        }
+                    }
+                }
                 if matches!(parsed, EnumerateExpect::Same) {
                     // Re-run Side B with `gen_def` in place of `existing.txt`, and
                     // also with `gen_mem` whenever no empty-opened whole space was
@@ -5402,6 +5712,22 @@ fn wp172_item9_enumerate_existing_fixtures() {
         }
     }
 
+    // Round 2, S1: no entry of ITEM9_FIXTURE_CODES is stale.
+    for (f, c) in ITEM9_FIXTURE_CODES {
+        let dir = dirs.iter().find(|d| common::rel(d) == format!("rules/existing/{f}"));
+        let first = dir
+            .and_then(|d| std::fs::read_to_string(d.join("enumerate.txt")).ok())
+            .and_then(|t| t.lines().next().map(str::to_owned));
+        if first
+            .as_deref()
+            .and_then(|l| l.strip_prefix("differs: "))
+            .and_then(|r| r.split_whitespace().next())
+            != Some(*c)
+        {
+            failures.push(format!("ITEM9_FIXTURE_CODES: {f} is not a `differs: {c}` fixture"));
+        }
+    }
+
     assert!(
         failures.is_empty(),
         "{} of {} rules/existing fixtures failed item 9:\n\n{}",
@@ -5429,6 +5755,10 @@ const ITEM9_ALLOWED_DIFFERS_CODES: &[&str] = &[
     "no-namespace-rule",
     "hand-lists-unmoved-space",
     "hand-lists-non-candidate",
+    // Package limit (round 2, S1; `spec/verify.md` §2.1 limit 9): a member
+    // of a produced space (a chained source, or a partially flattened
+    // namespace) that stays; the enumeration cannot know it stays.
+    "produced-space-member-stays",
 ];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -5565,4 +5895,439 @@ fn wp172_item9_enumerate_txt_validation() {
     let err = validate_enumerate_expect(&EnumerateExpect::Same, &["+wide acme::x()".to_owned()])
         .unwrap_err();
     assert!(err.contains("coverage differs"), "{err}");
+}
+
+/// Each `differs` fixture of `rules/existing/` and the one reason code it
+/// carries (WP-172 Stage 2 follow-ups round 2, S1). A fixture not in this
+/// table must be `same`; a code other than its entry is refused, whatever
+/// the allow-list says; an entry with no `differs` fixture is stale.
+const ITEM9_FIXTURE_CODES: &[(&str, &str)] = &[
+    ("block-extern-in-existing-template", "deliberately-wrong"),
+    ("chained-existing-left", "produced-space-member-stays"),
+    ("chained-existing-left-kept", "produced-space-member-stays"),
+    ("collision-observer-moved", "mock-other-observer"),
+    ("dep-opened-nested-existing-left", "hand-lists-unmoved-space"),
+    ("file-entry-does-not-cover-external", "file-entry-does-not-cover-external"),
+    ("guard-explicit-specialisation-friend-unlisted", "deliberately-wrong"),
+    ("guard-friend-redeclared-in-moved-opening-unlisted", "deliberately-wrong"),
+    ("guard-moved-template-listed-from-other-observer", "mock-other-observer"),
+    ("hidden-friend-of-existing-template-instances-listed", "hand-lists-non-candidate"),
+    ("key-entry-does-not-cover-local", "key-entry-does-not-cover-local"),
+    ("local-entry-wrong-file", "local-entry-wrong-file"),
+    ("local-redecl-two-files", "deliberately-wrong"),
+    ("moved-listed-by-mistake", "moved-listed-by-mistake"),
+    ("out-of-line-existing-class-lexical-change", "hand-lists-unmoved-space"),
+    ("out-of-line-lexical-existing-class-moves", "no-namespace-rule"),
+    ("probe-abort-dep-opened-no-existing-in-ns", "dummy-entry"),
+    ("probe-abort-enclosing-depends", "dummy-entry"),
+    ("probe-abort-enclosing-holds0-r2", "dummy-entry"),
+    ("probe-abort-existing-local-depends", "dummy-entry"),
+    ("probe-abort-holds0-clean-r2", "produced-space-member-stays"),
+    ("probe-abort-holds0-r2", "dummy-entry"),
+    ("probe-abort-stays-only", "dummy-entry"),
+    ("r2-part-on-staying-namespace", "hand-lists-unmoved-space"),
+    ("rebuilt-existing-left", "produced-space-member-stays"),
+    ("static-one-name-two-observers-moved", "mock-other-observer"),
+    ("unlisted", "unlisted"),
+    ("unnamed-namespace-not-listed-directly", "deliberately-wrong"),
+    ("unnamed-namespace-one-name-two-observers-moved", "mock-other-observer"),
+    ("whole-namespace-dep-opened-dep-only", "whole-namespace-empty"),
+    ("whole-namespace-dep-opened-receives-moved", "whole-namespace-receives-moved"),
+    ("whole-namespace-empty-blocks-r2", "hand-lists-unmoved-space"),
+    ("whole-namespace-receives-moved", "whole-namespace-receives-moved"),
+];
+
+/// The code [`ITEM9_FIXTURE_CODES`] gives the fixture `rel`
+/// (`rules/existing/<name>`), if any.
+fn item9_table_code(rel: &str) -> Option<&'static str> {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    ITEM9_FIXTURE_CODES.iter().find(|(f, _)| *f == name).map(|(_, c)| *c)
+}
+
+/// What the per-code checks need of the enumeration's spaces: each space's
+/// key (from the lists, and namespace records of the pre-image), `m(n)` and
+/// `matched(n)` as `slip_reduce::existing` computes them, and the produced
+/// keys of the table (`docs/wp/WP-172.md` item 7).
+struct Item9Spaces {
+    keys: std::collections::HashMap<slip_model::Digest, slip_model::keys::Key>,
+    produced: std::collections::HashSet<slip_model::Digest>,
+    table: RuleTable,
+}
+
+impl Item9Spaces {
+    fn new(
+        lists: &[slip_model::owned_lists::OwnedList],
+        pre_recs: &[Record],
+        table: &RuleTable,
+    ) -> Item9Spaces {
+        use slip_model::keys::{Key, KeyKind};
+        let mut keys = std::collections::HashMap::new();
+        for r in pre_recs {
+            if let Some(k) = r.key.as_ref().filter(|k| k.kind == KeyKind::Namespace) {
+                keys.insert(r.id, k.clone());
+            }
+        }
+        for list in lists {
+            for sp in &list.spaces {
+                keys.insert(sp.space.id(), sp.space.clone());
+            }
+        }
+        let produced = table
+            .rules()
+            .iter()
+            .map(|r| {
+                Key { kind: r.kind, parent: r.to_parent, name: r.to_name.clone(), disc: r.disc }
+                    .id()
+            })
+            .collect();
+        Item9Spaces { keys, produced, table: table.clone() }
+    }
+
+    /// `(id of m(n), matched(n))`, or `None` for a space no key is known of.
+    fn mapped(&self, sid: slip_model::Digest) -> Option<(slip_model::Digest, bool)> {
+        use slip_model::keys::{Key, Parent};
+        let key = self.keys.get(&sid)?;
+        let parent = match key.parent {
+            Parent::Unit(p) => Parent::Unit(self.mapped(p)?.0),
+            other => other,
+        };
+        let (k, rule) = self.table.map_traced(Key { parent, ..key.clone() });
+        Some((k.id(), rule.is_some()))
+    }
+
+    /// `moved(n)`: the id of `m(n)` is not `n`'s.
+    fn moved(&self, sid: slip_model::Digest) -> Option<bool> {
+        Some(self.mapped(sid)?.0 != sid)
+    }
+
+    /// Whether `n` is in a produced space's scope: its own key is produced,
+    /// or its parent's is in scope and `n` is not itself a rule's target
+    /// (the reset of `spec/verify.md` §2.3).
+    fn produced_scope(&self, sid: slip_model::Digest) -> Option<bool> {
+        use slip_model::keys::Parent;
+        if self.produced.contains(&sid) {
+            return Some(true);
+        }
+        let (_, matched) = self.mapped(sid)?;
+        if matched {
+            return Some(false);
+        }
+        match self.keys.get(&sid)?.parent {
+            Parent::Unit(p) => self.produced_scope(p),
+            _ => Some(false),
+        }
+    }
+}
+
+/// The per-code semantic check of item 9 (WP-172 Stage 2 follow-ups round
+/// 2, S1): does `code` describe these coverage differences? A code with no
+/// check that can be made from the lists (`deliberately-wrong`) is tied by
+/// [`ITEM9_FIXTURE_CODES`] alone.
+#[allow(clippy::too_many_lines, reason = "one arm per reason code")]
+fn item9_code_semantics(
+    code: &str,
+    diffs: &[CoverageDiff],
+    sp: &Item9Spaces,
+) -> Result<(), String> {
+    use slip_model::keys::KeyKind;
+    let kind = |d: &CoverageDiff| d.text.split_whitespace().next().unwrap_or("").to_owned();
+    let all = |what: &str, ok: &dyn Fn(&CoverageDiff) -> Result<(), String>| {
+        for d in diffs {
+            ok(d).map_err(|e| format!("`{code}` needs {what}; `{}` {e}", d.text))?;
+        }
+        Ok(())
+    };
+    let space = |d: &CoverageDiff| d.space.ok_or_else(|| "has no known space".to_owned());
+    let unmoved = |d: &CoverageDiff| -> Result<(), String> {
+        let n = space(d)?;
+        match sp.moved(n) {
+            Some(false) => Ok(()),
+            Some(true) => Err("is in a space n with m(n) != n".to_owned()),
+            None => Err("is in a space of unknown key".to_owned()),
+        }
+    };
+    let hand_only = |d: &CoverageDiff| -> Result<(), String> {
+        if d.text.starts_with('-') { Ok(()) } else { Err("is not a hand-only entry".to_owned()) }
+    };
+    let extra = |d: &CoverageDiff| -> Result<(), String> {
+        if matches!(kind(d).as_str(), "-extra-key" | "-extra-local") {
+            Ok(())
+        } else {
+            Err("is not an entry outside the candidates".to_owned())
+        }
+    };
+    match code {
+        "unlisted" => all("every entry generated, none by hand", &|d| {
+            if d.text.starts_with('+') { Ok(()) } else { Err("is a hand entry".to_owned()) }
+        }),
+        "hand-lists-unmoved-space" => {
+            all("every entry a hand-only one in a space no rule moves (m(n) = n)", &|d| {
+                hand_only(d)?;
+                unmoved(d)
+            })
+        }
+        "produced-space-member-stays" => all(
+            "every entry a hand-only member of a moved space in a produced space's scope",
+            &|d| {
+                if !matches!(kind(d).as_str(), "-wide" | "-local") {
+                    return Err("is not a hand-only member entry".to_owned());
+                }
+                let n = space(d)?;
+                if sp.moved(n) != Some(true) {
+                    return Err("is in a space n with m(n) = n".to_owned());
+                }
+                if sp.produced_scope(n) != Some(true) {
+                    return Err("is in a space no rule produces (nor one above it)".to_owned());
+                }
+                Ok(())
+            },
+        ),
+        "dummy-entry" => all("every entry a hand-only one in a space no rule moves", &|d| {
+            hand_only(d)?;
+            unmoved(d)
+        }),
+        "mock-other-observer" | "moved-listed-by-mistake" | "hand-lists-non-candidate" => {
+            all("every entry a hand entry outside the pre-image's candidates", &extra)
+        }
+        "no-namespace-rule" => {
+            if sp.table.rules().iter().any(|r| r.kind == KeyKind::Namespace) {
+                return Err(format!("`{code}` needs a table with no namespace rule"));
+            }
+            all("every entry a hand-only one", &hand_only)
+        }
+        "whole-namespace-empty" => all("every entry a namespace with no candidate", &|d| {
+            if !matches!(kind(d).as_str(), "-extra-key" | "-space") {
+                return Err("is not an empty-namespace entry".to_owned());
+            }
+            match sp.keys.get(&d.key) {
+                Some(k) if k.kind == KeyKind::Namespace => Ok(()),
+                _ => Err("is not a namespace".to_owned()),
+            }
+        }),
+        "whole-namespace-receives-moved" => {
+            all("every entry a hand whole namespace whose mapped source space exists (W3)", &|d| {
+                if kind(d) != "-whole" {
+                    return Err("is not a hand whole entry".to_owned());
+                }
+                let receives =
+                    sp.mapped(d.key).is_some_and(|(m, _)| m != d.key && sp.keys.contains_key(&m));
+                if receives { Ok(()) } else { Err("receives no moved space".to_owned()) }
+            })
+        }
+        "local-entry-wrong-file"
+        | "file-entry-does-not-cover-external"
+        | "key-entry-does-not-cover-local" => {
+            let (gen_kind, hand_kind) = match code {
+                "local-entry-wrong-file" => ("+local", "-extra-local"),
+                "file-entry-does-not-cover-external" => ("+wide", "-extra-local"),
+                _ => ("+local", "-extra-key"),
+            };
+            let gens: Vec<&CoverageDiff> = diffs.iter().filter(|d| kind(d) == gen_kind).collect();
+            let hands: Vec<&CoverageDiff> = diffs.iter().filter(|d| kind(d) == hand_kind).collect();
+            if gens.is_empty() || gens.len() + hands.len() != diffs.len() {
+                return Err(format!("`{code}` needs `{gen_kind}` and `{hand_kind}` entries only"));
+            }
+            for h in hands {
+                if !gens.iter().any(|g| g.key == h.key) {
+                    return Err(format!(
+                        "`{code}` needs `{}` to be the wrong form of a generated entry",
+                        h.text
+                    ));
+                }
+            }
+            Ok(())
+        }
+        "deliberately-wrong" => Ok(()),
+        other => Err(format!("no per-code check for `{other}`")),
+    }
+}
+
+/// Ties a `differs` fixture to its code (round 2, S1): the code must be the
+/// one [`ITEM9_FIXTURE_CODES`] gives the fixture, and it must pass its
+/// per-code check.
+fn item9_check_code(
+    rel: &str,
+    code: &str,
+    diffs: &[CoverageDiff],
+    sp: &Item9Spaces,
+) -> Result<(), String> {
+    match item9_table_code(rel) {
+        Some(want) if want == code => {}
+        Some(want) => {
+            return Err(format!(
+                "enumerate.txt says `differs: {code}`, but the fixture's code is `{want}`"
+            ));
+        }
+        None => {
+            return Err(format!(
+                "enumerate.txt says `differs: {code}`, but the fixture is not in ITEM9_FIXTURE_CODES"
+            ));
+        }
+    }
+    item9_code_semantics(code, diffs, sp)
+}
+
+/// Coverage differences and spaces of one `rules/existing/` fixture, as
+/// [`wp172_item9_enumerate_existing_fixtures`] computes them.
+fn item9_fixture_coverage(dir: &Path) -> Result<(Vec<CoverageDiff>, Item9Spaces), String> {
+    let own = match (readonly_of(dir)?, rebuilt_of(dir)?) {
+        (None, None) => Own::All,
+        (Some(ro), None) => Own::Listed(ro),
+        (ro, Some(rb)) => Own::Rebuilt { readonly: ro.unwrap_or_default(), rebuilt: rb },
+    };
+    let lines = lines_of(dir)?;
+    let (pre_recs, pre_lists) = common::with_side(dir, Side::A, |input| -> Result<_, String> {
+        let empty = RuleTable::empty();
+        let pre_recs = records(input, &empty, ReadOnly::EVERY_FILE, &[], &[])?;
+        let pre_out = with_own(input, &own, |ro| {
+            slip_digest::digest(
+                input,
+                &Options {
+                    rules: &empty,
+                    read_only: ro,
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names: false,
+                    rule_use: false,
+                    reach_net: false,
+                    owned_lists: true,
+                },
+            )
+        });
+        Ok((pre_recs, pre_out.owned_lists))
+    })??;
+    common::with_side(dir, Side::B, |input| -> Result<_, String> {
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])?;
+        let t = table(&lines, &pre_recs, &plain)?;
+        let (hand_ex, hand_loc) = existing_of(dir, &pre_recs, &plain)?;
+        let gen_def = enumerate_pre_lists(&pre_lists, &t.table, false);
+        let diffs = coverage_diffs(
+            &pre_lists,
+            &hand_ex,
+            &hand_loc,
+            &gen_def.existing,
+            &gen_def.existing_local,
+            &pre_recs,
+            &plain,
+        );
+        Ok((diffs, Item9Spaces::new(&pre_lists, &pre_recs, &t.table)))
+    })?
+}
+
+/// WP-172 Stage 2 follow-ups round 2 (S1): a `differs` fixture is tied to
+/// its code. A wrong code is refused by the table even when it would pass
+/// another code's check, and by the per-code check on its own.
+#[test]
+fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
+    let dir_of = |name: &str| {
+        common::dirs("rules")
+            .into_iter()
+            .find(|d| common::rel(d) == format!("rules/existing/{name}"))
+            .unwrap_or_else(|| panic!("no fixture rules/existing/{name}"))
+    };
+
+    // The table and the allow-list agree, and no fixture is listed twice.
+    let mut seen = BTreeSet::new();
+    for (f, c) in ITEM9_FIXTURE_CODES {
+        assert!(ITEM9_ALLOWED_DIFFERS_CODES.contains(c), "{f}: `{c}` is not allowed");
+        assert!(seen.insert(*f), "{f} is in ITEM9_FIXTURE_CODES twice");
+    }
+    assert!(ITEM9_ALLOWED_DIFFERS_CODES.contains(&"produced-space-member-stays"));
+
+    // P1 (`chained-existing-left`): `acme` is moved (m(acme) = legacy) and
+    // produced by `relocate acme => :: modern`; the staying `acme::y()` is
+    // a produced space's member, not a member of an unmoved space.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("chained-existing-left")).unwrap();
+    assert_eq!(diffs.iter().map(|d| d.text.as_str()).collect::<Vec<_>>(), ["-wide acme::y()"]);
+    item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap();
+    item9_check_code(
+        "rules/existing/chained-existing-left",
+        "produced-space-member-stays",
+        &diffs,
+        &sp,
+    )
+    .unwrap();
+    let err = item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap_err();
+    assert!(err.contains("m(n) != n"), "{err}");
+    let err = item9_check_code(
+        "rules/existing/chained-existing-left",
+        "hand-lists-unmoved-space",
+        &diffs,
+        &sp,
+    )
+    .unwrap_err();
+    assert!(err.contains("the fixture's code is `produced-space-member-stays`"), "{err}");
+    for wrong in
+        ["dummy-entry", "unlisted", "mock-other-observer", "whole-namespace-receives-moved"]
+    {
+        item9_code_semantics(wrong, &diffs, &sp).unwrap_err();
+    }
+
+    // `r2-part-on-staying-namespace`: `acme` is produced but no rule moves it:
+    // `produced-space-member-stays` is refused by its own check.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("r2-part-on-staying-namespace")).unwrap();
+    item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap();
+    let err = item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap_err();
+    assert!(err.contains("m(n) = n"), "{err}");
+
+    // `probe-abort-stays-only` (`dummy-entry`): `hand-lists-unmoved-space`
+    // passes the per-code check (`other` is unmoved too), so only the table
+    // refuses it.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("probe-abort-stays-only")).unwrap();
+    item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap();
+    let err = item9_check_code(
+        "rules/existing/probe-abort-stays-only",
+        "hand-lists-unmoved-space",
+        &diffs,
+        &sp,
+    )
+    .unwrap_err();
+    assert!(err.contains("the fixture's code is `dummy-entry`"), "{err}");
+    item9_check_code("rules/existing/probe-abort-stays-only", "dummy-entry", &diffs, &sp).unwrap();
+
+    // A fixture outside the table cannot carry any code.
+    let err = item9_check_code("rules/existing/no-such-fixture", "deliberately-wrong", &diffs, &sp)
+        .unwrap_err();
+    assert!(err.contains("not in ITEM9_FIXTURE_CODES"), "{err}");
+
+    // `whole-namespace-receives-moved`: W3's own check, and a wrong one.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("whole-namespace-receives-moved")).unwrap();
+    item9_code_semantics("whole-namespace-receives-moved", &diffs, &sp).unwrap();
+    item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap_err();
+    item9_code_semantics("whole-namespace-empty", &diffs, &sp).unwrap_err();
+
+    // `unlisted` (`+wide` in a moved, non-produced space): `unlisted` passes,
+    // while `produced-space-member-stays` and `hand-lists-unmoved-space` fail.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("unlisted")).unwrap();
+    item9_code_semantics("unlisted", &diffs, &sp).unwrap();
+    item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap_err();
+    item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap_err();
+
+    // Wrong-form codes are mutually exclusive on their fixtures.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("local-entry-wrong-file")).unwrap();
+    item9_code_semantics("local-entry-wrong-file", &diffs, &sp).unwrap();
+    item9_code_semantics("file-entry-does-not-cover-external", &diffs, &sp).unwrap_err();
+    item9_code_semantics("key-entry-does-not-cover-local", &diffs, &sp).unwrap_err();
+
+    let (diffs, sp) =
+        item9_fixture_coverage(&dir_of("file-entry-does-not-cover-external")).unwrap();
+    item9_code_semantics("file-entry-does-not-cover-external", &diffs, &sp).unwrap();
+    item9_code_semantics("local-entry-wrong-file", &diffs, &sp).unwrap_err();
+
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("key-entry-does-not-cover-local")).unwrap();
+    item9_code_semantics("key-entry-does-not-cover-local", &diffs, &sp).unwrap();
+    item9_code_semantics("local-entry-wrong-file", &diffs, &sp).unwrap_err();
+
+    // `no-namespace-rule` and `whole-namespace-empty` reject each other.
+    let (diffs, sp) =
+        item9_fixture_coverage(&dir_of("out-of-line-lexical-existing-class-moves")).unwrap();
+    item9_code_semantics("no-namespace-rule", &diffs, &sp).unwrap();
+    item9_code_semantics("whole-namespace-empty", &diffs, &sp).unwrap_err();
+
+    let (diffs, sp) =
+        item9_fixture_coverage(&dir_of("whole-namespace-dep-opened-dep-only")).unwrap();
+    item9_code_semantics("whole-namespace-empty", &diffs, &sp).unwrap();
+    item9_code_semantics("no-namespace-rule", &diffs, &sp).unwrap_err();
+    item9_code_semantics("whole-namespace-receives-moved", &diffs, &sp).unwrap_err();
 }
