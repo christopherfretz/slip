@@ -599,6 +599,10 @@ int run() { return h(legacy::a) + h(legacy::b); }
 /// namespace that stays while its child moves, a nested sub-namespace pinned to stay while
 /// its parent moves, and an unrelated staying namespace instantiated with moving types).
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers all three staying-namespace sub-variants together"
+)]
 fn wp222_variant5_nested_in_staying_namespace() {
     // 5a: outer `keep` stays; `keep::legacy => keep::acme`.
     let pre_a = "\
