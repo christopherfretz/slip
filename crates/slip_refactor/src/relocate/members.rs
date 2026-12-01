@@ -20,8 +20,7 @@ use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::readings::Readings;
 use slip_model::Digest;
 use slip_model::migrate::{
-    BarrierKind, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, RoleGap,
-    UnkeyedUnit,
+    BarrierKind, MemberBarrier, MemberUnit, MembersFact, NamespaceOpening, RoleGap, UnkeyedUnit,
 };
 use slip_model::transform::FileClass;
 
@@ -147,7 +146,6 @@ impl OpeningState {
 )]
 pub(super) fn collect(
     unit: &Unit<'_>,
-    _rule: &MigrateRule,
     rd: &Readings<'_>,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,

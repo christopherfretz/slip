@@ -175,7 +175,6 @@ pub fn extract_facts_from_digest(
     let mut pp_barrier_checks = 0u64;
     let (mem_rows, role_rows) = members::collect(
         unit,
-        rule,
         &rd,
         &mut keys,
         &mut ns_cache,

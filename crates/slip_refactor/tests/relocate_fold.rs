@@ -3303,9 +3303,11 @@ fn fold_mf2_openings_linear_growth_1600_vs_6400() {
     let w1600 = measure_work("mf2_growth_1600", 1600);
     let w6400 = measure_work("mf2_growth_6400", 6400);
     assert!(w1600.key_steps > 0 && w1600.pp_barrier_checks > 0, "work must be measured: {w1600:?}");
-    let total_growth = w6400.total() as f64 / w1600.total() as f64;
-    let key_growth = w6400.key_steps as f64 / w1600.key_steps as f64;
-    let pp_growth = w6400.pp_barrier_checks as f64 / w1600.pp_barrier_checks as f64;
+    #[allow(clippy::cast_precision_loss, reason = "work counts are well below 2^52")]
+    let ratio = |hi: u64, lo: u64| hi as f64 / lo as f64;
+    let total_growth = ratio(w6400.total(), w1600.total());
+    let key_growth = ratio(w6400.key_steps, w1600.key_steps);
+    let pp_growth = ratio(w6400.pp_barrier_checks, w1600.pp_barrier_checks);
     eprintln!(
         "MF-D exact work growth (4x openings): total {}->{} ({total_growth:.2}x), \
          key_steps {}->{} ({key_growth:.2}x), pp_barrier_checks {}->{} ({pp_growth:.2}x)",

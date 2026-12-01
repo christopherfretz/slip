@@ -6,7 +6,6 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
 
 use common::migrate_driver::{
     CaseResult, cases_assigned_to_merged, cases_for_package, migrate_fixtures_dir, parse_index,
@@ -765,11 +764,14 @@ fn driver_runs_assigned_cases() {
         "INDEX.md M4-M1a assignment changed"
     );
 
-    let t0 = Instant::now();
     let mut passed_cases = Vec::new();
     let mut waiting_r3 = Vec::new();
+    let mut total_parse_runs = 0u64;
+    let mut total_extract_work = 0u64;
     for case in &assigned {
         let res = run_case(&fixtures_dir.join(case)).unwrap();
+        total_parse_runs += res.parse_runs;
+        total_extract_work += res.extract_work;
         if res.passed {
             passed_cases.push(case.clone());
         } else {
@@ -778,11 +780,20 @@ fn driver_runs_assigned_cases() {
             waiting_r3.push(case.clone());
         }
     }
-    let elapsed = t0.elapsed();
+    // Load-independent work bound (WP-229): replaces wall-clock `< 60s`, which
+    // flaked on busy hosts without catching work regressions on fast hosts.
+    // The 9 M4-M1a cases each run 2 parse rounds per observer (round 0 facts +
+    // round 1 plan) with bounded deterministic fact-extraction work.
+    eprintln!(
+        "driver over M4-M1a cases: parse_runs={total_parse_runs}, extract_work={total_extract_work}"
+    );
     assert!(
-        elapsed.as_secs() < 60,
-        "driver over M4-M1a cases took {:.2}s (cost guide budget: < 60s)",
-        elapsed.as_secs_f64()
+        total_parse_runs > 0 && total_parse_runs <= (assigned.len() as u64) * 4,
+        "driver over M4-M1a cases executed unexpected parse_runs={total_parse_runs}"
+    );
+    assert!(
+        total_extract_work > 0 && total_extract_work <= 2_000,
+        "driver over M4-M1a cases exceeded deterministic extract_work budget: {total_extract_work}"
     );
     assert_eq!(
         passed_cases,

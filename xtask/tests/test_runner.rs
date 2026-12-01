@@ -779,6 +779,10 @@ fn pid_alive_with_marker(pid: u32, marker: &str) -> bool {
     !zombie && String::from_utf8_lossy(&cmdline).contains(marker)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "sets up probe scripts, waits on ready markers, sends signal, and verifies cleanup"
+)]
 fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
     let f = Fixture::new(tag);
     let pids_dir = f.path("pids");
