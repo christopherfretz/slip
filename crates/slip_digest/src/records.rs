@@ -702,6 +702,7 @@ mod tests {
             owned_causes: Vec::new(),
             ownership_pending: None,
             cmdline_skipped_groups: Vec::new(),
+            predefine_skipped_includes: 0,
         }
     }
 
@@ -783,6 +784,7 @@ mod tests {
                     owned_causes: Vec::new(),
                     ownership_pending: None,
                     cmdline_skipped_groups: Vec::new(),
+                    predefine_skipped_includes: 0,
                     kept: Vec::new(),
                     name_strings: Vec::new(),
                     namespace_parts: Vec::new(),

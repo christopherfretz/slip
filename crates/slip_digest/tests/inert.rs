@@ -192,6 +192,7 @@ fn differences(got: &Output, want: &Output) -> Vec<String> {
         counters: o.counters.iter().filter(|c| c.name != BYTES).cloned().collect(),
         ownership_pending: None,
         cmdline_skipped_groups: Vec::new(),
+        predefine_skipped_includes: 0,
         ..o.clone()
     };
     let (got, want) = (&strip(got), &strip(want));

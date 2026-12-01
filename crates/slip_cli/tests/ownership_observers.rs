@@ -2654,3 +2654,66 @@ fn wp180_limit_iii_fu_f01_f01b_f13_and_fm6_end_to_end() {
     assert_eq!(listed[0].get("groups").and_then(Value::as_u64), Some(2));
     assert_eq!(listed[0].get("observers").and_then(Value::as_u64), Some(1));
 }
+
+/// WP-216 round 4 (operator option B; ledger row 84; `spec/verify.md`
+/// §2.1 (iii)): a read-only group skipped by a compiler predefine alone
+/// (`__cplusplus < 201103L`) that holds an `#include` of owned code is
+/// counted in `verify.ownership.predefine_skipped_includes`, a lower bound
+/// until Kiln WP-3865, and is NOT a section 44 cause: the run is verified
+/// in either order with no `agreement.ownership_pending`. The control
+/// (the same group also reading a command-line `-D`) stays pending
+/// `kiln/skipped-include-rows` and carries no predefine counter.
+#[test]
+fn wp216_r4_predefine_skipped_include_counted_not_pending() {
+    const BARE: &str = "#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n";
+    const PREDEF_DEP: &str = "#if __cplusplus < 201103L\n#include \"../own/user_types.h\"\n\
+                              namespace depns { void consume(old::UserData*); }\n#endif\n\
+                              namespace depns { void other(int); }\n";
+    const MIXED_DEP: &str = "#if __cplusplus < 201103L || !defined(DEP_NEW)\n\
+                             #include \"../own/user_types.h\"\n\
+                             namespace depns { void consume(old::UserData*); }\n#endif\n\
+                             namespace depns { void other(int); }\n";
+    const COUNTER: &str = "verify.ownership.predefine_skipped_includes";
+    let counter = |ran: &Ran| {
+        ran.json
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|c| c.get(COUNTER))
+            .and_then(Value::as_u64)
+    };
+    let pending =
+        |ran: &Ran| ran.json.get("agreement").and_then(|a| a.get("ownership_pending")).is_some();
+    for obs in [U0_U2, U2_U0] {
+        let ran = run(wp180_fr4_witness("wp216_r4_predef", PREDEF_DEP, BARE, obs));
+        assert_eq!(ran.verdict, RunVerdict::Verified, "\n{}", ran.summary);
+        assert!(!ran.summary.contains("[pending"), "\n{}", ran.summary);
+        assert!(!pending(&ran), "{:?}", ran.json);
+        assert_eq!(counter(&ran), Some(1), "{:?}", ran.json);
+        assert!(
+            ran.text.lines().any(|l| l.starts_with(&format!("note: {COUNTER} 1 (predefine "))),
+            "{}",
+            ran.text
+        );
+        assert!(!ran.text.contains("cmdline_skipped_groups"), "{}", ran.text);
+    }
+    for rev in [false, true] {
+        let flags: &'static [&'static str] = &["-DDEP_NEW"];
+        let obs: Vec<(&str, &[&str])> = if rev {
+            vec![("u2.cpp", flags), ("u0.cpp", &[])]
+        } else {
+            vec![("u0.cpp", &[]), ("u2.cpp", flags)]
+        };
+        let shape = wp180_fr4_witness(
+            "wp216_r4_predef_d",
+            MIXED_DEP,
+            BARE,
+            Box::leak(obs.into_boxed_slice()),
+        );
+        let ran = run(shape);
+        assert_eq!(ran.verdict, RunVerdict::NotVerified, "rev={rev}:\n{}", ran.summary);
+        assert!(ran.summary.lines().any(|l| l == LIMIT_III_U2), "rev={rev}:\n{}", ran.summary);
+        assert!(pending(&ran), "rev={rev}: {:?}", ran.json);
+        assert_eq!(counter(&ran), None, "rev={rev}: {:?}", ran.json);
+        assert!(!ran.text.contains(COUNTER), "rev={rev}: {}", ran.text);
+    }
+}

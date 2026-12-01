@@ -546,6 +546,12 @@ struct CmdlineSite {
 /// (`spec/verify.md` §7.2, §9.6; WP-180 limit (iii) option (c)).
 pub const CMDLINE_SKIPPED_COUNTER: &str = "verify.ownership.cmdline_skipped_groups";
 
+/// Counter name for read-only skipped conditional groups that hold a skipped
+/// inclusion and whose only configuration input is a compiler predefine
+/// (`spec/verify.md` §2.1 limit (iii), §7.2; WP-216 round 4, operator option
+/// B, ledger row 84): counted, not refused, a lower bound until Kiln WP-3865.
+pub const PREDEFINE_SKIPPED_COUNTER: &str = "verify.ownership.predefine_skipped_includes";
+
 /// Per-cutter accumulator for section 64 (`read_only_cuts`) in [`Report`].
 #[derive(Clone, Debug, Default)]
 struct ReadOnlyCutFold {
@@ -815,9 +821,13 @@ pub struct Report {
     /// Skipped group counts attributed to each root command-line macro name
     /// across accepted `ok` shards (WP-180 limit (iii) N-g1).
     cmdline_skipped_by_macro: BTreeMap<String, u64>,
+    /// `verify.ownership.predefine_skipped_includes` summed across accepted
+    /// `ok` shards (WP-216 round 4, option B). Does not affect the verdict.
+    predefine_skipped_includes: u64,
     /// Informational high-water counters from the cross-observer ownership fold
     /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`),
-    /// plus `verify.ownership.cmdline_skipped_groups` when non-zero.
+    /// plus `verify.ownership.cmdline_skipped_groups` and
+    /// `verify.ownership.predefine_skipped_includes` when non-zero.
     ownership_counters: BTreeMap<String, u64>,
     /// `Declared.files`, kept so `read_only_cuts_text` distinguishes explicit
     /// `--readonly` choices from implicit read-only cutters (WA4).
@@ -906,6 +916,7 @@ impl Report {
             cmdline_skipped: BTreeMap::new(),
             cmdline_skipped_groups: 0,
             cmdline_skipped_by_macro: BTreeMap::new(),
+            predefine_skipped_includes: 0,
             ownership_counters: BTreeMap::new(),
             files: declared.files().cloned(),
             read_only_cuts: BTreeMap::new(),
@@ -1207,6 +1218,14 @@ impl Report {
         self.cmdline_skipped_groups
     }
 
+    /// Total `verify.ownership.predefine_skipped_includes` across accepted
+    /// `ok` observers of this run (`spec/verify.md` §2.1 limit (iii); WP-216
+    /// round 4, option B): read-only skipped groups that hold a skipped
+    /// inclusion and read only a compiler predefine. Counted, not refused.
+    pub fn predefine_skipped_includes(&self) -> u64 {
+        self.predefine_skipped_includes
+    }
+
     /// Distinct read-only skipped conditional group sites hidden by a
     /// command-line `-D` or `-U`, sorted by `(file, line, column)`
     /// (`spec/verify.md` §2.1 limit (iii), §9.4; WP-180 limit (iii)
@@ -1256,6 +1275,10 @@ impl Report {
         if self.cmdline_skipped_groups > 0 {
             self.ownership_counters
                 .insert(CMDLINE_SKIPPED_COUNTER.to_owned(), self.cmdline_skipped_groups);
+        }
+        if self.predefine_skipped_includes > 0 {
+            self.ownership_counters
+                .insert(PREDEFINE_SKIPPED_COUNTER.to_owned(), self.predefine_skipped_includes);
         }
     }
 
@@ -1834,12 +1857,10 @@ impl Report {
             let at = PendingAt { observer: *observer, main: main.to_vec(), pending: p.clone() };
             self.ownership_pending.insert(index, at);
         }
-        // Section 47 (WP-180 limit (iii) option (c)): informational count and
-        // per-site notes of command-line-hidden read-only skipped groups,
-        // folded across every accepted `ok` shard (does not affect verdict).
-        if let Some(cs) = &s.cmdline_skipped {
-            self.fold_cmdline_skipped(index, main, cs);
-        }
+        // Section 47 (WP-180 limit (iii) option (c)) and the predefine-only
+        // skipped inclusions (WP-216 round 4): informational, folded across
+        // every accepted `ok` shard (does not affect verdict).
+        self.fold_limit_iii(index, main, s);
         if let Some(cuts) = &s.read_only_cuts {
             self.fold_read_only_cuts(index, main, cuts);
         }
@@ -3154,6 +3175,21 @@ impl Report {
         }
     }
 
+    /// Folds one `ok` shard's limit (iii) counts: its section 47
+    /// ([`Report::fold_cmdline_skipped`]) and its
+    /// `verify.ownership.predefine_skipped_includes` counter (WP-216 round
+    /// 4, option B; summed, informational).
+    fn fold_limit_iii(&mut self, index: u64, main: &[u8], s: &Shard) {
+        if let Some(cs) = &s.cmdline_skipped {
+            self.fold_cmdline_skipped(index, main, cs);
+        }
+        if let Some(n) = counter(s, PREDEFINE_SKIPPED_COUNTER).filter(|&n| n > 0) {
+            self.predefine_skipped_includes = self.predefine_skipped_includes.saturating_add(n);
+            self.ownership_counters
+                .insert(PREDEFINE_SKIPPED_COUNTER.to_owned(), self.predefine_skipped_includes);
+        }
+    }
+
     /// Folds one observer's section 47 (`cmdline_skipped`, §2.1 limit (iii);
     /// WP-180 limit (iii) option (c)) into the report, order-independently.
     fn fold_cmdline_skipped(
@@ -3204,8 +3240,18 @@ impl Report {
     /// option (c)): summary count line followed by up to [`TEXT_MAX`]
     /// per-site lines, then `note: cmdline skipped group: <n> more (see the
     /// report)`. Empty when none occurred. Also printed by `slip check` /
-    /// `slip rename` among their detail lines.
+    /// `slip rename` among their detail lines. First, when not 0, the
+    /// `verify.ownership.predefine_skipped_includes` note (WP-216 round 4,
+    /// limit (iii), ledger row 84).
     pub fn cmdline_skipped_text(&self, out: &mut String) {
+        if self.predefine_skipped_includes > 0 {
+            let _ = writeln!(
+                out,
+                "note: {PREDEFINE_SKIPPED_COUNTER} {} (predefine skipped read-only group holding \
+                 an inclusion; not refused, a lower bound until Kiln WP-3865, limit (iii))",
+                self.predefine_skipped_includes,
+            );
+        }
         if self.cmdline_skipped.is_empty() {
             return;
         }

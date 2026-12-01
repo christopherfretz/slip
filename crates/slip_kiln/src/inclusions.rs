@@ -1021,6 +1021,10 @@ fn event_kind(record: &PpRecord, cx: &EventCtx<'_>, item: Item) -> Option<PpEven
 /// translation-unit order by a depth-first walk of the instances (each
 /// instance's directives sorted by location, an instance entered at its
 /// inclusion row, an image at its import).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass building the stream; WP-216's `has_predefined` takes it one past the limit"
+)]
 fn build_stream(
     record: &PpRecord,
     sm: &SourceManager,

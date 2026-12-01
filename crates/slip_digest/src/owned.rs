@@ -357,6 +357,13 @@ pub(crate) struct OwnedState {
     /// definition or `-U` undefine, and which were not already refused by
     /// rule (2). Keyed by `(subject_path, line, column)` -> `(count, macros)`.
     cmdline_skipped_groups: CmdlineSkippedMap,
+    /// WP-216 round 4 (operator option B, ledger row 84): read-only skipped
+    /// conditional groups that hold a skipped inclusion and whose only
+    /// configuration input is a compiler predefine (no command-line `-D` or
+    /// `-U`, direct or derived), not refused by rule (2): counted, a lower
+    /// bound, until Kiln WP-3865 resolves the file a skipped `#include`
+    /// would name.
+    predefine_skipped_includes: u64,
     /// The sets of `rebuilt` entries of the chains (WP-118).
     pub(crate) sets: Sets,
     /// The read-only files that cut a chain (WP-118 R1.3 rule 3): the
@@ -423,13 +430,15 @@ const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
 /// Limit (iii) (`spec/verify.md` §2.1; WP-216, operator decision D2 of
 /// 2026-11-30): a skipped conditional group in a read-only file or on a
 /// read-only include chain whose condition (or an earlier branch) read a
-/// command-line `-D` definition or `-U` undefine, or a compiler predefine
-/// (Kiln's `DefSource::Predefined`, WP-216 round 3), and that holds a
-/// skipped inclusion directive, directly or in a nested group
-/// (`has_skipped_inc`, Kiln WP-3728). Another build of that file may take the group, and the
+/// command-line `-D` definition or `-U` undefine (a derived one included),
+/// with or without a compiler predefine, and that holds a skipped
+/// inclusion directive, directly or in a nested group (`has_skipped_inc`,
+/// Kiln WP-3728). Another build of that file may take the group, and the
 /// record does not say which header the skipped directive would name
 /// (request KR15), so whether the group brings in owned code is unknown:
-/// `<order>` is indeterminate until it does (ledger row 15).
+/// `<order>` is indeterminate until it does (ledger row 15). A group whose
+/// only configuration input is a predefine is counted instead
+/// (`Output::predefine_skipped_includes`, WP-216 round 4, ledger row 84).
 const SKIPPED_GROUP_READS_CMDLINE_MACRO: Cause = Cause::Unsupported("kiln/skipped-include-rows");
 
 /// A probe key could not be formed without a more specific cause.
@@ -1622,12 +1631,13 @@ impl Walk<'_> {
     /// read-only chain: notes it as `first.owned` when `can_refuse` holds and
     /// the condition read an owned/influenced macro; otherwise, when
     /// `inc.stream.has_cmdline` or `has_predefined` holds, records it for
-    /// `cmdline_skipped_groups` if it read a `-D`/`-U` macro and, when it
-    /// read a `-D`/`-U` macro or a compiler predefine and Kiln's record
-    /// shows a skipped inclusion in it or in a group nested in it
-    /// (`has_skipped_inc`), notes it as `first.cmdline` (limit (iii),
-    /// WP-216; predefines from round 3). Returns `true` when the caller may
-    /// stop scanning (opener found and no cmdline tracking active).
+    /// `cmdline_skipped_groups` if it read a `-D`/`-U` macro and, when Kiln's
+    /// record shows a skipped inclusion in it or in a group nested in it
+    /// (`has_skipped_inc`), notes it as `first.cmdline` if it read a
+    /// `-D`/`-U` macro (limit (iii), WP-216), or else counts it in
+    /// `predefine_skipped_includes` if it read a compiler predefine (WP-216
+    /// round 4, option B). Returns `true` when the caller may stop scanning
+    /// (opener found and no cmdline tracking active).
     #[allow(
         clippy::too_many_arguments,
         reason = "shared per-conditional body for check_read_only_skipped_groups"
@@ -1661,8 +1671,14 @@ impl Walk<'_> {
                 *walk = Some(self.run_macro_walk(inc, row_sites, tainted));
             }
             let cmdline = self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond, hash);
-            if has_skipped_inc && (cmdline || reads_predefine(walk.as_ref(), cond)) {
-                first.cmdline.get_or_insert(hash);
+            if has_skipped_inc {
+                if cmdline {
+                    first.cmdline.get_or_insert(hash);
+                } else if reads_predefine(walk.as_ref(), cond) {
+                    // Option B (WP-216 round 4): counted, not indeterminate,
+                    // until Kiln WP-3865 (ledger row 84).
+                    self.owned_state.predefine_skipped_includes += 1;
+                }
             }
         }
         false
@@ -1686,10 +1702,11 @@ impl Walk<'_> {
     /// notes, and, when it (or a group nested in it) holds a skipped
     /// inclusion directive, makes `<order>` indeterminate with
     /// `kiln/skipped-include-rows` (limit (iii), WP-216: until Slip resolves
-    /// a skipped inclusion's header name, KR15). A group that read a
-    /// compiler predefine (Kiln's `DefSource::Predefined`) and holds a
-    /// skipped inclusion does the same, without the counter or a note
-    /// (WP-216 round 3, SF-1).
+    /// a skipped inclusion's header name, KR15). A group whose only
+    /// configuration input is a compiler predefine (Kiln's
+    /// `DefSource::Predefined`) and that holds a skipped inclusion is
+    /// counted in `predefine_skipped_includes`, not refused (WP-216 round 4,
+    /// option B, ledger row 84; round 3 had made it indeterminate).
     fn check_read_only_skipped_groups(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
@@ -1977,6 +1994,13 @@ impl Walk<'_> {
             }
         }
         Some(crate::OwnershipPending { causes, opener: self.owned_state.pending_opener.clone() })
+    }
+
+    /// Read-only skipped conditional groups that hold a skipped inclusion
+    /// and whose only configuration input is a compiler predefine
+    /// (`spec/verify.md` §2.1 limit (iii); WP-216 round 4, ledger row 84).
+    pub(crate) fn predefine_skipped_includes(&self) -> u64 {
+        self.owned_state.predefine_skipped_includes
     }
 
     /// Read-only skipped conditional groups hidden by a command-line `-D`
