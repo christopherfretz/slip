@@ -593,7 +593,7 @@ pub fn kept_lines(
                     }
                 }
                 Owner::Owned(_) => {
-                    push(&mut unbound, format!("unbound unfit_stay_owner_moves {t}"))
+                    push(&mut unbound, format!("unbound unfit_stay_owner_moves {t}"));
                 }
                 Owner::Fit | Owner::CLinkage | Owner::Unknown => {
                     if !named(&lines, &u.key) {
