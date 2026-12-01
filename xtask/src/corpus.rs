@@ -28,6 +28,7 @@
 pub mod build_tree;
 pub mod rename;
 pub mod rows;
+pub mod survey;
 
 pub use rows::Corpus;
 
@@ -46,7 +47,11 @@ usage: cargo xtask corpus list
        cargo xtask corpus path <name> [--db]
        cargo xtask corpus rename <name> --from <name> --to <identifier> [--kind <k>]
                [--owned <path>]… [--expect <state>] [--accept] [--build] [--skip-census]
-               [-j <n>] [--slip <path>]";
+               [-j <n>] [--slip <path>]
+       cargo xtask corpus survey <name> [--rung <n>] [--from <name>] [--to <name>]
+               [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+               [--policy <file>] [--only <substring>]… [--limit <n>]
+               [--format text|json] [-j <n>] [--slip <path>]";
 
 /// What a missing tool's message tells the user to run.
 pub const PROVISION: &str = "scripts/provision.sh --full";
@@ -685,6 +690,9 @@ pub fn render_list(corpora: &[Corpus]) -> String {
 pub fn main(repo: &Path, args: &[String]) -> ExitCode {
     if args.first().map(String::as_str) == Some("rename") {
         return rename::main(repo, &args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("survey") {
+        return survey::main(repo, &args[1..]);
     }
     match run(repo, args, std::env::var_os("SLIP_CORPUS_DIR").as_deref(), std::env::var_os("PATH"))
     {

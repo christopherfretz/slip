@@ -1,5 +1,5 @@
 #include "side.h"
-// WP-219 T5 (ledger row 53): a namespace-scope structured binding whose
+// WP-219 T5 (ledger row 54): a namespace-scope structured binding whose
 // initialiser is dynamic is emitted unreferenced, and so is a tuple-like
 // binding's holding variable (clang 19: `_ZDC1x1yE`, `_ZDC1zE` and `z`
 // are defined in the object).

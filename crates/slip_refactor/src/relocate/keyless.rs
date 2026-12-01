@@ -36,7 +36,7 @@ use slip_kiln::kiln::ast::written_refs::{
 use slip_kiln::kiln::source::Loc;
 
 use super::{
-    FileCache, FriendTies, NsCache, closure_text_owner, deduction_guide_template,
+    AliasRedecls, FileCache, FriendTies, NsCache, closure_text_owner, deduction_guide_template,
     is_synthetic_or_invalid, namespace_scope_unit, past_requires_body, unit_key_why,
 };
 
@@ -82,7 +82,7 @@ pub(super) fn specialisation_ties(
 }
 
 /// Where a written reference's text is (its holder, `spec/ast.md` §18.3), as a unit.
-enum Holder {
+pub(super) enum Holder {
     /// The namespace-scope unit whose text holds the reference.
     Unit(DeclId),
     /// Text no declaration holds (a namespace's or linkage block's own, an explicit
@@ -123,7 +123,7 @@ fn holder_of(
 /// closure owned by a namespace or linkage block (a `static_assert`'s, an expression
 /// at namespace scope) or by a parameter of no function; [`Holder::Outside`] for one
 /// owned by the translation unit.
-fn unit_holding(
+pub(super) fn unit_holding(
     ast: &Ast,
     keys: &Keys<'_>,
     params: &mut Option<HashMap<DeclId, DeclId>>,
@@ -468,8 +468,9 @@ pub(super) fn use_ties(
         return Ok(());
     }
     let mut params: Option<HashMap<DeclId, DeclId>> = None;
+    let mut redecls: Option<AliasRedecls> = None;
     for (r, u) in uses {
-        use_tie(ast, sm, keys, ns_cache, file_cache, &mut params, out, r, &u)?;
+        use_tie(ast, sm, keys, ns_cache, file_cache, &mut params, &mut redecls, out, r, &u)?;
     }
     Ok(())
 }
@@ -482,6 +483,7 @@ fn use_tie(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     params: &mut Option<HashMap<DeclId, DeclId>>,
+    redecls: &mut Option<AliasRedecls>,
     out: &mut FriendTies,
     r: DeclId,
     u: &Use<'_>,
@@ -531,7 +533,8 @@ fn use_tie(
     // (`L::rf`, `legacy::L::rf`, `L::in::rf`) is a declaration the use's spelling
     // depends on: it stays with `r` whatever the holder does.
     if e.qualifier != RefQualifier::NONE {
-        alias_ties(ast, sm, keys, ns_cache, file_cache, params, out, r, e.qualifier)?;
+        let redecls = redecls.get_or_insert_with(|| AliasRedecls::build(ast));
+        alias_ties(ast, sm, keys, ns_cache, file_cache, params, redecls, out, r, e.qualifier)?;
     }
     let holder_tie = match u.how {
         RefLookup::Unqualified | RefLookup::Adl | RefLookup::Both => true,
@@ -578,7 +581,12 @@ fn use_tie(
 
 /// WK2 (FR12): ties to keyless unit `r` the unit of every namespace alias declared under
 /// `--from` that is a component of qualifier `q` (outermost to innermost, the whole
-/// chain): the alias moving would leave the tied use's spelling naming nothing.
+/// chain): the alias moving would leave the tied use's spelling naming nothing. From each
+/// such component it follows the alias-of-alias chain (`namespace L2 = L;`: `L` too,
+/// WP-192 WA4), and ties every re-declaration of each alias on it (`namespace L = in;`
+/// written twice: both, WP-192 fix round 2 WB2; Kiln chains no alias re-declarations,
+/// [`AliasRedecls`]). Aliases written only as a using-directive's nominated name are
+/// not tied here (the directive is, through the use's `udir`).
 ///
 /// # Errors
 ///
@@ -592,6 +600,7 @@ fn alias_ties(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     params: &mut Option<HashMap<DeclId, DeclId>>,
+    redecls: &AliasRedecls,
     out: &mut FriendTies,
     r: DeclId,
     q: RefQualifier,
@@ -603,24 +612,41 @@ fn alias_ties(
         let c = refs.get(id);
         link = c.qualifier.link();
         let Some(ent) = c.entity else { continue };
-        if ast.decls.get(ent).kind() != DeclKind::NamespaceAlias || !ns_cache.under_from(ast, ent) {
+        if ast.decls.get(ent).kind() != DeclKind::NamespaceAlias {
             continue;
         }
-        match unit_holding(ast, keys, params, ent) {
-            Holder::Unit(h) => {
-                if h != r && ns_cache.under_from(ast, h) {
-                    tie_unit(ast, sm, keys, file_cache, out, r, h);
+        // WP-192 WA4: walk the transitive alias-of-alias chain (`namespace L2 = L;`),
+        // tying every alias under `--from` on the chain to keyless unit `r`.
+        let mut cur_alias = ent;
+        for _ in 0..256 {
+            if ast.decls.get(cur_alias).kind() != DeclKind::NamespaceAlias {
+                break;
+            }
+            for decl in redecls.all(cur_alias) {
+                if !ns_cache.under_from(ast, decl) {
+                    continue;
+                }
+                match unit_holding(ast, keys, params, decl) {
+                    Holder::Unit(h) => {
+                        if h != r && ns_cache.under_from(ast, h) {
+                            tie_unit(ast, sm, keys, file_cache, out, r, h);
+                        }
+                    }
+                    Holder::Outside => {}
+                    Holder::Text => {
+                        return Err(format!(
+                            "unit_unknown: a use of {} (under --from, no unit key) is qualified by \
+                             namespace alias {} under --from, which no unit holds, so the alias \
+                             cannot be kept with it (`spec/migrate.md` §4.4)",
+                            slip_digest::display_name(ast, r),
+                            slip_digest::display_name(ast, decl)
+                        ));
+                    }
                 }
             }
-            Holder::Outside => {}
-            Holder::Text => {
-                return Err(format!(
-                    "unit_unknown: a use of {} (under --from, no unit key) is qualified by \
-                     namespace alias {} under --from, which no unit holds, so the alias \
-                     cannot be kept with it (`spec/migrate.md` §4.4)",
-                    slip_digest::display_name(ast, r),
-                    slip_digest::display_name(ast, ent)
-                ));
+            match ast.using_target(cur_alias) {
+                Some(next) if next != cur_alias => cur_alias = next,
+                _ => break,
             }
         }
     }

@@ -1125,7 +1125,7 @@ impl Walk<'_> {
     ///   (`spec/landed/digest/WP-032.md`).
     ///
     /// `None` for any other declaration, which keeps its namespace. Both
-    /// rules are Kiln's, read here by hand (ledger row 57).
+    /// rules are Kiln's, read here by hand (ledger row 58).
     pub(crate) fn friend_class(&self, e: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         let n = ast.decls.get(e);

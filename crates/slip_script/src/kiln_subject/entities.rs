@@ -314,7 +314,7 @@ impl<'u> KilnSubject<'u> {
     /// declared in its class, not a block-scope `extern`, not an explicit
     /// specialisation of a static data member without an initialiser, and
     /// either initialised or not `extern`. A copy of a crate-private Kiln
-    /// function (ledger row 55).
+    /// function (ledger row 56).
     fn is_var_definition(&self, d: DeclId) -> bool {
         let ast = self.ast;
         let Some(v) = ast.decls.var(d) else { return false };
