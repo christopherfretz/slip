@@ -7063,6 +7063,52 @@ fn render_wp221_f1_adl_using_silent() {
     });
 }
 
+/// WP-220 fix round 4, Part B (design 220r2 §4; re-check d Q6 / N2, the
+/// `using_declaration_unkept` pins): in the N60 shape under `stay legacy::F`, the planner's
+/// `StaySetPart.kept` holds the keys of `F`, of the using-declaration the F1 tie keeps
+/// beside it, and of that using-declaration's using-shadow (a unit of
+/// its own whose text is the using-declaration's): contract E1, "every keyed unit whose
+/// text stays". Before Part B the shadow was missing (step 0 (b)), and verify found it
+/// `left` with no line: a right image rejected.
+#[test]
+fn stay_set_holds_a_kept_using_declaration_and_its_shadows() {
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+             using $(detail|~x.h:constexpr E operator|:legacy::detail)::operator|;\n\
+             enum F : unsigned { fx = 1, fy = 2 };\nstruct K { int v; };\n}\n";
+    let m = "#include \"x.h\"\nint pick($(legacy::F) f) { return 0; }\nint pick(unsigned) { return 1; }\n\
+             int main() { return pick($(legacy::fx|~x.h:fx =:legacy::fx) | $(legacy::fy|~x.h:fy =:legacy::fy)) + $(legacy::K){}.v; }\n";
+    let r = converge(
+        "fr4_partb_stay_F",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::F\n",
+    );
+    let kept = &r.out.stay_set.kept;
+    let names = r.fx.names();
+    let (lo, _) = range_of(&r, "x.h", "using detail::operator|;");
+    let at: BTreeSet<Digest> = spans_of(&r, "x.h")
+        .into_iter()
+        .filter(|&((a, b), _)| a <= lo && lo < b)
+        .flat_map(|(_, keys)| keys)
+        .collect();
+    // At the using-declaration's span: `F` and `K` (WP-221's tie), the using-declaration
+    // (its ownership name is `legacy::operator|`) and, from Part B, its using-shadow, a
+    // member row with no ownership entity of its own.
+    let named: BTreeSet<Digest> =
+        ["legacy::F", "legacy::K", "legacy::operator|"].iter().map(|n| r.fx.key(n)).collect();
+    let shadows: Vec<&Digest> = at.iter().filter(|k| !named.contains(k)).collect();
+    assert!(named.is_subset(&at), "{at:?} {names:?}");
+    assert_eq!(shadows.len(), 1, "the using-shadow's row: {at:?} {names:?}");
+    assert!(!names.values().any(|k| k == shadows[0]), "{names:?}");
+    for k in &at {
+        assert!(
+            kept.contains(k),
+            "{k:?} (at the using-declaration) is not in `kept`: {kept:?}\n{}",
+            r.summary()
+        );
+    }
+}
+
 /// WP-221 fix round 1, F1 variants. Each fails (does not compile, or exits 1) without
 /// the tie under its `stay`:
 /// - an operator template on a class (`P{1} == P{2}`), not an enumeration;

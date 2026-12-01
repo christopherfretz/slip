@@ -514,6 +514,34 @@ pub(super) fn collect(
                 match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                     Ok(key) => {
                         st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                        // WP-220 fix round 4 (design 220r2 §4, contract E1 of
+                        // `spec/migrate.md` §5.2): a namespace-scope using-declaration's
+                        // using-shadows are units of their own (`slip units`), whose
+                        // text is the using-declaration's: each is a row at its span, so
+                        // the fold gives it the using-declaration's disposition and a
+                        // staying one reaches `kept`. A shadow with a cause (no key the
+                        // fold could keep) is unkeyed there: the block is pinned.
+                        if mk == DeclKind::Using && unit_ent == m {
+                            for n in ast.using_named(m) {
+                                match unit_key_why(ast, sm, keys, file_cache, n.shadow) {
+                                    Ok(sk) => {
+                                        st.members_set.insert(MemberUnit {
+                                            lo: mlo,
+                                            hi: mhi,
+                                            key: sk,
+                                        });
+                                    }
+                                    Err(Some(why)) => st.record_keyless(
+                                        ast,
+                                        (mlo, mhi),
+                                        is_macro,
+                                        n.shadow,
+                                        Some(why),
+                                    ),
+                                    Err(None) => {}
+                                }
+                            }
+                        }
                         // WP-192 review C1: a redeclaration too (`friend struct MB;` in
                         // `A`, then `struct MB` in a parameter in `A`'s text): the row is
                         // the unit's own declaration whichever declaration came first.
