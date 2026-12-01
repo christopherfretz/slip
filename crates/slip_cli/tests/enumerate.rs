@@ -5466,3 +5466,57 @@ fn wp223_review_probes_inline_shared_header_macro_and_cond_pop() {
         assert!(f.is_empty(), "{f:?}");
     }
 }
+
+/// WP-223 FR2 (re-check b MF1, review N1): the post-image itself must open
+/// `n` in `F` for an active entry `(U(n), F)` to apply (`spec/verify.md`
+/// §2.1). Bug class: a fail-closed check whose only tests reach it from one
+/// side (the pre-image half of the `(n, F)` pairing was tested, the
+/// post-image half was not; mutant M3, "any entry under `U(n)` applies
+/// whatever the post file", survived every permanent test).
+///
+/// Shape (review probe V2): the empty opening `namespace acme {}` in `f.h`
+/// is deleted and the moved block opens `acme` in `g.h`. The images are
+/// equal programs (clang 19, `-std=c++20 -I.`, linked and run: the pre and
+/// the post both return 1; `llvm-nm-19 --defined-only` shows
+/// `_ZN6legacy1fEv` in the pre and `_ZN4acme1fEv` in the post, nothing
+/// else under `_ZN`). Verify refuses it (`removed acme`): the entry is
+/// `(acme, f.h)` and the post opens `acme` only in `g.h`. This is the
+/// specified over-rejection (safe side), pinned so the post-file rule
+/// cannot be dropped silently. The control keeps the opening in `f.h` and
+/// verifies.
+#[test]
+fn wp223_post_must_open_n_in_f() {
+    let fx = Fixture::new("wp223-fr2-mf1");
+    let tu_pre = "#include \"f.h\"\n#include \"g.h\"\nint u() { return legacy::f(); }\nint main() { return u(); }\n";
+    let tu_post = "#include \"f.h\"\n#include \"g.h\"\nint u() { return acme::f(); }\nint main() { return u(); }\n";
+    fx.write("pre/f.h", "#pragma once\nnamespace acme {}\n");
+    fx.write("pre/g.h", "#pragma once\nnamespace legacy { inline int f() { return 1; } }\n");
+    fx.write("pre/a.cpp", tu_pre);
+    // Moved: f.h loses the opening, g.h opens acme with the moved block.
+    fx.write("post/f.h", "#pragma once\n");
+    fx.write("post/g.h", "#pragma once\nnamespace acme { inline int f() { return 1; } }\n");
+    fx.write("post/a.cpp", tu_post);
+    // Control: f.h keeps its empty opening.
+    fx.write("post-kept/f.h", "#pragma once\nnamespace acme {}\n");
+    fx.write("post-kept/g.h", "#pragma once\nnamespace acme { inline int f() { return 1; } }\n");
+    fx.write("post-kept/a.cpp", tu_post);
+    let pre = fx.path("pre");
+    let post = fx.path("post");
+    let kept = fx.path("post-kept");
+    for dir in [&pre, &post, &kept] {
+        assert_clang19_valid(dir, "a.cpp", &["-I."]);
+    }
+    let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -Ipre -c pre/a.cpp")]);
+    let en = "relocate legacy => :: acme\nenumerate\n";
+
+    let (v, decl_bytes, findings) = wp223_run(&fx, "moved", &db, &pre, &post, None, en, true);
+    let decl = Declared::from_bytes(&decl_bytes).unwrap();
+    assert_eq!(decl.existing_openings().len(), 1, "enumerate records (acme, f.h)");
+    assert_eq!(decl.existing_openings()[0].file, pre.join("f.h").to_str().unwrap().as_bytes());
+    assert_code(&v, 1, "MF1: an opening moved to another file is the specified over-rejection");
+    assert_eq!(findings, vec![("removed".to_owned(), "acme".to_owned())]);
+
+    let (vk, _, fk) = wp223_run(&fx, "kept", &db, &pre, &kept, None, en, true);
+    assert_code(&vk, 0, "MF1 control: the post keeps acme opened in f.h");
+    assert!(fk.is_empty(), "{fk:?}");
+}

@@ -1108,6 +1108,12 @@ moves a key away from the pre-image's (a finding):
   `DECL` v6 container is sound (inert or fail-closed)** because the
   verify job intersects `existing_openings` with each observer's own
   pre-image owned openings and entries are strictly presence-only.
+  **Known over-rejection (WP-223 FR2):** the post-image must open `n` in
+  `F` itself, so an empty opening moved to another file (`namespace acme
+  {}` deleted from `f.h`, the moved block opening `acme` in `g.h`) is
+  `removed acme` though both images are the same program. It is on the
+  safe side and kept (`slip_cli` `enumerate`
+  `wp223_post_must_open_n_in_f`).
 - **A namespace's own view.** A namespace **stays** if it is listed,
   has a matching pre-existing owned opening in
   `Declared.existing_openings`, holds an existing member, or holds a
