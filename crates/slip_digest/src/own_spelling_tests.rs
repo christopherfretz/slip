@@ -1272,8 +1272,8 @@ fn wp211_q4_72_cell_matrix() {
                     let (eb, ub) = parse_units(&q4_matrix_src(setup, ns, inst, kind, true));
                     let cell = format!("{setup}/{ns}/{inst}/{kind}");
                     let is_equal = ea == 0 && eb == 0 && ua == ub;
-                    let want_equal = ns == "N"
-                        && (setup == "direct" || (setup == "bothrev" && kind == "plain"));
+                    let want_equal =
+                        ns == "N" && (setup == "direct" || (setup == "bothrev" && kind == "plain"));
                     assert_eq!(
                         is_equal, want_equal,
                         "cell {cell}: equal={is_equal} (ea={ea}, eb={eb}), want={want_equal}"

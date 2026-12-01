@@ -102,12 +102,12 @@ fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize
     let out = out.expect("a parse happened");
     let units = out.digests.groups.iter().flat_map(|g| g.units.iter().flatten()).count();
     let keys = |k6: bool| {
-        let mut v: Vec<[u8; 32]> =
-            out.causes
-                .iter()
-                .filter(|(_, c)| !k6 || format!("{c:?}").contains("k6"))
-                .map(|(k, _)| k.0)
-                .collect();
+        let mut v: Vec<[u8; 32]> = out
+            .causes
+            .iter()
+            .filter(|(_, c)| !k6 || format!("{c:?}").contains("k6"))
+            .map(|(k, _)| k.0)
+            .collect();
         v.sort_unstable();
         v.dedup();
         v.len()
