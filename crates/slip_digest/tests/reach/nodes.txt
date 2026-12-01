@@ -1992,14 +1992,14 @@ read_elsewhere sema_resolved_lookup equal/_/wp126-wp149-s1-a2 (A) main.cpp:7:44 
 read_elsewhere sema_resolved_lookup equal/_/wp126-wp149-s1-a2 (B) main.cpp:7:44 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad (A) main.cpp:15:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad (B) main.cpp:15:10 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad-variants (A) main.cpp:12:11 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad-variants (A) main.cpp:14:11 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad-variants (A) main.cpp:16:11 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad-variants (A) main.cpp:18:10 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad-variants (B) main.cpp:12:11 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad-variants (A) main.cpp:18:11 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad-variants (A) main.cpp:20:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad-variants (B) main.cpp:14:11 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad-variants (B) main.cpp:16:11 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad-variants (B) main.cpp:18:10 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad-variants (B) main.cpp:18:11 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/wp218-fr2-ttp-ctad-variants (B) main.cpp:20:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp218-row1-coawait-shapes (A) main.cpp:50:135 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp218-row1-coawait-shapes (A) main.cpp:50:149 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp218-row1-coawait-shapes (A) main.cpp:50:161 UnresolvedLookupExpr
@@ -2100,6 +2100,8 @@ read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr3-new-ctad-refused (
 read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr3-new-ctad-refused (A) main.cpp:14:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr3-new-ctad-refused (B) main.cpp:13:41 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr3-new-ctad-refused (B) main.cpp:14:12 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr3-new-ttp-over-refused (A) main.cpp:15:12 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr3-new-ttp-over-refused (B) main.cpp:15:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup resolved/default_argument/function-template (A) main.cpp:5:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup resolved/default_argument/function-template (B) main.cpp:5:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup resolved/default_argument/function-template (B) main.cpp:7:12 UnresolvedLookupExpr
