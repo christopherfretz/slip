@@ -2303,11 +2303,12 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
                              namespace depns { void consume(old::UserData*); }\n#endif\n\
                              namespace depns { void other(int); }\n";
 
-    // 1. x1c_D with `-DDEP_NO_Y=1` and `-DDEP_NO_Y` (both orders): Verified + counter 1 + note.
+    // 1. x1c_D with `-DDEP_NO_Y=1`, `-DDEP_NO_Y`, `-DDEP_WANT_Y=1 -UDEP_WANT_Y`
+    // (both orders): Verified + counter 1 + note. Plain `-UDEP_WANT_Y` (never
+    // defined, N-F1 / f11) produces 0 groups and no section 47.
     for (tag, dep, flags, macro_name) in [
         ("D_eq1", X1C_DEP, &["-DDEP_NO_Y=1"][..], "DEP_NO_Y"),
         ("D_empty", X1C_DEP, &["-DDEP_NO_Y"][..], "DEP_NO_Y"),
-        ("U_only", DEP_IFDEF, &["-UDEP_WANT_Y"][..], "DEP_WANT_Y"),
         ("D_then_U", DEP_IFDEF, &["-DDEP_WANT_Y=1", "-UDEP_WANT_Y"][..], "DEP_WANT_Y"),
     ] {
         for rev in [false, true] {
@@ -2472,4 +2473,162 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
             .and_then(|c| c.get("verify.ownership.cmdline_skipped_groups"))
             .is_none()
     );
+
+    // 7. Plain `-UDEP_WANT_Y` (never defined, N-F1 / f11): Verified, 0 groups, no section 47.
+    let shape_plain_u = wp180_fr4_witness(
+        "iii_plain_u",
+        DEP_IFDEF,
+        BARE,
+        &[("u0.cpp", &[]), ("u2.cpp", &["-UDEP_WANT_Y"])],
+    );
+    let ran_plain_u = run(shape_plain_u);
+    assert_eq!(ran_plain_u.verdict, RunVerdict::Verified);
+    assert!(!ran_plain_u.text.contains("cmdline"), "{}", ran_plain_u.text);
+    assert!(ran_plain_u.json.get("agreement").and_then(|a| a.get("cmdline_skipped")).is_none());
+}
+
+/// WP-180 limit (iii) follow-up end-to-end observer tests:
+/// - `f01` and `f01b` (SF-F1 derived macros): `Verified`, 2 groups across 2 sites
+///   (`dep/cfg.h` and `dep/dep.h`), naming `DEP_FAST`.
+/// - `f13` (SF-F3, kills `F-M1`): `NotVerified`, `cmdline_skipped` absent.
+/// - `F-M6` (SF-F4): unguarded RO header included twice in one shard with
+///   `#undef`/`#define` between -> shard counter 2, `groups == 2`, `sites == 1`,
+///   `listed[0].groups == 2`, `listed[0].observers == 1`.
+#[allow(clippy::too_many_lines, reason = "end-to-end observer checks for f01, f01b, f13, F-M6")]
+#[test]
+fn wp180_limit_iii_fu_f01_f01b_f13_and_fm6_end_to_end() {
+    const BARE: &str = "#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n";
+    const DEP_USE_F: &str = "#include \"cfg.h\"\n#if USE_F\n#include \"../own/user_types.h\"\n\
+                             namespace depns { void consume(old::UserData*); }\n#endif\n\
+                             namespace depns { void other(int); }\n";
+
+    // 1. f01 & f01b end-to-end.
+    for (tag, cfg, cfg_line) in [
+        (
+            "f01",
+            "#ifdef DEP_FAST\n#define USE_F 0\n#endif\n#ifndef USE_F\n#define USE_F 1\n#endif\n",
+            4u64,
+        ),
+        ("f01b", "#ifdef DEP_FAST\n#define USE_F 0\n#else\n#define USE_F 1\n#endif\n", 3u64),
+    ] {
+        let mut shape = wp180_fr4_witness(
+            tag,
+            DEP_USE_F,
+            BARE,
+            &[("u0.cpp", &[]), ("u2.cpp", &["-DDEP_FAST"])],
+        );
+        let mut pre = shape.pre.to_vec();
+        let mut post = shape.post.to_vec();
+        pre.push(("dep/cfg.h", cfg));
+        post.push(("dep/cfg.h", cfg));
+        shape.pre = Box::leak(pre.into_boxed_slice());
+        shape.post = Box::leak(post.into_boxed_slice());
+        let ran = run(shape);
+        assert_eq!(ran.verdict, RunVerdict::Verified, "{tag}:\n{}", ran.summary);
+        assert!(
+            ran.text.contains("note: verify.ownership.cmdline_skipped_groups 2 across 2 site(s)"),
+            "{tag}:\n{}",
+            ran.text
+        );
+        assert!(
+            ran.text.contains("note: cmdline skipped by macro: DEP_FAST=2\n"),
+            "{tag}:\n{}",
+            ran.text
+        );
+        assert!(
+            ran.text.contains(&format!("dep/cfg.h:{cfg_line}:1 (DEP_FAST)"))
+                && ran.text.contains("dep/dep.h:2:1 (DEP_FAST)"),
+            "{tag}:\n{}",
+            ran.text
+        );
+        let cs = ran
+            .json
+            .get("agreement")
+            .and_then(|a| a.get("cmdline_skipped"))
+            .expect("agreement.cmdline_skipped");
+        assert_eq!(cs.get("groups").and_then(Value::as_u64), Some(2), "{tag}");
+        assert_eq!(cs.get("sites").and_then(Value::as_u64), Some(2), "{tag}");
+        let by_macro = cs.get("by_macro").and_then(Value::as_array).expect("by_macro");
+        assert_eq!(by_macro.len(), 1, "{tag}");
+        assert_eq!(by_macro[0].get("macro").and_then(Value::as_str), Some("DEP_FAST"), "{tag}");
+        assert_eq!(by_macro[0].get("groups").and_then(Value::as_u64), Some(2), "{tag}");
+    }
+
+    // 2. f13 end-to-end (SF-F3, kills F-M1): refused by rule (2) through the walk route,
+    //    `NotVerified` with section 44, zero cmdline_skipped groups.
+    let f13_dep = "#if defined(A) || !defined(X)\n#include \"../own/user_types.h\"\n\
+                   namespace depns { void consume(old::UserData*); }\n#endif\n\
+                   namespace depns { void other(int); }\n";
+    let f13_u2 = "#include \"dep/pre.h\"\n#undef A\n#include \"dep/dep.h\"\n\
+                  int user2() { depns::other(1); return 2; }\n";
+    let mut shape_f13 =
+        wp180_fr4_witness("fu_f13", f13_dep, f13_u2, &[("u0.cpp", &[]), ("u2.cpp", &["-DX"])]);
+    let mut pre = shape_f13.pre.to_vec();
+    let mut post = shape_f13.post.to_vec();
+    pre.push(("dep/pre.h", "#define A 1\n"));
+    post.push(("dep/pre.h", "#define A 1\n"));
+    shape_f13.pre = Box::leak(pre.into_boxed_slice());
+    shape_f13.post = Box::leak(post.into_boxed_slice());
+    let ran_f13 = run(shape_f13);
+    assert_eq!(ran_f13.verdict, RunVerdict::NotVerified, "f13:\n{}", ran_f13.summary);
+    assert!(ran_f13.summary.contains("[pending"), "f13:\n{}", ran_f13.summary);
+    assert!(
+        ran_f13.json.get("agreement").and_then(|a| a.get("cmdline_skipped")).is_none(),
+        "f13 must not record cmdline_skipped: {}",
+        ran_f13.text
+    );
+
+    // 3. F-M6 end-to-end (SF-F4): unguarded RO header included twice in ONE observer
+    //    with `#undef`/`#define` between -> shard counter == 2, `groups == 2`, `sites == 1`,
+    //    `listed[0].groups == 2`, `listed[0].observers == 1`.
+    let twice_h = "#ifndef DEP_NO_Y\n#include \"../own/user_types.h\"\n\
+                   namespace depns { void consume(old::UserData*); }\n#endif\n";
+    let twice_u2 = "#define XTAG 1\n#include \"dep/dep.h\"\n\
+                    #undef XTAG\n#define XTAG 2\n#include \"dep/dep.h\"\n\
+                    int user2() { return XTAG; }\n";
+    let shape_twice = wp180_fr4_witness(
+        "fu_fm6",
+        twice_h,
+        twice_u2,
+        &[("u0.cpp", &[]), ("u2.cpp", &["-DDEP_NO_Y=1"])],
+    );
+    let tree = Tree::new(shape_twice.name, shape_twice.pre, shape_twice.post);
+    let declared = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(tree.files(shape_twice.readonly)));
+    let params = tree.params(declared);
+    let o2 = tree.observer_of("u2.cpp", &["-DDEP_NO_Y=1"]);
+    let _ = tree.map(&o2);
+    let v2 = tree.verify_with(&o2, &params);
+    assert_eq!(
+        v2.counters
+            .iter()
+            .find(|c| c.name == "verify.ownership.cmdline_skipped_groups")
+            .map(|c| c.value),
+        Some(2),
+        "F-M6: shard counter must sum count (2), not site count (1): {:?}",
+        v2.counters
+    );
+    let s47 = v2.cmdline_skipped.as_ref().expect("u2 section 47");
+    assert_eq!(s47.len(), 1);
+    assert_eq!((s47[0].line, s47[0].column, s47[0].count), (1, 1, 2));
+
+    let ran_twice = run(shape_twice);
+    assert_eq!(ran_twice.verdict, RunVerdict::Verified, "F-M6:\n{}", ran_twice.summary);
+    assert!(
+        ran_twice.text.contains("note: verify.ownership.cmdline_skipped_groups 2 across 1 site(s)"),
+        "F-M6:\n{}",
+        ran_twice.text
+    );
+    let cs = ran_twice
+        .json
+        .get("agreement")
+        .and_then(|a| a.get("cmdline_skipped"))
+        .expect("agreement.cmdline_skipped");
+    assert_eq!(cs.get("groups").and_then(Value::as_u64), Some(2));
+    assert_eq!(cs.get("sites").and_then(Value::as_u64), Some(1));
+    let listed = cs.get("listed").and_then(Value::as_array).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].get("groups").and_then(Value::as_u64), Some(2));
+    assert_eq!(listed[0].get("observers").and_then(Value::as_u64), Some(1));
 }
