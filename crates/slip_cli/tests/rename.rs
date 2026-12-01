@@ -2344,6 +2344,57 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
     );
 }
 
+/// WP-216 round 5, re-check N-2: `slip rename` and `slip check` print the
+/// predefine counter's note (through `transform/report.rs::details`, as
+/// they print section 47's), and stay verified. `dep/dep.h`'s `#if
+/// __cplusplus < 201103L` group reads only a predefine and holds a skipped
+/// `#include` of the owned `h.h`: counted, not pending (ledger row 86).
+/// The note names no site: the counter has no per-site attribution yet
+/// (`docs/wp/WP-216.md`, round 5 open items).
+#[test]
+fn wp216_r5_rename_and_check_print_the_predefine_note() {
+    const NOTE: &str = "note: verify.ownership.predefine_skipped_includes 1 (predefine ";
+    let t = wp180_rename_f_tree("wp216-r5-predefine-note", "", false);
+    t.write(
+        "src/dep/dep.h",
+        "#if __cplusplus < 201103L\n#include \"../h.h\"\ninline int dep_call() { return f(1); }\n\
+         #endif\nint dep_other();\n",
+    );
+    let plan = t.plan("store");
+    let rep = t.path("report.json");
+    let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+    assert!(out.stdout.lines().any(|l| l.starts_with(NOTE)), "{}", out.stdout);
+    assert!(!out.stdout.contains("cmdline"), "{}", out.stdout);
+    assert!(!out.stdout.contains("ownership pending"), "{}", out.stdout);
+    let report = slip_model::json::parse(&std::fs::read(&rep).unwrap()).unwrap();
+    assert_eq!(
+        report
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|c| c.get("verify.ownership.predefine_skipped_includes"))
+            .and_then(slip_model::json::Value::as_u64),
+        Some(1)
+    );
+
+    let check = t.slip(&[
+        "check",
+        "--plan",
+        &plan,
+        "--round",
+        "1",
+        "--edits",
+        &out.id("edits"),
+        "--store",
+        "store",
+    ]);
+    assert_eq!(check.code(), Some(0), "{check:?}");
+    assert_eq!(last_state(&check), Some("verified"), "{check:?}");
+    assert!(check.stdout.lines().any(|l| l.starts_with(NOTE)), "{}", check.stdout);
+    assert_eq!(check.id("result"), out.id("result"), "{check:?}");
+}
+
 /// WP-180 re-check e N-E2: stderr refusal names its concrete cause across
 /// non-permitted states (`residue`, `partial selection`, and `not_verified`
 /// `mismatch`/`not_parsed`/`stale`) for both `slip rename --write` and
