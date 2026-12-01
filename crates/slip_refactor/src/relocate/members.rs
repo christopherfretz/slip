@@ -382,6 +382,7 @@ pub(super) fn collect(
                             sm,
                             keys,
                             file_cache,
+                            (ties, &cand.file_path),
                             m,
                             &mut sub_keys,
                             &mut keyless,
@@ -412,6 +413,7 @@ pub(super) fn collect(
                         sm,
                         keys,
                         file_cache,
+                        (ties, &cand.file_path),
                         m,
                         &mut sub_keys,
                         &mut keyless,
@@ -458,7 +460,16 @@ pub(super) fn collect(
                 st.member_spans.push((mlo, mhi));
                 let mut sub_keys = Vec::new();
                 let mut keyless = Vec::new();
-                collect_subtree_units(ast, sm, keys, file_cache, m, &mut sub_keys, &mut keyless);
+                collect_subtree_units(
+                    ast,
+                    sm,
+                    keys,
+                    file_cache,
+                    (ties, &cand.file_path),
+                    m,
+                    &mut sub_keys,
+                    &mut keyless,
+                );
                 let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
                 st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
                 for (ent, why) in keyless {
@@ -496,6 +507,28 @@ pub(super) fn collect(
                         match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                             Ok(key) => {
                                 st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                                // WP-220 fix round 4: its using-shadows, as below.
+                                if mk == DeclKind::Using && unit_ent == m {
+                                    let (mut sk, mut sless) = (Vec::new(), Vec::new());
+                                    shadow_units(
+                                        (ast, sm, keys, file_cache),
+                                        ties,
+                                        &cand.file_path,
+                                        (m, key),
+                                        &mut sk,
+                                        &mut sless,
+                                    );
+                                    for k in sk {
+                                        st.members_set.insert(MemberUnit {
+                                            lo: ilo,
+                                            hi: ihi,
+                                            key: k,
+                                        });
+                                    }
+                                    for (ent, why) in sless {
+                                        st.record_keyless(ast, (ilo, ihi), false, ent, why);
+                                    }
+                                }
                             }
                             Err(why) => st.record_keyless(ast, (ilo, ihi), false, unit_ent, why),
                         }
@@ -517,29 +550,25 @@ pub(super) fn collect(
                         // WP-220 fix round 4 (design 220r2 §4, contract E1 of
                         // `spec/migrate.md` §5.2): a namespace-scope using-declaration's
                         // using-shadows are units of their own (`slip units`), whose
-                        // text is the using-declaration's: each is a row at its span, so
-                        // the fold gives it the using-declaration's disposition and a
+                        // text is the using-declaration's: each is a row at its span,
+                        // tied to the using-declaration both ways ([`shadow_units`]), so a
                         // staying one reaches `kept`. A shadow with a cause (no key the
                         // fold could keep) is unkeyed there: the block is pinned.
                         if mk == DeclKind::Using && unit_ent == m {
-                            for n in ast.using_named(m) {
-                                match unit_key_why(ast, sm, keys, file_cache, n.shadow) {
-                                    Ok(sk) => {
-                                        st.members_set.insert(MemberUnit {
-                                            lo: mlo,
-                                            hi: mhi,
-                                            key: sk,
-                                        });
-                                    }
-                                    Err(Some(why)) => st.record_keyless(
-                                        ast,
-                                        (mlo, mhi),
-                                        is_macro,
-                                        n.shadow,
-                                        Some(why),
-                                    ),
-                                    Err(None) => {}
-                                }
+                            let (mut sk, mut sless) = (Vec::new(), Vec::new());
+                            shadow_units(
+                                (ast, sm, keys, file_cache),
+                                ties,
+                                &cand.file_path,
+                                (m, key),
+                                &mut sk,
+                                &mut sless,
+                            );
+                            for k in sk {
+                                st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key: k });
+                            }
+                            for (ent, why) in sless {
+                                st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
                             }
                         }
                         // WP-192 review C1: a redeclaration too (`friend struct MB;` in
@@ -2121,11 +2150,13 @@ fn include_span_in_file(
 /// Recursively collects the namespace-scope unit keys of all declarations inside
 /// namespace (or transparent linkage-spec) `container` (W1 & W2 & MF-B), and (FR10) the
 /// units with no key there, with why ([`unit_key_why`]), into `keyless`.
+#[allow(clippy::too_many_arguments, reason = "the extract's caches, the ties, and two outputs")]
 fn collect_subtree_units(
     ast: &Ast,
     sm: &SourceManager,
     keys: &mut Keys<'_>,
     file_cache: &mut FileCache<'_>,
+    (ties, path): (&mut FriendTies, &[u8]),
     container: DeclId,
     out: &mut Vec<Digest>,
     keyless: &mut Vec<(DeclId, Option<String>)>,
@@ -2140,14 +2171,59 @@ fn collect_subtree_units(
                 DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export => {
                     stack.push(m);
                 }
-                _ => {
+                kind => {
                     let unit_ent = namespace_scope_unit(ast, keys, m);
                     match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
-                        Ok(key) => out.push(key),
+                        Ok(key) => {
+                            out.push(key);
+                            // WP-220 fix round 4: a using-declaration's shadows too.
+                            if kind == DeclKind::Using && unit_ent == m {
+                                shadow_units(
+                                    (ast, sm, keys, file_cache),
+                                    ties,
+                                    path,
+                                    (m, key),
+                                    out,
+                                    keyless,
+                                );
+                            }
+                        }
                         Err(why) => keyless.push((unit_ent, why)),
                     }
                 }
             }
+        }
+    }
+}
+
+/// WP-220 fix round 4 (design 220r2 §4; contract E1 of `spec/migrate.md` §5.2, every
+/// keyed unit whose text stays is in `kept`). Bug class: a stayer for which some writer
+/// decides no line is needed. A namespace-scope using-declaration's using-shadows
+/// (Kiln's `using_named`) are units of their own whose text is the using-declaration's:
+/// each keyed one goes to `out` (a row at the using-declaration's span), tied to the
+/// using-declaration both ways (`by_class`, and an S7 link: the fold's S7 is an "iff"),
+/// so `stay` of either keeps both; one with an indeterminate key goes to `keyless` (the
+/// block is pinned).
+fn shadow_units(
+    (ast, sm, keys, file_cache): (&Ast, &SourceManager, &mut Keys<'_>, &mut FileCache<'_>),
+    ties: &mut FriendTies,
+    path: &[u8],
+    (using, using_key): (DeclId, Digest),
+    out: &mut Vec<Digest>,
+    keyless: &mut Vec<(DeclId, Option<String>)>,
+) {
+    for n in ast.using_named(using) {
+        match unit_key_why(ast, sm, keys, file_cache, n.shadow) {
+            Ok(sk) => {
+                out.push(sk);
+                if sk != using_key {
+                    ties.by_class.entry(using_key).or_default().insert(sk);
+                    ties.by_class.entry(sk).or_default().insert(using_key);
+                    ties.links.insert((sk, using_key, path.to_vec()));
+                }
+            }
+            Err(Some(why)) => keyless.push((n.shadow, Some(why))),
+            Err(None) => {}
         }
     }
 }

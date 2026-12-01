@@ -2362,7 +2362,13 @@ const UNITS: &[(&str, &str, Option<&str>)] = &[
     ("concept", "template <class T> concept C0 = true;\n", Some("legacy::C0")),
     ("namespace-alias", "namespace L0 = ::dep_ns;\n", Some("legacy::L0")),
     ("namespace-alias-self", "namespace L1 = ::legacy;\n", Some("legacy::L1")),
-    ("using-decl", "using ::dep_ns::g;\n", Some("legacy::g")),
+    // WP-220 fix round 4 (Part B, design 220r2 §4): the using-shadow is a member
+    // unit at the declaration's span, so the pin set holds two keys with one display.
+    // WP-220 fix round 4 (Part B, design 220r2 §4): the using-shadow is a member unit
+    // at the declaration's span, tied to it, so the fold's pin set holds two keys with
+    // one display. (`inline_mismatch` pins the plan's own mover list, which names the
+    // using-declaration only: see `sf_d1_...`.)
+    ("using-decl", "using ::dep_ns::g;\n", Some("legacy::g, legacy::g")),
     ("using-enum", "using enum dep_ns::DE;\n", None),
     ("static-fn", "static int sf0() { return 0; }\n", Some("legacy::sf0()")),
     ("extern-c", "extern \"C\" { inline int cf0() { return 0; } }\n", Some("legacy::cf0()")),
@@ -2427,6 +2433,10 @@ fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
             let files = [("dep/d.h", dep), ("a.cpp", a.as_str())];
             let lp = pin_loop(&name, &r, "", &files, None);
             if let Some(p) = pins {
+                // WP-220 fix round 4: `inline_mismatch` pins the plan's mover list
+                // (`blocks.rs` `collect_block_movers`), where a using-shadow is no unit:
+                // the using-declaration's pin keeps the shadow through the fold's tie.
+                let p = if shape == "inline" && *t == "using-decl" { "legacy::g" } else { p };
                 let refused = format!("refuse({kind}) a.cpp:2:1 pin {p}");
                 assert_refused_then_kept(&name, &lp, &[refused.as_str()], &files, None);
             } else {

@@ -7100,6 +7100,49 @@ fn stay_set_holds_a_kept_using_declaration_and_its_shadows() {
     }
 }
 
+/// WP-220 fix round 4, Part B's tie: `stay` of a using-declaration keeps its using-shadow
+/// (a unit of its own at the same span, tied both ways) wherever the extract writes the
+/// using-declaration's row: a plain root, an inline one, an `extern "C++"` block (the
+/// subtree path) and an `#include`d file (W1). Without the tie the shadow is a mover at
+/// the stayer's span: the block is refused again, pinning it, and never converges.
+#[test]
+fn stay_of_a_using_declaration_keeps_its_shadow() {
+    let dep = "#pragma once\nnamespace dep_ns { inline int g() { return 0; } }\n";
+    let using_decl = "using ::dep_ns::g;\n";
+    for (tag, open, body, close) in [
+        ("plain", "namespace legacy {\n", using_decl, "}\n"),
+        ("inline", "inline namespace legacy {\n", using_decl, "}\n"),
+        ("linkage", "namespace legacy {\n", "extern \"C++\" {\nusing ::dep_ns::g;\n}\n", "}\n"),
+        ("included", "namespace legacy {\n", "#include \"u.h\"\n", "}\n"),
+    ] {
+        let hdr = format!(
+            "#pragma once\n#include \"d.h\"\n{open}{body}inline int h() {{ return 1; }}\n{close}"
+        );
+        let main_cpp = "#include \"x.h\"\nint main() { return legacy::g() + legacy::h() - 1; }\n";
+        let name = format!("fr4_tie_{tag}");
+        let files = [("d.h", dep), ("u.h", using_decl), ("x.h", hdr.as_str()), ("m.cpp", main_cpp)];
+        let r = converge(&name, &files, &one("m.cpp"), "stay legacy::g\n");
+        let needle = if tag == "included" { "#include \"u.h\"" } else { "using ::dep_ns::g;" };
+        let (lo, _) = range_of(&r, "x.h", needle);
+        let at: BTreeSet<Digest> = spans_of(&r, "x.h")
+            .into_iter()
+            .filter(|&((span_lo, span_hi), _)| span_lo <= lo && lo < span_hi)
+            .flat_map(|(_, keys)| keys)
+            .collect();
+        let names = r.fx.names();
+        let using = names.iter().find(|(n, _)| *n == "legacy::g" || *n == "g").map(|(_, k)| *k);
+        let using = using.unwrap_or_else(|| panic!("{name}: no using-declaration: {names:?}"));
+        let h = names.iter().find(|(n, _)| n.ends_with("h()")).map(|(_, k)| *k).unwrap();
+        let shadows: Vec<&Digest> = at.iter().filter(|&&k| k != using).collect();
+        assert!(at.contains(&using), "{name}: {at:?} {names:?}");
+        assert_eq!(shadows.len(), 1, "{name}: the using-shadow's row: {at:?} {names:?}");
+        assert_eq!(r.rounds.len(), 1, "{name}: {:?}", r.rounds);
+        let kept = &r.out.stay_set.kept;
+        assert!(kept.contains(&using) && kept.contains(shadows[0]), "{name}: {kept:?}");
+        assert!(!kept.contains(&h), "{name}: `h` moves: {kept:?}");
+    }
+}
+
 /// WP-221 fix round 1, F1 variants. Each fails (does not compile, or exits 1) without
 /// the tie under its `stay`:
 /// - an operator template on a class (`P{1} == P{2}`), not an enumeration;
