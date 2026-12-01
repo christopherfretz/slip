@@ -746,15 +746,11 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "using_directive_unkept" => {
             (P1, "P1: stale: a using-directive that stays is in no kept list")
         }
-        // WP-220 fix round 3 (survey; main's WP-221 cases joined the verify target in the
-        // merge): WP-221 F1 ties a using-declaration in `legacy` (`using
-        // detail::operator|;`, `using ::ext::describe;`) to the classes and enumerations
-        // beside it, so it stays with them, but its keyed unit is in no `kept` list:
-        // verify counts it `direct` (`stale … left <key16>`). As for the using-directive:
-        // the planner and verify disagree, a case to open.
-        "using_declaration_unkept" => {
-            (P1, "P1: stale: a using-declaration that stays is in no kept list")
-        }
+        // (`using_declaration_unkept`, fix round 3's class of a using-declaration that the
+        // WP-221 F1 tie keeps and whose using-shadow was in no `kept` list, is retired by
+        // fix round 4's Part B: the extract keeps each shadow with its using-declaration,
+        // design 220r2 §4. Of its 13 pins, 11 verify; `wp221_f1_inline_stay_S` is
+        // `stay_target_no_unit` and `wp221_llvm_bitmask_stay_fpclasstest` `I_std_operands`.)
         // `friend constexpr int fsp<>(FS);` written `::acme::fsp<>` (or `::legacy::fsp<>`):
         // the reference render's marks loop rewrites every mark, names the plan keeps too
         // (09 R2: "keep"), so the planner never predicted this image (review-220 SF3).
@@ -766,14 +762,16 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // `::legacy::fsp<>` in `dep/e.h` (`render_wp220_r1_readonly_header_unedited`).
         "render_edits_readonly" => (H, "H: the reference render edits a read-only header"),
         // (`kept_key_follows_owner` and `c_linkage_kept`, the fix round 2 classes of a
-        // kept key whose parent is a class or template and of a C-linkage stayer, are
-        // retired by fix round 3's owner ruling, `spec/verify.md` §2.3: the harness writes
-        // the owner's key, or nothing for C linkage.)
+        // kept key whose parent is a class or template and of a C-linkage stayer, were
+        // retired by fix round 3's owner ruling; fix round 4 retires that ruling's
+        // `stay_target_partial` and `unfit_stay_owner_moves` too: the harness writes every
+        // stayer key as a `stayer` line, verbatim, and `slip declare` covers it,
+        // `spec/verify.md` §2.3. A C-linkage stayer is `c_linkage_stayer` below.)
         // A policy `stay` target that no unit of either image is named by, as `slip units`
         // names units: a function template (`template <class> int legacy::ff(…)`), a
         // member of an inline namespace (`legacy::lts_1::In` for `legacy::In`), a
         // block-scope declaration (`aa`, `hh()`, `x` in `legacy::inner::g3`). The harness
-        // writes no `kept` line for it and reports `unbound no_unit <target>`, so that
+        // writes no `stayer` line for it and reports `unbound no_unit <target>`, so that
         // stayer is not checked; the rest of the image is. Matching a policy's C++ name
         // against display names is fix-up (`docs/requests/kiln-workarounds.md`) until
         // Kiln's designated-members query (KQ, Kiln WP-3872) binds the target. WP-220 fix
@@ -785,20 +783,13 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // removed): not a gap of naming, uncheckable until Kiln's designated-members
         // query (KQ, Kiln WP-3872) says what the target designates.
         "stay_target_no_unit" => (H, "H: a policy stay target no pre-image unit stands for"),
-        // WP-220 fix round 3 (re-check c MF1, the coordinator's ruling): a policy `stay`
-        // target with no parameter list leaves unbound a unit of a simple name it binds,
-        // in any scope (an overload set's template, an inline namespace's member, a
-        // block-scope `extern`, an unrelated namespace's entity of the name): `unbound
-        // partial <target>` (`verify_cli::partial`, coarse on purpose, reads no lookup).
-        // A harness over-rejection, cured by KQ2 (Kiln WP-3872) / design 224r.
-        "stay_target_partial" => {
-            (H, "H: harness over-rejection: a stay target binds a name in part (KQ2, 224r)")
-        }
-        // WP-220 fix round 3 (the owner ruling): the plan keeps a key that follows an
-        // owner (a specialisation, a hidden friend, a member) whose owner it moves:
-        // `unbound unfit_stay_owner_moves` (no corpus case reaches it; the hook test
-        // `kept_lines_owner_ruling`).
-        "unfit_stay_owner_moves" => (P1, "P1: the plan keeps a key whose owner it moves"),
+        // WP-220 fix round 4 (design 220r2 §1): the plan keeps a key of C language
+        // linkage. `slip declare` covers it with itself and verify finds it `unfit` (`kept
+        // unfit <key16> <name>`): a C-linkage entity is a member of every namespace one of
+        // its declarations is in, and one key cannot say which (`spec/verify.md` §2.3,
+        // §8). Fails closed, a right image over-rejected until the walk counts a C-linkage
+        // entity's declarations one by one (the C-linkage package, open item O1).
+        "c_linkage_stayer" => (P1, "P1: the plan keeps a C-linkage key, unfit until O1's package"),
         // WP-220 re-check b Q4: a right image rejected because Kiln declares the
         // elaborated `struct MB` of `friend int ::acme::fs<>(struct MB *);` (inside
         // `legacy::A`) in `acme`; clang and gcc find `legacy::MB`. Kiln WP-3868; the
