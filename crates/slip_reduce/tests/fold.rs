@@ -291,6 +291,7 @@ fn members_row(keys: &[Digest]) -> FactRow {
                 has_skipped_group: false,
                 in_included_root: false,
                 unkeyed: Vec::new(),
+                unnamed: Vec::new(),
             }
         })
         .collect();
@@ -428,6 +429,7 @@ fn basis_digest_stable_under_observer_order() {
                         has_skipped_group: false,
                         in_included_root: false,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -1049,6 +1051,7 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                         has_skipped_group: false,
                         in_included_root: false,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -1212,6 +1215,7 @@ fn fold_rejects_bad_shards_and_blobs() {
                         has_skipped_group: false,
                         in_included_root: false,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -1239,6 +1243,7 @@ fn fold_rejects_bad_shards_and_blobs() {
                         has_skipped_group: false,
                         in_included_root: false,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -1744,6 +1749,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         has_skipped_group: false,
                         in_included_root: false,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -1787,6 +1793,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                             has_skipped_group: false,
                             in_included_root: false,
                             unkeyed: Vec::new(),
+                            unnamed: Vec::new(),
                         },
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec()],
@@ -1802,6 +1809,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                             has_skipped_group: false,
                             in_included_root: false,
                             unkeyed: Vec::new(),
+                            unnamed: Vec::new(),
                         },
                     ],
                 }
@@ -1949,6 +1957,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         has_skipped_group: false,
                         in_included_root: false,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -2060,6 +2069,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         has_skipped_group: false,
                         in_included_root: false,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -2109,6 +2119,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         has_skipped_group: false,
                         in_included_root: false,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -2602,6 +2613,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             has_skipped_group: false,
                             in_included_root: false,
                             unkeyed: Vec::new(),
+                            unnamed: Vec::new(),
                         },
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
@@ -2617,6 +2629,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             has_skipped_group: false,
                             in_included_root: false,
                             unkeyed: Vec::new(),
+                            unnamed: Vec::new(),
                         },
                     ],
                 }
@@ -2664,6 +2677,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             has_skipped_group: false,
                             in_included_root: false,
                             unkeyed: Vec::new(),
+                            unnamed: Vec::new(),
                         },
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
@@ -2679,6 +2693,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             has_skipped_group: true,
                             in_included_root: false,
                             unkeyed: Vec::new(),
+                            unnamed: Vec::new(),
                         },
                     ],
                 }
@@ -2725,6 +2740,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             has_skipped_group: false,
                             in_included_root: false,
                             unkeyed: Vec::new(),
+                            unnamed: Vec::new(),
                         },
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
@@ -2740,6 +2756,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             has_skipped_group: false,
                             in_included_root: false,
                             unkeyed: Vec::new(),
+                            unnamed: Vec::new(),
                         },
                     ],
                 }
@@ -2807,6 +2824,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                         has_skipped_group: false,
                         in_included_root: false,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -2859,6 +2877,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                         has_skipped_group: false,
                         in_included_root: true,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -2900,6 +2919,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                         has_skipped_group: false,
                         in_included_root: false,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -2973,6 +2993,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
                         has_skipped_group: false,
                         in_included_root: false,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -3001,6 +3022,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
                         has_skipped_group: false,
                         in_included_root: true,
                         unkeyed: Vec::new(),
+                        unnamed: Vec::new(),
                     }],
                 }
                 .into_row(),
@@ -3086,6 +3108,7 @@ fn x_opening(
         has_skipped_group: false,
         in_included_root,
         unkeyed: Vec::new(),
+        unnamed: Vec::new(),
     }
 }
 
@@ -3300,6 +3323,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
                             has_skipped_group: false,
                             in_included_root: false,
                             unkeyed: Vec::new(),
+                            unnamed: Vec::new(),
                         },
                         NamespaceOpening {
                             namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
@@ -3315,6 +3339,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
                             has_skipped_group: false,
                             in_included_root: false,
                             unkeyed: Vec::new(),
+                            unnamed: Vec::new(),
                         },
                     ],
                 }
@@ -3512,6 +3537,7 @@ fn opening_at(
         has_skipped_group: skipped,
         in_included_root: false,
         unkeyed: Vec::new(),
+        unnamed: Vec::new(),
     }
 }
 
@@ -3850,6 +3876,7 @@ fn fold_mff1_foreign_opening_refuses_root() {
                 has_skipped_group: false,
                 in_included_root: false,
                 unkeyed: Vec::new(),
+                unnamed: Vec::new(),
             });
         } else {
             root.members.push(MemberUnit { lo: 30, hi: 50, key: k_n });

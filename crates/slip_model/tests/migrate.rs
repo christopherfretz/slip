@@ -284,6 +284,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             has_skipped_group: true,
             in_included_root: false,
             unkeyed: Vec::new(),
+            unnamed: Vec::new(),
         }],
     };
     let pri = PrimariesFact { links: vec![PrimaryLink { dependent: d(3), primary: d(1) }] };
@@ -522,6 +523,7 @@ fn fact_blob_and_payload_reader_guards() {
             has_skipped_group: false,
             in_included_root: false,
             unkeyed: Vec::new(),
+            unnamed: Vec::new(),
         }],
         outside: Vec::new(),
     };
@@ -2352,6 +2354,7 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
         has_skipped_group: false,
         in_included_root: false,
         unkeyed: Vec::new(),
+        unnamed: Vec::new(),
     };
     let mem = MembersFact {
         outside: Vec::new(),
@@ -2362,13 +2365,29 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     assert_eq!(MembersFact::from_bytes(&bytes).unwrap(), mem);
     let reversed = MembersFact { outside: Vec::new(), openings: vec![op(Some((16, 10)))] };
     assert!(reversed.validate().is_err());
-    // A flags byte with bit 3 set is malformed; bit 2 reads the name.
+    // A flags byte with bit 4 set is malformed; bit 2 reads the name; bit 3 reads unnamed units.
     let one =
         MembersFact { outside: Vec::new(), openings: vec![op(Some((10, 16)))] }.into_row().payload;
     // count(openings)=1, count(path)=1, bytes("legacy") = 1 + 6, then the flags byte.
     let flags_at = 1 + 1 + 1 + 6;
     assert_eq!(one[flags_at], 4);
     let mut bad_flags = one.clone();
-    bad_flags[flags_at] = 8 | 4;
+    bad_flags[flags_at] = 16 | 4;
     assert_eq!(MembersFact::from_bytes(&bad_flags).unwrap_err().kind, ErrorKind::Malformed);
+    // Bit 3 set with no trailing unnamed list is also malformed.
+    let mut trunc_unnamed = one.clone();
+    trunc_unnamed[flags_at] = 8 | 4;
+    assert_eq!(MembersFact::from_bytes(&trunc_unnamed).unwrap_err().kind, ErrorKind::UnexpectedEof);
+    // Round-trip an opening with unnamed units (WP-232).
+    let with_unnamed = MembersFact {
+        outside: Vec::new(),
+        openings: vec![NamespaceOpening {
+            unnamed: vec![MemberUnit { lo: 20, hi: 35, key: d(77) }],
+            ..op(Some((10, 16)))
+        }],
+    };
+    with_unnamed.validate().unwrap();
+    let u_bytes = with_unnamed.into_row().payload;
+    assert_eq!(u_bytes[flags_at], 8 | 4);
+    assert_eq!(MembersFact::from_bytes(&u_bytes).unwrap(), with_unnamed);
 }

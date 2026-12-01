@@ -1371,6 +1371,14 @@ pub struct NamespaceOpening {
     /// Units with no unit key written at member level, strictly ascending (WP-175 fix
     /// round 10). Each span also carries an `unrecognised` barrier.
     pub unkeyed: Vec<UnkeyedUnit>,
+    /// Keyed unnamed/content-keyed units written at member level that are never stayers
+    /// by themselves (`09` M6: a namespace-scope `using namespace …;`, the unnamed object
+    /// of a `static union { … };`, etc.), strictly ascending by `(lo, hi, key)` (WP-232).
+    /// Each key is a raw pre-image `KeyId` from `slip_digest`. These do not participate
+    /// in block disposition or refusal pins; when the image keeps their block or stayer
+    /// run in place, the fold exports their keys in `StaySetPart.kept`. Encoded after
+    /// `unkeyed` when bit 3 of the flags byte is set (empty in blobs written before WP-232).
+    pub unnamed: Vec<MemberUnit>,
 }
 
 /// Built-in fact kind 3 (`FACT_KIND_MEMBERS`): namespace openings and members.
@@ -1459,6 +1467,16 @@ impl MembersFact {
                     return Err("NamespaceOpening unkeyed units are not strictly ascending");
                 }
             }
+            for (j, u) in op.unnamed.iter().enumerate() {
+                if !(op.body_lo <= u.lo && u.lo < u.hi && u.hi <= op.body_hi) {
+                    return Err(
+                        "NamespaceOpening unnamed unit range is empty or outside opening body",
+                    );
+                }
+                if j > 0 && op.unnamed[j - 1] >= *u {
+                    return Err("NamespaceOpening unnamed units are not strictly ascending");
+                }
+            }
         }
         Ok(())
     }
@@ -1475,7 +1493,8 @@ impl MembersFact {
             }
             e.u8(u8::from(op.is_inline)
                 | (u8::from(op.owned_macro) << 1)
-                | (u8::from(op.name.is_some()) << 2))
+                | (u8::from(op.name.is_some()) << 2)
+                | (u8::from(!op.unnamed.is_empty()) << 3))
                 .uv(op.open_offset)
                 .uv(op.body_lo)
                 .uv(op.body_hi)
@@ -1495,6 +1514,12 @@ impl MembersFact {
             e.count(op.unkeyed.len());
             for u in &op.unkeyed {
                 e.uv(u.lo).uv(u.hi).str(&u.name).str(&u.cause);
+            }
+            if !op.unnamed.is_empty() {
+                e.count(op.unnamed.len());
+                for u in &op.unnamed {
+                    e.uv(u.lo).uv(u.hi).digest(&u.key);
+                }
             }
         }
         e.count(self.outside.len());
@@ -1534,11 +1559,12 @@ impl MembersFact {
             }
             let inl_at = d.offset();
             let opening_flags = d.u8()?;
-            if opening_flags > 7 {
-                return Err(malformed(inl_at, "NamespaceOpening flags byte has a bit above 2 set"));
+            if opening_flags > 15 {
+                return Err(malformed(inl_at, "NamespaceOpening flags byte has a bit above 3 set"));
             }
             let is_inline = opening_flags & 1 != 0;
             let owned_macro = opening_flags & 2 != 0;
+            let has_unnamed = opening_flags & 8 != 0;
             let open_offset = d.uv()?;
             let body_lo = d.uv()?;
             let body_hi = d.uv()?;
@@ -1637,6 +1663,40 @@ impl MembersFact {
                 }
                 unkeyed.push(u);
             }
+            let unnamed = if has_unnamed {
+                let u_list_at = d.offset();
+                let u_len = d.count()?;
+                if u_len == 0 {
+                    return Err(malformed(
+                        u_list_at,
+                        "NamespaceOpening has unnamed flag set with empty unnamed list",
+                    ));
+                }
+                let mut list = Vec::with_capacity(u_len.min(256));
+                for j in 0..u_len {
+                    let u_at = d.offset();
+                    let lo = d.uv()?;
+                    let hi = d.uv()?;
+                    let key = d.digest()?;
+                    if !(body_lo <= lo && lo < hi && hi <= body_hi) {
+                        return Err(malformed(
+                            u_at,
+                            "NamespaceOpening unnamed unit range is empty or outside opening body",
+                        ));
+                    }
+                    let unit = MemberUnit { lo, hi, key };
+                    if j > 0 && list[j - 1] >= unit {
+                        return Err(malformed(
+                            u_at,
+                            "NamespaceOpening unnamed units are not strictly ascending",
+                        ));
+                    }
+                    list.push(unit);
+                }
+                list
+            } else {
+                Vec::new()
+            };
             let op = NamespaceOpening {
                 namespace_path,
                 is_inline,
@@ -1651,6 +1711,7 @@ impl MembersFact {
                 has_skipped_group,
                 in_included_root,
                 unkeyed,
+                unnamed,
             };
             if i > 0 && opening_order(&openings[i - 1]) >= opening_order(&op) {
                 return Err(malformed(

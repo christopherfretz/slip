@@ -23,13 +23,14 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use slip_kiln::ParseOptions;
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
     BarrierKind, BlockDecision, BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS,
     FACT_KIND_OWNERSHIP, MembersFact, MigrateRule, OwnershipFact, Policy, StayReason,
 };
-use slip_model::transform::Ownership;
+use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Shard};
 use slip_reduce::Shards;
 use slip_reduce::fold::{FoldOptions, FoldOutput, fold};
@@ -132,6 +133,15 @@ struct Fixture {
     sources: Vec<(String, String, Vec<Mark>)>,
     /// The ownership the map ran with; the fold checks completeness against it.
     ownership: Ownership,
+    /// WP-232 (WP-228 N-3, `09` U1): per file path, `(ref_exp_off, udir_lo, udir_hi)`
+    /// collected directly from Kiln's `ast.written_refs.using_directive(id)` and
+    /// `ast.decl_extents.get(udir)` for non-macro using-directives in the same file.
+    u1_deps: BTreeMap<Vec<u8>, BTreeSet<(u64, u64, u64)>>,
+    /// Per file path, `(lo, hi)` byte ranges of `#define` directives from Kiln's
+    /// `PpRecord::definitions()`: marks inside a macro definition are expanded at
+    /// arbitrary sites (potentially on both sides of a split), so R2(b) "keep" must
+    /// not treat them as bound to their lexical enclosing block.
+    macro_defs: BTreeMap<Vec<u8>, BTreeSet<(u64, u64)>>,
 }
 
 impl Fixture {
@@ -168,6 +178,8 @@ impl Fixture {
         let mut store = Store::default();
         let mut items = Vec::new();
         let mut extracted = Vec::new();
+        let mut u1_deps: BTreeMap<Vec<u8>, BTreeSet<(u64, u64, u64)>> = BTreeMap::new();
+        let mut macro_defs: BTreeMap<Vec<u8>, BTreeSet<(u64, u64)>> = BTreeMap::new();
         for &(main, extra_args) in observers {
             let obs = tree.observer(main, "c++20", extra_args);
             let mut opts = ParseOptions::default();
@@ -176,7 +188,7 @@ impl Fixture {
             let r = rule();
             let own = ownership.clone();
             let obs_c = obs.clone();
-            let (mut shard, facts) = std::thread::Builder::new()
+            let (mut shard, obs_res) = std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
                 .spawn(move || {
                     slip_kiln::parse_observer_with(
@@ -188,7 +200,68 @@ impl Fixture {
                             let subject_path = |f: FileId| -> Vec<u8> {
                                 unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
                             };
-                            extract_facts(unit, &r, &own, &subject_path)
+                            let facts = extract_facts(unit, &r, &own, &subject_path);
+                            let mut deps: BTreeMap<Vec<u8>, BTreeSet<(u64, u64, u64)>> =
+                                BTreeMap::new();
+                            let ast = unit.ast();
+                            let sm = unit.sm();
+                            let wr = &ast.written_refs;
+                            for (id, e) in wr.iter() {
+                                let Some(udir) = wr.using_directive(id) else { continue };
+                                if ast.decls.get(udir).kind() != DeclKind::UsingDirective {
+                                    continue;
+                                }
+                                let Some(ext) = ast.decl_extents.get(udir) else { continue };
+                                if ext.full.lo.is_macro() || ext.full.hi.is_macro() {
+                                    continue;
+                                }
+                                let Some((uf, ulo, uhi)) = sm.editable_file_range(ext.full) else {
+                                    continue;
+                                };
+                                if !e.range.lo.is_valid() {
+                                    continue;
+                                }
+                                let ref_loc = if e.range.lo.is_macro() {
+                                    sm.expansion_loc(e.range.lo)
+                                } else {
+                                    e.range.lo
+                                };
+                                let Some((rf, roff)) = sm.offset_of(ref_loc) else { continue };
+                                if rf == uf && u64::from(uhi) <= u64::from(roff) {
+                                    let fp = subject_path(uf);
+                                    if !fp.is_empty() {
+                                        deps.entry(fp).or_default().insert((
+                                            u64::from(roff),
+                                            u64::from(ulo),
+                                            u64::from(uhi),
+                                        ));
+                                    }
+                                }
+                            }
+                            let mut mdefs: BTreeMap<Vec<u8>, BTreeSet<(u64, u64)>> =
+                                BTreeMap::new();
+                            if let Some(pp) = unit.pp_record() {
+                                for def in pp.defs() {
+                                    if def.hash.is_valid()
+                                        && def.end.is_valid()
+                                        && !def.hash.is_macro()
+                                        && !def.end.is_macro()
+                                        && let Some((df1, dlo)) = sm.offset_of(def.hash)
+                                        && let Some((df2, dhi)) = sm.offset_of(def.end)
+                                        && df1 == df2
+                                        && dlo < dhi
+                                    {
+                                        let fp = subject_path(df1);
+                                        if !fp.is_empty() {
+                                            mdefs
+                                                .entry(fp)
+                                                .or_default()
+                                                .insert((u64::from(dlo), u64::from(dhi)));
+                                        }
+                                    }
+                                }
+                            }
+                            (facts, deps, mdefs)
                         },
                     )
                 })
@@ -196,7 +269,14 @@ impl Fixture {
                 .join()
                 .expect("join thread")
                 .expect("parse observer");
-            let facts = facts.expect("unit produced")?;
+            let (facts, obs_u1, obs_mdefs) = obs_res.expect("unit produced");
+            let facts = facts?;
+            for (fp, s) in obs_u1 {
+                u1_deps.entry(fp).or_default().extend(s);
+            }
+            for (fp, s) in obs_mdefs {
+                macro_defs.entry(fp).or_default().extend(s);
+            }
             shard.facts = Some(publish_facts(&facts, &mut store).expect("publish_facts"));
             let bytes = shard.to_bytes();
             assert!(Shard::from_bytes(&bytes).unwrap().facts.is_some());
@@ -211,6 +291,8 @@ impl Fixture {
             extracted,
             sources,
             ownership,
+            u1_deps,
+            macro_defs,
         })
     }
 
@@ -244,6 +326,23 @@ impl Fixture {
             (Some((_, k)), None) => *k,
             _ => panic!("no single entity named `{name}`; entities: {:?}", names.keys()),
         }
+    }
+
+    /// Enclosing namespace path of pre-image entity `key` from `OwnershipFact`.
+    fn namespace_path(&self, key: &Digest) -> Option<Vec<Vec<u8>>> {
+        for obs in &self.extracted {
+            for (blob, _) in obs.blobs.values() {
+                if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
+                    let fact = OwnershipFact::from_bytes(pl).unwrap();
+                    for ent in fact.entities.into_iter().chain(fact.local) {
+                        if ent.key == *key {
+                            return Some(ent.namespace_path);
+                        }
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Per `(file, open_offset)`: the views `(namespace_path, in_included_root)` observed.
@@ -370,10 +469,15 @@ fn find_root_word(hay: &[u8]) -> Option<usize> {
 
 /// The reference rewriter: M1 renames a moving root opening, M3 wraps each stayer run of a
 /// `Mixed` block by closing and reopening its chain of openings, and the marks are
-/// requalified (R7). Panics on a block its observers read two ways that does not stay.
+/// requalified (R7), honouring R2 "keep" and editing owned files only (WP-232). Panics on
+/// a block its observers read two ways that does not stay.
 fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
     let fx = &done.fx;
     let p = fx.path(rel);
+    // WP-232 (WP-220 R1): never edit read-only or non-owned files.
+    if fx.ownership.class(&p) != FileClass::Owned {
+        return pre.to_owned();
+    }
     let views = fx.views();
     let bytes = pre.as_bytes();
     let blocks = done.blocks(rel);
@@ -423,8 +527,31 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
                 s.push(b'\n');
                 s
             };
+            let file_u1 = fx.u1_deps.get(&p);
             for r in &b.runs {
-                edits.push((r.lo as usize, 0, wrap(b"legacy"), 1));
+                let mut open_legacy = wrap(b"legacy");
+                // WP-232 (WP-228 N-3, `09` U1): if a reference inside this stayer run was
+                // found through a non-macro `using namespace ...;` earlier in the same
+                // `Mixed` block (outside every stayer run), pair that directive inside the
+                // `legacy` wrap so the stayer run's lookup matches the pre-image.
+                if let Some(deps) = file_u1 {
+                    let mut needed: BTreeSet<(u64, u64)> = BTreeSet::new();
+                    for &(ref_off, ulo, uhi) in deps {
+                        if r.lo <= ref_off
+                            && ref_off < r.hi
+                            && b.body_lo <= ulo
+                            && uhi <= r.lo
+                            && !b.runs.iter().any(|o| o.lo <= ulo && uhi <= o.hi)
+                        {
+                            needed.insert((ulo, uhi));
+                        }
+                    }
+                    for (ulo, uhi) in needed {
+                        open_legacy.extend_from_slice(&bytes[ulo as usize..uhi as usize]);
+                        open_legacy.push(b'\n');
+                    }
+                }
+                edits.push((r.lo as usize, 0, open_legacy, 1));
                 edits.push((r.hi as usize, 0, wrap(b"acme"), 2));
             }
         }
@@ -467,7 +594,49 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
             edits.push((m.lo, m.hi - m.lo, text.into_bytes(), 3));
             continue;
         }
-        let moved = !done.out.stay_set.contains(&fx.key(&m.name));
+        let target_key = fx.key(&m.name);
+        let moved = !done.out.stay_set.contains(&target_key);
+        // WP-232 (`09` R2(b) "keep"): an unqualified mark inside an owned block (not in a
+        // `#define` body, whose expansions can land on either side) whose target's
+        // namespace is still on the enclosing chain on the same side (e.g. a kept friend
+        // declaration when class and friend end on the same side) is not respelled.
+        let in_macro_def = fx.macro_defs.get(&p).is_some_and(|defs| {
+            let (mlo, mhi) = (m.lo as u64, m.hi as u64);
+            defs.iter().any(|&(dlo, dhi)| dlo <= mlo && mhi <= dhi)
+        });
+        if !m.spelling.contains("::") && !in_macro_def {
+            let (mlo, mhi) = (m.lo as u64, m.hi as u64);
+            if let Some(b) = blocks
+                .iter()
+                .filter(|b| b.body_lo <= mlo && mhi <= b.body_hi)
+                .max_by_key(|b| b.open_offset)
+            {
+                let root = blocks
+                    .iter()
+                    .filter(|o| contains(o, b))
+                    .min_by_key(|o| o.open_offset)
+                    .unwrap_or(b);
+                let ctx_moved = if root.disposition == BlockDisposition::AllStayers {
+                    false
+                } else if b.disposition == BlockDisposition::Mixed
+                    && b.runs.iter().any(|r| r.lo <= mlo && mhi <= r.hi)
+                {
+                    false
+                } else {
+                    true
+                };
+                if ctx_moved == moved
+                    && let Some(v) = views.get(&(p.clone(), b.open_offset))
+                    && v.len() == 1
+                    && let Some((b_ns, in_inc)) = v.iter().next()
+                    && !in_inc
+                    && let Some(t_ns) = fx.namespace_path(&target_key)
+                    && b_ns.starts_with(&t_ns)
+                {
+                    continue;
+                }
+            }
+        }
         let full = m.name.split('(').next().unwrap_or(&m.name);
         // The declarator / use spelling: the name without any template arguments the
         // spelling leaves out.
@@ -729,28 +898,11 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "namespace_reference_under_rule" => {
             (P1, "P1: verify gap: namespace references under the rule (09 U1/U3)")
         }
-        // `static union { … };` stays: the plan keeps the union and its members; verify
-        // counts the union's unnamed object (`legacy::(unnamed)`, keyed), in no `kept`
-        // list, as `direct` (stale, `spec/verify.md` §9.2). The planner and verify
-        // disagree. WP-220 fix round 2: the signature names the key (`left <key16>`), a
-        // case to open, not a coverage gap.
-        "anonymous_union_object" => {
-            (P1, "P1: stale: the anonymous union's object is in no kept list")
-        }
-        // WP-220 fix round 2 (survey): `using namespace in;` inside `namespace legacy`
-        // (`fr11_wj2_udir`) is a keyed unit `legacy::(unnamed)` that stays when the
-        // keyless `rf` holds the block, in no `kept` list: verify counts it `direct`
-        // (stale by a keyed unit). Pinned `I_requires` before the signature named stale
-        // entities. The planner and verify disagree, as for the union's object: a case to
-        // open.
-        // WP-228's cases (main's, joining this target in the closing commit's merge of
-        // c303a76b0; main has no verify target): a macro-written using-directive that
-        // stays with the class its macro writes (`#define M(n) using namespace inner;
-        // struct n {…}`, `stay legacy::A`, and the WP-221 cases it un-ignored) is
-        // `legacy::(unnamed)` too, in no `kept` list: 56 pins, a case to open (E1).
-        "using_directive_unkept" => {
-            (P1, "P1: stale: a using-directive that stays is in no kept list")
-        }
+        // (`anonymous_union_object` (2 pins) and `using_directive_unkept` (62 pins) were
+        // retired by WP-232: `fold.rs` now exports every keyed unnamed unit of a staying
+        // block or `Mixed` stayer run into `StaySetPart.kept`. 52 of the 64 pins verify;
+        // the 6 `fr11_wj2_udir_*` pins narrow to `I_requires`, 3 inline-child pins narrow
+        // to `stay_target_no_unit`, and 3 wildcard pins narrow to `stay_target_wildcard`.)
         // Review 220e N1 (closing commit): a `using enum` whose text stays (a macro
         // writes it with a kept unit: WP-228's `using_enum` cases) is content-keyed
         // (`#content:… legacy::<using_enum …>`): no `kept` line can name it, and verify
@@ -773,16 +925,24 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // fix round 4's Part B: the extract keeps each shadow with its using-declaration,
         // design 220r2 §4. Of its 13 pins, 11 verify; `wp221_f1_inline_stay_S` is
         // `stay_target_no_unit` and `wp221_llvm_bitmask_stay_fpclasstest` `I_std_operands`.)
-        // `friend constexpr int fsp<>(FS);` written `::acme::fsp<>` (or `::legacy::fsp<>`):
-        // the reference render's marks loop rewrites every mark, names the plan keeps too
-        // (09 R2: "keep"), so the planner never predicted this image (review-220 SF3).
-        // Whether verify should accept a requalified friend is a separate question.
-        "friend_requalified" => {
-            (H, "H: the reference render requalifies a friend the plan keeps (09 R2)")
+        // WP-232: `c2v_friend_spec_owned_stay_class` (`legacy::FS` stays while `legacy::fsp`
+        // moves to `acme::fsp`). clang 19 requires `friend constexpr int ::acme::fsp<>(FS);`
+        // once `FS` stays and `fsp` moves (it rejects the unqualified form); `nm` confirms
+        // `_ZN6legacy2FSIiEC2Ev` / `_ZN6legacy3fspINS_2FSIiEEEEiT_` ->
+        // `_ZN6legacy2FSIiEC2Ev` / `_ZN4acme3fspIN6legacy2FSIiEEEEiT_`.
+        // The digest (`slip_digest::own_spelling::write_unresolved_friend_form` &
+        // `slip_digest::operands::friend_form`) writes a dependent friend function template
+        // specialization by its written qualifier, not by the template it names (which Kiln
+        // already records on `FriendForm.{entity,found}`), so the required requalification
+        // changes the `Friend` unit's key and `legacy::FS` (plus `acme::<operands>`).
+        // A case to open: "write the befriended template by referent".
+        "requalified_dependent_friend" => {
+            (P1, "P1: verify gap: dependent friend spec written by qualifier, not referent")
         }
-        // The reference render rewrites marks in every file, read-only ones too: it writes
-        // `::legacy::fsp<>` in `dep/e.h` (`render_wp220_r1_readonly_header_unedited`).
-        "render_edits_readonly" => (H, "H: the reference render edits a read-only header"),
+        // (`friend_requalified` (2 pins) and `render_edits_readonly` (2 pins) were retired
+        // by WP-232: the reference render now honours R2 "keep" and edits owned files only.
+        // `c2v_friend_spec_owned_none`, `c2v_friend_spec_readonly`, and `wp220_r1` verify;
+        // `c2v_friend_spec_owned_stay_class` is `requalified_dependent_friend` above.)
         // (`kept_key_follows_owner` and `c_linkage_kept`, the fix round 2 classes of a
         // kept key whose parent is a class or template and of a C-linkage stayer, were
         // retired by fix round 3's owner ruling; fix round 4 retires that ruling's
@@ -1662,13 +1822,9 @@ fn render_c2_readonly_template_hidden_friend() {
     }
 }
 
-/// WP-220 finding R1 (render defect): the reference render rewrites the marks of every
-/// file, read-only ones too. C2's `c2v_friend_spec` read-only variant writes
-/// `friend constexpr int ::legacy::fsp<>(FS);` in `dep/e.h`, which no plan edits; only
-/// `slip verify` saw it (`legacy::FS` changed). The test asserts the right image and is
-/// ignored until the render leaves read-only files alone.
+/// WP-220 finding R1 (closed by WP-232): the reference render edits owned files only and
+/// leaves read-only headers (`dep/e.h`) byte-identical.
 #[test]
-#[ignore = "render defect (WP-220 R1): the reference render requalifies a mark in the read-only dep/e.h"]
 fn render_wp220_r1_readonly_header_unedited() {
     let dep = "namespace legacy {\ntemplate <class U> constexpr int fsp(U u) { return u.p; }\n\
                template <class T> struct FS { friend constexpr int $(fsp|legacy::fsp)<>(FS); \
@@ -8443,4 +8599,492 @@ fn kept_with_k(cases: &[(&str, &str, usize, bool)]) {
         }
         assert_eq!(!kept.contains(&key_h), h_moves, "{tag}: `h` moves: {kept:?}");
     }
+}
+
+/// WP-232 (WP-228 N-3, `09` U1): a macro-written using-directive (`M(A);`) whose target
+/// `inner::deep` is found through an earlier non-macro `using namespace hub;`. Under
+/// `stay legacy::A` and `stay legacy::hub::inner::deep::D`, the reference render models
+/// U1 from Kiln's `ast.written_refs.using_directive(id)` and `ast.decl_extents` by
+/// pairing `using namespace hub;` inside the `namespace legacy { ... }` wrap before the
+/// stayer run so `clang++-19` compiles pre and post cleanly on every policy.
+#[test]
+fn render_wp228_n3_directive_found_via_using_directive() {
+    let x = "#pragma once\nnamespace legacy {\n\
+             namespace hub { namespace inner::deep { struct D { int d; }; } \
+             namespace al1 = inner::deep; struct H { int h; }; }\n\
+             using namespace hub;\n\
+             #define M(n) using namespace inner::deep; struct n { int v; }\n\
+             M(A);\n\
+             struct K { int k; };\n}\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::A){1}.v + $(legacy::hub::inner::deep::D){2}.d \
+             + $(legacy::hub::H){3}.h + $(legacy::K){4}.k; }\n";
+    let files = [("x.h", x), ("m.cpp", m)];
+    for (sfx, pol, a_stays, d_stays, k_stays) in [
+        ("none", "", false, false, false),
+        ("stay_A", "stay legacy::A\n", true, true, false),
+        ("stay_D", "stay legacy::hub::inner::deep::D\n", true, true, false),
+        ("stay_K", "stay legacy::K\n", false, false, true),
+    ] {
+        let tag = format!("wp228_n3_{sfx}");
+        let r = run(&tag, &files, &one("m.cpp"), pol);
+        assert_eq!(r.stays("legacy::A"), a_stays, "{tag}: {}", r.summary());
+        assert_eq!(r.stays("legacy::hub::inner::deep::D"), d_stays, "{tag}: {}", r.summary());
+        assert_eq!(r.stays("legacy::K"), k_stays, "{tag}: {}", r.summary());
+        assert!(!r.stays("legacy::hub::H"), "{tag}: H moves: {}", r.summary());
+    }
+}
+
+/// WP-232 direct P1 test: a staying macro-written using-directive and a staying
+/// anonymous union both export their keyed unnamed units into `StaySetPart.kept` and
+/// verify cleanly under `slip verify` while a sibling function moves to `acme`.
+#[test]
+fn render_wp232_staying_macro_udir_and_anon_union_verify() {
+    let x = "#pragma once\nnamespace legacy {\n\
+             namespace inner { struct I { int i; }; }\n\
+             #define M(n) using namespace inner; struct n { int v; }\n\
+             M(A);\n\
+             static union { int au; float af; };\n\
+             inline int moved_fn() { return 7; }\n\
+             }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::A){1}.v + $(legacy::inner::I){2}.i \
+             + $(legacy::au) + $(legacy::moved_fn)(); }\n";
+    let r = run(
+        "wp232_direct_p1",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::A\nstay legacy::au\n",
+    );
+    assert!(r.stays("legacy::A"), "{}", r.summary());
+    assert!(r.stays("legacy::inner::I"), "{}", r.summary());
+    assert!(r.stays("legacy::au"), "{}", r.summary());
+    assert!(!r.stays("legacy::moved_fn()"), "{}", r.summary());
+    // Both unnamed units (the staying macro-written using-directive and the anonymous
+    // union's implicit object) are exported in `StaySetPart.kept` (or `local_kept`).
+    let mut unnamed_keys = BTreeSet::new();
+    for obs in &r.fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if let Some(pl) = blob.row(FACT_KIND_MEMBERS) {
+                for op in MembersFact::from_bytes(pl).unwrap().openings {
+                    for u in op.unnamed {
+                        unnamed_keys.insert(u.key);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(unnamed_keys.len(), 2, "expected 2 keyed unnamed units: {unnamed_keys:?}");
+    let all_kept: BTreeSet<Digest> = r
+        .out
+        .stay_set
+        .kept
+        .iter()
+        .copied()
+        .chain(r.out.stay_set.local_kept.iter().map(|l| l.key))
+        .collect();
+    for k in &unnamed_keys {
+        assert!(all_kept.contains(k), "unnamed unit {k:?} missing from kept export: {all_kept:?}");
+    }
+}
+
+/// WP-232 direct H test: R2 "keep" preserves an unqualified kept friend spelling verbatim
+/// when class and friend end on the same side (both move under `none`, or both stay under
+/// `stay`), and both images verify cleanly. Also confirms Kiln records
+/// `FriendForm.{entity, found}` on the class template pattern's dependent friend
+/// specialization (no Kiln gap for `requalified_dependent_friend`).
+#[test]
+fn render_wp232_kept_friend_not_respelled() {
+    // 1. Both move (`none`): dependent friend function template specialization keeps
+    //    `friend constexpr int fsp<>(FS);` verbatim (not `::acme::fsp<>`) and verifies.
+    let h = "namespace legacy {\n\
+             template <class U> constexpr int fsp(U u) { return u.p; }\n\
+             template <class T> struct FS { friend constexpr int $(fsp|legacy::fsp)<>(FS); private: int p = 10; };\n\
+             struct Other {};\n\
+             }\n";
+    let c = "#include \"h.h\"\n\
+             static_assert($(legacy::fsp)($(legacy::FS)<int>{}) == 10);\n\
+             $(legacy::Other) go;\n";
+    let r = run("wp232_kept_friend_both_move", &[("h.h", h), ("c.cpp", c)], &one("c.cpp"), "");
+    assert!(!r.stays("legacy::FS") && !r.stays("legacy::Other"), "{}", r.summary());
+    let post_h = std::fs::read_to_string(r.fx.tree.root().join("zz_post/h.h")).unwrap();
+    assert!(
+        post_h.contains("friend constexpr int fsp<>(FS);"),
+        "both_move: kept friend was respelled:\n{post_h}"
+    );
+    assert!(
+        !post_h.contains("::acme::fsp<>") && !post_h.contains("::legacy::fsp<>"),
+        "both_move: unexpected requalification of kept friend:\n{post_h}"
+    );
+
+    // 2. Both stay (`stay legacy::S` + `stay legacy::f(legacy::S)`): non-template friend
+    //    keeps `friend constexpr int f(S);` verbatim (not `::legacy::f`) and verifies.
+    let hs = "namespace legacy {\n\
+              struct S;\n\
+              constexpr int f(S u);\n\
+              struct S { friend constexpr int $(f|legacy::f(legacy::S))(S); private: int p = 10; };\n\
+              constexpr int f(S u) { return u.p; }\n\
+              struct Other {};\n\
+              }\n";
+    let cs = "#include \"h.h\"\n\
+              static_assert($(legacy::f|legacy::f(legacy::S))($(legacy::S){}) == 10);\n\
+              $(legacy::Other) go;\n";
+    let r = run(
+        "wp232_kept_friend_both_stay",
+        &[("h.h", hs), ("c.cpp", cs)],
+        &one("c.cpp"),
+        "stay legacy::S\nstay legacy::f(legacy::S)\n",
+    );
+    assert!(
+        r.stays("legacy::S") && r.stays("legacy::f(legacy::S)") && !r.stays("legacy::Other"),
+        "{}",
+        r.summary()
+    );
+    let post_hs = std::fs::read_to_string(r.fx.tree.root().join("zz_post/h.h")).unwrap();
+    assert!(
+        post_hs.contains("friend constexpr int f(S);"),
+        "both_stay: kept friend was respelled:\n{post_hs}"
+    );
+    assert!(
+        !post_hs.contains("::legacy::f") && !post_hs.contains("::acme::f"),
+        "both_stay: unexpected requalification of kept friend:\n{post_hs}"
+    );
+    // Confirm on a live Kiln parse that `FriendForm` in `legacy::FS`'s pattern already
+    // records `entity = Some(first(fsp))` and `found = [first(fsp)]`.
+    let tree = Tree::new(
+        &common::work_root(),
+        "wp232_kiln_friend_form",
+        &[
+            (
+                "h.h",
+                b"namespace legacy {\n\
+                  template <class U> constexpr int fsp(U u) { return u.p; }\n\
+                  template <class T> struct FS { friend constexpr int fsp<>(FS); private: int p = 10; };\n\
+                  }\n",
+            ),
+            ("c.cpp", b"#include \"h.h\"\nstatic_assert(legacy::fsp(legacy::FS<int>{}) == 10);\n"),
+        ],
+    )
+    .expect("create tree");
+    let obs = tree.observer("c.cpp", "c++20", &[]);
+    let mut opts = ParseOptions::default();
+    opts.written = true;
+    let (_, found_form) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            slip_kiln::parse_observer_with(&obs, slip_model::Phase::Map, 1, opts, |unit| {
+                let ast = unit.ast();
+                let mut fsp_first = None;
+                let mut spec_rows = Vec::new();
+                for d in ast.decls.ids() {
+                    if ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                        && slip_digest::display_name(ast, d).contains("legacy::fsp")
+                    {
+                        fsp_first = Some(ast.first(d));
+                    }
+                    if ast.decls.get(d).kind() == DeclKind::Friend
+                        && let Some(row) = ast.decls.friend_form_row(d)
+                    {
+                        let found: Vec<_> = ast
+                            .lists
+                            .iter::<slip_kiln::kiln::ast::ids::DeclId>(row.found)
+                            .map(|x| ast.first(x))
+                            .collect();
+                        spec_rows.push((row.kind, row.flags, row.entity, found));
+                    }
+                }
+                (fsp_first, spec_rows)
+            })
+        })
+        .expect("spawn")
+        .join()
+        .expect("join")
+        .expect("parse");
+    let (fsp_first, spec_rows) = found_form.expect("unit");
+    let fsp_first = fsp_first.expect("legacy::fsp FunctionTemplate");
+    assert!(
+        spec_rows.iter().any(|(k, fl, ent, found)| {
+            *k == slip_kiln::kiln::ast::friend_form::FriendFormKind::Specialization
+                && fl.contains(slip_kiln::kiln::ast::friend_form::FriendFormFlags::DEPENDENT)
+                && *ent == Some(fsp_first)
+                && found == &[fsp_first]
+        }),
+        "expected Kiln FriendForm::Specialization to record entity & found = {fsp_first:?}, got {spec_rows:?}"
+    );
+}
+
+/// WP-232 variant 1: using-directive at global scope vs inside `namespace legacy` (both
+/// `AllStayers` whole block and `Mixed` stayer run). All compile with clang-19 and verify.
+#[test]
+fn render_wp232_variant_udir_global_vs_namespace() {
+    // 1a. Global-scope `using namespace ext;` outside `namespace legacy`.
+    let x_global = "#pragma once\n\
+                    namespace ext { struct E { int e; }; }\n\
+                    using namespace ext;\n\
+                    namespace legacy {\n\
+                    struct S { E x; };\n\
+                    inline int moved_fn() { return 1; }\n\
+                    }\n";
+    let m_global =
+        "#include \"x.h\"\nint use() { return $(legacy::S){{1}}.x.e + $(legacy::moved_fn)(); }\n";
+    let r = run(
+        "wp232_v1_global_udir",
+        &[("x.h", x_global), ("m.cpp", m_global)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    assert!(r.stays("legacy::S") && !r.stays("legacy::moved_fn()"), "{}", r.summary());
+
+    // 1b. Inside `namespace legacy`, whole block stays (`AllStayers`) via policy.
+    let x_ns_all = "#pragma once\n\
+                    namespace ext { struct E { int e; }; }\n\
+                    namespace legacy {\n\
+                    using namespace ext;\n\
+                    struct S { E x; };\n\
+                    }\n\
+                    namespace legacy {\n\
+                    inline int moved_fn() { return 2; }\n\
+                    }\n";
+    let m_ns_all =
+        "#include \"x.h\"\nint use() { return $(legacy::S){{2}}.x.e + $(legacy::moved_fn)(); }\n";
+    let r = run(
+        "wp232_v1_ns_all_stayers_udir",
+        &[("x.h", x_ns_all), ("m.cpp", m_ns_all)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    assert!(r.stays("legacy::S") && !r.stays("legacy::moved_fn()"), "{}", r.summary());
+
+    // 1c. Inside `namespace legacy`, `Mixed` block with macro-written `using namespace ::ext;`
+    //     in a stayer run beside a moving function.
+    let x_ns_mixed = "#pragma once\n\
+                      namespace ext { struct E { int e; }; }\n\
+                      namespace legacy {\n\
+                      #define M(n) using namespace ::ext; struct n { E x; }\n\
+                      M(S);\n\
+                      inline int moved_fn() { return 3; }\n\
+                      }\n";
+    let m_ns_mixed =
+        "#include \"x.h\"\nint use() { return $(legacy::S){{3}}.x.e + $(legacy::moved_fn)(); }\n";
+    let r = run(
+        "wp232_v1_ns_mixed_udir",
+        &[("x.h", x_ns_mixed), ("m.cpp", m_ns_mixed)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    assert!(r.stays("legacy::S") && !r.stays("legacy::moved_fn()"), "{}", r.summary());
+}
+
+/// WP-232 variant 2: nested blocks holding unnamed units (`using namespace`, anonymous
+/// union) under `AllStayers` outer (including an inner block with 0 named stayers!),
+/// `Mixed` outer with `AllStayers` inner, and `Mixed` outer with `Mixed` inner.
+#[test]
+fn render_wp232_variant_nested_blocks() {
+    // 2a. Staying outer `AllStayers` block containing a nested `namespace sub` that holds
+    //     ONLY an unnamed `using namespace ext;` (0 named units inside `sub`!), plus a
+    //     nested `namespace sub2` holding a staying `static union`.
+    let x_a = "#pragma once\n\
+               namespace ext { struct E { int e; }; }\n\
+               namespace legacy {\n\
+               struct S { int s; };\n\
+               namespace sub {\n\
+               using namespace ext;\n\
+               }\n\
+               namespace sub2 {\n\
+               static union { int nu; float nf; };\n\
+               }\n\
+               }\n\
+               namespace legacy { inline int moved_fn() { return 4; } }\n";
+    let m_a = "#include \"x.h\"\n\
+               int use() { return $(legacy::S){1}.s + $(legacy::sub2::nu) + $(legacy::moved_fn)(); }\n";
+    let r = run(
+        "wp232_v2_nested_all_stayers",
+        &[("x.h", x_a), ("m.cpp", m_a)],
+        &one("m.cpp"),
+        "stay legacy::S\nstay legacy::sub2::nu\n",
+    );
+    assert!(r.stays("legacy::S") && r.stays("legacy::sub2::nu") && !r.stays("legacy::moved_fn()"));
+
+    // 2b. `Mixed` outer block with a nested `namespace sub` holding a staying anonymous
+    //     union (`stay legacy::sub::su`) beside moving `moved_fn` in outer `legacy`.
+    let x_b = "#pragma once\n\
+               namespace legacy {\n\
+               namespace sub {\n\
+               static union { int su; float sf; };\n\
+               }\n\
+               inline int moved_fn() { return 5; }\n\
+               }\n";
+    let m_b =
+        "#include \"x.h\"\nint use() { return $(legacy::sub::su) + $(legacy::moved_fn)(); }\n";
+    let r = run(
+        "wp232_v2_mixed_outer_stay_inner_union",
+        &[("x.h", x_b), ("m.cpp", m_b)],
+        &one("m.cpp"),
+        "stay legacy::sub::su\n",
+    );
+    assert!(r.stays("legacy::sub::su") && !r.stays("legacy::moved_fn()"), "{}", r.summary());
+
+    // 2c. `Mixed` outer with `Mixed` nested `namespace sub`: staying macro-written
+    //     `using namespace ::ext;` + `struct S` in a stayer run beside moving `struct M`
+    //     and moving plain `using namespace ::ext2;`.
+    let x_c = "#pragma once\n\
+               namespace ext { struct E { int e; }; }\n\
+               namespace ext2 { struct E2 { int e2; }; }\n\
+               namespace legacy {\n\
+               namespace sub {\n\
+               #define MS(n) using namespace ::ext; struct n { E x; }\n\
+               MS(S);\n\
+               using namespace ::ext2;\n\
+               struct M { E2 y; };\n\
+               }\n\
+               inline int moved_fn() { return 6; }\n\
+               }\n";
+    let m_c = "#include \"x.h\"\n\
+               int use() { return $(legacy::sub::S){{1}}.x.e + $(legacy::sub::M){{2}}.y.e2 \
+               + $(legacy::moved_fn)(); }\n";
+    let r = run(
+        "wp232_v2_mixed_outer_mixed_inner",
+        &[("x.h", x_c), ("m.cpp", m_c)],
+        &one("m.cpp"),
+        "stay legacy::sub::S\n",
+    );
+    assert!(
+        r.stays("legacy::sub::S") && !r.stays("legacy::sub::M") && !r.stays("legacy::moved_fn()"),
+        "{}",
+        r.summary()
+    );
+}
+
+/// WP-232 variant 3: anonymous union with members of class type (constructors & fields),
+/// both `static union { S s = S(3); int k; };` (user-defined constructor with member
+/// initializer in a `Mixed` block) and an unnamed-namespace `union { T s2 = T{}; int k2; };`
+/// (class with default member initializers & method in a staying `AllStayers` block).
+#[test]
+fn render_wp232_variant_anon_union_class_members() {
+    // 3a. `Mixed` block: `static union { S s = S(3); int k; };` stays while `moved_fn` moves.
+    let x_a = "#pragma once\n\
+               namespace legacy {\n\
+               struct S { int x; constexpr S(int v) : x(v) {} };\n\
+               static union { S s = S(3); int k; };\n\
+               inline int moved_fn() { return 9; }\n\
+               }\n";
+    let m_a = "#include \"x.h\"\n\
+               int use() { return $(legacy::s).x + $(legacy::k) + $(legacy::moved_fn)(); }\n";
+    let r = run(
+        "wp232_v3_anon_union_class_ctor",
+        &[("x.h", x_a), ("m.cpp", m_a)],
+        &one("m.cpp"),
+        "stay legacy::S\nstay legacy::s\n",
+    );
+    assert!(
+        r.stays("legacy::S") && r.stays("legacy::s") && !r.stays("legacy::moved_fn()"),
+        "{}",
+        r.summary()
+    );
+
+    // 3b. `AllStayers` block (via `IncludeSplit` with `stay legacy::T`) holding an
+    //     unnamed-namespace `union { T s2 = T{}; int k2; };` whose member `T` has default
+    //     member initializers & methods, beside a separate moving `namespace legacy` block.
+    let begin_h = "extern \"C++\" {\n";
+    let end_h = "}\n";
+    let x_b = "#pragma once\n\
+               namespace legacy {\n\
+               #include \"begin.h\"\n\
+               struct T { int a = 4; int b = 5; constexpr int sum() const { return a + b; } };\n\
+               namespace {\n\
+               union { T s2 = T{}; int k2; };\n\
+               }\n\
+               #include \"end.h\"\n\
+               }\n\
+               namespace legacy {\n\
+               inline int moved_fn() { return 10; }\n\
+               }\n";
+    let m_b = "#include \"x.h\"\n\
+               int use() { return legacy::s2.sum() + $(legacy::moved_fn)(); }\n";
+    let r = run(
+        "wp232_v3_anon_union_unnamed_ns_class",
+        &[("begin.h", begin_h), ("end.h", end_h), ("x.h", x_b), ("m.cpp", m_b)],
+        &one("m.cpp"),
+        "stay legacy::T\n",
+    );
+    assert!(r.stays("legacy::T") && !r.stays("legacy::moved_fn()"), "{}", r.summary());
+}
+
+/// WP-232 variant 4 (also kills mutant (b)): a staying block mixing a keyless
+/// `UnkeyedUnit` (lambda in requires-clause) with a keyed unnamed `using namespace ext;`
+/// and a named stayer `K`. The kept export MUST include `K` and the keyed using-directive
+/// while leaving the keyless unit OUT (never matching names or synthesising keys).
+#[test]
+fn render_wp232_variant_keyless_excluded_from_kept() {
+    let x = "#pragma once\n\
+             namespace ext { struct E { int e; }; }\n\
+             namespace legacy {\n\
+             using namespace ext;\n\
+             template <class T> requires ([] { return true; }()) int rf(T v) { return v; }\n\
+             struct K { E x; };\n\
+             }\n\
+             namespace legacy {\n\
+             inline int moved_fn() { return 11; }\n\
+             }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::K){{1}}.x.e + legacy::rf(2) + $(legacy::moved_fn)(); }\n";
+    let r = converge(
+        "wp232_v4_keyless_excluded",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::K\n",
+    );
+    // Verify clang-19 compiles pre and post cleanly.
+    let root = r.fx.tree.root();
+    let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
+    for (rel, pre, marks) in &r.fx.sources {
+        let post = render(&r, rel, pre, marks);
+        for (d, text) in [(&pre_dir, pre.as_str()), (&post_dir, post.as_str())] {
+            std::fs::create_dir_all(d.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(d.join(rel), text).unwrap();
+        }
+    }
+    if let Some(cc) = compiler() {
+        let (ok, diag) = clang(&cc, &pre_dir, "m.cpp", &[]);
+        assert!(ok, "pre compile failed:\n{diag}");
+        let (ok, diag) = clang(&cc, &post_dir, "m.cpp", &[]);
+        assert!(ok, "post compile failed:\n{diag}");
+    }
+    // Extract recorded 1 unkeyed (`rf`), 1 keyed unnamed (`using namespace ext;`), and `K`.
+    let mut unkeyed_names = Vec::new();
+    let mut unnamed_keys = BTreeSet::new();
+    for obs in &r.fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if let Some(pl) = blob.row(FACT_KIND_MEMBERS) {
+                for op in MembersFact::from_bytes(pl).unwrap().openings {
+                    for u in op.unkeyed {
+                        unkeyed_names.push(u.name);
+                    }
+                    for u in op.unnamed {
+                        unnamed_keys.insert(u.key);
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        unkeyed_names.iter().any(|n| n.contains("rf")),
+        "expected keyless `rf` in MembersFact.unkeyed, got {unkeyed_names:?}"
+    );
+    assert_eq!(unnamed_keys.len(), 1, "expected 1 keyed unnamed directive: {unnamed_keys:?}");
+    let key_k = r.fx.key("legacy::K");
+    let expected_kept: BTreeSet<Digest> =
+        std::iter::once(key_k).chain(unnamed_keys.iter().copied()).collect();
+    let actual_kept: BTreeSet<Digest> = r
+        .out
+        .stay_set
+        .kept
+        .iter()
+        .copied()
+        .chain(r.out.stay_set.local_kept.iter().map(|l| l.key))
+        .collect();
+    assert_eq!(
+        actual_kept, expected_kept,
+        "kept export must contain exactly K and the keyed using-directive (no keyless unit)"
+    );
 }

@@ -131,8 +131,21 @@ pub(super) fn collect(
                 || ast.partial_spec_info(d).is_some();
         let guide_template = deduction_guide_template(ast, d);
         let is_guide = guide_template.is_some();
-        let is_internal_unit =
-            is_internal_linkage(ast, e) && namespace_scope_unit(ast, keys, d) == e;
+        // WP-232: an internal-linkage namespace-scope anonymous union's `IndirectField`
+        // (e.g. `namespace { union { T s2; int k2; }; }`) is not listed in `made`/`fixed`
+        // (it is TU-local) and its `namespace_scope_unit` is the anonymous union record,
+        // not itself; record it in `local` with `is_unit = false, unit = Some(union_key)`
+        // just as `made` records external-linkage `static union` `IndirectField`s in
+        // `entities`, so SF-I2 keeps it whenever its union stays.
+        let is_ns_indirect_field = kind == DeclKind::IndirectField
+            && ast.decls.get(d).ctx().is_some_and(|c| {
+                matches!(
+                    ast.decls.get(c).kind(),
+                    DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export
+                )
+            });
+        let is_internal_unit = is_internal_linkage(ast, e)
+            && (namespace_scope_unit(ast, keys, d) == e || is_ns_indirect_field);
         // SF-D1 (WP-193 FR4): an owned namespace-scope unit the digest lists in neither
         // `made` nor `fixed` (a namespace alias, a using-declaration, a function of C
         // language linkage, whose keys no rule changes) can still be a mover a pin names:

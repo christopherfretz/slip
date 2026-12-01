@@ -427,7 +427,7 @@ KM1, ledger row 46):
 MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (open_offset, namespace_path, in_included_root, name)
                     outside:  list<digest>             strictly ascending; at least one of `openings` and `outside` non-empty
 NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non-empty, no NUL
-                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bits 3..7 zero (malformed otherwise)
+                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bit 3 `unnamed` present; bits 4..7 zero (malformed otherwise)
                     open_offset:       uv              file byte offset of opening start
                     body_lo:           uv              byte offset immediately after `{`
                     body_hi:           uv              byte offset of `}`
@@ -438,6 +438,7 @@ NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non
                     has_skipped_group: bool            true iff a skipped conditional group lies at member level
                     in_included_root:  bool            true iff the enclosing root opening under `from` is in an includer file
                     unkeyed:           list<UnkeyedUnit>     strictly ascending by (lo, hi, name, cause)
+                    unnamed:           list<MemberUnit>      iff flags bit 3: non-empty; strictly ascending by (lo, hi, key)
 
 MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= body_hi
 UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
@@ -462,6 +463,16 @@ file is not written. Each component of `a::b::c {` is its own opening, with
 its own name and the shared extent. Two inclusions that put the name at
 different places stay two entries; the fold refuses such a block (§4.4, the
 reading guard). A blob written before the field has bit 2 clear.
+
+`unnamed` (WP-232): keyed unnamed units of the opening that are never stayers by
+themselves (`09` M6) — namespace-scope `using namespace …;` (`Keys::content_key_id`)
+and the implicit unnamed `Var` object of an anonymous union (`static union { … };`
+or unnamed-namespace `union { … };`, via canonical `TypeView::Record` and
+`Keys::key_id`). Recorded separately from `members` so they do not alter block
+disposition or refusals; exported into `StaySetPart.kept` whenever the opening's
+root stays whole (`AllStayers`) or the unit's span lies in a `StayerRun` of a
+`Mixed` block. Never matches names; units with no key stay out. A blob written
+before the field has bit 3 clear.
 
 **Foreign openings (WP-175 fix round 6).** A namespace under `from` whose
 extent or body is not within one inclusion of one file (its two ends,
@@ -2018,6 +2029,14 @@ StayEntry   := key:     digest
 StayReason  := s1_dependency = 1 | s2_declared_only = 2 | s3_policy = 3
              | s4_adl = 4 | s5_collision = 5 | s6_pin = 6 | s7_primary = 7
 ```
+
+`StaySetPart.kept` (and `local_kept`) is the planner's single-source kept export
+feeding both `stayer` lines and `slip declare`'s cover (`spec/verify.md` §2.3).
+In addition to owned named stayers, WP-232 exports every keyed unnamed unit
+(`NamespaceOpening.unnamed`) whose text stays in place (`AllStayers` root block,
+including nested openings in its subtree, or inside a `StayerRun` of a `Mixed`
+block), recorded in `entries` with `S7Primary` when absent. Keyless units are
+never exported.
 
 ### 5.3 `ResidentsPart` (blob, format 1)
 

@@ -531,6 +531,8 @@ struct BlockAcc {
     barriers: BTreeSet<MemberBarrier>,
     /// FR10: units with no unit key written at member level, across observers.
     unkeyed: BTreeSet<UnkeyedUnit>,
+    /// WP-232: keyed unnamed/content-keyed units written at member level, across observers.
+    unnamed: BTreeSet<MemberUnit>,
     /// Some reading flags a skipped group at member level without its span (a
     /// `skipped_group` barrier), so no other reading can be shown to have read it.
     unspanned_skip: bool,
@@ -1153,6 +1155,7 @@ fn fold_from_summary(
                             members: BTreeSet::new(),
                             barriers: BTreeSet::new(),
                             unkeyed: BTreeSet::new(),
+                            unnamed: BTreeSet::new(),
                             unspanned_skip: false,
                             views: BTreeSet::new(),
                             bounds_conflict: false,
@@ -1178,6 +1181,7 @@ fn fold_from_summary(
                         acc.members.extend(op.members);
                         acc.barriers.extend(op.barriers);
                         acc.unkeyed.extend(op.unkeyed);
+                        acc.unnamed.extend(op.unnamed);
                         // WA2: retain `(namespace_path, in_included_root)` per view.
                         acc.views.insert((op.namespace_path, op.in_included_root));
                     }
@@ -1568,9 +1572,12 @@ fn fold_from_summary(
         })
     };
 
-    // Pass 5: build canonical parts and root.
-    let mut entries_vec: Vec<StayEntry> = Vec::with_capacity(stay_set.len());
-    let mut kept_vec: Vec<Digest> = Vec::new();
+    // Pass 5: validate stayers/movers and build canonical parts and root.
+    // `StaySetPart` is finalised after `file_parts` so its kept export (single source for
+    // `stayer` lines and `slip declare`'s cover; WP-232) also includes every keyed unnamed
+    // unit of a block or stayer run the image keeps in place.
+    let mut entries_map: BTreeMap<Digest, Vec<StayReason>> = BTreeMap::new();
+    let mut kept_set: BTreeSet<Digest> = BTreeSet::new();
     let mut local_kept_set: BTreeSet<LocalResident> = BTreeSet::new();
     for (key, reasons) in &stay_set {
         let reasons_list: Vec<StayReason> = reasons.iter().copied().collect();
@@ -1593,10 +1600,10 @@ fn fold_from_summary(
             if let Some((raw_key, file)) = local_pair {
                 local_kept_set.insert(LocalResident { key: *raw_key, file: file.clone() });
             } else {
-                kept_vec.push(*key);
+                kept_set.insert(*key);
             }
         }
-        entries_vec.push(StayEntry { key: *key, reasons: reasons_list });
+        entries_map.insert(*key, reasons_list);
     }
     // MF-F1 (FR6), the mirror of WA3: an owned mover that no `MembersFact` records as a
     // unit (in an opening or in `outside`) would be requalified at its uses with nothing
@@ -1617,11 +1624,6 @@ fn fold_from_summary(
             return Err(FoldError::MoverUnknown { key: scoped, name: Some(info.name.clone()) });
         }
     }
-    let stay_part = StaySetPart {
-        entries: entries_vec,
-        kept: kept_vec,
-        local_kept: local_kept_set.into_iter().collect(),
-    };
 
     let residents_part = ResidentsPart {
         existing: residents.keys().copied().collect(),
@@ -1634,9 +1636,6 @@ fn fold_from_summary(
     let pins_part = PinsPart { pins: pins_sorted };
 
     let mut parts_bytes: BTreeMap<Digest, Vec<u8>> = BTreeMap::new();
-    let stay_bytes = stay_part.to_bytes();
-    let stay_digest = content_digest(&stay_bytes);
-    parts_bytes.insert(stay_digest, stay_bytes);
 
     let res_bytes = residents_part.to_bytes();
     let res_digest = content_digest(&res_bytes);
@@ -1650,6 +1649,7 @@ fn fold_from_summary(
     // + pluggable extensions.
     let mut file_parts: BTreeMap<Vec<u8>, FileBasisPart> = BTreeMap::new();
     let mut file_refs: Vec<BasisFilePartRef> = Vec::new();
+    let mut block_kept: BTreeSet<Digest> = BTreeSet::new();
     let ctx = FoldContext {
         rule: &options.rule,
         policy: &options.policy,
@@ -2242,6 +2242,23 @@ fn fold_from_summary(
                 } else {
                     Vec::new()
                 };
+                // WP-232: export every keyed unnamed unit whose text stays in place — either
+                // the opening's root stays whole (`AllStayers`, covering nested openings in its
+                // subtree even with no named stayers) or the unit's span lies in a stayer run
+                // of this `Mixed` block.
+                if !acc.unnamed.is_empty() {
+                    if dispositions[root_of[i]] == BlockDisposition::AllStayers {
+                        for u in &acc.unnamed {
+                            block_kept.insert(u.key);
+                        }
+                    } else if disposition == BlockDisposition::Mixed {
+                        for u in &acc.unnamed {
+                            if runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi) {
+                                block_kept.insert(u.key);
+                            }
+                        }
+                    }
+                }
                 block_decisions.push(BlockDecision {
                     open_offset,
                     body_lo: acc.body_lo,
@@ -2286,6 +2303,23 @@ fn fold_from_summary(
             file_parts.insert(file.clone(), part);
         }
     }
+
+    // Finalise `StaySetPart` with block-kept unnamed units (WP-232: single source of the
+    // planner's kept export feeding `stayer` lines and `slip declare`'s cover).
+    for key in block_kept {
+        if !local_kept_set.iter().any(|lr| lr.key == key) {
+            entries_map.entry(key).or_insert_with(|| vec![StayReason::S7Primary]);
+            kept_set.insert(key);
+        }
+    }
+    let stay_part = StaySetPart {
+        entries: entries_map.into_iter().map(|(key, reasons)| StayEntry { key, reasons }).collect(),
+        kept: kept_set.into_iter().collect(),
+        local_kept: local_kept_set.into_iter().collect(),
+    };
+    let stay_bytes = stay_part.to_bytes();
+    let stay_digest = content_digest(&stay_bytes);
+    parts_bytes.insert(stay_digest, stay_bytes);
 
     // Root-level basis extensions (SF4).
     let mut root_ext_map: BTreeMap<u64, Vec<u8>> = BTreeMap::new();

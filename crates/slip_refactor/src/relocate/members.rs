@@ -12,9 +12,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData, TemplLinkKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::pp::{CondIx, CondOutcome, DefSource, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::readings::Readings;
@@ -91,6 +92,8 @@ struct OpeningState {
     elaborated: Vec<(u64, u64, Digest)>,
     /// FR10: units with no key written at member level (`NamespaceOpening::unkeyed`).
     unkeyed_set: BTreeSet<UnkeyedUnit>,
+    /// WP-232: keyed unnamed/content-keyed units at member spans (`NamespaceOpening::unnamed`).
+    unnamed_set: BTreeSet<MemberUnit>,
     /// FR10: `(lo, hi, unit entity)` of every unit with no key recorded here, for the
     /// keyed units tied to a keyless one (`FriendTies::by_keyless_unit`).
     keyless_ents: Vec<(u64, u64, DeclId)>,
@@ -331,6 +334,7 @@ pub(super) fn collect(
 
     // Pass 3a: collect direct member units (plus `#include`d units, W1, and whole-macro
     // nested openings, W2) from `ast.decls.members(d)`.
+    let anon_union_objects = build_anon_union_objects(ast, keys, ns_cache);
     let mut seen_3a_direct: HashSet<DeclId> = HashSet::new();
     for (cand_idx, cand) in candidates.iter().enumerate() {
         if !cand.under_from {
@@ -377,18 +381,24 @@ pub(super) fn collect(
                     {
                         let mut sub_keys = Vec::new();
                         let mut keyless = Vec::new();
+                        let mut sub_unnamed = Vec::new();
                         collect_subtree_units(
                             ast,
                             sm,
                             keys,
                             file_cache,
                             (ties, &cand.file_path),
+                            &anon_union_objects,
                             m,
                             &mut sub_keys,
                             &mut keyless,
+                            &mut sub_unnamed,
                         );
                         for key in sub_keys {
                             st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                        }
+                        for key in sub_unnamed {
+                            st.unnamed_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
                         }
                         for (ent, why) in keyless {
                             st.record_keyless(ast, (ilo, ihi), false, ent, why);
@@ -408,18 +418,24 @@ pub(super) fn collect(
                     st.member_spans.push((mlo, mhi));
                     let mut sub_keys = Vec::new();
                     let mut keyless = Vec::new();
+                    let mut sub_unnamed = Vec::new();
                     collect_subtree_units(
                         ast,
                         sm,
                         keys,
                         file_cache,
                         (ties, &cand.file_path),
+                        &anon_union_objects,
                         m,
                         &mut sub_keys,
                         &mut keyless,
+                        &mut sub_unnamed,
                     );
                     for key in sub_keys {
                         st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                    }
+                    for key in sub_unnamed {
+                        st.unnamed_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
                     }
                     let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
                     st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
@@ -460,15 +476,18 @@ pub(super) fn collect(
                 st.member_spans.push((mlo, mhi));
                 let mut sub_keys = Vec::new();
                 let mut keyless = Vec::new();
+                let mut sub_unnamed = Vec::new();
                 collect_subtree_units(
                     ast,
                     sm,
                     keys,
                     file_cache,
                     (ties, &cand.file_path),
+                    &anon_union_objects,
                     m,
                     &mut sub_keys,
                     &mut keyless,
+                    &mut sub_unnamed,
                 );
                 let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
                 st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
@@ -485,6 +504,9 @@ pub(super) fn collect(
                 }
                 for key in sub_keys {
                     st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                }
+                for key in sub_unnamed {
+                    st.unnamed_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
                 }
                 continue;
             }
@@ -507,10 +529,28 @@ pub(super) fn collect(
                         let using_key = match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                             Ok(key) => {
                                 st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                                for ukey in
+                                    anon_union_object_keys(keys, &anon_union_objects, unit_ent)
+                                {
+                                    st.unnamed_set.insert(MemberUnit {
+                                        lo: ilo,
+                                        hi: ihi,
+                                        key: ukey,
+                                    });
+                                }
                                 Some(key)
                             }
                             Err(why) => {
-                                st.record_keyless(ast, (ilo, ihi), false, unit_ent, why);
+                                st.record_keyless(ast, (ilo, ihi), false, unit_ent, why.clone());
+                                if why.is_none()
+                                    && let Some(ukey) = unnamed_content_key(ast, keys, unit_ent)
+                                {
+                                    st.unnamed_set.insert(MemberUnit {
+                                        lo: ilo,
+                                        hi: ihi,
+                                        key: ukey,
+                                    });
+                                }
                                 None
                             }
                         };
@@ -547,6 +587,9 @@ pub(super) fn collect(
                 let using_key = match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                     Ok(key) => {
                         st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                        for ukey in anon_union_object_keys(keys, &anon_union_objects, unit_ent) {
+                            st.unnamed_set.insert(MemberUnit { lo: mlo, hi: mhi, key: ukey });
+                        }
                         // WP-192 review C1: a redeclaration too (`friend struct MB;` in
                         // `A`, then `struct MB` in a parameter in `A`'s text): the row is
                         // the unit's own declaration whichever declaration came first.
@@ -566,7 +609,12 @@ pub(super) fn collect(
                         Some(key)
                     }
                     Err(why) => {
-                        st.record_keyless(ast, (mlo, mhi), is_macro, unit_ent, why);
+                        st.record_keyless(ast, (mlo, mhi), is_macro, unit_ent, why.clone());
+                        if why.is_none()
+                            && let Some(ukey) = unnamed_content_key(ast, keys, unit_ent)
+                        {
+                            st.unnamed_set.insert(MemberUnit { lo: mlo, hi: mhi, key: ukey });
+                        }
                         None
                     }
                 };
@@ -667,10 +715,26 @@ pub(super) fn collect(
                         let using_key = match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                             Ok(key) => {
                                 states[ci].members_set.insert(MemberUnit { lo, hi, key });
+                                for ukey in
+                                    anon_union_object_keys(keys, &anon_union_objects, unit_ent)
+                                {
+                                    states[ci].unnamed_set.insert(MemberUnit { lo, hi, key: ukey });
+                                }
                                 Some(key)
                             }
                             Err(why) => {
-                                states[ci].record_keyless(ast, (lo, hi), false, unit_ent, why);
+                                states[ci].record_keyless(
+                                    ast,
+                                    (lo, hi),
+                                    false,
+                                    unit_ent,
+                                    why.clone(),
+                                );
+                                if why.is_none()
+                                    && let Some(ukey) = unnamed_content_key(ast, keys, unit_ent)
+                                {
+                                    states[ci].unnamed_set.insert(MemberUnit { lo, hi, key: ukey });
+                                }
                                 None
                             }
                         };
@@ -800,6 +864,10 @@ pub(super) fn collect(
                     match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                         Ok(key) => {
                             st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                            for ukey in anon_union_object_keys(keys, &anon_union_objects, unit_ent)
+                            {
+                                st.unnamed_set.insert(MemberUnit { lo: mlo, hi: mhi, key: ukey });
+                            }
                             if is_macro {
                                 st.barriers_set.insert(MemberBarrier {
                                     lo: mlo,
@@ -808,7 +876,15 @@ pub(super) fn collect(
                                 });
                             }
                         }
-                        Err(why) => st.record_keyless(ast, (mlo, mhi), is_macro, unit_ent, why),
+                        Err(why) => {
+                            st.record_keyless(ast, (mlo, mhi), is_macro, unit_ent, why.clone());
+                            if why.is_none()
+                                && mlo < mhi
+                                && let Some(ukey) = unnamed_content_key(ast, keys, unit_ent)
+                            {
+                                st.unnamed_set.insert(MemberUnit { lo: mlo, hi: mhi, key: ukey });
+                            }
+                        }
                     }
                 }
             }
@@ -936,6 +1012,7 @@ pub(super) fn collect(
                 has_skipped_group: false,
                 in_included_root: cand.in_included_root,
                 unkeyed: Vec::new(),
+                unnamed: Vec::new(),
             });
             continue;
         }
@@ -1121,6 +1198,7 @@ pub(super) fn collect(
                     has_skipped_group,
                     in_included_root: cand.in_included_root,
                     unkeyed: st.unkeyed_set.into_iter().collect(),
+                    unnamed: st.unnamed_set.into_iter().collect(),
                 });
             }
             std::collections::btree_map::Entry::Occupied(mut o) => {
@@ -1134,6 +1212,9 @@ pub(super) fn collect(
                 let unkeyed: BTreeSet<UnkeyedUnit> =
                     std::mem::take(&mut op.unkeyed).into_iter().chain(st.unkeyed_set).collect();
                 op.unkeyed = unkeyed.into_iter().collect();
+                let unnamed: BTreeSet<MemberUnit> =
+                    std::mem::take(&mut op.unnamed).into_iter().chain(st.unnamed_set).collect();
+                op.unnamed = unnamed.into_iter().collect();
                 op.has_skipped_group |= has_skipped_group;
                 op.owned_macro &= cand.owned_macro;
             }
@@ -1920,6 +2001,13 @@ fn merge_macro_shared_spans(st: &mut OpeningState) {
             UnkeyedUnit { lo, hi, ..u }
         })
         .collect();
+    st.unnamed_set = std::mem::take(&mut st.unnamed_set)
+        .into_iter()
+        .map(|u| {
+            let (lo, hi) = at(u.lo, u.hi);
+            MemberUnit { lo, hi, key: u.key }
+        })
+        .collect();
     for s in &mut st.member_spans {
         *s = at(s.0, s.1);
     }
@@ -2181,19 +2269,85 @@ fn include_span_in_file(
     None
 }
 
+/// WP-232: indexes each namespace-scope anonymous union `CXXRecord` under `--from` to the
+/// implicit unnamed `Var` object(s) Kiln creates for `static union { … };` (or `union { … };`
+/// in an unnamed namespace). Keys are never matched by name: the link is strictly the `Var`'s
+/// canonical `TypeView::Record(r)` pointing to the unnamed `CXXRecord`.
+fn build_anon_union_objects(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+) -> HashMap<DeclId, Vec<DeclId>> {
+    let mut map: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
+    for v in ast.decls.ids() {
+        let node = ast.decls.get(v);
+        if node.kind() != DeclKind::Var
+            || node.has(DeclFlags::INVALID)
+            || !node.name().is_empty()
+            || !ns_cache.under_from(ast, v)
+        {
+            continue;
+        }
+        let ent = keys.entity(v);
+        if ent != v || namespace_scope_unit(ast, keys, v) != ent {
+            continue;
+        }
+        let Some(ty) = node.ty() else { continue };
+        let TypeView::Record(rec) = ast.types.view(ast.types.canonical(ty).ty()) else {
+            continue;
+        };
+        let rec_ent = keys.entity(rec);
+        if ast.decls.get(rec_ent).name().is_empty() {
+            map.entry(rec_ent).or_default().push(ent);
+        }
+    }
+    map
+}
+
+/// WP-232: raw pre-image `KeyId`s of any anonymous-union unnamed `Var` object(s) written by
+/// `unit_ent`. Keyless objects (`NoKey::Indeterminate` / `NotAUnit`) stay out.
+fn anon_union_object_keys(
+    keys: &mut Keys<'_>,
+    anon_union_objects: &HashMap<DeclId, Vec<DeclId>>,
+    unit_ent: DeclId,
+) -> Vec<Digest> {
+    let Some(objs) = anon_union_objects.get(&unit_ent) else {
+        return Vec::new();
+    };
+    objs.iter().filter_map(|&obj| keys.key_id(obj).ok()).collect()
+}
+
+/// WP-232: raw pre-image `KeyId` of a namespace-scope content-keyed unit whose bytes stay
+/// unchanged when its block or stayer run stays (`UsingDirective`, `StaticAssert`,
+/// `FileScopeAsm`, `ConstevalBlock`). `UsingEnum` is intentionally omitted here (out of scope
+/// per WP-232: its using-shadows require the policy binder). Returns `None` if keyless /
+/// indeterminate (`Keys::content_key_id`), never matching names.
+fn unnamed_content_key(ast: &Ast, keys: &mut Keys<'_>, unit_ent: DeclId) -> Option<Digest> {
+    match ast.decls.get(unit_ent).kind() {
+        DeclKind::UsingDirective
+        | DeclKind::StaticAssert
+        | DeclKind::FileScopeAsm
+        | DeclKind::ConstevalBlock => keys.content_key_id(unit_ent).ok(),
+        _ => None,
+    }
+}
+
 /// Recursively collects the namespace-scope unit keys of all declarations inside
 /// namespace (or transparent linkage-spec) `container` (W1 & W2 & MF-B), and (FR10) the
-/// units with no key there, with why ([`unit_key_why`]), into `keyless`.
-#[allow(clippy::too_many_arguments, reason = "the extract's caches, the ties, and two outputs")]
+/// units with no key there, with why ([`unit_key_why`]), into `keyless`, plus (WP-232) any
+/// keyed unnamed/content-keyed units into `unnamed`.
+#[allow(clippy::too_many_arguments, reason = "the extract's caches, the ties, and three outputs")]
 fn collect_subtree_units(
     ast: &Ast,
     sm: &SourceManager,
     keys: &mut Keys<'_>,
     file_cache: &mut FileCache<'_>,
     (ties, path): (&mut FriendTies, &[u8]),
+    anon_union_objects: &HashMap<DeclId, Vec<DeclId>>,
     container: DeclId,
     out: &mut Vec<Digest>,
     keyless: &mut Vec<(DeclId, Option<String>)>,
+    unnamed: &mut Vec<Digest>,
 ) {
     let mut stack = vec![container];
     while let Some(cur) = stack.pop() {
@@ -2210,9 +2364,19 @@ fn collect_subtree_units(
                     let using_key = match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                         Ok(key) => {
                             out.push(key);
+                            unnamed.extend(anon_union_object_keys(
+                                keys,
+                                anon_union_objects,
+                                unit_ent,
+                            ));
                             Some(key)
                         }
                         Err(why) => {
+                            if why.is_none()
+                                && let Some(ukey) = unnamed_content_key(ast, keys, unit_ent)
+                            {
+                                unnamed.push(ukey);
+                            }
                             keyless.push((unit_ent, why));
                             None
                         }
