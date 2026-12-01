@@ -815,8 +815,7 @@ the digest's tests (§13 item 9).
 `operands/unclaimed-name`; `kiln/friend-form-not-carried` (a friend
 read from a module image); `kiln/bit-int-width` (a pattern's
 `_BitInt(e)`, whose width Kiln keeps as a profile);
-`kiln/coawait-no-oper-set` (a pattern's `co_await` or `co_yield` with
-no `operator co_await` set, §8.1); `kiln/fold-arrow-star-no-oper-set`
+`kiln/fold-arrow-star-no-oper-set`
 (a pattern's fold over `->*` with no `operator->*` set, §8.1);
 `operands/splice`;
 `operands/dependent-body`; `operands/limit`; `operands/unwalked-local`
@@ -1944,29 +1943,17 @@ no `RelaxedUnit` is emitted.
   `constraint_spine`) were retired at that pin (`docs/wp/WP-189.md`, "Retired
   at pin fba458ceb"): a candidate with no `PatternNode::Oper` is refused
   (`not_admitted`).
-  - **Except `co_await` and `co_yield` (PR #61 fix round 2, WC1).** Kiln's
-    gate asks whether the written operand can overload, but the argument
-    of `operator co_await` is `promise.await_transform(e)` or
-    `promise.yield_value(e)` (`[expr.await]/3.2-3.3`), which can be a
-    class whatever `e` is: Kiln at `fba458ceb` drops a set that decides
-    the instantiation, and its instantiation then looks the operator up
-    at the point of instantiation. So a pattern's `DependentCoawaitExpr`,
-    and a pattern's `CoyieldExpr` (Kiln's form holding the operand alone),
-    with no `oper_lookups` entry is **indeterminate**,
-    `kiln/coawait-no-oper-set`, never equal in the strict digest. This is
-    a workaround while Kiln is frozen (`docs/requests/kiln-workarounds.md`
-    row 1). At the pin `76435783a` (WP-218) Kiln WP-3805 (`cf98a67d5`)
-    records the definition-context set for such a `co_await` and
-    `co_yield`, so the gate no longer fires there and such pairs differ
-    (`Changed`) through their sets (`tests/gpat.rs`
-    `wc1_coawait_and_coyield_have_a_set_and_change`); the gate stays,
-    fail-closed, until a package deletes it.
-    The cost at `fba458ceb`: a coroutine template whose `co_await` or
-    `co_yield` operand cannot overload (a pointer, a scalar) never
-    verified, even between identical trees. LLVM 19.1.7's
-    `llvm/lib/Support` and the libc++ headers have no `co_await` or
-    `co_yield` (`llvm/lib` and `llvm/include` name them only in comments
-    and in the demangler's strings), so the corpus does not pay it.
+  - **`co_await` and `co_yield` (PR #61 fix round 2, WC1; gate removed by
+    WP-218 fix round 1).** The argument of `operator co_await` is
+    `promise.await_transform(e)` or `promise.yield_value(e)`
+    (`[expr.await]/3.2-3.3`), a class whatever `e` is. Kiln at
+    `fba458ceb` dropped the set when the written operand could not
+    overload, and Slip made such a pattern indeterminate
+    (`kiln/coawait-no-oper-set`, ledger row 1). Since Kiln WP-3805 (the pin
+    `76435783a`) the set is recorded for every pattern `co_await` and
+    `co_yield`, so they are read like any other set
+    (`tests/gpat.rs` `wc1_coawait_and_coyield_have_a_set_and_change`,
+    `equal/_/wp218-row1-coawait-shapes`), and the cause is gone.
   - **Except a fold over `->*` (PR #61 fix round 3, WD1).** Kiln's gate
     asks whether a fold's written operands (the pattern, the init) can
     overload, but a fold's later `->*` takes an intermediate result as an
@@ -2936,12 +2923,21 @@ closes and keeps `scheme = 3`
 - **K6 and K-e1 retired (Kiln WP-3794):** `explicit(bool)` rows of
   synthesized guides and explicit specialisations are recorded and the
   explicit-specifier evaluated, so `walk::refuse_k6_tu`, `holds_k6` and the
-  slip_kiln site lists are gone; the 18 `k6-tu-*` pairs differ as clang
-  reads them (each checked with clang 19), and a specialisation of a guide
+  slip_kiln site lists are gone; the `k6-tu-*` pairs differ as clang
+  reads them, except `k6-tu-static-member-template`, whose side A clang
+  19 reads otherwise (Kiln types a reference to a variable template
+  specialization with the bare CTAD placeholder; ledger row 93, and the
+  TU refused for it, `kiln/var-template-ctad-undeduced`, WP-218 fix round
+  1), and a specialisation of a guide
   Kiln synthesized, a unit no `Ref` names, is `<order>`'s (§2.4, "A
   specialisation's own rows"). K-f1 (an in-class explicit specialisation,
-  CWG727) is fixed by the same Kiln change, so ledger row 4 is retired
-  (`slip_kiln --test written_operators wp218_kf1_*`).
+  CWG727) is fixed by the same Kiln change in a non-template class and in
+  the out-of-class `template <> template <>` form (`slip_kiln --test
+  written_operators wp218_kf1_*`), so ledger row 4 is retired; **in a
+  class template it is not** (WP-218 review WA-1): the specialisation is a
+  plain constructor with no explicit-specifier, a wrong answer no Kiln
+  record lets Slip refuse (ledger row 92; pending pairs
+  `differ/_/kf1-class-template-cwg727` and `-nondep`).
 - **K9 retired (Kiln WP-3800):** deduction from an address-space lvalue
   drops the address space, so `walk::refuse_k9_tu` and
   `arena_holds_addr_space` are gone and the K9-moved fixtures are restored
@@ -2968,24 +2964,31 @@ closes and keeps `scheme = 3`
 - **Operators (Kiln WP-3789, WP-3790, WP-3791, WP-3805):** the ADL sets of
   operator rows are of the unconverted operands, member-operator and
   `co_await` rows carry theirs, and a pattern's `co_await` / `co_yield` of
-  a non-overloadable operand has its definition-context set (ledger row 1:
-  the gate stays fail-closed, §8.1). The `->*` fold's set is still dropped
+  a non-overloadable operand has its definition-context set (ledger row 1
+  and its gate removed by WP-218 fix round 1, §8.1). The `->*` fold's set is still dropped
   (Kiln WP-3842, ledger row 2). In `slip_kiln`'s operator walk the sets of
   WP-191 K1, K2 and K3 are now `Known` where the walk agrees, a
   specialisation's `explicit(expr)` rows (K5) are reported
   `operator/unwalked-spec-row` (the walk has no instantiated specifier to
-  check them against), and `operator/explicit-spec-no-row` is left to the
-  operators Kiln still gives no row: **new gap, ledger row 91**, a
+  check them against); `operator/explicit-spec-no-row` is gone (WP-218
+  fix round 1: it fired for no shape). **New gap, ledger row 91**: a
   condition made non-dependent while Kiln synthesizes an alias template's
   guide has no row at all, so the walk has no entry (fails open; the walk is
-  unconsumed outside `slip_kiln`).
+  unconsumed outside `slip_kiln`). In the digest the shape is
+  indeterminate only through the unrelated `kiln/template-head-spec-rows`
+  on the alias guide's operands (WP-218 review SF-2,
+  `indeterminate/_/wp218-r91-alias`): retiring that cause opens row 91.
 - **Non-type parameters (Kiln WP-3799):** a parameter's top-level cv is
   dropped (`[temp.param]/6`) with the sugar of a `const` type, so
   `decltype(K)` of a `constexpr` K writes K as a site-9 entry, not a site-1
   operand (`operands/_/wp218-nttp-decltype-const-site9`).
 - **Known Kiln-vs-clang divergences at `76435783a`:** ledger row 90 above
-  (fails closed); the `->*` fold (WP-3842, fails closed); and items 1, 2
-  and 4 of the `fba458ceb` list. Ledger row 91 is a gap in Kiln's record,
+  (fails closed); the `->*` fold (WP-3842, fails closed); K-f1 in a class
+  template (ledger row 92, a wrong answer no record lets Slip refuse;
+  WP-218 fix round 1); a reference to a variable template specialization
+  typed with the bare CTAD placeholder (ledger row 93: the TU is
+  indeterminate, `kiln/var-template-ctad-undeduced`, `walk.rs`
+  `refuse_var_ctad_tu`); and items 1, 2 and 4 of the `fba458ceb` list. Ledger row 91 is a gap in Kiln's record,
   not a divergence.
 
 WP-214 reads `TemplateTables` `pattern_mem_inits` (Kiln WP-3026,

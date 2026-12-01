@@ -5692,6 +5692,48 @@ template void g1<int>(int) noexcept(sizeof(make(x)) >= 1);\n";
         }
     }
 
+    // WP-218 fix round 1 (review SF-3; kills MF2-nosite9, MF2-site9-anyunit
+    // and Y1-site9-anyunit-at-loc by a lib test, where before only
+    // `reach_gate_all_pairs` caught them, as a move between two accounted
+    // classes): in an alias template's synthesized deduction guide
+    // (`differ/_/k6-tu-alias-mig-fn`) the lookup of `tweak` in the
+    // `explicit` of the guide it is made from (18:29) is an unowned orphan
+    // with an unowned replacement after it (the site-9 arm's precondition
+    // holds), and the site-9 entries at its location are written into the
+    // synthesized guide's units, not the owner's chain. The arm must refuse
+    // it (without the proof, with any unit's entry, or with any entry at
+    // the location it would accept it), and the node is accounted as the
+    // pattern's copy at the same location.
+    #[test]
+    fn wp218_fr1_site9_proof_is_the_owners_entry_in_alias_guides() {
+        let body = "constexpr bool tweak(...) { return false; }\n\
+namespace old { template <class T> constexpr bool tweak(const T&) { return true; } }\n\
+#ifndef B\nnamespace old { struct X {}; }\n#else\nnamespace nu { struct X {}; }\n#endif\n\
+template <class T> struct G { G(T); template <class U> G(U, int = 0); };\n\
+template <class U> explicit(tweak(U{})) G(U) -> G<long>;\n\
+template <class T> using GA = G<T>;\n\
+#ifndef B\nGA v1 = old::X{};\n#else\nGA v1 = nu::X{};\n#endif\n";
+        for side in ["\n", "#define B 1\n"] {
+            // Line 18 as in the pair's `t.cpp`.
+            let src = format!("{side}{}{body}", "\n".repeat(8));
+            parse_and_tables(&src, |input| {
+                let ules = sema_resolved_ules(input, None);
+                let at: Vec<_> = ules.iter().filter(|(l, _, _)| l == "18:29").collect();
+                assert!(!at.is_empty(), "{ules:?}");
+                assert!(at.iter().all(|(_, p1, _)| *p1), "site-9 precondition: {ules:?}");
+                assert!(at.iter().all(|(_, _, s)| !s), "no site-9 proof in the owner: {ules:?}");
+                let classes = classes_at(input, "18:29");
+                assert!(
+                    !classes.is_empty()
+                        && classes.iter().all(
+                            |&c| c == (Class::InstantiationCopy, Construct::PatternCopySameLoc)
+                        ),
+                    "{classes:?}"
+                );
+            });
+        }
+    }
+
     // Re-check e SF1 (kills E2, the site-9 record kept for unqualified names
     // only; probes q2/bitint_* and q2/ei_noexcept_*): the site-9 record is the
     // written name's location even when the name is qualified, so the orphan
@@ -5820,5 +5862,84 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                 assert!(UnitLocator::build(w, &written).broken, "skipped: broken: {all:?}");
             });
         });
+    }
+
+    /// Ledger row 93 (WP-218 fix round 1, SF-1): the row's gate trips on
+    /// Kiln's undeduced placeholder type for a reference to a variable
+    /// template specialization (namespace scope and static member), and on
+    /// none of the controls a correct record gives (a deduced CTAD variable,
+    /// a template's dependent one, a CTAD expression).
+    #[test]
+    fn wp218_fr1_row93_var_template_ctad_gate() {
+        let head = "template <class T> struct H2 { H2(T) {} };\n";
+        let gate = |body: &str| {
+            parse_and_tables(&format!("{head}{body}"), |input| {
+                crate::walk::var_ctad_undeduced(input.ast)
+            })
+        };
+        assert!(gate("template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n"));
+        assert!(gate(
+            "struct SM { template <class T> static inline H2 vt2 = T{}; };\n\
+             auto *use = &SM::vt2<int>;\n"
+        ));
+        assert!(!gate("H2 x = 1;\nauto *p = &x;\nauto y = H2(2);\n"));
+        assert!(!gate(
+            "template <class T> void f(T t) { H2 h = t; auto *p = &h; (void)H2(t); }\n\
+             void g() { f(1); }\n"
+        ));
+        assert!(!gate("template <class T> inline H2 vt2 = T{};\n"));
+    }
+
+    /// Ledger row 92 (WP-218 fix round 1, WA-1; Kiln K-f1 in a class
+    /// template, requested 2026-11-30): pins Kiln's record at the pin. The
+    /// in-class (CWG727) explicit specialization of a constructor template
+    /// has an `ExplicitSpecialization` record in a non-template class (Q6)
+    /// and in the out-of-class `template <> template <>` form (Q7), and
+    /// none in a class template (Q1, Q3, Q4 of
+    /// `.build/review-218/clang/kf1v.cpp`): there it is a plain constructor,
+    /// so nothing in the records tells the shape and no guard can classify
+    /// it. When Kiln records it, this test fails: then drop `# pending`
+    /// from `differ/_/kf1-class-template-cwg727` and `-nondep`.
+    #[test]
+    fn wp218_fr1_row92_cwg727_class_template_has_no_spec_record() {
+        use slip_kiln::kiln::ast::decl::DeclKind;
+        use slip_kiln::kiln::ast::templates::SpecKind;
+        let explicit_spec_ctors = |src: &str| {
+            parse_and_tables(src, |input| {
+                let ast = input.ast;
+                ast.decls
+                    .ids()
+                    .filter(|&d| ast.decls.get(d).kind() == DeclKind::CXXConstructor)
+                    .filter(|&d| {
+                        matches!(ast.spec_info(d), Some((_, i)) if i.kind == SpecKind::ExplicitSpecialization)
+                    })
+                    .count()
+            })
+        };
+        let q6 = "struct S { template <class U> explicit(sizeof(U) > 1) S(U) {} template <> S(short) {} };\n";
+        let q7 = "template <class T> struct W4 { template <class U> explicit(sizeof(U) > 1) W4(U) {} };\n\
+                  template <> template <> W4<int>::W4(short) {}\n";
+        assert!(explicit_spec_ctors(q6) >= 1, "Q6");
+        assert!(explicit_spec_ctors(q7) >= 1, "Q7");
+        for (name, src) in [
+            (
+                "Q1",
+                "template <class T> struct W { template <class U> explicit(sizeof(U) > 1) W(U) {} template <> W(short) {} };\nW<int> w(short(1));\n",
+            ),
+            (
+                "Q3",
+                "template <class T> struct W2 { template <class U> explicit W2(U) {} template <> W2(short) {} };\nW2<int> w(short(1));\n",
+            ),
+            (
+                "Q4",
+                "template <class T> struct W3 { template <class U> explicit(sizeof(U) > sizeof(T)) W3(U) {} template <> W3(long) {} };\nW3<int> w(1L);\n",
+            ),
+        ] {
+            assert_eq!(
+                explicit_spec_ctors(src),
+                0,
+                "{name}: Kiln now records the specialization (ledger row 92)"
+            );
+        }
     }
 }

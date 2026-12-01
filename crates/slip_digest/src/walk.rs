@@ -1400,6 +1400,61 @@ pub(crate) fn run_with_reach<R>(
 /// (`demand::unheld`; `spec/digest.md` §2.2).
 pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
 
+/// The cause of every unit of a translation unit where Kiln typed an
+/// expression with an undeduced class template argument deduction
+/// placeholder (ledger row 93; WP-218 fix round 1, SF-1).
+pub(crate) const VAR_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/var-template-ctad-undeduced");
+
+/// Fails the whole translation unit closed for ledger row 93 (WP-218 fix
+/// round 1, SF-1; Kiln request of 2026-11-30): when Kiln gives an
+/// expression a type that is, through its sugar, a class template argument
+/// deduction placeholder with nothing deduced (`deduced` is `None`; a
+/// dependent one is `QualType::DEPENDENT`), every unit written is
+/// indeterminate under [`VAR_CTAD_UNDEDUCED`]. The known shape is a use of
+/// a variable template specialization whose declared type is a placeholder
+/// (`template <class T> inline H2 vt2 = T{}; auto *use = &vt2<int>;`, a
+/// namespace-scope or a static data member template): Kiln deduces the
+/// specialization's own type (`H2<int>`) but types the reference to it with
+/// the bare placeholder, where clang has `H2<int>`. So `use` has the same
+/// type on both sides of a pair where clang's differs
+/// (`indeterminate/_/k6-tu-var-template-ctad-undeduced`), and a use that
+/// needs the type complete errors. Which units read the type is not in
+/// Kiln's records (a type, a constant, an overload choice made from it), so
+/// the refusal is by translation unit. This classifies Kiln's records only
+/// (an expression's type, its sugar, `deduced`); C++ never gives an
+/// expression an undeduced placeholder type, so a correct Kiln trips
+/// nothing. Until Kiln types the reference (then the row goes).
+fn refuse_var_ctad_tu(w: &Walk<'_>, written: &mut [Written]) {
+    if !var_ctad_undeduced(w.ast) {
+        return;
+    }
+    for u in written.iter_mut() {
+        u.set_cause(Some(crate::units::merge(u.cause(), VAR_CTAD_UNDEDUCED)));
+    }
+}
+
+/// Whether Kiln typed an expression with an undeduced class template
+/// argument deduction placeholder (ledger row 93; [`refuse_var_ctad_tu`]).
+pub(crate) fn var_ctad_undeduced(ast: &Ast) -> bool {
+    use slip_kiln::kiln::ast::ExprId;
+    use slip_kiln::kiln::ast::types::TypeView;
+    (1..=ast.exprs.len()).filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?)).any(|e| {
+        let mut t = ast.exprs.get(e).ty();
+        for _ in 0..16 {
+            match ast.types.view(t.ty()) {
+                TypeView::Elaborated { named, .. } => t = named,
+                TypeView::Paren(inner) => t = inner,
+                TypeView::Attributed { modified, .. } => t = modified,
+                TypeView::DeducedTemplateSpecialization { deduced, .. } => {
+                    return deduced.is_none();
+                }
+                _ => return false,
+            }
+        }
+        false
+    })
+}
+
 /// One thing a unit's stream holds (`Walk::hold_pending`).
 pub(crate) enum Hold {
     Body(slip_kiln::kiln::ast::StmtId),
@@ -1568,6 +1623,7 @@ fn run_decided<R>(
     #[cfg(test)]
     late_tests::late(&w);
     crate::units::view_units(&mut w, &mut written);
+    refuse_var_ctad_tu(&w, &mut written);
     if let Some(r) = w.reach.as_mut() {
         r.seal();
     }

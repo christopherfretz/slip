@@ -4110,10 +4110,10 @@ Rules the rows refer to:
 | `CoawaitExpr.aux-implicit` | flag | in | bit | bit 0 |
 | `CoawaitExpr.aux-suspend` | flag | in | enum SuspendKind | bits 1-2 |
 | `CoawaitExpr.a` | child | in | child* | elements two to five of the list (`CoawaitParts`): the first, the operand as written, is a node of `common`; the sixth, the placeholder for the awaiter, is reached from the calls |
-| `DependentCoawaitExpr.a` | child | in | child | with no `oper_lookups` entry the expression is indeterminate, `kiln/coawait-no-oper-set` (`digest.md` §8.1, WC1) |
+| `DependentCoawaitExpr.a` | child | in | child | its `oper_lookups` set is read as any other (`digest.md` §8.1, WC1) |
 | `CoyieldExpr.aux-implicit` | flag | in | bit | bit 0 |
 | `CoyieldExpr.aux-suspend` | flag | in | enum SuspendKind | bits 1-2 |
-| `CoyieldExpr.a` | child | in | child* | as `CoawaitExpr.a`; in a template pattern the operand alone, and then with no `oper_lookups` entry the expression is indeterminate, `kiln/coawait-no-oper-set` (`digest.md` §8.1, WC1) |
+| `CoyieldExpr.a` | child | in | child* | as `CoawaitExpr.a`; in a template pattern the operand alone (`digest.md` §8.1, WC1) |
 | `ConstantExpr.aux-elided` | flag | in | bit | bit 0 |
 | `ConstantExpr.aux-value-hidden` | flag | in | bit | bit 1 |
 | `ConstantExpr.a` | child | in | child |  |

@@ -135,20 +135,6 @@ pub const CAUSE_UNWALKED_DEPENDENT_ROW: &str = "operator/unwalked-dependent-row"
 /// non-dependent `_BitInt(e)`, which no AST node keeps.
 pub const CAUSE_UNWALKED_MAIN_ROW: &str = "operator/unwalked-main-row";
 
-/// Cause reported on [`OperatorCallee::Unknown`] for a function
-/// specialization (a constructor template's or a deduction guide's) whose
-/// pattern's `explicit(bool)` holds dependent operators for which Kiln
-/// records no `SpecRef` row on the specialization, so the operators that
-/// decided the specialization's explicitness are unaccounted for (WP-191
-/// fix round 3 MF-2, fail-closed). One entry per such operator, keyed on
-/// the specialization. Until the pin `76435783a` that was every such
-/// operator whose condition depends on the function template's own
-/// parameters (Kiln K5); Kiln WP-3794 records those rows, and an operator
-/// with a row is reported by the unmatched pass instead
-/// ([`CAUSE_UNWALKED_SPEC_ROW`]: the specialization has no instantiated
-/// explicit-specifier for the walk to check the row against; WP-218).
-pub const CAUSE_EXPLICIT_SPEC_NO_ROW: &str = "operator/explicit-spec-no-row";
-
 /// All `WrittenRef::flags` bits mapped by Slip at this Kiln pin.
 const KNOWN_REF_FLAGS: u8 = REF_DEPENDENT
     | REF_UNRESOLVED
@@ -388,11 +374,6 @@ enum WorkItem {
     Decl(DeclId),
     Stmt(StmtId),
     Expr(ExprId),
-    /// Phase 1 brackets around a pattern's `explicit(bool)` expression
-    /// (WP-191 fix round 3 MF-2): the entries pushed between them are the
-    /// operators written in it.
-    ExplicitBegin(ExprId),
-    ExplicitEnd(ExprId),
 }
 
 struct OpWalker<'a, 'u> {
@@ -463,13 +444,6 @@ struct OpWalker<'a, 'u> {
     /// name): the `->` token of Kiln's `PatternNode::Oper` entry (WP-191
     /// fix round 2 MF-C and N-2).
     arrow_tokens: HashMap<Loc, Loc>,
-    /// Phase 1 `explicit(bool)` expressions being walked, with the
-    /// `out` length at their start (WP-191 fix round 3 MF-2).
-    explicit_open: Vec<(ExprId, usize)>,
-    /// The Phase 1 `Dependent` operator entries written in each pattern's
-    /// `explicit(bool)` expression, by that expression (WP-191 fix round 3
-    /// MF-2): `(kind, expr_range, op_range)`.
-    explicit_dependent: HashMap<ExprId, Vec<(OperatorKind, Span, Span)>>,
     /// `(spec, op_loc)` keys already emitted as unplaceable during Phase 2.
     matched_spec_unplaceable: HashSet<(DeclId, Loc)>,
     /// Operator kind recorded for each pattern token start in Phase 1 (used
@@ -719,8 +693,6 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             main_visited: HashSet::new(),
             fold_ellipses: HashMap::new(),
             arrow_tokens: HashMap::new(),
-            explicit_open: Vec::new(),
-            explicit_dependent: HashMap::new(),
             pattern_kinds: HashMap::new(),
             phase1_no_row_builtins: HashSet::new(),
             current_spec: None,
@@ -907,10 +879,6 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 WorkItem::Decl(d) => self.visit_decl(d),
                 WorkItem::Stmt(s) => self.visit_stmt(s),
                 WorkItem::Expr(e) => self.visit_expr(e),
-                WorkItem::ExplicitBegin(x) => {
-                    self.explicit_open.push((x, self.out.len()));
-                }
-                WorkItem::ExplicitEnd(x) => self.close_explicit(x),
             }
         }
     }
@@ -1034,20 +1002,21 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     /// `ctor_inits`, Kiln `PatternMemInits`). The explicit-specifier is
     /// walked in Phase 1 only: an instantiated constructor's
     /// `explicit(bool)` row is keyed on its class spec, not on the
-    /// constructor, so Phase 2 leaves it to the unmatched pass.
-    ///
-    /// WP-191 fix round 3 MF-2: Phase 1 brackets the explicit-specifier so
-    /// its `Dependent` entries are known by expression; Phase 2 fails closed
-    /// for a function template specialization whose pattern has any
-    /// (`emit_explicit_spec_no_row`).
+    /// constructor, and a function template specialization's on the
+    /// specialization, which carries no explicit-specifier expression;
+    /// Phase 2 leaves both to the unmatched pass (`unwalked-spec-row`,
+    /// fail-closed). WP-218 fix round 1 (SF-3): the Phase 2 entry for an
+    /// operator Kiln gave no row on the specialization
+    /// (`emit_explicit_spec_no_row`, `operator/explicit-spec-no-row`,
+    /// WP-191 fix round 3 MF-2 for Kiln K5) is gone: since Kiln WP-3794
+    /// every such operator has its row, and it fired for no shape the
+    /// WP-218 review tried.
     fn push_explicit_and_pattern_inits(&mut self, d: DeclId) {
         let ast = self.ast;
-        if self.row_spec.is_some() {
-            self.emit_explicit_spec_no_row(d);
-        } else if let Some(&x) = ast.decls.cold.explicit_expr.get(d) {
-            self.work.push(WorkItem::ExplicitBegin(x));
+        if self.row_spec.is_none()
+            && let Some(&x) = ast.decls.cold.explicit_expr.get(d)
+        {
             self.work.push(WorkItem::Expr(x));
-            self.work.push(WorkItem::ExplicitEnd(x));
         }
         if let Some(pm) = ast.pattern_mem_inits(d) {
             for i in &pm.inits {
@@ -1060,80 +1029,6 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                     PatternMemInitArgs::List(l) => self.work.push(WorkItem::Expr(*l)),
                 }
             }
-        }
-    }
-
-    /// The end of a Phase 1 `explicit(bool)` walk (WP-191 fix round 3
-    /// MF-2): records the `Dependent` operator entries written in it.
-    fn close_explicit(&mut self, x: ExprId) {
-        let Some((open, start)) = self.explicit_open.pop() else { return };
-        debug_assert_eq!(open, x, "explicit brackets nest");
-        let found: Vec<(OperatorKind, Span, Span)> = self.out[start..]
-            .iter()
-            .filter(|o| o.spec.is_none() && o.callee == OperatorCallee::Dependent)
-            .map(|o| (o.kind, o.expr_range, o.op_range))
-            .collect();
-        if !found.is_empty() {
-            self.explicit_dependent.entry(x).or_default().extend(found);
-        }
-    }
-
-    /// WP-191 fix round 3 MF-2 (Kiln K5): Phase 2 at a function template
-    /// specialization `d` (a constructor template's, a deduction guide's,
-    /// a conversion function template's) whose pattern's `explicit(bool)`
-    /// holds Phase 1 `Dependent` operators. The specialization carries no
-    /// explicit-specifier expression to walk, so each such operator Kiln
-    /// gives no `SpecRef` row on `d` gets an `Unknown` entry keyed on `d`
-    /// (before Kiln WP-3794, every one whose condition depends on the
-    /// template's own parameters; WP-218). The pattern is found through `instantiated_from` (at
-    /// most 64 steps). WP-191 fix round 4 SF-d2: Kiln sets an implicit
-    /// function specialization's `SpecInfo::from` to the pattern as it
-    /// creates it (`get_function_spec_signature`), with or without a
-    /// definition, so `instantiated_from` reaches the pattern; `from` names
-    /// the template only for an explicit specialization, which is not
-    /// walked here. The `spec_info` fallback to the template's pattern was
-    /// unreachable and is gone.
-    fn emit_explicit_spec_no_row(&mut self, d: DeclId) {
-        let ast = self.ast;
-        if self.current_spec != Some(d) || ast.spec_info(d).is_none() {
-            return;
-        }
-        let mut cur = d;
-        let mut found = None;
-        for _ in 0..64 {
-            if let Some(x) = ast.decls.cold.explicit_expr.get(cur)
-                && let Some(v) = self.explicit_dependent.get(x)
-            {
-                found = Some(v.clone());
-                break;
-            }
-            match ast.instantiated_from(cur) {
-                Some(n) if n != cur => cur = n,
-                _ => break,
-            }
-        }
-        for (kind, expr_range, op_range) in found.unwrap_or_default() {
-            // WP-218 (Kiln WP-3794, K5 fixed): where Kiln records the
-            // operator's `SpecRef` row on `d`, the unmatched pass reports
-            // it (`CAUSE_UNWALKED_SPEC_ROW`: the walk has no instantiated
-            // explicit-specifier to check it against); this entry is for
-            // an operator Kiln still gives no row.
-            let key = (d, op_range.lo);
-            if self.kiln_spec_ops.contains_key(&key)
-                || self.kiln_spec_builtins.contains_key(&key)
-                || self.kiln_spec_unplaceable.contains(&key)
-            {
-                continue;
-            }
-            self.out.push(OperatorExpr {
-                expr: None,
-                spec: Some(d),
-                kind,
-                expr_range,
-                op_range,
-                callee: OperatorCallee::Unknown(CAUSE_EXPLICIT_SPEC_NO_ROW),
-                assoc: AssocSetResult::Unknown(AssocUnknown::NoKilnSet),
-            });
         }
     }
 

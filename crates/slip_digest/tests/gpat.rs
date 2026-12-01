@@ -2199,8 +2199,9 @@ struct NTask { struct promise_type {
 }; };
 ";
 
-/// The cause of a pattern's `co_await` / `co_yield` without a set
-/// (`spec/digest.md` §8.1; `docs/requests/kiln-workarounds.md` row 1).
+/// The cause a pattern's `co_await` / `co_yield` without a set had while
+/// ledger row 1's gate stood (removed by WP-218 fix round 1); no output
+/// may name it.
 const COAWAIT_NO_SET: slip_digest::Cause =
     slip_digest::Cause::Unsupported("kiln/coawait-no-oper-set");
 
@@ -2234,7 +2235,8 @@ fn wc1_order_pair(body: &str, arg: &str) -> PairResult {
 /// Kiln WP-3805 records the definition-context set for non-overloadable
 /// operands, so each of the five shapes is `Changed` (its set differs by
 /// declaration order, as clang's selection does) and neither side names
-/// the cause; the gate stays as a fail-closed guard (row 1). The
+/// the cause; WP-218 fix round 1 removed the gate and row 1 (the twelve
+/// shapes of `equal/_/wp218-row1-coawait-shapes` are equal without it). The
 /// controls, whose operand is `T`, keep their set and stay `Changed`.
 #[test]
 fn wc1_coawait_and_coyield_have_a_set_and_change() {

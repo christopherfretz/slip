@@ -12,10 +12,10 @@ use slip_kiln::kiln::ast::names::OverloadedOperator as OO;
 use slip_kiln::kiln::ast::{DeclId, QualType};
 use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{
-    AssocSet, AssocSetResult, AssocUnknown, CAUSE_EXPLICIT_SPEC_NO_ROW, CAUSE_NO_KILN_ROW,
-    CAUSE_UNWALKED_SPEC_ROW, DetailedRef, FoundScope, LocalScope, Lookup, OperatorCallee,
-    OperatorExpr, OperatorKind, Role, all_dependent_names, all_instances, all_written_refs,
-    associated_set, associated_set_of_types, operator_exprs, written_refs,
+    AssocSet, AssocSetResult, AssocUnknown, CAUSE_NO_KILN_ROW, CAUSE_UNWALKED_SPEC_ROW,
+    DetailedRef, FoundScope, LocalScope, Lookup, OperatorCallee, OperatorExpr, OperatorKind, Role,
+    all_dependent_names, all_instances, all_written_refs, associated_set, associated_set_of_types,
+    operator_exprs, written_refs,
 };
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
@@ -4983,7 +4983,6 @@ fn wp191_fr3_mf2_explicit_specs_fail_closed() {
         let name = if add { "wp191_fr3_mf2_add" } else { "wp191_fr3_mf2" };
         with_unit(name, &src, |u| {
             let all = operator_exprs(u);
-            let ex = OperatorCallee::Unknown(CAUSE_EXPLICIT_SPEC_NO_ROW);
             let un = OperatorCallee::Unknown(CAUSE_UNWALKED_SPEC_ROW);
             for (needle, tok, want) in [
                 ("U{} == U{}) E(", "==", &un),
@@ -5014,7 +5013,7 @@ fn wp191_fr3_mf2_explicit_specs_fail_closed() {
                     assert!(p2.iter().all(|e| e.callee == un), "add={add} {needle}: {p2:#?}");
                 }
                 for e in &p2 {
-                    assert!(e.callee == ex || e.callee == un, "add={add} {needle}: {e:#?}");
+                    assert!(e.callee == un, "add={add} {needle}: {e:#?}");
                     assert!(e.assoc.as_known().is_none(), "add={add} {needle}: {e:#?}");
                 }
             }
@@ -5079,10 +5078,11 @@ KR<int> kr2{lib::A{}, lib::A{}};
 /// `explicit(expr)` of a function template specialization: Kiln's `SpecRef`
 /// row there, which the walk has no instantiated explicit-specifier to check
 /// against (`unwalked-spec-row`; Kiln WP-3794 records it from the pin
-/// `76435783a`, WP-218), or no row at all (`explicit-spec-no-row`, Kiln K5
-/// before that pin).
+/// `76435783a`, WP-218). Before that pin Kiln K5 gave no row at all and the
+/// walk reported `operator/explicit-spec-no-row`, whose emitter WP-218 fix
+/// round 1 deleted (SF-3: it fired for no shape).
 fn k5_entry(c: &str) -> bool {
-    c == CAUSE_UNWALKED_SPEC_ROW || c == CAUSE_EXPLICIT_SPEC_NO_ROW
+    c == CAUSE_UNWALKED_SPEC_ROW
 }
 
 /// The `Unknown` operator entries of `u`, as (cause, token text).
@@ -5109,7 +5109,8 @@ fn unknown_entries(u: &Unit<'_>) -> Vec<(&'static str, String)> {
 /// `G<long>`, `G<long>`, `C<int>`, `H<a::X>`; with it `G<a::X>`,
 /// `G<a::X>`, ill-formed, `H<W<a::X>>`. Kiln parses the unit cleanly, so
 /// it deduces the same, and no operator entry is `Unknown` but the user
-/// guide's specialization's K5 entries (`explicit-spec-no-row`, kept).
+/// guide's specialization's K5 entries (fail-closed; `unwalked-spec-row`
+/// since WP-218).
 /// The inherited-constructor shapes (P2582) are left out: clang 19 has no
 /// P2582.
 #[test]
@@ -5209,8 +5210,8 @@ static_assert(__is_same(decltype(d3), G<long>));
 /// `static_assert`s are clang 19's answers (compiled and run,
 /// `.build/impl-pin140/clang/sld/t_{literal,guide,vdep}.cpp`, with and
 /// without `-DADD`); Kiln parses each cleanly. The user guide's
-/// specialization still fails closed with K5's `explicit-spec-no-row`
-/// entry at its `==`.
+/// specialization still fails closed with its K5 entry at its `==`
+/// (`unwalked-spec-row` since WP-218).
 #[test]
 fn wp218_k6_guide_shapes_deduce_as_clang() {
     for add in [false, true] {
@@ -5390,8 +5391,8 @@ GA gal = a::X{};
 static_assert(same<decltype(gal), G<long>> == WANT);
 ";
 
-/// WP-191 fix round 4 SF-d2: `emit_explicit_spec_no_row` finds a
-/// specialization's pattern through `instantiated_from` alone. Kiln sets
+/// WP-191 fix round 4 SF-d2: the K5 entry (then `emit_explicit_spec_no_row`,
+/// deleted by WP-218 fix round 1) finds a specialization's pattern through `instantiated_from` alone. Kiln sets
 /// an implicit function specialization's `SpecInfo::from` to the pattern
 /// as it creates it, whether or not its definition is instantiated, so for
 /// every shape here (a constructor template declared only, defined, used;
@@ -5479,7 +5480,7 @@ template E12<a::X>::E12(a::X);
 /// with `ADD`, `S`, `M<int>` and the conversion are explicit for `a::X`;
 /// `S2` is always explicit. Kiln parses the unit cleanly, and no operator
 /// entry is `Unknown` but the K5 entries of the implicit specializations
-/// (`explicit-spec-no-row`, kept). A specifier dependent only on the
+/// (fail-closed; `unwalked-spec-row` since WP-218). A specifier dependent only on the
 /// enclosing class template's arguments (`T<true>`, `T3<long>`) is read
 /// as clang does too (`.build/impl-191-fr5/clang/ke1_outer.cpp`).
 #[test]
@@ -5643,10 +5644,12 @@ static_assert(__is_same(decltype(g2), G2<int, lib::A>));
     });
 }
 
-/// WP-218 (Kiln WP-3794, K-f1 fixed; ledger row 4 retired): an in-class
-/// explicit specialization of a constructor template whose
-/// explicit-specifier is dependent (CWG727) is a specialization of the
-/// template and keeps its evaluated `explicit`, as clang 19 does; and an
+/// WP-218 (Kiln WP-3794, K-f1 fixed outside class templates; ledger row 4
+/// retired): an in-class explicit specialization of a constructor
+/// template of a non-template class whose explicit-specifier is dependent
+/// (CWG727) is a specialization of the template and keeps its evaluated
+/// `explicit`, as clang 19 does (in a class template it does not: WP-218
+/// fix round 1, ledger row 92); and an
 /// in-class specialization of a static member function template is chosen
 /// for `int`. Until the pin `76435783a` Kiln made the constructor a plain
 /// one and failed the first `static_assert` (`.build/review-191/f/pairs/
@@ -5665,5 +5668,162 @@ static_assert(T::g(0) == 2);
 ";
     with_unit("wp218_kf1", src, |u| {
         assert_eq!(unknown_entries(u), []);
+    });
+}
+
+/// Every entry whose operator token starts at each `==` of `src`.
+fn at_each_eq(u: &Unit<'_>, src: &str) -> Vec<(usize, Vec<String>)> {
+    let ops = operator_exprs(u);
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = src[from..].find("==") {
+        let o = from + i;
+        let v: Vec<String> = ops
+            .iter()
+            .filter(|e| off(u, e.op_range.lo) == o)
+            .map(|e| {
+                let c = match &e.callee {
+                    OperatorCallee::Dependent => "dep".to_owned(),
+                    OperatorCallee::Unknown(c) => (*c).to_owned(),
+                    other => {
+                        let d = format!("{other:?}");
+                        if d.contains("how: Adl") { "adl".to_owned() } else { d }
+                    }
+                };
+                format!("{}{c}", if e.spec.is_some() { "spec:" } else { "" })
+            })
+            .collect();
+        out.push((o, v));
+        from = o + 2;
+    }
+    out
+}
+
+/// WP-218 review Q4 (probe landed in fix round 1): an ADL-found
+/// `operator==` in `explicit(...)` on a constructor, a conversion function
+/// and a deduction guide, non-dependent and dependent, is walked exactly
+/// once (once per specialization): the build adaptation that drops
+/// `explicit(expr)` from `decl_written_exprs` in `visit_decl` (Kiln
+/// WP-3784) leaves it to the Phase 1 walk alone.
+#[test]
+fn wp218_fr1_explicit_operator_walked_once() {
+    let src = r"namespace lib { struct A {}; constexpr bool operator==(A, A) { return false; } }
+struct C1 { explicit(lib::A{} == lib::A{}) C1(int) {} };
+struct C2 { explicit(lib::A{} == lib::A{}) operator int() const { return 0; } };
+template <class T> struct G { G(T) {} };
+explicit(lib::A{} == lib::A{}) G(long) -> G<int>;
+template <class T> struct D1 { explicit(T{} == T{}) D1(int) {} };
+D1<lib::A> d1(1);
+template <class T> struct D2 { explicit(T{} == T{}) operator int() const { return 0; } };
+int d2 = D2<lib::A>{};
+template <class U> struct H { H(U) {} };
+template <class U> explicit(U{} == U{}) H(U) -> H<U>;
+H h = lib::A{};
+struct C3 { template <class U> explicit(U{} == U{}) C3(U) {} };
+C3 c3 = lib::A{};
+";
+    with_unit("wp218_fr1_once", src, |u| {
+        let got = at_each_eq(u, src);
+        let want: Vec<(usize, Vec<&str>)> = vec![
+            (52, vec![]),
+            (111, vec!["adl"]),
+            (168, vec!["adl"]),
+            (278, vec!["adl"]),
+            (354, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (438, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (580, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (662, vec!["dep", "spec:operator/unwalked-spec-row"]),
+        ];
+        let want: Vec<(usize, Vec<String>)> = want
+            .into_iter()
+            .map(|(o, v)| (o, v.into_iter().map(str::to_owned).collect()))
+            .collect();
+        // Every non-dependent `explicit(...)` `==` has exactly one ADL
+        // entry; each dependent one its pattern entry and one fail-closed
+        // spec entry.
+        assert_eq!(got, want, "unknown {:#?}", unknown_entries(u));
+    });
+}
+
+/// WP-218 review (probe landed in fix round 1): ledger row 91's
+/// same-result variant (the alias guide's `==` at 320 has its pattern
+/// entry only: no row, open in `operator_exprs`) and K-f1 in a class
+/// template (ledger row 92; 482: the dependent `==` of the constructor
+/// template's `explicit` fails closed on its specialization).
+#[test]
+fn wp218_fr1_r91_and_kf1_class_template_entries() {
+    let src = r"namespace lib {
+struct A {};
+template <class T> constexpr int pick(T) { return 1; }
+template <class T> constexpr bool operator==(T, T) { return pick(T{}) == 2; }
+constexpr bool operator==(A, A) { return false; }
+}
+template <class U, class V> struct G2 { constexpr G2(U, V) {} };
+template <class U, class V> explicit(V{} == V{}) G2(U, V) -> G2<U, V>;
+template <class U> using GA2 = G2<U, lib::A>;
+GA2 g2 = {1, lib::A{}};
+template <class T> struct W { template <class U> explicit(U{} == U{}) W(U) {} template <> W(lib::A) {} };
+int f(W<int>);
+int f(...);
+int v = f(lib::A{});
+";
+    with_unit("wp218_fr1_r91", src, |u| {
+        let got = at_each_eq(u, src);
+        let want: Vec<(usize, Vec<&str>)> = vec![
+            (126, vec![]),
+            (154, vec!["dep"]),
+            (185, vec![]),
+            (320, vec!["dep"]),
+            (482, vec!["dep", "spec:operator/unwalked-spec-row"]),
+        ];
+        let want: Vec<(usize, Vec<String>)> = want
+            .into_iter()
+            .map(|(o, v)| (o, v.into_iter().map(str::to_owned).collect()))
+            .collect();
+        assert_eq!(got, want, "unknown {:#?}", unknown_entries(u));
+    });
+}
+
+/// WP-218 review Q6 and fix round 1 SF-3 (probe landed): the shapes where
+/// the deleted `emit_explicit_spec_no_row` might have fired (explicit
+/// specializations, the K-e1 shapes; a member specialization of a class
+/// template specialization; a conversion function; alias guides whose
+/// condition stays dependent) all get a Kiln row and fail closed as
+/// `unwalked-spec-row`.
+#[test]
+fn wp218_fr1_explicit_spec_shapes_all_have_rows() {
+    let src = r"namespace lib { struct A {}; constexpr bool operator==(A, A) { return false; } }
+struct E { template <class U> explicit(U{} == U{}) E(U) {} };
+template <> E::E(lib::A) {}
+template <class T> struct M { template <class U> explicit(U{} == U{}) M(U) {} };
+template <> template <> M<char>::M(lib::A) {}
+struct C { template <class U> explicit(U{} == U{}) operator U() const { return U{}; } };
+template <> C::operator lib::A() const { return {}; }
+template <class U, class V> struct G3 { constexpr G3(U, V) {} };
+template <class U, class V> explicit(U{} == U{}) G3(U, V) -> G3<U, V>;
+template <class U> using GA3 = G3<U, int>;
+GA3 g3 = {lib::A{}, 1};
+template <class T> struct I { template <class U> explicit(U{} == U{}) I(U, T) {} };
+template <class V> using IA = I<V>;
+IA ia = {lib::A{}, lib::A{}};
+";
+    with_unit("wp218_fr1_esnr", src, |u| {
+        let got = at_each_eq(u, src);
+        let want: Vec<(usize, Vec<&str>)> = vec![
+            (52, vec![]),
+            (124, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (233, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (341, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (547, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (
+                706,
+                vec!["dep", "spec:operator/unwalked-spec-row", "spec:operator/unwalked-spec-row"],
+            ),
+        ];
+        let want: Vec<(usize, Vec<String>)> = want
+            .into_iter()
+            .map(|(o, v)| (o, v.into_iter().map(str::to_owned).collect()))
+            .collect();
+        assert_eq!(got, want, "unknown {:#?}", unknown_entries(u));
     });
 }
