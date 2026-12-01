@@ -94,9 +94,8 @@ impl Rows<'_, '_, '_> {
         let sm = self.unit.sm();
         let at = if loc.is_valid() {
             let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
-            sm.offset_of(exp).and_then(|(file, off)| {
-                self.files.path(file).map(|p| (p.to_vec(), u64::from(off)))
-            })
+            sm.offset_of(exp)
+                .and_then(|(file, off)| self.files.path(file).map(|p| (p.to_vec(), u64::from(off))))
         } else {
             None
         };
@@ -188,8 +187,11 @@ pub(super) fn collect(
         parent = match resolve(&mut rows, p, sym, k) {
             Ok(Some(ns)) => {
                 let inline = ast.decls.namespace(ns).is_some_and(NamespaceData::is_inline);
-                let kind =
-                    if inline { DestinationKind::InlineNamespace } else { DestinationKind::Namespace };
+                let kind = if inline {
+                    DestinationKind::InlineNamespace
+                } else {
+                    DestinationKind::Namespace
+                };
                 for r in ast.redecls_of(ns) {
                     rows.push(ast.decls.get(r).loc(), k, kind, "namespace".to_owned());
                 }
@@ -240,7 +242,9 @@ pub(super) fn collect(
                 }
             }
             MacroClear::Unknown(cause) => {
-                let what = format!("possible macro, which the preprocessing record cannot rule out ({cause})");
+                let what = format!(
+                    "possible macro, which the preprocessing record cannot rule out ({cause})"
+                );
                 rows.push(Loc::INVALID, k, DestinationKind::Ambiguous, what);
             }
         }

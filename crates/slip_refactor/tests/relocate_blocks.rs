@@ -1090,11 +1090,7 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
     // name token at Kiln's recorded location, so an attribute or a comment in the
     // header is kept as written (the header lexer of fix rounds 4 to 9 is gone).
     for (tag, a, post) in [
-        (
-            "var-b2-single",
-            a_b2,
-            "namespace [[]] acme {\ninline int f() { return 1; }\n}\n",
-        ),
+        ("var-b2-single", a_b2, "namespace [[]] acme {\ninline int f() { return 1; }\n}\n"),
         (
             "var-b7-comment-single",
             a_b7,
@@ -1110,9 +1106,17 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
             ),
         ),
     ] {
-        let res =
-            run_inline_case(tag, rule(), "", &[("a.cpp", a)], &[("a.cpp", post)], "verified", &[], None)
-                .unwrap();
+        let res = run_inline_case(
+            tag,
+            rule(),
+            "",
+            &[("a.cpp", a)],
+            &[("a.cpp", post)],
+            "verified",
+            &[],
+            None,
+        )
+        .unwrap();
         assert!(res.passed, "{}", res.summary());
         let set = res.edit_set.as_ref().unwrap();
         for e in &set.edits {

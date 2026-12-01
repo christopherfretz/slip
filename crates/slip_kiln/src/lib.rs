@@ -34,7 +34,8 @@
 //!   cannot be edited (`spec/edits.md` §2.2, §2.3), over Kiln's spans and
 //!   buffer ids; the module [`scan`]: the lexical half of the residue scan
 //!   (§8.4), Kiln's lexer over bytes, whose types name no Kiln type; the
-//!   module [`tree`]: a front end over files written to a fresh directory,
+//!   module [`tree`]: a front end over files written to a fresh directory
+//!   (and `tree::run_kiln`, Kiln's driver for a module image),
 //!   for tests.
 //!
 //! So a Kiln API change touches this crate and the crates that may name

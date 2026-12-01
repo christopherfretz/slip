@@ -17,8 +17,6 @@ slip_digest.workspace = true
 # WP-193's in-process migration case driver.
 slip_reduce.workspace = true
 slip_apply.workspace = true
-# WP-193 package K1: a named module's image for the IMPORTED record case (j7).
-kiln_driver.workspace = true
 
 [lints]
 workspace = true

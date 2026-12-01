@@ -1574,7 +1574,7 @@ fn wc3_nested_opening_is_pinned_across_observers_and_converges() {
         "INL namespace legacy {\ninline int k() { return 1; }\n",
         "#ifndef X\ninline int m() { return 2; }\n#endif\n}\n",
     );
-    let inl_m = concat!(
+    let inline_only_m = concat!(
         "#ifdef X\n#define INL inline\n#else\n#define INL\n#endif\n",
         "INL namespace legacy {\n#ifndef X\ninline int m() { return 2; }\n#endif\n}\n",
     );
@@ -1590,7 +1590,7 @@ fn wc3_nested_opening_is_pinned_across_observers_and_converges() {
             ("attr", attr),
             ("local-pins", attr_km),
             ("inline-config", inl_km),
-            ("inline-config-no-member", inl_m),
+            ("inline-config-no-member", inline_only_m),
             ("movers-in-unincluded-header", header),
         ] {
             let files = [("body.h", body), ("a.cpp", a)];
@@ -4634,7 +4634,7 @@ fn wa_j7_an_imported_record_refuses_to_ambiguous_end_to_end() {
     let src = dir.join("m.cppm");
     std::fs::write(&src, "export module m;\nexport int v = 42;\n").unwrap();
     let pcm = dir.join("m.pcm");
-    let args: Vec<String> = [
+    slip_kiln::tree::run_kiln(&[
         "-std=c++20",
         "-fkiln-bmi-image",
         "-fkiln-reproducible-time",
@@ -4642,16 +4642,8 @@ fn wa_j7_an_imported_record_refuses_to_ambiguous_end_to_end() {
         src.to_str().unwrap(),
         "-o",
         pcm.to_str().unwrap(),
-    ]
-    .iter()
-    .map(|s| (*s).to_owned())
-    .collect();
-    let io = kiln_driver::Io {
-        stdout: Box::new(std::io::sink()),
-        stderr: kiln_driver::SharedWriter::new(std::io::sink()),
-        stdin: Box::new(std::io::empty()),
-    };
-    assert_eq!(kiln_driver::run_as("kiln++", &args, io), 0, "the module image");
+    ])
+    .expect("the module image");
     let fm = format!("-fmodule-file=m={}", pcm.to_str().unwrap());
     let cases: &[(&str, &str, &str, &str, &str)] = &[
         (

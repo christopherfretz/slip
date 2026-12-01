@@ -163,14 +163,8 @@ mod tests {
         let files: &[(&str, &[u8])] = &[("main.cpp", src.as_bytes())];
         let tree = Tree::new(exe.parent().unwrap(), tag, files).unwrap();
         let obs = tree.observer("main.cpp", "c++20", &[]);
-        let mut o = ParseOptions::default();
-        o.written = true;
-        o.pp_record = true;
-        let (shard, r) = tree
-            .parse(&obs, &o, |unit| {
-                namespaces(unit.ast())
-            })
-            .unwrap();
+        let o = ParseOptions { written: true, pp_record: true, ..ParseOptions::default() };
+        let (shard, r) = tree.parse(&obs, &o, |unit| namespaces(unit.ast())).unwrap();
         (r.unwrap_or_default(), shard.outcome.errors as usize, shard.outcome.message)
     }
 
@@ -190,7 +184,10 @@ mod tests {
         ];
         for (tag, src) in cases {
             let (_, errors, message) = readings_msg(&format!("k1-mismatch-{tag}"), src);
-            assert!(errors > 0, "{tag}: Kiln accepted an inline extension of a non-inline namespace");
+            assert!(
+                errors > 0,
+                "{tag}: Kiln accepted an inline extension of a non-inline namespace"
+            );
             assert!(
                 message.contains("non-inline namespace cannot be reopened as inline"),
                 "{tag}: {message}"
@@ -203,26 +200,19 @@ mod tests {
     /// `Inline`, any later one `Unknown`.
     #[test]
     fn written_inline_reads_the_entity_flag_and_the_first_declaration() {
+        type Case<'a> = (&'a str, &'a str, &'a [(&'a str, WrittenInline)]);
         use WrittenInline::{Inline, Plain, Unknown};
         let unk = Unknown(super::WRITTEN_INLINE);
-        let cases: &[(&str, &str, &[(&str, WrittenInline)])] = &[
+        let cases: &[Case<'_>] = &[
             ("first-plain", "namespace p {}\nnamespace p {}\n", &[("p", Plain), ("p", Plain)]),
             (
                 "first-plain-macro",
                 "#define OPEN(n) namespace n\n#define N p\nOPEN(p) {}\nnamespace N {}\n",
                 &[("p", Plain), ("p", Plain)],
             ),
-            (
-                "first-plain-macro-keyword",
-                "#define INL\nINL namespace p {}\n",
-                &[("p", Plain)],
-            ),
+            ("first-plain-macro-keyword", "#define INL\nINL namespace p {}\n", &[("p", Plain)]),
             ("first-inline", "inline namespace q {}\n", &[("q", Inline)]),
-            (
-                "first-inline-macro",
-                "#define INL inline\nINL namespace q {}\n",
-                &[("q", Inline)],
-            ),
+            ("first-inline-macro", "#define INL inline\nINL namespace q {}\n", &[("q", Inline)]),
             (
                 "later-inline",
                 "inline namespace q {}\ninline namespace q {}\nnamespace q {}\n",
@@ -255,7 +245,8 @@ mod tests {
         use WrittenInline::{Inline, Plain, Unknown};
         let unk = Unknown(super::WRITTEN_INLINE);
         let first = "namespace a { inline namespace a { inline namespace legacy {} } }\n";
-        let opening = "#define F(...) __VA_ARGS__\nF(X a::\n#define X namespace a::inline\nlegacy {})\n";
+        let opening =
+            "#define F(...) __VA_ARGS__\nF(X a::\n#define X namespace a::inline\nlegacy {})\n";
         let want: Vec<(String, WrittenInline)> = [
             ("a", Plain),
             ("a", Inline),
@@ -275,14 +266,8 @@ mod tests {
         let files: &[(&str, &[u8])] = &[("m.h", opening.as_bytes()), ("main.cpp", main.as_bytes())];
         let tree = Tree::new(exe.parent().unwrap(), "k1-wa-j1-header", files).unwrap();
         let obs = tree.observer("main.cpp", "c++20", &[]);
-        let mut o = ParseOptions::default();
-        o.written = true;
-        o.pp_record = true;
-        let (shard, r) = tree
-            .parse(&obs, &o, |unit| {
-                namespaces(unit.ast())
-            })
-            .unwrap();
+        let o = ParseOptions { written: true, pp_record: true, ..ParseOptions::default() };
+        let (shard, r) = tree.parse(&obs, &o, |unit| namespaces(unit.ast())).unwrap();
         assert_eq!(shard.outcome.errors, 0);
         assert_eq!(r.unwrap(), want);
     }
@@ -296,9 +281,7 @@ mod tests {
         let files: &[(&str, &[u8])] = &[("main.cpp", src.as_bytes())];
         let tree = Tree::new(exe.parent().unwrap(), "k1-macro-clear", files).unwrap();
         let obs = tree.observer("main.cpp", "c++20", &["-Dcmd=2"]);
-        let mut o = ParseOptions::default();
-        o.written = true;
-        o.pp_record = true;
+        let o = ParseOptions { written: true, pp_record: true, ..ParseOptions::default() };
         let (_, r) = tree
             .parse(&obs, &o, |unit| {
                 let sym = unit.ast().symbols();

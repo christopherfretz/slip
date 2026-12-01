@@ -590,10 +590,8 @@ pub fn plan_blocks<L: BasisPartLoader>(
             // this opening could leave it the first declaration) refuses the block
             // `inline_unknown` (cause `kiln/written-inline`), pinning its movers: staying
             // them leaves the opening with nothing to edit.
-            let root_inline = ast
-                .decls
-                .namespace(ast.first(d))
-                .is_some_and(NamespaceData::is_inline);
+            let root_inline =
+                ast.decls.namespace(ast.first(d)).is_some_and(NamespaceData::is_inline);
             if ast.redecls_of(d).any(|r| {
                 (r == d || !is_synthetic_or_invalid(ast, r))
                     && matches!(openings::written_inline(ast, r), WrittenInline::Unknown(_))

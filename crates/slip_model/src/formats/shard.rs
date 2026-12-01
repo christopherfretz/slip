@@ -910,6 +910,10 @@ const SECTION_NAMES: [SectionName; 28] = [
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
 ];
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one entry per section; `pins` (46) beside `read_only_cuts` (64) since the main merge"
+)]
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     let mut sections = vec![
         (
