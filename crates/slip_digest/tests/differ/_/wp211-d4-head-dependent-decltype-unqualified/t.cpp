@@ -11,7 +11,7 @@
 // `wp211-d4-head-dependent-decltype` as it was, equal before the pin
 // `76435783a`. Side A's unqualified friend class template in the templated
 // class is left unlinked at the pattern and Kiln records no declaration it
-// redeclares there (KR18 item 2, ledger row 75): Slip keys it in its class,
+// redeclares there (KR18 item 2, ledger row 77): Slip keys it in its class,
 // so the pair fails closed; K stays a site-9 entry of the friend's operand
 // unit on both sides.
 namespace N {

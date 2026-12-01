@@ -1,12 +1,12 @@
 # pending
 # needs: kiln
-# Ledger row 77 (Kiln K-f1 in a class template, requested 2026-11-30): at
+# Ledger row 79 (Kiln K-f1 in a class template, requested 2026-11-30): at
 # the pin `76435783a` Kiln makes an in-class (CWG727) explicit
 # specialization of a constructor template in a class template a plain,
 # non-explicit constructor, so `v` calls `f(W<int>)` on both sides, where
 # clang 19 calls `f(...)` on side A and `f(W<int>)` on side B (`-DPROOF`).
 # The digest misses `changed v` (a wrong answer for the key). Kiln records
-# nothing that tells the shape (see row 77), so no Slip guard refuses it.
+# nothing that tells the shape (see row 79), so no Slip guard refuses it.
 # This is the test for the Kiln fix: remove `# pending` with it.
 changed N
 changed v

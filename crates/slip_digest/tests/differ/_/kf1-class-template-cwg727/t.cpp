@@ -1,6 +1,6 @@
 #include "side.h"
 // std: c++20
-// WP-218 review WA-1 (ledger row 77, K-f1 / CWG727 in a class template): clang 19
+// WP-218 review WA-1 (ledger row 79, K-f1 / CWG727 in a class template): clang 19
 // keeps the dependent explicit-specifier of an in-class explicit
 // specialization of a constructor template of a class template; Kiln
 // 76435783a drops it. Side A: W<int>(short) is explicit (N = 1), v calls

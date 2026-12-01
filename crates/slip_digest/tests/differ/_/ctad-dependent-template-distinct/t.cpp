@@ -4,7 +4,7 @@
 // template across variables and functional casts
 // (`CXXUnresolvedConstructExpr`), all determinate and distinct. The `new`
 // shape is `ctad-dependent-template-distinct-new` (WP-218 fix round 3:
-// refused at the pin, ledger row 79).
+// refused at the pin, ledger row 81).
 template <class T> struct A { A(T); };
 template <class T> struct K { K(T); };
 #ifdef B

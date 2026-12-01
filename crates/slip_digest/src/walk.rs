@@ -1406,16 +1406,16 @@ pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld
 
 /// The cause of every unit of a translation unit where Kiln typed an
 /// expression with an undeduced class template argument deduction
-/// placeholder (ledger row 78; WP-218 fix round 1, SF-1).
+/// placeholder (ledger row 80; WP-218 fix round 1, SF-1).
 pub(crate) const VAR_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/var-template-ctad-undeduced");
 
 /// The cause of every unit of a translation unit where Kiln recorded a
 /// new-expression's allocated type as a class template argument deduction
-/// placeholder with nothing deduced (ledger row 79; WP-218 fix round 3,
+/// placeholder with nothing deduced (ledger row 81; WP-218 fix round 3,
 /// re-check c WA-1).
 pub(crate) const NEW_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/new-ctad-undeduced");
 
-/// Fails the whole translation unit closed for ledger rows 78 and 79
+/// Fails the whole translation unit closed for ledger rows 80 and 81
 /// (WP-218 fix rounds 1 and 3; Kiln requests of 2026-11-30 and
 /// 2026-12-01): every unit written is indeterminate under
 /// [`VAR_CTAD_UNDEDUCED`] when Kiln typed a name expression with a class
@@ -1423,7 +1423,7 @@ pub(crate) const NEW_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/new-ctad-u
 /// ([`var_ctad_undeduced`]), and under [`NEW_CTAD_UNDEDUCED`] when Kiln
 /// recorded a new-expression's allocated type so ([`new_ctad_undeduced`]).
 ///
-/// Row 78's known shape is a use of a variable template specialization
+/// Row 80's known shape is a use of a variable template specialization
 /// whose declared type is a placeholder (`template <class T> inline H2 vt2
 /// = T{}; auto *use = &vt2<int>;`, a namespace-scope or a static data
 /// member template): Kiln deduces the specialization's own type
@@ -1433,7 +1433,7 @@ pub(crate) const NEW_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/new-ctad-u
 /// (`indeterminate/_/k6-tu-var-template-ctad-undeduced`), and a use that
 /// needs the type complete errors.
 ///
-/// Row 79's is a dependent class template argument deduction in a
+/// Row 81's is a dependent class template argument deduction in a
 /// new-expression of a template pattern (`new H2(t)`, `new H2{t}`): Kiln
 /// records the placeholder with `deduced` `None` where it should be
 /// dependent, so the new-expression is not type-dependent and the call
@@ -1487,16 +1487,16 @@ fn all_exprs(ast: &Ast) -> impl Iterator<Item = slip_kiln::kiln::ast::ExprId> + 
 
 /// Whether Kiln typed a name expression (a `DeclRefExpr` or a
 /// `MemberExpr`) with an undeduced class template argument deduction
-/// placeholder (ledger row 78; [`refuse_var_ctad_tu`]).
+/// placeholder (ledger row 80; [`refuse_var_ctad_tu`]).
 ///
 /// Only those two kinds trip it (WP-218 fix round 2, MF-1). Kiln also
 /// leaves `deduced` `None` on class template argument deduction through a
 /// template template parameter in a pattern (`TT(i)`, `TT{i}`: a
 /// `CXXUnresolvedConstructExpr` or `InitListExpr`), where it should be
 /// dependent. That shape is valid code (libc++'s `ranges::to` in C++23) and
-/// is a different Kiln record from row 78's, so refusing it would refuse
+/// is a different Kiln record from row 80's, so refusing it would refuse
 /// every C++23 translation unit that includes `<ranges>`. A new-expression
-/// is row 79's ([`new_ctad_undeduced`]). The kind is Kiln's record; nothing
+/// is row 81's ([`new_ctad_undeduced`]). The kind is Kiln's record; nothing
 /// is re-derived.
 pub(crate) fn var_ctad_undeduced(ast: &Ast) -> bool {
     use slip_kiln::kiln::ast::expr::ExprKind;
@@ -1510,7 +1510,7 @@ pub(crate) fn var_ctad_undeduced(ast: &Ast) -> bool {
 /// Whether Kiln recorded a new-expression's allocated type (its
 /// `NewExtra::allocated_ty`, the type the pointer it yields points to) as
 /// an undeduced class template argument deduction placeholder (ledger row
-/// 79; [`refuse_var_ctad_tu`]; WP-218 fix round 3, re-check c WA-1).
+/// 81; [`refuse_var_ctad_tu`]; WP-218 fix round 3, re-check c WA-1).
 ///
 /// At Slip's pin Kiln does so for a dependent `new H2(t)` or `new H2{t}`
 /// in a template pattern (a wrong answer: the call around it binds at the

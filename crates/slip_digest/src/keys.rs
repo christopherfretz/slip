@@ -1129,7 +1129,7 @@ impl Walk<'_> {
     /// `CheckClassTemplate`) the pattern's unqualified friend class
     /// template is left unlinked and out of its namespace's lookup until
     /// an instantiation redeclares it, and Kiln records no prior
-    /// declaration for it at the pattern (KR18 item 2; ledger row 75).
+    /// declaration for it at the pattern (KR18 item 2; ledger row 77).
     ///
     /// `None` for any other declaration, which keeps its namespace. The
     /// first two rules are Kiln's, read here by hand (ledger row 58).

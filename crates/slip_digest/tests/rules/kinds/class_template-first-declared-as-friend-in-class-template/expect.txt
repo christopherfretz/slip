@@ -1,4 +1,4 @@
-# WP-218 (Kiln WP-3781, ledger row 75): X8's case as it was before the pin
+# WP-218 (Kiln WP-3781, ledger row 77): X8's case as it was before the pin
 # `76435783a`. The unqualified friend class template of the class template
 # `A` is left unlinked at the pattern (as clang CheckClassTemplate) and Kiln
 # records no declaration it redeclares there (KR18 item 2): Slip keys it in
