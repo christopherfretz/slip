@@ -734,8 +734,8 @@ per site via section 47; a hit without a skipped inclusion is not
 refused; and a `-D`, `-U` or predefine that reaches an inclusion's
 condition through a definition made in a group it governs is not seen
 at all and is wrong where the builds differ (WA-1, until Kiln's
-per-conditional command-line flag, ledger row 15); (iv) a read-only definition taken as
-present in the dependency's build wherever it is made; (v) header
+per-conditional command-line flag, ledger row 15); (iv) a read-only
+definition taken as present in the dependency's build wherever it is made; (v) header
 units, kept safe only by `UnitInfo/imports`; and the accepted
 over-refusals `skipped-d04` and `skipped-d04c` (§9.2 (f)).
 

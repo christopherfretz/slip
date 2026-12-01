@@ -5373,6 +5373,15 @@ fn wp216_r3_limit_iii_predefines() {
             iii,
             0,
         ),
+        // Only an `#elif` reads the predefine: the `#else` inherits it
+        // from that earlier branch, not from the opener (mutant P4).
+        (
+            "wp216-r3-predef-elif-else",
+            "#if 0\n#elif defined __clang__\nint on();\n#else\n#include \"../own/own.h\"\n#endif\n",
+            &[],
+            iii,
+            0,
+        ),
         (
             "wp216-r3-predef-value",
             "#if __cplusplus < 201103L\n#if 1\n#include \"../own/own.h\"\n#endif\n#endif\n",
