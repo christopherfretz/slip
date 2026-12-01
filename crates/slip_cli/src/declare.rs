@@ -1788,6 +1788,24 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
             if need.post && !post_ok[i] {
                 continue;
             }
+            let active_openings = if resolved.existing_openings.is_empty() {
+                Vec::new()
+            } else {
+                let pre_shard = run
+                    .store
+                    .read_shard(&run.plan_id, Phase::Map, 0, &o.id)
+                    .map_err(|e| commands::store_failure(run.store.root(), &e))?
+                    .map(|bytes| slip_model::Shard::from_bytes(&bytes))
+                    .transpose()
+                    .map_err(|e| Failure::Input(format!("declare: map shard decode: {e}")))?;
+                crate::verify_job::active_existing_openings(
+                    &run.store,
+                    pre_shard.as_ref(),
+                    files.as_ref(),
+                    &resolved.existing_openings,
+                )
+                .map_err(Failure::Input)?
+            };
             if let Some(r) = run.records(
                 "declare",
                 o,
@@ -1796,7 +1814,7 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
                 files.as_ref(),
                 &resolved.existing,
                 &resolved.existing_local,
-                &resolved.existing_openings,
+                &active_openings,
                 err,
             )? {
                 mapped.add(r);

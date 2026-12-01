@@ -3746,7 +3746,7 @@ kept acme::sub::(anonymous namespace)::h3()
 
 // ===========================================================================
 // WP-223 Part 1 — pre-existing owned destination namespaces & DECL v6
-// `existing_openings` (presence-only, enumerate-only).
+// `existing_openings` (presence-only, per-observer pre-image, written by `slip declare` only from `enumerate`).
 // ===========================================================================
 
 /// Runs `clang++-19 -std=c++20 -fsyntax-only` on a TU (if `clang++-19` is on
@@ -4329,7 +4329,7 @@ fn wp223_b1a_guard_with_existing_openings_present() {
 }
 
 /// WP-223: `slip declare` rejects hand-written `existing_opening` /
-/// `existing_openings` lines (enumerate-only) and hand-written `existing acme`
+/// `existing_openings` lines (written by `slip declare` only from `enumerate`) and hand-written `existing acme`
 /// for a rule target; a `DECL` v5 file reads unchanged and verifies cleanly.
 #[test]
 #[allow(clippy::too_many_lines, reason = "hand-written rejection + DECL v5 roundtrip verify")]
@@ -4832,5 +4832,634 @@ fn wp223_wd1_ok_declared_and_four_variants() {
         );
         assert_code(&vb, 1, "V4 negative control must mismatch");
         assert_eq!(fb, vec![("changed".to_owned(), "acme::own_d()".to_owned())]);
+    }
+}
+
+/// WP-223 FR1 WA1 repro (kills per-file post-only matching):
+/// `f.h` has `#ifdef X namespace acme {} #endif` + `namespace legacy { inline int f() { return 1; } }`.
+/// Observer `a.cpp` (`-DX`) has the pre-image opening of `acme` in `f.h`; observer `b.cpp` (no `-DX`)
+/// does NOT. With `enumerate`, BOTH observers must verify (`b.cpp` does NOT emit `added acme`).
+/// Includes negative controls where `f()` changes and where `acme` becomes `inline`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "WA1 repro + 2 negative soundness controls")]
+fn wp223_conditional_opening_other_observer() {
+    let fx = Fixture::new("wp223-wa1-repro");
+    let pre_h = "#pragma once\n#ifdef X\nnamespace acme {}\n#endif\nnamespace legacy { inline int f() { return 1; } }\n";
+    let post_h = "#pragma once\n#ifdef X\nnamespace acme {}\n#endif\nnamespace acme { inline int f() { return 1; } }\n";
+    let post_bad_f = "#pragma once\n#ifdef X\nnamespace acme {}\n#endif\nnamespace acme { inline int f() { return 2; } }\n";
+    let post_bad_inline = "#pragma once\n#ifdef X\ninline namespace acme {}\n#endif\nnamespace acme { inline int f() { return 1; } }\n";
+    let pre_tu = "#include \"f.h\"\nint u() { return legacy::f(); }\n";
+    let post_tu = "#include \"f.h\"\nint u() { return acme::f(); }\n";
+
+    fx.write("pre/f.h", pre_h);
+    fx.write("pre/a.cpp", pre_tu);
+    fx.write("pre/b.cpp", pre_tu);
+    for (dir, h) in
+        [("post", post_h), ("post-bad-f", post_bad_f), ("post-bad-inl", post_bad_inline)]
+    {
+        fx.write(&format!("{dir}/f.h"), h);
+        fx.write(&format!("{dir}/a.cpp"), post_tu);
+        fx.write(&format!("{dir}/b.cpp"), post_tu);
+    }
+
+    let pre = fx.path("pre");
+    let post = fx.path("post");
+    let post_bf = fx.path("post-bad-f");
+    let post_bi = fx.path("post-bad-inl");
+    for dir in [&pre, &post, &post_bf, &post_bi] {
+        assert_clang19_valid(dir, "a.cpp", &["-I.", "-DX"]);
+        assert_clang19_valid(dir, "b.cpp", &["-I."]);
+    }
+
+    let db = fx.db(
+        "cdb.json",
+        &[
+            ("pre/a.cpp", "clang++ -std=c++20 -Ipre -DX -c pre/a.cpp"),
+            ("pre/b.cpp", "clang++ -std=c++20 -Ipre -c pre/b.cpp"),
+        ],
+    );
+    let (v_ok, decl_bytes, findings) = wp223_run(
+        &fx,
+        "wa1-ok",
+        &db,
+        &pre,
+        &post,
+        None,
+        "relocate legacy => :: acme\nenumerate\n",
+        true,
+    );
+    assert_code(&v_ok, 0, "WA1: both a.cpp (-DX) and b.cpp (no -DX) must verify");
+    assert!(findings.is_empty(), "{findings:?}");
+    let decl = Declared::from_bytes(&decl_bytes).unwrap();
+    assert_eq!(decl.existing_openings().len(), 1);
+    assert_eq!(decl.existing_openings()[0].file, pre.join("f.h").to_str().unwrap().as_bytes());
+
+    // Negative control 1: moved `f()` body changes -> mismatch naming `legacy::f()`.
+    let (v_bf, _, f_bf) = wp223_run(
+        &fx,
+        "wa1-bad-f",
+        &db,
+        &pre,
+        &post_bf,
+        None,
+        "relocate legacy => :: acme\nenumerate\n",
+        true,
+    );
+    assert_code(&v_bf, 1, "WA1 negative control: changed f() must mismatch");
+    assert_eq!(f_bf, vec![("changed".to_owned(), "legacy::f()".to_owned())]);
+
+    // Negative control 2: `namespace acme {}` becomes `inline namespace acme {}` -> mismatch in a.cpp.
+    let (v_bi, _, f_bi) = wp223_run(
+        &fx,
+        "wa1-bad-inl",
+        &db,
+        &pre,
+        &post_bi,
+        None,
+        "relocate legacy => :: acme\nenumerate\n",
+        true,
+    );
+    assert_code(&v_bi, 1, "WA1 negative control: inline change on acme must mismatch");
+    assert!(f_bi.iter().any(|(k, n)| k == "changed" && n == "acme"), "{f_bi:?}");
+}
+
+/// WP-223 FR1 WA1: all 4 required variants of conditional / per-observer openings,
+/// each checked with `clang++-19 -std=c++20 -fsyntax-only` on pre & post:
+/// 1. macro-conditional opening (`#if MODE == 1`);
+/// 2. `#if __has_include(...)`;
+/// 3. opening in a header included under different macros in two observers;
+/// 4. two observers with different include orders.
+#[test]
+#[allow(clippy::too_many_lines, reason = "all 4 mandatory WA1 variants with clang-19 checks")]
+fn wp223_wa1_four_variants_conditional_openings() {
+    // WA1 Variant 1: `#if MODE == 1` macro-conditional opening.
+    {
+        let fx = Fixture::new("wp223-wa1-v1-macro");
+        let pre_h = "#pragma once\n#if MODE == 1\nnamespace acme {}\n#endif\nnamespace legacy { inline int f() { return 1; } }\n";
+        let post_h = "#pragma once\n#if MODE == 1\nnamespace acme {}\n#endif\nnamespace acme { inline int f() { return 1; } }\n";
+        let pre_tu = "#include \"f.h\"\nint u() { return legacy::f(); }\n";
+        let post_tu = "#include \"f.h\"\nint u() { return acme::f(); }\n";
+        fx.write("pre/f.h", pre_h);
+        fx.write("pre/a.cpp", pre_tu);
+        fx.write("pre/b.cpp", pre_tu);
+        fx.write("post/f.h", post_h);
+        fx.write("post/a.cpp", post_tu);
+        fx.write("post/b.cpp", post_tu);
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+        for dir in [&pre, &post] {
+            assert_clang19_valid(dir, "a.cpp", &["-I.", "-DMODE=1"]);
+            assert_clang19_valid(dir, "b.cpp", &["-I.", "-DMODE=0"]);
+        }
+        let db = fx.db(
+            "cdb.json",
+            &[
+                ("pre/a.cpp", "clang++ -std=c++20 -Ipre -DMODE=1 -c pre/a.cpp"),
+                ("pre/b.cpp", "clang++ -std=c++20 -Ipre -DMODE=0 -c pre/b.cpp"),
+            ],
+        );
+        let (v, _, f) = wp223_run(
+            &fx,
+            "wa1-v1",
+            &db,
+            &pre,
+            &post,
+            None,
+            "relocate legacy => :: acme\nenumerate\n",
+            true,
+        );
+        assert_code(&v, 0, "WA1 V1 (#if MODE == 1) must verify");
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    // WA1 Variant 2: `#if __has_include("flag.h")`.
+    {
+        let fx = Fixture::new("wp223-wa1-v2-hasinc");
+        let pre_h = "#pragma once\n#if __has_include(\"flag.h\")\nnamespace acme {}\n#endif\nnamespace legacy { inline int f() { return 1; } }\n";
+        let post_h = "#pragma once\n#if __has_include(\"flag.h\")\nnamespace acme {}\n#endif\nnamespace acme { inline int f() { return 1; } }\n";
+        let pre_tu = "#include \"f.h\"\nint u() { return legacy::f(); }\n";
+        let post_tu = "#include \"f.h\"\nint u() { return acme::f(); }\n";
+        fx.write("pre/inc_a/flag.h", "#pragma once\n");
+        fx.write("pre/f.h", pre_h);
+        fx.write("pre/a.cpp", pre_tu);
+        fx.write("pre/b.cpp", pre_tu);
+        fx.write("post/inc_a/flag.h", "#pragma once\n");
+        fx.write("post/f.h", post_h);
+        fx.write("post/a.cpp", post_tu);
+        fx.write("post/b.cpp", post_tu);
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+        for dir in [&pre, &post] {
+            assert_clang19_valid(dir, "a.cpp", &["-I.", "-Iinc_a"]);
+            assert_clang19_valid(dir, "b.cpp", &["-I."]);
+        }
+        let db = fx.db(
+            "cdb.json",
+            &[
+                ("pre/a.cpp", "clang++ -std=c++20 -Ipre -Ipre/inc_a -c pre/a.cpp"),
+                ("pre/b.cpp", "clang++ -std=c++20 -Ipre -c pre/b.cpp"),
+            ],
+        );
+        let (v, _, f) = wp223_run(
+            &fx,
+            "wa1-v2",
+            &db,
+            &pre,
+            &post,
+            None,
+            "relocate legacy => :: acme\nenumerate\n",
+            true,
+        );
+        assert_code(&v, 0, "WA1 V2 (__has_include) must verify");
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    // WA1 Variant 3: header included under different macros defined in the two TUs.
+    {
+        let fx = Fixture::new("wp223-wa1-v3-tu-macros");
+        let pre_h = "#pragma once\n#if ENABLE_ACME\nnamespace acme {}\n#endif\nnamespace legacy { inline int f() { return 1; } }\n";
+        let post_h = "#pragma once\n#if ENABLE_ACME\nnamespace acme {}\n#endif\nnamespace acme { inline int f() { return 1; } }\n";
+        let pre_a = "#define ENABLE_ACME 1\n#include \"f.h\"\nint ua() { return legacy::f(); }\n";
+        let post_a = "#define ENABLE_ACME 1\n#include \"f.h\"\nint ua() { return acme::f(); }\n";
+        let pre_b = "#define ENABLE_ACME 0\n#include \"f.h\"\nint ub() { return legacy::f(); }\n";
+        let post_b = "#define ENABLE_ACME 0\n#include \"f.h\"\nint ub() { return acme::f(); }\n";
+        fx.write("pre/f.h", pre_h);
+        fx.write("pre/a.cpp", pre_a);
+        fx.write("pre/b.cpp", pre_b);
+        fx.write("post/f.h", post_h);
+        fx.write("post/a.cpp", post_a);
+        fx.write("post/b.cpp", post_b);
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+        for dir in [&pre, &post] {
+            assert_clang19_valid(dir, "a.cpp", &["-I."]);
+            assert_clang19_valid(dir, "b.cpp", &["-I."]);
+        }
+        let db = fx.db(
+            "cdb.json",
+            &[
+                ("pre/a.cpp", "clang++ -std=c++20 -Ipre -c pre/a.cpp"),
+                ("pre/b.cpp", "clang++ -std=c++20 -Ipre -c pre/b.cpp"),
+            ],
+        );
+        let (v, _, f) = wp223_run(
+            &fx,
+            "wa1-v3",
+            &db,
+            &pre,
+            &post,
+            None,
+            "relocate legacy => :: acme\nenumerate\n",
+            true,
+        );
+        assert_code(&v, 0, "WA1 V3 (header under different TU macros) must verify");
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    // WA1 Variant 4: two observers with different include orders (`defs.h` before/after `f.h`).
+    {
+        let fx = Fixture::new("wp223-wa1-v4-inc-order");
+        let defs = "#pragma once\n#define HAVE_ACME 1\n";
+        let pre_h = "#pragma once\n#ifdef HAVE_ACME\nnamespace acme {}\n#endif\nnamespace legacy { inline int f() { return 1; } }\n";
+        let post_h = "#pragma once\n#ifdef HAVE_ACME\nnamespace acme {}\n#endif\nnamespace acme { inline int f() { return 1; } }\n";
+        let pre_a = "#include \"defs.h\"\n#include \"f.h\"\nint ua() { return legacy::f(); }\n";
+        let post_a = "#include \"defs.h\"\n#include \"f.h\"\nint ua() { return acme::f(); }\n";
+        let pre_b = "#include \"f.h\"\n#include \"defs.h\"\nint ub() { return legacy::f(); }\n";
+        let post_b = "#include \"f.h\"\n#include \"defs.h\"\nint ub() { return acme::f(); }\n";
+        fx.write("pre/defs.h", defs);
+        fx.write("pre/f.h", pre_h);
+        fx.write("pre/a.cpp", pre_a);
+        fx.write("pre/b.cpp", pre_b);
+        fx.write("post/defs.h", defs);
+        fx.write("post/f.h", post_h);
+        fx.write("post/a.cpp", post_a);
+        fx.write("post/b.cpp", post_b);
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+        for dir in [&pre, &post] {
+            assert_clang19_valid(dir, "a.cpp", &["-I."]);
+            assert_clang19_valid(dir, "b.cpp", &["-I."]);
+        }
+        let db = fx.db(
+            "cdb.json",
+            &[
+                ("pre/a.cpp", "clang++ -std=c++20 -Ipre -c pre/a.cpp"),
+                ("pre/b.cpp", "clang++ -std=c++20 -Ipre -c pre/b.cpp"),
+            ],
+        );
+        let (v, _, f) = wp223_run(
+            &fx,
+            "wa1-v4",
+            &db,
+            &pre,
+            &post,
+            None,
+            "relocate legacy => :: acme\nenumerate\n",
+            true,
+        );
+        assert_code(&v, 0, "WA1 V4 (different include orders) must verify");
+        assert!(f.is_empty(), "{f:?}");
+    }
+}
+
+/// WP-223 FR1 SF2 (lands reviewer probes `zz_vi_vii_hand_and_stale` + no-`--owned` check):
+/// any hand-built `DECL` v6 `existing_openings` value is sound (inert or fail-closed):
+/// - entries for unrelated `other`, rule source `legacy`, and stale `acme` (not opened in
+///   pre-image) are inert on a valid migration and remain fail-closed when post has a real error;
+/// - against a map shard without `--owned` (no section 43), `existing_openings` is ignored
+///   (fail-closed when pre has `namespace acme {}`).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests hand-built other/legacy/stale entries + no-owned shard"
+)]
+fn wp223_hand_built_entries_sound_inert_or_fail_closed() {
+    use slip_model::declared::ExistingOpening;
+
+    let ns_key = |name: &[u8]| -> Digest {
+        Key {
+            kind: KeyKind::Namespace,
+            parent: Parent::Root,
+            name: Name::Identifier(name.to_vec()),
+            disc: None,
+        }
+        .id()
+    };
+
+    // Part 1: hand-built entries for `other`, `legacy`, and stale `acme` on a valid post-image
+    // (inert -> verified) and on a post-image with an edited body (fail-closed -> mismatch).
+    {
+        let fx = Fixture::new("wp223-sf2-hand");
+        let pre_a = "namespace other {}\nnamespace legacy { inline int f() { return 1; } }\nnamespace other { inline int g() { return legacy::f(); } }\n";
+        let post_ok = "namespace other {}\nnamespace acme { inline int f() { return 1; } }\nnamespace other { inline int g() { return acme::f(); } }\n";
+        let post_bad = "namespace other {}\nnamespace legacy {}\nnamespace acme { inline int f() { return 2; } }\nnamespace other { inline int g() { return acme::f(); } }\n";
+        fx.write("pre/a.cpp", pre_a);
+        fx.write("post/a.cpp", post_ok);
+        fx.write("post-bad/a.cpp", post_bad);
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+        let post_b = fx.path("post-bad");
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let store = fx.path("store");
+        let parsed = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&parsed, 0, "sf2 parse");
+        let plan_id = parse_hex_line(&parsed.stdout, "plan ");
+
+        let txt = fx.write("d.txt", "relocate legacy => :: acme\n");
+        let base_path = fx.path("base.decl");
+        let d_base = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&txt),
+            "--out",
+            s(&base_path),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d_base, 0, "sf2 declare");
+        let base_decl = Declared::from_bytes(&std::fs::read(&base_path).unwrap()).unwrap();
+        let file = pre.join("a.cpp").to_str().unwrap().as_bytes().to_vec();
+
+        for (i, label_key) in
+            [("other", b"other".as_slice()), ("legacy", b"legacy"), ("acme", b"acme")]
+                .into_iter()
+                .enumerate()
+        {
+            let (label, name_bytes) = label_key;
+            let hand = base_decl
+                .clone()
+                .with_existing_openings(vec![ExistingOpening {
+                    key: ns_key(name_bytes),
+                    file: file.clone(),
+                }])
+                .unwrap();
+            let p = fx.path(&format!("hand-{label}.decl"));
+            std::fs::write(&p, hand.to_bytes()).unwrap();
+            let round_ok = (i as u64) * 2 + 1;
+            let v_ok = fx.slip(&[
+                "verify",
+                "--plan",
+                &plan_id.to_string(),
+                "--declared",
+                s(&p),
+                "--root",
+                s(&pre),
+                "--post",
+                s(&post),
+                "--store",
+                s(&store),
+                "--round",
+                &round_ok.to_string(),
+            ]);
+            assert_code(&v_ok, 0, &format!("hand-built {label} entry must be inert on valid post"));
+            let round_bad = round_ok + 1;
+            let v_bad = fx.slip(&[
+                "verify",
+                "--plan",
+                &plan_id.to_string(),
+                "--declared",
+                s(&p),
+                "--root",
+                s(&pre),
+                "--post",
+                s(&post_b),
+                "--store",
+                s(&store),
+                "--round",
+                &round_bad.to_string(),
+            ]);
+            assert_code(
+                &v_bad,
+                1,
+                &format!("hand-built {label} entry must still fail closed on edited post"),
+            );
+        }
+    }
+
+    // Part 2: map shard parsed WITHOUT `--owned` -> hand-built `(acme, a.cpp)` is ignored
+    // (fails closed when pre has `namespace acme {}`).
+    {
+        let fx = Fixture::new("wp223-sf2-no-owned");
+        fx.write(
+            "pre/a.cpp",
+            "namespace acme {}\nnamespace legacy { inline int f() { return 1; } }\n",
+        );
+        fx.write(
+            "post/a.cpp",
+            "namespace acme {}\nnamespace acme { inline int f() { return 1; } }\n",
+        );
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let store = fx.path("store");
+        // Parse WITHOUT `--owned` (no section 43 owned_lists in map shard).
+        let parsed = fx.slip(&["parse", "--db", s(&db), "--store", s(&store)]);
+        assert_code(&parsed, 0, "no-owned parse");
+        let plan_id = parse_hex_line(&parsed.stdout, "plan ");
+
+        let txt = fx.write("d.txt", "relocate legacy => :: acme\n");
+        let base_path = fx.path("base.decl");
+        let d_base = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&txt),
+            "--out",
+            s(&base_path),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d_base, 0, "no-owned declare");
+        let base_decl = Declared::from_bytes(&std::fs::read(&base_path).unwrap()).unwrap();
+        let hand = base_decl
+            .with_existing_openings(vec![ExistingOpening {
+                key: ns_key(b"acme"),
+                file: pre.join("a.cpp").to_str().unwrap().as_bytes().to_vec(),
+            }])
+            .unwrap();
+        let p = fx.path("hand.decl");
+        std::fs::write(&p, hand.to_bytes()).unwrap();
+        let v = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--declared",
+            s(&p),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(
+            &v,
+            1,
+            "without pre-image owned_lists, hand-built existing_openings must fail closed",
+        );
+    }
+}
+
+/// WP-223 FR1: permanent non-`zz` versions of reviewer probes from `review-probes/wp223`:
+/// - (v) moved entity landing in an empty inline namespace of the destination (`acme::v1::f`) fails closed;
+/// - (i) moved block written into shared header `acme.h` changing `b.cpp`'s `f(0)` callee fails closed;
+/// - (iii) opening populated in `a.cpp` (`-DX`) and empty in `b.cpp` verifies both observers;
+/// - (iv) macro-created opening (`OPEN_ACME CLOSE`) verifies cleanly.
+#[test]
+#[allow(clippy::too_many_lines, reason = "4 reviewer probes from review-probes/wp223")]
+fn wp223_review_probes_inline_shared_header_macro_and_cond_pop() {
+    // (v) Inline namespace landing: good verifies; moving `f` into `acme::v1` mismatches.
+    {
+        let fx = Fixture::new("wp223-probe-inline");
+        let pre = "namespace acme { inline namespace v1 {} }\nnamespace legacy { int f() { return 1; } }\nint u() { return legacy::f(); }\n";
+        let good = "namespace acme { inline namespace v1 {} }\nnamespace acme { int f() { return 1; } }\nint u() { return acme::f(); }\n";
+        let bad = "namespace acme { inline namespace v1 { int f() { return 1; } } }\nint u() { return acme::f(); }\n";
+        fx.write("pre/a.cpp", pre);
+        fx.write("post/a.cpp", good);
+        fx.write("post-bad/a.cpp", bad);
+        let pre_p = fx.path("pre");
+        let post_p = fx.path("post");
+        let post_b = fx.path("post-bad");
+        for dir in [&pre_p, &post_p, &post_b] {
+            assert_clang19_valid(dir, "a.cpp", &[]);
+        }
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let (vg, _, fg) = wp223_run(
+            &fx,
+            "inl-good",
+            &db,
+            &pre_p,
+            &post_p,
+            None,
+            "relocate legacy => :: acme\nenumerate\n",
+            true,
+        );
+        assert_code(&vg, 0, "probe (v) good inline landing must verify");
+        assert!(fg.is_empty(), "{fg:?}");
+        let (vb, _, fb) = wp223_run(
+            &fx,
+            "inl-bad",
+            &db,
+            &pre_p,
+            &post_b,
+            None,
+            "relocate legacy => :: acme\nenumerate\n",
+            true,
+        );
+        assert_code(&vb, 1, "probe (v) f landing in acme::v1 must mismatch");
+        assert!(!fb.is_empty());
+    }
+
+    // (i) Moved into shared header `acme.h`: `b.cpp`'s `f(0)` switches callee -> mismatch!
+    {
+        let fx = Fixture::new("wp223-probe-shared");
+        fx.write("pre/acme.h", "#pragma once\nnamespace acme {}\n");
+        fx.write(
+            "post/acme.h",
+            "#pragma once\nnamespace acme { inline int f(int) { return 1; } }\n",
+        );
+        fx.write(
+            "pre/a.cpp",
+            "#include \"acme.h\"\nnamespace legacy { inline int f(int) { return 1; } }\nint ua() { return legacy::f(0); }\n",
+        );
+        fx.write("post/a.cpp", "#include \"acme.h\"\nint ua() { return acme::f(0); }\n");
+        let b = "#include \"acme.h\"\nusing namespace acme;\nint f(long) { return 7; }\nint ub() { return f(0); }\n";
+        fx.write("pre/b.cpp", b);
+        fx.write("post/b.cpp", b);
+        let pre_p = fx.path("pre");
+        let post_p = fx.path("post");
+        let db = fx.db(
+            "cdb.json",
+            &[
+                ("pre/a.cpp", "clang++ -std=c++20 -Ipre -c pre/a.cpp"),
+                ("pre/b.cpp", "clang++ -std=c++20 -Ipre -c pre/b.cpp"),
+            ],
+        );
+        let (v, _, f) = wp223_run(
+            &fx,
+            "shared",
+            &db,
+            &pre_p,
+            &post_p,
+            None,
+            "relocate legacy => :: acme\nenumerate\n",
+            true,
+        );
+        assert_code(&v, 1, "probe (i) changed callee ub() must mismatch");
+        assert!(f.iter().any(|(k, n)| k == "changed" && n == "ub()"), "{f:?}");
+    }
+
+    // (iii) Opening populated in `a.cpp` (`-DX`) and empty in `b.cpp`: both verify!
+    {
+        let fx = Fixture::new("wp223-probe-cond-pop");
+        let h =
+            "#pragma once\nnamespace acme {\n#ifdef X\ninline int y() { return 5; }\n#endif\n}\n";
+        fx.write("pre/acme.h", h);
+        fx.write("post/acme.h", h);
+        fx.write(
+            "pre/a.cpp",
+            "#include \"acme.h\"\nnamespace legacy { inline int f() { return 1; } }\n",
+        );
+        fx.write(
+            "post/a.cpp",
+            "#include \"acme.h\"\nnamespace acme { inline int f() { return 1; } }\n",
+        );
+        fx.write(
+            "pre/b.cpp",
+            "#include \"acme.h\"\nnamespace legacy { inline int g() { return 2; } }\n",
+        );
+        fx.write(
+            "post/b.cpp",
+            "#include \"acme.h\"\nnamespace acme { inline int g() { return 2; } }\n",
+        );
+        let pre_p = fx.path("pre");
+        let post_p = fx.path("post");
+        let db = fx.db(
+            "cdb.json",
+            &[
+                ("pre/a.cpp", "clang++ -std=c++20 -Ipre -DX -c pre/a.cpp"),
+                ("pre/b.cpp", "clang++ -std=c++20 -Ipre -c pre/b.cpp"),
+            ],
+        );
+        let (v, _, f) = wp223_run(
+            &fx,
+            "cond-pop",
+            &db,
+            &pre_p,
+            &post_p,
+            None,
+            "relocate legacy => :: acme\nenumerate\n",
+            true,
+        );
+        assert_code(&v, 0, "probe (iii) populated in a.cpp, empty in b.cpp must verify");
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    // (iv) Macro-created empty opening (`OPEN_ACME CLOSE`) verifies cleanly.
+    {
+        let fx = Fixture::new("wp223-probe-macro-open");
+        let m = "#pragma once\n#define OPEN_ACME namespace acme {\n#define CLOSE }\n";
+        fx.write("pre/m.h", m);
+        fx.write("post/m.h", m);
+        fx.write(
+            "pre/a.cpp",
+            "#include \"m.h\"\nOPEN_ACME CLOSE\nnamespace legacy { inline int f() { return 1; } }\n",
+        );
+        fx.write(
+            "post/a.cpp",
+            "#include \"m.h\"\nOPEN_ACME CLOSE\nnamespace acme { inline int f() { return 1; } }\n",
+        );
+        let pre_p = fx.path("pre");
+        let post_p = fx.path("post");
+        assert_clang19_valid(&pre_p, "a.cpp", &["-I."]);
+        assert_clang19_valid(&post_p, "a.cpp", &["-I."]);
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -Ipre -c pre/a.cpp")]);
+        let (v, _, f) = wp223_run(
+            &fx,
+            "macro-open",
+            &db,
+            &pre_p,
+            &post_p,
+            None,
+            "relocate legacy => :: acme\nenumerate\n",
+            true,
+        );
+        assert_code(&v, 0, "probe (iv) macro-created opening must verify");
+        assert!(f.is_empty(), "{f:?}");
     }
 }

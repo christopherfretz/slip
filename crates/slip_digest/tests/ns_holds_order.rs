@@ -338,3 +338,185 @@ fn wp223_existing_openings_key_agreement_and_inertness() {
     })
     .expect("snippet parses");
 }
+
+/// WP-223 FR1 MF1 (kills M5: `has_existing_opening_res` probe abort returning
+/// `(false, None)`): a 205-deep nested empty namespace inside `acme` exceeds
+/// `DEPTH_LIMIT = 200` inside `has_existing_opening_res` -> `probe_u` aborts
+/// with `TOO_DEEP`. With `existing = []` (so `listed_res` short-circuits), ONLY
+/// `has_existing_opening_res` probes `n205`. Its abort cause must propagate via
+/// `stays_cause` up to `acme` (making `acme` indeterminate with `TOO_DEEP`),
+/// and `key_agreement` (counterfactual `probe_override` oracle) must pass.
+#[test]
+fn wp223_m5_existing_opening_probe_abort_fail_closed() {
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(|| {
+            use slip_model::declared::ExistingOpening;
+
+            let rules = RuleTable::new(vec![Rule {
+                parent: Parent::Root,
+                kind: KeyKind::Namespace,
+                name: Name::Identifier(b"acme".to_vec()),
+                disc: None,
+                to_parent: Parent::Root,
+                to_name: Name::Identifier(b"legacy".to_vec()),
+            }])
+            .unwrap();
+
+            // Depth 0: `acme`; depths 1..=205: `n1`..`n205` (exceeds DEPTH_LIMIT = 200;
+            // C++17 nested namespace syntax avoids deep parser recursion).
+            let mut src = String::from("namespace acme");
+            for i in 1..=205 {
+                src.push_str(&format!("::n{i}"));
+            }
+            src.push_str(" {}\n");
+
+            let files = [("main.cpp", src.as_str())];
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &files,
+                main: "main.cpp",
+                include: &[],
+                std: "c++20",
+            };
+            slip_kiln::snippet::parse_with_tables(
+                &snippet,
+                &slip_kiln::snippet::Extra::default(),
+                |p| {
+                    assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                    let path =
+                        |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                    let input = Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &path,
+                        inclusions: Some(p.inclusions()),
+                    };
+                    // Non-empty `existing_openings` (dummy key, `existing` empty) turns on
+                    // `has_existing_opening_res` without triggering `listed_res`.
+                    let openings =
+                        [ExistingOpening { key: Digest([0xAB; 32]), file: b"main.cpp".to_vec() }];
+
+                    // 1. Counterfactual `probe_override` oracle (`key_agreement`) passes.
+                    slip_digest::records::key_agreement(
+                        &input,
+                        &rules,
+                        ReadOnly::NO_FILE,
+                        &[],
+                        &[],
+                        &openings,
+                    )
+                    .expect("deep existing_openings passes counterfactual probe_override oracle");
+
+                    // 2. Normal walk MUST propagate `TOO_DEEP` from the aborted deep
+                    //    opening probe up through `stays_cause` to `acme` (depth 0),
+                    //    marking `acme`'s unit indeterminate (`flag` set).
+                    let out = slip_digest::digest(
+                        &input,
+                        &Options {
+                            rules: &rules,
+                            read_only: ReadOnly::NO_FILE,
+                            existing: &[],
+                            existing_local: &[],
+                            existing_openings: &openings,
+                            detail: Detail::All,
+                            names: true,
+                            rule_use: false,
+                            reach_net: false,
+                            owned_lists: false,
+                        },
+                    );
+                    let names: BTreeMap<Digest, String> = out.names.iter().cloned().collect();
+                    let acme_unit = out
+                        .digests
+                        .groups
+                        .iter()
+                        .flat_map(|g| g.units.iter().flatten())
+                        .find(|u| names.get(&u.key).is_some_and(|n| n == "acme"))
+                        .expect("depth-0 acme must have a unit");
+                    assert!(
+                        acme_unit.flags & slip_model::digests::Unit::INDETERMINATE != 0,
+                        "aborted probe in has_existing_opening_res must mark acme indeterminate (kills M5)"
+                    );
+                },
+            )
+            .expect("deep snippet parses");
+        })
+        .expect("spawn deep thread")
+        .join()
+        .expect("deep thread panicked");
+}
+
+/// WP-223 FR1 MF2 (kills M7: `member: [stays, false]` -> `[listed, false]` in
+/// `ns_refs.rs`): an empty pre-existing `namespace acme {}` (via
+/// `existing_openings`) into which `legacy::f()` moves MUST set `holds[0] = true`
+/// so that an owned whole-namespace reference (`namespace A = acme;`,
+/// `using namespace acme;`) records a surplus reference (`namespace_surplus`)
+/// and `acme` enters `E(U(acme))`.
+#[test]
+fn wp223_m7_existing_opening_sets_holds0_for_surplus_and_ek() {
+    use slip_model::agreement::Surplus;
+    use slip_model::declared::ExistingOpening;
+
+    let rules = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    }])
+    .unwrap();
+
+    let src = "namespace acme {}\n\
+               namespace acme { inline int f() { return 1; } }\n\
+               namespace A = acme;\n\
+               namespace other { using namespace acme; }\n";
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &[("main.cpp", src)],
+        main: "main.cpp",
+        include: &[],
+        std: "c++20",
+    };
+    slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        let plain = slip_digest::records::records(
+            &input,
+            &RuleTable::empty(),
+            ReadOnly::EVERY_FILE,
+            &[],
+            &[],
+            &[],
+        )
+        .unwrap();
+        let acme_id = plain.iter().find(|r| r.name == "acme").expect("acme").id;
+        let openings = [ExistingOpening { key: acme_id, file: b"main.cpp".to_vec() }];
+
+        let out = slip_digest::digest(
+            &input,
+            &Options {
+                rules: &rules,
+                read_only: ReadOnly::NO_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &openings,
+                detail: Detail::All,
+                names: true,
+                rule_use: true,
+                reach_net: false,
+                owned_lists: false,
+            },
+        );
+        // Both `namespace A = acme;` and `using namespace acme;` target `acme`
+        // holding both its pre-existing unmapped opening (`holds[0]`) and its
+        // moved mapped member `f()` (`holds[1]`), so `surplus` MUST report 2.
+        assert_eq!(
+            out.namespace_surplus,
+            vec![Surplus { rule: 0, references: 2 }],
+            "existing_openings must set holds[0] so whole-ns references record surplus (kills M7)"
+        );
+    })
+    .expect("snippet parses");
+}

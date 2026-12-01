@@ -32,13 +32,14 @@ use slip_exec::store::Store;
 use slip_exec::worker::Job;
 use slip_kiln::{Lookups, ParseOptions};
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
-use slip_model::declared::Declared;
+use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
 use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
+use slip_model::owned_lists::OwnedList;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
 use slip_model::relaxed::{Accepted, RelaxedUnit};
 use slip_model::spellings::{Failed, Span, Spellings};
@@ -144,6 +145,15 @@ pub fn verify_caching<S: BuildHasher>(
         .as_ref()
         .filter(|p| p.shard.outcome.status == Status::Ok)
         .and_then(|p| p.shard.digests.as_ref());
+    // WP-223 FR1 (WA1): an entry `(n, F)` in `Declared.existing_openings`
+    // applies to this observer ONLY if its own pre-image map shard records
+    // an owned opening of `n` in `F` (section 43 `owned_lists`).
+    let active_openings = active_existing_openings(
+        store,
+        pre.as_ref().map(|p| &p.shard),
+        files,
+        params.declared.existing_openings(),
+    )?;
 
     // Step 1: the post-image, with detail `differing` from the pre shard's
     // sums when it is usable.
@@ -154,7 +164,7 @@ pub fn verify_caching<S: BuildHasher>(
     // file of the overlay if the pre shard is not usable)" first.
     let first = pre_digests.and(pre.as_ref()).and_then(|p| p.shard.inputs.as_deref());
     let (mut shard, output, mut through) =
-        step_1(store, params, observer, job.round, detail, first)?;
+        step_1(store, params, observer, job.round, detail, first, &active_openings)?;
     if shard.outcome.status != Status::Ok {
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
@@ -289,9 +299,8 @@ pub fn verify_caching<S: BuildHasher>(
         let keys = locate::wanted(&v.findings, locate_n);
         let existing = params.declared.existing();
         let existing_local = params.declared.existing_local();
-        let existing_openings = params.declared.existing_openings();
         let take = |input: &slip_digest::Input<'_>| {
-            locate::take(input, rules, files, existing, existing_local, existing_openings, &keys)
+            locate::take(input, rules, files, existing, existing_local, &active_openings, &keys)
         };
         let again = post_again(params, through.as_ref(), observer, job.round, take);
         post.reparsed += 1;
@@ -397,6 +406,75 @@ fn namespace_rule_used(declared: &Declared, uses: &[Use]) -> bool {
     })
 }
 
+/// Filters `declared_openings` (`Declared.existing_openings`) down to those
+/// `(key, file)` pairs for which this observer's pre-image map shard records
+/// an owned opening (`Space::opened == true` in an `OwnedList` blob of
+/// section 43, formed under matching `Ownership` and complete) — WP-223 FR1
+/// (WA1): presence is per observer, from its own pre-image, and never matches
+/// post-image openings alone.
+///
+/// Returns an empty list (inert / fail-closed) when `declared_openings` is
+/// empty, when `pre_shard` is missing or not `ok`, when `pre_shard` has no
+/// complete section 43 under matching `files`, or when `files` is `None`.
+///
+/// # Errors
+///
+/// A blob named by `pre_shard.owned_lists` cannot be read from `store` or
+/// cannot be decoded.
+pub(crate) fn active_existing_openings(
+    store: &Store,
+    pre_shard: Option<&Shard>,
+    files: Option<&Ownership>,
+    declared_openings: &[ExistingOpening],
+) -> Result<Vec<ExistingOpening>, String> {
+    if declared_openings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(shard) = pre_shard.filter(|s| s.outcome.status == Status::Ok) else {
+        return Ok(Vec::new());
+    };
+    let Some(files) = files else {
+        return Ok(Vec::new());
+    };
+    let Some(ol) = shard.owned_lists.as_ref() else {
+        return Ok(Vec::new());
+    };
+    if ol.files != content_digest(&files.to_bytes()) {
+        return Ok(Vec::new());
+    }
+    let incomplete = shard.counters.iter().any(|c| {
+        (c.name == "map.owned.incomplete"
+            || c.name == "map.owned.unkeyed"
+            || c.name.starts_with("map.owned.cause."))
+            && c.value > 0
+    });
+    if incomplete {
+        return Ok(Vec::new());
+    }
+    let mut pre_openings: HashSet<(Digest, Vec<u8>)> = HashSet::new();
+    for list_id in &ol.lists {
+        let bytes = store
+            .read_blob(list_id)
+            .map_err(|e| format!("cannot read owned list {list_id}: {e}"))?
+            .ok_or_else(|| format!("owned list {list_id} is missing from the store"))?;
+        let list = OwnedList::from_bytes(&bytes)
+            .map_err(|e| format!("owned list {list_id} cannot be decoded: {e}"))?;
+        if !declared_openings.iter().any(|eo| eo.file == list.file) {
+            continue;
+        }
+        for sp in &list.spaces {
+            if sp.opened {
+                pre_openings.insert((sp.space.id(), list.file.clone()));
+            }
+        }
+    }
+    Ok(declared_openings
+        .iter()
+        .filter(|eo| pre_openings.contains(&(eo.key, eo.file.clone())))
+        .cloned()
+        .collect())
+}
+
 /// Step 1 (§5.2): the post-image parsed and walked under the declared
 /// rules, with the read-only files decided from each buffer's real path
 /// (`Input::subject_path` maps the real path, never the path as the front
@@ -411,12 +489,12 @@ fn post_walk(
     observer: &Observer,
     round: u64,
     detail: Detail<'_>,
+    existing_openings: &[ExistingOpening],
 ) -> Result<(Shard, Option<(Output, Lookups)>), String> {
     let (rules, files) = (params.declared.rules(), params.declared.files());
     let kept = params.declared.kept();
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
-    let existing_openings = params.declared.existing_openings();
     // Tree form has no overlay spans, so G-str is inactive there (`O5`).
     let sites_on = Relax::set_sites_enabled();
     let relax_on = relaxed_active_for(&params.declared, sites_on);
@@ -505,15 +583,16 @@ fn step_1<'o>(
     round: u64,
     detail: Detail<'_>,
     first: Option<&[FileRef]>,
+    existing_openings: &[ExistingOpening],
 ) -> Result<Step1<'o>, String> {
     match params.image.overlay_of() {
         None => {
-            let (shard, output) = post_walk(params, observer, round, detail)?;
+            let (shard, output) = post_walk(params, observer, round, detail, existing_openings)?;
             Ok((shard, output, None))
         }
         Some((id, overlay)) => {
             let loaded = Loaded::new(overlay, id);
-            overlay_walk(store, params, loaded, observer, round, detail, first)
+            overlay_walk(store, params, loaded, observer, round, detail, first, existing_openings)
         }
     }
 }
@@ -556,7 +635,11 @@ type LoopParse = (Vec<Read>, Vec<usize>, Option<(Result<Checked, String>, Option
 ///
 /// [`Loaded::load`]'s (a blob absent or invalid: the job fails); the
 /// parse's; the walk's.
-#[allow(clippy::too_many_lines, reason = "overlay loading loop, relaxed walk, and spelling check")]
+#[allow(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "overlay loading loop, relaxed walk, and spelling check"
+)]
 fn overlay_walk<'o>(
     store: &Store,
     params: &Params,
@@ -565,6 +648,7 @@ fn overlay_walk<'o>(
     round: u64,
     detail: Detail<'_>,
     first: Option<&[FileRef]>,
+    existing_openings: &[ExistingOpening],
 ) -> Result<Step1<'o>, String> {
     // One `stat` per entry: two entries of one file fail the job; an entry
     // with no file now is never given (`Loaded::index`).
@@ -577,7 +661,6 @@ fn overlay_walk<'o>(
         (params.declared.rules(), params.declared.files(), params.declared.kept());
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
-    let existing_openings = params.declared.existing_openings();
     let limit = params.image.loading_limit();
     let edits = overlay_markable_edits(&params.declared, Some(loaded.overlay()));
     let sites_on = sites_enabled_for_edits(&edits);

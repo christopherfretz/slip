@@ -40,7 +40,7 @@ Declared := rules:          list<Rule>            digest.md §3.4; sorted by (pa
             existing:          list<KeyId>            version 4 (WP-144): owned program-wide entities and whole namespaces already in a rule's target (§2.1); strictly ascending
             existing_local:    list<ExistingLocal>    version 4 (WP-144): owned local entities already in a rule's target, by (key, file); strictly ascending
             tokens:            list<Token>            version 5 (WP-154): post-image dependent name tokens respelled from `was` to `now`; sorted by (file, lo), non-overlapping
-            existing_openings: list<ExistingOpening>  version 6 (WP-223): pre-existing empty owned namespace openings already in a rule's target, by (key, file); strictly ascending; enumerate-only, presence-only (§2.1)
+            existing_openings: list<ExistingOpening>  version 6 (WP-223): pre-existing empty owned namespace openings already in a rule's target, by (key, file); strictly ascending; presence-only, written by `slip declare` only from `enumerate` (§2.1)
 
 ExistingLocal   := key: KeyId, file: bytes        canonical absolute subject path, as an `Ownership` entry is
 ExistingOpening := key: KeyId, file: bytes        canonical absolute subject file path (not `/`)
@@ -1014,19 +1014,25 @@ moves a key away from the pre-image's (a finding):
   `Members` space (excluding `members`-overridden produced spaces) has an
   owned opening in `F`, holds no wide or local candidate in `F`'s
   `OwnedList`, and has no descendant space in `F` that already covers it.
-  **Presence-only semantics:** in `ns_table` Pass 1, when a namespace `n`
-  has an owned opening (`in_owned_file`) whose expansion file `F` pairs
-  with `U(n)` in `Declared.existing_openings`, `n` gets `stays = true`
-  and `holds[0] = true` (as an empty read-only opening does, without
-  affecting `owned`). It **never** sets `listed(n)`, **never** makes any
-  non-namespace entity existing, and **never** affects an observer that
-  does not open `n` in `F` (so a third observer with no pre-image `acme`
-  still emits only `legacy`, never `added acme`). If the probe `U(n)`
+  **Presence-only, per-observer pre-image semantics (WP-223 FR1 WA1):**
+  an entry `(U(n), F)` in `Declared.existing_openings` applies to an
+  observer **only if that observer's own pre-image has an owned opening
+  of `n` in `F`** (read from that observer's round-0 map shard section
+  43 `owned_lists` under matching `Ownership` and complete lists; when
+  absent, mismatched, or incomplete, no entry applies to that observer).
+  It never matches post-image openings alone. When an entry `(U(n), F)`
+  is active for an observer and the post-image has an owned opening
+  (`in_owned_file`) of `n` in `F`, `ns_table` Pass 1 sets `stays = true`
+  and `holds[0] = true` for `n` (as an empty read-only opening does,
+  without affecting `owned`). It **never** sets `listed(n)` and
+  **never** makes any non-namespace entity existing. If the probe `U(n)`
   aborts, its cause feeds `stays_cause` and `holds0_cause` (failing
-  closed, WP-144 MF1). **Enumerate-only:** `Declared.existing_openings`
-  is populated exclusively from Kiln's map shards through `enumerate`;
-  `slip declare` rejects hand-written `existing_opening` /
-  `existing_openings` lines.
+  closed, WP-144 MF1). **`slip declare` writes `existing_openings` only
+  from `enumerate`** (`slip declare` rejects hand-written
+  `existing_opening` / `existing_openings` lines); **any value in a
+  `DECL` v6 container is sound (inert or fail-closed)** because the
+  verify job intersects `existing_openings` with each observer's own
+  pre-image owned openings and entries are strictly presence-only.
 - **A namespace's own view.** A namespace **stays** if it is listed,
   has a matching pre-existing owned opening in
   `Declared.existing_openings`, holds an existing member, or holds a

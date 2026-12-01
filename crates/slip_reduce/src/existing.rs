@@ -180,7 +180,7 @@ pub struct Enumerated {
     pub existing_local: Vec<ExistingLocal>,
     /// Strictly ascending `Declared.existing_openings` entries (WP-223):
     /// empty pre-existing owned namespace openings `(ns_key, file)` in
-    /// `Members` spaces. Presence-only; enumerate-only.
+    /// `Members` spaces. Presence-only; `slip declare` writes it only from `enumerate`.
     pub existing_openings: Vec<ExistingOpening>,
     /// Review lines sorted by `(name, key)`.
     pub review: Vec<ReviewLine>,

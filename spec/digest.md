@@ -1158,9 +1158,10 @@ owned iff none of its openings lies in a read-only file (`verify.md`
 §2.1); any named namespace (owned or not) is **listed** iff its probe key
 is in `Declared.existing` or its enclosing namespace is listed; it has a
 **pre-existing owned opening** iff some owned opening (`in_owned_file`)
-of it lies in a file `F` such that `(U(ns), F)` is in
-`Declared.existing_openings` (presence-only: never sets `listed` and
-never makes any member existing); it
+of it lies in a file `F` such that `(U(ns), F)` is in this observer's
+active `existing_openings` (the subset of `Declared.existing_openings`
+present as an owned opening in this observer's own pre-image; presence-only:
+never sets `listed` and never makes any member existing); it
 **stays** iff it is listed, has a pre-existing owned opening, holds an
 existing member, or holds a nested namespace that stays. Its **own view**
 is the mapped view iff it is owned and does not stay (`owned && !stays`);
@@ -2795,13 +2796,14 @@ table: the verify job, `records`, `query.rs`, `spelling.rs`) and
 `existing_use: slip_model::ExistingUse` to `Output` (section 34 of the
 verify shard when non-empty). WP-223 (`Declared.existing_openings`, DECL
 v6) adds `existing_openings: &'a [ExistingOpening]` to `Options` (and to
-`records`, `query.rs`, `spelling.rs`), covered by `rules_id`
-(`slip.rules.v5`) and `Binding.declared`, leaving `scheme` unchanged (at
-3) and changing no byte when empty. `scheme` stays unchanged (at 3): the
-`existing` lists are covered by `rules_id` (`slip.rules.v4`) and the
-`DECL`'s content id in the shard's `binding`, the pre shard is walked
-under no rule, and with both lists empty no byte changes. The separate
-`ns_refs.rs` per-inclusion alignment (`:563` and `:580`) only moves a
+`records`, `query.rs`, `spelling.rs`), filtered per observer to entries
+present as owned openings in that observer's own pre-image map shard
+(FR1 WA1), covered by `rules_id` (`slip.rules.v5`) and `Binding.declared`.
+`scheme` stays unchanged (at 3): the `existing` lists and
+`existing_openings` are covered by `rules_id` (`slip.rules.v4` /
+`slip.rules.v5`) and the `DECL`'s content id in the shard's `binding`,
+the pre shard is walked under no rule, and when empty no byte changes.
+The separate `ns_refs.rs` per-inclusion alignment (`:563` and `:580`) only moves a
 whole reading toward a part or routes through the dependency view (zero
 existing fixtures changed from a difference to equal).
 
