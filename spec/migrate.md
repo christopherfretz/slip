@@ -1604,8 +1604,21 @@ dependency's in every observer. A unit here is a unit as `slip units` lists
 it. In particular: a using-declaration that stays, and each of its
 using-shadows (the extract writes a `MemberUnit` row for each shadow at the
 using-declaration's span, so the shadow shares its disposition;
-`relocate_render`, `stay_set_holds_a_kept_using_declaration_and_its_shadows`).
-A writer of a declared file writes one `stayer @<key>` line per key of the
+`relocate_render`, `stay_set_holds_a_kept_using_declaration_and_its_shadows`),
+and each using-shadow of a `using enum` that stays (its shadows' rows are
+at its span, linked to one another; review 220e N1,
+`stay_set_holds_a_kept_using_enum_and_its_shadows`,
+`stay_set_using_enum_variants`). Three known exceptions remain, open cases
+where the planner and verify disagree: a unit whose text stays is in
+neither list, verify counts it `direct` (stale, `spec/verify.md` §9.2) and
+the run is `not_verified`, so they fail closed (classes P1 of
+`relocate_render.p1`): the unnamed object of a namespace-scope anonymous
+union that stays (`anonymous_union_object`, keyed `legacy::(unnamed)`), a
+using-directive in a block a keyless unit holds (`using_directive_unkept`,
+keyed `legacy::(unnamed)`), and a `using enum` that stays
+(`using_enum_unkept`: content-keyed, `legacy::<using_enum …>`, so no
+`kept` line can name it). A writer of a
+declared file writes one `stayer @<key>` line per key of the
 two lists, verbatim, and decides nothing about a key (`spec/verify.md` §2.3,
 "`stayer`, and what covers a stayer"; `docs/design/09-namespace-migration.md`
 §12.1).
