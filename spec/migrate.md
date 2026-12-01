@@ -121,13 +121,54 @@ OwnershipEntry := key:            digest           pre-image KeyId under `from`
                   flags:          u8               bit 0 `dependency`: 0 = owned/rebuilt, 1 = dependency (S1);
                                                    bit 1 `not_unit`: 1 iff the entity is not its own namespace-scope unit;
                                                    bit 2 `has_unit`: 1 iff `unit` follows (only with bit 1);
-                                                   bits 3..7 zero (malformed otherwise)
-                  unit:           digest           present iff bit 2: the fold key of the unit whose text writes the entity
+                                                   bit 3 `has_designator`: 1 iff `designator` follows `unit`;
+                                                   bit 4 `no_designator`: 1 iff the extractor determined the entity has no designator;
+                                                   bits 3 and 4 are mutually exclusive; bits 5..7 zero (malformed otherwise)
+                  unit:           digest           present iff bit 2: the unit id of the unit whose text writes the entity
+                  designator:     Designator       present iff bit 3 (`slip_model::designator`, below)
                   name:           str              non-empty qualified display name
                   namespace_path: list<bytes>      enclosing namespace path (components non-empty, no NUL)
+
+Designator     := scope:    list<ScopeSeg>         enclosing semantic namespaces, outermost first; empty = global
+                  name:     keys::Name             forms `Identifier` (1), `Operator` (2), `LiteralOperator` (6) only
+                  spelling: bytes                  Kiln's `AstNames::write_name` of the simple name (`f`, `operator<<`, `operator""_x`)
+                  how:      u8                     0 = `declared`, 1 = `block_first`, 2 = `friend_first`
+ScopeSeg       := flags:    u8                     bit 0 `inline`, bit 1 `unnamed`; bits 2..7 zero
+                  name:     bytes                  empty iff `unnamed`, non-empty without NUL otherwise
 ```
 
 At least one of `entities` or `local` must be non-empty.
+
+**Designators (`slip_model::designator`, `slip_digest::Keys::designator`, WP-224 / 224r §1).**
+A current extractor sets exactly one of bit 3 (`has_designator`) or bit 4
+(`no_designator`) on every `OwnershipEntry`. An entry with neither bit set comes
+from an older blob: if the policy contains any non-`@`, non-wildcard `stay` or
+`moves` entry and the fold encounters such an entry, the fold fails closed with
+`FoldError::BlobWithoutDesignators` naming the file (no silent under-binding).
+`Keys::designator` builds `Designator` strictly from Kiln's AST/key/declaration
+records (never by parsing or splitting printed names):
+
+- Namespace-scope functions, variables, classes, enums, aliases, concepts,
+  namespace aliases, and function/class/variable/alias templates (including
+  operator and literal-operator functions/templates): semantic enclosing
+  namespace chain (`scope`), unmapped `plain_name` (`name`) and Kiln's
+  `AstNames::write_name` (`spelling`), `how = declared`.
+- Explicit specialisations, partial specialisations, and written deduction
+  guides: their primary template's `Designator` (so `operator< <X>` has name
+  `operator(<)`, never `operator<<`).
+- Entities first declared at block scope (`Keys::is_local_extern`): innermost
+  enclosing namespace's `scope`, their name/spelling, `how = block_first`.
+- Friends with no namespace-scope declaration (hidden friends, pattern friends):
+  the semantic namespace they belong to, their name/spelling, `how = friend_first`.
+- Unnamed classes or enums named by a typedef or declarator (`Name::UnnamedBy`):
+  semantic `scope`, the naming identifier, `how = declared`.
+- TU-local entities (`static`, in unnamed namespaces): as their form above, with
+  unnamed namespace segments carrying bit 1 (`unnamed`).
+- Class members (constructors, destructors, conversion functions, member
+  specialisations, anonymous-union members), scoped enumerators, closure types,
+  other unnamed classes/enums (`UnnamedOrdinal`, `Local`), content-keyed units
+  (`static_assert`, using-directives, `asm`), using-declarations, shadows,
+  decompositions, and structured bindings: **no designator** (`no_designator`).
 
 `is_unit` (bit 1 clear) holds iff the entity is its own namespace-scope unit
 (`09` §2): `false` for a class member the digest lists, such as a member
@@ -1359,59 +1400,104 @@ pluggable `FoldRule` implementations.
 
 ### 4.2 Policy resolution
 
-Policy entries (`§7`) are resolved against an O(1)-indexed map of normalised
-entity names observed across all blobs (`normalise_signature` collapses
-whitespace around C++ punctuators so `const legacy::Mine&` equals
-`const legacy::Mine &`):
+Policy entries (`§7`) are resolved without parsing printed C++ names
+(`224r` §1.3 & §3). A target is trimmed and stripped of any leading `::`
+(`Policy::parse` canonicalises this; `Policy::validate` enforces it). First,
+before resolving any entry:
 
-- `stay <target>` and `moves <target>` match entities whose normalised display
-  name equals `normalise_signature(<target>)`, or (when `<target>` contains no
-  `(`) function signatures whose normalised qualified name before `(` equals
-  `normalise_signature(<target>)`.
-- An entity whose display name has no qualifier before its parameter list
-  (an entity first declared at block scope: `x`, `h()`, as clang's qualified
-  name prints it; `slip_digest::display_name` is unchanged, digests depend on
-  it) is indexed under its `namespace_path`-qualified name only
-  (`legacy::x`, `legacy::h()`), so `stay legacy::x` names it (WP-175 fix
-  round 8, SF-H3). A bare `stay x` or `moves x` never names it, even when
-  no other entity is called `x` (fix round 9, SF-I3).
-  The same holds for a member of an **inline** root namespace, which clang
-  prints unqualified (`f()` for `legacy::f`, `Z<int type-parameter-0-0::*>` for
-  a partial specialisation of `legacy::Z`: a `::` inside template arguments or
-  parameters is no qualifier, nor is an operator's symbol a bracket; WP-193 fix
-  round 6, N-F1). The qualified name is
-  `slip_model::migrate::policy_name(display, namespace_path)`, and the map
-  displays subjects, and so pins, by it (WP-193 fix round 2, N-B1), so a
-  rendered pin always names its entity as a `stay` entry. This holds for
-  a `contested` site's pins too (§8.3, WP-193 fix round 4, OPEN-1): they are
-  the subjects of the rejected `replace` or `insert`, every one a unit key
-  (`ensure_subject` writes no other), so each parses back as a `stay` this
-  resolution accepts, and staying them takes the claim away (SF-D1's round
-  trip).
-- `stay <path>::*` matches every entity whose `namespace_path` has `<path>` as
-  a prefix.
-- A matched entity that no observer saw as its own unit and whose ownership
-  entries name its unit (§2.2, kind 1: an anonymous union's member) resolves to
-  that unit: the entry applies to the unit, and the fold output's `notes` say so
-  ("policy: stay legacy::au: `legacy::au` is a member of unit …; the policy
-  applies to the unit"; none for `<path>::*`). It never fails the fold (WP-175
-  fix round 9, SF-I2).
-- Any `stay` (including `stay <path>::*`) or `moves` entry that matches no
-  entity in any observer fails the fold with `PolicyNamesNothing`:
-  `policy: <directive> <target> names no entity` (`09` §3.1).
-- A `stay` or `moves` entry other than `<path>::*` that names two
-  declarations in different `namespace_path`s fails the fold with
-  `PolicyAmbiguous`: `policy: <directive> <target> is ambiguous: it names
-  entities in `<ns>`, `<ns>`` (WP-193 fix round 6, N-F1). A display can leave
-  out an inline namespace between named ones (`legacy::sub::Z` and
-  `legacy::v1::sub::Z`, `v1` and the root inline, both print `sub::Z`);
-  naming them all would keep an entity the user did not name. Such a pin set
-  does not cure (it fails closed); `stay <path>::*` names one namespace's
-  entities. Two entities whose units share a declaration's text (a kind-3
-  member's `(file, lo)`) are one declaration that readings place in
-  different namespaces, as a versioned inline namespace opened in one
-  configuration only does (`ABSL_NAMESPACE_BEGIN`): the entry names both, as
-  before.
+1. **Old-blob guard.** If any ingested `OwnershipEntry` had neither
+   `has_designator` nor `no_designator` set (`§2.2` kind 1) and the policy
+   contains any non-`@`, non-wildcard `stay` or `moves` entry, the fold fails
+   closed immediately with `FoldError::BlobWithoutDesignators` naming the least
+   offending file.
+
+Then each `stay` and `moves` entry is resolved in policy order (`adl-hook`
+entries are consulted by S4, not resolved to entities):
+
+2. **`@<hex>` (unit-id prefix; `spec/model.md` §3.1).** If the target starts
+   with `@`, the 16 to 64 lower-case hex digits are resolved through
+   `slip_model::unit_ref::resolve` over all observed unit ids (raw `KeyId` for
+   program-wide entities, `local_unit_key(KeyId, file)` for TU-local entities):
+   - One match: binds that entity (mapped through SF-I2 below).
+   - Two or more matches: fails the fold with `FoldError::PolicyAmbiguous`,
+     listing every matching unit with its full 64-digit unit id.
+   - Zero matches: fails the fold with `FoldError::PolicyNamesNothing`. If the
+     digits prefix the raw `KeyId` of any TU-local unit(s), the diagnostic lists
+     their unit ids and declaring files as a hint; `@<raw KeyId>` never binds.
+3. **`<path>::*` (namespace wildcard, `stay` only).** If `is_wildcard_target`
+   holds (trailing `::*` outside `(...)`), matches every observed entity whose
+   `namespace_path` has `<path>` as a prefix. Zero matches fails with
+   `PolicyNamesNothing`.
+4. **Name target (`slip_model::designator::Index`).** `N` is the set of observed
+   entities whose `Designator` has a **rendering** byte-equal to the target. A
+   rendering is `seg::seg::…::spelling`, where an unnamed segment renders as
+   `(anonymous namespace)` and is never elided, and any subset of elidable
+   (`inline && !unnamed`) segments may be omitted (when a designator has more
+   than 6 elidable inline segments, only the full rendering and the fully elided
+   rendering are indexed). No whitespace normalisation is applied.
+   - If `N` is non-empty: let `L` be the interim label set (step 5) for the same
+     target. If `units(L)` contains any unit not in `units(N)` (`L ⊄ N`: a
+     label of one entity reads as the name of another), the fold fails closed
+     with `FoldError::PolicyAmbiguous` listing every unit in `units(N) ∪ units(L)`.
+   - Otherwise, the entry binds **all of `units(N)`** — every overload, every
+     function template of that name, a class and function sharing a name,
+     `block_first` and `friend_first` entities, every explicit/partial
+     specialisation and deduction guide of those templates, and TU-local
+     entities of that name in every file. There is no ambiguity guard on name
+     targets.
+   - Whenever `units(N)` contains two or more distinct units, the fold appends a
+     note to `FoldOutput::notes` listing them with their `unit_ref::short_labels`
+     unit ids (`policy: <directive> <target> binds <n> units: …`).
+5. **Label target (interim, ledger row 73; replaced by Kiln KQ2 / WP-3872).**
+   Consulted for binding only when `N` is empty. `L` is the set of observed
+   entities whose normalised label equals `normalise_signature(<target>)`. An
+   entity's label is computed from its display `name` and structured Kiln
+   `Designator` and per-blob inline-namespace metadata only (never by scanning
+   text for `::`):
+   - If `designator` is present (`qualify_display_with_designator`): when
+     `designator.how == BlockFirst` or every segment in `designator.scope` is an
+     elidable inline namespace (`all_scope_inline()`), every segment of
+     `designator.scope` is prepended to `name`; when `designator.scope` begins
+     with one or more elidable inline segments whose first non-elidable segment
+     is unnamed (`inline namespace legacy { namespace { ... } }`), **only** those
+     leading elidable segments are prepended (so `(anonymous namespace)::...` is
+     never double-prefixed); otherwise `name` is left as is.
+   - If the entity has no designator (`no_designator`), is its own unit
+     (`ever_unit`), and every prefix of its `namespace_path` was observed as an
+     inline namespace in the blob supplying `name` (via `OpeningRole::inline` or
+     `Designator::scope`), `name` is prefixed with `namespace_path`.
+   - The resulting string is normalised with `normalise_signature`.
+   - Entities in `L` are mapped to distinct unit ids via SF-I2 (`units(L)`)
+     before checking multiplicity (so two members of one unit are one unit, not
+     ambiguous).
+   - If `L` contains two or more entities mapping to two or more distinct units,
+     the fold fails closed with `FoldError::PolicyAmbiguous`, naming every
+     matching unit with its full 64-digit unit id in ascending order:
+     ```
+     policy: <directive> <target> is ambiguous: matches <n> units:
+       <name_1> (@<key_1>)
+       <name_2> (@<key_2>)
+     disambiguate with `<directive> @<key>`
+     ```
+   - Otherwise, binds `units(L)`.
+6. **Nothing matched.** If both `N` and `L` are empty, the fold fails with
+   `FoldError::PolicyNamesNothing` (`policy: <directive> <target> names no entity`).
+
+**SF-I2 unit mapping.** A matched entity that no observer saw as its own unit
+(`!ever_unit`) and whose ownership entries record its enclosing unit(s)
+(`!units.is_empty()`, e.g. an anonymous union's member or a member
+specialisation) maps to those enclosing units, and (for non-wildcard entries)
+`FoldOutput::notes` records that the policy applies to the unit.
+
+**Specialisations.** Pinning a template specialisation (by `@<hex>` or label) is
+allowed and stays with reason `S3Policy`; S7 and `check_ties` keep its primary
+template and sibling specialisations on the same side, so pinning a
+specialisation pins its template's family.
+
+**Bindings report.** `FoldOutput::bindings` records, in policy order, one
+`PolicyBinding { entry, form: PolicyTargetForm, units: Vec<Digest> }` for each
+`stay` and `moves` entry (`form` is `Key`, `Wildcard`, `Name`, or `Label`;
+`units` are the distinct bound unit ids in ascending order).
 
 ### 4.3 Stay set fixed point (S1, S2, S3, S6, S7 + pluggable rules)
 
@@ -2010,7 +2096,7 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
   directive (including the withdrawn `stay-namespace` and `allow-overload`) is
   a parse error: `policy: <trimmed-line>: unknown entry`, where `<trimmed-line>`
   is the trimmed line text with any `#` comment stripped.
-- Leading `::` on `<target>` is stripped. `stay <namespace>::*` (`09` §3.1) is
+- Leading `::` on name targets is stripped. `stay <namespace>::*` (`09` §3.1) is
   accepted and canonicalised with plain C++ identifier validation on
   `<namespace>`. A `*` is a wildcard only as a trailing `::*` outside a
   function parameter list (`is_wildcard_target`; WP-193 fix round 5, SF-K1):
@@ -2019,10 +2105,19 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
   every display Slip renders (`legacy::operator*`, `legacy::operator->*`,
   `legacy::P<type-parameter-0-0 *>`, `legacy::PM<int legacy::Q::*>`) can be
   written back as a `stay`.
+- Key targets (`@<hex>`, WP-224 / 224r §2) have the form `@` immediately
+  followed by 16 to 64 lower-case hexadecimal digits (a prefix of a unit id as
+  defined in `spec/model.md` "Unit ids" and printed by `slip units`), are
+  accepted only on `stay` and `moves` (never `adl-hook`), and must not carry a
+  leading `::`. Targets containing `#`, `\r`, `\n`, or NUL, and malformed `@…`
+  targets, are rejected by `Policy::validate` (and therefore by `BasisRoot`
+  binary and JSON decoders).
 - Duplicate `(directive, target)` entries, unknown directives and missing
   targets are parse errors naming the 1-based line number.
 - Parsed entries are sorted canonically by `(kind, target)`, so policy line
-  order does not affect the basis digest.
+  order does not affect the basis digest. `Display` on `Policy` renders each
+  entry as `<directive> <target>\n`, which round-trips identically through
+  `Policy::parse`.
 
 ## 8. Refusal pin sets (shard section 46 and EDTS section 3)
 

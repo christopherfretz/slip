@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use slip_digest::records::{Facts, Record};
 use slip_digest::{ReadOnly, ReadOnlyFiles};
 use slip_exec::store::{Access, Store};
-use slip_model::declared::{Declared, ExistingLocal};
+use slip_model::declared::{Declared, ExistingLocal, ExistingOpening};
 use slip_model::formats::content_id;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::transform::{Ownership, is_canonical};
@@ -201,6 +201,9 @@ fn line(text: &str) -> Result<Option<Line>, String> {
         }
         "members" => one(Line::Members),
         "unlisted" => one(Line::Unlisted),
+        "existing_opening" | "existing_openings" => Err(format!(
+            "`{keyword}` cannot be written by hand; use `enumerate` to populate existing namespace openings from map shards"
+        )),
         "relocate" => {
             if rest.is_empty() {
                 return Err("a missing entity after `relocate`".to_owned());
@@ -287,6 +290,10 @@ pub struct Resolved {
     /// Local entities from `existing` lines, strictly ascending by
     /// `(key, file)` (WP-144).
     pub existing_local: Vec<ExistingLocal>,
+    /// Empty pre-existing owned namespace openings enumerated from map shards
+    /// (WP-223); strictly ascending by `(key, file)`. Populated by `enumerate`
+    /// only, never by hand-written lines.
+    pub existing_openings: Vec<ExistingOpening>,
     /// Whether an `enumerate` line was given (WP-172).
     pub enumerate: bool,
     /// Namespaces from `members` lines, sorted, no two equal (WP-172).
@@ -1394,6 +1401,7 @@ fn resolve_with_meta(
         removed: removed.into_iter().collect(),
         existing: existing.keys.into_iter().collect(),
         existing_local: existing.local.into_iter().collect(),
+        existing_openings: Vec::new(),
         enumerate: enumerate_line.is_some(),
         members: members.into_iter().collect(),
         unlisted: unlisted.into_iter().collect(),
@@ -1421,10 +1429,12 @@ pub fn finish(
             _ => {}
         }
     }
-    let Resolved { rules, changed, removed, existing, existing_local, .. } = resolved;
+    let Resolved { rules, changed, removed, existing, existing_local, existing_openings, .. } =
+        resolved;
     match Declared::new(rules.rules().to_vec(), changed, created.into_iter().collect(), removed)
         .and_then(|d| d.with_kept(kept.into_iter().collect()))
         .and_then(|d| d.with_existing(existing, existing_local))
+        .and_then(|d| d.with_existing_openings(existing_openings))
     {
         Ok(d) => Ok(d),
         Err(e) => {
@@ -1500,6 +1510,7 @@ impl InProcess {
         files: Option<&Ownership>,
         existing: &[Digest],
         existing_local: &[ExistingLocal],
+        existing_openings: &[ExistingOpening],
         err: &mut dyn Write,
     ) -> commands::Result<Option<Vec<Record>>> {
         let walk = |input: &slip_digest::Input<'_>| {
@@ -1510,6 +1521,7 @@ impl InProcess {
                     ReadOnly::EVERY_FILE,
                     existing,
                     existing_local,
+                    existing_openings,
                 );
             }
             let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
@@ -1519,6 +1531,7 @@ impl InProcess {
                 ReadOnly::files(&read_only),
                 existing,
                 existing_local,
+                existing_openings,
             )
         };
         self.walk(command, o, side, walk, err)
@@ -1693,7 +1706,7 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
     for (i, o) in run.observers.iter().enumerate() {
         let walk = |input: &slip_digest::Input<'_>| {
             let records =
-                slip_digest::records::records(input, &none, ReadOnly::EVERY_FILE, &[], &[])?;
+                slip_digest::records::records(input, &none, ReadOnly::EVERY_FILE, &[], &[], &[])?;
             let mut paths = Vec::new();
             let mut facts = None;
             if let Some(files) = files.as_ref() {
@@ -1713,7 +1726,8 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
             }
         }
         if need.post
-            && let Some(r) = run.records("declare", o, Side::Post, &none, None, &[], &[], err)?
+            && let Some(r) =
+                run.records("declare", o, Side::Post, &none, None, &[], &[], &[], err)?
         {
             post.add(r);
             post_ok[i] = true;
@@ -1759,6 +1773,7 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
         )?;
         resolved.existing.clone_from(&erun.result.existing);
         resolved.existing_local.clone_from(&erun.result.existing_local);
+        resolved.existing_openings.clone_from(&erun.result.existing_openings);
         Some(erun)
     } else {
         None
@@ -1773,6 +1788,29 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
             if need.post && !post_ok[i] {
                 continue;
             }
+            let active_openings = if resolved.existing_openings.is_empty() {
+                Vec::new()
+            } else {
+                // Round 0 is the pre shard of the `slip verify` this
+                // `DECL` is for (`Post.pre` is 0 there, `verify_cmd`); in a
+                // transform's run, reduce's derived `Declared` (`spec/edits.md`
+                // §6.2) has none, while `check --declared` filters against the
+                // run's own round (`params.pre = input.round`).
+                let pre_shard = run
+                    .store
+                    .read_shard(&run.plan_id, Phase::Map, 0, &o.id)
+                    .map_err(|e| commands::store_failure(run.store.root(), &e))?
+                    .map(|bytes| slip_model::Shard::from_bytes(&bytes))
+                    .transpose()
+                    .map_err(|e| Failure::Input(format!("declare: map shard decode: {e}")))?;
+                crate::verify_job::active_existing_openings(
+                    &run.store,
+                    pre_shard.as_ref(),
+                    files.as_ref(),
+                    &resolved.existing_openings,
+                )
+                .map_err(Failure::Input)?
+            };
             if let Some(r) = run.records(
                 "declare",
                 o,
@@ -1781,6 +1819,7 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
                 files.as_ref(),
                 &resolved.existing,
                 &resolved.existing_local,
+                &active_openings,
                 err,
             )? {
                 mapped.add(r);
@@ -1839,6 +1878,9 @@ fn write_declared(
     if !declared.existing().is_empty() || !declared.existing_local().is_empty() {
         let _ = writeln!(out, "existing {}", declared.existing().len());
         let _ = writeln!(out, "existing_local {}", declared.existing_local().len());
+    }
+    if !declared.existing_openings().is_empty() {
+        let _ = writeln!(out, "existing_openings {}", declared.existing_openings().len());
     }
     if let Some(erun) = enumerated {
         let rec = erun.record();

@@ -85,6 +85,7 @@ fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize
                             read_only: slip_digest::ReadOnly::NO_FILE,
                             existing: &[],
                             existing_local: &[],
+                            existing_openings: &[],
                             detail: Detail::All,
                             names: true,
                             rule_use: false,
