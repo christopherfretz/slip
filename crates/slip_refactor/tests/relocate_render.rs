@@ -16,6 +16,8 @@
 
 mod common;
 
+use common::verify_cli;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -568,21 +570,116 @@ fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])]) {
         }
         posts.push(format!("--- {rel}\n{post}"));
     }
-    let Some(cc) = compiler() else {
+    if let Some(cc) = compiler() {
+        for &(main, args) in obs {
+            let (ok, diag) = clang(&cc, &pre_dir, main, args);
+            assert!(ok, "{tag}: the pre image of {main} does not compile:\n{diag}");
+            let (ok, diag) = clang(&cc, &post_dir, main, args);
+            assert!(
+                ok,
+                "{tag}: the post image of {main} does not compile:\n{diag}\n{}\n{}",
+                posts.join("\n"),
+                done.summary()
+            );
+        }
+    } else {
         assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no clang++");
         eprintln!("{tag}: no clang++ on PATH; images not compiled");
+    }
+    if !verify_target() {
         return;
+    }
+    // WP-220 part 2: the converged image must verify (else class P1).
+    // The rule, and a `kept` line per key of the plan's `kept` lists (`09` §4: the stay
+    // set less the entities that are a dependency's in every observer).
+    let st = &done.out.stay_set;
+    let kept: Vec<Digest> =
+        st.kept.iter().copied().chain(st.local_kept.iter().map(|l| l.key)).collect();
+    let img = verify_cli::Image {
+        pre: &pre_dir,
+        post: &post_dir,
+        observers: obs,
+        declared: "relocate legacy => :: acme\n",
+        kept_keys: &kept,
+        std: "c++20",
     };
-    for &(main, args) in obs {
-        let (ok, diag) = clang(&cc, &pre_dir, main, args);
-        assert!(ok, "{tag}: the pre image of {main} does not compile:\n{diag}");
-        let (ok, diag) = clang(&cc, &post_dir, main, args);
-        assert!(
-            ok,
-            "{tag}: the post image of {main} does not compile:\n{diag}\n{}\n{}",
-            posts.join("\n"),
-            done.summary()
-        );
+    let work = root.join("zz_verify");
+    verify_cli::assert_verifies(tag, &work, &img, known_p1(), &|| {
+        format!("{}\n{}", posts.join("\n"), done.summary())
+    });
+}
+
+/// Whether this build runs `slip verify` on the images: `relocate_render_verify.rs`
+/// mounts this file as its module `cases`, and that target alone does (WP-220 part 2;
+/// this target keeps its cost without verify).
+fn verify_target() -> bool {
+    module_path!() != "relocate_render"
+}
+
+/// The converged images `slip verify` does not accept (class P1, `docs/wp/WP-220.md`
+/// part 2): `relocate_render.p1`, one `<case tag> <class>` per line, `#` comments. Each
+/// stays rejected or its case fails; a case not listed fails on a rejection.
+fn known_p1() -> &'static [verify_cli::KnownP1] {
+    static KNOWN: std::sync::OnceLock<Vec<verify_cli::KnownP1>> = std::sync::OnceLock::new();
+    KNOWN.get_or_init(|| {
+        let mut seen = BTreeSet::new();
+        let mut known = Vec::new();
+        for l in include_str!("relocate_render.p1").lines() {
+            let l = l.trim();
+            if l.is_empty() || l.starts_with('#') {
+                continue;
+            }
+            let (tag, class) = l.split_once(' ').expect("relocate_render.p1: `<tag> <class>`");
+            assert!(seen.insert(tag), "relocate_render.p1: {tag} twice");
+            known.push((tag, p1_class(class.trim())));
+        }
+        known
+    })
+}
+
+/// The cause of each class of `relocate_render.p1`. `I`: verify cannot decide (every
+/// finding is `indeterminate`); `P1`: verify rejects the image.
+fn p1_class(class: &str) -> &'static str {
+    match class {
+        // `I`: the keyless cases (FR10 to FR12, NL3, MFI1, SFL1, C1) hold a template whose
+        // requires-clause has a lambda (`requires ([] { return true; }())`), which has no
+        // unit key; the units that reach it are "unaccounted key/cycle". Verify neither
+        // confirms nor refutes the plan: its coverage debt (WP-214). By the indeterminate
+        // units the report names:
+        "I_requires" => "I: indeterminate: a template with a lambda in its requires-clause",
+        "I_lambda" => "I: indeterminate: a specialisation on a lambda's closure type",
+        "I_operands" => "I: indeterminate: `<operands>` reaching a keyless unit",
+        "I_friend" => "I: indeterminate: a friend of a keyless class template",
+        "I_class" => "I: indeterminate: a keyless class template and its members",
+        // `namespace L = ::legacy;` (`changed legacy::L`) and `using namespace legacy;`
+        // (`<using_directive legacy>` removed, `… (the part the rule moves)` added) are
+        // what `09` U3 and U1 ask for (an alias whose referents are mixed keeps the
+        // stayers' view; a directive is paired or retargeted); verify compares a reference
+        // to a namespace by the namespace, not by its rule image, and does not sanction
+        // the paired directive.
+        "namespace_reference_under_rule" => {
+            "P1: verify gap: namespace references under the rule (09 U1/U3)"
+        }
+        // `friend constexpr int fsp<>(FS);` written `::acme::fsp<>` (or `::legacy::fsp<>`):
+        // verify finds the class changed, its friend removed and added, though the friend
+        // names the same specialisation. A possible false rejection.
+        "friend_requalified" => "P1: a requalified friend specialisation compares changed",
+        // The reference render rewrites marks in every file, read-only ones too: it writes
+        // `::legacy::fsp<>` in `dep/e.h` (`render_wp220_r1_readonly_header_unedited`).
+        "render_edits_readonly" => "P1: the reference render edits a read-only header",
+        // `static union { … };` stays: the plan keeps the union and its members; verify
+        // counts `legacy::(object of (anonymous union …))`, in no `kept` list, as `direct`
+        // (stale, `spec/verify.md` §9.2). The planner and verify disagree.
+        "anonymous_union_object" => "P1: stale: the anonymous union's object is in no kept list",
+        // Two block-scope `extern int x;` (in `legacy::g` and `legacy::inner::g3`): both
+        // units are named `x`, of one kind, so no `kept` line (`spec/verify.md` §2.3)
+        // names one. A gap of unit naming or of the declared grammar.
+        "block_extern_name" => "P1: declare: two block-scope externs named `x`, ambiguous",
+        // A stayer whose signature names a mover (`legacy::tuse(legacy::Box<legacy::F> *)`)
+        // has another key in the post-image without rules, and `slip units` shows no image
+        // under the rules: the harness writes no `kept` line for it by key (tooling).
+        "kept_name_under_rules" => "P1: a stayer naming a mover: no kept name by key",
+        _ => panic!("relocate_render.p1: unknown class `{class}`"),
     }
 }
 
@@ -599,6 +696,8 @@ const STAY: BlockDisposition = BlockDisposition::AllStayers;
 /// WB1: `x.h` included at file scope and again nested in `namespace legacy`: two views of
 /// one text and two entities (`legacy::Y`, `legacy::legacy::Y`) refuse `include_split`;
 /// pinned, the header stays and the includer's block splits around its `#include`.
+/// The use `Y` in `Mine` is `legacy::Y` (clang: `'Y':'legacy::Y'`), not
+/// `legacy::legacy::Y`: marked so before WP-220, a wrong post-image only `slip verify` saw.
 #[test]
 fn render_mf1_wb1_file_scope_and_nested_views() {
     let r = run(
@@ -608,7 +707,7 @@ fn render_mf1_wb1_file_scope_and_nested_views() {
             (
                 "m.cpp",
                 "#include \"x.h\"\nnamespace legacy {\n#include \"x.h\"\n\
-                 struct Mine { $(Y|legacy::legacy::Y) a; };\n}\n\
+                 struct Mine { $(Y|legacy::Y) a; };\n}\n\
                  $(legacy::Y) g1;\n$(legacy::legacy::Y) g2;\n$(legacy::Mine) g3;\n",
             ),
         ],
@@ -1411,6 +1510,26 @@ fn render_c2_readonly_template_hidden_friend() {
         let r = run(tag, &[("h.h", &hdr), ("c.cpp", &main)], &one("c.cpp"), policy);
         assert!(!r.stays("legacy::Other"), "{tag}: {}", r.summary());
     }
+}
+
+/// WP-220 finding R1 (render defect): the reference render rewrites the marks of every
+/// file, read-only ones too. C2's `c2v_friend_spec` read-only variant writes
+/// `friend constexpr int ::legacy::fsp<>(FS);` in `dep/e.h`, which no plan edits; only
+/// `slip verify` saw it (`legacy::FS` changed). The test asserts the right image and is
+/// ignored until the render leaves read-only files alone.
+#[test]
+#[ignore = "render defect (WP-220 R1): the reference render requalifies a mark in the read-only dep/e.h"]
+fn render_wp220_r1_readonly_header_unedited() {
+    let dep = "namespace legacy {\ntemplate <class U> constexpr int fsp(U u) { return u.p; }\n\
+               template <class T> struct FS { friend constexpr int $(fsp|legacy::fsp)<>(FS); \
+               private: int p = 10; };\n}\n";
+    let a = "#include \"dep/e.h\"\nstatic_assert($(legacy::fsp)($(legacy::FS)<int>{}) == 10);\n\
+             namespace legacy { int fa() { return 0; } }\n";
+    let r = run("wp220_r1", &[("dep/e.h", dep), ("a.cpp", a)], &one("a.cpp"), "");
+    let root = r.fx.tree.root();
+    let pre = std::fs::read_to_string(root.join("zz_pre/dep/e.h")).unwrap();
+    let post = std::fs::read_to_string(root.join("zz_post/dep/e.h")).unwrap();
+    assert_eq!(pre, post, "the render edited the read-only dep/e.h");
 }
 
 /// C2's class (a key from a template carries no entity information): hidden friends of a

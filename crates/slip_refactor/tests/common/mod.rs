@@ -6,6 +6,8 @@
 #[path = "../../../slip_kiln/tests/common/work_root.rs"]
 pub mod work_root;
 
+pub mod verify_cli;
+
 use std::path::PathBuf;
 
 /// The directory under which a test makes its trees: under
