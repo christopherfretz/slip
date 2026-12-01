@@ -1,0 +1,1 @@
+WP-220 fix round 2 re-check c (landed in fix round 3), class "a declared line verify does not observe": kept legacy::s(): declaration stays, out-of-line definition moves to acme. nm: acme::s() defined, legacy::s() not.

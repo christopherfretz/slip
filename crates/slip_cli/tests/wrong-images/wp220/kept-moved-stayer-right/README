@@ -1,0 +1,1 @@
+Control of kept-moved-stayer (WP-220 fix round 2, re-check b Ar): the right image leaves `legacy::s()` in `legacy` and moves `m`; the kept key is held and the image verifies.

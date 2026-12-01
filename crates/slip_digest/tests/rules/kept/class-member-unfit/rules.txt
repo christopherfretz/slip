@@ -1,0 +1,2 @@
+# WP-220 fix round 2: a kept key whose parent is a class (a member moves with its class): `unfit`.
+relocate legacy => :: acme

@@ -1,24 +1,26 @@
 //! `slip verify` on an image a planner accepted, run through the executable
 //! as a user would run it (`docs/wp/WP-220.md`, part 2). A case driver calls
 //! [`verify_image`] on every converged image. If verify does not accept the
-//! image, the planner predicted something verify does not confirm: class
-//! **P1**, a prediction miss. [`assert_verifies`] fails the case with a
-//! message that says so; it does not let the case pass silently.
+//! image, the planner predicted something verify does not confirm, and
+//! [`assert_verifies`] fails the case unless a [`Pin`] states the exact
+//! signature of the rejection (class `I`, `P1`, `H` or `K`); it does not let
+//! the case pass silently.
 //!
 //! The steps are a compilation database over the pre-image, `slip parse`,
 //! `slip declare --from <declared text>` and `slip verify --root <pre>
-//! --post <post>`, then the report (`spec/verify.md` §7.1).
+//! --post <post>`, then the report (`spec/verify.md` §7.1), read whole into
+//! a [`Rejection`]'s signature (WP-220 fix round 2, design-220r §4).
 //!
-//! The executable is `$SLIP_BIN` when that is set. Otherwise it is `slip` in
-//! the directory above the test binary's `deps/`, which is where the gate's
-//! `kiln` step builds it, since it builds `slip_cli`'s tests in the same
-//! invocation. When neither exists, the check is skipped with one line that
-//! says so; under `SLIP_REQUIRE_ALL=1` that is an error
-//! (`spec/harness.md` §1).
+//! The executable is `CARGO_BIN_EXE_slip` (WP-220 fix round 2, design 220r
+//! §6): the target that runs these images, `slip_cli`'s
+//! `relocate_render_verify`, is built by Cargo with `slip` under the same
+//! fingerprints, so the executable it runs is never older than its sources.
+//! A target of another package has no such executable ([`slip_bin`] fails
+//! the case; `slip_refactor`'s `relocate_render` never verifies).
 //!
-//! The 193/194/195 branches' `migrate_driver.rs` can adopt this as it is:
-//! write the pre and post trees, then call [`assert_verifies`] with the
-//! rule's `relocate` line and a `kept` line per stayer.
+//! The 193/194/195 branches' `migrate_driver.rs` can adopt this from a
+//! `slip_cli` test target: write the pre and post trees, then call [`assert_verifies`] with the
+//! rule's `relocate` line, the stayers' keys and the policy's `stay` lines.
 
 use std::fmt::Write as _;
 use std::io::Read;
@@ -44,11 +46,25 @@ pub struct Image<'a> {
     pub observers: &'a [(&'a str, &'a [&'a str])],
     /// The declared text (`spec/verify.md` §2.3): `relocate`, `kept`, … lines.
     pub declared: &'a str,
-    /// The stayers, by key: each becomes a `kept` line naming the unit of
-    /// that key as `slip units` names it in the post-image (in the
-    /// pre-image when the post-image has no unit of that key, for a stayer
-    /// whose signature names a mover), appended to `declared`.
+    /// The stayers, by key (the planner's `StaySetPart.kept` and
+    /// `local_kept`): each becomes a line `stayer @<key>`, verbatim, appended
+    /// to `declared` (WP-220 fix round 4, design 220r2 §2; [`stayer_lines`]).
+    /// The harness decides nothing about a key: `slip declare` binds it to
+    /// the pre-image unit of that key and writes its cover, and verify proves
+    /// it or rejects the run. Every key has a line of `slip declare`'s output
+    /// or an `unbound no_unit @<key16>` line, or the outcome is `Failed`
+    /// ([`planner_keys_lined`]).
     pub kept_keys: &'a [Digest],
+    /// The targets of the policy's `stay` lines, as the user wrote them
+    /// (WP-220 SF4: the stayers must not come from the planner's own stay
+    /// set alone). Each claims pre-image units ([`claims`], ledgered as
+    /// fix-up until Kiln's designated-members query,
+    /// `docs/requests/kiln-workarounds.md` row 83), one `stayer @<key16>`
+    /// line per unit no line names yet (WP-220 fix round 4, design 220r2
+    /// §5). A target that binds no pre-image unit is `unbound no_unit
+    /// <target>` in the signature, which only a pin naming it takes; the
+    /// image is still verified with the other lines. Never dropped.
+    pub stays: &'a [&'a str],
     /// The language standard, as in `-std=<std>`.
     pub std: &'a str,
 }
@@ -58,20 +74,216 @@ pub struct Image<'a> {
 pub enum Outcome {
     /// `slip declare` took every line and the verdict is `verified`.
     Verified,
-    /// Anything else: the reason, the report's states and findings.
-    Rejected(String),
-    /// No executable to run.
-    Skipped(String),
+    /// A refusal of a declared line, a `stay` target not bound, or a report
+    /// that is not `verified`: its exact signature.
+    Rejected(Rejection),
+    /// The run did not finish (a command failed, a tree is missing, no
+    /// report), or its report cannot be read exactly (a member the
+    /// signature does not read, a list with a remainder): never what a
+    /// [`Pin`] expects.
+    Failed(String),
 }
 
-/// The `slip` executable, if there is one.
-pub fn slip_bin() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("SLIP_BIN") {
-        return Some(PathBuf::from(p));
+/// A rejection: its signature (design-220r §4), the sorted lines
+///
+/// ```text
+/// declare <error kind> <line as written>        slip declare refused a line; only `unbound` lines follow
+/// unbound no_unit <target>                     a policy stay target (or `@<key16>`) that binds no pre-image unit
+/// verdict <not_verified|incomplete>
+/// observers <state>=<n> …                       every state not 0, and indeterminate_only
+/// finding <kind> <observers> <name>             every group, indeterminate ones included
+/// stale <rule> <main> left <key16|-> <name>     an entity a stale pair's `direct` counts
+/// stale <rule> <main> moved <key16> <name>      an entity a stale pair's `kept_via` counts
+/// kept <unheld|unfit> <key16> <name|->          a kept key no observer held, or of an unfit kind
+/// ownership <split|merge|…> <name>              every conflict (§9.6)
+/// ownership unkeyable <kind> <name>
+/// ownership pending <main> <causes>
+/// names_changed <name>
+/// unmarked_invalid observers=<n> declarations=<n>
+/// ```
+///
+/// `<main>` relative to the pre-image's root.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Rejection {
+    /// The signature, sorted (a multiset: two equal lines are two).
+    pub lines: Vec<String>,
+    /// All of it, for a person.
+    pub text: String,
+}
+
+impl Rejection {
+    /// The count of observers in `state`, from the `observers` line.
+    fn count(&self, state: &str) -> u64 {
+        self.lines
+            .iter()
+            .filter_map(|l| l.strip_prefix("observers "))
+            .flat_map(str::split_whitespace)
+            .filter_map(|w| w.split_once('='))
+            .find(|(k, _)| *k == state)
+            .and_then(|(_, n)| n.parse().ok())
+            .unwrap_or(0)
     }
-    let exe = std::env::current_exe().ok()?;
-    let p = exe.parent()?.parent()?.join("slip");
-    p.is_file().then_some(p)
+}
+
+/// The finding kinds that say "cannot decide" (`spec/verify.md` §6).
+const INDETERMINATE: &[&str] = &["indeterminate", "derived_indeterminate"];
+
+/// The observer states that are not a comparison's (`spec/verify.md` §7).
+const NOT_COMPARED: &[&str] = &["not_parsed", "unverifiable", "never_parsed", "failed"];
+
+/// The first words of a signature's lines.
+const WORDS: &[&str] = &[
+    "declare",
+    "unbound",
+    "verdict",
+    "observers",
+    "finding",
+    "stale",
+    "kept",
+    "ownership",
+    "names_changed",
+    "unmarked_invalid",
+];
+
+/// The class of a pinned case (`docs/wp/WP-220.md`, part 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Verify cannot decide: every line of the signature is a `verdict`,
+    /// `observers`, indeterminate `finding` or keyless `stale … left -`
+    /// line.
+    I,
+    /// Verify rejects what the planner predicted: a prediction miss or a
+    /// verify gap.
+    P1,
+    /// The harness or tooling, not the planner's prediction.
+    H,
+    /// A right image rejected through a Kiln defect; the pin's cause names
+    /// the Kiln work package, and a test asserts the right outcome under
+    /// `#[ignore = "Kiln: …"]`.
+    K,
+}
+
+/// Whether `line` is one a class `I` signature may hold: `verdict`,
+/// `observers`, an indeterminate `finding`, or a `stale … left -` line (an
+/// entity whose key carries a cause).
+fn indeterminate_line(line: &str) -> bool {
+    let w: Vec<&str> = line.splitn(6, ' ').collect();
+    match w[0] {
+        "verdict" | "observers" => true,
+        "finding" => w.get(1).is_some_and(|k| INDETERMINATE.contains(k)),
+        "stale" => w.get(3) == Some(&"left") && w.get(4) == Some(&"-"),
+        _ => false,
+    }
+}
+
+/// A converged image verify does not accept, known, with the signature of
+/// its rejection (WP-220 MF1, MF2: a pin made for one cause must not hide
+/// another; fix round 2: equal as sorted line sets, nothing else).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pin {
+    pub tag: String,
+    pub class: Class,
+    /// Why, for a person.
+    pub why: &'static str,
+    /// The signature, sorted ([`Pin::parse_expect`]).
+    pub lines: Vec<String>,
+}
+
+impl Pin {
+    /// Reads `<line> | <line> …`, each a signature line ([`Rejection`]),
+    /// sorted.
+    pub fn parse_expect(text: &str) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        for part in text.split(" | ").map(str::trim).filter(|p| !p.is_empty()) {
+            let word = part.split(' ').next().unwrap_or_default();
+            if !WORDS.contains(&word) {
+                return Err(format!("`{part}`: not a signature line ({})", WORDS.join(", ")));
+            }
+            out.push(part.to_owned());
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    /// Whether the pin's lines fit its class: for `I`, every line is one
+    /// [`indeterminate_line`] allows; for `P1`, `H` and `K`, at least one is
+    /// not (WP-220 m9: a class `I` pin cannot hide a definite line).
+    pub fn check_class(&self) -> Result<(), String> {
+        match self.class {
+            Class::I => match self.lines.iter().find(|l| !indeterminate_line(l)) {
+                Some(l) => Err(format!("a class I pin holds a definite line: `{l}`")),
+                None => Ok(()),
+            },
+            Class::P1 | Class::H | Class::K => {
+                if self.lines.iter().all(|l| indeterminate_line(l)) {
+                    Err(format!(
+                        "a {:?} pin names a definite line (a finding, a keyed stale entity, a kept key, an ownership conflict, a refusal or an unbound target)",
+                        self.class
+                    ))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    /// Whether `r` is the rejection this pin states: `Err` says how not.
+    /// The pin fits its class ([`Pin::check_class`]), no observer is in a
+    /// state that is not a comparison's, and the signatures are equal as
+    /// sorted line sets.
+    pub fn matches(&self, r: &Rejection) -> Result<(), String> {
+        self.check_class()?;
+        for s in NOT_COMPARED {
+            if r.count(s) > 0 {
+                return Err(format!("observers in state {s}: {}", r.count(s)));
+            }
+        }
+        let mut pin = self.lines.clone();
+        pin.sort();
+        let mut got = r.lines.clone();
+        got.sort();
+        if pin == got {
+            return Ok(());
+        }
+        let (mut extra, mut missing) = (Vec::new(), Vec::new());
+        let (mut at_got, mut at_pin) = (0, 0);
+        while at_got < got.len() || at_pin < pin.len() {
+            match (got.get(at_got), pin.get(at_pin)) {
+                (Some(have), Some(want)) if have == want => {
+                    (at_got, at_pin) = (at_got + 1, at_pin + 1);
+                }
+                (Some(have), Some(want)) if have < want => {
+                    extra.push(have.as_str());
+                    at_got += 1;
+                }
+                (Some(have), None) => {
+                    extra.push(have.as_str());
+                    at_got += 1;
+                }
+                (_, Some(want)) => {
+                    missing.push(want.as_str());
+                    at_pin += 1;
+                }
+                (None, None) => break,
+            }
+        }
+        Err(format!(
+            "the rejection has lines the pin does not: {extra:?}; the pin has lines the rejection does not: {missing:?}"
+        ))
+    }
+}
+
+/// The `slip` executable Cargo built for this package's integration tests
+/// (`CARGO_BIN_EXE_slip`, design 220r §6). PANICS in a package with no
+/// `slip` binary: there is no skip (WP-220 SF1), and no executable is
+/// looked for anywhere else.
+pub fn slip_bin() -> PathBuf {
+    match option_env!("CARGO_BIN_EXE_slip") {
+        Some(p) => PathBuf::from(p),
+        None => panic!(
+            "WP-220: this target has no `slip` executable (run `slip_cli`'s relocate_render_verify)"
+        ),
+    }
 }
 
 struct Out {
@@ -143,14 +355,7 @@ fn utf8(p: &Path) -> Result<&str, String> {
 /// Runs `slip verify` on `img`, with its databases, store and report under
 /// `work` (made here, removed when the image verifies).
 pub fn verify_image(work: &Path, img: &Image<'_>) -> Outcome {
-    let Some(bin) = slip_bin() else {
-        let why = "no slip executable (set SLIP_BIN, or build slip_cli)".to_owned();
-        assert!(
-            std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-            "{why} (SLIP_REQUIRE_ALL=1)"
-        );
-        return Outcome::Skipped(why);
-    };
+    let bin = slip_bin();
     match try_verify(&bin, work, img) {
         Ok(o) => {
             if o == Outcome::Verified {
@@ -158,68 +363,205 @@ pub fn verify_image(work: &Path, img: &Image<'_>) -> Outcome {
             }
             o
         }
-        Err(e) => Outcome::Rejected(format!("the run failed: {e}")),
+        Err(e) => Outcome::Failed(format!("the run failed: {e}")),
     }
 }
 
-/// The `kept` entity of each stayer key, `[<kind>] <name>` as `slip units`
-/// names it in the post-image, else in the pre-image (a stayer whose
-/// signature names a mover has another key in the post-image).
-fn kept_names(
-    bin: &Path,
-    work: &Path,
-    plan: &str,
-    image: [&str; 4],
-    keys: &[Digest],
-) -> Result<Vec<String>, String> {
-    if keys.is_empty() {
-        return Ok(Vec::new());
-    }
-    let units = |post: bool| -> Result<Vec<(String, String)>, String> {
-        let mut args = vec!["units", "--plan", plan, "--store", "store"];
-        args.extend(image);
-        if post {
-            args.push("--post-image");
-        }
-        let out = run(bin, work, &args)?;
-        if out.status.code() != Some(0) {
-            return Err(format!("slip units: {}", out.stderr.trim()));
-        }
-        // `<key, 16 hex> <kind> <class> <flags> <name>` (`spec/exec.md` §8.9).
-        Ok(out
-            .stdout
-            .lines()
-            .filter_map(|l| {
-                let mut w = l.splitn(5, ' ');
-                // The entity as `[<kind>] <text>` (§2.3): units of two kinds
-                // can share a name (`typedef struct F F;`).
-                let key = w.next()?.to_owned();
-                let kind = w.next()?;
-                let name = w.nth(2)?;
-                Some((key, format!("[{kind}] {name}")))
-            })
-            .collect())
-    };
-    let (pre_units, post_units) = (units(false)?, units(true)?);
-    let mut names = Vec::new();
-    for k in keys {
-        let hex = k.to_string();
-        let of_key = |us: &[(String, String)]| {
-            us.iter().find(|(key, _)| hex.starts_with(key.as_str())).map(|(_, n)| n.clone())
-        };
-        let Some(name) = of_key(&post_units).or_else(|| of_key(&pre_units)) else {
-            return Err(format!("the stayer {hex} is no unit of either image"));
-        };
-        names.push(name);
-    }
-    Ok(names)
+/// One unit of the pre-image as `slip units --key-fields` prints it
+/// (`spec/exec.md` §8.9): the fields of the unit's `Key` are Kiln's parent
+/// and name records as the walk keys the unit, not a reading of the display
+/// name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unit {
+    /// The `KeyId`, 16 hexadecimal digits.
+    pub key: String,
+    /// `KeyKind`'s name (`namespace`, `class`, `function`, …).
+    pub kind: String,
+    /// `-`, `i`, `f` or `if`.
+    pub flags: String,
+    /// `root`, `c_linkage`, `builtin`, the parent's `KeyId` (16 digits), or
+    /// `-` for a fallback key.
+    pub parent: String,
+    /// The `Key`'s name (`spec/exec.md` §8.9), `-` for a fallback key.
+    pub simple: String,
+    /// The display name (`spec/verify.md` §6.1).
+    pub name: String,
 }
 
-fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, String> {
+impl Unit {
+    /// Reads a `--key-fields` line: `<key> <kind> <class> <flags> <parent>
+    /// <simple name> <name>`.
+    pub fn parse(line: &str) -> Option<Unit> {
+        let mut w = line.splitn(7, ' ');
+        let key = w.next()?.to_owned();
+        let kind = w.next()?.to_owned();
+        let _class = w.next()?;
+        let flags = w.next()?.to_owned();
+        let parent = w.next()?.to_owned();
+        let simple = w.next()?.to_owned();
+        let name = w.next()?.to_owned();
+        Some(Unit { key, kind, flags, parent, simple, name })
+    }
+}
+
+fn units(bin: &Path, work: &Path, plan: &str, image: [&str; 4]) -> Result<Vec<Unit>, String> {
+    let mut args = vec!["units", "--key-fields", "--plan", plan, "--store", "store"];
+    args.extend(image);
+    let out = run(bin, work, &args)?;
+    if out.status.code() != Some(0) {
+        return Err(format!("slip units: {}", out.stderr.trim()));
+    }
+    out.stdout
+        .lines()
+        .map(|l| Unit::parse(l).ok_or_else(|| format!("slip units: a line `{l}`")))
+        .collect()
+}
+
+/// A line the harness adds to the declared text, and what it stands for:
+/// `@<key16>` for a stayer key, the target for a policy `stay` line.
+pub type KeptLine = (String, String);
+
+/// The policy `stay` target `t`'s claims (ledger row 83, fix-up until Kiln's
+/// designated-members query KQ2, WP-3872; design 220r2 §5): `found(t)`, the
+/// pre-image units whose display name is `t` (or is `t` before the parameter
+/// list, when `t` has none). Empty: the target binds nothing. With a
+/// parameter list, `found(t)`; without one, every unit of `units` whose `Key`
+/// name (`slip units --key-fields`) is that of a unit of `found(t)`,
+/// **whatever its parent**: a coarse superset of what the target designates
+/// (overloads, an inline namespace's members, a block-scope `extern`, a
+/// hidden friend, a using-declaration and its shadows, specialisations).
+/// Verify proves each claim (`held`) or rejects the image (`stale … moved`).
+/// One function, so that KQ2 replaces it whole.
+fn claims<'u>(t: &str, units: &'u [Unit]) -> Vec<&'u Unit> {
+    let found: Vec<&Unit> = units
+        .iter()
+        .filter(|u| u.name == t || (!t.contains('(') && u.name.split('(').next() == Some(t)))
+        .collect();
+    if t.contains('(') || found.is_empty() {
+        return found;
+    }
+    let names: Vec<&str> =
+        found.iter().filter(|u| u.simple != "-").map(|u| u.simple.as_str()).collect();
+    units
+        .iter()
+        .filter(|u| names.contains(&u.simple.as_str()) || found.iter().any(|f| f.key == u.key))
+        .collect()
+}
+
+/// The `stayer` lines and the `unbound` lines of the signature (WP-220 fix
+/// round 4, design 220r2 §2, §5; `spec/verify.md` §2.3):
+///
+/// - per stayer key of the plan, in order: `stayer @<key>`, verbatim. The
+///   harness decides nothing about a key: `slip declare` covers it (its own
+///   key, its owner's, or itself `unfit`), and verify proves the cover or
+///   rejects the run;
+/// - per policy `stay` target: a `stayer @<key16>` line per unit it claims
+///   ([`claims`]) that no line names yet, or `unbound no_unit <target>`
+///   when it binds no unit.
+///
+/// Pure over `units` (`slip units --key-fields`), which only the policy's
+/// targets read.
+pub fn stayer_lines(
+    kept_keys: &[Digest],
+    stays: &[&str],
+    units: &[Unit],
+) -> (Vec<KeptLine>, Vec<String>) {
+    let mut lines: Vec<KeptLine> = kept_keys
+        .iter()
+        .map(|d| {
+            let hex = d.to_string();
+            (format!("stayer @{hex}"), format!("@{}", &hex[..16]))
+        })
+        .collect();
+    let mut unbound: Vec<String> = Vec::new();
+    for t in stays {
+        let t = t.strip_prefix("::").unwrap_or(t).trim();
+        let claimed = claims(t, units);
+        if claimed.is_empty() {
+            let l = format!("unbound no_unit {t}");
+            if !unbound.contains(&l) {
+                unbound.push(l);
+            }
+            continue;
+        }
+        for u in claimed {
+            let named = lines
+                .iter()
+                .any(|(l, _)| l.strip_prefix("stayer @").is_some_and(|x| x.starts_with(&u.key)));
+            if !named {
+                lines.push((format!("stayer @{}", u.key), t.to_owned()));
+            }
+        }
+    }
+    (lines, unbound)
+}
+
+/// Check 2 of design 220r2 §2: every planner key has a line of `slip
+/// declare`'s output (`stayer <key16> …`, `spec/exec.md` §8.8) or an
+/// `unbound no_unit @<key16>` line. `Err` names the first that has neither:
+/// a harness that failed to write a key, which is never a verdict.
+pub fn planner_keys_lined(
+    kept_keys: &[Digest],
+    declare_stdout: &str,
+    unbound: &[String],
+) -> Result<(), String> {
+    let written: Vec<&str> = declare_stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix("stayer "))
+        .filter_map(|l| l.split(' ').next())
+        .collect();
+    for d in kept_keys {
+        let k16 = &d.to_string()[..16];
+        if !written.contains(&k16)
+            && !unbound.iter().any(|u| *u == format!("unbound no_unit @{k16}"))
+        {
+            return Err(format!("a planner key has no line: {k16}"));
+        }
+    }
+    Ok(())
+}
+
+/// The line (from 1) and kind of a `slip declare` refusal of the declared
+/// file: `slip: declared.txt:<n>: <kind>: <detail>` (`spec/exec.md` §8.8),
+/// with `<kind>` one of `ErrorKind`'s names. `None` for any other error.
+fn declare_refusal(stderr: &str) -> Option<(usize, &str)> {
+    const KINDS: &[&str] = &[
+        "syntax",
+        "no unit",
+        "ambiguous",
+        "fallback key",
+        "not renamable",
+        "duplicate",
+        "refused",
+        "dependency entity",
+        "order",
+    ];
+    stderr.lines().find_map(|l| {
+        let rest = l.strip_prefix("slip: declared.txt:")?;
+        let (n, rest) = rest.split_once(": ")?;
+        let (kind, _) = rest.split_once(": ")?;
+        KINDS.contains(&kind).then_some(())?;
+        Some((n.parse().ok()?, kind))
+    })
+}
+
+/// Why `slip declare` could not bind a line the harness wrote for a stay
+/// target or stayer key: `no_unit` only (design 220r2 §2: the run goes on
+/// so that the signature is whole). Every other refusal is terminal: the
+/// signature is `declare <kind> <line>`.
+fn unbound_reason(kind: &str) -> Option<&'static str> {
+    (kind == "no unit").then_some("no_unit")
+}
+
+#[allow(clippy::too_many_lines, reason = "the five commands of one image, in order")]
+/// [`verify_image`] without its clean-up: `work` (with `declared.txt`) stays whatever
+/// the outcome, for a test that reads the lines the harness wrote.
+pub fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, String> {
     let _ = std::fs::remove_dir_all(work);
     std::fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
-    let pre = std::fs::canonicalize(img.pre).map_err(|e| e.to_string())?;
-    let post = std::fs::canonicalize(img.post).map_err(|e| e.to_string())?;
+    let pre = std::fs::canonicalize(img.pre).map_err(|e| format!("{}: {e}", img.pre.display()))?;
+    let post =
+        std::fs::canonicalize(img.post).map_err(|e| format!("{}: {e}", img.post.display()))?;
     let (pre_s, post_s) = (utf8(&pre)?, utf8(&post)?);
     let entries: Vec<String> = img
         .observers
@@ -251,7 +593,7 @@ fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, Strin
     }
     let out = run(bin, work, &parse_args)?;
     if out.status.code() != Some(0) {
-        return Ok(Outcome::Rejected(format!("slip parse: {}", out.stderr.trim())));
+        return Err(format!("slip parse: {}", out.stderr.trim()));
     }
     let plan = out
         .stdout
@@ -260,41 +602,90 @@ fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, Strin
         .ok_or("slip parse printed no plan")?
         .to_owned();
     let image = ["--root", pre_s, "--post", post_s];
-    let mut declared = img.declared.to_owned();
-    for name in kept_names(bin, work, &plan, image, img.kept_keys)? {
-        let _ = writeln!(declared, "kept {name}");
-    }
-    let has_rule = declared.lines().any(|l| {
+    // The user's lines (no target), then the harness's.
+    let mut lines: Vec<(String, Option<String>)> =
+        img.declared.lines().map(|l| (l.to_owned(), None)).collect();
+    // The planner's keys verbatim; the policy's targets need the units.
+    let pre_units = if img.stays.is_empty() { Vec::new() } else { units(bin, work, &plan, image)? };
+    let (stayers, mut unbound) = stayer_lines(img.kept_keys, img.stays, &pre_units);
+    lines.extend(stayers.into_iter().map(|(l, t)| (l, Some(t))));
+    // WP-223 Part 2: a rule's owned destination may already exist, so
+    // `declare` enumerates the existing entries (with `parse --owned`).
+    let has_rule = lines.iter().any(|(l, _)| {
         let t = l.trim();
         t.starts_with("relocate ") || t.starts_with("rename ")
     });
-    if has_rule && !declared.lines().any(|l| l.trim() == "enumerate") {
-        if !declared.is_empty() && !declared.ends_with('\n') {
-            declared.push('\n');
+    if has_rule && !lines.iter().any(|(l, _)| l.trim() == "enumerate") {
+        lines.push(("enumerate".to_owned(), None));
+    }
+    // `slip declare`, until it takes every line: a harness line it cannot
+    // bind is dropped, as an `unbound` line of the signature; a refusal of
+    // the user's line is the rejection.
+    let mut no_root = false;
+    let mut declared;
+    let declare_out;
+    loop {
+        declared = lines.iter().fold(String::new(), |mut o, (l, _)| {
+            let _ = writeln!(o, "{l}");
+            o
+        });
+        std::fs::write(work.join("declared.txt"), &declared).map_err(|e| e.to_string())?;
+        let mut args =
+            vec!["declare", "--plan", &plan, "--store", "store", "--from", "declared.txt"];
+        args.extend(["--out", "d.decl", "--owned", pre_s]);
+        if dep.is_dir() {
+            args.extend(["--readonly", dep_s]);
         }
-        declared.push_str("enumerate\n");
+        args.extend(image);
+        let out = run(bin, work, &args)?;
+        if out.status.code() == Some(0) {
+            declare_out = out.stdout;
+            break;
+        }
+        let refusal = declare_refusal(&out.stderr)
+            .filter(|&(n, _)| out.status.code() == Some(1) && n >= 1 && n <= lines.len());
+        let Some((n, kind)) = refusal else {
+            return Err(format!("slip declare: {:?}: {}", out.status.code(), out.stderr.trim()));
+        };
+        match (&lines[n - 1].1, unbound_reason(kind)) {
+            (Some(target), Some(reason)) => {
+                let line = format!("unbound {reason} {target}");
+                if !unbound.contains(&line) {
+                    unbound.push(line);
+                }
+                lines.remove(n - 1);
+            }
+            // A `relocate` whose entity no pre-image has (the structured
+            // refusal of line 1, kind `no unit`): the rule applies to
+            // nothing, and the image must be the pre-image (verify with no
+            // rule).
+            (None, _) if n == 1 && kind == "no unit" => {
+                no_root = true;
+                declare_out = String::new();
+                break;
+            }
+            _ => {
+                let mut sig = unbound;
+                sig.push(format!("declare {} {}", kind.replace(' ', "_"), lines[n - 1].0.trim()));
+                sig.sort();
+                return Ok(Outcome::Rejected(Rejection {
+                    lines: sig,
+                    text: format!("slip declare: {}; work {}", out.stderr.trim(), work.display()),
+                }));
+            }
+        }
     }
-    std::fs::write(work.join("declared.txt"), &declared).map_err(|e| e.to_string())?;
-    let mut args = vec!["declare", "--plan", &plan, "--store", "store", "--from", "declared.txt"];
-    args.extend(["--out", "d.decl", "--owned", pre_s]);
-    if dep.is_dir() {
-        args.extend(["--readonly", dep_s]);
-    }
-    args.extend(image);
-    let out = run(bin, work, &args)?;
-    // A `relocate` whose entity no pre-image has: the rule applies to
-    // nothing, and the image must be the pre-image (verify with no rule).
-    let no_root = out.status.code() == Some(1)
-        && out.stderr.contains("declared.txt:1: no unit: no unit of the pre-images is named");
-    if out.status.code() != Some(0) && !no_root {
-        return Ok(Outcome::Rejected(format!("slip declare: {}", out.stderr.trim())));
+    // Check 2 (design 220r2 §2): no planner key without a line. With no
+    // rule (`no_root`) the image must be the pre-image, and no line is read.
+    if !no_root && let Err(e) = planner_keys_lined(img.kept_keys, &declare_out, &unbound) {
+        return Ok(Outcome::Failed(format!("{e}; work {}", work.display())));
     }
     let mut args = vec!["verify", "--plan", &plan, "--store", "store", "--round", "1"];
     if !no_root {
         args.extend(["--declared", "d.decl"]);
     }
     args.extend(image);
-    args.extend(["--findings", "100", "--locate", "100", "--report", "rep.json"]);
+    args.extend(["--findings", "100000", "--locate", "100", "--report", "rep.json"]);
     let out = run(bin, work, &args)?;
     if !matches!(out.status.code(), Some(0 | 1)) {
         return Err(format!("slip verify: {:?}: {}", out.status.code(), out.stderr.trim()));
@@ -302,97 +693,263 @@ fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, Strin
     let bytes = std::fs::read(work.join("rep.json")).map_err(|e| format!("the report: {e}"))?;
     let report = json::parse(&bytes).map_err(|e| format!("the report: {e:?}"))?;
     let verdict = report.get("verdict").and_then(Value::as_str).unwrap_or("?");
-    if verdict == "verified" {
+    if verdict == "verified" && unbound.is_empty() {
         return Ok(Outcome::Verified);
     }
-    Ok(Outcome::Rejected(format!(
-        "verdict {verdict}; {}; work {}",
-        rejection(&report),
-        work.display()
-    )))
+    let mut sig = match signature(&report, pre_s) {
+        Ok(s) => s,
+        Err(e) => return Ok(Outcome::Failed(format!("{e}; work {}", work.display()))),
+    };
+    sig.extend(unbound);
+    sig.sort();
+    let text = format!("{}; work {}", sig.join(" | "), work.display());
+    Ok(Outcome::Rejected(Rejection { lines: sig, text }))
 }
 
-/// What a report that is not `verified` says: the observer states, the
-/// first finding groups, the not-verified messages, and the stale observers
-/// (`agreement.stale`, `spec/verify.md` §9.2).
-fn rejection(report: &Value) -> String {
-    let states: Vec<String> = report
-        .get("observers")
-        .and_then(Value::as_object)
-        .unwrap_or(&[])
-        .iter()
-        .filter(|(k, v)| k != "plan" && k != "selected" && v.as_u64().is_some_and(|n| n > 0))
-        .map(|(k, v)| format!("{k}={}", v.as_u64().unwrap_or(0)))
-        .collect();
-    let findings: Vec<String> = report
-        .get("findings")
-        .and_then(|f| f.get("groups"))
-        .and_then(Value::as_array)
-        .unwrap_or(&[])
-        .iter()
-        .take(8)
-        .map(|g| {
-            let s = |k: &str| g.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
-            format!("{} {}", s("kind"), s("name"))
-        })
-        .collect();
-    let messages: Vec<String> = report
-        .get("not_verified")
-        .and_then(Value::as_array)
-        .unwrap_or(&[])
-        .iter()
-        .take(4)
-        .filter_map(|n| {
-            let st = n.get("state").and_then(Value::as_str)?;
-            let m = n.get("message").and_then(Value::as_str).unwrap_or_default();
-            Some(format!("{st}: {m}"))
-        })
-        .collect();
-    let stale = report
-        .get("agreement")
-        .and_then(|a| a.get("stale"))
-        .and_then(Value::as_array)
-        .map_or(0, <[Value]>::len);
-    format!("observers {states:?}; findings {findings:?}; {messages:?}; stale {stale}")
+/// The members of `v` must be among `known`: the signature reads every
+/// member it is given (design-220r §4, "consumed, not sampled").
+fn members_known(v: &Value, at: &str, known: &[&str]) -> Result<(), String> {
+    let o = v.as_object().ok_or_else(|| format!("the report's {at} is not an object"))?;
+    match o.iter().find(|(k, _)| !known.contains(&k.as_str())) {
+        Some((k, _)) => {
+            Err(format!("the report has a member the signature does not read: {at}.{k}"))
+        }
+        None => Ok(()),
+    }
 }
 
-/// A converged image `slip verify` does not accept, known and pinned: the
-/// case's tag and why, `P1: …` (verify rejects it) or `I: …` (verify cannot
-/// decide: every finding indeterminate) (`docs/wp/WP-220.md`, part 2).
-pub type KnownP1 = (&'static str, &'static str);
+fn str_of<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
+    v.get(k).and_then(Value::as_str).ok_or_else(|| format!("the report: no string `{k}`"))
+}
 
-/// Runs [`verify_image`] and fails the case unless verify accepts the image.
-/// A tag listed in `known` is a pinned P1: it must still be rejected (the
-/// case fails once verify accepts it, so that the pin is removed), and it is
-/// counted on standard error, `known <tag>: <why>`, not passed silently.
-/// `SLIP_P1_LIST=1` lists an unknown P1 (`P1 new <tag>: …`) instead of
-/// failing, to survey a driver's cases in one run; never set in the gate.
+fn uv_of(v: &Value, k: &str) -> Result<u64, String> {
+    v.get(k).and_then(Value::as_u64).ok_or_else(|| format!("the report: no count `{k}`"))
+}
+
+fn array_of<'a>(v: &'a Value, k: &str) -> Result<&'a [Value], String> {
+    v.get(k).and_then(Value::as_array).ok_or_else(|| format!("the report: no list `{k}`"))
+}
+
+/// The first 16 hexadecimal digits of a key.
+fn key16(v: &Value) -> Result<&str, String> {
+    let k = str_of(v, "key")?;
+    k.get(..16).ok_or_else(|| format!("the report: a key `{k}`"))
+}
+
+/// A `{ "total", "listed" }` member, exact or nothing.
+fn listed<'a>(v: &'a Value, at: &str) -> Result<&'a [Value], String> {
+    members_known(v, at, &["total", "listed"])?;
+    let l = array_of(v, "listed")?;
+    if (l.len() as u64) < uv_of(v, "total")? {
+        return Err(format!(
+            "the report lists {} of {} {at}: not exact",
+            l.len(),
+            uv_of(v, "total")?
+        ));
+    }
+    Ok(l)
+}
+
+/// The signature of a report that is not `verified` ([`Rejection`]); `Err`
+/// when a member is one the signature does not read or a list has a
+/// remainder (the outcome is then `Failed`, never matched).
+pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
+    let rel = |p: &str| -> String {
+        p.strip_prefix(root).map_or(p, |r| r.trim_start_matches('/')).to_owned()
+    };
+    let mut out = Vec::new();
+    let top = report.as_object().ok_or("the report is not an object")?;
+    for (k, v) in top {
+        match k.as_str() {
+            // Ids, bounds, paths of the work directory, exemptions, the
+            // not-verified messages (the `observers` line holds their
+            // states), informational pattern notes.
+            "report" | "plan" | "round" | "declared" | "rules" | "image" | "overlay" | "limit"
+            | "locate" | "exemptions" | "not_verified" | "run" | "wall" | "peak_rss"
+            | "patterns" => {}
+            "verdict" => {
+                let s = v.as_str().ok_or("the report: verdict")?;
+                if s != "verified" {
+                    out.push(format!("verdict {s}"));
+                }
+            }
+            "observers" => {
+                let o = v.as_object().ok_or("the report: observers")?;
+                let states: Vec<String> = o
+                    .iter()
+                    .filter(|(s, _)| s != "plan" && s != "selected")
+                    .filter_map(|(s, n)| Some((s, n.as_u64()?)))
+                    .filter(|(_, n)| *n > 0)
+                    .map(|(s, n)| format!("{s}={n}"))
+                    .collect();
+                if !states.is_empty() {
+                    out.push(format!("observers {}", states.join(" ")));
+                }
+            }
+            "findings" => {
+                members_known(v, "findings", &["total", "listed", "groups"])?;
+                let groups = array_of(v, "groups")?;
+                if uv_of(v, "listed")? < uv_of(v, "total")? {
+                    return Err("the report does not list every finding: not exact".to_owned());
+                }
+                for g in groups {
+                    let known = [
+                        "kind",
+                        "key",
+                        "name",
+                        "observers",
+                        "first",
+                        "file",
+                        "pre",
+                        "post",
+                        "where",
+                    ];
+                    members_known(g, "findings.groups[]", &known)?;
+                    let (kind, name) = (str_of(g, "kind")?, str_of(g, "name")?);
+                    out.push(format!("finding {kind} {} {name}", uv_of(g, "observers")?));
+                }
+            }
+            "names_changed" => {
+                for n in listed(v, "names_changed")? {
+                    out.push(format!("names_changed {}", str_of(n, "name")?));
+                }
+            }
+            "unmarked_invalid" => out.push(format!(
+                "unmarked_invalid observers={} declarations={}",
+                uv_of(v, "observers")?,
+                uv_of(v, "declarations")?
+            )),
+            "agreement" => agreement(v, &rel, &mut out)?,
+            "ownership" => {
+                members_known(
+                    v,
+                    "ownership",
+                    &["observers", "conflicts", "unkeyable", "counters"],
+                )?;
+                for c in listed(v.get("conflicts").ok_or("ownership.conflicts")?, "conflicts")? {
+                    out.push(format!("ownership {} {}", str_of(c, "kind")?, str_of(c, "name")?));
+                }
+                for u in listed(v.get("unkeyable").ok_or("ownership.unkeyable")?, "unkeyable")? {
+                    out.push(format!(
+                        "ownership unkeyable {} {}",
+                        str_of(u, "kind")?,
+                        str_of(u, "name")?
+                    ));
+                }
+            }
+            _ => return Err(format!("the report has a member the signature does not read: {k}")),
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The `agreement` member's lines (`spec/verify.md` §9.4).
+fn agreement(v: &Value, rel: &dyn Fn(&str) -> String, out: &mut Vec<String>) -> Result<(), String> {
+    let known = [
+        "rules",
+        "stale",
+        "unused",
+        "kept",
+        "surplus",
+        "ownership_pending",
+        "cmdline_skipped",
+        "read_only_cuts",
+    ];
+    members_known(v, "agreement", &known)?;
+    for s in array_of(v, "stale")? {
+        let known = ["rule", "observer", "main", "direct", "kept_via", "entities", "entities_more"];
+        members_known(s, "agreement.stale[]", &known)?;
+        if uv_of(s, "entities_more")? > 0 {
+            return Err("a stale pair does not list every entity: not exact".to_owned());
+        }
+        let entities = array_of(s, "entities")?;
+        let counts = uv_of(s, "direct")? + uv_of(s, "kept_via")?;
+        if entities.len() as u64 != counts {
+            return Err(format!("a stale pair lists {} entities of {counts}", entities.len()));
+        }
+        let (rule, main) = (uv_of(s, "rule")?, rel(str_of(s, "main")?));
+        for e in entities {
+            members_known(e, "agreement.stale[].entities[]", &["how", "key", "keyed", "name"])?;
+            let how = match str_of(e, "how")? {
+                "direct" => "left",
+                "kept_via" => "moved",
+                h => return Err(format!("a stale entity of how `{h}`")),
+            };
+            let keyed = e.get("keyed").and_then(Value::as_bool).ok_or("entities[].keyed")?;
+            let key = if keyed { key16(e)? } else { "-" };
+            out.push(format!("stale {rule} {main} {how} {key} {}", str_of(e, "name")?));
+        }
+    }
+    for k in v.get("kept").and_then(Value::as_array).unwrap_or(&[]) {
+        members_known(k, "agreement.kept[]", &["key", "name", "held", "via", "unfit"])?;
+        let name = k.get("name").and_then(Value::as_str).unwrap_or("-");
+        if uv_of(k, "held")? == 0 {
+            out.push(format!("kept unheld {} {name}", key16(k)?));
+        }
+        if uv_of(k, "unfit")? > 0 {
+            out.push(format!("kept unfit {} {name}", key16(k)?));
+        }
+    }
+    for p in v.get("ownership_pending").and_then(Value::as_array).unwrap_or(&[]) {
+        let causes: Vec<&str> = array_of(p, "causes")?.iter().filter_map(Value::as_str).collect();
+        out.push(format!("ownership pending {} {}", rel(str_of(p, "main")?), causes.join(",")));
+    }
+    Ok(())
+}
+
+/// Runs [`verify_image`] and fails the case unless verify accepts the
+/// image, or a pin in `pins` names the case and [`Pin::matches`] the
+/// rejection. A pinned case must still be rejected (the case fails once
+/// verify accepts it, so that the pin is removed), and is counted on
+/// standard error, `known <tag>: <why>`, not passed silently. A run that
+/// failed satisfies no pin. `SLIP_P1_LIST=1` prints every rejection's
+/// signature (`P1 new <tag>: <lines>` or `P1 pinned <tag> <class>: <lines>`),
+/// `P1 accepted <tag>` for a pinned case verify accepts and `P1 failed
+/// <tag>` for a run that failed, instead of failing, to survey a driver's
+/// cases in one run; never set in the gate.
 pub fn assert_verifies(
     tag: &str,
     work: &Path,
     img: &Image<'_>,
-    known: &[KnownP1],
+    pins: &[Pin],
     context: &dyn Fn() -> String,
 ) {
-    let pinned = known.iter().find(|(t, _)| *t == tag).map(|(_, why)| *why);
-    match (verify_image(work, img), pinned) {
+    let pin = pins.iter().find(|p| p.tag == tag);
+    let list = std::env::var_os("SLIP_P1_LIST").is_some_and(|v| v == "1");
+    let declared = || std::fs::read_to_string(work.join("declared.txt")).unwrap_or_default();
+    match (verify_image(work, img), pin) {
         (Outcome::Verified, None) => {}
-        (Outcome::Verified, Some(why)) => panic!(
-            "{tag}: slip verify now accepts the image of this known P1 ({why}): remove the pin"
+        (Outcome::Verified, Some(p)) if list => eprintln!("P1 accepted {tag}: {}", p.why),
+        (Outcome::Verified, Some(p)) => panic!(
+            "{tag}: slip verify now accepts the image of this pinned case ({}): remove the pin",
+            p.why
         ),
-        (Outcome::Skipped(why), _) => eprintln!("{tag}: verify skipped: {why}"),
-        (Outcome::Rejected(got), Some(why)) => {
-            eprintln!("known {tag}: {why}: {got}");
-            let _ = std::fs::remove_dir_all(work);
+        (Outcome::Failed(why), _) if list => eprintln!("P1 failed {tag}: {why}"),
+        (Outcome::Failed(why), _) => {
+            panic!("{tag}: {why}\ndeclared:\n{}\n{}", declared(), context())
         }
-        (Outcome::Rejected(why), None)
-            if std::env::var_os("SLIP_P1_LIST").is_some_and(|v| v == "1") =>
-        {
-            eprintln!("P1 new {tag}: {why}");
+        (Outcome::Rejected(r), p) if list => {
+            let state = p.map_or("new".to_owned(), |p| format!("pinned {:?}", p.class));
+            eprintln!("P1 {state} {tag}: {}", r.lines.join(" | "));
         }
-        (Outcome::Rejected(why), None) => panic!(
-            "{tag}: P1 (prediction miss): the planner converged, slip verify does not accept the image: {why}\ndeclared:\n{}\n{}",
-            std::fs::read_to_string(work.join("declared.txt")).unwrap_or_default(),
+        (Outcome::Rejected(r), Some(p)) => match p.matches(&r) {
+            Ok(()) => {
+                eprintln!("known {tag}: {}: {}", p.why, r.text);
+                let _ = std::fs::remove_dir_all(work);
+            }
+            Err(e) => panic!(
+                "{tag}: the rejection is not the pinned one ({}): {e}\n{}\ndeclared:\n{}\n{}",
+                p.why,
+                r.text,
+                declared(),
+                context()
+            ),
+        },
+        (Outcome::Rejected(r), None) => panic!(
+            "{tag}: P1 (prediction miss): the planner converged, slip verify does not accept the image: {}\ndeclared:\n{}\n{}",
+            r.text,
+            declared(),
             context()
         ),
     }

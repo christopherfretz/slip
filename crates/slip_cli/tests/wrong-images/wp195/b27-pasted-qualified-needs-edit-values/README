@@ -1,0 +1,6 @@
+Wrong image from review-195/b probe b27-pasted-qualified-needs-edit (review-195c/crates/slip_refactor/tests/zz_review195c.rs); policy: ''; clang post: a.cpp: a.cpp:3:28: error: use of undeclared identifier 'legacy'
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:3:28: error: use of undeclared identifier 'legacy'.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['not_parsed'].

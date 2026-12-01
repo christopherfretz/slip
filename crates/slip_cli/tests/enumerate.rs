@@ -5917,11 +5917,14 @@ fn wp223_unopened_space_in_pre_list_does_not_activate() {
 /// `active_existing_openings` when resolving post-image `kept`/`created`
 /// lines): in the WA1 shape (`f.h` has `#ifdef X namespace acme {} #endif` +
 /// `legacy`; `a.cpp` has `-DX`, `b.cpp` does not; post adds `acme::fresh()`),
-/// `relocate legacy => :: acme` / `enumerate` / `kept acme` MUST fail with
+/// `relocate legacy => :: acme` / `enumerate` / `created acme` MUST fail with
 /// `ambiguous` because `a.cpp` keeps `acme` under its unmapped key while
 /// `b.cpp` (filtered to empty `active_openings`) maps `acme` to `legacy`.
 /// Under V3 (unfiltered), `b.cpp` also keeps `acme` unmapped, giving 1 key
-/// and exit 0. Control without `enumerate`: exits 0 with `kept 1`.
+/// and exit 0. Control without `enumerate`: exits 0 with `created 1`.
+/// (WP-220 merge: a namespace is never `kept` (`spec/verify.md` §2.3), so
+/// the post-image resolution these tests pin is reached through `created`;
+/// a post-image-only member through `placed`.)
 #[test]
 fn wp223_declare_filters_kept_resolution() {
     let fx = Fixture::new("wp223-c-mf1");
@@ -5955,7 +5958,7 @@ fn wp223_declare_filters_kept_resolution() {
 
     // With `enumerate`: `a.cpp` has active `(acme, f.h)` -> unmapped `acme`;
     // `b.cpp` has empty active openings -> mapped `acme` -> 2 keys -> ambiguous.
-    let txt_enum = fx.write("enum.txt", "relocate legacy => :: acme\nenumerate\nkept acme\n");
+    let txt_enum = fx.write("enum.txt", "relocate legacy => :: acme\nenumerate\ncreated acme\n");
     let out_enum = fx.path("enum.decl");
     let d_enum = fx.slip(&[
         "declare",
@@ -5974,7 +5977,7 @@ fn wp223_declare_filters_kept_resolution() {
         "--store",
         s(&store),
     ]);
-    assert_code(&d_enum, 1, "MF1: kept acme with enumerate must fail as ambiguous (kills V3)");
+    assert_code(&d_enum, 1, "MF1: created acme with enumerate must fail as ambiguous (kills V3)");
     let err = String::from_utf8_lossy(&d_enum.stderr);
     assert!(
         err.contains(
@@ -5984,8 +5987,8 @@ fn wp223_declare_filters_kept_resolution() {
     );
     assert!(!out_enum.exists(), "declare must write nothing on ambiguity");
 
-    // Control without `enumerate`: neither observer has an opening -> 1 key -> exit 0, `kept 1`.
-    let txt_no = fx.write("noenum.txt", "relocate legacy => :: acme\nkept acme\n");
+    // Control without `enumerate`: neither observer has an opening -> 1 key -> exit 0, `created 1`.
+    let txt_no = fx.write("noenum.txt", "relocate legacy => :: acme\ncreated acme\n");
     let out_no = fx.path("noenum.decl");
     let d_no = fx.slip(&[
         "declare",
@@ -6004,9 +6007,9 @@ fn wp223_declare_filters_kept_resolution() {
         "--store",
         s(&store),
     ]);
-    assert_code(&d_no, 0, "MF1 control: without enumerate kept acme has 1 key");
+    assert_code(&d_no, 0, "MF1 control: without enumerate created acme has 1 key");
     let out = String::from_utf8_lossy(&d_no.stdout);
-    assert!(out.contains("kept 1\n"), "expected `kept 1` in stdout:\n{out}");
+    assert!(out.contains("created 1\n"), "expected `created 1` in stdout:\n{out}");
 }
 
 /// WP-223 re-check c MF1 variants of `slip declare`'s post-image resolution
@@ -6014,10 +6017,10 @@ fn wp223_declare_filters_kept_resolution() {
 /// 1. `created acme::fresh()` under the WA1 conditional opening: single mapped
 ///    key across both observers, `declare` exits 0 (`created 1`) and `verify`
 ///    returns `verified`;
-/// 2. nested empty conditional destination `kept acme::v2`: `declare` with
+/// 2. nested empty conditional destination `created acme::v2`: `declare` with
 ///    `enumerate` exits 1 (`ambiguous: ... 2 keys, of the kinds namespace, namespace`),
-///    control without `enumerate` exits 0 (`kept 1`) — also kills V3;
-/// 3. `kept acme::fresh()` (a non-namespace member under the conditional opening):
+///    control without `enumerate` exits 0 (`created 1`) — also kills V3;
+/// 3. `placed acme::fresh()` (a non-namespace member under the conditional opening):
 ///    `existing_openings` is presence-only so `acme::fresh()` keeps 1 key across
 ///    both observers (`declare` exits 0, `kept 1`).
 #[test]
@@ -6026,7 +6029,7 @@ fn wp223_declare_filters_kept_resolution() {
     reason = "3 permanent non-zz variants of declare post-image filtering"
 )]
 fn wp223_declare_filter_variants() {
-    // Variant 1 & Variant 3: `created acme::fresh()` (verifies) and `kept acme::fresh()` (1 key).
+    // Variant 1 & Variant 3: `created acme::fresh()` (verifies) and `placed acme::fresh()` (1 key).
     {
         let fx = Fixture::new("wp223-c-mf1-v1v3");
         let pre_h = "#pragma once\n#ifdef X\nnamespace acme {}\n#endif\nnamespace legacy { inline int f() { return 1; } }\n";
@@ -6066,13 +6069,15 @@ fn wp223_declare_filter_variants() {
         assert_eq!(decl.created().len(), 1);
         assert_eq!(decl.existing_openings().len(), 1);
 
-        // Variant 3: `kept acme::fresh()` resolves cleanly to 1 key across both observers.
+        // Variant 3: `placed acme::fresh()` resolves cleanly to 1 key across both observers.
         let store = fx.path("store-v3");
         let parsed = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
         assert_code(&parsed, 0, "v3 parse");
         let plan_s = parse_hex_line(&parsed.stdout, "plan ").to_string();
-        let txt = fx
-            .write("kept-fresh.txt", "relocate legacy => :: acme\nenumerate\nkept acme::fresh()\n");
+        let txt = fx.write(
+            "kept-fresh.txt",
+            "relocate legacy => :: acme\nenumerate\nplaced acme::fresh()\n",
+        );
         let out_p = fx.path("kept-fresh.decl");
         let d = fx.slip(&[
             "declare",
@@ -6091,13 +6096,13 @@ fn wp223_declare_filter_variants() {
             "--store",
             s(&store),
         ]);
-        assert_code(&d, 0, "V3: kept acme::fresh() has 1 key (presence-only opening)");
+        assert_code(&d, 0, "V3: placed acme::fresh() has 1 key (presence-only opening)");
         let stdout = String::from_utf8_lossy(&d.stdout);
         assert!(stdout.contains("kept 1\n"), "stdout:\n{stdout}");
         assert!(stdout.contains("existing_openings 1\n"), "stdout:\n{stdout}");
     }
 
-    // Variant 2: nested empty conditional destination `acme::v2` with `kept acme::v2`.
+    // Variant 2: nested empty conditional destination `acme::v2` with `created acme::v2`.
     {
         let fx = Fixture::new("wp223-c-mf1-v2-nested");
         let pre_h = "#pragma once\n#ifdef X\nnamespace acme { namespace v2 {} }\n#endif\nnamespace legacy { inline int f() { return 1; } }\n";
@@ -6129,7 +6134,7 @@ fn wp223_declare_filter_variants() {
         let plan_s = parse_hex_line(&parsed.stdout, "plan ").to_string();
 
         let txt_enum =
-            fx.write("enum.txt", "relocate legacy => acme :: v2\nenumerate\nkept acme::v2\n");
+            fx.write("enum.txt", "relocate legacy => acme :: v2\nenumerate\ncreated acme::v2\n");
         let out_enum = fx.path("enum.decl");
         let d_enum = fx.slip(&[
             "declare",
@@ -6148,7 +6153,11 @@ fn wp223_declare_filter_variants() {
             "--store",
             s(&store),
         ]);
-        assert_code(&d_enum, 1, "V2: nested kept acme::v2 with enumerate must fail as ambiguous");
+        assert_code(
+            &d_enum,
+            1,
+            "V2: nested created acme::v2 with enumerate must fail as ambiguous",
+        );
         let err = String::from_utf8_lossy(&d_enum.stderr);
         assert!(
             err.contains(
@@ -6157,7 +6166,7 @@ fn wp223_declare_filter_variants() {
             "unexpected stderr:\n{err}"
         );
 
-        let txt_no = fx.write("noenum.txt", "relocate legacy => acme :: v2\nkept acme::v2\n");
+        let txt_no = fx.write("noenum.txt", "relocate legacy => acme :: v2\ncreated acme::v2\n");
         let out_no = fx.path("noenum.decl");
         let d_no = fx.slip(&[
             "declare",
@@ -6176,8 +6185,8 @@ fn wp223_declare_filter_variants() {
             "--store",
             s(&store),
         ]);
-        assert_code(&d_no, 0, "V2 control: without enumerate kept acme::v2 has 1 key");
-        assert!(String::from_utf8_lossy(&d_no.stdout).contains("kept 1\n"));
+        assert_code(&d_no, 0, "V2 control: without enumerate created acme::v2 has 1 key");
+        assert!(String::from_utf8_lossy(&d_no.stdout).contains("created 1\n"));
     }
 }
 

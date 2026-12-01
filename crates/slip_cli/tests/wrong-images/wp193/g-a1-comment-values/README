@@ -1,0 +1,6 @@
+Wrong image from review-193/g A1 (comment between namespace and the name; cxx/a1_comment_*)
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; changed `legacy`, changed `zz_check_0`, removed `acme`, derived_changed `zz_check_0::<value>`.

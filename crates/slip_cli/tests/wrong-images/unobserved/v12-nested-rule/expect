@@ -1,0 +1,5 @@
+declare ok
+states verified
+stale observers 2
+stale moved acme::impl::s()
+kept via

@@ -29,6 +29,20 @@
 //!   and says nothing of equality. The counts are the walk's
 //!   (`Output::rule_use`, WP-069, WP-111; `tests/rule_use.rs` has the
 //!   cases of §9.1 itself).
+//! - `kept held <h> via <v> unfit <u> <name>` (WP-220 fix round 2): the
+//!   walk's state of the `kept.txt` key `<name>` (`Output::kept`,
+//!   `spec/verify.md` §9.2 "Every kept key is proved"): `<h>` entities
+//!   held it, `<v>` reached it through a rule (`kept_via`), `<u>` are of a
+//!   kind a `kept` line cannot name. With one such line, the walk's list
+//!   is exactly the lines given (a key of `kept.txt` with no line has all
+//!   three 0, so it is not in the list).
+//! - `named <how> <n> <keyed|-> <name>` (WP-220 fix round 2): an entity
+//!   the walk names for a count (`Output::named`, `spec/verify.md` §9.1):
+//!   `<how>` `direct` or `kept_via` of the rule of line `<n>` of
+//!   `rules.txt`, or `kept_unfit` of the `kept.txt` key of line `<n>`
+//!   (from 1); `-` for a key with a cause; `<name>` the entity's display
+//!   name. With one such line, the walk's list is exactly the lines given,
+//!   and no count is left unnamed (`named_more` all 0).
 //! - `collisions <n>`: the post-image's counter `digest.collisions`
 //!   (`spec/digest.md` §12) is `n`. Without the line it must be 0.
 //! - `refused <text>`: the table cannot be made: the resolver or
@@ -128,6 +142,7 @@ use common::rules::{Line, Table, read, table};
 use common::{Digested, Expect, Side};
 use slip_digest::records::{Record, records};
 use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, ReadOnlyFiles, RebuiltOutput};
+use slip_model::agreement::How;
 use slip_model::digests::GroupClass;
 use slip_model::keys::RuleTable;
 use slip_model::transform::Ownership;
@@ -316,6 +331,12 @@ struct Expected {
     openings: BTreeSet<String>,
     /// `surplus <rule_line> <count>` lines (WP-143 Item 5), optional.
     surplus: Vec<(usize, u64)>,
+    /// `kept held <h> via <v> unfit <u> <name>` lines (WP-220 fix round
+    /// 2), normalised as [`Post::kept`] writes them; `None` with no line.
+    kept: Option<BTreeSet<String>>,
+    /// `named <how> <n> <keyed|-> <name>` lines (WP-220 fix round 2), as
+    /// [`Post::named`] writes them; `None` with no line.
+    named: Option<BTreeSet<String>>,
 }
 
 fn expected(dir: &Path, file: &str) -> Result<Expected, String> {
@@ -391,6 +412,7 @@ fn parse_rebuilt_line(
     Ok(true)
 }
 
+#[allow(clippy::too_many_lines, reason = "one arm per directive of the head of this file")]
 fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
     let (lines, exact, own) = common::expect_text(text, |l| {
         l.starts_with("use ")
@@ -404,6 +426,8 @@ fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
             || l.starts_with("alternate ")
             || l.starts_with("opening ")
             || l.starts_with("surplus ")
+            || l.starts_with("kept ")
+            || l.starts_with("named ")
     })?;
     let mut rebuilt = BTreeSet::new();
     let mut alternates = BTreeSet::new();
@@ -412,7 +436,34 @@ fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
     let mut uses = Vec::new();
     let (mut collisions, mut refused) = (0, None);
     let mut lists: Option<Vec<String>> = None;
+    let mut kept: Option<BTreeSet<String>> = None;
+    let mut named: Option<BTreeSet<String>> = None;
     for (n, l) in own {
+        if let Some(rest) = l.strip_prefix("named ") {
+            let Some(line) = named_line(rest) else {
+                return Err(format!("{file}:{n}: `{l}` is not `named <how> <n> <keyed|-> <name>`"));
+            };
+            named.get_or_insert_with(BTreeSet::new).insert(line);
+            continue;
+        }
+        if let Some(rest) = l.strip_prefix("kept ") {
+            let w: Vec<&str> = rest.split_whitespace().collect();
+            let ok = match w.as_slice() {
+                ["held", h, "via", v, "unfit", u, _, ..] => {
+                    [h, v, u].iter().all(|x| x.parse::<u64>().is_ok())
+                }
+                _ => false,
+            };
+            if !ok {
+                return Err(format!(
+                    "{file}:{n}: `{l}` is not `kept held <n> via <n> unfit <n> <name>`"
+                ));
+            }
+            if !kept.get_or_insert_with(BTreeSet::new).insert(w.join(" ")) {
+                return Err(format!("{file}:{n}: `{l}` is given twice"));
+            }
+            continue;
+        }
         if parse_wp143_line(&l, file, n, &mut alternates, &mut openings, &mut surplus)? {
             continue;
         }
@@ -475,6 +526,8 @@ fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
         alternates,
         openings,
         surplus,
+        kept,
+        named,
     })
 }
 
@@ -621,6 +674,12 @@ struct Post {
     unruled: Option<Output>,
     /// The walk's `relied` and `declares` lines (WP-118).
     rebuilt: BTreeSet<String>,
+    /// The walk's kept keys (`Output::kept`), each as
+    /// `held <h> via <v> unfit <u> <name>`, `<name>` its `kept.txt` line.
+    kept: BTreeSet<String>,
+    /// The walk's named entities (`Output::named`), as `named` lines
+    /// write them, and its `named_more`.
+    named: (BTreeSet<String>, [u64; 3]),
 }
 
 /// The counts of the rule of line `n` in the walk's `rule_use` (0 for a
@@ -699,9 +758,51 @@ fn refused_side(dir: &Path, pre: &[Record], text: &str) -> Result<(), String> {
     })?
 }
 
+/// The walk's named entities (`Output::named`) as `named` lines write
+/// them: the line of `rules.txt` of the rule, or of `kept.txt` for
+/// `kept_unfit`.
+fn named_lines(
+    t: &Table,
+    rows: &[slip_model::agreement::Named],
+) -> Result<BTreeSet<String>, String> {
+    let mut named = BTreeSet::new();
+    for x in rows {
+        let line = match x.how {
+            How::KeptUnfit => x.rule + 1,
+            How::Direct | How::KeptVia => {
+                let rule = &t.table.rules()[usize::try_from(x.rule).unwrap()];
+                let Some((l, _)) = t.rules.iter().find(|(_, r)| r == rule) else {
+                    return Err(format!("named: rule {} has no line", x.rule));
+                };
+                *l as u64
+            }
+        };
+        let keyed = if x.keyed { "keyed" } else { "-" };
+        named.insert(format!("{} {line} {keyed} {}", x.how.word(), x.name));
+    }
+    Ok(named)
+}
+
+/// A `named <how> <n> <keyed|-> <name>` line's words after `named`, or
+/// `None` when it is not one.
+fn named_line(rest: &str) -> Option<String> {
+    let w: Vec<&str> = rest.split_whitespace().collect();
+    match w.as_slice() {
+        [how, line, keyed, _, ..]
+            if ["direct", "kept_via", "kept_unfit"].contains(how)
+                && line.parse::<u64>().is_ok()
+                && ["keyed", "-"].contains(keyed) =>
+        {
+            Some(w.join(" "))
+        }
+        _ => None,
+    }
+}
+
 /// The post-image under the case's table with the files of `own`
 /// read-only; and, once per case (`properties`), the two properties of
 /// the head of this file.
+#[allow(clippy::too_many_lines, reason = "the walks of one side, and their checks, in order")]
 fn post_side(
     dir: &Path,
     pre: &[Record],
@@ -717,12 +818,15 @@ fn post_side(
         with_own(input, own, move |ro| -> Result<Post, String> {
             let recs = records(input, &t.table, ro, &existing, &existing_local, &[])
                 .map_err(|e| format!("records under the table: {e}"))?;
-            let kept = kept_keys(&kept_names(dir), &recs)?;
+            let names = kept_names(dir);
+            let kept = kept_keys(&names, &recs)?;
             let first = digest_with(input, &t.table, ro, &existing, &existing_local, true, &kept);
             if digest_with(input, &t.table, ro, &existing, &existing_local, true, &kept) != first {
                 return Err("the post-image under its table: two walks differ".into());
             }
-            if first.kept != (0..kept.len() as u64).collect::<Vec<_>>() {
+            if first.kept.iter().map(|k| k.index).collect::<Vec<_>>()
+                != (0..kept.len() as u64).collect::<Vec<_>>()
+            {
                 return Err(format!("kept: {} keys, the walk saw {:?}", kept.len(), first.kept));
             }
             if std::env::var_os("SLIP_DIGEST_DUMP").is_some() {
@@ -742,6 +846,8 @@ fn post_side(
             let cleared = Output {
                 rule_use: Vec::new(),
                 kept: Vec::new(),
+                named: Vec::new(),
+                named_more: [0; 3],
                 made: Vec::new(),
                 fixed: Vec::new(),
                 rebuilt: RebuiltOutput::default(),
@@ -795,7 +901,27 @@ fn post_side(
                 .map_err(|e| format!("key agreement (every file read-only): {e}"))?;
             }
             let rebuilt = rebuilt_lines(&t, own, &first.rebuilt)?;
-            Ok(Post { table: t, digested: common::digested(first), uses: got, unruled, rebuilt })
+            let mut kept_lines = BTreeSet::new();
+            for k in &first.kept {
+                let key = kept[usize::try_from(k.index).unwrap()];
+                for n in &names {
+                    if kept_keys(std::slice::from_ref(n), &recs)? == [key] {
+                        kept_lines
+                            .insert(format!("held {} via {} unfit {} {n}", k.held, k.via, k.unfit));
+                    }
+                }
+            }
+            let entities = named_lines(&t, &first.named)?;
+            let named_more = first.named_more;
+            Ok(Post {
+                table: t,
+                digested: common::digested(first),
+                uses: got,
+                unruled,
+                rebuilt,
+                kept: kept_lines,
+                named: (entities, named_more),
+            })
         })
     })?
 }
@@ -1234,6 +1360,16 @@ fn one(
         problems.push(p);
     }
     check_openings_and_surplus(e, &post, &mut problems);
+    if let Some(want) = &e.named
+        && (*want != post.named.0 || post.named.1 != [0; 3])
+    {
+        problems.push(format!("named: expected {want:?}, the walk gave {:?}", post.named));
+    }
+    if let Some(want) = &e.kept
+        && *want != post.kept
+    {
+        problems.push(format!("kept: expected {want:?}, the walk gave {:?}", post.kept));
+    }
     // An equal case under rules that would be equal without them shows
     // nothing of the rules, unless `rules.txt` says so (`# vacuous`).
     let vacuous_ok = std::fs::read_to_string(dir.join("rules.txt"))
@@ -5454,7 +5590,7 @@ fn wp216_run_predef_cases(cases: &[Wp216PredefCase]) {
 }
 
 /// WP-216 round 3, SF-1 (review probe `zz216-predefine`), as ruled in
-/// round 4 (operator option B, ledger row 84): limit (iii)'s channel
+/// round 4 (operator option B, ledger row 86): limit (iii)'s channel
 /// includes the compiler's predefines. A read-only skipped group whose
 /// condition, or an earlier branch, read a definition Kiln records as a
 /// predefine (`DefSource::Predefined`), read no command-line `-D` or `-U`,
@@ -5585,7 +5721,7 @@ fn wp216_r4_cxx11(name: &str, head: &str) -> (Option<Cause>, u64, bool) {
     (cause, out.predefine_skipped_includes, out.made.iter().any(|m| m.name == "acme::T"))
 }
 
-/// KNOWN LIMIT, pinned (WP-216 round 4, operator option B; ledger row 84;
+/// KNOWN LIMIT, pinned (WP-216 round 4, operator option B; ledger row 86;
 /// `spec/verify.md` §2.1 (iii)): a read-only skipped group whose only
 /// configuration input is a compiler predefine and that holds a skipped
 /// inclusion is counted in `verify.ownership.predefine_skipped_includes`,
@@ -5606,7 +5742,7 @@ fn known_limit_wp216_r4_predefine_skipped_include_counted() {
 }
 
 /// The exact answer once Kiln WP-3865 resolves a skipped `#include`
-/// (ledger row 84's removal): a group whose inclusion finds a read-only
+/// (ledger row 86's removal): a group whose inclusion finds a read-only
 /// header that matters to nothing is determinate; one that finds an owned
 /// header, or finds nothing, makes `<order>` indeterminate.
 #[test]
@@ -5652,7 +5788,7 @@ fn wp216_r4_configuration_input_buckets() {
         // A `#define` in a taken group derived from a predefine: the
         // predefine bit is a direct read, so the inclusion's group is
         // neither counted nor indeterminate (an under-count of the lower
-        // bound; ledger row 84).
+        // bound; ledger row 86).
         (
             "wp216-r4-b-derived-from-predefine",
             "#if __cplusplus >= 201103L\n#define DEP_HAS11 1\n#endif\n\

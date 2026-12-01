@@ -152,6 +152,8 @@ fn same_but_rule_use(on: &Output, off: &Output) -> Result<(), String> {
     let cleared = Output {
         rule_use: Vec::new(),
         kept: Vec::new(),
+        named: Vec::new(),
+        named_more: [0; 3],
         made: Vec::new(),
         fixed: Vec::new(),
         rebuilt: slip_digest::RebuiltOutput::default(),

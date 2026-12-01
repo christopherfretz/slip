@@ -357,7 +357,7 @@ pub(crate) struct OwnedState {
     /// definition or `-U` undefine, and which were not already refused by
     /// rule (2). Keyed by `(subject_path, line, column)` -> `(count, macros)`.
     cmdline_skipped_groups: CmdlineSkippedMap,
-    /// WP-216 round 4 (operator option B, ledger row 84): read-only skipped
+    /// WP-216 round 4 (operator option B, ledger row 86): read-only skipped
     /// conditional groups that hold a skipped inclusion and whose only
     /// configuration input is a compiler predefine (no command-line `-D` or
     /// `-U`, direct or derived), not refused by rule (2): counted, a lower
@@ -438,7 +438,7 @@ const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
 /// (request KR15), so whether the group brings in owned code is unknown:
 /// `<order>` is indeterminate until it does (ledger row 15). A group whose
 /// only configuration input is a predefine is counted instead
-/// (`Output::predefine_skipped_includes`, WP-216 round 4, ledger row 84).
+/// (`Output::predefine_skipped_includes`, WP-216 round 4, ledger row 86).
 const SKIPPED_GROUP_READS_CMDLINE_MACRO: Cause = Cause::Unsupported("kiln/skipped-include-rows");
 
 /// A probe key could not be formed without a more specific cause.
@@ -1676,7 +1676,7 @@ impl Walk<'_> {
                     first.cmdline.get_or_insert(hash);
                 } else if reads_predefine(walk.as_ref(), cond) {
                     // Option B (WP-216 round 4): counted, not indeterminate,
-                    // until Kiln WP-3865 (ledger row 84).
+                    // until Kiln WP-3865 (ledger row 86).
                     self.owned_state.predefine_skipped_includes += 1;
                 }
             }
@@ -1706,7 +1706,7 @@ impl Walk<'_> {
     /// configuration input is a compiler predefine (Kiln's
     /// `DefSource::Predefined`) and that holds a skipped inclusion is
     /// counted in `predefine_skipped_includes`, not refused (WP-216 round 4,
-    /// option B, ledger row 84; round 3 had made it indeterminate).
+    /// option B, ledger row 86; round 3 had made it indeterminate).
     fn check_read_only_skipped_groups(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
@@ -1998,7 +1998,7 @@ impl Walk<'_> {
 
     /// Read-only skipped conditional groups that hold a skipped inclusion
     /// and whose only configuration input is a compiler predefine
-    /// (`spec/verify.md` §2.1 limit (iii); WP-216 round 4, ledger row 84).
+    /// (`spec/verify.md` §2.1 limit (iii); WP-216 round 4, ledger row 86).
     pub(crate) fn predefine_skipped_includes(&self) -> u64 {
         self.owned_state.predefine_skipped_includes
     }
@@ -2145,7 +2145,7 @@ impl Walk<'_> {
     /// ([`is_file_buffer`]): not the scratch space, and not a buffer Kiln
     /// made in memory under a name of its own (`<built-in>`,
     /// `<command line>`, `<stdin>`), until Kiln records a buffer's kind
-    /// (`docs/requests/kiln-workarounds.md` rows 41 and 83, KR21).
+    /// (`docs/requests/kiln-workarounds.md` rows 41 and 85, KR21).
     pub(crate) fn buffer_of(&self, loc: Loc) -> Option<FileId> {
         if self.sm.is_written_in_scratch_space(loc) {
             return None;

@@ -1,0 +1,4 @@
+declare ok
+states mismatch
+finding derived_changed legacy::call<legacy::K>(legacy::K)::<definition>
+finding derived_changed zz_check_0::<value>

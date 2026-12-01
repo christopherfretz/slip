@@ -2655,7 +2655,7 @@ fn wp180_limit_iii_fu_f01_f01b_f13_and_fm6_end_to_end() {
     assert_eq!(listed[0].get("observers").and_then(Value::as_u64), Some(1));
 }
 
-/// WP-216 round 4 (operator option B; ledger row 84; `spec/verify.md`
+/// WP-216 round 4 (operator option B; ledger row 86; `spec/verify.md`
 /// §2.1 (iii)): a read-only group skipped by a compiler predefine alone
 /// (`__cplusplus < 201103L`) that holds an `#include` of owned code is
 /// counted in `verify.ownership.predefine_skipped_includes`, a lower bound

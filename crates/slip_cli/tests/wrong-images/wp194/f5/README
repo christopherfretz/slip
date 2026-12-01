@@ -1,0 +1,5 @@
+Wrong image from review-194 F5 probe f5 (zz_review194.rs @84ac5333e; post from .build/review-194/run*.log); policy 'stay legacy::s()\n'
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: ./a.h:23:15: error: static assertion failed due to requirement '2 == 1'.
+slip (WP-220 run): declare dropped ['kept legacy::s()']; verify `not_verified`, observers ['not_parsed'].

@@ -786,3 +786,150 @@ int use() {
         }
     });
 }
+
+fn snippet_named<R: Send>(main: &str, source: &str, f: impl FnOnce(&Input<'_>) -> R + Send) -> R {
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &[(main, source)],
+        main,
+        include: &[""],
+        std: "c++20",
+    };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, defines: &[], undefines: &[] };
+    let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+        let paths: Vec<Vec<u8>> =
+            p.sm.file_ids()
+                .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
+                .collect();
+        let (ast, sm) = (p.ast, p.sm);
+        let r = common::on_walk_stack(|| {
+            let path = |f: slip_kiln::kiln::source::FileId| {
+                paths.get(f.index()).cloned().unwrap_or_default()
+            };
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
+            f(&input)
+        });
+        (r, p.errors)
+    })
+    .unwrap_or_else(|e| panic!("does not parse: {e}\n{source}"));
+    assert_eq!(errors, 0, "{source}");
+    r
+}
+
+struct TransparentCase<'a> {
+    target: &'a str,
+    ident: &'a str,
+    scope: &'a [ScopeSeg],
+    how: DesignatorHow,
+    render: &'a [u8],
+}
+
+fn check_transparent_cases(input: &Input<'_>, cases: &[TransparentCase<'_>]) {
+    let mut keys = Keys::new(input);
+    for c in cases {
+        let e = find_entity(c.ident, input, &mut keys, |i, _, e, dn| {
+            dn == c.target
+                || (matches!(c.ident, "bv" | "exp_bv")
+                    && i.ast.decls.get(e).kind() == DeclKind::Var
+                    && dn == c.ident)
+                || (c.ident == "ev"
+                    && i.ast.decls.get(e).kind() == DeclKind::EnumConstant
+                    && dn.ends_with("ev"))
+        });
+        let d = assert_desig(
+            keys.designator(e),
+            c.scope,
+            c.ident,
+            c.how,
+            |n| matches!(n, Name::Identifier(b) if b == c.ident.as_bytes()),
+            c.ident,
+        );
+        assert_eq!(d.full_rendering(), c.render, "{}", c.ident);
+    }
+}
+
+/// WP-230 closing FU (bug class (a): hand-climbed `Role::Transparent` in
+/// `designator_scope_chain` and `designator` replaced by Kiln's
+/// `Ast::redecl_context` / `Ast::primary_context`): entities inside
+/// `extern "C++" { namespace n { ... } }`, nested linkage specs between
+/// namespaces, unscoped enumerators inside transparent linkage specs,
+/// block-scope `extern` inside transparent scopes, and C++20 `export namespace`
+/// / `export { namespace ... }` all resolve their semantic namespace chain.
+#[test]
+fn wp230_designator_through_transparent_scopes() {
+    let tc =
+        |target, ident, scope, how, render| TransparentCase { target, ident, scope, how, render };
+    let linkage_src = r#"
+extern "C++" {
+    int glob_cpp();
+    namespace n { int f(); }
+}
+namespace outer {
+    extern "C++" {
+        namespace inner {
+            int g();
+            inline int bhost() { extern int bv; return bv; }
+        }
+        enum E { ev = 1 };
+    }
+    extern "C" { extern "C++" { namespace deep { int h(); } } }
+}
+int use_bv() { return outer::inner::bhost(); }
+"#;
+    let ns_n = [seg("n", false)];
+    let ns_outer = [seg("outer", false)];
+    let ns_outer_inner = [seg("outer", false), seg("inner", false)];
+    let ns_outer_deep = [seg("outer", false), seg("deep", false)];
+    snippet(linkage_src, |input| {
+        check_transparent_cases(
+            input,
+            &[
+                tc("glob_cpp()", "glob_cpp", &[], DesignatorHow::Declared, b"glob_cpp"),
+                tc("n::f()", "f", &ns_n, DesignatorHow::Declared, b"n::f"),
+                tc(
+                    "outer::inner::g()",
+                    "g",
+                    &ns_outer_inner,
+                    DesignatorHow::Declared,
+                    b"outer::inner::g",
+                ),
+                tc(
+                    "outer::deep::h()",
+                    "h",
+                    &ns_outer_deep,
+                    DesignatorHow::Declared,
+                    b"outer::deep::h",
+                ),
+                tc("outer::E::ev", "ev", &ns_outer, DesignatorHow::Declared, b"outer::ev"),
+                tc("bv", "bv", &ns_outer_inner, DesignatorHow::BlockFirst, b"outer::inner::bv"),
+            ],
+        );
+    });
+
+    let export_src = r"
+export module m;
+export {
+    int glob_exp();
+    namespace m2 { int eg(); }
+}
+export namespace n { int ef(); }
+namespace o {
+    export { namespace i { int eh(); } }
+    export inline int exp_host() { extern int exp_bv; return exp_bv; }
+}
+";
+    let ns_m2 = [seg("m2", false)];
+    let ns_o = [seg("o", false)];
+    let ns_o_i = [seg("o", false), seg("i", false)];
+    snippet_named("m.cppm", export_src, |input| {
+        check_transparent_cases(
+            input,
+            &[
+                tc("glob_exp()", "glob_exp", &[], DesignatorHow::Declared, b"glob_exp"),
+                tc("n::ef()", "ef", &ns_n, DesignatorHow::Declared, b"n::ef"),
+                tc("m2::eg()", "eg", &ns_m2, DesignatorHow::Declared, b"m2::eg"),
+                tc("o::i::eh()", "eh", &ns_o_i, DesignatorHow::Declared, b"o::i::eh"),
+                tc("exp_bv", "exp_bv", &ns_o, DesignatorHow::BlockFirst, b"o::exp_bv"),
+            ],
+        );
+    });
+}

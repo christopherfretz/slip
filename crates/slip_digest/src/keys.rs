@@ -393,7 +393,7 @@ impl Walk<'_> {
             Ok((key, cause)) => {
                 let cause = merge(cause, view_cause);
                 let kind = key.kind;
-                let (key, rec) = self.apply_key_rules(e, view, key, rank);
+                let (key, rec) = self.apply_key_rules(e, view, key, rank, cause.is_none());
                 keyed = rec;
                 let id = self.key_id(&key);
                 KeyRes::Key { id, kind, cause }
@@ -427,6 +427,7 @@ impl Walk<'_> {
         view: Option<bool>,
         key: Key,
         rank: u32,
+        keyed: bool,
     ) -> (Key, Option<(bool, Key)>) {
         // The lists of ownership (WP-146) read the key before the
         // table and the ownership it was formed under.
@@ -453,9 +454,11 @@ impl Walk<'_> {
         // are structural; `listed_res` keys namespaces only).
         match view {
             None if self.rule_applies(e, None) => {
-                (crate::rule_use::map(self, e, key, rank), before.map(|k| (true, k)))
+                (crate::rule_use::map(self, e, key, rank, keyed), before.map(|k| (true, k)))
             }
-            None => (crate::rule_use::unmapped(self, e, key, rank), before.map(|k| (false, k))),
+            None => {
+                (crate::rule_use::unmapped(self, e, key, rank, keyed), before.map(|k| (false, k)))
+            }
             Some(true) => (crate::rule_use::in_owned_view(self, e, key, rank), None),
             Some(false) => {
                 let mapped = self.map_key(e, view, key);
@@ -1265,7 +1268,7 @@ impl Walk<'_> {
     /// a friend declared in a class inside `extern "C"`, a block-scope
     /// declaration in a function inside one, and a declaration first made
     /// in an `extern "C"` context inside an unnamed namespace have it, as
-    /// in clang). The walk decides none of it itself (WP-219 T1).
+    /// in clang). The walk decides none of it itself (WP-219 T1, WP-230).
     pub(crate) fn in_c_linkage(&self, e: DeclId) -> bool {
         self.ast.language_linkage(e) == LanguageLinkage::C
     }

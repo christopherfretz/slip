@@ -254,6 +254,7 @@ mod stmt;
 mod stream;
 mod templ;
 pub mod trace;
+pub mod tree;
 mod types;
 mod units;
 mod value;
@@ -383,9 +384,18 @@ pub struct Output {
     /// table that is not empty (`rule_use.rs`).
     pub rule_use: Vec<slip_model::agreement::Use>,
     /// The keys of `Declared.kept` given to [`digest_kept`] that some
-    /// entity of the walk has, as indices into that list, ascending
+    /// entity of the walk has, one `KeptUse` each, ascending by index:
+    /// its entities that stayed (`held`), that a rule reached (`via`) and
+    /// that are of a kind a `kept` line cannot name (`unfit`)
     /// (`spec/verify.md` §9.2); empty when `rule_use` is.
-    pub kept: Vec<u64>,
+    pub kept: Vec<slip_model::agreement::KeptUse>,
+    /// The entities the `direct`, `kept_via` and `unfit` counts of
+    /// `rule_use` and `kept` stand for (`spec/verify.md` §9.1, WP-220 fix
+    /// round 2): per how, the first `RuleUse::NAMED_MAX` by `(how, rule,
+    /// key, name)`; empty when `rule_use` is.
+    pub named: Vec<slip_model::agreement::Named>,
+    /// Per how (`How::index`), how many more than `named` lists.
+    pub named_more: [u64; 3],
     /// The names digests (`spec/digest.md` §9 "The names digest", WP-112):
     /// one per key whose units hold a name-derived string written
     /// symbolically, sorted by key; empty when the translation unit holds
@@ -478,7 +488,7 @@ pub struct Output {
     /// directive and whose only configuration input is a compiler
     /// predefine (no command-line `-D` or `-U`, direct or derived), not
     /// refused by rule (2) (`spec/verify.md` §2.1 limit (iii); WP-216 round
-    /// 4, operator option B, ledger row 84). Counted, not refused: a lower
+    /// 4, operator option B, ledger row 86). Counted, not refused: a lower
     /// bound of that shape's effect until Kiln WP-3865 says which file a
     /// skipped `#include` would find. 0 under the empty table; recorded as
     /// counter `verify.ownership.predefine_skipped_includes`.
@@ -643,8 +653,10 @@ pub fn digest(input: &Input<'_>, options: &Options<'_>) -> Output {
 /// [`digest`], counting rule use (when `options.rule_use`) with
 /// `Declared.kept`: `kept` ascending, as `Declared::kept` gives it
 /// (`spec/verify.md` §9.2, §9.5). An entity whose key is in `kept` counts
-/// in a namespace rule's `kept_via`, not its `direct`; `Output::kept` says
-/// which of the keys some entity has. With `kept` empty, [`digest`].
+/// in `kept_via` of the rules that reached it, not in a namespace rule's
+/// `direct`; `Output::kept` says, per key some entity has, how many
+/// stayed, were reached by a rule, or are of an unfit kind. With `kept`
+/// empty, [`digest`].
 pub fn digest_kept(input: &Input<'_>, options: &Options<'_>, kept: &[Digest]) -> Output {
     walk::run_kept(input, options, kept, |_, _, o| o)
 }

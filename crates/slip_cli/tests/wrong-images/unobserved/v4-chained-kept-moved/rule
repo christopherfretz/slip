@@ -1,0 +1,3 @@
+relocate b => :: c
+relocate a => :: b
+kept a::x()

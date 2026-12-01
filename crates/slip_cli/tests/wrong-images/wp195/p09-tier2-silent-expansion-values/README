@@ -1,0 +1,6 @@
+Wrong image from review-195 probe p09-tier2-silent-expansion (review-195c/crates/slip_refactor/tests/zz_review195c.rs); policy: 'stay legacy::helper()'; clang post: a.cpp: a.cpp:7:15: error: static assertion failed due to requirement 'k() == 2'
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; changed `k()`, derived_changed `zz_check_1::<value>`.

@@ -608,6 +608,20 @@ pub(crate) fn unmarked_invalid(ast: &Ast) -> u64 {
     n
 }
 
+/// True when the AST holds an erroneous expression: one whose dependence
+/// carries `ExprDeps::ERROR`, or a `RecoveryExpr` (`spec/digest.md` §10).
+/// With [`unmarked_invalid`], this is what makes a TU an error TU for trees
+/// (§15.1): every flat `Cause::Error` comes from an invalid declaration, an
+/// erroneous expression or a type that holds an error, and Kiln forms the
+/// last only under one of the first two.
+pub(crate) fn holds_error_expr(ast: &Ast) -> bool {
+    use slip_kiln::kiln::ast::expr::{ExprDeps, ExprKind};
+    (1..=ast.exprs.len()).any(|i| {
+        let n = ast.exprs.get(slip_kiln::kiln::ast::ExprId::new(i as u32));
+        n.deps().contains(ExprDeps::ERROR) || n.kind() == ExprKind::RecoveryExpr
+    })
+}
+
 /// [`unit_class`] before the rule for entities without a location.
 fn class_of(w: &Walk<'_>, e: DeclId) -> Option<UnitClass> {
     let ast = w.ast;

@@ -1,0 +1,5 @@
+Wrong image from review-193/c WC1 (read-only #define acme acme_v2; cxx/m_pre.cpp, m_post.cpp)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; removed `legacy`, removed `legacy::f()`, added `acme_v2`, added `acme_v2::f()`.

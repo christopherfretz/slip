@@ -1,0 +1,1 @@
+Re-check b of WP-220 fix round 1, probe q1_d2 (V1, D2): the image deletes the stayer the policy keeps, and the plan declares it removed. `kept` and `removed` of one key is refused (spec/verify.md §2 row 3a, §2.3).

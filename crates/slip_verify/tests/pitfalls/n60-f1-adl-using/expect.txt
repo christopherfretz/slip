@@ -3,6 +3,14 @@
 # legacy::fx | legacy::fy becomes the built-in | and pick(unsigned) is chosen.
 # good-2 is the full move; good-3 is the plan the interim tie gives under
 # stay legacy::F (and stay legacy::K): the using-declaration stays with F.
+# The enumerators fx and fy follow F (their keys' parent is F, not a
+# namespace): the declared files keep F alone (WP-220 fix round 3, the
+# owner ruling, spec/verify.md §2.3; `slip declare` refuses a kept enumerator).
+# good-3's using-declaration and its shadow stay, only respelled
+# (`using ::acme::detail::operator|;`): pre-image units that keep their keys
+# under the rule, so they are `kept` by their pre-image names (WP-220 fix
+# round 4, design 220r2 §4; fix round 3 wrote them `placed`, which also lets
+# them be absent from the pre-image: a weaker claim).
 bad:    mismatch changed main() @ main.cpp:4
 good-2: verified
 good-3: verified

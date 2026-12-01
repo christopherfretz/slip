@@ -9,6 +9,7 @@ pub mod migrate_driver;
 pub mod work_root;
 
 pub mod verify_cli;
+pub mod verify_cli_part2;
 
 use std::path::PathBuf;
 

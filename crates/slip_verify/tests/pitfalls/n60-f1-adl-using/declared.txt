@@ -1,4 +1,2 @@
 relocate legacy => :: acme
 kept legacy::F
-kept legacy::fx
-kept legacy::fy
