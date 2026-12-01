@@ -1,8 +1,8 @@
 # pending
 # needs: kiln
-# WP-218 re-check c, WA-1: ledger row 51. At the pin the digest misses
+# WP-218 re-check c, WA-1: ledger row 55. At the pin the digest misses
 # `changed use` (Kiln binds `pick` at the definition, `long` on both
-# sides), so row 51's guard refuses the TU (`kiln/new-ctad-undeduced`;
+# sides), so row 55's guard refuses the TU (`kiln/new-ctad-undeduced`;
 # `indeterminate/_/wp218-fr3-new-ctad-refused`). Remove `# pending` (and
 # the row's refusal) with the Kiln fix (batch item 31).
 added pick(H2<int> *)

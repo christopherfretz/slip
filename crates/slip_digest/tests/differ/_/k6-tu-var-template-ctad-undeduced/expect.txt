@@ -1,6 +1,6 @@
 # pending
 # needs: kiln
-# WP-218 fix round 1, review SF-1: ledger row 50. Until Kiln types a
+# WP-218 fix round 1, review SF-1: ledger row 54. Until Kiln types a
 # reference to a variable template specialization with its deduced type,
 # the TU is refused (`kiln/var-template-ctad-undeduced`); without the
 # refusal Kiln misses `changed use`. Remove `# pending` (and the row's

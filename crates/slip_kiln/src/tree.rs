@@ -159,6 +159,27 @@ impl Tree {
     }
 }
 
+/// Runs Kiln's own driver as `kiln++` on `args` (a whole command line
+/// without the program name), for a test that needs a build product only
+/// the compiler makes, such as a module image (`--precompile`). The
+/// driver's output is discarded.
+///
+/// # Errors
+///
+/// The driver's exit status, when it is not 0.
+pub fn run_kiln(args: &[&str]) -> Result<(), i32> {
+    let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    let io = kiln_driver::Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: kiln_driver::SharedWriter::new(std::io::sink()),
+        stdin: Box::new(std::io::empty()),
+    };
+    match kiln_driver::run_as("kiln++", &args, io) {
+        0 => Ok(()),
+        n => Err(n),
+    }
+}
+
 impl Drop for Tree {
     /// Removes each file written, then each directory created (children
     /// first), then the root. A file someone else put there is left, and

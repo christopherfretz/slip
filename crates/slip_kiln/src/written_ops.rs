@@ -240,6 +240,41 @@ pub struct OperatorExpr {
     pub assoc: AssocSetResult,
 }
 
+/// Extracts the unconverted written operand expressions of an overloaded
+/// operator AST node (`CXXOperatorCallExpr`, `CXXRewrittenBinaryOperator`,
+/// or explicit `CoawaitExpr`), unpeeling implicit conversions and copy
+/// constructions exactly as [`operator_exprs`] does.
+///
+/// Returns `(callee_hint, operands)` or `None` for non-operator expression kinds.
+pub fn operator_expr_operands(ast: &Ast, e: ExprId) -> Option<(Option<DeclId>, Vec<ExprId>)> {
+    let ex = &ast.exprs;
+    match ex.get(e).kind() {
+        ExprKind::CXXOperatorCallExpr => {
+            let callee = callee_decl(ast, ex.callee(e));
+            let operands: Vec<ExprId> = ast
+                .lists
+                .iter::<ExprId>(ex.call_args(e))
+                .filter(|&a| ex.get(a).kind() != ExprKind::CXXDefaultArgExpr)
+                .map(|a| unpeel_implicit(ast, a))
+                .collect();
+            Some((callee, operands))
+        }
+        ExprKind::CXXRewrittenBinaryOperator => {
+            let (_, list) = ex.rewritten_written(e);
+            let operands: Vec<ExprId> =
+                ast.lists.iter::<ExprId>(list).map(|a| unpeel_implicit(ast, a)).collect();
+            let callee = rewritten_calls(ast, e, ex.get(e).loc())
+                .and_then(|(first, _, _)| callee_decl(ast, ex.callee(first)));
+            Some((callee, operands))
+        }
+        ExprKind::CoawaitExpr if !ex.coawait_is_implicit(e) => {
+            let op = unpeel_implicit(ast, ex.coawait_operand(e, &ast.lists));
+            Some((None, vec![op]))
+        }
+        _ => None,
+    }
+}
+
 /// Walks the written AST of `unit` (and template instantiations via Kiln §21.2
 /// instantiated extents) and yields every operator expression with an operand
 /// of class, enumeration, or dependent-overloadable type

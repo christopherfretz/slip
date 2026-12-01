@@ -1,4 +1,4 @@
-# WP-218 fix round 3: ledger row 51 over-refuses `new TT(i)` (every unit
+# WP-218 fix round 3: ledger row 55 over-refuses `new TT(i)` (every unit
 # refused, `kiln/new-ctad-undeduced`); see `t.cpp`.
 indeterminate <order>
 indeterminate H2

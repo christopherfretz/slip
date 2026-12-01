@@ -1,4 +1,4 @@
-# WP-218 fix round 1, review SF-1: ledger row 50 (every unit refused,
+# WP-218 fix round 1, review SF-1: ledger row 54 (every unit refused,
 # `kiln/var-template-ctad-undeduced`); see `t.cpp`.
 indeterminate <order>
 indeterminate H2

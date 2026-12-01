@@ -1,6 +1,6 @@
 #include "side.h"
 // std: c++20
-// WP-218 fix round 1, review SF-1 (ledger row 50): Kiln deduces the class
+// WP-218 fix round 1, review SF-1 (ledger row 54): Kiln deduces the class
 // template argument deduction placeholder of the variable template
 // specialization `vt2<int>` (`H2<int>`), but types the reference
 // `vt2<int>` with the bare placeholder `H2`, where clang 19 has `H2<int>`
