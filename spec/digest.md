@@ -1145,15 +1145,23 @@ keyed: the same namespace can have two keys in one walk, one in the
 **mapped** (owned, moved) view and one in the **unmapped** (dependency or
 existing) view, and its own unit has the key of its own view. Likewise,
 a stream row that writes an enclosing namespace scope
-(`ColdDeclData::lexical_ctx`, WP-209) writes that namespace in the same
+(`ColdDeclData::lexical_ctx`, WP-209) writes that namespace — outside
+probe writing (`probe == 0`) and numbering mode, where it falls back to
+`write_ref` as probe-writing rule (a) requires — in the same
 view — mapped or unmapped — as the entity's semantic parent chain uses
-for its enclosing namespaces (`Walk::key_namespace_view`), rather than
+for its enclosing namespaces (`Walk::key_namespace_view`; for an entity
+with C language linkage, whose key's parent is `c_linkage`, §3.4's
+C-linkage membership view for that declaration — mapped iff the
+declaration lies in an owned file and its semantic enclosing namespace
+is not listed whole — and if no anchor exists, which is unreachable for
+valid C++, asserting in debug builds and marking the unit indeterminate
+with `Unaccounted("lexical-ctx/no-view")`), rather than
 in the namespace's own view: an out-of-line member defined inside a
 namespace opening (`namespace acme { int C::f() {…} }`) writes the
 opening in the mapped view when its class moves and in the unmapped view
 when its class stays (existing or dependency), whatever `Declared.existing`
 holds, while any real lexical change (moving to file scope, to another
-opening, or into an unmoved namespace) still differs.
+namespace's opening, or into an unmoved namespace) still differs.
 
 **A namespace's unit in each view** (WP-140, WP-144). A namespace is
 owned iff none of its openings lies in a read-only file (`verify.md`
@@ -1294,9 +1302,9 @@ or namespace is in `Declared.existing` or `Declared.existing_local`, the
 walk computes its **probe key** `U(e)` without consulting `ns_table`, R1
 or R2: `e`'s key formed with namespace parents in the unmapped view and
 no rule applied to `e`'s own key, in probe writing. In probe writing:
-(a) any namespace named (by `write_ref`, `write_ns_found` or
-`write_ns_whole`, or as a key) is written by its unmapped view key, never
-consulting R1, R2 or `ns_table`; (b) a parent namespace is keyed directly
+(a) any namespace named (by `write_ref`, `write_ns_in_view`,
+`write_ns_found` or `write_ns_whole`, or as a key) is written by its
+unmapped view key, never consulting R1, R2 or `ns_table`; (b) a parent namespace is keyed directly
 in the member's view (`key_in(ns, Some(b))`) without reading `ns_own_view`;
 (c) any other entity mentioned in a discriminator is written by its own
 key formed in probe writing (mapped or unmapped by its own `mapped(e)`);
