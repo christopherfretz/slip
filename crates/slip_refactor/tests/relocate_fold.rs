@@ -1356,7 +1356,7 @@ fn stay_of(
 ) -> Option<Vec<StayReason>> {
     let fx = Fixture::build(tag, files, obs);
     let out = fx.fold_default();
-    out.stay_set.get(&fx.key_named(key)).map(|r| r.to_vec())
+    out.stay_set.get(&fx.key_named(key)).map(<[StayReason]>::to_vec)
 }
 
 /// Re-check b's WA-1 (`zz217b_extern_tmpl_variants` v3 and v4,
@@ -1370,8 +1370,8 @@ fn stay_of(
 /// Clang proof (clang++-19 `-O0`; a library `template struct legacy::TM<int>;`, or
 /// `template int legacy::TM<int>::h();` for v3, compiled against the old header and
 /// not rebuilt; `.build/impl-217-fr2/clang/`): for v3 and v4 the pre-image links; the
-/// post-image's object has `U acme::TM<int>::h()` and the link fails with "undefined
-/// reference to `acme::TM<int>::h()'".
+/// post-image's object has `U acme::TM<int>::h()` and the link fails with an undefined
+/// reference to `acme::TM<int>::h()`.
 #[test]
 fn fold_wp217_fr2_extern_template_in_class_member_stays() {
     let u = "#include \"h.h\"\nint f(legacy::TM<int> &x) { return x.h(); }\n";
