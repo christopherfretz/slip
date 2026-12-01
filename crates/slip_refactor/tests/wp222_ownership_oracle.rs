@@ -750,20 +750,20 @@ int use() { return legacy::g(legacy::S{}) + legacy::g(acme::S{}); }
 /// unmapped key. With F1 (`entity: DeclId`), both resolve directly with zero mis-binds.
 #[test]
 fn wp222_oracle_q1h_fixed_collision() {
-    let a = "#pragma once\nnamespace acme { struct T {}; }\n";
-    let t = "#pragma once\nnamespace legacy { struct T {}; struct U {}; }\n";
-    let d = "#pragma once\n#include \"t.h\"\nnamespace legacy { inline void h(T, U) {} }\n";
-    let m = "#include \"dep/a.h\"\n#include \"dep/d.h\"\nnamespace legacy { void h(acme::T, U) {} }\nvoid use() { legacy::h(legacy::T{}, legacy::U{}); legacy::h(acme::T{}, legacy::U{}); }\n";
-    let c = run(
+    let dep_a = "#pragma once\nnamespace acme { struct T {}; }\n";
+    let hdr_t = "#pragma once\nnamespace legacy { struct T {}; struct U {}; }\n";
+    let dep_d = "#pragma once\n#include \"t.h\"\nnamespace legacy { inline void h(T, U) {} }\n";
+    let main_src = "#include \"dep/a.h\"\n#include \"dep/d.h\"\nnamespace legacy { void h(acme::T, U) {} }\nvoid use() { legacy::h(legacy::T{}, legacy::U{}); legacy::h(acme::T{}, legacy::U{}); }\n";
+    let case = run(
         "o222_q1h",
         "legacy",
         "acme",
-        &[("dep/a.h", a), ("t.h", t), ("dep/d.h", d), ("m.cpp", m)],
+        &[("dep/a.h", dep_a), ("t.h", hdr_t), ("dep/d.h", dep_d), ("m.cpp", main_src)],
         &["m.cpp"],
         "",
     );
-    check_oracle("o222_q1h", &c);
-    assert!(c.fold.is_ok(), "fold failed: {:?}", c.fold.err());
+    check_oracle("o222_q1h", &case);
+    assert!(case.fold.is_ok(), "fold failed: {:?}", case.fold.err());
 }
 
 /// Variant 5b split post-image verification under `slip_digest` (`pinned` stays in `legacy`,

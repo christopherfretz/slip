@@ -199,10 +199,10 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
         let (file, line, column) = place(w, at);
         let through = if file.is_empty() { Vec::new() } else { through_file(w, at) };
         let name = name(w, e, kind);
-        if as_t {
+        let mut push_fixed = |as_| {
             fixed.push(Fixed {
                 key: id,
-                as_: FixedAs::T,
+                as_,
                 file: file.clone(),
                 line,
                 column,
@@ -210,30 +210,15 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
                 through: through.clone(),
                 entity: e,
             });
+        };
+        if as_t {
+            push_fixed(FixedAs::T);
         }
         if as_m {
-            fixed.push(Fixed {
-                key: id,
-                as_: FixedAs::M,
-                file: file.clone(),
-                line,
-                column,
-                name: name.clone(),
-                through: through.clone(),
-                entity: e,
-            });
+            push_fixed(FixedAs::M);
         }
         if unkeyable {
-            fixed.push(Fixed {
-                key: id,
-                as_: FixedAs::Unkeyable,
-                file,
-                line,
-                column,
-                name,
-                through,
-                entity: e,
-            });
+            push_fixed(FixedAs::Unkeyable);
         }
     }
     w.bytes = bytes;

@@ -460,8 +460,8 @@ fn render_from_fold(
     for &(lo, len, entity_name) in use_sites {
         if !stayed(entity_name) {
             let orig = &pre[lo..lo + len];
-            let repl = orig.replacen("legacy::", "acme::", 1);
-            edits.push((lo, len, repl.into_bytes(), 3));
+            let rewritten = orig.replacen("legacy::", "acme::", 1);
+            edits.push((lo, len, rewritten.into_bytes(), 3));
         }
     }
     edits.sort_by_key(|&(pos, _, _, ord)| (pos, ord));
@@ -971,17 +971,17 @@ int run() { legacy::Mover m; (void)m; return f(legacy::pinned::a, 1) + f(legacy:
             assert_eq!(e.kind, KeyKind::FunctionTemplate, "{e:?}");
         }
     }
-    let use_m = pre_b.find("legacy::Mover").unwrap();
-    let use_pa = pre_b.find("legacy::pinned::a").unwrap();
-    let use_pb = pre_b.find("legacy::pinned::b").unwrap();
+    let use_mover = pre_b.find("legacy::Mover").unwrap();
+    let use_pinned_a = pre_b.find("legacy::pinned::a").unwrap();
+    let use_pinned_b = pre_b.find("legacy::pinned::b").unwrap();
     let rendered_b = render_from_fold(
         &res_b,
         "t.cpp",
         pre_b,
         &[
-            (use_m, "legacy::Mover".len(), "legacy::Mover"),
-            (use_pa, "legacy::pinned::a".len(), "legacy::pinned::a"),
-            (use_pb, "legacy::pinned::b".len(), "legacy::pinned::b"),
+            (use_mover, "legacy::Mover".len(), "legacy::Mover"),
+            (use_pinned_a, "legacy::pinned::a".len(), "legacy::pinned::a"),
+            (use_pinned_b, "legacy::pinned::b".len(), "legacy::pinned::b"),
         ],
     );
     assert!(rendered_b.contains("acme::Mover"), "Mover must requalify:\n{rendered_b}");
