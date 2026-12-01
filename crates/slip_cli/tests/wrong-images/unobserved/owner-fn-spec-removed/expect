@@ -1,0 +1,3 @@
+declare ok
+states mismatch
+finding removed legacy::f<int>(int)

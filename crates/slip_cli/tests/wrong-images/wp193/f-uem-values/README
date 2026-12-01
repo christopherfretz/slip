@@ -1,0 +1,8 @@
+ACCEPTED by verify. Kiln accepts-invalid: namespace other { enum E { v2 = 1 }; } namespace acme { using enum other::E; } namespace acme { namespace v2 {} } (WP-220 V3). The test is ignored until Kiln diagnoses the post-image.
+
+Wrong image from review-193/f WF2 (f1f-using-enum-multi-parent; cxx/uem_pre.cpp, uem_naive.cpp)
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:4:28: error: redefinition of 'v2' as different kind of symbol.
+slip (WP-220 run): declare dropped nothing; verify `verified`, observers ['verified'].

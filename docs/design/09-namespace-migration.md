@@ -1019,7 +1019,7 @@ read and re-run them:
 |---|---|
 | `rules` | one: `relocate legacy => :: acme` (written, as the spec has it, as the rule that undoes it) |
 | `files` | the run's owned, read-only and rebuilt lists |
-| `kept` | §4: the stay set minus the entities that are a dependency's in every observer that declares them |
+| `kept` | §4: the stay set minus the entities that are a dependency's in every observer that declares them. Written as `stayer @<key>` lines, **verbatim**, one per key of `StaySetPart.kept` and `local_kept`: the writer decides nothing about a key; `slip declare` covers each (its own key, its owner's, or itself `unfit`) and verify proves it or rejects the run (WP-220 fix round 4, `spec/verify.md` §2.3, `spec/migrate.md` §5.2 contract E1) |
 | `existing`, `existing_local` | the **residents**, from the existing fact: program-wide ones by key, local ones by key and file (WP-144's two classes; 2b's `slip declare` line; WP-172's per-file lists at scale). The verifier maps an entity iff it is owned and not existing; a namespace holding a resident stays in its own view and its moved members get a view unit. |
 | `tokens` | G-dep's entries for qualified dependent names (§12.3) |
 | `changed`, `created`, `removed` | **empty.** A migration changes no entity. The generator patch's emitter functions are the user's own `changed` entries, in the user's own run. |

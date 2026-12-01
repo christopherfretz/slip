@@ -3421,7 +3421,8 @@ fn s9_2_the_job_walks_with_kept() {
         let want =
             slip_model::agreement::Use { rule: 0, via: 1, direct: u64::from(!kept), kept_via: 0 };
         assert_eq!(u.uses, [want], "kept {kept}");
-        assert_eq!(u.kept, if kept { vec![0] } else { vec![] }, "kept {kept}");
+        let held = slip_model::agreement::KeptUse { index: 0, held: 1, via: 0, unfit: 0 };
+        assert_eq!(u.kept, if kept { vec![held] } else { vec![] }, "kept {kept}");
     }
 }
 

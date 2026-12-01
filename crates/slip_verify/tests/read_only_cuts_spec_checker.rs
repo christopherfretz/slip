@@ -193,7 +193,7 @@ fn report(w: &World, order: &[usize]) -> Report {
         r.strict_names();
     }
     for &i in order {
-        let s = shard(&b, w, i);
+        let s = common::with_named(&shard(&b, w, i));
         r.add_at(i as u64, &s.observer, main_of(i).as_bytes(), Some(&s), common::MAP_OK);
         r.directory_at(i as u64, b"/b");
     }

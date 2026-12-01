@@ -324,6 +324,8 @@ fn s8_5_cause_counters() {
         names: Vec::new(),
         rule_use: Vec::new(),
         kept: Vec::new(),
+        named: Vec::new(),
+        named_more: [0; 3],
         name_strings: Vec::new(),
         namespace_parts: Vec::new(),
         namespace_openings: Vec::new(),
@@ -390,14 +392,14 @@ fn s8_5_cause_word() {
 /// from the tables, which the pair tests reach).
 fn literal_texts() -> Vec<String> {
     let mut out = Vec::new();
-    // `src/` and its module directories (`src/operands/`, WP-156).
+    // `src/` and its module directories (`src/operands/`, `src/tree/`).
     let mut dirs = vec![common::manifest().join("src")];
     let mut files: Vec<PathBuf> = Vec::new();
     while let Some(dir) = dirs.pop() {
         for path in std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()) {
             if path.is_dir() {
                 dirs.push(path);
-            } else {
+            } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
                 files.push(path);
             }
         }
@@ -748,6 +750,8 @@ fn s9_5_map_unit_passes_rule_use_through() {
         Output {
             rule_use: Vec::new(),
             kept: Vec::new(),
+            named: Vec::new(),
+            named_more: [0; 3],
             made: Vec::new(),
             fixed: Vec::new(),
             ..on

@@ -1,0 +1,5 @@
+declare ok
+states mismatch
+finding removed q::<shadow acme::detail::v2::k>
+finding removed q::<using acme::v2::k>
+finding added q::<shadow acme::v2::k>

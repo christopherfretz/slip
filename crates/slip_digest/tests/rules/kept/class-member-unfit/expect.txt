@@ -1,0 +1,3 @@
+use 2 via 1 direct 0
+kept held 0 via 0 unfit 1 acme::S::m()
+named kept_unfit 1 keyed acme::S::m()

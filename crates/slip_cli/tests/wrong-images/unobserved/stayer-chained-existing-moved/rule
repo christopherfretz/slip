@@ -1,0 +1,6 @@
+relocate legacy => :: acme
+relocate acme => :: modern
+existing acme::S
+existing acme::y(acme::S)
+stayer acme::S
+stayer acme::y(acme::S)

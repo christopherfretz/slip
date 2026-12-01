@@ -1,0 +1,2 @@
+legacy::D
+legacy::d(legacy::D)

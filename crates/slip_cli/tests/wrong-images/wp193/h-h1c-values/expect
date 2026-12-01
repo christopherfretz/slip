@@ -1,0 +1,5 @@
+declare ok
+states mismatch
+finding changed a::zz_check_0
+finding added a::legacy
+finding derived_changed a::zz_check_0::<value>

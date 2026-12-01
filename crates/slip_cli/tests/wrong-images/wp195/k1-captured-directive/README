@@ -1,0 +1,5 @@
+Wrong image from review-195/c WA-C1 K1 (.build/review-195/c/kprobes/K1-{pre,post}.cpp; zz_review195c_cap.rs): hand-moved post of a plan with only Keep claims; clang post: static assertion acme::g() == 1 fails
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:4:15: error: static assertion failed due to requirement 'acme::g() == 1'.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['not_parsed'].

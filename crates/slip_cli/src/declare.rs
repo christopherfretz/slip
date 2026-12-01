@@ -34,12 +34,22 @@ use crate::enumerate::EnumeratedRun;
 use crate::image::{Image, Side};
 use crate::status;
 
-/// An entity as a line names it: `[<kind>] <text>` or `<text>`.
+/// An entity as a line names it: `[<kind>] <text>`, `<text>` or
+/// `@<hex>` (WP-220 fix round 2: the one `KeyId` of the line's image set
+/// that starts with the 16 to 64 lowercase hex digits; `kind` is then
+/// `None` and `text` is `@<hex>` as written).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entity {
     pub kind: Option<KeyKind>,
     /// A unit's name as `spec/verify.md` §6.1 renders it, taken literally.
     pub text: String,
+}
+
+impl Entity {
+    /// The hex digits of an `@<hex>` entity.
+    fn key_prefix(&self) -> Option<&str> {
+        self.text.strip_prefix('@')
+    }
 }
 
 /// One line of the text that is not ignored.
@@ -55,9 +65,18 @@ pub enum Line {
     Changed(Entity),
     Created(Entity),
     Removed(Entity),
-    /// `kept <entity>` (`spec/verify.md` §9.2): an owned entity that stays
-    /// in a relocated namespace.
+    /// `kept <entity>` (`spec/verify.md` §2.3, §9.2; WP-220 fix round 2):
+    /// a pre-image entity that stays where it is, resolved in the
+    /// pre-images with no rules.
     Kept(Entity),
+    /// `stayer <entity>` (`spec/verify.md` §2.3, WP-220 fix round 4): a
+    /// pre-image unit a plan says stays, resolved as `kept` is; its
+    /// [`cover`] is written into `kept`, whatever its kind.
+    Stayer(Entity),
+    /// `placed <entity>` (WP-220 fix round 2): a post-image entity that
+    /// lives in the namespace the rules leave, on purpose; resolved as
+    /// `created` is, and its key written in both `created` and `kept`.
+    Placed(Entity),
     /// `existing <entity>` (`spec/verify.md` §2.3, WP-144): an owned entity
     /// or whole namespace that was already in the target namespace before
     /// the edit.
@@ -168,6 +187,16 @@ fn entity(s: &str) -> Result<Entity, String> {
     if text.is_empty() {
         return Err("a missing entity".to_owned());
     }
+    if let Some(hex) = text.strip_prefix('@') {
+        if kind.is_some() {
+            return Err(format!("a key `{text}` takes no kind"));
+        }
+        if !(16..=64).contains(&hex.len())
+            || !hex.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        {
+            return Err(format!("`{text}` is not `@` and 16 to 64 lowercase hex digits"));
+        }
+    }
     Ok(Entity { kind, text: text.to_owned() })
 }
 
@@ -192,6 +221,8 @@ fn line(text: &str) -> Result<Option<Line>, String> {
         "created" => one(Line::Created),
         "removed" => one(Line::Removed),
         "kept" => one(Line::Kept),
+        "stayer" => one(Line::Stayer),
+        "placed" => one(Line::Placed),
         "existing" => one(Line::Existing),
         "enumerate" => {
             if !rest.is_empty() {
@@ -261,7 +292,8 @@ pub fn read(text: &str) -> Result<Vec<(u64, Line)>, LineError> {
 /// Which post-image parses the table of §2.3 asks for: `post`, the
 /// post-images' records with no rules (a `relocate` with a non-empty
 /// parent); `post_mapped`, under the rules the file gives (a `created` or
-/// `kept` line).
+/// `placed` line). A `kept` or `stayer` line needs the pre-images only
+/// (WP-220 fix rounds 2 and 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Needs {
     pub post: bool,
@@ -270,7 +302,7 @@ pub struct Needs {
 
 pub fn needs(lines: &[(u64, Line)]) -> Needs {
     let post = lines.iter().any(|(_, l)| matches!(l, Line::Relocate { parent: Some(_), .. }));
-    let post_mapped = lines.iter().any(|(_, l)| matches!(l, Line::Created(_) | Line::Kept(_)));
+    let post_mapped = lines.iter().any(|(_, l)| matches!(l, Line::Created(_) | Line::Placed(_)));
     Needs { post, post_mapped }
 }
 
@@ -304,6 +336,47 @@ pub struct Resolved {
     /// rule: an entity with C language linkage moved without a new name,
     /// which changes no key (`spec/verify.md` §2.3).
     pub unwritten: Vec<u64>,
+    /// The keys of the `kept` lines and the covers of the `stayer` lines,
+    /// sorted, no two equal (WP-220 fix rounds 2 and 4: resolved in the
+    /// pre-images with no rules).
+    pub kept: Vec<Digest>,
+    /// The keys of the `stayer` lines, in file order (WP-220 fix round 4):
+    /// [`uncovered`] checks each against the container's `kept`.
+    pub stayers: Vec<Digest>,
+    /// The exemption lines bound so far, in file order (§8.8's output).
+    pub bound: Vec<Bound>,
+}
+
+/// One exemption line and the unit it bound (`spec/exec.md` §8.8, WP-220
+/// fix round 2): printed as `<word> <key, 16 hex> [<kind>] <name>
+/// pre|post`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bound {
+    pub line: u64,
+    pub word: &'static str,
+    pub key: Digest,
+    pub kind: KeyKind,
+    /// The bound unit's display name.
+    pub name: String,
+    /// Bound in the post-images (`created`, `placed`), else the pre-images.
+    pub post: bool,
+    /// A `stayer` line's cover and how it covers (WP-220 fix round 4).
+    pub cover: Option<(Digest, Cover)>,
+}
+
+impl fmt::Display for Bound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut key = self.key.to_string();
+        key.truncate(16);
+        let side = if self.post { "post" } else { "pre" };
+        write!(f, "{} {key} [{}] {} {side}", self.word, self.kind.name(), self.name)?;
+        if let Some((c, how)) = self.cover {
+            let mut c = c.to_string();
+            c.truncate(16);
+            write!(f, " => {c} {}", how.name())?;
+        }
+        Ok(())
+    }
 }
 
 /// How many unit names a `NoUnit` message lists.
@@ -365,6 +438,9 @@ fn resolve_all_in<'r>(
     index: &Index<'r>,
     set: &str,
 ) -> Result<Vec<&'r Record>, (ErrorKind, String)> {
+    if let Some(hex) = e.key_prefix() {
+        return resolve_key_in(hex, index, set);
+    }
     let matching: Vec<&Record> = index
         .by_name
         .get(e.text.as_str())
@@ -420,6 +496,28 @@ fn resolve_all_in<'r>(
     Ok(matching)
 }
 
+/// All records of the one `KeyId` of `index` that starts with `hex`
+/// (`@<hex>`, WP-220 fix round 2): none is `NoUnit`, two or more keys
+/// `Ambiguous`, a fallback key `Fallback`.
+fn resolve_key_in<'r>(
+    hex: &str,
+    index: &Index<'r>,
+    set: &str,
+) -> Result<Vec<&'r Record>, (ErrorKind, String)> {
+    let matching: Vec<&Record> =
+        index.all.iter().filter(|r| r.id.to_string().starts_with(hex)).collect();
+    let ids: BTreeSet<Digest> = matching.iter().map(|r| r.id).collect();
+    match ids.len() {
+        0 => Err((ErrorKind::NoUnit, format!("no unit of the {set} has a key `@{hex}…`"))),
+        1 if matching.iter().any(|r| r.key.is_none()) => Err((
+            ErrorKind::Fallback,
+            format!("the unit `@{hex}` of the {set} has a fallback key: no key to name"),
+        )),
+        1 => Ok(matching),
+        n => Err((ErrorKind::Ambiguous, format!("{n} keys of the {set} start with `@{hex}`"))),
+    }
+}
+
 /// The record `e` resolves to in `records` (§2.3): every unit of that name
 /// (and kind, if given) has one `KeyId`, and the unit has a `Key`.
 fn resolve_in<'r>(
@@ -470,16 +568,16 @@ fn map_parent(p: Parent, post: &Index<'_>, above: &RuleTable, probes: &mut Vec<K
     mapped
 }
 
-/// The key of an exemption line (§2.3), with the `Duplicate` check of its
-/// list.
-fn exemption(
+/// The record of an exemption line (§2.3), with the `Duplicate` check of
+/// its list.
+fn exemption<'r>(
     n: u64,
     e: &Entity,
-    index: &Index<'_>,
+    index: &Index<'r>,
     set: &str,
     list: &mut BTreeSet<Digest>,
     word: &str,
-) -> Result<(), LineError> {
+) -> Result<&'r Record, LineError> {
     let r = resolve_in(e, index, set).map_err(|(k, d)| error(n, k, d))?;
     if !list.insert(r.id) {
         return Err(error(
@@ -488,7 +586,194 @@ fn exemption(
             format!("a second `{word}` line for `{}`", e.text),
         ));
     }
+    Ok(r)
+}
+
+/// The [`Bound`] of line `n`'s record `r`.
+fn bound(n: u64, word: &'static str, r: &Record, post: bool) -> Bound {
+    Bound { line: n, word, key: r.id, kind: r.kind, name: r.name.clone(), post, cover: None }
+}
+
+/// How a `stayer` line's key is covered (`spec/verify.md` §2.3, WP-220 fix
+/// round 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cover {
+    /// The key's parent is a namespace or the root: the key covers itself.
+    Own,
+    /// The key follows an owner: the nearest unit of its parent chain whose
+    /// own parent is a namespace or the root covers it.
+    Owner,
+    /// Anything else (a namespace; C language linkage or a builtin on the
+    /// chain; a link with no record; a chain longer than the records): the
+    /// key covers itself, and verify finds it `unfit`.
+    Unfit,
+}
+
+impl Cover {
+    /// Its name on standard output.
+    pub fn name(self) -> &'static str {
+        match self {
+            Cover::Own => "own",
+            Cover::Owner => "owner",
+            Cover::Unfit => "unfit",
+        }
+    }
+}
+
+/// `cover(K)` of `spec/verify.md` §2.3 (WP-220 fix round 4, design 220r2
+/// §2): the key that proves the pre-image unit of key `id` stays, from the
+/// `Key` records of `index` (the pre-images) and nothing else. Total: it
+/// never says "nothing". A key with no record of its own covers itself
+/// (`Unfit`).
+fn cover(id: Digest, index: &Index<'_>) -> (Digest, Cover) {
+    let unfit = (id, Cover::Unfit);
+    let Some(&k) = index.keys.get(&id) else { return unfit };
+    if k.kind == KeyKind::Namespace {
+        return unfit;
+    }
+    let (mut at, mut at_id) = (k, id);
+    // A chain is at most as long as there are records.
+    for _ in 0..=index.keys.len() {
+        let next = match at.parent {
+            Parent::Root => None,
+            Parent::CLinkage | Parent::Builtin => return unfit,
+            Parent::Unit(p) => {
+                let Some(&pk) = index.keys.get(&p) else { return unfit };
+                (pk.kind != KeyKind::Namespace).then_some((pk, p))
+            }
+        };
+        let Some(up) = next else {
+            return if at_id == id { (id, Cover::Own) } else { (at_id, Cover::Owner) };
+        };
+        (at, at_id) = up;
+    }
+    unfit
+}
+
+/// The `stayer` keys of `stayers` whose cover (in the pre-images' records
+/// `pre`) is not in `kept` (WP-220 fix round 4, design 220r2 §2, check 1):
+/// `slip declare` writes no container while this is not empty.
+pub fn uncovered(stayers: &[Digest], kept: &[Digest], pre: &[Record]) -> Vec<Digest> {
+    let index = Index::new(pre);
+    stayers.iter().copied().filter(|&k| kept.binary_search(&cover(k, &index).0).is_err()).collect()
+}
+
+/// Check 1 as `slip declare` runs it, after the container is built and
+/// before anything is written (WP-220 fix round 4, design 220r2 §2): one
+/// `stayer <key16> is covered by no kept key` line on `err` per stayer of
+/// `stayers` whose cover is not in the container's `kept`, and the usage
+/// status (2), or `None` when every cover is kept. Through `main` the
+/// result is `None` by construction (each stayer's cover enters `kept` in
+/// the resolve arm that binds the line, from the same records): a
+/// fail-closed safeguard, tested directly (review 220e MF1).
+pub fn check_covered(
+    stayers: &[Digest],
+    kept: &[Digest],
+    pre: &[Record],
+    err: &mut dyn Write,
+) -> Option<u8> {
+    let missing = uncovered(stayers, kept, pre);
+    if !missing.is_empty() {
+        for k in &missing {
+            let mut k = k.to_string();
+            k.truncate(16);
+            let _ = writeln!(err, "slip: declare: stayer {k} is covered by no kept key");
+        }
+        return Some(status::USAGE);
+    }
+    None
+}
+
+/// Why the unit of key `k` cannot be named by a `kept` or `placed` line
+/// (`spec/verify.md` §2.3, WP-220 fix round 2): verify proves where a kept
+/// key is only for an entity keyed directly under a namespace or the root
+/// (§9.2 `unfit`). `index` holds the records of its parents; a parent with
+/// no record fails closed.
+fn unkeepable(k: &Key, index: &Index<'_>) -> Option<&'static str> {
+    if k.kind == KeyKind::Namespace {
+        return Some("a namespace is not kept: name its members");
+    }
+    match k.parent {
+        Parent::Root => None,
+        Parent::Unit(p) => match index.keys.get(&p) {
+            None => Some("the record of its parent is missing: whether it stays cannot be checked"),
+            Some(pk) if pk.kind != KeyKind::Namespace => Some(
+                "it follows its class or template (its key's parent is not a namespace): name that",
+            ),
+            Some(_) => None,
+        },
+        Parent::CLinkage => {
+            Some("its key holds no namespace (C language linkage): staying cannot be checked")
+        }
+        Parent::Builtin => Some("a builtin is not kept"),
+    }
+}
+
+/// The index of the rule of `rules` that produces key `id`
+/// (`H(to_parent, kind, to_name, disc)`, `spec/verify.md` §2.1).
+fn produced_by(rules: &RuleTable, id: Digest) -> Option<usize> {
+    rules.rules().iter().position(|r| {
+        Key { kind: r.kind, parent: r.to_parent, name: r.to_name.clone(), disc: r.disc }.id() == id
+    })
+}
+
+/// The checks of a key a `kept` or `placed` line gives (`word`, the
+/// line's entity `text`) against the run's rules and `removed` list
+/// (WP-220 fix round 2; the `Declared` reader refuses the same, §2 row
+/// 3a).
+fn kept_against(
+    n: u64,
+    word: &str,
+    text: &str,
+    id: Digest,
+    rules: &RuleTable,
+    removed: &[Digest],
+) -> Result<(), LineError> {
+    if removed.binary_search(&id).is_ok() {
+        return Err(error(
+            n,
+            ErrorKind::Refused,
+            format!("`{text}` is both `{word}` and `removed`: a kept entity is in every image"),
+        ));
+    }
+    if let Some(i) = produced_by(rules, id) {
+        return Err(error(
+            n,
+            ErrorKind::Refused,
+            format!(
+                "`{text}` is the key rule {i} produces (the entity a `relocate` line moves): it cannot also stay"
+            ),
+        ));
+    }
+    if rules.rules().is_empty() {
+        return Err(error(
+            n,
+            ErrorKind::Refused,
+            format!("`{word}` without a rule: nothing could move `{text}`"),
+        ));
+    }
     Ok(())
+}
+
+/// The hint a `NoUnit` error of a `kept` line gets when a unit of the
+/// post-images (`post`, any rules) has its name (WP-220 fix round 2): a
+/// `kept` line names a pre-image entity; an entity the edit adds is
+/// `placed`.
+pub fn with_placed_hint(e: LineError, lines: &[(u64, Line)], post: &[Record]) -> LineError {
+    if e.kind != ErrorKind::NoUnit {
+        return e;
+    }
+    let Some((_, Line::Kept(ent))) = lines.iter().find(|(n, _)| *n == e.line) else {
+        return e;
+    };
+    if ent.key_prefix().is_some() || !named(ent, &Index::new(post)) {
+        return e;
+    }
+    let detail = format!(
+        "{}; a unit of the post-images has this name: write `placed` if the edit adds it",
+        e.detail
+    );
+    LineError { detail, ..e }
 }
 
 /// [`resolve_with`] with no [`Facts`]: no entity is known to be a
@@ -1207,6 +1492,8 @@ fn resolve_with_meta(
     let mut target_parents: Vec<Parent> = Vec::new();
     let mut first_err: Option<LineError> = None;
     let mut relocate_ns_failed = false;
+    let (mut kept, mut kept_lines, mut bound_lines) = (BTreeSet::new(), Vec::new(), Vec::new());
+    let (mut covers, mut covers_lines, mut stayers) = (BTreeSet::new(), Vec::new(), Vec::new());
     for &(n, ref l) in lines {
         match l {
             Line::Relocate { entity, parent, name } => {
@@ -1326,15 +1613,56 @@ fn resolve_with_meta(
                 }
             }
             Line::Changed(e) => {
-                if let Err(e) = exemption(n, e, &pre, "pre-images", &mut changed, "changed") {
-                    record_err(&mut first_err, e);
+                match exemption(n, e, &pre, "pre-images", &mut changed, "changed") {
+                    Ok(r) => bound_lines.push(bound(n, "changed", r, false)),
+                    Err(e) => record_err(&mut first_err, e),
                 }
             }
             Line::Removed(e) => {
-                if let Err(e) = exemption(n, e, &pre, "pre-images", &mut removed, "removed") {
-                    record_err(&mut first_err, e);
+                match exemption(n, e, &pre, "pre-images", &mut removed, "removed") {
+                    Ok(r) => bound_lines.push(bound(n, "removed", r, false)),
+                    Err(e) => record_err(&mut first_err, e),
                 }
             }
+            // WP-220 fix round 2: in the pre-images, with no rules.
+            Line::Kept(e) => match exemption(n, e, &pre, "pre-images", &mut kept, "kept") {
+                Ok(r) => {
+                    let k = r.key.as_ref().expect("resolve_in gives a record with a Key");
+                    if let Some(why) = unkeepable(k, &pre) {
+                        record_err(
+                            &mut first_err,
+                            error(
+                                n,
+                                ErrorKind::Refused,
+                                format!("`{}` cannot be kept: {why}", e.text),
+                            ),
+                        );
+                    } else {
+                        kept_lines.push((n, e.text.clone(), r.id));
+                        bound_lines.push(bound(n, "kept", r, false));
+                    }
+                }
+                Err(e) => record_err(&mut first_err, e),
+            },
+            // WP-220 fix round 4: resolved as `kept` is; its cover is kept,
+            // whatever its kind (verify says `unfit` where it cannot prove it).
+            Line::Stayer(e) => match resolve_in(e, &pre, "pre-images") {
+                Ok(r) => {
+                    let (c, how) = cover(r.id, &pre);
+                    let text = if c == r.id {
+                        e.text.clone()
+                    } else {
+                        let owner = pre.all.iter().find(|o| o.id == c).map_or("?", |o| &o.name);
+                        format!("{} (covered by `{owner}`)", e.text)
+                    };
+                    covers_lines.push((n, text, c));
+                    covers.insert(c);
+                    stayers.push(r.id);
+                    bound_lines
+                        .push(Bound { cover: Some((c, how)), ..bound(n, "stayer", r, false) });
+                }
+                Err((k, d)) => record_err(&mut first_err, error(n, k, d)),
+            },
             Line::Existing(e) => {
                 if let Err(e) = resolve_existing(n, e, &pre, facts, &mut existing) {
                     record_err(&mut first_err, e);
@@ -1367,13 +1695,24 @@ fn resolve_with_meta(
                     record_err(&mut first_err, e);
                 }
             }
-            Line::Created(_) | Line::Kept(_) => {}
+            Line::Created(_) | Line::Placed(_) => {}
         }
     }
     if stale {
         match build_table(&rules, lines.last().map_or(0, |(n, _)| *n)) {
             Ok(t) => table = t,
             Err(e) => record_err(&mut first_err, e),
+        }
+    }
+    let removed: Vec<Digest> = removed.into_iter().collect();
+    for (n, text, id) in &kept_lines {
+        if let Err(e) = kept_against(*n, "kept", text, *id, &table, &removed) {
+            record_err(&mut first_err, e);
+        }
+    }
+    for (n, text, id) in &covers_lines {
+        if let Err(e) = kept_against(*n, "stayer", text, *id, &table, &removed) {
+            record_err(&mut first_err, e);
         }
     }
     if let Err(e) =
@@ -1398,7 +1737,7 @@ fn resolve_with_meta(
     let resolved = Resolved {
         rules: table,
         changed: changed.into_iter().collect(),
-        removed: removed.into_iter().collect(),
+        removed,
         existing: existing.keys.into_iter().collect(),
         existing_local: existing.local.into_iter().collect(),
         existing_openings: Vec::new(),
@@ -1406,6 +1745,9 @@ fn resolve_with_meta(
         members: members.into_iter().collect(),
         unlisted: unlisted.into_iter().collect(),
         unwritten,
+        kept: kept.union(&covers).copied().collect(),
+        stayers,
+        bound: bound_lines,
     };
     Ok((resolved, meta))
 }
@@ -1413,22 +1755,76 @@ fn resolve_with_meta(
 /// `post_mapped`: the post-images' records under `resolved.rules` (and its
 /// `existing` lists), in any order.
 ///
-/// The `created` and `kept` lines, in file order, resolved in
-/// `post_mapped`, and the `Declared` of the file.
+/// The `created` and `placed` lines, in file order, resolved in
+/// `post_mapped`, and the `Declared` of the file, with the `kept` keys
+/// `resolved` holds. A `placed` key is written in `created` and in `kept`
+/// (WP-220 fix round 2); it is refused as a `kept` key is, and a key both
+/// `placed` and `created`, or `placed` and `kept`, is `Duplicate`. The
+/// lines bound are added to `resolved.bound` ([`finish_bound`] returns
+/// them, in file order).
 pub fn finish(
     lines: &[(u64, Line)],
     resolved: Resolved,
     post_mapped: &[Record],
 ) -> Result<Declared, LineError> {
+    finish_bound(lines, resolved, post_mapped).map(|(d, _)| d)
+}
+
+/// [`finish`] and the lines bound, in file order.
+pub fn finish_bound(
+    lines: &[(u64, Line)],
+    resolved: Resolved,
+    post_mapped: &[Record],
+) -> Result<(Declared, Vec<Bound>), LineError> {
     let index = Index::new(post_mapped);
-    let (mut created, mut kept) = (BTreeSet::new(), BTreeSet::new());
+    let (mut created, mut placed) = (BTreeSet::new(), BTreeSet::new());
+    let mut kept: BTreeSet<Digest> = resolved.kept.iter().copied().collect();
+    let mut bound_lines = resolved.bound.clone();
     for (n, l) in lines {
         match l {
-            Line::Created(e) => exemption(*n, e, &index, "post-images", &mut created, "created")?,
-            Line::Kept(e) => exemption(*n, e, &index, "post-images", &mut kept, "kept")?,
+            Line::Created(e) => {
+                let r = resolve_in(e, &index, "post-images").map_err(|(k, d)| error(*n, k, d))?;
+                if placed.contains(&r.id) {
+                    return Err(error(
+                        *n,
+                        ErrorKind::Duplicate,
+                        format!("`{}` is `placed` already: `placed` writes `created` too", e.text),
+                    ));
+                }
+                exemption(*n, e, &index, "post-images", &mut created, "created")?;
+                bound_lines.push(bound(*n, "created", r, true));
+            }
+            Line::Placed(e) => {
+                let r = exemption(*n, e, &index, "post-images", &mut placed, "placed")?;
+                let k = r.key.as_ref().expect("resolve_in gives a record with a Key");
+                if let Some(why) = unkeepable(k, &index) {
+                    return Err(error(
+                        *n,
+                        ErrorKind::Refused,
+                        format!("`{}` cannot be placed: {why}", e.text),
+                    ));
+                }
+                kept_against(*n, "placed", &e.text, r.id, &resolved.rules, &resolved.removed)?;
+                if !created.insert(r.id) {
+                    return Err(error(
+                        *n,
+                        ErrorKind::Duplicate,
+                        format!("`{}` is `created` already: `placed` writes `created` too", e.text),
+                    ));
+                }
+                if !kept.insert(r.id) {
+                    return Err(error(
+                        *n,
+                        ErrorKind::Duplicate,
+                        format!("`{}` is `kept` already: `placed` writes `kept` too", e.text),
+                    ));
+                }
+                bound_lines.push(bound(*n, "placed", r, true));
+            }
             _ => {}
         }
     }
+    bound_lines.sort_by_key(|b| b.line);
     let Resolved { rules, changed, removed, existing, existing_local, existing_openings, .. } =
         resolved;
     match Declared::new(rules.rules().to_vec(), changed, created.into_iter().collect(), removed)
@@ -1436,11 +1832,21 @@ pub fn finish(
         .and_then(|d| d.with_existing(existing, existing_local))
         .and_then(|d| d.with_existing_openings(existing_openings))
     {
-        Ok(d) => Ok(d),
+        Ok(d) => Ok((d, bound_lines)),
         Err(e) => {
-            unreachable!("the lists of resolved lines are sorted and without duplicates: {e}")
+            unreachable!(
+                "the lists of resolved lines are sorted, without duplicates and checked: {e}"
+            )
         }
     }
+}
+
+/// Whether some unit of `index` has `e`'s name (and kind, if given).
+fn named(e: &Entity, index: &Index<'_>) -> bool {
+    index
+        .by_name
+        .get(e.text.as_str())
+        .is_some_and(|rs| rs.iter().any(|r| e.kind.is_none_or(|k| r.kind == k)))
 }
 
 // ---------------------------------------------------------------------------
@@ -1739,7 +2145,29 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
     let (mut resolved, meta) = match resolve_with_meta(&lines, &pre.records, &post.records, &facts)
     {
         Ok(r) => r,
-        Err(e) => return Ok(line_error(&e, err)),
+        Err(e) => {
+            // A `kept` line no pre-image unit is named by: if a post-image
+            // unit is, the message says `placed` (WP-220 fix round 2). The
+            // post-images are parsed for the hint only on this path.
+            let kept_line =
+                |n: u64| lines.iter().any(|(m, l)| *m == n && matches!(l, Line::Kept(_)));
+            if e.kind == ErrorKind::NoUnit && kept_line(e.line) {
+                let mut hint = Merged::default();
+                if need.post {
+                    hint.records.clone_from(&post.records);
+                } else {
+                    for o in &run.observers {
+                        let r =
+                            run.records("declare", o, Side::Post, &none, None, &[], &[], &[], err)?;
+                        if let Some(r) = r {
+                            hint.add(r);
+                        }
+                    }
+                }
+                return Ok(line_error(&with_placed_hint(e, &lines, &hint.records), err));
+            }
+            return Ok(line_error(&e, err));
+        }
     };
     for n in &resolved.unwritten {
         let _ = writeln!(err, "slip: note: {}:{n}: {UNWRITTEN}", a.from.display());
@@ -1780,7 +2208,7 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
     };
 
     // The post-images under the rules (and `existing` lists) the file gives,
-    // for `created` and `kept` lines.
+    // for `created` and `placed` lines.
     let mut mapped = Merged::default();
     if need.post_mapped {
         for (i, o) in run.observers.iter().enumerate() {
@@ -1826,10 +2254,16 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
             }
         }
     }
-    let declared = match finish(&lines, resolved, &mapped.records) {
+    let stayers = resolved.stayers.clone();
+    let (declared, bound) = match finish_bound(&lines, resolved, &mapped.records) {
         Ok(d) => d,
         Err(e) => return Ok(line_error(&e, err)),
     };
+    // WP-220 fix round 4 (design 220r2 §2, check 1): every stayer's cover is
+    // in the container's `kept`, or no container is written.
+    if let Some(code) = check_covered(&stayers, declared.kept(), &pre.records, err) {
+        return Ok(code);
+    }
 
     // `files` is present exactly when there is a rule (`spec/verify.md`
     // §2 rule 6: a second encoding of the empty table is refused). Without
@@ -1854,6 +2288,10 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
             .map_err(|e| commands::store_failure(run.store.root(), &e))?;
     }
     write_declared(&declared, &decl_bytes, decl_id, enumerated_run.as_ref(), &target, &a.out, out)?;
+    // One line per bound exemption line (§8.8, WP-220 fix round 2).
+    for b in &bound {
+        let _ = writeln!(out, "{b}");
+    }
     Ok(status::OK)
 }
 

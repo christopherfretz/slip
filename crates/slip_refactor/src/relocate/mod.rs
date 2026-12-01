@@ -1196,6 +1196,8 @@ pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Dec
             }
             DeclKind::LinkageSpec | DeclKind::Export => {
                 // Transparent iff the linkage spec itself sits at namespace/TU scope.
+                // Re-derives Kiln's private `Ast::is_file_context` (Kiln request sent
+                // to make `is_file_context` public; replace this check once exposed).
                 let mut check = ast.decls.get(parent_ent).ctx();
                 let mut at_ns_scope = false;
                 for _ in 0..64 {
@@ -1311,18 +1313,11 @@ impl AliasRedecls {
 }
 
 /// The scope that declares namespace alias `d`: its semantic context through
-/// transparent linkage and `export` blocks, a namespace by its first declaration
-/// ([`Ast::primary_context`]), the translation unit, or (block scope) the function.
+/// transparent linkage and `export` blocks (`Ast::redecl_context`), a namespace
+/// by its first declaration (`Ast::primary_context`), the translation unit, or
+/// (block scope) the function.
 pub(super) fn alias_scope(ast: &Ast, d: DeclId) -> Option<DeclId> {
-    let mut cur = ast.decls.get(d).ctx();
-    for _ in 0..64 {
-        let c = cur?;
-        match ast.decls.get(c).kind() {
-            DeclKind::LinkageSpec | DeclKind::Export => cur = ast.decls.get(c).ctx(),
-            _ => return Some(ast.primary_context(c)),
-        }
-    }
-    None
+    ast.decls.get(d).ctx().map(|c| ast.primary_context(ast.redecl_context(c)))
 }
 
 /// True if `d` is an implicit or invalid declaration that should be skipped.

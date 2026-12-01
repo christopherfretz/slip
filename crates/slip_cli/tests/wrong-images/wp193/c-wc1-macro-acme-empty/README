@@ -1,0 +1,5 @@
+Wrong image from review-193/c WC1 (#define acme empty: an anonymous namespace; cxx/e_pre.cpp, e_post.cpp)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; removed `legacy`, removed `legacy::f()`, added `(anonymous namespace)`, added `(anonymous namespace)::f()`.

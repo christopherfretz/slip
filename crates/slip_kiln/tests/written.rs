@@ -2202,3 +2202,110 @@ Agg use_agg() { return make<Agg>(1, 2); }
         }
     });
 }
+
+/// WP-220 fix round 4 (design 220r2 §1, §7; the brief's ruling 6): the Kiln property the
+/// later C-linkage package needs, pinned at this Kiln pin. Two `extern "C"` declarations
+/// of one function in two namespaces declare one entity ([dcl.link]/6: "Two declarations
+/// for a function with C language linkage with the same function name ... that appear
+/// in different namespace scopes refer to the same function"): Kiln joins them in one
+/// redeclaration chain, and each declaration keeps its own semantic context (`a`, `b`:
+/// the namespace the walk would climb per declaration). The written references
+/// `a::f` and `b::f` both name that entity.
+#[test]
+fn c_linkage_function_in_two_namespaces_is_one_chain() {
+    let src = "\
+namespace a { extern \"C\" int f(double); }
+namespace b { extern \"C\" int f(double); }
+int u() { return a::f(1.5) + b::f(2.5); }
+";
+    with_unit("c-linkage-two-ns", src, |u| {
+        let ast = u.ast();
+        let da = decl_at(u, at(src, "namespace a { extern \"C\" int f", "f").0);
+        let db = decl_at(u, at(src, "namespace b { extern \"C\" int f", "f").0);
+        assert_ne!(da, db, "two declarations");
+        assert_eq!(ast.first(da), ast.first(db), "one entity");
+        let chain: Vec<DeclId> = ast.redecls_of(da).collect();
+        assert!(chain.contains(&da) && chain.contains(&db), "one chain: {chain:?}");
+        assert_eq!(chain.len(), 2, "{chain:?}");
+        // Each declaration's semantic context: its own namespace (through the
+        // linkage specification).
+        let ns = |d: DeclId| {
+            let mut c = ast.decls.get(d).ctx();
+            while let Some(x) = c {
+                if ast.decls.get(x).kind() == DeclKind::Namespace {
+                    return Some(x);
+                }
+                c = ast.decls.get(x).ctx();
+            }
+            None
+        };
+        let (na, nb) = (ns(da).expect("a"), ns(db).expect("b"));
+        assert_ne!(ast.first(na), ast.first(nb), "the two namespaces differ");
+        assert_eq!(decl_at(u, at(src, "namespace a {", "a").0), na);
+        assert_eq!(decl_at(u, at(src, "namespace b {", "b").0), nb);
+        // Both qualified uses name the one entity.
+        let fa = refs_of(u, Role::Expr)
+            .into_iter()
+            .filter(|(r, _)| [at(src, "a::f(1.5", "f"), at(src, "b::f(2.5", "f")].contains(r))
+            .map(|(_, d)| ast.first(d))
+            .collect::<Vec<_>>();
+        assert_eq!(fa, [ast.first(da), ast.first(da)], "both uses");
+    });
+}
+
+/// Review 220e Q4 / N2 (ruling 6's variants): whether two declarations of `f` are one
+/// redeclaration chain. clang 19 `nm` is the proof: one symbol `U f` where they are one
+/// C-linkage function, `_ZN1b1fEd` for the block-scope declaration with no linkage
+/// specification (C++ linkage, a member of `b`, [dcl.link]/7 does not apply).
+fn assert_one_chain(name: &str, src: &str, first: &str, second: &str, same: bool) {
+    let (s, first, second) = (src.to_owned(), first.to_owned(), second.to_owned());
+    with_unit(name, src, move |u| {
+        let ast = u.ast();
+        let da = decl_at(u, at(&s, &first, "f").0);
+        let db = decl_at(u, at(&s, &second, "f").0);
+        assert_ne!(da, db, "two declarations");
+        let chain: Vec<DeclId> = ast.redecls_of(da).collect();
+        assert_eq!(ast.first(da) == ast.first(db), same, "{first} / {second}: chain {chain:?}");
+    });
+}
+
+/// Review 220e Q4: the parameter names differ (`x`, `y`): still one function (clang 19:
+/// `U f`). A block-scope `extern` with no linkage specification is another entity,
+/// `b::f` (clang 19: `_ZN1b1fEd`).
+#[test]
+fn c_linkage_chain_variants() {
+    assert_one_chain(
+        "c-linkage-names",
+        "namespace a { extern \"C\" int f(double x); }\nnamespace b { extern \"C\" int f(double y); }\nint u() { return a::f(1.5) + b::f(2.5); }\n",
+        "namespace a { extern \"C\" int f",
+        "namespace b { extern \"C\" int f",
+        true,
+    );
+    assert_one_chain(
+        "c-linkage-block-cxx",
+        "namespace a { extern \"C\" int f(double); }\nnamespace b { inline int g() { extern int f(double); return f(1.0); } }\nint u() { return a::f(1.5) + b::g(); }\n",
+        "namespace a { extern \"C\" int f",
+        "{ extern int f",
+        false,
+    );
+}
+
+/// Review 220e N2 (Kiln defect, requested through the coordinator): a block-scope
+/// `extern int f(double);` lexically inside `extern "C" {}` has C language linkage
+/// ([dcl.link]/7: a linkage specification applies to the block-scope declaration within
+/// it) and is the function `a::f` declares (clang 19 `nm`: one symbol, `U f`). Kiln does
+/// not join it to that chain today (chain `[78]` against `83` at this pin). Slip is not
+/// hurt: `slip units` keys the block declaration `c_linkage f`, and the wrong image that
+/// moves the block out of `extern "C"` is rejected (`verify_wrong_images`,
+/// `unobserved/c-linkage-block-extern-moved-out`). Live once Kiln lands the fix.
+#[test]
+#[ignore = "Kiln: block-scope extern in linkage-spec not chained (request pending)"]
+fn c_linkage_block_scope_extern_in_a_linkage_specification_is_one_chain() {
+    assert_one_chain(
+        "c-linkage-block",
+        "namespace a { extern \"C\" int f(double); }\nextern \"C\" { namespace b { inline int g() { extern int f(double); return f(1.0); } } }\nint u() { return a::f(1.5) + b::g(); }\n",
+        "namespace a { extern \"C\" int f",
+        "{ extern int f",
+        true,
+    );
+}

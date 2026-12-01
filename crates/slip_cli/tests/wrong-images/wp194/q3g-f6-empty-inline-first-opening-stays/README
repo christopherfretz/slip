@@ -1,0 +1,5 @@
+Wrong image from review-194/b WB4 probe q3g-f6-empty-inline-first-opening-stays (zz_review194b.rs in review-194b; post from .build/review-194/b/p*.log); policy 'stay legacy::s()\n'
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; added `legacy::v1`.

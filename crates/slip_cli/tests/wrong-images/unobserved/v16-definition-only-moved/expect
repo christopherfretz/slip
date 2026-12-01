@@ -1,0 +1,4 @@
+declare ok
+finding indeterminate legacy::s()
+stale moved acme::s()
+kept via

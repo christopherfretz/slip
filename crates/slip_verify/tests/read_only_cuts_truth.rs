@@ -39,7 +39,7 @@ fn run() -> Run {
 
 fn add(r: &mut Report, position: u64, s: &Shard) {
     let main = format!("/m/{:02x}.cc", s.observer.0[0]);
-    r.add_at(position, &s.observer, main.as_bytes(), Some(s), common::MAP_OK);
+    r.add_at(position, &s.observer, main.as_bytes(), Some(&common::with_named(s)), common::MAP_OK);
     r.directory_at(position, b"/b");
 }
 

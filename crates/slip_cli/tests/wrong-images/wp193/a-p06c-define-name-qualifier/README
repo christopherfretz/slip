@@ -1,0 +1,5 @@
+Wrong image from review-193 W5 (probe p06c; post .build/review-193/post/p06c)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: b.cpp: b.cpp:5:19: error: use of undeclared identifier 'acme'.
+slip (WP-220 run): declare dropped ['kept legacy::s()']; verify `not_verified`, observers ['not_parsed', 'verified'].
