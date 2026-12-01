@@ -627,7 +627,7 @@ is a **dependency entity** if
   `Entered`, `is_header_import`) produces no `IncContext::Imported`
   conditional, so that path of the checks is
   tested only synthetically; (vi) **events only the dependency's build
-  runs** (known wrong answers until P1b, design 180r2): rule (2) judges
+  runs** (known wrong answers; design 180r3): rule (2) judges
   only the stack events and `__COUNTER__` expansions this build ran, so
   it accepts a read-only macro an owned file redefines, or an owned
   macro, expanded in read-only text, that runs a stack event or
@@ -636,7 +636,19 @@ is a **dependency entity** if
   names a macro the walk does not track here (`i14`, `i14b`, `i14c`);
   `__COUNTER__` read through a binding an unfaithful pop restored
   (`i06`); `#line` (`i07`, `i07b`); and a guard skip after an unfaithful
-  pop (`i08b`). The dependency was compiled against what it
+  pop (`i08b`). It also accepts: an owned function-like macro named in
+  read-only text without `(`, which the dependency's build may bind to
+  an object-like macro that runs a stack event (`A`: `v_fl`, `v_flc`; no
+  expansion is recorded here); a computed `#include` in read-only text
+  whose operand an owned macro chose, or an unfaithful `pop_macro`
+  restored, or an influenced directive defined, entering a file that
+  defines a macro with no stack event (`B`, `C`: `depf`, `dep`, `b3`;
+  `j5` generalised); and, outside F1's wording, an owned macro in an
+  unguarded read-only file included twice, which the dependency's build
+  may bind to `_Pragma("once")` (`D`), and a `push_macro`/`pop_macro`
+  pair whose operand an owned macro chose, naming a macro with no other
+  stack event (`J1B`). Clang 19 proofs: `refs/archive/design-180r3`. The
+  dependency was compiled against what it
   includes, so its binary bakes in the types, typedefs, exception types
   and RTTI of an owned header it includes: moving them breaks it
   (`tests/rules/owned/dependency-built-against-owned-*`,
@@ -4319,7 +4331,7 @@ definition: the observer's translation unit does not re-enter the
 header, so what that second inclusion would define is not shown, and
 the walk keeps the first inclusion influenced throughout;
 (g) *events only the dependency's build runs* (§2.1 limit (vi); known
-wrong answers until P1b, design 180r2): rule (2)(d′) and (f) judge only
+wrong answers; design 180r3): rule (2)(d′) and (f) judge only
 the stack events and `__COUNTER__` expansions this build ran (an
 unfaithful pop inside `(q,p)` is a pair the dependency's build may lack
 or match differently; a condition's `__COUNTER__` read is a hit *when*,
@@ -4330,7 +4342,11 @@ read-only text, that runs a stack event or `__COUNTER__` there (`i01`,
 macro chose naming an untracked macro (`i14`, `i14b`, `i14c`),
 `__COUNTER__` through a binding an unfaithful pop restored (`i06`),
 `#line` (`i07`, `i07b`) and a guard skip after an unfaithful pop
-(`i08b`) are accepted.
+(`i08b`) are accepted; an owned function-like macro named without `(`
+(`A`), a computed `#include` whose operand diverges entering a file that
+defines a macro with no stack event (`B`, `C`), a hidden
+`_Pragma("once")` (`D`) and an owned-chosen stack operand naming a macro
+with no other stack event (`J1B`) are accepted too.
 
 **A stated limit: TU-local entities of one name** (WP-111 review F3).
 Two translation units may each have their own entity of one name and
