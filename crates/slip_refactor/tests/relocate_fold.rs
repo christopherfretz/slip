@@ -5903,3 +5903,132 @@ fn fold_wp224_bug_class_variants_operators_nontype_args_and_inline_anon() {
     let err_elided = run("stay legacy::inl_anon_fn\n").unwrap_err();
     assert!(matches!(err_elided, FoldError::PolicyNamesNothing { .. }), "{err_elided:?}");
 }
+
+/// WP-224 closing SF (ruling 2): `inline namespace legacy { namespace { int ax(int); } }`
+/// qualifies its interim label from `Designator` fields ONLY (prepending ONLY the leading
+/// elidable inline segment `legacy::`, NEVER `legacy::(anonymous)::(anonymous namespace)::`).
+#[test]
+fn fold_label_inline_root_unnamed_ns_tu_local() {
+    let fx = Fixture::build(
+        "wp224_label_inline_root_unnamed_ns",
+        &[(
+            "a.cpp",
+            "inline namespace legacy {\n\
+             namespace { int ax(int x) { return x; } }\n\
+             }\n\
+             int use() { return ax(1); }\n",
+        )],
+        &[("a.cpp", &[])],
+    );
+    let run = |pol: &str| {
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse(pol).unwrap();
+        fx.fold_with(&mut opts)
+    };
+
+    // Clean label binds the TU-local unit without any double prefix.
+    let out = run("stay legacy::(anonymous namespace)::ax(int)\n").unwrap();
+    assert_eq!(out.bindings[0].form, PolicyTargetForm::Label);
+    assert_eq!(out.bindings[0].units.len(), 1);
+
+    // The old double-prefixed label MUST NOT match.
+    let err_double = run("stay legacy::(anonymous)::(anonymous namespace)::ax(int)\n").unwrap_err();
+    assert!(matches!(err_double, FoldError::PolicyNamesNothing { .. }), "{err_double:?}");
+
+    // Name targets bind both with and without the elidable inline root.
+    let out_name_full = run("stay legacy::(anonymous namespace)::ax\n").unwrap();
+    assert_eq!(out_name_full.bindings[0].form, PolicyTargetForm::Name);
+    assert_eq!(out_name_full.bindings[0].units, out.bindings[0].units);
+    let out_name_elided = run("stay (anonymous namespace)::ax\n").unwrap();
+    assert_eq!(out_name_elided.bindings[0].form, PolicyTargetForm::Name);
+    assert_eq!(out_name_elided.bindings[0].units, out.bindings[0].units);
+}
+
+/// WP-224 closing SF variant 1: unnamed namespace inside a non-inline namespace inside an
+/// inline root (`inline namespace legacy { namespace sub { namespace { int f(int); } } }`).
+#[test]
+fn fold_label_inline_root_non_inline_sub_unnamed_ns() {
+    let fx = Fixture::build(
+        "wp224_label_inline_root_sub_unnamed_ns",
+        &[(
+            "a.cpp",
+            "inline namespace legacy {\n\
+             namespace sub {\n\
+             namespace { int f(int x) { return x; } }\n\
+             }\n\
+             }\n\
+             int use() { return sub::f(1); }\n",
+        )],
+        &[("a.cpp", &[])],
+    );
+    let run = |pol: &str| {
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse(pol).unwrap();
+        fx.fold_with(&mut opts)
+    };
+
+    // First non-elidable segment is `sub` (non-inline), so Kiln prints
+    // `sub::(anonymous namespace)::f(int)` and no extra prefix is prepended.
+    let out = run("stay sub::(anonymous namespace)::f(int)\n").unwrap();
+    assert_eq!(out.bindings[0].form, PolicyTargetForm::Label);
+    assert_eq!(out.bindings[0].units.len(), 1);
+
+    for bad in [
+        "stay legacy::sub::(anonymous)::(anonymous namespace)::f(int)\n",
+        "stay legacy::(anonymous)::(anonymous namespace)::f(int)\n",
+    ] {
+        let err = run(bad).unwrap_err();
+        assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{bad}: {err:?}");
+    }
+
+    // Name targets bind both with and without the elidable inline root `legacy`.
+    let out_name = run("stay legacy::sub::(anonymous namespace)::f\n").unwrap();
+    assert_eq!(out_name.bindings[0].form, PolicyTargetForm::Name);
+    assert_eq!(out_name.bindings[0].units, out.bindings[0].units);
+    let out_name_elided = run("stay sub::(anonymous namespace)::f\n").unwrap();
+    assert_eq!(out_name_elided.bindings[0].form, PolicyTargetForm::Name);
+    assert_eq!(out_name_elided.bindings[0].units, out.bindings[0].units);
+}
+
+/// WP-224 closing SF variant 2: two nested unnamed namespaces inside an inline root
+/// (`inline namespace legacy { namespace { namespace { int g(int); } } }`).
+#[test]
+fn fold_label_inline_root_double_unnamed_ns() {
+    let fx = Fixture::build(
+        "wp224_label_inline_root_double_unnamed_ns",
+        &[(
+            "a.cpp",
+            "inline namespace legacy {\n\
+             namespace { namespace { int g(int x) { return x; } } }\n\
+             }\n\
+             int use() { return g(1); }\n",
+        )],
+        &[("a.cpp", &[])],
+    );
+    let run = |pol: &str| {
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse(pol).unwrap();
+        fx.fold_with(&mut opts)
+    };
+
+    // Prepends ONLY the leading elidable `legacy::` (never `(anonymous)::` once or twice).
+    let out = run("stay legacy::(anonymous namespace)::(anonymous namespace)::g(int)\n").unwrap();
+    assert_eq!(out.bindings[0].form, PolicyTargetForm::Label);
+    assert_eq!(out.bindings[0].units.len(), 1);
+
+    for bad in [
+        "stay legacy::(anonymous)::(anonymous)::(anonymous namespace)::(anonymous namespace)::g(int)\n",
+        "stay legacy::(anonymous)::(anonymous namespace)::(anonymous namespace)::g(int)\n",
+    ] {
+        let err = run(bad).unwrap_err();
+        assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{bad}: {err:?}");
+    }
+
+    // Name targets bind both with and without `legacy::`.
+    let out_name = run("stay legacy::(anonymous namespace)::(anonymous namespace)::g\n").unwrap();
+    assert_eq!(out_name.bindings[0].form, PolicyTargetForm::Name);
+    assert_eq!(out_name.bindings[0].units, out.bindings[0].units);
+    let out_name_elided = run("stay (anonymous namespace)::(anonymous namespace)::g\n").unwrap();
+    assert_eq!(out_name_elided.bindings[0].form, PolicyTargetForm::Name);
+    assert_eq!(out_name_elided.bindings[0].units, out.bindings[0].units);
+}

@@ -1190,12 +1190,17 @@ fn collect_block_movers<L: BasisPartLoader>(
                     disp = format!("{k}");
                 } else {
                     // N-B1 (FR2): the subject displays by the name a `stay` names it by,
-                    // with the namespace path the ownership fact records.
-                    let ns = ns_cache
-                        .canonical_path(ast, unit_ent)
-                        .unwrap_or_else(|| ns_cache.path_with_anon(ast, unit_ent));
-                    let ns = if ns.is_empty() { rule.from.clone() } else { ns };
-                    disp = policy_name(&disp, &ns);
+                    // using structured `Designator` qualification when present (no double
+                    // prefix on `inline namespace legacy { namespace { ... } }`).
+                    if let Some(d) = keys.designator(unit_ent) {
+                        disp = slip_model::designator::qualify_display_with_designator(&disp, &d);
+                    } else {
+                        let ns = ns_cache
+                            .canonical_path(ast, unit_ent)
+                            .unwrap_or_else(|| ns_cache.path_with_anon(ast, unit_ent));
+                        let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+                        disp = policy_name(&disp, &ns);
+                    }
                 }
                 movers.insert(k, disp);
             }

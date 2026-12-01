@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use slip_model::Digest;
-use slip_model::designator::{self, Designator, DesignatorHow, ScopeSeg};
+use slip_model::designator::{self, Designator, qualify_display_with_designator};
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
@@ -2485,28 +2485,22 @@ fn note_inline_from_designator(d: &Designator, out: &mut HashSet<Vec<Vec<u8>>>) 
 /// Interim (ledger row 73; removed in P-c once Kiln KQ2 / WP-3872 lands): the
 /// normalised display label of `info` for label-target matching.
 ///
-/// Reads ONLY structured [`Designator`] and inline-namespace metadata — never
-/// parses or scans printed text. When `info` was first declared at block scope
-/// (`DesignatorHow::BlockFirst`), or every enclosing namespace is inline
-/// (`all_scope_inline`, or for a `no_designator` unit such as a `using`-declaration
-/// or deduction guide, every prefix of `namespace_path` was observed as inline),
-/// Kiln's display name omits the enclosing namespace prefix, so we qualify it with
-/// `info.namespace_path` before normalising.
+/// Reads ONLY structured [`Designator`] and per-blob inline-namespace metadata —
+/// never parses or scans printed text. When `info.designator` is present,
+/// delegates to [`qualify_display_with_designator`] (so leading elidable inline
+/// namespaces before an unnamed namespace prepend ONLY those inline segments,
+/// never `(anonymous)`). For a `no_designator` unit whose winning `name` came
+/// from a blob where every prefix of `namespace_path` was inline, prepends
+/// `namespace_path`.
 fn label_for_entity(
     key: Digest,
     info: &EntityInfo,
     inline_root_labels: &HashSet<Digest>,
 ) -> String {
-    let qualify = match &info.designator {
-        Some(d) => {
-            d.how == DesignatorHow::BlockFirst
-                || d.all_scope_inline()
-                || (d.scope.first().is_some_and(ScopeSeg::is_elidable)
-                    && d.scope.iter().find(|s| !s.is_elidable()).is_some_and(|s| s.unnamed))
-        }
-        None => inline_root_labels.contains(&key),
-    };
-    if qualify && !info.namespace_path.is_empty() {
+    if let Some(d) = &info.designator {
+        return normalise_signature(&qualify_display_with_designator(&info.name, d));
+    }
+    if inline_root_labels.contains(&key) && !info.namespace_path.is_empty() {
         let mut qualified = String::new();
         for seg in &info.namespace_path {
             qualified.push_str(&String::from_utf8_lossy(seg));

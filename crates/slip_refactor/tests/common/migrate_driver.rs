@@ -548,15 +548,21 @@ fn run_pipeline(
                 let own_fact = OwnershipFact::from_bytes(pl).map_err(|e| e.to_string())?;
                 // N-B1 (WP-193 FR2): pins render by the name a `stay` names them by.
                 for e in own_fact.entities {
-                    entity_display
-                        .entry(e.key)
-                        .or_insert_with(|| policy_name(&e.name, &e.namespace_path));
+                    entity_display.entry(e.key).or_insert_with(|| {
+                        e.designator.as_ref().map_or_else(
+                            || policy_name(&e.name, &e.namespace_path),
+                            |d| slip_model::designator::qualify_display_with_designator(&e.name, d),
+                        )
+                    });
                 }
                 for e in own_fact.local {
                     let lk = local_unit_key(&e.key, &blob.file);
-                    entity_display
-                        .entry(lk)
-                        .or_insert_with(|| policy_name(&e.name, &e.namespace_path));
+                    entity_display.entry(lk).or_insert_with(|| {
+                        e.designator.as_ref().map_or_else(
+                            || policy_name(&e.name, &e.namespace_path),
+                            |d| slip_model::designator::qualify_display_with_designator(&e.name, d),
+                        )
+                    });
                 }
             }
         }

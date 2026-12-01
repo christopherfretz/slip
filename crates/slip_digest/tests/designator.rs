@@ -685,3 +685,104 @@ void* operator new[](decltype(sizeof(0)), legacy::Tag) noexcept;
         assert_eq!(keys.designator(e_binding), None, "structured binding has no designator");
     });
 }
+
+/// WP-224 closing MF (kills mutant `X4`: `block_first` taking the outermost enclosing
+/// namespace instead of the innermost): block-scope `extern` declarations inside
+/// nested namespaces, member functions, lambdas, nested class member functions, and
+/// instantiated function templates all take their innermost enclosing namespace chain.
+///
+/// Mangled symbol oracle (`clang++-19 -std=c++20 -Wall -Wextra -c` + `nm -u`):
+/// - `aa`       -> `_ZN6legacy5inner2aaE` (`legacy::inner::aa`)
+/// - `q`        -> `_ZN6legacy1qE` (`legacy::q`)
+/// - `lam_v`    -> `_ZN6legacy5inner5lam_vE` (`legacy::inner::lam_v`)
+/// - `nested_v` -> `_ZN6legacy5inner8nested_vE` (`legacy::inner::nested_v`)
+/// - `tmpl_v`   -> `_ZN6legacy5inner6tmpl_vE` (`legacy::inner::tmpl_v`)
+#[test]
+fn designator_block_scope_extern_innermost_namespace() {
+    let src = r"
+namespace legacy {
+namespace inner {
+inline int host() { extern int aa; return aa; }
+inline int lam_host() {
+    auto f = [] { extern int lam_v; return lam_v; };
+    return f();
+}
+struct Outer {
+    struct Inner {
+        int m() { extern int nested_v; return nested_v; }
+    };
+};
+template <class T> int ft() { extern int tmpl_v; return tmpl_v; }
+inline int ft_call() { return ft<int>(); }
+} // namespace inner
+struct S { int m() { extern int q; return q; } };
+} // namespace legacy
+int use() {
+    return legacy::inner::host()
+         + legacy::inner::lam_host()
+         + legacy::inner::Outer::Inner{}.m()
+         + legacy::inner::ft_call()
+         + legacy::S{}.m();
+}
+";
+    let leg = [seg("legacy", false)];
+    let leg_inner = [seg("legacy", false), seg("inner", false)];
+
+    snippet(src, |input| {
+        let mut keys = Keys::new(input);
+        for (ident, want_scope, want_render, bad_render) in [
+            ("aa", &leg_inner[..], b"legacy::inner::aa".as_slice(), b"legacy::aa".as_slice()),
+            ("q", &leg[..], b"legacy::q".as_slice(), b"legacy::S::q".as_slice()),
+            (
+                "lam_v",
+                &leg_inner[..],
+                b"legacy::inner::lam_v".as_slice(),
+                b"legacy::lam_v".as_slice(),
+            ),
+            (
+                "nested_v",
+                &leg_inner[..],
+                b"legacy::inner::nested_v".as_slice(),
+                b"legacy::nested_v".as_slice(),
+            ),
+            (
+                "tmpl_v",
+                &leg_inner[..],
+                b"legacy::inner::tmpl_v".as_slice(),
+                b"legacy::tmpl_v".as_slice(),
+            ),
+        ] {
+            let mut matched = Vec::new();
+            for d in input.ast.decls.ids() {
+                let e = keys.entity(d);
+                if matched.contains(&e) {
+                    continue;
+                }
+                if input.ast.decls.get(e).kind() == DeclKind::Var
+                    && slip_digest::display_name(input.ast, e) == ident
+                {
+                    matched.push(e);
+                }
+            }
+            assert!(!matched.is_empty(), "{ident}: expected at least 1 matching entity");
+            if ident == "tmpl_v" {
+                assert_eq!(matched.len(), 2, "expected pattern + instantiation for tmpl_v");
+            } else {
+                assert_eq!(matched.len(), 1, "{ident}: expected 1 matching entity");
+            }
+            for e in matched {
+                let d = assert_desig(
+                    keys.designator(e),
+                    want_scope,
+                    ident,
+                    DesignatorHow::BlockFirst,
+                    |n| matches!(n, Name::Identifier(b) if b == ident.as_bytes()),
+                    ident,
+                );
+                let renderings = d.renderings();
+                assert_eq!(renderings, vec![want_render.to_vec()], "{ident}: {renderings:?}");
+                assert!(!renderings.iter().any(|r| r.as_slice() == bad_render), "{ident}");
+            }
+        }
+    });
+}

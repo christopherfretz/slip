@@ -2454,7 +2454,7 @@ fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
         (
             "anonymous",
             "namespace { inline int an0() { return 0; } }\n",
-            "legacy::(anonymous)::(anonymous namespace)::an0()",
+            "legacy::(anonymous namespace)::an0()",
             "legacy::(anonymous namespace)::an0()",
         ),
         // SF-K1 (fix round 5): a `*` outside a parameter list, and a pin whose

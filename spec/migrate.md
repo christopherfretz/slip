@@ -1372,11 +1372,19 @@ pluggable `FoldRule` implementations.
 
 Policy entries (`§7`) are resolved without parsing printed C++ names
 (`224r` §1.3 & §3). A target is trimmed and stripped of any leading `::`
-(`Policy::parse` canonicalises this; `Policy::validate` enforces it). Each
-`stay` and `moves` entry is resolved in order (`adl-hook` entries are consulted
-by S4, not resolved to entities):
+(`Policy::parse` canonicalises this; `Policy::validate` enforces it). First,
+before resolving any entry:
 
-1. **`@<hex>` (unit-id prefix; `spec/model.md` §3.1).** If the target starts
+1. **Old-blob guard.** If any ingested `OwnershipEntry` had neither
+   `has_designator` nor `no_designator` set (`§2.2` kind 1) and the policy
+   contains any non-`@`, non-wildcard `stay` or `moves` entry, the fold fails
+   closed immediately with `FoldError::BlobWithoutDesignators` naming the least
+   offending file.
+
+Then each `stay` and `moves` entry is resolved in policy order (`adl-hook`
+entries are consulted by S4, not resolved to entities):
+
+2. **`@<hex>` (unit-id prefix; `spec/model.md` §3.1).** If the target starts
    with `@`, the 16 to 64 lower-case hex digits are resolved through
    `slip_model::unit_ref::resolve` over all observed unit ids (raw `KeyId` for
    program-wide entities, `local_unit_key(KeyId, file)` for TU-local entities):
@@ -1386,14 +1394,10 @@ by S4, not resolved to entities):
    - Zero matches: fails the fold with `FoldError::PolicyNamesNothing`. If the
      digits prefix the raw `KeyId` of any TU-local unit(s), the diagnostic lists
      their unit ids and declaring files as a hint; `@<raw KeyId>` never binds.
-2. **`<path>::*` (namespace wildcard, `stay` only).** If `is_wildcard_target`
+3. **`<path>::*` (namespace wildcard, `stay` only).** If `is_wildcard_target`
    holds (trailing `::*` outside `(...)`), matches every observed entity whose
    `namespace_path` has `<path>` as a prefix. Zero matches fails with
    `PolicyNamesNothing`.
-3. **Old-blob guard.** Before resolving any non-`@`, non-wildcard `stay` or
-   `moves` entry, if any ingested `OwnershipEntry` had neither `has_designator`
-   nor `no_designator` set (`§2.2` kind 1), the fold fails closed with
-   `FoldError::BlobWithoutDesignators` naming the least offending file.
 4. **Name target (`slip_model::designator::Index`).** `N` is the set of observed
    entities whose `Designator` has a **rendering** byte-equal to the target. A
    rendering is `seg::seg::…::spelling`, where an unnamed segment renders as
@@ -1418,15 +1422,21 @@ by S4, not resolved to entities):
    Consulted for binding only when `N` is empty. `L` is the set of observed
    entities whose normalised label equals `normalise_signature(<target>)`. An
    entity's label is computed from its display `name` and structured Kiln
-   `Designator` and inline-namespace metadata only (never by scanning text for
-   `::`): if `designator.how == BlockFirst`, every segment in `designator.scope`
-   is an elidable inline namespace (`all_scope_inline()`), the scope begins with
-   an elidable inline namespace whose first non-elidable segment is unnamed, or
-   the entity has no designator (`no_designator`), is its own unit (`ever_unit`),
-   and every prefix of its `namespace_path` was observed as an inline namespace
-   in the blob supplying `name` (via `OpeningRole::inline` or
-   `Designator::scope`), `name` is prefixed with `namespace_path` before
-   normalising; otherwise `name` is normalised as is.
+   `Designator` and per-blob inline-namespace metadata only (never by scanning
+   text for `::`):
+   - If `designator` is present (`qualify_display_with_designator`): when
+     `designator.how == BlockFirst` or every segment in `designator.scope` is an
+     elidable inline namespace (`all_scope_inline()`), every segment of
+     `designator.scope` is prepended to `name`; when `designator.scope` begins
+     with one or more elidable inline segments whose first non-elidable segment
+     is unnamed (`inline namespace legacy { namespace { ... } }`), **only** those
+     leading elidable segments are prepended (so `(anonymous namespace)::...` is
+     never double-prefixed); otherwise `name` is left as is.
+   - If the entity has no designator (`no_designator`), is its own unit
+     (`ever_unit`), and every prefix of its `namespace_path` was observed as an
+     inline namespace in the blob supplying `name` (via `OpeningRole::inline` or
+     `Designator::scope`), `name` is prefixed with `namespace_path`.
+   - The resulting string is normalised with `normalise_signature`.
    - Entities in `L` are mapped to distinct unit ids via SF-I2 (`units(L)`)
      before checking multiplicity (so two members of one unit are one unit, not
      ambiguous).

@@ -460,6 +460,10 @@ impl<'a> Keys<'a> {
                         .entry(nx)
                         .or_insert_with(|| {
                             let ns_redecls = self.w.redecls(nx);
+                            // Pending Kiln request: `Ast::is_inline_namespace(entity)` beside
+                            // `Ast::is_anonymous_namespace` (not public on `Ast` at pin `fba458ceb`;
+                            // only `AstBuilder::is_inline_namespace` is private). Replace this
+                            // redeclaration scan once Kiln exposes it.
                             let inline = ns_redecls.iter().any(|&d| {
                                 ast.decls
                                     .namespace(d)

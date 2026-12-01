@@ -327,3 +327,41 @@ impl Index {
         self.by_rendering.keys().map(Vec::as_slice)
     }
 }
+
+/// Interim (ledger row 73; removed in P-c once Kiln KQ2 / WP-3872 lands):
+/// qualifies a Kiln display `name` using ONLY structured [`Designator`] fields
+/// (never scans or parses printed text).
+///
+/// - When `d.how == DesignatorHow::BlockFirst` or every segment in `d.scope` is
+///   an elidable inline namespace (`d.all_scope_inline()`), Kiln's display omits
+///   the entire enclosing namespace scope, so every segment of `d.scope` is
+///   prepended.
+/// - When `d.scope` begins with one or more elidable inline segments followed by
+///   an unnamed namespace (`inline namespace legacy { namespace { ... } }`), Kiln
+///   omits only those leading elidable segments and already prints
+///   `(anonymous namespace)::...`, so ONLY those leading elidable segments are
+///   prepended (avoiding `legacy::(anonymous)::(anonymous namespace)::...`).
+/// - Otherwise (first non-elidable segment is a named non-inline namespace),
+///   Kiln's display already carries its qualifier and is returned unchanged.
+pub fn qualify_display_with_designator(name: &str, d: &Designator) -> String {
+    let prefix_len = if d.how == DesignatorHow::BlockFirst || d.all_scope_inline() {
+        d.scope.len()
+    } else {
+        let leading_inline = d.scope.iter().take_while(|s| s.is_elidable()).count();
+        if leading_inline > 0 && d.scope.get(leading_inline).is_some_and(|s| s.unnamed) {
+            leading_inline
+        } else {
+            0
+        }
+    };
+    if prefix_len == 0 {
+        return name.to_owned();
+    }
+    let mut out = String::new();
+    for seg in &d.scope[..prefix_len] {
+        out.push_str(&String::from_utf8_lossy(seg.rendered()));
+        out.push_str("::");
+    }
+    out.push_str(name);
+    out
+}
