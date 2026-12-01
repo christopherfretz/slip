@@ -215,7 +215,7 @@ fn run(
     for &(rel, src) in files {
         fm.insert(format!("{root}/{rel}").into_bytes(), src.as_bytes().to_vec());
     }
-    let mut opts = FoldOptions::new(rule);
+    let mut opts = FoldOptions::new(rule, own);
     opts.policy = Policy::parse(policy).unwrap();
     let fold = fold(&VecShards(items), &store.0, &fm, &mut opts).map_err(|e| e.to_string());
     Case { fold, oracles }
@@ -714,7 +714,8 @@ int use() { return f(legacy::da, 1) + f(legacy::db, 1) + f(legacy::qa, 1) + f(le
 
 /// Nested target collision (`legacy => legacy::v2`) where a dependency entity's ruled key
 /// equals an owned entity's ruled key. With F1 (`entity: DeclId`), both resolve directly
-/// to their distinct pre-image keys with zero phantoms and zero mis-binds.
+/// to their distinct pre-image keys with zero phantoms and zero mis-binds. Since WP-193
+/// K1 the fold refuses this `--to` at the rule (`to_tail`).
 #[test]
 fn wp222_oracle_q1f_nested_target_collision() {
     let z = "#pragma once\nnamespace legacy { struct Z {}; }\n";
@@ -729,7 +730,11 @@ fn wp222_oracle_q1f_nested_target_collision() {
         "",
     );
     check_oracle("o222_q1f", &c);
-    assert!(c.fold.is_ok(), "fold failed: {:?}", c.fold.err());
+    // WP-193 K1 (merged after this test was written): a `--to` tail of more than one
+    // component past the parent of `--from` is refused at the rule (`to_tail`, cause
+    // `kiln/opening-header`). Extraction and the oracle above are unaffected.
+    let err = c.fold.expect_err("legacy => legacy::v2 is refused at the rule (to_tail)");
+    assert!(err.contains("to_tail") && err.contains("kiln/opening-header"), "o222_q1f: {err}");
 }
 
 /// Owned merge collision (F5 — S5 collision detection is separate; ownership extraction must

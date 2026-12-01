@@ -329,7 +329,7 @@ fn run_fold_case(
     for &(rel, src) in pre_files {
         files_map.insert(format!("{root_str}/{rel}").into_bytes(), src.as_bytes().to_vec());
     }
-    let mut opts = FoldOptions::new(rule);
+    let mut opts = FoldOptions::new(rule, ownership);
     opts.policy = policy;
     let fold_out = fold(&VecShards(shard_items), &store.0, &files_map, &mut opts)
         .unwrap_or_else(|e| panic!("{name}: fold failed: {e}"));

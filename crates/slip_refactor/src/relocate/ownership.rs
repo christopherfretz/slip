@@ -10,7 +10,9 @@
 //! - written deduction guides under `--from` classified by `Keys::owned` of their
 //!   template (S1), and
 //! - internal-linkage namespace-scope entities under `--from` (including entities
-//!   in unnamed namespaces and read-only files that are in no program-wide list; W3).
+//!   in unnamed namespaces and read-only files that are in no program-wide list; W3), and
+//! - owned namespace-scope units under `--from` in no program-wide list (a namespace
+//!   alias, a using-declaration, a function of C language linkage; WP-193 SF-D1).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -158,7 +160,8 @@ pub(super) fn collect(
     // Single fast pass over AST declarations filtered in O(1) by `ns_cache.under_from`:
     // - Skip `Namespace` and non-entity decl kinds (MF2': avoids O(openings^2) re-keying).
     // - Collect ONLY explicit/partial specialisations (SF1), written deduction guides (S1),
-    //   and internal-linkage namespace-scope entities (W3 & MF-B) not already listed above.
+    //   internal-linkage namespace-scope entities (W3 & MF-B) and owned plain units (SF-D1)
+    //   not already listed above.
     let mut extra_public: Vec<(Vec<u8>, OwnershipEntry)> = Vec::new();
     let mut extra_local: Vec<(Vec<u8>, OwnershipEntry)> = Vec::new();
     let mut seen_extra: HashSet<DeclId> = HashSet::new();
@@ -195,7 +198,19 @@ pub(super) fn collect(
         let e = keys.entity(d);
         let is_internal_unit =
             is_internal_linkage(ast, e) && namespace_scope_unit(ast, keys, d) == e;
-        if !is_spec && !is_guide && !is_internal_unit {
+        // SF-D1 (WP-193 FR4): an owned namespace-scope unit the digest lists in neither
+        // `made` nor `fixed` (a namespace alias, a using-declaration, a function of C
+        // language linkage, whose keys no rule changes) can still be a mover a pin names:
+        // record it under its name, so the policy resolver finds `stay <pin>`. Only an
+        // owned one: a dependency's is never a pinned mover, and recording it would add
+        // an S1 stay no rule asked for.
+        let is_plain_unit = d == e
+            && !is_spec
+            && !is_guide
+            && !is_internal_unit
+            && keys.owned(e)
+            && namespace_scope_unit(ast, keys, d) == e;
+        if !is_spec && !is_guide && !is_internal_unit && !is_plain_unit {
             continue;
         }
         if !seen_extra.insert(e) {

@@ -1,0 +1,2 @@
+# WP-209 SF-2 (c34): read-only first decl in dep.h, owned redecl/def in moved namespace -> equal (kills K3).
+use 1 via 1 direct 0
