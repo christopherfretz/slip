@@ -6002,7 +6002,15 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             ("W14 alias template", format!("template <class T> using HA = H2<T>;\n{pk}template <class T> auto f(T t) {{ return pick(new HA(t)); }}\nauto use = f(1);\n")),
             ("W15 nested", "long pick(const void *);\nint pick(H2<H2<int> *> *);\ntemplate <class T> auto f(T t) { return pick(new H2(new H2(t))); }\nauto use = f(1);\n".to_owned()),
             ("W16 parenthesized operand", format!("{pk}template <class T> auto f(T t) {{ return pick((new H2(t))); }}\nauto use = f(1);\n")),
-            ("W22 default argument", format!("{pk}template <class T> auto f(T t, decltype(pick(new H2(t))) r = 0) {{ return r; }}\nauto use = f(1);\n")),
+            // Fix round 4, N-4: W22 is `decltype` in a parameter's type (it
+            // was labelled a default argument). The default arguments are
+            // re-check d's D3 (a function template's), D4 (a class
+            // template member's) and D5 (a default template argument), each
+            // a wrong answer at the pin (`.build/review-218/d/clang/d.cpp`).
+            ("W22 decltype in a parameter type", format!("{pk}template <class T> auto f(T t, decltype(pick(new H2(t))) r = 0) {{ return r; }}\nauto use = f(1);\n")),
+            ("D3 default argument of a function template", "char pick(const void *);\nlong long pick(H2<int> *);\ntemplate <class T> constexpr int f(T, int r = sizeof(pick(new H2(T{})))) { return r; }\nconstexpr int use = f(1);\n".to_owned()),
+            ("D4 default argument of a class template member", "char pick(const void *);\nlong long pick(H2<int> *);\ntemplate <class T> struct S { constexpr int m(int r = sizeof(pick(new H2(T{})))) const { return r; } };\nconstexpr int use = S<int>{}.m();\n".to_owned()),
+            ("D5 default template argument", format!("{pk}template <class T, class R = decltype(pick(new H2(T{{}})))> R f(T) {{ return 0; }}\nauto use = f(1);\n")),
             ("W23 trailing return type's decltype (differ/_/ctad-new-differ)", "template <class T> auto g(T t) -> decltype(new H2(t));\n".to_owned()),
             ("L16 new TT(i) (over-refusal)", "template <template <class> class TT> void g(int i) { (void)TT{i}; delete new TT(i); }\n".to_owned()),
             // Fix round 4, MF-1 (re-check d): the bad `new` is not the
