@@ -446,10 +446,10 @@ fn c1v_friend_spec_right_image_verifies() {
     assert_eq!(o, Outcome::Verified);
 }
 
-/// review-220 SF4: the `kept` lines come from the policy's `stay` lines too, not from
+/// review-220 SF4: the stayer lines come from the policy's `stay` lines too, not from
 /// the planner's stay set alone. A stayer the policy names that the post-image moved,
-/// with no key from the planner, is stale (`slip declare` binds `kept @<key>` in the
-/// pre-images, WP-220 fix round 2), not accepted.
+/// with no key from the planner, is stale (`slip declare` binds `stayer @<key>` in the
+/// pre-images, WP-220 fix rounds 2 and 4), not accepted.
 #[test]
 fn policy_stay_is_kept_when_the_plan_drops_it() {
     let pre = "namespace legacy { inline int s() { return 0; } inline int m() { return 1; } }\n\
@@ -462,7 +462,7 @@ fn policy_stay_is_kept_when_the_plan_drops_it() {
     assert_eq!(verify_cli::verify_image(&work, &image(&p, &q, &[])), Outcome::Verified);
     let r = rejected(verify_cli::verify_image(&work, &image(&p, &q, &["legacy::s"])));
     let declared = std::fs::read_to_string(work.join("declared.txt")).unwrap();
-    let kept: Vec<&str> = declared.lines().filter_map(|l| l.strip_prefix("kept @")).collect();
+    let kept: Vec<&str> = declared.lines().filter_map(|l| l.strip_prefix("stayer @")).collect();
     assert_eq!(kept.len(), 1, "{declared}");
     let key = kept[0];
     assert_eq!(key.len(), 16, "{declared}");
@@ -473,7 +473,7 @@ fn policy_stay_is_kept_when_the_plan_drops_it() {
     let r = rejected(verify_cli::verify_image(&work, &image(&p, &q, &["legacy::nothing"])));
     assert_eq!(r.lines, ["observers verified=1", "unbound no_unit legacy::nothing"], "{}", r.text);
     let declared = std::fs::read_to_string(work.join("declared.txt")).unwrap();
-    assert!(!declared.contains("kept"), "{declared}");
+    assert!(!declared.contains("stayer"), "{declared}");
     // Only a pin that names the target takes it.
     assert!(pin(Class::H, "observers verified=1").matches(&r).is_err());
     pin(Class::H, "observers verified=1 | unbound no_unit legacy::nothing").matches(&r).unwrap();
@@ -494,22 +494,34 @@ fn policy_stay_is_kept_when_the_plan_drops_it() {
 fn stay_image(name: &str, pre: &str, post: &str, stays: &[&str]) -> (Outcome, String) {
     let root = tree(name, pre, post);
     let (p, q, work) = (root.join("pre"), root.join("post"), root.join("work"));
-    let o = verify_cli::verify_image(&work, &image(&p, &q, stays));
+    let o = verify_cli::try_verify(&verify_cli::slip_bin(), &work, &image(&p, &q, stays))
+        .unwrap_or_else(|e| Outcome::Failed(format!("the run failed: {e}")));
     let declared = std::fs::read_to_string(work.join("declared.txt")).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&root);
     (o, declared)
+}
+
+/// Whether `r` has a `stale <rule> <observer> moved <key16> <name>` line naming `name`
+/// (verify names the entity it finds moved by its post-image name, `spec/verify.md` §9.2).
+fn moved(r: &Rejection, name: &str) -> bool {
+    r.lines.iter().any(|l| {
+        l.starts_with("stale ")
+            && l.split_once(" moved ")
+                .and_then(|(_, t)| t.split_once(' '))
+                .is_some_and(|(_, n)| n == name)
+    })
 }
 
 /// Re-check c MF1 (`zz_review220c_stay_target_partly_bound`): `stay legacy::f` binds
 /// `legacy::f(int)` by its display name and not the template `legacy::f(T *)`
 /// (`template <class> int legacy::f(type-parameter-0-0)`). The image moves the template
 /// to `acme`; clang 19: a dependency's `legacy::f(&i)` no longer compiles ("cannot
-/// initialize a parameter of type 'int' with an rvalue of type 'int *'"). A target with
-/// no parameter list that binds some but not all of the units of its simple name, in any
-/// scope (`slip units --key-fields`, the `Key`'s records; coarse on purpose, the
-/// coordinator's ruling), is `unbound partial`.
+/// initialize a parameter of type 'int' with an rvalue of type 'int *'"). Since fix
+/// round 4 (design 220r2 §5) a target with no parameter list claims every unit of the
+/// `Key` name of a unit it binds, whatever its parent (ledger row 74), each as a
+/// `stayer` line: the template is claimed and verify finds it moved.
 #[test]
-fn policy_stay_target_bound_in_part_is_unbound() {
+fn policy_stay_target_bound_in_part_is_rejected() {
     let pre = "namespace legacy { int f(int) { return 0; } template <class T> int f(T *) { return 1; }\n\
                int m() { return 2; } }\n\
                int u() { int i = 0; return legacy::f(1) + legacy::f(&i) + legacy::m(); }\n";
@@ -518,34 +530,32 @@ fn policy_stay_target_bound_in_part_is_unbound() {
                 int u() { int i = 0; return legacy::f(1) + acme::f(&i) + acme::m(); }\n";
     let (o, declared) = stay_image("mf1-partial", pre, post, &["legacy::f"]);
     let r = rejected(o);
-    assert_eq!(
-        r.lines,
-        ["observers verified=1", "unbound partial legacy::f"],
-        "{}\n{declared}",
-        r.text
-    );
-    // The image that keeps the whole set is still not accepted: the template is in no
-    // `kept` line (no display name binds it until KQ2, Kiln WP-3872), so it is `left`
-    // and the target `partial`. Fail closed, never accepted by a part.
+    assert!(moved(&r, "acme::f"), "{}\n{declared}", r.text);
+    assert!(!r.lines.iter().any(|l| l.starts_with("unbound")), "{}\n{declared}", r.text);
+    // `f(int)`, the template and its implicit specialisation `f<int>` (Key name `f`).
+    assert_eq!(declared.lines().filter(|l| l.starts_with("stayer @")).count(), 3, "{declared}");
+    // The image that keeps the whole set is a right image, and is accepted: every claim
+    // is held (fix round 3 over-rejected it as `partial`).
     let whole = "namespace legacy { int f(int) { return 0; } template <class T> int f(T *) { return 1; } }\n\
                  namespace acme { int m() { return 2; } }\n\
                  int u() { int i = 0; return legacy::f(1) + legacy::f(&i) + acme::m(); }\n";
     let (o, declared) = stay_image("mf1-partial-whole", pre, whole, &["legacy::f"]);
-    let r = rejected(o);
-    assert!(r.lines.contains(&"unbound partial legacy::f".to_owned()), "{}\n{declared}", r.text);
-    // A target with a parameter list binds what it names, and is not `partial`.
+    assert_eq!(o, Outcome::Verified, "{declared}");
+    // A target with a parameter list claims what it names only: the template has no
+    // line, and left in `legacy` with nothing to keep it, it is stale, not accepted.
     let (o, declared) = stay_image("mf1-partial-exact", pre, whole, &["legacy::f(int)"]);
     let r = rejected(o);
     assert!(!r.lines.iter().any(|l| l.starts_with("unbound")), "{}\n{declared}", r.text);
+    assert_eq!(declared.lines().filter(|l| l.starts_with("stayer @")).count(), 1, "{declared}");
 }
 
-/// Fix round 3, variants of MF1's class ("a declared line verify does not observe",
-/// through a `stay` target bound by display name), each checked with clang 19.
+/// Fix round 3's variants of MF1's class, each checked with clang 19, under fix round
+/// 4's binder (ledger row 74): a moved claim is named `moved`; a right image verifies.
 #[test]
 fn policy_stay_partial_variants() {
     // A class and a function template of the class's name (`struct T`, `int T(int)`,
-    // `template <class X> int T(X *)`): the class and `T(int)` bind by name, the
-    // template does not; it moves. One parent, one name: `partial`.
+    // `template <class X> int T(X *)`): `stay legacy::T` claims all three, the template
+    // moves.
     let pre = "namespace legacy { struct T { int v; }; int T(int) { return 0; }\n\
                template <class X> int T(X *) { return 1; } int m() { return 2; } }\n\
                int u() { int i = 0; struct legacy::T t{3}; return legacy::T(1) + legacy::T(&i) + t.v + legacy::m(); }\n";
@@ -554,13 +564,8 @@ fn policy_stay_partial_variants() {
                 int u() { int i = 0; struct legacy::T t{3}; return legacy::T(1) + acme::T(&i) + t.v + acme::m(); }\n";
     let (o, declared) = stay_image("fr3-class-fn", pre, post, &["legacy::T"]);
     let r = rejected(o);
-    assert_eq!(
-        r.lines,
-        ["observers verified=1", "unbound partial legacy::T"],
-        "{}\n{declared}",
-        r.text
-    );
-    // The class and the function alone, both staying: every unit of the name is bound.
+    assert!(moved(&r, "acme::T"), "{}\n{declared}", r.text);
+    // The class and the function alone, both staying.
     let pre = "namespace legacy { struct T { int v; }; int T(int) { return 0; } int m() { return 2; } }\n\
                int u() { struct legacy::T t{3}; return legacy::T(1) + t.v + legacy::m(); }\n";
     let post = "namespace legacy { struct T { int v; }; int T(int) { return 0; } }\n\
@@ -568,7 +573,7 @@ fn policy_stay_partial_variants() {
                 int u() { struct legacy::T t{3}; return legacy::T(1) + t.v + acme::m(); }\n";
     let (o, declared) = stay_image("fr3-class-fn-right", pre, post, &["legacy::T"]);
     assert_eq!(o, Outcome::Verified, "{declared}");
-    // An operator's overload set with a template: the template moves; `partial`.
+    // An operator's overload set with a template: the template moves.
     let pre = "namespace legacy { struct A {}; int operator+(A, int) { return 0; }\n\
                template <class X> int operator+(A, X *) { return 1; } int m() { return 2; } }\n\
                int u() { int i = 0; legacy::A a; return (a + 1) + (a + &i) + legacy::m(); }\n";
@@ -577,12 +582,8 @@ fn policy_stay_partial_variants() {
                 int u() { int i = 0; legacy::A a; return (a + 1) + acme::operator+(a, &i) + acme::m(); }\n";
     let (o, declared) = stay_image("fr3-operator", pre, post, &["legacy::operator+", "legacy::A"]);
     let r = rejected(o);
-    assert!(
-        r.lines.contains(&"unbound partial legacy::operator+".to_owned()),
-        "{}\n{declared}",
-        r.text
-    );
-    // Two plain overloads of an operator, both staying: no `partial`.
+    assert!(moved(&r, "acme::operator+"), "{}\n{declared}", r.text);
+    // Two plain overloads of an operator, both staying.
     let pre = "namespace legacy { struct A {}; int operator+(A, int) { return 0; }\n\
                int operator+(A, double) { return 1; } int m() { return 2; } }\n\
                int u() { legacy::A a; return (a + 1) + (a + 1.5) + legacy::m(); }\n";
@@ -594,8 +595,8 @@ fn policy_stay_partial_variants() {
         stay_image("fr3-operator-right", pre, post, &["legacy::operator+", "legacy::A"]);
     assert_eq!(o, Outcome::Verified, "{declared}");
     // A block-scope `extern int f(double);` in `legacy::g`: Kiln keys it under `legacy`
-    // (its target scope), name `f`, display name `f(double)`, which no target binds:
-    // `stay legacy::f` is `partial` even on the image that moves nothing of it.
+    // (its target scope), name `f`. `stay legacy::f` claims it; the image moves nothing
+    // of it: a right image, accepted (fix round 3 over-rejected it as `partial`).
     let pre = "namespace legacy { int f(int) { return 0; } inline int g() { extern int f(double); return 0; }\n\
                int m() { return 2; } }\n\
                int u() { return legacy::f(1) + legacy::g() + legacy::m(); }\n";
@@ -603,17 +604,16 @@ fn policy_stay_partial_variants() {
                 namespace acme { int m() { return 2; } }\n\
                 int u() { return legacy::f(1) + legacy::g() + acme::m(); }\n";
     let (o, declared) = stay_image("fr3-block-extern", pre, post, &["legacy::f", "legacy::g"]);
-    let r = rejected(o);
-    assert!(r.lines.contains(&"unbound partial legacy::f".to_owned()), "{}\n{declared}", r.text);
+    assert_eq!(o, Outcome::Verified, "{declared}");
 }
 
 /// Fix round 3, MF1's variant in another scope: `stay legacy::f` with a member
 /// `f(double)` of the inline namespace `legacy::v1` ([namespace.def]/7: the qualified
 /// name `legacy::f` designates it too). The image moves it to `acme`; clang 19: a
-/// dependency's `legacy::f(1.5)` then calls `f(int)`. The `partial` check counts every
-/// unit of the simple name `f` whatever its parent (the coordinator's ruling: coarse,
-/// no lookup), so the target is `partial` and the image is not accepted. Binding the
-/// target to what it designates is KQ2 (Kiln WP-3872) / design 224r.
+/// dependency's `legacy::f(1.5)` then calls `f(int)`. The binder claims every unit of
+/// the `Key` name `f` whatever its parent (ledger row 74; coarse on purpose, no lookup):
+/// `legacy::v1::f(double)` is claimed, and verify finds it moved. Binding the target to
+/// what it designates is KQ2 (Kiln WP-3872) / design 224r.
 #[test]
 fn policy_stay_inline_namespace_member_moved_is_rejected() {
     let pre = "namespace legacy { int f(int) { return 0; } inline namespace v1 { int f(double) { return 1; } }\n\
@@ -624,9 +624,14 @@ fn policy_stay_inline_namespace_member_moved_is_rejected() {
                 int u() { return legacy::f(1) + acme::f(1.5) + acme::m(); }\n";
     let (o, declared) = stay_image("fr3-inline-ns", pre, post, &["legacy::f"]);
     let r = rejected(o);
-    assert!(r.lines.contains(&"unbound partial legacy::f".to_owned()), "{}\n{declared}", r.text);
-    // A unit of the name in an unrelated namespace counts too: the harness over-rejects
-    // (until KQ2) rather than read a lookup.
+    assert!(moved(&r, "acme::f(double)"), "{}\n{declared}", r.text);
+}
+
+/// WP-220 fix round 4 (design 220r2 §3, "claim, not refusal"): a unit of the target's
+/// name in a namespace no rule touches (`other::f`) is claimed too, and it stays: held,
+/// and the right image is accepted (fix round 3 rejected it as `partial`).
+#[test]
+fn policy_stay_unrelated_same_name_staying_verifies() {
     let pre = "namespace other { int f(char) { return 3; } }\n\
                namespace legacy { int f(int) { return 0; } int m() { return 2; } }\n\
                int u() { return legacy::f(1) + other::f('c') + legacy::m(); }\n";
@@ -634,20 +639,116 @@ fn policy_stay_inline_namespace_member_moved_is_rejected() {
                 namespace legacy { int f(int) { return 0; } }\n\
                 namespace acme { int m() { return 2; } }\n\
                 int u() { return legacy::f(1) + other::f('c') + acme::m(); }\n";
-    let (o, declared) = stay_image("fr3-other-ns", pre, post, &["legacy::f"]);
+    let (o, declared) = stay_image("fr4-other-ns", pre, post, &["legacy::f"]);
+    assert_eq!(o, Outcome::Verified, "{declared}");
+    assert_eq!(declared.lines().filter(|l| l.starts_with("stayer @")).count(), 2, "{declared}");
+}
+
+/// WP-220 fix round 4 (design 220r2 §3, kept-key relief): the policy binds `f(int)` by
+/// its parameter list, the planner keeps the template `f(T *)` by its key; the right
+/// image keeps both: each has a line, each is held, the image is accepted.
+#[test]
+fn policy_stay_other_overload_kept_by_planner_verifies() {
+    let pre = "namespace legacy {\nint f(int) { return 0; }\ntemplate <class T> int f(T *) { return 1; }\n\
+               int m() { return 2; }\n}\n\
+               int u() { int i = 0; return legacy::f(1) + legacy::f(&i) + legacy::m(); }\n";
+    let kept = cases::planner_kept(
+        "fr4_kept_relief",
+        &[("a.cpp", pre)],
+        &[("a.cpp", &[])],
+        "stay legacy::f\n",
+    );
+    assert_eq!(kept.len(), 2, "the planner keeps both: {kept:?}");
+    let post = "namespace legacy {\nint f(int) { return 0; }\ntemplate <class T> int f(T *) { return 1; }\n}\n\
+                namespace acme {\nint m() { return 2; }\n}\n\
+                int u() { int i = 0; return legacy::f(1) + legacy::f(&i) + acme::m(); }\n";
+    let root = tree("fr4-kept-relief", pre, post);
+    let (p, q, work) = (root.join("pre"), root.join("post"), root.join("work"));
+    let stays = ["legacy::f(int)"];
+    let img = Image { kept_keys: &kept, ..image(&p, &q, &stays) };
+    let o = verify_cli::try_verify(&verify_cli::slip_bin(), &work, &img)
+        .unwrap_or_else(Outcome::Failed);
+    let declared = std::fs::read_to_string(work.join("declared.txt")).unwrap_or_default();
+    assert_eq!(o, Outcome::Verified, "{declared}");
+    // The target's line names a unit a planner line already names: not written twice.
+    assert_eq!(declared.lines().filter(|l| l.starts_with("stayer @")).count(), 2, "{declared}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// WP-220 fix round 4 (design 220r2 §3, owner relief; step 0 (c)): `stay legacy::TM`
+/// over an instantiated class template claims `TM` and the implicit specialisation
+/// `legacy::TM<int>` (Key name `TM`, parent `TM`'s unit); the specialisation's cover is
+/// `TM`. The right image (TM stays, `m` moves) is accepted (fix round 3: `partial`).
+#[test]
+fn policy_stay_instantiated_template_verifies() {
+    let pre = "namespace legacy { template <class T> struct TM { T v; }; int m() { return 2; } }\n\
+               int u() { legacy::TM<int> t{1}; return t.v + legacy::m(); }\n";
+    let post = "namespace legacy { template <class T> struct TM { T v; }; }\n\
+                namespace acme { int m() { return 2; } }\n\
+                int u() { legacy::TM<int> t{1}; return t.v + acme::m(); }\n";
+    let (o, declared) = stay_image("fr4-tm", pre, post, &["legacy::TM"]);
+    assert_eq!(o, Outcome::Verified, "{declared}");
+    // `TM` and the implicit specialisation `TM<int>` (Key name `TM`).
+    assert_eq!(declared.lines().filter(|l| l.starts_with("stayer @")).count(), 2, "{declared}");
+}
+
+/// Re-check d MF2 m1 and m2 (WP-220 fix round 4): `stay legacy::g` over a
+/// using-declaration of `g` and a `g(int)`; the image moves the using-declaration to
+/// `acme`. clang 19 (re-check d `probes/clang.txt`): a dependency's `legacy::g(1.5)`
+/// silently becomes 0 (it called `g(double)` through the using-declaration). The
+/// binder claims the using-declaration and its shadow (`Key` name `g`), and verify
+/// names them moved. m1: the target is a dependency's (`dep/`, read-only); m2: the
+/// target is owned, `legacy::detail::g`, and a second `stay` keeps it.
+#[test]
+fn policy_stay_using_declaration_moved_is_rejected() {
+    let dep = ("dep/d.h", "namespace dep { inline int g(double) { return 1; } }\n");
+    let pre = "#include \"dep/d.h\"\n\
+               namespace legacy { using dep::g; int g(int) { return 0; } int m() { return 2; } }\n\
+               int u() { return legacy::g(1) + legacy::g(1.5) + legacy::m(); }\n";
+    let post = "#include \"dep/d.h\"\n\
+                namespace legacy { int g(int) { return 0; } }\n\
+                namespace acme { using dep::g; int m() { return 2; } }\n\
+                int u() { return legacy::g(1) + acme::g(1.5) + acme::m(); }\n";
+    let root = trees("fr4-m1", &[dep, ("a.cpp", pre)], &[dep, ("a.cpp", post)]);
+    let (p, q, work) = (root.join("pre"), root.join("post"), root.join("work"));
+    let o = verify_cli::verify_image(&work, &image(&p, &q, &["legacy::g"]));
+    let declared = std::fs::read_to_string(work.join("declared.txt")).unwrap_or_default();
     let r = rejected(o);
-    assert_eq!(
-        r.lines,
-        ["observers verified=1", "unbound partial legacy::f"],
+    assert!(moved(&r, "acme::g"), "m1: {}\n{declared}", r.text);
+    assert!(!moved(&r, "acme::g(int)"), "m1: {}\n{declared}", r.text);
+    let _ = std::fs::remove_dir_all(&root);
+    let pre = "namespace legacy { namespace detail { int g(double) { return 1; } }\n\
+               using detail::g; int g(int) { return 0; } int m() { return 2; } }\n\
+               int u() { return legacy::g(1) + legacy::g(1.5) + legacy::m(); }\n";
+    let post = "namespace legacy { namespace detail { int g(double) { return 1; } } int g(int) { return 0; } }\n\
+                namespace acme { using ::legacy::detail::g; int m() { return 2; } }\n\
+                int u() { return legacy::g(1) + acme::g(1.5) + acme::m(); }\n";
+    let (o, declared) = stay_image("fr4-m2", pre, post, &["legacy::g", "legacy::detail::g"]);
+    let r = rejected(o);
+    assert!(moved(&r, "acme::g"), "m2: {}\n{declared}", r.text);
+}
+
+/// Re-check d Q1 o3 through the policy path: `stay legacy::C::g` claims the member
+/// `C::g`, whose cover is its owner `C`; the image drops `g` from `C` and adds `acme::g`.
+/// clang 19: a dependency's `legacy::C::g()` no longer compiles ("no member named
+/// 'g'"). Verify reports the removal under the held owner.
+#[test]
+fn policy_stay_owned_member_removed_is_rejected() {
+    let pre = "namespace legacy { struct C { static int g() { return 1; } }; int m() { return 2; } }\n\
+               int u() { return legacy::C::g() + legacy::m(); }\n";
+    let post = "namespace legacy { struct C { }; }\n\
+                namespace acme { int g() { return 1; } int m() { return 2; } }\n\
+                int u() { return acme::g() + acme::m(); }\n";
+    let (o, declared) = stay_image("fr4-o3-policy", pre, post, &["legacy::C::g"]);
+    let r = rejected(o);
+    assert!(
+        r.lines.iter().any(|l| l.starts_with("finding removed") && l.contains("legacy::C::g")),
         "{}\n{declared}",
         r.text
     );
-    // Unless another policy line binds it.
-    let (o, declared) = stay_image("fr3-other-ns-bound", pre, post, &["legacy::f", "other::f"]);
-    assert_eq!(o, Outcome::Verified, "{declared}");
 }
 
-/// A unit of `slip units --key-fields` for [`kept_lines_owner_ruling`]: key `[k; 32]`.
+/// A unit of `slip units --key-fields` for [`stayer_lines_are_verbatim`]: key `[k; 32]`.
 fn unit(k: u8, kind: &str, parent: &str, simple: &str, name: &str) -> verify_cli::Unit {
     let key = slip_model::Digest([k; 32]).to_string()[..16].to_owned();
     verify_cli::Unit {
@@ -660,75 +761,151 @@ fn unit(k: u8, kind: &str, parent: &str, simple: &str, name: &str) -> verify_cli
     }
 }
 
-/// WP-220 fix round 3, the owner ruling (re-check c Q4, addition 3), from hand-made kept
-/// lists, since no corpus case reaches `unfit_stay_owner_moves`: a kept key that follows
-/// an owner is written as the owner's key when the owner stays, is `unbound
-/// unfit_stay_owner_moves` when it does not, C language linkage writes nothing, a chain
-/// with no unit for a link is `uncheckable`; the same mapping on the policy `stay` path.
+/// WP-220 fix round 4 (re-check d V1; design 220r2 §2), the bug class "a stayer for
+/// which some writer decides no line is needed": the harness writes one `stayer @<key>`
+/// line per planner key, in order and verbatim, whatever the key's unit is (fit, owned,
+/// C language linkage, or no unit at all); it decides nothing (`slip declare` covers
+/// each key, verify proves it or rejects). Replaces fix round 3's `kept_lines_owner_ruling`,
+/// whose C-linkage arm wrote nothing.
 #[test]
-fn kept_lines_owner_ruling() {
+fn stayer_lines_are_verbatim() {
     let d = |k: u8| slip_model::Digest([k; 32]);
     let hex = |k: u8| d(k).to_string();
     let h16 = |k: u8| hex(k)[..16].to_owned();
     let units = [
         unit(0x11, "namespace", "root", "legacy", "legacy"),
         unit(0x22, "class_template", &h16(0x11), "T", "legacy::T"),
-        unit(0x33, "specialisation", &h16(0x22), "#x:01", "legacy::T<int>"),
-        unit(0x55, "function", &h16(0x33), "g", "legacy::T<int>::g()"),
+        unit(0x33, "specialisation", &h16(0x22), "T", "legacy::T<int>"),
         unit(0x44, "function", "c_linkage", "w", "legacy::w()"),
-        unit(0x66, "function", "7777777777777777", "o", "legacy::o()"),
-        unit(0x88, "function", "builtin", "b", "__b()"),
     ];
-    let run = |kept: &[slip_model::Digest], stays: &[&str]| {
-        let (lines, unbound) = verify_cli::kept_lines(kept, stays, &units);
-        (lines.into_iter().map(|(l, _)| l).collect::<Vec<_>>(), unbound)
-    };
-    let none: Vec<String> = Vec::new();
-    // The owner stays: its key, once, for the specialisation and its member.
+    // A fit key, an owned key, a C-linkage key and a key no unit has: four lines.
+    let (lines, unbound) =
+        verify_cli::stayer_lines(&[d(0x22), d(0x33), d(0x44), d(0x99)], &[], &units);
+    let lines: Vec<String> = lines.into_iter().map(|(l, _)| l).collect();
+    let want: Vec<String> =
+        [0x22, 0x33, 0x44, 0x99].iter().map(|&k| format!("stayer @{}", hex(k))).collect();
+    assert_eq!(lines, want);
+    assert!(unbound.is_empty(), "{unbound:?}");
+    // The unit list is not read for the planner's keys: none at all gives the same lines.
+    let (lines, _) = verify_cli::stayer_lines(&[d(0x22), d(0x33), d(0x44), d(0x99)], &[], &[]);
+    assert_eq!(lines.into_iter().map(|(l, _)| l).collect::<Vec<_>>(), want);
+    // The policy path: a target claims its units (ledger row 74), each a `stayer @<key16>`
+    // line, after the planner's and never twice; a C-linkage target is written as any.
+    let (lines, unbound) =
+        verify_cli::stayer_lines(&[d(0x22)], &["legacy::w", "legacy::T"], &units);
+    let lines: Vec<String> = lines.into_iter().map(|(l, _)| l).collect();
     assert_eq!(
-        run(&[d(0x22), d(0x33), d(0x55)], &[]),
-        (vec![format!("kept @{}", hex(0x22))], none.clone())
+        lines,
+        [
+            format!("stayer @{}", hex(0x22)),
+            format!("stayer @{}", h16(0x44)),
+            format!("stayer @{}", h16(0x33))
+        ]
     );
-    // The owner is not a stayer: the stay set contradicts itself.
+    assert!(unbound.is_empty(), "{unbound:?}");
+    // A target that binds nothing is `unbound no_unit`, once.
+    let (lines, unbound) = verify_cli::stayer_lines(&[], &["legacy::x", "::legacy::x"], &units);
+    assert!(lines.is_empty(), "{lines:?}");
+    assert_eq!(unbound, ["unbound no_unit legacy::x"]);
+}
+
+/// WP-220 fix round 4, check 2 of design 220r2 §2: a planner key that has neither a
+/// `stayer` line in `slip declare`'s output nor an `unbound no_unit @<key16>` line is a
+/// harness failure (`Outcome::Failed`), never a verdict. The check reads `slip declare`'s
+/// standard output (`spec/exec.md` §8.8), so it holds whatever writer dropped the key.
+#[test]
+fn a_planner_key_without_a_line_fails() {
+    let d = |k: u8| slip_model::Digest([k; 32]);
+    let h16 = |k: u8| d(k).to_string()[..16].to_owned();
+    let out = format!(
+        "relocate legacy => :: acme\nstayer {} [class] legacy::A pre => {} own\n",
+        h16(0x22),
+        h16(0x22)
+    );
+    verify_cli::planner_keys_lined(&[d(0x22)], &out, &[]).unwrap();
+    // A key with no line: `Err`, naming it.
+    let e = verify_cli::planner_keys_lined(&[d(0x22), d(0x33)], &out, &[]).unwrap_err();
+    assert_eq!(e, format!("a planner key has no line: {}", h16(0x33)));
+    // A key `slip declare` found no unit for, recorded `unbound no_unit @<key16>`: lined.
+    let un = [format!("unbound no_unit @{}", h16(0x33))];
+    verify_cli::planner_keys_lined(&[d(0x22), d(0x33)], &out, &un).unwrap();
+    // A key that is only another line's cover is not lined: covers are not lines.
+    let out =
+        format!("stayer {} [function] legacy::A::g() pre => {} owner\n", h16(0x44), h16(0x22));
+    assert!(verify_cli::planner_keys_lined(&[d(0x22), d(0x44)], &out, &[]).is_err());
+    // An `unbound` line of another reason does not line it.
+    let un = [format!("unbound uncheckable @{}", h16(0x33))];
+    assert!(verify_cli::planner_keys_lined(&[d(0x33)], "", &un).is_err());
+}
+
+/// The source of re-check d's V1 c1: `legacy::f(int)` and `extern "C" int f(double)`,
+/// both used through `legacy::`.
+const C1_PRE: &str = "namespace legacy {\nint f(int) { return 0; }\nextern \"C\" int f(double) { return 1; }\n\
+                      int m() { return 2; }\n}\n\
+                      int u() { return legacy::f(1) + legacy::f(1.5) + legacy::m(); }\n";
+
+/// WP-220 fix round 4, re-check d V1 c1 (the bug class "a stayer for which some writer
+/// decides no line is needed"): the planner keeps `legacy::f(int)` and the C-linkage
+/// `f(double)` (policy `stay legacy::f`); a hand-made image moves the C-linkage overload
+/// into `acme`. clang 19: a dependency's `legacy::f(1.5)` returns 1 before and 0 after
+/// (`probes/clang.txt` of re-check d), nothing diagnosed. Fix round 3 wrote no line for
+/// the C-linkage key and verify accepted it. Now the harness writes `stayer @<key>` for
+/// it, `slip declare` covers it with itself and verify finds it `unfit`: rejected, with
+/// the planner's own keys (no policy line is given to the hook).
+#[test]
+fn planner_c_linkage_stayer_is_rejected() {
+    let kept = cases::planner_kept(
+        "fr4_c1_planner",
+        &[("a.cpp", C1_PRE)],
+        &[("a.cpp", &[])],
+        "stay legacy::f\n",
+    );
+    assert_eq!(kept.len(), 2, "the planner keeps both overloads: {kept:?}");
+    let post = "namespace legacy {\nint f(int) { return 0; }\n}\n\
+                namespace acme {\nextern \"C\" int f(double) { return 1; }\nint m() { return 2; }\n}\n\
+                int u() { return legacy::f(1) + acme::f(1.5) + acme::m(); }\n";
+    let root = tree("fr4-c1", C1_PRE, post);
+    let (p, q, work) = (root.join("pre"), root.join("post"), root.join("work"));
+    let img = Image { kept_keys: &kept, ..image(&p, &q, &[]) };
+    let r = rejected(verify_cli::verify_image(&work, &img));
+    let declared = std::fs::read_to_string(work.join("declared.txt")).unwrap();
+    assert_eq!(declared.lines().filter(|l| l.starts_with("stayer @")).count(), 2, "{declared}");
+    let unfit: Vec<&String> = r.lines.iter().filter(|l| l.starts_with("kept unfit ")).collect();
+    assert_eq!(unfit.len(), 1, "{}\n{declared}", r.text);
+    let key = &unfit[0]["kept unfit ".len()..][..16];
     assert_eq!(
-        run(&[d(0x33), d(0x55)], &[]),
-        (
-            none.clone(),
-            vec![
-                format!("unbound unfit_stay_owner_moves @{}", h16(0x33)),
-                format!("unbound unfit_stay_owner_moves @{}", h16(0x55))
-            ]
-        )
+        r.lines,
+        [
+            format!("kept unfit {key} acme::f(double)"),
+            format!("kept unheld {key} acme::f(double)"),
+            "observers verified=1".to_owned(),
+            "verdict not_verified".to_owned(),
+        ],
+        "{}",
+        r.text
     );
-    // C language linkage: nothing.
-    assert_eq!(run(&[d(0x44)], &[]), (none.clone(), none.clone()));
-    // A link with no unit, or a builtin parent: fail closed.
+    // The right image (both stay, `m` moves) is rejected the same way: a known
+    // over-rejection until the C-linkage package (design 220r2 §1, O1), never accepted.
+    let right = "namespace legacy {\nint f(int) { return 0; }\nextern \"C\" int f(double) { return 1; }\n}\n\
+                 namespace acme {\nint m() { return 2; }\n}\n\
+                 int u() { return legacy::f(1) + legacy::f(1.5) + acme::m(); }\n";
+    let root2 = tree("fr4-c1-right", C1_PRE, right);
+    let (p2, q2, work2) = (root2.join("pre"), root2.join("post"), root2.join("work"));
+    let img = Image { kept_keys: &kept, ..image(&p2, &q2, &[]) };
+    let r2 = rejected(verify_cli::verify_image(&work2, &img));
     assert_eq!(
-        run(&[d(0x66)], &[]),
-        (none.clone(), vec![format!("unbound uncheckable @{}", h16(0x66))])
+        r2.lines,
+        [
+            format!("kept unfit {key} legacy::f(double)"),
+            format!("kept unheld {key} legacy::f(double)"),
+            "observers verified=1".to_owned(),
+            "verdict not_verified".to_owned(),
+        ],
+        "{}",
+        r2.text
     );
-    assert_eq!(
-        run(&[d(0x88)], &[]),
-        (none.clone(), vec![format!("unbound uncheckable @{}", h16(0x88))])
-    );
-    // A key no unit has is written: `slip declare` says why.
-    assert_eq!(run(&[d(0x99)], &[]), (vec![format!("kept @{}", hex(0x99))], none.clone()));
-    // The policy path: a target binding a specialisation is its owner's key when the
-    // owner stays (by the plan or by another target), else `unfit_stay_owner_moves`.
-    assert_eq!(
-        run(&[], &["legacy::T<int>"]),
-        (none.clone(), vec!["unbound unfit_stay_owner_moves legacy::T<int>".to_owned()])
-    );
-    assert_eq!(
-        run(&[d(0x22)], &["legacy::T<int>"]),
-        (vec![format!("kept @{}", hex(0x22))], none.clone())
-    );
-    assert_eq!(
-        run(&[], &["legacy::T<int>", "legacy::T"]),
-        (vec![format!("kept @{}", h16(0x22))], none.clone())
-    );
-    // A C-linkage target is written as it is (`slip declare` refuses it: uncheckable).
-    assert_eq!(run(&[], &["legacy::w"]), (vec![format!("kept @{}", h16(0x44))], none.clone()));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&root2);
 }
 
 /// WP-220 re-check c N2 (fix round 3), the property design 220r §6 (H1) states, tested

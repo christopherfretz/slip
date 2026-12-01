@@ -494,6 +494,22 @@ fn run(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str)
     done
 }
 
+/// The planner's stayer keys for `files` under `policy` (`StaySetPart.kept`, then the
+/// raw keys of `local_kept`, as [`check_images`] hands them to the verify hook), with
+/// no image rendered: for the hook tests that verify a hand-made image under the
+/// planner's own keys (WP-220 fix round 4, re-check d V1 c1).
+#[allow(dead_code, reason = "used by slip_cli's relocate_render_verify, not by this target")]
+pub(crate) fn planner_kept(
+    tag: &str,
+    files: &[(&str, &str)],
+    obs: &[(&str, &[&str])],
+    policy: &str,
+) -> Vec<Digest> {
+    let done = converge(tag, files, obs, policy);
+    let st = &done.out.stay_set;
+    st.kept.iter().copied().chain(st.local_kept.iter().map(|l| l.key)).collect()
+}
+
 /// [`run`] without the image check.
 fn converge(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str) -> Done {
     let fx = Fixture::build(tag, files, obs);

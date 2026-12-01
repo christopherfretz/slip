@@ -536,6 +536,20 @@ fn wp194_q3a_identity_image_takes_every_kept_line() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
+/// WP-220 fix round 4 (design 220r2 §6, "owner right"): two `stayer` lines of members
+/// of `legacy::C` have one cover, `C`; `Declared.kept` holds it once, and verify proves
+/// it `held` (`unobserved/owner-stays-right`, accepted).
+#[test]
+fn owner_stays_right_keeps_the_owner_once() {
+    let rel = "unobserved/owner-stays-right";
+    let work = common::work_root().join("verify-wrong-images").join("owner-once");
+    let _ = std::fs::remove_dir_all(&work);
+    let r = run(rel, &work);
+    assert!(r.accepted(), "{r:?}");
+    assert_eq!(r.kept, [(1, 0, 0)], "{r:?}");
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 macro_rules! wrong_images {
     ($($(#[$attr:meta])* $name:ident => $rel:literal;)*) => {
         $(
@@ -797,6 +811,21 @@ wrong_images! {
     unobserved_v8_template_and_specialisation => "unobserved/v8-template-and-specialisation";
     unobserved_v8b_kept_specialisation => "unobserved/v8b-kept-specialisation";
     unobserved_v9_block_extern_moved => "unobserved/v9-block-extern-moved";
+    unobserved_c_linkage_stayer_moved => "unobserved/c-linkage-stayer-moved";
+    unobserved_c_linkage_stayer_moved_dep_declares => "unobserved/c-linkage-stayer-moved-dep-declares";
+    unobserved_owner_fn_spec_removed => "unobserved/owner-fn-spec-removed";
+    unobserved_owner_member_def_in_acme => "unobserved/owner-member-def-in-acme";
+    unobserved_owner_member_removed => "unobserved/owner-member-removed";
+    unobserved_owner_member_tmpl_spec_removed => "unobserved/owner-member-tmpl-spec-removed";
+    unobserved_owner_moved_with_stayer_member => "unobserved/owner-moved-with-stayer-member";
+    unobserved_owner_partial_spec_removed => "unobserved/owner-partial-spec-removed";
+    unobserved_owner_spec_text_in_acme => "unobserved/owner-spec-text-in-acme";
+    unobserved_owner_stays_right => "unobserved/owner-stays-right";
+    unobserved_owner_tmpl_friend_def_moved => "unobserved/owner-tmpl-friend-def-moved";
+    unobserved_owner_tmpl_friend_def_moved_unused => "unobserved/owner-tmpl-friend-def-moved-unused";
+    unobserved_owner_tmpl_friend_removed => "unobserved/owner-tmpl-friend-removed";
+    unobserved_stayer_chained_existing_held => "unobserved/stayer-chained-existing-held";
+    unobserved_stayer_chained_existing_moved => "unobserved/stayer-chained-existing-moved";
     revisit7_s0_control => "revisit7/s0-control";
     revisit7_s1_static_assert => "revisit7/s1-static-assert";
     revisit7_s2_using_directive => "revisit7/s2-using-directive";
