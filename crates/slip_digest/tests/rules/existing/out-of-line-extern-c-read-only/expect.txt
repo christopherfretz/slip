@@ -1,0 +1,2 @@
+# WP-209 S1 variant: extern "C" function in read-only header defined qualified in outer opening -> equal (unmapped view; kills N5-owned / N5-unconditional).
+use 1 via 1 direct 0
