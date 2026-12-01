@@ -396,6 +396,25 @@ fn sorted_assoc(s: &AssocSet) -> (Vec<DeclId>, Vec<DeclId>, Vec<DeclId>) {
     (ns, cls, en)
 }
 
+/// The exact set `{namespaces, classes}` (no enumerations) as [`sorted_assoc`] gives it, for an
+/// `assert_eq!` on an operator row's `Known` set: a containment check passes a set with an
+/// entity too many or too few (WP-218 re-check e MF-1).
+fn exact_assoc(
+    namespaces: &[DeclId],
+    classes: &[DeclId],
+) -> (Vec<DeclId>, Vec<DeclId>, Vec<DeclId>) {
+    sorted_assoc(&AssocSet {
+        namespaces: namespaces.to_vec(),
+        classes: classes.to_vec(),
+        enums: vec![],
+    })
+}
+
+/// The `Known` set of an operator row, as [`sorted_assoc`] gives it (panics on `Unknown`).
+fn known_assoc(op: &OperatorExpr) -> (Vec<DeclId>, Vec<DeclId>, Vec<DeclId>) {
+    sorted_assoc(op.assoc.as_known().unwrap_or_else(|| panic!("expected a Known set: {op:?}")))
+}
+
 // ===========================================================================
 // §18.13 forms (11 named tests)
 // ===========================================================================
@@ -449,8 +468,8 @@ int f(n::S a, n::S b) {
         // `operator+` too ([over.match.oper]/3.2). Its row carried no ADL set
         // until the pin `76435783a` (`Unknown(NoKilnSet)`, Kiln K3); Kiln
         // WP-3791 records it, and the walk's set agrees (WP-218).
-        let set = op.assoc.as_known().expect("Known: Kiln's set on the member row");
-        assert!(set.namespaces.contains(&find_ns(u, "n")), "{set:?}");
+        let s_rec = find_decl(u, DeclKind::CXXRecord, "S");
+        assert_eq!(known_assoc(op), exact_assoc(&[find_ns(u, "n")], &[s_rec]), "{op:?}");
         assert!(check_walk_agrees_with_kiln(u).is_empty());
     });
 }
@@ -521,6 +540,7 @@ int f(n::S s) {
 ";
     with_unit("op_unary", src, |u| {
         let ns_n = find_ns(u, "n");
+        let s_rec = find_decl(u, DeclKind::CXXRecord, "S");
         let neg = op_refs_with_text(u, src, "-");
         assert_eq!(neg.len(), 1);
         assert_eq!(neg[0].how, Lookup::Member);
@@ -543,7 +563,8 @@ int f(n::S s) {
             // ADL set until the pin `76435783a` (Kiln K3); from Kiln WP-3791
             // they carry the non-member set, as the non-member `~` does
             // (WP-218).
-            assert!(op.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ns_n)), "{op:?}");
+            // Exactly `{n::S}` in `n` (the postfix `++`'s `int` adds nothing).
+            assert_eq!(known_assoc(op), exact_assoc(&[ns_n], &[s_rec]), "{op:?}");
         }
         assert!(check_walk_agrees_with_kiln(u).is_empty());
     });
@@ -863,7 +884,8 @@ cor::Task f(cor::Awaitable a, cor::Awaiter direct) {
             walked[0].callee,
             OperatorCallee::Function { decl, how: Lookup::Adl, .. } if decl == rows[0].referent
         ));
-        assert!(walked[0].assoc.as_known().is_some_and(|a| a.namespaces.contains(&ns_cor)));
+        let awaitable = find_decl(u, DeclKind::CXXRecord, "Awaitable");
+        assert_eq!(known_assoc(&walked[0]), exact_assoc(&[ns_cor], &[awaitable]));
 
         assert_eq!(walked[1].kind, OperatorKind::Coawait);
         assert_eq!(walked[1].callee, OperatorCallee::Builtin);
@@ -872,7 +894,8 @@ cor::Task f(cor::Awaitable a, cor::Awaiter direct) {
         // recorded no entry for it until the pin `76435783a`
         // (`Unknown(NoKilnSet)`, K2); Kiln WP-3790 records a `REF_BUILTIN`
         // row with the set, and the walk agrees (WP-218).
-        assert!(walked[1].assoc.as_known().is_some_and(|a| a.namespaces.contains(&ns_cor)));
+        let awaiter = find_decl(u, DeclKind::CXXRecord, "Awaiter");
+        assert_eq!(known_assoc(&walked[1]), exact_assoc(&[ns_cor], &[awaiter]));
 
         assert!(check_walk_agrees_with_kiln(u).is_empty());
     });
@@ -3098,7 +3121,9 @@ fn assert_rewritten_lt_gt(u: &Unit<'_>, src: &str, ord_ns: DeclId) {
     //    the reversed one `0 < r` the non-member `ord_ns::operator<(int,
     //    OrdRes)`, `Known` with `ord_ns`. The member rows carried no ADL set
     //    until the pin `76435783a` (§18.13.7, K3: `Unknown(NoKilnSet)`); Kiln
-    //    WP-3791 records the non-member set on them (WP-218).
+    //    WP-3791 records the non-member set on them (WP-218). Each secondary's set is exactly
+    //    `{OrdRes}` in `ord_ns` (its other operand is `0`).
+    let ord_set = exact_assoc(&[ord_ns], &[find_decl(u, DeclKind::CXXRecord, "OrdRes")]);
     for tok in ["<", ">"] {
         let ops = walked_with_text(u, src, tok);
         assert_eq!(ops.len(), 4, "expected 2x2 entries (primary + secondary) for `{tok}`");
@@ -3119,7 +3144,7 @@ fn assert_rewritten_lt_gt(u: &Unit<'_>, src: &str, ord_ns: DeclId) {
             .iter()
             .filter(|o| {
                 matches!(o.callee, OperatorCallee::Function { decl, how, .. } if how != Lookup::Member && !is_spaceship(decl))
-                    && o.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ord_ns))
+                    && o.assoc.as_known().is_some_and(|a| sorted_assoc(a) == ord_set)
             })
             .count();
         let secondary_member = ops
@@ -3128,7 +3153,7 @@ fn assert_rewritten_lt_gt(u: &Unit<'_>, src: &str, ord_ns: DeclId) {
                 matches!(
                     o.callee,
                     OperatorCallee::Function { decl, how: Lookup::Member, .. } if !is_spaceship(decl)
-                ) && o.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ord_ns))
+                ) && o.assoc.as_known().is_some_and(|a| sorted_assoc(a) == ord_set)
             })
             .count();
         assert_eq!(count_primary(false), 1, "expected 1 non-reversed primary `<=>` for `{tok}`");
@@ -3224,8 +3249,14 @@ fn assert_both_orders_results(u: &Unit<'_>, src: &str) {
         neqs[1].callee,
         OperatorCallee::Function { rewritten: true, reversed: true, .. }
     ));
+    // Exactly `{Outer, BaseA}` in `{ops_o, base_a}`: `Outer`'s base and its namespace are
+    // associated too ([basic.lookup.argdep]/3.2); `5` adds nothing.
+    let want = exact_assoc(
+        &[ops_o, find_ns(u, "base_a")],
+        &[find_decl(u, DeclKind::CXXRecord, "Outer"), find_decl(u, DeclKind::CXXRecord, "BaseA")],
+    );
     for n in &neqs {
-        assert!(n.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ops_o)), "{n:#?}");
+        assert_eq!(known_assoc(n), want, "{n:#?}");
     }
 }
 

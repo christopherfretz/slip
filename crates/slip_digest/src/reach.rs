@@ -5899,7 +5899,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         // that Kiln types with `deduced` `None` (not dependent); the gate
         // reads name expressions only, so none of these trips it. L5 (and
         // instantiated), L16 (braces and `new`; its `new TT(i)` trips row
-        // 51's gate since fix round 3, `wp218_fr2_ctad_gate_shapes`), L15
+        // 77's gate since fix round 3, `wp218_fr2_ctad_gate_shapes`), L15
         // (libc++ 19 `ranges::to`'s `_Deducer`, which `<ranges>` holds in
         // C++23).
         assert!(!gate(

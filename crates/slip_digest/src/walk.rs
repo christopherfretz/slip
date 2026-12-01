@@ -1510,7 +1510,7 @@ pub(crate) fn var_ctad_undeduced(ast: &Ast) -> bool {
 /// Whether Kiln recorded a new-expression's allocated type (its
 /// `NewExtra::allocated_ty`, the type the pointer it yields points to) as
 /// an undeduced class template argument deduction placeholder (ledger row
-/// 51; [`refuse_var_ctad_tu`]; WP-218 fix round 3, re-check c WA-1).
+/// 77; [`refuse_var_ctad_tu`]; WP-218 fix round 3, re-check c WA-1).
 ///
 /// At Slip's pin Kiln does so for a dependent `new H2(t)` or `new H2{t}`
 /// in a template pattern (a wrong answer: the call around it binds at the

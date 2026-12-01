@@ -914,7 +914,7 @@ int use() {
         vec![key_lam],
         "closure ADL must name variable `lam` as holder (SF2)"
     );
-    assert_eq!(lam_call.assoc_namespaces, vec![ns_legacy.clone()]);
+    assert_eq!(lam_call.assoc_namespaces, vec![ns_legacy]);
 
     // Named ADL calls (enum, scoped enum, ptr-to-member).
     for expected_callee in ["ehook", "echook", "pmhook"] {
@@ -928,40 +928,58 @@ int use() {
 
     // The K6 shape (WP-192 WA1, O6). Until WP-218 moved the Kiln pin, Kiln could not decide a
     // guide's value-dependent `explicit(expr)` (K6), `k6_tu_refused` held and the survey emitted
-    // `assoc_unknown` rows. Kiln WP-3794 decides it at `76435783a`, WP-218 deleted the K6
-    // stand-ins, and `x` is `legacy::H<int>`: `x == x` is a known operator row whose set is
-    // `legacy::H` (and its argument `int`) in `legacy`, with no unknown row.
-    let k6_files: &[(&str, &str)] = &[(
-        "k6.cpp",
-        r"
-namespace legacy {
-  template<class T> struct W {};
-  template<class T> struct H {
-    constexpr H(T) {}
-    constexpr explicit(sizeof(T) > 100) H(W<T>) {}
-  };
-  template<class T> bool operator==(const H<T>&, const H<T>&) { return true; }
-}
-int use_k6() {
-  legacy::H x = legacy::W<int>{};
+    // `assoc_unknown` rows. Kiln WP-3794 decides it at `76435783a` and WP-218 deleted the K6
+    // stand-ins. The set is asserted exactly, so a wrong deduction fails (WP-218 re-check e
+    // MF-1: a `contains(&key_h)` held for `H<int>` and `H<W<int>>` alike). Clang 19
+    // (`static_assert(__is_same(decltype(x), ...))`, `-std=c++20`): with `explicit(false)` the
+    // implicit guide of `H(W<T>)` is viable in copy-initialization and the more specialized, so
+    // `x` is `legacy::H<int>`, whose set is `{H}` in `legacy` (`int` adds nothing); with the
+    // explicit-specifier true (value-dependent `sizeof(T) > 0`, or `true`) that guide is not a
+    // candidate in copy-initialization, `H(T)` deduces `T = W<int>`, and `x` is
+    // `legacy::H<legacy::W<int>>`, whose set is `{H, W}` in `legacy`.
+    let k6_src = |cond: &str| {
+        format!(
+            "
+namespace legacy {{
+  template<class T> struct W {{}};
+  template<class T> struct H {{
+    constexpr H(T) {{}}
+    constexpr explicit({cond}) H(W<T>) {{}}
+  }};
+  template<class T> bool operator==(const H<T>&, const H<T>&) {{ return true; }}
+}}
+int use_k6() {{
+  legacy::H x = legacy::W<int>{{}};
   return x == x;
-}
-",
-    )];
-    let fx_k6 = SurveyFixture::build("wp192-k17-k6", k6_files, &[("k6.cpp", &[])], false);
-    let adl_k6 = fx_k6.adl_uses(0, "k6.cpp");
-    let key_h = key_of_entity(&fx_k6, 0, "k6.cpp", "legacy::H");
-    assert!(
-        adl_k6.uses.iter().all(|u| !u.assoc_unknown),
-        "no K6 unknown row at the pin (WP-218 deleted the K6 stand-ins): {adl_k6:?}"
-    );
-    assert!(
-        adl_k6.uses.iter().any(|u| u.is_operator
-            && u.op_spelling == "operator=="
-            && u.assoc_entities.contains(&key_h)
-            && u.assoc_namespaces == vec![ns_legacy.clone()]),
-        "operator== on the CTAD variable `x` has `legacy::H` in `legacy`: {adl_k6:?}"
-    );
+}}
+"
+        )
+    };
+    for (tag, cond, with_w) in [
+        ("wp192-k17-k6", "sizeof(T) > 100", false),
+        ("wp218-k17-k6-explicit-true", "sizeof(T) > 0", true),
+        ("wp218-k17-k6-explicit-literal-true", "true", true),
+    ] {
+        let src = k6_src(cond);
+        let files: &[(&str, &str)] = &[("k6.cpp", src.as_str())];
+        let fx = SurveyFixture::build(tag, files, &[("k6.cpp", &[])], false);
+        let adl = fx.adl_uses(0, "k6.cpp");
+        assert!(
+            adl.uses.iter().all(|u| !u.assoc_unknown),
+            "{tag}: no K6 unknown row at the pin (WP-218 deleted the K6 stand-ins): {adl:?}"
+        );
+        let key_h = key_of_entity(&fx, 0, "k6.cpp", "legacy::H");
+        let want = if with_w {
+            legacy_row(&[key_h, key_of_entity(&fx, 0, "k6.cpp", "legacy::W")])
+        } else {
+            legacy_row(&[key_h])
+        };
+        assert_eq!(
+            op_rows(&fx, 0, "k6.cpp", "operator=="),
+            BTreeSet::from([want]),
+            "{tag}: `x == x` on the CTAD variable `x` is one known row with exactly clang 19's set"
+        );
+    }
 }
 
 /// One kind-17 operator row, reduced to what WB1 compares: `(assoc_unknown, assoc_entities,
