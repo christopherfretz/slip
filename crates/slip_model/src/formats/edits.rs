@@ -68,12 +68,19 @@ impl Enumeration for Reason {
         (Reason::CapturedAtInstance, 14, "captured_at_instance"),
         (Reason::UnsupportedRole, 15, "unsupported_role"),
         (Reason::OutcomeOnly, 16, "outcome_only"),
+        (Reason::IncludeSplit, 24, "include_split"),
+        (Reason::NestedOpening, 25, "nested_opening"),
+        (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
+        (Reason::InlineMismatch, 27, "inline_mismatch"),
+        (Reason::ToAmbiguous, 28, "to_ambiguous"),
+        (Reason::InlineUnknown, 29, "inline_unknown"),
     ];
     const UNLISTED: &'static str = "unlisted Reason value";
     const EXPECTED: &'static str = "expected one of \"none\", \"macro_body\", \"pasted\", \
          \"crossing\", \"not_a_file\", \"not_owned\", \"file_recoded\", \"not_plain\", \
          \"mixed_set\", \"mixed_instances\", \"directive\", \"instantiated\", \"rebuilt\", \
-         \"captured_at_instance\", \"unsupported_role\", \"outcome_only\"";
+         \"captured_at_instance\", \"unsupported_role\", \"outcome_only\", \"include_split\", \
+         \"nested_opening\", \"unkeyed_unit\", \"inline_mismatch\", \"to_ambiguous\", \"inline_unknown\"";
 }
 
 impl Enumeration for Severity {
@@ -479,12 +486,18 @@ pub(super) fn piece_violation(
 /// The tier rules of §4.7 for a claim of stance `stance` with or without a
 /// macro, in the table's order.
 pub(super) fn tier_violation(t: u64, stance: Stance, has_macro: bool) -> Option<&'static str> {
+    let allowed = match stance {
+        Stance::Refuse => tiers::ALL,
+        // `spec/edits.md` §4.7 / `09` §9.2–§9.3: owned macro-body votes carry tier 2.
+        Stance::Replace | Stance::Keep => tiers::T0 | tiers::T1 | tiers::T2,
+        Stance::Unresolved => tiers::T0 | tiers::T1,
+    };
     if t == 0 {
         Some("tiers is 0")
     } else if t & !tiers::ALL != 0 {
         Some("tiers has a bit above 4 set")
-    } else if t & !(tiers::T0 | tiers::T1) != 0 && stance != Stance::Refuse {
-        Some("tiers has a bit of tier 2, 3 or X for a claim that is not a refuse")
+    } else if t & !allowed != 0 {
+        Some("tiers has a bit not allowed for this claim stance")
     } else if t == tiers::T0 && has_macro {
         Some("a claim of tier 0 alone has a macro")
     } else {
