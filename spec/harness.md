@@ -278,13 +278,24 @@ in both places.
 
 - **`kiln-emulation`.** Every listed `.rs` file under `crates/<crate>/src/`
   that is not under a `tests/` directory and is not a test module is read
-  line by line, `#[cfg(test)]` items skipped as for `real-path`. A test
-  module is a file that a `#[cfg(test)] mod <name>;` declaration in a
-  checked file makes a module of (by its `#[path = "…"]` attribute,
-  relative to the declaring file's directory, else `<name>.rs` or
-  `<name>/mod.rs` in the declaring module's directory), and every file a
-  `mod <name>;` declaration in a test module makes a module of; a file's
-  name does not make it one. A line is a site when it contains one of
+  line by line, `#[cfg(test)]` items skipped as for `real-path`. Test
+  modules are found from the crate roots Cargo finds by itself
+  (`src/lib.rs`, `src/main.rs`, `src/bin/<name>.rs`,
+  `src/bin/<name>/main.rs`), following `mod <name>;` declarations as
+  rustc resolves them: by a `#[path = "…"]` attribute (relative to the
+  declaring file's directory at file level, to the inline module's
+  directory inside one; the file it names owns its directory), else
+  `<name>.rs` or `<name>/mod.rs` in the declaring module's directory,
+  where a declaration inside an inline `mod m { … }` is in `m`'s
+  directory (or the directory of `m`'s own `#[path]`). A declaration
+  inside a `#[cfg(test)]` item (only that exact attribute; `cfg(all(test,
+  …))` is not read as one), or any declaration in a file reached only
+  through such declarations, reaches its file as test code; every other
+  declaration reaches it as production code. A test module is a file
+  test code reaches and production code does not, so a file that both a
+  production and a test declaration name is checked, and so is a file
+  nothing reaches. A file's name does not make it one. A line is a site
+  when it contains one of
   `[basic.lookup`, `[namespace.`, `[over.`, `[basic.link`, `[basic.def`,
   `[class.member.lookup`, `[temp.`, `Kiln has no` or ``mirrors `Sema::``
   (in a comment, in code or in a string literal alike) and none of these
@@ -313,6 +324,16 @@ in both places.
   The baseline is never added to. `cargo xtask lint
   --kiln-emulation-baseline` prints the baseline the tree derives (the
   header comment and every current site), to lower it from.
+
+  Limits of the ratchet (WP-219 fix round 2):
+  - An entry is a site's trimmed line, so reformatting that line (rustfmt
+    splitting a call, a reworded comment) or moving the site to another
+    file gives one new-site violation and one stale entry. The baseline
+    is then edited by hand: the old line out, the new one in.
+  - Nothing checks whether the baseline grew. Re-deriving it with
+    `--kiln-emulation-baseline` admits every current site, new ones
+    included, so a re-derived baseline is reviewed as a diff: a line it
+    adds is a new site, which needs a ledger row instead.
 
 ## 4. Work packages
 

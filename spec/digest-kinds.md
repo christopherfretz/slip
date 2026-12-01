@@ -2313,7 +2313,12 @@ Further rules:
   ([dcl.link]/7), so it is keyed under its namespace like any other
   (WP-219 fix round 1; GCC emits `_ZN1ADC1p1qEE` and `_ZN1BDC1p1qEE`
   for holders in `A` and `B` inside `extern "C"`, clang 19 wrongly one
-  `_ZDC1p1qE`).
+  `_ZDC1p1qE`). The holding variables of a tuple-like binding
+  ([dcl.struct.bind]/4) are not holders: in an `extern "C"` context they
+  are under `c_linkage` by their names, so two with the same name in
+  different namespaces share one key, as clang (one unmangled symbol),
+  Kiln (`is_unmangled`) and GCC (which rejects the pair as conflicting C
+  language linkage) agree (WP-219 fix round 2).
 - An injected-class-name is not a unit and a `Ref` never names one.
 - An entity with an effective kind (§11.10) is a declared unit when that
   kind is an explicit instantiation (declaration or definition) or an
