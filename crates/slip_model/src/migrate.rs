@@ -10,9 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::Digest;
+use crate::designator::Designator;
 use crate::hash::{content_digest, tagged_digest};
 use crate::keys::{Key, KeyKind, Name, Parent, Rule};
 use crate::transform::{is_file_path, is_plain};
+use crate::unit_ref;
 use crate::wire::{Decoder, Encoder, Error, ErrorKind};
 
 // ---------------------------------------------------------------------------
@@ -334,8 +336,23 @@ impl PolicyKind {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PolicyEntry {
     pub kind: PolicyKind,
-    /// Canonical target spelling (leading `::` stripped, trimmed, non-empty).
+    /// Canonical target spelling (leading `::` stripped, trimmed, non-empty;
+    /// `@<16..=64 lower-case hex digits>` for a unit-id prefix target).
     pub target: String,
+}
+
+impl PolicyEntry {
+    /// If this entry targets a unit by id prefix (`@<16..=64 lower-case hex digits>`),
+    /// returns the hex prefix string (without `@`).
+    pub fn target_key_prefix(&self) -> Option<&str> {
+        self.target.strip_prefix('@').filter(|h| unit_ref::is_valid_hex_prefix(h))
+    }
+}
+
+impl fmt::Display for PolicyEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.kind.directive(), self.target)
+    }
 }
 
 /// A parsed migration policy (`spec/migrate.md` §7).
@@ -343,6 +360,15 @@ pub struct PolicyEntry {
 pub struct Policy {
     /// Strictly ascending by `(kind, target)`.
     pub entries: Vec<PolicyEntry>,
+}
+
+impl fmt::Display for Policy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for entry in &self.entries {
+            writeln!(f, "{entry}")?;
+        }
+        Ok(())
+    }
 }
 
 /// Error parsing a policy file.
@@ -419,50 +445,7 @@ impl Policy {
                     });
                 }
             };
-            if rest.is_empty() {
-                return Err(PolicyParseError {
-                    line: line_no,
-                    text: None,
-                    message: format!("directive `{directive}` is missing a target"),
-                });
-            }
-            let target = rest.strip_prefix("::").unwrap_or(rest).trim();
-            if target.is_empty() {
-                return Err(PolicyParseError {
-                    line: line_no,
-                    text: None,
-                    message: format!("directive `{directive}` has an empty target"),
-                });
-            }
-            if target.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n') {
-                return Err(PolicyParseError {
-                    line: line_no,
-                    text: None,
-                    message: "policy target contains a control character".to_owned(),
-                });
-            }
-            // A `*` is a wildcard only as a trailing `::*` outside a parameter list
-            // (WP-193 fix round 5, SF-K1): displays such as `legacy::operator*` and
-            // `legacy::P<type-parameter-0-0 *>` are names a `stay` can name.
-            let canonical_target = if is_wildcard_target(target) {
-                if kind != PolicyKind::Stay {
-                    return Err(PolicyParseError {
-                        line: line_no,
-                        text: None,
-                        message: "wildcard `*` is only supported as `stay <namespace>::*`"
-                            .to_owned(),
-                    });
-                }
-                let ns_part = &target[..target.len() - 3];
-                let path = parse_namespace_path(ns_part).map_err(|e| PolicyParseError {
-                    line: line_no,
-                    text: None,
-                    message: e,
-                })?;
-                format!("{}::*", MigrateRule::format_path(&path))
-            } else {
-                target.to_owned()
-            };
+            let canonical_target = parse_policy_target(kind, directive, rest, line_no)?;
             if !seen.insert((kind, canonical_target.clone())) {
                 return Err(PolicyParseError {
                     line: line_no,
@@ -488,11 +471,21 @@ impl Policy {
             }
             if e.target.starts_with("::")
                 || e.target.trim() != e.target
-                || e.target.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n')
+                || e.target.bytes().any(|b| matches!(b, 0 | b'\r' | b'\n' | b'#'))
             {
                 return Err((i, "policy entry target is not canonical"));
             }
-            if is_wildcard_target(&e.target) {
+            if let Some(hex) = e.target.strip_prefix('@') {
+                if e.kind == PolicyKind::AdlHook {
+                    return Err((i, "key target `@<key>` is only supported on `stay` and `moves`"));
+                }
+                if !unit_ref::is_valid_hex_prefix(hex) {
+                    return Err((
+                        i,
+                        "key target `@<key>` must be 16 to 64 lower-case hexadecimal digits",
+                    ));
+                }
+            } else if is_wildcard_target(&e.target) {
                 if e.kind != PolicyKind::Stay {
                     return Err((i, "wildcard `*` is only supported on `stay`"));
                 }
@@ -528,6 +521,85 @@ impl Policy {
             entries.push(PolicyEntry { kind, target });
         }
         Ok(Policy { entries })
+    }
+}
+
+fn parse_policy_target(
+    kind: PolicyKind,
+    directive: &str,
+    rest: &str,
+    line_no: usize,
+) -> Result<String, PolicyParseError> {
+    if rest.is_empty() {
+        return Err(PolicyParseError {
+            line: line_no,
+            text: None,
+            message: format!("directive `{directive}` is missing a target"),
+        });
+    }
+    if let Some(hex) = rest.strip_prefix('@') {
+        if kind == PolicyKind::AdlHook {
+            return Err(PolicyParseError {
+                line: line_no,
+                text: None,
+                message: "key target `@<key>` is only supported on `stay` and `moves`".to_owned(),
+            });
+        }
+        if !unit_ref::is_valid_hex_prefix(hex) {
+            return Err(PolicyParseError {
+                line: line_no,
+                text: None,
+                message: format!(
+                    "invalid key target `{rest}`: expected `@` followed by 16 to 64 lower-case hexadecimal digits"
+                ),
+            });
+        }
+        return Ok(rest.to_owned());
+    }
+    let had_leading_colons = rest.starts_with("::");
+    let target = rest.strip_prefix("::").unwrap_or(rest).trim();
+    if target.is_empty() {
+        return Err(PolicyParseError {
+            line: line_no,
+            text: None,
+            message: format!("directive `{directive}` has an empty target"),
+        });
+    }
+    if had_leading_colons && target.starts_with('@') {
+        return Err(PolicyParseError {
+            line: line_no,
+            text: None,
+            message: "key target `@<key>` must not have a leading `::`".to_owned(),
+        });
+    }
+    if target.bytes().any(|b| matches!(b, 0 | b'\r' | b'\n' | b'#')) {
+        return Err(PolicyParseError {
+            line: line_no,
+            text: None,
+            message: "policy target contains a control character or `#`".to_owned(),
+        });
+    }
+    // A `*` is a wildcard only as a trailing `::*` outside a parameter list
+    // (WP-193 fix round 5, SF-K1; `224r` §1.3 step 2): displays such as
+    // `legacy::operator*` and `legacy::P<type-parameter-0-0 *>` are names a `stay`
+    // can name.
+    if is_wildcard_target(target) {
+        if kind != PolicyKind::Stay {
+            return Err(PolicyParseError {
+                line: line_no,
+                text: None,
+                message: "wildcard `*` is only supported as `stay <namespace>::*`".to_owned(),
+            });
+        }
+        let ns_part = &target[..target.len() - 3];
+        let path = parse_namespace_path(ns_part).map_err(|e| PolicyParseError {
+            line: line_no,
+            text: None,
+            message: e,
+        })?;
+        Ok(format!("{}::*", MigrateRule::format_path(&path)))
+    } else {
+        Ok(target.to_owned())
     }
 }
 
@@ -808,6 +880,14 @@ pub struct OwnershipEntry {
     pub name: String,
     /// Enclosing namespace path (or own path for a namespace), for `stay-namespace`.
     pub namespace_path: Vec<Vec<u8>>,
+    /// Structured designator of this entity (`224r` §1.1, `spec/migrate.md` §2.2 kind 1).
+    /// `Some(d)` when wire bit 3 (`has_designator`) is set; `None` when wire bit 4
+    /// (`no_designator`) is set or on an old blob written before designators.
+    pub designator: Option<Designator>,
+    /// True iff this entry came from a writer that records designators (wire bit 3 or
+    /// bit 4 set). False only for old blobs written before designators, which fail closed
+    /// (`FoldError::BlobWithoutDesignators`) under any non-`@`, non-wildcard policy target.
+    pub designator_known: bool,
 }
 
 /// Built-in fact kind 1 (`FACT_KIND_OWNERSHIP`): ownership of entities under `--from`,
@@ -833,6 +913,12 @@ fn validate_ownership_list(
         if e.is_unit && e.unit.is_some() {
             return Err("OwnershipEntry names a unit for an entity that is one");
         }
+        if e.designator.is_some() && !e.designator_known {
+            return Err("OwnershipEntry carries a designator with designator_known false");
+        }
+        if let Some(des) = &e.designator {
+            des.validate()?;
+        }
         if e.namespace_path.iter().any(|c| c.is_empty() || c.contains(&0)) {
             return Err("OwnershipEntry has an invalid namespace_path component");
         }
@@ -850,10 +936,15 @@ fn encode_ownership_list(e: &mut Encoder, list: &[OwnershipEntry]) {
         ent.kind.encode(e);
         let flags = u8::from(ent.dependency)
             | (u8::from(!ent.is_unit) << 1)
-            | (u8::from(ent.unit.is_some()) << 2);
+            | (u8::from(ent.unit.is_some()) << 2)
+            | (u8::from(ent.designator.is_some()) << 3)
+            | (u8::from(ent.designator_known && ent.designator.is_none()) << 4);
         e.u8(flags);
         if let Some(unit) = &ent.unit {
             e.digest(unit);
+        }
+        if let Some(des) = &ent.designator {
+            des.encode(e);
         }
         e.str(&ent.name).count(ent.namespace_path.len());
         for comp in &ent.namespace_path {
@@ -874,15 +965,30 @@ fn decode_ownership_list(
         let kind = KeyKind::decode(d)?;
         let dep_at = d.offset();
         let flags = d.u8()?;
-        if flags > 7 {
-            return Err(malformed(dep_at, "OwnershipEntry flags byte has a bit above 2 set"));
+        if flags > 31 {
+            return Err(malformed(dep_at, "OwnershipEntry flags byte has a bit above 4 set"));
         }
         let dependency = flags & 1 != 0;
         let is_unit = flags & 2 == 0;
         if is_unit && flags & 4 != 0 {
             return Err(malformed(dep_at, "OwnershipEntry names a unit for an entity that is one"));
         }
+        let has_designator = flags & 8 != 0;
+        let no_designator = flags & 16 != 0;
+        if has_designator && no_designator {
+            return Err(malformed(
+                dep_at,
+                "OwnershipEntry sets both has_designator and no_designator",
+            ));
+        }
         let unit = if flags & 4 != 0 { Some(d.digest()?) } else { None };
+        let (designator, designator_known) = if has_designator {
+            (Some(Designator::decode(d)?), true)
+        } else if no_designator {
+            (None, true)
+        } else {
+            (None, false)
+        };
         let name_at = d.offset();
         let name = d.str()?.to_owned();
         if name.is_empty() {
@@ -904,7 +1010,17 @@ fn decode_ownership_list(
         if i > 0 && list[i - 1].key >= key {
             return Err(malformed(entry_at, not_sorted_msg));
         }
-        list.push(OwnershipEntry { key, kind, dependency, is_unit, unit, name, namespace_path });
+        list.push(OwnershipEntry {
+            key,
+            kind,
+            dependency,
+            is_unit,
+            unit,
+            name,
+            namespace_path,
+            designator,
+            designator_known,
+        });
     }
     Ok(list)
 }

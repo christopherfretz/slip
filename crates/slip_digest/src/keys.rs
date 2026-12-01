@@ -1382,10 +1382,10 @@ impl Walk<'_> {
         Ok((Name::UnnamedOrdinal(ordinal), None))
     }
 
-    /// The declaration whose name names unnamed tag `e`, by the first
-    /// three rules of digest §3.3; a name-independent declarator or
-    /// member is skipped.
-    pub(crate) fn unnamed_tag_by(&self, e: DeclId) -> Option<DeclId> {
+    /// The typedef or sibling declarator that names unnamed tag `e` (the first
+    /// two rules of digest §3.3; excludes member/enumerator rule 3 so anonymous
+    /// unions are not designated by their first field).
+    pub(crate) fn unnamed_tag_typedef_or_declarator(&self, e: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         if let Some(td) = ast.decls.typedef_for_anon(e) {
             return Some(td);
@@ -1401,6 +1401,18 @@ impl Walk<'_> {
         {
             return Some(next);
         }
+        None
+    }
+
+    /// The declaration whose name names unnamed tag `e`, by the first
+    /// three rules of digest §3.3; a name-independent declarator or
+    /// member is skipped.
+    pub(crate) fn unnamed_tag_by(&self, e: DeclId) -> Option<DeclId> {
+        if let Some(by) = self.unnamed_tag_typedef_or_declarator(e) {
+            return Some(by);
+        }
+        let ast = self.ast;
+        let named = |d: DeclId| !ast.decls.get(d).name().is_empty();
         let holder = ast.definition(e).unwrap_or(e);
         ast.members(holder).find(|&m| {
             let kind = ast.decls.get(m).kind();

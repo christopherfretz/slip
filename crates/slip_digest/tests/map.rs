@@ -96,6 +96,7 @@ fn walk(
         read_only: slip_digest::ReadOnly::NO_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::All,
         names: true,
         rule_use: false,
@@ -118,6 +119,7 @@ fn map_shard(o: &Observer) -> Result<Shard, String> {
         read_only: slip_digest::ReadOnly::NO_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::None,
         names: false,
         rule_use: false,
@@ -704,6 +706,7 @@ fn s9_5_map_unit_passes_rule_use_through() {
                 slip_digest::ReadOnly::EVERY_FILE,
                 &[],
                 &[],
+                &[],
             )
         })
         .unwrap()
@@ -725,6 +728,7 @@ fn s9_5_map_unit_passes_rule_use_through() {
             read_only: slip_digest::ReadOnly::NO_FILE,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::None,
             names: false,
             rule_use: true,
@@ -798,6 +802,7 @@ fn wp172_map_unit_owned_non_input_buffer_without_decl_succeeds() {
                         read_only: slip_digest::ReadOnly::EVERY_FILE,
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::None,
                         names: false,
                         rule_use: false,

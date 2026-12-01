@@ -96,6 +96,7 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
         read_only: ReadOnly::files(ro_files),
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::None,
         names: false,
         rule_use: true,
@@ -112,6 +113,11 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// Pure function of `(unit, digest_out, rule, ownership)`: takes no stay set,
 /// policy, basis or other observer (`WP-175` decision 1).
 ///
+/// `digest_out` must be `slip_digest::digest`'s output for this same parse of `unit`:
+/// its `made` and `fixed` entries carry `DeclId`s of this unit's AST. Nothing checks
+/// this; `slip_digest::Output` carries no fingerprint of the parse it came from
+/// (review 222b N3).
+///
 /// # Errors
 ///
 /// Returns `Err` if `rule` is invalid, if the unit was not parsed with
@@ -121,7 +127,9 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// when a keyless unit is found by argument-dependent lookup whose recorded set does not
 /// say which classes it depends on (WP-217, `keyless.rs`), and `use_unplaced` when Kiln
 /// marks a declared-only member under `--from` odr-used, the S2 use scan found no use of
-/// it, and the unit has no main file to record the use in (WP-217, `defined.rs`).
+/// it, and the unit has no main file to record the use in (WP-217, `defined.rs`), and
+/// `ownership_unkeyed` when a `made` or `fixed` (`FixedAs::M`) entity carried by
+/// `digest_out` has no pre-image key (WP-222 FR1, `ownership.rs`).
 pub fn extract_facts_from_digest(
     unit: &Unit<'_>,
     digest_out: &slip_digest::Output,
@@ -148,7 +156,7 @@ pub fn extract_facts_from_digest(
     let mut file_cache = FileCache::new(ownership, subject_path);
 
     let mut own_rows =
-        ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache);
+        ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
     let defined::Collected {
         defined: def_rows,
         used: used_rows,

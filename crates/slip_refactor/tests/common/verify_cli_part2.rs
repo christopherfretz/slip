@@ -251,7 +251,14 @@ fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, Strin
         .collect();
     std::fs::write(work.join("cdb.json"), format!("[\n{}\n]\n", entries.join(",\n")))
         .map_err(|e| e.to_string())?;
-    let out = run(bin, work, &["parse", "--db", "cdb.json", "--store", "store", "-j", "1"])?;
+    let dep = pre.join("dep");
+    let dep_s = utf8(&dep)?;
+    let mut parse_args =
+        vec!["parse", "--db", "cdb.json", "--store", "store", "-j", "1", "--owned", pre_s];
+    if dep.is_dir() {
+        parse_args.extend(["--readonly", dep_s]);
+    }
+    let out = run(bin, work, &parse_args)?;
     if out.status.code() != Some(0) {
         return Ok(Outcome::Rejected(format!("slip parse: {}", out.stderr.trim())));
     }
@@ -266,9 +273,17 @@ fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, Strin
     for name in kept_names(bin, work, &plan, image, img.kept_keys)? {
         let _ = writeln!(declared, "kept {name}");
     }
+    let has_rule = declared.lines().any(|l| {
+        let t = l.trim();
+        t.starts_with("relocate ") || t.starts_with("rename ")
+    });
+    if has_rule && !declared.lines().any(|l| l.trim() == "enumerate") {
+        if !declared.is_empty() && !declared.ends_with('\n') {
+            declared.push('\n');
+        }
+        declared.push_str("enumerate\n");
+    }
     std::fs::write(work.join("declared.txt"), &declared).map_err(|e| e.to_string())?;
-    let dep = pre.join("dep");
-    let dep_s = utf8(&dep)?;
     let mut args = vec!["declare", "--plan", &plan, "--store", "store", "--from", "declared.txt"];
     args.extend(["--out", "d.decl", "--owned", pre_s]);
     if dep.is_dir() {

@@ -59,7 +59,7 @@ pub struct Image<'a> {
     /// (WP-220 SF4: the stayers must not come from the planner's own stay
     /// set alone). Each claims pre-image units ([`claims`], ledgered as
     /// fix-up until Kiln's designated-members query,
-    /// `docs/requests/kiln-workarounds.md` row 74), one `stayer @<key16>`
+    /// `docs/requests/kiln-workarounds.md` row 75), one `stayer @<key16>`
     /// line per unit no line names yet (WP-220 fix round 4, design 220r2
     /// §5). A target that binds no pre-image unit is `unbound no_unit
     /// <target>` in the signature, which only a pin naming it takes; the
@@ -421,7 +421,7 @@ fn units(bin: &Path, work: &Path, plan: &str, image: [&str; 4]) -> Result<Vec<Un
 /// `@<key16>` for a stayer key, the target for a policy `stay` line.
 pub type KeptLine = (String, String);
 
-/// The policy `stay` target `t`'s claims (ledger row 74, fix-up until Kiln's
+/// The policy `stay` target `t`'s claims (ledger row 75, fix-up until Kiln's
 /// designated-members query KQ2, WP-3872; design 220r2 §5): `found(t)`, the
 /// pre-image units whose display name is `t` (or is `t` before the parameter
 /// list, when `t` has none). Empty: the target binds nothing. With a
@@ -584,7 +584,14 @@ pub fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, S
         .collect();
     std::fs::write(work.join("cdb.json"), format!("[\n{}\n]\n", entries.join(",\n")))
         .map_err(|e| e.to_string())?;
-    let out = run(bin, work, &["parse", "--db", "cdb.json", "--store", "store", "-j", "1"])?;
+    let dep = pre.join("dep");
+    let dep_s = utf8(&dep)?;
+    let mut parse_args =
+        vec!["parse", "--db", "cdb.json", "--store", "store", "-j", "1", "--owned", pre_s];
+    if dep.is_dir() {
+        parse_args.extend(["--readonly", dep_s]);
+    }
+    let out = run(bin, work, &parse_args)?;
     if out.status.code() != Some(0) {
         return Err(format!("slip parse: {}", out.stderr.trim()));
     }
@@ -602,8 +609,15 @@ pub fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, S
     let pre_units = if img.stays.is_empty() { Vec::new() } else { units(bin, work, &plan, image)? };
     let (stayers, mut unbound) = stayer_lines(img.kept_keys, img.stays, &pre_units);
     lines.extend(stayers.into_iter().map(|(l, t)| (l, Some(t))));
-    let dep = pre.join("dep");
-    let dep_s = utf8(&dep)?;
+    // WP-223 Part 2: a rule's owned destination may already exist, so
+    // `declare` enumerates the existing entries (with `parse --owned`).
+    let has_rule = lines.iter().any(|(l, _)| {
+        let t = l.trim();
+        t.starts_with("relocate ") || t.starts_with("rename ")
+    });
+    if has_rule && !lines.iter().any(|(l, _)| l.trim() == "enumerate") {
+        lines.push(("enumerate".to_owned(), None));
+    }
     // `slip declare`, until it takes every line: a harness line it cannot
     // bind is dropped, as an `unbound` line of the signature; a refusal of
     // the user's line is the rejection.

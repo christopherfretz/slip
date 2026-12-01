@@ -1727,12 +1727,15 @@ as a `DECL` container to `--out`.
     `<file>` and renames it into place (first line `source <map run>
     files <files id> observers <n> lists <n>`, then one line per entry
     sorted by `(name, key)`: `whole`, `entity`, `local`, `given`,
-    `unlisted`, `members`, where `given` names an `existing` entry the
-    enumeration did not list itself and `members <key, 16 hex> <name>
-    <entries>` reports each space in a produced space's scope overridden by
-    an explicit `members` line, printing `0` entries when the space is not
-    moved, is `unlisted`, or is a moved overridden space whose members are
-    all produced or `unlisted` (or has no direct members)). `--existing-list`
+    `unlisted`, `members`, `opening`, where `given` names an `existing`
+    entry the enumeration did not list itself, `members <key, 16 hex>
+    <name> <entries>` reports each space in a produced space's scope
+    overridden by an explicit `members` line, printing `0` entries when
+    the space is not moved, is `unlisted`, or is a moved overridden space
+    whose members are all produced or `unlisted` (or has no direct
+    members), and `opening <key, 16 hex> <name> @ <file>` reports each
+    empty pre-existing owned namespace opening recorded in
+    `Declared.existing_openings` (WP-223)). `--existing-list`
     without `enumerate` is a usage error.
   - `--members-only` disables whole-namespace entries (W6: every target
     space is enumerated by its members). `--members-only` without
@@ -1824,6 +1827,7 @@ removed <n>
 kept <n>
 existing <n>           when either `existing` list is not empty (WP-144)
 existing_local <n>     when either `existing` list is not empty (WP-144)
+existing_openings <n>  when `existing_openings` is not empty (WP-223; written by `slip declare` only from `enumerate`)
 enumerated <whole> <keys> <local> from <lists> lists of <observers> observers, <skipped> without an ok map shard   with `enumerate` (WP-172)
 members <key, 16 hex> <name> <entries>   one per space in a produced space's scope overridden by an explicit `members` line (0 entries when not moved, `unlisted`, or a moved overridden space whose members are all produced or `unlisted`, or empty), sorted by `(name, key)` (WP-172)
 <word> <key, 16 hex> [<kind>] <name> pre|post   one per `changed`, `removed`, `kept`, `created` and `placed` line, in file order: the unit it bound and the images it was bound in (WP-220 fix round 2)

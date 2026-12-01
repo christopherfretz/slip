@@ -53,7 +53,7 @@ fn with_input<R: Send>(
 /// `all` under the same rules.
 fn snippet(source: &str, rules: &RuleTable) -> (Vec<Record>, Output) {
     let ((recs, out), errors) = with_input(&[("main.cpp", source)], "c++20", &[], |input| {
-        let recs = records(input, rules, slip_digest::ReadOnly::NO_FILE, &[], &[]);
+        let recs = records(input, rules, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]);
         let out = slip_digest::digest(
             input,
             &Options {
@@ -61,6 +61,7 @@ fn snippet(source: &str, rules: &RuleTable) -> (Vec<Record>, Output) {
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
@@ -268,7 +269,7 @@ fn wp144_record_local_and_files() {
     ];
     let ((recs, out), errors) = with_input(&files, "c++20", &[], |input| {
         let rules = RuleTable::empty();
-        let recs = records(input, &rules, slip_digest::ReadOnly::NO_FILE, &[], &[]);
+        let recs = records(input, &rules, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]);
         let out = slip_digest::digest(
             input,
             &Options {
@@ -276,6 +277,7 @@ fn wp144_record_local_and_files() {
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
@@ -362,7 +364,7 @@ fn wp144_record_local_no_buffer_and_empty_path_clears_files() {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
             let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
-            records(&input, &RuleTable::empty(), slip_digest::ReadOnly::NO_FILE, &[], &[])
+            records(&input, &RuleTable::empty(), slip_digest::ReadOnly::NO_FILE, &[], &[], &[])
         });
         (recs, p.errors)
     })
@@ -476,7 +478,7 @@ fn sweep_side(dir: &Path, side: Side, t: &mut Tally) {
     let name = format!("{} {side:?}", common::rel(dir));
     let Some((recs, out)) = sweep_side_with(dir, side, t, |input| {
         let empty = RuleTable::empty();
-        let recs = records(input, &empty, slip_digest::ReadOnly::EVERY_FILE, &[], &[]);
+        let recs = records(input, &empty, slip_digest::ReadOnly::EVERY_FILE, &[], &[], &[]);
         let out = slip_digest::digest(
             input,
             &Options {
@@ -484,6 +486,7 @@ fn sweep_side(dir: &Path, side: Side, t: &mut Tally) {
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,

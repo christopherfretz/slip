@@ -161,6 +161,7 @@ pub struct CaseResult {
     pub expected_state: String,
     pub edit_set: Option<EditSet>,
     pub fold_error: Option<String>,
+    pub fold_notes: Vec<String>,
     pub actual_post: BTreeMap<String, Vec<u8>>,
     pub expected_post: BTreeMap<String, Vec<u8>>,
     pub file_diffs: Vec<FileDiff>,
@@ -239,6 +240,7 @@ fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, S
                 expected_state: cfg.state,
                 edit_set: None,
                 fold_error: Some(e.to_string()),
+                fold_notes: Vec::new(),
                 actual_post: BTreeMap::new(),
                 expected_post: BTreeMap::new(),
                 file_diffs: Vec::new(),
@@ -529,6 +531,7 @@ fn run_pipeline(
                     expected_state: cfg.state.clone(),
                     edit_set: None,
                     fold_error: Some(e),
+                    fold_notes: Vec::new(),
                     actual_post: pre_files.clone(),
                     expected_post: expected_post.clone(),
                     file_diffs: Vec::new(),
@@ -545,15 +548,21 @@ fn run_pipeline(
                 let own_fact = OwnershipFact::from_bytes(pl).map_err(|e| e.to_string())?;
                 // N-B1 (WP-193 FR2): pins render by the name a `stay` names them by.
                 for e in own_fact.entities {
-                    entity_display
-                        .entry(e.key)
-                        .or_insert_with(|| policy_name(&e.name, &e.namespace_path));
+                    entity_display.entry(e.key).or_insert_with(|| {
+                        e.designator.as_ref().map_or_else(
+                            || policy_name(&e.name, &e.namespace_path),
+                            |d| slip_model::designator::qualify_display_with_designator(&e.name, d),
+                        )
+                    });
                 }
                 for e in own_fact.local {
                     let lk = local_unit_key(&e.key, &blob.file);
-                    entity_display
-                        .entry(lk)
-                        .or_insert_with(|| policy_name(&e.name, &e.namespace_path));
+                    entity_display.entry(lk).or_insert_with(|| {
+                        e.designator.as_ref().map_or_else(
+                            || policy_name(&e.name, &e.namespace_path),
+                            |d| slip_model::designator::qualify_display_with_designator(&e.name, d),
+                        )
+                    });
                 }
             }
         }
@@ -598,6 +607,7 @@ fn run_pipeline(
                 expected_state: cfg.state.clone(),
                 edit_set: None,
                 fold_error: Some(e.to_string()),
+                fold_notes: Vec::new(),
                 actual_post: pre_files.clone(),
                 expected_post: expected_post.clone(),
                 file_diffs: Vec::new(),
@@ -805,6 +815,7 @@ fn run_pipeline(
         expected_state: cfg.state.clone(),
         edit_set: Some(edit_set),
         fold_error: None,
+        fold_notes: fold_out.notes,
         actual_post,
         expected_post: expected_post.clone(),
         file_diffs,
