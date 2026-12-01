@@ -846,7 +846,9 @@ fn build_stream(
         }
     }
     let has_cmdline = defs.iter().any(|d| d.cmdline)
-        || events.iter().any(|e| matches!(e.kind, PpEventKind::Undef { cmdline: true, .. }));
+        || events
+            .iter()
+            .any(|e| matches!(e.kind, PpEventKind::Undef { cmdline: true, ended: Some(_), .. }));
     PpStream {
         events,
         reads,

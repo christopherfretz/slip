@@ -13,7 +13,7 @@
 //! Fail closed, toward refusal:
 //! - an instance the record does not describe is opaque;
 //! - an `Embedded` row names no file, so when the unit has one, every owned
-//!   file gets an opaque reading too (ledger row 44, until Kiln gives the row
+//!   file gets an opaque reading too (ledger row 47, until Kiln gives the row
 //!   its `FileId`);
 //! - an owned input with no instance at all gets one opaque reading, unless the
 //!   record says it was only probed (a `__has_include` or `__has_embed` query

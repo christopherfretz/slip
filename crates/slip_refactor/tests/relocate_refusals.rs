@@ -5197,7 +5197,7 @@ fn k2_a_skipped_header_or_a_moved_name_refuses() {
 
 /// 194 re-check f, P1-1 (probes q2f, q2g): an owned header some unit `#embed`s
 /// is a reading no edit is safe for (the data would change). Kiln's `Embedded`
-/// row names no file (ledger row 44), so the unit's every owned file reads
+/// row names no file (ledger row 47), so the unit's every owned file reads
 /// opaque: `include_split`, cause `kiln/per-inclusion-reading`.
 #[test]
 fn k2_an_embedded_owned_header_refuses() {
@@ -5239,7 +5239,7 @@ fn k2_begin_end_headers_fail_closed() {
 /// 194 re-check f, mutant R2: an opening written by a macro defined in a file
 /// read twice. The guard has no block in `m.h` (no opening is written there).
 /// Until package K3 the all-movers root renamed through the macro body's vote
-/// (WP-175 FR9); from K3 (I-b, ledger row 46) no macro body token is edited
+/// (WP-175 FR9); from K3 (I-b, ledger row 49) no macro body token is edited
 /// until Kiln records its uses: all-movers and mixed both refuse `macro_body`
 /// at the invocation, and the pinned run keeps every file.
 #[test]

@@ -709,7 +709,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 }
             }
             // Tier 2 (macro definition body): check owned vs read-only (`09` §9.3 rows 1 & 2).
-            // WP-193 K3 (I-b, design revisit §4; ledger row 46): an opening that needs
+            // WP-193 K3 (I-b, design revisit §4; ledger row 49): an opening that needs
             // rename takes the read-only path even when the body is owned. Renaming the
             // body token edits every use of it, and no record lists those uses yet
             // (`TWICE(M)`, a stringized copy): cause `kiln/token-uses`, until 193-G2 on

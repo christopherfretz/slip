@@ -14,7 +14,7 @@
 //!   [`PpRecord::group`]: from the end of the directive's line to the `#` of
 //!   the next directive of its conditional (to the end of the inclusion when
 //!   unterminated). Chaining conditionals is the interim; the removal is
-//!   Kiln WP-3840's skipped extents ([`SKIPPED_EXTENTS`], ledger row 45 of
+//!   Kiln WP-3840's skipped extents ([`SKIPPED_EXTENTS`], ledger row 48 of
 //!   `docs/requests/kiln-workarounds.md`).
 //! - An instance is **opaque** when the record does not say how it was read:
 //!   an import, an `#embed`, or any record with a gap (no record at all, a
@@ -24,7 +24,7 @@
 //! - An `Embedded` row names no file (its resource is a path string, and
 //!   comparing paths is not ours to do): such a reading is
 //!   [`Readings::unattributed`], and the caller treats every file it cares
-//!   about as having an opaque reading (ledger row 44), until Kiln gives the
+//!   about as having an opaque reading (ledger row 47), until Kiln gives the
 //!   row its `FileId`.
 
 use std::collections::{BTreeMap, HashMap};
@@ -218,7 +218,7 @@ impl<'u> Readings<'u> {
 
     /// The readings whose row names no file (an `Embedded` row, whose
     /// resource is a path string only): the caller counts an opaque reading
-    /// of every file it cares about (ledger row 44).
+    /// of every file it cares about (ledger row 47).
     pub fn unattributed(&self) -> &[InstanceKind] {
         &self.unattributed
     }

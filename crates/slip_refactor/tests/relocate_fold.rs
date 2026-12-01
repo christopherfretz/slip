@@ -12,9 +12,9 @@ use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
-    BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_USED_DECLARED_ONLY, FactBlob, LocalResident, MembersFact, MigrateRule, OwnershipFact,
-    Policy, StayReason, UsedDeclaredOnlyFact, local_unit_key,
+    BlockDisposition, BlockRefusalKind, DefinedFact, FACT_KIND_DEFINED, FACT_KIND_MEMBERS,
+    FACT_KIND_OWNERSHIP, FACT_KIND_USED_DECLARED_ONLY, FactBlob, LocalResident, MembersFact,
+    MigrateRule, OwnershipFact, Policy, StayReason, UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
@@ -1609,6 +1609,11 @@ fn fold_wp217_fr2_extern_template_variants_stay() {
 ///   user-provided, so clang emits them with every use, governed or not.
 /// - `inherited_constructor`: an inheriting constructor is implicit (clang defines
 ///   `acme::TM<int>::B(int)` in the user's object).
+///
+/// WP-217-I: `member_template`, `excluded`, `defaulted` and `inherited_constructor`,
+/// under a class-level `extern template` with no definition in the plan, now keep `TM`
+/// through the class arm's documented over-pin (ledger row 43); the extract still
+/// records every member function `defined`, which is what this test pins.
 #[test]
 fn fold_wp217_fr2_extern_template_emitted_here_moves() {
     let et = "extern template struct TM<int>;";
@@ -1662,17 +1667,34 @@ fn fold_wp217_fr2_extern_template_emitted_here_moves() {
     ] {
         let h = format!("struct Z {{ Z(); ~Z(); }};\nnamespace legacy {{\n{body}\n}}\n");
         let u = format!("#include \"h.h\"\nZ::Z() {{}}\nZ::~Z() {{}}\n{pre}{use_}\n");
+        let files = [("h.h", h.as_str()), ("u.cpp", u.as_str())];
+        // WP-217-I: under a class-level `extern template struct TM<int>;` with no
+        // explicit instantiation definition in the plan, the class arm records
+        // `TM<int>` itself as a virtual declared-only member of `TM` (its vtable group;
+        // ledger row 43), which these non-dynamic classes do not have: the documented
+        // over-pin keeps `TM`. Kiln's `vtable_emission` (WP-3867) answers
+        // `NoSymbol(NotDynamic)` and these flip back to moving. The function arm's
+        // answer, which this test is about, is read from the extract: the class is the
+        // only declared-only member, so every member function is recorded `defined`.
+        let overpinned = body.contains(et) && pre.is_empty();
+        let f = try_extract(&format!("wp217_fr2_mx_{tag}"), &files, "u.cpp").expect(tag);
+        assert_eq!(declared_only_members(&f), usize::from(overpinned), "{tag}");
         assert_eq!(
-            stay_of(
-                &format!("wp217_fr2_m_{tag}"),
-                &[("h.h", &h), ("u.cpp", &u)],
-                &[("u.cpp", &[])],
-                "legacy::TM"
-            ),
-            None,
+            stay_of(&format!("wp217_fr2_m_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM"),
+            overpinned.then(|| vec![StayReason::S2DeclaredOnly]),
             "{tag}"
         );
     }
+}
+
+/// The number of declared-only members (`DefinedFact::declared_only_members`) an
+/// extract records, over all its blobs, each `is_virtual` when it is a class (WP-217-I).
+fn declared_only_members(f: &ObserverFacts) -> usize {
+    f.blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_DEFINED))
+        .map(|payload| DefinedFact::from_bytes(payload).unwrap().declared_only_members.len())
+        .sum()
 }
 
 /// Re-check b's SF-1 (`zz217b_q1_no_main_file`): with no main file that is a file path
@@ -1745,6 +1767,587 @@ fn fold_wp217_fr2_throw_use_in_header_blob() {
             m_stays(&format!("wp217_fr2_throw_{tag}_fold"), &files, &[("u.cpp", &[])]),
             "{tag}"
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WP-217-I (design revisit 217r §3, §5; re-check c of fix round 2): WA-2 closed by an
+// over-pin, WA-4 refused, WA-3 and W-5 open (ledger row 43, Kiln WP-3867).
+
+/// A `Z` with every special member user-provided, and its definitions (re-check c's
+/// probe prelude): a member of type `Z` makes a defaulted special member non-trivial.
+const FR3_Z: &str = "struct Z { Z(); Z(const Z&); Z(Z&&); Z& operator=(const Z&); \
+                     Z& operator=(Z&&); ~Z(); };\n";
+const FR3_ZD: &str = "Z::Z(){} Z::Z(const Z&){} Z::Z(Z&&){} Z& Z::operator=(const Z&)\
+                      {return *this;} Z& Z::operator=(Z&&){return *this;} Z::~Z(){}\n";
+
+/// Re-check c's three WA-2 shapes: `(tag, header, user)`, each a dynamic class
+/// template under `extern template struct TM<int>;` whose vtable only the library with
+/// the explicit instantiation definition emits.
+fn fr3_vtable_shapes() -> [(&'static str, String, String); 3] {
+    let et = "extern template struct TM<int>;";
+    [
+        (
+            "vdtor_default_nontrivial",
+            format!(
+                "{FR3_Z}namespace legacy {{ template <class T> struct TM {{ Z z; \
+                 virtual ~TM() = default; }}; {et} }}\n"
+            ),
+            format!(
+                "#include \"h.h\"\n{FR3_ZD}int f() {{ legacy::TM<int> x; legacy::TM<int> *p = \
+                 new legacy::TM<int>; delete p; (void)x; return 0; }}\n"
+            ),
+        ),
+        (
+            "vdtor_default_trivial",
+            format!(
+                "{FR3_Z}namespace legacy {{ template <class T> struct TM {{ \
+                 virtual ~TM() = default; }}; {et} }}\n"
+            ),
+            format!(
+                "#include \"h.h\"\n{FR3_ZD}int f() {{ legacy::TM<int> x; (void)x; return 0; }}\n"
+            ),
+        ),
+        (
+            "implicit_virtual_dtor",
+            format!(
+                "{FR3_Z}struct VB {{ virtual ~VB(); }};\nnamespace legacy {{ template <class T> \
+                 struct TM : VB {{ int i = 0; }}; {et} }}\n"
+            ),
+            format!(
+                "#include \"h.h\"\n{FR3_ZD}VB::~VB() {{}}\nint f() {{ legacy::TM<int> x; \
+                 return x.i; }}\n"
+            ),
+        ),
+    ]
+}
+
+/// Re-check c's WA-2: a class template's vtable under an explicit instantiation
+/// declaration is emitted only by the explicit instantiation definition, so a
+/// translation unit that constructs `legacy::TM<int>` references `vtable for
+/// legacy::TM<int>`, and with the library not rebuilt `TM` must stay (S2). Before
+/// WP-217-I no record asked about a class's own symbols; every member function here is
+/// defaulted on its first declaration (or implicit), emitted with every use, so `TM`
+/// moved. The class arm records `TM<int>`, whose own kind (Kiln's `Ast::spec_info`) is
+/// an explicit instantiation declaration, as a virtual declared-only member of `TM`.
+///
+/// Clang proof (re-check c, `.build/review-217/c/clang/` `vdtor2`, `vdtor3`, `implvd`;
+/// clang++-19 `-O0`, library `template struct legacy::TM<int>;` built against the old
+/// header and not rebuilt): the pre-image links, the post-image's object has
+/// `U vtable for acme::TM<int>` and the link fails. Kills the mutant "class arm
+/// removed".
+#[test]
+fn fold_wp217_fr3_extern_template_vtable_stays() {
+    for (tag, h, u) in fr3_vtable_shapes() {
+        let files = [("h.h", h.as_str()), ("u.cpp", u.as_str())];
+        assert_eq!(
+            stay_of(&format!("wp217_fr3_vt_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM"),
+            Some(vec![StayReason::S2DeclaredOnly]),
+            "{tag}"
+        );
+    }
+}
+
+/// WA-2's shapes with the explicit instantiation definition in a translation unit of
+/// the plan (`lib.cpp`, `template struct legacy::TM<int>;`): it emits the vtable group,
+/// the class arm records `TM<int>` as defined there, and the union cancels `u.cpp`'s
+/// declared-only record, so `TM` moves. Kills the mutant "the definition's `defined`
+/// record removed".
+#[test]
+fn fold_wp217_fr3_extern_template_vtable_defined_in_plan_moves() {
+    let l = "#include \"h.h\"\ntemplate struct legacy::TM<int>;\n";
+    for (tag, h, u) in fr3_vtable_shapes() {
+        let files = [("h.h", h.as_str()), ("u.cpp", u.as_str()), ("lib.cpp", l)];
+        assert_eq!(
+            stay_of(
+                &format!("wp217_fr3_vtp_{tag}"),
+                &files,
+                &[("u.cpp", &[]), ("lib.cpp", &[])],
+                "legacy::TM"
+            ),
+            None,
+            "{tag}"
+        );
+    }
+}
+
+/// The implementer's variants of WA-2's class (a class's own symbols, which only the
+/// translation unit with the explicit instantiation definition emits), each with
+/// `lib.cpp` holding that definition: `TM` stays when only `u.cpp` is in the plan, and
+/// moves when `lib.cpp` is too. Clang proof (`.build/impl-217i/clang/var/`, clang++-19
+/// `-O0`, library built against the old header and not rebuilt): the pre-image links,
+/// the post-image fails with an undefined reference to `vtable for acme::TM<int>::N`
+/// (`member_class`: `extern template struct TM<int>::N;`, read through Kiln's
+/// `Ast::member_spec_info`), `vtable for acme::TM<int>::N<int>` (`member_class_template`),
+/// `vtable for acme::TM<int>` (`after_implicit`: the declaration after an implicit
+/// instantiation in the same translation unit; `in_main_file`: the declaration in
+/// `u.cpp`), `vtable for acme::TM<int*>` (`partial_specialization`), and `typeinfo for
+/// acme::TM<int>` (`typeid_only`: no object built, RTTI is still the class's symbol).
+/// The two shapes that move with `u.cpp` alone (`.build/impl-217i/clang/var/eidthendef`,
+/// `explspec`: the post-image object defines the vtable `V` and links without the
+/// library): an explicit instantiation definition after the declaration in the same
+/// translation unit, and an explicit specialization (its own unit, not an
+/// instantiation).
+#[test]
+fn fold_wp217_fr3_extern_template_vtable_variants() {
+    let tmv = "template <class T> struct TM { virtual ~TM() = default; };";
+    for (tag, h, u, l, stays_alone) in [
+        (
+            "member_class",
+            "template <class T> struct TM { struct N { virtual ~N() = default; }; };\n\
+             extern template struct TM<int>::N;"
+                .to_owned(),
+            "int f() { legacy::TM<int>::N n; (void)n; return 0; }",
+            "template struct legacy::TM<int>;",
+            true,
+        ),
+        (
+            "member_class_template",
+            "template <class T> struct TM { template <class U> struct N { virtual ~N() = \
+             default; }; };\nextern template struct TM<int>::N<int>;"
+                .to_owned(),
+            "int f() { legacy::TM<int>::N<int> n; (void)n; return 0; }",
+            "template struct legacy::TM<int>::N<int>;",
+            true,
+        ),
+        (
+            "after_implicit",
+            tmv.to_owned(),
+            "int g() { legacy::TM<int> x; (void)x; return 0; }\n\
+             extern template struct legacy::TM<int>;\n\
+             int f() { legacy::TM<int> y; (void)y; return g(); }",
+            "template struct legacy::TM<int>;",
+            true,
+        ),
+        (
+            "in_main_file",
+            tmv.to_owned(),
+            "extern template struct legacy::TM<int>;\n\
+             int f() { legacy::TM<int> x; (void)x; return 0; }",
+            "template struct legacy::TM<int>;",
+            true,
+        ),
+        (
+            "partial_specialization",
+            "template <class T> struct TM;\n\
+             template <class T> struct TM<T *> { virtual ~TM() = default; };\n\
+             extern template struct TM<int *>;"
+                .to_owned(),
+            "int f() { legacy::TM<int *> x; (void)x; return 0; }",
+            "template struct legacy::TM<int *>;",
+            true,
+        ),
+        (
+            "typeid_only",
+            format!("{tmv}\nextern template struct TM<int>;"),
+            "int f() { return typeid(legacy::TM<int>).name()[0] == 0; }",
+            "template struct legacy::TM<int>;",
+            true,
+        ),
+        (
+            "definition_after_declaration",
+            format!("{tmv}\nextern template struct TM<int>;"),
+            "template struct legacy::TM<int>;\nint f() { legacy::TM<int> x; (void)x; return 0; }",
+            "",
+            false,
+        ),
+        (
+            "explicit_specialization",
+            "template <class T> struct TM {};\n\
+             template <> struct TM<int> { virtual ~TM() = default; };"
+                .to_owned(),
+            "int f() { legacy::TM<int> x; (void)x; return 0; }",
+            "",
+            false,
+        ),
+    ] {
+        let h = format!(
+            "namespace std {{ class type_info {{ public: const char *name() const noexcept; }}; }}\n\
+             namespace legacy {{\n{h}\n}}\n"
+        );
+        let u = format!("#include \"h.h\"\n{u}\n");
+        let l = format!("#include \"h.h\"\n{l}\n");
+        let files = [("h.h", h.as_str()), ("u.cpp", u.as_str()), ("lib.cpp", l.as_str())];
+        assert_eq!(
+            stay_of(&format!("wp217_fr3_vv_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM"),
+            stays_alone.then(|| vec![StayReason::S2DeclaredOnly]),
+            "{tag}: u.cpp alone"
+        );
+        assert_eq!(
+            stay_of(
+                &format!("wp217_fr3_vvl_{tag}"),
+                &files,
+                &[("u.cpp", &[]), ("lib.cpp", &[])],
+                "legacy::TM"
+            ),
+            None,
+            "{tag}: with lib.cpp"
+        );
+    }
+}
+
+/// The documented over-pin of WP-217-I (ledger row 43): the class arm reads only the
+/// class's own explicit instantiation kind, not whether it is dynamic, so a class
+/// template with no vtable under `extern template` stays too, used or not. When Kiln's
+/// `vtable_emission` lands (WP-3867), `P<int>` answers `NoSymbol(NotDynamic)` and this
+/// assertion flips: `P` moves.
+#[test]
+fn fold_wp217_fr3_extern_template_nondynamic_overpin() {
+    let h = "namespace legacy { template <class T> struct P { int i; };\n\
+             extern template struct P<int>; }\n";
+    let u = "#include \"h.h\"\nint f() { return 0; }\n";
+    assert_eq!(
+        stay_of("wp217_fr3_overpin", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::P"),
+        Some(vec![StayReason::S2DeclaredOnly])
+    );
+}
+
+/// Re-check c's WA-3 (open): a pure virtual destructor always needs a definition, and a
+/// pure function needs one when it is called qualified. With that body in a library
+/// the plan does not rebuild, `legacy::B` must stay; today the pure arm of
+/// `is_func_defined_here` counts a pure function as defined and `B` moves. Clang proof
+/// (re-check c `purebody`, `purecall`): the post-image has `U acme::B::~B()`, resp.
+/// `U acme::B::f()`, and the link fails. Closing it needs Kiln's `fn_emission`
+/// (`Elsewhere(PureNoBody)`) and KR20's `USED` contract for pure functions.
+#[test]
+#[ignore = "WA-3 open: ledger row 43; needs Kiln WP-3867 (fn_emission) and KR20's USED contract"]
+fn fold_wp217_fr3_pure_body_elsewhere_stays() {
+    for (tag, h, u) in [
+        (
+            "pure_dtor",
+            "namespace legacy { struct B { virtual ~B() = 0; }; }\n",
+            "#include \"h.h\"\nstruct D : legacy::B {};\nint f() { D d; (void)d; return 0; }\n",
+        ),
+        (
+            "pure_qualified_call",
+            "namespace legacy { struct B { virtual int f() = 0; }; }\n",
+            "#include \"h.h\"\nstruct D : legacy::B { int f() override { return B::f() + 1; } };\n\
+             int g() { D d; return d.f(); }\n",
+        ),
+    ] {
+        assert_eq!(
+            stay_of(
+                &format!("wp217_fr3_pure_{tag}"),
+                &[("h.h", h), ("u.cpp", u)],
+                &[("u.cpp", &[])],
+                "legacy::B"
+            ),
+            Some(vec![StayReason::S2DeclaredOnly]),
+            "{tag}"
+        );
+    }
+}
+
+/// The guard against "every interface stays" for WA-3's eventual fix: a pure function
+/// with no body anywhere, called only virtually (`b->f()` on a derived object), needs
+/// no definition, and a pure destructor whose body is in a second translation unit of
+/// the plan is provided by it; in both `legacy::B` moves.
+#[test]
+fn fold_wp217_fr3_unused_pure_interface_moves() {
+    let fh = "namespace legacy { struct B { virtual int f() = 0; }; }\n";
+    let fu = "#include \"h.h\"\nstruct D : legacy::B { int f() override { return 1; } };\n\
+              int g() { D d; legacy::B *b = &d; return b->f(); }\n";
+    assert_eq!(
+        stay_of(
+            "wp217_fr3_pure_unused",
+            &[("h.h", fh), ("u.cpp", fu)],
+            &[("u.cpp", &[])],
+            "legacy::B"
+        ),
+        None
+    );
+    let dh = "namespace legacy { struct B { virtual ~B() = 0; }; }\n";
+    let du = "#include \"h.h\"\nstruct D : legacy::B {};\nint f() { D d; (void)d; return 0; }\n";
+    let dl = "#include \"h.h\"\nlegacy::B::~B() {}\n";
+    assert_eq!(
+        stay_of(
+            "wp217_fr3_pure_dtor_in_plan",
+            &[("h.h", dh), ("u.cpp", du), ("lib.cpp", dl)],
+            &[("u.cpp", &[]), ("lib.cpp", &[])],
+            "legacy::B"
+        ),
+        None
+    );
+}
+
+/// Re-check c's WA-4: a GNU inline function's definition is not externally visible in
+/// C++, so clang does not emit it and a call needs the symbol from a library
+/// (`gnuinl`: `U acme::gi()`, the link fails). Until Kiln's `fn_emission` answers
+/// `Elsewhere(GnuInline)` the extract refuses, naming the function. The implementer's
+/// variants (`.build/impl-217i/clang/var/`, each `U` and a failed link after the move):
+/// the attribute on a non-defining redeclaration only (`gnuredecl`), and on a member
+/// function (`gnumember`). Kills the mutant "refusal removed".
+///
+/// Re-check d's MF-1 (class: a check that reads only one redeclaration): the attribute
+/// on a later defining redeclaration only (`later_definition`; the reviewer's `glater`,
+/// `U acme::gi()`, the link fails). Fix round 1's variants, each with the attribute
+/// absent from the first declaration and each `U` and a failed link after the move
+/// (`.build/impl-217i-fr1/clang/`): a third redeclaration (`third`), a middle
+/// non-defining redeclaration before a plain definition (`middle`), the definition in
+/// another header (`otherhdr`), and an out-of-class member definition (`member`). Kills
+/// the mutant "check `Ast::first` only" (M7).
+#[test]
+fn fold_wp217_fr3_gnu_inline_refuses() {
+    for (tag, h, u, name) in [
+        (
+            "wa4",
+            "namespace legacy { extern inline __attribute__((gnu_inline)) int gi() { return 1; } }\n",
+            "#include \"h.h\"\nint f() { return legacy::gi(); }\n",
+            "legacy::gi",
+        ),
+        (
+            "redeclaration",
+            "namespace legacy { extern __attribute__((gnu_inline)) inline int gi();\n\
+             inline int gi() { return 1; } }\n",
+            "#include \"h.h\"\nint f() { return legacy::gi(); }\n",
+            "legacy::gi",
+        ),
+        (
+            "member",
+            "namespace legacy { struct S { __attribute__((gnu_inline)) inline int f() \
+             { return 1; } }; }\n",
+            "#include \"h.h\"\nint g() { legacy::S s; return s.f(); }\n",
+            "legacy::S::f",
+        ),
+        (
+            "later_definition",
+            "namespace legacy { int gi(); extern inline __attribute__((gnu_inline)) int gi() \
+             { return 1; } }\n",
+            "#include \"h.h\"\nint f() { return legacy::gi(); }\n",
+            "legacy::gi",
+        ),
+        (
+            "third",
+            "namespace legacy { int gi(); int gi();\n\
+             extern inline __attribute__((gnu_inline)) int gi() { return 1; } }\n",
+            "#include \"h.h\"\nint f() { return legacy::gi(); }\n",
+            "legacy::gi",
+        ),
+        (
+            "middle",
+            "namespace legacy { int gi(); extern __attribute__((gnu_inline)) inline int gi();\n\
+             inline int gi() { return 1; } }\n",
+            "#include \"h.h\"\nint f() { return legacy::gi(); }\n",
+            "legacy::gi",
+        ),
+        (
+            "member",
+            "namespace legacy { struct S { int f(); };\n\
+             __attribute__((gnu_inline)) inline int S::f() { return 1; } }\n",
+            "#include \"h.h\"\nint g() { legacy::S s; return s.f(); }\n",
+            "legacy::S::f",
+        ),
+    ] {
+        let r = try_extract(&format!("wp217_fr3_gnu_{tag}"), &[("h.h", h), ("u.cpp", u)], "u.cpp");
+        let e = r.err().unwrap_or_else(|| panic!("{tag}: the extract must refuse"));
+        assert!(e.starts_with("unit_unknown: kiln/emission: gnu_inline: "), "{tag}: {e}");
+        assert!(e.contains(name), "{tag}: {e}");
+    }
+    // The definition in another header than the first declaration.
+    let r = try_extract(
+        "wp217_fr3_gnu_otherhdr",
+        &[
+            ("h.h", "#pragma once\nnamespace legacy { int gi(); }\n"),
+            (
+                "h2.h",
+                "#pragma once\n#include \"h.h\"\nnamespace legacy { extern inline \
+                 __attribute__((gnu_inline)) int gi() { return 1; } }\n",
+            ),
+            ("u.cpp", "#include \"h2.h\"\nint f() { return legacy::gi(); }\n"),
+        ],
+        "u.cpp",
+    );
+    let e = r.err().unwrap_or_else(|| panic!("otherhdr: the extract must refuse"));
+    assert!(e.starts_with("unit_unknown: kiln/emission: gnu_inline: legacy::gi"), "otherhdr: {e}");
+}
+
+/// WP-217-I: a class under an explicit instantiation declaration whose key Slip cannot
+/// compute (a keyless class template: a lambda in its requires-clause) cannot be
+/// recorded as declared only, so the extract refuses (`class_key`) rather than drop the
+/// record. Its explicit instantiation definition records nothing and does not refuse
+/// (a dropped `defined` record can only hold more; `relocate_render`'s
+/// `render_fr10_keyless_pass_3b` covers it end to end).
+#[test]
+fn fold_wp217_fr3_keyless_class_declaration_refuses() {
+    let kc = "template <class T> requires ([] { return true; }()) struct C { \
+              virtual ~C() = default; };\n";
+    let u = "#include \"h.h\"\nint f() { legacy::C<int> x; (void)x; return 0; }\n";
+    let h = format!("namespace legacy {{\n{kc}extern template struct C<int>;\n}}\n");
+    let r = try_extract("wp217_fr3_keyless_eid", &[("h.h", &h), ("u.cpp", u)], "u.cpp");
+    let e = r.expect_err("the extract must refuse");
+    assert!(e.starts_with("unit_unknown: class_key: legacy::C<int>"), "{e}");
+    let h = format!("namespace legacy {{\n{kc}template struct C<int>;\n}}\n");
+    try_extract("wp217_fr3_keyless_eidef", &[("h.h", &h), ("u.cpp", u)], "u.cpp")
+        .expect("a definition records nothing and does not refuse");
+}
+
+/// W-5 (design revisit 217r §1.4), with the explicit instantiation declaration of the
+/// member alone: `a.cpp` uses `TM<int>::h()` as an implicit instantiation and defines
+/// it (`linkonce_odr`), `b.cpp` sees `extern template int TM<int>::h();` and only
+/// references it, and the explicit instantiation definition is in a library the plan
+/// does not rebuild. `a.o` and `b.o` go into different binaries, so `a`'s copy does
+/// not provide `b`'s symbol, and `TM` must stay; today `a.cpp`'s `defined` record
+/// cancels `b.cpp`'s and `TM` moves. With the definition in the plan (`lib.cpp`), `TM`
+/// moves.
+///
+/// Clang proof (`.build/impl-217i/clang/w5/run.sh`, clang++-19 `-O0`, with the
+/// class-level `extern template struct TM<int>;`; the member-level declaration is
+/// `var/w5m`): binary A (`a.o` alone) links before and after; binary B (`b.o` with the
+/// old library) links before, and after the move fails with an undefined reference to
+/// `acme::TM<int>::h()`; with the library rebuilt, B links. The class-level shape is
+/// held today by the class arm's over-pin
+/// (`fold_wp217_fr3_implicit_instantiation_class_level_overpinned`).
+#[test]
+#[ignore = "W-5 open: ledger row 43; needs Kiln WP-3867 (fn_emission's OnUse(ImplicitInstantiation), N1)"]
+fn fold_wp217_fr3_implicit_instantiation_does_not_provide() {
+    let h = "namespace legacy { template <class T> struct TM { int h() { return 1; } }; }\n";
+    let a = "#include \"h.h\"\nint fa() { legacy::TM<int> x; return x.h(); }\n";
+    let b = "#include \"h.h\"\nnamespace legacy { extern template int TM<int>::h(); }\n\
+             int fb() { legacy::TM<int> x; return x.h(); }\n";
+    let l = "#include \"h.h\"\ntemplate int legacy::TM<int>::h();\n";
+    let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b), ("lib.cpp", l)];
+    assert_eq!(
+        stay_of("wp217_fr3_w5", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM"),
+        Some(vec![StayReason::S2DeclaredOnly])
+    );
+    assert_eq!(
+        stay_of(
+            "wp217_fr3_w5_in_plan",
+            &files,
+            &[("a.cpp", &[]), ("b.cpp", &[]), ("lib.cpp", &[])],
+            "legacy::TM"
+        ),
+        None
+    );
+}
+
+/// W-5 with the class-level `extern template struct TM<int>;` in `b.cpp` (the shape of
+/// the design and of the clang proof `.build/impl-217i/clang/w5/`): `TM` stays today,
+/// held by the class arm's record of `TM<int>` in `b.cpp`, which `a.cpp`'s implicit
+/// instantiation does not cancel. The answer is right, and stays right under Kiln's
+/// query (`b.cpp`'s `h` is `Elsewhere`, `a.cpp`'s `OnUse(ImplicitInstantiation)`
+/// cancels nothing). With the definition in the plan, `TM` moves.
+#[test]
+fn fold_wp217_fr3_implicit_instantiation_class_level_overpinned() {
+    let h = "namespace legacy { template <class T> struct TM { int h() { return 1; } }; }\n";
+    let a = "#include \"h.h\"\nint fa() { legacy::TM<int> x; return x.h(); }\n";
+    let b = "#include \"h.h\"\nnamespace legacy { extern template struct TM<int>; }\n\
+             int fb() { legacy::TM<int> x; return x.h(); }\n";
+    let l = "#include \"h.h\"\ntemplate struct legacy::TM<int>;\n";
+    let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b), ("lib.cpp", l)];
+    assert_eq!(
+        stay_of("wp217_fr3_w5c", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM"),
+        Some(vec![StayReason::S2DeclaredOnly])
+    );
+    assert_eq!(
+        stay_of(
+            "wp217_fr3_w5c_in_plan",
+            &files,
+            &[("a.cpp", &[]), ("b.cpp", &[]), ("lib.cpp", &[])],
+            "legacy::TM"
+        ),
+        None
+    );
+}
+
+/// G-1 (re-check d of WP-217-I; pre-existing on `main`; class: a moving unit named in
+/// the mangled name of a symbol defined outside the plan). S2's kind 2 never ties a
+/// moving unit to the symbols whose mangled names mention it, so `legacy::X` moves
+/// while a symbol defined in a library the plan does not rebuild still names
+/// `legacy::X`. Clang (clang++-19 `-O0`, only `X` renamed; `.build/review-217/d/clang/`)
+/// gives a post-image `U` naming `acme::X` and a failed link for each shape:
+/// - inside `--from`: `legacy::g(X)` declared only, which stays (S2) while `X` moves
+///   (`out/g1split`: `U legacy::g(acme::X)`), and a static member of a staying class
+///   (`U acme::K::take(acme::X)`);
+/// - outside `--from`: `void g(legacy::X)` (`U g(acme::X)`), `extern template struct
+///   other::V<legacy::X>`, `struct O { static int take(const legacy::X &); }`
+///   (`U O::take(acme::X const&)`), and `extern template struct W<legacy::X>` with a
+///   static data member (`U W<acme::X>::n`).
+///
+/// Each asserts `legacy::X` stays. Fails open until Kiln's `Ast::symbol_mentions(d)`
+/// and WP-3867 (ledger row 44); `fold_g1_unmangled_mentions_move` pins the shapes that
+/// move correctly today.
+#[test]
+#[ignore = "G-1: needs Kiln symbol_mentions, ledger row 44"]
+fn fold_g1_signature_mentions_stay() {
+    let shapes: [(&str, &str, &str); 6] = [
+        (
+            "in_from_declared_only",
+            "namespace legacy { struct X { int v; }; int g(X); }\n",
+            "#include \"h.h\"\nint f() { return legacy::g(legacy::X{1}); }\n",
+        ),
+        (
+            "in_from_static_member",
+            "namespace legacy { struct X { int v; }; struct K { static int take(X); }; }\n",
+            "#include \"h.h\"\nint f() { return legacy::K::take(legacy::X{1}); }\n",
+        ),
+        (
+            "global_fn",
+            "namespace legacy { struct X { int v; }; }\nvoid g(legacy::X);\n",
+            "#include \"h.h\"\nint f() { g(legacy::X{1}); return 0; }\n",
+        ),
+        (
+            "other_extern_template",
+            "namespace legacy { struct X { int v; }; }\nnamespace other { template <class T> \
+             struct V { int h() { return 1; } }; extern template struct V<legacy::X>; }\n",
+            "#include \"h.h\"\nint f() { other::V<legacy::X> v; return v.h(); }\n",
+        ),
+        (
+            "member_of_other_class",
+            "namespace legacy { struct X { int v; }; }\n\
+             struct O { static int take(const legacy::X &); };\n",
+            "#include \"h.h\"\nint f() { return O::take(legacy::X{1}); }\n",
+        ),
+        (
+            "extern_template_static_data",
+            "namespace legacy { struct X { int v; }; }\n\
+             template <class T> struct W { static int n; };\nextern template struct W<legacy::X>;\n",
+            "#include \"h.h\"\nint f() { return W<legacy::X>::n; }\n",
+        ),
+    ];
+    let mut moved = Vec::new();
+    for (tag, h, u) in shapes {
+        let s = stay_of(
+            &format!("g1_mentions_{tag}"),
+            &[("h.h", h), ("u.cpp", u)],
+            &[("u.cpp", &[])],
+            "legacy::X",
+        );
+        if s.is_none() {
+            moved.push(tag);
+        }
+    }
+    assert!(
+        moved.is_empty(),
+        "legacy::X moves though a symbol outside the plan names it: {moved:?}"
+    );
+}
+
+/// G-1's boundary (re-check d of WP-217-I): a mention that is not in any mangled name
+/// does not hold the unit. A non-template function's return type is not mangled
+/// (`legacy::X *mk();`, clang `U mk()`, links after the move), nor is an `extern "C"`
+/// function's signature. `legacy::X` moves in both, today and after G-1's fix.
+#[test]
+fn fold_g1_unmangled_mentions_move() {
+    for (tag, h, u) in [
+        (
+            "return_type",
+            "namespace legacy { struct X { int v; }; }\nlegacy::X *mk();\n",
+            "#include \"h.h\"\nint f() { return mk()->v; }\n",
+        ),
+        (
+            "extern_c",
+            "namespace legacy { struct X { int v; }; }\nextern \"C\" void cg(legacy::X *);\n",
+            "#include \"h.h\"\nint f() { cg(nullptr); return 0; }\n",
+        ),
+    ] {
+        let s = stay_of(
+            &format!("g1_unmangled_{tag}"),
+            &[("h.h", h), ("u.cpp", u)],
+            &[("u.cpp", &[])],
+            "legacy::X",
+        );
+        assert_eq!(s, None, "{tag}");
     }
 }
 
@@ -2204,7 +2807,7 @@ fn fold_w2_n3_macro_openings_and_braces() {
 /// (`#define BEGIN_NS namespace legacy {` in an owned header) and whose members all move
 /// refuses `macro_body` at the root, pinning its movers, in each of two blocks of one
 /// translation unit: the macro body's name token is renamed only once Kiln records its
-/// uses (ledger row 46, `kiln/token-uses`). Until K3 the body's vote renamed it and the
+/// uses (ledger row 49, `kiln/token-uses`). Until K3 the body's vote renamed it and the
 /// fold refused nothing (the `owned_movers` exemption, deleted). A block of stayers beside
 /// it still refuses nothing, a Mixed block written by the same macro refuses as before,
 /// and a read-only macro's block still does (`fold_w2_n3_macro_refusals`, part 4).

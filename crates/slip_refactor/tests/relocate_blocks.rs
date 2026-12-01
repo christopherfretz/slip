@@ -405,7 +405,7 @@ fn move_nested_opening_inside_renamed_untouched() {
 fn move_owned_macro_block_name_refuses_until_token_uses() {
     // 09 §9.3 row 1: `#define NSNAME legacy` in an owned file voted at the body with
     // `tiers::T2` until WP-193 package K3. I-b (design revisit §4): a macro body token
-    // is renamed only once Kiln records its uses (ledger row 46, `kiln/token-uses`), so
+    // is renamed only once Kiln records its uses (ledger row 49, `kiln/token-uses`), so
     // every such opening refuses `macro_body` at its root, pinning its movers.
     // 1. Unanimous movers across two expansions: each opening refuses, nothing edited.
     let res_unanimous = run_inline_case(
