@@ -1228,3 +1228,108 @@ fn lookup_holds_round_trip_and_reader_guards() {
     e.uv(1).bytes(b"/src/a.h").count(1).uv(FACT_KIND_LOOKUP_HOLDS).bytes(bad_payload.as_bytes());
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 }
+
+/// WP-226 FR1 F3: total orders on `UnitRef`, `Option<UnitRef>`, `RouteKind`, `HoldRoute`,
+/// and per-blob deduplication precedence (`LookupHoldsFact::from_rows` keeps least `(class, site)`).
+#[test]
+fn lookup_holds_from_rows_dedup_precedence() {
+    // UnitRef total order: Keyed(d1) < Keyed(d2) < Pinned < Fixed.
+    assert!(UnitRef::Keyed(d(1)) < UnitRef::Keyed(d(2)));
+    assert!(UnitRef::Keyed(d(0xff)) < UnitRef::Pinned);
+    assert!(UnitRef::Pinned < UnitRef::Fixed);
+
+    // Option<UnitRef> order: None < Some(Keyed) < Some(Pinned) < Some(Fixed).
+    assert!(None::<UnitRef> < Some(UnitRef::Keyed(d(0))));
+    assert!(Some(UnitRef::Keyed(d(1))) < Some(UnitRef::Pinned));
+    assert!(Some(UnitRef::Pinned) < Some(UnitRef::Fixed));
+
+    // RouteKind order: AdlNs (lexicographic bringers) < OrdNs < OrdUdir (by directive).
+    let a1 = RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(d(1))] };
+    let a12 = RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(d(1)), UnitRef::Keyed(d(2))] };
+    let a2 = RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(d(2))] };
+    let ord = RouteKind::OrdNs;
+    let u1 = RouteKind::OrdUdir { directive: UnitRef::Keyed(d(1)) };
+    let up = RouteKind::OrdUdir { directive: UnitRef::Pinned };
+    let uf = RouteKind::OrdUdir { directive: UnitRef::Fixed };
+    assert!(a1 < a12 && a12 < a2 && a2 < ord && ord < u1 && u1 < up && up < uf);
+
+    // Per-blob dedup precedence: same (routes, holder) keeps least HoldClass code first
+    // (h_op = 1 beats h_named = 6 even when h_named has a smaller site offset), then least site.
+    let mk_row = |class, site, bringers| HoldRow {
+        class,
+        site,
+        holder: None,
+        routes: vec![HoldRoute {
+            found: UnitRef::Keyed(d(1)),
+            kind: RouteKind::AdlNs { bringers },
+        }],
+    };
+    // Both input orders (h_named before h_op, and h_op before h_named) must yield h_op@500.
+    let f_ab = LookupHoldsFact::from_rows(vec![
+        mk_row(HoldClass::HNamed, 10, vec![UnitRef::Keyed(d(3)), UnitRef::Keyed(d(2))]),
+        mk_row(
+            HoldClass::HOp,
+            500,
+            vec![UnitRef::Keyed(d(2)), UnitRef::Keyed(d(3)), UnitRef::Keyed(d(2))],
+        ),
+    ])
+    .unwrap();
+    let f_ba = LookupHoldsFact::from_rows(vec![
+        mk_row(HoldClass::HOp, 500, vec![UnitRef::Keyed(d(2)), UnitRef::Keyed(d(3))]),
+        mk_row(HoldClass::HNamed, 10, vec![UnitRef::Keyed(d(2)), UnitRef::Keyed(d(3))]),
+    ])
+    .unwrap();
+    assert_eq!(f_ab, f_ba);
+    assert_eq!(f_ab.rows.len(), 1);
+    assert_eq!(f_ab.rows[0].class, HoldClass::HOp);
+    assert_eq!(f_ab.rows[0].site, 500);
+    assert_eq!(
+        f_ab.rows[0].routes[0].kind,
+        RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(d(2)), UnitRef::Keyed(d(3))] }
+    );
+    assert_eq!(LookupHoldsFact::from_bytes(&f_ab.to_bytes()).unwrap(), f_ab);
+
+    // Same class, different site: least site wins regardless of input order.
+    let f_site = LookupHoldsFact::from_rows(vec![
+        mk_row(HoldClass::HDep, 200, vec![UnitRef::Pinned]),
+        mk_row(HoldClass::HDep, 50, vec![UnitRef::Pinned]),
+    ])
+    .unwrap();
+    assert_eq!(f_site.rows.len(), 1);
+    assert_eq!(f_site.rows[0].class, HoldClass::HDep);
+    assert_eq!(f_site.rows[0].site, 50);
+
+    // Validation failures in `from_rows`.
+    assert!(LookupHoldsFact::from_rows(Vec::new()).is_err());
+    assert!(
+        LookupHoldsFact::from_rows(vec![HoldRow {
+            class: HoldClass::HOp,
+            site: 1,
+            holder: None,
+            routes: Vec::new(),
+        }])
+        .is_err()
+    );
+    assert!(LookupHoldsFact::from_rows(vec![mk_row(HoldClass::HOp, 1, Vec::new())]).is_err());
+    assert!(
+        LookupHoldsFact::from_rows(vec![HoldRow {
+            class: HoldClass::HOp,
+            site: 1,
+            holder: None,
+            routes: vec![HoldRoute { found: UnitRef::Pinned, kind: RouteKind::OrdNs }],
+        }])
+        .is_err()
+    );
+    assert!(
+        LookupHoldsFact::from_rows(vec![HoldRow {
+            class: HoldClass::HOp,
+            site: 1,
+            holder: Some(UnitRef::Fixed),
+            routes: vec![HoldRoute {
+                found: UnitRef::Pinned,
+                kind: RouteKind::AdlNs { bringers: vec![UnitRef::Fixed] },
+            }],
+        }])
+        .is_err()
+    );
+}

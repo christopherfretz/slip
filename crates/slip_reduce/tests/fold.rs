@@ -4708,3 +4708,334 @@ fn adl_hold_chaining_determinism_reset_and_local() {
     assert_eq!(blk.runs.len(), 1);
     assert_eq!(blk.runs[0].keys, vec![k1]);
 }
+
+/// WP-226 FR1 F1: every `UnitRef::Keyed` in kind 7 `lookup_holds` must name a known fold unit
+/// before the fixed-point loop begins; unknown keys and SF-I2 non-unit members fail closed with
+/// `FoldError::UnitUnknown` even when the row would otherwise read as alive.
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers both reviewer F1 repros plus all UnitRef positions, deps, and TU-local keys"
+)]
+#[test]
+fn adl_hold_unknown_unit_fails_closed() {
+    let run_custom = |units: &[(Digest, &str)],
+                      extra_entities: Vec<OwnershipEntry>,
+                      local_entities: Vec<OwnershipEntry>,
+                      member_keys: &[Digest],
+                      holds: Vec<HoldRow>,
+                      policy_text: &str|
+     -> Result<FoldOutput, FoldError> {
+        let mut ents: Vec<OwnershipEntry> =
+            units.iter().map(|&(k, name)| owned(k, KeyKind::Class, name, false)).collect();
+        ents.extend(extra_entities);
+        ents.sort_by_key(|e| e.key);
+        let mut local_sorted = local_entities;
+        local_sorted.sort_by_key(|e| e.key);
+        let mut mkeys = member_keys.to_vec();
+        mkeys.sort();
+        mkeys.dedup();
+        let mut rows = vec![
+            OwnershipFact { entities: ents, local: local_sorted }.into_row(),
+            members_row(&mkeys),
+            holds_row(holds),
+        ];
+        rows.sort_by_key(|r| r.kind);
+        let mut store = BTreeMap::new();
+        let b = put_blob(&mut store, &FactBlob::new(b"/src/f1.h".to_vec(), rows));
+        let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(policy_text).unwrap();
+        fold(&shards, &store, &NoFiles, &mut opts)
+    };
+
+    let (k_op, k_u, k_b, k_m, k_ghost) = (d(1), d(2), d(3), d(4), d(9));
+
+    // Repro 1 (`zz_r226_unknown_unit_alive_is_silent`): unknown bringer on an "alive" row
+    // (both moving) MUST fail closed with UnitUnknown, never silently fold Ok!
+    let r_alive = HoldRow {
+        class: HoldClass::HOp,
+        site: 5,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(k_ghost)])],
+    };
+    let err1 = run_custom(&[(k_op, "legacy::op")], vec![], vec![], &[k_op], vec![r_alive], "")
+        .unwrap_err();
+    assert_eq!(err1, FoldError::UnitUnknown { key: k_ghost, name: None });
+
+    // Repro 2 (`zz_r226_non_unit_key_rule_and_guard_disagree`): SF-I2 non-unit member
+    // (`is_unit: false, unit: Some(k_u)`) MUST fail closed with UnitUnknown (never AdlHold and
+    // never silently mapped to k_u).
+    let member_ent = OwnershipEntry {
+        key: k_m,
+        kind: KeyKind::Function,
+        dependency: false,
+        is_unit: false,
+        unit: Some(k_u),
+        name: "legacy::U::m".to_owned(),
+        namespace_path: vec![b"legacy".to_vec()],
+    };
+    let r_non_unit = HoldRow {
+        class: HoldClass::HOp,
+        site: 7,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_m), vec![UnitRef::Keyed(k_b)])],
+    };
+    let err2 = run_custom(
+        &[(k_u, "legacy::U"), (k_b, "legacy::B")],
+        vec![member_ent],
+        vec![],
+        &[k_u, k_b],
+        vec![r_non_unit],
+        "stay legacy::U\n",
+    )
+    .unwrap_err();
+    assert_eq!(err2, FoldError::UnitUnknown { key: k_m, name: Some("legacy::U::m".to_owned()) });
+
+    // Variant F1-a: unknown Keyed in `holder` on an otherwise-live `ord_ns` row.
+    let r_bad_holder = HoldRow {
+        class: HoldClass::HOp,
+        site: 10,
+        holder: Some(UnitRef::Keyed(k_ghost)),
+        routes: vec![ord_ns_route(UnitRef::Keyed(k_op))],
+    };
+    let err_h =
+        run_custom(&[(k_op, "legacy::op")], vec![], vec![], &[k_op], vec![r_bad_holder], "")
+            .unwrap_err();
+    assert_eq!(err_h, FoldError::UnitUnknown { key: k_ghost, name: None });
+
+    // Variant F1-b: unknown Keyed in `found` on an otherwise-live `adl_ns` row.
+    let r_bad_found = HoldRow {
+        class: HoldClass::HOp,
+        site: 11,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_ghost), vec![UnitRef::Keyed(k_b)])],
+    };
+    let err_f = run_custom(&[(k_b, "legacy::B")], vec![], vec![], &[k_b], vec![r_bad_found], "")
+        .unwrap_err();
+    assert_eq!(err_f, FoldError::UnitUnknown { key: k_ghost, name: None });
+
+    // Variant F1-c: unknown Keyed in `ord_udir.directive` on an otherwise-live row.
+    let r_bad_dir = HoldRow {
+        class: HoldClass::HOp,
+        site: 12,
+        holder: Some(UnitRef::Keyed(k_u)),
+        routes: vec![ord_udir_route(UnitRef::Keyed(k_op), UnitRef::Keyed(k_ghost))],
+    };
+    let err_d = run_custom(
+        &[(k_op, "legacy::op"), (k_u, "legacy::U")],
+        vec![],
+        vec![],
+        &[k_op, k_u],
+        vec![r_bad_dir],
+        "",
+    )
+    .unwrap_err();
+    assert_eq!(err_d, FoldError::UnitUnknown { key: k_ghost, name: None });
+
+    // Variant F1-d: unknown Keyed in SECOND bringer of `adl_ns` even when first bringer already
+    // satisfies liveness (`k_op` stays, `k_b` stays -> live, yet `k_ghost` must still fail).
+    let r_second_bringer = HoldRow {
+        class: HoldClass::HOp,
+        site: 13,
+        holder: None,
+        routes: vec![adl_route(
+            UnitRef::Keyed(k_op),
+            vec![UnitRef::Keyed(k_b), UnitRef::Keyed(k_ghost)],
+        )],
+    };
+    let err_b2 = run_custom(
+        &[(k_op, "legacy::op"), (k_b, "legacy::B")],
+        vec![],
+        vec![],
+        &[k_op, k_b],
+        vec![r_second_bringer],
+        "stay legacy::op\nstay legacy::B\n",
+    )
+    .unwrap_err();
+    assert_eq!(err_b2, FoldError::UnitUnknown { key: k_ghost, name: None });
+
+    // Variant F1-e: unknown Keyed in a SECOND non-winning route when first route is already live.
+    let r_second_route = HoldRow {
+        class: HoldClass::HOp,
+        site: 14,
+        holder: Some(UnitRef::Keyed(k_u)),
+        routes: vec![
+            adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(k_b)]),
+            ord_ns_route(UnitRef::Keyed(k_ghost)),
+        ],
+    };
+    let err_second_route = run_custom(
+        &[(k_op, "legacy::op"), (k_u, "legacy::U"), (k_b, "legacy::B")],
+        vec![],
+        vec![],
+        &[k_op, k_u, k_b],
+        vec![r_second_route],
+        "",
+    )
+    .unwrap_err();
+    assert_eq!(err_second_route, FoldError::UnitUnknown { key: k_ghost, name: None });
+
+    // Variant F1-f: owned entity in `OwnershipFact` (`is_unit: true`) absent from `MembersFact`.
+    let k_no_mem = d(0x20);
+    let r_no_mem = HoldRow {
+        class: HoldClass::HOp,
+        site: 15,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(k_no_mem)])],
+    };
+    let err_nm = run_custom(
+        &[(k_op, "legacy::op"), (k_no_mem, "legacy::NoMember")],
+        vec![],
+        vec![],
+        &[k_op],
+        vec![r_no_mem],
+        "",
+    )
+    .unwrap_err();
+    assert_eq!(
+        err_nm,
+        FoldError::UnitUnknown { key: k_no_mem, name: Some("legacy::NoMember".to_owned()) }
+    );
+
+    // Variant F1-g: valid all-observer dependency unit (no MembersFact) succeeds and holds its
+    // partner via S4Adl; a dependency non-unit (`is_unit: false`) fails closed with UnitUnknown.
+    let k_dep_unit = d(0x30);
+    let k_dep_member = d(0x31);
+    let r_dep_ok = HoldRow {
+        class: HoldClass::HOp,
+        site: 16,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_dep_unit), vec![UnitRef::Keyed(k_b)])],
+    };
+    let out_dep = run_custom(
+        &[(k_b, "legacy::B")],
+        vec![owned(k_dep_unit, KeyKind::Function, "legacy::dep_op", true)],
+        vec![],
+        &[k_b],
+        vec![r_dep_ok],
+        "",
+    )
+    .unwrap();
+    assert_eq!(out_dep.stay_set.get(&k_dep_unit), Some(&[StayReason::S1Dependency][..]));
+    assert_eq!(out_dep.stay_set.get(&k_b), Some(&[StayReason::S4Adl][..]));
+
+    let dep_non_unit = OwnershipEntry {
+        key: k_dep_member,
+        kind: KeyKind::Function,
+        dependency: true,
+        is_unit: false,
+        unit: Some(k_dep_unit),
+        name: "legacy::DepClass::m".to_owned(),
+        namespace_path: vec![b"legacy".to_vec()],
+    };
+    let r_dep_bad = HoldRow {
+        class: HoldClass::HOp,
+        site: 17,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_dep_member), vec![UnitRef::Keyed(k_b)])],
+    };
+    let err_dep_nu = run_custom(
+        &[(k_b, "legacy::B")],
+        vec![owned(k_dep_unit, KeyKind::Class, "legacy::DepClass", true), dep_non_unit],
+        vec![],
+        &[k_b],
+        vec![r_dep_bad],
+        "",
+    )
+    .unwrap_err();
+    assert_eq!(
+        err_dep_nu,
+        FoldError::UnitUnknown { key: k_dep_member, name: Some("legacy::DepClass::m".to_owned()) }
+    );
+
+    // Variant F1-h: valid TU-local unit (`local_unit_key(raw, file)`) passes; raw unscoped key
+    // or wrong-file scoped key fails closed with UnitUnknown.
+    let raw_loc = d(0x40);
+    let scoped_ok = local_unit_key(&raw_loc, b"/src/f1.h");
+    let scoped_wrong = local_unit_key(&raw_loc, b"/src/other.h");
+    let loc_ent = owned(raw_loc, KeyKind::Class, "legacy::(anon)::Loc", false);
+
+    let r_loc_ok = HoldRow {
+        class: HoldClass::HOp,
+        site: 18,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(scoped_ok)])],
+    };
+    let out_loc = run_custom(
+        &[(k_op, "legacy::op")],
+        vec![],
+        vec![loc_ent.clone()],
+        &[k_op, scoped_ok],
+        vec![r_loc_ok],
+        "stay legacy::op\n",
+    )
+    .unwrap();
+    assert_eq!(out_loc.stay_set.get(&scoped_ok), Some(&[StayReason::S4Adl][..]));
+
+    for bad_loc in [raw_loc, scoped_wrong] {
+        let r_loc_bad = HoldRow {
+            class: HoldClass::HOp,
+            site: 19,
+            holder: None,
+            routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(bad_loc)])],
+        };
+        let err_loc = run_custom(
+            &[(k_op, "legacy::op")],
+            vec![],
+            vec![loc_ent.clone()],
+            &[k_op, scoped_ok],
+            vec![r_loc_bad],
+            "",
+        )
+        .unwrap_err();
+        assert_eq!(err_loc, FoldError::UnitUnknown { key: bad_loc, name: None });
+    }
+}
+
+/// WP-226 FR1 F2 (M9 killer): equal `(len, rank)` repairs where the canonically first route
+/// (`bringers: [k1]`) yields the larger repair key `{k9}`, and the second route (`bringers: [k5]`)
+/// yields `{k5}`. Least-key tie-breaking MUST choose `{k5}` and leave `k9` moving.
+#[test]
+fn adl_hold_least_key_not_first_route() {
+    let (k1, k2, k5, k9) = (d(1), d(2), d(5), d(9));
+    let units = [(k1, "legacy::A"), (k2, "legacy::B"), (k5, "legacy::C"), (k9, "legacy::D")];
+    let r = HoldRow {
+        class: HoldClass::HOp,
+        site: 8,
+        holder: None,
+        routes: vec![
+            adl_route(UnitRef::Keyed(k9), vec![UnitRef::Keyed(k1)]),
+            adl_route(UnitRef::Keyed(k2), vec![UnitRef::Keyed(k5)]),
+        ],
+    };
+    let out = fold_holds(b"/src/m9.h", &units, vec![], vec![r], "stay legacy::A\nstay legacy::B\n");
+    assert_eq!(out.stay_set.get(&k5), Some(&[StayReason::S4Adl][..]));
+    assert!(!out.stay_set.contains(&k9), "least key, not first route");
+}
+
+/// WP-226 FR1 F4 (F1-ADL Amendment A3): "outside the root" (`UnitRef::Fixed`, `σ = S`) holds
+/// the keyed bringer under an inline root (`outer::legacy => acme` with `outer::f(legacy::B)`)
+/// and holds the keyed holder under a nested root (`outer::f` called from `outer::legacy::u`).
+#[test]
+fn adl_hold_inline_root_fixed_found_holds_bringer() {
+    let (k_b, k_u) = (d(1), d(2));
+    // Inline root: `found: Fixed`, `bringers: [Keyed(k_b)]` -> bringer must stay as S4Adl.
+    let r_inline = HoldRow {
+        class: HoldClass::HOp,
+        site: 4,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Fixed, vec![UnitRef::Keyed(k_b)])],
+    };
+    let out_inline = fold_holds(b"/src/a3.h", &[(k_b, "legacy::B")], vec![], vec![r_inline], "");
+    assert_eq!(out_inline.stay_set.get(&k_b), Some(&[StayReason::S4Adl][..]));
+
+    // Nested root: `found: Fixed`, `holder: Keyed(k_u)` -> holder must stay as S4Adl.
+    let r_nested = HoldRow {
+        class: HoldClass::HOp,
+        site: 12,
+        holder: Some(UnitRef::Keyed(k_u)),
+        routes: vec![ord_ns_route(UnitRef::Fixed)],
+    };
+    let out_nested = fold_holds(b"/src/a3.h", &[(k_u, "legacy::u")], vec![], vec![r_nested], "");
+    assert_eq!(out_nested.stay_set.get(&k_u), Some(&[StayReason::S4Adl][..]));
+}

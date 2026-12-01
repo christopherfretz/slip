@@ -753,6 +753,30 @@ HoldClass       := h_op     = 1 | h_imp   = 2 | h_dep   = 3
                  | h_ro     = 4 | h_ent   = 5 | h_named = 6
 ```
 
+Total orders used for canonical sorting and validation:
+
+- `UnitRef`: `keyed(k1) < keyed(k2)` by unsigned 32-byte lexicographic digest
+  order, and `keyed(_) < pinned < fixed` (matching wire tags `1 < 2 < 3`).
+- `opt<UnitRef>` (`holder`): absent (`None`, wire byte `0`) `<` present
+  (`Some(u)`, wire byte `1`, ordered by `UnitRef`).
+- `RouteKind`: `adl_ns` (tag `1`) `< ord_ns` (tag `2`) `< ord_udir` (tag `3`).
+  Within `adl_ns`, `bringers` lists compare lexicographically element-by-element
+  under `UnitRef` order (shorter prefix first). Within `ord_udir`, `directive`
+  compares by `UnitRef` order.
+- `HoldRoute`: ordered by `(kind, found)` (so all `adl_ns` routes precede
+  `ord_ns` routes, which precede `ord_udir` routes).
+- `HoldClass`: ordered by wire code `h_op (1) < h_imp (2) < h_dep (3) < h_ro (4)
+  < h_ent (5) < h_named (6)`.
+
+Per-blob deduplication precedence (`LookupHoldsFact::from_rows`): within a
+single blob, rows sharing `(routes, holder)` (after sorting and deduplicating
+each route's `bringers` and each row's `routes`) collapse to one row keeping
+the **least `(class, site)`** — least `HoldClass` wire code first (so mandatory
+hold classes `h_op..=h_ent` take precedence over optional `h_named`), then
+least `site` byte offset. The resulting `rows` list is sorted strictly
+ascending by `(routes, holder)` (comparing `routes` lexicographically under
+`HoldRoute` order, then `holder` under `opt<UnitRef>` order).
+
 Invariants checked by `LookupHoldsFact::from_bytes` and `LookupHoldsFact::validate`:
 
 - `rows` is non-empty and strictly ascending by `(routes, holder)` (enforcing
@@ -882,32 +906,54 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      held by S2 that pulls its primary in is `[S2DeclaredOnly]`).
    - **S4 (`S4Adl`, WP-226, F1-ADL §3.3)**: implemented as a [`FoldRule`]
      registered by default in `FoldOptions::new`, reading fact kind 7
-     (`lookup_holds`). Under the current stay set `σ` (`Keyed(k)` stays iff
-     `k ∈ stay_set`, otherwise moves; `Pinned` and `Fixed` always stay, `σ = S`),
-     a route is *alive* iff:
-     - `adl_ns(B)`: `σ(found) ∈ σ(B)` (the found declaration stays on the side
-       of at least one bringer — a disjunction, not an iff);
-     - `ord_ns`: `σ(found) = σ(holder)`;
-     - `ord_udir(D)`: `σ(found) = σ(D) = σ(holder)` (sufficient; U1 pairing is
-       not credited).
-
-     A row with no live route is violated. Each route's smallest repair (set of
-     moving keyed units to add to the stay set) is:
-     - `adl_ns`: if `found` moves and all of `B` stay, `{found}`; if `found`
-       stays and all of `B` move, `{min(B)}` (least key);
-     - `ord_ns`: `{mover}` (the moving end of `{found, holder}`);
-     - `ord_udir(D)`: every mover among `{found, D, holder}`.
-
-     For each violated row, choose the repair with the **fewest units**,
-     breaking ties by **route order (ADL first: `adl_ns` < `ord_ns` < `ord_udir`)**,
-     then by **least key** (lexicographically ascending sorted repair key list).
-     Add every chosen unit with `StayReason::S4Adl` and iterate with S7 to a
-     fixed point. The stay set only grows and adding stays can always repair a
-     valid row, so `S4Adl` terminates with no refusal. After convergence, the
-     fold report (`FoldOutput::notes`) lists each `S4Adl` stayer in ascending
-     key order with one canonical witnessing site (`s4_adl: \`<name>\` (<key>)
-     stays via <class> at <file>@<site>`, or without `<name>` if not in
-     `ownership`).
+     (`lookup_holds`).
+     - **Pre-fixpoint unit check (WP-226 FR1 F1):** before the fixed-point loop
+       begins, all ingested `(file, HoldRow)` entries are sorted canonically by
+       `(file, site, class, routes, holder)` and every `UnitRef::Keyed(k)` in
+       `holder`, `found`, `ord_udir.directive` and `adl_ns.bringers` (using
+       `local_unit_key` for TU-local units) is verified to name a known fold
+       unit: either recorded in `all_member_units` (and not marked
+       `ever_unit == false` in `ownership`), or an all-observer dependency unit
+       (`ever_dependency && !ever_owned && ever_unit`). Any other key —
+       including an unknown key on an otherwise-live row or an SF-I2 non-unit
+       member (`ever_unit == false`) — fails the fold closed with
+       `FoldError::UnitUnknown` (`unit_unknown`). The fold never maps a
+       non-unit entity to its enclosing unit.
+     - **Liveness:** under the current step's immutable stay-set snapshot `σ`
+       (`Keyed(k)` stays iff `k ∈ stay_set`, otherwise moves; `Pinned` and
+       `Fixed` always stay, `σ = S`), a route is *alive* iff:
+       - `adl_ns(B)`: `σ(found) ∈ σ(B)` (the found declaration stays on the side
+         of at least one bringer — a disjunction, not an iff);
+       - `ord_ns`: `σ(found) = σ(holder)`;
+       - `ord_udir(D)`: `σ(found) = σ(D) = σ(holder)` (sufficient; U1 pairing is
+         not credited).
+     - **Batched per-step repair:** a row with no live route under the step's
+       snapshot `σ` is violated. Each route's smallest repair (deduplicated,
+       sorted list of moving keyed units to add to the stay set) is:
+       - `adl_ns`: if `found` moves and all of `B` stay, `[found]`; if `found`
+         stays and all of `B` move, `[min(B)]` (least key);
+       - `ord_ns`: `[mover]` (the moving end of `{found, holder}`);
+       - `ord_udir(D)`: every mover among `{found, D, holder}` (deduplicated,
+         ascending).
+       For each violated row, choose the repair minimising
+       `(repair.len(), route_kind_rank, repair)` — **fewest units**, then
+       **route order (ADL first: `adl_ns` < `ord_ns` < `ord_udir`)**, then
+       **least key** (lexicographically ascending sorted repair key list).
+       All rows violated in the step are evaluated against the same snapshot `σ`
+       (batched Jacobi step, independent of row order), and the union of chosen
+       units is added with `StayReason::S4Adl` and iterated with S7 to a fixed
+       point. The stay set only grows and adding stays can always repair any
+       validated row, so `S4Adl` terminates with no refusal.
+     - **Canonical witness and fold report:** ingested rows are sorted and
+       deduplicated by `(file, site, class, routes, holder)`. In the first
+       fixed-point step in which `S4Adl` chooses a key `k` (not yet in
+       `stay_set`), its **canonical witness** is the lexicographically least
+       `(file, site, class, routes, holder)` row among the rows violated in that
+       step whose chosen repair contains `k`; once recorded, `k`'s witness is
+       never overwritten. After convergence, `FoldOutput::notes` lists each key
+       in `stay_set` carrying `StayReason::S4Adl`, in ascending `key` order,
+       with its canonical witness: `s4_adl: \`<name>\` (<key>) stays via <class>
+       at <file>@<site>` (or without `<name>` if not in `ownership`).
    - **Pluggable `FoldRule::step_stay`**: each registered rule inspects the
      current stay set and returns `(key, reason)` pairs to add.
    Stop when a full iteration adds no `(key, reason)` pair.
@@ -932,8 +978,13 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    have at least one live route under the final stay set; otherwise the fold
    fails closed with `FoldError::AdlHold` (`fold: adl_hold: lookup hold (<class>)
    at <file>@<site> has no live route after the stay-set fixed point`),
-   mirroring the tie guard. Unreachable when `S4Adl` runs; the fail-closed
-   guard of a fold that would not hold it.
+   mirroring the tie guard. `AdlHold` fires if a fold runs with a custom rule
+   set omitting `S4Adl`, on a direct `check_holds` call with a degenerate or
+   unrepairable row (empty `routes`, empty `bringers`, or missing `holder` on
+   an ordinary route), or if any post-fixpoint mutation or rule defect leaves a
+   hold row without a live route. When `S4Adl` runs after the pre-fixpoint unit
+   check on valid kind 7 facts, every row is repaired to a live route and SF-I2
+   cannot alter any key named in a hold row.
 
 The `kept` (program-wide) and `local_kept` (TU-local `(raw_key, file)`) lists
 in `StaySetPart` are the stay set minus every entity that is a dependency

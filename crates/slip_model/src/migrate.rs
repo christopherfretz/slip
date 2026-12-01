@@ -2022,6 +2022,62 @@ pub struct LookupHoldsFact {
 }
 
 impl LookupHoldsFact {
+    /// Canonicalises and deduplicates `rows` into a valid `LookupHoldsFact`
+    /// (`spec/migrate.md` §2.2 kind 7).
+    ///
+    /// Within each row, `bringers` and `routes` are sorted and deduplicated. Rows sharing
+    /// `(routes, holder)` are deduplicated by keeping the row with the **least `(class, site)`**
+    /// (least [`HoldClass`] wire code first, so mandatory hold classes `h_op..=h_ent` take
+    /// precedence over `h_named`, then least `site` offset). The resulting rows are strictly
+    /// ascending by `(routes, holder)`.
+    pub fn from_rows(rows: Vec<HoldRow>) -> Result<LookupHoldsFact, &'static str> {
+        if rows.is_empty() {
+            return Err("LookupHoldsFact is empty");
+        }
+        let mut deduped: BTreeMap<(Vec<HoldRoute>, Option<UnitRef>), (HoldClass, u64)> =
+            BTreeMap::new();
+        for mut row in rows {
+            if row.routes.is_empty() {
+                return Err("HoldRow routes is empty");
+            }
+            let mut has_ord = false;
+            for route in &mut row.routes {
+                if let RouteKind::AdlNs { bringers } = &mut route.kind {
+                    if bringers.is_empty() {
+                        return Err("AdlNs route has no bringers");
+                    }
+                    bringers.sort();
+                    bringers.dedup();
+                }
+                has_ord |= route.needs_holder();
+            }
+            if has_ord && row.holder.is_none() {
+                return Err("HoldRow has an ordinary route without a holder");
+            }
+            if !has_ord && row.holder.is_some() {
+                return Err("ADL-only HoldRow must not carry a holder");
+            }
+            row.routes.sort();
+            row.routes.dedup();
+            let meta = (row.class, row.site);
+            deduped
+                .entry((row.routes, row.holder))
+                .and_modify(|cur| {
+                    if meta < *cur {
+                        *cur = meta;
+                    }
+                })
+                .or_insert(meta);
+        }
+        let rows: Vec<HoldRow> = deduped
+            .into_iter()
+            .map(|((routes, holder), (class, site))| HoldRow { class, site, holder, routes })
+            .collect();
+        let fact = LookupHoldsFact { rows };
+        fact.validate()?;
+        Ok(fact)
+    }
+
     /// Checks invariants.
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.rows.is_empty() {

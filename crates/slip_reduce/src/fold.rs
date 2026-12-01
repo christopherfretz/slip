@@ -250,8 +250,11 @@ pub enum FoldError {
     /// fail-closed guard of a fold that would not hold it.
     FriendFirstDeclaration { dependent: Digest, primary: Digest },
     /// After the fixed point, a `lookup_holds` row (fact kind 7) has no live route
-    /// (`adl_hold`, `spec/migrate.md` §4.3, F1-ADL §3.3). Unreachable when [`S4Adl`]
-    /// runs; the fail-closed guard of a fold that would not hold it.
+    /// (`adl_hold`, `spec/migrate.md` §4.3, F1-ADL §3.3). Fires if a fold runs without
+    /// [`S4Adl`] (e.g. a custom `FoldOptions::rules` omitting it), if `check_holds` is
+    /// called directly on a degenerate/unrepairable row (empty `routes`, empty `bringers`,
+    /// or missing `holder` on an ordinary route), or if any post-fixpoint bug leaves a
+    /// hold row without a live route.
     AdlHold { file: Vec<u8>, site: u64, class: HoldClass },
 }
 
@@ -878,6 +881,33 @@ fn fold_from_summary(
     let (policy_stay, policy_moves, mut notes) =
         resolve_policy(&options.policy, &entities, &local_entities)?;
 
+    // Pre-fixpoint unit check on kind 7 `lookup_holds` (`spec/migrate.md` §4.3, WP-226 FR1 F1):
+    // every `UnitRef::Keyed(k)` in `holder`, `found`, `ord_udir.directive` and `adl_ns.bringers`
+    // must name a known fold unit (in `all_member_units` with `ever_unit != false`, or an
+    // all-observer dependency unit with `ever_unit == true`). Never map a non-unit member to its
+    // enclosing unit and never silently treat an unknown key as a mover.
+    if !all_lookup_holds.is_empty() {
+        sort_hold_rows(&mut all_lookup_holds);
+        let entity_info_of = |k: &Digest| {
+            entities.get(k).or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)))
+        };
+        let is_known_hold_unit = |k: &Digest| -> bool {
+            if let Some(info) = entity_info_of(k) {
+                if !info.ever_unit {
+                    return false;
+                }
+                if info.ever_dependency && !info.ever_owned {
+                    return true;
+                }
+                all_member_units.contains(k)
+            } else {
+                all_member_units.contains(k)
+            }
+        };
+        let name_of = |k: &Digest| entity_info_of(k).map(|i| i.name.clone());
+        check_hold_units(&all_lookup_holds, &is_known_hold_unit, &name_of)?;
+    }
+
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
     let mut stay_set: BTreeMap<Digest, BTreeSet<StayReason>> = BTreeMap::new();
 
@@ -1028,7 +1058,6 @@ fn fold_from_summary(
     // Post-fixpoint `adl_hold` guard (`spec/migrate.md` §4.3, F1-ADL §3.3):
     // every `lookup_holds` row must have at least one live route; fail closed otherwise.
     if !all_lookup_holds.is_empty() {
-        sort_hold_rows(&mut all_lookup_holds);
         check_holds(&all_lookup_holds, &|k: &Digest| stay_set.contains_key(k))?;
     }
     // The units check below takes such an entity through its units.
@@ -2111,6 +2140,44 @@ impl FoldRule for S4Adl {
         }
         out
     }
+}
+
+/// Pre-fixpoint unit check for kind 7 `lookup_holds` (`spec/migrate.md` §4.3, WP-226 FR1 F1).
+/// Every `UnitRef::Keyed(k)` in `holder`, `found`, `ord_udir.directive`, and `adl_ns.bringers`
+/// must satisfy `is_known_unit(&k)`; otherwise fails closed with [`FoldError::UnitUnknown`].
+fn check_hold_units(
+    rows: &[(Vec<u8>, HoldRow)],
+    is_known_unit: &dyn Fn(&Digest) -> bool,
+    name_of: &dyn Fn(&Digest) -> Option<String>,
+) -> Result<(), FoldError> {
+    let check_ref = |u: UnitRef| -> Result<(), FoldError> {
+        if let UnitRef::Keyed(k) = u
+            && !is_known_unit(&k)
+        {
+            return Err(FoldError::UnitUnknown { key: k, name: name_of(&k) });
+        }
+        Ok(())
+    };
+    for (_, row) in rows {
+        if let Some(h) = row.holder {
+            check_ref(h)?;
+        }
+        for route in &row.routes {
+            check_ref(route.found)?;
+            match &route.kind {
+                RouteKind::AdlNs { bringers } => {
+                    for &b in bringers {
+                        check_ref(b)?;
+                    }
+                }
+                RouteKind::OrdNs => {}
+                RouteKind::OrdUdir { directive } => {
+                    check_ref(*directive)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The `adl_hold` post-fixpoint guard (`spec/migrate.md` §4.3, F1-ADL §3.3).
