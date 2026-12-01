@@ -2,16 +2,6 @@
 # does not prove harmless and an `_Atomic` or address-space type, so every
 # unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
 # wherever the sugar is.
-indeterminate <order>
-indeterminate MacClean
-indeterminate MacClean::p
-indeterminate MacU
-indeterminate mac_as
-indeterminate mac_atomic
-indeterminate mac_choose()
-indeterminate mac_stmt()
-indeterminate template <class> decltype(_Generic((t), typeof_unqual(T): 1, default: 2.)) mac_gen_expr(type-parameter-0-0)
-indeterminate template <class> decltype(_Generic((t), typeof_unqual(T): 1, default: 2.)) mac_gen_expr(type-parameter-0-0)::<operands>
-indeterminate template <class> decltype(_Generic(MacU<T>, int: 1, default: 2.)) mac_gen_type(type-parameter-0-0)
-indeterminate template <class> void mac_bitint(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))
+# WP-218: Kiln WP-3800 fixed K9, so the TU is no longer refused whole;
+# what stays indeterminate is for its own cause.
 indeterminate template <class> void mac_bitint(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))::<operands>

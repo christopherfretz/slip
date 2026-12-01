@@ -1,0 +1,20 @@
+# WP-218 re-check c, WA-1: ledger row 81 (every unit refused,
+# `kiln/new-ctad-undeduced`); see `t.cpp`.
+indeterminate <order>
+indeterminate H2
+indeterminate H2::H2<T>(type-parameter-0-0)
+indeterminate H2::t
+indeterminate H2<int>
+indeterminate H2<int>::<definition>
+indeterminate H2<int>::H2(int)
+indeterminate H2<int>::H2(int)::<definition>
+indeterminate H2<int>::t
+indeterminate f<int>(int)
+indeterminate f<int>(int)::<definition>
+indeterminate operator delete(void *, unsigned long)
+indeterminate operator delete(void *, unsigned long)::<exception_spec>
+indeterminate operator new(unsigned long)
+indeterminate operator new(unsigned long)::<exception_spec>
+indeterminate pick(const void *)
+indeterminate template <class> auto f(type-parameter-0-0)
+indeterminate use

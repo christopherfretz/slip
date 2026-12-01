@@ -4586,6 +4586,7 @@ fn wp144_existing_and_moved_collide_across_observers_is_not_verified() {
                 slip_digest::ReadOnly::EVERY_FILE,
                 &[],
                 &[],
+                &[],
             )
             .unwrap()
         })
@@ -4685,6 +4686,7 @@ fn wp144_existing_local_two_observers_verified() {
                 input,
                 &RuleTable::empty(),
                 slip_digest::ReadOnly::EVERY_FILE,
+                &[],
                 &[],
                 &[],
             )
@@ -4824,6 +4826,7 @@ fn wp144_probe_abort_at_depth_limit_is_not_verified() {
                 input,
                 &RuleTable::empty(),
                 slip_digest::ReadOnly::EVERY_FILE,
+                &[],
                 &[],
                 &[],
             )

@@ -6,14 +6,16 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
+use slip_model::designator::{Designator, DesignatorHow, ScopeSeg};
 use slip_model::hash::content_digest;
-use slip_model::keys::KeyKind;
+use slip_model::keys::{KeyKind, Name};
 use slip_model::migrate::{
     BarrierKind, BasisLookup, BasisPartLoader, BlockDisposition, BlockRefusalKind, Consulted,
     DeclaredOnlyMember, DefinedFact, ExistingEntry, ExistingFact, FACT_KIND_MEMBERS,
-    FACT_KIND_READING, FactBlob, FactRow, Facts, LocalResident, MemberBarrier, MemberUnit,
-    MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact, Policy,
-    PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, RoleGap, StayReason, UnkeyedUnit,
+    FACT_KIND_READING, FactBlob, FactRow, Facts, HoldClass, HoldRoute, HoldRow, LocalResident,
+    LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
+    OpeningRole, OwnershipEntry, OwnershipFact, Policy, PolicyEntry, PolicyKind, PrimariesFact,
+    PrimaryLink, ReadInstance, ReadingFact, RoleGap, RouteKind, StayReason, UnitRef, UnkeyedUnit,
     UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::wire::{Decoder, Encoder};
@@ -21,8 +23,8 @@ use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
     BasisCheckOutcome, BasisStale, FileSource, FoldContext, FoldError, FoldOptions, FoldOutput,
-    FoldRule, NoFiles, ObserverError, check_ties, fold, observers_to_remap, verify_basis,
-    verify_basis_with_prior,
+    FoldRule, NoFiles, ObserverError, PolicyBinding, PolicyMatch, PolicyTargetForm, S4Adl,
+    check_holds, check_ties, fold, observers_to_remap, verify_basis, verify_basis_with_prior,
 };
 
 fn d(n: u8) -> Digest {
@@ -316,6 +318,8 @@ fn fold_fixed_point_three_steps() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::A".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -325,6 +329,8 @@ fn fold_fixed_point_three_steps() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::B".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -334,6 +340,8 @@ fn fold_fixed_point_three_steps() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::C".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -343,6 +351,8 @@ fn fold_fixed_point_three_steps() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::D".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -394,6 +404,8 @@ fn basis_digest_stable_under_observer_order() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::One".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -434,6 +446,8 @@ fn basis_digest_stable_under_observer_order() {
                         dependency: true,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::One".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -456,6 +470,8 @@ fn basis_digest_stable_under_observer_order() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::Two".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -516,6 +532,8 @@ fn basis_stale_content() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -560,6 +578,8 @@ fn basis_stale_content() {
                         dependency: true,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -610,6 +630,8 @@ fn basis_stale_observer_missing() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -668,6 +690,8 @@ fn basis_stale_preprocessing_incomplete() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -723,6 +747,8 @@ fn consulted_negative_lookup_remaps() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::K1".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -732,6 +758,8 @@ fn consulted_negative_lookup_remaps() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::K2".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -793,6 +821,8 @@ fn fold_rejects_blob_not_named_by_content() {
                     dependency: false,
                     is_unit: true,
                     unit: None,
+                    designator: None,
+                    designator_known: true,
                     name: "legacy::A".to_owned(),
                     namespace_path: vec![b"legacy".to_vec()],
                 }],
@@ -814,7 +844,7 @@ fn fold_rejects_blob_not_named_by_content() {
 // ---------------------------------------------------------------------------
 // Pluggable FoldRule extensibility (WP-175 decision 3 & 4: no engine edits, no version bump)
 
-const KIND_CUSTOM_COLLISION: u64 = 7;
+const KIND_CUSTOM_COLLISION: u64 = 8;
 
 struct CustomCollisionRule {
     colliding: BTreeSet<Digest>,
@@ -871,6 +901,8 @@ fn pluggable_fold_rule_custom_fact_kind() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -978,6 +1010,8 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: format!("legacy::Move_{b}"),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -987,6 +1021,8 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                             dependency: b % 10 == 0,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: format!("legacy::Stay_{b}"),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1097,6 +1133,8 @@ fn fold_rejects_shard_without_facts_section() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -1297,6 +1335,8 @@ fn fold_policy_moves_overrides_s2_never_s1() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::dead_decl()".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1306,6 +1346,8 @@ fn fold_policy_moves_overrides_s2_never_s1() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::dep_decl()".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1362,6 +1404,8 @@ fn fold_s6_pins_stay_and_propagate_s7() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::T".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1371,6 +1415,8 @@ fn fold_s6_pins_stay_and_propagate_s7() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::T<int>".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1440,6 +1486,8 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::K1".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1449,6 +1497,8 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::K2".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1670,6 +1720,8 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -1710,6 +1762,8 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         dependency: true,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -1844,6 +1898,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::S1".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1853,6 +1909,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::S2".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1862,6 +1920,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::M".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1945,6 +2005,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::S1".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1954,6 +2016,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::S2".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1963,6 +2027,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::M".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -2019,6 +2085,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         dependency: true,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::S1".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -2079,6 +2147,8 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::dep_s2()".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -2088,6 +2158,8 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::TwoObs".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -2117,6 +2189,8 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
                         dependency: true,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::TwoObs".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -2254,6 +2328,8 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::hash_value(const legacy::Mine &)".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -2263,6 +2339,8 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::compat::Old".to_owned(),
                             namespace_path: vec![b"legacy".to_vec(), b"compat".to_vec()],
                         },
@@ -2272,6 +2350,8 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::Fresh".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -3290,6 +3370,8 @@ fn fold_mfb_internal_linkage_scoped_by_declaring_file() {
                         dependency: true,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::helper()".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -3311,6 +3393,8 @@ fn fold_mfb_internal_linkage_scoped_by_declaring_file() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::helper()".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -3668,6 +3752,8 @@ fn owned(key: Digest, kind: KeyKind, name: &str, dependency: bool) -> OwnershipE
         dependency,
         is_unit: true,
         unit: None,
+        designator: None,
+        designator_known: true,
         name: name.to_owned(),
         namespace_path: vec![b"legacy".to_vec()],
     }
@@ -4048,6 +4134,2429 @@ fn fold_fr10_unkeyed_unit_pins_its_root() {
         fold(&shards_of(keyed_only), &store2, &files, &mut FoldOptions::new(rule(), no_owned()))
             .unwrap();
     assert!(out.notes.is_empty() && out.unkeyed_blocks == 0, "{:?}", out.notes);
+}
+
+// ---------------------------------------------------------------------------
+// WP-224 & 224r: designators, single-unit label/prefix ambiguity, `@<hex>` prefixes
+
+fn desig_ident(scope: &[(&str, bool)], ident: &str, how: DesignatorHow) -> Designator {
+    Designator {
+        scope: scope
+            .iter()
+            .map(|&(s, inl)| {
+                if s.is_empty() {
+                    ScopeSeg::unnamed(inl)
+                } else {
+                    ScopeSeg::named(s.as_bytes().to_vec(), inl)
+                }
+            })
+            .collect(),
+        name: Name::Identifier(ident.as_bytes().to_vec()),
+        spelling: ident.as_bytes().to_vec(),
+        how,
+    }
+}
+
+fn desig_op(scope: &[(&str, bool)], op: u64, spelling: &str) -> Designator {
+    Designator {
+        scope: scope
+            .iter()
+            .map(|&(s, inl)| {
+                if s.is_empty() {
+                    ScopeSeg::unnamed(inl)
+                } else {
+                    ScopeSeg::named(s.as_bytes().to_vec(), inl)
+                }
+            })
+            .collect(),
+        name: Name::Operator(op),
+        spelling: spelling.as_bytes().to_vec(),
+        how: DesignatorHow::Declared,
+    }
+}
+
+/// WP-224: a label target matching >= 2 units fails with `PolicyAmbiguous`, naming every
+/// matching unit with its 64-digit unit id and `@<key>` hint; `@<key>` binds exactly one
+/// unit (program-wide or TU-local); unknown `@<key>` fails with `PolicyNamesNothing`; a name
+/// target binds every entity of that name with a multi-unit note and `FoldOutput::bindings`;
+/// a unique label still binds one.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers label, template-arg label, TU-local, name target, and @key cases"
+)]
+fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
+    let (k1, k2, k_uniq, k_s1, k_s2, k_loc_raw) = (d(1), d(2), d(3), d(4), d(5), d(6));
+    let loc_a = local_unit_key(&k_loc_raw, b"/src/a.cpp");
+    let loc_b = local_unit_key(&k_loc_raw, b"/src/b.cpp");
+
+    let mut store = BTreeMap::new();
+    let b_h = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        OwnershipEntry {
+                            key: k1,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "use",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "legacy::use(TS<L>)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        OwnershipEntry {
+                            key: k2,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "use",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "legacy::use(TS<L>)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        OwnershipEntry {
+                            key: k_uniq,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "uniq",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "legacy::uniq(int)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        OwnershipEntry {
+                            key: k_s1,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "TS",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "legacy::TS<L>".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        OwnershipEntry {
+                            key: k_s2,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "TS",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "legacy::TS<L>".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k1, k2, k_uniq, k_s1, k_s2]),
+            ],
+        ),
+    );
+    let b_a = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/a.cpp".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: Vec::new(),
+                    local: vec![OwnershipEntry {
+                        key: k_loc_raw,
+                        kind: KeyKind::Function,
+                        dependency: false,
+                        is_unit: true,
+                        unit: None,
+                        designator: Some(desig_ident(
+                            &[("legacy", false)],
+                            "helper",
+                            DesignatorHow::Declared,
+                        )),
+                        designator_known: true,
+                        name: "legacy::helper(int)".to_owned(),
+                        namespace_path: vec![b"legacy".to_vec()],
+                    }],
+                }
+                .into_row(),
+                members_row(&[loc_a]),
+            ],
+        ),
+    );
+    let b_b = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/b.cpp".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: Vec::new(),
+                    local: vec![OwnershipEntry {
+                        key: k_loc_raw,
+                        kind: KeyKind::Function,
+                        dependency: false,
+                        is_unit: true,
+                        unit: None,
+                        designator: Some(desig_ident(
+                            &[("legacy", false)],
+                            "helper",
+                            DesignatorHow::Declared,
+                        )),
+                        designator_known: true,
+                        name: "legacy::helper(int)".to_owned(),
+                        namespace_path: vec![b"legacy".to_vec()],
+                    }],
+                }
+                .into_row(),
+                members_row(&[loc_b]),
+            ],
+        ),
+    );
+    let mut blobs = vec![b_h, b_a, b_b];
+    blobs.sort();
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, blobs)))] };
+    let mut files = BTreeMap::new();
+    files.insert(b"/src/h.h".to_vec(), vec![b' '; 2048]);
+    files.insert(b"/src/a.cpp".to_vec(), vec![b' '; 2048]);
+    files.insert(b"/src/b.cpp".to_vec(), vec![b' '; 2048]);
+
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &files, &mut opts)
+    };
+
+    // 1. Ambiguous label target -> refused with exact 64-digit message (kills M1).
+    let err = run("stay legacy::use(TS<L>)\n").unwrap_err();
+    assert_eq!(
+        err,
+        FoldError::PolicyAmbiguous {
+            entry: PolicyEntry { kind: PolicyKind::Stay, target: "legacy::use(TS<L>)".to_owned() },
+            matches: vec![
+                PolicyMatch { key: k1, name: "legacy::use(TS<L>)".to_owned() },
+                PolicyMatch { key: k2, name: "legacy::use(TS<L>)".to_owned() },
+            ],
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "policy: stay legacy::use(TS<L>) is ambiguous: matches 2 units:\n  legacy::use(TS<L>) (@{k1})\n  legacy::use(TS<L>) (@{k2})\ndisambiguate with `stay @<key>`"
+        )
+    );
+
+    // 2. `@<key>` disambiguation pins exactly the named unit, never both.
+    let out1 = run(&format!("stay @{k1}\n")).unwrap();
+    assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert!(!out1.stay_set.contains(&k2));
+    assert_eq!(
+        out1.bindings,
+        vec![PolicyBinding {
+            entry: PolicyEntry { kind: PolicyKind::Stay, target: format!("@{k1}") },
+            form: PolicyTargetForm::Key,
+            units: vec![k1],
+        }]
+    );
+
+    let out2 = run(&format!("stay @{k2}\n")).unwrap();
+    assert!(!out2.stay_set.contains(&k1));
+    assert_eq!(out2.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
+
+    let out_both = run(&format!("stay @{k1}\nstay @{k2}\n")).unwrap();
+    assert_eq!(out_both.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_both.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
+
+    // 3. Name target binds the whole set with a multi-unit note and `Name` binding (kills M2).
+    let out_base = run("stay legacy::use\n").unwrap();
+    assert_eq!(out_base.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_base.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(
+        out_base.bindings,
+        vec![PolicyBinding {
+            entry: PolicyEntry { kind: PolicyKind::Stay, target: "legacy::use".to_owned() },
+            form: PolicyTargetForm::Name,
+            units: vec![k1, k2],
+        }]
+    );
+    assert!(
+        out_base.notes.iter().any(|n| n.starts_with("policy: stay legacy::use binds 2 units:")),
+        "{:?}",
+        out_base.notes
+    );
+
+    // 4. Unique label still binds one.
+    let out_uniq = run("stay legacy::uniq(int)\n").unwrap();
+    assert_eq!(out_uniq.stay_set.get(&k_uniq), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_uniq.stay_set.contains(&k1));
+    assert_eq!(out_uniq.bindings[0].form, PolicyTargetForm::Label);
+
+    // 5. Template-arg-only label (`legacy::TS<L>`) -> refused.
+    let err_spec = run("stay legacy::TS<L>\n").unwrap_err();
+    assert_eq!(
+        err_spec.to_string(),
+        format!(
+            "policy: stay legacy::TS<L> is ambiguous: matches 2 units:\n  legacy::TS<L> (@{k_s1})\n  legacy::TS<L> (@{k_s2})\ndisambiguate with `stay @<key>`"
+        )
+    );
+    let out_spec1 = run(&format!("stay @{k_s1}\n")).unwrap();
+    assert_eq!(out_spec1.stay_set.get(&k_s1), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_spec1.stay_set.contains(&k_s2));
+
+    // 6. TU-local colliding labels across two files -> refused; `@<unit-id>` pins one.
+    let err_loc = run("stay legacy::helper(int)\n").unwrap_err();
+    let (lo, hi) = if loc_a < loc_b { (loc_a, loc_b) } else { (loc_b, loc_a) };
+    assert_eq!(
+        err_loc.to_string(),
+        format!(
+            "policy: stay legacy::helper(int) is ambiguous: matches 2 units:\n  legacy::helper(int) (@{lo})\n  legacy::helper(int) (@{hi})\ndisambiguate with `stay @<key>`"
+        )
+    );
+    let out_loc_a = run(&format!("stay @{loc_a}\n")).unwrap();
+    assert_eq!(out_loc_a.stay_set.get(&loc_a), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_loc_a.stay_set.contains(&loc_b));
+
+    // 7. Unknown `@<key>` fails closed with `PolicyNamesNothing` (kills M5).
+    let k_missing = d(0xee);
+    let err_miss_stay = run(&format!("stay @{k_missing}\n")).unwrap_err();
+    assert!(matches!(err_miss_stay, FoldError::PolicyNamesNothing { .. }));
+    assert_eq!(err_miss_stay.to_string(), format!("policy: stay @{k_missing} names no entity"));
+
+    let err_miss_moves = run(&format!("moves @{k_missing}\n")).unwrap_err();
+    assert!(matches!(err_miss_moves, FoldError::PolicyNamesNothing { .. }));
+    assert_eq!(err_miss_moves.to_string(), format!("policy: moves @{k_missing} names no entity"));
+}
+
+/// WP-224: `moves` has the same label ambiguity guard and `@<key>` disambiguation, and
+/// interacts cleanly with `stay @<key>` + `moves <name>` / `moves @<key>`.
+#[test]
+fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
+    let (k1, k2) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let b = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        OwnershipEntry {
+                            key: k1,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "use",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "legacy::use(TS<L>)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        OwnershipEntry {
+                            key: k2,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "use",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "legacy::use(TS<L>)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                DefinedFact {
+                    defined: Vec::new(),
+                    declared_only: vec![k1, k2],
+                    declared_only_members: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k1, k2]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+    let mut files = BTreeMap::new();
+    files.insert(b"/src/h.h".to_vec(), vec![b' '; 2048]);
+
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &files, &mut opts)
+    };
+
+    // Baseline: both declared-only -> both held by S2.
+    let base = run("").unwrap();
+    assert_eq!(base.stay_set.get(&k1), Some(&[StayReason::S2DeclaredOnly][..]));
+    assert_eq!(base.stay_set.get(&k2), Some(&[StayReason::S2DeclaredOnly][..]));
+
+    // Ambiguous label `moves` -> refused, suggests `moves @<key>`.
+    let err = run("moves legacy::use(TS<L>)\n").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "policy: moves legacy::use(TS<L>) is ambiguous: matches 2 units:\n  legacy::use(TS<L>) (@{k1})\n  legacy::use(TS<L>) (@{k2})\ndisambiguate with `moves @<key>`"
+        )
+    );
+
+    // `moves @<k1>` releases only `k1`; `k2` remains S2.
+    let out1 = run(&format!("moves @{k1}\n")).unwrap();
+    assert!(!out1.stay_set.contains(&k1));
+    assert_eq!(out1.stay_set.get(&k2), Some(&[StayReason::S2DeclaredOnly][..]));
+
+    // `moves @<k2>` releases only `k2`; `k1` remains S2.
+    let out2 = run(&format!("moves @{k2}\n")).unwrap();
+    assert_eq!(out2.stay_set.get(&k1), Some(&[StayReason::S2DeclaredOnly][..]));
+    assert!(!out2.stay_set.contains(&k2));
+
+    // Name target `moves legacy::use` releases both.
+    let out_base = run("moves legacy::use\n").unwrap();
+    assert!(!out_base.stay_set.contains(&k1));
+    assert!(!out_base.stay_set.contains(&k2));
+
+    // `moves legacy::use` + `stay @<k1>`: `k2` moves, `k1` stays via S3 (not S2).
+    let out_mix = run(&format!("moves legacy::use\nstay @{k1}\n")).unwrap();
+    assert_eq!(out_mix.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_mix.stay_set.contains(&k2));
+
+    // `moves @<k1>` + `stay @<k1>`: `moves` overrides S2 only; `stay` S3 still holds `k1`.
+    let out_same = run(&format!("moves @{k1}\nstay @{k1}\n")).unwrap();
+    assert_eq!(out_same.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_same.stay_set.get(&k2), Some(&[StayReason::S2DeclaredOnly][..]));
+}
+
+/// WP-224 edge cases: operator names (`operator<`, `operator()`, `operator<=>`) and
+/// `(anonymous namespace)::f` resolve by `Designator` for name targets and by label
+/// for single-unit targets.
+#[test]
+fn fold_wp224_operator_and_anon_namespace_base_vs_full() {
+    let keys: Vec<Digest> = (1u8..=14).map(d).collect();
+    let d_lt = desig_op(&[("legacy", false)], 1, "operator<");
+    let d_call = desig_op(&[("legacy", false)], 2, "operator()");
+    let d_sp = desig_op(&[("legacy", false)], 3, "operator<=>");
+    let d_anon = desig_ident(&[("legacy", false), ("", false)], "f", DesignatorHow::Declared);
+    let entries = vec![
+        (keys[0], "legacy::operator<(A, A)", &d_lt),
+        (keys[1], "legacy::operator<(B, B)", &d_lt),
+        (keys[2], "legacy::operator<(TS<L>, TS<L>)", &d_lt),
+        (keys[3], "legacy::operator<(TS<L>, TS<L>)", &d_lt),
+        (keys[4], "legacy::operator()(int)", &d_call),
+        (keys[5], "legacy::operator()(double)", &d_call),
+        (keys[6], "legacy::operator()(TS<L>)", &d_call),
+        (keys[7], "legacy::operator()(TS<L>)", &d_call),
+        (keys[8], "legacy::operator<=>(A, A)", &d_sp),
+        (keys[9], "legacy::operator<=>(B, B)", &d_sp),
+        (keys[10], "legacy::(anonymous namespace)::f(int)", &d_anon),
+        (keys[11], "legacy::(anonymous namespace)::f(double)", &d_anon),
+        (keys[12], "legacy::(anonymous namespace)::f(TS<L>)", &d_anon),
+        (keys[13], "legacy::(anonymous namespace)::f(TS<L>)", &d_anon),
+    ];
+    let own: Vec<OwnershipEntry> = entries
+        .iter()
+        .map(|&(key, name, desig)| OwnershipEntry {
+            key,
+            kind: KeyKind::Function,
+            dependency: false,
+            is_unit: true,
+            unit: None,
+            designator: Some(desig.clone()),
+            designator_known: true,
+            name: name.to_owned(),
+            namespace_path: vec![b"legacy".to_vec()],
+        })
+        .collect();
+    let mut store = BTreeMap::new();
+    let b = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![OwnershipFact { entities: own, local: Vec::new() }.into_row(), members_row(&keys)],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+    let mut files = BTreeMap::new();
+    files.insert(b"/src/h.h".to_vec(), vec![b' '; 2048]);
+
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &files, &mut opts)
+    };
+
+    // Name targets bind their entire designator sets.
+    let out_lt = run("stay legacy::operator<\n").unwrap();
+    for &k in &keys[0..4] {
+        assert_eq!(out_lt.stay_set.get(&k), Some(&[StayReason::S3Policy][..]));
+    }
+    assert!(!out_lt.stay_set.contains(&keys[4]));
+
+    let out_call = run("stay legacy::operator()\n").unwrap();
+    for &k in &keys[4..8] {
+        assert_eq!(out_call.stay_set.get(&k), Some(&[StayReason::S3Policy][..]));
+    }
+    assert!(!out_call.stay_set.contains(&keys[0]));
+
+    let out_sp = run("stay legacy::operator<=>\n").unwrap();
+    assert_eq!(out_sp.stay_set.get(&keys[8]), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_sp.stay_set.get(&keys[9]), Some(&[StayReason::S3Policy][..]));
+
+    let out_anon = run("stay legacy::(anonymous namespace)::f\n").unwrap();
+    for &k in &keys[10..14] {
+        assert_eq!(out_anon.stay_set.get(&k), Some(&[StayReason::S3Policy][..]));
+    }
+    assert!(!out_anon.stay_set.contains(&keys[0]));
+
+    // Unique labels bind exactly one.
+    let out_u1 = run("stay legacy::operator<(A, A)\n").unwrap();
+    assert_eq!(out_u1.stay_set.entries.len(), 1);
+    assert!(out_u1.stay_set.contains(&keys[0]));
+
+    let out_u2 = run("stay legacy::operator()(int)\n").unwrap();
+    assert_eq!(out_u2.stay_set.entries.len(), 1);
+    assert!(out_u2.stay_set.contains(&keys[4]));
+
+    let out_u3 = run("stay legacy::(anonymous namespace)::f(int)\n").unwrap();
+    assert_eq!(out_u3.stay_set.entries.len(), 1);
+    assert!(out_u3.stay_set.contains(&keys[10]));
+
+    // Colliding labels are refused as `PolicyAmbiguous`.
+    for (pol, want_k1, want_k2) in [
+        ("stay legacy::operator<(TS<L>, TS<L>)\n", keys[2], keys[3]),
+        ("stay legacy::operator()(TS<L>)\n", keys[6], keys[7]),
+        ("stay legacy::(anonymous namespace)::f(TS<L>)\n", keys[12], keys[13]),
+    ] {
+        let err = run(pol).unwrap_err();
+        match &err {
+            FoldError::PolicyAmbiguous { matches, .. } => {
+                let got: Vec<Digest> = matches.iter().map(|m| m.key).collect();
+                assert_eq!(got, vec![want_k1, want_k2], "{err}");
+            }
+            other => panic!("expected PolicyAmbiguous for `{pol}`, got {other:?}"),
+        }
+    }
+}
+
+/// F4 (`224r` §2): `@<16..=64 hex>` resolves uniquely, refuses an ambiguous prefix with
+/// full 64-digit unit ids (kills U1), and refuses an unknown prefix with `PolicyNamesNothing`.
+#[test]
+fn fold_wp224_key_prefix_unique_ambiguous_unknown() {
+    let mut b1 = [0x42u8; 32];
+    let mut b2 = [0x42u8; 32];
+    b1[8] = 0x11;
+    b2[8] = 0x22;
+    let k1 = Digest(b1);
+    let k2 = Digest(b2);
+    let k3 = d(0x99);
+
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        owned(k1, KeyKind::Class, "legacy::A", false),
+                        owned(k2, KeyKind::Class, "legacy::B", false),
+                        owned(k3, KeyKind::Class, "legacy::C", false),
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k1, k2, k3]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let mut files = BTreeMap::new();
+    files.insert(b"/src/h.h".to_vec(), vec![b' '; 2048]);
+
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &files, &mut opts)
+    };
+
+    let h1 = k1.to_string();
+    let h2 = k2.to_string();
+    let h3 = k3.to_string();
+
+    // Unique 16-digit prefix binds k3.
+    let out3 = run(&format!("stay @{}\n", &h3[..16])).unwrap();
+    assert_eq!(out3.stay_set.get(&k3), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out3.stay_set.entries.len(), 1);
+    assert_eq!(out3.bindings[0].form, PolicyTargetForm::Key);
+    assert_eq!(out3.bindings[0].units, vec![k3]);
+
+    // Unique 18-digit prefix distinguishes k1 from k2.
+    let out1 = run(&format!("stay @{}\n", &h1[..18])).unwrap();
+    assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert!(!out1.stay_set.contains(&k2));
+
+    // Shared 16-digit prefix of k1 and k2 -> `PolicyAmbiguous` listing full 64-digit ids.
+    let err = run(&format!("stay @{}\n", &h1[..16])).unwrap_err();
+    match &err {
+        FoldError::PolicyAmbiguous { matches, .. } => {
+            let ids: Vec<Digest> = matches.iter().map(|m| m.key).collect();
+            assert_eq!(ids, vec![k1, k2]);
+            let msg = err.to_string();
+            assert!(msg.contains(&format!("@{h1}")), "{msg}");
+            assert!(msg.contains(&format!("@{h2}")), "{msg}");
+        }
+        other => panic!("expected PolicyAmbiguous, got {other:?}"),
+    }
+
+    // Unknown 16-digit prefix -> `PolicyNamesNothing`.
+    let err = run("stay @0123456789abcdef\n").unwrap_err();
+    assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{err:?}");
+}
+
+/// F4 (`224r` §2): `@<raw KeyId>` of a TU-local unit NEVER binds; it fails with
+/// `PolicyNamesNothing` whose message lists the TU-local unit ids and files (kills U2).
+#[test]
+fn fold_wp224_raw_keyid_of_tu_local_names_nothing_with_hint() {
+    let raw = d(0x77);
+    let loc_a = local_unit_key(&raw, b"/src/a.cpp");
+    let loc_b = local_unit_key(&raw, b"/src/b.cpp");
+
+    let mut store = BTreeMap::new();
+    let b_a = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/a.cpp".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: Vec::new(),
+                    local: vec![owned(raw, KeyKind::Variable, "legacy::counter", false)],
+                }
+                .into_row(),
+                members_row(&[loc_a]),
+            ],
+        ),
+    );
+    let b_b = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/b.cpp".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: Vec::new(),
+                    local: vec![owned(raw, KeyKind::Variable, "legacy::counter", false)],
+                }
+                .into_row(),
+                members_row(&[loc_b]),
+            ],
+        ),
+    );
+    let mut blobs = vec![b_a, b_b];
+    blobs.sort();
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, blobs)))] };
+    let mut files = BTreeMap::new();
+    files.insert(b"/src/a.cpp".to_vec(), vec![b' '; 2048]);
+    files.insert(b"/src/b.cpp".to_vec(), vec![b' '; 2048]);
+
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &files, &mut opts)
+    };
+
+    // Full raw KeyId and 16-digit prefix of raw KeyId both fail `PolicyNamesNothing` with hint.
+    let raw_hex = raw.to_string();
+    for prefix in [raw_hex.as_str(), &raw_hex[..16]] {
+        let err = run(&format!("stay @{prefix}\n")).unwrap_err();
+        assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{err:?}");
+        let msg = err.to_string();
+        assert!(msg.contains(&format!("@{loc_a}")), "{msg}");
+        assert!(msg.contains(&format!("@{loc_b}")), "{msg}");
+        assert!(msg.contains("/src/a.cpp"), "{msg}");
+        assert!(msg.contains("/src/b.cpp"), "{msg}");
+    }
+
+    // By unit-id prefix (16 digits), each TU-local unit binds cleanly on its own.
+    let loc_a_hex = loc_a.to_string();
+    let out_a = run(&format!("stay @{}\n", &loc_a_hex[..16])).unwrap();
+    assert_eq!(out_a.stay_set.get(&loc_a), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_a.stay_set.contains(&loc_b));
+}
+
+/// F6a (`224r` §3): two distinct non-unit entities sharing a label that map to the SAME
+/// enclosing unit via SF-I2 are ONE distinct unit, NOT `PolicyAmbiguous` (kills D5).
+#[test]
+fn fold_wp224_two_members_of_one_unit_not_ambiguous() {
+    let (u_class, m1, m2) = (d(1), d(2), d(3));
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        owned(u_class, KeyKind::Class, "legacy::S", false),
+                        OwnershipEntry {
+                            key: m1,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: false,
+                            unit: Some(u_class),
+                            designator: None,
+                            designator_known: true,
+                            name: "legacy::S::m(TS<L>)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        OwnershipEntry {
+                            key: m2,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: false,
+                            unit: Some(u_class),
+                            designator: None,
+                            designator_known: true,
+                            name: "legacy::S::m(TS<L>)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[u_class]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let mut opts = FoldOptions::new(rule(), no_owned());
+    opts.policy = Policy::parse("stay legacy::S::m(TS<L>)\n").unwrap();
+    let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(out.stay_set.get(&u_class), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out.bindings[0].form, PolicyTargetForm::Label);
+    assert_eq!(out.bindings[0].units, vec![u_class]);
+}
+
+/// `224r` §1.3 step 4: if a target hits a non-empty designator set `N` AND also hits a
+/// label `L` containing a unit not in `N` (`L ⊄ N`), the fold refuses `PolicyAmbiguous`
+/// naming all units in `N ∪ L` (kills D6 and D7).
+#[test]
+fn fold_label_of_one_entity_equal_to_name_of_another_refused() {
+    let (k_named, k_label_only) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        OwnershipEntry {
+                            key: k_named,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "foo",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "legacy::foo(int)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        // No designator (e.g. a using-declaration), whose display label is `legacy::foo`.
+                        OwnershipEntry {
+                            key: k_label_only,
+                            kind: KeyKind::UsingDeclaration,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: None,
+                            designator_known: true,
+                            name: "legacy::foo".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k_named, k_label_only]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let mut opts = FoldOptions::new(rule(), no_owned());
+    opts.policy = Policy::parse("stay legacy::foo\n").unwrap();
+    let err = fold(&shards, &store, &NoFiles, &mut opts).unwrap_err();
+    match &err {
+        FoldError::PolicyAmbiguous { matches, .. } => {
+            let ids: Vec<Digest> = matches.iter().map(|m| m.key).collect();
+            assert_eq!(ids, vec![k_named, k_label_only], "{err}");
+        }
+        other => panic!("expected PolicyAmbiguous for L not subset of N, got {other:?}"),
+    }
+}
+
+/// `224r` §1.1: an old blob carrying ownership entries without designator bits (neither
+/// `has_designator` nor `no_designator`) fails closed with `BlobWithoutDesignators` when
+/// the policy has a name or label target (kills B1), while `@<hex>` and `::*` targets and
+/// empty policies still succeed.
+#[test]
+fn fold_name_target_over_blob_without_designators_refused() {
+    let k1 = d(1);
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/old.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![OwnershipEntry {
+                        key: k1,
+                        kind: KeyKind::Function,
+                        dependency: false,
+                        is_unit: true,
+                        unit: None,
+                        designator: None,
+                        designator_known: false,
+                        name: "legacy::old_fn(int)".to_owned(),
+                        namespace_path: vec![b"legacy".to_vec()],
+                    }],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k1]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &NoFiles, &mut opts)
+    };
+
+    // Name or label target over old blob -> `BlobWithoutDesignators` naming `/src/old.h`.
+    for pol in ["stay legacy::old_fn\n", "stay legacy::old_fn(int)\n", "moves legacy::old_fn\n"] {
+        let err = run(pol).unwrap_err();
+        assert_eq!(
+            err,
+            FoldError::BlobWithoutDesignators { file: b"/src/old.h".to_vec() },
+            "{pol}"
+        );
+        assert!(err.to_string().contains("/src/old.h"), "{err}");
+    }
+
+    // Empty policy, `@<hex>` target, and `::*` wildcard still succeed over old blobs.
+    assert!(run("").is_ok());
+    let out_key = run(&format!("stay @{k1}\n")).unwrap();
+    assert_eq!(out_key.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    let out_wild = run("stay legacy::*\n").unwrap();
+    assert_eq!(out_wild.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+}
+
+/// Coordinator ruling 1 (`224r` §1.3): non-inline middle namespaces (`legacy::a::sub::Z`
+/// next to `legacy::b::sub::Z`) are NEVER elided, so `stay sub::Z` fails with
+/// `PolicyNamesNothing` (also kills D4).
+#[test]
+fn fold_non_inline_middle_namespace_not_elided() {
+    let (k_a, k_b) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        OwnershipEntry {
+                            key: k_a,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", true), ("a", false), ("sub", false)],
+                                "Z",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "a::sub::Z".to_owned(),
+                            namespace_path: vec![
+                                b"legacy".to_vec(),
+                                b"a".to_vec(),
+                                b"sub".to_vec(),
+                            ],
+                        },
+                        OwnershipEntry {
+                            key: k_b,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", true), ("b", false), ("sub", false)],
+                                "Z",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "b::sub::Z".to_owned(),
+                            namespace_path: vec![
+                                b"legacy".to_vec(),
+                                b"b".to_vec(),
+                                b"sub".to_vec(),
+                            ],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k_a, k_b]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &NoFiles, &mut opts)
+    };
+
+    // `a` and `b` are non-inline and cannot be elided -> `stay sub::Z` names nothing.
+    let err = run("stay sub::Z\n").unwrap_err();
+    assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{err:?}");
+
+    // `legacy` IS inline, so `stay a::sub::Z` binds ONLY `k_a` and `stay legacy::b::sub::Z` binds ONLY `k_b`.
+    let out_a = run("stay a::sub::Z\n").unwrap();
+    assert_eq!(out_a.stay_set.get(&k_a), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_a.stay_set.contains(&k_b));
+
+    let out_b = run("stay legacy::b::sub::Z\n").unwrap();
+    assert!(!out_b.stay_set.contains(&k_a));
+    assert_eq!(out_b.stay_set.get(&k_b), Some(&[StayReason::S3Policy][..]));
+}
+
+/// Coordinator ruling 2: mixed inline root (`legacy`, inline) + non-inline (`sub`):
+/// `label_for_entity` reads ONLY `Designator` fields (`all_scope_inline` is false when `sub`
+/// is non-inline), never double-prefixes `sub::Z<...>`, and a label NEVER binds a unit
+/// outside the target's scope (must answer `PolicyNamesNothing` if it would).
+#[test]
+fn fold_mixed_inline_root_non_inline_sub_label_never_binds_outside_scope() {
+    let (k_inline_sub, k_other_sub) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        // `inline namespace legacy { namespace sub { template <class T> struct Z<int T::*> {}; } }`
+                        // Kiln prints `sub::Z<int type-parameter-0-0::*>`.
+                        OwnershipEntry {
+                            key: k_inline_sub,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", true), ("sub", false)],
+                                "Z",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "sub::Z<int type-parameter-0-0::*>".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec(), b"sub".to_vec()],
+                        },
+                        // Non-inline sibling: `namespace legacy { namespace other { namespace sub { ... } } }`
+                        OwnershipEntry {
+                            key: k_other_sub,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false), ("other", false), ("sub", false)],
+                                "Z",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "legacy::other::sub::Z<int type-parameter-0-0::*>".to_owned(),
+                            namespace_path: vec![
+                                b"legacy".to_vec(),
+                                b"other".to_vec(),
+                                b"sub".to_vec(),
+                            ],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k_inline_sub, k_other_sub]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &NoFiles, &mut opts)
+    };
+
+    // `sub::Z<...>` binds ONLY `k_inline_sub` (never `k_other_sub`).
+    let out = run("stay sub::Z<int type-parameter-0-0::*>\n").unwrap();
+    assert_eq!(out.stay_set.get(&k_inline_sub), Some(&[StayReason::S3Policy][..]));
+    assert!(!out.stay_set.contains(&k_other_sub));
+
+    // `legacy::sub::Z<...>` does NOT bind `k_other_sub` (and does not double-prefix); fails closed.
+    let err = run("stay legacy::sub::Z<int type-parameter-0-0::*>\n").unwrap_err();
+    assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{err:?}");
+
+    // Bare unqualified `Z<...>` never binds either unit.
+    let err_bare = run("stay Z<int type-parameter-0-0::*>\n").unwrap_err();
+    assert!(matches!(err_bare, FoldError::PolicyNamesNothing { .. }), "{err_bare:?}");
+}
+
+/// Interim label qualification for `no_designator` units (`using`-declarations, deduction guides)
+/// inside an inline root namespace (observed from structured metadata only):
+/// - `ever_unit == true` in `inline namespace legacy` qualifies `g` to `legacy::g`.
+/// - `ever_unit == false` (a class member) in `inline namespace legacy` is NOT prefixed.
+/// - `ever_unit == true` in `inline namespace legacy { namespace sub { ... } }` (non-inline `sub`)
+///   is NOT double-prefixed.
+#[test]
+fn fold_no_designator_inline_root_unit_and_non_unit_labels() {
+    let (k_cls, k_mem, k_using, k_sub_using) = (d(1), d(2), d(3), d(4));
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        // `inline namespace legacy { struct S { operator int(); }; }`
+                        OwnershipEntry {
+                            key: k_cls,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", true)],
+                                "S",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "S".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        // Class member: `no_designator`, `is_unit: false`, `unit: Some(k_cls)`.
+                        OwnershipEntry {
+                            key: k_mem,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: false,
+                            unit: Some(k_cls),
+                            designator: None,
+                            designator_known: true,
+                            name: "S::operator int()".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        // `inline namespace legacy { using ::dep::g; }`: `no_designator`, `is_unit: true`.
+                        OwnershipEntry {
+                            key: k_using,
+                            kind: KeyKind::UsingDeclaration,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: None,
+                            designator_known: true,
+                            name: "g".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        // `inline namespace legacy { namespace sub { using ::dep::h; } }`:
+                        // `sub` is non-inline, so Kiln already prints `sub::h`.
+                        OwnershipEntry {
+                            key: k_sub_using,
+                            kind: KeyKind::UsingDeclaration,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: None,
+                            designator_known: true,
+                            name: "sub::h".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec(), b"sub".to_vec()],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k_cls, k_using, k_sub_using]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &NoFiles, &mut opts)
+    };
+
+    // `using ::dep::g;` under `inline namespace legacy` qualifies to `legacy::g`.
+    let out = run("stay legacy::g\n").unwrap();
+    assert_eq!(out.stay_set.get(&k_using), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out.bindings[0].form, PolicyTargetForm::Label);
+
+    // Non-unit member `S::operator int()` is NOT prefixed with `legacy::`.
+    let out_mem = run("stay S::operator int()\n").unwrap();
+    assert_eq!(out_mem.stay_set.get(&k_cls), Some(&[StayReason::S3Policy][..]));
+    let err_mem = run("stay legacy::S::operator int()\n").unwrap_err();
+    assert!(matches!(err_mem, FoldError::PolicyNamesNothing { .. }), "{err_mem:?}");
+
+    // `sub::h` under non-inline `sub` inside inline `legacy` is NOT double-prefixed.
+    let out_sub = run("stay sub::h\n").unwrap();
+    assert_eq!(out_sub.stay_set.get(&k_sub_using), Some(&[StayReason::S3Policy][..]));
+    let err_sub = run("stay legacy::sub::sub::h\n").unwrap_err();
+    assert!(matches!(err_sub, FoldError::PolicyNamesNothing { .. }), "{err_sub:?}");
+}
+
+// ---------------------------------------------------------------------------
+// WP-226: fold rule `S4Adl`, fact kind 7 `lookup_holds`, and `adl_hold` guard
+
+/// Builds a canonical `LookupHoldsFact` row from unsorted rows/routes/bringers.
+fn holds_row(mut rows: Vec<HoldRow>) -> FactRow {
+    for r in &mut rows {
+        for route in &mut r.routes {
+            if let RouteKind::AdlNs { bringers } = &mut route.kind {
+                bringers.sort();
+                bringers.dedup();
+            }
+        }
+        r.routes.sort();
+        r.routes.dedup();
+    }
+    rows.sort_by(|a, b| (&a.routes, &a.holder).cmp(&(&b.routes, &b.holder)));
+    LookupHoldsFact { rows }.into_row()
+}
+
+/// Builds a single-file blob with ownership entries (all owned units), single-member
+/// openings (avoiding Mixed blocks), optional `PrimariesFact`, and `LookupHoldsFact`.
+fn fold_holds(
+    file: &[u8],
+    entities: &[(Digest, &str)],
+    primaries: Vec<PrimaryLink>,
+    holds: Vec<HoldRow>,
+    policy_text: &str,
+) -> FoldOutput {
+    let mut ent_vec: Vec<OwnershipEntry> =
+        entities.iter().map(|&(k, name)| owned(k, KeyKind::Class, name, false)).collect();
+    ent_vec.sort_by_key(|e| e.key);
+    let keys: Vec<Digest> = ent_vec.iter().map(|e| e.key).collect();
+    let mut rows =
+        vec![OwnershipFact { entities: ent_vec, local: Vec::new() }.into_row(), members_row(&keys)];
+    if !primaries.is_empty() {
+        let mut links = primaries;
+        links.sort();
+        links.dedup();
+        rows.push(PrimariesFact { links }.into_row());
+    }
+    if !holds.is_empty() {
+        rows.push(holds_row(holds));
+    }
+    rows.sort_by_key(|r| r.kind);
+    let mut store = BTreeMap::new();
+    let b = put_blob(&mut store, &FactBlob::new(file.to_vec(), rows));
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+    let mut opts = FoldOptions::new(rule(), no_owned());
+    opts.policy = Policy::parse(policy_text).unwrap();
+    fold(&shards, &store, &NoFiles, &mut opts).unwrap()
+}
+
+fn adl_route(found: UnitRef, bringers: Vec<UnitRef>) -> HoldRoute {
+    HoldRoute { found, kind: RouteKind::AdlNs { bringers } }
+}
+
+fn ord_ns_route(found: UnitRef) -> HoldRoute {
+    HoldRoute { found, kind: RouteKind::OrdNs }
+}
+
+fn ord_udir_route(found: UnitRef, directive: UnitRef) -> HoldRoute {
+    HoldRoute { found, kind: RouteKind::OrdUdir { directive } }
+}
+
+/// WP-226 / F1-ADL §7 `split_bringers`: disjunction, NOT iff.
+/// `operator<<(OS &, X)`: `X` stays, `OS` moves, `op` moves -> `σ(op) = M ∈ {S, M}` ->
+/// already alive -> 0 `S4Adl` stayers. Symmetric case (`op` stays, `X` stays, `OS` moves)
+/// also leaves `OS` moving with 0 `S4Adl` stayers.
+#[test]
+fn adl_hold_split_bringers() {
+    let (k_stream, k_item, k_op) = (d(1), d(2), d(3));
+    let ents = [(k_stream, "legacy::OS"), (k_item, "legacy::X"), (k_op, "legacy::operator<<")];
+    let row = HoldRow {
+        class: HoldClass::HOp,
+        site: 100,
+        holder: None,
+        routes: vec![adl_route(
+            UnitRef::Keyed(k_op),
+            vec![UnitRef::Keyed(k_stream), UnitRef::Keyed(k_item)],
+        )],
+    };
+
+    // Case 1: X stays (S), OS moves (M), op moves (M) -> M ∈ {M, S} -> alive, no hold!
+    let out1 = fold_holds(b"/src/os.h", &ents, vec![], vec![row.clone()], "stay legacy::X\n");
+    assert_eq!(out1.stay_set.get(&k_item), Some(&[StayReason::S3Policy][..]));
+    assert!(!out1.stay_set.contains(&k_stream), "OS must move");
+    assert!(!out1.stay_set.contains(&k_op), "op must move");
+    assert!(out1.notes.is_empty(), "no S4Adl report expected: {:?}", out1.notes);
+
+    // Case 2: X stays (S), op stays (S), OS moves (M) -> S ∈ {M, S} -> alive, OS moves!
+    let out2 = fold_holds(
+        b"/src/os.h",
+        &ents,
+        vec![],
+        vec![row],
+        "stay legacy::X\nstay legacy::operator<<\n",
+    );
+    assert_eq!(out2.stay_set.get(&k_item), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out2.stay_set.get(&k_op), Some(&[StayReason::S3Policy][..]));
+    assert!(!out2.stay_set.contains(&k_stream), "OS must move (disjunction, not iff)");
+    assert!(out2.notes.is_empty(), "{:?}", out2.notes);
+}
+
+/// WP-226 / F1-ADL §7 `found_stays`: found stays, sole bringer moves -> sole bringer stays
+/// with `StayReason::S4Adl` and one witnessing report line; reverse direction (`found` moves,
+/// sole bringer stays) pulls `found` as `S4Adl`.
+#[test]
+fn adl_hold_found_stays() {
+    let (k_b, k_op) = (d(1), d(2));
+    let ents = [(k_b, "legacy::B"), (k_op, "legacy::operator|")];
+    let row = HoldRow {
+        class: HoldClass::HOp,
+        site: 42,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(k_b)])],
+    };
+
+    // Found stays -> sole bringer stays as S4Adl.
+    let out =
+        fold_holds(b"/src/op.h", &ents, vec![], vec![row.clone()], "stay legacy::operator|\n");
+    assert_eq!(out.stay_set.get(&k_op), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out.stay_set.get(&k_b), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(
+        out.notes,
+        vec![format!("s4_adl: `legacy::B` ({k_b}) stays via h_op at /src/op.h@42")]
+    );
+
+    // Reverse: sole bringer stays -> found stays as S4Adl.
+    let out_rev = fold_holds(b"/src/op.h", &ents, vec![], vec![row], "stay legacy::B\n");
+    assert_eq!(out_rev.stay_set.get(&k_b), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_rev.stay_set.get(&k_op), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(
+        out_rev.notes,
+        vec![format!("s4_adl: `legacy::operator|` ({k_op}) stays via h_op at /src/op.h@42")]
+    );
+}
+
+/// WP-226 / F1-ADL §7 `two_enums`:
+/// 1) Found stays with multiple moving bringers -> ONLY the least-key bringer holds (NOT all!).
+/// 2) F1 `two_enums` two-step chain: `stay F` holds `using_op` (iter 1), then `G | G` holds
+///    `G` as `S4Adl` (iter 2), leaving unrelated enum `H` moving.
+#[test]
+fn adl_hold_two_enums() {
+    let (k_e1, k_e2, k_e3, k_op) = (d(1), d(2), d(3), d(4));
+    let ents = [
+        (k_e1, "legacy::E1"),
+        (k_e2, "legacy::E2"),
+        (k_e3, "legacy::E3"),
+        (k_op, "legacy::using_op"),
+    ];
+    let row_multi = HoldRow {
+        class: HoldClass::HOp,
+        site: 77,
+        holder: None,
+        routes: vec![adl_route(
+            UnitRef::Keyed(k_op),
+            vec![UnitRef::Keyed(k_e1), UnitRef::Keyed(k_e2), UnitRef::Keyed(k_e3)],
+        )],
+    };
+    let out =
+        fold_holds(b"/src/enums.h", &ents, vec![], vec![row_multi], "stay legacy::using_op\n");
+    assert_eq!(out.stay_set.get(&k_op), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out.stay_set.get(&k_e1), Some(&[StayReason::S4Adl][..]));
+    assert!(!out.stay_set.contains(&k_e2), "only least-key bringer may stay");
+    assert!(!out.stay_set.contains(&k_e3), "only least-key bringer may stay");
+    assert_eq!(
+        out.notes,
+        vec![format!("s4_adl: `legacy::E1` ({k_e1}) stays via h_op at /src/enums.h@77")]
+    );
+
+    // Two-step F1 shape: `stay E1` -> row(F|F) holds `using_op` -> row(G|G) holds `E2`,
+    // while `E3` (not used with `using_op`) keeps moving.
+    let out_chain = fold_holds(
+        b"/src/enums.h",
+        &ents,
+        vec![],
+        vec![
+            HoldRow {
+                class: HoldClass::HOp,
+                site: 110,
+                holder: None,
+                routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(k_e1)])],
+            },
+            HoldRow {
+                class: HoldClass::HOp,
+                site: 140,
+                holder: None,
+                routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(k_e2)])],
+            },
+        ],
+        "stay legacy::E1\n",
+    );
+    assert_eq!(out_chain.stay_set.get(&k_e1), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_chain.stay_set.get(&k_op), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(out_chain.stay_set.get(&k_e2), Some(&[StayReason::S4Adl][..]));
+    assert!(!out_chain.stay_set.contains(&k_e3), "unused sibling enum moves");
+    assert_eq!(
+        out_chain.notes,
+        vec![
+            format!("s4_adl: `legacy::E2` ({k_e2}) stays via h_op at /src/enums.h@140"),
+            format!("s4_adl: `legacy::using_op` ({k_op}) stays via h_op at /src/enums.h@110"),
+        ]
+    );
+}
+
+/// WP-226 `ord_ns` in BOTH directions (`holder` stays -> `found` stays; `found` stays -> `holder`
+/// stays), plus controls (both move / both stay -> 0 `S4Adl`).
+#[test]
+fn adl_hold_ord_ns_both_directions() {
+    let (k_h, k_f) = (d(1), d(2));
+    let ents = [(k_h, "legacy::user"), (k_f, "legacy::op")];
+    let row = HoldRow {
+        class: HoldClass::HOp,
+        site: 55,
+        holder: Some(UnitRef::Keyed(k_h)),
+        routes: vec![ord_ns_route(UnitRef::Keyed(k_f))],
+    };
+
+    // Direction 1: holder stays -> found stays as S4Adl.
+    let out1 = fold_holds(b"/src/ord.h", &ents, vec![], vec![row.clone()], "stay legacy::user\n");
+    assert_eq!(out1.stay_set.get(&k_h), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out1.stay_set.get(&k_f), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(
+        out1.notes,
+        vec![format!("s4_adl: `legacy::op` ({k_f}) stays via h_op at /src/ord.h@55")]
+    );
+
+    // Direction 2: found stays -> holder stays as S4Adl.
+    let out2 = fold_holds(b"/src/ord.h", &ents, vec![], vec![row.clone()], "stay legacy::op\n");
+    assert_eq!(out2.stay_set.get(&k_f), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out2.stay_set.get(&k_h), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(
+        out2.notes,
+        vec![format!("s4_adl: `legacy::user` ({k_h}) stays via h_op at /src/ord.h@55")]
+    );
+
+    // Control: both move -> 0 stays.
+    let out_m = fold_holds(b"/src/ord.h", &ents, vec![], vec![row.clone()], "");
+    assert!(out_m.stay_set.entries.is_empty());
+    assert!(out_m.notes.is_empty());
+
+    // Control: both stay -> 0 S4Adl.
+    let out_s =
+        fold_holds(b"/src/ord.h", &ents, vec![], vec![row], "stay legacy::user\nstay legacy::op\n");
+    assert_eq!(out_s.stay_set.get(&k_h), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_s.stay_set.get(&k_f), Some(&[StayReason::S3Policy][..]));
+    assert!(out_s.notes.is_empty());
+}
+
+/// WP-226 `ord_udir`: whenever the three `{found, D, holder}` are split, EVERY mover of the
+/// three stays as `S4Adl`. Tests all 4 split shapes plus all-move and all-stay controls.
+#[test]
+fn adl_hold_ord_udir_all_movers_stay() {
+    let (k_h, k_d, k_f) = (d(1), d(2), d(3));
+    let ents = [(k_h, "legacy::user"), (k_d, "legacy::udir"), (k_f, "legacy::op")];
+    let row = HoldRow {
+        class: HoldClass::HOp,
+        site: 88,
+        holder: Some(UnitRef::Keyed(k_h)),
+        routes: vec![ord_udir_route(UnitRef::Keyed(k_f), UnitRef::Keyed(k_d))],
+    };
+
+    // 1 stays, 2 move: each of the three as sole stayer pulls both movers.
+    for (policy, s3, s4_a, s4_b) in [
+        ("stay legacy::user\n", k_h, k_d, k_f),
+        ("stay legacy::udir\n", k_d, k_h, k_f),
+        ("stay legacy::op\n", k_f, k_h, k_d),
+    ] {
+        let out = fold_holds(b"/src/ud.h", &ents, vec![], vec![row.clone()], policy);
+        assert_eq!(out.stay_set.get(&s3), Some(&[StayReason::S3Policy][..]), "{policy}");
+        assert_eq!(out.stay_set.get(&s4_a), Some(&[StayReason::S4Adl][..]), "{policy}");
+        assert_eq!(out.stay_set.get(&s4_b), Some(&[StayReason::S4Adl][..]), "{policy}");
+        assert_eq!(out.notes.len(), 2, "{policy}: {:?}", out.notes);
+    }
+
+    // 2 stay, 1 moves (`found` and `holder` stay, `D` moves -> `D` stays as S4Adl).
+    let out_d = fold_holds(
+        b"/src/ud.h",
+        &ents,
+        vec![],
+        vec![row.clone()],
+        "stay legacy::user\nstay legacy::op\n",
+    );
+    assert_eq!(out_d.stay_set.get(&k_d), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(
+        out_d.notes,
+        vec![format!("s4_adl: `legacy::udir` ({k_d}) stays via h_op at /src/ud.h@88")]
+    );
+
+    // Controls: all 3 move / all 3 stay -> 0 S4Adl.
+    let out_m = fold_holds(b"/src/ud.h", &ents, vec![], vec![row.clone()], "");
+    assert!(out_m.stay_set.entries.is_empty());
+    let out_s = fold_holds(
+        b"/src/ud.h",
+        &ents,
+        vec![],
+        vec![row],
+        "stay legacy::user\nstay legacy::udir\nstay legacy::op\n",
+    );
+    assert!(out_s.notes.is_empty());
+}
+
+/// WP-226 / F1-ADL §7 `fold_guard`: a violated `lookup_holds` row after the stay-set fixed
+/// point fails the fold closed with `FoldError::AdlHold` (`fold: adl_hold: ...`), both
+/// end-to-end through `fold()` (when `S4Adl` is removed from `opts.rules`) and directly via
+/// `check_holds`.
+#[test]
+fn adl_hold_fold_guard() {
+    let (k_b, k_op) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let blob_id = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/guard.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        owned(k_b, KeyKind::Class, "legacy::B", false),
+                        owned(k_op, KeyKind::Function, "legacy::op", false),
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k_b, k_op]),
+                holds_row(vec![HoldRow {
+                    class: HoldClass::HOp,
+                    site: 321,
+                    holder: None,
+                    routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(k_b)])],
+                }]),
+            ],
+        ),
+    );
+    let shards =
+        VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob_id])))] };
+
+    // End-to-end through `fold()` with `S4Adl` stripped from `opts.rules`: the guard fires!
+    let mut opts = FoldOptions::new(rule(), no_owned());
+    opts.policy = Policy::parse("stay legacy::op\n").unwrap();
+    opts.rules.clear();
+    let err = fold(&shards, &store, &NoFiles, &mut opts).unwrap_err();
+    assert_eq!(
+        err,
+        FoldError::AdlHold { file: b"/src/guard.h".to_vec(), site: 321, class: HoldClass::HOp }
+    );
+    assert!(err.to_string().starts_with("fold: adl_hold: "), "{err}");
+    assert!(err.to_string().contains("/src/guard.h@321"), "{err}");
+
+    // Direct `check_holds` guard checks across all route kinds and defensive degenerate rows.
+    let r_adl = HoldRow {
+        class: HoldClass::HNamed,
+        site: 10,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(k_b)])],
+    };
+    assert!(check_holds(&[(b"/a.h".to_vec(), r_adl.clone())], &|k| *k == k_op).is_err());
+    assert!(check_holds(&[(b"/a.h".to_vec(), r_adl.clone())], &|k| *k == k_b).is_err());
+    assert!(
+        check_holds(&[(b"/a.h".to_vec(), r_adl.clone())], &|k| *k == k_op || *k == k_b).is_ok()
+    );
+    assert!(check_holds(&[(b"/a.h".to_vec(), r_adl)], &|_| false).is_ok());
+
+    let r_ord = HoldRow {
+        class: HoldClass::HRo,
+        site: 20,
+        holder: Some(UnitRef::Keyed(k_b)),
+        routes: vec![ord_ns_route(UnitRef::Keyed(k_op))],
+    };
+    assert!(check_holds(&[(b"/a.h".to_vec(), r_ord.clone())], &|k| *k == k_op).is_err());
+    assert!(check_holds(&[(b"/a.h".to_vec(), r_ord)], &|k| *k == k_op || *k == k_b).is_ok());
+
+    // Defensive: empty routes, empty bringers, or missing holder on ord_ns fail closed.
+    let r_empty = HoldRow { class: HoldClass::HImp, site: 30, holder: None, routes: vec![] };
+    assert!(check_holds(&[(b"/a.h".to_vec(), r_empty)], &|_| true).is_err());
+    let r_empty_b = HoldRow {
+        class: HoldClass::HImp,
+        site: 31,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Pinned, vec![])],
+    };
+    assert!(check_holds(&[(b"/a.h".to_vec(), r_empty_b)], &|_| true).is_err());
+    let r_no_h = HoldRow {
+        class: HoldClass::HImp,
+        site: 32,
+        holder: None,
+        routes: vec![ord_ns_route(UnitRef::Pinned)],
+    };
+    assert!(check_holds(&[(b"/a.h".to_vec(), r_no_h)], &|_| true).is_err());
+}
+
+/// WP-226 mixed rows (ADL + ordinary):
+/// 1) One live route is enough -> no spurious `S4Adl` stay.
+/// 2) When BOTH routes are violated with the same repair size (1 unit), **ADL-first**
+///    tie-breaking wins even when the ordinary repair has a strictly smaller key!
+/// 3) **Fewest units** beats both route order and least key (1-unit beats 2-unit).
+/// 4) Two `AdlNs` routes of equal size (1 unit) break ties by least key.
+#[test]
+fn adl_hold_mixed_routes_disjunction_and_tie_breaking() {
+    let (k_holder, k_found, k_bringer, k_udir, k_alt_found, k_alt_bringer) =
+        (d(1), d(2), d(3), d(4), d(5), d(6));
+    let ents = [
+        (k_holder, "legacy::holder"),
+        (k_found, "legacy::found"),
+        (k_bringer, "legacy::bringer"),
+        (k_udir, "legacy::udir"),
+        (k_alt_found, "legacy::found2"),
+        (k_alt_bringer, "legacy::bringer2"),
+    ];
+
+    // Part 1a: AdlNs violated (`found` M, `bringer` S) + OrdNs alive (`found` M, `holder` M) ->
+    // one live route suffices -> 0 S4Adl stays!
+    let mixed = HoldRow {
+        class: HoldClass::HOp,
+        site: 200,
+        holder: Some(UnitRef::Keyed(k_holder)),
+        routes: vec![
+            adl_route(UnitRef::Keyed(k_found), vec![UnitRef::Keyed(k_bringer)]),
+            ord_ns_route(UnitRef::Keyed(k_found)),
+        ],
+    };
+    let live_ord =
+        fold_holds(b"/src/mix.h", &ents, vec![], vec![mixed.clone()], "stay legacy::bringer\n");
+    assert!(!live_ord.stay_set.contains(&k_found), "live ord_ns route suffices");
+    assert!(!live_ord.stay_set.contains(&k_holder));
+    assert!(live_ord.notes.is_empty());
+
+    // Part 1b: OrdNs violated (`found` M, `holder` S) + AdlNs alive (`found` M, `bringer` M) ->
+    // one live route suffices -> 0 S4Adl stays!
+    let live_adl =
+        fold_holds(b"/src/mix.h", &ents, vec![], vec![mixed.clone()], "stay legacy::holder\n");
+    assert!(!live_adl.stay_set.contains(&k_found), "live adl_ns route suffices");
+    assert!(!live_adl.stay_set.contains(&k_bringer));
+    assert!(live_adl.notes.is_empty());
+
+    // Part 2 (pins ADL-first tie-breaking!): `found` stays (S), `holder` (d(1)) moves (M),
+    // `bringer` (d(3)) moves (M). Both routes are violated and each needs 1 unit:
+    //   AdlNs repair = {k_bringer = d(3)} (1 unit, ADL)
+    //   OrdNs repair = {k_holder = d(1)} (1 unit, Ord; smaller key!)
+    // ADL-first MUST pick k_bringer = d(3) and leave k_holder = d(1) moving!
+    let adl_wins = fold_holds(b"/src/mix.h", &ents, vec![], vec![mixed], "stay legacy::found\n");
+    assert_eq!(adl_wins.stay_set.get(&k_found), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(
+        adl_wins.stay_set.get(&k_bringer),
+        Some(&[StayReason::S4Adl][..]),
+        "ADL-first tie-break must pick bringer over holder"
+    );
+    assert!(
+        !adl_wins.stay_set.contains(&k_holder),
+        "holder must move when ADL-first picks bringer"
+    );
+
+    // Part 3a (fewest units beats key): OrdUdir route 1 needs 2 units `{d(1), d(4)}`,
+    // OrdUdir route 2 needs 1 unit `{d(6)}`.
+    let fewest_row = HoldRow {
+        class: HoldClass::HDep,
+        site: 210,
+        holder: Some(UnitRef::Keyed(k_found)),
+        routes: vec![
+            ord_udir_route(UnitRef::Keyed(k_holder), UnitRef::Keyed(k_udir)),
+            ord_udir_route(UnitRef::Keyed(k_alt_bringer), UnitRef::Keyed(k_found)),
+        ],
+    };
+    let fewest = fold_holds(b"/src/mix.h", &ents, vec![], vec![fewest_row], "stay legacy::found\n");
+    assert_eq!(fewest.stay_set.get(&k_alt_bringer), Some(&[StayReason::S4Adl][..]));
+    assert!(!fewest.stay_set.contains(&k_holder), "2-unit repair must lose to 1-unit repair");
+    assert!(!fewest.stay_set.contains(&k_udir), "2-unit repair must lose to 1-unit repair");
+
+    // Part 3b (fewest units with deduplicated ord_udir): route 1 needs 2 distinct movers
+    // `{d(1), d(4)}`, route 2 has `found == directive == k_alt_bringer` (1 distinct mover `{d(6)}`)
+    // -> deduplicated 1-unit repair wins!
+    let dedup_udir = HoldRow {
+        class: HoldClass::HDep,
+        site: 215,
+        holder: Some(UnitRef::Keyed(k_found)),
+        routes: vec![
+            ord_udir_route(UnitRef::Keyed(k_holder), UnitRef::Keyed(k_udir)),
+            ord_udir_route(UnitRef::Keyed(k_alt_bringer), UnitRef::Keyed(k_alt_bringer)),
+        ],
+    };
+    let deduped =
+        fold_holds(b"/src/mix.h", &ents, vec![], vec![dedup_udir], "stay legacy::found\n");
+    assert_eq!(deduped.stay_set.get(&k_alt_bringer), Some(&[StayReason::S4Adl][..]));
+    assert!(!deduped.stay_set.contains(&k_holder));
+    assert!(!deduped.stay_set.contains(&k_udir));
+
+    // Part 3c (two AdlNs routes of equal size 1 break ties by least key):
+    // `k_found` stays, `k_alt_found` stays; route A has bringer `d(6)`, route B has bringer `d(3)`.
+    let two_adl = HoldRow {
+        class: HoldClass::HOp,
+        site: 220,
+        holder: None,
+        routes: vec![
+            adl_route(UnitRef::Keyed(k_found), vec![UnitRef::Keyed(k_alt_bringer)]),
+            adl_route(UnitRef::Keyed(k_alt_found), vec![UnitRef::Keyed(k_bringer)]),
+        ],
+    };
+    let least_key = fold_holds(
+        b"/src/mix.h",
+        &ents,
+        vec![],
+        vec![two_adl],
+        "stay legacy::found\nstay legacy::found2\n",
+    );
+    assert_eq!(least_key.stay_set.get(&k_bringer), Some(&[StayReason::S4Adl][..]));
+    assert!(
+        !least_key.stay_set.contains(&k_alt_bringer),
+        "least key wins across equal-rank ADL routes"
+    );
+}
+
+/// WP-226 `pinned` (keyless: always stays) and `fixed` (outside the root: never moves) units
+/// across `adl_ns`, `ord_ns`, and `ord_udir`.
+#[test]
+fn adl_hold_pinned_and_fixed_units() {
+    let (k_b1, k_b2, k_found, k_holder) = (d(1), d(2), d(3), d(4));
+    let ents = [
+        (k_b1, "legacy::B1"),
+        (k_b2, "legacy::B2"),
+        (k_found, "legacy::F"),
+        (k_holder, "legacy::H"),
+    ];
+
+    // 1) `found: Pinned` (always S) with two moving bringers [B1, B2] -> least-key B1 stays as
+    // S4Adl, B2 moves!
+    let r_pin = HoldRow {
+        class: HoldClass::HEnt,
+        site: 10,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Pinned, vec![UnitRef::Keyed(k_b1), UnitRef::Keyed(k_b2)])],
+    };
+    let pin_least = fold_holds(b"/src/pf.h", &ents, vec![], vec![r_pin.clone()], "");
+    assert_eq!(pin_least.stay_set.get(&k_b1), Some(&[StayReason::S4Adl][..]));
+    assert!(!pin_least.stay_set.contains(&k_b2), "only least-key bringer holds for pinned found");
+
+    // 2) `found: Pinned` with B2 already staying -> S ∈ {M, S} -> already alive, B1 moves!
+    let pin_split = fold_holds(b"/src/pf.h", &ents, vec![], vec![r_pin], "stay legacy::B2\n");
+    assert_eq!(pin_split.stay_set.get(&k_b2), Some(&[StayReason::S3Policy][..]));
+    assert!(!pin_split.stay_set.contains(&k_b1));
+    assert!(pin_split.notes.is_empty());
+
+    // 3) `bringers: [Pinned]` with moving `found` -> `found` stays as S4Adl.
+    let r_pin_b = HoldRow {
+        class: HoldClass::HEnt,
+        site: 20,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_found), vec![UnitRef::Pinned])],
+    };
+    let pin_bringer = fold_holds(b"/src/pf.h", &ents, vec![], vec![r_pin_b], "");
+    assert_eq!(pin_bringer.stay_set.get(&k_found), Some(&[StayReason::S4Adl][..]));
+
+    // 4) `Fixed` outside the root (`using namespace legacy;` in `::`, called from `main()`):
+    // `ord_udir { found: F (M), directive: Fixed (S), holder: Fixed (S) }` -> F stays as S4Adl!
+    let r_fix_udir = HoldRow {
+        class: HoldClass::HOp,
+        site: 30,
+        holder: Some(UnitRef::Fixed),
+        routes: vec![ord_udir_route(UnitRef::Keyed(k_found), UnitRef::Fixed)],
+    };
+    let fix_udir_both = fold_holds(b"/src/pf.h", &ents, vec![], vec![r_fix_udir], "");
+    assert_eq!(fix_udir_both.stay_set.get(&k_found), Some(&[StayReason::S4Adl][..]));
+
+    // 5) `ord_udir { found: F (M), directive: Fixed (S), holder: H (M) }` -> BOTH F and H stay!
+    let r_fix_d = HoldRow {
+        class: HoldClass::HOp,
+        site: 40,
+        holder: Some(UnitRef::Keyed(k_holder)),
+        routes: vec![ord_udir_route(UnitRef::Keyed(k_found), UnitRef::Fixed)],
+    };
+    let fix_udir_dir = fold_holds(b"/src/pf.h", &ents, vec![], vec![r_fix_d], "");
+    assert_eq!(fix_udir_dir.stay_set.get(&k_found), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(fix_udir_dir.stay_set.get(&k_holder), Some(&[StayReason::S4Adl][..]));
+
+    // 6) `ord_ns { found: F (M), holder: Fixed (S) }` -> F stays as S4Adl.
+    let r_fix_ord = HoldRow {
+        class: HoldClass::HRo,
+        site: 50,
+        holder: Some(UnitRef::Fixed),
+        routes: vec![ord_ns_route(UnitRef::Keyed(k_found))],
+    };
+    let fix_ord_holder = fold_holds(b"/src/pf.h", &ents, vec![], vec![r_fix_ord], "");
+    assert_eq!(fix_ord_holder.stay_set.get(&k_found), Some(&[StayReason::S4Adl][..]));
+
+    // 7) `adl_ns { found: F, bringers: [B1 (M), Fixed (S)] }`:
+    // - F moves -> M ∈ {M, S} -> alive, 0 stays.
+    // - F stays -> S ∈ {M, S} -> alive, B1 moves (Fixed brings it on S!).
+    let r_fix_adl = HoldRow {
+        class: HoldClass::HNamed,
+        site: 60,
+        holder: None,
+        routes: vec![adl_route(
+            UnitRef::Keyed(k_found),
+            vec![UnitRef::Keyed(k_b1), UnitRef::Fixed],
+        )],
+    };
+    let fix_adl_move = fold_holds(b"/src/pf.h", &ents, vec![], vec![r_fix_adl.clone()], "");
+    assert!(fix_adl_move.stay_set.entries.is_empty());
+    let fix_adl_stay = fold_holds(b"/src/pf.h", &ents, vec![], vec![r_fix_adl], "stay legacy::F\n");
+    assert_eq!(fix_adl_stay.stay_set.get(&k_found), Some(&[StayReason::S3Policy][..]));
+    assert!(!fix_adl_stay.stay_set.contains(&k_b1), "Fixed bringer already satisfies S side");
+    assert!(fix_adl_stay.notes.is_empty());
+
+    // 8) `adl_ns { found: Fixed (S), bringers: [B1 (M), B2 (M)] }` -> least-key B1 stays as S4Adl.
+    let r_fix_found = HoldRow {
+        class: HoldClass::HImp,
+        site: 70,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Fixed, vec![UnitRef::Keyed(k_b1), UnitRef::Keyed(k_b2)])],
+    };
+    let fix_found_stays = fold_holds(b"/src/pf.h", &ents, vec![], vec![r_fix_found], "");
+    assert_eq!(fix_found_stays.stay_set.get(&k_b1), Some(&[StayReason::S4Adl][..]));
+    assert!(
+        !fix_found_stays.stay_set.contains(&k_b2),
+        "only least-key bringer holds for Fixed found"
+    );
+}
+
+/// Adversarial variants:
+/// 1) Multi-iteration `S4Adl` <-> `S7` fixed-point chaining.
+/// 2) Observer-order independence and deterministic witnessing site across multiple blobs.
+/// 3) `FoldOptions` reuse across two distinct `fold()` calls (`FoldRule::reset`).
+/// 4) `verify_basis` freshness with kind 7 `lookup_holds`.
+/// 5) `HoldClass::HNamed` enforced by default (fail-closed) and TU-local `S4Adl` reporting.
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers S4Adl+S7 chaining, determinism, reset, verify_basis, TU-local"
+)]
+#[test]
+fn adl_hold_chaining_determinism_reset_and_local() {
+    // Variant 1: S3(k1) -> S4Adl(k2) -> S7(k3) -> S4Adl(k4) -> S7(k5).
+    let (k1, k2, k3, k4, k5) = (d(1), d(2), d(3), d(4), d(5));
+    let ents = [
+        (k1, "legacy::K1"),
+        (k2, "legacy::K2"),
+        (k3, "legacy::K3"),
+        (k4, "legacy::K4"),
+        (k5, "legacy::K5"),
+    ];
+    let out = fold_holds(
+        b"/src/chain.h",
+        &ents,
+        vec![
+            PrimaryLink { dependent: k3, primary: k2 },
+            PrimaryLink { dependent: k5, primary: k4 },
+        ],
+        vec![
+            HoldRow {
+                class: HoldClass::HNamed,
+                site: 100,
+                holder: None,
+                routes: vec![adl_route(UnitRef::Keyed(k1), vec![UnitRef::Keyed(k2)])],
+            },
+            HoldRow {
+                class: HoldClass::HImp,
+                site: 200,
+                holder: Some(UnitRef::Keyed(k4)),
+                routes: vec![ord_ns_route(UnitRef::Keyed(k3))],
+            },
+        ],
+        "stay legacy::K1\n",
+    );
+    assert_eq!(out.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out.stay_set.get(&k2), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(out.stay_set.get(&k3), Some(&[StayReason::S7Primary][..]));
+    assert_eq!(out.stay_set.get(&k4), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(out.stay_set.get(&k5), Some(&[StayReason::S7Primary][..]));
+    assert_eq!(
+        out.notes,
+        vec![
+            format!("s4_adl: `legacy::K2` ({k2}) stays via h_named at /src/chain.h@100"),
+            format!("s4_adl: `legacy::K4` ({k4}) stays via h_imp at /src/chain.h@200"),
+        ]
+    );
+
+    // Variant 2 + 4: two observers in opposite order with two blobs witnessing the same
+    // S4Adl stayer at `/src/a.h@10` and `/src/z.h@99` -> identical basis and deterministic
+    // canonical witness `/src/a.h@10`, and `verify_basis` returns `Fresh`.
+    let mut store = BTreeMap::new();
+    let b_z = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/z.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        owned(k1, KeyKind::Function, "legacy::op", false),
+                        owned(k2, KeyKind::Class, "legacy::B", false),
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k1, k2]),
+                holds_row(vec![HoldRow {
+                    class: HoldClass::HOp,
+                    site: 99,
+                    holder: None,
+                    routes: vec![adl_route(UnitRef::Keyed(k1), vec![UnitRef::Keyed(k2)])],
+                }]),
+            ],
+        ),
+    );
+    let b_a = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/a.h".to_vec(),
+            vec![holds_row(vec![HoldRow {
+                class: HoldClass::HOp,
+                site: 10,
+                holder: None,
+                routes: vec![adl_route(UnitRef::Keyed(k1), vec![UnitRef::Keyed(k2)])],
+            }])],
+        ),
+    );
+    let s1 = VecShards {
+        items: vec![
+            (d(0x11), Some(make_shard(d(0x11), true, vec![b_z]))),
+            (d(0x12), Some(make_shard(d(0x12), true, vec![b_a]))),
+        ],
+    };
+    let s2 = VecShards {
+        items: vec![
+            (d(0x12), Some(make_shard(d(0x12), true, vec![b_a]))),
+            (d(0x11), Some(make_shard(d(0x11), true, vec![b_z]))),
+        ],
+    };
+    let mut o1 = FoldOptions::new(rule(), no_owned());
+    o1.policy = Policy::parse("stay legacy::op\n").unwrap();
+    let r1 = fold(&s1, &store, &NoFiles, &mut o1).unwrap();
+    let mut o2 = FoldOptions::new(rule(), no_owned());
+    o2.policy = Policy::parse("stay legacy::op\n").unwrap();
+    let r2 = fold(&s2, &store, &NoFiles, &mut o2).unwrap();
+    assert_eq!(r1.root_digest, r2.root_digest);
+    assert_eq!(r1.stay_set, r2.stay_set);
+    assert_eq!(r1.notes, r2.notes);
+    assert_eq!(r1.notes, vec![format!("s4_adl: `legacy::B` ({k2}) stays via h_op at /src/a.h@10")]);
+
+    // Verify basis freshness with kind 7 present.
+    let s_verify = VecShards {
+        items: vec![
+            (d(0x11), Some(make_shard_consulted(d(0x11), true, vec![b_z], r1.root_digest, vec![]))),
+            (d(0x12), Some(make_shard_consulted(d(0x12), true, vec![b_a], r1.root_digest, vec![]))),
+        ],
+    };
+    let mut o_ver = FoldOptions::new(rule(), no_owned());
+    o_ver.policy = Policy::parse("stay legacy::op\n").unwrap();
+    assert!(matches!(
+        verify_basis(&r1.basis, &r1.parts_bytes, &s_verify, &store, &NoFiles, &mut o_ver).unwrap(),
+        BasisCheckOutcome::Fresh(_)
+    ));
+
+    // Variant 3: reusing `FoldOptions` (`o1`) on a second shard set with NO holds resets S4Adl.
+    let mut store_empty = BTreeMap::new();
+    let b_plain = put_blob(
+        &mut store_empty,
+        &FactBlob::new(
+            b"/src/plain.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        owned(k1, KeyKind::Function, "legacy::op", false),
+                        owned(k2, KeyKind::Class, "legacy::B", false),
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k1, k2]),
+            ],
+        ),
+    );
+    let s_plain =
+        VecShards { items: vec![(d(0x20), Some(make_shard(d(0x20), true, vec![b_plain])))] };
+    let r_reused = fold(&s_plain, &store_empty, &NoFiles, &mut o1).unwrap();
+    assert!(!r_reused.stay_set.contains(&k2), "reused FoldOptions must not leak prior holds");
+    assert!(r_reused.notes.is_empty(), "{:?}", r_reused.notes);
+
+    // Variant 5: TU-local unit kept by S4Adl appears in `local_kept` and displays its name.
+    let raw_local = d(0x44);
+    let scoped_local = local_unit_key(&raw_local, b"/src/tu.cpp");
+    let mut store_loc = BTreeMap::new();
+    let b_loc = put_blob(
+        &mut store_loc,
+        &FactBlob::new(
+            b"/src/tu.cpp".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![owned(k1, KeyKind::Function, "legacy::op", false)],
+                    local: vec![owned(raw_local, KeyKind::Class, "legacy::(anon)::LocalT", false)],
+                }
+                .into_row(),
+                members_row(&[k1, scoped_local]),
+                holds_row(vec![HoldRow {
+                    class: HoldClass::HOp,
+                    site: 77,
+                    holder: None,
+                    routes: vec![adl_route(UnitRef::Keyed(k1), vec![UnitRef::Keyed(scoped_local)])],
+                }]),
+            ],
+        ),
+    );
+    let s_loc = VecShards { items: vec![(d(0x30), Some(make_shard(d(0x30), true, vec![b_loc])))] };
+    let mut o_loc = FoldOptions::new(rule(), no_owned());
+    o_loc.policy = Policy::parse("stay legacy::op\n").unwrap();
+    let r_loc = fold(&s_loc, &store_loc, &NoFiles, &mut o_loc).unwrap();
+    assert_eq!(r_loc.stay_set.get(&scoped_local), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(
+        r_loc.stay_set.local_kept,
+        vec![LocalResident { key: raw_local, file: b"/src/tu.cpp".to_vec() }]
+    );
+    assert_eq!(
+        r_loc.notes,
+        vec![format!(
+            "s4_adl: `legacy::(anon)::LocalT` ({scoped_local}) stays via h_op at /src/tu.cpp@77"
+        )]
+    );
+
+    // Direct `S4Adl::new()` sanity check (trait interface).
+    let s4 = S4Adl::new();
+    assert_eq!(s4.name(), "s4-adl");
+    assert_eq!(s4.fact_kinds(), &[slip_model::migrate::FACT_KIND_LOOKUP_HOLDS]);
+    assert!(s4.witnesses().is_empty());
+
+    // Variant 6: `S4Adl` stayer inside a shared namespace opening turns the block `Mixed`
+    // and emits a `StayerRun` wrapping only the S4Adl stayer.
+    let mut store_mix = BTreeMap::new();
+    let b_mix = put_blob(
+        &mut store_mix,
+        &FactBlob::new(
+            b"/src/x.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        owned(k1, KeyKind::Class, "legacy::Keep", false),
+                        owned(k2, KeyKind::Class, "legacy::Move", false),
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                MembersFact {
+                    openings: vec![opening_at(
+                        &["legacy"],
+                        0,
+                        18,
+                        60,
+                        &[(20, 30, k1), (40, 50, k2)],
+                        false,
+                    )],
+                    outside: Vec::new(),
+                }
+                .into_row(),
+                holds_row(vec![HoldRow {
+                    class: HoldClass::HEnt,
+                    site: 25,
+                    holder: None,
+                    routes: vec![adl_route(UnitRef::Pinned, vec![UnitRef::Keyed(k1)])],
+                }]),
+            ],
+        ),
+    );
+    let s_mix = VecShards { items: vec![(d(0x31), Some(make_shard(d(0x31), true, vec![b_mix])))] };
+    let r_mix =
+        fold(&s_mix, &store_mix, &blank_x(65), &mut FoldOptions::new(rule(), no_owned())).unwrap();
+    let blk = &r_mix.file_parts[b"/src/x.h".as_slice()].blocks[0];
+    assert_eq!(blk.disposition, BlockDisposition::Mixed);
+    assert_eq!(blk.runs.len(), 1);
+    assert_eq!(blk.runs[0].keys, vec![k1]);
+}
+
+/// WP-226 FR1 F1: every `UnitRef::Keyed` in kind 7 `lookup_holds` must name a known fold unit
+/// before the fixed-point loop begins; unknown keys and SF-I2 non-unit members fail closed with
+/// `FoldError::UnitUnknown` even when the row would otherwise read as alive.
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers both reviewer F1 repros plus all UnitRef positions, deps, and TU-local keys"
+)]
+#[test]
+fn adl_hold_unknown_unit_fails_closed() {
+    let run_custom = |units: &[(Digest, &str)],
+                      extra_entities: Vec<OwnershipEntry>,
+                      local_entities: Vec<OwnershipEntry>,
+                      member_keys: &[Digest],
+                      holds: Vec<HoldRow>,
+                      policy_text: &str|
+     -> Result<FoldOutput, FoldError> {
+        let mut ents: Vec<OwnershipEntry> =
+            units.iter().map(|&(k, name)| owned(k, KeyKind::Class, name, false)).collect();
+        ents.extend(extra_entities);
+        ents.sort_by_key(|e| e.key);
+        let mut local_sorted = local_entities;
+        local_sorted.sort_by_key(|e| e.key);
+        let mut mkeys = member_keys.to_vec();
+        mkeys.sort();
+        mkeys.dedup();
+        let mut rows = vec![
+            OwnershipFact { entities: ents, local: local_sorted }.into_row(),
+            members_row(&mkeys),
+            holds_row(holds),
+        ];
+        rows.sort_by_key(|r| r.kind);
+        let mut store = BTreeMap::new();
+        let b = put_blob(&mut store, &FactBlob::new(b"/src/f1.h".to_vec(), rows));
+        let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(policy_text).unwrap();
+        fold(&shards, &store, &NoFiles, &mut opts)
+    };
+
+    let (k_op, k_u, k_b, k_m, k_ghost) = (d(1), d(2), d(3), d(4), d(9));
+
+    // Repro 1 (`zz_r226_unknown_unit_alive_is_silent`): unknown bringer on an "alive" row
+    // (both moving) MUST fail closed with UnitUnknown, never silently fold Ok!
+    let r_alive = HoldRow {
+        class: HoldClass::HOp,
+        site: 5,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(k_ghost)])],
+    };
+    let err1 = run_custom(&[(k_op, "legacy::op")], vec![], vec![], &[k_op], vec![r_alive], "")
+        .unwrap_err();
+    assert_eq!(err1, FoldError::UnitUnknown { key: k_ghost, name: None });
+
+    // Repro 2 (`zz_r226_non_unit_key_rule_and_guard_disagree`): SF-I2 non-unit member
+    // (`is_unit: false, unit: Some(k_u)`) MUST fail closed with UnitUnknown (never AdlHold and
+    // never silently mapped to k_u).
+    let member_ent = OwnershipEntry {
+        key: k_m,
+        kind: KeyKind::Function,
+        dependency: false,
+        is_unit: false,
+        unit: Some(k_u),
+        designator: None,
+        designator_known: true,
+        name: "legacy::U::m".to_owned(),
+        namespace_path: vec![b"legacy".to_vec()],
+    };
+    let r_non_unit = HoldRow {
+        class: HoldClass::HOp,
+        site: 7,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_m), vec![UnitRef::Keyed(k_b)])],
+    };
+    let err2 = run_custom(
+        &[(k_u, "legacy::U"), (k_b, "legacy::B")],
+        vec![member_ent],
+        vec![],
+        &[k_u, k_b],
+        vec![r_non_unit],
+        "stay legacy::U\n",
+    )
+    .unwrap_err();
+    assert_eq!(err2, FoldError::UnitUnknown { key: k_m, name: Some("legacy::U::m".to_owned()) });
+
+    // Variant F1-a: unknown Keyed in `holder` on an otherwise-live `ord_ns` row.
+    let r_bad_holder = HoldRow {
+        class: HoldClass::HOp,
+        site: 10,
+        holder: Some(UnitRef::Keyed(k_ghost)),
+        routes: vec![ord_ns_route(UnitRef::Keyed(k_op))],
+    };
+    let err_h =
+        run_custom(&[(k_op, "legacy::op")], vec![], vec![], &[k_op], vec![r_bad_holder], "")
+            .unwrap_err();
+    assert_eq!(err_h, FoldError::UnitUnknown { key: k_ghost, name: None });
+
+    // Variant F1-b: unknown Keyed in `found` on an otherwise-live `adl_ns` row.
+    let r_bad_found = HoldRow {
+        class: HoldClass::HOp,
+        site: 11,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_ghost), vec![UnitRef::Keyed(k_b)])],
+    };
+    let err_f = run_custom(&[(k_b, "legacy::B")], vec![], vec![], &[k_b], vec![r_bad_found], "")
+        .unwrap_err();
+    assert_eq!(err_f, FoldError::UnitUnknown { key: k_ghost, name: None });
+
+    // Variant F1-c: unknown Keyed in `ord_udir.directive` on an otherwise-live row.
+    let r_bad_dir = HoldRow {
+        class: HoldClass::HOp,
+        site: 12,
+        holder: Some(UnitRef::Keyed(k_u)),
+        routes: vec![ord_udir_route(UnitRef::Keyed(k_op), UnitRef::Keyed(k_ghost))],
+    };
+    let err_d = run_custom(
+        &[(k_op, "legacy::op"), (k_u, "legacy::U")],
+        vec![],
+        vec![],
+        &[k_op, k_u],
+        vec![r_bad_dir],
+        "",
+    )
+    .unwrap_err();
+    assert_eq!(err_d, FoldError::UnitUnknown { key: k_ghost, name: None });
+
+    // Variant F1-d: unknown Keyed in SECOND bringer of `adl_ns` even when first bringer already
+    // satisfies liveness (`k_op` stays, `k_b` stays -> live, yet `k_ghost` must still fail).
+    let r_second_bringer = HoldRow {
+        class: HoldClass::HOp,
+        site: 13,
+        holder: None,
+        routes: vec![adl_route(
+            UnitRef::Keyed(k_op),
+            vec![UnitRef::Keyed(k_b), UnitRef::Keyed(k_ghost)],
+        )],
+    };
+    let err_b2 = run_custom(
+        &[(k_op, "legacy::op"), (k_b, "legacy::B")],
+        vec![],
+        vec![],
+        &[k_op, k_b],
+        vec![r_second_bringer],
+        "stay legacy::op\nstay legacy::B\n",
+    )
+    .unwrap_err();
+    assert_eq!(err_b2, FoldError::UnitUnknown { key: k_ghost, name: None });
+
+    // Variant F1-e: unknown Keyed in a SECOND non-winning route when first route is already live.
+    let r_second_route = HoldRow {
+        class: HoldClass::HOp,
+        site: 14,
+        holder: Some(UnitRef::Keyed(k_u)),
+        routes: vec![
+            adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(k_b)]),
+            ord_ns_route(UnitRef::Keyed(k_ghost)),
+        ],
+    };
+    let err_second_route = run_custom(
+        &[(k_op, "legacy::op"), (k_u, "legacy::U"), (k_b, "legacy::B")],
+        vec![],
+        vec![],
+        &[k_op, k_u, k_b],
+        vec![r_second_route],
+        "",
+    )
+    .unwrap_err();
+    assert_eq!(err_second_route, FoldError::UnitUnknown { key: k_ghost, name: None });
+
+    // Variant F1-f: owned entity in `OwnershipFact` (`is_unit: true`) absent from `MembersFact`.
+    let k_no_mem = d(0x20);
+    let r_no_mem = HoldRow {
+        class: HoldClass::HOp,
+        site: 15,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(k_no_mem)])],
+    };
+    let err_nm = run_custom(
+        &[(k_op, "legacy::op"), (k_no_mem, "legacy::NoMember")],
+        vec![],
+        vec![],
+        &[k_op],
+        vec![r_no_mem],
+        "",
+    )
+    .unwrap_err();
+    assert_eq!(
+        err_nm,
+        FoldError::UnitUnknown { key: k_no_mem, name: Some("legacy::NoMember".to_owned()) }
+    );
+
+    // Variant F1-g: valid all-observer dependency unit (no MembersFact) succeeds and holds its
+    // partner via S4Adl; a dependency non-unit (`is_unit: false`) fails closed with UnitUnknown.
+    let k_dep_unit = d(0x30);
+    let k_dep_member = d(0x31);
+    let r_dep_ok = HoldRow {
+        class: HoldClass::HOp,
+        site: 16,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_dep_unit), vec![UnitRef::Keyed(k_b)])],
+    };
+    let out_dep = run_custom(
+        &[(k_b, "legacy::B")],
+        vec![owned(k_dep_unit, KeyKind::Function, "legacy::dep_op", true)],
+        vec![],
+        &[k_b],
+        vec![r_dep_ok],
+        "",
+    )
+    .unwrap();
+    assert_eq!(out_dep.stay_set.get(&k_dep_unit), Some(&[StayReason::S1Dependency][..]));
+    assert_eq!(out_dep.stay_set.get(&k_b), Some(&[StayReason::S4Adl][..]));
+
+    let dep_non_unit = OwnershipEntry {
+        key: k_dep_member,
+        kind: KeyKind::Function,
+        dependency: true,
+        is_unit: false,
+        unit: Some(k_dep_unit),
+        designator: None,
+        designator_known: true,
+        name: "legacy::DepClass::m".to_owned(),
+        namespace_path: vec![b"legacy".to_vec()],
+    };
+    let r_dep_bad = HoldRow {
+        class: HoldClass::HOp,
+        site: 17,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_dep_member), vec![UnitRef::Keyed(k_b)])],
+    };
+    let err_dep_nu = run_custom(
+        &[(k_b, "legacy::B")],
+        vec![owned(k_dep_unit, KeyKind::Class, "legacy::DepClass", true), dep_non_unit],
+        vec![],
+        &[k_b],
+        vec![r_dep_bad],
+        "",
+    )
+    .unwrap_err();
+    assert_eq!(
+        err_dep_nu,
+        FoldError::UnitUnknown { key: k_dep_member, name: Some("legacy::DepClass::m".to_owned()) }
+    );
+
+    // Variant F1-h: valid TU-local unit (`local_unit_key(raw, file)`) passes; raw unscoped key
+    // or wrong-file scoped key fails closed with UnitUnknown.
+    let raw_loc = d(0x40);
+    let scoped_ok = local_unit_key(&raw_loc, b"/src/f1.h");
+    let scoped_wrong = local_unit_key(&raw_loc, b"/src/other.h");
+    let loc_ent = owned(raw_loc, KeyKind::Class, "legacy::(anon)::Loc", false);
+
+    let r_loc_ok = HoldRow {
+        class: HoldClass::HOp,
+        site: 18,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(scoped_ok)])],
+    };
+    let out_loc = run_custom(
+        &[(k_op, "legacy::op")],
+        vec![],
+        vec![loc_ent.clone()],
+        &[k_op, scoped_ok],
+        vec![r_loc_ok],
+        "stay legacy::op\n",
+    )
+    .unwrap();
+    assert_eq!(out_loc.stay_set.get(&scoped_ok), Some(&[StayReason::S4Adl][..]));
+
+    for bad_loc in [raw_loc, scoped_wrong] {
+        let r_loc_bad = HoldRow {
+            class: HoldClass::HOp,
+            site: 19,
+            holder: None,
+            routes: vec![adl_route(UnitRef::Keyed(k_op), vec![UnitRef::Keyed(bad_loc)])],
+        };
+        let err_loc = run_custom(
+            &[(k_op, "legacy::op")],
+            vec![],
+            vec![loc_ent.clone()],
+            &[k_op, scoped_ok],
+            vec![r_loc_bad],
+            "",
+        )
+        .unwrap_err();
+        assert_eq!(err_loc, FoldError::UnitUnknown { key: bad_loc, name: None });
+    }
+
+    // Variant F1-i (MF-1, kills MQ3): TU-local DEPENDENCY unit (e.g. a `static` operator in
+    // a read-only header `/dep/d.h` under the root) with NO `MembersFact` is a valid fold unit:
+    // the local key stays via `S1Dependency` and holds its moving partner via `S4Adl`.
+    let raw_dep_loc = d(0x41);
+    let scoped_dep_loc = local_unit_key(&raw_dep_loc, b"/dep/d.h");
+    let dep_blob = FactBlob::new(
+        b"/dep/d.h".to_vec(),
+        vec![
+            OwnershipFact {
+                entities: Vec::new(),
+                local: vec![owned(raw_dep_loc, KeyKind::Function, "legacy::(anon)::op", true)],
+            }
+            .into_row(),
+        ],
+    );
+    let user_blob = FactBlob::new(
+        b"/src/b.cpp".to_vec(),
+        vec![
+            OwnershipFact {
+                entities: vec![owned(k_b, KeyKind::Class, "legacy::B", false)],
+                local: Vec::new(),
+            }
+            .into_row(),
+            members_row(&[k_b]),
+            holds_row(vec![HoldRow {
+                class: HoldClass::HOp,
+                site: 5,
+                holder: None,
+                routes: vec![adl_route(UnitRef::Keyed(scoped_dep_loc), vec![UnitRef::Keyed(k_b)])],
+            }]),
+        ],
+    );
+    let mut dep_store = BTreeMap::new();
+    let b_dep = put_blob(&mut dep_store, &dep_blob);
+    let b_usr = put_blob(&mut dep_store, &user_blob);
+    let dep_shards =
+        VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_dep, b_usr])))] };
+    let out_dep_loc =
+        fold(&dep_shards, &dep_store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
+    assert_eq!(out_dep_loc.stay_set.get(&scoped_dep_loc), Some(&[StayReason::S1Dependency][..]));
+    assert_eq!(out_dep_loc.stay_set.get(&k_b), Some(&[StayReason::S4Adl][..]));
+    assert!(
+        out_dep_loc.stay_set.local_kept.is_empty(),
+        "all-observer dep excluded from local_kept"
+    );
+}
+
+/// WP-226 FR1 F2 (M9 killer): equal `(len, rank)` repairs where the canonically first route
+/// (`bringers: [k1]`) yields the larger repair key `{k9}`, and the second route (`bringers: [k5]`)
+/// yields `{k5}`. Least-key tie-breaking MUST choose `{k5}` and leave `k9` moving.
+#[test]
+fn adl_hold_least_key_not_first_route() {
+    let (k1, k2, k5, k9) = (d(1), d(2), d(5), d(9));
+    let units = [(k1, "legacy::A"), (k2, "legacy::B"), (k5, "legacy::C"), (k9, "legacy::D")];
+    let r = HoldRow {
+        class: HoldClass::HOp,
+        site: 8,
+        holder: None,
+        routes: vec![
+            adl_route(UnitRef::Keyed(k9), vec![UnitRef::Keyed(k1)]),
+            adl_route(UnitRef::Keyed(k2), vec![UnitRef::Keyed(k5)]),
+        ],
+    };
+    let out = fold_holds(b"/src/m9.h", &units, vec![], vec![r], "stay legacy::A\nstay legacy::B\n");
+    assert_eq!(out.stay_set.get(&k5), Some(&[StayReason::S4Adl][..]));
+    assert!(!out.stay_set.contains(&k9), "least key, not first route");
+}
+
+/// WP-226 FR1 F4 (F1-ADL Amendment A3): "outside the root" (`UnitRef::Fixed`, `σ = S`) holds
+/// the keyed bringer under an inline root (`outer::legacy => acme` with `outer::f(legacy::B)`)
+/// and holds the keyed holder under a nested root (`outer::f` called from `outer::legacy::u`).
+#[test]
+fn adl_hold_inline_root_fixed_found_holds_bringer() {
+    let (k_b, k_u) = (d(1), d(2));
+    // Inline root: `found: Fixed`, `bringers: [Keyed(k_b)]` -> bringer must stay as S4Adl.
+    let r_inline = HoldRow {
+        class: HoldClass::HOp,
+        site: 4,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Fixed, vec![UnitRef::Keyed(k_b)])],
+    };
+    let out_inline = fold_holds(b"/src/a3.h", &[(k_b, "legacy::B")], vec![], vec![r_inline], "");
+    assert_eq!(out_inline.stay_set.get(&k_b), Some(&[StayReason::S4Adl][..]));
+
+    // Nested root: `found: Fixed`, `holder: Keyed(k_u)` -> holder must stay as S4Adl.
+    let r_nested = HoldRow {
+        class: HoldClass::HOp,
+        site: 12,
+        holder: Some(UnitRef::Keyed(k_u)),
+        routes: vec![ord_ns_route(UnitRef::Fixed)],
+    };
+    let out_nested = fold_holds(b"/src/a3.h", &[(k_u, "legacy::u")], vec![], vec![r_nested], "");
+    assert_eq!(out_nested.stay_set.get(&k_u), Some(&[StayReason::S4Adl][..]));
+}
+
+/// WP-226 closing MF-2b (repro `zz_r226_batched_over_add`): §4.3 specifies batched per-step
+/// evaluation against the step's immutable `ctx.stay_set` snapshot, independent of row order.
+/// R1 needs `Z` alone; R2 (`bringers: [B, Z]` with `B < Z`) picks `B` in the same step
+/// although `Z` (added by R1) would satisfy both.
+#[test]
+fn adl_hold_batched_over_add() {
+    let (k_f, k_g, k_b, k_z) = (d(1), d(2), d(3), d(9));
+    let units = [(k_f, "legacy::F"), (k_g, "legacy::G"), (k_b, "legacy::B"), (k_z, "legacy::Z")];
+    let r1 = HoldRow {
+        class: HoldClass::HOp,
+        site: 1,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_f), vec![UnitRef::Keyed(k_z)])],
+    };
+    let r2 = HoldRow {
+        class: HoldClass::HOp,
+        site: 2,
+        holder: None,
+        routes: vec![adl_route(
+            UnitRef::Keyed(k_g),
+            vec![UnitRef::Keyed(k_b), UnitRef::Keyed(k_z)],
+        )],
+    };
+    let out = fold_holds(
+        b"/src/batch.h",
+        &units,
+        vec![],
+        vec![r1, r2],
+        "stay legacy::F\nstay legacy::G\n",
+    );
+    assert_eq!(out.stay_set.get(&k_z), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(
+        out.stay_set.get(&k_b),
+        Some(&[StayReason::S4Adl][..]),
+        "batched per-step semantics (over-add) as specified in §4.3"
+    );
+}
+
+/// WP-226 closing MF-2c (repro `zz_r226_udir_fixed_found_over_holds`): `ord_udir` with a
+/// `Fixed` `found` (`using namespace ::ext;` inside `--from`) conservatively holds both the
+/// moving directive `D` and the moving holder `u` because `σ(Fixed) = S` (sound over-hold).
+#[test]
+fn adl_hold_udir_fixed_found_over_holds() {
+    let (k_dir, k_holder) = (d(1), d(2));
+    let r = HoldRow {
+        class: HoldClass::HOp,
+        site: 3,
+        holder: Some(UnitRef::Keyed(k_holder)),
+        routes: vec![ord_udir_route(UnitRef::Fixed, UnitRef::Keyed(k_dir))],
+    };
+    let out = fold_holds(
+        b"/src/udir_fix.h",
+        &[(k_dir, "legacy::D"), (k_holder, "legacy::u")],
+        vec![],
+        vec![r],
+        "",
+    );
+    assert_eq!(out.stay_set.get(&k_dir), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(out.stay_set.get(&k_holder), Some(&[StayReason::S4Adl][..]));
 }
 
 // ---------------------------------------------------------------------------

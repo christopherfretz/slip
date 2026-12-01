@@ -127,18 +127,6 @@ fn lists_with(
         causes.push(Cause::Unaccounted("owned_lists/ownership-cycle"));
     }
 
-    // WP-106 fix round 5 (MF-1): where the walk refuses every unit of a TU
-    // whose type arena holds an address space (`walk::refuse_k9_tu`), the
-    // owned lists are refused too.
-    if w.holds_addr_space() {
-        causes.push(crate::walk::K9_TU);
-    }
-    // WP-191 fix round 5: the same for Kiln K6 and K-e1, where the walk
-    // refuses every unit of the TU (`walk::refuse_k6_tu`).
-    if w.holds_k6() {
-        causes.push(crate::walk::K6_TU);
-    }
-
     w.aborts = aborts_before;
     w.cycle_aborts = cycle_aborts_before;
     w.node_aborts = node_aborts_before;
@@ -675,6 +663,7 @@ mod tests {
                     read_only: ReadOnly::files(&ro),
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: crate::Detail::None,
                     names: false,
                     rule_use: false,

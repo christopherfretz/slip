@@ -23,6 +23,8 @@ So `slip_kiln` holds a second ADL computation (`written_assoc.rs`, 863 lines) an
 
 Slip asks Kiln to confirm the table against its WPs and to say whether any part was left out. Once the pin is at or past these WPs, Slip re-runs these reproductions. Anything still wrong comes back as a new row against its WP.
 
+**Re-run at the pin `76435783a` (WP-218): all four fixed**, and K-f1 with K5 (WP-3794's CWG727 part) outside class templates; in a class template K-f1 is still wrong (WP-218 review WA-1, ledger row 79, batch item 28). One gap came back: ledger row 78, a condition made non-dependent while Kiln synthesizes an alias template's guide has no row (batch item 27).
+
 ## What is asked (the part for Thursday)
 
 1. **Per operator written-reference row, the `ExprId` of the expression it was recorded for**, and the expression kind (binary, unary, call, subscript, member access, rewritten comparison, `co_await`). Recorded where the row is made; 4 bytes per row, or a parallel cold column.
@@ -33,11 +35,11 @@ Slip asks Kiln to confirm the table against its WPs and to say whether any part 
 
 `slip_kiln/src/written_assoc.rs` (the whole file; `compute_type_assoc` 549). In `slip_kiln/src/written_ops.rs`: `is_member_only_operator` 547, `row_spec_for` 2992, `find_main_kiln_row` 3180, `find_kiln_row` 3227, `unpeel_implicit` 3482, `surrogate_call` 3577, `rewritten_calls` 3636 and `is_overloadable_expr` 3673. In `slip_kiln/src/written.rs`: `found_scope_of` 589, `scope_of_decl` 606, `scope_of_ctx` 686 and `adl_scope_of_decl` 728. These are ledger row 30 and audit §6 row 30.
 
-With the defect fixes at the pin, Slip also stops reading ADL by class-path prefix and reads `AdlSet::namespaces()` (ledger row 9, `slip_refactor/src/relocate/keyless.rs:349-394`). That part is Slip's work.
+With the defect fixes at the pin, Slip also stops reading ADL by class-path prefix and reads `AdlSet::namespaces()` (ledger row 9 until WP-218 fix round 3 deleted it; the attribution Slip still does is row 42). That part is Slip's work.
 
 ## Size and the migration
 
-The defect fixes are done on Kiln main, so they cost one pin move. Items 1 and 2 are **M**: recorded where the row is made, with no new analysis. Item 3 is a design question. The defect fixes block a trusted run of the operator's migration: ledger row 9 fails open for `how = Both`, and Slip reading `namespaces()` depends on Kiln's set being right. Items 1 and 2 do not block it: `operator_exprs` has no consumer outside `slip_kiln` today, and the code above is deleted rather than relied on.
+The defect fixes are done on Kiln main, so they cost one pin move. Items 1 and 2 are **M**: recorded where the row is made, with no new analysis. Item 3 is a design question. The defect fixes block a trusted run of the operator's migration: ledger row 9 (deleted at the pin `76435783a`) failed open for `how = Both`, and Slip reading `namespaces()` depends on Kiln's set being right. Items 1 and 2 do not block it: `operator_exprs` has no consumer outside `slip_kiln` today, and the code above is deleted rather than relied on.
 
 ## Design or implementation
 
@@ -50,4 +52,4 @@ The defect fixes are done on Kiln main, so they cost one pin move. Items 1 and 2
 
 ## What Slip does until then
 
-`written_ops` keeps its walk and its own ADL set, and fails closed where it cannot join a row. Ledger rows 9 and 30.
+`written_ops` keeps its walk and its own ADL set, and fails closed where it cannot join a row. Ledger row 30 (row 9 was deleted by WP-218 fix round 3).

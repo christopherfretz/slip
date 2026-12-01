@@ -576,6 +576,7 @@ fn key_names(p: &slip_kiln::snippet::Parsed<'_>) -> BTreeMap<Digest, String> {
                     read_only: slip_digest::ReadOnly::EVERY_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: slip_digest::Detail::None,
                     names: true,
                     rule_use: false,

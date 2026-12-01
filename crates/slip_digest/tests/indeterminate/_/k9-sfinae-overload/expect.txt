@@ -1,6 +1,0 @@
-indeterminate <order>
-indeterminate g
-indeterminate pick(...)
-indeterminate template <class> char pick(type-parameter-0-0)
-indeterminate v
-indeterminate v::<operands>

@@ -1,0 +1,4 @@
+## 1. closure
+readonly users of movers: 1 entities in 1 files
+  entity legacy::api_fn(): dep/user.h:2:35
+owned files entered only through readonly: none

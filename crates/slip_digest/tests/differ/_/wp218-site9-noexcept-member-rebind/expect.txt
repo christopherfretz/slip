@@ -1,0 +1,4 @@
+changed M
+added M::swap(M &, int)
+derived-changed C::f()::<operands>
+derived-changed C::~C()::<exception_spec>::<operands>

@@ -1,0 +1,7 @@
+## 5. macro audit
+owned macros: 1
+  src/a.cpp: GET_X (expansions 1, estimated_vote agree)
+crossing macros: 1
+  src/a.cpp: CALL_LEG (expansions 1, movers legacy::helper())
+readonly macros naming owned entities: 1
+  dep/macros.h: RO_USE_OWNED (expansions 1, entities legacy::helper())

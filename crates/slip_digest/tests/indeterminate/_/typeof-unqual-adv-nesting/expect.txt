@@ -2,26 +2,7 @@
 # does not prove harmless and an `_Atomic` or address-space type, so every
 # unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
 # wherever the sugar is.
-indeterminate <order>
-indeterminate AliasA
-indeterminate AsInt
-indeterminate AtomicInt
-indeterminate AtomicInt2
-indeterminate NestAlias
-indeterminate NestAlias::m
-indeterminate U
-indeterminate Wrap
-indeterminate Wrap<const int>
-indeterminate Wrap<const int>::<definition>
-indeterminate Wrap<const int>::Wrap()
-indeterminate Wrap<const int>::Wrap()::<exception_spec>
-indeterminate deep_clean()
-indeterminate deep_requires_nondep()
-indeterminate nest_as_arr
-indeterminate nest_atomic_arr
-indeterminate nest_atomic_ptr
-indeterminate nest_td_atomic
-indeterminate nest_wrap_as
-indeterminate nest_wrap_atomic
+# WP-218: Kiln WP-3800 fixed K9, so the TU is no longer refused whole;
+# what stays indeterminate is for its own cause.
 indeterminate template <class> int deep_default_arm(type-parameter-0-0)
 indeterminate template <class> int deep_default_arm(type-parameter-0-0)::<operands>

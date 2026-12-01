@@ -28,6 +28,7 @@ fn default_opts<'a>(rules: &'a RuleTable, detail: Detail<'a>) -> Options<'a> {
         read_only: ReadOnly::NO_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail,
         names: true,
         rule_use: false,
