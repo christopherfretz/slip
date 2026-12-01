@@ -14,7 +14,7 @@
 
 use slip_cli::declare::{
     Entity, ErrorKind, Line, LineError, Needs, Resolved, finish, finish_bound, needs, read,
-    resolve, resolve_with, with_placed_hint,
+    resolve, resolve_with, uncovered, with_placed_hint,
 };
 use slip_digest::records::{Facts, Record, facts, records};
 use slip_digest::{Detail, Input, Options, Output};
@@ -366,6 +366,7 @@ fn exemptions_resolve_in_the_pre_image() {
             unlisted: vec![],
             unwritten: vec![],
             kept: vec![],
+            stayers: vec![],
             bound: r.bound.clone(),
         }
     );
@@ -789,6 +790,244 @@ fn wp220_placed() {
     assert_eq!((e.line, e.kind), (1, ErrorKind::Refused), "{e}");
     let e = fin("relocate n => :: fresh\nplaced nothing").unwrap_err();
     assert_eq!((e.line, e.kind), (2, ErrorKind::NoUnit), "{e}");
+}
+
+// ---------------------------------------------------------------------------
+// WP-220 fix round 4 (design 220r2 §2): `stayer` and its cover
+
+/// The pre-image of the `stayer` tests: [`pre`]'s, and under `n` a nested
+/// namespace `n::inner` holding `Outer`, whose member class `Inner` has a
+/// member `g`; a C-linkage function `cf` with a local class `L`; a builtin;
+/// a unit whose parent has no record; and two units each the other's parent
+/// (a chain no record count can end).
+struct StayPre {
+    p: Pre,
+    recs: Vec<Record>,
+    m: Key,
+    op: Key,
+    outer: Key,
+    inner_g: Key,
+    cf: Key,
+    local: Key,
+    bi: Key,
+    orphan: Key,
+    loop_a: Digest,
+}
+
+fn stay_pre() -> StayPre {
+    let p = pre();
+    let m = key(KeyKind::Namespace, Parent::Root, ident("m"), None);
+    let op =
+        key(KeyKind::Function, Parent::Unit(p.c.id()), Name::Operator(7), Some(Digest([3; 32])));
+    let ns_inner = key(KeyKind::Namespace, Parent::Unit(p.n.id()), ident("inner"), None);
+    let outer = key(KeyKind::Class, Parent::Unit(ns_inner.id()), ident("Outer"), None);
+    let inner = key(KeyKind::Class, Parent::Unit(outer.id()), ident("Inner"), None);
+    let inner_g =
+        key(KeyKind::Function, Parent::Unit(inner.id()), ident("g"), Some(Digest([8; 32])));
+    let cf = key(KeyKind::Function, Parent::CLinkage, ident("cf"), None);
+    let local = key(KeyKind::Class, Parent::Unit(cf.id()), ident("L"), None);
+    let bi = key(KeyKind::Function, Parent::Builtin, ident("bf"), Some(Digest([5; 32])));
+    let orphan = key(KeyKind::Variable, Parent::Unit(Digest([6; 32])), ident("o"), None);
+    // Two records, each the other's parent: ids set by hand.
+    let (la, lb) = (Digest([0xa1; 32]), Digest([0xb1; 32]));
+    let mut ra = rec(&key(KeyKind::Class, Parent::Unit(lb), ident("LA"), None), "x::LA");
+    let mut rb = rec(&key(KeyKind::Class, Parent::Unit(la), ident("LB"), None), "x::LB");
+    ra.id = la;
+    rb.id = lb;
+    let mut recs = p.recs.clone();
+    recs.extend([
+        rec(&ns_inner, "n::inner"),
+        rec(&outer, "n::inner::Outer"),
+        rec(&inner, "n::inner::Outer::Inner"),
+        rec(&inner_g, "n::inner::Outer::Inner::g()"),
+        rec(&cf, "cf()"),
+        rec(&local, "cf()::L"),
+        rec(&bi, "bf()"),
+        rec(&orphan, "x::o"),
+        ra,
+        rb,
+    ]);
+    StayPre { recs: sorted(recs), p, m, op, outer, inner_g, cf, local, bi, orphan, loop_a: la }
+}
+
+fn short(id: Digest) -> String {
+    id.to_string()[..16].to_owned()
+}
+
+/// `text` resolved in `recs` and finished with no post-image: the kept list
+/// and the output lines.
+fn stayed(text: &str, recs: &[Record]) -> (Vec<Digest>, Vec<String>) {
+    let lines = read(text).unwrap();
+    let r = resolve(&lines, recs, &[]).unwrap_or_else(|e| panic!("{text}: {e}"));
+    let (d, bound) = finish_bound(&lines, r, &[]).unwrap();
+    (d.kept().to_vec(), bound.iter().map(ToString::to_string).collect())
+}
+
+// `read`: the line form, and `needs`: the pre-images only.
+#[test]
+fn stayer_line_form() {
+    assert_eq!(
+        read("stayer  [class] a::B ").unwrap(),
+        [(1, Line::Stayer(ent(Some(KeyKind::Class), "a::B")))]
+    );
+    assert_eq!(
+        read("stayer @0123456789abcdef").unwrap(),
+        [(1, Line::Stayer(ent(None, "@0123456789abcdef")))]
+    );
+    assert_eq!(read("stayer").unwrap_err().kind, ErrorKind::Syntax);
+    assert_eq!(needs(&read("stayer a").unwrap()), Needs { post: false, post_mapped: false });
+}
+
+// Row 1: a key whose parent is a namespace or the root covers itself.
+#[test]
+fn stayer_cover_own() {
+    let s = stay_pre();
+    let (kept, out) = stayed("relocate n => :: fresh\nstayer n::C\n", &s.recs);
+    assert_eq!(kept, [s.p.c.id()]);
+    assert_eq!(out, [format!("stayer {0} [class] n::C pre => {0} own", short(s.p.c.id()))]);
+    // By key, the same.
+    let (kept, out) = stayed(&format!("relocate n => :: fresh\nstayer @{}\n", s.p.c.id()), &s.recs);
+    assert_eq!(kept, [s.p.c.id()]);
+    assert_eq!(out, [format!("stayer {0} [class] n::C pre => {0} own", short(s.p.c.id()))]);
+    // The root's member.
+    let g = key(KeyKind::Variable, Parent::Root, ident("gv"), None);
+    let mut recs = s.recs.clone();
+    recs.push(rec(&g, "gv"));
+    let (kept, out) = stayed("relocate n => :: fresh\nstayer gv\n", &sorted(recs));
+    assert_eq!(kept, [g.id()]);
+    assert_eq!(out, [format!("stayer {0} [variable] gv pre => {0} own", short(g.id()))]);
+}
+
+// Row 2: a key that follows an owner is covered by the nearest unit of its
+// chain whose own parent is a namespace or the root: `n::C` for its member,
+// `Outer` (not `Inner`, not `n::inner`, not `n`) for a member of a nested
+// class in a nested namespace.
+#[test]
+fn stayer_cover_owner() {
+    let s = stay_pre();
+    let (kept, out) = stayed("relocate n => :: fresh\nstayer n::C::operator+(n::C)\n", &s.recs);
+    assert_eq!(kept, [s.p.c.id()]);
+    assert_eq!(
+        out,
+        [format!(
+            "stayer {} [function] n::C::operator+(n::C) pre => {} owner",
+            short(s.op.id()),
+            short(s.p.c.id())
+        )]
+    );
+    let (kept, out) =
+        stayed("relocate n => :: fresh\nstayer n::inner::Outer::Inner::g()\n", &s.recs);
+    assert_eq!(kept, [s.outer.id()]);
+    assert_eq!(
+        out,
+        [format!(
+            "stayer {} [function] n::inner::Outer::Inner::g() pre => {} owner",
+            short(s.inner_g.id()),
+            short(s.outer.id())
+        )]
+    );
+}
+
+// Row 3: a namespace covers itself (verify: `unfit`, or the reader's refusal).
+#[test]
+fn stayer_cover_namespace() {
+    let s = stay_pre();
+    let (kept, out) = stayed("relocate n => :: fresh\nstayer m\n", &s.recs);
+    assert_eq!(kept, [s.m.id()]);
+    assert_eq!(out, [format!("stayer {0} [namespace] m pre => {0} unfit", short(s.m.id()))]);
+}
+
+// Row 4: C language linkage or a builtin anywhere on the chain: the key
+// itself, `unfit`; never refused for its kind (V1: the key is written and
+// verify rejects the run).
+#[test]
+fn stayer_cover_c_linkage_and_builtin() {
+    let s = stay_pre();
+    for (text, k, kind) in
+        [("cf()", &s.cf, "function"), ("cf()::L", &s.local, "class"), ("bf()", &s.bi, "function")]
+    {
+        let (kept, out) = stayed(&format!("relocate n => :: fresh\nstayer {text}\n"), &s.recs);
+        assert_eq!(kept, [k.id()], "{text}");
+        assert_eq!(out, [format!("stayer {0} [{kind}] {text} pre => {0} unfit", short(k.id()))]);
+    }
+}
+
+// Row 5: a link with no record, or a chain longer than the record count:
+// the key itself, `unfit`.
+#[test]
+fn stayer_cover_broken_chain() {
+    let s = stay_pre();
+    let (kept, out) = stayed("relocate n => :: fresh\nstayer x::o\n", &s.recs);
+    assert_eq!(kept, [s.orphan.id()]);
+    assert_eq!(out, [format!("stayer {0} [variable] x::o pre => {0} unfit", short(s.orphan.id()))]);
+    let (kept, out) = stayed("relocate n => :: fresh\nstayer x::LA\n", &s.recs);
+    assert_eq!(kept, [s.loop_a]);
+    assert_eq!(out, [format!("stayer {0} [class] x::LA pre => {0} unfit", short(s.loop_a))]);
+}
+
+// One entry per cover: two stayers of one cover, and a stayer beside a
+// `kept` of that key in either order, are not `Duplicate`; `placed` of a
+// stayer's cover is.
+#[test]
+fn stayer_cover_is_idempotent() {
+    let s = stay_pre();
+    let text = "relocate n => :: fresh\nstayer n::C::operator+(n::C)\nstayer n::C\nkept n::C\n";
+    let (kept, out) = stayed(text, &s.recs);
+    assert_eq!(kept, [s.p.c.id()]);
+    assert_eq!(out.len(), 3, "{out:?}");
+    let (kept, _) = stayed("relocate n => :: fresh\nkept n::C\nstayer n::C\n", &s.recs);
+    assert_eq!(kept, [s.p.c.id()]);
+    let lines = read("relocate n => :: fresh\nstayer n::C\nplaced fresh::C\n").unwrap();
+    let r = resolve(&lines, &s.recs, &[]).unwrap();
+    let e = finish(&lines, r, &sorted(vec![rec(&s.p.n, "fresh"), rec(&s.p.c, "fresh::C")]))
+        .unwrap_err();
+    assert_eq!((e.line, e.kind), (3, ErrorKind::Duplicate), "{e}");
+}
+
+// A `stayer` line is refused only where the container could not be
+// written or read: `NoUnit`, `Ambiguous`, `Fallback`, a cover a rule
+// produces or also `removed`, no rule.
+#[test]
+fn stayer_refusals() {
+    let s = stay_pre();
+    let e = err("relocate n => :: fresh\nstayer nothing", &s.recs, &[]);
+    assert_eq!((e.line, e.kind), (2, ErrorKind::NoUnit), "{e}");
+    let e = err("relocate n => :: fresh\nstayer n::f(int)", &s.recs, &[]);
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Ambiguous), "{e}");
+    let e = err("relocate n => :: fresh\nstayer n::C::<friend>", &s.recs, &[]);
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Fallback), "{e}");
+    let refused = |text: &str, line: u64, has: &str| {
+        let e = err(text, &s.recs, &[]);
+        assert_eq!((e.line, e.kind), (line, ErrorKind::Refused), "{text}: {e}");
+        assert!(e.detail.contains(has), "{text}: {e}");
+    };
+    refused(
+        "relocate n => :: fresh\nremoved n::C\nstayer n::C::operator+(n::C)",
+        3,
+        "both `stayer` and `removed`",
+    );
+    refused(
+        "relocate n => :: fresh\nstayer n::C::operator+(n::C)\nremoved n::C",
+        2,
+        "(covered by `n::C`)",
+    );
+    refused("relocate n::C => :: D\nstayer n::C", 2, "the key rule 0 produces");
+    refused("stayer n::C", 1, "`stayer` without a rule");
+}
+
+// Check 1 (design 220r2 §2): `uncovered` returns each stayer whose cover is
+// not in the kept list, and nothing when every cover is.
+#[test]
+fn stayer_uncovered_is_refused() {
+    let s = stay_pre();
+    let stayers = [s.op.id(), s.cf.id(), s.p.c.id()];
+    let mut all = vec![s.p.c.id(), s.cf.id()];
+    all.sort_unstable();
+    assert!(uncovered(&stayers, &all, &s.recs).is_empty());
+    // The owner's key covers its member: the member's own key does not.
+    assert_eq!(uncovered(&stayers, &[s.cf.id()], &s.recs), [s.op.id(), s.p.c.id()]);
+    assert_eq!(uncovered(&stayers, &[s.p.c.id()], &s.recs), [s.cf.id()]);
+    assert_eq!(uncovered(&[s.op.id()], &[s.op.id()], &s.recs), [s.op.id()]);
 }
 
 // WP-111 item 4, spec/verify.md §2.1 rule 1: a `relocate` line whose entity
@@ -1349,6 +1588,7 @@ fn records_in_any_order() {
         unlisted: vec![],
         unwritten: vec![],
         kept: vec![],
+        stayers: vec![],
         bound: vec![],
     };
     let want = finish(&lines, r.clone(), &mapped).unwrap();

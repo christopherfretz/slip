@@ -69,6 +69,10 @@ pub enum Line {
     /// a pre-image entity that stays where it is, resolved in the
     /// pre-images with no rules.
     Kept(Entity),
+    /// `stayer <entity>` (`spec/verify.md` §2.3, WP-220 fix round 4): a
+    /// pre-image unit a plan says stays, resolved as `kept` is; its
+    /// [`cover`] is written into `kept`, whatever its kind.
+    Stayer(Entity),
     /// `placed <entity>` (WP-220 fix round 2): a post-image entity that
     /// lives in the namespace the rules leave, on purpose; resolved as
     /// `created` is, and its key written in both `created` and `kept`.
@@ -217,6 +221,7 @@ fn line(text: &str) -> Result<Option<Line>, String> {
         "created" => one(Line::Created),
         "removed" => one(Line::Removed),
         "kept" => one(Line::Kept),
+        "stayer" => one(Line::Stayer),
         "placed" => one(Line::Placed),
         "existing" => one(Line::Existing),
         "enumerate" => {
@@ -284,8 +289,8 @@ pub fn read(text: &str) -> Result<Vec<(u64, Line)>, LineError> {
 /// Which post-image parses the table of §2.3 asks for: `post`, the
 /// post-images' records with no rules (a `relocate` with a non-empty
 /// parent); `post_mapped`, under the rules the file gives (a `created` or
-/// `placed` line). A `kept` line needs the pre-images only (WP-220 fix
-/// round 2).
+/// `placed` line). A `kept` or `stayer` line needs the pre-images only
+/// (WP-220 fix rounds 2 and 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Needs {
     pub post: bool,
@@ -324,9 +329,13 @@ pub struct Resolved {
     /// rule: an entity with C language linkage moved without a new name,
     /// which changes no key (`spec/verify.md` §2.3).
     pub unwritten: Vec<u64>,
-    /// The keys of the `kept` lines, sorted, no two equal (WP-220 fix
-    /// round 2: resolved in the pre-images with no rules).
+    /// The keys of the `kept` lines and the covers of the `stayer` lines,
+    /// sorted, no two equal (WP-220 fix rounds 2 and 4: resolved in the
+    /// pre-images with no rules).
     pub kept: Vec<Digest>,
+    /// The keys of the `stayer` lines, in file order (WP-220 fix round 4):
+    /// [`uncovered`] checks each against the container's `kept`.
+    pub stayers: Vec<Digest>,
     /// The exemption lines bound so far, in file order (§8.8's output).
     pub bound: Vec<Bound>,
 }
@@ -344,6 +353,8 @@ pub struct Bound {
     pub name: String,
     /// Bound in the post-images (`created`, `placed`), else the pre-images.
     pub post: bool,
+    /// A `stayer` line's cover and how it covers (WP-220 fix round 4).
+    pub cover: Option<(Digest, Cover)>,
 }
 
 impl fmt::Display for Bound {
@@ -351,7 +362,13 @@ impl fmt::Display for Bound {
         let mut key = self.key.to_string();
         key.truncate(16);
         let side = if self.post { "post" } else { "pre" };
-        write!(f, "{} {key} [{}] {} {side}", self.word, self.kind.name(), self.name)
+        write!(f, "{} {key} [{}] {} {side}", self.word, self.kind.name(), self.name)?;
+        if let Some((c, how)) = self.cover {
+            let mut c = c.to_string();
+            c.truncate(16);
+            write!(f, " => {c} {}", how.name())?;
+        }
+        Ok(())
     }
 }
 
@@ -567,7 +584,71 @@ fn exemption<'r>(
 
 /// The [`Bound`] of line `n`'s record `r`.
 fn bound(n: u64, word: &'static str, r: &Record, post: bool) -> Bound {
-    Bound { line: n, word, key: r.id, kind: r.kind, name: r.name.clone(), post }
+    Bound { line: n, word, key: r.id, kind: r.kind, name: r.name.clone(), post, cover: None }
+}
+
+/// How a `stayer` line's key is covered (`spec/verify.md` §2.3, WP-220 fix
+/// round 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cover {
+    /// The key's parent is a namespace or the root: the key covers itself.
+    Own,
+    /// The key follows an owner: the nearest unit of its parent chain whose
+    /// own parent is a namespace or the root covers it.
+    Owner,
+    /// Anything else (a namespace; C language linkage or a builtin on the
+    /// chain; a link with no record; a chain longer than the records): the
+    /// key covers itself, and verify finds it `unfit`.
+    Unfit,
+}
+
+impl Cover {
+    /// Its name on standard output.
+    pub fn name(self) -> &'static str {
+        match self {
+            Cover::Own => "own",
+            Cover::Owner => "owner",
+            Cover::Unfit => "unfit",
+        }
+    }
+}
+
+/// `cover(K)` of `spec/verify.md` §2.3 (WP-220 fix round 4, design 220r2
+/// §2): the key that proves the pre-image unit of key `id` stays, from the
+/// `Key` records of `index` (the pre-images) and nothing else. Total: it
+/// never says "nothing". A key with no record of its own covers itself
+/// (`Unfit`).
+fn cover(id: Digest, index: &Index<'_>) -> (Digest, Cover) {
+    let unfit = (id, Cover::Unfit);
+    let Some(&k) = index.keys.get(&id) else { return unfit };
+    if k.kind == KeyKind::Namespace {
+        return unfit;
+    }
+    let (mut at, mut at_id) = (k, id);
+    // A chain is at most as long as there are records.
+    for _ in 0..=index.keys.len() {
+        let next = match at.parent {
+            Parent::Root => None,
+            Parent::CLinkage | Parent::Builtin => return unfit,
+            Parent::Unit(p) => {
+                let Some(&pk) = index.keys.get(&p) else { return unfit };
+                (pk.kind != KeyKind::Namespace).then_some((pk, p))
+            }
+        };
+        let Some(up) = next else {
+            return if at_id == id { (id, Cover::Own) } else { (at_id, Cover::Owner) };
+        };
+        (at, at_id) = up;
+    }
+    unfit
+}
+
+/// The `stayer` keys of `stayers` whose cover (in the pre-images' records
+/// `pre`) is not in `kept` (WP-220 fix round 4, design 220r2 §2, check 1):
+/// `slip declare` writes no container while this is not empty.
+pub fn uncovered(stayers: &[Digest], kept: &[Digest], pre: &[Record]) -> Vec<Digest> {
+    let index = Index::new(pre);
+    stayers.iter().copied().filter(|&k| kept.binary_search(&cover(k, &index).0).is_err()).collect()
 }
 
 /// Why the unit of key `k` cannot be named by a `kept` or `placed` line
@@ -1379,6 +1460,7 @@ fn resolve_with_meta(
     let mut first_err: Option<LineError> = None;
     let mut relocate_ns_failed = false;
     let (mut kept, mut kept_lines, mut bound_lines) = (BTreeSet::new(), Vec::new(), Vec::new());
+    let (mut covers, mut covers_lines, mut stayers) = (BTreeSet::new(), Vec::new(), Vec::new());
     for &(n, ref l) in lines {
         match l {
             Line::Relocate { entity, parent, name } => {
@@ -1529,6 +1611,25 @@ fn resolve_with_meta(
                 }
                 Err(e) => record_err(&mut first_err, e),
             },
+            // WP-220 fix round 4: resolved as `kept` is; its cover is kept,
+            // whatever its kind (verify says `unfit` where it cannot prove it).
+            Line::Stayer(e) => match resolve_in(e, &pre, "pre-images") {
+                Ok(r) => {
+                    let (c, how) = cover(r.id, &pre);
+                    let text = if c == r.id {
+                        e.text.clone()
+                    } else {
+                        let owner = pre.all.iter().find(|o| o.id == c).map_or("?", |o| &o.name);
+                        format!("{} (covered by `{owner}`)", e.text)
+                    };
+                    covers_lines.push((n, text, c));
+                    covers.insert(c);
+                    stayers.push(r.id);
+                    bound_lines
+                        .push(Bound { cover: Some((c, how)), ..bound(n, "stayer", r, false) });
+                }
+                Err((k, d)) => record_err(&mut first_err, error(n, k, d)),
+            },
             Line::Existing(e) => {
                 if let Err(e) = resolve_existing(n, e, &pre, facts, &mut existing) {
                     record_err(&mut first_err, e);
@@ -1576,6 +1677,11 @@ fn resolve_with_meta(
             record_err(&mut first_err, e);
         }
     }
+    for (n, text, id) in &covers_lines {
+        if let Err(e) = kept_against(*n, "stayer", text, *id, &table, &removed) {
+            record_err(&mut first_err, e);
+        }
+    }
     if let Err(e) =
         finish_existing(&existing, &pre, &post, &table, &target_parents, relocate_ns_failed)
     {
@@ -1605,7 +1711,8 @@ fn resolve_with_meta(
         members: members.into_iter().collect(),
         unlisted: unlisted.into_iter().collect(),
         unwritten,
-        kept: kept.into_iter().collect(),
+        kept: kept.union(&covers).copied().collect(),
+        stayers,
         bound: bound_lines,
     };
     Ok((resolved, meta))
@@ -2082,10 +2189,22 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
             }
         }
     }
+    let stayers = resolved.stayers.clone();
     let (declared, bound) = match finish_bound(&lines, resolved, &mapped.records) {
         Ok(d) => d,
         Err(e) => return Ok(line_error(&e, err)),
     };
+    // WP-220 fix round 4 (design 220r2 §2, check 1): every stayer's cover is
+    // in the container's `kept`, or no container is written.
+    let missing = uncovered(&stayers, declared.kept(), &pre.records);
+    if !missing.is_empty() {
+        for k in &missing {
+            let mut k = k.to_string();
+            k.truncate(16);
+            let _ = writeln!(err, "slip: declare: stayer {k} is covered by no kept key");
+        }
+        return Ok(status::USAGE);
+    }
 
     // `files` is present exactly when there is a rule (`spec/verify.md`
     // §2 rule 6: a second encoding of the empty table is refused). Without

@@ -1767,7 +1767,8 @@ as a `DECL` container to `--out`.
   path as the verify job decides it (`spec/verify.md` §2.1). A `kept`
   line is resolved in the pre-images' records with no rules (WP-220 fix
   round 2, `spec/verify.md` §2.3: a stayer the edit moved binds there and
-  is stale in verify, not refused here); only when one names no unit of
+  is stale in verify, not refused here), and so is a `stayer` line (WP-220
+  fix round 4, its cover written into `kept`); only when a `kept` line names no unit of
   them, and no post-image parse with no rules was made, are the
   post-images parsed with no rules, for the message's `placed` hint.
   Every
@@ -1826,6 +1827,7 @@ existing_local <n>     when either `existing` list is not empty (WP-144)
 enumerated <whole> <keys> <local> from <lists> lists of <observers> observers, <skipped> without an ok map shard   with `enumerate` (WP-172)
 members <key, 16 hex> <name> <entries>   one per space in a produced space's scope overridden by an explicit `members` line (0 entries when not moved, `unlisted`, or a moved overridden space whose members are all produced or `unlisted`, or empty), sorted by `(name, key)` (WP-172)
 <word> <key, 16 hex> [<kind>] <name> pre|post   one per `changed`, `removed`, `kept`, `created` and `placed` line, in file order: the unit it bound and the images it was bound in (WP-220 fix round 2)
+stayer <key, 16 hex> [<kind>] <name> pre => <cover, 16 hex> own|owner|unfit   one per `stayer` line, in file order with the lines above: the unit it bound and its cover (`spec/verify.md` §2.3; WP-220 fix round 4)
 ```
 
 `kept <n>` counts `Declared.kept`, the `placed` keys included, and
@@ -1840,7 +1842,13 @@ no key, and the line writes no rule`. It adds nothing to the count
 `rules`.
 
 An error of §2.3 is `slip: <text file>:<line>: <error>: <detail>` on
-standard error, status 1, and nothing is written. An unreadable text
+standard error, status 1, and nothing is written. Before the container is
+written, every `stayer` line's cover must be in its `kept` list
+(`spec/verify.md` §2.3, WP-220 fix round 4): a stayer whose cover is not
+is `slip: declare: stayer <key, 16 hex> is covered by no kept key` on
+standard error, one line per such stayer, status 2, and nothing is
+written. It is a check of the command against itself (a cover dropped
+between resolution and the container), not of the text. An unreadable text
 file, a text that is not UTF-8 and an unwritable `--out` are input
 errors.
 

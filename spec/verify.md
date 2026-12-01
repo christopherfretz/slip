@@ -1233,6 +1233,7 @@ changed  <entity>
 created  <entity>
 removed  <entity>
 kept     <entity>
+stayer   <entity>
 placed   <entity>
 existing <entity>
 enumerate
@@ -1272,7 +1273,7 @@ the one `KeyId` that every unit of that name (and kind, if given) has.
 |---|---|---|
 | `relocate`, its `<entity>` | the pre-images | none |
 | `relocate`, a non-empty `<parent>` | the post-images | none |
-| `changed`, `removed`, `kept`, `existing`, `members`, `unlisted` | the pre-images | none |
+| `changed`, `removed`, `kept`, `stayer`, `existing`, `members`, `unlisted` | the pre-images | none |
 | `created`, `placed` | the post-images | the rules (and `existing` lists, after `enumerate`) this file gives |
 
 **`kept` and `placed`** (WP-220 fix round 2; design
@@ -1296,6 +1297,10 @@ have a line each, and nothing falls through from one image to the other:
   `via`). An entity created in the old namespace needs `placed`; `created`
   is not a `direct` exemption.
 
+A stayer the edit only respells (a using-declaration whose qualifier is
+requalified, and its shadows) keeps its pre-image key under the rules and
+is `kept` or `stayer`, not `placed` (WP-220 fix round 4).
+
 Refused (`Refused` unless stated), each with its own message, at the
 line: a `kept` or `placed` unit **not fit** to be kept (a namespace: "a
 namespace is not kept: name its members"; a key whose parent is not a
@@ -1314,47 +1319,62 @@ with no rule. A key both `placed` and `created`, or both `kept` and
 `crates/slip_cli/tests/verify_wrong_images.rs`, the `wp220_kept_*`
 fixtures.)
 
-**Writers of `kept` lines** (C2; WP-220 fix round 3, the owner ruling).
-A writer that holds a stay set by key (the verify harness of
-`relocate_render_verify`, `crates/slip_refactor/tests/common/verify_cli.rs`
-`kept_lines`; `slip migrate` §12.1) reads each key's parent chain from the
-`Key` records (`slip units --key-fields`, `spec/exec.md` §8.9), never from
-a display name, and writes:
+**`stayer`, and what covers a stayer** (WP-220 fix round 4; design
+220r2). `stayer K` names a pre-image unit a plan says stays. It is the
+line a writer that holds a stay set uses (the verify harness,
+`crates/slip_refactor/tests/common/verify_cli.rs` `stayer_lines`; `slip
+migrate` §12.1), and such a writer writes one per key of the set, as it
+is: it decides nothing about a key. `slip declare` resolves the line in
+the pre-images with no rules and writes the key's **cover** into
+`Declared.kept`:
 
-- a key whose parent is a namespace or the root: `kept @<key>`;
-- a key that follows an owner (a specialisation or partial
-  specialisation keyed under its template, a hidden friend or a member
-  keyed under its class, an entity keyed under a function): the key of its
-  **owner**, the nearest unit of the chain whose parent is a namespace or
-  the root, when that owner stays (it is a key of the stay set, or a unit a
-  `stay` target binds). A specialisation cannot leave its primary's
-  namespace (clang 19: "function template specialization of 'f' not in a
-  namespace enclosing 'legacy'"), and a hidden friend or a member moves
-  with its class, so the owner's `kept` line, proved by verify, covers it.
-  When the owner does not stay, the stay set contradicts itself: `unbound
-  unfit_stay_owner_moves @<key16>` (the planner predicted a stayer that
-  cannot stay), a rejection;
-- a key of C language linkage (on the chain): nothing. Its key holds no
-  namespace (`nm`: one symbol `w` wherever `extern "C" int w()` is
-  declared), so where it is declared changes neither its key nor its
-  symbol;
-- a chain with a link that is no unit record: `unbound uncheckable
-  @<key16>` (fail closed).
+- a key whose parent is a namespace or the root: the key;
+- a key that follows an owner (a specialisation keyed under its template,
+  a member, an enumerator or a hidden friend keyed under its class, an
+  entity keyed under a function): the nearest unit of its parent chain
+  whose own parent is a namespace or the root. A unit keyed under an owner
+  cannot leave the owner's namespace (clang 19: "function template
+  specialization of 'f' not in a namespace enclosing 'legacy'"), and
+  removing it is a finding, so the owner's key, proved by §9.2, covers it;
+- any other key (a namespace, C language linkage or a builtin on the
+  chain, a chain with a link that has no record or that does not end
+  within the records' count): the key itself. §9.2 finds it `unfit` and
+  the run is not verified.
 
-A policy `stay` target is bound by the interim name match (ledger row 74,
-until KQ2) and its units mapped to owners the same way (a C-linkage unit
-is written, and `slip declare` refuses it: `unbound uncheckable <target>`,
-permanent). A target with no parameter list is `unbound partial
-<target>` unless every unit whose `Key` name is one a unit it binds has,
-**whatever its parent**, is bound by a `stay` target of the policy
-(re-check c MF1; the coordinator's ruling of fix round 3). The units of
-one name are an overload set (`legacy::f(int)` binds by display name,
-`template <class> int legacy::f(type-parameter-0-0)` does not), and the
-set may reach other scopes (an inline namespace's members, a block-scope
-`extern`); binding a part of it would let a moved member verify. The check
-reads no lookup, so it also counts an unrelated namespace's entity of the
-name: a harness over-rejection, cured by KQ2 (Kiln WP-3872) or design
-224r, which replace the check whole.
+So every stayer is proved by its own key, proved by its owner's, or the
+run is rejected; no stayer is without a key in `Declared.kept`. `slip
+declare` checks this before it writes the container: a stayer whose
+cover is not in `Declared.kept` is an error of the command (`slip:
+declare: stayer <key16> is covered by no kept key`, status 2, no
+container). A `stayer` line is refused only as `NoUnit`, `Ambiguous`,
+`Fallback`, `Duplicate` (its cover is also `placed`), or `Refused` where
+the reader would refuse the container (its cover is produced by a rule or
+is also `removed`; the file has no rule). It is not refused for its kind.
+Two stayers of one cover, or a stayer beside a `kept` of that key, are
+one entry. Standard output has, per line, `stayer <key16> [<kind>]
+<name> pre => <cover16> <own|owner|unfit>`. (`crates/slip_cli/tests/declare.rs`,
+`stayer_cover_*`, `stayer_refusals`, `stayer_uncovered_is_refused`;
+`crates/slip_cli/tests/verify_wrong_images.rs`, the `unobserved_owner_*`
+and `unobserved_c_linkage_stayer_*` fixtures.)
+
+**C language linkage.** A C-linkage entity is a member of every namespace
+one of its declarations is in ([dcl.link]), and qualified lookup finds it
+only there ([namespace.qual]); its key holds no namespace, so one key
+cannot say where its declarations are. A C-linkage stayer is therefore
+`unfit` and the run is not verified, until the walk counts its
+declarations one by one (§8).
+
+**Binding a policy `stay` target** is C2's and needs a Kiln query (KQ2,
+"designated members"). Until then the harness's binder is fix-up (ledger
+row 74): a target binds the pre-image units whose display name it is (or
+is, before the parameter list, when it has none), and a target with no
+parameter list then claims every pre-image unit whose `Key` name is that
+of a unit it binds, whatever its parent, each as a `stayer` line. That set
+contains whatever the target designates (overloads, an inline namespace's
+members, a block-scope `extern`, a hidden friend, a using-declaration and
+its shadows); a claimed unit the edit moved is stale (§9.2), and one that
+stays is held. A target that binds no unit is a rejection (`unbound
+no_unit`), never dropped.
 
 **The `existing` line** (WP-144). Names an owned entity or whole named
 namespace that was already in a target namespace before the edit (§2.1,
@@ -1556,10 +1576,10 @@ lines, which are resolved last because they need the rules (and
 | `Ambiguous` | units of that name have more than one `KeyId`; the message lists their kinds |
 | `Fallback` | the unit has a fallback key: there is no `Key` to make a rule from, and no stable key to exempt |
 | `NotRenamable` | `relocate` with an identifier for an entity whose `Name` is not an identifier |
-| `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list (or two `existing` lines) give one key; a `placed` key also `created` or `kept`. Reported at the later line |
+| `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list (or two `existing` lines) give one key; a `placed` key also `created` or `kept` (a stayer's cover included; two stayers of one cover, or a stayer and a `kept` line of it, are not `Duplicate`). Reported at the later line |
 | `DependencyEntity` | `relocate` or `existing` whose entity is not a namespace and is a dependency entity (§2.1, rule 1) in some selected observer's pre-image under the run's files (a namespace is not refused: a `relocate` rule applies in the owned view, §2.1 rule 2, and a whole-namespace `existing` entry lists its owned part, §2.1) |
 | `Order` | `relocate` one of whose rules matches a probe of a line above it (**Order** above); the message names that line |
-| `Refused` | `kept` or `placed` as **`kept` and `placed`** above says; `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by or enclosing a `relocate` rule, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
+| `Refused` | `kept` or `placed` as **`kept` and `placed`** above says; `stayer` as **`stayer`, and what covers a stayer** says; `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by or enclosing a `relocate` rule, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
 
 A file with no line gives `Declared::none()`.
 
