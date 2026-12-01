@@ -496,7 +496,7 @@ pub(super) fn render(t: &Transform, extras: &[Extra<'_>]) -> Value {
             }),
         ),
     ]);
-    render_container(Transform::KIND, version, vec![("transform", transform)], extras)
+    render_container(Transform::KIND, version, &NAMES, vec![("transform", transform)], extras)
 }
 
 /// The request and the unknown ignorable sections of a JSON rendering.

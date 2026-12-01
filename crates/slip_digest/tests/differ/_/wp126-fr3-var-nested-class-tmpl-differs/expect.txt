@@ -1,3 +1,0 @@
-changed N::O::S
-added N::O::S::<friend N::X>
-removed N::O::S::<friend N::X>

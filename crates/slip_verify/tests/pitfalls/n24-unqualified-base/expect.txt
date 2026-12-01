@@ -3,3 +3,11 @@ good:   verified
 bad:    not_parsed
 good-2: verified
 bad-2:  mismatch changed legacy::Mine @ main.cpp:4
+# pre-3 (WP-214): a class template whose base, the dependency's template
+# legacy::B<T>, stays beside the dependency's own acme::B<T>, initialised in
+# the pattern constructor. good-3 requalifies the base and the
+# mem-initializer; bad-3 leaves the mem-initializer `B<T>(1)`, which in acme
+# names acme::B<T>, no base (an error only when instantiated, and nothing
+# instantiates it): the pattern constructor differs.
+good-3: verified
+bad-3:  mismatch changed legacy::Mine::Mine<T>() @ main.cpp:4

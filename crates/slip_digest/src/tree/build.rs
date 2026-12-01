@@ -318,11 +318,20 @@ impl<'a> TreeContext<'a> {
     }
 }
 
+/// The cause of a constructor definition in a template, whose
+/// mem-initializers Kiln does not resolve ([`crate::decl_class::mem_inits_outside_ast`]).
+/// The flat walk digests them from Kiln's `TemplateTables`
+/// `pattern_mem_inits` record since WP-214 (`spec/digest-kinds.md` §9.5);
+/// the tree has no node for that record yet, so it stays refused here
+/// (fail-closed; before WP-214 the flat walk's cause was
+/// `kiln/pattern-mem-initializers`, which the tree shared).
+const PATTERN_MEM_INITS: Cause = Cause::Unsupported("tree/pattern-mem-initializers");
+
 /// The cause every entity and definition tree of the TU takes, before any
 /// other (WP-185 fix round 4, WA-d1 and N-d1): the flat walk's whole-TU
-/// refusals, [`crate::walk::K1_TU`], [`crate::walk::K9_TU`] and then
-/// [`crate::walk::K6_TU`] (WP-191 fix round 5), by the predicates
-/// `walk::refuse_k1_tu`, `walk::refuse_k9_tu` and `walk::refuse_k6_tu` read;
+/// refusals, [`crate::walk::K9_TU`] and then [`crate::walk::K6_TU`]
+/// (WP-191 fix round 5), by the predicates `walk::refuse_k9_tu` and
+/// `walk::refuse_k6_tu` read;
 /// then
 /// [`Cause::Error`] in an error TU: the AST holds a declaration Kiln found
 /// invalid without a substitution-failure mark (`digest.invalid.unmarked`, a
@@ -333,13 +342,10 @@ impl<'a> TreeContext<'a> {
 /// is `error`, and a tree each; the tree of the valid one would otherwise be
 /// determinate.
 fn tu_cause(w: &Walk<'_>) -> Option<Cause> {
-    crate::walk::k1_tu(w)
-        .or_else(|| crate::walk::k9_tu(w))
-        .or_else(|| crate::walk::k6_tu(w))
-        .or_else(|| {
-            (crate::units::unmarked_invalid(w.ast) > 0 || crate::units::holds_error_expr(w.ast))
-                .then_some(Cause::Error)
-        })
+    crate::walk::k9_tu(w).or_else(|| crate::walk::k6_tu(w)).or_else(|| {
+        (crate::units::unmarked_invalid(w.ast) > 0 || crate::units::holds_error_expr(w.ast))
+            .then_some(Cause::Error)
+    })
 }
 
 /// The cause the flat unit of entity `e`, and every part unit under it
@@ -994,7 +1000,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             }
             let inits: Vec<CtorInit> = ast.ctor_inits(def).copied().collect();
             if crate::decl_class::mem_inits_outside_ast(self.w, def) {
-                s.indeterminate(crate::decl_class::PATTERN_MEM_INITS);
+                s.indeterminate(PATTERN_MEM_INITS);
             }
             s.opt(!inits.is_empty());
             if !inits.is_empty() {
@@ -2190,7 +2196,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             s.opt(false);
         } else {
             if crate::decl_class::mem_inits_outside_ast(self.w, d) {
-                s.indeterminate(crate::decl_class::PATTERN_MEM_INITS);
+                s.indeterminate(PATTERN_MEM_INITS);
             }
             let inits: Vec<CtorInit> = ast.ctor_inits(d).copied().collect();
             s.opt(!inits.is_empty());
@@ -2697,6 +2703,17 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                         .bit(cond.is_some())
                         .bit(inc.is_some()),
                 );
+                // As the flat walk's `stmt::range_for`: `OperLookups::by_stmt`
+                // (Kiln WP-3706), the definition-context operator candidates
+                // of a dependent range-for, `ref*sorted?`.
+                let oper_decls: Option<Vec<DeclId>> =
+                    ast.templates.oper_lookups.set_of_stmt(st).map(|id| {
+                        ast.templates.oper_lookups.candidates(id).iter().map(|c| c.decl).collect()
+                    });
+                s.opt(oper_decls.is_some());
+                if let Some(decls) = oper_decls {
+                    self.write_tree_refs_sorted(&mut s, &decls);
+                }
                 if let Some(x) = init {
                     children.push(BuildTask::Stmt(x));
                 }
@@ -3232,12 +3249,11 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 } else {
                     s.uv(REF_NONE).indeterminate(Cause::Unaccounted("ExprNode/DeclRefExpr.a"));
                 }
-                let (qualifier, targs) = ast.exprs.decl_ref_extra(e).map_or((None, None), |x| {
-                    let &DeclRefExtra { qualifier, template_args, found_decl: _ } = x;
-                    (qualifier, template_args)
+                let targs = ast.exprs.decl_ref_extra(e).and_then(|x| {
+                    let &DeclRefExtra { qualifier: _, template_args, found_decl: _ } = x;
+                    template_args
                 });
                 self.write_decl_ref_extra(&mut s, DeclId::try_new(a), targs);
-                self.decl_ref_extra_lost_sugar(&mut s, DeclId::try_new(a), qualifier, targs);
                 crate::own_spelling::name_parts(self.w, &mut s, e);
                 self.write_local_value_if_by_value(&mut s, e);
             }
@@ -4385,29 +4401,6 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         }
     }
 
-    /// The lost-sugar scan of a `DeclRefExtra`'s qualifier and arguments,
-    /// as the flat walk's `expr_core::decl_ref` and `expr::cold` read it
-    /// (WP-106; WP-185 fix round 4, SF-d2).
-    fn decl_ref_extra_lost_sugar(
-        &mut self,
-        s: &mut Stream,
-        named: Option<DeclId>,
-        qualifier: Option<NnsId>,
-        template_args: Option<ArgListId>,
-    ) {
-        for c in crate::expr_core::decl_ref_extra_lost_sugar_causes(
-            self.w,
-            named,
-            qualifier,
-            template_args,
-        )
-        .into_iter()
-        .flatten()
-        {
-            s.indeterminate(c);
-        }
-    }
-
     fn write_local_value_if_by_value(&mut self, s: &mut Stream, e: ExprId) {
         if self.w.by_value == 0 {
             return;
@@ -4459,7 +4452,6 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             }
             s.bool(qualifier.is_some() && is_virt);
             self.write_decl_ref_extra(s, member, template_args);
-            self.decl_ref_extra_lost_sugar(s, member, qualifier, template_args);
             crate::own_spelling::name_parts(self.w, s, e);
         } else {
             s.bool(false);
@@ -4986,7 +4978,8 @@ mod tests {
                 assert!(owner.is_some() && cause.is_none());
                 assert_eq!(honest.ident.owner, owner);
                 // No key, no cause: `key/none`.
-                c.walk.keys.insert(e, KeyRes::None(None));
+                // Height 0: the forced memo fits any depth (WP-208 keys a memo by height).
+                c.walk.keys.insert(e, (KeyRes::None(None), 0));
                 assert_eq!(key_cause(&mut c.walk, e), (None, Some(Cause::Unaccounted("key/none"))));
                 let t = c.entity_tree(h);
                 assert_eq!(t.cause, Some(Cause::Unaccounted("key/none")));
@@ -4997,7 +4990,7 @@ mod tests {
                 );
                 // No key, with the walk's cause: that cause.
                 let why = Cause::Unaccounted("key/test");
-                c.walk.keys.insert(e, KeyRes::None(Some(why)));
+                c.walk.keys.insert(e, (KeyRes::None(Some(why)), 0));
                 assert_eq!(key_cause(&mut c.walk, e), (None, Some(why)));
                 assert_eq!(c.entity_tree(h).cause, Some(why));
             },

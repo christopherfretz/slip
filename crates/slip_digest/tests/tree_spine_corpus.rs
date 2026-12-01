@@ -12,7 +12,7 @@
 //!   across every `differ`, `equal` and `indeterminate` fixture, every key
 //!   whose flat unit is indeterminate has an indeterminate entity tree, every
 //!   flat-indeterminate `definition` unit an indeterminate definition tree
-//!   (fix round 5, SF-E1), and in a TU the flat walk refuses whole (`K1_TU`, `K9_TU`,
+//!   (fix round 5, SF-E1), and in a TU the flat walk refuses whole (`K9_TU`,
 //!   `K6_TU`, an `error` unit) every entity and definition tree is
 //!   indeterminate.
 //!
@@ -129,8 +129,8 @@ const DETERMINACY_EXCEPTIONS: &[(&str, &str, &str)] = &[];
 ///    definition tree has a flat `definition` unit, indeterminate only under
 ///    an indeterminate tree (SF-E1, pinned by
 ///    `indeterminate/_/lambda-in-lambda-requires-clause`);
-/// 2. in a TU whose flat output holds a `k1-tu`, `k9-tu`, `k6-tu` or `error`
-///    cause, every entity tree and every definition tree is indeterminate (N-d1,
+/// 2. in a TU whose flat output holds a `k9-tu`, `k6-tu` or `error` cause,
+///    every entity tree and every definition tree is indeterminate (N-d1,
 ///    WA-d1: the flat walk refuses the TU, so no tree of it may be trusted).
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -171,13 +171,11 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
                     };
                     let (flat, output) = FlatUnits::walk(&input, &options);
                     let units = common::index(&output);
-                    let tu_gate: Option<String> =
-                        output.causes.iter().map(|(_, c)| c.to_string()).find(|c| {
-                            c == "error"
-                                || c.ends_with("k1-tu")
-                                || c.ends_with("k9-tu")
-                                || c.ends_with("k6-tu")
-                        });
+                    let tu_gate: Option<String> = output
+                        .causes
+                        .iter()
+                        .map(|(_, c)| c.to_string())
+                        .find(|c| c == "error" || c.ends_with("k9-tu") || c.ends_with("k6-tu"));
                     let mut ctx = TreeContext::new(&input, p.unit().tokens(), &rules);
                     let mut out =
                         (Vec::new(), 0usize, 0usize, 0usize, tu_gate.is_some(), 0usize, 0usize);

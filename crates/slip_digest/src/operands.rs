@@ -1109,6 +1109,22 @@ pub(crate) fn bases(w: &mut Walk<'_>, def: DeclId) {
     }
 }
 
+/// The operands of a written type the unit's stream meets outside an
+/// expression and outside a declaration's signature: the
+/// mem-initializer-id of a pattern constructor (`PatternMemInitId`
+/// `Type.ty`, `decl_class::pattern_mem_init`), a holder as a base
+/// specifier's written type is.
+pub(crate) fn written_type(w: &mut Walk<'_>, q: QualType) {
+    if !collecting(w) {
+        return;
+    }
+    let mut out = Vec::new();
+    scan(w, q, &mut out, 0);
+    if !out.is_empty() {
+        target(w).extend(out);
+    }
+}
+
 /// An enumeration declaration's fixed underlying type ([dcl.enum]/5).
 fn underlying_of(w: &mut Walk<'_>, d: DeclId, out: &mut Vec<Op>) {
     if let Some(e) = w.ast.decls.enumeration(d)

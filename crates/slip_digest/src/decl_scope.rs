@@ -244,6 +244,8 @@ fn cold_rows(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, chain: &[DeclId]) {
         // `unsupported` (§5.7, WP-126 / WP-156 read it; Kiln WP-3690,
         // WP-3721): not read here (parity with the old pin).
         decl_qualifier: _,
+        // `out` (§5.7, Kiln WP-3732): token locations of `FriendForm::specs`.
+        friend_spec_locs: _,
     } = &ast.decls.cold;
     let e = w.entity(d);
     // begin_loc: out.

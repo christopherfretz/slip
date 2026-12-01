@@ -1,0 +1,21 @@
+changed O
+changed S
+changed SI
+added N::X
+removed N::X
+added N::XR
+removed N::XR
+added O::In
+removed O::In
+added S::<friend N::X>
+removed S::<friend N::X>
+added S::<friend N::XR>
+removed S::<friend N::XR>
+added SI::<friend N::XR>
+removed SI::<friend N::XR>
+added SI::<friend O::In>
+removed SI::<friend O::In>
+derived-added SI<int>::<friend N::XR>
+derived-removed SI<int>::<friend N::XR>
+derived-added SI<int>::<friend O::In>
+derived-removed SI<int>::<friend O::In>

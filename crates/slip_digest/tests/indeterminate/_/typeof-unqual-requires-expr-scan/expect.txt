@@ -1,2 +1,0 @@
-indeterminate U
-indeterminate template <class> void g(type-parameter-0-0, char (*)[1 + requires { requires __is_const(T); }])

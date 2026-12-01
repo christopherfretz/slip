@@ -1,0 +1,4 @@
+# pending
+# needs: kiln (41741ec90 Substituter::friend_head spuriously rejects identical constrained
+#   enclosing-member friend class template heads when instantiating a nested class template;
+#   clang++-19 -std=c++20 accepts both sides cleanly)

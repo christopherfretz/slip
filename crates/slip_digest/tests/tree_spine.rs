@@ -2144,7 +2144,8 @@ fn wa5_block_scope_param_attr_and_default() {
 #[test]
 fn indeterminate_tree_refused_by_all_apis() {
     // A template constructor definition with mem-initializers produces
-    // `PATTERN_MEM_INITS` (`cause.is_some()`).
+    // the tree's `PATTERN_MEM_INITS` (`cause.is_some()`; the flat walk
+    // reads Kiln's record since WP-214, the tree does not yet).
     let src = "template <class T> struct S { int m; S() : m(1) {} };\n";
     let tree = parse_cpp(src, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_ctor(p.ast))));
     assert!(tree.cause.is_some(), "expected indeterminate cause on pattern ctor");
@@ -3695,21 +3696,28 @@ fn fr3_rule13_redeclaration_spellings_differ_at_the_signature_node() {
 /// same on both sides, so its node differs by the fact alone, and the
 /// function's root node does not. Killed by hashing the fact into the
 /// entity root, or by dropping the tree's `redecl_spellings` call.
+///
+/// The parameter type is not dependent (`int (*)[8]`; the bound is only
+/// instantiation-dependent), so the two block-scope declarations are one
+/// function's, as clang links them. The shape before the merge of
+/// `origin/main` at Kiln `fba458ceb` wrote `void h(decltype(f(t)))`: a
+/// dependent type, which clang does not link at block scope, and which
+/// Kiln no longer links at that pin either.
 #[test]
 fn fr3_rule13_nested_declaration_carries_its_own_fact() {
     on_walk_stack(|| {
         let src = "int f(int);\n\
                    template<class T> void outer(T t) {\n\
-                   void h(decltype(f(t)));\n\
+                   void h(int (*)[sizeof(sizeof(f(t)))]);\n\
                    #ifdef B\nint f(int);\n#else\nlong f(long);\n#endif\n\
-                   void h(decltype(f(t)));\n}\n";
+                   void h(int (*)[sizeof(sizeof(f(t)))]);\n}\n";
         let (ta, tb) = rule13_sides(src, "outer");
         assert_eq!((ta.cause, tb.cause), (None, None));
         let paths = differing_shallow_paths(&ta.root, &tb.root);
         assert!(!paths.contains(&Vec::new()), "the root is unchanged: {paths:?}");
         // The first `h`'s declaration node: the deepest node whose extent
         // begins at its `void` and covers its declarator.
-        let first_h = rel_range_of(src, &ta, "void h(decltype(f(t)))");
+        let first_h = rel_range_of(src, &ta, "void h(int (*)[sizeof(sizeof(f(t)))])");
         let mut found: Option<Vec<u32>> = None;
         let mut stack: Vec<(&TreeNode, Vec<u32>)> = vec![(&ta.root, Vec::new())];
         while let Some((n, p)) = stack.pop() {
@@ -3957,13 +3965,19 @@ fn assert_all_trees_refused(src: &str, errors: bool, suffix: &str) -> usize {
     n
 }
 
-/// WA-d1: the flat walk refuses a whole TU that holds an unqualified typeof
-/// (`K1_TU`) or an address space (`K9_TU`); so does every tree of it, entity
-/// and definition, by the same predicate, before any other cause. Shapes of
-/// re-check d's `zz_d4`: the address space reaches `g1` by deduction, reaches a
-/// body only through `sizeof(g1)`, or reaches nothing the entity names.
+/// WA-d1: the flat walk refuses a whole TU that holds an address space
+/// (`K9_TU`); so does every tree of it, entity and definition, by the same
+/// predicate, before any other cause. Shapes of re-check d's `zz_d4`: the
+/// address space reaches `g1` by deduction, reaches a body only through
+/// `sizeof(g1)`, or reaches nothing the entity names.
+///
+/// A TU that holds an unqualified typeof of `_Atomic` (the former `K1_TU`)
+/// is no longer refused: Kiln WP-3735 cured K1, so the flat walk dropped
+/// `walk::refuse_k1_tu` and the trees dropped `walk::k1_tu` (as
+/// `slip_cli`'s `wp106_fr4_k1_tu_owned_lists_are_complete_at_wp3735`
+/// asserts for the owned lists). Its trees are built and determinate.
 #[test]
-fn fr4_wa_d1_k1_and_k9_tu_refuse_every_tree() {
+fn fr4_wa_d1_k9_tu_refuses_every_tree_and_a_former_k1_tu_does_not() {
     on_walk_stack(|| {
         let as1 = "#define AS1 __attribute__((address_space(1)))\nAS1 int g;\n";
         for body in [
@@ -3975,12 +3989,32 @@ fn fr4_wa_d1_k1_and_k9_tu_refuse_every_tree() {
             let src = format!("{as1}{body}");
             assert!(assert_all_trees_refused(&src, false, "k9-tu") >= 2, "{src}");
         }
-        // A definition tree in a K1 TU (the variable template's definition).
-        let k1 = "template <class X> constexpr int v = 0;\nconstexpr int k = v<_Atomic int>;\n\
-                  auto g() -> decltype(v<__typeof_unqual__(_Atomic int)>);\n";
-        assert!(assert_all_trees_refused(k1, false, "k1-tu") >= 4);
-        let defs = all_trees(k1, false).into_iter().filter(|(_, _, d)| d.is_some()).count();
-        assert!(defs > 0, "expected a definition tree in the K1 TU");
+        // Former K1 TUs: a definition tree (the variable template's
+        // definition), and the owned-list test's shape.
+        let mut defs = 0;
+        for k1 in [
+            "template <class X> constexpr int v = 0;\nconstexpr int k = v<_Atomic int>;\n\
+             auto g() -> decltype(v<__typeof_unqual__(_Atomic int)>);\n",
+            "#define W _BitInt(8 + __is_same(__typeof_unqual__(_Atomic int), int))\n\
+             namespace shared { W v; void f(W) {} }\n",
+        ] {
+            let trees = all_trees(k1, false);
+            let mut n = 0;
+            for (name, t, d) in &trees {
+                for (what, tree) in [("entity", Some(t)), ("definition", d.as_ref())] {
+                    let Some(tree) = tree else { continue };
+                    n += 1;
+                    assert!(
+                        tree.cause.is_none(),
+                        "{what} tree of `{name}`: {:?} in:\n{k1}",
+                        tree.cause
+                    );
+                }
+            }
+            assert!(n >= 2, "expected trees in the former K1 TU:\n{k1}");
+            defs += trees.iter().filter(|(_, _, d)| d.is_some()).count();
+        }
+        assert!(defs > 0, "expected a definition tree in a former K1 TU");
     });
 }
 

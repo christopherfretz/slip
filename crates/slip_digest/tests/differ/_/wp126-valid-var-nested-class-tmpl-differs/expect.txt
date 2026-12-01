@@ -1,0 +1,7 @@
+changed N::O::S
+added N::O::S::<friend N::X>
+removed N::O::S::<friend N::X>
+added N::X
+removed N::X
+derived-added N::O<int>::S<long>::<friend N::X>
+derived-removed N::O<int>::S<long>::<friend N::X>

@@ -496,7 +496,7 @@ The plan, kind `PLAN`, version 1. All sections are required.
 
 | Id | Section | Payload |
 |---|---|---|
-| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.3.0+fd3b10ed0`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
+| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.3.0+fba458ceb`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
 | 2 | configurations | `list<Configuration>` in the order given on the command line |
 | 3 | observers | `list<Observer>` in plan order (below) |
 | 4 | excluded | `list<Excluded>` sorted by (`configuration`, `entry`) |
@@ -609,7 +609,8 @@ the same bytes.
 | 43 | owned_lists | no | `OwnedLists` (§8.12): `files: digest` (the `Ownership` blob id) and `lists: list<digest>` (content ids of the observer's `OwnedList` blobs, strictly ascending; WP-172); phase `map`, status `ok` |
 | 44 | ownership_pending | no | `Pending` (`verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4): `causes: list<str>` (strictly ascending, not empty, each 1 to 4096 bytes), `file: bytes` (the first opener's subject path; empty if unknown), `line: uv`, `column: uv` (0 exactly when the other is 0): the skipped-group causes step 1's walk dropped in a translation unit none of whose keys a rule matches (`digest.md` §3.4); phase `verify`, status `ok` |
 | 45 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187; id 45 since WP-189 FR2); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
-| 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` or `-U` macro (and were not already refused by rule (2)); informational (does not refuse); phase `verify`, status `ok` |
+| 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D`, a definition-ending `-U`, or a derived command-line macro (and were not already refused by rule (2)); informational (does not refuse); phase `verify`, status `ok` |
+| 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -646,15 +647,19 @@ not assigned (WP-150 took section 35 for `ownership`; WP-154 took sections
 WP-187 took section 42 for `relaxed`, moved to 45 by WP-189 FR2; WP-172
 took section 43 for `owned_lists`; WP-180 fix round 4 took section 44 for
 `ownership_pending`; WP-193 takes section 46 for `pins`; WP-180 limit (iii)
-took section 47 for `cmdline_skipped`).
+took section 47 for `cmdline_skipped`; section 64 (ignorable,
+`>= FIRST_IGNORABLE`) is `read_only_cuts`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
 38 by WP-174, 40 and 41 by WP-175, 42 by WP-187 (45 since WP-189 FR2),
 43 by WP-172, 44 by WP-180 (fix round 4), and 47 by WP-180 (limit (iii)
-follow-up), without a change of the
-shard's version: a reader that predates one refuses a shard that has it
-(the ids are critical), and a shard without them reads as before (a map
+follow-up) as critical sections, and 64 by the read-only includer diagnostic
+(`read_only_cuts`) as an ignorable section (an older reader skips it without
+refusing the shard, while a reader that knows section 64 validates its
+invariants as for any known section), without a change of the
+shard's version: a reader that predates a critical section refuses a shard that has it,
+and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,
 one without `found` by its guard N2, `verify.md` §5.3: it is made again
 by `slip parse`; a verify shard without `ownership` in a run with rules
@@ -1509,7 +1514,9 @@ Accepted    := class:   GroupClass  0 declared, 1 derived, 2 tu
                name:    str         as a finding's name, at most 4096 bytes
 ChangedSite := index: uv, rows: uv, flags: uv
                                     rows is the post-image's selection row count (kind 1 or 2);
-                                    flags bit 0 exposed (neither non_overloadable nor constraint_spine),
+                                    flags bit 0 exposed (always set since Kiln pin fba458ceb retired
+                                    WP-189's non_overloadable and constraint_spine sites; a reader
+                                    honours a record without it),
                                     bit 1 main_file (a lost non-moving member passed by the main-file
                                     exemption, verify.md §4 step 2r); no other bit (WP-189 FR2)
 ```
@@ -1733,7 +1740,9 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `"counters"`: `"verdict"` (21), `"digests"` (22), `"surplus"` (23),
   `"binding"`, `"spellings"`, `"names"`, `"negatives"`, `"rule_use"`,
   `"found"`, `"edits"`, `"rebuilt_use"`, `"existing_use"`, `"ownership"`,
-  `"token_use"`, `"watched_rows"`, `"relaxed"`. Their members are
+  `"token_use"`, `"watched_rows"`, `"insertions"`, `"facts"`, `"consulted"`,
+  `"owned_lists"`, `"ownership_pending"`, `"relaxed"`, `"cmdline_skipped"`,
+  `"read_only_cuts"` (64, ignorable). Their members are
   named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,
   `edits.md` §4, and §8.6–§8.11 (`Finding.where` is `"where"`), in field
   order, all required. A group's members are `"class"`, `"file"`,
@@ -1749,9 +1758,16 @@ form as it has one binary form (§1 rule 1):
   unknown member, a missing member and a member out of order (or repeated, in a
   hand-built `Value`) are errors at the member's path. `sections` has its
   members in ascending id order, required sections present.
-- `"#<id>"` is accepted only for an id of 64 or above written in canonical
-  decimal (no leading zero); any other key starting with `#` is an unknown
-  member. Its value must be `{ "hex": "…" }`.
+- `"#<id>"` is accepted only for an *unknown* ignorable id of 64 or above
+  written in canonical decimal (no leading zero); any other key starting with
+  `#` (including `#<id>` for a known ignorable section such as `64` on `SHRD`)
+  is an unknown member. Its value must be `{ "hex": "…" }`. So the JSON
+  dump an older Slip writes of a newer file is not always readable back by
+  the newer one: an older Slip that does not know `SHRD` section 64 dumps it
+  as `"#64"`, which a reader that knows section 64 refuses. The binary file
+  is unaffected (both read it), and a dump is remade from the binary file by
+  the reader that is to read it. Known and unknown ignorable sections are
+  merged in ascending id order in both forms.
 - `uv`: an integer number below 2^53, or a string of decimal digits without a
   leading zero whose value is at least 2^53 and fits 64 bits. A number at or
   above 2^53, a string below 2^53, a float (`1.0`) and a negative number are

@@ -1,0 +1,2 @@
+added legacy::f(int)
+changed S::S<T>()

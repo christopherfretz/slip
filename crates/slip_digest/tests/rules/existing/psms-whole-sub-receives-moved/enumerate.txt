@@ -1,0 +1,2 @@
+differs: produced-space-member-stays acme::sub is moved and in acme's produced scope, so enumerate lists none of its members; hand-written existing.txt lists staying acme::sub::y() (whole acme::sub is invalid under W3 because acme::sub receives legacy::sub)
+-wide acme::sub::y()
