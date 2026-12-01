@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use crate::kiln::lex::{Interner, Symbol};
 use crate::kiln::pp::{
-    CondIx, CondKind, CondOutcome, DefEnd, DefSource, IncContext, IncKind, IncOutcome, PpRecord,
-    RecordFlags, StackKind,
+    Builtin, CondIx, CondKind, CondOutcome, DefEnd, DefIx, DefSource, Definition, ExpFlags, ExpIx,
+    IncContext, IncKind, IncOutcome, PpRecord, ReadKind, RecordFlags, StackKind,
 };
 use crate::kiln::source::{FileId, Loc, SourceManager};
 
@@ -122,18 +122,42 @@ pub enum PpEventKind {
     /// `cmdline` is true iff the undef came from `-U` / `PpOptions::undefines`
     /// (`DefSource::CommandLine`; WP-180 limit (iii)).
     Undef { name: u32, ended: Option<u32>, cmdline: bool },
-    /// A `push_macro` of `name`.
-    Push { name: u32 },
-    /// A `pop_macro` of `name`: `matched` is false when nothing was pushed
-    /// (nothing changed); else definition `restored` became current
-    /// (`None`: the name became undefined).
-    Pop { name: u32, restored: Option<u32>, matched: bool },
+    /// A `push_macro` of `name`: `ix` is its index in Kiln's
+    /// `PpRecord::stack_events()`.
+    Push { name: u32, ix: u32, via: StackVia },
+    /// A `pop_macro` of `name` that popped something: definition
+    /// `restored` became current (`None`: the name became undefined).
+    /// `push` is the `ix` of the `push_macro` it undid, Kiln's
+    /// `PpRecord::push_of` (`None`: pushed before recording).
+    Pop { name: u32, ix: u32, restored: Option<u32>, push: Option<u32>, via: StackVia },
+    /// A `pop_macro` of `name` with nothing pushed: nothing changed.
+    PopUnmatched { name: u32, ix: u32, via: StackVia },
+    /// An expansion of the builtin `__COUNTER__` (only when some condition
+    /// expands it; design 180r §1): `PpStream::counter_defs[defs_lo..defs_hi]`
+    /// are the definitions of the expansions that produced it (its parent
+    /// chain, compact, those of a name the stream tracks).
+    Counter { defs_lo: u32, defs_hi: u32 },
     /// An instance ([`PpCtx::Row`] or [`PpCtx::Image`]) begins: the
     /// directives that follow, to the matching [`PpEventKind::Leave`], are
     /// its own (or those of instances it enters).
     Enter,
     /// The instance entered by the matching [`PpEventKind::Enter`] ends.
     Leave,
+}
+
+/// How a `push_macro` or `pop_macro` of [`PpStream`] chose its name, where
+/// the record does not yet say which macros it read (design 180r §4, the
+/// interim until Kiln WP-3894 records reads on stack events).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StackVia {
+    /// Run by `_Pragma` (`StackEvent::exp()` is set): the expansion that
+    /// ran it may have read any macro (interim (A)).
+    pub pragma: bool,
+    /// A `#pragma push_macro(..)`/`pop_macro(..)` line whose operand was
+    /// macro-expanded (detector (B): an `IN_DIRECTIVE` expansion with no
+    /// parent placed directly after it in its instance; a Kiln workaround,
+    /// `docs/requests/kiln-workarounds.md`, removed by WP-3894).
+    pub operand_macro: bool,
 }
 
 /// One directive of [`PpStream`].
@@ -157,6 +181,10 @@ pub struct PpRead {
     pub name: u32,
     /// The definition bound when it was read.
     pub def: Option<u32>,
+    /// An expansion of the builtin `__COUNTER__` (`ReadKind::Expanded` of
+    /// Kiln's builtin definition): its value counts the earlier
+    /// [`PpEventKind::Counter`] events.
+    pub counter: bool,
 }
 
 /// One macro definition of a name some condition reads.
@@ -187,7 +215,11 @@ pub struct PpStream {
     pub reads: Vec<PpRead>,
     /// The definitions of every name read, by compact index.
     pub defs: Vec<PpDef>,
-    /// The number of distinct names read by any condition.
+    /// The compact definitions of [`PpEventKind::Counter`] ranges.
+    pub counter_defs: Vec<u32>,
+    /// The number of distinct names tracked: those read by any condition,
+    /// and, when a condition expands `__COUNTER__`, those of the macros
+    /// whose expansions produced a `__COUNTER__`.
     pub names: u32,
     /// The spelling of each name in `0..names` (WP-180 limit (iii), for
     /// per-site notes naming the command-line macros read).
@@ -293,13 +325,23 @@ impl Inclusions {
     ) -> Inclusions {
         let mut rows = inclusion_rows(record);
 
-        let (names, name_strs) = read_names(record, interner);
+        let (mut names, mut name_strs) = read_names(record, interner);
+        let counter = counter_info(record, interner, &mut names, &mut name_strs);
         let def_origin = collect_def_origins(record, sm, main_file, &rows, &names);
 
         let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
             skipped_conds(record, sm, &mut rows, &def_origin);
 
-        let stream = build_stream(record, sm, main_file, &rows, &names, name_strs, &def_origin);
+        let stream = build_stream(
+            record,
+            sm,
+            main_file,
+            &rows,
+            &names,
+            name_strs,
+            &def_origin,
+            counter.as_ref(),
+        );
         let gaps = record.gaps();
         // WP-180's `macro_walk` needs macro definitions, `#undef`s, push/pop
         // events, and condition reads, which `PpRecordScope::Structure` omits
@@ -335,6 +377,79 @@ fn read_names(record: &PpRecord, interner: &Interner) -> (HashMap<Symbol, u32>, 
         }
     }
     (names, name_strs)
+}
+
+/// The `__COUNTER__` expansions the stream carries (design 180r §1): none
+/// unless some condition expands the builtin.
+struct CounterInfo {
+    /// Whether a definition is the builtin `__COUNTER__`, by `DefIx`.
+    is_counter: Vec<bool>,
+    /// Every expansion of it, in `PpRecord::exps()` order, with the
+    /// definitions of the expansions that produced it (its parent chain,
+    /// innermost first).
+    exps: Vec<(ExpIx, Vec<DefIx>)>,
+}
+
+impl CounterInfo {
+    fn is_counter(&self, d: Option<DefIx>) -> bool {
+        d.is_some_and(|d| self.is_counter.get(d.index()).copied().unwrap_or(false))
+    }
+}
+
+/// Whether definition `d` is Kiln's builtin `__COUNTER__`: a builtin
+/// definition (`DefSource::Builtin`) of the name Kiln's builtin table
+/// gives `Builtin::Counter` (`sym`), never a spelling read from the source.
+fn is_counter_def(def: &Definition, sym: Symbol) -> bool {
+    def.source == DefSource::Builtin && def.def.name() == sym
+}
+
+/// The `__COUNTER__` expansions, when some condition expands the builtin
+/// (`None` otherwise). The names of the macros whose expansions produced
+/// one join `names` (and `name_strs`), so the walk knows whether their
+/// definitions are owned, influenced or command-line.
+fn counter_info(
+    record: &PpRecord,
+    interner: &Interner,
+    names: &mut HashMap<Symbol, u32>,
+    name_strs: &mut Vec<Box<str>>,
+) -> Option<CounterInfo> {
+    let sym = Builtin::ALL
+        .iter()
+        .find(|&&(_, b)| b == Builtin::Counter)
+        .and_then(|&(s, _)| interner.get(s))?;
+    let read = (0..record.conds().len()).any(|c| {
+        record.reads(CondIx::from_index(c)).iter().any(|r| {
+            matches!(r.kind(), ReadKind::Expanded(_))
+                && r.def().is_some_and(|d| is_counter_def(record.def(d), sym))
+        })
+    });
+    if !read {
+        return None;
+    }
+    let is_counter: Vec<bool> = record.defs().iter().map(|d| is_counter_def(d, sym)).collect();
+    let mut exps = Vec::new();
+    for (i, x) in record.exps().iter().enumerate() {
+        if !is_counter.get(x.def.index()).copied().unwrap_or(false) {
+            continue;
+        }
+        let e = ExpIx::from_index(i);
+        let mut chain: Vec<DefIx> = Vec::new();
+        let mut up = record.parent(e);
+        // Each step is one expansion further out (bounded by the rows).
+        while let Some(pe) = up {
+            let d = record.exp(pe).def;
+            chain.push(d);
+            let name = record.def(d).def.name();
+            if !names.contains_key(&name) {
+                let next = names.len() as u32;
+                names.insert(name, next);
+                name_strs.push(interner.as_str(name).into());
+            }
+            up = record.parent(pe);
+        }
+        exps.push((e, chain));
+    }
+    Some(CounterInfo { is_counter, exps })
 }
 
 /// Records where each `#define` of a name some condition reads occurred,
@@ -384,6 +499,14 @@ enum Item {
     Def(u32),
     Undef(u32),
     Stack(u32),
+    /// The `k`-th `__COUNTER__` expansion of [`CounterInfo::exps`].
+    Counter(u32),
+    /// A `#pragma push_macro`/`pop_macro` line of a name no condition
+    /// reads: placed only so that detector (B) does not take an expansion
+    /// in its operand for one of an earlier line's. No event.
+    StackMark,
+    /// An `IN_DIRECTIVE` expansion with no parent (detector (B)). No event.
+    DirExp,
     /// An inclusion row: its own instance follows here.
     Row(u32),
     /// An import built from a module image: the image follows here.
@@ -628,7 +751,8 @@ fn compact_defs(
 fn compact_reads(
     record: &PpRecord,
     names: &HashMap<Symbol, u32>,
-    compact: &dyn Fn(Option<crate::kiln::pp::DefIx>) -> Option<u32>,
+    compact: &dyn Fn(Option<DefIx>) -> Option<u32>,
+    counter: Option<&CounterInfo>,
 ) -> (Vec<PpRead>, Vec<u32>) {
     let mut reads: Vec<PpRead> = Vec::new();
     let mut read_lo: Vec<u32> = Vec::with_capacity(record.conds().len() + 1);
@@ -636,7 +760,9 @@ fn compact_reads(
         read_lo.push(reads.len() as u32);
         for r in record.reads(CondIx::from_index(c)) {
             let Some(&name) = names.get(&r.name) else { continue };
-            reads.push(PpRead { name, def: compact(r.def()) });
+            let counter = matches!(r.kind(), ReadKind::Expanded(_))
+                && counter.is_some_and(|k| k.is_counter(r.def()));
+            reads.push(PpRead { name, def: compact(r.def()), counter });
         }
     }
     read_lo.push(reads.len() as u32);
@@ -652,6 +778,7 @@ fn place_items(
     names: &HashMap<Symbol, u32>,
     def_map: &[u32],
     slots: Slots,
+    counter: Option<&CounterInfo>,
 ) -> Vec<Vec<(u32, u32, Item)>> {
     let mut per: Vec<Vec<(u32, u32, Item)>> = (0..slots.len()).map(|_| Vec::new()).collect();
     let mut seq: u32 = 0;
@@ -675,9 +802,28 @@ fn place_items(
             place(&mut per, u.hash, Item::Undef(i as u32));
         }
     }
+    // Detector (B) is needed only when a `#pragma` line pushes or pops a
+    // name the stream tracks.
+    let detect =
+        record.stack_events().iter().any(|ev| ev.exp().is_none() && names.contains_key(&ev.name));
     for (i, ev) in record.stack_events().iter().enumerate() {
         if names.contains_key(&ev.name) {
             place(&mut per, ev.at, Item::Stack(i as u32));
+        } else if detect && ev.exp().is_none() {
+            place(&mut per, ev.at, Item::StackMark);
+        }
+    }
+    if detect {
+        for (i, x) in record.exps().iter().enumerate() {
+            let e = ExpIx::from_index(i);
+            if record.flags(e).contains(ExpFlags::IN_DIRECTIVE) && record.parent(e).is_none() {
+                place(&mut per, x.name, Item::DirExp);
+            }
+        }
+    }
+    if let Some(k) = counter {
+        for (j, &(e, _)) in k.exps.iter().enumerate() {
+            place(&mut per, record.exp(e).name, Item::Counter(j as u32));
         }
     }
     for (i, row) in rows.iter().enumerate() {
@@ -692,16 +838,48 @@ fn place_items(
     per
 }
 
-/// The stream event of a placed directive (`None` for an instance marker).
-fn event_kind(
-    record: &PpRecord,
-    names: &HashMap<Symbol, u32>,
-    def_map: &[u32],
-    read_lo: &[u32],
-    item: Item,
-) -> Option<PpEventKind> {
-    let compact = |d: Option<crate::kiln::pp::DefIx>| -> Option<u32> {
-        d.and_then(|d| def_map.get(d.index()).copied()).filter(|&x| x != NO_DEF)
+/// Detector (B) of design 180r §4, a Kiln workaround until WP-3894
+/// records the reads of stack events (`docs/requests/kiln-workarounds.md`):
+/// the `#pragma push_macro`/`pop_macro` lines (`StackEvent::exp()` unset)
+/// whose operand was macro-expanded, by `stack_events()` index. One is
+/// taken as such when the next item of its instance, in location order, is
+/// an `IN_DIRECTIVE` expansion with no parent. Every conditional is placed,
+/// so an expansion of a condition never comes directly after a stack
+/// event; one of a later `#include`, `#line` or other `#pragma` line with
+/// no placed directive between can be taken for the stack event's, which
+/// only makes the walk refuse more.
+fn operand_macro(per: &[Vec<(u32, u32, Item)>], n: usize, record: &PpRecord) -> Vec<bool> {
+    let mut out = vec![false; n];
+    for v in per {
+        for w in v.windows(2) {
+            if let (Item::Stack(i), Item::DirExp) = (w[0].2, w[1].2)
+                && record.stack_events().get(i as usize).is_some_and(|ev| ev.exp().is_none())
+                && let Some(x) = out.get_mut(i as usize)
+            {
+                *x = true;
+            }
+        }
+    }
+    out
+}
+
+/// What [`event_kind`] reads besides the record.
+struct EventCtx<'a> {
+    names: &'a HashMap<Symbol, u32>,
+    def_map: &'a [u32],
+    read_lo: &'a [u32],
+    /// Detector (B), by `stack_events()` index.
+    operand_macro: &'a [bool],
+    /// The start of each `__COUNTER__` expansion's range in
+    /// `PpStream::counter_defs` (one past the last at the end).
+    counter_lo: &'a [u32],
+}
+
+/// The stream event of a placed directive (`None` for an instance marker
+/// and for an item placed only for detector (B)).
+fn event_kind(record: &PpRecord, cx: &EventCtx<'_>, item: Item) -> Option<PpEventKind> {
+    let compact = |d: Option<DefIx>| -> Option<u32> {
+        d.and_then(|d| cx.def_map.get(d.index()).copied()).filter(|&x| x != NO_DEF)
     };
     let kind = match item {
         Item::Cond(i) => {
@@ -710,33 +888,43 @@ fn event_kind(
                 cond: i,
                 kind: cond.kind(),
                 outcome: cond.outcome(),
-                reads_lo: read_lo[i as usize],
-                reads_hi: read_lo[i as usize + 1],
+                reads_lo: cx.read_lo[i as usize],
+                reads_hi: cx.read_lo[i as usize + 1],
             }
         }
-        Item::Def(i) => PpEventKind::Define { def: def_map[i as usize] },
+        Item::Def(i) => PpEventKind::Define { def: cx.def_map[i as usize] },
         Item::Undef(i) => {
             let u = &record.undefs()[i as usize];
             PpEventKind::Undef {
-                name: names[&u.name],
+                name: cx.names[&u.name],
                 ended: compact(u.ended),
                 cmdline: u.source == DefSource::CommandLine,
             }
         }
         Item::Stack(i) => {
             let ev = &record.stack_events()[i as usize];
-            let name = names[&ev.name];
+            let name = cx.names[&ev.name];
+            let via = StackVia {
+                pragma: ev.exp().is_some(),
+                operand_macro: cx.operand_macro.get(i as usize).copied().unwrap_or(false),
+            };
             match ev.kind() {
-                StackKind::Push => PpEventKind::Push { name },
-                StackKind::Pop => {
-                    PpEventKind::Pop { name, restored: compact(ev.def()), matched: true }
-                }
-                StackKind::PopUnmatched => {
-                    PpEventKind::Pop { name, restored: None, matched: false }
-                }
+                StackKind::Push => PpEventKind::Push { name, ix: i, via },
+                StackKind::Pop => PpEventKind::Pop {
+                    name,
+                    ix: i,
+                    restored: compact(ev.def()),
+                    push: record.push_of(i as usize).map(|q| q as u32),
+                    via,
+                },
+                StackKind::PopUnmatched => PpEventKind::PopUnmatched { name, ix: i, via },
             }
         }
-        Item::Row(_) | Item::Image(_) => return None,
+        Item::Counter(j) => PpEventKind::Counter {
+            defs_lo: cx.counter_lo[j as usize],
+            defs_hi: cx.counter_lo[j as usize + 1],
+        },
+        Item::StackMark | Item::DirExp | Item::Row(_) | Item::Image(_) => return None,
     };
     Some(kind)
 }
@@ -754,17 +942,38 @@ fn build_stream(
     names: &HashMap<Symbol, u32>,
     name_strs: Vec<Box<str>>,
     def_origin: &[Option<DefOrigin>],
+    counter: Option<&CounterInfo>,
 ) -> PpStream {
     const NONE: u32 = NO_DEF;
     let (def_map, defs) = compact_defs(record, names, def_origin);
-    let compact = |d: Option<crate::kiln::pp::DefIx>| -> Option<u32> {
+    let compact = |d: Option<DefIx>| -> Option<u32> {
         d.and_then(|d| def_map.get(d.index()).copied()).filter(|&x| x != NONE)
     };
 
-    let (reads, read_lo) = compact_reads(record, names, &compact);
+    let (reads, read_lo) = compact_reads(record, names, &compact, counter);
+
+    let mut counter_defs: Vec<u32> = Vec::new();
+    let mut counter_lo: Vec<u32> = Vec::new();
+    for (_, chain) in counter.map_or(&[][..], |k| k.exps.as_slice()) {
+        counter_lo.push(counter_defs.len() as u32);
+        counter_defs.extend(chain.iter().filter_map(|&d| compact(Some(d))));
+    }
+    counter_lo.push(counter_defs.len() as u32);
 
     let slots = Slots { rows: rows.len(), images: record.images().len() };
-    let per = place_items(record, sm, rows, names, &def_map, slots);
+    let mut per = place_items(record, sm, rows, names, &def_map, slots, counter);
+    let operand_macro = operand_macro(&per, record.stack_events().len(), record);
+    // The items placed only for detector (B) are no directive of the stream.
+    for v in &mut per {
+        v.retain(|&(_, _, i)| !matches!(i, Item::StackMark | Item::DirExp));
+    }
+    let cx = EventCtx {
+        names,
+        def_map: &def_map,
+        read_lo: &read_lo,
+        operand_macro: &operand_macro,
+        counter_lo: &counter_lo,
+    };
 
     let file_of = |slot: usize, at: u32| -> Option<FileId> {
         match slots.ctx(slot) {
@@ -787,7 +996,7 @@ fn build_stream(
         if let Item::Cond(i) = item {
             max_cond = max_cond.max(i + 1);
         }
-        let Some(kind) = event_kind(record, names, &def_map, &read_lo, item) else { return };
+        let Some(kind) = event_kind(record, &cx, item) else { return };
         events.push(PpEvent { ctx, file, kind });
     };
 
@@ -838,7 +1047,7 @@ fn build_stream(
     walk(&mut events, Slots::MAIN, &mut visited);
     // A directive of a macro location placed at its invocation, which
     // holds a conditional (WP-180 fix round 4, SF-D1).
-    let mut unordered = directive_in_invocation_with_cond(record, sm, names, &def_map);
+    let mut unordered = directive_in_invocation_with_cond(record, sm, names, &def_map, counter);
     for slot in 2..slots.len() {
         if !visited[slot] && !per[slot].is_empty() {
             unordered |= rest_unordered(slot, &per[slot], slots.unknown());
@@ -853,6 +1062,7 @@ fn build_stream(
         events,
         reads,
         defs,
+        counter_defs,
         names: names.len() as u32,
         name_strs,
         conds: max_cond,
@@ -865,12 +1075,16 @@ fn build_stream(
 /// instances, make the stream unordered: those of an instance always; those
 /// of the unknown slot (`unknown`) when one is a `push_macro`, `pop_macro`
 /// or `#undef` (WP-180 fix round 4, SF-D5), an event that changes which
-/// definition a later condition reads, so that it cannot be put after
-/// everything else. The unknown slot's conditionals and definitions keep
+/// definition a later condition reads, or a `__COUNTER__` expansion, which
+/// changes the value a later one reads (design 180r), so that it cannot be
+/// put after everything else. The unknown slot's conditionals and definitions keep
 /// their place at the end: a conditional reads the definitions it read,
 /// and a definition that no event ends is one the stream already has.
 fn rest_unordered(slot: usize, items: &[(u32, u32, Item)], unknown: usize) -> bool {
-    slot != unknown || items.iter().any(|&(_, _, i)| matches!(i, Item::Stack(_) | Item::Undef(_)))
+    slot != unknown
+        || items
+            .iter()
+            .any(|&(_, _, i)| matches!(i, Item::Stack(_) | Item::Undef(_) | Item::Counter(_)))
 }
 
 /// Whether a `#define`, `#undef`, `push_macro` or `pop_macro` of a name
@@ -889,8 +1103,15 @@ fn directive_in_invocation_with_cond(
     sm: &SourceManager,
     names: &HashMap<Symbol, u32>,
     def_map: &[u32],
+    counter: Option<&CounterInfo>,
 ) -> bool {
     let mut at: Vec<Loc> = Vec::new();
+    for &(e, _) in counter.map_or(&[][..], |k| k.exps.as_slice()) {
+        let name = record.exp(e).name;
+        if name.is_macro() {
+            at.push(name);
+        }
+    }
     for (i, def) in record.defs().iter().enumerate() {
         if def.hash.is_macro() && def_map[i] != NO_DEF {
             at.push(def.hash);
@@ -946,7 +1167,12 @@ mod fr4_tests {
             assert!(!rest_unordered(unknown, &at(quiet), unknown), "{quiet:?}");
             assert!(rest_unordered(3, &at(quiet), unknown), "an instance: {quiet:?}");
         }
-        for loud in [&[Item::Stack(0)][..], &[Item::Undef(0)], &[Item::Cond(0), Item::Stack(1)]] {
+        for loud in [
+            &[Item::Stack(0)][..],
+            &[Item::Undef(0)],
+            &[Item::Counter(0)],
+            &[Item::Cond(0), Item::Stack(1)],
+        ] {
             assert!(rest_unordered(unknown, &at(loud), unknown), "{loud:?}");
         }
     }
