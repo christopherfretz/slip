@@ -8,7 +8,7 @@
 // `N::S::<friend N::X>::<operands>` on both sides. Removing `type_nesting == 0`
 // (mutant D4) marks K and drops `N::S::<friend N::X>::<operands>`.
 // WP-218: Kiln WP-3781 leaves an unqualified friend class template of a
-// class template unlinked at the pattern (ledger row 41: Slip keys it in its
+// class template unlinked at the pattern (ledger row 90: Slip keys it in its
 // class and fails closed), so side A spells the friend `::N::X`; the
 // unqualified spelling is the differ pair
 // `wp211-d4-head-dependent-decltype-unqualified`.

@@ -30,7 +30,7 @@ struct S {
 #endif
 };
 // WP-218: Kiln WP-3781 leaves an unqualified friend class template of a
-// class template unlinked at the pattern (ledger row 41: Slip keys it in its
+// class template unlinked at the pattern (ledger row 90: Slip keys it in its
 // class and fails closed), so in `T` both sides spell the friend qualified
 // (`::N::X1` on side A); the unqualified spelling there is the differ pair
 // `wp126-fr3-friend-head-names-met-tmpl`.

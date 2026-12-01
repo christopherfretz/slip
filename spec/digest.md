@@ -648,7 +648,7 @@ from the friend's key-form head too — and member targets' defaults belong to
 their own declaration). In a class template's pattern an unqualified
 friend class template redeclares nothing Kiln records since Kiln WP-3781
 (it is linked only in a specialisation, as clang does): it is keyed in its
-class (`keys.rs` `friend_class`) and the pair fails closed (ledger row 41,
+class (`keys.rs` `friend_class`) and the pair fails closed (ledger row 90,
 WP-218). A qualified one (a resolved `Class` row of
 `Ast::friend_form` with a head of its own) leaves them to the befriending
 class, so an entry that class holds is the friend's when Kiln records it in
@@ -2956,7 +2956,7 @@ closes and keeps `scheme = 3`
   pins are equal. Friend head references come from `Ast::friend_head_refs`
   (the determinism test's `KILN_FRIEND_HEAD` exemptions are gone), and the
   four `equal/_/wp126-*` pairs pending on `Substituter::friend_head` parse.
-  **New divergence, ledger row 41:** Kiln WP-3781 leaves an unqualified
+  **New divergence, ledger row 90:** Kiln WP-3781 leaves an unqualified
   friend class template of a class template unlinked at the pattern (as
   clang) and records no declaration it redeclares there; Slip keys it in
   its class (`keys.rs` `friend_class`) and fails closed: 28 pairs that
@@ -2975,7 +2975,7 @@ closes and keeps `scheme = 3`
   specialisation's `explicit(expr)` rows (K5) are reported
   `operator/unwalked-spec-row` (the walk has no instantiated specifier to
   check them against), and `operator/explicit-spec-no-row` is left to the
-  operators Kiln still gives no row: **new gap, ledger row 42**, a
+  operators Kiln still gives no row: **new gap, ledger row 91**, a
   condition made non-dependent while Kiln synthesizes an alias template's
   guide has no row at all, so the walk has no entry (fails open; the walk is
   unconsumed outside `slip_kiln`).
@@ -2983,9 +2983,9 @@ closes and keeps `scheme = 3`
   dropped (`[temp.param]/6`) with the sugar of a `const` type, so
   `decltype(K)` of a `constexpr` K writes K as a site-9 entry, not a site-1
   operand (`operands/_/wp218-nttp-decltype-const-site9`).
-- **Known Kiln-vs-clang divergences at `76435783a`:** ledger row 41 above
+- **Known Kiln-vs-clang divergences at `76435783a`:** ledger row 90 above
   (fails closed); the `->*` fold (WP-3842, fails closed); and items 1, 2
-  and 4 of the `fba458ceb` list. Ledger row 42 is a gap in Kiln's record,
+  and 4 of the `fba458ceb` list. Ledger row 91 is a gap in Kiln's record,
   not a divergence.
 
 WP-214 reads `TemplateTables` `pattern_mem_inits` (Kiln WP-3026,

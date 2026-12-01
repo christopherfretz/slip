@@ -1135,7 +1135,7 @@ impl Walk<'_> {
     /// `CheckClassTemplate`) the pattern's unqualified friend class
     /// template is left unlinked and out of its namespace's lookup until
     /// an instantiation redeclares it, and Kiln records no prior
-    /// declaration for it at the pattern (KR18 item 2; ledger row 41).
+    /// declaration for it at the pattern (KR18 item 2; ledger row 90).
     ///
     /// `None` for any other declaration, which keeps its namespace.
     pub(crate) fn friend_class(&self, e: DeclId) -> Option<DeclId> {
