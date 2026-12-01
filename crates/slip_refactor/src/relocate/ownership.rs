@@ -153,11 +153,7 @@ pub(super) fn collect(
         else {
             continue;
         };
-        if !all_resolved
-            && !is_internal_linkage(ast, e)
-            && !ast.decls.get(e).has(DeclFlags::DEPENDENT_CTX)
-            && keys.is_program_wide(e, key_kind)
-        {
+        if !all_resolved && !is_internal_linkage(ast, e) && keys.is_program_wide(e, key_kind) {
             let mut matched = false;
             if made_meta.len() < made_needed.len()
                 && let Some(&Some(m_key)) = made_by_post.get(&id)
@@ -212,9 +208,7 @@ pub(super) fn collect(
         // file in `OwnershipFact::local` so unrelated TUs with the same local name stay disjoint.
         if (is_spec
             || is_guide
-            || (is_internal_unit
-                && !made_by_post.contains_key(&id)
-                && !fixed_needed.contains(&id)))
+            || (is_internal_unit && !made_by_post.contains_key(&id) && !fixed_needed.contains(&id)))
             && seen_extra.insert(e)
         {
             let loc =
@@ -257,8 +251,7 @@ pub(super) fn collect(
         && !under_from_decls.is_empty()
     {
         let rules = RuleTable::new(vec![rule.to_key_rule()]).expect("migrate rule is validated");
-        let mut ruled_keys =
-            Keys::with_rules(input, &rules, ReadOnly::files(ro_files), &[], &[]);
+        let mut ruled_keys = Keys::with_rules(input, &rules, ReadOnly::files(ro_files), &[], &[]);
         let mut seen_slow: HashSet<DeclId> = HashSet::new();
         for (d, e, pre_id, key_kind) in under_from_decls {
             if made_meta.len() >= made_needed.len() && fixed_meta.len() >= fixed_needed.len() {
@@ -268,17 +261,15 @@ pub(super) fn collect(
                 continue;
             }
             let Ok(ruled_id) = ruled_keys.key_id(e) else { continue };
-            let want_made =
-                made_needed.contains(&ruled_id) && !made_meta.contains_key(&ruled_id);
+            let want_made = made_needed.contains(&ruled_id) && !made_meta.contains_key(&ruled_id);
             let want_fixed = !want_made
                 && fixed_needed.contains(&ruled_id)
                 && !fixed_meta.contains_key(&ruled_id);
             if !want_made && !want_fixed {
                 continue;
             }
-            let ns = ns_cache
-                .canonical_path(ast, e)
-                .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
+            let ns =
+                ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
             let ns = if ns.is_empty() { rule.from.clone() } else { ns };
             let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
             let em = EntityMeta {

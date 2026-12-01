@@ -351,9 +351,14 @@ int use() { return f(acme::a, 1) + f(acme::b, 2.0); }
             "friend template must resolve to FunctionTemplate, never fallback Class: {e:?}"
         );
     }
-    verify_migration("wp222_min_move", "legacy", "acme", &[("t.cpp", pre)], &[("t.cpp", post)], &[
-        "t.cpp",
-    ]);
+    verify_migration(
+        "wp222_min_move",
+        "legacy",
+        "acme",
+        &[("t.cpp", pre)],
+        &[("t.cpp", post)],
+        &["t.cpp"],
+    );
 
     // When `legacy::Q` stays by policy, every instantiated friend template stays with it
     // without triggering `UnitUnknown` or `FriendFirstDeclaration`.
@@ -420,18 +425,20 @@ bool check() {
         Policy::empty(),
     );
     assert!(res.fold.stay_set.entries.is_empty());
-    let op_entries: Vec<_> = res
-        .all_ownership_entries()
-        .into_iter()
-        .filter(|e| e.name.contains("operator"))
-        .collect();
+    let op_entries: Vec<_> =
+        res.all_ownership_entries().into_iter().filter(|e| e.name.contains("operator")).collect();
     assert!(op_entries.len() >= 9, "expected all operator friend templates: {op_entries:?}");
     for e in &op_entries {
         assert_eq!(e.kind, KeyKind::FunctionTemplate, "unexpected kind for {e:?}");
     }
-    verify_migration("wp222_v1_ops", "legacy", "acme", &[("t.cpp", pre)], &[("t.cpp", &post)], &[
-        "t.cpp",
-    ]);
+    verify_migration(
+        "wp222_v1_ops",
+        "legacy",
+        "acme",
+        &[("t.cpp", pre)],
+        &[("t.cpp", &post)],
+        &["t.cpp"],
+    );
 }
 
 /// Variant 2: hidden friend function template with calls instantiating specializations.
@@ -932,29 +939,34 @@ int run() { legacy::S s; return legacy::h(s, 0) + legacy::h(&s, 0); }
     );
 }
 
-/// Adversarial C (`DEPENDENT_CTX` fast-path guard): an uninstantiated class template's
-/// pattern friend taking `const acme::S &` has unmapped key equal to `m.post` of the
-/// concrete `legacy::hook(const legacy::S &)`. Skipping `DEPENDENT_CTX` entities in
-/// `ownership::collect` ensures the pattern friend never steals `made_meta` from the
-/// concrete function.
+/// Adversarial C (`keys.owned(e)` fast-path guard): a read-only dependency
+/// `legacy::hook(const acme::S &)` has unmapped pre-image key equal to `m.post` of the
+/// owned `legacy::hook(const legacy::S &)`. Requiring `keys.owned(e)` on the `made_by_post`
+/// fast path ensures the read-only overload resolves to `fixed_meta` (`dependency: true`)
+/// while the owned overload resolves via `ruled_keys` to `made_meta` (`dependency: false`)
+/// and moves cleanly.
 #[test]
-fn wp222_adversarial_pattern_friend_does_not_steal_fast_path() {
-    let pre = "\
+fn wp222_adversarial_dep_overload_does_not_steal_made_fast_path() {
+    let dep_h = "\
+#pragma once
 namespace acme { struct S {}; }
 namespace legacy {
+inline void hook(const acme::S &) {}
+}
+";
+    let main_cpp = "\
+#include \"dep/h.h\"
+namespace legacy {
 struct S {};
-template <class T> struct Holder {
-  friend void hook(const acme::S &);
-};
 inline void hook(const S &) {}
 }
-void run() { legacy::S s; legacy::hook(s); }
+void run() { acme::S a; legacy::S b; legacy::hook(a); legacy::hook(b); }
 ";
     let res = run_fold_case(
-        "wp222_adv_dep_ctx_guard",
+        "wp222_adv_dep_fast_path",
         "legacy",
         "acme",
-        &[("t.cpp", pre)],
+        &[("dep/h.h", dep_h), ("t.cpp", main_cpp)],
         &["t.cpp"],
         Policy::empty(),
     );
@@ -963,9 +975,20 @@ void run() { legacy::S s; legacy::hook(s); }
         .into_iter()
         .filter(|e| e.name.starts_with("legacy::hook("))
         .collect();
-    assert!(
-        hooks.iter().any(|e| e.name == "legacy::hook(const legacy::S &)" && e.kind == KeyKind::Function),
-        "concrete hook(const legacy::S &) must resolve to its own Function entry: {hooks:?}"
-    );
-    assert!(res.fold.stay_set.entries.is_empty(), "all owned units should move cleanly");
+    assert_eq!(hooks.len(), 2, "expected both dep and owned hook entries: {hooks:?}");
+    assert_ne!(hooks[0].key, hooks[1].key, "dep and owned hooks must have distinct pre-keys");
+    let dep_hook = hooks
+        .iter()
+        .find(|e| e.name == "legacy::hook(const acme::S &)")
+        .unwrap_or_else(|| panic!("dep hook missing: {hooks:?}"));
+    let own_hook = hooks
+        .iter()
+        .find(|e| e.name == "legacy::hook(const legacy::S &)")
+        .unwrap_or_else(|| panic!("owned hook missing: {hooks:?}"));
+    assert!(dep_hook.dependency, "dep hook must be dependency: {dep_hook:?}");
+    assert!(!own_hook.dependency, "owned hook must be owned: {own_hook:?}");
+    // Owned `t.cpp` block moves cleanly (`AllMovers`), while `dep_hook` stays via S1.
+    let fp = res.fold.file_parts.get(&res.path("t.cpp")).unwrap();
+    assert_eq!(fp.blocks.len(), 1);
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::AllMovers);
 }
