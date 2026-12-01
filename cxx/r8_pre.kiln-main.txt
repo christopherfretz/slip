@@ -1,0 +1,24 @@
+2:43-2:44  type  'E' -> ext::E@1:22 in=ext::ops::operator|@2:45
+2:55-2:56  type  'E' -> ext::E@1:22 in=(anonymous)@2:56
+2:58-2:59  type  'E' -> ext::E@1:22 in=(anonymous)@2:59
+2:70-2:71  type  'E' -> ext::E@1:22 in=ext::ops::operator|@2:45
+3:55-3:58  nns  'ext' -> ext@1:11 q=::3:53 in=legacy::a::operator|@3:65
+3:60-3:63  nns  'ops' -> ext::ops@2:27 q=3:55 in=legacy::a::operator|@3:65
+3:65-3:74  using-decl  'operator|' -> ext::ops::operator|@2:45 q=3:60 in=legacy::a::operator|@3:65
+4:50-4:51  using-directive  'a' -> legacy::a@3:30 in=legacy::b@4:30
+4:85-4:88  nns  'ext' -> ext@1:11 in=legacy::b::H::v@4:68
+4:90-4:92  expr  'ex' -> ext::ex@1:37 q=4:85 in=legacy::b::H::v@4:68
+4:95-4:98  nns  'ext' -> ext@1:11 in=legacy::b::H::v@4:68
+4:100-4:102  expr  'ey' -> ext::ey@1:45 q=4:95 in=legacy::b::H::v@4:68
+4:93-4:94  operator  '|' -> ext::ops::operator|@2:45 found=legacy::a::operator|@3:65 in=legacy::b::H::v@4:68 udir=legacy::a@4:34 adl-ns=ext@1:11 adl-enum=ext::E@1:22 adl-bring=ext@1:11<-ext::E@1:22 routes=ord(legacy@3:11,udir=legacy::a@4:34->legacy::a::operator|@3:65) search=operator|:unqualified+adl()
+6:21-6:27  nns  'legacy' -> legacy@3:11 in=main@6:5
+6:29-6:30  nns  'b' -> legacy::b@4:30 q=6:21 in=main@6:5
+6:32-6:33  type  'H' -> legacy::b::H@4:60 q=6:29 in=main@6:5
+6:36-6:37  member  'v' -> legacy::b::H::v@4:68 in=main@6:5
+6:40-6:46  nns  'legacy' -> legacy@3:11 in=main@6:5
+6:48-6:49  type  'K' -> legacy::K@5:27 q=6:40 in=main@6:5
+6:52-6:53  member  'v' -> legacy::K::v@5:35 in=main@6:5
+token-less  1:42  builtin-conversion -> (builtin) how=builtin
+token-less  1:50  builtin-conversion -> (builtin) how=builtin
+token-less  4:76  builtin-conversion -> (builtin) how=builtin
+token-less  4:93  builtin-conversion -> (builtin) how=builtin

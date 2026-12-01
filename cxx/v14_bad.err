@@ -1,0 +1,30 @@
+v14_bad.cpp:4:69: error: use of overloaded operator '+' is ambiguous (with operand types 'ext::E' and 'int')
+    4 | namespace legacy { namespace in { constexpr int u() { return ext::a + 1; } } } namespace acme { struct K { int v; }; }
+      |                                                              ~~~~~~ ^ ~
+v14_bad.cpp:2:34: note: candidate function
+    2 | namespace legacy { constexpr int operator+(ext::E, long) { return 7; } }
+      |                                  ^
+v14_bad.cpp:4:69: note: built-in candidate operator+(int, int)
+    4 | namespace legacy { namespace in { constexpr int u() { return ext::a + 1; } } } namespace acme { struct K { int v; }; }
+      |                                                                     ^
+v14_bad.cpp:4:69: note: built-in candidate operator+(int, float)
+v14_bad.cpp:4:69: note: built-in candidate operator+(int, double)
+v14_bad.cpp:4:69: note: built-in candidate operator+(int, long double)
+v14_bad.cpp:4:69: note: built-in candidate operator+(int, long)
+v14_bad.cpp:4:69: note: built-in candidate operator+(int, long long)
+v14_bad.cpp:4:69: note: built-in candidate operator+(int, __int128)
+v14_bad.cpp:4:69: note: built-in candidate operator+(int, unsigned int)
+v14_bad.cpp:4:69: note: built-in candidate operator+(int, unsigned long)
+v14_bad.cpp:4:69: note: built-in candidate operator+(int, unsigned long long)
+v14_bad.cpp:4:69: note: built-in candidate operator+(int, unsigned __int128)
+v14_bad.cpp:4:69: note: built-in candidate operator+(float, int)
+v14_bad.cpp:4:69: note: built-in candidate operator+(double, int)
+v14_bad.cpp:4:69: note: built-in candidate operator+(long double, int)
+v14_bad.cpp:4:69: note: built-in candidate operator+(long, int)
+v14_bad.cpp:4:69: note: built-in candidate operator+(long long, int)
+v14_bad.cpp:4:69: note: built-in candidate operator+(__int128, int)
+v14_bad.cpp:4:69: note: built-in candidate operator+(unsigned int, int)
+v14_bad.cpp:4:69: note: built-in candidate operator+(unsigned long, int)
+v14_bad.cpp:4:69: note: built-in candidate operator+(unsigned long long, int)
+v14_bad.cpp:4:69: note: built-in candidate operator+(unsigned __int128, int)
+1 error generated.

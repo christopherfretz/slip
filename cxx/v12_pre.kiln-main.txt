@@ -1,0 +1,10 @@
+1:42-1:43  type  'T' -> T@1:17 in=(anonymous)@1:43
+2:86-2:87  nns  'd' -> legacy::d@2:30 in=legacy::combine@2:89
+2:89-2:96  using-decl  'combine' -> legacy::d::combine@2:48 q=2:86 in=legacy::combine@2:89
+2:117-2:124  expr  'combine' -> legacy::d::combine@2:48 found=legacy::combine@2:89 in=legacy::H::v@2:113 adl-ns= routes=ord(legacy@2:11->legacy::combine@2:89)
+3:21-3:27  nns  'legacy' -> legacy@2:11 in=main@3:5
+3:29-3:30  type  'H' -> legacy::H@2:105 q=3:21 in=main@3:5
+3:33-3:34  member  'v' -> legacy::H::v@2:113 in=main@3:5
+3:37-3:43  nns  'legacy' -> legacy@2:11 in=main@3:5
+3:45-3:46  type  'K' -> legacy::K@2:141 q=3:37 in=main@3:5
+3:49-3:50  member  'v' -> legacy::K::v@2:149 in=main@3:5

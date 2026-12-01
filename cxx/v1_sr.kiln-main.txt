@@ -1,0 +1,35 @@
+1:68-1:69  type  'E' -> E@1:55 in=legacy::detail::operator&@1:70
+1:80-1:81  type  'E' -> E@1:55 in=a@1:82
+1:85-1:86  type  'E' -> E@1:55 in=b@1:87
+1:99-1:100  type  'E' -> E@1:55 in=legacy::detail::operator&@1:70
+1:110-1:111  expr  'a' -> a@1:82 in=legacy::detail::operator&@1:70
+1:124-1:125  expr  'b' -> b@1:87 in=legacy::detail::operator&@1:70
+2:9-2:15  nns  'detail' -> legacy::detail@1:30 in=legacy::operator&@2:17
+2:17-2:26  using-decl  'operator&' -> legacy::detail::operator&@1:70 q=2:9 in=legacy::operator&@2:17
+4:32-4:33  type  'T' -> T@4:19 in=legacy::both@4:34
+4:39-4:40  type  'T' -> T@4:19 in=a@4:41
+4:44-4:45  type  'T' -> T@4:19 in=b@4:46
+4:58-4:59  expr  'a' -> a@4:41 in=legacy::both@4:34
+4:62-4:63  expr  'b' -> b@4:46 in=legacy::both@4:34
+4:60-4:61  operator  '&' -> (dependent) in=legacy::both@4:34 search=operator&:unqualified+per-instantiation(member,adl) def=1+adl
+4:60-4:61  operator  '&' def=legacy::detail::operator&@1:70 found=legacy::operator&@2:17
+4:60-4:61  operator  '&' -> (builtin) spec=legacy::both<unsigned int>@4:34 how=builtin routes=none
+4:60-4:61  operator  '&' -> legacy::detail::operator&<legacy::F>@1:70 found=legacy::operator&@2:17 spec=legacy::both<legacy::F>@4:34 how=both adl-ns=legacy@1:11 adl-enum=legacy::F@3:8 adl-bring=legacy@1:11<-legacy::F@3:8 routes=ord(legacy@1:11->legacy::operator&@2:17),adl-ns(legacy@1:11->legacy::operator&@2:17) search=operator&:unqualified+adl(legacy::detail::operator&@1:70~legacy::operator&@2:17)
+6:10-6:16  nns  'legacy' -> legacy@1:11 in=(anonymous)@6:19
+6:18-6:19  type  'F' -> legacy::F@3:8 q=6:10 in=(anonymous)@6:19
+7:21-7:27  nns  'legacy' -> legacy@1:11 in=main@7:5
+7:29-7:33  expr  'both' -> legacy::both<unsigned int>@4:34 found=legacy::both@4:34 q=7:21 in=main@7:5
+7:50-7:54  expr  'pick' -> pick@6:5 in=main@7:5 adl-ns=legacy@1:11 adl-enum=legacy::F@3:8 adl-bring=legacy@1:11<-legacy::F@3:8 routes=ord(::->pick@6:5)
+7:55-7:61  nns  'legacy' -> legacy@1:11 in=main@7:5
+7:63-7:67  expr  'both' -> legacy::both<F>@4:34 found=legacy::both@4:34 q=7:55 in=main@7:5
+7:68-7:74  nns  'legacy' -> legacy@1:11 in=main@7:5
+7:76-7:78  expr  'fx' -> legacy::fx@3:23 q=7:68 in=main@7:5
+7:80-7:86  nns  'legacy' -> legacy@1:11 in=main@7:5
+7:88-7:90  expr  'fy' -> legacy::fy@3:31 q=7:80 in=main@7:5
+7:95-7:101  nns  'legacy' -> legacy@1:11 in=main@7:5
+7:103-7:104  type  'K' -> legacy::K@5:10 q=7:95 in=main@7:5
+7:107-7:108  member  'v' -> legacy::K::v@5:18 in=main@7:5
+token-less  1:110  builtin-conversion -> (builtin) spec=legacy::detail::operator&<legacy::F>@1:70 how=builtin
+token-less  1:124  builtin-conversion -> (builtin) spec=legacy::detail::operator&<legacy::F>@1:70 how=builtin
+token-less  3:28  builtin-conversion -> (builtin) how=builtin
+token-less  3:36  builtin-conversion -> (builtin) how=builtin

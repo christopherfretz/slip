@@ -1,0 +1,23 @@
+2:35-2:41  nns  'legacy' -> legacy@1:11 in=r@2:46
+2:43-2:44  type  'R' -> legacy::R@1:27 q=2:35 in=r@2:46
+2:58-2:59  expr  'r' -> r@2:46 in=ext::begin@2:29
+2:60-2:61  member  'a' -> legacy::R::a@1:35 in=ext::begin@2:29
+2:81-2:87  nns  'legacy' -> legacy@1:11 in=r@2:92
+2:89-2:90  type  'R' -> legacy::R@1:27 q=2:81 in=r@2:92
+2:104-2:105  expr  'r' -> r@2:92 in=ext::end@2:77
+2:106-2:107  member  'a' -> legacy::R::a@1:35 in=ext::end@2:77
+3:28-3:31  nns  'ext' -> ext@2:11 q=::3:26 in=legacy::begin@3:33
+3:33-3:38  using-decl  'begin' -> ext::begin@2:29 q=3:28 in=legacy::begin@3:33
+3:48-3:51  nns  'ext' -> ext@2:11 q=::3:46 in=legacy::end@3:53
+3:53-3:56  using-decl  'end' -> ext::end@2:77 q=3:48 in=legacy::end@3:53
+4:14-4:20  nns  'legacy' -> legacy@1:11 in=r@4:24
+4:22-4:23  type  'R' -> legacy::R@1:27 q=4:14 in=r@4:24
+4:59-4:60  expr  'r' -> r@4:24 in=main@4:5
+4:62-4:63  expr  's' -> s@4:39 in=main@4:5
+4:67-4:68  expr  'v' -> v@4:55 in=main@4:5
+4:78-4:79  expr  's' -> s@4:39 in=main@4:5
+4:96-4:102  nns  'legacy' -> legacy@1:11 in=main@4:5
+4:104-4:105  type  'K' -> legacy::K@1:51 q=4:96 in=main@4:5
+4:108-4:109  member  'v' -> legacy::K::v@1:59 in=main@4:5
+token-less  4:46  range-begin -> ext::begin@2:29 found=legacy::begin@3:33 how=adl adl-ns=legacy@1:11 adl-cls=legacy::R@1:27 adl-bring=legacy@1:11<-legacy::R@1:27 routes=adl-ns(legacy@1:11->legacy::begin@3:33)
+token-less  4:46  range-end -> ext::end@2:77 found=legacy::end@3:53 how=adl adl-ns=legacy@1:11 adl-cls=legacy::R@1:27 adl-bring=legacy@1:11<-legacy::R@1:27 routes=adl-ns(legacy@1:11->legacy::end@3:53)

@@ -1,0 +1,22 @@
+2:43-2:49  nns  'legacy' -> legacy@1:11 in=(anonymous)@2:52
+2:51-2:52  type  'F' -> legacy::F@1:25 q=2:43 in=(anonymous)@2:52
+2:54-2:60  nns  'legacy' -> legacy@1:11 in=(anonymous)@2:63
+2:62-2:63  type  'F' -> legacy::F@1:25 q=2:54 in=(anonymous)@2:63
+3:28-3:31  nns  'ext' -> ext@2:11 q=::3:26 in=legacy::operator==@3:33
+3:33-3:43  using-decl  'operator==' -> ext::operator==@2:32 q=3:28 in=legacy::operator==@3:33
+4:12-4:18  nns  'legacy' -> legacy@1:11 in=S::f@4:22
+4:20-4:21  type  'F' -> legacy::F@1:25 q=4:12 in=S::f@4:22
+4:47-4:48  type  'S' -> S@4:8 in=(anonymous)@4:50 how=injected
+5:22-5:23  type  'S' -> S@4:8 in=main@5:5
+5:24-5:30  nns  'legacy' -> legacy@1:11 in=main@5:5
+5:32-5:34  expr  'fx' -> legacy::fx@1:40 q=5:24 in=main@5:5
+5:39-5:40  type  'S' -> S@4:8 in=main@5:5
+5:41-5:47  nns  'legacy' -> legacy@1:11 in=main@5:5
+5:49-5:51  expr  'fy' -> legacy::fy@1:48 q=5:41 in=main@5:5
+5:36-5:38  operator  '==' -> S::operator==@4:30 in=main@5:5 how=member adl-ns=:: adl-cls=S@4:8 adl-bring=::<-S@4:8 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=S@4:8:()
+5:64-5:70  nns  'legacy' -> legacy@1:11 in=main@5:5
+5:72-5:73  type  'K' -> legacy::K@1:65 q=5:64 in=main@5:5
+5:76-5:77  member  'v' -> legacy::K::v@1:73 in=main@5:5
+token-less  1:45  builtin-conversion -> (builtin) how=builtin
+token-less  1:53  builtin-conversion -> (builtin) how=builtin
+token-less  4:30  defaulted-cmp-member[0] -> ext::operator==@2:32 found=legacy::operator==@3:33 how=adl adl-ns=legacy@1:11 adl-enum=legacy::F@1:25 adl-bring=legacy@1:11<-legacy::F@1:25 routes=adl-ns(legacy@1:11->legacy::operator==@3:33)

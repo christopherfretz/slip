@@ -1,0 +1,15 @@
+1:73-1:74  expr  'x' -> x@1:61 in=legacy::f@1:55
+1:104-1:105  type  'S' -> legacy::S@1:27 in=a@1:106
+1:109-1:110  type  'S' -> legacy::S@1:27 in=b@1:111
+1:123-1:124  expr  'a' -> a@1:106 in=legacy::operator!=@1:93
+1:125-1:126  member  'v' -> legacy::S::v@1:35 in=legacy::operator!=@1:93
+1:130-1:131  expr  'b' -> b@1:111 in=legacy::operator!=@1:93
+1:132-1:133  member  'v' -> legacy::S::v@1:35 in=legacy::operator!=@1:93
+2:17-2:23  using-directive  'legacy' -> legacy@1:11 in=(tu)
+3:17-3:23  using-directive  'legacy' -> legacy@1:11 in=(tu)
+4:18-4:19  expr  'f' -> legacy::f@1:55 in=g@4:5 udir=legacy@2:1 adl-ns= routes=incomplete
+4:26-4:27  type  'S' -> legacy::S@1:27 in=g@4:5 udir=legacy@2:1
+4:34-4:35  type  'S' -> legacy::S@1:27 in=g@4:5 udir=legacy@2:1
+4:31-4:33  operator  '!=' -> legacy::operator!=@1:93 in=g@4:5 how=both udir=legacy@2:1 adl-ns=legacy@1:11 adl-cls=legacy::S@1:27 adl-bring=legacy@1:11<-legacy::S@1:27 names=operator!=,operator== routes=incomplete search=operator!=:member+unqualified+adl(legacy::operator!=@1:93) search=operator==:member+member-rev+unqualified+adl()
+5:21-5:22  expr  'g' -> g@4:5 in=main@5:5 adl-ns= routes=ord(::->g@4:5)
+token-less  4:25  builtin-conversion -> (builtin) how=builtin

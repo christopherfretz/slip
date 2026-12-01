@@ -1,0 +1,58 @@
+# clang++-19 -std=c++20 -w ; exit status of each image (pre / bad = head-like wrong split / good|design = this design's split)
+kd1_body_row_no_routes: exit 0
+r16_bad: exit 1
+r16_good: exit 0
+r16_pre: exit 0
+r17_bad: exit 1
+r17_good: exit 0
+r17_pre: exit 0
+r1_bad: exit 1
+r1_good: exit 0
+r1_pre: exit 0
+r20_bad: exit 1
+r20_good: exit 0
+r20_pre: exit 0
+r3_bad: exit 1
+r3_good: exit 0
+r3_pre: exit 0
+r8_bad: exit 3
+r8_good: exit 0
+r8_pre: exit 0
+r9_bad: exit 3
+r9_good: exit 0
+r9_pre: exit 0
+v10_bad: exit 3
+v10_design: exit 0
+v10_udir_outside: exit 0
+v11_bad: exit 1
+v11_pre: exit 0
+v12_bad: exit 1
+v12_pre: exit 0
+v13_bad: exit 2
+v13_pre: exit 0
+v14_bad: COMPILE ERROR: use of overloaded operator '+' is ambiguous (with operand types 'ext::E' and 'int')
+v14_pre: exit 0
+v1_bad: COMPILE ERROR: cannot initialize return object of type 'legacy::F' with an rvalue of type 'unsigned int'
+v1_sr: exit 0
+v1b_design: exit 0
+v1b_pre: exit 0
+v2_bad: COMPILE ERROR: use of undeclared identifier 'get'
+v2_get: exit 0
+v2_good: exit 0
+v3_bad: COMPILE ERROR: invalid range expression of type 'legacy::R'; no viable 'begin' function available
+v3_begin: exit 0
+v3_good: exit 0
+v4_bad: exit 1
+v4_dcmp_ord: exit 0
+v5_chain: exit 0
+v6_outside: exit 0
+v6_post: exit 0
+v6m_post: exit 0
+v6n_bad: exit 3
+v6n_pre: exit 0
+v7_both: exit 0
+v7_design: exit 0
+v8_friend: exit 0
+v8_stayQ: exit 0
+v9_uninst: exit 0
+v15_dup_directive: clang++-19 pre 0. Kiln 0b7742338: 'f' and '!=' rows routes=incomplete (two directives nominating the same namespace). LLVM lib/Support census: 10 such rows (Unix/Process.inc:63, Unix/Signals.inc:529, Unix/Program.inc:233).

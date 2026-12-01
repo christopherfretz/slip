@@ -1,0 +1,16 @@
+3:28-3:31  nns  'ext' -> ext@2:11 q=::3:26 in=legacy::T@3:33
+3:33-3:34  using-decl  'T' -> ext::T@2:24 q=3:28 in=legacy::T@3:33
+3:44-3:47  nns  'ext' -> ext@2:11 q=::3:42 in=legacy::pickf@3:49
+3:49-3:54  using-decl  'pickf' -> ext::pickf@2:56 q=3:44 in=legacy::pickf@3:49
+3:67-3:68  type  'T' -> ext::T@2:24 found=legacy::T@3:33 in=legacy::H::t@3:69
+3:91-3:96  expr  'pickf' -> ext::pickf@2:56 found=legacy::pickf@3:49 in=legacy::H::p@3:78
+4:14-4:20  nns  'legacy' -> legacy@3:11 in=h@4:24
+4:22-4:23  type  'H' -> legacy::H@3:63 q=4:14 in=h@4:24
+4:34-4:35  expr  'h' -> h@4:24 in=main@4:5
+4:36-4:37  member  't' -> legacy::H::t@3:69 in=main@4:5
+4:38-4:39  member  'v' -> ext::T::v@2:32 in=main@4:5
+4:42-4:43  expr  'h' -> h@4:24 in=main@4:5
+4:44-4:45  member  'p' -> legacy::H::p@3:78 in=main@4:5
+4:53-4:59  nns  'legacy' -> legacy@3:11 in=main@4:5
+4:61-4:62  type  'K' -> legacy::K@3:108 q=4:53 in=main@4:5
+4:65-4:66  member  'v' -> legacy::K::v@3:116 in=main@4:5

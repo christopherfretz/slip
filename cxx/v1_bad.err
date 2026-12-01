@@ -1,0 +1,7 @@
+v1_bad.cpp:4:58: error: cannot initialize return object of type 'legacy::F' with an rvalue of type 'unsigned int'
+    4 |   template <class T> constexpr T both(T a, T b) { return a & b; } }
+      |                                                          ^~~~~
+v1_bad.cpp:7:63: note: in instantiation of function template specialization 'legacy::both<legacy::F>' requested here
+    7 | int main() { return legacy::both(1u, 3u) == 1u ? pick(legacy::both(legacy::fx, legacy::fy)) + acme::K{}.v : 2; }
+      |                                                               ^
+1 error generated.

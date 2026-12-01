@@ -1,0 +1,10 @@
+1:62-1:63  type  'Q' -> legacy::Q@1:27 in=(anonymous)@1:63 how=injected
+1:65-1:66  type  'Q' -> legacy::Q@1:27 in=(anonymous)@1:66 how=injected
+2:22-2:28  nns  'legacy' -> legacy@1:11 in=main@2:5
+2:30-2:31  type  'Q' -> legacy::Q@1:27 q=2:22 in=main@2:5
+2:36-2:42  nns  'legacy' -> legacy@1:11 in=main@2:5
+2:44-2:45  type  'Q' -> legacy::Q@1:27 q=2:36 in=main@2:5
+2:34-2:35  operator  '|' -> legacy::operator|@1:52 in=main@2:5 how=adl adl-ns=legacy@1:11 adl-cls=legacy::Q@1:27 adl-bring=legacy@1:11<-legacy::Q@1:27 routes=adl-friend(legacy::Q@1:27->legacy::operator|@1:52) search=operator|:member+unqualified+adl(legacy::operator|@1:52)
+2:51-2:57  nns  'legacy' -> legacy@1:11 in=main@2:5
+2:59-2:60  type  'K' -> legacy::K@1:92 q=2:51 in=main@2:5
+2:63-2:64  member  'v' -> legacy::K::v@1:100 in=main@2:5

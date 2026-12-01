@@ -1,0 +1,24 @@
+1:87-1:88  type  'F' -> legacy::F@1:25 in=legacy::detail::operator|@1:89
+1:99-1:100  type  'F' -> legacy::F@1:25 in=(anonymous)@1:100
+1:102-1:103  type  'F' -> legacy::F@1:25 in=(anonymous)@1:103
+1:114-1:115  type  'F' -> legacy::F@1:25 in=legacy::detail::operator|@1:89
+2:9-2:15  nns  'detail' -> legacy::detail@1:68 in=legacy::operator|@2:17
+2:17-2:26  using-decl  'operator|' -> legacy::detail::operator|@1:89 q=2:9 in=legacy::operator|@2:17
+2:60-2:62  expr  'fx' -> legacy::fx@1:40 in=legacy::H::v@2:43
+2:65-2:67  expr  'fy' -> legacy::fy@1:48 in=legacy::H::v@2:43
+2:63-2:64  operator  '|' -> legacy::detail::operator|@1:89 found=legacy::operator|@2:17 in=legacy::H::v@2:43 how=both adl-ns=legacy@1:11 adl-enum=legacy::F@1:25 adl-bring=legacy@1:11<-legacy::F@1:25 routes=ord(legacy@1:11->legacy::operator|@2:17),adl-ns(legacy@1:11->legacy::operator|@2:17) search=operator|:unqualified+adl(legacy::detail::operator|@1:89~legacy::operator|@2:17)
+2:97-2:99  expr  'fx' -> legacy::fx@1:40 in=static_assert@2:74
+2:102-2:104  expr  'fy' -> legacy::fy@1:48 in=static_assert@2:74
+2:100-2:101  operator  '|' -> legacy::detail::operator|@1:89 found=legacy::operator|@2:17 in=static_assert@2:74 how=both adl-ns=legacy@1:11 adl-enum=legacy::F@1:25 adl-bring=legacy@1:11<-legacy::F@1:25 routes=ord(legacy@1:11->legacy::operator|@2:17),adl-ns(legacy@1:11->legacy::operator|@2:17) search=operator|:unqualified+adl(legacy::detail::operator|@1:89~legacy::operator|@2:17)
+3:21-3:27  nns  'legacy' -> legacy@1:11 in=main@3:5
+3:29-3:30  type  'H' -> legacy::H@2:35 q=3:21 in=main@3:5
+3:33-3:34  member  'v' -> legacy::H::v@2:43 in=main@3:5
+3:37-3:43  nns  'legacy' -> legacy@1:11 in=main@3:5
+3:45-3:46  type  'K' -> legacy::K@2:120 q=3:37 in=main@3:5
+3:49-3:50  member  'v' -> legacy::K::v@2:128 in=main@3:5
+token-less  1:45  builtin-conversion -> (builtin) how=builtin
+token-less  1:53  builtin-conversion -> (builtin) how=builtin
+token-less  2:51  builtin-conversion -> (builtin) how=builtin
+token-less  2:63  builtin-conversion -> (builtin) how=builtin
+token-less  2:100  builtin-conversion -> (builtin) how=builtin
+token-less  2:109  builtin-conversion -> (builtin) how=builtin

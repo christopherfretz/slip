@@ -1,0 +1,26 @@
+2:43-2:44  type  'E' -> ext::E@1:22 in=ext::ops::operator|@2:45
+2:55-2:56  type  'E' -> ext::E@1:22 in=(anonymous)@2:56
+2:58-2:59  type  'E' -> ext::E@1:22 in=(anonymous)@2:59
+2:70-2:71  type  'E' -> ext::E@1:22 in=ext::ops::operator|@2:45
+3:55-3:58  nns  'ext' -> ext@1:11 q=::3:53 in=legacy::a::operator|@3:65
+3:60-3:63  nns  'ops' -> ext::ops@2:27 q=3:55 in=legacy::a::operator|@3:65
+3:65-3:74  using-decl  'operator|' -> ext::ops::operator|@2:45 q=3:60 in=legacy::a::operator|@3:65
+4:50-4:51  using-directive  'a' -> legacy::a@3:30 in=legacy::b@4:30
+4:104-4:105  type  'T' -> T@4:69 in=legacy::b::H::v@4:87
+4:111-4:112  type  'T' -> T@4:69 in=legacy::b::H::v@4:87
+4:109-4:110  operator  '|' -> (dependent) in=legacy::b::H::v@4:87 search=operator|:unqualified+per-instantiation(member,adl) def=1+adl
+4:109-4:110  operator  '|' def=ext::ops::operator|@2:45 found=legacy::a::operator|@3:65 udir=legacy::a@4:34
+4:109-4:110  operator  '|' -> ext::ops::operator|@2:45 found=legacy::a::operator|@3:65 spec=legacy::b::H<ext::E>::v@4:87 udir=legacy::a@4:34 adl-ns=ext@1:11 adl-enum=ext::E@1:22 adl-bring=ext@1:11<-ext::E@1:22 routes=ord(legacy@3:11,udir=legacy::a@4:34->legacy::a::operator|@3:65) search=operator|:unqualified+adl()
+6:21-6:27  nns  'legacy' -> legacy@3:11 in=main@6:5
+6:29-6:30  nns  'b' -> legacy::b@4:30 q=6:21 in=main@6:5
+6:34-6:37  nns  'ext' -> ext@1:11 in=main@6:5
+6:39-6:40  type  'E' -> ext::E@1:22 q=6:34 in=main@6:5
+6:32-6:33  template  'H' -> legacy::b::H@4:79 q=6:29 in=main@6:5
+6:44-6:45  member  'v' -> legacy::b::H<ext::E>::v@4:87 in=main@6:5
+6:48-6:54  nns  'legacy' -> legacy@3:11 in=main@6:5
+6:56-6:57  type  'K' -> legacy::K@5:27 q=6:48 in=main@6:5
+6:60-6:61  member  'v' -> legacy::K::v@5:35 in=main@6:5
+token-less  1:42  builtin-conversion -> (builtin) how=builtin
+token-less  1:50  builtin-conversion -> (builtin) how=builtin
+token-less  4:95  builtin-conversion -> (builtin) how=builtin
+token-less  4:109  builtin-conversion -> (builtin) spec=legacy::b::H<ext::E>::v@4:87 how=builtin

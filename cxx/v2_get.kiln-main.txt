@@ -1,0 +1,33 @@
+2:48-2:54  nns  'legacy' -> legacy@1:11 in=p@2:59
+2:56-2:57  type  'P' -> legacy::P@1:27 q=2:48 in=p@2:59
+2:71-2:72  expr  'I' -> I@2:31 in=ext::get@2:38
+2:75-2:76  expr  'p' -> p@2:59 in=ext::get@2:38
+2:77-2:78  member  'b' -> legacy::P::b@1:38 in=ext::get@2:38
+2:81-2:82  expr  'p' -> p@2:59 in=ext::get@2:38
+2:83-2:84  member  'a' -> legacy::P::a@1:35 in=ext::get@2:38
+4:33-4:39  nns  'legacy' -> legacy@1:11 in=std::tuple_size@4:22
+4:41-4:42  type  'P' -> legacy::P@1:27 q=4:33 in=std::tuple_size@4:22
+4:22-4:32  spec-target  'tuple_size' -> std::tuple_size@3:43 in=std::tuple_size@4:22
+5:41-5:42  expr  'I' -> I@5:17 in=std::tuple_element@5:27
+5:44-5:50  nns  'legacy' -> legacy@1:11 in=std::tuple_element@5:27
+5:52-5:53  type  'P' -> legacy::P@1:27 q=5:44 in=std::tuple_element@5:27
+5:27-5:40  spec-target  'tuple_element' -> std::tuple_element@3:88 in=std::tuple_element@5:27
+6:28-6:31  nns  'ext' -> ext@2:11 q=::6:26 in=legacy::get@6:33
+6:33-6:36  using-decl  'get' -> ext::get@2:38 q=6:28 in=legacy::get@6:33
+7:28-7:34  nns  'legacy' -> legacy@1:11 in=(anonymous)@7:19
+7:36-7:37  type  'P' -> legacy::P@1:27 q=7:28 in=(anonymous)@7:19
+7:52-7:53  expr  'x' -> x@7:20 in=main@7:5
+7:57-7:58  expr  'y' -> y@7:23 in=main@7:5
+7:75-7:81  nns  'legacy' -> legacy@1:11 in=main@7:5
+7:83-7:84  type  'K' -> legacy::K@1:51 q=7:75 in=main@7:5
+7:87-7:88  member  'v' -> legacy::K::v@1:59 in=main@7:5
+token-less  2:71  builtin-conversion -> (builtin) how=builtin
+token-less  7:19  tuple-size -> std::tuple_size<P>@4:22 found=std::tuple_size@3:43 how=qualified
+token-less  7:19  tuple-element[0] -> std::tuple_element<0, P>@5:27 found=std::tuple_element@3:88 how=qualified
+token-less  7:19  tuple-element[1] -> std::tuple_element<1, P>@5:27 found=std::tuple_element@3:88 how=qualified
+token-less  7:19  get[0] -> ext::get<0>@2:38 found=legacy::get@6:33 how=adl adl-ns=legacy@1:11 adl-cls=legacy::P@1:27 adl-bring=legacy@1:11<-legacy::P@1:27 routes=adl-ns(legacy@1:11->legacy::get@6:33)
+token-less  7:19  get[1] -> ext::get<1>@2:38 found=legacy::get@6:33 how=adl adl-ns=legacy@1:11 adl-cls=legacy::P@1:27 adl-bring=legacy@1:11<-legacy::P@1:27 routes=adl-ns(legacy@1:11->legacy::get@6:33)
+token-less  7:20  builtin-conversion -> (builtin) how=builtin
+token-less  7:20  builtin-conversion -> (builtin) spec=ext::get<0>@2:38 how=builtin
+token-less  7:23  builtin-conversion -> (builtin) how=builtin
+token-less  7:23  builtin-conversion -> (builtin) spec=ext::get<1>@2:38 how=builtin

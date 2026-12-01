@@ -1,0 +1,11 @@
+2:58-2:59  type  'T' -> T@2:33 in=(anonymous)@2:59
+3:43-3:46  nns  'ext' -> ext@2:11 q=::3:41 in=legacy::combine@3:48
+3:48-3:55  using-decl  'combine' -> ext::combine@2:50 q=3:43 in=legacy::combine@3:48
+4:36-4:43  expr  'combine' -> ext::combine<F>@2:50 found=legacy::combine@3:48 in=app::run@4:21 how=adl adl-ns=legacy@3:11 adl-enum=legacy::F@3:25 adl-bring=legacy@3:11<-legacy::F@3:25 routes=adl-ns(legacy@3:11->legacy::combine@3:48)
+4:44-4:50  nns  'legacy' -> legacy@3:11 in=app::run@4:21
+4:52-4:54  expr  'fx' -> legacy::fx@3:29 q=4:44 in=app::run@4:21
+5:21-5:24  nns  'app' -> app@4:11 in=main@5:5
+5:26-5:29  expr  'run' -> app::run@4:21 q=5:21 in=main@5:5
+5:34-5:40  nns  'legacy' -> legacy@3:11 in=main@5:5
+5:42-5:43  type  'K' -> legacy::K@3:64 q=5:34 in=main@5:5
+5:46-5:47  member  'v' -> legacy::K::v@3:72 in=main@5:5

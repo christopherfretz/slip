@@ -1,0 +1,14 @@
+2:44-2:47  nns  'ext' -> ext@1:11 in=(anonymous)@2:50
+2:49-2:50  type  'E' -> ext::E@1:22 q=2:44 in=(anonymous)@2:50
+2:52-2:55  nns  'ext' -> ext@1:11 in=(anonymous)@2:58
+2:57-2:58  type  'E' -> ext::E@1:22 q=2:52 in=(anonymous)@2:58
+3:17-3:23  using-directive  'legacy' -> legacy@2:11 in=(tu)
+4:22-4:25  nns  'ext' -> ext@1:11 in=main@4:5
+4:27-4:29  expr  'ex' -> ext::ex@1:37 q=4:22 in=main@4:5
+4:32-4:35  nns  'ext' -> ext@1:11 in=main@4:5
+4:37-4:39  expr  'ey' -> ext::ey@1:45 q=4:32 in=main@4:5
+4:30-4:31  operator  '|' -> legacy::operator|@2:34 in=main@4:5 udir=legacy@3:1 adl-ns=ext@1:11 adl-enum=ext::E@1:22 adl-bring=ext@1:11<-ext::E@1:22 routes=ord(::,udir=legacy@3:1->legacy::operator|@2:34) search=operator|:unqualified+adl()
+4:43-4:44  type  'K' -> legacy::K@2:81 in=main@4:5 udir=legacy@3:1
+4:47-4:48  member  'v' -> legacy::K::v@2:89 in=main@4:5
+token-less  1:42  builtin-conversion -> (builtin) how=builtin
+token-less  1:50  builtin-conversion -> (builtin) how=builtin

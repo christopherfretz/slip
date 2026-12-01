@@ -1,0 +1,5 @@
+v2_bad.cpp:7:20: error: use of undeclared identifier 'get'
+    7 | int main() { auto [x, y] = legacy::P{0, 7}; return x + (y == 7 ? 0 : 1) + acme::K{}.v; }
+      |                    ^
+v2_bad.cpp:7:20: note: in implicit initialization of binding declaration 'x'
+1 error generated.

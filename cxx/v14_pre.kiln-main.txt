@@ -1,0 +1,13 @@
+2:44-2:47  nns  'ext' -> ext@1:11 in=(anonymous)@2:50
+2:49-2:50  type  'E' -> ext::E@1:22 q=2:44 in=(anonymous)@2:50
+3:55-3:56  type  'Z' -> legacy::in::Z@3:25 in=(anonymous)@3:56
+3:104-3:107  nns  'ext' -> ext@1:11 in=legacy::in::u@3:91
+3:109-3:110  expr  'a' -> ext::a@1:26 q=3:104 in=legacy::in::u@3:91
+3:111-3:112  operator  '+' -> (builtin) in=legacy::in::u@3:91 how=builtin adl-ns=ext@1:11 adl-enum=ext::E@1:22 adl-bring=ext@1:11<-ext::E@1:22 routes=none search=operator+:unqualified+adl()
+4:22-4:28  nns  'legacy' -> legacy@2:11 in=main@4:5
+4:30-4:32  nns  'in' -> legacy::in@3:13 q=4:22 in=main@4:5
+4:34-4:35  expr  'u' -> legacy::in::u@3:91 q=4:30 in=main@4:5
+4:54-4:60  nns  'legacy' -> legacy@2:11 in=main@4:5
+4:62-4:63  type  'K' -> legacy::K@3:127 q=4:54 in=main@4:5
+4:66-4:67  member  'v' -> legacy::K::v@3:135 in=main@4:5
+token-less  3:109  builtin-conversion -> (builtin) how=builtin

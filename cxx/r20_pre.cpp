@@ -1,0 +1,4 @@
+constexpr int combine(float) { return 1; }
+namespace ext { template <class T> constexpr int combine(T, int = 0) { return 0; } }
+namespace legacy { using ::ext::combine; template <class T> struct H { int v = combine(T(1.0)); }; struct K { int v; }; }
+int main() { return legacy::H<double>{}.v + legacy::K{}.v; }

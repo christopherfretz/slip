@@ -1,0 +1,4 @@
+v3_bad.cpp:4:57: error: invalid range expression of type 'legacy::R'; no viable 'begin' function available
+    4 | int main() { legacy::R r{{3, 4}}; int s = 0; for (int v : r) s += v; return (s == 7 ? 0 : 1) + acme::K{}.v; }
+      |                                                         ^ ~
+1 error generated.

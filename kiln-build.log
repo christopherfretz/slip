@@ -1,0 +1,17 @@
+   Compiling hashbrown v0.15.5
+   Compiling kiln_snap_derive v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_snap_derive)
+   Compiling kiln_snap v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_snap)
+   Compiling kiln_source v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_source)
+   Compiling kiln_diag v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_diag)
+   Compiling kiln_lex v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_lex)
+   Compiling kiln_llvm v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_llvm)
+   Compiling kiln_driver v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_driver)
+   Compiling kiln_ast v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_ast)
+   Compiling kiln_pp v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_pp)
+   Compiling kiln_oven v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_oven)
+   Compiling kiln_abi v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_abi)
+   Compiling kiln_sema v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_sema)
+   Compiling kiln_codegen v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_codegen)
+   Compiling kiln_parse v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/design-227r-kiln/crates/kiln_parse)
+    Finished `dev` profile [unoptimized] target(s) in 1m 10s
+done 0

@@ -1,0 +1,24 @@
+2:11-2:14  nns  'ext' -> ext@1:11 in=operator|@2:18
+2:16-2:17  type  'E' -> ext::E@1:22 q=2:11 in=operator|@2:18
+2:28-2:31  nns  'ext' -> ext@1:11 in=(anonymous)@2:34
+2:33-2:34  type  'E' -> ext::E@1:22 q=2:28 in=(anonymous)@2:34
+2:36-2:39  nns  'ext' -> ext@1:11 in=(anonymous)@2:42
+2:41-2:42  type  'E' -> ext::E@1:22 q=2:36 in=(anonymous)@2:42
+2:53-2:56  nns  'ext' -> ext@1:11 in=operator|@2:18
+2:58-2:59  type  'E' -> ext::E@1:22 q=2:53 in=operator|@2:18
+4:52-4:55  nns  'ext' -> ext@1:11 in=legacy::H::v@4:35
+4:57-4:59  expr  'ex' -> ext::ex@1:37 q=4:52 in=legacy::H::v@4:35
+4:62-4:65  nns  'ext' -> ext@1:11 in=legacy::H::v@4:35
+4:67-4:69  expr  'ey' -> ext::ey@1:45 q=4:62 in=legacy::H::v@4:35
+4:60-4:61  operator  '|' -> operator|@2:18 in=legacy::H::v@4:35 adl-ns=ext@1:11 adl-enum=ext::E@1:22 adl-bring=ext@1:11<-ext::E@1:22 routes=ord(::->operator|@2:18) search=operator|:unqualified+adl()
+4:74-4:76  expr  'gf' -> gf@3:5 in=legacy::H::v@4:35 adl-ns= routes=ord(::->gf@3:5)
+5:21-5:27  nns  'legacy' -> legacy@4:11 in=main@5:5
+5:29-5:30  type  'H' -> legacy::H@4:27 q=5:21 in=main@5:5
+5:33-5:34  member  'v' -> legacy::H::v@4:35 in=main@5:5
+5:37-5:43  nns  'legacy' -> legacy@4:11 in=main@5:5
+5:45-5:46  type  'K' -> legacy::K@4:93 q=5:37 in=main@5:5
+5:49-5:50  member  'v' -> legacy::K::v@4:101 in=main@5:5
+token-less  1:42  builtin-conversion -> (builtin) how=builtin
+token-less  1:50  builtin-conversion -> (builtin) how=builtin
+token-less  4:43  builtin-conversion -> (builtin) how=builtin
+token-less  4:60  builtin-conversion -> (builtin) how=builtin
