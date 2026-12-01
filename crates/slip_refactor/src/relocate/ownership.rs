@@ -122,8 +122,7 @@ pub(super) fn collect(
             continue;
         }
         let e = keys.entity(d);
-        if !in_owned_opening.contains(&e)
-            && in_owned_from_opening(ast, sm, d, ns_cache, file_cache)
+        if !in_owned_opening.contains(&e) && in_owned_from_opening(ast, sm, d, ns_cache, file_cache)
         {
             in_owned_opening.insert(e);
         }
