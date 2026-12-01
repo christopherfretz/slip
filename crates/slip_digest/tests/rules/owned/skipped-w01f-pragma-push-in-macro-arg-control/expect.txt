@@ -1,4 +1,8 @@
 # WP-180 fix round 4, SF-D1 control: a _Pragma push_macro in a macro argument with no conditional in
-# the invocation: placed at the invocation, in order; nothing influenced, determinate.
+# the invocation: placed at the invocation, in order. Design 180r interim (A): a read-only stack
+# event run by _Pragma is influenced until Kiln WP-3894 records its reads, so the pop pairs across
+# classes and the #ifndef is refused (an over-refusal: clang gives the same output either way; P2
+# makes this determinate again).
+indeterminate <order>
 use 1 via 1 direct 0
 made acme::CondY

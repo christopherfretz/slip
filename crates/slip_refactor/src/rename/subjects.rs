@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_digest::query::Keys;
-use slip_kiln::kiln::ast::decl::{DeclKind, DefinitionBits, NamespaceData, VarStorage};
+use slip_kiln::kiln::ast::decl::{DeclKind, DefinitionBits, NamespaceData};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::written::{self, DeclNameKind, Role as RefRole, WrittenRef};
@@ -298,21 +298,10 @@ fn entered(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Vec<DeclId> {
     out
 }
 
-/// A function, or a variable declared `extern`, declared at block scope
-/// (as the digest tells one, `Walk::is_local_extern`).
+/// A function, or a variable declared `extern`, declared at block scope:
+/// Kiln's `Ast::is_block_scope_extern`, as the digest asks it (WP-219 T9).
 fn is_local_extern(ast: &Ast, d: DeclId) -> bool {
-    let n = ast.decls.get(d);
-    if n.misc().local_extern() {
-        return true;
-    }
-    let candidate = n.kind() == DeclKind::Function
-        || (n.kind() == DeclKind::Var
-            && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
-    candidate
-        && n.ctx().is_some_and(|c| {
-            matches!(ast.decls.get(c).kind(), DeclKind::Function | DeclKind::CXXMethod)
-                || ast.decls.function(c).is_some()
-        })
+    ast.is_block_scope_extern(d)
 }
 
 /// `scope`, and when it is a class every base class of it at any depth,

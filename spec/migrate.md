@@ -1,7 +1,8 @@
 # Namespace migration: raw facts, fact blobs, the fold engine and the basis
 
-> Status: draft. Introduced by work package WP-175 (M4-F2); extended by WP-193 (M4-M1a).
-> Design rationale: `docs/design/09-namespace-migration.md` §3.2–§3.5, §4, §5.1–§5.2, §5.5, §8, §9.1–§9.3, §11.2–§11.3 and §14.
+> Status: draft. Introduced by work package WP-175 (M4-F2); extended by WP-193 (M4-M1a);
+> survey raw facts, report and `slip migrate survey` added by WP-192 (M4-S0).
+> Design rationale: `docs/design/09-namespace-migration.md` §3.1–§3.5, §4, §5.1–§5.2, §5.5, §8, §9.1–§9.4, §11.1–§11.3 and §14.
 
 This specification defines the on-disk formats, fold semantics, staleness
 detection and consulted-entry invalidation used by multi-round namespace
@@ -61,12 +62,12 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
 | 5 | `rows` are strictly ascending by `kind` | `Malformed` |
-| 6 | For built-in kinds `1..=6` and `32`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
-| 7 | For other kinds (`kind >= 7`, not `32`), `row.payload` is accepted verbatim | — |
+| 6 | For built-in kinds `1..=7`, `16..=28`, `32` and `33`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 7 | For other kinds (`8..=15`, `29..=31` and `>= 34`), `row.payload` is accepted verbatim | — |
 
-Rule 7 guarantees forward extensibility: later packages (M4-F3, M4-F5, …) add
-new fact kinds (`kind >= 7`) in the same shard section and the same `FactBlob`
-format (`format = 1`) with no version change to existing blobs.
+Rule 7 guarantees forward extensibility: later packages add new fact kinds in
+the same shard section and the same `FactBlob` format (`format = 1`) with no
+version change to existing blobs.
 
 Kind 32 (WP-193 fix round 2) rides rule 7 by design: a reader older than it
 accepts the row verbatim and ignores it, so it neither fails on a blob that
@@ -77,7 +78,7 @@ payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
 which fails closed. Kind 32 has not been released, so the format number is not
 bumped.)
 
-### 2.2 Built-in fact kinds (`1..=6`, `32`, `33`)
+### 2.2 Built-in fact kinds (`1..=7`, `32`, `33`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -549,7 +550,18 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   component of a qualified reference's qualifier, outermost to innermost
   (`L::rf`, `legacy::L::rf`; fix round 12, WK2: the alias moving would leave
   the tied user's spelling naming nothing. This tie only keeps the alias's
-  unit with its user; the alias's target is decided by reach, below); the
+  unit with its user; the alias's target is decided by reach, below), with,
+  from each such component, every alias under `from` on its alias-of-alias
+  chain (`namespace L2 = L;` and `L2::rf`: `L2` and `L`; WP-192 WA4), and
+  every re-declaration of each of these aliases (`namespace L = in;`
+  written twice, in one file or in two: both; WP-192 fix round 2, WB2). Kiln
+  links no namespace-alias re-declarations (`kiln/spec/ast.md` §4.2), so
+  Slip groups them by declaring scope (through linkage and `export`
+  blocks), name and target, as a valid program requires; at block scope it
+  groups by the enclosing function, which can only add ties (a ledgered
+  workaround, `docs/requests/kiln-workarounds.md`). An alias written only as
+  a using-directive's nominated name is not tied here: the directive is,
+  below. The
   using-declaration (or
   using-enum) through which the name was found; the using-directive ordinary
   lookup took. A reference that no declaration holds
@@ -567,7 +579,8 @@ A keyless unit has no key, so a list of the keys reached through a namespace
 alias or a using-directive cannot show it, and a rule that counts the keys
 reached would see only the keyed units. So the facts carry flags, set by
 **reach** (not by WK2's tie, which covers only aliases under `from` written
-in a use's qualifier; the fields are WP-192's):
+in a use's qualifier, their alias-of-alias chains and their
+re-declarations; the fields are WP-192's):
 
 - the `aliases` fact (kind 24) **must** carry `reached_unkeyed` per alias:
   set when any unit reached through the alias has no unit key, a use held
@@ -575,7 +588,11 @@ in a use's qualifier; the fields are WP-192's):
   **every alias on the chain** (WA4): a use through `L2`, where
   `namespace L2 = L;`, reaches through `L2` and through `L`, and a
   directive whose nominated name is written through an alias credits its
-  reached units, keyed or not, to that alias's chain. This holds for every
+  reached units, keyed or not, to that alias's chain. Reach credited to an
+  alias is credited to **every re-declaration** of it (WB2: a use resolves to
+  one declaration, the one Kiln's lookup chose, and Kiln links none to
+  another; grouped as for WK2 above), so `namespace GL = legacy::in;` written twice gives two
+  rows with the same `reached`. This holds for every
   alias U3 decides, also one outside `from` (`namespace GL = legacy::in;`
   at file scope);
 - the `directives` fact (kind 21) **must** carry `reached_unkeyed`, set
@@ -763,6 +780,78 @@ declaration), per translation unit (WP-217; fix round 1):
 
 Both counts are in `ObserverFacts`, for a census.
 
+#### Kind 7 — `lookup_holds` (`FACT_KIND_LOOKUP_HOLDS`, WP-226, F1-ADL §3.2)
+
+Records σ-free lookup-retention constraints for calls that cannot be respelled
+(operators, user-defined literal suffixes, `co_await`, implicit lookups,
+per-specialisation and dependent calls, read-only or macro-body calls, keyless
+or hidden-friend targets, and named ADL-only calls). Each row is a
+**disjunction** over the routes by which lookup found the selected function:
+after the split, at least one route must remain alive under `σ`.
+
+```
+LookupHoldsFact := rows: list<HoldRow>     non-empty; strictly ascending by (routes, holder)
+
+HoldRow         := class:  HoldClass       uv, 1..=6
+                   site:   uv              file byte offset of the token or construct (reports only)
+                   holder: opt<UnitRef>    u8 (0 = absent, 1 = present) + UnitRef iff 1;
+                                           present iff at least one route is `ord_ns` or `ord_udir`
+                   routes: list<HoldRoute> non-empty; strictly ascending by (kind, found)
+
+HoldRoute       := found: UnitRef          unit of the declaration lookup found (shadow if any)
+                   kind:  RouteKind
+
+RouteKind       := adl_ns   = 1, bringers: list<UnitRef>   non-empty; strictly ascending
+                 | ord_ns   = 2
+                 | ord_udir = 3, directive: UnitRef
+
+UnitRef         := keyed    = 1, key: digest               raw KeyId (program-wide) or local_unit_key (TU-local)
+                 | pinned   = 2                            keyless unit under `from` (always stays: σ = S)
+                 | fixed    = 3                            declaration outside `from` (never moves: σ = S)
+
+HoldClass       := h_op     = 1 | h_imp   = 2 | h_dep   = 3
+                 | h_ro     = 4 | h_ent   = 5 | h_named = 6
+```
+
+Total orders used for canonical sorting and validation:
+
+- `UnitRef`: `keyed(k1) < keyed(k2)` by unsigned 32-byte lexicographic digest
+  order, and `keyed(_) < pinned < fixed` (matching wire tags `1 < 2 < 3`).
+- `opt<UnitRef>` (`holder`): absent (`None`, wire byte `0`) `<` present
+  (`Some(u)`, wire byte `1`, ordered by `UnitRef`).
+- `RouteKind`: `adl_ns` (tag `1`) `< ord_ns` (tag `2`) `< ord_udir` (tag `3`).
+  Within `adl_ns`, `bringers` lists compare lexicographically element-by-element
+  under `UnitRef` order (shorter prefix first). Within `ord_udir`, `directive`
+  compares by `UnitRef` order.
+- `HoldRoute`: ordered by `(kind, found)` (so all `adl_ns` routes precede
+  `ord_ns` routes, which precede `ord_udir` routes).
+- `HoldClass`: ordered by wire code `h_op (1) < h_imp (2) < h_dep (3) < h_ro (4)
+  < h_ent (5) < h_named (6)`.
+
+Per-blob deduplication precedence (`LookupHoldsFact::from_rows`): within a
+single blob, rows sharing `(routes, holder)` (after sorting and deduplicating
+each route's `bringers` and each row's `routes`) collapse to one row keeping
+the **least `(class, site)`** — least `HoldClass` wire code first (so mandatory
+hold classes `h_op..=h_ent` take precedence over optional `h_named`), then
+least `site` byte offset. The resulting `rows` list is sorted strictly
+ascending by `(routes, holder)` (comparing `routes` lexicographically under
+`HoldRoute` order, then `holder` under `opt<UnitRef>` order).
+
+Invariants checked by `LookupHoldsFact::from_bytes` and `LookupHoldsFact::validate`:
+
+- `rows` is non-empty and strictly ascending by `(routes, holder)` (enforcing
+  per-blob deduplication by `(routes, holder)`).
+- Every `HoldRow` has a non-empty `routes` list strictly ascending by
+  `(kind, found)` (so `adl_ns` routes precede `ord_ns` and `ord_udir` routes).
+- Every `adl_ns` route has a non-empty, strictly ascending `bringers` list.
+- `holder` is present (`Some`) iff at least one route in `routes` is `ord_ns`
+  or `ord_udir`; an ADL-only row carries `holder = None`.
+- Wire tags outside the listed values (`HoldClass` `1..=6`, `UnitRef` `1..=3`,
+  `RouteKind` `1..=3`, `holder` flag `0..=1`) fail decoding with `Malformed`.
+
+*Version rule (WP-226).* Kind 7 is added under `FACT_BLOB_FORMAT = 1` via
+§2.1 rule 7 with no format version bump.
+
 #### Kind 32 — `destination` (`FACT_KIND_DESTINATION`, WP-193 fix round 2)
 
 From WP-193's block `32..=39`. Records, for the blob's file, every declaration
@@ -920,6 +1009,299 @@ index`, `uv count`, `uv path`, `u8` name tag (0 none, 1 then `uv lo`, `uv
 file: everything comes from Kiln's records (`slip_kiln::readings`, the
 declaration extents, `NsCache` paths).
 
+### 2.3 Survey raw fact kinds (`16..=28`, WP-192)
+
+WP-192 reserves fact kinds `16..=31` and defines kinds `16..=28` (leaving
+`29..=31` spare). Every row is a pure raw function of one translation unit, the
+migration rule and the file ownership classes; none is ever filtered by a stay
+set or policy in map. All rows live in per-file `FactBlob`s referenced by shard
+section 40 (`facts`), with the per-TU directive table (kind `22`) stored in the
+TU's canonical main file blob.
+
+#### Kind 16 — `signatures` (`FACT_KIND_SIGNATURES`)
+
+Owned non-member functions (and function templates) under `from` with their
+parameter types' associated classes, enumerations and namespaces (`09` §3.3, §4 S4).
+Emits one row per function template (skipping implicit and explicit
+instantiations; MF1). A dependent parameter type contributes nothing to
+`assoc_entities` or `assoc_namespaces` and does not set `assoc_unknown`;
+`assoc_unknown` is set only by K6 `Unknown` kinds (U1–U7).
+
+```
+SignaturesFact := entries: list<SignatureEntry>  non-empty; strictly ascending by `key`
+SignatureEntry := key:              digest
+                  name:             str          non-empty unqualified name
+                  is_operator:      bool
+                  is_hidden_friend: bool
+                  namespace_path:   list<bytes>  non-empty
+                  assoc_unknown:    bool
+                  assoc_entities:   list<digest>       strictly ascending
+                  assoc_namespaces: list<list<bytes>>  strictly ascending
+```
+
+#### Kind 17 — `adl_uses` (`FACT_KIND_ADL_USES`)
+
+ADL-only calls and non-member operator uses in an owned file with their
+associated sets (`09` §3.3, §4 S4(b), §11.1 operator bridges). For operator uses,
+the associated set is computed from the expression's **operand types** per use
+(`09` §6.2 R6b; WA1), memoised by the operand-type tuple, walking only rows whose
+callee or associated set touches `from`; a K6 `Unknown` entry sets
+`assoc_unknown = 1`.
+
+A use in a template is recorded per specialisation (WB1, WP-192 fix round 2):
+each specialisation's row carries the associated set of that
+specialisation's own expression, found by matching Kiln's
+per-specialisation row and the walked operator expression on the
+specialisation, never on the token alone. The walked set **must** equal
+Kiln's set for the row; when no matched expression's set does, the row is
+`assoc_unknown` (a debug build asserts). So two instantiations whose
+operands differ give two rows, and two with the same set give one. One token
+that is several expressions of one specialisation (a pack expansion) is
+walked once; the rows of its other expressions are `assoc_unknown`. A
+per-specialisation row for which Kiln recorded no set (a named ADL call or
+an operator) is `assoc_unknown`, never a known empty set (N-B2). A
+per-specialisation operator row for which the walk has no expression at all
+is `assoc_unknown` too, and never takes Kiln's set in the walk's place
+(WP-192 re-check c, N-c1). Valid code reaches it: an operator in a `decltype`
+of an alias template's specialisation (libstdc++'s
+`std::__optional_eq_t<T, U>`, `decltype(declval<const T&>() ==
+declval<const U&>())`), whose expression `operator_exprs` does not walk; so a
+debug build does not assert there (it asserts only when matched expressions
+all have Known sets different from Kiln's).
+
+No row is written for `operator new`, `operator new[]`, `operator delete` or
+`operator delete[]`, in any form (placement, sized, aligned, a class's own,
+written as a call or chosen by a new- or delete-expression): their lookup is
+never argument-dependent, only the class's scope and then the global scope
+([expr.new], [expr.delete]), and an allocation or deallocation function can be
+declared nowhere else ([basic.stc.dynamic.allocation],
+[basic.stc.dynamic.deallocation]). The test is Kiln's declaration name of the
+callee (WP-192 re-check c, N-c6).
+
+```
+AdlUsesFact := uses: list<AdlUseEntry>  non-empty; strictly ascending
+AdlUseEntry := callee:           digest
+               callee_name:      str          non-empty display name
+               is_operator:      bool
+               how:              AdlUseHow    adl = 1 | both = 2 | unqualified = 3
+               op_spelling:      str          non-empty iff `is_operator == 1`
+               assoc_unknown:    bool         when 1, `assoc_entities` and `assoc_namespaces` are empty
+               assoc_entities:   list<digest>       strictly ascending
+               assoc_namespaces: list<list<bytes>>  strictly ascending
+```
+
+#### Kind 18 — `names` (`FACT_KIND_NAMES`)
+
+Written first identifiers in an owned file outside any local scope, plus
+declarations and closure edges in `--to` and its inline/using-directive closure
+(`09` §3.3, §6.2 R5, S5). At least one list is non-empty.
+
+```
+NamesFact       := written:       list<WrittenIdent>     strictly ascending by `ident`
+                   dest_decls:    list<DestDecl>         strictly ascending
+                   dest_closures: list<DestClosureEdge>  strictly ascending
+WrittenIdent    := ident: bytes, contexts: list<list<bytes>>  non-empty, strictly ascending
+DestDecl        := ns_path: list<bytes>, ident: bytes, kind: DestDeclKind, is_inline: bool
+DestDeclKind    := namespace = 1 | function(digest) = 2 | greedy_template(digest) = 3 | other = 4
+DestClosureEdge := from_ns: list<bytes>, to_ns: list<bytes>   from_ns != to_ns
+```
+
+`is_inline == 1` is permitted only when `kind == namespace`.
+
+#### Kind 19 — `root_entities` (`FACT_KIND_ROOT_ENTITIES`)
+
+Entities declared under `from` in this file and first identifiers written in a
+context whose chain already holds `to` (`09` §3.3, S5, R11, §11.1). At least
+one list is non-empty. `is_defined` is true for both function definitions and
+variable definitions (non-`extern` or initialised; SF1).
+
+```
+RootEntitiesFact := entities:          list<RootEntityEntry>  strictly ascending by (key, unit, ident)
+                    dest_chain_writes: list<DestChainWrite>   strictly ascending
+RootEntityEntry  := key: digest, unit: digest, kind: KeyKind, ident: bytes,
+                    name: str, namespace_path: list<bytes>,
+                    is_hidden_friend: bool, is_defined: bool
+DestChainWrite   := ident: bytes, is_readonly: bool, is_adl_call: bool
+```
+
+#### Kind 20 — `shadows` (`FACT_KIND_SHADOWS`)
+
+Non-global scopes enclosing an owned file that declare `from[0]` or `to[0]`
+(`09` §3.3, R10 (c5)).
+
+```
+ShadowsFact     := entries: list<ShadowEntry>  non-empty; strictly ascending
+ShadowEntry     := ident: bytes, scope_kind: ShadowScopeKind
+ShadowScopeKind := namespace = 1 | class = 2 | function = 3 | other = 4
+```
+
+#### Kind 21 — `directives` (`FACT_KIND_DIRECTIVES`)
+
+Owned `using namespace` directives nominating a namespace under `from` (`09`
+§3.3, §7 U1). A directive written inside `extern "C"`, `extern "C++"`, or
+`export` belongs to its enclosing namespace or block scope (walking
+transparently through `LinkageSpec` and `Export` declarations; WA2).
+`before_sample` and `before_unkeyed` scan direct members of the nominated
+namespace declared before the directive (excluding nested namespaces,
+conservative under R5; N3). `reached_unkeyed` and `before_unkeyed` are set by
+reach as specified in §2.2 ("Aliases and directives that reach a keyless unit";
+WA3).
+
+```
+DirectivesFact := entries: list<DirectiveEntry>  non-empty; strictly ascending by (file_offset, unit_pos)
+DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
+                  nominated: list<bytes>, reached: list<digest>,
+                  reached_unkeyed: bool,
+                  before_sample: list<digest> (<= 8), has_more_before: bool,
+                  before_unkeyed: bool
+DirectiveScope := namespace(list<bytes>) = 1 | block(end_unit_pos: uv >= unit_pos) = 2
+```
+
+`has_more_before == 1` requires `before_sample.len() == 8`.
+
+*Version rule (WP-192 fix round 1).* `reached_unkeyed` and `before_unkeyed`
+are added inside `FACT_BLOB_FORMAT` 1 without bumping the format number
+(WP-192 is unreleased; blobs written without these fields fail closed on decode).
+
+#### Kind 22 — `directive_table` (`FACT_KIND_DIRECTIVE_TABLE`)
+
+One per translation unit (stored in the TU's canonical main file blob,
+referenced by shard section 40), built in **one single pass** over the TU's
+tokens regardless of the number of directives (`m4.s0.directive_table_passes == 1`).
+Omitted when no destination-closure identifier occurs in the translation unit
+(U1 reads "no table" as "no capture"; N2).
+
+```
+DirectiveTableFact  := files:   list<path>                 non-empty; each is_file_path
+                       idents:  list<bytes>                non-empty
+                       entries: list<DirectiveTokenEntry>  non-empty; strictly ascending
+DirectiveTokenEntry := unit_pos: uv, file_idx: uv (< files.len()),
+                       lo: uv, hi: uv (lo < hi),
+                       ident_idx: uv (< idents.len()),
+                       tier: TokenTier, class: DirectiveTokenClass
+TokenTier           := tier0 = 1 | tier1 = 2 | tier2_owned = 3 | tier2_readonly = 4 | tier3_or_x = 5
+DirectiveTokenClass := declaring_name = 1 | member_access = 2 | local_scope = 3
+                     | reference(digest) = 4 | dependent = 5
+```
+
+#### Kind 23 — `macro_names` (`FACT_KIND_MACRO_NAMES`)
+
+Macro definitions whose body names `from` or an entity under `from` (`09` §3.3,
+§11.1 macro audit).
+
+```
+MacroNamesFact    := macros: list<MacroNameEntry>  non-empty; strictly ascending by (def_lo, def_hi, name)
+MacroNameEntry    := name: bytes, def_lo: uv, def_hi: uv (def_lo <= def_hi),
+                     is_readonly: bool, is_crossing: bool,
+                     body_tokens: list<MacroBodyToken>,
+                     expansion_count: uv, expansions: list<MacroExpansionObs>
+MacroBodyToken    := lo: uv, hi: uv (lo < hi), spelling: bytes
+MacroExpansionObs := referents: list<digest>, context_unit: opt<digest>, qualified: bool
+```
+
+#### Kind 24 — `aliases` (`FACT_KIND_ALIASES`)
+
+Owned namespace aliases targeting a namespace under `from` (`09` §3.3, §7 U3).
+Reach is credited transitively to every alias along an alias-of-alias or
+qualified-alias chain, and to any alias through which a `using namespace`
+directive's nominated name is written (WA4). `reached_unkeyed` is set when any
+unit reached through the alias (or its chain) has no unit key (§2.2; WA3).
+Every re-declaration of an alias is credited with the same reach (§2.2; WB2),
+and is its own row. `context` is the namespace path of the scope declaring
+the alias (through linkage and `export` blocks; empty for the global
+namespace), absent (`0`) at block scope. A namespace alias has **no
+linkage** ([basic.link]), so (`context`, `name`) is **not** its identity
+across translation units: two file-scope `namespace GL = legacy::in;` in
+two `.cpp` files are two aliases. U3 **must** join two kind-24 rows only
+when:
+
+- they are re-declarations of one alias that **one observer sees
+  together** (that observer's rows with the same `context`, `name` and
+  `target`, which it credits with the same reach; they may be in different
+  files, a header's and a main file's); or
+- they are **the same declaration** (the same file and `lo`) reported by
+  different observers.
+
+It **must not** join rows by (`context`, `name`) alone (WP-192 re-check c,
+SF-c1: `a.cpp`'s `GL` reaching a moving `P` and `b.cpp`'s `GL` reaching a
+staying `g` would both read "both", and the stayers' view chosen for
+`a.cpp` names nothing once `P` has moved). A block-scope row joins only
+the same declaration seen by other observers. Whatever view U3 chooses for
+a joined alias **must** be declared before the alias in **every observer
+that reports one of its rows**; where it is not, U3 refuses the alias
+rather than choose (`09` §7 U3).
+
+```
+AliasesFact := aliases: list<AliasEntry>  non-empty; strictly ascending by (lo, hi, name)
+AliasEntry  := name: bytes, lo: uv, hi: uv (lo < hi), target: list<bytes>,
+               reached: list<digest>, reached_unkeyed: bool,
+               context: opt<list<bytes>>   each component non-empty
+```
+
+*Version rule (WP-192 fix rounds 1 and 2).* `reached_unkeyed` (round 1) and
+`context` (round 2) are added inside unreleased `FACT_BLOB_FORMAT` 1 without
+bumping the format number; a row written before round 2 fails to decode
+(truncated).
+
+#### Kind 25 — `uncovered` (`FACT_KIND_UNCOVERED`)
+
+Emitted for **every** owned file read by an observer — even with an empty
+`ranges` list (SF3) — so the fold's per-file intersection drops any byte range
+that at least one observer parsed (`09` §3.3, §9.4, §11.1). `unsubstituted_arg`
+records macro arguments dropped at **any nesting depth**, including inside an
+outer macro expansion (e.g. `LLVM_DEBUG(...)` under `NDEBUG`) and inner dropped
+arguments pre-expanded inside a surviving outer argument (WA5). `unexpanded_macro`
+spans the full `#define` directive (`hash..end`) so macro body identifiers are
+collected. A stringised argument (`#X`) whose string survives the expansion
+is not an unsubstituted argument: its spelling becomes a string literal, which
+kind 26 records when it spells `from` (`STR(legacy::dbgs())`; `09` §9.4;
+N-B3). One whose string is itself dropped (`DROP(#X)`) is.
+
+```
+UncoveredFact  := entered_only_via_readonly: bool
+                  ranges: list<UncoveredRange>  strictly ascending by (lo, hi, cause); may be empty
+UncoveredRange := lo: uv, hi: uv (lo < hi), cause: UncoveredCause,
+                  context_unit: opt<digest>, tokens: list<bytes> (strictly ascending)
+UncoveredCause := skipped_group = 1 | unsubstituted_arg = 2 | unexpanded_macro = 3
+```
+
+#### Kind 26 — `strings_rtti` (`FACT_KIND_STRINGS_RTTI`)
+
+Unproved string literals spelling `from`, `typeid(...).name()`,
+`__PRETTY_FUNCTION__`, and dynamic symbol lookups (`dlsym` / `dlvsym` /
+`GetProcAddress` / `SearchForAddressOfSymbol`) in an owned file (`09` §3.3, §11.1).
+
+```
+StringsRttiFact  := entries: list<StringsRttiEntry>  non-empty; strictly ascending by (lo, hi, kind)
+StringsRttiEntry := lo: uv, hi: uv (lo <= hi), line: uv (>= 1), col: uv (>= 1),
+                    kind: StringsRttiKind, text: str (non-empty)
+StringsRttiKind  := string_literal = 1 | typeid_name = 2 | pretty_function = 3 | symbol_lookup = 4
+```
+
+#### Kind 27 — `readonly_refs` (`FACT_KIND_READONLY_REFS`, WP-192 deliverable 2)
+
+Per read-only file, raw references to entity keys under `from` (unfiltered in
+map; filtered to movers only in the fold for report section 1 `closure`).
+
+```
+ReadOnlyRefsFact := refs: list<ReadOnlyRefEntry>  non-empty; strictly ascending by (key, line, col)
+ReadOnlyRefEntry := key: digest, name: str (non-empty), line: uv (>= 1), col: uv (>= 1)
+```
+
+#### Kind 28 — `generated` (`FACT_KIND_GENERATED`)
+
+Per rebuilt (`--rebuilt`) file, raw classification input for report section 6
+(`generated`, `09` §10, §11.1). `referenced_keys` holds the keys under `from`
+referenced from the file, including those a dependent reference resolves to only
+in a specialisation (one key per instantiation's referent: WP-192 fix round 2,
+WB1 class), as kind 27 does for a read-only file.
+
+```
+GeneratedFact := opens_root: bool, included_in_root: bool,
+                 mentions_root_qualifier: bool,
+                 referenced_keys: list<digest> (strictly ascending)
+```
+
 ## 3. Shard section 40 (`facts`)
 
 Section id **40** (`facts`) of a `SHRD` container (`spec/model.md` §8) carries
@@ -1058,6 +1440,56 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      writer (§2.2, kind 3; fix round 8), are linked the same way. A key that already stays
      for any reason gets no `S7Primary` from a neighbour (so a specialisation
      held by S2 that pulls its primary in is `[S2DeclaredOnly]`).
+   - **S4 (`S4Adl`, WP-226, F1-ADL §3.3)**: implemented as a [`FoldRule`]
+     registered by default in `FoldOptions::new`, reading fact kind 7
+     (`lookup_holds`).
+     - **Pre-fixpoint unit check (WP-226 FR1 F1):** before the fixed-point loop
+       begins, all ingested `(file, HoldRow)` entries are sorted canonically by
+       `(file, site, class, routes, holder)` and every `UnitRef::Keyed(k)` in
+       `holder`, `found`, `ord_udir.directive` and `adl_ns.bringers` (using
+       `local_unit_key` for TU-local units) is verified to name a known fold
+       unit: either recorded in `all_member_units` (and not marked
+       `ever_unit == false` in `ownership`), or an all-observer dependency unit
+       (`ever_dependency && !ever_owned && ever_unit`). Any other key —
+       including an unknown key on an otherwise-live row or an SF-I2 non-unit
+       member (`ever_unit == false`) — fails the fold closed with
+       `FoldError::UnitUnknown` (`unit_unknown`). The fold never maps a
+       non-unit entity to its enclosing unit.
+     - **Liveness:** under the current step's immutable stay-set snapshot `σ`
+       (`Keyed(k)` stays iff `k ∈ stay_set`, otherwise moves; `Pinned` and
+       `Fixed` always stay, `σ = S`), a route is *alive* iff:
+       - `adl_ns(B)`: `σ(found) ∈ σ(B)` (the found declaration stays on the side
+         of at least one bringer — a disjunction, not an iff);
+       - `ord_ns`: `σ(found) = σ(holder)`;
+       - `ord_udir(D)`: `σ(found) = σ(D) = σ(holder)` (sufficient; U1 pairing is
+         not credited).
+     - **Batched per-step repair:** a row with no live route under the step's
+       snapshot `σ` is violated. Each route's smallest repair (deduplicated,
+       sorted list of moving keyed units to add to the stay set) is:
+       - `adl_ns`: if `found` moves and all of `B` stay, `[found]`; if `found`
+         stays and all of `B` move, `[min(B)]` (least key);
+       - `ord_ns`: `[mover]` (the moving end of `{found, holder}`);
+       - `ord_udir(D)`: every mover among `{found, D, holder}` (deduplicated,
+         ascending).
+       For each violated row, choose the repair minimising
+       `(repair.len(), route_kind_rank, repair)` — **fewest units**, then
+       **route order (ADL first: `adl_ns` < `ord_ns` < `ord_udir`)**, then
+       **least key** (lexicographically ascending sorted repair key list).
+       All rows violated in the step are evaluated against the same snapshot `σ`
+       (batched Jacobi step, independent of row order), and the union of chosen
+       units is added with `StayReason::S4Adl` and iterated with S7 to a fixed
+       point. The stay set only grows and adding stays can always repair any
+       validated row, so `S4Adl` terminates with no refusal.
+     - **Canonical witness and fold report:** ingested rows are sorted and
+       deduplicated by `(file, site, class, routes, holder)`. In the first
+       fixed-point step in which `S4Adl` chooses a key `k` (not yet in
+       `stay_set`), its **canonical witness** is the lexicographically least
+       `(file, site, class, routes, holder)` row among the rows violated in that
+       step whose chosen repair contains `k`; once recorded, `k`'s witness is
+       never overwritten. After convergence, `FoldOutput::notes` lists each key
+       in `stay_set` carrying `StayReason::S4Adl`, in ascending `key` order,
+       with its canonical witness: `s4_adl: \`<name>\` (<key>) stays via <class>
+       at <file>@<site>` (or without `<name>` if not in `ownership`).
    - **Pluggable `FoldRule::step_stay`**: each registered rule inspects the
      current stay set and returns `(key, reason)` pairs to add.
    Stop when a full iteration adds no `(key, reason)` pair.
@@ -1077,6 +1509,18 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    spelling with its text; units on both sides fail the fold closed
    (`FriendFirstDeclaration`, the member as `dependent`). Such an entity needs
    no `MemberUnit` of its own when all its units have one.
+8. **Lookup-hold guard (`adl_hold`, WP-226, F1-ADL §3.3)**: after the fixed
+   point (and step 7), every ingested `lookup_holds` row (fact kind 7) must
+   have at least one live route under the final stay set; otherwise the fold
+   fails closed with `FoldError::AdlHold` (`fold: adl_hold: lookup hold (<class>)
+   at <file>@<site> has no live route after the stay-set fixed point`),
+   mirroring the tie guard. `AdlHold` fires if a fold runs with a custom rule
+   set omitting `S4Adl`, on a direct `check_holds` call with a degenerate or
+   unrepairable row (empty `routes`, empty `bringers`, or missing `holder` on
+   an ordinary route), or if any post-fixpoint mutation or rule defect leaves a
+   hold row without a live route. When `S4Adl` runs after the pre-fixpoint unit
+   check on valid kind 7 facts, every row is repaired to a live route and SF-I2
+   cannot alter any key named in a hold row.
 
 The `kept` (program-wide) and `local_kept` (TU-local `(raw_key, file)`) lists
 in `StaySetPart` are the stay set minus every entity that is a dependency
@@ -1301,8 +1745,10 @@ Later packages plug new fact kinds and fold rules into the engine via
 pub trait FoldRule {
     fn name(&self) -> &'static str;
     fn fact_kinds(&self) -> &[u64];
+    fn reset(&mut self) {}
     fn ingest(&mut self, file: &[u8], kind: u64, payload: &[u8], multiplicity: u64) -> Result<(), String>;
     fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String>;
+    fn report_notes(&mut self, _ctx: &FoldContext<'_>) -> Vec<String> { Vec::new() }
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> { Ok(Vec::new()) }
     fn finish_root(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> { Ok(Vec::new()) }
 }
@@ -1888,26 +2334,111 @@ here per `spec/model.md` §8):
 | `m4.m1a.macro_votes` | Tier-2 `replace` or `keep` votes emitted at owned macro-body tokens |
 | `m4.m1a.refused` | `refuse` claims emitted by `plan_blocks` (basis block refusals at root and nested openings, unrecorded `include_split`, `nested_opening`, `inline_mismatch`, and read-only/crossing block-name refusals) |
 
+## 10. `slip migrate survey` and the survey report (M4-S0, WP-192)
+
+### 10.1 Subcommand and flags
+
+```
+slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
+     --owned <path>… [--readonly <path>…] [--rebuilt <path>…]
+     --from <namespace> --to <namespace> [--policy <file>]
+     [--store <dir>] [--relative-to <dir>] [--format text|json]
+     [--only <substring>…] [--limit <n>] [-j <n>]
+```
+
+`slip migrate survey` runs **round 0 alone**:
+
+1. Parses `--from` and `--to` (`MigrateRule::parse`, status 2 on invalid names)
+   and, when `--policy` is given, parses the policy file before opening the
+   store or parsing any observer (status 3, `slip: policy: <trimmed-line>: unknown entry`).
+2. Builds or loads the plan and checks whether round-0 shards in `--store` are
+   reusable (same `plan_id`, `files_id`, rule, tool versions, all selected
+   shards `Status::Ok` with all referenced blobs present and all recorded inputs
+   and negative inputs unchanged on disk). Because raw facts never depend on
+   the policy or stay set, editing `--policy` and re-running reuses round-0
+   shards without re-parsing.
+3. Otherwise runs `Phase::Map` round 0 in parallel workers, extracting raw facts
+   (`1..=6`, `16..=28`, `32` and `33`) in the same closure as the semantic digest walk,
+   publishing content-addressed `FactBlob`s, and writing shard section 40
+   (`facts`) plus two counters:
+   - `m4.s0.fact_bytes`: total encoded payload bytes of fact kinds `16..=28`
+     emitted for the observer,
+   - `m4.s0.directive_table_passes`: number of passes made to build the TU's
+     directive table (always `1`).
+4. Streams round-0 shards to write `<store>/census.json` (`format: "slip.census.v1"`,
+   matching WP-166), folds raw facts with `SurveyCollector` into `<store>/basis.0`
+   (failing with status 3 and `slip: policy: <directive> <target> names no entity`
+   if any policy entry matches nothing), scans owned roots on disk for C/C++
+   files no observer read, and prints the 12-section report to stdout. A
+   non-clean census (indeterminate keys or unparsed observers) still prints the
+   diagnostic report and exits 0 (N6).
+
+### 10.2 Report sections and JSON format (`slip.survey.v1`)
+
+The report prints 12 sections in fixed order and headings (`09` §11.1):
+
+| # | Heading | JSON key | Status in M4-S0 |
+|---|---|---|---|
+| 1 | `## 1. closure` | `closure` | complete (read-only users of movers + owned files entered only via read-only) |
+| 2 | `## 2. stay set` | `stay_set` | S1, S2, S3, S6, S7 complete; S4 prints `pending M4-R2` (JSON includes `s4_list`), S5 prints `pending WP-196` (JSON includes `s5_list`; SF4) |
+| 3 | `## 3. declared, never defined` | `declared_never_defined` | complete (S2 functions/variables + unimplemented classes) |
+| 4 | `## 4. collisions` | `collisions` | `pending M4-R1b` |
+| 5 | `## 5. macro audit` | `macro_audit` | complete (owned macros with `estimated_vote` status in text and JSON — SF5, crossing macros, read-only macros naming owned entities) |
+| 6 | `## 6. generated` | `generated` | complete (`fragment`, `requalify`, `opens_root` for `--rebuilt` files) |
+| 7 | `## 7. uncovered` | `uncovered` | complete (per-file intersection across observers, directory byte/range totals, raw-token affected identifiers, unread owned files on disk) |
+| 8 | `## 8. strings, RTTI, symbols` | `strings_rtti_symbols` | complete (`string_literal`, `typeid_name`, `pretty_function`, `symbol_lookup`) |
+| 9 | `## 9. operator bridges` | `operator_bridges` | complete (moving owned enums used with staying dependency operators + suggested `using` bridge; an operator use with a staying callee whose associated set is unknown, which may hold a moving enum, is listed once per operator and file as `operator, file: set unknown, check by hand` under `unknown: N uses`, JSON `unknown: [{operator, file}]`, never dropped: WP-192 re-check c, SF-c2) |
+| 10 | `## 10. ADL watch list` | `adl_watch_list` | `pending WP-196` |
+| 11 | `## 11. census` | `census` | complete (WP-166 census summary + `m4.s0.fact_bytes` and `m4.s0.directive_table_passes` totals in text and JSON; SF4) |
+| 12 | `## 12. estimate` | `estimate` | complete (per-directory and total movers, stayers, rough `edits_expected` omitting R4 requalifications — N4, expected refusals) |
+
+`--format json` emits a single deterministic JSON object with `"format": "slip.survey.v1"`,
+`"from"`, `"to"`, `"basis"` (64-hex root digest), `"observers"`, and the 12 section
+keys above. Both text and JSON outputs are byte-for-byte deterministic across `-j 1`
+and `-j N`.
+
 ## Tests
 
 - `crates/slip_model/tests/migrate.rs` — reader guards and round trips for
-  `FactBlob`, all five built-in fact kinds, unknown future fact kinds, shard
-  sections 40 (`facts`) and 41 (`consulted`), `BasisRoot` (`BASI`), all four
-  basis parts, `Policy::parse`, `BasisLookup`, and unlisted section ids `35..=39`.
+  `FactBlob`, built-in fact kinds `1..=7`, `32` and `33`, unknown future fact
+  kinds (`8..=15`, `29..=31`, `>= 34`), shard sections 40 (`facts`) and 41
+  (`consulted`), `BasisRoot` (`BASI`), all four basis parts, `Policy::parse`,
+  `BasisLookup`, and unlisted section ids `35..=39`.
+- `crates/slip_model/tests/migrate_survey.rs` — round trips and per-field reader
+  guards for all 13 WP-192 survey fact kinds (`16..=28`) plus forward
+  extensibility (`8`, `29`).
 - `crates/slip_model/tests/pins.rs` — binary/JSON round trips, byte
   preservation when absent, and a reader-guard row for every field of shard
   section 46 (`pins`) and edit-set section EDTS 3 (`pins`), including subject
   membership and missing-section-46 enforcement when section 41 is present.
 - `crates/slip_reduce/tests/fold.rs` — fold engine unit tests, fixed-point S7
-  chains, pluggable `FoldRule` extensibility, `basis_stale` checks,
-  consulted-entry negative-lookup remapping, and the 2,400-shard / 3,000-blob
-  cost-guide benchmark plus lazy per-file part loading verification.
+  chains, `S4Adl` and `adl_hold` post-fixpoint guard tests (`adl_hold_*`),
+  pluggable `FoldRule` extensibility, `basis_stale` checks, consulted-entry
+  negative-lookup remapping, and the 2,400-shard / 3,000-blob cost-guide
+  benchmark plus lazy per-file part loading verification.
+- `crates/slip_reduce/tests/survey.rs` — 12-section report unit tests (text and
+  `slip.survey.v1` JSON), census aggregation (`slip.census.v1`), closure mover
+  filtering, cross-observer S2 exclusion, uncovered intersection, and content
+  digest rejection for WP-192 blobs.
 - `crates/slip_reduce/tests/pins.rs` — multi-observer pin-set join in
   `reduce`, absorbing `pin none` in both observer orders, absent vs empty
   distinction, unselected-subject refusal/pin dropping, and EDTS 3 omission.
 - `crates/slip_refactor/tests/relocate_fold.rs` — end-to-end multi-observer C++
   parsing, raw fact extraction, blob deduplication (`facts-blob-written-once`)
   and fold tests covering every named test of WP-175.
+- `crates/slip_refactor/tests/relocate_survey.rs` — 13 tests covering raw-fact
+  invariance across all 13 survey fact kinds (`16..=28`) under differing
+  policies/stay sets, `survey_directive_table_one_pass`
+  (`m4.s0.directive_table_passes == 1`), row-level checks for every kind
+  `16..=28` (WA1–WA5, MF1–MF3, SF1–SF3, O1–O6), and variant probes with every
+  C++20 TU checked by `clang++-19 -std=c++20 -fsyntax-only`.
+- `crates/slip_cli/tests/migrate_survey.rs` — end-to-end CLI tests for `basis.0`,
+  `census.json`, shard section 40 and `m4.s0.*` counters, round-0 shard reuse on
+  policy change, `--format json`, and both policy errors (exit status 3).
+- `tests/transform/migrate/survey-*` — 20 non-`xfail` pipeline fixtures covering
+  every report section (`survey-<section>`) and every named case of WP-192.
+- `xtask/tests/corpus_survey.rs` — unit tests for `cargo xtask corpus survey`
+  and the LLVM rung-1 owned set.
 - `crates/slip_refactor/tests/relocate_blocks.rs` — M4-M1a block disposition
   and rename tests, W1–W4 and SF2 probes plus adversarial variants, owned vs
   read-only macro body votes/refusals, crossing refusals, two-observer identical
@@ -1919,6 +2450,6 @@ here per `spec/model.md` §8):
 - When WP-150 stage 3's ownership join lands on `main`, `ownership` folding in
   `slip_reduce::fold` can consume the shared join helper directly without
   changing `FactBlob` or shard section 40.
-- S4 (ADL preservation) and S5 (destination collision detection) will plug into
-  `FoldRule` and add fact kinds `>= 6` in later M4 packages without altering
+- S5 (destination collision detection) and later extensions will plug into
+  `FoldRule` and add fact kinds `>= 8` in later M4 packages without altering
   the formats specified here.
