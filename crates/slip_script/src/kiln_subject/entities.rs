@@ -313,7 +313,8 @@ impl<'u> KilnSubject<'u> {
     /// `Sema::is_var_definition`): not a non-inline static data member
     /// declared in its class, not a block-scope `extern`, not an explicit
     /// specialisation of a static data member without an initialiser, and
-    /// either initialised or not `extern`.
+    /// either initialised or not `extern`. A copy of a crate-private Kiln
+    /// function (ledger row 68).
     fn is_var_definition(&self, d: DeclId) -> bool {
         let ast = self.ast;
         let Some(v) = ast.decls.var(d) else { return false };
@@ -321,11 +322,7 @@ impl<'u> KilnSubject<'u> {
         if in_class {
             return v.spec.is_inline();
         }
-        let n = ast.decls.get(d);
-        let local_extern = n.misc().local_extern()
-            || (v.spec.storage() == VarStorage::Extern
-                && n.ctx().is_some_and(|c| function_kind(self.kind(c))));
-        if local_extern || ast.is_member_spec_declaration(d) {
+        if ast.is_block_scope_extern(d) || ast.is_member_spec_declaration(d) {
             return false;
         }
         let is_extern = (ast.decls.is_single_line_linkage(d)

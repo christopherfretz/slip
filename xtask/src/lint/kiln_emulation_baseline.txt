@@ -1,0 +1,32 @@
+# kiln-emulation (spec/harness.md §3.2): the unledgered sites per file when
+# the lint landed (WP-219). Lower a count when a site goes away; never raise one.
+1 crates/slip_apply/src/compose.rs
+1 crates/slip_digest/src/attrs.rs
+1 crates/slip_digest/src/decl_class.rs
+1 crates/slip_digest/src/decl_func.rs
+2 crates/slip_digest/src/decl_scope.rs
+1 crates/slip_digest/src/enclosing.rs
+1 crates/slip_digest/src/expr.rs
+1 crates/slip_digest/src/expr_profile.rs
+2 crates/slip_digest/src/gpat.rs
+1 crates/slip_digest/src/keys.rs
+1 crates/slip_digest/src/lib.rs
+1 crates/slip_digest/src/local.rs
+2 crates/slip_digest/src/ns_refs.rs
+1 crates/slip_digest/src/operands.rs
+2 crates/slip_digest/src/own_spelling.rs
+4 crates/slip_digest/src/units.rs
+1 crates/slip_kiln/src/ranges.rs
+1 crates/slip_kiln/src/session.rs
+1 crates/slip_kiln/src/sites.rs
+2 crates/slip_kiln/src/snippet.rs
+1 crates/slip_kiln/src/written.rs
+11 crates/slip_kiln/src/written_assoc.rs
+13 crates/slip_kiln/src/written_ops.rs
+1 crates/slip_refactor/src/relocate/mod.rs
+9 crates/slip_refactor/src/rename/dependent.rs
+1 crates/slip_refactor/src/rename/families.rs
+7 crates/slip_refactor/src/rename/followers.rs
+3 crates/slip_script/src/kiln_subject/entities.rs
+1 crates/slip_script/src/kiln_subject/lookup.rs
+1 crates/slip_script/src/subject.rs

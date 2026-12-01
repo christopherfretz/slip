@@ -149,6 +149,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `api-tests` | Every directory under `crates/slip_script/tests/api/` with a `transform.cpp` has `t.cpp` and `expect.txt`, lies in no other, and its `// spec:` line names a heading of `spec/api.md`; no other file lies there (`spec/api.md` §11). |
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
+| `kiln-emulation` | Non-test code under `crates/*/src/` that cites a C++ rule Kiln implements (`[basic.lookup`, `[namespace.`, `[over.`, `[basic.link`, `[basic.def`, `[class.member.lookup`, `[temp.`) or says `Kiln has no` or ``mirrors `Sema::`` names a row of `docs/requests/kiln-workarounds.md` as `ledger row N`, or is within its file's count in `xtask/src/lint/kiln_emulation_baseline.txt` (WP-219). |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -272,6 +273,27 @@ in both places.
   and `.ok()`, `.unwrap_or_default()`, `.unwrap_or(...)`, `.is_ok()`, or
   a discarding `.unwrap_or_else(|_| ...)` / `.unwrap_or_else(|...| ())`
   on the call or tracked binding.
+
+- **`kiln-emulation`.** Every listed `.rs` file under `crates/<crate>/src/`
+  whose name does not end in `tests.rs` and that is not under a `tests/`
+  directory is read line by line, `#[cfg(test)]` items skipped as for
+  `real-path`. A line is a site when it contains one of `[basic.lookup`,
+  `[namespace.`, `[over.`, `[basic.link`, `[basic.def`,
+  `[class.member.lookup`, `[temp.`, `Kiln has no` or ``mirrors `Sema::``
+  and none of these lines names a row of the ledger
+  `docs/requests/kiln-workarounds.md` (a `| N |` row of its table) as
+  `ledger row N` (or `ledger rows N, M and K`): the line itself; the
+  `//` comment block it is in, when it is a comment; the `//` comment
+  block directly above it. `xtask/src/lint/kiln_emulation_baseline.txt`
+  holds `<count> <path>` lines (`#` starts a comment): the sites on
+  `main` when the lint landed. A file with more sites than its count
+  (zero when absent) reports every site. Message: ``cites a C++ rule
+  Kiln implements, or says Kiln lacks or is mirrored, with no `ledger
+  row N` of docs/requests/kiln-workarounds.md on the line or in its
+  comment block (<n> such sites in the file, <m> in
+  xtask/src/lint/kiln_emulation_baseline.txt); ask Kiln, or ledger
+  it``. The baseline is never raised; when a site goes away its file's
+  count is lowered with it.
 
 ## 4. Work packages
 

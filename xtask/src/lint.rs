@@ -9,6 +9,7 @@
 pub(crate) mod api_tests;
 mod crates;
 mod doc_links;
+mod kiln_emulation;
 mod local_paths;
 pub(crate) mod manifest;
 mod real_path;
@@ -39,6 +40,7 @@ pub const LINTS: &[&str] = &[
     "api-tests",
     "real-path",
     "swallowed-result",
+    "kiln-emulation",
 ];
 
 /// One violation of one lint.
@@ -94,6 +96,7 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
         api_tests::check(repo),
         real_path::check(repo),
         swallowed_result::check(repo),
+        kiln_emulation::check(repo),
     ];
     let mut all = Vec::new();
     for mut group in groups {

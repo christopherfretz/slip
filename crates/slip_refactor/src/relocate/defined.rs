@@ -532,7 +532,8 @@ fn hidden_friend_template_class(ast: &Ast, t: DeclId) -> Option<DeclId> {
 
 /// Mirrors `slip_digest/src/units.rs` `is_var_definition` ([basic.def]/2),
 /// also treating `extern template` explicit instantiation declarations as
-/// non-defining declarations (WA3).
+/// non-defining declarations (WA3). A copy of Kiln's crate-private
+/// `Sema::is_var_definition` (ledger row 68).
 fn is_var_definition(ast: &Ast, d: DeclId) -> bool {
     if ast.governing_explicit_inst_kind(d) == Some(SpecKind::ExplicitInstantiationDeclaration) {
         return false;

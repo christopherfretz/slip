@@ -210,7 +210,8 @@ struct Table {
 }
 
 impl Table {
-    /// `ns` and its inline namespace set, transitively ([namespace.def]).
+    /// `ns` and its inline namespace set, transitively ([namespace.def];
+    /// ledger row 69).
     fn inline_set(&self, ns: DeclId) -> Vec<DeclId> {
         let mut out = vec![ns];
         let mut i = 0;
@@ -230,7 +231,8 @@ impl Table {
     /// Whether qualified lookup in `t` follows using-directives to
     /// namespace `c` ([namespace.qual]/2): `c` is in the inline set of `t`
     /// or of a namespace nominated, transitively, by the directives of
-    /// one visited. `None`: the bound was reached.
+    /// one visited. `None`: the bound was reached. The route is Slip's, not
+    /// the one Kiln's lookup took (ledger row 69).
     fn reaches(&self, t: DeclId, c: DeclId) -> Option<bool> {
         let mut seen: Vec<DeclId> = Vec::new();
         let mut stack = vec![t];

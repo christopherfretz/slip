@@ -1356,3 +1356,194 @@ fn answers_do_not_depend_on_order() {
         assert_eq!(one, two);
     });
 }
+
+// WP-219 T1: C language linkage, which puts a key under `c_linkage`, is
+// Kiln's `Ast::language_linkage`, not a rule of the walk's. Each case is
+// what clang 19 emits (`nm`): the two `const` arrays are internal
+// (`_ZN1AL1tE`, `_ZN1BL1tE`), so two entities each under its namespace;
+// the friend declared in a class inside `extern "C"`, the function first
+// declared in an `extern "C"` context in an unnamed namespace, the
+// `const volatile` and the `inline const` variable have C symbols (`f`,
+// `g`, `cv`, `ic`). The walk's old rule keyed both arrays `c_linkage/t`
+// (one key for two entities) and the four others under their namespaces.
+#[test]
+#[allow(clippy::many_single_char_names, reason = "the namespaces and entities of the source")]
+fn wp219_t1_c_language_linkage_is_kilns() {
+    let src = "namespace A { extern \"C\" { const int t[1] = {1}; } }\n\
+               namespace B { extern \"C\" { const int t[1] = {2}; } }\n\
+               extern \"C\" { namespace N { struct S { friend void f(S); }; } }\n\
+               namespace N { void f(S) {} }\n\
+               namespace { extern \"C\" void g() {} }\n\
+               extern \"C\" { const volatile int cv = 1; inline const int ic = 2; }\n\
+               extern \"C\" { namespace L { void h() { extern int le; } } }\n\
+               namespace P { void h2() { extern int le2; void lf(); } }\n";
+    let errs = snippet(src, |input| {
+        let ast = input.ast;
+        let mut k = Keys::new(input);
+        let mut errs: Vec<String> = Vec::new();
+        let a = ast.first(decls(ast, "A", DeclKind::Namespace)[0]);
+        let b = ast.first(decls(ast, "B", DeclKind::Namespace)[0]);
+        let t = written(ast, "t", DeclKind::Var);
+        assert_eq!(t.len(), 2, "two arrays: {t:?}");
+        let (ka, kb) = (k.key(t[0]).expect("A::t"), k.key(t[1]).expect("B::t"));
+        if ka.parent != Parent::Unit(k.key_id(a).expect("A"))
+            || kb.parent != Parent::Unit(k.key_id(b).expect("B"))
+            || k.key_id(t[0]) == k.key_id(t[1])
+        {
+            errs.push(format!(
+                "t: two internal arrays, one key each: {:?} {:?}",
+                ka.parent, kb.parent
+            ));
+        }
+        for (name, kind) in [
+            ("f", DeclKind::Function),
+            ("g", DeclKind::Function),
+            ("cv", DeclKind::Var),
+            ("ic", DeclKind::Var),
+            ("le", DeclKind::Var),
+        ] {
+            let parent = k.key(one(ast, name, kind)).expect(name).parent;
+            if parent != Parent::CLinkage {
+                errs.push(format!("{name}: {parent:?}, not c_linkage"));
+            }
+        }
+        // T9: a block-scope `extern` variable or function declaration
+        // (Kiln's `Ast::is_block_scope_extern`) is a member of its
+        // namespace.
+        let p = k.key_id(ast.first(decls(ast, "P", DeclKind::Namespace)[0])).expect("P");
+        for (name, kind) in [("le2", DeclKind::Var), ("lf", DeclKind::Function)] {
+            let parent = k.key(one(ast, name, kind)).expect(name).parent;
+            if parent != Parent::Unit(p) {
+                errs.push(format!("{name}: {parent:?}, not P"));
+            }
+        }
+        // The whole walk keys them so as well, and finds no clash.
+        let out = digest(input, &RuleTable::empty());
+        let names: BTreeSet<String> = names(&out).into_values().collect();
+        if !(names.contains("A::t") && names.contains("B::t")) {
+            errs.push(format!("the walk's names: {names:?}"));
+        }
+        errs
+    });
+    assert!(errs.is_empty(), "{errs:#?}");
+}
+
+// WP-219 T6: which explicit instantiation governs a member is Kiln's
+// `Ast::governing_explicit_inst_kind`, which leaves out a member declared
+// `exclude_from_explicit_instantiation` (libc++'s `_LIBCPP_HIDE_FROM_ABI`):
+// `template struct X<int>;` neither instantiates nor suppresses it, so it
+// stays an implicit instantiation and its unit is derived, as are the
+// members of a member class so declared. The walk's old rule (the greater
+// of the member's kind and its class's) made them declared.
+#[test]
+fn wp219_t6_excluded_member_stays_implicit() {
+    let src = "#define HIDE __attribute__((exclude_from_explicit_instantiation))\n\
+               template <class T> struct X {\n\
+                 HIDE int hidden() { return 1; }\n\
+                 int shown() { return 2; }\n\
+                 struct HIDE M { int inner() { return 3; } };\n\
+               };\n\
+               template struct X<int>;\n\
+               int use = X<int>().hidden() + X<int>::M().inner();\n";
+    snippet(src, |input| {
+        let ast = input.ast;
+        let units = walk_units(input, &RuleTable::empty(), ReadOnly::NO_FILE, &[], &[]);
+        let derived = |name: &str| -> bool {
+            let inst: Vec<DeclId> = decls(ast, name, DeclKind::CXXMethod)
+                .into_iter()
+                .filter(|&d| ast.member_spec_info(d).is_some())
+                .map(|d| ast.first(d))
+                .collect();
+            assert_eq!(inst.len(), 1, "{name}: {inst:?}");
+            let own: Vec<&WalkUnit> =
+                units.iter().filter(|u| u.entity == inst[0] && !u.part).collect();
+            assert_eq!(own.len(), 1, "{name}: {own:?}");
+            own[0].derived
+        };
+        // (member, whether its unit is derived)
+        let got: Vec<(&str, bool)> =
+            ["shown", "hidden", "inner"].into_iter().map(|n| (n, derived(n))).collect();
+        assert_eq!(got, [("shown", false), ("hidden", true), ("inner", true)]);
+    });
+}
+
+// WP-219, ledger row 67 (a Kiln defect, pinned): a member declared by an
+// explicit instantiation declaration (`extern template`) and then by an
+// explicit instantiation definition of its class is defined there (clang
+// 19 emits `_ZN1XIiE1fEv` as well as `_ZN1XIiE1gEv`), but Kiln's
+// `governing_explicit_inst_kind` stays `ExplicitInstantiationDeclaration`
+// for it. The digest takes Kiln's answer (T6). When Kiln is fixed this
+// test fails: assert `ExplicitInstantiationDefinition` for both and
+// delete ledger row 67.
+#[test]
+fn wp219_row67_extern_member_then_class_definition_is_kilns_declaration() {
+    let src = "template <class T> struct X { int f() { return 1; } int g() { return 2; } };\n\
+               extern template int X<int>::f();\n\
+               template struct X<int>;\n";
+    snippet(src, |input| {
+        let ast = input.ast;
+        let kind = |name: &str| {
+            let inst: Vec<DeclId> = decls(ast, name, DeclKind::CXXMethod)
+                .into_iter()
+                .filter(|&d| ast.member_spec_info(d).is_some())
+                .collect();
+            assert!(!inst.is_empty(), "{name}");
+            let mut kinds: Vec<_> =
+                inst.iter().map(|&d| ast.governing_explicit_inst_kind(d)).collect();
+            kinds.dedup();
+            kinds
+        };
+        assert_eq!(kind("g"), [Some(SpecKind::ExplicitInstantiationDefinition)]);
+        assert_eq!(kind("f"), [Some(SpecKind::ExplicitInstantiationDeclaration)]);
+    });
+}
+
+// WP-219 T2 (ledger row 63): the digest's visibility row reads only the
+// namespaces around a declaration (`enclosing.rs` `namespace_visibility`),
+// not the visibility clang merges from template arguments. Moving `T` out
+// of a hidden namespace changes the symbol of `S<T>::f` (clang 19,
+// `readelf -s`: `WEAK HIDDEN _ZN1SIN1h1TEE1fEv`, then `WEAK DEFAULT
+// _ZN1SIN1p1TEE1fEv`). The move must not compare equal: `T`'s own unit,
+// whose row holds the hidden namespace's visibility, differs, so the
+// verification fails closed though no unit of `S<T>` holds the merge.
+#[test]
+fn wp219_t2_moving_out_of_a_hidden_namespace_differs() {
+    let pre = "namespace __attribute__((visibility(\"hidden\"))) h { struct T {}; }\n\
+               namespace p {}\n\
+               template <class X> struct S { static int f() { return 1; } };\n\
+               int use() { return S<h::T>::f(); }\n";
+    let post = "namespace __attribute__((visibility(\"hidden\"))) h {}\n\
+                namespace p { struct T {}; }\n\
+                template <class X> struct S { static int f() { return 1; } };\n\
+                int use() { return S<p::T>::f(); }\n";
+    let (h, t_id, units, names) = snippet(pre, |input| {
+        let ast = input.ast;
+        let mut k = Keys::new(input);
+        let h = k.key_id(ast.first(decls(ast, "h", DeclKind::Namespace)[0])).expect("h");
+        let t = k.key_id(one(ast, "T", DeclKind::CXXRecord)).expect("T");
+        let out = digest(input, &RuleTable::empty());
+        (h, t, unit_digests(&out), names(&out))
+    });
+    let after = snippet(post, |input| {
+        let ast = input.ast;
+        let mut k = Keys::new(input);
+        let p = k.key_id(ast.first(decls(ast, "p", DeclKind::Namespace)[0])).expect("p");
+        let rule = Rule {
+            parent: Parent::Unit(p),
+            kind: KeyKind::Class,
+            name: Name::Identifier(b"T".to_vec()),
+            disc: None,
+            to_parent: Parent::Unit(h),
+            to_name: Name::Identifier(b"T".to_vec()),
+        };
+        let table = RuleTable::new(vec![rule]).expect("a rule table");
+        unit_digests(&digest(input, &table))
+    });
+    let differ: BTreeSet<String> = units
+        .iter()
+        .filter(|(k, v)| after.get(k) != Some(v))
+        .map(|(k, _)| names.get(k).cloned().unwrap_or_else(|| format!("{k}")))
+        .collect();
+    assert!(after.contains_key(&t_id), "the rule maps T back to its key");
+    assert!(differ.contains("h::T"), "T's unit must differ: {differ:?}");
+}
