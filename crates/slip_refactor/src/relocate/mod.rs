@@ -102,6 +102,11 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// Pure function of `(unit, digest_out, rule, ownership)`: takes no stay set,
 /// policy, basis or other observer (`WP-175` decision 1).
 ///
+/// `digest_out` must be `slip_digest::digest`'s output for this same parse of `unit`:
+/// its `made` and `fixed` entries carry `DeclId`s of this unit's AST. Nothing checks
+/// this; `slip_digest::Output` carries no fingerprint of the parse it came from
+/// (review 222b N3).
+///
 /// # Errors
 ///
 /// Returns `Err` if `rule` is invalid, if the unit was not parsed with

@@ -11,20 +11,18 @@
 //!    `slip_digest` under the inverse rule.
 
 mod common;
+mod wp222_oracle;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use slip_digest::query::Keys;
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::Digest;
-use slip_model::keys::{KeyKind, RuleTable};
-use slip_model::migrate::{
-    BlockDisposition, FACT_KIND_OWNERSHIP, MigrateRule, OwnershipEntry, OwnershipFact, Policy,
-};
+use slip_model::keys::RuleTable;
+use slip_model::migrate::{BlockDisposition, MigrateRule, Policy};
 use slip_model::transform::Ownership;
 use slip_reduce::Shards;
 use slip_reduce::fold::{FoldOptions, FoldOutput, fold};
@@ -94,18 +92,12 @@ fn check_clang(dir: &Path, main: &str, label: &str) {
     );
 }
 
-#[derive(Debug, Default)]
-struct Oracle {
-    phantom: Vec<OwnershipEntry>,
-    wrong: Vec<(OwnershipEntry, KeyKind, bool)>,
-}
-
 fn extract_with_oracle(
     tree: &Tree,
     main: &str,
     rule: &MigrateRule,
     own: &Ownership,
-) -> (slip_model::Shard, ObserverFacts, Oracle) {
+) -> (slip_model::Shard, ObserverFacts, wp222_oracle::Oracle) {
     let obs = tree.observer(main, "c++20", &[]);
     let rule = rule.clone();
     let own = own.clone();
@@ -140,31 +132,7 @@ fn extract_with_oracle(
                     let facts = extract_facts_from_digest(unit, &d, &rule, &own, &sp)
                         .unwrap_or_else(|e| panic!("extract {main_s}: {e}"));
 
-                    let mut keys = Keys::with_read_only(&input, ReadOnly::files(&ro));
-                    let mut real: HashMap<Digest, (KeyKind, bool)> = HashMap::new();
-                    for dcl in unit.ast().decls.ids() {
-                        let e = keys.entity(dcl);
-                        if let Ok(k) = keys.key(e) {
-                            let owned = keys.owned(e);
-                            real.insert(k.id(), (k.kind, owned));
-                        }
-                    }
-                    let mut o = Oracle::default();
-                    for (blob, _) in facts.blobs.values() {
-                        if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
-                            let f = OwnershipFact::from_bytes(pl).unwrap();
-                            for e in f.entities.iter().chain(f.local.iter()) {
-                                match real.get(&e.key) {
-                                    None => o.phantom.push(e.clone()),
-                                    Some(&(k, owned)) => {
-                                        if k != e.kind || owned == e.dependency {
-                                            o.wrong.push((e.clone(), k, owned));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    let o = wp222_oracle::check(unit, &input, &ro, &d, &facts);
                     (facts, o)
                 },
             )
@@ -179,7 +147,7 @@ fn extract_with_oracle(
 
 struct Case {
     fold: Result<FoldOutput, String>,
-    oracles: Vec<(String, Oracle)>,
+    oracles: Vec<(String, wp222_oracle::Oracle)>,
 }
 
 fn run(
@@ -223,8 +191,7 @@ fn run(
 
 fn check_oracle(name: &str, c: &Case) {
     for (m, o) in &c.oracles {
-        assert!(o.phantom.is_empty(), "{name} {m}: phantom entries {:#?}", o.phantom);
-        assert!(o.wrong.is_empty(), "{name} {m}: mis-bound entries {:#?}", o.wrong);
+        wp222_oracle::assert_clean(&format!("{name} {m}"), o);
     }
 }
 

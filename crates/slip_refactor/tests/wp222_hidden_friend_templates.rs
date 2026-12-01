@@ -17,11 +17,11 @@
 //!   and variadic class templates with deduction guides).
 
 mod common;
+mod wp222_oracle;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use slip_digest::query::Keys;
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::ast::decl::DeclKind;
@@ -169,44 +169,17 @@ fn digest_tu(tree: &Tree, main: &str, rules: &RuleTable) -> slip_digest::Output 
         .expect("join")
 }
 
-/// Ownership oracle (WP-222 FR1): every ownership entry (program-wide or local) must have
-/// a key equal to the unmapped key of a real entity of the TU, with matching `KeyKind` and
-/// matching ownership (`owned == !entry.dependency`).
+/// Ownership oracle (WP-222 FR1; binding check from review 222b N1): see
+/// `wp222_oracle`.
 fn assert_ownership_oracle(
     label: &str,
     unit: &slip_kiln::Unit<'_>,
     input: &slip_digest::Input<'_>,
     ro: &ReadOnlyFiles,
+    digest_out: &slip_digest::Output,
     facts: &ObserverFacts,
 ) {
-    let mut keys = Keys::with_read_only(input, ReadOnly::files(ro));
-    let mut real: HashMap<Digest, (KeyKind, bool)> = HashMap::new();
-    for dcl in unit.ast().decls.ids() {
-        let e = keys.entity(dcl);
-        if let Ok(k) = keys.key(e) {
-            let owned = keys.owned(e);
-            real.insert(k.id(), (k.kind, owned));
-        }
-    }
-    let mut phantom: Vec<OwnershipEntry> = Vec::new();
-    let mut wrong: Vec<(OwnershipEntry, KeyKind, bool)> = Vec::new();
-    for (blob, _) in facts.blobs.values() {
-        if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
-            let fact = OwnershipFact::from_bytes(pl).unwrap();
-            for e in fact.entities.iter().chain(fact.local.iter()) {
-                match real.get(&e.key) {
-                    None => phantom.push(e.clone()),
-                    Some(&(k, owned)) => {
-                        if k != e.kind || owned == e.dependency {
-                            wrong.push((e.clone(), k, owned));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    assert!(phantom.is_empty(), "{label}: ownership oracle found phantom entries: {phantom:#?}");
-    assert!(wrong.is_empty(), "{label}: ownership oracle found mis-bound entries: {wrong:#?}");
+    wp222_oracle::assert_clean(label, &wp222_oracle::check(unit, input, ro, digest_out, facts));
 }
 
 struct CaseResult {
@@ -308,6 +281,7 @@ fn run_fold_case(
                             unit,
                             &input,
                             &ro,
+                            &d_out,
                             &facts,
                         );
                         Ok::<_, String>(facts)
@@ -1476,4 +1450,111 @@ int run() { return score(legacy::p1, 0) + score(legacy::p2, 0) + score(legacy::p
         &[("t.cpp", &post)],
         &["t.cpp"],
     );
+}
+
+/// Review 222b N2: a `made` entry with `post: None` (its dependency-view key could not
+/// be formed, past `DEPTH_LIMIT`). Main's `collect` skipped such an entry silently
+/// (`let Some(list_key) = m.post else { continue }`); FR1 resolves it through its
+/// entity, so it is recorded exactly as with `post` present. The shape is the one
+/// `slip_digest`'s depth-limit seam pins (`own_lists::tests::
+/// made_without_post_and_fixed_unkeyable_on_depth_abort`: `lists` keeps the entry with
+/// `post: None` and every other field set); that seam is private to `slip_digest`, so
+/// the entry is given that shape here.
+#[test]
+fn wp222_n2_made_post_none_past_depth_limit_resolves_by_entity() {
+    let main_cpp = "\
+namespace legacy {
+template <class T> struct Q {
+  template <class U> friend int f(const Q &, U) { return 0; }
+};
+inline Q<int> a;
+inline Q<long> b;
+struct Plain {};
+}
+";
+    let tree =
+        Tree::new(&common::work_root(), "wp222_n2_post_none", &[("t.cpp", main_cpp.as_bytes())])
+            .unwrap();
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let ownership = Ownership {
+        owned: vec![root_str.as_bytes().to_vec()],
+        readonly: vec![format!("{root_str}/dep").into_bytes()],
+        rebuilt: Vec::new(),
+    };
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let obs = tree.observer("t.cpp", "c++20", &[]);
+
+    let (with_post, without_post, made_names) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            slip_kiln::parse_observer_with(
+                &obs,
+                slip_model::Phase::Map,
+                1,
+                {
+                    let mut opts = ParseOptions::default();
+                    opts.pp_record = true;
+                    opts.written = true;
+                    opts
+                },
+                |unit| {
+                    assert_eq!(unit.errors(), 0);
+                    let sp = |f: FileId| -> Vec<u8> {
+                        unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+                    };
+                    let ro = ReadOnlyFiles::new(Some(&ownership), unit.sm(), &sp);
+                    let input = slip_digest::Input {
+                        ast: unit.ast(),
+                        sm: unit.sm(),
+                        subject_path: &sp,
+                        inclusions: unit.inclusions(),
+                    };
+                    let rules = RuleTable::new(vec![rule.to_key_rule()]).unwrap();
+                    let d_out = slip_digest::digest(&input, &digest_options(&rules, &ro));
+                    assert!(d_out.made.len() >= 3, "made: {:#?}", d_out.made);
+                    assert!(d_out.made.iter().all(|m| m.post.is_some()));
+                    let with_post = extract_facts_from_digest(unit, &d_out, &rule, &ownership, &sp)
+                        .expect("extract with post");
+
+                    let mut d_none = d_out.clone();
+                    for m in &mut d_none.made {
+                        m.post = None;
+                    }
+                    let without_post =
+                        extract_facts_from_digest(unit, &d_none, &rule, &ownership, &sp)
+                            .expect("a made entry with post: None resolves, never unkeyed");
+                    let label = "wp222_n2 (post: None)";
+                    assert_ownership_oracle(label, unit, &input, &ro, &d_none, &without_post);
+                    let made_names: Vec<String> =
+                        d_out.made.iter().map(|m| m.name.clone()).collect();
+                    (with_post, without_post, made_names)
+                },
+            )
+            .expect("parse")
+            .1
+            .expect("unit")
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+
+    let entries = |facts: &ObserverFacts| -> Vec<OwnershipEntry> {
+        let mut out = Vec::new();
+        for (blob, _) in facts.blobs.values() {
+            if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
+                let fact = OwnershipFact::from_bytes(pl).unwrap();
+                out.extend(fact.entities);
+                out.extend(fact.local);
+            }
+        }
+        out
+    };
+    let (a, b) = (entries(&with_post), entries(&without_post));
+    assert_eq!(a, b, "post: None must not change the ownership facts");
+    for n in &made_names {
+        assert!(
+            b.iter().any(|e| &e.name == n && !e.dependency),
+            "made entry {n} not recorded: {b:#?}"
+        );
+    }
 }
