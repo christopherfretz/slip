@@ -1,0 +1,3 @@
+# D or E; pre already in acme (over-refusal ok)
+changed acme::d::cfun()
+added legacy::d (the moved part of acme::d)

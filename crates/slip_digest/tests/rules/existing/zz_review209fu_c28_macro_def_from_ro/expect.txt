@@ -1,0 +1,3 @@
+# E or D(over-refusal)
+changed legacy::d::cfun()
+added acme::d (the dependency's part of acme::d)

@@ -1,0 +1,2 @@
+# D 1->2
+changed legacy::d::cfun()

@@ -1,0 +1,2 @@
+acme::x()
+acme::h(int)

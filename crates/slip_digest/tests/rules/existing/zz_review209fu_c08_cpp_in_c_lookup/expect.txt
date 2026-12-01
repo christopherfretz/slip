@@ -1,0 +1,2 @@
+# D lookup 1->2
+changed legacy::d::cppfun()

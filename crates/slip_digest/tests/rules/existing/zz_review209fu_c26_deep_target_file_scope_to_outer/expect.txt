@@ -1,0 +1,2 @@
+# D lexical
+changed legacy::d::cfun()

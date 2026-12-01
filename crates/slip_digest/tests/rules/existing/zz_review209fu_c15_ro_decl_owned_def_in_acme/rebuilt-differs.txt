@@ -1,0 +1,3 @@
+# C language linkage in a rebuilt read-only file (WP-118 R2.2): observed, review probe
+changed acme::d::cfun()
+added acme::d

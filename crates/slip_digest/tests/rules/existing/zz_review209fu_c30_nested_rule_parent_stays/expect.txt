@@ -1,0 +1,2 @@
+# D (lexical legacy -> acme)
+changed legacy::d::cfun()
