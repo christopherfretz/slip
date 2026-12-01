@@ -2251,14 +2251,19 @@ fn writes_shadows(kind: DeclKind, own: bool, key: Option<Digest>) -> Option<Opti
 /// decides no line is needed. A namespace-scope using-declaration's using-shadows
 /// (Kiln's `using_named`) are units of their own whose text is the using-declaration's:
 /// each keyed one goes to `out` (a row at the using-declaration's span), tied to the
-/// using-declaration both ways (`by_class`, and an S7 link: the fold's S7 is an "iff"),
-/// so `stay` of either keeps both; one with an indeterminate key goes to `keyless` (the
-/// block is pinned).
+/// using-declaration by an S7 link (the fold's S7 is an "iff", so `stay` of either keeps
+/// both); one with an indeterminate key goes to `keyless` (the block is pinned).
 ///
 /// Closing commit (review 220e N1, "E1 is unmet for a declaration kind"): a `using
 /// enum`'s shadows (the enumeration's enumerators) are written the same way. It has no
-/// key of its own (`using_key` is `None`), so its keyed shadows are tied to its first
-/// keyed shadow instead, both ways: one text, one disposition.
+/// key of its own (`using_key` is `None`), so its keyed shadows are linked to its first
+/// keyed shadow instead: one text, one disposition.
+///
+/// Closing commit (review 220e MF2): no `by_class` tie in either direction. Every path
+/// that records the writer's row (direct, W1, subtree, foreign home) calls this at the
+/// same span in the same step, so a `by_class` entry (consumed only by this extract's
+/// `expand_ties` and its outside-of-every-opening fixed point) could add no row that is
+/// not already there: both directions were equivalent mutants, and are gone.
 fn shadow_units(
     (ast, sm, keys, file_cache): (&Ast, &SourceManager, &mut Keys<'_>, &mut FileCache<'_>),
     ties: &mut FriendTies,
@@ -2274,8 +2279,6 @@ fn shadow_units(
                 out.push(sk);
                 let w = *writer.get_or_insert(sk);
                 if sk != w {
-                    ties.by_class.entry(w).or_default().insert(sk);
-                    ties.by_class.entry(sk).or_default().insert(w);
                     ties.links.insert((sk, w, path.to_vec()));
                 }
             }
