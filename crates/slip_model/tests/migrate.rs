@@ -2377,7 +2377,7 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     // Bit 3 set with no trailing unnamed list is also malformed.
     let mut trunc_unnamed = one.clone();
     trunc_unnamed[flags_at] = 8 | 4;
-    assert_eq!(MembersFact::from_bytes(&trunc_unnamed).unwrap_err().kind, ErrorKind::UnexpectedEof);
+    assert_eq!(MembersFact::from_bytes(&trunc_unnamed).unwrap_err().kind, ErrorKind::Truncated);
     // Round-trip an opening with unnamed units (WP-232).
     let with_unnamed = MembersFact {
         outside: Vec::new(),

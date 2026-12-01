@@ -2569,6 +2569,7 @@ mod tests {
         let (d7, d8) = (DeclId::try_new(7).unwrap(), DeclId::try_new(8).unwrap());
         let mut st = OpeningState {
             members_set: set(&[(0, 10, 1), (0, 12, 2), (20, 30, 3)]),
+            unnamed_set: set(&[(0, 10, 9), (20, 30, 10)]),
             barriers_set: [
                 barrier(s1, BarrierKind::MacroExpansion),
                 barrier(s2, BarrierKind::Unrecognised),
@@ -2585,6 +2586,7 @@ mod tests {
         merge_macro_shared_spans(&mut st);
         let u = (0, 12);
         assert_eq!(st.members_set, set(&[(0, 12, 1), (0, 12, 2), (20, 30, 3)]));
+        assert_eq!(st.unnamed_set, set(&[(0, 12, 9), (20, 30, 10)]));
         let want: BTreeSet<MemberBarrier> = [
             barrier(u, BarrierKind::MacroExpansion),
             barrier(u, BarrierKind::Unrecognised),

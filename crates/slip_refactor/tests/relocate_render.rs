@@ -616,15 +616,9 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
                     .filter(|o| contains(o, b))
                     .min_by_key(|o| o.open_offset)
                     .unwrap_or(b);
-                let ctx_moved = if root.disposition == BlockDisposition::AllStayers {
-                    false
-                } else if b.disposition == BlockDisposition::Mixed
-                    && b.runs.iter().any(|r| r.lo <= mlo && mhi <= r.hi)
-                {
-                    false
-                } else {
-                    true
-                };
+                let ctx_moved = root.disposition != BlockDisposition::AllStayers
+                    && !(b.disposition == BlockDisposition::Mixed
+                        && b.runs.iter().any(|r| r.lo <= mlo && mhi <= r.hi));
                 if ctx_moved == moved
                     && let Some(v) = views.get(&(p.clone(), b.open_offset))
                     && v.len() == 1
