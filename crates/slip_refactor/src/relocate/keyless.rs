@@ -815,6 +815,7 @@ pub(super) fn macro_using_ties(
     file_cache: &mut FileCache<'_>,
     out: &mut FriendTies,
 ) -> Result<(), String> {
+    type NsUnitEntry = (DeclId, Result<Digest, String>);
     let ast = unit.ast();
     let sm = unit.sm();
     let refs = &ast.written_refs;
@@ -898,7 +899,7 @@ pub(super) fn macro_using_ties(
     }
 
     let needed_ns: HashSet<DeclId> = ns_deps.iter().map(|&(_, _, ns)| ns).collect();
-    let mut ns_units: HashMap<DeclId, Vec<(DeclId, Result<Digest, String>)>> = HashMap::new();
+    let mut ns_units: HashMap<DeclId, Vec<NsUnitEntry>> = HashMap::new();
     let mut matched: Vec<DeclId> = Vec::new();
     for m in ast.decls.ids() {
         let kind = ast.decls.get(m).kind();
@@ -1774,8 +1775,8 @@ mod tests {
         let al2_sym = interner.intern("al2");
         let al3_sym = interner.intern("al3");
         let al4_sym = interner.intern("al4");
-        let al_cyc_a_sym = interner.intern("al_cyc_a");
-        let al_cyc_b_sym = interner.intern("al_cyc_b");
+        let hop_sym = interner.intern("al_hop");
+        let deep_root_sym = interner.intern("al_deep_root");
         let u_sym = interner.intern("I");
         let mut ast = Ast::new(interner, TypeContext::default());
         ast.decl_extents.set_on(true);
@@ -1817,15 +1818,11 @@ mod tests {
         // 257-hop alias chain (`> 256` hops -> fails closed `unit_unknown`).
         let mut al_deep = legacy_ns;
         for _ in 0..257 {
-            al_deep = mk(
-                &mut ast,
-                DeclKind::NamespaceAlias,
-                DeclName::ident(al_cyc_a_sym),
-                al_deep.raw(),
-            );
+            al_deep =
+                mk(&mut ast, DeclKind::NamespaceAlias, DeclName::ident(hop_sym), al_deep.raw());
         }
         let al_cyc_a =
-            mk(&mut ast, DeclKind::NamespaceAlias, DeclName::ident(al_cyc_b_sym), al_deep.raw());
+            mk(&mut ast, DeclKind::NamespaceAlias, DeclName::ident(deep_root_sym), al_deep.raw());
         let using_no_qual = mk(&mut ast, DeclKind::Using, DeclName::ident(u_sym), 0);
         let uenum_no_target = mk(&mut ast, DeclKind::UsingEnum, DeclName::EMPTY, 0);
 
