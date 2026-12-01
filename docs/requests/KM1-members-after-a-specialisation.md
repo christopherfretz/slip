@@ -42,7 +42,10 @@ At Slip's pin, with the two openings as `N1` and `N2`:
 Each part is needed:
 
 - With no member function defined in `C<char>`'s body (`{ int x; }`),
-  the members are listed correctly.
+  `g` is listed in `N2`, but `C<char>`'s definition is still missing
+  from `members(N2)` (WP-221 review, finding 4): the specialisation's
+  definition reuses the `DeclId` whose lexical context is `N1`, whereas
+  a plain class's redeclaration is listed in `N2`.
 - With no earlier declaration of `C<char>` (the definition is its first
   declaration), they are listed correctly.
 - A plain class `struct A;` in `N1` and `struct A { int f() { return 1; } };`

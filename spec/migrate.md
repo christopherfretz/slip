@@ -260,6 +260,23 @@ no file (`unit_unknown: … is declared at block scope, and {cause}, so its tie 
 the unit whose text writes the declaration cannot be recorded …`); none is a
 silent skip.
 
+**Using-declarations of functions (interim, WP-221 fix round 1, ledger row 44).** A using-declaration under `from` at namespace scope that brings a function or
+function template into namespace `N` holds, at each of its spans, the unit of
+every class and enumeration whose innermost enclosing namespace has `N`'s inline
+root (a closure type's: the declaration owning its lambda), as a friend-first
+entity is held at its class's spans; a keyless using-declaration holds them as
+a keyless unit holds its partners, and a keyless class or enumeration holds the
+using-declaration. Argument-dependent lookup on such a class finds the function
+through the using-declaration from `N`: under `stay legacy::F`, `using
+detail::operator|;` beside `enum F` stays with `F` or the fold refuses and
+pins. It reads only Kiln's using-declaration targets (their kinds) and
+declaration contexts, no associated or overload set, so it is coarse: one
+staying class pins the using-declaration and every class recorded with it,
+whatever keeps it (S2 included: with no policy, a class with a member declared
+only stays, so every class of its namespace that such a using-declaration
+reaches stays too). A using-declaration of a type or a variable holds nothing. It is removed by the
+design that reads Kiln's `AdlSet::namespaces()` for it.
+
 **Elaborated-type-specifier first declarations (WP-175 fix round 9, MF-I2).** A
 class first declared by an elaborated-type-specifier inside another declaration
 (`struct C { struct F *p; };`, `int use(struct F *);`, `Box<struct F>`, a base

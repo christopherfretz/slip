@@ -1963,8 +1963,9 @@ fn file_span_offsets_allow_empty(sm: &SourceManager, span: Span) -> Option<(File
 mod tests {
     use std::collections::BTreeSet;
 
+    use slip_kiln::kiln::ast::ids::DeclId;
     use slip_model::Digest;
-    use slip_model::migrate::{BarrierKind, MemberBarrier, MemberUnit};
+    use slip_model::migrate::{BarrierKind, MemberBarrier, MemberUnit, UnkeyedUnit};
 
     use super::{OpeningState, check_member_spans, merge_macro_shared_spans};
     use slip_kiln::kiln::source::{Loc, Span};
@@ -2012,6 +2013,57 @@ mod tests {
             assert_eq!(st.member_spans, vec![(0, 30), (0, 30), (0, 30), (40, 50)], "{order:?}");
             assert!(st.macro_rows.is_empty());
         }
+    }
+
+    /// WP-221 fix round 1 (its review's finding 1, mutant MR2): everything recorded at a
+    /// span of a group moves to the group's union, not only the members: the barriers
+    /// (`macro_expansion` for a keyless unit the macro writes, `unrecognised`), the
+    /// `unkeyed` entries, the keyless units and the elaborated declarations. Rows at a span
+    /// no invocation holds are left alone.
+    #[test]
+    fn macro_shared_spans_move_every_row_to_the_union() {
+        let inv = Span::new(Loc::from_raw(1), Loc::from_raw(2));
+        let (s1, s2, other) = ((0, 10), (0, 12), (20, 30));
+        let barrier = |(lo, hi): (u64, u64), kind| MemberBarrier { lo, hi, kind };
+        let unkeyed = |(lo, hi): (u64, u64), name: &str| UnkeyedUnit {
+            lo,
+            hi,
+            name: name.to_owned(),
+            cause: "indeterminate: x".to_owned(),
+        };
+        let (ka, kb) = (Digest([1; 32]), Digest([2; 32]));
+        let (d7, d8) = (DeclId::try_new(7).unwrap(), DeclId::try_new(8).unwrap());
+        let mut st = OpeningState {
+            members_set: set(&[(0, 10, 1), (0, 12, 2), (20, 30, 3)]),
+            barriers_set: [
+                barrier(s1, BarrierKind::MacroExpansion),
+                barrier(s2, BarrierKind::Unrecognised),
+                barrier(other, BarrierKind::Unrecognised),
+            ]
+            .into_iter()
+            .collect(),
+            unkeyed_set: [unkeyed(s1, "u1"), unkeyed(other, "u2")].into_iter().collect(),
+            keyless_ents: vec![(0, 10, d7), (20, 30, d8)],
+            elaborated: vec![(0, 12, ka), (20, 30, kb)],
+            member_spans: vec![s1, s2, other],
+            macro_rows: vec![(inv, s1), (inv, s2)],
+        };
+        merge_macro_shared_spans(&mut st);
+        let u = (0, 12);
+        assert_eq!(st.members_set, set(&[(0, 12, 1), (0, 12, 2), (20, 30, 3)]));
+        let want: BTreeSet<MemberBarrier> = [
+            barrier(u, BarrierKind::MacroExpansion),
+            barrier(u, BarrierKind::Unrecognised),
+            barrier(other, BarrierKind::Unrecognised),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(st.barriers_set, want, "a barrier at a grouped span sits at the union");
+        let want: BTreeSet<UnkeyedUnit> = [unkeyed(u, "u1"), unkeyed(other, "u2")].into();
+        assert_eq!(st.unkeyed_set, want);
+        assert_eq!(st.keyless_ents, vec![(0, 12, d7), (20, 30, d8)]);
+        assert_eq!(st.elaborated, vec![(0, 12, ka), (20, 30, kb)]);
+        assert_eq!(st.member_spans, vec![u, u, other]);
     }
 
     /// MF-I2 (FR9): the guard behind the elaborated-type-specifier fix. Equal spans (one

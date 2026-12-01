@@ -22,7 +22,7 @@
 //!   explicit instantiation of a function) one at the member span holding it. A use
 //!   that cannot be attributed to a unit fails the extract closed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
@@ -660,6 +660,107 @@ fn using_decl_ties(
             if uu != r && ns_cache.under_from(ast, uu) {
                 tie_unit(ast, sm, keys, file_cache, out, r, uu);
             }
+        }
+    }
+}
+
+/// F1 interim tie (WP-221 fix round 1, ledger row 44): every using-declaration under
+/// `--from` at namespace scope that brings a function or function template into
+/// namespace `N` is tied to the unit of every class and enumeration whose innermost
+/// enclosing namespace is `N` (or in `N`'s inline set: the same [`inline_root`]). Those
+/// are recorded at the using-declaration's spans (`by_class`), so under `stay legacy::F`
+/// the using-declaration stays with `F`, or the plan refuses and pins: argument-dependent
+/// lookup on a staying `F` finds the function through it from `legacy`
+/// (`using detail::operator|;` beside `enum F`, LLVM's
+/// `LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()` beside `FPClassTest`). Coarse on purpose:
+/// it reads only Kiln's using-declaration targets (their kinds) and declaration
+/// contexts, and computes no associated set or overload set, so it ties classes no use
+/// reaches. One class staying for any reason (S2 included) keeps the using-declaration
+/// and every class of `N`: on LLVM `lib/Support` with no policy, the classes of `llvm`
+/// and `llvm::detail` (`BitmaskEnum.h`'s using-declarations, `using std::declval;`).
+/// A using-declaration of a type or a variable ties nothing. Removed by the F1 Fable
+/// revisit on Kiln's `AdlSet::namespaces()`.
+pub(super) fn adl_using_ties(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    out: &mut FriendTies,
+) {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    // Inline root of `N` -> the using-declarations bringing a function into `N`.
+    let mut by_root: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
+    for u in ast.decls.ids() {
+        if ast.decls.get(u).kind() != DeclKind::Using
+            || is_synthetic_or_invalid(ast, u)
+            || !ns_cache.under_from(ast, u)
+        {
+            continue;
+        }
+        let Some(ns) = member_namespace(ast, u) else { continue };
+        let brings_function = ast.using_named(u).any(|n| {
+            let k = ast.decls.get(n.target).kind();
+            k.is_function() || k == DeclKind::FunctionTemplate
+        });
+        if brings_function {
+            let uu = namespace_scope_unit(ast, keys, u);
+            by_root.entry(inline_root(ast, ns)).or_default().push(uu);
+        }
+    }
+    if by_root.is_empty() {
+        return;
+    }
+    let mut params: Option<HashMap<DeclId, DeclId>> = None;
+    let mut done: HashSet<(DeclId, DeclId)> = HashSet::new();
+    for c in ast.decls.ids() {
+        if !matches!(
+            ast.decls.get(c).kind(),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::Enum
+        ) || is_synthetic_or_invalid(ast, c)
+        {
+            continue;
+        }
+        let Some(m) = enclosing_namespace(ast, c) else { continue };
+        let Some(us) = by_root.get(&inline_root(ast, m)) else { continue };
+        // A closure type is no unit: the declaration owning its lambda is (WK1).
+        let Holder::Unit(h) = unit_holding(ast, keys, &mut params, c) else { continue };
+        if !ns_cache.under_from(ast, h) {
+            continue;
+        }
+        for &uu in us {
+            if uu != h && done.insert((uu, h)) {
+                tie_with_using(ast, sm, keys, file_cache, out, uu, h);
+            }
+        }
+    }
+}
+
+/// [`adl_using_ties`]: class or enumeration unit `h` and using-declaration unit `uu`
+/// keep one disposition. A keyed `uu` writes `h` at its spans (`by_class`); a keyless
+/// `uu` (its block is pinned) holds `h` at its spans; a keyless `h` (pinned) holds `uu`.
+fn tie_with_using(
+    ast: &Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    out: &mut FriendTies,
+    uu: DeclId,
+    h: DeclId,
+) {
+    match (unit_key_why(ast, sm, keys, file_cache, uu), unit_key_why(ast, sm, keys, file_cache, h))
+    {
+        (_, Err(None)) => {}
+        (Ok(uk), Ok(hk)) => {
+            out.by_class.entry(uk).or_default().insert(hk);
+        }
+        (Err(_), Ok(hk)) => out.tie(uu, hk),
+        (_, Err(Some(cause))) => {
+            out.label(ast, h, &cause);
+            tie_unit(ast, sm, keys, file_cache, out, h, uu);
         }
     }
 }

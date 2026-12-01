@@ -6331,7 +6331,8 @@ fn wp221_using_model(by_macro: bool) -> (String, &'static str) {
              template <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n\
              template <class E> constexpr E operator&(E a, E b) { return E(unsigned(a) & unsigned(b)); }\n\
              template <class E> constexpr bool any(E e) { return unsigned(e) != 0; }\n}\n\
-             #define ENABLE_BITMASK_OPERATORS() using detail::operator|; using detail::operator&; \\\n\
+             #define ENABLE_BITMASK_OPERATORS() using $(detail|~x.h:constexpr E operator|:legacy::detail)::operator|; \\\n\
+             \x20 using $(detail|~x.h:constexpr E operator&:legacy::detail)::operator&; \\\n\
              \x20 using $(detail::any|legacy::detail::any)\n\
              ENABLE_BITMASK_OPERATORS();\nenum class F : unsigned { x = 1, y = 2 };\nstruct K { int v; };\n";
     let x = if by_macro {
@@ -6339,7 +6340,8 @@ fn wp221_using_model(by_macro: bool) -> (String, &'static str) {
     } else {
         x.replace(
             "ENABLE_BITMASK_OPERATORS();",
-            "using detail::operator|; using detail::operator&; \
+            "using $(detail|~x.h:constexpr E operator|:legacy::detail)::operator|; \
+             using $(detail|~x.h:constexpr E operator&:legacy::detail)::operator&; \
              using $(detail::any|legacy::detail::any);",
         )
     };
@@ -6375,7 +6377,6 @@ fn render_wp221_macro_writes_using_declarations() {
 /// the compile check catches). Keyed units found by ADL through a using-declaration in an
 /// associated namespace are not tied to it. Kept as the finding's reproduction.
 #[test]
-#[ignore = "WP-221 finding: ADL through a using-declaration in an associated namespace is not kept (keyed units)"]
 fn render_wp221_adl_through_using_declaration_split() {
     for by_macro in [false, true] {
         let (x, use_) = wp221_using_model(by_macro);
@@ -6404,7 +6405,6 @@ fn render_wp221_llvm_bitmask_model() {
 /// becomes the built-in `|` on `unsigned`). WP-221 makes this TU extract (it refused
 /// `overlapping_members` before), so the finding now reaches LLVM.
 #[test]
-#[ignore = "WP-221 finding: ADL through a using-declaration in an associated namespace is not kept (keyed units)"]
 fn render_wp221_llvm_bitmask_stay_enum_adl_split() {
     wp221_llvm_bitmask("stay_fpclasstest", "stay legacy::FPClassTest\n");
 }
@@ -6458,30 +6458,30 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
          \x20 return A + 1;\n}}\n\
          namespace BitmaskEnumDetail {{\n\
          template <typename E> constexpr std::underlying_type_t<E> Mask() {{\n\
-         \x20 return NextPowerOf2(largest_bitmask_enum_bit<E>::value) - 1;\n}}\n\
+         \x20 return NextPowerOf2($(largest_bitmask_enum_bit|legacy::largest_bitmask_enum_bit)<E>::value) - 1;\n}}\n\
          template <typename E> constexpr std::underlying_type_t<E> Underlying(E Val) {{\n\
          \x20 return static_cast<std::underlying_type_t<E>>(Val);\n}}\n\
          constexpr unsigned bitWidth(uint64_t Value) {{\n\
          \x20 return Value ? 1 + bitWidth(Value >> 1) : 0;\n}}\n\
-         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>>\n\
          constexpr bool any(E Val) {{\n  return Val != static_cast<E>(0);\n}}\n\
-         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>>\n\
          constexpr E operator~(E Val) {{\n  return static_cast<E>(~Underlying(Val) & Mask<E>());\n}}\n\
-         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>>\n\
          constexpr E operator|(E LHS, E RHS) {{\n  return static_cast<E>(Underlying(LHS) | Underlying(RHS));\n}}\n\
-         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>>\n\
          constexpr E operator&(E LHS, E RHS) {{\n  return static_cast<E>(Underlying(LHS) & Underlying(RHS));\n}}\n\
-         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>>\n\
          constexpr E operator^(E LHS, E RHS) {{\n  return static_cast<E>(Underlying(LHS) ^ Underlying(RHS));\n}}\n\
-         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>>\n\
          E &operator|=(E &LHS, E RHS) {{\n  LHS = LHS | RHS;\n  return LHS;\n}}\n\
-         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>>\n\
          E &operator&=(E &LHS, E RHS) {{\n  LHS = LHS & RHS;\n  return LHS;\n}}\n\
-         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>>\n\
          E &operator^=(E &LHS, E RHS) {{\n  LHS = LHS ^ RHS;\n  return LHS;\n}}\n\
          }} // namespace BitmaskEnumDetail\n\n\
          LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE();\n\
-         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>>\n\
          constexpr unsigned BitWidth = BitmaskEnumDetail::bitWidth(\n\
          \x20   uint64_t{{static_cast<std::underlying_type_t<E>>(E::LLVM_BITMASK_LARGEST_ENUMERATOR)}});\n\
          }} // namespace llvm\n",
@@ -6694,6 +6694,193 @@ fn render_wp221_variants() {
         &["legacy::a", "legacy::T1", "legacy::K"],
         |pn, r| one_text(pn, r, "HEAD struct T1 { int v = 3; };", &["legacy::a", "legacy::T1"]),
     );
+}
+
+/// WP-221 fix round 1 (its review's finding 2, `zz_review221_q1_args`): a declaration
+/// spelled in a macro's arguments has the argument spelling as its member span (Kiln's
+/// `editable_file_range`), not the invocation; two such declarations of one invocation
+/// are one group at the union of their spellings, which holds neither `PAIR(` nor its
+/// `)`. One text, one disposition, and the images compile under every policy; a
+/// declaration ending past the invocation (`ID(...) { int u; };`) is the same.
+#[test]
+fn render_wp221_argument_spelled_spans() {
+    wp221_case(
+        "args_pair",
+        "#define PAIR(a, b) a b\nstruct J { int j; };\nPAIR(struct A { int v; };, struct B { int w; };)\nstruct K { int k; };\n",
+        "$(legacy::J){}.j == 0 && $(legacy::A){}.v == 0 && $(legacy::B){}.w == 0 && $(legacy::K){}.k == 0",
+        &["legacy::J", "legacy::A", "legacy::B", "legacy::K"],
+        |pn, r| {
+            one_text(
+                pn,
+                r,
+                "struct A { int v; };, struct B { int w; };",
+                &["legacy::A", "legacy::B"],
+            );
+            if pn == "stay_legacy_A" {
+                assert!(!stays_either(r, "legacy::K"), "{pn}: K over-stays\n{}", r.summary());
+            }
+        },
+    );
+    wp221_case(
+        "args_id",
+        "#define ID(x) x\nstruct J { int j; };\nID(struct A { int v; }; struct C) { int u; };\nstruct K { int k; };\n",
+        "$(legacy::J){}.j == 0 && $(legacy::A){}.v == 0 && $(legacy::C){}.u == 0 && $(legacy::K){}.k == 0",
+        &["legacy::J", "legacy::A", "legacy::C", "legacy::K"],
+        |pn, r| {
+            let s = r.summary();
+            assert_eq!(stays_either(r, "legacy::A"), stays_either(r, "legacy::C"), "{pn}:\n{s}");
+        },
+    );
+}
+
+/// WP-221 fix round 1 (its review's finding 3; pre-existing, its own package): a macro
+/// writes a using-directive naming a sibling namespace and a class. The directive's
+/// keyless row shares the class's span and takes its disposition without its own
+/// dependency on `inner`: under `stay legacy::A` it stays in `legacy` while `inner`
+/// moves, and the post image does not compile (`no namespace named 'inner'`). The same
+/// text with no macro, or naming `::ext`, is right. The assertion is the correct outcome:
+/// the extract refuses, or every image compiles.
+#[test]
+#[ignore = "pre-existing WA: keyless row in a macro span, own package"]
+fn render_wp221_macro_written_using_directive_keeps_its_namespace() {
+    let x = "namespace inner { struct I { int i; }; }\nstruct J { int j; };\n\
+             #define M(n) using namespace inner; struct n { int v; }\nM(A);\nstruct K { int k; };\n";
+    let xh = format!("namespace legacy {{\n{x}}}\n");
+    let use_ = "$(legacy::J){}.j == 0 && $(legacy::A){}.v == 0 && $(legacy::K){}.k == 0 \
+                && $(legacy::inner::I){}.i == 0";
+    let m = format!("#include \"x.h\"\nint main() {{ return {use_} ? 0 : 1; }}\n");
+    if let Err(e) =
+        Fixture::try_build("wp221_udir_probe", &[("x.h", &xh), ("m.cpp", &m)], &one("m.cpp"))
+    {
+        assert!(e.starts_with("unit_unknown"), "{e}");
+        return;
+    }
+    wp221_case(
+        "udir_inner",
+        x,
+        use_,
+        &["legacy::J", "legacy::A", "legacy::K", "legacy::inner::I"],
+        |_, _| {},
+    );
+}
+
+/// One F1 case (WP-221 fix round 1): `x.h` (its text written whole) observed by `m.cpp`,
+/// folded under each `(name, policy)`; the images compile, link and exit 0, so an
+/// argument-dependent lookup that binds otherwise after the move (a silent change) fails
+/// too. `check` sees each result.
+fn f1_case(tag: &str, x: &str, m: &str, pols: &[(&str, &str)], check: impl Fn(&str, &Done)) {
+    for &(pn, pol) in pols {
+        let t = format!("wp221_f1_{tag}_{pn}");
+        let r = run(&t, &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), pol);
+        link_run(&t, &r, &["m.cpp"]);
+        check(pn, &r);
+    }
+}
+
+/// Asserts that the member span of `needle` in `x.h` holds `name`'s key: the
+/// using-declaration there keeps `name`'s disposition (the F1 tie).
+fn using_tied(pn: &str, r: &Done, needle: &str, name: &str) {
+    let (lo, _) = range_of(r, "x.h", needle);
+    let spans = spans_of(r, "x.h");
+    let k = key_either(r, name);
+    assert!(
+        spans.iter().any(|(&(a, b), keys)| a <= lo && lo < b && keys.contains(&k)),
+        "{pn}: `{needle}` is not tied to {name}: {spans:?}\n{}",
+        r.summary()
+    );
+}
+
+/// WP-221 fix round 1, F1 (its review's Q4, the pitfalls row N60): ADL on a staying
+/// enumeration `F` finds `detail::operator|` through the using-declaration beside it in
+/// `legacy`. Before the tie, `stay legacy::F` moved the using-declaration to `acme`; the
+/// post image still compiled and `pick(fx | fy)` chose `pick(unsigned)` (exit 1). Now the
+/// using-declaration holds every class and enumeration of `legacy` at its span, so it
+/// stays with `F` (and pins `K`, coarse on purpose).
+#[test]
+fn render_wp221_f1_adl_using_silent() {
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+             using $(detail|~x.h:constexpr E operator|:legacy::detail)::operator|;\n\
+             enum F : unsigned { fx = 1, fy = 2 };\nstruct K { int v; };\n}\n";
+    let m = "#include \"x.h\"\nint pick($(legacy::F) f) { return 0; }\nint pick(unsigned) { return 1; }\n\
+             int main() { return pick($(legacy::fx|~x.h:fx =:legacy::fx) | $(legacy::fy|~x.h:fy =:legacy::fy)) + $(legacy::K){}.v; }\n";
+    let pols = [("none", ""), ("stay_F", "stay legacy::F\n"), ("stay_K", "stay legacy::K\n")];
+    f1_case("silent", x, m, &pols, |pn, r| {
+        using_tied(pn, r, "using detail::operator|;", "legacy::F");
+        using_tied(pn, r, "using detail::operator|;", "legacy::K");
+        if pn == "none" {
+            assert!(!stays_either(r, "legacy::F"), "{pn}:\n{}", r.summary());
+        } else {
+            assert!(stays_either(r, "legacy::F"), "{pn}:\n{}", r.summary());
+        }
+    });
+}
+
+/// WP-221 fix round 1, F1 variants. Each fails (does not compile, or exits 1) without
+/// the tie under its `stay`:
+/// - an operator template on a class (`P{1} == P{2}`), not an enumeration;
+/// - a function found by ADL, not an operator (`tag(g1)`; the observer's global
+///   `tag(unsigned)` takes it otherwise);
+/// - a using-declaration of a function from a namespace outside `legacy`
+///   (`using ::ext::describe;`; the observer's `describe(...)` takes it otherwise);
+/// - in an inline namespace of `legacy` (`legacy::v1`, whose classes bring `legacy`).
+#[test]
+fn render_wp221_f1_adl_using_variants() {
+    fn pols(v: &[(String, String)]) -> Vec<(&str, &str)> {
+        v.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect()
+    }
+    let both = |n: &str| -> [(String, String); 3] {
+        [
+            ("none".to_owned(), String::new()),
+            (format!("stay_{n}"), format!("stay legacy::{n}\n")),
+            ("stay_K".to_owned(), "stay legacy::K\n".to_owned()),
+        ]
+    };
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class T> bool operator==(const T &, const T &) { return true; }\n}\n\
+             using $(detail|~x.h:bool operator==:legacy::detail)::operator==;\n\
+             struct P { int v; };\nstruct K { int k; };\n}\n";
+    let m = "#include \"x.h\"\nint main() { return $(legacy::P){1} == $(legacy::P){2} ? $(legacy::K){}.k : 1; }\n";
+    f1_case("op_class", x, m, &pols(&both("P")), |pn, r| {
+        using_tied(pn, r, "using detail::operator==;", "legacy::P");
+    });
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> int tag(E) { return 0; }\n}\n\
+             using $(detail|~x.h:int tag(E):legacy::detail)::tag;\n\
+             enum G { g1 = 1 };\nstruct K { int k; };\n}\n";
+    let m = "#include \"x.h\"\nint tag(unsigned) { return 1; }\n\
+             int main() { return tag($(legacy::g1|~x.h:g1 =:legacy::g1)) + $(legacy::K){}.k; }\n";
+    f1_case("function", x, m, &pols(&both("G")), |pn, r| {
+        using_tied(pn, r, "using detail::tag;", "legacy::G");
+    });
+    let x = "namespace ext {\ntemplate <class T> int describe(const T &) { return 0; }\n}\n\
+             namespace legacy {\nusing ::ext::describe;\nstruct S { int v; };\nstruct K { int k; };\n}\n";
+    let m = "#include \"x.h\"\nint describe(...) { return 1; }\n\
+             int main() { return describe($(legacy::S){}) + $(legacy::K){}.k; }\n";
+    f1_case("outside", x, m, &pols(&both("S")), |pn, r| {
+        using_tied(pn, r, "using ::ext::describe;", "legacy::S");
+    });
+    let x = "namespace ext {\ntemplate <class T> int describe(const T &) { return 0; }\n}\n\
+             namespace legacy {\nusing ::ext::describe;\ninline namespace v1 { struct S { int v; }; }\nstruct K { int k; };\n}\n";
+    let m = "#include \"x.h\"\nint describe(...) { return 1; }\n\
+             int main() { return describe($(legacy::v1::S|legacy::S){}) + $(legacy::K){}.k; }\n";
+    let v =
+        [("none".to_owned(), String::new()), ("stay_S".to_owned(), "stay legacy::S\n".to_owned())];
+    f1_case("inline", x, m, &pols(&v), |pn, r| {
+        using_tied(pn, r, "using ::ext::describe;", "legacy::S");
+    });
+}
+
+/// WP-221 fix round 1, F1 control: a using-declaration of a type or a variable brings no
+/// function ADL could find, so it ties nothing. Under `stay legacy::A`, `K` moves.
+#[test]
+fn render_wp221_f1_using_of_a_type_ties_nothing() {
+    let x = "namespace ext {\nstruct T { int t; };\ninline int ev = 0;\n}\n\
+             namespace legacy {\nusing ::ext::T;\nusing ::ext::ev;\nstruct A { int v; };\nstruct K { int k; };\n}\n";
+    let m = "#include \"x.h\"\nint main() { return $(legacy::A){}.v + $(legacy::K){}.k + ext::T{}.t + ext::ev; }\n";
+    let pols = [("none", ""), ("stay_A", "stay legacy::A\n")];
+    f1_case("type_control", x, m, &pols, |pn, r| {
+        let s = r.summary();
+        assert!(!stays_either(r, "legacy::K"), "{pn}: K over-stays\n{s}");
+        assert_eq!(stays_either(r, "legacy::A"), pn == "stay_A", "{pn}:\n{s}");
+    });
 }
 
 /// The text of Kiln request KM1's shape: an explicit specialisation declared in one
