@@ -12,14 +12,15 @@ use slip_model::migrate::{
     BASIS_PART_FORMAT, BarrierKind, BasisFilePartRef, BasisLookup, BasisPartLoader, BasisRoot,
     BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DeclaredOnlyMember,
     DefinedFact, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT, FACT_KIND_DEFINED,
-    FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES,
-    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart, LocalResident,
-    MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OwnershipEntry,
-    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
-    ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit,
-    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
-    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
-    local_unit_key, normalise_signature,
+    FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
+    FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart,
+    HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit,
+    MembersFact, MigrateRule, NamespaceOpening, OwnershipEntry, OwnershipFact, PinsPart, Policy,
+    PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink, ResidentsPart, RouteKind, StayEntry,
+    StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UsedDeclaredOnlyFact,
+    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
+    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
+    normalise_signature,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -248,8 +249,37 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             name: "acme::helper()".to_owned(),
         }],
     };
-    // Future fact kind 7 (e.g. from M4-F3 / M4-F5) MUST be admitted without bumping FACT_BLOB_FORMAT.
-    let future = FactRow { kind: 7, payload: b"future-fact-payload".to_vec() };
+    let mut holds_rows = vec![
+        HoldRow {
+            class: HoldClass::HOp,
+            site: 120,
+            holder: None,
+            routes: vec![HoldRoute {
+                found: UnitRef::Keyed(d(2)),
+                kind: RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(d(1)), UnitRef::Fixed] },
+            }],
+        },
+        HoldRow {
+            class: HoldClass::HDep,
+            site: 240,
+            holder: Some(UnitRef::Keyed(d(3))),
+            routes: vec![
+                HoldRoute {
+                    found: UnitRef::Pinned,
+                    kind: RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(d(1))] },
+                },
+                HoldRoute { found: UnitRef::Keyed(d(2)), kind: RouteKind::OrdNs },
+                HoldRoute {
+                    found: UnitRef::Keyed(d(2)),
+                    kind: RouteKind::OrdUdir { directive: UnitRef::Fixed },
+                },
+            ],
+        },
+    ];
+    holds_rows.sort_by(|a, b| (&a.routes, &a.holder).cmp(&(&b.routes, &b.holder)));
+    let holds = LookupHoldsFact { rows: holds_rows };
+    // Future fact kind 8 (e.g. from M4-F3 / M4-F5) MUST be admitted without bumping FACT_BLOB_FORMAT.
+    let future = FactRow { kind: 8, payload: b"future-fact-payload".to_vec() };
 
     let blob = FactBlob::new(
         b"/src/a.h".to_vec(),
@@ -260,6 +290,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             pri.into_row(),
             ex.into_row(),
             used.into_row(),
+            holds.into_row(),
             future.clone(),
         ],
     );
@@ -277,7 +308,11 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
         UsedDeclaredOnlyFact::from_bytes(back.row(FACT_KIND_USED_DECLARED_ONLY).unwrap()).unwrap(),
         used
     );
-    assert_eq!(back.row(7), Some(future.payload.as_slice()));
+    assert_eq!(
+        LookupHoldsFact::from_bytes(back.row(FACT_KIND_LOOKUP_HOLDS).unwrap()).unwrap(),
+        holds
+    );
+    assert_eq!(back.row(8), Some(future.payload.as_slice()));
 }
 
 #[allow(clippy::too_many_lines, reason = "one guard per reader rule, listed together")]
@@ -285,12 +320,12 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
 fn fact_blob_and_payload_reader_guards() {
     // Unsupported format version.
     let mut e = Encoder::new();
-    e.uv(2).bytes(b"/src/a.h").count(1).uv(7).bytes(b"x");
+    e.uv(2).bytes(b"/src/a.h").count(1).uv(8).bytes(b"x");
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::UnsupportedVersion);
 
     // Relative path rejected.
     let mut e = Encoder::new();
-    e.uv(1).bytes(b"rel/a.h").count(1).uv(7).bytes(b"x");
+    e.uv(1).bytes(b"rel/a.h").count(1).uv(8).bytes(b"x");
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
     // Empty rows rejected.
@@ -305,7 +340,7 @@ fn fact_blob_and_payload_reader_guards() {
 
     // Non-ascending rows rejected.
     let mut e = Encoder::new();
-    e.uv(1).bytes(b"/src/a.h").count(2).uv(8).bytes(b"a").uv(7).bytes(b"b");
+    e.uv(1).bytes(b"/src/a.h").count(2).uv(9).bytes(b"a").uv(8).bytes(b"b");
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
     // OwnershipFact: empty, unsorted, invalid bool, empty name, overlapping entities & local.
@@ -931,4 +966,265 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
             "missing consulted key {expected}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Fact kind 7 (`lookup_holds`, WP-226): round-trip and reader guards
+
+#[allow(clippy::too_many_lines, reason = "covers every HoldClass, UnitRef, RouteKind and guard")]
+#[test]
+fn lookup_holds_round_trip_and_reader_guards() {
+    // All 6 HoldClass codes and names round-trip; unlisted codes return None.
+    for (code, cls, name) in [
+        (1, HoldClass::HOp, "h_op"),
+        (2, HoldClass::HImp, "h_imp"),
+        (3, HoldClass::HDep, "h_dep"),
+        (4, HoldClass::HRo, "h_ro"),
+        (5, HoldClass::HEnt, "h_ent"),
+        (6, HoldClass::HNamed, "h_named"),
+    ] {
+        assert_eq!(cls.code(), code);
+        assert_eq!(HoldClass::from_code(code), Some(cls));
+        assert_eq!(cls.name(), name);
+    }
+    assert_eq!(HoldClass::from_code(0), None);
+    assert_eq!(HoldClass::from_code(7), None);
+
+    // Round-trip every HoldClass, UnitRef (Keyed, Pinned, Fixed), and RouteKind
+    // (AdlNs single/multi, OrdNs, OrdUdir, mixed ADL+ordinary).
+    let mut rows = vec![
+        HoldRow {
+            class: HoldClass::HOp,
+            site: 10,
+            holder: None,
+            routes: vec![HoldRoute {
+                found: UnitRef::Keyed(d(1)),
+                kind: RouteKind::AdlNs {
+                    bringers: vec![UnitRef::Keyed(d(2)), UnitRef::Keyed(d(3))],
+                },
+            }],
+        },
+        HoldRow {
+            class: HoldClass::HImp,
+            site: 20,
+            holder: None,
+            routes: vec![HoldRoute {
+                found: UnitRef::Pinned,
+                kind: RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(d(4)), UnitRef::Fixed] },
+            }],
+        },
+        HoldRow {
+            class: HoldClass::HDep,
+            site: 30,
+            holder: Some(UnitRef::Keyed(d(5))),
+            routes: vec![
+                HoldRoute {
+                    found: UnitRef::Keyed(d(1)),
+                    kind: RouteKind::AdlNs { bringers: vec![UnitRef::Pinned] },
+                },
+                HoldRoute { found: UnitRef::Keyed(d(1)), kind: RouteKind::OrdNs },
+            ],
+        },
+        HoldRow {
+            class: HoldClass::HRo,
+            site: 40,
+            holder: Some(UnitRef::Fixed),
+            routes: vec![HoldRoute { found: UnitRef::Keyed(d(6)), kind: RouteKind::OrdNs }],
+        },
+        HoldRow {
+            class: HoldClass::HEnt,
+            site: 50,
+            holder: Some(UnitRef::Keyed(d(7))),
+            routes: vec![HoldRoute {
+                found: UnitRef::Pinned,
+                kind: RouteKind::OrdUdir { directive: UnitRef::Keyed(d(8)) },
+            }],
+        },
+        HoldRow {
+            class: HoldClass::HNamed,
+            site: 60,
+            holder: None,
+            routes: vec![HoldRoute {
+                found: UnitRef::Fixed,
+                kind: RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(d(9))] },
+            }],
+        },
+    ];
+    rows.sort_by(|a, b| (&a.routes, &a.holder).cmp(&(&b.routes, &b.holder)));
+    let fact = LookupHoldsFact { rows };
+    fact.validate().unwrap();
+    let bytes = fact.to_bytes();
+    let back = LookupHoldsFact::from_bytes(&bytes).unwrap();
+    assert_eq!(back, fact);
+    assert_eq!(back.to_bytes(), bytes);
+
+    // HoldRoute orders ADL routes before OrdNs before OrdUdir regardless of `found`.
+    let r_adl = HoldRoute {
+        found: UnitRef::Fixed,
+        kind: RouteKind::AdlNs { bringers: vec![UnitRef::Fixed] },
+    };
+    let r_ord = HoldRoute { found: UnitRef::Keyed(d(1)), kind: RouteKind::OrdNs };
+    let r_udir = HoldRoute {
+        found: UnitRef::Keyed(d(1)),
+        kind: RouteKind::OrdUdir { directive: UnitRef::Keyed(d(1)) },
+    };
+    assert!(r_adl < r_ord && r_ord < r_udir);
+
+    // Reader guard 1: empty LookupHoldsFact rejected.
+    let mut e = Encoder::new();
+    e.count(0);
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    assert!(LookupHoldsFact { rows: Vec::new() }.validate().is_err());
+
+    // Reader guard 2: unlisted HoldClass (0, 7) rejected.
+    for bad_cls in [0u64, 7] {
+        let mut e = Encoder::new();
+        e.count(1).uv(bad_cls).uv(10).u8(0).count(1).uv(2).uv(1).count(1).uv(3);
+        assert_eq!(
+            LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind,
+            ErrorKind::Malformed
+        );
+    }
+
+    // Reader guard 3: invalid holder boolean byte (2) rejected.
+    let mut e = Encoder::new();
+    e.count(1).uv(1).uv(10).u8(2).count(1).uv(2).uv(1).count(1).uv(3);
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Reader guard 4: empty routes rejected.
+    let mut e = Encoder::new();
+    e.count(1).uv(1).uv(10).u8(0).count(0);
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    assert!(
+        LookupHoldsFact {
+            rows: vec![HoldRow {
+                class: HoldClass::HOp,
+                site: 0,
+                holder: None,
+                routes: Vec::new(),
+            }],
+        }
+        .validate()
+        .is_err()
+    );
+
+    // Reader guard 5: unlisted UnitRef tag (0, 4) rejected.
+    for bad_unit in [0u64, 4] {
+        let mut e = Encoder::new();
+        e.count(1).uv(1).uv(10).u8(0).count(1).uv(bad_unit).uv(1).count(1).uv(3);
+        assert_eq!(
+            LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind,
+            ErrorKind::Malformed
+        );
+    }
+
+    // Reader guard 6: unlisted RouteKind tag (0, 4) rejected.
+    for bad_kind in [0u64, 4] {
+        let mut e = Encoder::new();
+        e.count(1).uv(1).uv(10).u8(0).count(1).uv(2).uv(bad_kind);
+        assert_eq!(
+            LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind,
+            ErrorKind::Malformed
+        );
+    }
+
+    // Reader guard 7: AdlNs with empty bringers rejected.
+    let mut e = Encoder::new();
+    e.count(1).uv(1).uv(10).u8(0).count(1).uv(2).uv(1).count(0);
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    assert!(
+        HoldRow {
+            class: HoldClass::HOp,
+            site: 0,
+            holder: None,
+            routes: vec![HoldRoute {
+                found: UnitRef::Pinned,
+                kind: RouteKind::AdlNs { bringers: Vec::new() },
+            }],
+        }
+        .validate()
+        .is_err()
+    );
+
+    // Reader guard 8: AdlNs with unsorted or duplicate bringers rejected.
+    for (b1, b2) in [(d(2), d(1)), (d(2), d(2))] {
+        let mut e = Encoder::new();
+        e.count(1)
+            .uv(1)
+            .uv(10)
+            .u8(0)
+            .count(1)
+            .uv(2)
+            .uv(1)
+            .count(2)
+            .uv(1)
+            .digest(&b1)
+            .uv(1)
+            .digest(&b2);
+        assert_eq!(
+            LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind,
+            ErrorKind::Malformed
+        );
+    }
+
+    // Reader guard 9: unsorted or duplicate routes (including OrdNs before AdlNs) rejected.
+    let mut e = Encoder::new();
+    // OrdNs followed by AdlNs (out of ADL-first order):
+    e.count(1).uv(1).uv(10).u8(1).uv(3).count(2).uv(2).uv(2).uv(2).uv(1).count(1).uv(3);
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Reader guard 10: ordinary route with holder = None rejected.
+    let mut e = Encoder::new();
+    e.count(1).uv(1).uv(10).u8(0).count(1).uv(2).uv(2);
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    // OrdUdir with holder = None rejected too.
+    let mut e = Encoder::new();
+    e.count(1).uv(1).uv(10).u8(0).count(1).uv(2).uv(3).uv(3);
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Reader guard 11: ADL-only row with holder = Some(...) rejected.
+    let mut e = Encoder::new();
+    e.count(1).uv(1).uv(10).u8(1).uv(3).count(1).uv(2).uv(1).count(1).uv(3);
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    assert!(
+        HoldRow {
+            class: HoldClass::HOp,
+            site: 0,
+            holder: Some(UnitRef::Fixed),
+            routes: vec![HoldRoute {
+                found: UnitRef::Pinned,
+                kind: RouteKind::AdlNs { bringers: vec![UnitRef::Fixed] },
+            }],
+        }
+        .validate()
+        .is_err()
+    );
+
+    // Reader guard 12: duplicate (routes, holder) even with distinct class/site rejected.
+    let mut e = Encoder::new();
+    e.count(2)
+        .uv(1)
+        .uv(10)
+        .u8(0)
+        .count(1)
+        .uv(2)
+        .uv(1)
+        .count(1)
+        .uv(3)
+        .uv(2)
+        .uv(99)
+        .u8(0)
+        .count(1)
+        .uv(2)
+        .uv(1)
+        .count(1)
+        .uv(3);
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Reader guard 13: FactBlob::from_bytes rejects malformed kind 7 payload.
+    let mut bad_payload = Encoder::new();
+    bad_payload.count(0);
+    let mut e = Encoder::new();
+    e.uv(1).bytes(b"/src/a.h").count(1).uv(FACT_KIND_LOOKUP_HOLDS).bytes(bad_payload.as_bytes());
+    assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 }

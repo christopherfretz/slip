@@ -61,14 +61,14 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
 | 5 | `rows` are strictly ascending by `kind` | `Malformed` |
-| 6 | For built-in kinds `1..=6`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
-| 7 | For unknown kinds `kind >= 7`, `row.payload` is accepted verbatim | — |
+| 6 | For built-in kinds `1..=7`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 7 | For unknown kinds `kind >= 8`, `row.payload` is accepted verbatim | — |
 
 Rule 7 guarantees forward extensibility: later packages (M4-F3, M4-F5, …) add
-new fact kinds (`kind >= 7`) in the same shard section and the same `FactBlob`
+new fact kinds (`kind >= 8`) in the same shard section and the same `FactBlob`
 format (`format = 1`) with no version change to existing blobs.
 
-### 2.2 Built-in fact kinds (`1..=6`)
+### 2.2 Built-in fact kinds (`1..=7`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -720,6 +720,54 @@ declaration), per translation unit (WP-217; fix round 1):
 
 Both counts are in `ObserverFacts`, for a census.
 
+#### Kind 7 — `lookup_holds` (`FACT_KIND_LOOKUP_HOLDS`, WP-226, F1-ADL §3.2)
+
+Records σ-free lookup-retention constraints for calls that cannot be respelled
+(operators, user-defined literal suffixes, `co_await`, implicit lookups,
+per-specialisation and dependent calls, read-only or macro-body calls, keyless
+or hidden-friend targets, and named ADL-only calls). Each row is a
+**disjunction** over the routes by which lookup found the selected function:
+after the split, at least one route must remain alive under `σ`.
+
+```
+LookupHoldsFact := rows: list<HoldRow>     non-empty; strictly ascending by (routes, holder)
+
+HoldRow         := class:  HoldClass       uv, 1..=6
+                   site:   uv              file byte offset of the token or construct (reports only)
+                   holder: opt<UnitRef>    u8 (0 = absent, 1 = present) + UnitRef iff 1;
+                                           present iff at least one route is `ord_ns` or `ord_udir`
+                   routes: list<HoldRoute> non-empty; strictly ascending by (kind, found)
+
+HoldRoute       := found: UnitRef          unit of the declaration lookup found (shadow if any)
+                   kind:  RouteKind
+
+RouteKind       := adl_ns   = 1, bringers: list<UnitRef>   non-empty; strictly ascending
+                 | ord_ns   = 2
+                 | ord_udir = 3, directive: UnitRef
+
+UnitRef         := keyed    = 1, key: digest               raw KeyId (program-wide) or local_unit_key (TU-local)
+                 | pinned   = 2                            keyless unit under `from` (always stays: σ = S)
+                 | fixed    = 3                            declaration outside `from` (never moves: σ = S)
+
+HoldClass       := h_op     = 1 | h_imp   = 2 | h_dep   = 3
+                 | h_ro     = 4 | h_ent   = 5 | h_named = 6
+```
+
+Invariants checked by `LookupHoldsFact::from_bytes` and `LookupHoldsFact::validate`:
+
+- `rows` is non-empty and strictly ascending by `(routes, holder)` (enforcing
+  per-blob deduplication by `(routes, holder)`).
+- Every `HoldRow` has a non-empty `routes` list strictly ascending by
+  `(kind, found)` (so `adl_ns` routes precede `ord_ns` and `ord_udir` routes).
+- Every `adl_ns` route has a non-empty, strictly ascending `bringers` list.
+- `holder` is present (`Some`) iff at least one route in `routes` is `ord_ns`
+  or `ord_udir`; an ADL-only row carries `holder = None`.
+- Wire tags outside the listed values (`HoldClass` `1..=6`, `UnitRef` `1..=3`,
+  `RouteKind` `1..=3`, `holder` flag `0..=1`) fail decoding with `Malformed`.
+
+*Version rule (WP-226).* Kind 7 is added under `FACT_BLOB_FORMAT = 1` via
+§2.1 rule 7 with no format version bump.
+
 ## 3. Shard section 40 (`facts`)
 
 Section id **40** (`facts`) of a `SHRD` container (`spec/model.md` §8) carries
@@ -832,6 +880,34 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      writer (§2.2, kind 3; fix round 8), are linked the same way. A key that already stays
      for any reason gets no `S7Primary` from a neighbour (so a specialisation
      held by S2 that pulls its primary in is `[S2DeclaredOnly]`).
+   - **S4 (`S4Adl`, WP-226, F1-ADL §3.3)**: implemented as a [`FoldRule`]
+     registered by default in `FoldOptions::new`, reading fact kind 7
+     (`lookup_holds`). Under the current stay set `σ` (`Keyed(k)` stays iff
+     `k ∈ stay_set`, otherwise moves; `Pinned` and `Fixed` always stay, `σ = S`),
+     a route is *alive* iff:
+     - `adl_ns(B)`: `σ(found) ∈ σ(B)` (the found declaration stays on the side
+       of at least one bringer — a disjunction, not an iff);
+     - `ord_ns`: `σ(found) = σ(holder)`;
+     - `ord_udir(D)`: `σ(found) = σ(D) = σ(holder)` (sufficient; U1 pairing is
+       not credited).
+
+     A row with no live route is violated. Each route's smallest repair (set of
+     moving keyed units to add to the stay set) is:
+     - `adl_ns`: if `found` moves and all of `B` stay, `{found}`; if `found`
+       stays and all of `B` move, `{min(B)}` (least key);
+     - `ord_ns`: `{mover}` (the moving end of `{found, holder}`);
+     - `ord_udir(D)`: every mover among `{found, D, holder}`.
+
+     For each violated row, choose the repair with the **fewest units**,
+     breaking ties by **route order (ADL first: `adl_ns` < `ord_ns` < `ord_udir`)**,
+     then by **least key** (lexicographically ascending sorted repair key list).
+     Add every chosen unit with `StayReason::S4Adl` and iterate with S7 to a
+     fixed point. The stay set only grows and adding stays can always repair a
+     valid row, so `S4Adl` terminates with no refusal. After convergence, the
+     fold report (`FoldOutput::notes`) lists each `S4Adl` stayer in ascending
+     key order with one canonical witnessing site (`s4_adl: \`<name>\` (<key>)
+     stays via <class> at <file>@<site>`, or without `<name>` if not in
+     `ownership`).
    - **Pluggable `FoldRule::step_stay`**: each registered rule inspects the
      current stay set and returns `(key, reason)` pairs to add.
    Stop when a full iteration adds no `(key, reason)` pair.
@@ -851,6 +927,13 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    spelling with its text; units on both sides fail the fold closed
    (`FriendFirstDeclaration`, the member as `dependent`). Such an entity needs
    no `MemberUnit` of its own when all its units have one.
+8. **Lookup-hold guard (`adl_hold`, WP-226, F1-ADL §3.3)**: after the fixed
+   point (and step 7), every ingested `lookup_holds` row (fact kind 7) must
+   have at least one live route under the final stay set; otherwise the fold
+   fails closed with `FoldError::AdlHold` (`fold: adl_hold: lookup hold (<class>)
+   at <file>@<site> has no live route after the stay-set fixed point`),
+   mirroring the tie guard. Unreachable when `S4Adl` runs; the fail-closed
+   guard of a fold that would not hold it.
 
 The `kept` (program-wide) and `local_kept` (TU-local `(raw_key, file)`) lists
 in `StaySetPart` are the stay set minus every entity that is a dependency
@@ -1021,8 +1104,10 @@ Later packages plug new fact kinds and fold rules into the engine via
 pub trait FoldRule {
     fn name(&self) -> &'static str;
     fn fact_kinds(&self) -> &[u64];
+    fn reset(&mut self) {}
     fn ingest(&mut self, file: &[u8], kind: u64, payload: &[u8], multiplicity: u64) -> Result<(), String>;
     fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String>;
+    fn report_notes(&mut self, _ctx: &FoldContext<'_>) -> Vec<String> { Vec::new() }
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> { Ok(Vec::new()) }
     fn finish_root(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> { Ok(Vec::new()) }
 }
@@ -1196,13 +1281,15 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 ## Tests
 
 - `crates/slip_model/tests/migrate.rs` — reader guards and round trips for
-  `FactBlob`, all five built-in fact kinds, unknown future fact kinds, shard
-  sections 40 (`facts`) and 41 (`consulted`), `BasisRoot` (`BASI`), all four
-  basis parts, `Policy::parse`, `BasisLookup`, and unlisted section ids `35..=39`.
+  `FactBlob`, all seven built-in fact kinds (including kind 7 `lookup_holds`),
+  unknown future fact kinds (`>= 8`), shard sections 40 (`facts`) and 41
+  (`consulted`), `BasisRoot` (`BASI`), all four basis parts, `Policy::parse`,
+  `BasisLookup`, and unlisted section ids `35..=39`.
 - `crates/slip_reduce/tests/fold.rs` — fold engine unit tests, fixed-point S7
-  chains, pluggable `FoldRule` extensibility, `basis_stale` checks,
-  consulted-entry negative-lookup remapping, and the 2,400-shard / 3,000-blob
-  cost-guide benchmark plus lazy per-file part loading verification.
+  chains, `S4Adl` and `adl_hold` post-fixpoint guard tests (`adl_hold_*`),
+  pluggable `FoldRule` extensibility, `basis_stale` checks, consulted-entry
+  negative-lookup remapping, and the 2,400-shard / 3,000-blob cost-guide
+  benchmark plus lazy per-file part loading verification.
 - `crates/slip_refactor/tests/relocate_fold.rs` — end-to-end multi-observer C++
   parsing, raw fact extraction, blob deduplication (`facts-blob-written-once`)
   and fold tests covering every named test of WP-175.
@@ -1212,6 +1299,6 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 - When WP-150 stage 3's ownership join lands on `main`, `ownership` folding in
   `slip_reduce::fold` can consume the shared join helper directly without
   changing `FactBlob` or shard section 40.
-- S4 (ADL preservation) and S5 (destination collision detection) will plug into
-  `FoldRule` and add fact kinds `>= 6` in later M4 packages without altering
+- S5 (destination collision detection) and later extensions will plug into
+  `FoldRule` and add fact kinds `>= 8` in later M4 packages without altering
   the formats specified here.

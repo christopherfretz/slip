@@ -16,14 +16,14 @@ use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition,
     BlockRefusal, BlockRefusalKind, Consulted, DefinedFact, ExistingEntry, ExistingFact,
-    FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart,
-    LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, OwnershipFact, PinsPart,
-    Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart, StayEntry, StayReason,
-    StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
-    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
-    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
-    parse_namespace_path,
+    FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
+    FileBasisPart, HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier,
+    MemberUnit, MembersFact, MigrateRule, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
+    PrimariesFact, ResidentsPart, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun,
+    UnitRef, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key,
+    consult_pin_key, consult_resident_key, consult_resident_local_key, consult_root_ext_key,
+    consult_stay_key, local_unit_key, normalise_signature, parse_namespace_path,
 };
 use slip_model::{Phase, Shard, Status};
 
@@ -115,6 +115,9 @@ pub trait FoldRule {
     /// Fact kind IDs (`FactRow::kind`) this rule reads from each distinct blob.
     fn fact_kinds(&self) -> &[u64];
 
+    /// Resets any per-fold state before a new [`fold`] run begins.
+    fn reset(&mut self) {}
+
     /// Ingests one row of a declared fact kind from `file`.
     ///
     /// Called once per distinct `FactBlob` (in ascending content-digest order)
@@ -132,6 +135,12 @@ pub trait FoldRule {
     /// Returns `(entity_key, reason)` pairs to insert into the stay set. The
     /// engine repeats until a full round adds nothing.
     fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String>;
+
+    /// Optional report lines emitted into [`FoldOutput::notes`] once the stay set
+    /// has converged.
+    fn report_notes(&mut self, _ctx: &FoldContext<'_>) -> Vec<String> {
+        Vec::new()
+    }
 
     /// Optional per-file basis extension rows emitted into `FileBasisPart::extensions`
     /// once the stay set has converged.
@@ -181,13 +190,13 @@ impl fmt::Debug for FoldOptions {
 }
 
 impl FoldOptions {
-    /// Creates options with no policy, no pins and no extra rules.
+    /// Creates options with no policy, no pins and the default built-in rules ([`S4Adl`]).
     pub fn new(rule: MigrateRule) -> Self {
         FoldOptions {
             rule,
             policy: Policy::empty(),
             pins: Vec::new(),
-            rules: Vec::new(),
+            rules: vec![Box::new(S4Adl::new())],
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
         }
     }
@@ -240,6 +249,10 @@ pub enum FoldError {
     /// (`friend_first_declaration`, `spec/migrate.md` §4.3). Unreachable by S7's iff; the
     /// fail-closed guard of a fold that would not hold it.
     FriendFirstDeclaration { dependent: Digest, primary: Digest },
+    /// After the fixed point, a `lookup_holds` row (fact kind 7) has no live route
+    /// (`adl_hold`, `spec/migrate.md` §4.3, F1-ADL §3.3). Unreachable when [`S4Adl`]
+    /// runs; the fail-closed guard of a fold that would not hold it.
+    AdlHold { file: Vec<u8>, site: u64, class: HoldClass },
 }
 
 impl fmt::Display for FoldError {
@@ -305,6 +318,12 @@ impl fmt::Display for FoldError {
                 f,
                 "fold: friend_first_declaration: tie {dependent} -> {primary} (a friend-first or block-scope declaration, or an S7 link) has one end staying and one moving"
             ),
+            FoldError::AdlHold { file, site, class } => write!(
+                f,
+                "fold: adl_hold: lookup hold ({}) at {}@{site} has no live route after the stay-set fixed point",
+                class.name(),
+                String::from_utf8_lossy(file),
+            ),
         }
     }
 }
@@ -332,10 +351,11 @@ pub struct FoldOutput {
     pub total_blob_refs: u64,
     /// Number of fixed-point iterations executed.
     pub fixed_point_steps: u64,
-    /// What the fold did that the plan should say, in policy order: a policy entry naming
-    /// an entity that is no unit of its own applies to its unit (SF-I2, WP-175 FR9); then,
-    /// in file and offset order, each root block kept under its old name for a unit with
-    /// no unit key (`refuse(unkeyed_unit)`, WP-175 FR10), one note per such unit.
+    /// What the fold did that the plan should say, in order: policy entries naming an
+    /// entity that is no unit of its own (SF-I2, WP-175 FR9); each root block kept under
+    /// its old name for a unit with no unit key (`refuse(unkeyed_unit)`, WP-175 FR10);
+    /// and rule report lines (including each `S4Adl` stayer with one witnessing site,
+    /// WP-226).
     pub notes: Vec<String>,
     /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
     /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
@@ -580,6 +600,11 @@ fn fold_from_summary(
         total_blob_refs,
     } = summary;
 
+    // Reset per-fold state on every registered rule so reusing `FoldOptions` never leaks rows.
+    for rule in &mut options.rules {
+        rule.reset();
+    }
+
     // Pass 2: read each distinct blob once in ascending content-digest order.
     let mut entities: BTreeMap<Digest, EntityInfo> = BTreeMap::new();
     // MF-B: TU-local (internal-linkage / unnamed-namespace) entities keyed by `(raw_key, decl_file)`.
@@ -604,6 +629,7 @@ fn fold_from_summary(
     let mut dependent_to_primaries: BTreeMap<Digest, BTreeSet<Digest>> = BTreeMap::new();
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
+    let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
 
     for (&blob_id, &(multiplicity, blob_idx)) in &blob_counts {
@@ -807,6 +833,17 @@ fn fold_from_summary(
                             .or_insert(ent);
                     }
                 }
+                FACT_KIND_LOOKUP_HOLDS => {
+                    let fact = LookupHoldsFact::from_bytes(&row.payload).map_err(|e| {
+                        FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("lookup_holds row: {e}"),
+                        }
+                    })?;
+                    for hold_row in fact.rows {
+                        all_lookup_holds.push((blob.file.clone(), hold_row));
+                    }
+                }
                 _ => {}
             }
 
@@ -986,6 +1023,13 @@ fn fold_from_summary(
     }
     for key in joined {
         stay_set.entry(key).or_default().insert(StayReason::S7Primary);
+    }
+
+    // Post-fixpoint `adl_hold` guard (`spec/migrate.md` §4.3, F1-ADL §3.3):
+    // every `lookup_holds` row must have at least one live route; fail closed otherwise.
+    if !all_lookup_holds.is_empty() {
+        sort_hold_rows(&mut all_lookup_holds);
+        check_holds(&all_lookup_holds, &|k: &Digest| stay_set.contains_key(k))?;
     }
     // The units check below takes such an entity through its units.
     let units_known = |k: &Digest| {
@@ -1570,6 +1614,7 @@ fn fold_from_summary(
                 });
             }
         }
+        notes.extend(rule.report_notes(&ctx));
     }
     let root_extensions: Vec<FactRow> =
         root_ext_map.into_iter().map(|(kind, payload)| FactRow { kind, payload }).collect();
@@ -1782,6 +1827,306 @@ pub fn check_ties(
                     primary: *primary,
                 });
             }
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// S4Adl fold rule and `adl_hold` post-fixpoint guard (`spec/migrate.md` §4.3, F1-ADL §3.3)
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnitSide {
+    Stay,
+    Move,
+}
+
+fn unit_side(u: UnitRef, stays: &dyn Fn(&Digest) -> bool) -> UnitSide {
+    match u {
+        UnitRef::Keyed(k) => {
+            if stays(&k) {
+                UnitSide::Stay
+            } else {
+                UnitSide::Move
+            }
+        }
+        UnitRef::Pinned | UnitRef::Fixed => UnitSide::Stay,
+    }
+}
+
+/// Returns `true` iff `route` is alive under `stays` (`spec/migrate.md` §4.3, F1-ADL §3.3):
+/// - `adl_ns(B)`: `σ(found) ∈ σ(B)`
+/// - `ord_ns`: `σ(found) = σ(holder)`
+/// - `ord_udir(D)`: `σ(found) = σ(D) = σ(holder)`
+fn route_is_alive(
+    route: &HoldRoute,
+    holder: Option<UnitRef>,
+    stays: &dyn Fn(&Digest) -> bool,
+) -> bool {
+    let found_side = unit_side(route.found, stays);
+    match &route.kind {
+        RouteKind::AdlNs { bringers } => {
+            bringers.iter().any(|&b| unit_side(b, stays) == found_side)
+        }
+        RouteKind::OrdNs => holder.is_some_and(|h| unit_side(h, stays) == found_side),
+        RouteKind::OrdUdir { directive } => holder.is_some_and(|h| {
+            let d_side = unit_side(*directive, stays);
+            let h_side = unit_side(h, stays);
+            found_side == d_side && d_side == h_side
+        }),
+    }
+}
+
+fn row_is_alive(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> bool {
+    row.routes.iter().any(|r| route_is_alive(r, row.holder, stays))
+}
+
+/// Smallest set of moving keyed units to add to the stay set so `route` becomes alive,
+/// sorted strictly ascending (`spec/migrate.md` §4.3, F1-ADL §3.3).
+fn route_repair(
+    route: &HoldRoute,
+    holder: Option<UnitRef>,
+    stays: &dyn Fn(&Digest) -> bool,
+) -> Option<Vec<Digest>> {
+    match &route.kind {
+        RouteKind::AdlNs { bringers } => {
+            if bringers.is_empty() {
+                return None;
+            }
+            match unit_side(route.found, stays) {
+                UnitSide::Move => match route.found {
+                    UnitRef::Keyed(k) => Some(vec![k]),
+                    UnitRef::Pinned | UnitRef::Fixed => None,
+                },
+                UnitSide::Stay => bringers
+                    .iter()
+                    .filter_map(|&b| match b {
+                        UnitRef::Keyed(k) if !stays(&k) => Some(k),
+                        _ => None,
+                    })
+                    .min()
+                    .map(|k| vec![k]),
+            }
+        }
+        RouteKind::OrdNs => {
+            let h = holder?;
+            let mut movers = BTreeSet::new();
+            for u in [route.found, h] {
+                if let UnitRef::Keyed(k) = u
+                    && !stays(&k)
+                {
+                    movers.insert(k);
+                }
+            }
+            if movers.is_empty() { None } else { Some(movers.into_iter().collect()) }
+        }
+        RouteKind::OrdUdir { directive } => {
+            let h = holder?;
+            let mut movers = BTreeSet::new();
+            for u in [route.found, *directive, h] {
+                if let UnitRef::Keyed(k) = u
+                    && !stays(&k)
+                {
+                    movers.insert(k);
+                }
+            }
+            if movers.is_empty() { None } else { Some(movers.into_iter().collect()) }
+        }
+    }
+}
+
+fn route_kind_rank(kind: &RouteKind) -> u8 {
+    match kind {
+        RouteKind::AdlNs { .. } => 0,
+        RouteKind::OrdNs => 1,
+        RouteKind::OrdUdir { .. } => 2,
+    }
+}
+
+/// Chooses the repair for a violated `row`: fewest units, ties broken by route order
+/// (ADL first) then least key (`spec/migrate.md` §4.3, F1-ADL §3.3).
+fn choose_row_repair(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> Option<Vec<Digest>> {
+    let mut best: Option<(usize, u8, Vec<Digest>)> = None;
+    for route in &row.routes {
+        let Some(repair) = route_repair(route, row.holder, stays) else {
+            continue;
+        };
+        let rank = route_kind_rank(&route.kind);
+        let cand = (repair.len(), rank, repair);
+        let better = match &best {
+            None => true,
+            Some(cur) => (cand.0, cand.1, &cand.2) < (cur.0, cur.1, &cur.2),
+        };
+        if better {
+            best = Some(cand);
+        }
+    }
+    best.map(|(_, _, keys)| keys)
+}
+
+fn sort_hold_rows(rows: &mut Vec<(Vec<u8>, HoldRow)>) {
+    rows.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.site.cmp(&b.1.site))
+            .then_with(|| a.1.class.cmp(&b.1.class))
+            .then_with(|| a.1.routes.cmp(&b.1.routes))
+            .then_with(|| a.1.holder.cmp(&b.1.holder))
+    });
+    rows.dedup();
+}
+
+/// One witnessing site for a unit kept by [`S4Adl`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct S4AdlWitness {
+    pub file: Vec<u8>,
+    pub site: u64,
+    pub class: HoldClass,
+}
+
+/// Fold rule `S4Adl` (`spec/migrate.md` §4.3, F1-ADL §3.3).
+///
+/// Reads fact kind 7 (`lookup_holds`). A hold row is a disjunction over its routes:
+/// while any route is alive under the current stay set, no unit is added. For each
+/// violated row, picks the smallest repair (fewest units, ties broken by ADL-first
+/// route order then least key), adds the chosen units with [`StayReason::S4Adl`], and
+/// records one canonical witnessing site per stayer for the fold report.
+#[derive(Clone, Debug, Default)]
+pub struct S4Adl {
+    rows: Vec<(Vec<u8>, HoldRow)>,
+    sorted: bool,
+    witnesses: BTreeMap<Digest, S4AdlWitness>,
+}
+
+impl S4Adl {
+    /// Creates an empty `S4Adl` fold rule.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the first canonical witnessing site recorded for each unit added by `S4Adl`.
+    pub fn witnesses(&self) -> &BTreeMap<Digest, S4AdlWitness> {
+        &self.witnesses
+    }
+}
+
+impl FoldRule for S4Adl {
+    fn name(&self) -> &'static str {
+        "s4-adl"
+    }
+
+    fn fact_kinds(&self) -> &[u64] {
+        &[FACT_KIND_LOOKUP_HOLDS]
+    }
+
+    fn reset(&mut self) {
+        self.rows.clear();
+        self.sorted = false;
+        self.witnesses.clear();
+    }
+
+    fn ingest(
+        &mut self,
+        file: &[u8],
+        kind: u64,
+        payload: &[u8],
+        _multiplicity: u64,
+    ) -> Result<(), String> {
+        if kind != FACT_KIND_LOOKUP_HOLDS {
+            return Ok(());
+        }
+        let fact = LookupHoldsFact::from_bytes(payload).map_err(|e| e.to_string())?;
+        for row in fact.rows {
+            self.rows.push((file.to_vec(), row));
+        }
+        self.sorted = false;
+        Ok(())
+    }
+
+    fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String> {
+        if self.rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !self.sorted {
+            sort_hold_rows(&mut self.rows);
+            self.sorted = true;
+        }
+        let stays = |k: &Digest| ctx.stay_set.contains_key(k);
+        let mut to_add: BTreeSet<Digest> = BTreeSet::new();
+        for (file, row) in &self.rows {
+            if row_is_alive(row, &stays) {
+                continue;
+            }
+            if let Some(repair) = choose_row_repair(row, &stays) {
+                for key in repair {
+                    if !ctx.stay_set.contains_key(&key) {
+                        to_add.insert(key);
+                        self.witnesses.entry(key).or_insert_with(|| S4AdlWitness {
+                            file: file.clone(),
+                            site: row.site,
+                            class: row.class,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(to_add.into_iter().map(|k| (k, StayReason::S4Adl)).collect())
+    }
+
+    fn report_notes(&mut self, ctx: &FoldContext<'_>) -> Vec<String> {
+        if self.witnesses.is_empty() {
+            return Vec::new();
+        }
+        let local_names: HashMap<Digest, &str> = ctx
+            .local_entities
+            .iter()
+            .map(|((raw, file), info)| (local_unit_key(raw, file), info.name.as_str()))
+            .collect();
+        let mut out = Vec::new();
+        for (key, w) in &self.witnesses {
+            let Some(reasons) = ctx.stay_set.get(key) else {
+                continue;
+            };
+            if !reasons.contains(&StayReason::S4Adl) {
+                continue;
+            }
+            let file_s = String::from_utf8_lossy(&w.file);
+            let name = ctx
+                .entities
+                .get(key)
+                .map(|i| i.name.as_str())
+                .or_else(|| local_names.get(key).copied());
+            let line = match name {
+                Some(n) => {
+                    format!(
+                        "s4_adl: `{n}` ({key}) stays via {} at {file_s}@{}",
+                        w.class.name(),
+                        w.site
+                    )
+                }
+                None => {
+                    format!("s4_adl: {key} stays via {} at {file_s}@{}", w.class.name(), w.site)
+                }
+            };
+            out.push(line);
+        }
+        out
+    }
+}
+
+/// The `adl_hold` post-fixpoint guard (`spec/migrate.md` §4.3, F1-ADL §3.3).
+/// Every `lookup_holds` row must have at least one live route once the stay set is at
+/// its fixed point; fails closed with [`FoldError::AdlHold`] otherwise.
+pub fn check_holds(
+    rows: &[(Vec<u8>, HoldRow)],
+    stays: &dyn Fn(&Digest) -> bool,
+) -> Result<(), FoldError> {
+    for (file, row) in rows {
+        if !row_is_alive(row, stays) {
+            return Err(FoldError::AdlHold {
+                file: file.clone(),
+                site: row.site,
+                class: row.class,
+            });
         }
     }
     Ok(())
