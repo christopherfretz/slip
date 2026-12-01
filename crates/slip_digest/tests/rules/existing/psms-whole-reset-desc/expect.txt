@@ -1,0 +1,5 @@
+# Moved sub-namespace acme::mid::sub (from legacy2) opens moved view legacy::mid.
+added legacy::mid (the moved part of acme::mid)
+use 1 via 1 direct 0
+use 2 via 1 direct 2
+use 3 via 1 direct 0

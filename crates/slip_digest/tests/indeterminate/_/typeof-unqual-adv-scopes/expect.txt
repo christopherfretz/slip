@@ -11,7 +11,6 @@ indeterminate (anonymous namespace)::AnonClean::p
 indeterminate (anonymous namespace)::anon_generic(int)
 indeterminate (anonymous namespace)::anon_generic(int)::<operands>
 indeterminate (anonymous namespace)::anon_stmt()
-indeterminate (anonymous namespace)::anon_stmt()::<operands>
 indeterminate <order>
 indeterminate template <class> decltype(_Generic(InlU<T>, int: 1, default: 2.)) v1::inl_gen(type-parameter-0-0)
 indeterminate template <class> int local_clean_host(type-parameter-0-0)

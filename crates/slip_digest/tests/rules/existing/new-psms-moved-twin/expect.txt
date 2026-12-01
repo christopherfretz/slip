@@ -1,0 +1,3 @@
+# Counts: acme::y stays in acme; acme::z moved to modern::z while legacy::z moved into acme::z (kills R1).
+use 1 via 1 direct 0
+use 2 via 1 direct 1

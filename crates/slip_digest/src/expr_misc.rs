@@ -857,7 +857,7 @@ fn suspend(aux: u8) -> Option<SuspendKind> {
 ///
 /// `a` of a resolved expression is elements two to five of the list
 /// `[operand, common, ready, suspend, resume, opaque]` (`kiln_sema`
-/// coroutine.rs:716, `kiln_ast` builder.rs:3345). The operand is a node
+/// `build_resolved_coawait`, `kiln_ast` `Builder::coawait_expr`). The operand is a node
 /// of `common`: `common` is the operand itself, its materialisation, or
 /// a call with it as argument (`build_resolved_coawait`,
 /// `build_unresolved_coawait`, `build_coyield`), so it is not written
@@ -865,8 +865,9 @@ fn suspend(aux: u8) -> Option<SuspendKind> {
 /// and the three calls name it: `common` takes its opaque number before
 /// it is written, so the calls' opaque values write the number alone and
 /// `common` is written once. A `CoyieldExpr` of a template pattern holds the operand alone
-/// (builder.rs:3376), written as a list of one.
-fn coawait(w: &mut Walk<'_>, s: &mut Stream, n: Node, yield_: bool) {
+/// (`kiln_ast` `Builder::dependent_coawait`, builder.rs:3459-3472 at pin
+/// `fba458ceb`), written as a list of one.
+fn coawait(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, n: Node, yield_: bool) {
     let (bits, aux, suspend_row, list) = if yield_ {
         (
             "ExprNode/CoyieldExpr.bits",
@@ -895,7 +896,12 @@ fn coawait(w: &mut Walk<'_>, s: &mut Stream, n: Node, yield_: bool) {
             opaque_source(w, es[1]);
             crate::expr::children(w, s, &es[1..5]);
         }
-        1 if yield_ => crate::expr::children(w, s, &es),
+        1 if yield_ => {
+            // The pattern's `co_yield` (Kiln's list of one): a
+            // `DependentCoawaitExpr`'s set rule applies to it too.
+            coawait_set_or_refuse(w, s, e);
+            crate::expr::children(w, s, &es);
+        }
         _ => {
             s.indeterminate(Cause::Unaccounted(list));
             crate::expr::children(w, s, &es);
@@ -905,20 +911,43 @@ fn coawait(w: &mut Walk<'_>, s: &mut Stream, n: Node, yield_: bool) {
 
 /// `CoawaitExpr` (see [`coawait`]).
 pub(crate) fn coawait_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
-    coawait(w, s, node(w, e), false);
+    coawait(w, s, e, node(w, e), false);
 }
 
-/// `DependentCoawaitExpr`: `a`, the operand.
+/// The cause of a pattern's `co_await` or `co_yield` with no
+/// definition-context `operator co_await` set (`spec/digest.md` §8.1).
+pub(crate) const COAWAIT_NO_SET: Cause = Cause::Unsupported("kiln/coawait-no-oper-set");
+
+/// A pattern's `co_await` (`DependentCoawaitExpr`) or `co_yield` (a
+/// `CoyieldExpr` holding its operand alone) with no `oper_lookups` entry
+/// is indeterminate, `kiln/coawait-no-oper-set`. Kiln WP-3717's gate
+/// (`note_dependent_oper`, `could_overload_operand`) asks whether the
+/// written operand can overload, but `operator co_await`'s argument is
+/// `promise.await_transform(e)` or `promise.yield_value(e)`
+/// ([expr.await]/3.2-3.3), a class whatever the operand: the set it drops
+/// decides the instantiation, so an absent set is a Kiln gap, never
+/// "no candidate". A workaround while Kiln is frozen
+/// (`docs/requests/kiln-workarounds.md`, row 1): once Kiln records the
+/// set for every pattern `co_await` and `co_yield`, remove it.
+fn coawait_set_or_refuse(w: &Walk<'_>, s: &mut Stream, e: ExprId) {
+    if w.ast.templates.oper_lookups.of(e).is_none() {
+        s.indeterminate(COAWAIT_NO_SET);
+    }
+}
+
+/// `DependentCoawaitExpr`: `a`, the operand. Indeterminate without a set
+/// ([`coawait_set_or_refuse`]).
 pub(crate) fn dependent_coawait_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let n = node(w, e);
     check_bits(s, &n, 0, Cause::Unaccounted("ExprNode/DependentCoawaitExpr.bits"));
     check_aux(s, &n, 0, Cause::Unaccounted("ExprNode/DependentCoawaitExpr.aux"));
+    coawait_set_or_refuse(w, s, e);
     child_word(w, s, n.a, Cause::Unaccounted("ExprNode/DependentCoawaitExpr.a"));
 }
 
 /// `CoyieldExpr` (see [`coawait`]).
 pub(crate) fn coyield_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
-    coawait(w, s, node(w, e), true);
+    coawait(w, s, e, node(w, e), true);
 }
 
 // ---------------------------------------------------------------------
@@ -2472,7 +2501,7 @@ mod tests {
                 rules,
                 aw,
                 |_, n| Node { aux: n.aux | 8, ..n },
-                |w, s, n| coawait(w, s, n, false),
+                |w, s, n| coawait(w, s, aw, n, false),
             );
             assert_eq!(c, un("ExprNode/CoawaitExpr.aux"));
             // The pattern's list of one, for a `co_await`: a wrong length.
@@ -2482,7 +2511,7 @@ mod tests {
                 rules,
                 aw,
                 |_, n| Node { a: pattern, ..n },
-                |w, s, n| coawait(w, s, n, false),
+                |w, s, n| coawait(w, s, aw, n, false),
             );
             assert_eq!(c, un("ExprNode/CoawaitExpr.a"));
         });

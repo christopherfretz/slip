@@ -1,8 +1,0 @@
-# WP-106 fix round 4 (MF): this unit holds a `__typeof_unqual__` the scan
-# does not prove harmless and an `_Atomic` or address-space type, so every
-# unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
-# wherever the sugar is.
-indeterminate <order>
-indeterminate ai
-indeterminate v
-indeterminate v::<operands>

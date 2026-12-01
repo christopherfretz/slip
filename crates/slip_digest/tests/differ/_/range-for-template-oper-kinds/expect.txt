@@ -1,0 +1,6 @@
+removed app_eq::operator==(lib::It, lib::It)
+changed template <class> void app_eq::f_eq(type-parameter-0-0 &)
+removed app_inc::operator++(lib::It &)
+changed template <class> void app_inc::f_inc(type-parameter-0-0 &)
+removed app_deref::operator*(lib::It)
+changed template <class> void app_deref::f_deref(type-parameter-0-0 &)

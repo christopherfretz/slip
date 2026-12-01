@@ -12,4 +12,3 @@ template<class T> struct O {
 #endif
   };
 };
-O<int>::S<long> s;

@@ -68,7 +68,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     // Cold maps keyed by an expression or a declaration (`COLD_MAPS`).
     ("OperLookups.by_expr", "value", Computed("the operator lookup sets")),
     ("TemplateTables.defaults", "value", Read("head: a default type argument")),
-    ("TemplateTables.pattern_mem_inits", "value", Stream("the pattern's mem-initializers")),
+    (
+        "TemplateTables.pattern_mem_inits",
+        "value",
+        Stream("the pattern's mem-initializers (decl_class::ctor_inits)"),
+    ),
     ("TemplateTables.expr_targs", "value", Read("holders: expr_targs")),
     ("TemplateTables.expr_nns", "value", Read("holders: expr_nns")),
     ("TemplateTables.size_of_pack_partial", "value", Computed("a partial substitution")),
@@ -109,6 +113,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
         "value",
         Ledger("a declaration's own written qualifier (Kiln WP-3690/3721); T2 for its qualifier"),
     ),
+    (
+        "ColdDeclData.friend_spec_locs",
+        "value",
+        Computed("token locations of friend decl-specifiers (Kiln WP-3732)"),
+    ),
     // The fields of declarations' and expressions' payloads and side
     // records (Kiln's schema descriptors).
     ("kiln_ast::decl::BaseSpec", "ty", Read("bases_of")),
@@ -144,7 +153,7 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     (
         "kiln_ast::templates::PatternMemInitId",
         "ty",
-        Stream("the constructor's stream is indeterminate (decl_class::ctor_inits)"),
+        Read("written_type: decl_class::pattern_mem_init, a base or the class as written"),
     ),
     ("kiln_ast::templates::Requirement", "0", Read("holders: a type requirement")),
     ("kiln_ast::templates::SpecInfo", "args", Computed("converted; args_as_written is read")),
@@ -163,6 +172,13 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     ("kiln_ast::templates::TemplateTables", "partial_map", Computed("an index of partials")),
     ("kiln_ast::templates::TemplateTables", "pseudo_dtor_first", Read("holders")),
     ("kiln_ast::templates::TemplateTables", "size_of_pack_partial", Computed("a substitution")),
+    (
+        "kiln_ast::templates::TemplateTables",
+        "spec_written_args",
+        Ledger(
+            "per-declaration written template arguments of explicit specializations/instantiations (Kiln WP-3766)",
+        ),
+    ),
     (
         "kiln_ast::templates::TemplateTables",
         "specializations",

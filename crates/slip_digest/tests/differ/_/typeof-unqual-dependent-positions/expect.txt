@@ -1,0 +1,8 @@
+changed DefBox
+changed template <class> int nns_fn()
+added template <class> decltype(_Generic(t, T: 1, default: 2.)) gen_fn(type-parameter-0-0)
+removed template <class> decltype(_Generic(t, U<T>: 1, default: 2.)) gen_fn(type-parameter-0-0)
+added template <class> decltype(static_cast<T>(t)) cast_fn(type-parameter-0-0)
+removed template <class> decltype(static_cast<U<T>>(t)) cast_fn(type-parameter-0-0)
+added template <class> requires C<T> void req_fn(type-parameter-0-0)
+removed template <class> requires C<U<T>> void req_fn(type-parameter-0-0)

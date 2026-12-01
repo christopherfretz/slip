@@ -37,6 +37,7 @@ use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::DeclNameView;
+use slip_kiln::kiln::source::image_locs::is_predefined;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
@@ -44,6 +45,7 @@ use slip_model::transform::{FileClass, Ownership};
 
 use crate::Cause;
 use crate::keys::{KEY_CYCLE, KeyRes, Role, info};
+use crate::pure::{Filter, InProgress};
 use crate::units::REDECL_LIMIT;
 use crate::walk::{TOO_DEEP, Walk};
 
@@ -296,10 +298,17 @@ enum SkippedInclusions {
     ///   skipped or body-not-read read-only inclusion or its transitive
     ///   closure), mapped to the first read-only file that cut the chain
     ///   (for WP-118 hints and WP-150 `Fixed.through`).
+    /// - `tainted_cutters`: every read-only file on any read-only include chain
+    ///   that seeded or transitively propagated taint to a file, for section 64
+    ///   (`read_only_cuts`, WA1). Never read for ownership or verdict decisions.
     /// - `skipped_rebuilt`: non-tainted files that would have been tainted
     ///   had a rebuilt includer (directly or transitively) been read-only,
     ///   mapped to the union of those rebuilt entries (WP-180 S1 `relied`).
-    Ready { tainted: HashMap<FileId, Option<FileId>>, skipped_rebuilt: HashMap<FileId, SetId> },
+    Ready {
+        tainted: HashMap<FileId, Option<FileId>>,
+        tainted_cutters: HashMap<FileId, BTreeSet<FileId>>,
+        skipped_rebuilt: HashMap<FileId, SetId>,
+    },
     /// Fail closed (Decision 5): absent/incomplete record or unmatched target;
     /// every file answers read-only (never owned by default) and `<order>` is
     /// tainted.
@@ -355,6 +364,11 @@ pub(crate) struct OwnedState {
     /// first read-only file met above an inclusion of a file that is not
     /// read-only by its own path. For the hints.
     pub(crate) cutters: BTreeSet<FileId>,
+    /// Detailed read-only cuts for section 64 (`read_only_cuts`): per cutter,
+    /// `(entered boundary non-RO files, WP-180 guard-skip tainted non-RO files)`.
+    pub(crate) cut_details: BTreeMap<FileId, (BTreeSet<FileId>, BTreeSet<FileId>)>,
+    /// Memo for `(file, include_loc)` sites already recorded into `cut_details`.
+    cut_site_seen: HashSet<(FileId, Loc)>,
     /// Cycles met (an entity asked again while its ownership is being
     /// decided): what is decided while one is met is not memoised.
     pub(crate) cycles: u64,
@@ -364,8 +378,9 @@ pub(crate) struct OwnedState {
     pub query: bool,
     /// The key of a namespace (its entity) under the view `.1` (`true`:
     /// owned, rules apply along the chain) when that is not the
-    /// namespace's own ownership.
-    pub views: HashMap<(DeclId, bool), KeyRes>,
+    /// namespace's own ownership, paired with intrinsic `DEPTH_LIMIT` height
+    /// (WP-208).
+    pub views: HashMap<(DeclId, bool), (KeyRes, u32)>,
     /// Set when the walk forms its lists of ownership (`own_lists.rs`,
     /// WP-146): `ns_parents` and `keyed` are kept.
     pub record_parents: bool,
@@ -420,23 +435,45 @@ pub(crate) enum ProbeKey {
     Aborted(Cause),
 }
 
+/// Depth-aborted `listed` or `existing` answers with their filters, keyed
+/// by `(entity, entry_depth, probe writing)`.
+type AbortAnswers = HashMap<(DeclId, u32, bool), ((bool, Option<Cause>), Filter)>;
+
 /// The walk's state for `Declared.existing` and `Declared.existing_local`
 /// (`spec/verify.md` §2.1, WP-144).
 #[derive(Default)]
 pub(crate) struct ExistingState {
     /// Whether a namespace entity is listed (directly or through an
     /// enclosing namespace), and any probe-abort cause if not listed.
-    listed: HashMap<DeclId, (bool, Option<Cause>)>,
-    pub(crate) listed_in_progress: HashSet<DeclId>,
+    /// Whether a namespace is listed (`Walk::existing`), paired with any
+    /// probe-abort cause and its intrinsic `DEPTH_LIMIT` height (WP-208).
+    listed: HashMap<DeclId, (bool, Option<Cause>, u32)>,
+    /// Depth-aborted `listed_res` results, keyed by `(entity, entry_depth,
+    /// probe writing)` (WP-208 FR1), with their filters (`pure.rs`). Not
+    /// swapped in probe writing, so the mode is in the key: out of it, the
+    /// probe keys a computation checks are in a set that starts empty;
+    /// in it, they are in the probe's own (fix round 3).
+    listed_abort: AbortAnswers,
+    pub(crate) listed_in_progress: InProgress,
     /// Whether an owned non-namespace entity is existing (`Walk::existing`),
-    /// and any probe-abort cause if not existing.
-    memo: HashMap<DeclId, (bool, Option<Cause>)>,
-    pub(crate) in_progress: HashSet<DeclId>,
+    /// paired with any probe-abort cause and its intrinsic `DEPTH_LIMIT`
+    /// height (WP-208).
+    memo: HashMap<DeclId, (bool, Option<Cause>, u32)>,
+    /// Depth-aborted `existing_res` results, keyed by `(entity, entry_depth,
+    /// probe writing)` as `listed_abort` (WP-208 FR1, fix round 3).
+    existing_abort: AbortAnswers,
+    pub(crate) in_progress: InProgress,
     /// Cycles met while deciding `listed` or `existing`: nothing decided
     /// above one is memoised.
     cycles: u64,
-    /// Memo of probe keys `U(e)` (amendment 2), by entity.
-    pub(crate) probe_u: HashMap<DeclId, ProbeKey>,
+    /// Memo of probe keys `U(e)` (amendment 2), by entity, paired with
+    /// intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub(crate) probe_u: HashMap<DeclId, (ProbeKey, u32)>,
+    /// Depth-aborted probe keys `U(e)`, keyed by `(entity, entry_depth)`
+    /// (WP-208 FR1).
+    /// Always computed in probe writing, so its filter is of the probe's
+    /// sets.
+    pub(crate) probe_u_abort: HashMap<(DeclId, u32), (ProbeKey, Filter)>,
     /// Probe-abort causes recorded at top level (`depth == 0`) or during
     /// `ns_table` construction, so an entity whose probe aborted remains
     /// indeterminate even if `probe_memos` warms up later.
@@ -506,6 +543,20 @@ impl Walk<'_> {
         }
     }
 
+    /// A pure abort of `U(e)` at this depth that may be served here
+    /// (`pure.rs`).
+    fn probe_u_abort_hit(&mut self, e: DeclId) -> Option<ProbeKey> {
+        let (u, f) = self.existing_state.probe_u_abort.get(&(e, self.depth))?;
+        if !self.pure_serves(f) {
+            return None;
+        }
+        let (u, f) = (*u, f.clone());
+        self.pure_hit(&f);
+        self.aborts += 1;
+        self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+        Some(u)
+    }
+
     /// Probe key `U(e)` (WP-144 amendment 2): `e`'s key formed as a
     /// dependency entity's (namespace parents in dependency view, no rule
     /// on own key) in probe writing (no R1, no R2, no `ns_table`).
@@ -514,18 +565,27 @@ impl Walk<'_> {
     /// cause so its unit is indeterminate).
     pub(crate) fn probe_u(&mut self, e: DeclId) -> ProbeKey {
         let e = self.entity(e);
-        if let Some(&u) = self.existing_state.probe_u.get(&e) {
+        if let Some(&(u, height)) = self.existing_state.probe_u.get(&e)
+            && self.fits_depth(height)
+        {
             return u;
         }
         let saved_probe = self.enter_probe();
-        let res = if self.keys_in_progress.contains(&e) {
+        let h_mark = self.start_height();
+        let res = if self.keys_in_progress.check(e) {
             self.aborts += 1;
+            self.cycle_aborts += 1;
             ProbeKey::Aborted(KEY_CYCLE)
+        } else if let Some(u) = self.probe_u_abort_hit(e) {
+            u
         } else if !self.enter() {
             ProbeKey::Aborted(TOO_DEEP)
         } else {
             let aborts = self.aborts;
+            let cycle_aborts = self.cycle_aborts;
+            let node_aborts = self.node_aborts;
             let rooted = self.local.self_rooted;
+            let mark = self.pure_start();
             self.keys_in_progress.insert(e);
             let saved = self.take_unit();
             let types = self.take_types();
@@ -534,18 +594,26 @@ impl Walk<'_> {
             self.in_key -= 1;
             self.restore_types(types);
             self.unit = saved;
-            self.keys_in_progress.remove(&e);
+            self.keys_in_progress.remove(e);
             self.leave();
+            let height = self.finish_height(h_mark);
+            let filter = self.pure_end(mark, self.aborts == aborts);
             let out = match computed {
                 Ok((key, None)) if self.aborts == aborts => ProbeKey::Key(key.id()),
                 Ok((_, Some(c))) | Err(Some(c)) => ProbeKey::Aborted(c),
                 Ok((_, None)) | Err(None) => ProbeKey::Aborted(PROBE_ABORT),
             };
-            if self.aborts == aborts && self.local.self_rooted == rooted {
-                self.existing_state.probe_u.insert(e, out);
+            if self.local.self_rooted == rooted {
+                if self.aborts == aborts {
+                    self.existing_state.probe_u.insert(e, (out, height));
+                } else if self.cycle_aborts == cycle_aborts && self.node_aborts == node_aborts {
+                    self.existing_state.probe_u_abort.insert((e, h_mark.1), (out, filter));
+                }
             }
-            out
+            self.leave_probe(saved_probe);
+            return out;
         };
+        let _ = self.finish_height(h_mark);
         self.leave_probe(saved_probe);
         res
     }
@@ -593,10 +661,13 @@ impl Walk<'_> {
         if self.ast.decls.get(n).kind() != DeclKind::Namespace {
             return (false, None);
         }
-        if let Some(&ans) = self.existing_state.listed.get(&n) {
-            return ans;
+        if let Some(&(ans, cause, height)) = self.existing_state.listed.get(&n)
+            && self.fits_depth(height)
+        {
+            return (ans, cause);
         }
-        if !self.existing_state.listed_in_progress.insert(n) {
+        if !self.existing_state.listed_in_progress.check_insert(n) {
+            self.cycle_aborts += 1;
             if let Some((default, flipped)) = &self.existing_state.probe_override {
                 let forced = if flipped.contains(&n) { !*default } else { *default };
                 self.existing_state.override_hits.insert(n);
@@ -607,8 +678,24 @@ impl Walk<'_> {
             self.aborts += 1;
             return (false, Some(KEY_CYCLE));
         }
+        let at = (n, self.depth, self.probe > 0);
+        if self.existing_state.probe_override.is_none()
+            && let Some(((ans, cause), f)) = self.existing_state.listed_abort.get(&at)
+            && self.pure_serves(f)
+        {
+            let ((ans, cause), f) = ((*ans, *cause), f.clone());
+            self.pure_hit(&f);
+            self.existing_state.listed_in_progress.remove(n);
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            let cause = self.finish_probe_cause(n, ans, cause);
+            return (ans, cause);
+        }
         let cycles = self.existing_state.cycles;
-        let aborts = self.aborts;
+        let (aborts, cycle_aborts, node_aborts, rooted) =
+            (self.aborts, self.cycle_aborts, self.node_aborts, self.local.self_rooted);
+        let h_mark = self.start_height();
+        let mark = self.pure_start();
         let unnamed =
             matches!(self.ast.names.view(self.ast.decls.get(n).name()), DeclNameView::Empty);
         let (direct, direct_cause) = if unnamed {
@@ -636,10 +723,21 @@ impl Walk<'_> {
         } else {
             (false, direct_cause)
         };
-        self.existing_state.listed_in_progress.remove(&n);
+        let height = self.finish_height(h_mark);
+        let filter = self.pure_end(mark, self.aborts == aborts);
+        self.existing_state.listed_in_progress.remove(n);
         let cause = self.finish_probe_cause(n, ans, cause);
-        if self.existing_state.cycles == cycles && self.aborts == aborts {
-            self.existing_state.listed.insert(n, (ans, cause));
+        if self.existing_state.cycles == cycles {
+            if self.aborts == aborts {
+                self.existing_state.listed.insert(n, (ans, cause, height));
+            } else if self.existing_state.probe_override.is_none()
+                && self.cycle_aborts == cycle_aborts
+                && self.node_aborts == node_aborts
+                && self.local.self_rooted == rooted
+            {
+                let at = (n, h_mark.1, self.probe > 0);
+                self.existing_state.listed_abort.insert(at, ((ans, cause), filter));
+            }
         }
         (ans, cause)
     }
@@ -688,8 +786,10 @@ impl Walk<'_> {
         if self.ast.decls.get(e).kind() == DeclKind::Namespace {
             return (false, None);
         }
-        if let Some(&ans) = self.existing_state.memo.get(&e) {
-            return ans;
+        if let Some(&(ans, cause, height)) = self.existing_state.memo.get(&e)
+            && self.fits_depth(height)
+        {
+            return (ans, cause);
         }
         if !self.owned(e) {
             return (false, None);
@@ -697,7 +797,8 @@ impl Walk<'_> {
         let Some(n) = self.key_namespace(e) else {
             return (false, None);
         };
-        if !self.existing_state.in_progress.insert(e) {
+        if !self.existing_state.in_progress.check_insert(e) {
+            self.cycle_aborts += 1;
             if let Some((default, flipped)) = &self.existing_state.probe_override {
                 let forced = if flipped.contains(&e) { !*default } else { *default };
                 self.existing_state.override_hits.insert(e);
@@ -708,10 +809,47 @@ impl Walk<'_> {
             self.aborts += 1;
             return (false, Some(KEY_CYCLE));
         }
+        let at = (e, self.depth, self.probe > 0);
+        if self.existing_state.probe_override.is_none()
+            && let Some(((ans, cause), f)) = self.existing_state.existing_abort.get(&at)
+            && self.pure_serves(f)
+        {
+            let ((ans, cause), f) = ((*ans, *cause), f.clone());
+            self.pure_hit(&f);
+            self.existing_state.in_progress.remove(e);
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            let cause = self.finish_probe_cause(e, ans, cause);
+            return (ans, cause);
+        }
         let cycles = self.existing_state.cycles;
-        let aborts = self.aborts;
+        let (aborts, cycle_aborts, node_aborts, rooted) =
+            (self.aborts, self.cycle_aborts, self.node_aborts, self.local.self_rooted);
+        let h_mark = self.start_height();
+        let mark = self.pure_start();
+        let (ans, cause) = self.existing_res_body(e, n, aborts);
+        let height = self.finish_height(h_mark);
+        let filter = self.pure_end(mark, self.aborts == aborts);
+        self.existing_state.in_progress.remove(e);
+        let cause = self.finish_probe_cause(e, ans, cause);
+        if self.existing_state.cycles == cycles {
+            if self.aborts == aborts {
+                self.existing_state.memo.insert(e, (ans, cause, height));
+            } else if self.existing_state.probe_override.is_none()
+                && self.cycle_aborts == cycle_aborts
+                && self.node_aborts == node_aborts
+                && self.local.self_rooted == rooted
+            {
+                let at = (e, h_mark.1, self.probe > 0);
+                self.existing_state.existing_abort.insert(at, ((ans, cause), filter));
+            }
+        }
+        (ans, cause)
+    }
+
+    fn existing_res_body(&mut self, e: DeclId, n: DeclId, aborts: u64) -> (bool, Option<Cause>) {
         let (n_listed, n_cause) = self.listed_res(n);
-        let (ans, cause) = if n_listed {
+        if n_listed {
             (true, None)
         } else if self.candidate_namespace(e).is_none() {
             self.instantiated_existing_res(e, n_cause)
@@ -770,13 +908,7 @@ impl Walk<'_> {
             }
         } else {
             (false, n_cause)
-        };
-        self.existing_state.in_progress.remove(&e);
-        let cause = self.finish_probe_cause(e, ans, cause);
-        if self.existing_state.cycles == cycles && self.aborts == aborts {
-            self.existing_state.memo.insert(e, (ans, cause));
         }
-        (ans, cause)
     }
 
     /// `mapped(e) := owned(e) && !existing(e)` (WP-144 amendment 5),
@@ -823,6 +955,14 @@ impl Walk<'_> {
             Some(b) => b,
             None => self.entity_view(d),
         }
+    }
+
+    /// No ownership decision is under way: `owned` computes nothing
+    /// memoised with a depth (no key, type or content), so its
+    /// in-progress set is never part of an abort entry's context
+    /// (`pure.rs`).
+    pub(crate) fn owned_state_idle(&self) -> bool {
+        self.owned_state.in_progress.is_empty()
     }
 
     /// `d`'s entity is owned (`spec/verify.md` §2.1, the three bullets).
@@ -1084,6 +1224,7 @@ impl Walk<'_> {
         if self.read_only.is_every_file() || self.read_only.is_no_file() {
             self.owned_state.skipped = SkippedInclusions::Ready {
                 tainted: HashMap::new(),
+                tainted_cutters: HashMap::new(),
                 skipped_rebuilt: HashMap::new(),
             };
             return;
@@ -1104,30 +1245,18 @@ impl Walk<'_> {
         {
             self.owned_state.skipped = SkippedInclusions::Ready {
                 tainted: HashMap::new(),
+                tainted_cutters: HashMap::new(),
                 skipped_rebuilt: HashMap::new(),
             };
             return;
         }
 
-        let mut entered: HashSet<FileId> = HashSet::new();
-        let mut entered_count: HashMap<FileId, usize> = HashMap::new();
-        if let Some(main) = inc.main_file {
-            entered.insert(main);
-            *entered_count.entry(main).or_default() += 1;
-        }
-        for row in &inc.rows {
-            if matches!(row.outcome, InclusionOutcome::Entered { .. })
-                && let Some(f) = row.file
-            {
-                entered.insert(f);
-                *entered_count.entry(f).or_default() += 1;
-            }
-        }
-
+        let (entered, entered_count) = Self::collect_entered(inc);
         let body_not_read = Self::entered_body_not_read(inc, &entered_count);
         let mut row_sites: Vec<SiteChain> = Vec::with_capacity(inc.rows.len());
         let mut edges: HashMap<FileId, Vec<usize>> = HashMap::new();
         let mut tainted: HashMap<FileId, Option<FileId>> = HashMap::new();
+        let mut tainted_cutters: HashMap<FileId, BTreeSet<FileId>> = HashMap::new();
         let mut queue: VecDeque<(FileId, Option<FileId>)> = VecDeque::new();
         let mut rebuilt_seeds: Vec<(FileId, SetId)> = Vec::new();
         let mut unmatched = false;
@@ -1137,7 +1266,7 @@ impl Walk<'_> {
                 row_sites.push(SiteChain::Clear(SetId::EMPTY));
                 continue;
             }
-            let (includer, site) = self.inclusion_site(inc, row);
+            let (includer, site_loc, site) = self.inclusion_site(inc, row);
             row_sites.push(site);
             if let Some(from) = includer {
                 edges.entry(from).or_default().push(idx);
@@ -1149,11 +1278,13 @@ impl Walk<'_> {
             match site {
                 SiteChain::ReadOnly(site_cutter) if is_seed => match row.file {
                     Some(target) if entered.contains(&target) => {
-                        if self.file_class(target) != Class::ReadOnly
-                            && let Entry::Vacant(e) = tainted.entry(target)
-                        {
-                            e.insert(site_cutter);
-                            queue.push_back((target, site_cutter));
+                        if self.file_class(target) != Class::ReadOnly {
+                            if let Entry::Vacant(e) = tainted.entry(target) {
+                                e.insert(site_cutter);
+                                queue.push_back((target, site_cutter));
+                            }
+                            let all = self.all_ro_cutters_on_chain(includer, site_loc);
+                            tainted_cutters.entry(target).or_default().extend(all);
                         }
                     }
                     _ => unmatched = true,
@@ -1177,11 +1308,13 @@ impl Walk<'_> {
             return;
         }
 
+        self.close_tainted_cutters(inc, &entered, &edges, &mut tainted_cutters);
         let skipped_rebuilt =
             self.propagate_skipped_rebuilt(inc, &entered, &edges, &tainted, rebuilt_seeds);
         self.check_tainted_skipped_groups(inc, &tainted);
         self.check_read_only_skipped_groups(inc, &row_sites, &tainted);
-        self.owned_state.skipped = SkippedInclusions::Ready { tainted, skipped_rebuilt };
+        self.owned_state.skipped =
+            SkippedInclusions::Ready { tainted, tainted_cutters, skipped_rebuilt };
     }
 
     /// Decision 2: transitive closure over every inclusion (entered or
@@ -1213,6 +1346,82 @@ impl Walk<'_> {
             }
         }
         all_matched
+    }
+
+    /// Propagates every read-only cutter on a seeding chain across the same
+    /// `edges` graph for section 64 (`read_only_cuts`, WA1). Never affects
+    /// `tainted` or any ownership decision.
+    fn close_tainted_cutters(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        entered: &HashSet<FileId>,
+        edges: &HashMap<FileId, Vec<usize>>,
+        tainted_cutters: &mut HashMap<FileId, BTreeSet<FileId>>,
+    ) {
+        let mut queue: VecDeque<(FileId, FileId)> = VecDeque::new();
+        for (&target, cutters) in tainted_cutters.iter() {
+            for &c in cutters {
+                queue.push_back((target, c));
+            }
+        }
+        while let Some((from, cutter)) = queue.pop_front() {
+            let Some(out) = edges.get(&from) else { continue };
+            for &idx in out {
+                if let Some(target) = inc.rows[idx].file
+                    && entered.contains(&target)
+                    && self.file_class(target) != Class::ReadOnly
+                    && tainted_cutters.entry(target).or_default().insert(cutter)
+                {
+                    queue.push_back((target, cutter));
+                }
+            }
+        }
+    }
+
+    /// Every read-only file on the include chain of a directive site
+    /// `(includer, site_loc)` (WA1), from nearest to outermost.
+    fn all_ro_cutters_on_chain(&mut self, includer: Option<FileId>, site_loc: Loc) -> Vec<FileId> {
+        let mut out = Vec::new();
+        if let Some(f) = includer
+            && self.file_class(f) == Class::ReadOnly
+        {
+            out.push(f);
+        }
+        let mut at = if site_loc.is_valid() { self.sm.include_loc(site_loc) } else { Loc::INVALID };
+        for _ in 0..=INCLUDE_CHAIN_LIMIT {
+            if !at.is_valid() {
+                break;
+            }
+            if let Some(f) = self.buffer_of(at)
+                && self.file_class(f) == Class::ReadOnly
+                && !out.contains(&f)
+            {
+                out.push(f);
+            }
+            at = self.sm.include_loc(at);
+        }
+        out
+    }
+
+    /// Collects the entered file set and per-file entry counts from `inc`.
+    fn collect_entered(
+        inc: &slip_kiln::inclusions::Inclusions,
+    ) -> (HashSet<FileId>, HashMap<FileId, usize>) {
+        let mut entered: HashSet<FileId> = HashSet::new();
+        let mut entered_count: HashMap<FileId, usize> = HashMap::new();
+        if let Some(main) = inc.main_file {
+            entered.insert(main);
+            *entered_count.entry(main).or_default() += 1;
+        }
+        for row in &inc.rows {
+            if matches!(row.outcome, InclusionOutcome::Entered { .. })
+                && let Some(f) = row.file
+            {
+                entered.insert(f);
+                *entered_count.entry(f).or_default() += 1;
+            }
+        }
+        (entered, entered_count)
     }
 
     /// WP-180 M1 / fix round 2 MF1: marks each `Entered` row whose body was
@@ -1275,11 +1484,12 @@ impl Walk<'_> {
         skipped_rebuilt
     }
 
-    /// WP-180 W1 (interim, fail closed; fix round 2 `n9` + MF2): if any
-    /// tainted file's instance (excluding only `skipped_by_own_macro`
-    /// instances) — or an imported-unit skipped conditional on a read-only
-    /// chain or in a tainted file — has a skipped conditional group, marks
-    /// `<order>` indeterminate with the opener's `file:line`.
+    /// WP-180 W1 (narrowed with Kiln WP-3728): if any tainted file's
+    /// instance (excluding only `skipped_by_own_macro` instances) — or an
+    /// imported-unit skipped conditional on a read-only chain or in a tainted
+    /// file — has a skipped conditional group that contains a skipped
+    /// inclusion directive (`has_skipped_inc`), marks `<order>` indeterminate
+    /// with the opener's `file:line`.
     fn check_tainted_skipped_groups(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
@@ -1288,7 +1498,7 @@ impl Walk<'_> {
         let mut opener: Option<Loc> = None;
         if !tainted.is_empty() {
             if inc.main_file.is_some_and(|m| tainted.contains_key(&m)) {
-                opener = inc.main_skipped_conds.first().map(|c| c.hash);
+                opener = inc.main_skipped_conds.iter().find(|c| c.has_skipped_inc).map(|c| c.hash);
             }
             if opener.is_none() {
                 for row in &inc.rows {
@@ -1297,7 +1507,7 @@ impl Walk<'_> {
                         InclusionOutcome::Entered { .. } | InclusionOutcome::Imported
                     ) && !row.skipped_by_own_macro
                         && row.file.is_some_and(|f| tainted.contains_key(&f))
-                        && let Some(c) = row.skipped_conds.first()
+                        && let Some(c) = row.skipped_conds.iter().find(|c| c.has_skipped_inc)
                     {
                         opener = Some(c.hash);
                         break;
@@ -1307,6 +1517,9 @@ impl Walk<'_> {
         }
         if opener.is_none() {
             for ic in &inc.imported_skipped_conds {
+                if !ic.has_skipped_inc {
+                    continue;
+                }
                 let in_tainted = ic.file.is_some_and(|f| tainted.contains_key(&f));
                 let ro_imported_non_ro = self.import_site_is_ro(ic.import_at, tainted)
                     && ic.file.is_none_or(|f| self.file_class(f) != Class::ReadOnly);
@@ -1322,17 +1535,67 @@ impl Walk<'_> {
         }
     }
 
-    /// WP-180 fix rounds 2 and 3 (WA1, WA2, WA3, WA-C1, WA-C2) and limit (iii)
-    /// option (c): in every instance whose site is on a read-only chain, and in
-    /// every instance of a read-only file, a skipped group whose condition — or
-    /// an earlier branch of the same conditional — read an owned or influenced
-    /// macro definition, or tested an undefined name an owned `#undef` /
-    /// `pop_macro` cleared ([`crate::macro_walk`]), makes `<order>`
-    /// indeterminate with `ownership/skipped-group-reads-owned-macro`. Any
-    /// other skipped group there whose condition (or an earlier branch) read a
-    /// command-line `-D` definition or `-U` undefine is not refused; instead it
-    /// is recorded for the `verify.ownership.cmdline_skipped_groups` counter
-    /// and per-site notes.
+    /// WP-180 fix rounds 2 and 3 (WA1, WA2, WA3, WA-C1, WA-C2), narrowed
+    /// with Kiln WP-3728, plus limit (iii) option (c): in every instance
+    /// whose site is on a read-only chain, and in every instance of a
+    /// read-only file, a skipped group whose condition — or an earlier branch
+    /// of the same conditional — read an owned or influenced macro definition,
+    /// or tested an undefined name an owned `#undef` / `pop_macro` cleared
+    /// ([`crate::macro_walk`]), makes `<order>` indeterminate with
+    /// `ownership/skipped-group-reads-owned-macro`. For a read-only file
+    /// (`is_ro_file`), only skipped groups containing a skipped inclusion
+    /// directive (`has_skipped_inc`, Kiln WP-3728) trigger refusal, removing
+    /// the `skipped-t01` / `skipped-t02` interim over-refusals; a
+    /// non-read-only file on a read-only chain can hide its own declarations
+    /// directly without an `#include`, so all its skipped groups stay checked.
+    /// Any other skipped group there that was not refused and whose condition
+    /// (or an earlier branch) read a command-line `-D` definition or `-U`
+    /// undefine is recorded for the `verify.ownership.cmdline_skipped_groups`
+    /// counter and per-site notes (limit (iii) option (c), kept un-narrowed
+    /// until the follow-up token-level content check).
+    /// Evaluates one skipped conditional in a read-only file or on a read-only
+    /// chain: sets `opener` when `can_refuse` holds and the condition read an
+    /// owned/influenced macro, else records `cmdline_skipped_groups` when
+    /// `inc.stream.has_cmdline` holds. Returns `true` when the caller may stop
+    /// scanning (opener found and no cmdline tracking active).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "shared per-conditional body for check_read_only_skipped_groups"
+    )]
+    fn visit_ro_skipped_cond(
+        &mut self,
+        walk: &mut Option<crate::macro_walk::WalkResult>,
+        opener: &mut Option<Loc>,
+        inc: &slip_kiln::inclusions::Inclusions,
+        row_sites: &[SiteChain],
+        tainted: &HashMap<FileId, Option<FileId>>,
+        can_refuse: bool,
+        cond: u32,
+        hash: Loc,
+        read_def_files: &[FileId],
+        exempt_self: Option<FileId>,
+    ) -> bool {
+        let track_cmdline = inc.stream.has_cmdline;
+        if !can_refuse && !track_cmdline {
+            return false;
+        }
+        let hit = can_refuse
+            && self.skipped_hit(walk, inc, row_sites, tainted, cond, read_def_files, exempt_self);
+        if hit {
+            if opener.is_none() {
+                *opener = Some(hash);
+            }
+            return !track_cmdline;
+        }
+        if track_cmdline {
+            if walk.is_none() && cond != slip_kiln::inclusions::NO_COND && !inc.stream.unordered {
+                *walk = Some(self.run_macro_walk(inc, row_sites, tainted));
+            }
+            self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond, hash);
+        }
+        false
+    }
+
     fn check_read_only_skipped_groups(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
@@ -1344,24 +1607,19 @@ impl Walk<'_> {
         let track_cmdline = inc.stream.has_cmdline;
         if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
             for cond in &inc.main_skipped_conds {
-                let hit = self.skipped_hit(
+                if self.visit_ro_skipped_cond(
                     &mut walk,
+                    &mut opener,
                     inc,
                     row_sites,
                     tainted,
+                    cond.has_skipped_inc,
                     cond.cond,
+                    cond.hash,
                     &cond.read_def_files,
                     None,
-                );
-                if hit {
-                    if opener.is_none() {
-                        opener = Some(cond.hash);
-                    }
-                    if !track_cmdline {
-                        break;
-                    }
-                } else if track_cmdline {
-                    self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond.cond, cond.hash);
+                ) {
+                    break;
                 }
             }
         }
@@ -1384,24 +1642,19 @@ impl Walk<'_> {
                     // non-owned macro) in the same condition still triggers.
                     let exempt_self =
                         if cond.reads_earlier_self && row_tainted { row.file } else { None };
-                    let hit = self.skipped_hit(
+                    if self.visit_ro_skipped_cond(
                         &mut walk,
+                        &mut opener,
                         inc,
                         row_sites,
                         tainted,
+                        !is_ro_file || cond.has_skipped_inc,
                         cond.cond,
+                        cond.hash,
                         &cond.read_def_files,
                         exempt_self,
-                    );
-                    if hit {
-                        if opener.is_none() {
-                            opener = Some(cond.hash);
-                        }
-                        if !track_cmdline {
-                            break 'rows;
-                        }
-                    } else if track_cmdline {
-                        self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond.cond, cond.hash);
+                    ) {
+                        break 'rows;
                     }
                 }
             }
@@ -1410,26 +1663,22 @@ impl Walk<'_> {
             for ic in &inc.imported_skipped_conds {
                 let is_ro_file = ic.file.is_some_and(|f| self.file_class(f) == Class::ReadOnly);
                 let on_ro_chain = self.import_site_is_ro(ic.import_at, tainted);
-                if is_ro_file || on_ro_chain {
-                    let hit = self.skipped_hit(
-                        &mut walk,
-                        inc,
-                        row_sites,
-                        tainted,
-                        ic.cond,
-                        &ic.read_def_files,
-                        None,
-                    );
-                    if hit {
-                        if opener.is_none() {
-                            opener = Some(ic.hash);
-                        }
-                        if !track_cmdline {
-                            break;
-                        }
-                    } else if track_cmdline {
-                        self.maybe_record_cmdline_skipped(walk.as_ref(), inc, ic.cond, ic.hash);
-                    }
+                if !is_ro_file && !on_ro_chain {
+                    continue;
+                }
+                if self.visit_ro_skipped_cond(
+                    &mut walk,
+                    &mut opener,
+                    inc,
+                    row_sites,
+                    tainted,
+                    !is_ro_file || ic.has_skipped_inc,
+                    ic.cond,
+                    ic.hash,
+                    &ic.read_def_files,
+                    None,
+                ) {
+                    break;
                 }
             }
         }
@@ -1642,14 +1891,15 @@ impl Walk<'_> {
             .collect()
     }
 
-    /// The includer file of `row` and whether its directive site is on a
-    /// read-only chain (with the first read-only cutter file) or a clear chain
-    /// (with the `rebuilt` entries of the includer and its chain).
+    /// The includer file of `row`, its directive site location, and whether its
+    /// directive site is on a read-only chain (with the first read-only cutter
+    /// file) or a clear chain (with the `rebuilt` entries of the includer and
+    /// its chain).
     fn inclusion_site(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
         row: &slip_kiln::inclusions::InclusionRow,
-    ) -> (Option<FileId>, SiteChain) {
+    ) -> (Option<FileId>, Loc, SiteChain) {
         let raw_loc = self.sm.expansion_loc(row.hash);
         let (includer, site_loc) = match self.buffer_of(raw_loc) {
             Some(f) => (Some(f), raw_loc),
@@ -1665,7 +1915,7 @@ impl Walk<'_> {
             },
         };
         let chain = self.site_chain_of_file(includer, site_loc);
-        (includer, chain)
+        (includer, site_loc, chain)
     }
 
     fn site_chain_of_loc(&mut self, loc: Loc) -> SiteChain {
@@ -1727,11 +1977,12 @@ impl Walk<'_> {
         let mut skipped_rebuilt_set = SetId::EMPTY;
         match &self.owned_state.skipped {
             SkippedInclusions::Unmatched => return Some(At::ReadOnly),
-            SkippedInclusions::Ready { tainted, skipped_rebuilt } => {
+            SkippedInclusions::Ready { tainted, skipped_rebuilt, .. } => {
                 if let Some(&cutter) = tainted.get(&file) {
                     if let Some(c) = cutter {
                         self.owned_state.cutters.insert(c);
                     }
+                    self.record_cut_details_for(file, loc, true);
                     return Some(At::ReadOnly);
                 }
                 if let Some(&rset) = skipped_rebuilt.get(&file) {
@@ -1740,11 +1991,13 @@ impl Walk<'_> {
             }
             SkippedInclusions::Unread => {}
         }
-        match self.include_chain_info(self.sm.include_loc(loc)) {
+        let inc = self.sm.include_loc(loc);
+        match self.include_chain_info(inc) {
             (Chain::ReadOnly, cutter) => {
                 if let Some(c) = cutter {
                     self.owned_state.cutters.insert(c);
                 }
+                self.record_cut_details_for(file, loc, false);
                 Some(At::ReadOnly)
             }
             (Chain::Clear(set), _) => {
@@ -1759,13 +2012,18 @@ impl Walk<'_> {
         }
     }
 
-    /// The buffer of file location `loc`, if it is a file.
+    /// The buffer of file location `loc`, if it is a file: not the scratch
+    /// space, and not a buffer Kiln names as its own (`<built-in>`,
+    /// `<command line>`, `<stdin>`), which Kiln's `is_predefined` decides
+    /// by the name until Kiln records a buffer's kind
+    /// (`docs/requests/kiln-workarounds.md` row 41, KR21). The scratch-space
+    /// check is load-bearing: `is_predefined` does not refuse the scratch space.
     pub(crate) fn buffer_of(&self, loc: Loc) -> Option<FileId> {
         if self.sm.is_written_in_scratch_space(loc) {
             return None;
         }
         let (file, _) = self.sm.offset_of(loc)?;
-        if self.sm.file_name(file).starts_with('<') {
+        if is_predefined(self.sm.file_name(file)) {
             return None;
         }
         Some(file)
@@ -1838,6 +2096,52 @@ impl Walk<'_> {
         }
         (Chain::Clear(set), None)
     }
+
+    /// Records section 64 (`read_only_cuts`) details for a non-read-only `file`
+    /// accessed at `loc` (memoised per `(file, include_loc)`).
+    ///
+    /// - Climbs the ENTIRE include chain above `loc` (WA1), naming every
+    ///   read-only file on the chain with the non-read-only boundary file below
+    ///   it (`entered`).
+    /// - When `from_taint` is true, records `file` under `tainted` only for
+    ///   taint cutters NOT already on `loc`'s direct include chain (WA5: an
+    ///   include cycle under a read-only file is reported as `entered`, not
+    ///   falsely as WP-180 guard-skip taint).
+    fn record_cut_details_for(&mut self, file: FileId, loc: Loc, from_taint: bool) {
+        let inc = self.sm.include_loc(loc);
+        if !self.owned_state.cut_site_seen.insert((file, inc)) {
+            return;
+        }
+        let mut direct_cutters: Vec<FileId> = Vec::new();
+        let mut last_non_ro = file;
+        let mut at = inc;
+        for _ in 0..=INCLUDE_CHAIN_LIMIT {
+            if !at.is_valid() {
+                break;
+            }
+            if let Some(f) = self.buffer_of(at) {
+                if self.file_class(f) == Class::ReadOnly {
+                    self.owned_state.cut_details.entry(f).or_default().0.insert(last_non_ro);
+                    direct_cutters.push(f);
+                } else {
+                    last_non_ro = f;
+                }
+            }
+            at = self.sm.include_loc(at);
+        }
+        if from_taint {
+            let OwnedState { skipped, cut_details, .. } = &mut self.owned_state;
+            if let SkippedInclusions::Ready { tainted_cutters, .. } = skipped
+                && let Some(cutters) = tainted_cutters.get(&file)
+            {
+                for &tc in cutters {
+                    if !direct_cutters.contains(&tc) {
+                        cut_details.entry(tc).or_default().1.insert(file);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Past this many inclusions an include chain is taken as passing
@@ -1847,6 +2151,7 @@ const INCLUDE_CHAIN_LIMIT: usize = 4096;
 
 #[cfg(test)]
 mod tests {
+    use slip_kiln::kiln::source::image_locs::is_predefined;
     use slip_kiln::kiln::source::{FileId, SourceManager};
     use slip_model::transform::Ownership;
 
@@ -1889,7 +2194,7 @@ mod tests {
             let name = sm.file_name(f);
             match name.strip_prefix("/post/") {
                 Some(rest) => p(&format!("/subject/{rest}")),
-                None if name.starts_with('<') => Vec::new(),
+                None if is_predefined(name) => Vec::new(),
                 None => p(name),
             }
         };
@@ -1967,7 +2272,7 @@ mod tests {
         let (sm, ids) = buffers(&names);
         let subject = |f: FileId| -> Vec<u8> {
             let name = sm.file_name(f);
-            if name.starts_with('<') {
+            if is_predefined(name) {
                 return Vec::new();
             }
             let real = name.replacen("/b/gen/link.h", "/opt/dep/d.h", 1);

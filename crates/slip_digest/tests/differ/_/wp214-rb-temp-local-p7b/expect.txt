@@ -1,0 +1,2 @@
+# clang 19: A initialises Z ([temp.local]/7), B initialises W.
+changed S::S<T>()

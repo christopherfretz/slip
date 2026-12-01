@@ -1,0 +1,2 @@
+# clang 19: Bs(a)... (lockstep) against Bs(a...)... (every base gets every argument): 1 2 against 12 12.
+changed template <class...> S::S<Bs...>(type-parameter-1-0...)

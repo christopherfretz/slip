@@ -1,5 +1,5 @@
 #include "side.h"
-// A constructor defined in a class template: Kiln keeps its mem-initializers for instantiation only (`Sema::act_on_mem_initializers`, `pattern_mem_inits`), not in the AST, so a changed initializer is not seen (spec/landed/digest-kinds/WP-041.md, For Kiln 10).
+// A constructor defined in a class template: its mem-initializers are Kiln's pattern record (`TemplateTables::pattern_mem_inits`, Kiln WP-3026), digested since WP-214 (spec/landed/digest/WP-214.md).
 template<int N> struct Bq { Bq(); Bq(int); };
 int f(int);
 #ifdef B

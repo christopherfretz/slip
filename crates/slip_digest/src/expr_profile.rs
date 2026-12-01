@@ -310,7 +310,6 @@ fn ref_args(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, l: Option<ArgListId>, s
                 ) =>
         {
             s.uv(ARGS_NONE);
-            s.absorb(w.lost_sugar_args(l));
         }
         _ => push_args(w, s, l, stack),
     }
@@ -325,15 +324,21 @@ fn push_args(w: &mut Walk<'_>, s: &mut Stream, l: Option<ArgListId>, stack: &mut
         return;
     };
     let types = &w.ast.types;
-    let canon = types.canonical_args(l);
-    let args: Vec<TemplateArg> = types.args(canon).to_vec();
+    // Read `l` itself rather than `canonical_args(l)` so `ArgView::Expr` with
+    // a profile keeps this site's own `expr` (written with `arg_view::PROFILE`
+    // via `write_arg`), matching `own_spelling::args`.
+    let args: Vec<TemplateArg> = types
+        .args(l)
+        .iter()
+        .map(|&a| match a.view() {
+            ArgView::Expr { .. } | ArgView::Pack(_) => a,
+            _ => types.canonical_arg(a),
+        })
+        .collect();
     if !args.iter().any(|a| matches!(a.view(), ArgView::Expr { profile: None, .. })) {
         s.uv(ARGS_LIST);
         w.write_args(s, l);
         return;
-    }
-    if l != canon {
-        s.absorb(w.lost_sugar_args(l));
     }
     s.uv(ARGS_EACH).count(args.len());
     for a in args {
@@ -443,22 +448,6 @@ fn spelled_type_name(
     match ast.names.view(node.name()) {
         slip_kiln::kiln::ast::names::DeclNameView::Identifier(sym) => Some(sym),
         _ => None,
-    }
-}
-
-/// The template of a class template name to deduce (Kiln's `ctad_word`).
-fn ctad(w: &mut Walk<'_>, s: &mut Stream, q: QualType) {
-    let ast = w.ast;
-    match ast.types.view(q.ty()) {
-        TypeView::DeducedTemplateSpecialization { name, deduced }
-            if deduced.is_none_or(|d| d == QualType::DEPENDENT) =>
-        {
-            s.opt(true);
-            w.write_template_name(s, name);
-        }
-        _ => {
-            s.opt(false);
-        }
     }
 }
 
@@ -579,12 +568,8 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             tag(s, k);
             let d = x.decl(e);
             decl_words(w, s, d);
-            let extra = x.decl_ref_extra(e);
-            let l = extra.and_then(|r| r.template_args);
+            let l = x.decl_ref_extra(e).and_then(|r| r.template_args);
             ref_args(w, s, d, l, stack);
-            if let Some(q) = extra.and_then(|r| r.qualifier) {
-                s.absorb(w.lost_sugar_nns(q));
-            }
             if crate::own_spelling::name_parts_left_out(w, d) {
                 raise_unlisted(w);
             }
@@ -594,12 +579,8 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             s.bool(n.has(ExprFlags::ARROW));
             let d = x.decl(e);
             decl_words(w, s, d);
-            let extra = x.decl_ref_extra(e);
-            let l = extra.and_then(|r| r.template_args);
+            let l = x.decl_ref_extra(e).and_then(|r| r.template_args);
             ref_args(w, s, d, l, stack);
-            if let Some(q) = extra.and_then(|r| r.qualifier) {
-                s.absorb(w.lost_sugar_nns(q));
-            }
             if crate::own_spelling::name_parts_left_out(w, d) {
                 raise_unlisted(w);
             }
@@ -607,17 +588,12 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             if crate::own_spelling::is_destructor(w, d) {
                 raise_unlisted(w);
             }
-            // An overloaded member's qualifier and template arguments (rule 11).
-            if let Some(m) = x.cold.member_overload.get(e) {
-                if let Some(q) = m.qualifier {
-                    s.absorb(w.lost_sugar_nns(q));
-                    if crate::own_spelling::nns_left_out(w, q) {
-                        raise_unlisted(w);
-                    }
-                }
-                if let Some(tl) = m.template_args {
-                    s.absorb(w.lost_sugar_args(tl));
-                }
+            // An overloaded member's qualifier (rule 11).
+            if let Some(m) = x.cold.member_overload.get(e)
+                && let Some(q) = m.qualifier
+                && crate::own_spelling::nns_left_out(w, q)
+            {
+                raise_unlisted(w);
             }
             stack.push(P::Opt(id(n.a())));
         }
@@ -754,13 +730,14 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
         }
         K::CXXFoldExpr => {
             tag(s, k);
-            aux_tag(
-                s,
-                BinaryOp::from_u8(aux).map(|o| binary_op::row(&o)),
-                "profile/CXXFoldExpr.aux",
-            );
+            let op = BinaryOp::from_u8(aux);
+            aux_tag(s, op.map(|o| binary_op::row(&o)), "profile/CXXFoldExpr.aux");
             // The fold's definition-context operator set (`oper_lookups`,
-            // Kiln WP-2625) is left out as a dependent operator's is (WP-138).
+            // Kiln WP-2625) is left out as a dependent operator's is (WP-138);
+            // a fold over `->*` without one is refused, as in the full walk.
+            if let Some(op) = op {
+                crate::expr_dep::fold_set_or_refuse(w, s, e, op);
+            }
             oper_left_out(w, e);
             stack.extend([P::Opt(id(n.a())), P::Opt(id(n.b()))]);
         }
@@ -821,30 +798,13 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             aux_tag(s, CastKind::from_u8(aux).map(|c| cast_kind::row(&c)), "profile/cast.aux");
             s.tag(value_category::row(&n.value_category()));
             w.write_type(s, n.ty());
-            if let Some(wt) = x.cast_written_type(e) {
-                s.absorb(w.lost_sugar(wt));
-            }
             stack.push(P::Opt(id(n.a())));
         }
         K::CXXUnresolvedConstructExpr => {
             let t = x.unresolved_construct_type(e);
             tag(s, k);
             s.bool(aux & 1 != 0);
-            // `ctad` immediately below writes the template name of a
-            // dependent CTAD placeholder (`deduced == Some(DEPENDENT)`), so
-            // pass canonical `t` only for that case (avoiding a redundant
-            // `lost_sugar_cause` refusal) and written `t` otherwise (so
-            // e.g. `U<T>(t)` with `typeof_unqual` is scanned, WP-106 FR1).
-            let ty = match ast.types.view(t.ty()) {
-                TypeView::DeducedTemplateSpecialization { name: _, deduced: Some(d) }
-                    if d == QualType::DEPENDENT =>
-                {
-                    ast.types.canonical(t)
-                }
-                _ => t,
-            };
-            w.write_type(s, ty);
-            ctad(w, s, t);
+            w.write_type(s, t);
             push_list_raw(w, n.a(), stack);
         }
         K::CXXParenListInitExpr => {
@@ -861,7 +821,6 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
         K::CompoundLiteralExpr => {
             tag(s, k);
             w.write_type(s, n.ty());
-            s.absorb(w.lost_sugar(x.compound_literal_written_type(e)));
             stack.push(P::Opt(id(n.a())));
         }
         K::CXXDefaultArgExpr => {
@@ -915,12 +874,6 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             tag(s, k);
             s.bool(arrow);
             w.write_type(s, destroyed);
-            if let Some(&q) = ast.templates.expr_nns.get(e) {
-                s.absorb(w.lost_sugar_nns(q));
-            }
-            if let Some(&(q, _)) = ast.templates.pseudo_dtor_first.get(e) {
-                s.absorb(w.lost_sugar(q));
-            }
             // Rule 11: the qualifier Kiln does not keep.
             if x.pseudo_destructor_qualified(e) {
                 raise_unlisted(w);

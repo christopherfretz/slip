@@ -1234,6 +1234,7 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         owned_lists: None,
         ownership_pending: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 
