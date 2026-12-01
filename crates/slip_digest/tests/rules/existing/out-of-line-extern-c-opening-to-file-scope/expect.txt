@@ -1,0 +1,3 @@
+# WP-209 S1 differ variant: extern "C" definition moved from outer opening to file scope -> differ.
+use 1 via 1 direct 0
+changed legacy::d::cfun()

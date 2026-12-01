@@ -318,6 +318,7 @@ impl Fx {
             counters: Vec::new(),
             instances: Vec::new(),
             insertions: SetInsertions::default(),
+            pins: Vec::new(),
         };
         set.validate().unwrap();
         let set_id = content_id(&set.to_bytes()).unwrap();

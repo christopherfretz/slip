@@ -5,12 +5,17 @@
 //! [`MigrateRule`] and [`Ownership`]. Nothing here reads a stay set, a policy,
 //! a basis, or another observer, and nothing here writes edit claims.
 
+pub mod blocks;
 mod defined;
+mod destination;
 mod existing;
 mod keyless;
 mod members;
 mod ownership;
 mod primaries;
+mod readings;
+
+pub use blocks::{MigrateClaimBuilder, MigratePlan, plan_blocks, plan_unit};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -146,8 +151,9 @@ pub fn extract_facts_from_digest(
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::adl_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
-    let mem_rows =
-        members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    let rd = slip_kiln::readings::Readings::of(unit);
+    let (mem_rows, role_rows) =
+        members::collect(unit, rule, &rd, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     ownership::add_link_endpoints(
         unit,
@@ -159,6 +165,8 @@ pub fn extract_facts_from_digest(
         &mut own_rows,
     );
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
+    let dest_rows = destination::collect(unit, rule, &mut file_cache)?;
+    let read_rows = readings::collect(unit, &rd, role_rows, &mut file_cache);
 
     // Group rows by canonical file path.
     let mut by_file: BTreeMap<Vec<u8>, Vec<FactRow>> = BTreeMap::new();
@@ -178,6 +186,12 @@ pub fn extract_facts_from_digest(
         by_file.entry(file).or_default().push(fact.into_row());
     }
     for (file, fact) in used_rows {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
+    for (file, fact) in dest_rows {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
+    for (file, fact) in read_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
 

@@ -13,8 +13,10 @@ slip_kiln.workspace = true
 slip_digest.workspace = true
 
 [dev-dependencies]
-# For docs/wp/WP-072.md's tests (a family reduced across observers).
+# For docs/wp/WP-072.md's tests (a family reduced across observers) and
+# WP-193's in-process migration case driver.
 slip_reduce.workspace = true
+slip_apply.workspace = true
 
 [lints]
 workspace = true

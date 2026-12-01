@@ -8,7 +8,7 @@ use slip_model::edits::{InsertStance, MacroSite, Reason, Stance, TokenRange};
 use slip_model::editset::Cause;
 
 use crate::records::{
-    ClaimVal, ISite, KPiece, Sample, Site, insert_variant, least_macro, union, variant,
+    ClaimVal, ISite, KPiece, PinVal, Sample, Site, insert_variant, least_macro, union, variant,
 };
 
 /// What the table makes of a site.
@@ -27,6 +27,7 @@ pub(crate) enum Outcome {
         reason: Reason,
         macro_site: Option<MacroSite>,
         sample: Sample,
+        pins: Option<PinVal>,
     },
     /// Every claim was dropped (§5.2: a `refuse` all of whose subjects are
     /// unselected).
@@ -68,6 +69,17 @@ fn exact(
         }
     }
     out
+}
+
+/// The pin set of a `contested` rejection of the one `replace` (or `insert`)
+/// `val` (WP-193 FR4, OPEN-1; `spec/migrate.md` §8.3): its subjects, every one
+/// selected (a claim some of whose subjects are not is `mixed_set` or a keep),
+/// when every shard that made it carries a pin vocabulary. Staying them takes
+/// them out of the next round's claims, so the site no longer contests. Empty
+/// (`pin none`) when the claim has no subject; absent without a vocabulary, so
+/// the edit sets of every other transform keep their bytes.
+fn contested_pins(val: &ClaimVal) -> Option<PinVal> {
+    val.vocab.then(|| (val.subjects.clone(), Vec::new()))
 }
 
 /// The table, with §5.2's treatment first. When several rows reject, the
@@ -148,6 +160,7 @@ pub(crate) fn site(
             reason: Reason::None,
             macro_site: m,
             sample: count(&mixed_class),
+            pins: None,
         }
     } else if let Some(r) = refuse {
         Outcome::Rejected {
@@ -155,6 +168,7 @@ pub(crate) fn site(
             reason: r.reason,
             macro_site: r.macro_site,
             sample: count(&refuse_class),
+            pins: r.pins,
         }
     } else if replaces.len() >= 2 {
         let mut m = None;
@@ -166,16 +180,19 @@ pub(crate) fn site(
             reason: Reason::None,
             macro_site: m,
             sample: count(&replace_class),
+            pins: None,
         }
     } else if let Some((pieces, val)) = replaces.pop() {
         if keep.is_empty() {
             Outcome::Live { pieces, val }
         } else {
+            let pins = contested_pins(&val);
             Outcome::Rejected {
                 cause: Cause::Contested,
                 reason: Reason::None,
                 macro_site: val.macro_site,
                 sample: count(&keep),
+                pins,
             }
         }
     } else if !keep.is_empty() {
@@ -198,10 +215,20 @@ pub(crate) fn site(
 /// What §5.4's table makes of an insertion site (WP-174).
 #[derive(Debug)]
 pub(crate) enum InsertOutcome {
-    Live { token: TokenRange, pieces: Vec<KPiece>, val: ClaimVal },
+    Live {
+        token: TokenRange,
+        pieces: Vec<KPiece>,
+        val: ClaimVal,
+    },
     Kept,
     Unresolved,
-    Rejected { cause: Cause, reason: Reason, macro_site: Option<MacroSite>, sample: Sample },
+    Rejected {
+        cause: Cause,
+        reason: Reason,
+        macro_site: Option<MacroSite>,
+        sample: Sample,
+        pins: Option<PinVal>,
+    },
     Nothing,
 }
 
@@ -296,6 +323,7 @@ pub(crate) fn insert_site(
             reason: Reason::None,
             macro_site: m,
             sample: count(&mixed_class),
+            pins: None,
         }
     } else if let Some(r) = refuse {
         InsertOutcome::Rejected {
@@ -303,6 +331,7 @@ pub(crate) fn insert_site(
             reason: r.reason,
             macro_site: r.macro_site,
             sample: count(&refuse_class),
+            pins: r.pins,
         }
     } else if inserts.len() >= 2 {
         let mut m = None;
@@ -314,16 +343,19 @@ pub(crate) fn insert_site(
             reason: Reason::None,
             macro_site: m,
             sample: count(&insert_class),
+            pins: None,
         }
     } else if let Some((token, pieces, val)) = inserts.pop() {
         if keep.is_empty() {
             InsertOutcome::Live { token, pieces, val }
         } else {
+            let pins = contested_pins(&val);
             InsertOutcome::Rejected {
                 cause: Cause::Contested,
                 reason: Reason::None,
                 macro_site: val.macro_site,
                 sample: count(&keep),
+                pins,
             }
         }
     } else if !keep.is_empty() {

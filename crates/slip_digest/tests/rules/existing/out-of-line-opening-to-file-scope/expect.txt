@@ -1,3 +1,3 @@
-# WP-209 differ: moving definition from namespace opening to file scope changes unqualified lookup and lexical_ctx.
+# WP-209 differ: moving definition from namespace opening to file scope changes lexical_ctx (unqualified lookup in both bodies still resolves to the namespace's helper() via the class's enclosing namespace chain, returning 20 on both sides).
 use 1 via 1 direct 0
 changed legacy::C::f()

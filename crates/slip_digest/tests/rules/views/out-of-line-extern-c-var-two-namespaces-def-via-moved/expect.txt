@@ -1,0 +1,2 @@
+# WP-209 SF-2 variant: extern "C" variable declared first in listed acme::e, defined via moved d in outer opening (both return 3) -> equal (kills K1 on Var).
+use 1 via 1 direct 0

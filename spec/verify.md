@@ -1041,15 +1041,23 @@ moves a key away from the pre-image's (a finding):
 - **Enclosing-namespace rows follow the entity's view** (WP-209). Any
   row of a unit's stream that writes an enclosing namespace scope
   (`ColdDeclData::lexical_ctx`, for an out-of-line definition written
-  inside a namespace opening) writes that namespace in the same view —
+  inside a namespace opening) writes that namespace — outside probe
+  writing (`probe == 0`) and numbering mode — in the same view —
   mapped or unmapped — as the entity's semantic parent chain uses for
-  its enclosing namespaces (`Walk::key_namespace_view`), never in the
-  namespace's own view. When a moved class defines a member inside an
+  its enclosing namespaces (`Walk::key_namespace_view`; for an entity
+  with C language linkage, §3.4's C-linkage membership view for that
+  declaration: mapped iff the declaration is in an owned file and its
+  semantic enclosing namespace is not listed whole), rather than in the
+  namespace's own view (if no anchor exists — unreachable for valid C++
+  — debug builds assert and the row marks the unit indeterminate with
+  `Unaccounted("lexical-ctx/no-view")`, failing closed). When a moved
+  class defines a member inside an
   opening of a staying namespace (`acme` holding an existing entity),
   `lexical_ctx` writes the mapped view (`legacy`), matching the
   pre-image; when an existing or dependency class does, it writes the
   unmapped view (`acme`); any real lexical change (moving to file scope,
-  to another opening, or into an unmoved namespace) still differs.
+  to another namespace's opening, or into an unmoved namespace) still
+  differs.
 - **Who may write stays `owned`.** `mapped(e) := owned(e) && !existing(e)`
   governs rule 1, rule 2, `ns_table`'s member view, and R1's `route`.
   Everything about who may write (`decide_owned`, `only_by_inclusion`,
