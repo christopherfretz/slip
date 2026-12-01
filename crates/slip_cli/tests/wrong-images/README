@@ -8,6 +8,14 @@ Units:
 - wp220: the `kept` lines of WP-220 fix round 2 (re-check b of fix round 1, V1/V2,
   and design-220r §7): a `kept` line names a pre-image unit, and verify proves where
   its key is in the post-images (spec/verify.md §2.3, §9.2).
+- unobserved: the class "a declared line verify does not observe" (re-check c of
+  WP-220 fix round 2, probes v1 to v19, v4b, v8b; landed in fix round 3): a `kept`
+  or `placed` line in a shape whose key verify must still prove (one of two
+  observers, chained rules, `existing`, a TU-local unit, an inline variable, a
+  template with its specialisation, a block-scope `extern`, an inline namespace, a
+  forwarder, a nested rule, a dependency declaration, a definition only, a friend, C
+  language linkage). Each asserts what verify says of it; `v18` is a right image
+  (`accept`), `v8b` and `v19` are refused by `slip declare`.
 - revisit7: direct probes of revisit §7. Each is a namespace-scope static_assert,
   using-directive, namespace alias or using-declaration whose text is the same before
   and after but whose meaning changes, owned or in a read-only header. s0-control is

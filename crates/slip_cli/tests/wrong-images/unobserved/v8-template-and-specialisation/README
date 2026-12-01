@@ -1,0 +1,1 @@
+WP-220 fix round 2 re-check c (landed in fix round 3), class "a declared line verify does not observe": kept function template (by @key) moved with its explicit specialisation. nm: acme::f<int>(int), acme::f<double> instead of legacy::.

@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+relocate legacy::detail => acme :: impl
+kept legacy::detail::s()

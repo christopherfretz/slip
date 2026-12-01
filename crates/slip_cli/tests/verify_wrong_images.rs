@@ -2,8 +2,9 @@
 //!
 //! Each fixture under `tests/wrong-images/<unit>/<probe>/` is a wrong image
 //! that a review of WP-193, WP-194 or WP-195 found, a direct probe of
-//! revisit §7 (unit `revisit7`), or a `kept` line of WP-220 fix round 2
-//! (unit `wp220`):
+//! revisit §7 (unit `revisit7`), a `kept` line of WP-220 fix round 2
+//! (unit `wp220`), or a declared line verify must observe (unit
+//! `unobserved`, re-check c of WP-220 fix round 2):
 //! - `pre/`: the subject;
 //! - `post/`: the image a planner wrote, which clang rejects or which means
 //!   something else;
@@ -776,6 +777,26 @@ wrong_images! {
     wp220_kept_under_entity_rule => "wp220/kept-under-entity-rule";
     wp220_kindless_kept_beside_post_alias => "wp220/kindless-kept-beside-post-alias";
     wp220_kindless_kept_beside_post_alias_right => "wp220/kindless-kept-beside-post-alias-right";
+    unobserved_v1_kept_one_observer => "unobserved/v1-kept-one-observer";
+    unobserved_v10_kept_into_inline_ns => "unobserved/v10-kept-into-inline-ns";
+    unobserved_v11_kept_forwarder => "unobserved/v11-kept-forwarder";
+    unobserved_v12_nested_rule => "unobserved/v12-nested-rule";
+    unobserved_v13_placed_twice => "unobserved/v13-placed-twice";
+    unobserved_v14_dependency_decl_owned_def_moved => "unobserved/v14-dependency-decl-owned-def-moved";
+    unobserved_v16_definition_only_moved => "unobserved/v16-definition-only-moved";
+    unobserved_v17_friend_left_in_moved_class => "unobserved/v17-friend-left-in-moved-class";
+    unobserved_v18_c_linkage_moved_right => "unobserved/v18-c-linkage-moved-right";
+    unobserved_v19_c_linkage_kept => "unobserved/v19-c-linkage-kept";
+    unobserved_v2_placed_moved_elsewhere => "unobserved/v2-placed-moved-elsewhere";
+    unobserved_v3_kept_class_beside_function => "unobserved/v3-kept-class-beside-function";
+    unobserved_v4_chained_kept_moved => "unobserved/v4-chained-kept-moved";
+    unobserved_v4b_chained_kept_second => "unobserved/v4b-chained-kept-second";
+    unobserved_v5_existing_and_kept => "unobserved/v5-existing-and-kept";
+    unobserved_v6_static_one_tu_moves => "unobserved/v6-static-one-tu-moves";
+    unobserved_v7_inline_variable => "unobserved/v7-inline-variable";
+    unobserved_v8_template_and_specialisation => "unobserved/v8-template-and-specialisation";
+    unobserved_v8b_kept_specialisation => "unobserved/v8b-kept-specialisation";
+    unobserved_v9_block_extern_moved => "unobserved/v9-block-extern-moved";
     revisit7_s0_control => "revisit7/s0-control";
     revisit7_s1_static_assert => "revisit7/s1-static-assert";
     revisit7_s2_using_directive => "revisit7/s2-using-directive";

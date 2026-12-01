@@ -1,0 +1,1 @@
+WP-220 fix round 2 re-check c, Q4 (landed in fix round 3): a C-linkage function moved with its namespace is the same entity (nm: the symbol is `w` in or out of any namespace, [dcl.link]/7); no kept line is written for it. Right image.

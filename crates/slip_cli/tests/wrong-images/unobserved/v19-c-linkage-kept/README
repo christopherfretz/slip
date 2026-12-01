@@ -1,0 +1,1 @@
+WP-220 fix round 2 re-check c, Q4 (landed in fix round 3): `kept` of a C-linkage function is refused by declare (unfit: its identity has no namespace).
