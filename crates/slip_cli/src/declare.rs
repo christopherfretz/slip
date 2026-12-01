@@ -658,6 +658,32 @@ pub fn uncovered(stayers: &[Digest], kept: &[Digest], pre: &[Record]) -> Vec<Dig
     stayers.iter().copied().filter(|&k| kept.binary_search(&cover(k, &index).0).is_err()).collect()
 }
 
+/// Check 1 as `slip declare` runs it, after the container is built and
+/// before anything is written (WP-220 fix round 4, design 220r2 §2): one
+/// `stayer <key16> is covered by no kept key` line on `err` per stayer of
+/// `stayers` whose cover is not in the container's `kept`, and the usage
+/// status (2), or `None` when every cover is kept. Through `main` the
+/// result is `None` by construction (each stayer's cover enters `kept` in
+/// the resolve arm that binds the line, from the same records): a
+/// fail-closed safeguard, tested directly (review 220e MF1).
+pub fn check_covered(
+    stayers: &[Digest],
+    kept: &[Digest],
+    pre: &[Record],
+    err: &mut dyn Write,
+) -> Option<u8> {
+    let missing = uncovered(stayers, kept, pre);
+    if !missing.is_empty() {
+        for k in &missing {
+            let mut k = k.to_string();
+            k.truncate(16);
+            let _ = writeln!(err, "slip: declare: stayer {k} is covered by no kept key");
+        }
+        return Some(status::USAGE);
+    }
+    None
+}
+
 /// Why the unit of key `k` cannot be named by a `kept` or `placed` line
 /// (`spec/verify.md` §2.3, WP-220 fix round 2): verify proves where a kept
 /// key is only for an entity keyed directly under a namespace or the root
@@ -2235,14 +2261,8 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
     };
     // WP-220 fix round 4 (design 220r2 §2, check 1): every stayer's cover is
     // in the container's `kept`, or no container is written.
-    let missing = uncovered(&stayers, declared.kept(), &pre.records);
-    if !missing.is_empty() {
-        for k in &missing {
-            let mut k = k.to_string();
-            k.truncate(16);
-            let _ = writeln!(err, "slip: declare: stayer {k} is covered by no kept key");
-        }
-        return Ok(status::USAGE);
+    if let Some(code) = check_covered(&stayers, declared.kept(), &pre.records, err) {
+        return Ok(code);
     }
 
     // `files` is present exactly when there is a rule (`spec/verify.md`

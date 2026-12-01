@@ -13,8 +13,8 @@
 //! `Fallback`, and a rule is what verification then checks.
 
 use slip_cli::declare::{
-    Entity, ErrorKind, Line, LineError, Needs, Resolved, finish, finish_bound, needs, read,
-    resolve, resolve_with, uncovered, with_placed_hint,
+    Entity, ErrorKind, Line, LineError, Needs, Resolved, check_covered, finish, finish_bound,
+    needs, read, resolve, resolve_with, uncovered, with_placed_hint,
 };
 use slip_digest::records::{Facts, Record, facts, records};
 use slip_digest::{Detail, Input, Options, Output};
@@ -1029,6 +1029,50 @@ fn stayer_uncovered_is_refused() {
     assert_eq!(uncovered(&stayers, &[s.cf.id()], &s.recs), [s.op.id(), s.p.c.id()]);
     assert_eq!(uncovered(&stayers, &[s.p.c.id()], &s.recs), [s.cf.id()]);
     assert_eq!(uncovered(&[s.op.id()], &[s.op.id()], &s.recs), [s.op.id()]);
+}
+
+// Review 220e MF1 (class: an unguarded wiring of a fail-closed check):
+// check 1 as `slip declare` runs it (`check_covered`, called between
+// `finish_bound` and the first write), on records Kiln's walk gives.
+//
+// Through `main` this cannot fail: each stayer's cover enters `kept` in the
+// resolve arm that binds its line, and `check_covered` recomputes the cover
+// from the same records, so a real `slip declare` writes its container (the
+// first half below). The closest shape is the container `main` would write
+// with the cover taken out of `kept` (a hostile container): status 2, one
+// "covered by no kept key" line per uncovered stayer, and `None` is what
+// lets `declare` go on to write `--out`. Mutant o1 (`if !missing.is_empty()`
+// made `false && ...`) returns `None` here, and this test fails.
+#[test]
+fn stayer_uncovered_through_main_exits_2() {
+    let src = "namespace n { struct C { int g(); int v; }; inline int h() { return 1; } }\n";
+    let recs = records_of(src, &RuleTable::default());
+    let id = |name: &str| {
+        recs.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}: {recs:?}")).id
+    };
+    let (c, g, h) = (id("n::C"), id("n::C::g()"), id("n::h()"));
+    let text = "relocate n => :: fresh\nstayer n::C::g()\nstayer n::h()\n";
+    let lines = read(text).unwrap();
+    let r = resolve(&lines, &recs, &[]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(r.stayers, [g, h]);
+    let (d, _) = finish_bound(&lines, r.clone(), &[]).unwrap();
+    let mut want = vec![c, h];
+    want.sort_unstable();
+    assert_eq!(d.kept(), want.as_slice(), "the covers: `C` for its member, `h` itself");
+    // `main`'s container: every cover kept, nothing said, the write goes on.
+    let mut err = Vec::new();
+    assert_eq!(check_covered(&r.stayers, d.kept(), &recs, &mut err), None);
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    // The hostile container: `C` (the cover of `g`) taken out of `kept`.
+    for (gone, stayer) in [(c, g), (h, h)] {
+        let hostile: Vec<Digest> = d.kept().iter().copied().filter(|&k| k != gone).collect();
+        let mut err = Vec::new();
+        assert_eq!(check_covered(&r.stayers, &hostile, &recs, &mut err), Some(2));
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            format!("slip: declare: stayer {} is covered by no kept key\n", short(stayer))
+        );
+    }
 }
 
 // WP-111 item 4, spec/verify.md §2.1 rule 1: a `relocate` line whose entity
