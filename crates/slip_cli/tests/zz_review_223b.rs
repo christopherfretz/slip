@@ -245,6 +245,8 @@ fn zz_v2_opening_moved_to_other_file() {
     let db = fx.db(&[("pre/a.cpp", "clang++ -std=c++20 -Ipre -c pre/a.cpp")]);
     let r = run(&fx, "v2", &db, &pre, &post, EN, None, &none);
     eprintln!("V2 result {:?}", r.code);
+    // Pins spec §2.1: the post must open n in F itself (kills M3: post file pairing dropped).
+    assert_eq!(r.code, Some(1), "V2: entry applied though the post opens acme only in g.h");
 }
 
 /// V3: the opening is put under another condition (X -> Y); two observers.
