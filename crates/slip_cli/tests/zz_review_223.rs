@@ -328,7 +328,9 @@ fn zz_iv_macro_and_conditional() {
         let (d, msg) = declare(&fx, &r, "d", "relocate legacy => :: acme\nenumerate\n", None);
         eprintln!("{msg}\nopenings {:?}", openings_of(&d));
         show("cond opening, moved into F", &verify(&fx, &r, "v", &d, "post"));
-        // Control: same without -DX anywhere (no entry).
+        // Control: the same DECL with no existing_openings (DECL before WP-223).
+        let none = with_openings(&fx, &d, "none", vec![]);
+        show("cond opening, moved into F, no openings", &verify(&fx, &r, "none", &none, "post"));
     }
 }
 
