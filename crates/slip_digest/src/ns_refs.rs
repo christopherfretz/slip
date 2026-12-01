@@ -41,8 +41,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData};
+use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
 use slip_model::agreement::Surplus;
@@ -67,6 +67,15 @@ const NO_VIEW_KEY: Cause = Cause::Unaccounted("ref/namespace-view");
 
 /// The bound on the namespaces a route through using-directives visits.
 const ROUTE_LIMIT: usize = 4096;
+
+/// The primary declaration of the namespace entity `d` is a member of,
+/// through transparent contexts (`LinkageSpec`, `Export`) via Kiln's
+/// `Ast::semantic_parent` and `Ast::primary_context`; `None` for the global
+/// namespace or any non-namespace scope (WP-230).
+pub(crate) fn enclosing_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let c = ast.semantic_parent(d)?;
+    (ast.decls.get(c).kind() == DeclKind::Namespace).then(|| ast.primary_context(c))
+}
 
 /// What the walk keeps for this module: the table, made on first need,
 /// and two counters.
@@ -528,26 +537,11 @@ impl Walk<'_> {
     }
 
     /// The namespace entity `d` is a member of, through transparent
-    /// contexts (a linkage specification, an export); `None` for the
-    /// global namespace or any other scope.
+    /// contexts (`LinkageSpec`, `Export`) via Kiln's `Ast::redecl_context`
+    /// and `Ast::primary_context`; `None` for the global namespace or any
+    /// other scope.
     pub(crate) fn enclosing_namespace(&self, d: DeclId) -> Option<DeclId> {
-        let ast = self.ast;
-        let mut c = ast.decls.get(d).ctx();
-        for _ in 0..ROUTE_LIMIT {
-            let x = c?;
-            match info(ast.decls.get(x).kind()).role {
-                Role::Transparent => c = ast.decls.get(x).ctx(),
-                Role::Entity(KeyKind::Namespace) => return Some(self.entity(x)),
-                Role::Root
-                | Role::Entity(_)
-                | Role::Content(_)
-                | Role::Nothing
-                | Role::Local
-                | Role::InParent
-                | Role::Unsupported(_) => return None,
-            }
-        }
-        None
+        enclosing_namespace(self.ast, d)
     }
 
     /// §3.4 C-linkage membership view for declaration `d` in its semantic
@@ -698,26 +692,17 @@ impl Walk<'_> {
         self.buffer_of(self.sm.expansion_loc(loc))
     }
 
-    /// The enclosing namespace of using-directive `d`, through
-    /// transparent contexts; `None` if it is not at namespace scope.
+    /// The enclosing namespace of using-directive `d`, through transparent
+    /// contexts via Kiln's `Ast::semantic_parent` and `Ast::primary_context`;
+    /// `None` if it is not at namespace scope.
     fn directive_scope(&self, d: DeclId) -> Option<NsScope> {
         let ast = self.ast;
-        let mut c = ast.decls.get(d).ctx();
-        for _ in 0..ROUTE_LIMIT {
-            let Some(x) = c else { return Some(NsScope::Global) };
-            match info(ast.decls.get(x).kind()).role {
-                Role::Root => return Some(NsScope::Global),
-                Role::Transparent => c = ast.decls.get(x).ctx(),
-                Role::Entity(KeyKind::Namespace) => return Some(NsScope::In(self.entity(x))),
-                Role::Entity(_)
-                | Role::Content(_)
-                | Role::Nothing
-                | Role::Local
-                | Role::InParent
-                | Role::Unsupported(_) => return None,
-            }
+        let Some(x) = ast.semantic_parent(d) else { return Some(NsScope::Global) };
+        match ast.decls.get(x).kind() {
+            DeclKind::TranslationUnit => Some(NsScope::Global),
+            DeclKind::Namespace => Some(NsScope::In(ast.primary_context(x))),
+            _ => None,
         }
-        None
     }
 
     /// Builds `ns_table` eagerly at depth 0 (WP-144 N1) when namespace rules
@@ -1513,10 +1498,7 @@ pub(crate) fn found_of(w: &Walk<'_>, e: slip_kiln::kiln::ast::ExprId) -> Option<
 }
 
 /// [`found_of`] on an AST (for `spelling.rs`).
-pub(crate) fn found_list(
-    ast: &slip_kiln::kiln::ast::Ast,
-    e: slip_kiln::kiln::ast::ExprId,
-) -> Option<Vec<DeclId>> {
+pub(crate) fn found_list(ast: &Ast, e: slip_kiln::kiln::ast::ExprId) -> Option<Vec<DeclId>> {
     use slip_kiln::kiln::ast::ListId;
     use slip_kiln::kiln::ast::expr::ExprKind;
     let n = ast.exprs.get(e);

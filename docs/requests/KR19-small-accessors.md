@@ -20,6 +20,7 @@ These are audit §6 rows 6, 7, 18, 23, 28, 29, 33 and 35, plus three items folde
 | 10 | String pieces of a string literal (KG1) | S | 19 |
 | 11 | The mem-initializer decision per constructor (low priority) | S | none |
 | 12 | Definition-ness for every declaration kind | S | 43 |
+| 13 | Innermost enclosing namespace through classes, enums and functions | S | none |
 
 ## 1. The name token of a declaration or written reference
 
@@ -93,3 +94,9 @@ Each stand-in fails closed except item 9 (ledger row 37), which fails open, and 
 `Ast::definition(d)` is set where a function's body is and at a class's or enumeration's `{`. It is not set for a variable, a deleted function or a function defaulted on its first declaration, although each of these declarations is a definition ([basic.def]/2, [dcl.fct.def.delete], [dcl.fct.def.default]). Kiln decides a variable's definition-ness in `Sema::is_var_definition`, which is `pub(crate)`, so Slip keeps a copy of it that lacks [depr.static.constexpr].
 
 Asked: either `Ast::definition` set for these declarations too, or a public `Ast::is_definition(d)` that answers for every declaration kind with Kiln's own rules. Reproduction: `namespace n { inline int v = 1; extern int w; void d() = delete; struct S { S() = default; static constexpr int c = 1; }; } constexpr int n::S::c;`. Clang's answers are definitions for `v`, `d`, `S::S()` and the in-class `c`, and no definition for `w` and the out-of-class `c` (C++17). Deletes `slip_refactor/src/relocate/defined.rs` `is_var_definition` 613-628 and the deleted and defaulted arm of `is_func_defined_here` 541-549 (ledger row 43). The pure-virtual arm is Slip's own S2 policy (a function that needs no definition) and stays. Also a candidate to delete: the copy in `slip_digest/src/units.rs`.
+
+## 13. Innermost enclosing namespace through classes, enums and functions
+
+`Ast::redecl_context` and `Ast::semantic_parent` skip transparent `LinkageSpec` and `Export` contexts in one step, which collapses direct enclosing-namespace queries (`ns_refs::enclosing_namespace`, `query::designator` non-block path and `designator_scope_chain`). Finding the innermost enclosing namespace through arbitrary enclosing classes, enumerations and functions still requires a per-step loop across nine Slip sites: `slip_refactor/src/relocate/keyless.rs` (`enclosing_namespace`), `slip_digest/src/gpat.rs` (`semantic_enclosing_namespace`), `slip_kiln/src/written_assoc.rs` (`innermost_namespace`), `slip_refactor/src/relocate/mod.rs` (`NsCache::nearest_ns`), `slip_refactor/src/relocate/survey_adl.rs` (`add_enclosing_ns_with_inlines`), and the block-scope-extern climbs in `slip_digest/src/keys.rs` (`parent_scope`), `slip_digest/src/decl_scope.rs` (`semantic_scope`), `slip_digest/src/query.rs` (`designator`, `block_first`) and `slip_refactor/src/rename/subjects.rs` (`declared_scopes`).
+
+Asked: `Ast::enclosing_namespace(&self, d: DeclId) -> DeclId`, returning the primary `DeclId` of the innermost `Namespace` or `TranslationUnit` semantically enclosing `d` (climbing through classes, enumerations, functions, `LinkageSpec` and `Export`). Reproduction: `namespace a { struct S { void m() { struct Local {}; } }; }` — `enclosing_namespace(Local)` returns primary `a`, and for a global declaration returns `ast.tu`. Deletes the nine climb loops above (WP-230; sent 12-01 ~15:00 directly).

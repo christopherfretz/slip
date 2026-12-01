@@ -3032,6 +3032,16 @@ that change were indeterminate, or change on both sides alike.
 No baseline of scheme 3 has been recorded since WP-050, so WP-214
 shares `scheme = 3` (to be confirmed by the supervisor at the merge).
 
+WP-219 part 1 (`023cdb92a`) and WP-230 also change entity keys: C-linkage
+entities are keyed by Kiln's `Ast::language_linkage(e) == LanguageLinkage::C`
+(with `info(kind).c_linkage && !is_decomposition(e)`), moving structured-binding
+holders in `extern "C"` blocks back under their enclosing namespace and moving
+unnamed-namespace `extern "C"`, friend-in-`extern "C"`-class, block-scope
+`extern`, `const` array, `const volatile`, `inline const`, and
+`__attribute__((internal_linkage))` declarations to match clang 19's linkage.
+`scheme` stays `3` for the same reason: no scheme-3 baseline has ever been
+recorded since WP-050, so no recorded pre-image can collide across the change.
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 

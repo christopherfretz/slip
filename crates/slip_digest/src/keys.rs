@@ -1265,7 +1265,7 @@ impl Walk<'_> {
     /// a friend declared in a class inside `extern "C"`, a block-scope
     /// declaration in a function inside one, and a declaration first made
     /// in an `extern "C"` context inside an unnamed namespace have it, as
-    /// in clang). The walk decides none of it itself (WP-219 T1).
+    /// in clang). The walk decides none of it itself (WP-219 T1, WP-230).
     pub(crate) fn in_c_linkage(&self, e: DeclId) -> bool {
         self.ast.language_linkage(e) == LanguageLinkage::C
     }

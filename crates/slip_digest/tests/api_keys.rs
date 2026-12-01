@@ -1359,6 +1359,245 @@ fn answers_do_not_depend_on_order() {
     });
 }
 
+// WP-230: `Walk::in_c_linkage` asks Kiln's `Ast::language_linkage(e) == C`
+// (and `Walk::keyed_c_linkage` excludes structured-binding holders via
+// `DeclArena::is_decomposition`). Pins every C++20 disagreement survey shape
+// (each proven with `clang++-19 -std=c++20 -c` + `nm`) and kills the
+// unnamed-namespace-dropped mutant and the `is_extern_c`-without-kind-filter
+// mutant.
+#[test]
+fn wp230_c_linkage_survey_shapes() {
+    let src = "namespace {\n\
+                 extern \"C\" void anon_fn_braceless() {}\n\
+                 extern \"C\" { void anon_fn_braced() {} int anon_var_braced = 1; }\n\
+                 extern \"C\" { static int anon_static = 2; const int anon_const = 3; }\n\
+                 extern \"C\" const int anon_const_braceless = 4;\n\
+                 extern \"C\" { void anon_blk_host() { extern int anon_blk_var; anon_blk_var = 1; } }\n\
+               }\n\
+               extern \"C\" {\n\
+                 namespace {\n\
+                   void c_block_anon_fn() {}\n\
+                   int c_block_anon_var = 5;\n\
+                   struct CAnonS { friend void c_block_anon_friend(CAnonS) {} };\n\
+                 }\n\
+                 namespace A {\n\
+                   static int st_v = 1; static void st_f() {}\n\
+                   const int arr[2] = {1, 2}; using CA = const int[2]; CA tarr = {1, 2};\n\
+                   const int cte = 1; extern const int cte;\n\
+                   __attribute__((internal_linkage)) void ai_f_a() {}\n\
+                   __attribute__((internal_linkage)) int ai_v_a = 1;\n\
+                   struct NonFnS {}; enum NonFnE { e0 }; using NonFnAlias = int;\n\
+                 }\n\
+                 namespace B {\n\
+                   static int st_v = 2; static void st_f() {}\n\
+                   const int arr[2] = {3, 4}; using CA = const int[2]; CA tarr = {3, 4};\n\
+                   const int cte = 2; extern const int cte;\n\
+                   __attribute__((internal_linkage)) void ai_f_b() {}\n\
+                   __attribute__((internal_linkage)) int ai_v_b = 2;\n\
+                   struct NonFnS {}; enum NonFnE { e0 }; using NonFnAlias = int;\n\
+                 }\n\
+                 const volatile int cv = 1; const volatile int cv_arr[2] = {1, 2};\n\
+                 inline const int ic = 2; inline constexpr int icx = 3;\n\
+                 extern const int etc; const int etc = 4;\n\
+                 struct FH { friend void fh_plain() {} friend void fh_decl();\n\
+                             static void fh_static_m() {} static int fh_static_v; };\n\
+                 int FH::fh_static_v = 1; void fh_decl() {}\n\
+                 void b_fn() { extern int b_v; extern const int b_cv; void b_f(); b_v = b_cv; b_f(); }\n\
+                 struct BH { void m() { extern int bh_v; bh_v = 1; } };\n\
+                 inline void use_bh() { BH().m(); auto l = []() { extern int bl_v; bl_v = 2; }; l(); }\n\
+               }\n\
+               extern \"C\" const int braceless_c = 1;\n\
+               extern \"C\" const int braceless_ca[2] = {1, 2};\n\
+               struct Pair { int p, q; };\n\
+               extern \"C\" {\n\
+                 namespace SbA { auto [p, q] = Pair{1, 2}; }\n\
+                 namespace SbB { auto [p, q] = Pair{3, 4}; }\n\
+               }\n";
+    let errs = snippet(src, check_wp230_survey_keys);
+    assert!(errs.is_empty(), "{errs:#?}");
+}
+
+fn check_wp230_survey_keys(input: &Input<'_>) -> Vec<String> {
+    let ast = input.ast;
+    let mut keys = Keys::new(input);
+    let mut errs: Vec<String> = Vec::new();
+    for (name, kind) in [
+        ("anon_fn_braceless", DeclKind::Function),
+        ("anon_fn_braced", DeclKind::Function),
+        ("anon_var_braced", DeclKind::Var),
+        ("anon_const_braceless", DeclKind::Var),
+        ("anon_blk_var", DeclKind::Var),
+        ("c_block_anon_fn", DeclKind::Function),
+        ("c_block_anon_var", DeclKind::Var),
+        ("c_block_anon_friend", DeclKind::Function),
+        ("cv", DeclKind::Var),
+        ("cv_arr", DeclKind::Var),
+        ("ic", DeclKind::Var),
+        ("icx", DeclKind::Var),
+        ("etc", DeclKind::Var),
+        ("fh_plain", DeclKind::Function),
+        ("fh_decl", DeclKind::Function),
+        ("b_v", DeclKind::Var),
+        ("b_cv", DeclKind::Var),
+        ("b_f", DeclKind::Function),
+        ("bh_v", DeclKind::Var),
+        ("bl_v", DeclKind::Var),
+        ("braceless_c", DeclKind::Var),
+        ("braceless_ca", DeclKind::Var),
+    ] {
+        let ds = decls(ast, name, kind);
+        assert!(!ds.is_empty(), "{name}");
+        for decl in ds {
+            let parent = keys.key(decl).expect(name).parent;
+            if parent != Parent::CLinkage {
+                errs.push(format!("{name} {decl:?}: {parent:?}, want Parent::CLinkage"));
+            }
+        }
+    }
+    for name in ["anon_static", "anon_const"] {
+        let parent = keys.key(one(ast, name, DeclKind::Var)).expect(name).parent;
+        if parent == Parent::CLinkage {
+            errs.push(format!("{name}: wrongly Parent::CLinkage"));
+        }
+    }
+    let fh = keys.key_id(one(ast, "FH", DeclKind::CXXRecord)).expect("FH");
+    let ns_a = keys.key_id(ast.first(decls(ast, "A", DeclKind::Namespace)[0])).expect("A");
+    let ns_b = keys.key_id(ast.first(decls(ast, "B", DeclKind::Namespace)[0])).expect("B");
+    for (name, kind, want) in [
+        ("fh_static_m", DeclKind::CXXMethod, Parent::Unit(fh)),
+        ("fh_static_v", DeclKind::Var, Parent::Unit(fh)),
+        ("ai_f_a", DeclKind::Function, Parent::Unit(ns_a)),
+        ("ai_v_a", DeclKind::Var, Parent::Unit(ns_a)),
+        ("ai_f_b", DeclKind::Function, Parent::Unit(ns_b)),
+        ("ai_v_b", DeclKind::Var, Parent::Unit(ns_b)),
+        ("A", DeclKind::Namespace, Parent::Root),
+        ("B", DeclKind::Namespace, Parent::Root),
+    ] {
+        let decl = ast.first(decls(ast, name, kind)[0]);
+        let parent = keys.key(decl).expect(name).parent;
+        if parent != want {
+            errs.push(format!("{name}: {parent:?}, want {want:?}"));
+        }
+    }
+    for (name, kind) in [
+        ("st_v", DeclKind::Var),
+        ("st_f", DeclKind::Function),
+        ("arr", DeclKind::Var),
+        ("tarr", DeclKind::Var),
+        ("cte", DeclKind::Var),
+        ("NonFnS", DeclKind::CXXRecord),
+        ("NonFnE", DeclKind::Enum),
+        ("NonFnAlias", DeclKind::TypeAlias),
+    ] {
+        let mut seen = BTreeSet::new();
+        let mut parents = Vec::new();
+        for decl in decls(ast, name, kind) {
+            let id = keys.key_id(decl).expect(name);
+            if seen.insert(id) {
+                parents.push((keys.key(decl).expect(name).parent, id));
+            }
+        }
+        if parents.len() != 2
+            || parents[0].0 != Parent::Unit(ns_a)
+            || parents[1].0 != Parent::Unit(ns_b)
+        {
+            errs.push(format!("{name}: got {parents:?}, want distinct under A and B"));
+        }
+    }
+    let sba = keys.key_id(ast.first(decls(ast, "SbA", DeclKind::Namespace)[0])).expect("SbA");
+    let sbb = keys.key_id(ast.first(decls(ast, "SbB", DeclKind::Namespace)[0])).expect("SbB");
+    let holders: Vec<DeclId> = of_kind(ast, DeclKind::Var)
+        .into_iter()
+        .filter(|&decl| ast.decls.is_decomposition(decl))
+        .collect();
+    assert_eq!(holders.len(), 2, "{holders:?}");
+    if keys.key(holders[0]).expect("h0").parent != Parent::Unit(sba)
+        || keys.key(holders[1]).expect("h1").parent != Parent::Unit(sbb)
+        || keys.key_id(holders[0]) == keys.key_id(holders[1])
+    {
+        errs.push(format!("holders: {:?} {:?}", keys.key(holders[0]), keys.key(holders[1])));
+    }
+    errs
+}
+
+// WP-230: in a C translation unit, every external-linkage function and
+// variable (file-scope `const` included) has C language linkage (`c_linkage`),
+// while `static` declarations keep `Parent::Root` (clang 19 `nm`: `T c_fn`,
+// `D c_var`, `R c_const`, `d c_static`, `t c_static_fn`).
+#[test]
+fn wp230_c_linkage_in_c_tu() {
+    use slip_kiln::{ParseOptions, parse_observer_with};
+    use slip_model::hash::content_digest;
+    use slip_model::{Command, FileRef, Language, Observer, Phase};
+
+    let dir = common::work_root().join(format!("wp230-c-tu-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let src = "void c_fn(void) {}\n\
+               int c_var = 1;\n\
+               const int c_const = 2;\n\
+               static int c_static = 3;\n\
+               static void c_static_fn(void) {}\n";
+    let main_path = dir.join("main.c");
+    std::fs::write(&main_path, src).expect("write main.c");
+    let real_dir = std::fs::canonicalize(&dir).expect("canon dir");
+    let real_main = std::fs::canonicalize(&main_path).expect("canon main");
+    let dir_bytes = real_dir.as_os_str().as_encoded_bytes().to_vec();
+    let main_bytes = real_main.as_os_str().as_encoded_bytes().to_vec();
+    let command = Command {
+        directory: dir_bytes,
+        argv: vec![b"clang".to_vec(), b"-std=c11".to_vec(), b"-c".to_vec(), main_bytes.clone()],
+        env: Vec::new(),
+    };
+    let obs = Observer {
+        id: command.observer_id(),
+        command,
+        language: Language::C,
+        main: FileRef {
+            path: main_bytes,
+            size: src.len() as u64,
+            content: content_digest(src.as_bytes()),
+        },
+        cost_hint: src.len() as u64,
+        origins: Vec::new(),
+    };
+    let (_shard, errs) =
+        parse_observer_with(&obs, Phase::Verify, 1, ParseOptions::default(), |u| {
+            let ast = u.ast();
+            let sm = u.sm();
+            let paths: Vec<Vec<u8>> = sm
+                .file_ids()
+                .map(|f| u.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec))
+                .collect();
+            common::on_walk_stack(|| {
+                let subj = |f: slip_kiln::kiln::source::FileId| {
+                    paths.get(f.index()).cloned().unwrap_or_default()
+                };
+                let input = Input { ast, sm, subject_path: &subj, inclusions: None };
+                let mut k = Keys::new(&input);
+                let mut errs = Vec::new();
+                for (name, kind, want) in [
+                    ("c_fn", DeclKind::Function, Parent::CLinkage),
+                    ("c_var", DeclKind::Var, Parent::CLinkage),
+                    ("c_const", DeclKind::Var, Parent::CLinkage),
+                    ("c_static", DeclKind::Var, Parent::Root),
+                    ("c_static_fn", DeclKind::Function, Parent::Root),
+                ] {
+                    let d = one(ast, name, kind);
+                    let p = k.key(d).expect(name).parent;
+                    if p != want {
+                        errs.push(format!("{name}: {p:?}, want {want:?}"));
+                    }
+                }
+                errs
+            })
+        })
+        .expect("parse_observer_with");
+    let _ = std::fs::remove_dir_all(&dir);
+    let errs = errs.expect("c tu parses");
+    assert!(errs.is_empty(), "{errs:#?}");
+}
+
 // WP-219 T1: C language linkage, which puts a key under `c_linkage`, is
 // Kiln's `Ast::language_linkage`, not a rule of the walk's. Each case is
 // what clang 19 emits (`nm`): the two `const` arrays are internal
@@ -1727,4 +1966,124 @@ fn wp219_t2_moving_out_of_a_hidden_namespace_differs() {
         .collect();
     assert!(after.contains_key(&t_id), "the rule maps T back to its key");
     assert!(differ.contains("h::T"), "T's unit must differ: {differ:?}");
+}
+
+// WP-230 closing MF (bug class (b): test the fail-closed claim for Kiln's
+// `record_extern_c` bugs reported during the survey).
+// Flips when Kiln fixes record_extern_c (sent 12-01).
+const WP230_EXTERN_C_ERROR_CASES: &[(&str, &str)] = &[
+    (
+        "k1",
+        "extern \"C\" {\n\
+           namespace A { __attribute__((internal_linkage)) void f() {} }\n\
+           namespace B { __attribute__((internal_linkage)) void f() {} }\n\
+         }\n\
+         void k1_use() { A::f(); B::f(); }\n",
+    ),
+    (
+        "k1_var",
+        "extern \"C\" {\n\
+           namespace A { __attribute__((internal_linkage)) int v = 1; }\n\
+           namespace B { __attribute__((internal_linkage)) int v = 2; }\n\
+         }\n\
+         int k1v_use() { return A::v + B::v; }\n",
+    ),
+];
+
+const WP230_EXTERN_C_COLLISION_CASES: &[(&str, &str, &str)] = &[
+    (
+        "k2",
+        "namespace a { extern \"C\" { struct S { friend void cf(int); }; } }\n\
+         namespace b { extern \"C\" void cf(int) {} }\n",
+        "cf",
+    ),
+    (
+        "k2_def_in_class",
+        "namespace a { extern \"C\" { struct S { friend int cf2(int) { return 1; } }; } }\n\
+         namespace b { extern \"C\" int cf2(int); }\n\
+         int k2d_use() { return b::cf2(0); }\n",
+        "cf2",
+    ),
+    (
+        "k3",
+        "namespace a { extern \"C\" { struct S { int m() { extern int cv; return cv; } }; } }\n\
+         namespace b { extern \"C\" int cv = 1; }\n\
+         int k3_use() { return a::S().m(); }\n",
+        "cv",
+    ),
+    (
+        "k3_fn",
+        "namespace a { extern \"C\" { struct S { int m() { extern int cf3(); return cf3(); } }; } }\n\
+         namespace b { extern \"C\" int cf3() { return 1; } }\n\
+         int k3f_use() { return a::S().m(); }\n",
+        "cf3",
+    ),
+    (
+        "k3_plain_fn",
+        "namespace a { extern \"C\" { inline int host() { extern int cv4; return cv4; } } }\n\
+         namespace b { extern \"C\" int cv4 = 1; }\n\
+         int k3p_use() { return a::host(); }\n",
+        "cv4",
+    ),
+    (
+        "p5_lv2",
+        "extern \"C\" {\n\
+           inline int p5_host() { auto l = [] { extern int p5_lv; return p5_lv; }; return l(); }\n\
+           namespace n5 {\n\
+             inline int p5_host2() { auto l = [] { extern int p5_lv2; return p5_lv2; }; return l(); }\n\
+           }\n\
+         }\n\
+         int p5_lv = 1;\n\
+         extern \"C\" int p5_lv2 = 2;\n\
+         int p5_use() { return p5_host() + n5::p5_host2(); }\n",
+        "p5_lv2",
+    ),
+    (
+        "p9_anonblk",
+        "namespace o9 { inline namespace v { extern \"C\" int p9_x; extern \"C\" int p9_f(); } }\n\
+         extern \"C\" int p9_x = 1;\n\
+         namespace q9 { extern \"C\" int p9_f() { return 2; } }\n\
+         extern \"C\" { namespace { struct L9 { void m() { extern int p9_anonblk; p9_anonblk = 1; } }; } }\n\
+         extern \"C\" int p9_anonblk = 3;\n\
+         int p9_use() { L9().m(); return o9::p9_x + o9::p9_f(); }\n",
+        "p9_anonblk",
+    ),
+];
+
+#[test]
+fn wp230_record_extern_c_fail_closed() {
+    // k1 (`internal_linkage` fn pair in `extern "C"`) and variant k1_var:
+    // Kiln diagnoses a false redefinition, so Slip fails closed with `Cause::Error`.
+    for &(tag, src) in WP230_EXTERN_C_ERROR_CASES {
+        let (causes, errors) = with_input(&[("main.cpp", src)], "c++20", &[], &[], None, |input| {
+            let out = digest(input, &RuleTable::empty());
+            out.causes.into_iter().map(|(_, c)| c).collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|e| panic!("{tag}: parse harness failed: {e}"));
+        assert!(
+            errors > 0,
+            "{tag}: expected Kiln redefinition error (flips when Kiln fixes record_extern_c)"
+        );
+        assert!(causes.contains(&Cause::Error), "{tag}: expected Cause::Error, got {causes:?}");
+    }
+
+    // k2, k3, p5_lv2, p9_anonblk (from review-probes/230) plus variants k2_def_in_class,
+    // k3_fn, and k3_plain_fn: Kiln leaves the cross-namespace `extern "C"` declarations
+    // unchained, so Slip fails closed with `Cause::Collision` on their shared C-linkage key.
+    for &(tag, src, needle) in WP230_EXTERN_C_COLLISION_CASES {
+        let collisions: Vec<String> = snippet(src, |input| {
+            let out = digest(input, &RuleTable::empty());
+            let map = names(&out);
+            out.causes
+                .iter()
+                .filter(|(_, c)| *c == Cause::Collision)
+                .map(|(k, _)| map.get(k).cloned().unwrap_or_else(|| format!("{k}")))
+                .collect()
+        });
+        assert!(
+            collisions.iter().any(|n| n.contains(needle)),
+            "{tag}: expected Cause::Collision on `{needle}` (flips when Kiln fixes record_extern_c), \
+             got {collisions:?}"
+        );
+    }
 }

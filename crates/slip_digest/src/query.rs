@@ -459,15 +459,12 @@ impl<'a> Keys<'a> {
         let mut scope: Vec<ScopeSeg> = Vec::new();
         let mut ns_cur = innermost_ns;
         for _ in 0..4096 {
-            let Some(x) = ns_cur else { break };
-            let xn = ast.decls.get(x);
-            match info(xn.kind()).role {
-                Role::Root => break,
-                Role::Transparent => {
-                    ns_cur = xn.ctx();
-                }
-                Role::Entity(KeyKind::Namespace) => {
-                    let nx = self.w.entity(x);
+            let Some(raw) = ns_cur else { break };
+            let x = ast.redecl_context(raw);
+            match ast.decls.get(x).kind() {
+                DeclKind::TranslationUnit => break,
+                DeclKind::Namespace => {
+                    let nx = ast.primary_context(x);
                     let seg = self
                         .ns_seg
                         .entry(nx)
@@ -505,7 +502,7 @@ impl<'a> Keys<'a> {
                         })
                         .clone()?;
                     scope.push(seg);
-                    ns_cur = xn.ctx();
+                    ns_cur = ast.decls.get(nx).ctx();
                 }
                 _ => return None,
             }
@@ -571,29 +568,10 @@ impl<'a> Keys<'a> {
 
         // Semantic enclosing namespace (`None` = global namespace; early `return None`
         // if the entity's scope is not a namespace).
-        let mut c = node.ctx();
-        if kind == KeyKind::Enumerator {
-            let enum_decl = c?;
-            if ast.decls.get(enum_decl).kind() != DeclKind::Enum || !ast.is_transparent(enum_decl) {
-                return None;
-            }
-            c = ast.decls.get(enum_decl).ctx();
-        }
-        let mut innermost_ns: Option<DeclId> = None;
-        for _ in 0..4096 {
-            let Some(x) = c else { break };
-            let xn = ast.decls.get(x);
-            match info(xn.kind()).role {
-                Role::Root => break,
-                Role::Entity(KeyKind::Namespace) => {
-                    innermost_ns = Some(self.w.entity(x));
-                    break;
-                }
-                Role::Transparent => c = xn.ctx(),
-                _ if block_first => c = xn.ctx(),
-                _ => return None,
-            }
-        }
+        let innermost_ns = match designator_innermost_ns(ast, node.ctx(), kind, block_first)? {
+            DesignatorNs::Global => None,
+            DesignatorNs::In(ns) => Some(ns),
+        };
 
         let scope = self.designator_scope_chain(innermost_ns)?;
 
@@ -630,6 +608,57 @@ impl<'a> Keys<'a> {
         let des = Designator { scope, name, spelling: spelling.into_bytes(), how };
         des.validate().ok()?;
         Some(des)
+    }
+}
+
+/// Semantic enclosing namespace for [`Keys::designator`].
+enum DesignatorNs {
+    Global,
+    In(DeclId),
+}
+
+/// Innermost semantic enclosing namespace for [`Keys::designator`], or `None`
+/// if the entity does not live at namespace scope (has no designator).
+fn designator_innermost_ns(
+    ast: &slip_kiln::kiln::ast::Ast,
+    mut c: Option<DeclId>,
+    kind: KeyKind,
+    block_first: bool,
+) -> Option<DesignatorNs> {
+    if kind == KeyKind::Enumerator {
+        let enum_decl = c?;
+        if ast.decls.get(enum_decl).kind() != DeclKind::Enum || !ast.is_transparent(enum_decl) {
+            return None;
+        }
+        c = ast.decls.get(enum_decl).ctx();
+    }
+    if block_first {
+        // KR19 item 13: climb through functions, classes and transparent scopes
+        // to the innermost enclosing namespace until Kiln exposes
+        // `Ast::enclosing_namespace`.
+        let mut found = DesignatorNs::Global;
+        for _ in 0..4096 {
+            let Some(raw) = c else { break };
+            let x = ast.redecl_context(raw);
+            match ast.decls.get(x).kind() {
+                DeclKind::TranslationUnit => break,
+                DeclKind::Namespace => {
+                    found = DesignatorNs::In(ast.primary_context(x));
+                    break;
+                }
+                _ => c = ast.decls.get(x).ctx(),
+            }
+        }
+        return Some(found);
+    }
+    let Some(raw) = c else {
+        return Some(DesignatorNs::Global);
+    };
+    let x = ast.redecl_context(raw);
+    match ast.decls.get(x).kind() {
+        DeclKind::TranslationUnit => Some(DesignatorNs::Global),
+        DeclKind::Namespace => Some(DesignatorNs::In(ast.primary_context(x))),
+        _ => None,
     }
 }
 
