@@ -1263,6 +1263,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         dump_decl_extents,
         pp_record,
         pp_record_scope,
+        pp_record_resolve_skipped,
         dump_pp_record,
         host_call_test_handler,
         host_calls_visible,
@@ -1412,6 +1413,9 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         clause_extents,
         dump_stmt_extents,
         pp_record_scope,
+        // Kiln 7445c40de: opt-in skipped-inclusion resolution (`-fkiln-pp-record-resolve-skipped`,
+        // WP-3865).
+        pp_record_resolve_skipped,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.

@@ -6804,6 +6804,8 @@ transient and off by default.
 | `more` | location | out | - | the later rows of a declaration written more than once under one `DeclId` (Kiln WP-2470) |
 | `modules` | location | out | - | `ModuleDeclExtent`: the module and import declarations as written (Kiln WP-2091); what they declare is in `ModuleTable` (§13) |
 | `attrs` | location | out | - | `WrittenAttr`: the attributes written on an explicit instantiation, as written (Kiln WP-2541); the attributes the walk reads are the specialisation's own list (§10.1) |
+| `ns_heads` | location | out | - | `NamespaceHead`: per-opening namespace header records as written (Kiln WP-3850, WP-3875); off unless a client turns declaration extents on |
+| `imported_ranges` | location | out | - | pre-computed `Result<FileRange, FileRangeError>` verdicts for declarations imported from a module image (Kiln WP-3875); off unless a client turns declaration extents on |
 
 ### `kiln_ast::decl_extents::DeclExtent`
 
@@ -7021,6 +7023,40 @@ transient and off by default.
 | `Semi` | location | out | - |  |
 | `Brace` | location | out | - |  |
 
+### `kiln_ast::decl_extents::NamespaceHead`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `namespace_kw` | location | out | - |  |
+| `inline_kw` | location | out | - |  |
+| `rbrace` | location | out | - |  |
+| `flags` | location | out | - | `HAS_ATTRS`, `NOT_SPELLED` (Kiln WP-3850, WP-3875) |
+
+### `kiln_ast::decl_extents::FileRange`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `file` | location | out | - |  |
+| `start` | location | out | - |  |
+| `end` | location | out | - |  |
+
+### `kiln_ast::decl_extents::FileRangeError`
+
+`kind=enum; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `NoExtent` | location | out | - |  |
+| `SpansFiles` | location | out | - |  |
+| `MacroSpansFiles` | location | out | - |  |
+| `Synthetic` | location | out | - |  |
+| `Imported` | location | out | - |  |
+| `StaleFile` | location | out | - |  |
+
 ### `kiln_source::loc::Span`
 
 `kind=struct; pin=schema`
@@ -7076,6 +7112,14 @@ transient and off by default.
 | `0` | name | in | sym |  |
 
 ### `kiln_source::loc::Loc`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `0` | location | out | - |  |
+
+### `kiln_source::loc::FileId`
 
 `kind=struct; pin=schema`
 

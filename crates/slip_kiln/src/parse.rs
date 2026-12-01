@@ -946,7 +946,7 @@ fn collect_inputs(
         std::collections::BTreeSet::new();
     for file in sm.file_ids() {
         let bytes = match sm.file_origin(file) {
-            FileOrigin::Virtual => continue,
+            FileOrigin::Virtual | FileOrigin::Identified => continue,
             FileOrigin::Disk | FileOrigin::Overlay => sm.original_bytes(file).ok_or_else(|| {
                 format!("buffer {} has no bytes although read from disk", sm.file_name(file))
             })?,

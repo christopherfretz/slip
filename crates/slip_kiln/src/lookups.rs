@@ -242,7 +242,7 @@ fn collect_read_and_line_names(fe: &FrontEnd<'_, '_>, out: &mut Lookups) {
     let mut seen_read: HashSet<String> = HashSet::new();
     for file in fe.sm.file_ids() {
         let read = match fe.sm.file_origin(file) {
-            FileOrigin::Virtual => false,
+            FileOrigin::Virtual | FileOrigin::Identified => false,
             FileOrigin::Disk | FileOrigin::Overlay => true,
             FileOrigin::Lazy => fe.sm.original_bytes(file).is_some(),
         };
