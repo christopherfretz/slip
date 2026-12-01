@@ -1,0 +1,2 @@
+# WP-209 SF-1 (s01): t.N::g() is valid via class-first lookup (both sides return 2); pattern namespace never decides -> equal.
+use 1 via 1 direct 0

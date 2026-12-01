@@ -6,22 +6,24 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
+use slip_model::designator::{Designator, DesignatorHow, ScopeSeg};
 use slip_model::hash::content_digest;
-use slip_model::keys::KeyKind;
+use slip_model::keys::{KeyKind, Name};
 use slip_model::migrate::{
     BarrierKind, BasisLookup, BasisPartLoader, BlockDisposition, BlockRefusalKind, Consulted,
-    DeclaredOnlyMember, DefinedFact, ExistingEntry, ExistingFact, FactBlob, FactRow, Facts,
-    LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
-    OwnershipEntry, OwnershipFact, Policy, PrimariesFact, PrimaryLink, StayReason, UnkeyedUnit,
-    UsedDeclaredOnlyFact, local_unit_key,
+    DeclaredOnlyMember, DefinedFact, ExistingEntry, ExistingFact, FACT_KIND_MEMBERS,
+    FACT_KIND_READING, FactBlob, FactRow, Facts, LocalResident, MemberBarrier, MemberUnit,
+    MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact, Policy,
+    PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, RoleGap,
+    StayReason, UnkeyedUnit, UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
     BasisCheckOutcome, BasisStale, FileSource, FoldContext, FoldError, FoldOptions, FoldOutput,
-    FoldRule, NoFiles, ObserverError, PolicyMatch, check_ties, fold, observers_to_remap,
-    verify_basis, verify_basis_with_prior,
+    FoldRule, NoFiles, ObserverError, PolicyBinding, PolicyMatch, PolicyTargetForm, check_ties,
+    fold, observers_to_remap, verify_basis, verify_basis_with_prior,
 };
 
 fn d(n: u8) -> Digest {
@@ -60,12 +62,21 @@ fn make_shard_full(
     facts: Option<Facts>,
     consulted: Option<Consulted>,
 ) -> Vec<u8> {
-    let shard = Shard {
+    shard_value(observer, phase, facts, consulted).to_bytes()
+}
+
+fn shard_value(
+    observer: Digest,
+    phase: Phase,
+    facts: Option<Facts>,
+    consulted: Option<Consulted>,
+) -> Shard {
+    Shard {
         observer,
         phase,
         round: 1,
         outcome: Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() },
-        inputs: None,
+        inputs: Some(Vec::new()),
         counters: Vec::new(),
         digests: None,
         verdict: None,
@@ -87,10 +98,10 @@ fn make_shard_full(
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
-    };
-    shard.to_bytes()
+    }
 }
 
 fn make_shard(observer: Digest, pp_complete: bool, mut blobs: Vec<Digest>) -> Vec<u8> {
@@ -119,10 +130,141 @@ fn make_shard_consulted(
 }
 
 fn put_blob(store: &mut BTreeMap<Digest, Vec<u8>>, blob: &FactBlob) -> Digest {
+    let blob = &with_reading(blob);
     let bytes = blob.to_bytes();
     let id = content_digest(&bytes);
     store.entry(id).or_insert(bytes);
     id
+}
+
+/// WP-193 K2/K3: `blob` with a `ReadingFact` when it records openings and has
+/// none, as the extract writes one for every owned file it reads: one complete,
+/// spelled role row per opening (an opening with no name range gets one at its
+/// offset, [`named`]), one instance per distinct role at an offset.
+fn with_reading(blob: &FactBlob) -> FactBlob {
+    if blob.rows.iter().any(|r| r.kind == FACT_KIND_READING) {
+        return blob.clone();
+    }
+    let Some(members) = blob.rows.iter().find(|r| r.kind == FACT_KIND_MEMBERS) else {
+        return blob.clone();
+    };
+    let mut fact = MembersFact::from_bytes(&members.payload).expect("members row");
+    for op in &mut fact.openings {
+        *op = named(op.clone());
+    }
+    // Per offset, its distinct roles; instance `j` takes the `j`-th, or the only one.
+    let mut by_offset: BTreeMap<u64, Vec<TRole>> = BTreeMap::new();
+    for op in &fact.openings {
+        let r = role_of(op);
+        let v = by_offset.entry(op.open_offset).or_default();
+        if !v.contains(&r) {
+            v.push(r);
+        }
+    }
+    let n = by_offset.values().map(Vec::len).max().unwrap_or(1);
+    let insts = (0..n)
+        .map(|j| TInst {
+            opaque: false,
+            skipped: Vec::new(),
+            roles: by_offset.values().map(|v| v[j.min(v.len() - 1)].clone()).collect(),
+        })
+        .collect();
+    let mut rows: Vec<FactRow> =
+        blob.rows.iter().filter(|r| r.kind != FACT_KIND_MEMBERS).cloned().collect();
+    rows.push(fact.into_row());
+    rows.push(build_reading(&[], insts).into_row());
+    rows.sort_by_key(|r| r.kind);
+    FactBlob::new(blob.file.clone(), rows)
+}
+
+/// A test role row: the path, and the row (its `path` index is assigned by
+/// [`build_reading`]). An empty path is a placeholder [`build_reading`] fills
+/// from the blob's opening at the offset.
+type TRole = (Vec<Vec<u8>>, OpeningRole);
+
+/// A test reading instance ([`ReadInstance`] with [`TRole`]s).
+#[derive(Clone)]
+struct TInst {
+    opaque: bool,
+    skipped: Vec<(u64, u64)>,
+    roles: Vec<TRole>,
+}
+
+/// `op` with a name range: its own, or one at its offset.
+fn named(op: NamespaceOpening) -> NamespaceOpening {
+    let name = op.name.or(Some((op.open_offset, op.open_offset + 1)));
+    NamespaceOpening { name, ..op }
+}
+
+/// The complete, spelled role row the members writer writes for `op` (a single
+/// component).
+fn role_of(op: &NamespaceOpening) -> TRole {
+    let op = named(op.clone());
+    (
+        op.namespace_path.clone(),
+        OpeningRole {
+            open: op.open_offset,
+            component: (0, 1),
+            path: 0,
+            name: op.name,
+            spelled: true,
+            inline: op.is_inline,
+            in_included_root: op.in_included_root,
+            under_from: false,
+            complete: None,
+        },
+    )
+}
+
+/// The `ReadingFact` of `insts`: placeholders filled from `openings` (the role
+/// of the opening at the offset, or of a `legacy` one), the path table built.
+fn build_reading(openings: &[NamespaceOpening], insts: Vec<TInst>) -> ReadingFact {
+    let fill = |(p, r): TRole| -> TRole {
+        if !p.is_empty() {
+            return (p, r);
+        }
+        match openings.iter().find(|o| o.open_offset == r.open) {
+            Some(op) => role_of(op),
+            None => role_of(&NamespaceOpening {
+                open_offset: r.open,
+                ..opening_at(&["legacy"], r.open, r.open + 1, r.open + 2, &[], false)
+            }),
+        }
+    };
+    let insts: Vec<TInst> = insts
+        .into_iter()
+        .map(|i| TInst { roles: i.roles.into_iter().map(fill).collect(), ..i })
+        .collect();
+    let paths: Vec<Vec<Vec<u8>>> = insts
+        .iter()
+        .flat_map(|i| i.roles.iter().map(|(p, _)| p.clone()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let instances = insts
+        .into_iter()
+        .map(|i| {
+            let mut roles: Vec<OpeningRole> = i
+                .roles
+                .into_iter()
+                .map(|(p, r)| OpeningRole { path: paths.binary_search(&p).unwrap() as u64, ..r })
+                .collect();
+            roles.sort_unstable();
+            ReadInstance { opaque: i.opaque, skipped: i.skipped, roles }
+        })
+        .collect();
+    let rf = ReadingFact { paths, probed_only: false, instances };
+    rf.validate().unwrap();
+    rf
+}
+
+/// An ownership that owns nothing: no input needs a reading.
+fn no_owned() -> slip_model::transform::Ownership {
+    slip_model::transform::Ownership {
+        owned: Vec::new(),
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    }
 }
 
 /// Builds a synthetic `MembersFact` row recording each key in `keys` in its own
@@ -142,6 +284,7 @@ fn members_row(keys: &[Digest]) -> FactRow {
                 body_lo: base + 1,
                 body_hi: base + 8,
                 close_offset: base + 9,
+                name: None,
                 members: vec![MemberUnit { lo: base + 2, hi: base + 7, key }],
                 barriers: Vec::new(),
                 has_skipped_group: false,
@@ -174,6 +317,8 @@ fn fold_fixed_point_three_steps() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::A".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -183,6 +328,8 @@ fn fold_fixed_point_three_steps() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::B".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -192,6 +339,8 @@ fn fold_fixed_point_three_steps() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::C".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -201,6 +350,8 @@ fn fold_fixed_point_three_steps() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::D".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -222,7 +373,7 @@ fn fold_fixed_point_three_steps() {
     );
     let shards =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob_id])))] };
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
 
     assert!(out.stay_set.contains(&a));
@@ -252,6 +403,8 @@ fn basis_digest_stable_under_observer_order() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::One".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -268,6 +421,7 @@ fn basis_digest_stable_under_observer_order() {
                         body_lo: 18,
                         body_hi: 40,
                         close_offset: 41,
+                        name: None,
                         members: vec![MemberUnit { lo: 20, hi: 35, key: d(1) }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -291,6 +445,8 @@ fn basis_digest_stable_under_observer_order() {
                         dependency: true,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::One".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -313,6 +469,8 @@ fn basis_digest_stable_under_observer_order() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::Two".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -338,7 +496,7 @@ fn basis_digest_stable_under_observer_order() {
     let mut first_bytes = None;
     for items in perms {
         let shards = VecShards { items };
-        let mut opts = FoldOptions::new(rule());
+        let mut opts = FoldOptions::new(rule(), no_owned());
         let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
         let bytes = out.basis.to_bytes();
         match first_digest {
@@ -373,6 +531,8 @@ fn basis_stale_content() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -384,7 +544,7 @@ fn basis_stale_content() {
         ),
     );
     let shards1 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1])))] };
-    let out1 = fold(&shards1, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out1 = fold(&shards1, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
 
     // Fresh check succeeds when shard carries matching section 41 (`consulted.basis`).
     let shards1_plan = VecShards {
@@ -399,7 +559,7 @@ fn basis_stale_content() {
         &shards1_plan,
         &store,
         &NoFiles,
-        &mut FoldOptions::new(rule()),
+        &mut FoldOptions::new(rule(), no_owned()),
     )
     .unwrap();
     assert!(matches!(ok, BasisCheckOutcome::Fresh(_)));
@@ -417,6 +577,8 @@ fn basis_stale_content() {
                         dependency: true,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -439,7 +601,7 @@ fn basis_stale_content() {
         &shards2,
         &store,
         &NoFiles,
-        &mut FoldOptions::new(rule()),
+        &mut FoldOptions::new(rule(), no_owned()),
     )
     .unwrap();
     match res {
@@ -467,6 +629,8 @@ fn basis_stale_observer_missing() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -483,7 +647,8 @@ fn basis_stale_observer_missing() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b1]))),
         ],
     };
-    let out = fold(&shards_both, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out =
+        fold(&shards_both, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
 
     // Missing observer in round (either dropped from plan or shard None) MUST NOT fold as "saw nothing".
     let shards_one =
@@ -494,7 +659,7 @@ fn basis_stale_observer_missing() {
         &shards_one,
         &store,
         &NoFiles,
-        &mut FoldOptions::new(rule()),
+        &mut FoldOptions::new(rule(), no_owned()),
     )
     .unwrap();
     assert_eq!(res_stale(res), BasisStale::ObserverMissing { observer: d(0x20) });
@@ -504,7 +669,7 @@ fn basis_stale_observer_missing() {
         items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1]))), (d(0x20), None)],
     };
     assert!(matches!(
-        fold(&shards_missing, &store, &NoFiles, &mut FoldOptions::new(rule())),
+        fold(&shards_missing, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())),
         Err(FoldError::MissingObserver { observer, .. }) if observer == d(0x20)
     ));
 }
@@ -524,6 +689,8 @@ fn basis_stale_preprocessing_incomplete() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -535,7 +702,8 @@ fn basis_stale_preprocessing_incomplete() {
         ),
     );
     let shards_ok = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1])))] };
-    let out = fold(&shards_ok, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out =
+        fold(&shards_ok, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
 
     let shards_inc =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), false, vec![b1])))] };
@@ -545,7 +713,7 @@ fn basis_stale_preprocessing_incomplete() {
         &shards_inc,
         &store,
         &NoFiles,
-        &mut FoldOptions::new(rule()),
+        &mut FoldOptions::new(rule(), no_owned()),
     )
     .unwrap();
     assert_eq!(res_stale(res), BasisStale::PreprocessingIncomplete { observer: d(0x10) });
@@ -578,6 +746,8 @@ fn consulted_negative_lookup_remaps() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::K1".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -587,6 +757,8 @@ fn consulted_negative_lookup_remaps() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::K2".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -604,7 +776,7 @@ fn consulted_negative_lookup_remaps() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b1]))),
         ],
     };
-    let old = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let old = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
 
     // Observer 0x10 queries K1 (negative lookup: not in stay set!).
     let mut l1 = BasisLookup::new(&old.basis, &old.parts_bytes);
@@ -617,7 +789,7 @@ fn consulted_negative_lookup_remaps() {
     let c2 = l2.into_consulted();
 
     // Round 2: policy adds `stay legacy::K1`.
-    let mut opts2 = FoldOptions::new(rule());
+    let mut opts2 = FoldOptions::new(rule(), no_owned());
     opts2.policy = Policy::parse("stay legacy::K1\n").unwrap();
     let new = fold(&shards, &store, &NoFiles, &mut opts2).unwrap();
 
@@ -648,6 +820,8 @@ fn fold_rejects_blob_not_named_by_content() {
                     dependency: false,
                     is_unit: true,
                     unit: None,
+                    designator: None,
+                    designator_known: true,
                     name: "legacy::A".to_owned(),
                     namespace_path: vec![b"legacy".to_vec()],
                 }],
@@ -661,7 +835,8 @@ fn fold_rejects_blob_not_named_by_content() {
     store.insert(wrong_id, blob.to_bytes());
     let shards =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![wrong_id])))] };
-    let err = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap_err();
+    let err =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap_err();
     assert!(matches!(err, FoldError::BadBlob { blob, .. } if blob == wrong_id), "{err}");
 }
 
@@ -725,6 +900,8 @@ fn pluggable_fold_rule_custom_fact_kind() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -738,7 +915,7 @@ fn pluggable_fold_rule_custom_fact_kind() {
     );
     let shards =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob_id])))] };
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.rules.push(Box::new(CustomCollisionRule { colliding: BTreeSet::new() }));
     let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
 
@@ -832,6 +1009,8 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: format!("legacy::Move_{b}"),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -841,6 +1020,8 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                             dependency: b % 10 == 0,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: format!("legacy::Stay_{b}"),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -858,6 +1039,7 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                         body_lo: 18,
                         body_hi: 80,
                         close_offset: 81,
+                        name: None,
                         members: vec![
                             MemberUnit { lo: 20, hi: 45, key: k_move },
                             MemberUnit { lo: 50, hi: 75, key: k_stay },
@@ -877,7 +1059,7 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
     let shards = SyntheticShards { blob_ids };
     let syn_files = CountingSyntheticFiles { reads: std::sync::atomic::AtomicUsize::new(0) };
     let t0 = Instant::now();
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     let out = fold(&shards, &store, &syn_files, &mut opts).unwrap();
     let elapsed = t0.elapsed();
 
@@ -950,6 +1132,8 @@ fn fold_rejects_shard_without_facts_section() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -967,7 +1151,8 @@ fn fold_rejects_shard_without_facts_section() {
             (d(0x20), Some(shard_no_facts.clone())),
         ],
     };
-    let err = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap_err();
+    let err =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap_err();
     assert!(matches!(err, FoldError::MissingObserver { observer, .. } if observer == d(0x20)));
 
     // Also verify `verify_basis` reports `ObserverMissing` when a basis observer lacks `facts`.
@@ -977,7 +1162,7 @@ fn fold_rejects_shard_without_facts_section() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b1]))),
         ],
     };
-    let out = fold(&good, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out = fold(&good, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     let missing_facts = VecShards {
         items: vec![
             (
@@ -993,7 +1178,7 @@ fn fold_rejects_shard_without_facts_section() {
         &missing_facts,
         &store,
         &NoFiles,
-        &mut FoldOptions::new(rule()),
+        &mut FoldOptions::new(rule(), no_owned()),
     )
     .unwrap();
     assert_eq!(res_stale(res), BasisStale::ObserverMissing { observer: d(0x20) });
@@ -1020,6 +1205,7 @@ fn fold_rejects_bad_shards_and_blobs() {
                         body_lo: 18,
                         body_hi: 40,
                         close_offset: 41,
+                        name: None,
                         members: Vec::new(),
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -1046,6 +1232,7 @@ fn fold_rejects_bad_shards_and_blobs() {
                         body_lo: 18,
                         body_hi: 50,
                         close_offset: 51,
+                        name: None,
                         members: Vec::new(),
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -1062,7 +1249,7 @@ fn fold_rejects_bad_shards_and_blobs() {
     let s_wrong_obs =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x99), true, vec![b1])))] };
     assert!(matches!(
-        fold(&s_wrong_obs, &store, &NoFiles, &mut FoldOptions::new(rule())),
+        fold(&s_wrong_obs, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())),
         Err(FoldError::BadShard { observer, .. }) if observer == d(0x10)
     ));
 
@@ -1071,7 +1258,7 @@ fn fold_rejects_bad_shards_and_blobs() {
         items: vec![(d(0x10), Some(make_shard_full(d(0x10), Phase::Verify, None, None)))],
     };
     assert!(matches!(
-        fold(&s_verify, &store, &NoFiles, &mut FoldOptions::new(rule())),
+        fold(&s_verify, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())),
         Err(FoldError::BadShard { observer, .. }) if observer == d(0x10)
     ));
 
@@ -1089,7 +1276,7 @@ fn fold_rejects_bad_shards_and_blobs() {
         )],
     };
     assert!(matches!(
-        fold(&s_rule, &store, &NoFiles, &mut FoldOptions::new(rule())),
+        fold(&s_rule, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())),
         Err(FoldError::RuleMismatch { observer }) if observer == d(0x10)
     ));
 
@@ -1101,7 +1288,7 @@ fn fold_rejects_bad_shards_and_blobs() {
         ],
     };
     assert!(matches!(
-        fold(&s_dup, &store, &NoFiles, &mut FoldOptions::new(rule())),
+        fold(&s_dup, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())),
         Err(FoldError::BadShard { observer, .. }) if observer == d(0x10)
     ));
 
@@ -1109,7 +1296,7 @@ fn fold_rejects_bad_shards_and_blobs() {
     let s_missing_blob =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![d(0xAB)])))] };
     assert!(matches!(
-        fold(&s_missing_blob, &store, &NoFiles, &mut FoldOptions::new(rule())),
+        fold(&s_missing_blob, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())),
         Err(FoldError::BadBlob { blob, .. }) if blob == d(0xAB)
     ));
 
@@ -1122,7 +1309,8 @@ fn fold_rejects_bad_shards_and_blobs() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b_conflict]))),
         ],
     };
-    let out = fold(&s_conflict, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out =
+        fold(&s_conflict, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     let fp = out.file_parts.get(b"/src/a.h".as_slice()).unwrap();
     assert_eq!(fp.blocks.len(), 1);
     assert!(fp.blocks[0].refusals.is_empty());
@@ -1146,6 +1334,8 @@ fn fold_policy_moves_overrides_s2_never_s1() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::dead_decl()".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1155,6 +1345,8 @@ fn fold_policy_moves_overrides_s2_never_s1() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::dep_decl()".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1175,12 +1367,13 @@ fn fold_policy_moves_overrides_s2_never_s1() {
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1])))] };
 
     // Without policy: both stay (k_s2 via S2, k_s1 via S1+S2).
-    let out_plain = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out_plain =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     assert_eq!(out_plain.stay_set.get(&k_s2), Some(&[StayReason::S2DeclaredOnly][..]));
     assert!(out_plain.stay_set.contains(&k_s1));
 
     // With `moves` on both: k_s2 moves (S2 overridden), k_s1 STILL stays (S1 never overridden)!
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.policy = Policy::parse("moves legacy::dead_decl()\nmoves legacy::dep_decl()\n").unwrap();
     let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
     assert!(!out.stay_set.contains(&k_s2), "moves must override S2");
@@ -1210,6 +1403,8 @@ fn fold_s6_pins_stay_and_propagate_s7() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::T".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1219,6 +1414,8 @@ fn fold_s6_pins_stay_and_propagate_s7() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::T<int>".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1233,7 +1430,7 @@ fn fold_s6_pins_stay_and_propagate_s7() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1])))] };
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.pins = vec![k_prim, k_prim]; // duplicate pin must deduplicate canonically
     let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
     assert_eq!(out.pins.pins, vec![k_prim]);
@@ -1288,6 +1485,8 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::K1".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1297,6 +1496,8 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::K2".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1314,7 +1515,7 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b1]))),
         ],
     };
-    let b0 = fold(&shards_b0, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let b0 = fold(&shards_b0, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
 
     // 1. Extra observer in round -> ObserverExtra.
     let shards_extra = VecShards {
@@ -1339,7 +1540,7 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
         &shards_extra,
         &store,
         &NoFiles,
-        &mut FoldOptions::new(rule()),
+        &mut FoldOptions::new(rule(), no_owned()),
     )
     .unwrap();
     assert_eq!(res_stale(res), BasisStale::ObserverExtra { observer: d(0x30) });
@@ -1360,7 +1561,7 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
         &shards_no_consult,
         &store,
         &NoFiles,
-        &mut FoldOptions::new(rule()),
+        &mut FoldOptions::new(rule(), no_owned()),
     )
     .unwrap();
     assert_eq!(res_stale(res), BasisStale::ConsultedMissing { observer: d(0x20) });
@@ -1382,7 +1583,7 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
         &shards_stale_basis,
         &store,
         &NoFiles,
-        &mut FoldOptions::new(rule()),
+        &mut FoldOptions::new(rule(), no_owned()),
     )
     .unwrap();
     assert_eq!(
@@ -1397,7 +1598,7 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
     // 4. Prior-basis check: B1 pins K1.
     //    - Observer 0x10 planned under B0 consulting ONLY K2 (unchanged!) -> valid reuse!
     //    - Observer 0x20 planned under B0 consulting K1 (CHANGED!) -> MUST be rejected!
-    let mut opts_b1 = FoldOptions::new(rule());
+    let mut opts_b1 = FoldOptions::new(rule(), no_owned());
     opts_b1.pins = vec![k1];
     let b1_out = fold(&shards_b0, &store, &NoFiles, &mut opts_b1).unwrap();
 
@@ -1423,7 +1624,7 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
             (d(0x20), Some(make_shard_consulted(d(0x20), true, vec![b1], c_k1.basis, c_k1.keys))),
         ],
     };
-    let mut opts_check = FoldOptions::new(rule());
+    let mut opts_check = FoldOptions::new(rule(), no_owned());
     opts_check.pins = vec![k1];
     let res = verify_basis_with_prior(
         &b1_out.basis,
@@ -1455,7 +1656,7 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
         ],
         opens: std::sync::atomic::AtomicUsize::new(0),
     };
-    let mut opts_ok = FoldOptions::new(rule());
+    let mut opts_ok = FoldOptions::new(rule(), no_owned());
     opts_ok.pins = vec![k1];
     let res = verify_basis_with_prior(
         &b1_out.basis,
@@ -1518,6 +1719,8 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -1534,6 +1737,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         body_lo: 18,
                         body_hi: 40,
                         close_offset: 41,
+                        name: None,
                         members: vec![MemberUnit { lo: 20, hi: 35, key: d(1) }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -1557,6 +1761,8 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         dependency: true,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -1574,6 +1780,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                             body_lo: 18,
                             body_hi: 40,
                             close_offset: 41,
+                            name: None,
                             members: vec![MemberUnit { lo: 20, hi: 35, key: d(1) }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -1588,6 +1795,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                             body_lo: 68,
                             body_hi: 90,
                             close_offset: 91,
+                            name: None,
                             members: vec![MemberUnit { lo: 70, hi: 85, key: d(77) }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -1615,12 +1823,12 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
     );
 
     let s1 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1])))] };
-    let mut o1 = FoldOptions::new(rule());
+    let mut o1 = FoldOptions::new(rule(), no_owned());
     o1.rules.push(Box::new(ExtRule(b"v1".to_vec())));
     let old = fold(&s1, &store, &NoFiles, &mut o1).unwrap();
 
     let s2 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b2])))] };
-    let mut o2 = FoldOptions::new(rule());
+    let mut o2 = FoldOptions::new(rule(), no_owned());
     o2.pins = vec![d(77)];
     o2.rules.push(Box::new(ExtRule(b"v2".to_vec())));
     let new = fold(&s2, &store, &NoFiles, &mut o2).unwrap();
@@ -1689,6 +1897,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::S1".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1698,6 +1908,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::S2".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1707,6 +1919,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::M".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1724,6 +1938,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         body_lo: 18,
                         body_hi: 80,
                         close_offset: 81,
+                        name: None,
                         members: vec![
                             MemberUnit { lo: 20, hi: 30, key: ks1 },
                             MemberUnit { lo: 45, hi: 55, key: ks2 },
@@ -1743,7 +1958,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_mixed])))] };
 
     // Missing file bytes on Mixed block MUST fail closed (SF3).
-    let err = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap_err();
+    let err =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap_err();
     assert!(matches!(err, FoldError::FileRead { .. }), "expected FileRead error, got {err:?}");
 
     // Gap with unclosed block comment `/* ...` MUST split runs (not merge!).
@@ -1752,7 +1968,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
     let mut files_bad_comment = BTreeMap::new();
     files_bad_comment.insert(b"/src/m.h".to_vec(), bad_comment_bytes);
     let out_split =
-        fold(&shards, &store, &files_bad_comment, &mut FoldOptions::new(rule())).unwrap();
+        fold(&shards, &store, &files_bad_comment, &mut FoldOptions::new(rule(), no_owned()))
+            .unwrap();
     assert_eq!(out_split.file_parts[b"/src/m.h".as_slice()].blocks[0].runs.len(), 2);
 
     // Gap with stray token `;` MUST split runs!
@@ -1760,7 +1977,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
     stray_tok_bytes[35] = b';';
     let mut files_tok = BTreeMap::new();
     files_tok.insert(b"/src/m.h".to_vec(), stray_tok_bytes);
-    let out_tok = fold(&shards, &store, &files_tok, &mut FoldOptions::new(rule())).unwrap();
+    let out_tok =
+        fold(&shards, &store, &files_tok, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     assert_eq!(out_tok.file_parts[b"/src/m.h".as_slice()].blocks[0].runs.len(), 2);
 
     // Clean whitespace + closed comment gap merges into 1 run.
@@ -1768,7 +1986,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
     clean_bytes[32..40].copy_from_slice(b"/* ok */");
     let mut files_clean = BTreeMap::new();
     files_clean.insert(b"/src/m.h".to_vec(), clean_bytes.clone());
-    let out_merged = fold(&shards, &store, &files_clean, &mut FoldOptions::new(rule())).unwrap();
+    let out_merged =
+        fold(&shards, &store, &files_clean, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     assert_eq!(out_merged.file_parts[b"/src/m.h".as_slice()].blocks[0].runs.len(), 1);
 
     // Point barrier (`lo == hi`) in clean gap splits runs!
@@ -1785,6 +2004,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::S1".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1794,6 +2015,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::S2".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1803,6 +2026,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::M".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1820,6 +2045,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         body_lo: 18,
                         body_hi: 80,
                         close_offset: 81,
+                        name: None,
                         members: vec![
                             MemberUnit { lo: 20, hi: 30, key: ks1 },
                             MemberUnit { lo: 45, hi: 55, key: ks2 },
@@ -1841,7 +2067,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
     );
     let shards_pt =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_point])))] };
-    let out_pt = fold(&shards_pt, &store, &files_clean, &mut FoldOptions::new(rule())).unwrap();
+    let out_pt =
+        fold(&shards_pt, &store, &files_clean, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     assert_eq!(out_pt.file_parts[b"/src/m.h".as_slice()].blocks[0].runs.len(), 2);
 
     // Non-mixed (`AllStayers`) block MUST NOT call `read_file`!
@@ -1857,6 +2084,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         dependency: true,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::S1".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -1873,6 +2102,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         body_lo: 18,
                         body_hi: 40,
                         close_offset: 41,
+                        name: None,
                         members: vec![MemberUnit { lo: 20, hi: 35, key: ks1 }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -1888,7 +2118,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_all_stayers])))] };
     let counter = CountingSyntheticFiles { reads: std::sync::atomic::AtomicUsize::new(0) };
     let out_all_stayers =
-        fold(&shards_all_stayers, &store, &counter, &mut FoldOptions::new(rule())).unwrap();
+        fold(&shards_all_stayers, &store, &counter, &mut FoldOptions::new(rule(), no_owned()))
+            .unwrap();
     assert_eq!(
         out_all_stayers.file_parts[b"/src/s.h".as_slice()].blocks[0].disposition,
         BlockDisposition::AllStayers
@@ -1915,6 +2146,8 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
                             dependency: true,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::dep_s2()".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1924,6 +2157,8 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::TwoObs".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -1953,6 +2188,8 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
                         dependency: true,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::TwoObs".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -1968,7 +2205,7 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b1, b2]))),
         ],
     };
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.policy = Policy::parse("stay legacy::dep_s2()\n").unwrap();
     let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
 
@@ -2039,7 +2276,7 @@ fn fold_s2_class_members_virtual_used_unused_and_incomplete() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b_decl, b_use_and_def]))),
         ],
     };
-    let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     // Member keys themselves are NEVER units in stay_set!
     for mk in [m_unused, m_virt, m_used, m_def] {
         assert!(!out.stay_set.contains(&mk), "class member must not enter stay_set");
@@ -2063,7 +2300,8 @@ fn fold_s2_class_members_virtual_used_unused_and_incomplete() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b_decl, b_use_and_def, b_inc]))),
         ],
     };
-    let out_inc = fold(&shards_inc, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out_inc =
+        fold(&shards_inc, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     assert_eq!(out_inc.stay_set.get(&cls_unused), Some(&[StayReason::S2DeclaredOnly][..]));
     assert!(!out_inc.stay_set.contains(&cls_def), "defined member still does not pin");
 }
@@ -2089,6 +2327,8 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::hash_value(const legacy::Mine &)".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -2098,6 +2338,8 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::compat::Old".to_owned(),
                             namespace_path: vec![b"legacy".to_vec(), b"compat".to_vec()],
                         },
@@ -2107,6 +2349,8 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: None,
+                            designator_known: true,
                             name: "legacy::Fresh".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -2119,7 +2363,7 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1])))] };
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.policy = Policy::parse(
         "stay legacy::hash_value(const legacy::Mine&)\n\
          stay legacy::compat::*\n",
@@ -2138,14 +2382,14 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
 
     // S5: `PolicyNamesNothing` message matches `09` §3.1 and `stay-s3-policy-names-nothing`
     // verbatim: `policy: <entry line> names no entity`.
-    let mut opts_bad = FoldOptions::new(rule());
+    let mut opts_bad = FoldOptions::new(rule(), no_owned());
     opts_bad.policy = Policy::parse("stay legacy::does_not_exist()\n").unwrap();
     let err = fold(&shards, &store, &NoFiles, &mut opts_bad).unwrap_err();
     assert!(matches!(err, FoldError::PolicyNamesNothing { .. }));
     assert_eq!(err.to_string(), "policy: stay legacy::does_not_exist() names no entity");
 
     // Wildcard `stay <ns>::*` naming no entity also fails with `PolicyNamesNothing`.
-    let mut opts_wild_bad = FoldOptions::new(rule());
+    let mut opts_wild_bad = FoldOptions::new(rule(), no_owned());
     opts_wild_bad.policy = Policy::parse("stay legacy::empty_ns::*\n").unwrap();
     let err_wild = fold(&shards, &store, &NoFiles, &mut opts_wild_bad).unwrap_err();
     assert!(matches!(err_wild, FoldError::PolicyNamesNothing { .. }));
@@ -2213,7 +2457,7 @@ fn fold_sf2_incomplete_is_per_observer_never_pooled() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![blob_b_def, blob_b_inc]))),
         ],
     };
-    let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     assert!(
         !out.stay_set.contains(&cls_a),
         "observer 2's incomplete use record must NOT pin cls_a seen only by observer 1"
@@ -2280,6 +2524,7 @@ fn fold_rejects_observer_with_error_diagnostic() {
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
         };
@@ -2297,7 +2542,8 @@ fn fold_rejects_observer_with_error_diagnostic() {
             ),
         ],
     };
-    let err = fold(&shards, &BTreeMap::new(), &NoFiles, &mut FoldOptions::new(rule())).unwrap_err();
+    let err = fold(&shards, &BTreeMap::new(), &NoFiles, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap_err();
     assert_eq!(
         err,
         FoldError::ObserverErrors {
@@ -2349,6 +2595,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             body_lo: 18,
                             body_hi: 58,
                             close_offset: 59,
+                            name: None,
                             members: vec![MemberUnit { lo: 19, hi: 28, key: k_stay }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -2363,6 +2610,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             body_lo: 42,
                             body_hi: 56,
                             close_offset: 57,
+                            name: None,
                             members: vec![MemberUnit { lo: 43, hi: 55, key: k_move }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -2376,7 +2624,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_o2])))] };
-    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     let fp = out.file_parts.get(b"/src/o2.h".as_slice()).unwrap();
     assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed, "O2: outer must be Mixed");
     assert_eq!(fp.blocks[0].runs.len(), 1);
@@ -2409,6 +2657,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             body_lo: 18,
                             body_hi: 65,
                             close_offset: 66,
+                            name: None,
                             members: vec![MemberUnit { lo: 19, hi: 28, key: k_stay }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -2423,6 +2672,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             body_lo: 42,
                             body_hi: 63,
                             close_offset: 64,
+                            name: None,
                             members: Vec::new(),
                             barriers: Vec::new(),
                             has_skipped_group: true,
@@ -2436,7 +2686,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
         ),
     );
     let shards3 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_o3])))] };
-    let out3 = fold(&shards3, &store3, &files3, &mut FoldOptions::new(rule())).unwrap();
+    let out3 = fold(&shards3, &store3, &files3, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     let fp3 = out3.file_parts.get(b"/src/o3.h".as_slice()).unwrap();
     assert_eq!(fp3.blocks[0].disposition, BlockDisposition::Mixed, "O3: outer must be Mixed");
     assert_eq!(fp3.blocks[0].runs.len(), 1);
@@ -2468,6 +2718,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             body_lo: 18,
                             body_hi: 57,
                             close_offset: 58,
+                            name: None,
                             members: vec![MemberUnit { lo: 19, hi: 31, key: k_move }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -2482,6 +2733,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             body_lo: 45,
                             body_hi: 56,
                             close_offset: 57, // == outer body_hi!
+                            name: None,
                             members: vec![MemberUnit { lo: 46, hi: 55, key: k_stay }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -2495,7 +2747,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
         ),
     );
     let shards7 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_o7])))] };
-    let out7 = fold(&shards7, &store7, &files7, &mut FoldOptions::new(rule())).unwrap();
+    let out7 = fold(&shards7, &store7, &files7, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     let fp7 = out7.file_parts.get(b"/src/o7.h".as_slice()).unwrap();
     assert_eq!(
         fp7.blocks[0].disposition,
@@ -2540,6 +2792,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                         body_lo: 18,
                         body_hi: 54,
                         close_offset: 55,
+                        name: None,
                         members: vec![
                             MemberUnit { lo: 19, hi: 37, key: k_stay },
                             MemberUnit { lo: 19, hi: 37, key: k_move },
@@ -2560,7 +2813,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     let fp = out.file_parts.get(b"/src/w.h".as_slice()).unwrap();
     assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
     assert!(fp.blocks[0].runs.is_empty(), "refused spans must not emit wrap runs");
@@ -2596,6 +2849,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                         body_lo: 13,
                         body_hi: 37,
                         close_offset: 38,
+                        name: None,
                         members: vec![
                             MemberUnit { lo: 14, hi: 23, key: k_stay },
                             MemberUnit { lo: 24, hi: 36, key: k_move },
@@ -2611,7 +2865,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
         ),
     );
     let shards2 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b2])))] };
-    let out2 = fold(&shards2, &store2, &files2, &mut FoldOptions::new(rule())).unwrap();
+    let out2 = fold(&shards2, &store2, &files2, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     let fp2 = out2.file_parts.get(b"/src/n2.h".as_slice()).unwrap();
     assert_eq!(fp2.blocks[0].disposition, BlockDisposition::Mixed);
     assert!(fp2.blocks[0].runs.is_empty());
@@ -2639,6 +2893,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                         body_lo: 0, // == open_offset!
                         body_hi: 29,
                         close_offset: 29,
+                        name: None,
                         members: vec![MemberUnit { lo: 8, hi: 20, key: k_move }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -2651,7 +2906,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
         ),
     );
     let shards3 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b3])))] };
-    let out3 = fold(&shards3, &store3, &files3, &mut FoldOptions::new(rule())).unwrap();
+    let out3 = fold(&shards3, &store3, &files3, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     let fp3 = out3.file_parts.get(b"/src/n3.h".as_slice()).unwrap();
     assert_eq!(fp3.blocks[0].disposition, BlockDisposition::AllMovers);
     assert_eq!(fp3.blocks[0].refusals.len(), 1);
@@ -2681,7 +2936,7 @@ fn fold_fixed_point_cap_fails_closed() {
 
     let store = BTreeMap::new();
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, Vec::new())))] };
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.max_fixed_point_steps = 8;
     opts.rules.push(Box::new(RunawayRule(0)));
     let err = fold(&shards, &store, &NoFiles, &mut opts).unwrap_err();
@@ -2711,6 +2966,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
                         body_lo: 18,
                         body_hi: 35,
                         close_offset: 36,
+                        name: None,
                         members: vec![MemberUnit { lo: 19, hi: 34, key: k_m1 }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -2738,6 +2994,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
                         body_lo: 18,
                         body_hi: 35,
                         close_offset: 36,
+                        name: None,
                         members: vec![MemberUnit { lo: 19, hi: 34, key: k_m2 }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -2763,7 +3020,8 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
     ] {
         let shards = VecShards { items };
         // AllMovers with disagreeing views -> refuse `include_split` pinning BOTH views' movers.
-        let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+        let out =
+            fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
         let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
         assert_eq!(fp.blocks[0].disposition, BlockDisposition::AllMovers);
         assert_eq!(fp.blocks[0].refusals.len(), 1);
@@ -2771,7 +3029,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
         assert_eq!(fp.blocks[0].refusals[0].pins, vec![k_m1, k_m2]);
 
         // Round 2: pin both movers -> AllStayers -> NO refusal!
-        let mut opts2 = FoldOptions::new(rule());
+        let mut opts2 = FoldOptions::new(rule(), no_owned());
         opts2.pins = fp.blocks[0].refusals[0].pins.clone();
         let out2 = fold(&shards, &store, &NoFiles, &mut opts2).unwrap();
         let fp2 = out2.file_parts.get(b"/src/x.h".as_slice()).unwrap();
@@ -2801,7 +3059,8 @@ fn fold_wa3_unit_unknown_fails_closed_for_owned_stay_key() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-    let err = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap_err();
+    let err =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap_err();
     assert_eq!(err, FoldError::UnitUnknown { key: k_ghost, name: None });
     assert!(err.to_string().contains("unit_unknown"), "{err}");
 }
@@ -2820,6 +3079,7 @@ fn x_opening(
         body_lo: 18,
         body_hi: 60,
         close_offset: 61,
+        name: None,
         members: members.iter().map(|&(lo, hi, key)| MemberUnit { lo, hi, key }).collect(),
         barriers: Vec::new(),
         has_skipped_group: false,
@@ -2855,7 +3115,7 @@ fn fold_fr4_outside_opening_unit_is_known() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-    let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     assert_eq!(out.stay_set.get(&k_outside), Some(&[StayReason::S2DeclaredOnly][..]));
     let fp = out.file_parts.get(b"/src/c.cpp".as_slice()).unwrap();
     assert_eq!(fp.blocks.len(), 1);
@@ -2901,12 +3161,12 @@ fn fold_fr4_view_outside_from() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b_other]))),
         ],
     };
-    let out = fold(&both, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out = fold(&both, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
     assert_eq!(fp.blocks[0].refusals.len(), 1);
     assert_eq!(fp.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
     assert_eq!(fp.blocks[0].refusals[0].pins, vec![k_y]);
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.pins = vec![k_y];
     let out = fold(&both, &store, &NoFiles, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
@@ -2915,7 +3175,7 @@ fn fold_fr4_view_outside_from() {
 
     let alone =
         VecShards { items: vec![(d(0x20), Some(make_shard(d(0x20), true, vec![b_other])))] };
-    let out = fold(&alone, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out = fold(&alone, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     assert!(out.file_parts.get(b"/src/x.h".as_slice()).is_none_or(|p| p.blocks.is_empty()));
 }
 
@@ -2949,14 +3209,14 @@ fn fold_fr4_one_text_stayer_and_mover_refuses() {
     text.resize(61, b' ');
     text.extend_from_slice(b"}\n");
     let files: BTreeMap<Vec<u8>, Vec<u8>> = [(b"/src/x.h".to_vec(), text)].into_iter().collect();
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.pins = vec![k_stay];
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
     let r: Vec<_> =
         fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect();
     assert_eq!(r, vec![(19, 30, BlockRefusalKind::IncludeSplit, vec![k_move])]);
-    opts = FoldOptions::new(rule());
+    opts = FoldOptions::new(rule(), no_owned());
     opts.pins = vec![k_stay, k_move];
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
@@ -2994,7 +3254,7 @@ fn fold_wa4_s7_bidirectional_iff_propagation() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-    let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     // FR4 note: the S2 specialisation keeps only its own reason; S7 does not echo back to it.
     assert_eq!(out.stay_set.get(&k_spec_s2), Some(&[StayReason::S2DeclaredOnly][..]));
     assert_eq!(out.stay_set.get(&k_prim), Some(&[StayReason::S7Primary][..]));
@@ -3033,6 +3293,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
                             body_lo: 18,
                             body_hi: 57,
                             close_offset: 58,
+                            name: None,
                             members: vec![MemberUnit { lo: 44, hi: 56, key: k_move }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -3047,6 +3308,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
                             body_lo: 19, // macro-written opening brace!
                             body_hi: 43,
                             close_offset: 43, // macro-written closing brace!
+                            name: None,
                             members: vec![MemberUnit { lo: 26, hi: 35, key: k_stay }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -3060,7 +3322,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     let fp = out.file_parts.get(b"/src/mfa.h".as_slice()).unwrap();
     assert_eq!(fp.blocks.len(), 2);
     // Refusal MUST be on the root block [0] with root span and non-empty pins `[k_move]`.
@@ -3075,7 +3337,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
     assert!(fp.blocks[1].runs.is_empty());
 
     // Round 2: pinning `k_move` converges cleanly to `AllStayers` with zero refusals!
-    let mut opts2 = FoldOptions::new(rule());
+    let mut opts2 = FoldOptions::new(rule(), no_owned());
     opts2.pins = fp.blocks[0].refusals[0].pins.clone();
     let out2 = fold(&shards, &store, &files, &mut opts2).unwrap();
     let fp2 = out2.file_parts.get(b"/src/mfa.h".as_slice()).unwrap();
@@ -3107,6 +3369,8 @@ fn fold_mfb_internal_linkage_scoped_by_declaring_file() {
                         dependency: true,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::helper()".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -3128,6 +3392,8 @@ fn fold_mfb_internal_linkage_scoped_by_declaring_file() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: None,
+                        designator_known: true,
                         name: "legacy::helper()".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -3144,7 +3410,7 @@ fn fold_mfb_internal_linkage_scoped_by_declaring_file() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b_owned]))),
         ],
     };
-    let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     assert!(out.stay_set.contains(&scoped_dep));
     assert!(
         !out.stay_set.contains(&scoped_b),
@@ -3156,7 +3422,7 @@ fn fold_mfb_internal_linkage_scoped_by_declaring_file() {
     assert_eq!(fp_b.blocks[0].disposition, BlockDisposition::AllMovers);
 
     // Pinning `scoped_b` puts `(raw_helper, /src/b.cpp)` in `local_kept`, NOT `kept`.
-    let mut opts_pin = FoldOptions::new(rule());
+    let mut opts_pin = FoldOptions::new(rule(), no_owned());
     opts_pin.pins = vec![scoped_b];
     let out_pin = fold(&shards, &store, &NoFiles, &mut opts_pin).unwrap();
     assert!(out_pin.stay_set.contains_local(&raw_helper, b"/src/b.cpp"));
@@ -3206,6 +3472,7 @@ fn fold_sfa_observer_error_prefers_main_input_over_header_prefix() {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
     };
@@ -3213,7 +3480,8 @@ fn fold_sfa_observer_error_prefers_main_input_over_header_prefix() {
     let _ = &mut shard;
     // VecShards does not implement `observer_file`; fold MUST pick `/src/z.cpp`, not `/dep/bad.h`!
     let shards = VecShards { items: vec![(d(0x20), Some(bytes))] };
-    let err = fold(&shards, &BTreeMap::new(), &NoFiles, &mut FoldOptions::new(rule())).unwrap_err();
+    let err = fold(&shards, &BTreeMap::new(), &NoFiles, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap_err();
     assert_eq!(
         err.to_string(),
         "observer /src/z.cpp has errors: /dep/bad.h:1:11: use of undeclared identifier 'x'"
@@ -3237,6 +3505,7 @@ fn opening_at(
         body_lo,
         body_hi,
         close_offset: body_hi + 1,
+        name: None,
         members: members.iter().map(|&(lo, hi, key)| MemberUnit { lo, hi, key }).collect(),
         barriers: Vec::new(),
         has_skipped_group: skipped,
@@ -3288,7 +3557,7 @@ fn fold_fr5_mfe1_nesting_split_refuses_at_root_and_converges() {
         ],
     };
     let files = blank_x(110);
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.pins = vec![k_y];
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
@@ -3300,14 +3569,14 @@ fn fold_fr5_mfe1_nesting_split_refuses_at_root_and_converges() {
     assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "no wrap in a refused root: {fp:?}");
 
     // Both readings pinned (the re-check's probe): the same refusal, then convergence.
-    opts = FoldOptions::new(rule());
+    opts = FoldOptions::new(rule(), no_owned());
     opts.pins = vec![k_y, k_inner];
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
     assert_eq!(fp.blocks[0].refusals.len(), 1);
     assert_eq!(fp.blocks[0].refusals[0].pins, vec![k_z]);
     assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "no wrap in a refused root: {fp:?}");
-    opts = FoldOptions::new(rule());
+    opts = FoldOptions::new(rule(), no_owned());
     opts.pins = vec![k_y, k_inner, k_z];
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
@@ -3316,11 +3585,21 @@ fn fold_fr5_mfe1_nesting_split_refuses_at_root_and_converges() {
         assert!(b.refusals.is_empty() && b.runs.is_empty(), "{fp:?}");
     }
 
-    // Every reading moves the span: harmless, no refusal; the root splits around nothing.
-    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    // Every reading moves the span. Until WP-193 package K2 this was harmless; now
+    // reading A lexes `v2`'s extent (29..76, no skipped group recorded there) and
+    // records no opening at 29, so the reading guard refuses at the root with the
+    // subtree's movers (WA-K1's class: a reading that lexes an opening's extent
+    // and records no opening there is not accounted).
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
-    assert!(fp.blocks.iter().all(|b| b.refusals.is_empty()), "{fp:?}");
-    assert_eq!(fp.blocks[0].disposition, BlockDisposition::AllMovers);
+    let r: Vec<_> =
+        fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect();
+    assert_eq!(r, vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_y, k_inner, k_z])]);
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
+    assert_eq!(
+        out.counters.iter().find(|c| c.name == "m4.fold.unaccounted").map(|c| c.value),
+        Some(1)
+    );
 }
 
 /// FR5 MF-E1, the second shape: reading B opens `v2` (29) but records no member at the
@@ -3349,7 +3628,7 @@ fn fold_fr5_mfe1_stayer_inside_foreign_opening() {
         ],
     };
     let files = blank_x(110);
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.pins = vec![k_y];
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
@@ -3358,12 +3637,18 @@ fn fold_fr5_mfe1_stayer_inside_foreign_opening() {
     assert_eq!(fp.blocks[0].refusals[0].pins, vec![k_z]);
     assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
 
-    opts = FoldOptions::new(rule());
+    // `Z` pinned, a mover at `Y`: harmless until WP-193 package K2. Now reading A
+    // lexes `v2`'s extent and records no opening at 29: the reading guard refuses
+    // `Mixed` at the root, pinning the subtree's mover.
+    opts = FoldOptions::new(rule(), no_owned());
     opts.pins = vec![k_z];
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
-    assert!(fp.blocks.iter().all(|b| b.refusals.is_empty()), "{fp:?}");
     assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+    let r: Vec<_> =
+        fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect();
+    assert_eq!(r, vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_y])]);
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
 }
 
 /// FR5 SF-E1: a block whose views disagree and that holds no mover is kept as is
@@ -3388,7 +3673,7 @@ fn fold_fr5_sfe1_no_mover_views_disagree_kept() {
                 (o, Some(make_shard(o, true, vec![*bl])))
             })
             .collect();
-        let mut opts = FoldOptions::new(rule());
+        let mut opts = FoldOptions::new(rule(), no_owned());
         opts.pins = pins;
         let out = fold(&VecShards { items }, &store, &blank_x(61), &mut opts).unwrap();
         let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
@@ -3418,7 +3703,7 @@ fn fold_fr5_empty_nested_refusal_escalates_to_root() {
         ],
     };
     let files = blank_x(110);
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.pins = vec![k_s];
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
@@ -3427,7 +3712,7 @@ fn fold_fr5_empty_nested_refusal_escalates_to_root() {
     assert_eq!(r, vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_m])], "{fp:?}");
     assert!(fp.blocks[1].refusals.is_empty(), "{fp:?}");
     assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
-    opts = FoldOptions::new(rule());
+    opts = FoldOptions::new(rule(), no_owned());
     opts.pins = vec![k_s, k_m];
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
@@ -3466,6 +3751,8 @@ fn owned(key: Digest, kind: KeyKind, name: &str, dependency: bool) -> OwnershipE
         dependency,
         is_unit: true,
         unit: None,
+        designator: None,
+        designator_known: true,
         name: name.to_owned(),
         namespace_path: vec![b"legacy".to_vec()],
     }
@@ -3513,7 +3800,7 @@ fn fold_mff1_mover_unknown_fails_closed() {
             );
             let shards =
                 VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-            fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule()))
+            fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned()))
         };
     for kind in [
         KeyKind::Class,
@@ -3556,6 +3843,7 @@ fn fold_mff1_foreign_opening_refuses_root() {
                 body_lo: 40,
                 body_hi: 55,
                 close_offset: 56,
+                name: None,
                 members: vec![MemberUnit { lo: 41, hi: 50, key: k_n }],
                 barriers: vec![MemberBarrier { lo: 41, hi: 54, kind: BarrierKind::ForeignOpening }],
                 has_skipped_group: false,
@@ -3585,13 +3873,14 @@ fn fold_mff1_foreign_opening_refuses_root() {
             ),
         );
         let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-        let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+        let out =
+            fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
         let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
         let root_b = fp.blocks.iter().find(|bl| bl.open_offset == 0).unwrap();
         assert_eq!(root_b.refusals.len(), 1, "nested={nested}: {:?}", fp.blocks);
         assert_eq!(root_b.refusals[0].kind, BlockRefusalKind::IncludeSplit);
         assert_eq!(root_b.refusals[0].pins, vec![k_m, k_n]);
-        let mut opts2 = FoldOptions::new(rule());
+        let mut opts2 = FoldOptions::new(rule(), no_owned());
         opts2.pins = root_b.refusals[0].pins.clone();
         let out2 = fold(&shards, &store, &NoFiles, &mut opts2).unwrap();
         let fp2 = out2.file_parts.get(b"/src/x.h".as_slice()).unwrap();
@@ -3637,7 +3926,8 @@ fn fold_sff1_conflicting_bounds_split_at_root() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b2]))),
         ],
     };
-    let out = fold(&shards, &store, &blank_x(61), &mut FoldOptions::new(rule())).unwrap();
+    let out =
+        fold(&shards, &store, &blank_x(61), &mut FoldOptions::new(rule(), no_owned())).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
     assert_eq!(fp.blocks.len(), 1);
     assert_eq!(fp.blocks[0].close_offset, 51);
@@ -3702,7 +3992,7 @@ fn fold_sfi2_member_follows_its_unit() {
                 })
                 .collect(),
         };
-        let mut opts = FoldOptions::new(rule());
+        let mut opts = FoldOptions::new(rule(), no_owned());
         opts.pins = pins;
         opts.policy = Policy::parse(policy).unwrap();
         fold(&shards, &store, &NoFiles, &mut opts)
@@ -3816,7 +4106,7 @@ fn fold_fr10_unkeyed_unit_pins_its_root() {
         // Converged: no mover, nothing to refuse, kept whole.
         (vec![k_a, k_b, k_in], vec![]),
     ] {
-        let mut opts = FoldOptions::new(rule());
+        let mut opts = FoldOptions::new(rule(), no_owned());
         opts.pins.clone_from(&pins);
         let out = fold(&shards_of(plain), &store, &files, &mut opts).unwrap();
         assert_eq!(refusals(&out), want, "pins {pins:?}");
@@ -3829,7 +4119,7 @@ fn fold_fr10_unkeyed_unit_pins_its_root() {
         }
     }
     // A skipped group and no mover: `Mixed` would rename the root; it is kept whole.
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.pins = vec![k_a, k_b, k_in];
     let out = fold(&shards_of(skipped), &store, &files, &mut opts).unwrap();
     assert_eq!(refusals(&out), vec![]);
@@ -3839,22 +4129,60 @@ fn fold_fr10_unkeyed_unit_pins_its_root() {
     let mut store2 = BTreeMap::new();
     let keyed_only =
         x_blob(&mut store2, vec![opening_at(&["legacy"], 0, 18, 110, &[(20, 28, k_a)], false)]);
-    let out = fold(&shards_of(keyed_only), &store2, &files, &mut FoldOptions::new(rule())).unwrap();
+    let out =
+        fold(&shards_of(keyed_only), &store2, &files, &mut FoldOptions::new(rule(), no_owned()))
+            .unwrap();
     assert!(out.notes.is_empty() && out.unkeyed_blocks == 0, "{:?}", out.notes);
 }
 
 // ---------------------------------------------------------------------------
-// WP-224: ambiguous full-name policy entries refused; `@<key>` disambiguation
+// WP-224 & 224r: designators, single-unit label/prefix ambiguity, `@<hex>` prefixes
 
-/// WP-224: a full-name entry (parameter list or template arguments) matching >= 2 units
-/// fails with `PolicyAmbiguous`, naming every matching unit with its key and `@<key>` hint;
-/// `@<key>` binds exactly one unit (program-wide or TU-local); unknown `@<key>` fails with
-/// `PolicyNamesNothing`; base-name form still binds the whole overload set; unique full name
-/// still binds one.
+fn desig_ident(scope: &[(&str, bool)], ident: &str, how: DesignatorHow) -> Designator {
+    Designator {
+        scope: scope
+            .iter()
+            .map(|&(s, inl)| {
+                if s.is_empty() {
+                    ScopeSeg::unnamed(inl)
+                } else {
+                    ScopeSeg::named(s.as_bytes().to_vec(), inl)
+                }
+            })
+            .collect(),
+        name: Name::Identifier(ident.as_bytes().to_vec()),
+        spelling: ident.as_bytes().to_vec(),
+        how,
+    }
+}
+
+fn desig_op(scope: &[(&str, bool)], op: u64, spelling: &str) -> Designator {
+    Designator {
+        scope: scope
+            .iter()
+            .map(|&(s, inl)| {
+                if s.is_empty() {
+                    ScopeSeg::unnamed(inl)
+                } else {
+                    ScopeSeg::named(s.as_bytes().to_vec(), inl)
+                }
+            })
+            .collect(),
+        name: Name::Operator(op),
+        spelling: spelling.as_bytes().to_vec(),
+        how: DesignatorHow::Declared,
+    }
+}
+
+/// WP-224: a label target matching >= 2 units fails with `PolicyAmbiguous`, naming every
+/// matching unit with its 64-digit unit id and `@<key>` hint; `@<key>` binds exactly one
+/// unit (program-wide or TU-local); unknown `@<key>` fails with `PolicyNamesNothing`; a name
+/// target binds every entity of that name with a multi-unit note and `FoldOutput::bindings`;
+/// a unique label still binds one.
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "covers full-name, template-arg, TU-local, base-name, and @key cases"
+    reason = "covers label, template-arg label, TU-local, name target, and @key cases"
 )]
 fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
     let (k1, k2, k_uniq, k_s1, k_s2, k_loc_raw) = (d(1), d(2), d(3), d(4), d(5), d(6));
@@ -3875,6 +4203,12 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "use",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
                             name: "legacy::use(TS<L>)".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -3884,6 +4218,12 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "use",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
                             name: "legacy::use(TS<L>)".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -3893,6 +4233,12 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "uniq",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
                             name: "legacy::uniq(int)".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -3902,6 +4248,12 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "TS",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
                             name: "legacy::TS<L>".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -3911,6 +4263,12 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "TS",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
                             name: "legacy::TS<L>".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -3935,6 +4293,12 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: Some(desig_ident(
+                            &[("legacy", false)],
+                            "helper",
+                            DesignatorHow::Declared,
+                        )),
+                        designator_known: true,
                         name: "legacy::helper(int)".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -3957,6 +4321,12 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                         dependency: false,
                         is_unit: true,
                         unit: None,
+                        designator: Some(desig_ident(
+                            &[("legacy", false)],
+                            "helper",
+                            DesignatorHow::Declared,
+                        )),
+                        designator_known: true,
                         name: "legacy::helper(int)".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
                     }],
@@ -3975,20 +4345,17 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
     files.insert(b"/src/b.cpp".to_vec(), vec![b' '; 2048]);
 
     let run = |pol: &str| {
-        let mut opts = FoldOptions::new(rule());
+        let mut opts = FoldOptions::new(rule(), no_owned());
         opts.policy = Policy::parse(pol).unwrap();
         fold(&shards, &store, &files, &mut opts)
     };
 
-    // 1. Ambiguous full-name function signature -> refused with exact message.
+    // 1. Ambiguous label target -> refused with exact 64-digit message (kills M1).
     let err = run("stay legacy::use(TS<L>)\n").unwrap_err();
     assert_eq!(
         err,
         FoldError::PolicyAmbiguous {
-            entry: slip_model::migrate::PolicyEntry {
-                kind: slip_model::migrate::PolicyKind::Stay,
-                target: "legacy::use(TS<L>)".to_owned(),
-            },
+            entry: PolicyEntry { kind: PolicyKind::Stay, target: "legacy::use(TS<L>)".to_owned() },
             matches: vec![
                 PolicyMatch { key: k1, name: "legacy::use(TS<L>)".to_owned() },
                 PolicyMatch { key: k2, name: "legacy::use(TS<L>)".to_owned() },
@@ -4006,6 +4373,14 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
     let out1 = run(&format!("stay @{k1}\n")).unwrap();
     assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
     assert!(!out1.stay_set.contains(&k2));
+    assert_eq!(
+        out1.bindings,
+        vec![PolicyBinding {
+            entry: PolicyEntry { kind: PolicyKind::Stay, target: format!("@{k1}") },
+            form: PolicyTargetForm::Key,
+            units: vec![k1],
+        }]
+    );
 
     let out2 = run(&format!("stay @{k2}\n")).unwrap();
     assert!(!out2.stay_set.contains(&k1));
@@ -4015,17 +4390,31 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
     assert_eq!(out_both.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out_both.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
 
-    // 3. Base-name form keeps its documented meaning (whole overload set).
+    // 3. Name target binds the whole set with a multi-unit note and `Name` binding (kills M2).
     let out_base = run("stay legacy::use\n").unwrap();
     assert_eq!(out_base.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out_base.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(
+        out_base.bindings,
+        vec![PolicyBinding {
+            entry: PolicyEntry { kind: PolicyKind::Stay, target: "legacy::use".to_owned() },
+            form: PolicyTargetForm::Name,
+            units: vec![k1, k2],
+        }]
+    );
+    assert!(
+        out_base.notes.iter().any(|n| n.starts_with("policy: stay legacy::use binds 2 units:")),
+        "{:?}",
+        out_base.notes
+    );
 
-    // 4. Unique full name still binds one.
+    // 4. Unique label still binds one.
     let out_uniq = run("stay legacy::uniq(int)\n").unwrap();
     assert_eq!(out_uniq.stay_set.get(&k_uniq), Some(&[StayReason::S3Policy][..]));
     assert!(!out_uniq.stay_set.contains(&k1));
+    assert_eq!(out_uniq.bindings[0].form, PolicyTargetForm::Label);
 
-    // 5. Full-name with template arguments and NO parameter list (`legacy::TS<L>`) -> refused.
+    // 5. Template-arg-only label (`legacy::TS<L>`) -> refused.
     let err_spec = run("stay legacy::TS<L>\n").unwrap_err();
     assert_eq!(
         err_spec.to_string(),
@@ -4037,7 +4426,7 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
     assert_eq!(out_spec1.stay_set.get(&k_s1), Some(&[StayReason::S3Policy][..]));
     assert!(!out_spec1.stay_set.contains(&k_s2));
 
-    // 6. TU-local colliding full names across two files -> refused; `@<scoped-key>` pins one.
+    // 6. TU-local colliding labels across two files -> refused; `@<unit-id>` pins one.
     let err_loc = run("stay legacy::helper(int)\n").unwrap_err();
     let (lo, hi) = if loc_a < loc_b { (loc_a, loc_b) } else { (loc_b, loc_a) };
     assert_eq!(
@@ -4050,7 +4439,7 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
     assert_eq!(out_loc_a.stay_set.get(&loc_a), Some(&[StayReason::S3Policy][..]));
     assert!(!out_loc_a.stay_set.contains(&loc_b));
 
-    // 7. Unknown `@<key>` fails closed with `PolicyNamesNothing`.
+    // 7. Unknown `@<key>` fails closed with `PolicyNamesNothing` (kills M5).
     let k_missing = d(0xee);
     let err_miss_stay = run(&format!("stay @{k_missing}\n")).unwrap_err();
     assert!(matches!(err_miss_stay, FoldError::PolicyNamesNothing { .. }));
@@ -4061,8 +4450,8 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
     assert_eq!(err_miss_moves.to_string(), format!("policy: moves @{k_missing} names no entity"));
 }
 
-/// WP-224: `moves` has the same full-name ambiguity guard and `@<key>` disambiguation, and
-/// interacts cleanly with `stay @<key>` + `moves <base-name>` / `moves @<key>`.
+/// WP-224: `moves` has the same label ambiguity guard and `@<key>` disambiguation, and
+/// interacts cleanly with `stay @<key>` + `moves <name>` / `moves @<key>`.
 #[test]
 fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
     let (k1, k2) = (d(1), d(2));
@@ -4080,6 +4469,12 @@ fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "use",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
                             name: "legacy::use(TS<L>)".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -4089,6 +4484,12 @@ fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
                             dependency: false,
                             is_unit: true,
                             unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "use",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
                             name: "legacy::use(TS<L>)".to_owned(),
                             namespace_path: vec![b"legacy".to_vec()],
                         },
@@ -4111,7 +4512,7 @@ fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
     files.insert(b"/src/h.h".to_vec(), vec![b' '; 2048]);
 
     let run = |pol: &str| {
-        let mut opts = FoldOptions::new(rule());
+        let mut opts = FoldOptions::new(rule(), no_owned());
         opts.policy = Policy::parse(pol).unwrap();
         fold(&shards, &store, &files, &mut opts)
     };
@@ -4121,7 +4522,7 @@ fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
     assert_eq!(base.stay_set.get(&k1), Some(&[StayReason::S2DeclaredOnly][..]));
     assert_eq!(base.stay_set.get(&k2), Some(&[StayReason::S2DeclaredOnly][..]));
 
-    // Ambiguous full-name `moves` -> refused, suggests `moves @<key>`.
+    // Ambiguous label `moves` -> refused, suggests `moves @<key>`.
     let err = run("moves legacy::use(TS<L>)\n").unwrap_err();
     assert_eq!(
         err.to_string(),
@@ -4140,7 +4541,7 @@ fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
     assert_eq!(out2.stay_set.get(&k1), Some(&[StayReason::S2DeclaredOnly][..]));
     assert!(!out2.stay_set.contains(&k2));
 
-    // Base-name `moves legacy::use` releases both.
+    // Name target `moves legacy::use` releases both.
     let out_base = run("moves legacy::use\n").unwrap();
     assert!(!out_base.stay_set.contains(&k1));
     assert!(!out_base.stay_set.contains(&k2));
@@ -4157,35 +4558,41 @@ fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
 }
 
 /// WP-224 edge cases: operator names (`operator<`, `operator()`, `operator<=>`) and
-/// `(anonymous namespace)::f` are NOT misclassified as template args or parameter lists
-/// when written in base-name form, and ARE refused when their full name is ambiguous.
+/// `(anonymous namespace)::f` resolve by `Designator` for name targets and by label
+/// for single-unit targets.
 #[test]
 fn fold_wp224_operator_and_anon_namespace_base_vs_full() {
     let keys: Vec<Digest> = (1u8..=14).map(d).collect();
+    let d_lt = desig_op(&[("legacy", false)], 1, "operator<");
+    let d_call = desig_op(&[("legacy", false)], 2, "operator()");
+    let d_sp = desig_op(&[("legacy", false)], 3, "operator<=>");
+    let d_anon = desig_ident(&[("legacy", false), ("", false)], "f", DesignatorHow::Declared);
     let entries = vec![
-        (keys[0], "legacy::operator<(A, A)"),
-        (keys[1], "legacy::operator<(B, B)"),
-        (keys[2], "legacy::operator<(TS<L>, TS<L>)"),
-        (keys[3], "legacy::operator<(TS<L>, TS<L>)"),
-        (keys[4], "legacy::operator()(int)"),
-        (keys[5], "legacy::operator()(double)"),
-        (keys[6], "legacy::operator()(TS<L>)"),
-        (keys[7], "legacy::operator()(TS<L>)"),
-        (keys[8], "legacy::operator<=>(A, A)"),
-        (keys[9], "legacy::operator<=>(B, B)"),
-        (keys[10], "legacy::(anonymous namespace)::f(int)"),
-        (keys[11], "legacy::(anonymous namespace)::f(double)"),
-        (keys[12], "legacy::(anonymous namespace)::f(TS<L>)"),
-        (keys[13], "legacy::(anonymous namespace)::f(TS<L>)"),
+        (keys[0], "legacy::operator<(A, A)", &d_lt),
+        (keys[1], "legacy::operator<(B, B)", &d_lt),
+        (keys[2], "legacy::operator<(TS<L>, TS<L>)", &d_lt),
+        (keys[3], "legacy::operator<(TS<L>, TS<L>)", &d_lt),
+        (keys[4], "legacy::operator()(int)", &d_call),
+        (keys[5], "legacy::operator()(double)", &d_call),
+        (keys[6], "legacy::operator()(TS<L>)", &d_call),
+        (keys[7], "legacy::operator()(TS<L>)", &d_call),
+        (keys[8], "legacy::operator<=>(A, A)", &d_sp),
+        (keys[9], "legacy::operator<=>(B, B)", &d_sp),
+        (keys[10], "legacy::(anonymous namespace)::f(int)", &d_anon),
+        (keys[11], "legacy::(anonymous namespace)::f(double)", &d_anon),
+        (keys[12], "legacy::(anonymous namespace)::f(TS<L>)", &d_anon),
+        (keys[13], "legacy::(anonymous namespace)::f(TS<L>)", &d_anon),
     ];
     let own: Vec<OwnershipEntry> = entries
         .iter()
-        .map(|&(key, name)| OwnershipEntry {
+        .map(|&(key, name, desig)| OwnershipEntry {
             key,
             kind: KeyKind::Function,
             dependency: false,
             is_unit: true,
             unit: None,
+            designator: Some(desig.clone()),
+            designator_known: true,
             name: name.to_owned(),
             namespace_path: vec![b"legacy".to_vec()],
         })
@@ -4203,12 +4610,12 @@ fn fold_wp224_operator_and_anon_namespace_base_vs_full() {
     files.insert(b"/src/h.h".to_vec(), vec![b' '; 2048]);
 
     let run = |pol: &str| {
-        let mut opts = FoldOptions::new(rule());
+        let mut opts = FoldOptions::new(rule(), no_owned());
         opts.policy = Policy::parse(pol).unwrap();
         fold(&shards, &store, &files, &mut opts)
     };
 
-    // Base names bind their entire overload sets.
+    // Name targets bind their entire designator sets.
     let out_lt = run("stay legacy::operator<\n").unwrap();
     for &k in &keys[0..4] {
         assert_eq!(out_lt.stay_set.get(&k), Some(&[StayReason::S3Policy][..]));
@@ -4231,7 +4638,7 @@ fn fold_wp224_operator_and_anon_namespace_base_vs_full() {
     }
     assert!(!out_anon.stay_set.contains(&keys[0]));
 
-    // Unique full names bind exactly one.
+    // Unique labels bind exactly one.
     let out_u1 = run("stay legacy::operator<(A, A)\n").unwrap();
     assert_eq!(out_u1.stay_set.entries.len(), 1);
     assert!(out_u1.stay_set.contains(&keys[0]));
@@ -4244,7 +4651,7 @@ fn fold_wp224_operator_and_anon_namespace_base_vs_full() {
     assert_eq!(out_u3.stay_set.entries.len(), 1);
     assert!(out_u3.stay_set.contains(&keys[10]));
 
-    // Colliding full names are refused as `PolicyAmbiguous`.
+    // Colliding labels are refused as `PolicyAmbiguous`.
     for (pol, want_k1, want_k2) in [
         ("stay legacy::operator<(TS<L>, TS<L>)\n", keys[2], keys[3]),
         ("stay legacy::operator()(TS<L>)\n", keys[6], keys[7]),
@@ -4259,4 +4666,1327 @@ fn fold_wp224_operator_and_anon_namespace_base_vs_full() {
             other => panic!("expected PolicyAmbiguous for `{pol}`, got {other:?}"),
         }
     }
+}
+
+/// F4 (`224r` §2): `@<16..=64 hex>` resolves uniquely, refuses an ambiguous prefix with
+/// full 64-digit unit ids (kills U1), and refuses an unknown prefix with `PolicyNamesNothing`.
+#[test]
+fn fold_wp224_key_prefix_unique_ambiguous_unknown() {
+    let mut b1 = [0x42u8; 32];
+    let mut b2 = [0x42u8; 32];
+    b1[8] = 0x11;
+    b2[8] = 0x22;
+    let k1 = Digest(b1);
+    let k2 = Digest(b2);
+    let k3 = d(0x99);
+
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        owned(k1, KeyKind::Class, "legacy::A", false),
+                        owned(k2, KeyKind::Class, "legacy::B", false),
+                        owned(k3, KeyKind::Class, "legacy::C", false),
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k1, k2, k3]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let mut files = BTreeMap::new();
+    files.insert(b"/src/h.h".to_vec(), vec![b' '; 2048]);
+
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &files, &mut opts)
+    };
+
+    let h1 = k1.to_string();
+    let h2 = k2.to_string();
+    let h3 = k3.to_string();
+
+    // Unique 16-digit prefix binds k3.
+    let out3 = run(&format!("stay @{}\n", &h3[..16])).unwrap();
+    assert_eq!(out3.stay_set.get(&k3), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out3.stay_set.entries.len(), 1);
+    assert_eq!(out3.bindings[0].form, PolicyTargetForm::Key);
+    assert_eq!(out3.bindings[0].units, vec![k3]);
+
+    // Unique 18-digit prefix distinguishes k1 from k2.
+    let out1 = run(&format!("stay @{}\n", &h1[..18])).unwrap();
+    assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert!(!out1.stay_set.contains(&k2));
+
+    // Shared 16-digit prefix of k1 and k2 -> `PolicyAmbiguous` listing full 64-digit ids.
+    let err = run(&format!("stay @{}\n", &h1[..16])).unwrap_err();
+    match &err {
+        FoldError::PolicyAmbiguous { matches, .. } => {
+            let ids: Vec<Digest> = matches.iter().map(|m| m.key).collect();
+            assert_eq!(ids, vec![k1, k2]);
+            let msg = err.to_string();
+            assert!(msg.contains(&format!("@{h1}")), "{msg}");
+            assert!(msg.contains(&format!("@{h2}")), "{msg}");
+        }
+        other => panic!("expected PolicyAmbiguous, got {other:?}"),
+    }
+
+    // Unknown 16-digit prefix -> `PolicyNamesNothing`.
+    let err = run("stay @0123456789abcdef\n").unwrap_err();
+    assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{err:?}");
+}
+
+/// F4 (`224r` §2): `@<raw KeyId>` of a TU-local unit NEVER binds; it fails with
+/// `PolicyNamesNothing` whose message lists the TU-local unit ids and files (kills U2).
+#[test]
+fn fold_wp224_raw_keyid_of_tu_local_names_nothing_with_hint() {
+    let raw = d(0x77);
+    let loc_a = local_unit_key(&raw, b"/src/a.cpp");
+    let loc_b = local_unit_key(&raw, b"/src/b.cpp");
+
+    let mut store = BTreeMap::new();
+    let b_a = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/a.cpp".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: Vec::new(),
+                    local: vec![owned(raw, KeyKind::Variable, "legacy::counter", false)],
+                }
+                .into_row(),
+                members_row(&[loc_a]),
+            ],
+        ),
+    );
+    let b_b = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/b.cpp".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: Vec::new(),
+                    local: vec![owned(raw, KeyKind::Variable, "legacy::counter", false)],
+                }
+                .into_row(),
+                members_row(&[loc_b]),
+            ],
+        ),
+    );
+    let mut blobs = vec![b_a, b_b];
+    blobs.sort();
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, blobs)))] };
+    let mut files = BTreeMap::new();
+    files.insert(b"/src/a.cpp".to_vec(), vec![b' '; 2048]);
+    files.insert(b"/src/b.cpp".to_vec(), vec![b' '; 2048]);
+
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &files, &mut opts)
+    };
+
+    // Full raw KeyId and 16-digit prefix of raw KeyId both fail `PolicyNamesNothing` with hint.
+    let raw_hex = raw.to_string();
+    for prefix in [raw_hex.as_str(), &raw_hex[..16]] {
+        let err = run(&format!("stay @{prefix}\n")).unwrap_err();
+        assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{err:?}");
+        let msg = err.to_string();
+        assert!(msg.contains(&format!("@{loc_a}")), "{msg}");
+        assert!(msg.contains(&format!("@{loc_b}")), "{msg}");
+        assert!(msg.contains("/src/a.cpp"), "{msg}");
+        assert!(msg.contains("/src/b.cpp"), "{msg}");
+    }
+
+    // By unit-id prefix (16 digits), each TU-local unit binds cleanly on its own.
+    let loc_a_hex = loc_a.to_string();
+    let out_a = run(&format!("stay @{}\n", &loc_a_hex[..16])).unwrap();
+    assert_eq!(out_a.stay_set.get(&loc_a), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_a.stay_set.contains(&loc_b));
+}
+
+/// F6a (`224r` §3): two distinct non-unit entities sharing a label that map to the SAME
+/// enclosing unit via SF-I2 are ONE distinct unit, NOT `PolicyAmbiguous` (kills D5).
+#[test]
+fn fold_wp224_two_members_of_one_unit_not_ambiguous() {
+    let (u_class, m1, m2) = (d(1), d(2), d(3));
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        owned(u_class, KeyKind::Class, "legacy::S", false),
+                        OwnershipEntry {
+                            key: m1,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: false,
+                            unit: Some(u_class),
+                            designator: None,
+                            designator_known: true,
+                            name: "legacy::S::m(TS<L>)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        OwnershipEntry {
+                            key: m2,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: false,
+                            unit: Some(u_class),
+                            designator: None,
+                            designator_known: true,
+                            name: "legacy::S::m(TS<L>)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[u_class]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let mut opts = FoldOptions::new(rule(), no_owned());
+    opts.policy = Policy::parse("stay legacy::S::m(TS<L>)\n").unwrap();
+    let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(out.stay_set.get(&u_class), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out.bindings[0].form, PolicyTargetForm::Label);
+    assert_eq!(out.bindings[0].units, vec![u_class]);
+}
+
+/// `224r` §1.3 step 4: if a target hits a non-empty designator set `N` AND also hits a
+/// label `L` containing a unit not in `N` (`L ⊄ N`), the fold refuses `PolicyAmbiguous`
+/// naming all units in `N ∪ L` (kills D6 and D7).
+#[test]
+fn fold_label_of_one_entity_equal_to_name_of_another_refused() {
+    let (k_named, k_label_only) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        OwnershipEntry {
+                            key: k_named,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false)],
+                                "foo",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "legacy::foo(int)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        // No designator (e.g. a using-declaration), whose display label is `legacy::foo`.
+                        OwnershipEntry {
+                            key: k_label_only,
+                            kind: KeyKind::UsingDeclaration,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: None,
+                            designator_known: true,
+                            name: "legacy::foo".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k_named, k_label_only]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let mut opts = FoldOptions::new(rule(), no_owned());
+    opts.policy = Policy::parse("stay legacy::foo\n").unwrap();
+    let err = fold(&shards, &store, &NoFiles, &mut opts).unwrap_err();
+    match &err {
+        FoldError::PolicyAmbiguous { matches, .. } => {
+            let ids: Vec<Digest> = matches.iter().map(|m| m.key).collect();
+            assert_eq!(ids, vec![k_named, k_label_only], "{err}");
+        }
+        other => panic!("expected PolicyAmbiguous for L not subset of N, got {other:?}"),
+    }
+}
+
+/// `224r` §1.1: an old blob carrying ownership entries without designator bits (neither
+/// `has_designator` nor `no_designator`) fails closed with `BlobWithoutDesignators` when
+/// the policy has a name or label target (kills B1), while `@<hex>` and `::*` targets and
+/// empty policies still succeed.
+#[test]
+fn fold_name_target_over_blob_without_designators_refused() {
+    let k1 = d(1);
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/old.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![OwnershipEntry {
+                        key: k1,
+                        kind: KeyKind::Function,
+                        dependency: false,
+                        is_unit: true,
+                        unit: None,
+                        designator: None,
+                        designator_known: false,
+                        name: "legacy::old_fn(int)".to_owned(),
+                        namespace_path: vec![b"legacy".to_vec()],
+                    }],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k1]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &NoFiles, &mut opts)
+    };
+
+    // Name or label target over old blob -> `BlobWithoutDesignators` naming `/src/old.h`.
+    for pol in ["stay legacy::old_fn\n", "stay legacy::old_fn(int)\n", "moves legacy::old_fn\n"] {
+        let err = run(pol).unwrap_err();
+        assert_eq!(
+            err,
+            FoldError::BlobWithoutDesignators { file: b"/src/old.h".to_vec() },
+            "{pol}"
+        );
+        assert!(err.to_string().contains("/src/old.h"), "{err}");
+    }
+
+    // Empty policy, `@<hex>` target, and `::*` wildcard still succeed over old blobs.
+    assert!(run("").is_ok());
+    let out_key = run(&format!("stay @{k1}\n")).unwrap();
+    assert_eq!(out_key.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    let out_wild = run("stay legacy::*\n").unwrap();
+    assert_eq!(out_wild.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+}
+
+/// Coordinator ruling 1 (`224r` §1.3): non-inline middle namespaces (`legacy::a::sub::Z`
+/// next to `legacy::b::sub::Z`) are NEVER elided, so `stay sub::Z` fails with
+/// `PolicyNamesNothing` (also kills D4).
+#[test]
+fn fold_non_inline_middle_namespace_not_elided() {
+    let (k_a, k_b) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        OwnershipEntry {
+                            key: k_a,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", true), ("a", false), ("sub", false)],
+                                "Z",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "a::sub::Z".to_owned(),
+                            namespace_path: vec![
+                                b"legacy".to_vec(),
+                                b"a".to_vec(),
+                                b"sub".to_vec(),
+                            ],
+                        },
+                        OwnershipEntry {
+                            key: k_b,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", true), ("b", false), ("sub", false)],
+                                "Z",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "b::sub::Z".to_owned(),
+                            namespace_path: vec![
+                                b"legacy".to_vec(),
+                                b"b".to_vec(),
+                                b"sub".to_vec(),
+                            ],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k_a, k_b]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &NoFiles, &mut opts)
+    };
+
+    // `a` and `b` are non-inline and cannot be elided -> `stay sub::Z` names nothing.
+    let err = run("stay sub::Z\n").unwrap_err();
+    assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{err:?}");
+
+    // `legacy` IS inline, so `stay a::sub::Z` binds ONLY `k_a` and `stay legacy::b::sub::Z` binds ONLY `k_b`.
+    let out_a = run("stay a::sub::Z\n").unwrap();
+    assert_eq!(out_a.stay_set.get(&k_a), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_a.stay_set.contains(&k_b));
+
+    let out_b = run("stay legacy::b::sub::Z\n").unwrap();
+    assert!(!out_b.stay_set.contains(&k_a));
+    assert_eq!(out_b.stay_set.get(&k_b), Some(&[StayReason::S3Policy][..]));
+}
+
+/// Coordinator ruling 2: mixed inline root (`legacy`, inline) + non-inline (`sub`):
+/// `label_for_entity` reads ONLY `Designator` fields (`all_scope_inline` is false when `sub`
+/// is non-inline), never double-prefixes `sub::Z<...>`, and a label NEVER binds a unit
+/// outside the target's scope (must answer `PolicyNamesNothing` if it would).
+#[test]
+fn fold_mixed_inline_root_non_inline_sub_label_never_binds_outside_scope() {
+    let (k_inline_sub, k_other_sub) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        // `inline namespace legacy { namespace sub { template <class T> struct Z<int T::*> {}; } }`
+                        // Kiln prints `sub::Z<int type-parameter-0-0::*>`.
+                        OwnershipEntry {
+                            key: k_inline_sub,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", true), ("sub", false)],
+                                "Z",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "sub::Z<int type-parameter-0-0::*>".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec(), b"sub".to_vec()],
+                        },
+                        // Non-inline sibling: `namespace legacy { namespace other { namespace sub { ... } } }`
+                        OwnershipEntry {
+                            key: k_other_sub,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", false), ("other", false), ("sub", false)],
+                                "Z",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "legacy::other::sub::Z<int type-parameter-0-0::*>".to_owned(),
+                            namespace_path: vec![
+                                b"legacy".to_vec(),
+                                b"other".to_vec(),
+                                b"sub".to_vec(),
+                            ],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k_inline_sub, k_other_sub]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &NoFiles, &mut opts)
+    };
+
+    // `sub::Z<...>` binds ONLY `k_inline_sub` (never `k_other_sub`).
+    let out = run("stay sub::Z<int type-parameter-0-0::*>\n").unwrap();
+    assert_eq!(out.stay_set.get(&k_inline_sub), Some(&[StayReason::S3Policy][..]));
+    assert!(!out.stay_set.contains(&k_other_sub));
+
+    // `legacy::sub::Z<...>` does NOT bind `k_other_sub` (and does not double-prefix); fails closed.
+    let err = run("stay legacy::sub::Z<int type-parameter-0-0::*>\n").unwrap_err();
+    assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{err:?}");
+
+    // Bare unqualified `Z<...>` never binds either unit.
+    let err_bare = run("stay Z<int type-parameter-0-0::*>\n").unwrap_err();
+    assert!(matches!(err_bare, FoldError::PolicyNamesNothing { .. }), "{err_bare:?}");
+}
+
+// ---------------------------------------------------------------------------
+// WP-193 package K2: the reading guard (WA-K1) and the completeness check
+// (`spec/migrate.md` §4.3). Blobs here carry the `ReadingFact` the test writes,
+// stored as is (`put_raw`), not the one `put_blob` derives.
+// ---------------------------------------------------------------------------
+
+fn put_raw(store: &mut BTreeMap<Digest, Vec<u8>>, blob: &FactBlob) -> Digest {
+    let bytes = blob.to_bytes();
+    let id = content_digest(&bytes);
+    store.entry(id).or_insert(bytes);
+    id
+}
+
+/// An instance skipping `skipped` with a role row at each of `openings`: the
+/// role of the blob's opening there (placeholders, [`build_reading`]).
+fn inst(skipped: &[(u64, u64)], openings: &[u64]) -> TInst {
+    let placeholder = |open: u64| {
+        (
+            Vec::new(),
+            OpeningRole {
+                open,
+                component: (0, 1),
+                path: 0,
+                name: None,
+                spelled: false,
+                inline: false,
+                in_included_root: false,
+                under_from: false,
+                complete: None,
+            },
+        )
+    };
+    TInst {
+        opaque: false,
+        skipped: skipped.to_vec(),
+        roles: openings.iter().copied().map(placeholder).collect(),
+    }
+}
+
+fn opaque_inst() -> TInst {
+    TInst { opaque: true, skipped: Vec::new(), roles: Vec::new() }
+}
+
+/// A blob of `/src/x.h` with `openings` (if any; named, [`named`]) and a reading
+/// of `instances`.
+fn x_reading_blob(
+    store: &mut BTreeMap<Digest, Vec<u8>>,
+    openings: Vec<NamespaceOpening>,
+    instances: Vec<TInst>,
+) -> Digest {
+    let openings: Vec<NamespaceOpening> = openings.into_iter().map(named).collect();
+    let reading = build_reading(&openings, instances);
+    let mut rows = Vec::new();
+    if !openings.is_empty() {
+        rows.push(MembersFact { openings, outside: Vec::new() }.into_row());
+    }
+    rows.push(reading.into_row());
+    rows.sort_by_key(|r| r.kind);
+    put_raw(store, &FactBlob::new(b"/src/x.h".to_vec(), rows))
+}
+
+/// `x.h`'s root `legacy` opening at 0..111 holding one mover.
+fn root_x(k: Digest) -> NamespaceOpening {
+    opening_at(&["legacy"], 0, 18, 110, &[(51, 71, k)], false)
+}
+
+fn two_observers(a: Digest, b: Digest) -> VecShards {
+    VecShards {
+        items: vec![
+            (d(0x10), Some(make_shard(d(0x10), true, vec![a]))),
+            (d(0x20), Some(make_shard(d(0x20), true, vec![b]))),
+        ],
+    }
+}
+
+fn counter(out: &FoldOutput, name: &str) -> u64 {
+    out.counters.iter().find(|c| c.name == name).map_or(u64::MAX, |c| c.value)
+}
+
+fn root_refusals(out: &FoldOutput) -> Vec<(u64, u64, BlockRefusalKind, Vec<Digest>)> {
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect()
+}
+
+/// (S): a reading whose skipped group holds the whole extent accounts for the
+/// block; one whose group holds only part of it (the header) lexes the rest and
+/// records nothing there: unaccounted. Kills "drop (S)".
+#[test]
+fn k2_a_reading_skipping_the_whole_extent_accounts_and_a_partial_skip_does_not() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0])]);
+    let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[(0, 111)], &[])]);
+    let files = blank_x(110);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
+    assert_eq!(counter(&out, "m4.fold.opaque_reading"), 0);
+
+    // Only the header skipped (`#if 0 namespace legacy { #endif`): the body is lexed.
+    let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[(0, 18)], &[])]);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 1);
+    assert!(
+        out.notes.iter().any(|n| n.contains("refuse(include_split)")
+            && n.contains("lexes the opening's text and records no opening there")),
+        "{:?}",
+        out.notes
+    );
+    // The skipped group ends one byte short of the close: lexed.
+    let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[(0, 110)], &[])]);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert_eq!(root_refusals(&out).len(), 1);
+    // Two adjacent skipped groups tile the extent but no one group holds it: lexed
+    // (the `#else` between them is a directive the reading lexes).
+    let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[(0, 60), (60, 111)], &[])]);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert_eq!(root_refusals(&out).len(), 1);
+}
+
+/// (A) holds per instance: one inclusion recording the opening does not account
+/// for another inclusion of the same blob that lexes it silently. Kills "drop
+/// (A)'s instance count".
+#[test]
+fn k2_each_instance_of_a_blob_must_account_for_the_block() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), inst(&[], &[])]);
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let files = blank_x(110);
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+    assert!(out.notes.iter().any(|n| n.contains("reading 1 of observer")), "{:?}", out.notes);
+    // Both instances record it (a header read twice the same way): renamed.
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), inst(&[], &[0])]);
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
+    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    // The second records an opening elsewhere (a nested one) but not this one.
+    // (Both record the nested one, whose block row the blob holds: a complete
+    // role row with no block row is a malformed blob, re-check l finding 4.)
+    let nested = opening_at(&["legacy", "v2"], 29, 43, 75, &[], false);
+    let a = x_reading_blob(
+        &mut store,
+        vec![root_x(k), nested],
+        vec![inst(&[], &[0, 29]), inst(&[], &[29])],
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
+    assert_eq!(root_refusals(&out).len(), 1);
+}
+
+/// An opaque reading (an import, an `#embed`, a gap in the record) refuses with
+/// the `kiln/` cause, whatever else the blob records. Kills "treat an opaque
+/// reading as skipped".
+#[test]
+fn k2_an_opaque_reading_refuses_with_the_kiln_cause() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0])]);
+    let opaque = opaque_inst();
+    let b = x_reading_blob(&mut store, Vec::new(), vec![opaque.clone()]);
+    let files = blank_x(110);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+    assert_eq!(counter(&out, "m4.fold.opaque_reading"), 1);
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
+    assert!(
+        out.notes.iter().any(|n| n.contains("cause kiln/per-inclusion-reading")),
+        "{:?}",
+        out.notes
+    );
+    // In the recording blob itself (an `#embed` of the file in the unit that
+    // includes it).
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), opaque]);
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
+    assert_eq!(root_refusals(&out).len(), 1);
+    assert_eq!(counter(&out, "m4.fold.opaque_reading"), 1);
+}
+
+/// The name token joins the tuple: two readings recording the opening at one
+/// offset with the name at different ranges refuse. Kills "drop the name range
+/// from the tuple".
+#[test]
+fn k2_the_name_range_must_agree() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let named = |lo: u64, hi: u64| NamespaceOpening { name: Some((lo, hi)), ..root_x(k) };
+    let a = x_reading_blob(&mut store, vec![named(10, 16)], vec![inst(&[], &[0])]);
+    let b = x_reading_blob(&mut store, vec![named(10, 16)], vec![inst(&[], &[0])]);
+    let files = blank_x(110);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    let b = x_reading_blob(&mut store, vec![named(11, 17)], vec![inst(&[], &[0])]);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+    assert!(
+        out.notes.iter().any(|n| n.contains("record different roles there (name range)")),
+        "{:?}",
+        out.notes
+    );
+    // A named and an unnamed record of one offset disagree too.
+    let b = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0])]);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert_eq!(root_refusals(&out).len(), 1);
+}
+
+/// A nested block some reading lexes silently refuses at the root, `Mixed`
+/// included, pinning the root's subtree movers; with every mover pinned the
+/// root is kept whole (`AllStayers` without runs is not checked) and the loop
+/// converges. Kills "skip the check for `Mixed`".
+#[test]
+fn k2_a_mixed_root_refuses_and_an_all_stayers_one_is_kept() {
+    let (k_m, k_s) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let both = vec![
+        opening_at(&["legacy"], 0, 18, 110, &[(80, 90, k_s)], false),
+        opening_at(&["legacy", "v2"], 29, 43, 75, &[(51, 71, k_m)], false),
+    ];
+    let a = x_reading_blob(&mut store, both, vec![inst(&[], &[0, 29])]);
+    // Observer B reads the root and not `v2`'s opening (its bytes are a class).
+    let b = x_reading_blob(
+        &mut store,
+        vec![opening_at(&["legacy"], 0, 18, 110, &[(80, 90, k_s)], false)],
+        vec![inst(&[], &[0])],
+    );
+    let files = blank_x(110);
+    let mut opts = FoldOptions::new(rule(), no_owned());
+    opts.pins = vec![k_s];
+    let out = fold(&two_observers(a, b), &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_m])]);
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
+    // The refusal's pins applied: nothing moves, nothing is checked, nothing refuses.
+    let mut opts = FoldOptions::new(rule(), no_owned());
+    opts.pins = vec![k_s, k_m];
+    let out = fold(&two_observers(a, b), &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert!(fp.blocks.iter().all(|b| b.refusals.is_empty() && b.runs.is_empty()), "{fp:?}");
+    assert!(fp.blocks.iter().all(|b| b.disposition == BlockDisposition::AllStayers));
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
+}
+
+/// A `Mixed` block that another reading lexes and records nothing at is
+/// unaccounted itself (no `AllMovers` child carries the refusal): the root
+/// refuses with its movers and writes no run. Kills "skip the check for
+/// `Mixed`" (M7).
+#[test]
+fn k2_a_mixed_block_read_silently_refuses() {
+    let (k_m, k_s) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let root = opening_at(&["legacy"], 0, 18, 110, &[(20, 40, k_m), (60, 80, k_s)], false);
+    let a = x_reading_blob(&mut store, vec![root], vec![inst(&[], &[0])]);
+    // Observer B lexes the same bytes and records no opening (a class head there).
+    let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[], &[])]);
+    let files = blank_x(110);
+    let mut opts = FoldOptions::new(rule(), no_owned());
+    opts.pins = vec![k_s];
+    let out = fold(&two_observers(a, b), &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_m])]);
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 1);
+}
+
+/// An unaccounted block with no mover anywhere (every member pinned, or none):
+/// no refusal with an empty pin set, no loop; the block is kept as written.
+#[test]
+fn k2_an_unaccounted_block_with_no_mover_is_kept_whole() {
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(
+        &mut store,
+        vec![opening_at(&["legacy"], 0, 18, 110, &[], false)],
+        vec![inst(&[], &[0])],
+    );
+    let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[], &[])]);
+    let files = blank_x(110);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert!(
+        fp.blocks.iter().all(|b| b.refusals.iter().all(|r| !r.pins.is_empty())),
+        "no empty pin set: {fp:?}"
+    );
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
+}
+
+fn shard_with_inputs(observer: Digest, blobs: Vec<Digest>, inputs: Option<Vec<&str>>) -> Vec<u8> {
+    let mut blobs = blobs;
+    blobs.sort();
+    blobs.dedup();
+    let facts = Some(Facts { rule: rule(), pp_complete: true, blobs });
+    let mut shard = shard_value(observer, Phase::Map, facts, None);
+    shard.inputs = inputs.map(|ps| {
+        ps.into_iter()
+            .map(|p| FileRef { path: p.as_bytes().to_vec(), size: 1, content: d(0xee) })
+            .collect()
+    });
+    shard.to_bytes()
+}
+
+fn src_owned() -> slip_model::transform::Ownership {
+    slip_model::transform::Ownership {
+        owned: vec![b"/src".to_vec()],
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    }
+}
+
+/// Completeness: every owned input of a shard has a blob with a reading, or the
+/// fold fails `MissingReading` (a missing row would read as "did not read the
+/// file"). Kills "skip the completeness check" and "write no blob for a file
+/// with no openings".
+#[test]
+fn k2_an_owned_input_with_no_reading_fails_missing_reading() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0])]);
+    let y = put_raw(
+        &mut store,
+        &FactBlob::new(
+            b"/src/y.h".to_vec(),
+            vec![build_reading(&[], vec![inst(&[], &[])]).into_row()],
+        ),
+    );
+    let files = blank_x(110);
+    let run = |blobs: Vec<Digest>, inputs: Option<Vec<&str>>, own: bool| {
+        let shards =
+            VecShards { items: vec![(d(0x10), Some(shard_with_inputs(d(0x10), blobs, inputs)))] };
+        let mut opts = FoldOptions::new(rule(), if own { src_owned() } else { no_owned() });
+        fold(&shards, &store, &files, &mut opts).map(|_| ())
+    };
+    // `y.h` is read, owned, has no opening: its blob holds only the reading.
+    assert!(run(vec![a, y], Some(vec!["/dep/z.h", "/src/x.h", "/src/y.h"]), true).is_ok());
+    // Its blob missing: refused at fold.
+    let err = run(vec![a], Some(vec!["/src/x.h", "/src/y.h"]), true).unwrap_err();
+    assert!(matches!(&err, FoldError::MissingReading { file, .. } if file == b"/src/y.h"), "{err}");
+    assert!(err.to_string().contains("an owned input has no reading"), "{err}");
+    // A read-only input needs no reading.
+    assert!(run(vec![a], Some(vec!["/dep/z.h", "/src/x.h"]), true).is_ok());
+    // A shard that lists no inputs cannot show completeness.
+    let err = run(vec![a, y], None, true).unwrap_err();
+    assert!(err.to_string().contains("the shard lists no inputs"), "{err}");
+    // An ownership that owns neither input needs no reading of them (K3: there is
+    // no "no ownership" any more, review K finding 8).
+    assert!(run(vec![a], Some(vec!["/src/x.h", "/src/y.h"]), false).is_ok());
+    // ... but still a list of inputs.
+    let err = run(vec![a], None, false).unwrap_err();
+    assert!(err.to_string().contains("the shard lists no inputs"), "{err}");
+}
+
+/// A blob recording an opening with no `ReadingFact` row fails `MissingReading`
+/// whatever the options.
+#[test]
+fn k2_a_blob_with_openings_and_no_reading_fails() {
+    let mut store = BTreeMap::new();
+    let a = put_raw(
+        &mut store,
+        &FactBlob::new(
+            b"/src/x.h".to_vec(),
+            vec![MembersFact { openings: vec![root_x(d(1))], outside: Vec::new() }.into_row()],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let err = fold(&shards, &store, &blank_x(110), &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap_err();
+    assert!(matches!(err, FoldError::MissingReading { .. }), "{err}");
+    assert!(err.to_string().contains("a blob records a namespace opening and no reading"), "{err}");
+}
+
+// ---------------------------------------------------------------------------
+// WP-193 package K3: the role rows and (A′) (design revisit 2026-12-01 §3.2,
+// `spec/migrate.md` §4.3). The class: a cross-reading agreement check that
+// compares less than the role the edit assumes.
+// ---------------------------------------------------------------------------
+
+/// A complete, spelled role row of `path` at `open`, component `comp`, named
+/// `name`.
+fn role(path: &[&str], open: u64, comp: (u64, u64), name: Option<(u64, u64)>) -> TRole {
+    (
+        path.iter().map(|c| c.as_bytes().to_vec()).collect(),
+        OpeningRole {
+            open,
+            component: comp,
+            path: 0,
+            name,
+            spelled: name.is_some(),
+            inline: false,
+            in_included_root: false,
+            under_from: false,
+            complete: None,
+        },
+    )
+}
+
+/// An instance lexing everything with `roles`.
+fn inst_roles(roles: Vec<TRole>) -> TInst {
+    TInst { opaque: false, skipped: Vec::new(), roles }
+}
+
+/// The root role every recording reading of `root_x` writes.
+fn root_role() -> TRole {
+    role(&["legacy"], 0, (0, 1), Some((0, 1)))
+}
+
+fn refusal_notes(out: &FoldOutput) -> Vec<&String> {
+    out.notes.iter().filter(|n| n.contains("refuse(")).collect()
+}
+
+/// q2-9e at the fold: another reading has an opening at the offset, of another
+/// namespace (`other::legacy`, the includer wraps the header). The offset alone
+/// agrees; the path does not. Kills "drop the path comparison" and "(A′)
+/// checks the offset only".
+#[test]
+fn k3_a_reading_with_another_path_at_the_offset_is_unaccounted() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![root_role()])]);
+    // The includer's reading writes a view (no members) for its complete row.
+    let view = NamespaceOpening {
+        in_included_root: true,
+        ..opening_at(&["other", "legacy"], 0, 18, 110, &[], false)
+    };
+    let b = x_reading_blob(
+        &mut store,
+        vec![view],
+        vec![inst_roles(vec![role(&["other", "legacy"], 0, (0, 1), Some((0, 1)))])],
+    );
+    let files = blank_x(110);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 1);
+    assert!(
+        refusal_notes(&out).iter().any(|n| n.contains("record different roles there (path)")),
+        "{:?}",
+        out.notes
+    );
+    // The same path in both: accounted.
+    let b = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![root_role()])]);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
+}
+
+/// A reading with the same path and name at the offset whose row did not
+/// write the block row (a linkage block around the include, a brace from
+/// another file) is not shown to read the block's members: unaccounted, the
+/// note naming the reason. Kills "drop `complete`".
+#[test]
+fn k3_a_reading_with_an_incomplete_role_is_unaccounted() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![root_role()])]);
+    let files = blank_x(110);
+    for gap in [RoleGap::LinkageBlock, RoleGap::BraceElsewhere, RoleGap::OffsetShared] {
+        let (path, row) = root_role();
+        let b = x_reading_blob(
+            &mut store,
+            Vec::new(),
+            vec![inst_roles(vec![(path, OpeningRole { complete: Some(gap), ..row })])],
+        );
+        let out =
+            fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+                .unwrap();
+        assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+        let want = format!("an incomplete role ({})", gap.name());
+        assert!(refusal_notes(&out).iter().any(|n| n.contains(&want)), "{gap:?}: {:?}", out.notes);
+    }
+    // In the recording blob itself: an incomplete second row at the offset.
+    let (path, row) = root_role();
+    let shared = (path, OpeningRole { complete: Some(RoleGap::OffsetShared), ..row });
+    let a =
+        x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![root_role(), shared])]);
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
+    assert_eq!(root_refusals(&out).len(), 1, "{:?}", out.notes);
+}
+
+/// The lists at the offset must be equal: a reading whose list is a subset of
+/// another's (a plain `namespace legacy {` against `namespace legacy::a {` at
+/// the same bytes) refuses, in either order. Kills "list equality weakened to
+/// contains".
+#[test]
+fn k3_role_lists_must_be_equal() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let nested = vec![root_role(), role(&["legacy", "a"], 0, (1, 2), Some((8, 9)))];
+    let mut nested0 = nested.clone();
+    nested0[0].1.component = (0, 2);
+    let plain = vec![root_role()];
+    // The block row each list's writer writes (re-check l finding 4: a complete
+    // role row has one): `namespace legacy::a {` keeps its innermost component.
+    let inner = NamespaceOpening {
+        namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
+        name: Some((8, 9)),
+        ..root_x(k)
+    };
+    let files = blank_x(110);
+    let blob = |store: &mut BTreeMap<Digest, Vec<u8>>, l: &Vec<TRole>| {
+        let ops = if l.iter().any(|(p, _)| p.len() == 2) {
+            if l.iter().any(|(_, r)| r.component == (0, 1)) {
+                vec![root_x(k), inner.clone()]
+            } else {
+                vec![inner.clone()]
+            }
+        } else {
+            vec![root_x(k)]
+        };
+        x_reading_blob(store, ops, vec![inst_roles(l.clone())])
+    };
+    for (la, lb) in [(nested0.clone(), plain.clone()), (plain.clone(), nested0.clone())] {
+        let a = blob(&mut store, &la);
+        let b = blob(&mut store, &lb);
+        let out =
+            fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+                .unwrap();
+        assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+        assert!(
+            refusal_notes(&out).iter().any(|n| n.contains("the number of components")),
+            "{:?}",
+            out.notes
+        );
+    }
+    // A true subset: the plain list against the plain list plus one more complete
+    // row at the offset, in either order (the mutant "contains" accepts these).
+    let mut superset = plain.clone();
+    superset.push(role(&["legacy", "a"], 0, (1, 2), Some((8, 9))));
+    for (la, lb) in [(plain.clone(), superset.clone()), (superset, plain.clone())] {
+        let a = blob(&mut store, &la);
+        let b = blob(&mut store, &lb);
+        let out =
+            fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+                .unwrap();
+        assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+    }
+    // Same count, another component index at the offset.
+    let a = blob(&mut store, &plain);
+    let mut other = plain.clone();
+    other[0].1.component = (0, 2);
+    let b = blob(&mut store, &other);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert_eq!(root_refusals(&out).len(), 1, "{:?}", out.notes);
+    assert!(refusal_notes(&out).iter().any(|n| n.contains("(component)")), "{:?}", out.notes);
+    // Equal nested lists in both: accounted.
+    let a = blob(&mut store, &nested0);
+    let b = blob(&mut store, &nested0);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+}
+
+/// The name of `--from` must be spelled in the file in every reading: spelled
+/// in one and macro-made in another (`#define legacy legacy` in one includer)
+/// refuses `include_split`; macro-made in every reading refuses `macro_body`
+/// (cause `kiln/token-uses`). Kills "drop `spelled`".
+#[test]
+fn k3_the_name_must_be_spelled_in_every_reading() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let (path, row) = root_role();
+    let unspelled = (path, OpeningRole { spelled: false, ..row });
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![root_role()])]);
+    let b = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![unspelled.clone()])]);
+    let files = blank_x(110);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+    assert!(refusal_notes(&out).iter().any(|n| n.contains("(spelled)")), "{:?}", out.notes);
+    // Unspelled in every reading: the name is a macro's token.
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![unspelled.clone()])]);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::MacroBody, vec![k])]);
+    assert_eq!(counter(&out, "m4.fold.macro_name"), 1);
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
+    assert!(
+        refusal_notes(&out)
+            .iter()
+            .any(|n| n.contains("refuse(macro_body)") && n.contains("cause kiln/token-uses")),
+        "{:?}",
+        out.notes
+    );
+    // A single reading counts too.
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::MacroBody, vec![k])]);
+    // An unspelled row of a nested namespace (not `--from`) is not an edit site.
+    let nested = (
+        vec![b"legacy".to_vec(), b"v2".to_vec()],
+        OpeningRole { open: 29, spelled: false, name: Some((29, 30)), ..root_role().1 },
+    );
+    let both = vec![root_x(k), opening_at(&["legacy", "v2"], 29, 43, 75, &[], false)];
+    let a = x_reading_blob(&mut store, both, vec![inst_roles(vec![root_role(), nested])]);
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
+    assert!(refusal_notes(&out).is_empty(), "{:?}", out.notes);
+}
+
+/// A root whose braces a macro writes and that every reading owns refuses
+/// `macro_body` at the basis with its movers, as a read-only one does: no
+/// rename through the macro body until 193-G2 (I-b, cause `kiln/token-uses`).
+/// Kills "restore the fold's `owned_movers` exemption".
+#[test]
+fn k3_an_owned_macro_root_refuses_macro_body() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    // `body_lo == open_offset`: the `{` comes from the macro's expansion.
+    let root = NamespaceOpening {
+        owned_macro: true,
+        ..opening_at(&["legacy"], 0, 0, 110, &[(51, 71, k)], false)
+    };
+    let a = x_reading_blob(&mut store, vec![root.clone()], vec![inst(&[], &[0])]);
+    let b = x_reading_blob(&mut store, vec![root], vec![inst(&[], &[0])]);
+    let files = blank_x(110);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::MacroBody, vec![k])]);
+    // Pinned: nothing moves, nothing refuses.
+    let mut opts = FoldOptions::new(rule(), no_owned());
+    opts.pins = vec![k];
+    let out = fold(&two_observers(a, b), &store, &files, &mut opts).unwrap();
+    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+}
+
+/// One writer writes both rows: a block row whose blob has no complete role row
+/// with its offset, name and path is a malformed blob. An opaque instance in the
+/// blob exempts it (no roles there; the guard refuses the block). Kills "skip
+/// the blob cross-check".
+#[test]
+fn k3_a_members_opening_without_its_role_row_is_a_bad_blob() {
+    let k = d(1);
+    let files = blank_x(110);
+    let named = NamespaceOpening { name: Some((10, 16)), ..root_x(k) };
+    let (p, r) = role(&["legacy"], 0, (0, 1), Some((10, 16)));
+    let cases: Vec<(&str, Vec<TInst>)> = vec![
+        ("no row", vec![inst_roles(Vec::new())]),
+        ("another name", vec![inst_roles(vec![role(&["legacy"], 0, (0, 1), Some((11, 17)))])]),
+        ("another path", vec![inst_roles(vec![role(&["other"], 0, (0, 1), Some((10, 16)))])]),
+        (
+            "incomplete",
+            vec![inst_roles(vec![(
+                p.clone(),
+                OpeningRole { complete: Some(RoleGap::Bounds), ..r },
+            )])],
+        ),
+    ];
+    for (what, insts) in cases {
+        let mut store = BTreeMap::new();
+        let reading = build_reading(&[], insts);
+        let rows = vec![
+            MembersFact { openings: vec![named.clone()], outside: Vec::new() }.into_row(),
+            reading.into_row(),
+        ];
+        let a = put_raw(&mut store, &FactBlob::new(b"/src/x.h".to_vec(), rows));
+        let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+        let err = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned()));
+        assert!(
+            matches!(&err, Err(FoldError::BadBlob { detail, .. })
+                if detail.contains("has no complete role row")),
+            "{what}: {err:?}"
+        );
+    }
+    // With an opaque instance the blob is well formed and the block refuses.
+    let mut store = BTreeMap::new();
+    let reading = build_reading(&[], vec![inst_roles(Vec::new()), opaque_inst()]);
+    let rows = vec![
+        MembersFact { openings: vec![named], outside: Vec::new() }.into_row(),
+        reading.into_row(),
+    ];
+    let a = put_raw(&mut store, &FactBlob::new(b"/src/x.h".to_vec(), rows));
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
+    assert_eq!(root_refusals(&out).len(), 1, "{:?}", out.notes);
+    assert_eq!(counter(&out, "m4.fold.opaque_reading"), 1);
+}
+
+/// The reverse direction (WP-193 closing round, re-check l finding 4; the
+/// class: a cross-check that compares in one direction only). A complete role
+/// row wrote its block row, so the blob's kind 3 row has an opening with its
+/// offset, name and path, or, for an outer component of a nested-name
+/// definition, an opening at its offset whose path extends its own. A complete
+/// row with none is a malformed blob, with or without a kind 3 row. Kills
+/// mutant R2 at the fold (a whole-macro-nested row written complete) and "the
+/// reverse check matches the offset only".
+#[test]
+fn k3_a_complete_role_row_without_its_opening_is_a_bad_blob() {
+    let k = d(1);
+    let files = blank_x(110);
+    let named = NamespaceOpening { name: Some((10, 16)), ..root_x(k) };
+    let (rp, rr) = role(&["legacy"], 0, (0, 1), Some((10, 16)));
+    let own = (rp.clone(), rr.clone());
+    let nested = role(&["legacy", "yaml"], 0, (0, 1), Some((20, 24)));
+    let outer = (rp.clone(), OpeningRole { component: (0, 2), ..rr.clone() });
+    let inner_declined = (
+        vec![b"legacy".to_vec(), b"a".to_vec()],
+        OpeningRole {
+            component: (1, 2),
+            name: Some((18, 19)),
+            complete: Some(RoleGap::NameElsewhere),
+            ..rr.clone()
+        },
+    );
+    let run = |openings: Vec<NamespaceOpening>, roles: Vec<TRole>| {
+        let mut store = BTreeMap::new();
+        let reading = build_reading(&[], vec![inst_roles(roles)]);
+        let mut rows = Vec::new();
+        if !openings.is_empty() {
+            rows.push(MembersFact { openings, outside: Vec::new() }.into_row());
+        }
+        rows.push(reading.into_row());
+        let a = put_raw(&mut store, &FactBlob::new(b"/src/x.h".to_vec(), rows));
+        let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).map(|_| ())
+    };
+    let bad = |what: &str, r: Result<(), FoldError>| {
+        assert!(
+            matches!(&r, Err(FoldError::BadBlob { detail, .. })
+                if detail.contains("has no opening in the members row")),
+            "{what}: {r:?}"
+        );
+    };
+    // A blob with no kind 3 row and a complete role row (mutant R2's blob when
+    // the nested row is the only one of its file).
+    bad("no members row", run(Vec::new(), vec![nested.clone()]));
+    // The root's row and its opening, plus a complete nested row at the same
+    // offset with no opening of its own (R2 on `m-both`).
+    bad("nested at the offset", run(vec![named.clone()], vec![own.clone(), nested.clone()]));
+    // Another name, another path, another offset: each with the root's own row.
+    let other_name = role(&["legacy"], 0, (0, 1), Some((11, 17)));
+    bad("another name", run(vec![named.clone()], vec![own.clone(), other_name]));
+    let other_path = role(&["other"], 0, (0, 1), Some((10, 16)));
+    bad("another path", run(vec![named.clone()], vec![own.clone(), other_path]));
+    let other_offset = role(&["legacy"], 29, (0, 1), Some((39, 45)));
+    bad("another offset", run(vec![named.clone()], vec![own.clone(), other_offset]));
+    // An outer component whose inner component declined and that has no opening
+    // of its own (its path is not extended by any opening at the offset).
+    bad("outer alone", run(Vec::new(), vec![outer.clone(), inner_declined.clone()]));
+    // An outer component, its inner one declined, and at its offset only an
+    // opening (with its own complete row) whose path does not extend the outer
+    // row's: not accounted for (variant V6: any opening at the offset).
+    let a_name = Some((18, 19));
+    let other_a = NamespaceOpening {
+        name: a_name,
+        ..opening_at(&["other", "a"], 0, 18, 110, &[(51, 71, k)], false)
+    };
+    let other_a_row = role(&["other", "a"], 0, (1, 2), a_name);
+    bad(
+        "outer with an unrelated opening",
+        run(vec![other_a], vec![outer.clone(), inner_declined.clone(), other_a_row]),
+    );
+    // A row that is not an outer component is accounted for by its own opening
+    // only, not by one that extends its path (variant V7).
+    let legacy_a = NamespaceOpening {
+        name: a_name,
+        ..opening_at(&["legacy", "a"], 0, 18, 110, &[(51, 71, k)], false)
+    };
+    let legacy_a_row = role(&["legacy", "a"], 0, (0, 1), a_name);
+    bad(
+        "a single row and an extending opening",
+        run(vec![legacy_a], vec![own.clone(), legacy_a_row]),
+    );
+    // Well formed: an incomplete row needs no opening; an outer component is
+    // accounted for by its own opening when the inner one declined.
+    let declined = (
+        nested.0.clone(),
+        OpeningRole { complete: Some(RoleGap::WholeMacroNested), ..nested.1.clone() },
+    );
+    assert!(run(vec![named.clone()], vec![own.clone(), declined]).is_ok());
+    assert!(
+        run(Vec::new(), vec![(rp, OpeningRole { complete: Some(RoleGap::Bounds), ..rr })]).is_ok()
+    );
+    assert!(run(vec![named], vec![outer, inner_declined]).is_ok());
+}
+
+/// Completeness holds for every observer, not the first (review K finding 3,
+/// mutant R4): two shards both list `y.h`; only the second lacks its reading.
+#[test]
+fn k2_completeness_checks_every_observer() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0])]);
+    let y = put_raw(
+        &mut store,
+        &FactBlob::new(
+            b"/src/y.h".to_vec(),
+            vec![build_reading(&[], vec![inst(&[], &[])]).into_row()],
+        ),
+    );
+    let files = blank_x(110);
+    let inputs = || Some(vec!["/src/x.h", "/src/y.h"]);
+    let shards = VecShards {
+        items: vec![
+            (d(0x10), Some(shard_with_inputs(d(0x10), vec![a, y], inputs()))),
+            (d(0x20), Some(shard_with_inputs(d(0x20), vec![a], inputs()))),
+        ],
+    };
+    let err =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), src_owned())).unwrap_err();
+    assert!(
+        matches!(&err, FoldError::MissingReading { observer: Some(o), file, .. }
+            if *o == d(0x20) && file == b"/src/y.h"),
+        "{err}"
+    );
+    // Both with it: folds.
+    let shards = VecShards {
+        items: vec![
+            (d(0x10), Some(shard_with_inputs(d(0x10), vec![a, y], inputs()))),
+            (d(0x20), Some(shard_with_inputs(d(0x20), vec![a, y], inputs()))),
+        ],
+    };
+    assert!(fold(&shards, &store, &files, &mut FoldOptions::new(rule(), src_owned())).is_ok());
+}
+
+/// A file the unit only probes (`__has_include`) has a `probed_only` reading:
+/// no instance, so it lexes nothing and accounts for every block (review K
+/// finding 4).
+#[test]
+fn k3_a_probed_only_reading_lexes_nothing() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0])]);
+    let probed = ReadingFact { probed_only: true, ..ReadingFact::default() };
+    let b = put_raw(&mut store, &FactBlob::new(b"/src/x.h".to_vec(), vec![probed.into_row()]));
+    let files = blank_x(110);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
+        .unwrap();
+    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
 }

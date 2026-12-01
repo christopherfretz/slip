@@ -1003,5 +1003,6 @@ pub fn reduce(
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
     }
 }

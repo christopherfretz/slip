@@ -10,9 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::Digest;
+use crate::designator::Designator;
 use crate::hash::{content_digest, tagged_digest};
 use crate::keys::{Key, KeyKind, Name, Parent, Rule};
 use crate::transform::{is_file_path, is_plain};
+use crate::unit_ref;
 use crate::wire::{Decoder, Encoder, Error, ErrorKind};
 
 // ---------------------------------------------------------------------------
@@ -57,6 +59,18 @@ pub const FACT_KIND_PRIMARIES: u64 = 4;
 pub const FACT_KIND_EXISTING: u64 = 5;
 /// Built-in fact kind 6: declared-only class members used (or incomplete use record) (`09` §4 S2).
 pub const FACT_KIND_USED_DECLARED_ONLY: u64 = 6;
+/// Fact kind 32 (WP-193 fix round 2, from WP-193's block 32 to 39): what an
+/// observer sees declared at the destination path `--to` and at each of its
+/// prefixes (`09` §4 S5 and §5.3 `inline_mismatch`, root form).
+pub const FACT_KIND_DESTINATION: u64 = 32;
+/// Fact kind 33 (WP-193 package K2, from WP-193's block 32 to 39): how one
+/// observer reads an owned file, inclusion by inclusion: the skipped groups and
+/// the role each reading gives each namespace opening (`spec/migrate.md` §2.2,
+/// [`ReadingFact`]; the reading guard of WA-K1, role rows from WA-K3).
+pub const FACT_KIND_READING: u64 = 33;
+/// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
+/// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
+pub const BASIS_EXT_DESTINATION: u64 = 32;
 
 fn malformed(offset: usize, what: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, offset, what)
@@ -153,6 +167,71 @@ impl MigrateRule {
     }
 }
 
+/// The name a policy entry (`stay`, `moves`) names an entity by, from its
+/// display `name` and `namespace_path` (`spec/migrate.md` §4.2): the display,
+/// unless it carries no `::` outside its template arguments before its
+/// parameter list while the entity is in a namespace (a member of an inline
+/// root namespace, `f()` for `legacy::f`, `Z<int type-parameter-0-0::*>` for a
+/// partial specialisation of `legacy::Z`; an entity first declared at block
+/// scope), when it is qualified by the namespace path (`legacy::f()`). The fold
+/// indexes the policy by it, and pins render by it, so `stay <pin>` always
+/// names the entity (WP-193 FR2, N-B1; fix round 6, N-F1: a `::` inside the
+/// template arguments is no qualifier).
+pub fn policy_name(name: &str, namespace_path: &[Vec<u8>]) -> String {
+    if namespace_path.is_empty() || display_is_qualified(name) {
+        return name.to_owned();
+    }
+    let mut qualified = String::new();
+    for seg in namespace_path {
+        qualified.push_str(&String::from_utf8_lossy(seg));
+        qualified.push_str("::");
+    }
+    qualified.push_str(name);
+    qualified
+}
+
+/// The symbols an operator function's name ends in, longest first.
+const OPERATOR_SYMBOLS: [&str; 40] = [
+    "<<=", ">>=", "<=>", "->*", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "++", "--", "+=",
+    "-=", "*=", "/=", "%=", "^=", "&=", "|=", "->", "()", "[]", "<", ">", "+", "-", "*", "/", "%",
+    "^", "&", "|", "~", "!", "=", ",", "\"\"",
+];
+
+/// Whether a display carries a `::` at depth 0 of its brackets before its
+/// parameter list: outside template arguments (`Z<int T::*>`) and parameters
+/// (`f(std::string)`). An operator's symbol (`operator<`, `operator->*`,
+/// `operator()`) is no bracket.
+fn display_is_qualified(name: &str) -> bool {
+    let b = name.as_bytes();
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < b.len() {
+        if name[i..].starts_with("operator")
+            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'))
+        {
+            i += "operator".len();
+            if b.get(i).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+                continue;
+            }
+            // The longest operator symbol: `operator<<<a::B>` is `operator<<` with
+            // the template argument `a::B`.
+            if let Some(op) = OPERATOR_SYMBOLS.iter().find(|op| name[i..].starts_with(*op)) {
+                i += op.len();
+            }
+            continue;
+        }
+        match b[i] {
+            b'(' if depth == 0 => return false,
+            b'(' | b'<' => depth += 1,
+            b')' | b'>' => depth -= 1,
+            b':' if depth == 0 && b.get(i + 1) == Some(&b':') => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Parses a `::`-separated namespace path (optional leading `::`).
 pub fn parse_namespace_path(text: &str) -> Result<Vec<Vec<u8>>, String> {
     let trimmed = text.trim();
@@ -242,23 +321,15 @@ impl PolicyKind {
 pub struct PolicyEntry {
     pub kind: PolicyKind,
     /// Canonical target spelling (leading `::` stripped, trimmed, non-empty;
-    /// `@<64 lowercase hex digits>` for a key-disambiguated target).
+    /// `@<16..=64 lower-case hex digits>` for a unit-id prefix target).
     pub target: String,
 }
 
 impl PolicyEntry {
-    /// If this entry targets an entity by key (`@<64 lowercase hex digits>`),
-    /// returns that [`Digest`].
-    pub fn target_key(&self) -> Option<Digest> {
-        self.target.strip_prefix('@').and_then(Digest::from_hex)
-    }
-
-    /// True iff this entry is a `stay <namespace>::*` namespace wildcard.
-    pub fn is_namespace_wildcard(&self) -> bool {
-        self.kind == PolicyKind::Stay
-            && !self.target.starts_with('@')
-            && self.target.ends_with("::*")
-            && has_stray_wildcard(&normalise_signature(&self.target))
+    /// If this entry targets a unit by id prefix (`@<16..=64 lower-case hex digits>`),
+    /// returns the hex prefix string (without `@`).
+    pub fn target_key_prefix(&self) -> Option<&str> {
+        self.target.strip_prefix('@').filter(|h| unit_ref::is_valid_hex_prefix(h))
     }
 }
 
@@ -306,6 +377,14 @@ impl fmt::Display for PolicyParseError {
 }
 
 impl std::error::Error for PolicyParseError {}
+
+/// Whether a policy target is a wildcard: a trailing `::*` outside a parameter
+/// list (`spec/migrate.md` §7; WP-193 fix round 5, SF-K1). Any other `*` is
+/// part of a name (`legacy::operator*`, `legacy::P<type-parameter-0-0 *>`,
+/// `legacy::f(int *)`).
+pub fn is_wildcard_target(target: &str) -> bool {
+    !target.contains('(') && target.ends_with("::*")
+}
 
 impl Policy {
     /// An empty policy.
@@ -376,7 +455,7 @@ impl Policy {
             }
             if e.target.starts_with("::")
                 || e.target.trim() != e.target
-                || e.target.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n')
+                || e.target.bytes().any(|b| matches!(b, 0 | b'\r' | b'\n' | b'#'))
             {
                 return Err((i, "policy entry target is not canonical"));
             }
@@ -384,24 +463,18 @@ impl Policy {
                 if e.kind == PolicyKind::AdlHook {
                     return Err((i, "key target `@<key>` is only supported on `stay` and `moves`"));
                 }
-                if Digest::from_hex(hex).is_none() {
+                if !unit_ref::is_valid_hex_prefix(hex) {
                     return Err((
                         i,
-                        "key target `@<key>` must be 64 lower-case hexadecimal digits",
+                        "key target `@<key>` must be 16 to 64 lower-case hexadecimal digits",
                     ));
                 }
-            } else {
-                let norm = normalise_signature(&e.target);
-                if has_stray_wildcard(&norm) {
-                    if e.kind != PolicyKind::Stay {
-                        return Err((i, "wildcard `*` is only supported on `stay`"));
-                    }
-                    let Some(ns_part) = e.target.strip_suffix("::*") else {
-                        return Err((i, "wildcard `*` is only supported as `stay <namespace>::*`"));
-                    };
-                    if parse_namespace_path(ns_part).is_err() {
-                        return Err((i, "stay wildcard namespace path is not valid"));
-                    }
+            } else if is_wildcard_target(&e.target) {
+                if e.kind != PolicyKind::Stay {
+                    return Err((i, "wildcard `*` is only supported on `stay`"));
+                }
+                if parse_namespace_path(&e.target[..e.target.len() - 3]).is_err() {
+                    return Err((i, "stay wildcard namespace path is not valid"));
                 }
             }
             if i > 0 && self.entries[i - 1] >= *e {
@@ -456,12 +529,12 @@ fn parse_policy_target(
                 message: "key target `@<key>` is only supported on `stay` and `moves`".to_owned(),
             });
         }
-        if Digest::from_hex(hex).is_none() {
+        if !unit_ref::is_valid_hex_prefix(hex) {
             return Err(PolicyParseError {
                 line: line_no,
                 text: None,
                 message: format!(
-                    "invalid key target `{rest}`: expected `@` followed by 64 lower-case hexadecimal digits"
+                    "invalid key target `{rest}`: expected `@` followed by 16 to 64 lower-case hexadecimal digits"
                 ),
             });
         }
@@ -483,31 +556,32 @@ fn parse_policy_target(
             message: "key target `@<key>` must not have a leading `::`".to_owned(),
         });
     }
-    if target.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n') {
+    if target.bytes().any(|b| matches!(b, 0 | b'\r' | b'\n' | b'#')) {
         return Err(PolicyParseError {
             line: line_no,
             text: None,
-            message: "policy target contains a control character".to_owned(),
+            message: "policy target contains a control character or `#`".to_owned(),
         });
     }
-    let norm = normalise_signature(target);
-    if has_stray_wildcard(&norm) {
-        if kind == PolicyKind::Stay
-            && let Some(ns_part) = target.strip_suffix("::*")
-        {
-            let path = parse_namespace_path(ns_part).map_err(|e| PolicyParseError {
-                line: line_no,
-                text: None,
-                message: e,
-            })?;
-            Ok(format!("{}::*", MigrateRule::format_path(&path)))
-        } else {
-            Err(PolicyParseError {
+    // A `*` is a wildcard only as a trailing `::*` outside a parameter list
+    // (WP-193 fix round 5, SF-K1; `224r` §1.3 step 2): displays such as
+    // `legacy::operator*` and `legacy::P<type-parameter-0-0 *>` are names a `stay`
+    // can name.
+    if is_wildcard_target(target) {
+        if kind != PolicyKind::Stay {
+            return Err(PolicyParseError {
                 line: line_no,
                 text: None,
                 message: "wildcard `*` is only supported as `stay <namespace>::*`".to_owned(),
-            })
+            });
         }
+        let ns_part = &target[..target.len() - 3];
+        let path = parse_namespace_path(ns_part).map_err(|e| PolicyParseError {
+            line: line_no,
+            text: None,
+            message: e,
+        })?;
+        Ok(format!("{}::*", MigrateRule::format_path(&path)))
     } else {
         Ok(target.to_owned())
     }
@@ -583,308 +657,6 @@ pub fn normalise_signature(text: &str) -> String {
         prev_word = false;
     }
     out
-}
-
-/// Structural classification of a normalised C++ entity name or policy target
-/// (`spec/migrate.md` §4.2, WP-224).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NameParts {
-    /// Byte offset of the function parameter list `(` in the normalised string,
-    /// if present (excluding parenthesised scope components such as
-    /// `(anonymous namespace)` and the `()` of `operator()`).
-    pub param_list_start: Option<usize>,
-    /// True iff the name contains a template argument list `<...>` before any
-    /// parameter list (excluding angle-bracketed synthetic components such as
-    /// `<deduction guide for S>` and operator tokens such as `operator<`,
-    /// `operator<<`, `operator<=`, `operator<=>`, `operator->`).
-    pub has_template_args: bool,
-}
-
-impl NameParts {
-    /// True iff this is a full-name entry (has a parameter list or template
-    /// arguments), as opposed to a base-name entry (`spec/migrate.md` §4.2).
-    pub const fn is_full_name(self) -> bool {
-        self.param_list_start.is_some() || self.has_template_args
-    }
-}
-
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-fn skip_parens(bytes: &[u8], start: usize) -> usize {
-    let mut i = start + 1;
-    let mut depth = 1usize;
-    while i < bytes.len() && depth > 0 {
-        match bytes[i] {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            _ => {}
-        }
-        i += 1;
-    }
-    i
-}
-
-fn skip_angles(bytes: &[u8], start: usize) -> usize {
-    let mut i = start + 1;
-    let mut angle_depth = 1usize;
-    let mut paren_depth = 0usize;
-    let mut bracket_depth = 0usize;
-    while i < bytes.len() && angle_depth > 0 {
-        match bytes[i] {
-            b'(' => paren_depth += 1,
-            b')' => paren_depth = paren_depth.saturating_sub(1),
-            b'[' => bracket_depth += 1,
-            b']' => bracket_depth = bracket_depth.saturating_sub(1),
-            b'<' if paren_depth == 0 && bracket_depth == 0 => angle_depth += 1,
-            b'>' if paren_depth == 0 && bracket_depth == 0 => angle_depth -= 1,
-            _ => {}
-        }
-        i += 1;
-    }
-    i
-}
-
-enum OperatorSuffix {
-    /// Consumed `len` bytes after `"operator"`.
-    Consumed(usize),
-    /// Conversion operator (`operator <type>...`): caller scans the type tail.
-    Conversion,
-    /// Nothing recognised immediately after `"operator"`.
-    None,
-}
-
-fn parse_operator_suffix(rem: &[u8]) -> OperatorSuffix {
-    if rem.starts_with(b"\"\"") {
-        let mut n = 2;
-        if rem.get(n) == Some(&b' ') {
-            n += 1;
-        }
-        while n < rem.len() && is_ident_byte(rem[n]) {
-            n += 1;
-        }
-        return OperatorSuffix::Consumed(n);
-    }
-    if rem.starts_with(b"()") || rem.starts_with(b"[]") {
-        return OperatorSuffix::Consumed(2);
-    }
-    if rem.starts_with(b" new[]") {
-        return OperatorSuffix::Consumed(6);
-    }
-    if rem.starts_with(b" delete[]") {
-        return OperatorSuffix::Consumed(9);
-    }
-    if rem.starts_with(b" new") && !rem.get(4).is_some_and(|&b| is_ident_byte(b)) {
-        return OperatorSuffix::Consumed(4);
-    }
-    if rem.starts_with(b" delete") && !rem.get(7).is_some_and(|&b| is_ident_byte(b)) {
-        return OperatorSuffix::Consumed(7);
-    }
-    if rem.starts_with(b" co_await") && !rem.get(9).is_some_and(|&b| is_ident_byte(b)) {
-        return OperatorSuffix::Consumed(9);
-    }
-    if rem.starts_with(b"<=>")
-        || rem.starts_with(b"->*")
-        || rem.starts_with(b"<<=")
-        || rem.starts_with(b">>=")
-    {
-        return OperatorSuffix::Consumed(3);
-    }
-    if rem.starts_with(b"<<") {
-        // `operator< <T>` normalises to `operator<<T>`: when the byte after `<<`
-        // cannot follow an operator name (not EOF, `(`, `<`, or `:`), the first
-        // `<` is `operator<` and the second `<` opens template arguments.
-        if matches!(rem.get(2), None | Some(b'(' | b'<' | b':')) {
-            return OperatorSuffix::Consumed(2);
-        }
-        return OperatorSuffix::Consumed(1);
-    }
-    if rem.starts_with(b"<=")
-        || rem.starts_with(b">=")
-        || rem.starts_with(b">>")
-        || rem.starts_with(b"->")
-        || rem.starts_with(b"==")
-        || rem.starts_with(b"!=")
-        || rem.starts_with(b"&&")
-        || rem.starts_with(b"||")
-        || rem.starts_with(b"++")
-        || rem.starts_with(b"--")
-        || rem.starts_with(b"+=")
-        || rem.starts_with(b"-=")
-        || rem.starts_with(b"*=")
-        || rem.starts_with(b"/=")
-        || rem.starts_with(b"%=")
-        || rem.starts_with(b"&=")
-        || rem.starts_with(b"|=")
-        || rem.starts_with(b"^=")
-    {
-        return OperatorSuffix::Consumed(2);
-    }
-    if matches!(
-        rem.first(),
-        Some(
-            b'<' | b'>'
-                | b'+'
-                | b'-'
-                | b'*'
-                | b'/'
-                | b'%'
-                | b'^'
-                | b'&'
-                | b'|'
-                | b'~'
-                | b'!'
-                | b'='
-                | b','
-        )
-    ) {
-        return OperatorSuffix::Consumed(1);
-    }
-    if rem.starts_with(b" ") {
-        return OperatorSuffix::Conversion;
-    }
-    OperatorSuffix::None
-}
-
-fn starts_with_operator_keyword(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"operator") && !bytes.get(8).is_some_and(|&b| is_ident_byte(b))
-}
-
-fn scan_conversion_tail(bytes: &[u8], start: usize, mut has_template_args: bool) -> NameParts {
-    let mut i = start;
-    let mut last_paren = None;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'<' => {
-                has_template_args = true;
-                i = skip_angles(bytes, i);
-            }
-            b'(' => {
-                last_paren = Some(i);
-                i = skip_parens(bytes, i);
-            }
-            _ => i += 1,
-        }
-    }
-    NameParts { param_list_start: last_paren, has_template_args }
-}
-
-/// Classifies a normalised C++ entity name or policy target (as returned by
-/// [`normalise_signature`]) into its parameter-list start and whether it
-/// carries template arguments (`spec/migrate.md` §4.2, WP-224).
-pub fn classify_name(norm: &str) -> NameParts {
-    let bytes = norm.as_bytes();
-    let mut i = 0usize;
-    let mut at_component_start = true;
-    let mut has_template_args = false;
-
-    while i < bytes.len() {
-        if bytes[i..].starts_with(b"::") {
-            i += 2;
-            at_component_start = true;
-            continue;
-        }
-        if at_component_start {
-            if bytes[i] == b'(' {
-                i = skip_parens(bytes, i);
-                at_component_start = false;
-                continue;
-            }
-            if bytes[i] == b'<' {
-                i = skip_angles(bytes, i);
-                at_component_start = false;
-                continue;
-            }
-            if starts_with_operator_keyword(&bytes[i..]) {
-                i += 8;
-                at_component_start = false;
-                match parse_operator_suffix(&bytes[i..]) {
-                    OperatorSuffix::Consumed(n) => i += n,
-                    OperatorSuffix::Conversion => {
-                        return scan_conversion_tail(bytes, i + 1, has_template_args);
-                    }
-                    OperatorSuffix::None => {}
-                }
-                continue;
-            }
-        } else {
-            if bytes[i] == b'(' {
-                return NameParts { param_list_start: Some(i), has_template_args };
-            }
-            if bytes[i] == b'<' {
-                has_template_args = true;
-                i = skip_angles(bytes, i);
-                continue;
-            }
-        }
-        i += norm[i..].chars().next().map_or(1, char::len_utf8);
-        at_component_start = false;
-    }
-
-    NameParts { param_list_start: None, has_template_args }
-}
-
-/// True iff `norm` contains a `*` outside parameter lists `(...)`, template
-/// argument lists `<...>`, and C++ operator names (`operator*`, `operator*=`,
-/// `operator->*`, conversion operator types).
-fn has_stray_wildcard(norm: &str) -> bool {
-    let bytes = norm.as_bytes();
-    let mut i = 0usize;
-    let mut at_component_start = true;
-
-    while i < bytes.len() {
-        if bytes[i..].starts_with(b"::") {
-            i += 2;
-            at_component_start = true;
-            continue;
-        }
-        if at_component_start {
-            if bytes[i] == b'(' {
-                i = skip_parens(bytes, i);
-                at_component_start = false;
-                continue;
-            }
-            if bytes[i] == b'<' {
-                i = skip_angles(bytes, i);
-                at_component_start = false;
-                continue;
-            }
-            if starts_with_operator_keyword(&bytes[i..]) {
-                i += 8;
-                at_component_start = false;
-                match parse_operator_suffix(&bytes[i..]) {
-                    OperatorSuffix::Consumed(n) => i += n,
-                    OperatorSuffix::Conversion => {
-                        let tail = scan_conversion_tail(bytes, i + 1, false);
-                        if let Some(paren) = tail.param_list_start {
-                            let after = skip_parens(bytes, paren);
-                            return bytes[after..].contains(&b'*');
-                        }
-                        return false;
-                    }
-                    OperatorSuffix::None => {}
-                }
-                continue;
-            }
-        } else {
-            if bytes[i] == b'(' {
-                i = skip_parens(bytes, i);
-                continue;
-            }
-            if bytes[i] == b'<' {
-                i = skip_angles(bytes, i);
-                continue;
-            }
-        }
-        if bytes[i] == b'*' {
-            return true;
-        }
-        i += norm[i..].chars().next().map_or(1, char::len_utf8);
-        at_component_start = false;
-    }
-
-    false
 }
 
 // ---------------------------------------------------------------------------
@@ -1044,6 +816,12 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_USED_DECLARED_ONLY => {
             UsedDeclaredOnlyFact::from_bytes(payload)?;
         }
+        FACT_KIND_DESTINATION => {
+            DestinationFact::from_bytes(payload)?;
+        }
+        FACT_KIND_READING => {
+            ReadingFact::from_bytes(payload)?;
+        }
         // Unknown future fact kinds (`kind >= 7`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
@@ -1080,6 +858,14 @@ pub struct OwnershipEntry {
     pub name: String,
     /// Enclosing namespace path (or own path for a namespace), for `stay-namespace`.
     pub namespace_path: Vec<Vec<u8>>,
+    /// Structured designator of this entity (`224r` §1.1, `spec/migrate.md` §2.2 kind 1).
+    /// `Some(d)` when wire bit 3 (`has_designator`) is set; `None` when wire bit 4
+    /// (`no_designator`) is set or on an old blob written before designators.
+    pub designator: Option<Designator>,
+    /// True iff this entry came from a writer that records designators (wire bit 3 or
+    /// bit 4 set). False only for old blobs written before designators, which fail closed
+    /// (`FoldError::BlobWithoutDesignators`) under any non-`@`, non-wildcard policy target.
+    pub designator_known: bool,
 }
 
 /// Built-in fact kind 1 (`FACT_KIND_OWNERSHIP`): ownership of entities under `--from`,
@@ -1105,6 +891,12 @@ fn validate_ownership_list(
         if e.is_unit && e.unit.is_some() {
             return Err("OwnershipEntry names a unit for an entity that is one");
         }
+        if e.designator.is_some() && !e.designator_known {
+            return Err("OwnershipEntry carries a designator with designator_known false");
+        }
+        if let Some(des) = &e.designator {
+            des.validate()?;
+        }
         if e.namespace_path.iter().any(|c| c.is_empty() || c.contains(&0)) {
             return Err("OwnershipEntry has an invalid namespace_path component");
         }
@@ -1122,10 +914,15 @@ fn encode_ownership_list(e: &mut Encoder, list: &[OwnershipEntry]) {
         ent.kind.encode(e);
         let flags = u8::from(ent.dependency)
             | (u8::from(!ent.is_unit) << 1)
-            | (u8::from(ent.unit.is_some()) << 2);
+            | (u8::from(ent.unit.is_some()) << 2)
+            | (u8::from(ent.designator.is_some()) << 3)
+            | (u8::from(ent.designator_known && ent.designator.is_none()) << 4);
         e.u8(flags);
         if let Some(unit) = &ent.unit {
             e.digest(unit);
+        }
+        if let Some(des) = &ent.designator {
+            des.encode(e);
         }
         e.str(&ent.name).count(ent.namespace_path.len());
         for comp in &ent.namespace_path {
@@ -1146,15 +943,30 @@ fn decode_ownership_list(
         let kind = KeyKind::decode(d)?;
         let dep_at = d.offset();
         let flags = d.u8()?;
-        if flags > 7 {
-            return Err(malformed(dep_at, "OwnershipEntry flags byte has a bit above 2 set"));
+        if flags > 31 {
+            return Err(malformed(dep_at, "OwnershipEntry flags byte has a bit above 4 set"));
         }
         let dependency = flags & 1 != 0;
         let is_unit = flags & 2 == 0;
         if is_unit && flags & 4 != 0 {
             return Err(malformed(dep_at, "OwnershipEntry names a unit for an entity that is one"));
         }
+        let has_designator = flags & 8 != 0;
+        let no_designator = flags & 16 != 0;
+        if has_designator && no_designator {
+            return Err(malformed(
+                dep_at,
+                "OwnershipEntry sets both has_designator and no_designator",
+            ));
+        }
         let unit = if flags & 4 != 0 { Some(d.digest()?) } else { None };
+        let (designator, designator_known) = if has_designator {
+            (Some(Designator::decode(d)?), true)
+        } else if no_designator {
+            (None, true)
+        } else {
+            (None, false)
+        };
         let name_at = d.offset();
         let name = d.str()?.to_owned();
         if name.is_empty() {
@@ -1176,7 +988,17 @@ fn decode_ownership_list(
         if i > 0 && list[i - 1].key >= key {
             return Err(malformed(entry_at, not_sorted_msg));
         }
-        list.push(OwnershipEntry { key, kind, dependency, is_unit, unit, name, namespace_path });
+        list.push(OwnershipEntry {
+            key,
+            kind,
+            dependency,
+            is_unit,
+            unit,
+            name,
+            namespace_path,
+            designator,
+            designator_known,
+        });
     }
     Ok(list)
 }
@@ -1509,6 +1331,12 @@ pub struct NamespaceOpening {
     pub body_hi: u64,
     /// File byte offset immediately after `}`.
     pub close_offset: u64,
+    /// File byte offsets `[name_lo, name_hi)` of the opening's name token, as
+    /// Kiln's declaration extent records it (WP-193 K2: one term of the tuple
+    /// every reading of the opening must agree on); `None` for an anonymous
+    /// namespace ("no name"), and in a blob written before K2. Encoded after
+    /// `close_offset` when bit 2 of the flags byte is set.
+    pub name: Option<(u64, u64)>,
     /// Member units, strictly ascending by `(lo, hi, key)`.
     pub members: Vec<MemberUnit>,
     /// Member-level barriers, strictly ascending by `(lo, hi, kind)`.
@@ -1540,9 +1368,15 @@ pub struct MembersFact {
     pub outside: Vec<Digest>,
 }
 
-/// Ordering key of a [`NamespaceOpening`] inside a [`MembersFact`].
-fn opening_order(op: &NamespaceOpening) -> (u64, &[Vec<u8>], bool) {
-    (op.open_offset, op.namespace_path.as_slice(), op.in_included_root)
+/// The key of [`opening_order`]: `(open_offset, namespace_path,
+/// in_included_root, name)`.
+type OpeningKey<'a> = (u64, &'a [Vec<u8>], bool, Option<(u64, u64)>);
+
+/// Ordering key of a [`NamespaceOpening`] inside a [`MembersFact`]: one entry
+/// per distinct `(open_offset, view, name)` (WP-193 K2: two inclusions that
+/// put the name token at different places stay two entries).
+fn opening_order(op: &NamespaceOpening) -> OpeningKey<'_> {
+    (op.open_offset, op.namespace_path.as_slice(), op.in_included_root, op.name)
 }
 
 impl MembersFact {
@@ -1567,6 +1401,9 @@ impl MembersFact {
                 && op.body_hi <= op.close_offset)
             {
                 return Err("NamespaceOpening offsets are out of order");
+            }
+            if op.name.is_some_and(|(lo, hi)| lo > hi) {
+                return Err("NamespaceOpening name range is reversed");
             }
             if i > 0 && opening_order(&self.openings[i - 1]) >= opening_order(op) {
                 return Err(
@@ -1614,12 +1451,17 @@ impl MembersFact {
             for comp in &op.namespace_path {
                 e.bytes(comp);
             }
-            e.u8(u8::from(op.is_inline) | (u8::from(op.owned_macro) << 1))
+            e.u8(u8::from(op.is_inline)
+                | (u8::from(op.owned_macro) << 1)
+                | (u8::from(op.name.is_some()) << 2))
                 .uv(op.open_offset)
                 .uv(op.body_lo)
                 .uv(op.body_hi)
-                .uv(op.close_offset)
-                .count(op.members.len());
+                .uv(op.close_offset);
+            if let Some((lo, hi)) = op.name {
+                e.uv(lo).uv(hi);
+            }
+            e.count(op.members.len());
             for m in &op.members {
                 e.uv(m.lo).uv(m.hi).digest(&m.key);
             }
@@ -1670,8 +1512,8 @@ impl MembersFact {
             }
             let inl_at = d.offset();
             let opening_flags = d.u8()?;
-            if opening_flags > 3 {
-                return Err(malformed(inl_at, "NamespaceOpening flags byte has a bit above 1 set"));
+            if opening_flags > 7 {
+                return Err(malformed(inl_at, "NamespaceOpening flags byte has a bit above 2 set"));
             }
             let is_inline = opening_flags & 1 != 0;
             let owned_macro = opening_flags & 2 != 0;
@@ -1682,6 +1524,16 @@ impl MembersFact {
             if !(open_offset <= body_lo && body_lo <= body_hi && body_hi <= close_offset) {
                 return Err(malformed(op_at, "NamespaceOpening offsets are out of order"));
             }
+            let name = if opening_flags & 4 != 0 {
+                let name_at = d.offset();
+                let (lo, hi) = (d.uv()?, d.uv()?);
+                if lo > hi {
+                    return Err(malformed(name_at, "NamespaceOpening name range is reversed"));
+                }
+                Some((lo, hi))
+            } else {
+                None
+            };
             let mn = d.count()?;
             let mut members = Vec::with_capacity(mn.min(512));
             for j in 0..mn {
@@ -1771,6 +1623,7 @@ impl MembersFact {
                 body_lo,
                 body_hi,
                 close_offset,
+                name,
                 members,
                 barriers,
                 has_skipped_group,
@@ -2083,6 +1936,679 @@ impl UsedDeclaredOnlyFact {
     /// Wraps as a [`FactRow`].
     pub fn into_row(&self) -> FactRow {
         FactRow { kind: FACT_KIND_USED_DECLARED_ONLY, payload: self.to_bytes() }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fact kind 32: DestinationFact (WP-193 FR2, `09` §4 S5 and §5.3 `inline_mismatch`)
+
+/// What a declaration at a prefix of `--to` is (`DestinationDecl::what`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum DestinationKind {
+    /// A declaration of the namespace the prefix resolves to in Kiln's tables
+    /// (predicate (a), `spec/migrate.md` §2.2), which is not inline (Kiln's
+    /// entity flag).
+    Namespace = 1,
+    /// As [`DestinationKind::Namespace`], for an inline namespace.
+    InlineNamespace = 2,
+    /// An entry of the prefix's parent's table that is not one namespace
+    /// declared in the parent itself: a class, a typedef or alias, a variable,
+    /// a function, an enumerator, a namespace alias, a using-declaration, a
+    /// hidden friend, a second namespace, or a namespace reached through an
+    /// inline namespace (predicate (a); the fold refuses the rule,
+    /// `to_not_namespace`).
+    NotNamespace = 3,
+    /// Anything else bearing a component the rename writes (predicate (b),
+    /// WP-193 package K1; fix round 4's lookup model until then): a
+    /// declaration of any kind and scope named so, a dependent name Kiln
+    /// records with that name, or a macro definition of it (by membership in
+    /// the preprocessing record, cause `kiln/macro-state` when the record
+    /// cannot list them all). The fold refuses every renamed opening
+    /// `to_ambiguous`.
+    Ambiguous = 4,
+}
+
+impl DestinationKind {
+    pub const fn code(self) -> u64 {
+        self as u64
+    }
+
+    pub const fn from_code(code: u64) -> Option<DestinationKind> {
+        match code {
+            1 => Some(DestinationKind::Namespace),
+            2 => Some(DestinationKind::InlineNamespace),
+            3 => Some(DestinationKind::NotNamespace),
+            4 => Some(DestinationKind::Ambiguous),
+            _ => None,
+        }
+    }
+}
+
+/// One declaration at a prefix of `--to`, in the blob's file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DestinationDecl {
+    /// How many leading components of `--to` the declaration names (`1..=to.len()`).
+    pub depth: u64,
+    pub kind: DestinationKind,
+    /// Byte offset of the declaration's first token in the blob's file.
+    pub offset: u64,
+    /// What the declaration is, for a person (`namespace`, `struct`, `typedef`,
+    /// `namespace alias`, …); not empty.
+    pub what: String,
+}
+
+/// One opening of `rule.from` in the blob's file that the destination's checks
+/// read (WP-193 fix round 3): the opening's first token is at `offset` (the
+/// fold's block `open_offset`), its closing brace ends at `close` (the block's
+/// `close_offset`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DestinationOpening {
+    /// Byte offset of the opening's first token (expansion location) in the file.
+    pub offset: u64,
+    /// Byte offset just past the opening's closing brace (expansion location) in
+    /// the file; `offset + 2 <= close` (the opening's text holds at least its `{`
+    /// and `}`), so `close` encodes with a first byte of 2 or more, which a fix
+    /// round 3 reader takes for `forbids_tail` and rejects. The fold keys the opening by it (WP-193 fix
+    /// round 4, WD4): every reading of one opening text ends at the same brace,
+    /// while a reading in which a macro before `namespace` expands to nothing
+    /// (`INL namespace legacy {`) starts later than one in which it is `inline`.
+    pub close: u64,
+    /// The opening is `inline` (the namespace is inline in this observer) or has a
+    /// written attribute, and `--to` writes more than one component there (WC3,
+    /// `nested_opening`).
+    pub forbids_tail: bool,
+    /// `0`, or the 1-based index of the least component of `--to` that an
+    /// object-like macro defined at the opening's name token names (WC1,
+    /// `to_is_macro`).
+    pub macro_depth: u64,
+}
+
+/// Built-in fact kind 32 (`FACT_KIND_DESTINATION`): the declarations at a prefix
+/// of `--to` written in the blob's file, and the openings of `rule.from` there
+/// that a destination check refuses, as one observer reads them.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DestinationFact {
+    /// Strictly ascending.
+    pub decls: Vec<DestinationDecl>,
+    /// Strictly ascending by `offset`; each with `forbids_tail || macro_depth > 0`.
+    /// `decls` and `openings` are not both empty.
+    pub openings: Vec<DestinationOpening>,
+}
+
+impl DestinationFact {
+    /// Checks invariants.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.decls.is_empty() && self.openings.is_empty() {
+            return Err("DestinationFact is empty");
+        }
+        for (i, o) in self.openings.iter().enumerate() {
+            if !o.forbids_tail && o.macro_depth == 0 {
+                return Err("DestinationOpening records nothing");
+            }
+            if o.close < o.offset.saturating_add(2) {
+                return Err("DestinationOpening closes before its `{` and `}`");
+            }
+            if i > 0 && self.openings[i - 1].offset >= o.offset {
+                return Err("DestinationFact openings are not strictly ascending");
+            }
+        }
+        for (i, d) in self.decls.iter().enumerate() {
+            if d.depth == 0 {
+                return Err("DestinationDecl depth is 0");
+            }
+            if d.what.is_empty() {
+                return Err("DestinationDecl has an empty description");
+            }
+            if i > 0 && self.decls[i - 1] >= *d {
+                return Err("DestinationFact decls are not strictly ascending");
+            }
+        }
+        Ok(())
+    }
+
+    /// Encodes to canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok());
+        let mut e = Encoder::new();
+        e.count(self.decls.len());
+        for d in &self.decls {
+            e.uv(d.depth).uv(d.kind.code()).uv(d.offset).str(&d.what);
+        }
+        e.count(self.openings.len());
+        for o in &self.openings {
+            e.uv(o.offset).uv(o.close).u8(u8::from(o.forbids_tail)).uv(o.macro_depth);
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<DestinationFact, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        let mut decls: Vec<DestinationDecl> = Vec::with_capacity(n.min(1024));
+        for i in 0..n {
+            let at = d.offset();
+            let depth = d.uv()?;
+            if depth == 0 {
+                return Err(malformed(at, "DestinationDecl depth is 0"));
+            }
+            let kind_at = d.offset();
+            let kind = DestinationKind::from_code(d.uv()?)
+                .ok_or_else(|| malformed(kind_at, "unknown DestinationKind"))?;
+            let offset = d.uv()?;
+            let what_at = d.offset();
+            let what = d.str()?.to_owned();
+            if what.is_empty() {
+                return Err(malformed(what_at, "DestinationDecl has an empty description"));
+            }
+            let decl = DestinationDecl { depth, kind, offset, what };
+            if i > 0 && decls[i - 1] >= decl {
+                return Err(malformed(at, "DestinationFact decls are not strictly ascending"));
+            }
+            decls.push(decl);
+        }
+        let n = d.count()?;
+        let mut openings: Vec<DestinationOpening> = Vec::with_capacity(n.min(1024));
+        for i in 0..n {
+            let at = d.offset();
+            let offset = d.uv()?;
+            let close_at = d.offset();
+            let close = d.uv()?;
+            if close < offset.saturating_add(2) {
+                return Err(malformed(
+                    close_at,
+                    "DestinationOpening closes before its `{` and `}`",
+                ));
+            }
+            let flag_at = d.offset();
+            let forbids_tail = match d.u8()? {
+                0 => false,
+                1 => true,
+                _ => {
+                    return Err(malformed(
+                        flag_at,
+                        "DestinationOpening forbids_tail is not 0 or 1",
+                    ));
+                }
+            };
+            let macro_depth = d.uv()?;
+            if !forbids_tail && macro_depth == 0 {
+                return Err(malformed(at, "DestinationOpening records nothing"));
+            }
+            if i > 0 && openings[i - 1].offset >= offset {
+                return Err(malformed(at, "DestinationFact openings are not strictly ascending"));
+            }
+            openings.push(DestinationOpening { offset, close, forbids_tail, macro_depth });
+        }
+        d.finish()?;
+        if decls.is_empty() && openings.is_empty() {
+            return Err(malformed(0, "DestinationFact is empty"));
+        }
+        Ok(DestinationFact { decls, openings })
+    }
+
+    /// Wraps as a [`FactRow`].
+    pub fn into_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_DESTINATION, payload: self.to_bytes() }
+    }
+}
+
+/// The inline-ness the observers give the namespace at one prefix of `--to`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DestinationPrefix {
+    /// Leading components of `--to` (`1..=to.len()`).
+    pub depth: u64,
+    /// Some observer declares the namespace and it is inline there.
+    pub inline: bool,
+    /// Some observer declares the namespace and it is not inline there.
+    pub non_inline: bool,
+}
+
+/// Root-level basis extension row kind 32 ([`BASIS_EXT_DESTINATION`]): for each
+/// prefix of `--to` that some observer declares as a namespace, whether it is
+/// inline (WP-193 FR2). Absent when no observer declares any.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DestinationExtension {
+    /// Strictly ascending by `depth`; each with `inline || non_inline`; not empty.
+    pub prefixes: Vec<DestinationPrefix>,
+}
+
+impl DestinationExtension {
+    /// Checks invariants.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.prefixes.is_empty() {
+            return Err("DestinationExtension is empty");
+        }
+        for (i, p) in self.prefixes.iter().enumerate() {
+            if p.depth == 0 {
+                return Err("DestinationPrefix depth is 0");
+            }
+            if !p.inline && !p.non_inline {
+                return Err("DestinationPrefix declares nothing");
+            }
+            if i > 0 && self.prefixes[i - 1].depth >= p.depth {
+                return Err("DestinationExtension prefixes are not strictly ascending");
+            }
+        }
+        Ok(())
+    }
+
+    /// The prefix of `depth` components, if some observer declares it.
+    pub fn prefix(&self, depth: u64) -> Option<&DestinationPrefix> {
+        self.prefixes.binary_search_by_key(&depth, |p| p.depth).ok().map(|i| &self.prefixes[i])
+    }
+
+    /// Encodes to canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok());
+        let mut e = Encoder::new();
+        e.count(self.prefixes.len());
+        for p in &self.prefixes {
+            e.uv(p.depth).u8(u8::from(p.inline) | (u8::from(p.non_inline) << 1));
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<DestinationExtension, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        let mut prefixes: Vec<DestinationPrefix> = Vec::with_capacity(n.min(64));
+        for i in 0..n {
+            let at = d.offset();
+            let depth = d.uv()?;
+            if depth == 0 {
+                return Err(malformed(at, "DestinationPrefix depth is 0"));
+            }
+            let flags_at = d.offset();
+            let flags = d.u8()?;
+            if flags == 0 || flags > 3 {
+                return Err(malformed(flags_at, "DestinationPrefix flags are not 1, 2 or 3"));
+            }
+            if i > 0 && prefixes[i - 1].depth >= depth {
+                return Err(malformed(
+                    at,
+                    "DestinationExtension prefixes are not strictly ascending",
+                ));
+            }
+            prefixes.push(DestinationPrefix {
+                depth,
+                inline: flags & 1 != 0,
+                non_inline: flags & 2 != 0,
+            });
+        }
+        d.finish()?;
+        if prefixes.is_empty() {
+            return Err(malformed(0, "DestinationExtension is empty"));
+        }
+        Ok(DestinationExtension { prefixes })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fact kind 33: ReadingFact (WP-193 K2, the reading guard of WA-K1; role rows
+// from WP-193 K3, the design revisit of 2026-12-01 §3.1)
+
+/// The payload version of kind 33 written from WP-193 K3 (role rows). A K2
+/// payload (version 1, offsets only) starts with its instance count, never 0,
+/// so this payload starts with a 0 byte and then the version: the reader
+/// rejects the old payload rather than misread it.
+pub const READING_PAYLOAD_VERSION: u64 = 2;
+
+/// Why a reading's role row did not write its block row (`MembersFact`):
+/// [`OpeningRole::complete`] (WP-193 K3, design revisit §3.1). Each is one
+/// place the members writer declined an opening; the fold refuses a block at
+/// whose offset any lexing reading has such a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum RoleGap {
+    /// The name token is not in this reading (in another file or inclusion).
+    NameElsewhere = 1,
+    /// A brace of the body is not in this reading's file.
+    BraceElsewhere = 2,
+    /// The definition's two ends lie in different inclusions or files.
+    SpansInclusions = 3,
+    /// The opening is written inside a linkage specification or `export`
+    /// block under `--from` (that block, not this opening, is the member).
+    LinkageBlock = 4,
+    /// A nested opening written wholly by one macro invocation (`W2`): its
+    /// units are members of the enclosing opening.
+    WholeMacroNested = 5,
+    /// The body's bounds are not inside the definition's bounds.
+    Bounds = 6,
+    /// No namespace path.
+    NoPath = 7,
+    /// Another opening of this reading at the same offset (not a component
+    /// of a nested-name definition) wrote the block row.
+    OffsetShared = 8,
+}
+
+impl RoleGap {
+    /// The wire code (non-zero).
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+
+    /// Decodes a non-zero code.
+    pub const fn from_code(code: u8) -> Option<RoleGap> {
+        Some(match code {
+            1 => RoleGap::NameElsewhere,
+            2 => RoleGap::BraceElsewhere,
+            3 => RoleGap::SpansInclusions,
+            4 => RoleGap::LinkageBlock,
+            5 => RoleGap::WholeMacroNested,
+            6 => RoleGap::Bounds,
+            7 => RoleGap::NoPath,
+            8 => RoleGap::OffsetShared,
+            _ => return None,
+        })
+    }
+
+    /// The reason as a note prints it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            RoleGap::NameElsewhere => "name_elsewhere",
+            RoleGap::BraceElsewhere => "brace_elsewhere",
+            RoleGap::SpansInclusions => "spans_inclusions",
+            RoleGap::LinkageBlock => "linkage_block",
+            RoleGap::WholeMacroNested => "whole_macro_nested",
+            RoleGap::Bounds => "bounds",
+            RoleGap::NoPath => "no_path",
+            RoleGap::OffsetShared => "offset_shared",
+        }
+    }
+}
+
+/// The role one reading gives one namespace-definition whose keyword lies in
+/// it: one row per `Namespace` declaration (each component of `namespace
+/// a::b {` has its own), written by the members writer for every opening it
+/// considers, the ones it declines included (WP-193 K3, design revisit §3.1).
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[allow(clippy::struct_excessive_bools, reason = "independent wire facts of one role row")]
+pub struct OpeningRole {
+    /// The offset blocks are keyed by ([`NamespaceOpening::open_offset`]); for
+    /// a declined opening, the offset of its first token's expansion.
+    pub open: u64,
+    /// `(index, count)`: the component of a nested-name definition this row
+    /// is (`(0, 1)` for a plain one); `index < count`.
+    pub component: (u64, u64),
+    /// Index into [`ReadingFact::paths`]: the namespace's absolute path, every
+    /// enclosing namespace counted (inline and unnamed ones included).
+    pub path: u64,
+    /// The name token's range `[lo, hi)` in this reading's file; `None`: the
+    /// namespace is unnamed, or the name is not in this reading.
+    pub name: Option<(u64, u64)>,
+    /// The name token's location is a file location (not a macro's): the token
+    /// is spelled there. `false` when `name` is `None`.
+    pub spelled: bool,
+    /// The namespace is inline (Kiln's entity flag).
+    pub inline: bool,
+    /// [`NamespaceOpening::in_included_root`].
+    pub in_included_root: bool,
+    /// The path starts with `rule.from`.
+    pub under_from: bool,
+    /// `None`: this reading wrote the opening's block row (or is an outer
+    /// component of a definition that did); else why not.
+    pub complete: Option<RoleGap>,
+}
+
+/// One reading of the blob's file by the observer: the main file, or one
+/// inclusion of it (an `Entered`, `Imported` or `Embedded` row of Kiln's
+/// preprocessing record), in entry order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ReadInstance {
+    /// Nothing is recorded for this reading (an import, an `#embed`, a record
+    /// with a gap): every byte counts as lexed and no opening as recorded, so a
+    /// block in the file refuses (cause `kiln/per-inclusion-reading`). Then
+    /// `skipped` and `roles` are empty.
+    pub opaque: bool,
+    /// The groups this reading skips, `[lo, hi)` file byte offsets, ascending
+    /// and disjoint, each non-empty: from the end of a not-taken or
+    /// not-evaluated conditional directive's line to the `#` of the next
+    /// directive of its conditional (to end of file when unterminated).
+    pub skipped: Vec<(u64, u64)>,
+    /// One role row per namespace-definition whose first token lies in this
+    /// reading, of any namespace, ascending (`OpeningRole`'s order).
+    pub roles: Vec<OpeningRole>,
+}
+
+impl ReadInstance {
+    /// Whether this reading lexes any byte of `[lo, hi)` (`lo < hi`): `false`
+    /// iff the range lies inside one skipped group. An opaque reading lexes
+    /// every byte.
+    pub fn lexes(&self, lo: u64, hi: u64) -> bool {
+        if self.opaque {
+            return true;
+        }
+        let at = self.skipped.partition_point(|&(_, h)| h <= lo);
+        !self.skipped.get(at).is_some_and(|&(l, h)| l <= lo && hi <= h)
+    }
+
+    /// The role rows at offset `open`, in order.
+    pub fn roles_at(&self, open: u64) -> &[OpeningRole] {
+        let lo = self.roles.partition_point(|r| r.open < open);
+        let hi = self.roles.partition_point(|r| r.open <= open);
+        &self.roles[lo..hi]
+    }
+}
+
+/// Built-in fact kind 33 (`FACT_KIND_READING`): every reading of the blob's
+/// file by one observer (`spec/migrate.md` §2.2). Written for every owned file
+/// the observer reads or probes, whether or not it has another fact: the fold
+/// accounts for each block in every reading that lexes it by the role rows
+/// at its offset (WA-K1, WA-K3).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ReadingFact {
+    /// The namespace paths [`OpeningRole::path`] indexes, strictly ascending.
+    pub paths: Vec<Vec<Vec<u8>>>,
+    /// The file was only probed (`__has_include`; not yet `__has_embed`, whose
+    /// query row Kiln writes with no file): no reading lexed a byte of it. Then
+    /// `instances` is empty; otherwise it is not.
+    pub probed_only: bool,
+    /// In entry order.
+    pub instances: Vec<ReadInstance>,
+}
+
+fn check_read_instance(r: &ReadInstance, paths: usize) -> Result<(), &'static str> {
+    if r.opaque && !(r.skipped.is_empty() && r.roles.is_empty()) {
+        return Err("ReadInstance is opaque and records something");
+    }
+    let mut prev_hi = 0u64;
+    for (i, &(lo, hi)) in r.skipped.iter().enumerate() {
+        if lo >= hi {
+            return Err("ReadInstance skipped group is empty");
+        }
+        if i > 0 && lo < prev_hi {
+            return Err("ReadInstance skipped groups are not ascending and disjoint");
+        }
+        prev_hi = hi;
+    }
+    if r.roles.windows(2).any(|w| w[0] > w[1]) {
+        return Err("ReadInstance roles are not ascending");
+    }
+    for role in &r.roles {
+        if role.component.0 >= role.component.1 {
+            return Err("OpeningRole component index is not below its count");
+        }
+        if role.path >= paths as u64 {
+            return Err("OpeningRole path index is out of range");
+        }
+        if role.name.is_some_and(|(lo, hi)| hi < lo) {
+            return Err("OpeningRole name range is reversed");
+        }
+        if role.name.is_none() && role.spelled {
+            return Err("OpeningRole is spelled with no name");
+        }
+    }
+    Ok(())
+}
+
+impl ReadingFact {
+    /// Checks invariants.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.probed_only != self.instances.is_empty() {
+            return Err("ReadingFact has no instance and is not probed only, or both");
+        }
+        if self.paths.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("ReadingFact paths are not strictly ascending");
+        }
+        self.instances.iter().try_for_each(|r| check_read_instance(r, self.paths.len()))
+    }
+
+    /// The path of `role`.
+    pub fn path_of(&self, role: &OpeningRole) -> &[Vec<u8>] {
+        usize::try_from(role.path).ok().and_then(|i| self.paths.get(i)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Encodes to canonical bytes: `u8 0`, `uv` version, the path table, then
+    /// per instance `u8 opaque`, the skipped groups as deltas, and the roles,
+    /// each `open` as a delta from the previous row's.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok());
+        let mut e = Encoder::new();
+        e.u8(0).uv(READING_PAYLOAD_VERSION);
+        e.count(self.paths.len());
+        for p in &self.paths {
+            e.count(p.len());
+            for seg in p {
+                e.bytes(seg);
+            }
+        }
+        e.bool(self.probed_only);
+        e.count(self.instances.len());
+        for r in &self.instances {
+            e.u8(u8::from(r.opaque));
+            e.count(r.skipped.len());
+            let mut at = 0u64;
+            for &(lo, hi) in &r.skipped {
+                e.uv(lo - at).uv(hi - lo);
+                at = hi;
+            }
+            e.count(r.roles.len());
+            let mut at = 0u64;
+            for role in &r.roles {
+                e.uv(role.open - at).uv(role.component.0).uv(role.component.1).uv(role.path);
+                at = role.open;
+                match role.name {
+                    None => {
+                        e.u8(0);
+                    }
+                    Some((lo, hi)) => {
+                        e.u8(1).uv(lo).uv(hi - lo);
+                    }
+                }
+                let flags = u8::from(role.spelled)
+                    | (u8::from(role.inline) << 1)
+                    | (u8::from(role.in_included_root) << 2)
+                    | (u8::from(role.under_from) << 3);
+                e.u8(flags).u8(role.complete.map_or(0, RoleGap::code));
+            }
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from bytes. A payload of another version (K2's
+    /// offsets-only rows included) is malformed.
+    pub fn from_bytes(bytes: &[u8]) -> Result<ReadingFact, Error> {
+        let mut d = Decoder::new(bytes);
+        if d.u8()? != 0 || d.uv()? != READING_PAYLOAD_VERSION {
+            return Err(malformed(0, "ReadingFact payload version is not 2 (role rows)"));
+        }
+        let np = d.count()?;
+        let mut paths = Vec::with_capacity(np.min(1024));
+        for _ in 0..np {
+            let k = d.count()?;
+            let mut p = Vec::with_capacity(k.min(64));
+            for _ in 0..k {
+                p.push(d.bytes()?.to_vec());
+            }
+            paths.push(p);
+        }
+        let probed_only = d.bool()?;
+        let n = d.count()?;
+        let mut instances = Vec::with_capacity(n.min(256));
+        for _ in 0..n {
+            let at = d.offset();
+            let opaque = match d.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(malformed(at, "boolean byte is not 0 or 1")),
+            };
+            let k = d.count()?;
+            let mut skipped = Vec::with_capacity(k.min(4096));
+            let mut prev = 0u64;
+            for _ in 0..k {
+                let g_at = d.offset();
+                let lo = prev
+                    .checked_add(d.uv()?)
+                    .ok_or_else(|| malformed(g_at, "ReadInstance offset overflows"))?;
+                let len = d.uv()?;
+                if len == 0 {
+                    return Err(malformed(g_at, "ReadInstance skipped group is empty"));
+                }
+                let hi = lo
+                    .checked_add(len)
+                    .ok_or_else(|| malformed(g_at, "ReadInstance offset overflows"))?;
+                skipped.push((lo, hi));
+                prev = hi;
+            }
+            let k = d.count()?;
+            let mut roles = Vec::with_capacity(k.min(4096));
+            let mut prev = 0u64;
+            for _ in 0..k {
+                let r_at = d.offset();
+                let open = prev
+                    .checked_add(d.uv()?)
+                    .ok_or_else(|| malformed(r_at, "OpeningRole offset overflows"))?;
+                prev = open;
+                let component = (d.uv()?, d.uv()?);
+                let path = d.uv()?;
+                let name = match d.u8()? {
+                    0 => None,
+                    1 => {
+                        let lo = d.uv()?;
+                        let hi = lo
+                            .checked_add(d.uv()?)
+                            .ok_or_else(|| malformed(r_at, "OpeningRole offset overflows"))?;
+                        Some((lo, hi))
+                    }
+                    _ => return Err(malformed(r_at, "OpeningRole name tag is not 0 or 1")),
+                };
+                let flags = d.u8()?;
+                if flags & !0x0f != 0 {
+                    return Err(malformed(r_at, "OpeningRole flags has unknown bits"));
+                }
+                let complete =
+                    match d.u8()? {
+                        0 => None,
+                        c => Some(RoleGap::from_code(c).ok_or_else(|| {
+                            malformed(r_at, "OpeningRole complete code is unknown")
+                        })?),
+                    };
+                roles.push(OpeningRole {
+                    open,
+                    component,
+                    path,
+                    name,
+                    spelled: flags & 1 != 0,
+                    inline: flags & 2 != 0,
+                    in_included_root: flags & 4 != 0,
+                    under_from: flags & 8 != 0,
+                    complete,
+                });
+            }
+            instances.push(ReadInstance { opaque, skipped, roles });
+        }
+        d.finish()?;
+        let rf = ReadingFact { paths, probed_only, instances };
+        rf.validate().map_err(|w| malformed(0, w))?;
+        Ok(rf)
+    }
+
+    /// Wraps as a [`FactRow`].
+    pub fn into_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_READING, payload: self.to_bytes() }
     }
 }
 
@@ -2610,6 +3136,19 @@ pub enum BlockRefusalKind {
     /// its uses cannot be requalified, so the root keeps its name and its movers are
     /// pinned (WP-175 fix round 10).
     UnkeyedUnit = 3,
+    /// The opening is `inline` (the namespace is inline in some observer) or carries
+    /// a written attribute, and `--to` writes more than one component there:
+    /// `inline namespace a::b {` and `namespace [[x]] a::b {` are ill-formed
+    /// (`09` §5.3 `nested_opening`). Pins the block's movers across every observer
+    /// (WP-193 fix round 3, WC3).
+    NestedOpening = 4,
+    /// Some observer declares the last component of a prefix of `--to` in a
+    /// scope where the new namespace would also be found, or that it would
+    /// hide (`DestinationKind::Ambiguous`): renaming any opening of the root
+    /// declares the new name, so every opening the plan would rename refuses,
+    /// pinning its subtree's movers across every observer (WP-193 fix round 4,
+    /// WD1, `to_ambiguous`).
+    ToAmbiguous = 5,
 }
 
 impl BlockRefusalKind {
@@ -2622,6 +3161,8 @@ impl BlockRefusalKind {
             1 => Some(BlockRefusalKind::IncludeSplit),
             2 => Some(BlockRefusalKind::MacroBody),
             3 => Some(BlockRefusalKind::UnkeyedUnit),
+            4 => Some(BlockRefusalKind::NestedOpening),
+            5 => Some(BlockRefusalKind::ToAmbiguous),
             _ => None,
         }
     }
@@ -2631,6 +3172,8 @@ impl BlockRefusalKind {
             BlockRefusalKind::IncludeSplit => "include_split",
             BlockRefusalKind::MacroBody => "macro_body",
             BlockRefusalKind::UnkeyedUnit => "unkeyed_unit",
+            BlockRefusalKind::NestedOpening => "nested_opening",
+            BlockRefusalKind::ToAmbiguous => "to_ambiguous",
         }
     }
 }

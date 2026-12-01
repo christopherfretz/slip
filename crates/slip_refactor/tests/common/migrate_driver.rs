@@ -1,0 +1,1218 @@
+//! In-process migration case driver (`docs/wp/WP-193.md` Deliverable 7;
+//! `spec/harness.md` §6.2; `docs/design/09-namespace-migration.md` §11.2).
+//!
+//! Runs a `tests/transform/migrate/<case>` directory (or an inline synthetic
+//! case) end-to-end in-process without a CLI:
+//! 1. Parse each observer (round 0) and write facts of every fact writer on
+//!    the branch (`extract_facts_from_digest`).
+//! 2. Fold raw facts to the content-addressed basis with the case's policy.
+//! 3. Parse each observer again (round 1), write facts and map claims under
+//!    the basis with every claim writer on the branch (`plan_unit`), verifying
+//!    shard section 41 (`consulted`) and section 46 (`pins`) round-trip.
+//! 4. Run `verify_basis` on the round-1 shards, then `slip_reduce::reduce`
+//!    (verifying EDTS section 3 round-trip) and `slip_apply::build`.
+//! 5. Compare the applied post-image byte-for-byte against `pre/` overlaid by
+//!    `post/`, and compare each rejected site rendered per `09` §11.2 against
+//!    `expect.txt`'s `refuse(...)` lines.
+//!
+//! Never modifies fixture files (`xfail:` lines stay untouched until M4-C1).
+//! Designed so WP-194 (wraps) and WP-195 (requalify) plug straight in via
+//! `plan_unit` with no driver changes.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use slip_apply::Files as ApplyFiles;
+use slip_digest::query::Keys;
+use slip_kiln::ParseOptions;
+use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::source::FileId;
+use slip_kiln::sites::Sites;
+use slip_kiln::tree::Tree;
+use slip_model::edits::{PinSite, Place};
+use slip_model::editset::{Cause, InsertSite, SetState};
+use slip_model::hash::content_digest;
+use slip_model::keys::RuleTable;
+use slip_model::migrate::{
+    BasisPartLoader, FACT_KIND_OWNERSHIP, MigrateRule, OwnershipFact, Policy, local_unit_key,
+    policy_name,
+};
+use slip_model::transform::{Ownership, Script, Transform, TransformKind};
+use slip_model::{Command, Digest, EditSet, FileRef, Language, Observer, Origin, Phase, Shard};
+use slip_reduce::fold::{
+    BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, fold, verify_basis,
+};
+use slip_reduce::{Options as ReduceOptions, Shards, reduce};
+use slip_refactor::relocate::{
+    BlobSink, digest_options, extract_facts_from_digest, plan_unit, publish_facts,
+};
+
+use super::work_root;
+
+/// One row of `tests/transform/migrate/INDEX.md`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexEntry {
+    pub case: String,
+    pub rule: String,
+    pub packages: Vec<String>,
+}
+
+/// Parses `tests/transform/migrate/INDEX.md` into its case rows.
+pub fn parse_index(index_path: &Path) -> Result<Vec<IndexEntry>, String> {
+    let text = fs::read_to_string(index_path)
+        .map_err(|e| format!("read {}: {e}", index_path.display()))?;
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split('|').map(str::trim).collect();
+        // Expect `| case | rule | packages |` -> cols = ["", case, rule, pkgs, ""]
+        if cols.len() < 4 {
+            continue;
+        }
+        let case_col = cols[1];
+        if !case_col.starts_with('`') || !case_col.ends_with('`') || case_col.len() < 3 {
+            continue;
+        }
+        let case = case_col[1..case_col.len() - 1].to_owned();
+        let rule = cols[2].to_owned();
+        let pkgs_col = cols[3];
+        let mut packages = Vec::new();
+        let mut rest = pkgs_col;
+        while let Some(start) = rest.find('`') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('`') else { break };
+            packages.push(after[..end].to_owned());
+            rest = &after[end + 1..];
+        }
+        if !packages.is_empty() {
+            entries.push(IndexEntry { case, rule, packages });
+        }
+    }
+    Ok(entries)
+}
+
+/// Returns the cases `INDEX.md` assigns to `package` (e.g. `"M4-M1a"`).
+pub fn cases_for_package(index_path: &Path, package: &str) -> Result<Vec<String>, String> {
+    Ok(parse_index(index_path)?
+        .into_iter()
+        .filter(|e| e.packages.iter().any(|p| p == package))
+        .map(|e| e.case)
+        .collect())
+}
+
+/// Returns the cases whose assigned packages are ALL in `merged_packages`.
+pub fn cases_assigned_to_merged(
+    index_path: &Path,
+    merged_packages: &[&str],
+) -> Result<BTreeSet<String>, String> {
+    Ok(parse_index(index_path)?
+        .into_iter()
+        .filter(|e| {
+            !e.packages.is_empty()
+                && e.packages.iter().all(|p| merged_packages.contains(&p.as_str()))
+        })
+        .map(|e| e.case)
+        .collect())
+}
+
+/// Path to `tests/transform/migrate` in the workspace root.
+pub fn migrate_fixtures_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates/")
+        .parent()
+        .expect("workspace root")
+        .join("tests/transform/migrate")
+}
+
+/// Parsed directives of `<case>/test.txt` (`spec/harness.md` §6.2).
+#[derive(Clone, Debug)]
+pub struct TestConfig {
+    pub rule: MigrateRule,
+    pub state: String,
+    pub std: String,
+    pub args: Vec<String>,
+    pub tus: Vec<String>,
+    pub owned: Vec<String>,
+    pub readonly: Vec<String>,
+    pub policy: Option<String>,
+    pub post_none: bool,
+    pub xfail: Option<String>,
+}
+
+/// Difference on one file between actual applied post-image and expected post-image.
+#[derive(Clone, Debug)]
+pub struct FileDiff {
+    pub rel_path: String,
+    pub actual: Vec<u8>,
+    pub expected: Vec<u8>,
+}
+
+/// Outcome of running one case through the in-process driver.
+#[derive(Clone, Debug)]
+pub struct CaseResult {
+    pub case: String,
+    pub passed: bool,
+    pub expected_state: String,
+    pub edit_set: Option<EditSet>,
+    pub fold_error: Option<String>,
+    pub fold_notes: Vec<String>,
+    pub actual_post: BTreeMap<String, Vec<u8>>,
+    pub expected_post: BTreeMap<String, Vec<u8>>,
+    pub file_diffs: Vec<FileDiff>,
+    pub rendered_refusals: BTreeSet<String>,
+    pub expected_refusals: BTreeSet<String>,
+    pub elapsed: Duration,
+}
+
+impl CaseResult {
+    /// Human-readable one-line summary for test diagnostics.
+    pub fn summary(&self) -> String {
+        if self.passed {
+            return format!("{}: PASS ({:.2}s)", self.case, self.elapsed.as_secs_f64());
+        }
+        if let Some(err) = &self.fold_error {
+            return format!("{}: FAIL (fold/setup error: {err})", self.case);
+        }
+        let mut parts = Vec::new();
+        if self.rendered_refusals != self.expected_refusals {
+            parts.push(format!(
+                "refusals actual={:?} != expected={:?}",
+                self.rendered_refusals, self.expected_refusals
+            ));
+        }
+        if !self.file_diffs.is_empty() {
+            let names: Vec<&str> = self.file_diffs.iter().map(|d| d.rel_path.as_str()).collect();
+            parts.push(format!("post-image differs in {}", names.join(", ")));
+        }
+        if let Some(es) = &self.edit_set {
+            parts.push(format!("edit_set.state={:?}", es.state));
+        }
+        format!("{}: FAIL ({})", self.case, parts.join("; "))
+    }
+}
+
+/// Runs a `tests/transform/migrate/<case>` directory through the in-process driver.
+pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
+    run_case_with(case_dir, false)
+}
+
+/// [`run_case`] with `stay <from>::*` appended to the case's policy: every unit
+/// under `--from` stays (WP-193 FR4, WD4: whether some stay set cures a refusal
+/// rendered `pin none`).
+pub fn run_case_staying_everything(case_dir: &Path) -> Result<CaseResult, String> {
+    run_case_with(case_dir, true)
+}
+
+fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, String> {
+    let t0 = Instant::now();
+    let case_name = case_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| format!("invalid case dir {}", case_dir.display()))?
+        .to_owned();
+
+    let cfg = parse_test_txt(&case_dir.join("test.txt"))?;
+    let policy_text = match &cfg.policy {
+        Some(p) => {
+            fs::read_to_string(case_dir.join(p)).map_err(|e| format!("read policy {p}: {e}"))?
+        }
+        None => String::new(),
+    };
+    let policy_text = if stay_everything {
+        let nl = if policy_text.is_empty() || policy_text.ends_with('\n') { "" } else { "\n" };
+        format!("{policy_text}{nl}stay {}::*\n", MigrateRule::format_path(&cfg.rule.from))
+    } else {
+        policy_text
+    };
+    let policy = match Policy::parse(&policy_text) {
+        Ok(p) => p,
+        Err(e) => {
+            // Policy parse error (e.g. `state: input` cases like `migrate-policy-unknown-entry`).
+            return Ok(CaseResult {
+                case: case_name,
+                passed: cfg.state == "input",
+                expected_state: cfg.state,
+                edit_set: None,
+                fold_error: Some(e.to_string()),
+                fold_notes: Vec::new(),
+                actual_post: BTreeMap::new(),
+                expected_post: BTreeMap::new(),
+                file_diffs: Vec::new(),
+                rendered_refusals: BTreeSet::new(),
+                expected_refusals: BTreeSet::new(),
+                elapsed: t0.elapsed(),
+            });
+        }
+    };
+
+    let pre_dir = case_dir.join("pre");
+    let pre_files = collect_tree_files(&pre_dir)?;
+    let post_dir = case_dir.join("post");
+    let mut expected_post = pre_files.clone();
+    if post_dir.is_dir() {
+        for (rel, bytes) in collect_tree_files(&post_dir)? {
+            expected_post.insert(rel, bytes);
+        }
+    }
+
+    let expected_refusals = parse_expect_refusals(&case_dir.join("expect.txt"))?;
+    let cdb_path = case_dir.join("cdb.json");
+    let cdb_raw = if cdb_path.is_file() {
+        Some(fs::read_to_string(&cdb_path).map_err(|e| format!("read cdb.json: {e}"))?)
+    } else {
+        None
+    };
+
+    run_pipeline(
+        &case_name,
+        &cfg,
+        &policy,
+        &pre_files,
+        &expected_post,
+        &expected_refusals,
+        cdb_raw.as_deref(),
+        t0,
+    )
+}
+
+/// Runs a self-contained inline case (for unit/integration tests that do not
+/// live under `tests/transform/migrate/`).
+#[allow(clippy::too_many_arguments)]
+pub fn run_inline_case(
+    name: &str,
+    rule: MigrateRule,
+    policy_text: &str,
+    pre_files: &[(&str, &str)],
+    expected_post_overrides: &[(&str, &str)],
+    expected_state: &str,
+    expected_refusals: &[&str],
+    observers: Option<&[(&str, &[&str])]>,
+) -> Result<CaseResult, String> {
+    let t0 = Instant::now();
+    let policy = Policy::parse(policy_text).map_err(|e| e.to_string())?;
+    let pre_map: BTreeMap<String, Vec<u8>> =
+        pre_files.iter().map(|&(k, v)| (k.to_owned(), v.as_bytes().to_vec())).collect();
+    let mut expected_post = pre_map.clone();
+    for &(k, v) in expected_post_overrides {
+        expected_post.insert(k.to_owned(), v.as_bytes().to_vec());
+    }
+    let has_dep = pre_map.keys().any(|k| k.starts_with("dep/"));
+    let cfg = TestConfig {
+        rule,
+        state: expected_state.to_owned(),
+        std: "c++20".to_owned(),
+        args: Vec::new(),
+        tus: Vec::new(),
+        owned: vec![".".to_owned()],
+        readonly: if has_dep { vec!["dep".to_owned()] } else { Vec::new() },
+        policy: None,
+        post_none: expected_post_overrides.is_empty() && expected_state != "refused",
+        xfail: None,
+    };
+    let exp_ref: BTreeSet<String> = expected_refusals.iter().map(|s| (*s).to_owned()).collect();
+
+    if let Some(obs_specs) = observers {
+        // Build a synthetic cdb.json using @ROOT@.
+        let mut arr = Vec::new();
+        for &(tu, extra) in obs_specs {
+            let mut argv: Vec<String> = vec!["kiln".to_owned(), "-std=c++20".to_owned()];
+            for &a in extra {
+                argv.push(a.to_owned());
+            }
+            argv.push("-I@ROOT@".to_owned());
+            if has_dep {
+                argv.push("-I@ROOT@/dep".to_owned());
+            }
+            argv.push("-c".to_owned());
+            argv.push(format!("@ROOT@/{tu}"));
+            let args_json: Vec<String> = argv
+                .iter()
+                .map(|a| format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\"")))
+                .collect();
+            arr.push(format!(
+                "{{\"directory\":\"@ROOT@\",\"file\":\"@ROOT@/{tu}\",\"arguments\":[{}]}}",
+                args_json.join(",")
+            ));
+        }
+        let cdb_json = format!("[{}]", arr.join(","));
+        return run_pipeline(
+            name,
+            &cfg,
+            &policy,
+            &pre_map,
+            &expected_post,
+            &exp_ref,
+            Some(&cdb_json),
+            t0,
+        );
+    }
+
+    run_pipeline(name, &cfg, &policy, &pre_map, &expected_post, &exp_ref, None, t0)
+}
+
+// ---------------------------------------------------------------------------
+// Core pipeline implementation
+
+#[derive(Default)]
+struct MemStore {
+    blobs: BTreeMap<Digest, Vec<u8>>,
+}
+
+impl BlobSink for MemStore {
+    fn has_blob(&self, id: &Digest) -> Result<bool, String> {
+        Ok(self.blobs.contains_key(id))
+    }
+    fn put_blob(&mut self, id: &Digest, bytes: &[u8]) -> Result<(), String> {
+        self.blobs.insert(*id, bytes.to_vec());
+        Ok(())
+    }
+}
+
+impl BlobStore for MemStore {
+    fn get(&self, id: &Digest) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.blobs.get(id).cloned())
+    }
+}
+
+impl BasisPartLoader for MemStore {
+    fn load_part(&self, digest: &Digest) -> Result<Vec<u8>, String> {
+        self.blobs.get(digest).cloned().ok_or_else(|| format!("missing basis part {digest}"))
+    }
+}
+
+struct MemFiles {
+    by_abs: BTreeMap<Vec<u8>, Vec<u8>>,
+}
+
+impl FileSource for MemFiles {
+    fn read_file(&self, path: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.by_abs.get(path).cloned())
+    }
+}
+
+impl ApplyFiles for MemFiles {
+    fn read(&self, path: &[u8]) -> std::io::Result<Vec<u8>> {
+        self.by_abs.get(path).cloned().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("missing file {}", String::from_utf8_lossy(path)),
+            )
+        })
+    }
+    fn identity(&self, _path: &[u8]) -> std::io::Result<Option<(u64, u64)>> {
+        Ok(None)
+    }
+}
+
+struct MemShards {
+    items: Vec<(Digest, Vec<u8>, String)>,
+}
+
+impl Shards for MemShards {
+    fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
+        Ok(Some(self.items[index].1.clone()))
+    }
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+    fn observer(&self, index: usize) -> Digest {
+        self.items[index].0
+    }
+    fn observer_file(&self, index: usize) -> Option<String> {
+        Some(self.items[index].2.clone())
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines, clippy::items_after_statements)]
+fn run_pipeline(
+    case_name: &str,
+    cfg: &TestConfig,
+    policy: &Policy,
+    pre_files: &BTreeMap<String, Vec<u8>>,
+    expected_post: &BTreeMap<String, Vec<u8>>,
+    expected_refusals: &BTreeSet<String>,
+    cdb_raw: Option<&str>,
+    t0: Instant,
+) -> Result<CaseResult, String> {
+    let file_pairs: Vec<(&str, &[u8])> =
+        pre_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+    let tree = Tree::new(&work_root(), &format!("drv-{case_name}"), &file_pairs)
+        .map_err(|e| format!("create temp tree for {case_name}: {e}"))?;
+    dirlinks(tree.root(), pre_files);
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let root_prefix = format!("{root_str}/");
+
+    let resolve_rel = |rel: &str| -> Vec<u8> {
+        if rel == "." || rel.is_empty() {
+            root_str.as_bytes().to_vec()
+        } else {
+            format!("{root_str}/{rel}").into_bytes()
+        }
+    };
+    let mut owned: Vec<Vec<u8>> = cfg.owned.iter().map(|s| resolve_rel(s)).collect();
+    owned.sort();
+    owned.dedup();
+    let mut readonly: Vec<Vec<u8>> = cfg.readonly.iter().map(|s| resolve_rel(s)).collect();
+    readonly.sort();
+    readonly.dedup();
+    let ownership = Ownership { owned, readonly, rebuilt: Vec::new() };
+
+    let observers = build_observers(&tree, &root_str, cfg, pre_files, cdb_raw)?;
+    let mut by_abs: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    for (rel, bytes) in pre_files {
+        by_abs.insert(format!("{root_str}/{rel}").into_bytes(), bytes.clone());
+    }
+    let mem_files = MemFiles { by_abs };
+
+    // Entity metadata for rendering 09 §11.2 pin names in first-declaration order.
+    let mut entity_display: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut entity_first_decl: BTreeMap<Digest, (String, u64)> = BTreeMap::new();
+
+    // Round 0: parse each observer and extract raw facts.
+    let mut blob_store = MemStore::default();
+    let mut r0_shards: Vec<(Digest, Vec<u8>, String)> = Vec::with_capacity(observers.len());
+    for (obs, tu_rel) in &observers {
+        let obs_c = obs.clone();
+        let rule_c = cfg.rule.clone();
+        let own_c = ownership.clone();
+        let root_pref = root_prefix.clone();
+        let (mut shard, round0_res) = std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let mut opts = ParseOptions::default();
+                opts.pp_record = true;
+                opts.written = true;
+                slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
+                    let subject_path = |f: FileId| -> Vec<u8> {
+                        unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+                    };
+                    let key_rule = rule_c.to_key_rule();
+                    let rules =
+                        RuleTable::new(vec![key_rule]).map_err(|e| format!("rule table: {e}"))?;
+                    let ro =
+                        slip_digest::ReadOnlyFiles::new(Some(&own_c), unit.sm(), &subject_path);
+                    let input = slip_digest::Input {
+                        ast: unit.ast(),
+                        sm: unit.sm(),
+                        subject_path: &subject_path,
+                        inclusions: unit.inclusions(),
+                    };
+                    let opts = digest_options(&rules, &ro);
+                    let digest_out = slip_digest::digest(&input, &opts);
+                    let obs_facts = extract_facts_from_digest(
+                        unit,
+                        &digest_out,
+                        &rule_c,
+                        &own_c,
+                        &subject_path,
+                    )?;
+                    let decl_positions =
+                        collect_first_decl_positions(unit, &subject_path, &root_pref);
+                    Ok::<_, String>((obs_facts, decl_positions))
+                })
+            })
+            .map_err(|e| format!("spawn round 0: {e}"))?
+            .join()
+            .map_err(|_| "round 0 thread panicked".to_owned())?
+            .map_err(|e| format!("parse observer {tu_rel}: {e}"))?;
+
+        let (obs_facts, decl_positions) = match round0_res {
+            Some(Ok(v)) => v,
+            Some(Err(e)) => {
+                return Ok(CaseResult {
+                    case: case_name.to_owned(),
+                    passed: cfg.state == "input",
+                    expected_state: cfg.state.clone(),
+                    edit_set: None,
+                    fold_error: Some(e),
+                    fold_notes: Vec::new(),
+                    actual_post: pre_files.clone(),
+                    expected_post: expected_post.clone(),
+                    file_diffs: Vec::new(),
+                    rendered_refusals: BTreeSet::new(),
+                    expected_refusals: expected_refusals.clone(),
+                    elapsed: t0.elapsed(),
+                });
+            }
+            None => return Err(format!("observer {tu_rel} produced no unit")),
+        };
+
+        for (blob, _) in obs_facts.blobs.values() {
+            if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
+                let own_fact = OwnershipFact::from_bytes(pl).map_err(|e| e.to_string())?;
+                // N-B1 (WP-193 FR2): pins render by the name a `stay` names them by.
+                for e in own_fact.entities {
+                    entity_display
+                        .entry(e.key)
+                        .or_insert_with(|| policy_name(&e.name, &e.namespace_path));
+                }
+                for e in own_fact.local {
+                    let lk = local_unit_key(&e.key, &blob.file);
+                    entity_display
+                        .entry(lk)
+                        .or_insert_with(|| policy_name(&e.name, &e.namespace_path));
+                }
+            }
+        }
+        for (k, (disp, pos)) in decl_positions {
+            entity_display.entry(k).or_insert(disp);
+            entity_first_decl
+                .entry(k)
+                .and_modify(|cur| {
+                    if pos < *cur {
+                        *cur = pos.clone();
+                    }
+                })
+                .or_insert(pos);
+        }
+
+        shard.facts = Some(publish_facts(&obs_facts, &mut blob_store)?);
+        let bytes = shard.to_bytes();
+        Shard::from_bytes(&bytes).map_err(|e| format!("round 0 shard invalid: {e}"))?;
+        r0_shards.push((obs.id, bytes, tu_rel.clone()));
+    }
+
+    // Fold round-0 facts into the basis.
+    let r0_table = MemShards { items: r0_shards };
+    // WP-193 K2: every owned input of every shard must carry its readings.
+    let mut fold_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone());
+    fold_opts.policy = policy.clone();
+    let fold_out = match fold(&r0_table, &blob_store, &mem_files, &mut fold_opts) {
+        Ok(o) => o,
+        Err(e) => {
+            let is_input = matches!(
+                e,
+                FoldError::PolicyNamesNothing { .. }
+                    | FoldError::PolicyAmbiguous { .. }
+                    | FoldError::ObserverErrors { .. }
+                    | FoldError::ToNotNamespace { .. }
+                    | FoldError::ToIsMacro { .. }
+                    | FoldError::ToTail { .. }
+            );
+            return Ok(CaseResult {
+                case: case_name.to_owned(),
+                passed: cfg.state == "input" && is_input,
+                expected_state: cfg.state.clone(),
+                edit_set: None,
+                fold_error: Some(e.to_string()),
+                fold_notes: Vec::new(),
+                actual_post: pre_files.clone(),
+                expected_post: expected_post.clone(),
+                file_diffs: Vec::new(),
+                rendered_refusals: BTreeSet::new(),
+                expected_refusals: expected_refusals.clone(),
+                elapsed: t0.elapsed(),
+            });
+        }
+    };
+    let mut part_store = MemStore::default();
+    for (id, bytes) in &fold_out.parts_bytes {
+        part_store.blobs.insert(*id, bytes.clone());
+    }
+
+    // Build synthetic transform request for `slip_reduce::reduce`.
+    let request = Transform {
+        kind: TransformKind::Script,
+        ownership: ownership.clone(),
+        indivisible: true,
+        rename: None,
+        script: Some(Script {
+            id: fold_out.root_digest,
+            file: format!("{root_str}/__migrate__.cc").into_bytes(),
+            options: Vec::new(),
+            steps: 1,
+            bytes: 1,
+            depth: 1,
+        }),
+    };
+    let request_id = slip_model::formats::content_id(&request.to_bytes())
+        .map_err(|e| format!("request content_id: {e}"))?;
+
+    // Round 1: parse each observer, write facts + plan claims under the basis.
+    let mut r1_shards: Vec<(Digest, Vec<u8>, String)> = Vec::with_capacity(observers.len());
+    for (obs, tu_rel) in &observers {
+        let obs_c = obs.clone();
+        let rule_c = cfg.rule.clone();
+        let own_c = ownership.clone();
+        let basis_root = fold_out.basis.clone();
+        let parts_map = part_store.blobs.clone();
+        let (mut shard, r1_res) = std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let mut opts = ParseOptions::default();
+                opts.pp_record = true;
+                opts.written = true;
+                slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+                    let subject_path = |f: FileId| -> Vec<u8> {
+                        unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+                    };
+                    let key_rule = rule_c.to_key_rule();
+                    let rules =
+                        RuleTable::new(vec![key_rule]).map_err(|e| format!("rule table: {e}"))?;
+                    let ro =
+                        slip_digest::ReadOnlyFiles::new(Some(&own_c), unit.sm(), &subject_path);
+                    let input = slip_digest::Input {
+                        ast: unit.ast(),
+                        sm: unit.sm(),
+                        subject_path: &subject_path,
+                        inclusions: unit.inclusions(),
+                    };
+                    let opts = digest_options(&rules, &ro);
+                    let digest_out = slip_digest::digest(&input, &opts);
+                    let obs_facts = extract_facts_from_digest(
+                        unit,
+                        &digest_out,
+                        &rule_c,
+                        &own_c,
+                        &subject_path,
+                    )?;
+                    let sites = Sites::new(unit, &own_c);
+                    let files_fn = |f: FileId| -> Option<FileRef> { sites.file_ref(f) };
+                    let plan = plan_unit(
+                        unit,
+                        &rule_c,
+                        &own_c,
+                        request_id,
+                        &basis_root,
+                        &parts_map,
+                        &files_fn,
+                        &subject_path,
+                    )?;
+                    Ok::<_, String>((obs_facts, plan))
+                })
+            })
+            .map_err(|e| format!("spawn round 1: {e}"))?
+            .join()
+            .map_err(|_| "round 1 thread panicked".to_owned())?
+            .map_err(|e| format!("parse observer {tu_rel} round 1: {e}"))?;
+
+        let (obs_facts, plan) = r1_res.ok_or_else(|| format!("observer {tu_rel} no unit"))??;
+        shard.facts = Some(publish_facts(&obs_facts, &mut blob_store)?);
+        shard.consulted = Some(plan.consulted);
+        shard.edits = Some(plan.edits);
+        shard.pins = plan.pins;
+        for c in plan.counters {
+            shard.counters.push(c);
+        }
+        shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        let bytes = shard.to_bytes();
+        // Verify section 41 and section 46 invariants strictly on round-trip.
+        let decoded =
+            Shard::from_bytes(&bytes).map_err(|e| format!("round 1 shard invalid: {e}"))?;
+        assert_eq!(decoded, shard);
+        r1_shards.push((obs.id, bytes, tu_rel.clone()));
+    }
+
+    // Verify basis against round-1 shards (checks section 41 `consulted` too!).
+    let r1_table = MemShards { items: r1_shards };
+    let mut verify_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone());
+    verify_opts.policy = policy.clone();
+    match verify_basis(
+        &fold_out.basis,
+        &part_store,
+        &r1_table,
+        &blob_store,
+        &mem_files,
+        &mut verify_opts,
+    )
+    .map_err(|e| format!("verify_basis: {e}"))?
+    {
+        BasisCheckOutcome::Fresh(_) => {}
+        BasisCheckOutcome::Stale(reason) => {
+            return Err(format!("basis_stale on round 1: {reason}"));
+        }
+    }
+
+    // Reduce round-1 shards into EditSet (checks EDTS section 3 round-trip!).
+    // One directory per call: tests of one binary run the same case on
+    // several threads at once, and a name of only the case and the process
+    // let one call remove another's directory mid-reduce.
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let scratch = work_root().join(format!("drv-reduce-{case_name}-{}-{call}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    fs::create_dir_all(&scratch).map_err(|e| format!("mkdir scratch: {e}"))?;
+    let plan_id = content_digest(case_name.as_bytes());
+    let reduced =
+        reduce(&request, request_id, plan_id, 1, &r1_table, &ReduceOptions::new(scratch.clone()))
+            .map_err(|e| format!("reduce: {e}"))?;
+    let _ = fs::remove_dir_all(&scratch);
+    let edit_set = reduced.edits;
+    let edit_set_bytes = edit_set.to_bytes();
+    let edit_set_id = slip_model::formats::content_id(&edit_set_bytes)
+        .map_err(|e| format!("edit_set content_id: {e}"))?;
+    let decoded_set =
+        EditSet::from_bytes(&edit_set_bytes).map_err(|e| format!("EDTS invalid: {e}"))?;
+    assert_eq!(decoded_set, edit_set);
+
+    // Enrich display map with EditSet.subjects.
+    for s in &edit_set.subjects {
+        if !s.display.is_empty() {
+            entity_display.entry(s.id).or_insert_with(|| s.display.clone());
+        }
+    }
+
+    // Render refusals per 09 §11.2.
+    let rendered_refusals =
+        render_refusals(&edit_set, &root_prefix, pre_files, &entity_display, &entity_first_decl);
+
+    // Apply edits if accepted.
+    let mut actual_post = pre_files.clone();
+    if edit_set.state == SetState::Accepted {
+        let built = slip_apply::build(&edit_set, edit_set_id, &mem_files)
+            .map_err(|e| format!("apply::build: {e:?}"))?;
+        let blobs_by_id: BTreeMap<Digest, &[u8]> =
+            built.blobs.iter().map(|(id, b)| (*id, b.as_slice())).collect();
+        for f in &built.overlay.files {
+            if let Some(rel) = strip_root(&f.path, &root_prefix)
+                && let Some(&post_bytes) = blobs_by_id.get(&f.post.content)
+            {
+                actual_post.insert(rel, post_bytes.to_vec());
+            }
+        }
+    }
+
+    // Compare post-image byte-for-byte.
+    let mut file_diffs = Vec::new();
+    let all_keys: BTreeSet<&String> = actual_post.keys().chain(expected_post.keys()).collect();
+    for rel in all_keys {
+        let act = actual_post.get(rel).cloned().unwrap_or_default();
+        let exp = expected_post.get(rel).cloned().unwrap_or_default();
+        if act != exp {
+            file_diffs.push(FileDiff { rel_path: rel.clone(), actual: act, expected: exp });
+        }
+    }
+
+    let refusals_match = rendered_refusals == *expected_refusals;
+    let passed = if cfg.state == "refused" {
+        edit_set.state == SetState::Refused && refusals_match && file_diffs.is_empty()
+    } else {
+        let no_edit_ok = cfg.post_none
+            && edit_set.state == SetState::Refused
+            && edit_set.refusals.len() == 1
+            && edit_set.refusals[0].cause == Cause::NoEdit
+            && edit_set.insertions.refusals.is_empty();
+        (edit_set.state == SetState::Accepted || no_edit_ok)
+            && refusals_match
+            && file_diffs.is_empty()
+    };
+
+    Ok(CaseResult {
+        case: case_name.to_owned(),
+        passed,
+        expected_state: cfg.state.clone(),
+        edit_set: Some(edit_set),
+        fold_error: None,
+        fold_notes: fold_out.notes,
+        actual_post,
+        expected_post: expected_post.clone(),
+        file_diffs,
+        rendered_refusals,
+        expected_refusals: expected_refusals.clone(),
+        elapsed: t0.elapsed(),
+    })
+}
+
+fn render_refusals(
+    edit_set: &EditSet,
+    root_prefix: &str,
+    pre_files: &BTreeMap<String, Vec<u8>>,
+    entity_display: &BTreeMap<Digest, String>,
+    entity_first_decl: &BTreeMap<Digest, (String, u64)>,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let format_pins = |site: PinSite| -> String {
+        let Some(keys) = edit_set.pins_of(site) else {
+            return "none".to_owned();
+        };
+        if keys.is_empty() {
+            return "none".to_owned();
+        }
+        let mut items: Vec<(Option<&(String, u64)>, String)> = keys
+            .iter()
+            .map(|k| {
+                let name = entity_display.get(k).cloned().unwrap_or_else(|| format!("{k}"));
+                (entity_first_decl.get(k), name)
+            })
+            .collect();
+        items.sort_by(|a, b| match (a.0, b.0) {
+            (Some(pa), Some(pb)) => pa.cmp(pb).then_with(|| a.1.cmp(&b.1)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.1.cmp(&b.1),
+        });
+        items.into_iter().map(|(_, n)| n).collect::<Vec<_>>().join(", ")
+    };
+
+    for r in &edit_set.refusals {
+        let Some(fi) = r.file else { continue };
+        let rel = strip_root(&edit_set.files[fi as usize].path, root_prefix).unwrap_or_else(|| {
+            String::from_utf8_lossy(&edit_set.files[fi as usize].path).into_owned()
+        });
+        let (line, col) = pre_files.get(&rel).map_or((1, 1), |b| byte_offset_to_line_col(b, r.lo));
+        let reason_name =
+            if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
+        let site = PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi });
+        let pin_str = format_pins(site);
+        out.insert(format!("refuse({reason_name}) {rel}:{line}:{col} pin {pin_str}"));
+        // N-B2 (WP-193 FR2): a site refused for several reasons renders each.
+        if r.cause == Cause::SiteRefused
+            && let Some(reasons) = edit_set.pin_reasons_of(site)
+        {
+            for reason in reasons {
+                out.insert(format!("refuse({}) {rel}:{line}:{col} pin {pin_str}", reason.name()));
+            }
+        }
+    }
+
+    for r in &edit_set.insertions.refusals {
+        let rel =
+            strip_root(&edit_set.files[r.file as usize].path, root_prefix).unwrap_or_else(|| {
+                String::from_utf8_lossy(&edit_set.files[r.file as usize].path).into_owned()
+            });
+        let (line, col) = pre_files.get(&rel).map_or((1, 1), |b| byte_offset_to_line_col(b, r.at));
+        let reason_name =
+            if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
+        let site =
+            PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
+        let pin_str = format_pins(site);
+        out.insert(format!("refuse({reason_name}) {rel}:{line}:{col} pin {pin_str}"));
+        if r.cause == Cause::SiteRefused
+            && let Some(reasons) = edit_set.pin_reasons_of(site)
+        {
+            for reason in reasons {
+                out.insert(format!("refuse({}) {rel}:{line}:{col} pin {pin_str}", reason.name()));
+            }
+        }
+    }
+    out
+}
+
+fn byte_offset_to_line_col(bytes: &[u8], offset: u64) -> (usize, usize) {
+    let end = (offset as usize).min(bytes.len());
+    let mut line = 1usize;
+    let mut col = 1usize;
+    for &b in &bytes[..end] {
+        if b == b'\n' {
+            line += 1;
+            col = 1;
+        } else {
+            col += 1;
+        }
+    }
+    (line, col)
+}
+
+fn strip_root(abs: &[u8], root_prefix: &str) -> Option<String> {
+    let s = std::str::from_utf8(abs).ok()?;
+    s.strip_prefix(root_prefix).map(str::to_owned)
+}
+
+/// Collects `(unit_key -> (display_name, (rel_file, byte_offset)))` for entities
+/// in `unit`, so pin lists render in first-declaration order (`09` §11.2).
+fn collect_first_decl_positions(
+    unit: &slip_kiln::Unit<'_>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    root_prefix: &str,
+) -> BTreeMap<Digest, (String, (String, u64))> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let input = slip_digest::Input { ast, sm, subject_path, inclusions: unit.inclusions() };
+    let mut keys = Keys::new(&input);
+    let mut out: BTreeMap<Digest, (String, (String, u64))> = BTreeMap::new();
+    for d in ast.decls.ids() {
+        let kind = ast.decls.get(d).kind();
+        if matches!(
+            kind,
+            DeclKind::Namespace
+                | DeclKind::Field
+                | DeclKind::ParmVar
+                | DeclKind::TemplateTypeParm
+                | DeclKind::NonTypeTemplateParm
+                | DeclKind::TemplateTemplateParm
+                | DeclKind::AccessSpec
+                | DeclKind::StaticAssert
+                | DeclKind::UsingDirective
+                | DeclKind::LinkageSpec
+        ) {
+            continue;
+        }
+        let e = keys.entity(d);
+        let Ok(raw) = keys.key_id(e) else { continue };
+        let loc = ast.decls.get(e).loc();
+        if !loc.is_valid() {
+            continue;
+        }
+        let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+        let Some((file, off)) = sm.offset_of(exp) else { continue };
+        let abs = subject_path(file);
+        let Some(rel) = strip_root(&abs, root_prefix) else { continue };
+        let k = if ast.in_anonymous_namespace(e)
+            || ast.linkage(e) == slip_kiln::kiln::ast::linkage::Linkage::Internal
+        {
+            local_unit_key(&raw, &abs)
+        } else {
+            raw
+        };
+        let pos = (rel, u64::from(off));
+        let disp = slip_digest::display_name(ast, e);
+        if disp.is_empty() {
+            continue;
+        }
+        out.entry(k)
+            .and_modify(|(_, cur)| {
+                if pos < *cur {
+                    *cur = pos.clone();
+                }
+            })
+            .or_insert((disp, pos));
+    }
+    out
+}
+
+fn parse_test_txt(path: &Path) -> Result<TestConfig, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let mut run_line: Option<String> = None;
+    let mut state: Option<String> = None;
+    let mut std = "c++20".to_owned();
+    let mut args: Vec<String> = Vec::new();
+    let mut tus: Vec<String> = Vec::new();
+    let mut owned: Vec<String> = Vec::new();
+    let mut readonly: Vec<String> = Vec::new();
+    let mut policy: Option<String> = None;
+    let mut post_none = false;
+    let mut xfail: Option<String> = None;
+
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once(':') else { continue };
+        let k = k.trim();
+        let v = v.trim();
+        match k {
+            "run" => run_line = Some(v.to_owned()),
+            "state" => state = Some(v.to_owned()),
+            "std" => v.clone_into(&mut std),
+            "args" => args.extend(v.split_whitespace().map(str::to_owned)),
+            "tu" => tus.push(v.to_owned()),
+            "owned" => owned.push(v.to_owned()),
+            "readonly" => readonly.push(v.to_owned()),
+            "policy" => policy = Some(v.to_owned()),
+            "post" if v == "none" => post_none = true,
+            "xfail" => xfail = Some(v.to_owned()),
+            _ => {}
+        }
+    }
+
+    let run = run_line.ok_or_else(|| format!("{}: missing `run:`", path.display()))?;
+    let tokens: Vec<&str> = run.split_whitespace().collect();
+    let mut from: Option<&str> = None;
+    let mut to: Option<&str> = None;
+    let mut i = 0;
+    while i < tokens.len() {
+        match tokens[i] {
+            "--from" if i + 1 < tokens.len() => {
+                from = Some(tokens[i + 1]);
+                i += 2;
+            }
+            "--to" if i + 1 < tokens.len() => {
+                to = Some(tokens[i + 1]);
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    let from = from.ok_or_else(|| format!("{}: missing `--from` in `run:`", path.display()))?;
+    let to = to.ok_or_else(|| format!("{}: missing `--to` in `run:`", path.display()))?;
+    let rule = MigrateRule::parse(from, to).map_err(|e| format!("rule: {e}"))?;
+
+    if owned.is_empty() {
+        owned.push(".".to_owned());
+    }
+    if readonly.is_empty() && path.parent().is_some_and(|d| d.join("pre/dep").is_dir()) {
+        readonly.push("dep".to_owned());
+    }
+
+    Ok(TestConfig {
+        rule,
+        state: state.unwrap_or_else(|| "verified".to_owned()),
+        std,
+        args,
+        tus,
+        owned,
+        readonly,
+        policy,
+        post_none,
+        xfail,
+    })
+}
+
+fn parse_expect_refusals(path: &Path) -> Result<BTreeSet<String>, String> {
+    let mut out = BTreeSet::new();
+    if !path.is_file() {
+        return Ok(out);
+    }
+    let text = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with("refuse(") {
+            out.insert(line.to_owned());
+        }
+    }
+    Ok(out)
+}
+
+fn collect_tree_files(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut out = BTreeMap::new();
+    if !dir.is_dir() {
+        return Ok(out);
+    }
+    collect_tree_files_rec(dir, dir, &mut out)?;
+    Ok(out)
+}
+
+fn collect_tree_files_rec(
+    base: &Path,
+    cur: &Path,
+    out: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let mut entries: Vec<_> = fs::read_dir(cur)
+        .map_err(|e| format!("read_dir {}: {e}", cur.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("dir entry: {e}"))?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_tree_files_rec(base, &p, out)?;
+        } else if p.is_file() {
+            let rel = p
+                .strip_prefix(base)
+                .map_err(|e| format!("strip_prefix: {e}"))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let bytes = fs::read(&p).map_err(|e| format!("read {}: {e}", p.display()))?;
+            out.insert(rel, bytes);
+        }
+    }
+    Ok(())
+}
+
+fn build_observers(
+    tree: &Tree,
+    root_str: &str,
+    cfg: &TestConfig,
+    pre_files: &BTreeMap<String, Vec<u8>>,
+    cdb_raw: Option<&str>,
+) -> Result<Vec<(Observer, String)>, String> {
+    if let Some(raw) = cdb_raw {
+        let sub = raw.replace("@ROOT@", root_str);
+        let val = slip_model::json::parse(sub.as_bytes()).map_err(|e| format!("cdb.json: {e}"))?;
+        let slip_model::json::Value::Array(arr) = val else {
+            return Err("cdb.json root is not an array".to_owned());
+        };
+        let mut out = Vec::with_capacity(arr.len());
+        for (idx, item) in arr.into_iter().enumerate() {
+            let dir = item
+                .get("directory")
+                .and_then(|v| match v {
+                    slip_model::json::Value::Str(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .ok_or("cdb.json entry missing directory")?;
+            let file_s = item
+                .get("file")
+                .and_then(|v| match v {
+                    slip_model::json::Value::Str(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .ok_or("cdb.json entry missing file")?;
+            let argv: Vec<Vec<u8>> =
+                if let Some(slip_model::json::Value::Array(a)) = item.get("arguments") {
+                    a.iter()
+                        .map(|v| match v {
+                            slip_model::json::Value::Str(s) => Ok(s.as_bytes().to_vec()),
+                            _ => Err("cdb.json arguments entry not a string".to_owned()),
+                        })
+                        .collect::<Result<Vec<_>, _>>()?
+                } else if let Some(slip_model::json::Value::Str(cmd)) = item.get("command") {
+                    cmd.split_whitespace().map(|s| s.as_bytes().to_vec()).collect()
+                } else {
+                    return Err("cdb.json entry missing arguments/command".to_owned());
+                };
+            let main_path = if Path::new(file_s).is_absolute() {
+                PathBuf::from(file_s)
+            } else {
+                Path::new(dir).join(file_s)
+            };
+            let main_bytes =
+                fs::read(&main_path).map_err(|e| format!("read {}: {e}", main_path.display()))?;
+            let main_abs = main_path.to_string_lossy().into_owned();
+            let rel =
+                main_abs.strip_prefix(&format!("{root_str}/")).unwrap_or(&main_abs).to_owned();
+            let command = Command { directory: dir.as_bytes().to_vec(), argv, env: Vec::new() };
+            let id = command.observer_id();
+            let obs = Observer {
+                id,
+                command,
+                language: Language::Cxx,
+                main: FileRef {
+                    path: main_abs.into_bytes(),
+                    size: main_bytes.len() as u64,
+                    content: content_digest(&main_bytes),
+                },
+                cost_hint: main_bytes.len() as u64,
+                origins: vec![Origin { configuration: 0, entry: idx as u64 }],
+            };
+            out.push((obs, rel));
+        }
+        return Ok(out);
+    }
+
+    let tus: Vec<String> = if cfg.tus.is_empty() {
+        pre_files
+            .keys()
+            .filter(|k| {
+                Path::new(k).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cpp"))
+                    && !k.starts_with("dep/")
+            })
+            .cloned()
+            .collect()
+    } else {
+        cfg.tus.clone()
+    };
+    let has_dep = pre_files.keys().any(|k| k.starts_with("dep/"));
+    let mut extra: Vec<String> = cfg.args.clone();
+    extra.push(format!("-I{root_str}"));
+    if has_dep {
+        extra.push(format!("-I{root_str}/dep"));
+    }
+    let extra_refs: Vec<&str> = extra.iter().map(String::as_str).collect();
+    let mut out = Vec::with_capacity(tus.len());
+    for tu in tus {
+        let obs = tree.observer(&tu, &cfg.std, &extra_refs);
+        out.push((obs, tu));
+    }
+    Ok(out)
+}
+
+/// A file `<dir>/@@dirlink` whose content is `<target>` makes `<dir>` a
+/// symbolic link to `<target>` under `root`: one header reached by two paths
+/// (re-check l of WP-193, variant v7). Call it after writing `files` there.
+pub fn dirlinks(root: &Path, files: &BTreeMap<String, Vec<u8>>) {
+    for (rel, bytes) in files {
+        if let Some(dir) = rel.strip_suffix("/@@dirlink") {
+            let p = root.join(dir);
+            let _ = fs::remove_dir_all(&p);
+            std::os::unix::fs::symlink(String::from_utf8_lossy(bytes).as_ref(), &p).unwrap();
+        }
+    }
+}

@@ -12,6 +12,7 @@
 pub mod agreement;
 pub mod container;
 pub mod declared;
+pub mod designator;
 mod digest;
 pub mod digests;
 pub mod edits;
@@ -35,6 +36,7 @@ pub mod spellings;
 pub mod token_use;
 pub mod transform;
 pub mod transform_run;
+pub mod unit_ref;
 pub mod verdict;
 pub mod watched;
 pub mod wire;

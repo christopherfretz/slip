@@ -976,7 +976,7 @@ impl Walk<'_> {
     /// The namespace view (`true`: mapped, `false`: unmapped) that entity
     /// `d`'s key-parent chain uses for its enclosing namespaces, with any
     /// probe-abort cause from deciding that view; `None` if the chain
-    /// reaches `Root`, `Builtin`, `CLinkage`, `Local`, or a cycle without
+    /// reaches `Root`, `Builtin`, `Local`, `Bad`, or a cycle without
     /// passing through a namespace-parented entity (`spec/digest.md` §3.4,
     /// WP-209).
     ///
@@ -985,7 +985,10 @@ impl Walk<'_> {
     /// `Scope::Unit` to the enclosing unit entity) until it reaches an
     /// entity whose [`Walk::parent_scope`] is `Scope::Namespace(_)`: that
     /// anchor entity is the one [`Walk::namespace_parent`] queries
-    /// [`Walk::entity_view`] on.
+    /// [`Walk::entity_view`] on. For an entity with C language linkage
+    /// (`Scope::CLinkage`), uses §3.4's C-linkage membership view for
+    /// declaration `d`: mapped iff `d` lies in an owned file and its
+    /// semantic enclosing namespace is not listed whole.
     pub(crate) fn key_namespace_view(&mut self, d: DeclId) -> Option<(bool, Option<Cause>)> {
         let ast = self.ast;
         let mut cur = self.entity(d);
@@ -1021,6 +1024,10 @@ impl Walk<'_> {
                         cause.or_else(|| self.existing_state.probe_causes.get(&cur).copied());
                     return Some((view, cause));
                 }
+                Scope::CLinkage => {
+                    let n = self.enclosing_namespace(d)?;
+                    return Some(self.c_linkage_ns_view(d, n));
+                }
                 Scope::Unit(p) => {
                     let next = self.entity(p);
                     if next == cur {
@@ -1028,7 +1035,7 @@ impl Walk<'_> {
                     }
                     cur = next;
                 }
-                Scope::Builtin | Scope::Local | Scope::CLinkage | Scope::Root | Scope::Bad(_) => {
+                Scope::Builtin | Scope::Local | Scope::Root | Scope::Bad(_) => {
                     return None;
                 }
             }
@@ -1442,10 +1449,10 @@ impl Walk<'_> {
         Ok((Name::UnnamedOrdinal(ordinal), None))
     }
 
-    /// The declaration whose name names unnamed tag `e`, by the first
-    /// three rules of digest §3.3; a name-independent declarator or
-    /// member is skipped.
-    pub(crate) fn unnamed_tag_by(&self, e: DeclId) -> Option<DeclId> {
+    /// The typedef or sibling declarator that names unnamed tag `e` (the first
+    /// two rules of digest §3.3; excludes member/enumerator rule 3 so anonymous
+    /// unions are not designated by their first field).
+    pub(crate) fn unnamed_tag_typedef_or_declarator(&self, e: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         if let Some(td) = ast.decls.typedef_for_anon(e) {
             return Some(td);
@@ -1461,6 +1468,18 @@ impl Walk<'_> {
         {
             return Some(next);
         }
+        None
+    }
+
+    /// The declaration whose name names unnamed tag `e`, by the first
+    /// three rules of digest §3.3; a name-independent declarator or
+    /// member is skipped.
+    pub(crate) fn unnamed_tag_by(&self, e: DeclId) -> Option<DeclId> {
+        if let Some(by) = self.unnamed_tag_typedef_or_declarator(e) {
+            return Some(by);
+        }
+        let ast = self.ast;
+        let named = |d: DeclId| !ast.decls.get(d).name().is_empty();
         let holder = ast.definition(e).unwrap_or(e);
         ast.members(holder).find(|&m| {
             let kind = ast.decls.get(m).kind();
