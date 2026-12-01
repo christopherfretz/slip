@@ -2252,3 +2252,60 @@ int u() { return a::f(1.5) + b::f(2.5); }
         assert_eq!(fa, [ast.first(da), ast.first(da)], "both uses");
     });
 }
+
+/// Review 220e Q4 / N2 (ruling 6's variants): whether two declarations of `f` are one
+/// redeclaration chain. clang 19 `nm` is the proof: one symbol `U f` where they are one
+/// C-linkage function, `_ZN1b1fEd` for the block-scope declaration with no linkage
+/// specification (C++ linkage, a member of `b`, [dcl.link]/7 does not apply).
+fn assert_one_chain(name: &str, src: &str, first: &str, second: &str, same: bool) {
+    let (s, first, second) = (src.to_owned(), first.to_owned(), second.to_owned());
+    with_unit(name, src, move |u| {
+        let ast = u.ast();
+        let da = decl_at(u, at(&s, &first, "f").0);
+        let db = decl_at(u, at(&s, &second, "f").0);
+        assert_ne!(da, db, "two declarations");
+        let chain: Vec<DeclId> = ast.redecls_of(da).collect();
+        assert_eq!(ast.first(da) == ast.first(db), same, "{first} / {second}: chain {chain:?}");
+    });
+}
+
+/// Review 220e Q4: the parameter names differ (`x`, `y`): still one function (clang 19:
+/// `U f`). A block-scope `extern` with no linkage specification is another entity,
+/// `b::f` (clang 19: `_ZN1b1fEd`).
+#[test]
+fn c_linkage_chain_variants() {
+    assert_one_chain(
+        "c-linkage-names",
+        "namespace a { extern \"C\" int f(double x); }\nnamespace b { extern \"C\" int f(double y); }\nint u() { return a::f(1.5) + b::f(2.5); }\n",
+        "namespace a { extern \"C\" int f",
+        "namespace b { extern \"C\" int f",
+        true,
+    );
+    assert_one_chain(
+        "c-linkage-block-cxx",
+        "namespace a { extern \"C\" int f(double); }\nnamespace b { inline int g() { extern int f(double); return f(1.0); } }\nint u() { return a::f(1.5) + b::g(); }\n",
+        "namespace a { extern \"C\" int f",
+        "{ extern int f",
+        false,
+    );
+}
+
+/// Review 220e N2 (Kiln defect, requested through the coordinator): a block-scope
+/// `extern int f(double);` lexically inside `extern "C" {}` has C language linkage
+/// ([dcl.link]/7: a linkage specification applies to the block-scope declaration within
+/// it) and is the function `a::f` declares (clang 19 `nm`: one symbol, `U f`). Kiln does
+/// not join it to that chain today (chain `[78]` against `83` at this pin). Slip is not
+/// hurt: `slip units` keys the block declaration `c_linkage f`, and the wrong image that
+/// moves the block out of `extern "C"` is rejected (`verify_wrong_images`,
+/// `unobserved/c-linkage-block-extern-moved-out`). Live once Kiln lands the fix.
+#[test]
+#[ignore = "Kiln: block-scope extern in linkage-spec not chained (request pending)"]
+fn c_linkage_block_scope_extern_in_a_linkage_specification_is_one_chain() {
+    assert_one_chain(
+        "c-linkage-block",
+        "namespace a { extern \"C\" int f(double); }\nextern \"C\" { namespace b { inline int g() { extern int f(double); return f(1.0); } } }\nint u() { return a::f(1.5) + b::g(); }\n",
+        "namespace a { extern \"C\" int f",
+        "{ extern int f",
+        true,
+    );
+}

@@ -813,6 +813,8 @@ wrong_images! {
     unobserved_v9_block_extern_moved => "unobserved/v9-block-extern-moved";
     unobserved_c_linkage_stayer_moved => "unobserved/c-linkage-stayer-moved";
     unobserved_c_linkage_stayer_moved_dep_declares => "unobserved/c-linkage-stayer-moved-dep-declares";
+    unobserved_c_linkage_block_extern_moved_out => "unobserved/c-linkage-block-extern-moved-out";
+    unobserved_c_linkage_block_extern_moved_out_right => "unobserved/c-linkage-block-extern-moved-out-right";
     unobserved_owner_fn_spec_removed => "unobserved/owner-fn-spec-removed";
     unobserved_owner_member_def_in_acme => "unobserved/owner-member-def-in-acme";
     unobserved_owner_member_removed => "unobserved/owner-member-removed";
