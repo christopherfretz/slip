@@ -452,6 +452,7 @@ mod tests {
                     read_only: ReadOnly::NO_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::None,
                     names: false,
                     rule_use: true,

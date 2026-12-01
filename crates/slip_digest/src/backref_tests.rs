@@ -47,6 +47,7 @@ fn digest_with(src: &str, std: &str, rules: RuleTable) -> (Output, u64) {
                             read_only: crate::ReadOnly::NO_FILE,
                             existing: &[],
                             existing_local: &[],
+                            existing_openings: &[],
                             detail: Detail::All,
                             names: true,
                             rule_use: false,

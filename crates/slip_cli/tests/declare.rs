@@ -351,6 +351,7 @@ fn exemptions_resolve_in_the_pre_image() {
             removed: vec![p.c.id()],
             existing: vec![],
             existing_local: vec![],
+            existing_openings: vec![],
             enumerate: false,
             members: vec![],
             unlisted: vec![],
@@ -857,7 +858,7 @@ fn with_input<R: Send>(source: &str, f: impl FnOnce(&Input<'_>) -> R + Send) -> 
 }
 
 fn records_of(source: &str, rules: &RuleTable) -> Vec<Record> {
-    with_input(source, |i| records(i, rules, slip_digest::ReadOnly::NO_FILE, &[], &[]))
+    with_input(source, |i| records(i, rules, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]))
         .expect("records")
 }
 
@@ -870,6 +871,7 @@ fn digest_of(source: &str, rules: &RuleTable) -> Output {
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
@@ -1152,6 +1154,7 @@ fn records_in_any_order() {
         removed: vec![],
         existing: vec![],
         existing_local: vec![],
+        existing_openings: vec![],
         enumerate: false,
         members: vec![],
         unlisted: vec![],
@@ -1800,6 +1803,7 @@ fn digest_files(
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing,
                 existing_local,
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use,
@@ -1854,7 +1858,7 @@ fn loop_existing_program_wide_local_and_whole_namespace() {
     for main in ["a.cpp", "b.cpp"] {
         let (r, f) = with_files(&pre_files, main, |i| {
             (
-                records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records"),
+                records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]).expect("records"),
                 facts(i, slip_digest::ReadOnly::NO_FILE),
             )
         });
@@ -1936,12 +1940,12 @@ fn existing_anon_union_member_accepted_and_verifies_equal() {
     let empty = RuleTable::empty();
     let (pre_recs, pre_facts) = with_files(&pre_files, "t.cpp", |i| {
         (
-            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records"),
+            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]).expect("records"),
             facts(i, slip_digest::ReadOnly::NO_FILE),
         )
     });
     let post_recs = with_files(&post_files, "t.cpp", |i| {
-        records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records")
+        records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]).expect("records")
     });
 
     // MF1: listing `acme::au` and `acme::bu` alongside the union, object,
@@ -2014,12 +2018,12 @@ fn existing_namespace_with_member_moved_out_verifies_equal() {
         let post_files = [("t.cpp", post_src)];
         let (pre_recs, pre_facts) = with_files(&pre_files, "t.cpp", |i| {
             (
-                records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records"),
+                records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]).expect("records"),
                 facts(i, slip_digest::ReadOnly::NO_FILE),
             )
         });
         let post_recs = with_files(&post_files, "t.cpp", |i| {
-            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records")
+            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]).expect("records")
         });
         for full in [format!("{rules_only}{ex_line}\n"), format!("{ex_line}\n{rules_only}")] {
             let lines = read(&full).unwrap();
@@ -2080,12 +2084,12 @@ fn existing_namespace_with_member_moved_out_verifies_equal() {
                     int u() { return acme::newlib::x() + acme::g() + acme::newlib::sub::h(); }\n";
     let (pre_recs, pre_facts) = with_files(&[("t.cpp", pre_sa4)], "t.cpp", |i| {
         (
-            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records"),
+            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]).expect("records"),
             facts(i, slip_digest::ReadOnly::NO_FILE),
         )
     });
     let post_recs = with_files(&[("t.cpp", post_sa4)], "t.cpp", |i| {
-        records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records")
+        records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]).expect("records")
     });
     for (text, line) in [
         (

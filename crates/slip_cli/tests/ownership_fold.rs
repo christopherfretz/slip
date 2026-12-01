@@ -260,6 +260,7 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
                         slip_digest::ReadOnly::NO_FILE,
                         &[],
                         &[],
+                        &[],
                     )
                 })
                 .expect("walk thread")

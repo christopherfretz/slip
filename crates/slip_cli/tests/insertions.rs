@@ -101,7 +101,7 @@ fn key_of(src: &str, needle: &str) -> Digest {
             inclusions: Some(p.inclusions()),
         };
         let rules = RuleTable::new(vec![]).unwrap();
-        let recs = records(&input, &rules, ReadOnly::NO_FILE, &[], &[]).unwrap();
+        let recs = records(&input, &rules, ReadOnly::NO_FILE, &[], &[], &[]).unwrap();
         recs.iter()
             .find(|r| r.name == needle)
             .unwrap_or_else(|| panic!("unit `{needle}` not found in {recs:?}"))
@@ -130,7 +130,7 @@ fn check_post_spellings(
             subject_path: &|f| paths.get(f.index()).cloned().unwrap_or_default(),
             inclusions: Some(p.inclusions()),
         };
-        check_spellings(p.unit(), &input, rules, ReadOnly::NO_FILE, &[], &[], obligations)
+        check_spellings(p.unit(), &input, rules, ReadOnly::NO_FILE, &[], &[], &[], obligations)
     })
     .expect("post-image parses")
 }

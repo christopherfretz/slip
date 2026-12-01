@@ -1817,6 +1817,7 @@ removed <n>
 kept <n>
 existing <n>           when either `existing` list is not empty (WP-144)
 existing_local <n>     when either `existing` list is not empty (WP-144)
+existing_openings <n>  when `existing_openings` is not empty (WP-223, `enumerate`-only)
 enumerated <whole> <keys> <local> from <lists> lists of <observers> observers, <skipped> without an ok map shard   with `enumerate` (WP-172)
 members <key, 16 hex> <name> <entries>   one per space in a produced space's scope overridden by an explicit `members` line (0 entries when not moved, `unlisted`, or a moved overridden space whose members are all produced or `unlisted`, or empty), sorted by `(name, key)` (WP-172)
 ```

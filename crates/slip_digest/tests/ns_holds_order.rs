@@ -81,6 +81,7 @@ fn digest(dep: &str, body: &str) -> Output {
             read_only: ReadOnly::files(&ro),
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::All,
             names: true,
             rule_use: false,
@@ -195,6 +196,7 @@ fn wp144_mutual_using_declarations_order_independent() {
                 ReadOnly::EVERY_FILE,
                 &[],
                 &[],
+                &[],
             )
             .unwrap();
             let key_of = |name: &str| -> Digest {
@@ -218,6 +220,7 @@ fn wp144_mutual_using_declarations_order_independent() {
                 read_only: ReadOnly::NO_FILE,
                 existing: &existing,
                 existing_local: &existing_local,
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: true,
@@ -243,4 +246,95 @@ fn wp144_mutual_using_declarations_order_independent() {
     assert_eq!(out_ab.existing_use, out_ba.existing_use);
     assert_eq!(out_ab.existing_use.existing, vec![0, 1]);
     assert_eq!(out_ab.existing_use.local, vec![0, 1]);
+}
+
+/// WP-223: `existing_openings` passes `key_agreement`, gives `acme` both
+/// unmapped (`acme`) and mapped (`legacy`) namespace units while keeping moved
+/// `acme::f()` mapped (`legacy::f()`), and is inert when no rule matches `acme`.
+#[test]
+fn wp223_existing_openings_key_agreement_and_inertness() {
+    use slip_model::declared::ExistingOpening;
+
+    let rules = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    }])
+    .unwrap();
+    let inert_rules = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"other_dest".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"other_src".to_vec()),
+    }])
+    .unwrap();
+
+    let src = "namespace acme {}\nnamespace acme { inline int f() { return 1; } }\n";
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &[("main.cpp", src)],
+        main: "main.cpp",
+        include: &[],
+        std: "c++20",
+    };
+    slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        let plain = slip_digest::records::records(
+            &input,
+            &RuleTable::empty(),
+            ReadOnly::EVERY_FILE,
+            &[],
+            &[],
+            &[],
+        )
+        .unwrap();
+        let acme_id = plain.iter().find(|r| r.name == "acme").expect("acme").id;
+        let openings = [ExistingOpening { key: acme_id, file: b"main.cpp".to_vec() }];
+
+        // 1. `key_agreement` (forward vs reverse + counterfactual oracle) passes.
+        slip_digest::records::key_agreement(&input, &rules, ReadOnly::NO_FILE, &[], &[], &openings)
+            .expect("existing_openings passes key_agreement");
+
+        // 2. Under `inert_rules` (matches nothing), digests equal empty table's.
+        let empty_out = slip_digest::digest(
+            &input,
+            &Options {
+                rules: &RuleTable::empty(),
+                read_only: ReadOnly::NO_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+                detail: Detail::All,
+                names: true,
+                rule_use: false,
+                reach_net: false,
+                owned_lists: false,
+            },
+        );
+        let inert_out = slip_digest::digest(
+            &input,
+            &Options {
+                rules: &inert_rules,
+                read_only: ReadOnly::NO_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &openings,
+                detail: Detail::All,
+                names: true,
+                rule_use: false,
+                reach_net: false,
+                owned_lists: false,
+            },
+        );
+        assert_eq!(inert_out.digests, empty_out.digests);
+        assert_eq!(inert_out.names, empty_out.names);
+    })
+    .expect("snippet parses");
 }

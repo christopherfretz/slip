@@ -289,8 +289,9 @@ pub fn verify_caching<S: BuildHasher>(
         let keys = locate::wanted(&v.findings, locate_n);
         let existing = params.declared.existing();
         let existing_local = params.declared.existing_local();
+        let existing_openings = params.declared.existing_openings();
         let take = |input: &slip_digest::Input<'_>| {
-            locate::take(input, rules, files, existing, existing_local, &keys)
+            locate::take(input, rules, files, existing, existing_local, existing_openings, &keys)
         };
         let again = post_again(params, through.as_ref(), observer, job.round, take);
         post.reparsed += 1;
@@ -415,6 +416,7 @@ fn post_walk(
     let kept = params.declared.kept();
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
+    let existing_openings = params.declared.existing_openings();
     // Tree form has no overlay spans, so G-str is inactive there (`O5`).
     let sites_on = Relax::set_sites_enabled();
     let relax_on = relaxed_active_for(&params.declared, sites_on);
@@ -442,6 +444,7 @@ fn post_walk(
                         read_only: ReadOnly::files(&read_only),
                         existing,
                         existing_local,
+                        existing_openings,
                         detail,
                         names: false,
                         rule_use: !rules.is_empty(),
@@ -574,6 +577,7 @@ fn overlay_walk<'o>(
         (params.declared.rules(), params.declared.files(), params.declared.kept());
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
+    let existing_openings = params.declared.existing_openings();
     let limit = params.image.loading_limit();
     let edits = overlay_markable_edits(&params.declared, Some(loaded.overlay()));
     let sites_on = sites_enabled_for_edits(&edits);
@@ -608,6 +612,7 @@ fn overlay_walk<'o>(
                         read_only: ReadOnly::files(&read_only),
                         existing,
                         existing_local,
+                        existing_openings,
                         detail,
                         names: false,
                         rule_use: !rules.is_empty(),
@@ -634,6 +639,7 @@ fn overlay_walk<'o>(
                             ro,
                             existing,
                             existing_local,
+                            existing_openings,
                             &obligations,
                         );
                         Ok((res, indices))
@@ -829,6 +835,7 @@ fn pre_image(
         read_only: ReadOnly::EVERY_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::Groups(g),
         names: false,
         rule_use: false,
@@ -915,7 +922,7 @@ fn pre_image(
                                     &c.findings[..c.findings.len().min(limit)],
                                     locate_n,
                                 );
-                                Some(locate::take(input, &no_rules, None, &[], &[], &keys))
+                                Some(locate::take(input, &no_rules, None, &[], &[], &[], &keys))
                             }
                             _ => None,
                         };

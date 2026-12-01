@@ -45,6 +45,7 @@ fn digested(p: &Parsed<'_>) -> Digested {
                     read_only: slip_digest::ReadOnly::EVERY_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: slip_digest::Detail::All,
                     names: true,
                     rule_use: false,

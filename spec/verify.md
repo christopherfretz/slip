@@ -37,58 +37,68 @@ Declared := rules:          list<Rule>            digest.md §3.4; sorted by (pa
             removed:        list<KeyId>           units that may exist only in the pre-image
             kept:           list<KeyId>           version 2: owned entities that are, on purpose, members of a namespace a rule maps onto (§9.2)
             files:          opt<Ownership>        version 2: the run's files (`spec/edits.md` §2.1); required when `rules` is not empty. Version 3: with `rebuilt`
-            existing:       list<KeyId>           version 4 (WP-144): owned program-wide entities and whole namespaces already in a rule's target (§2.1); strictly ascending
-            existing_local: list<ExistingLocal>   version 4 (WP-144): owned local entities already in a rule's target, by (key, file); strictly ascending
-            tokens:         list<Token>           version 5 (WP-154): post-image dependent name tokens respelled from `was` to `now`; sorted by (file, lo), non-overlapping
+            existing:          list<KeyId>            version 4 (WP-144): owned program-wide entities and whole namespaces already in a rule's target (§2.1); strictly ascending
+            existing_local:    list<ExistingLocal>    version 4 (WP-144): owned local entities already in a rule's target, by (key, file); strictly ascending
+            tokens:            list<Token>            version 5 (WP-154): post-image dependent name tokens respelled from `was` to `now`; sorted by (file, lo), non-overlapping
+            existing_openings: list<ExistingOpening>  version 6 (WP-223): pre-existing empty owned namespace openings already in a rule's target, by (key, file); strictly ascending; enumerate-only, presence-only (§2.1)
 
-ExistingLocal := key: KeyId, file: bytes          canonical absolute subject path, as an `Ownership` entry is
-Token         := file: path                       post-image subject path: canonical, not `/` (`spec/edits.md` §2.1)
-                 lo:   uv                         byte range `[lo, hi)` of the token in that post-image file; `lo < hi`
-                 hi:   uv
-                 was:  bytes                      plain identifier (`spec/edits.md` §4.2): spelling before the edit
-                 now:  bytes                      plain identifier: spelling after the edit; `now.len() == hi - lo`, `was != now`
+ExistingLocal   := key: KeyId, file: bytes        canonical absolute subject path, as an `Ownership` entry is
+ExistingOpening := key: KeyId, file: bytes        canonical absolute subject file path (not `/`)
+Token           := file: path                     post-image subject path: canonical, not `/` (`spec/edits.md` §2.1)
+                   lo:   uv                       byte range `[lo, hi)` of the token in that post-image file; `lo < hi`
+                   hi:   uv
+                   was:  bytes                    plain identifier (`spec/edits.md` §4.2): spelling before the edit
+                   now:  bytes                    plain identifier: spelling after the edit; `now.len() == hi - lo`, `was != now`
 ```
 
 `kept` and `files` are version 2 of the container (WP-110); a version 1
-`DECL` is read as one with `kept`, `existing`, `existing_local` and
-`tokens` empty and `files` absent, and a version 1 `DECL` with a rule is
-refused. `kept`, `existing`, `existing_local` and `tokens` are sorted and
-have no duplicate, like the other lists. `files` is part of the rule
-table's identity (below).
+`DECL` is read as one with `kept`, `existing`, `existing_local`, `tokens`
+and `existing_openings` empty and `files` absent, and a version 1 `DECL`
+with a rule is refused. `kept`, `existing`, `existing_local`, `tokens`
+and `existing_openings` are sorted and have no duplicate, like the other
+lists. `files` is part of the rule table's identity (below).
 
 Each list is sorted and has no duplicate (rules by the bytes of their
 encoded `(parent, kind, name, disc)`, keys by their bytes, `existing_local`
-by `(key, file)`, `tokens` by `(file, lo)` with no shared byte); a key may be in more than one of
-the exemption lists and in `kept`. Every `KeyId` is in the key space
-of the pre-image: for an entity a rule renames, the key it had before. The
-container form is kind `DECL`, versions 1 to 5 (one required section
-`declared`, id 1, holding this record); its JSON rendering follows
-`spec/model.md` §10, with members `rules`, `changed`, `created`,
-`removed`, in version 2 `kept` and `files` (`null`, or `{"owned": [...],
-"readonly": [...]}`, each path in the form of `spec/model.md` §10 for
-bytes), in version 3 `"rebuilt"` inside `files`, in version 4
-`"existing"` and `"existing_local"` (`[{"key": …, "file": …}]`), and in
-version 5 `"tokens"` (`[{"file", "lo", "hi", "was", "now"}, ...]`).
-`files` is encoded as `opt` of the record `owned: list<bytes>, readonly:
-list<bytes>` (plus `rebuilt: list<bytes>` in versions 3 to 5, which may
-be empty in versions 4 and 5). A writer writes version 5 iff `tokens` is
-not empty (WP-154), else version 4 iff `existing` or `existing_local` is
-not empty (WP-144), else version 3 iff `files.rebuilt` is not empty
-(WP-118), else version 2; `dump` and `undump` keep a file's version, so a
-version 1, 2, 3 or 4 file's rendering keeps its version and members.
-`files`, `existing` and `existing_local` are part of the rule table's
-identity. `rules_id` is:
+and `existing_openings` by `(key, file)`, `tokens` by `(file, lo)` with
+no shared byte); a key may be in more than one of the exemption lists and
+in `kept`. Every `KeyId` is in the key space of the pre-image: for an
+entity a rule renames, the key it had before. The container form is kind
+`DECL`, versions 1 to 6 (one required section `declared`, id 1, holding
+this record); its JSON rendering follows `spec/model.md` §10, with
+members `rules`, `changed`, `created`, `removed`, in version 2 `kept` and
+`files` (`null`, or `{"owned": [...], "readonly": [...]}`, each path in
+the form of `spec/model.md` §10 for bytes), in version 3 `"rebuilt"`
+inside `files`, in version 4 `"existing"` and `"existing_local"`
+(`[{"key": …, "file": …}]`), in version 5 `"tokens"` (`[{"file", "lo",
+"hi", "was", "now"}, ...]`), and in version 6 `"existing_openings"`
+(`[{"key": …, "file": …}]`). `files` is encoded as `opt` of the record
+`owned: list<bytes>, readonly: list<bytes>` (plus `rebuilt: list<bytes>`
+in versions 3 to 6, which may be empty in versions 4 to 6). A writer
+writes version 6 iff `existing_openings` is not empty (WP-223), else
+version 5 iff `tokens` is not empty (WP-154), else version 4 iff
+`existing` or `existing_local` is not empty (WP-144), else version 3 iff
+`files.rebuilt` is not empty (WP-118), else version 2; `dump` and
+`undump` keep a file's version, so a version 1, 2, 3, 4 or 5 file's
+rendering keeps its version and members.
+`files`, `existing`, `existing_local` and `existing_openings` are part of
+the rule table's identity. `rules_id` is:
 
 - `H("slip.rules.v1", rules)` when `files` is absent;
 - `H("slip.rules.v2", rules, owned, readonly)` when `files` is present,
-  `rebuilt` is empty and both `existing` lists are empty;
+  `rebuilt` is empty and all three `existing` lists are empty;
 - `H("slip.rules.v3", rules, owned, readonly, rebuilt)` when `rebuilt` is
-  not empty and both `existing` lists are empty;
+  not empty and all three `existing` lists are empty;
 - `H("slip.rules.v4", rules, owned, readonly, rebuilt, existing,
-  existing_local)` when `existing` or `existing_local` is not empty
+  existing_local)` when `existing` or `existing_local` is not empty and
+  `existing_openings` is empty;
+- `H("slip.rules.v5", rules, owned, readonly, rebuilt, existing,
+  existing_local, existing_openings)` when `existing_openings` is not
+  empty
 
 (rules as `list<Rule>`, each list of paths as `list<bytes>`, `existing`
-as `list<digest>`, `existing_local` as `list<ExistingLocal>`). `tokens`
+as `list<digest>`, `existing_local` as `list<ExistingLocal>`,
+`existing_openings` as `list<ExistingOpening>`). `tokens`
 is not part of `rules_id` (it is not a rule); a verify shard names the
 `DECL` container it was made with (`Binding.declared`, §9.1), whose
 content id covers `tokens`. **A container with tokens is bound to one
@@ -96,8 +106,9 @@ post-image**: each token names a byte range of a post-image file, so the
 container cannot be reused across a different post-image (on another image
 a range that does not match a dependent entry's name token is inert, never
 wrong). `tokens` does not require `rules`, `files` or `existing` to be
-present. A `DECL` with no `tokens` has the exact bytes and `rules_id` of
-version 2, 3 or 4; a reader reads versions 1 to 4 as `tokens` empty and
+present. A `DECL` with no `existing_openings` has the exact bytes and
+`rules_id` of version 2, 3, 4 or 5; a reader reads versions 1 to 5 as
+`existing_openings` empty, versions 1 to 4 as `tokens` empty and
 versions 1 to 3 as both `existing` lists empty.
 
 **The reader's checks**, in this order, each with its message; a binary
@@ -154,10 +165,20 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    (`sections.declared.tokens[i]`): `tokens are not strictly ascending`
    by `(file, lo)`, then `two tokens share a byte` (`prev.file == cur.file
    && prev.hi > cur.lo`).
-9. `a version 5 container without a token`, at the `tokens` count
-   (`sections.declared.tokens`); and for a value in memory written before
-   version 5, `a container before version 5 has a token` at
-   `tokens[0]`.
+9. (version 5 alone) `a version 5 container without a token`, at the
+   `tokens` count (`sections.declared.tokens`; version 6 may have `tokens`
+   empty); and for a value in memory written before version 5, `a
+   container before version 5 has a token` at `tokens[0]`.
+10. `existing_openings` (version 6, WP-223): `existing_openings is not
+   strictly ascending` (at the later entry, by `(key, file)`); for each
+   entry, `not a canonical absolute path` (at the entry's `file`,
+   including `/` which is not a file); (version 6 alone) `a version 6
+   container has no existing_openings entry` (at `existing_openings`);
+   for a value in memory written before version 6, `a container before
+   version 6 has an existing_openings entry` (at `existing_openings[0]`);
+   and `existing_openings without a namespace rule` (at
+   `existing_openings`, when non-empty and `rules` has no rule of kind
+   `namespace`).
 
 A value made in memory may hold rules and no files; `validate` refuses
 it (rows 3 to 6), and so does the writer's debug assertion.
@@ -944,8 +965,33 @@ moves a key away from the pre-image's (a finding):
   owned entity keyed under a listed namespace (at any depth) is existing,
   and a listed namespace holds in the unmapped view even when empty, as a
   read-only opening does.
+- **Pre-existing empty owned namespace openings (`Declared.existing_openings`,
+  WP-223).** An empty owned namespace that already existed as a rule's
+  target in file `F` (`namespace acme {}` under `relocate legacy => ::
+  acme`) cannot be listed whole in `Declared.existing` (doing so would
+  set `listed(acme)` and make moved members of `acme` existing, opening
+  Attack B1a). Instead, `enumerate` records `(U(ns), F)` in
+  `Declared.existing_openings` (DECL v6, `rules_id` v5) whenever a
+  `Members` space (excluding `members`-overridden produced spaces) has an
+  owned opening in `F`, holds no wide or local candidate in `F`'s
+  `OwnedList`, and has no descendant space in `F` that already covers it.
+  **Presence-only semantics:** in `ns_table` Pass 1, when a namespace `n`
+  has an owned opening (`in_owned_file`) whose expansion file `F` pairs
+  with `U(n)` in `Declared.existing_openings`, `n` gets `stays = true`
+  and `holds[0] = true` (as an empty read-only opening does, without
+  affecting `owned`). It **never** sets `listed(n)`, **never** makes any
+  non-namespace entity existing, and **never** affects an observer that
+  does not open `n` in `F` (so a third observer with no pre-image `acme`
+  still emits only `legacy`, never `added acme`). If the probe `U(n)`
+  aborts, its cause feeds `stays_cause` and `holds0_cause` (failing
+  closed, WP-144 MF1). **Enumerate-only:** `Declared.existing_openings`
+  is populated exclusively from Kiln's map shards through `enumerate`;
+  `slip declare` rejects hand-written `existing_opening` /
+  `existing_openings` lines.
 - **A namespace's own view.** A namespace **stays** if it is listed,
-  holds an existing member, or holds a nested namespace that stays. An
+  has a matching pre-existing owned opening in
+  `Declared.existing_openings`, holds an existing member, or holds a
+  nested namespace that stays. An
   owned namespace that stays takes the unmapped (dependency) view as its
   own unit (so untouched `using namespace acme;` and `namespace A = acme;`
   verify even when no dependency opens `acme`, and a namespace whose
@@ -1369,6 +1415,7 @@ pub fn records(
     read_only: ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
 ) -> Result<Vec<Record>, String>;
 /// By unit KeyId under the empty table: the units of dependency entities
 /// under `read_only`, and of friend declarations in a templated class that
@@ -1387,7 +1434,8 @@ pub fn read(text: &str) -> Result<Vec<(u64, Line)>, LineError>;            // li
 pub struct Needs { pub post: bool, pub post_mapped: bool }                 // which post-image parses the table asks for
 pub fn needs(lines: &[(u64, Line)]) -> Needs;
 pub struct Resolved { pub rules: RuleTable, pub changed: Vec<Digest>, pub removed: Vec<Digest>,
-                      pub existing: Vec<Digest>, pub existing_local: Vec<ExistingLocal>, pub unwritten: Vec<u64> }
+                      pub existing: Vec<Digest>, pub existing_local: Vec<ExistingLocal>,
+                      pub existing_openings: Vec<ExistingOpening>, pub unwritten: Vec<u64> }
 pub fn resolve(lines: &[(u64, Line)], pre: &[Record], post: &[Record]) -> Result<Resolved, LineError>;   // no facts
 /// `facts`: the pre-images' (`slip_digest::records::facts`, merged), for
 /// `DependencyEntity` and the rules of undefined friends.
