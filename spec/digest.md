@@ -278,7 +278,7 @@ member).
 
 Kiln's account of what in the AST exists only because the translation unit
 used it (Kiln `62afe3289`), and where each goes. At the pinned
-`76435783a` (WP-218; `fba458ceb` from PR #61, `fd3b10ed0` from WP-191,
+`49015a109` (WP-218; `76435783a` before its merge round 2, `fba458ceb` from PR #61, `fd3b10ed0` from WP-191,
 `040bc36bf` from WP-173, `60fb5ab9d` from WP-163,
 `4a83f6e3c` from WP-066) it still holds: what Kiln added since (the
 definition-context operator sets, the names of an overloaded member access,
@@ -2914,7 +2914,9 @@ retires interims closed at the pin while keeping `scheme = 3`:
 
 The Kiln pin move `fba458ceb` → `76435783a` (WP-218; the Kiln 1.4.0
 release candidate, Kiln PRs #995–#1016, PCH `FORMAT_VERSION` 212, BMI
-`IMAGE_VERSION` 116) updates schema tables, retires the workarounds the pin
+`IMAGE_VERSION` 116; then, in WP-218 merge round 2, `49015a109`, Kiln
+`release/1.4` RC#3, which adds PRs #1017–#1019, #1025 and #1026 and PCH
+213; the `v1.4.0` tag differs from it in docs only) updates schema tables, retires the workarounds the pin
 closes and keeps `scheme = 3`
 (`docs/wp/WP-218.md`; ledger `docs/requests/kiln-workarounds.md`):
 - **Schema (Kiln WP-3784):** `TypeView::BitInt.width_expr` and

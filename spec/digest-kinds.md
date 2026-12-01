@@ -7,7 +7,8 @@ payload, side record and cold map it says whether the fact enters the
 digest and how. `digest.md` defines everything the tables plug into (units,
 keys, streams, references); section numbers written "digest §N" are
 sections of that file. The Kiln revision described is the one the `kiln`
-submodule pins (`76435783a`, the Kiln 1.4.0 release candidate, since
+submodule pins (`49015a109`, Kiln `release/1.4` RC#3, since WP-218 merge
+round 2, and `76435783a`, the Kiln 1.4.0 release candidate, since
 WP-218, `docs/wp/WP-218.md`; before it `fba458ceb`, PR #61; `fd3b10ed0`,
 WP-191, `spec/landed/digest-kinds/WP-191.md`; `040bc36bf`, WP-173; `60fb5ab9d`, WP-163; `4a83f6e3c`, WP-066; first written against `4bfd999da`); the facts were first collected in
 `research/kiln-ast-inventory.md` of the context repository and then checked
