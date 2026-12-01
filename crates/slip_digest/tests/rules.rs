@@ -8376,8 +8376,9 @@ fn wp180_rule2_ro_pop_after_owned_stack_shift_refused() {
 
 /// Design 180r §0.5: "owned file" and "influenced" are not one side. An
 /// influenced/influenced pair (`r01`, and variant V1 `r01b` with nothing
-/// between) and an owned bracket around a non-owned directive (`r04b`, and
-/// variant V11 `o1` with a clean `#define`) are unfaithful; a read-only
+/// between), an owned/influenced pair either way round (V15 `o3`, V16 `o4`)
+/// and an owned bracket around a non-owned directive (`r04b`, and variant
+/// V11 `o1` with a clean `#define`) are unfaithful; a read-only
 /// bracket chosen by an owned macro (`r04a`) too. An owned bracket of owned
 /// directives only, alone (`o2`, variant V12) or nested in a clean pair
 /// (`r03`), is not refused (mutants M2, M3).
@@ -8397,7 +8398,7 @@ fn wp180r_rule2_influenced_pair_and_mixed_bracket_refused() {
         format!("#define M 1\n{p}#define M 0\n#if OWN_X\n{p}#endif\n#if OWN_Y\n{q}#endif\n#if M\n");
     let hooks = "#define OWN_X 1\n#define OWN_Y 1\n";
     let r = r180_case("r01b", &r01b, &[("own/hooks.h", hooks)], main, &[]);
-    assert!(r.refused, "r01b (M2)");
+    assert!(r.refused, "r01b");
     // r04a. clang: here 0, dep (-DOWN_X=1) 1.
     let r04a = format!(
         "#define M 1\n#ifdef OWNED_HDR\n{p}#endif\n#if OWN_X\n#undef M\n#define M 0\n#endif\n\
@@ -8417,6 +8418,23 @@ fn wp180r_rule2_influenced_pair_and_mixed_bracket_refused() {
         "#define M 1\n#include \"../own/push.h\"\n#define M 0\n#include \"../own/pop.h\"\n#if !M\n";
     let r = r180_case("o1", o1, &[("own/push.h", &p), ("own/pop.h", &q)], None, &[]);
     assert!(r.refused, "o1");
+    // o3 (V15): an owned push popped by an influenced pop, inside a clean
+    // push. clang: here 0, dep (-DOWN_Y=1) 1.
+    let o3 = format!(
+        "#define M 1\n{p}#define M 2\n#include \"../own/push.h\"\n#if OWN_Y\n{q}#endif\n#if M == 1\n"
+    );
+    let extra = [("own/hooks.h", "#define OWN_Y 1\n"), ("own/push.h", &p)];
+    let r = r180_case("o3", &o3, &extra, main, &[]);
+    assert!(r.refused, "o3 (M2)");
+    // o4 (V16): an influenced push popped by an owned pop, inside a clean
+    // push. clang: here 0, dep (-DOWN_Y=1) 1.
+    let o4 = format!(
+        "#define M 1\n{p}#define M 2\n#if OWN_Y\n{p}#endif\n#define M 3\n#include \"../own/pop.h\"\n\
+         #if M != 2\n"
+    );
+    let extra = [("own/hooks.h", "#define OWN_Y 1\n"), ("own/pop.h", &q)];
+    let r = r180_case("o4", &o4, &extra, main, &[]);
+    assert!(r.refused, "o4");
     // o2 (V12). clang: here 0, dep 0 (same).
     let bracket = format!("{p}#undef M\n#define M 0\n{q}");
     let o2 = "#define M 1\n#include \"../own/bracket.h\"\n#if !M\n";
