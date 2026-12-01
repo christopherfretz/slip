@@ -9,8 +9,8 @@ The full gate has eight steps (`lint`, `fmt`, `clippy`, `test`, `kiln`, `transfo
 | Job | Command | Matrix | Notes |
 |---|---|---|---|
 | `quick` | `ci --step lint --step fmt --step clippy` | 1 | Kiln-free lints, formatting, and default-member clippy |
-| `test` | `ci --step test --shard <i>/3` | 3 shards | 84 default-member test binaries partitioned by duration; doc tests on shard 1 only |
-| `kiln` | `ci --step kiln --shard <i>/4` | 4 shards | 91 Kiln-linking test binaries (`slip_kiln::test::ranges` split 4 ways, `slip_script::test::subject_calls` split 2 ways); `KILN_CRATES` clippy and doc tests on shard 1 only |
+| `test` | `ci --step test --shard <i>/3` | 3 shards | 88 default-member test binaries partitioned by duration; doc tests on shard 1 only |
+| `kiln` | `ci --step kiln --shard <i>/4` | 4 shards | 97 Kiln-linking test binaries (`slip_kiln::test::ranges` split 4 ways, `slip_script::test::subject_calls` split 2 ways); `KILN_CRATES` clippy and doc tests on shard 1 only |
 | `transform` | `ci --step transform` | 1 | Transform fixture suite and oracles |
 | `clang-lint` | `ci --step clang-lint` | 1 | Clang-19 pre/post syntax lint over `migrate` fixtures |
 | `release` | `ci --step release` | 1 | `cargo check --workspace --release --all-targets` |
@@ -178,10 +178,10 @@ Run [46371143909](https://github.com/christopherfretz/slip/actions/runs/46371143
 
 ### What the proof runs show, and what they do not
 
-The new workflow cannot run on its own pull request into `main` (its judge is built from `main`, which lacks it), so it was proven on throwaway branches: `zz/213-proof-base` (this branch with two lines changed: `pull_request` also on `zz/213-proof-base`, and `gate-files` judged against it) and `zz/213-proof-head` (one doc-only commit on top). That run covers the pull-request path end to end: the judge built from the base, `gate-files` against the base branch, every shard, and the aggregation in `gate`. Still unproven until `main`'s first push run:
+The new workflow cannot run on its own pull request into `main` (its judge is built from `main`, which lacks it), so it was proven on throwaway branches: `zz/213-proof-base` (this branch with two lines changed: `pull_request` also on `zz/213-proof-base`, and `gate-files` judged against it) and `zz/213-proof-head` (one doc-only commit on top). Run [46646850497](https://github.com/christopherfretz/slip/actions/runs/46646850497) (2026-12-01, fix round 4, head `f75482418` on `a0c6272c9`, green on its first attempt, no cache) covers the pull-request path end to end: the judge built from the base (`f61b6d13f`), `gate-files` against the base branch ("head contains base: yes"), every shard, and the aggregation in `gate`. Its test names equal a local `--list` of the same commit: `test` 88 binaries and 1,772 names (1,770 passed, 2 ignored), `kiln` 97 binaries and 3,135 names (3,101 passed, 34 ignored); `transform` 111 passed, 1 skipped, 203 xfail and `clang-lint` 203 passed, as locally. Wall times: `gate-files` 53 s, `quick` 101 s, `release` 104 s, `clang-lint` 78 s, `transform` 318 s, `test` 204/150/172 s, `kiln` 926/771/619/863 s, `gate` 4 s. The push before it (run 46646716437) was cancelled by it, so `cancel-in-progress` works for pull requests. The run before that (46641439402, head `b62ba4cbb`) was green only on a rerun of `kiln (2/4)`: `slip_digest::depth_dag`'s `mf1_typedef_dag_asymmetric` has a 10 s wall-clock guard and took 11.4 s on the runner. Still unproven until `main`'s first push run:
 
 - the push-to-`main` path, with `gate-files` passing a head already on `main`;
 - the cache: it is saved only from `main`, so no run so far restored one;
-- `cancel-in-progress`: no proof run was superseded, and the exception for `main` has not run;
+- `cancel-in-progress`'s exception for `main` (a run on `main` is never cancelled);
 - `workflow_dispatch`;
 - the exact `main`-targeted workflow text (the proof base differs from it in those two lines).
