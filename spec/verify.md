@@ -3700,11 +3700,17 @@ empty message.
   lookup finds it only there ([namespace.qual]); its key has no namespace
   (`c_linkage`), so a run does not show where its declarations lie, in
   either direction:
-  - a C-linkage entity the plan **keeps** (a `stayer` or `kept` line):
-    refused, never accepted. Its cover is its own key, which §9.2 finds
-    `unfit`, so the run is `not_verified` (`kept unfit <key16> <name>`),
-    the image right or wrong (re-check d V1; `unobserved_c_linkage_stayer_*`,
-    the hook test `planner_c_linkage_stayer_is_rejected`);
+  - a C-linkage entity the plan **keeps**, never accepted, in one of two
+    ways by the line that names it:
+    - a **`kept`** line: refused by `slip declare` (status 1, `Refused`:
+      "its key holds no namespace (C language linkage)", §2.3), so no
+      container is written and nothing is verified
+      (`unobserved_v19_c_linkage_kept`);
+    - a **`stayer`** line: taken by `slip declare`, which covers it with
+      its own key; §9.2 finds that key `unfit`, so the run is
+      `not_verified` (`kept unfit <key16> <name>`), the image right or
+      wrong (re-check d V1; `unobserved_c_linkage_stayer_*`, the hook test
+      `planner_c_linkage_stayer_is_rejected`);
   - a C-linkage entity the plan **moves** and the image leaves behind in
     the old namespace (or moves and the image declares elsewhere): not
     shown. §9.2 does not count a C-linkage entity in `direct`, so the
