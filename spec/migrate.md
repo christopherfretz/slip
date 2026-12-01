@@ -147,7 +147,8 @@ before the field has no `unit`; a policy naming such an entry still fails
 #### Kind 2 — `defined` (`FACT_KIND_DEFINED`)
 
 Records functions and variables with external linkage under `from` (excluding
-builtins and template patterns) declared in owned (non-read-only) files (S2).
+builtins and template patterns), and explicitly instantiated classes (below),
+declared in owned (non-read-only) files (S2).
 The pattern of a namespace-scope function template or variable template (not a
 member's, not a hidden friend's) is recorded, keyed by its template: a template
 declared only (`template <class T> int tf(T *);`, `template <class T> extern int
@@ -166,6 +167,30 @@ WP-217 fix round 2). A function defaulted on its first declaration is not
 user-provided and is emitted with every use, so it counts as defined whatever
 governs it. Where Kiln's record does not answer (a function instantiated from a
 pattern with no template link), the extract refuses (`kiln/explicit-inst`).
+A class's own symbols (its vtable group: vtable, VTT, construction vtables and
+typeinfo) are recorded through the class (WP-217-I, ledger row 43): a class
+template specialisation or a member class of one whose own explicit instantiation
+kind (Kiln's `Ast::spec_info`, `Ast::member_spec_info`, on its first declaration)
+is a definition (`template struct TM<int>;`) has its key in `defined`; one whose
+own kind is a declaration (`extern template struct TM<int>;`) is a
+`DeclaredOnlyMember` of its primary template's unit (or enclosing class's unit)
+with `is_virtual` set, so that unit stays unless some observer records the class
+`defined`. Whether the class is dynamic is not read, so a class with no vtable is
+over-pinned; Kiln's emission query (`vtable_emission`, Kiln WP-3867) replaces the
+predicate. A class under an explicit instantiation declaration that has no key,
+or whose unit has none, fails the extract (`unit_unknown: class_key`); one under a
+definition with no key records nothing (a missing `defined` record can only hold
+more). A function with external linkage
+under `from`, declared in an owned file with `gnu_inline` on any declaration,
+fails the extract (`unit_unknown: kiln/emission: gnu_inline: <name>`): its
+definition is not emitted here. Open (ledger row 43): a pure function counts as
+defined even when its body is in a library the plan does not rebuild (WA-3), and
+an implicit instantiation's definition counts as providing the symbol to every
+observer, though observers are not one link unit (W-5).
+Open (ledger row 44, G-1): no record ties a unit to the symbols whose mangled
+names mention it, so a unit named in the signature of a function or static data
+member defined in no plan translation unit (`int g(legacy::X);` with `g`'s body in
+a library) moves, inside `from` or outside it, and the post-image does not link.
 Class members, implicit/explicit
 instantiations of class, function and variable templates, and declared-only
 hidden friends (`FriendKind::Undeclared` on every redeclaration, with a class
@@ -179,9 +204,9 @@ DefinedFact        := defined:               list<digest>              strictly 
                       declared_only:         list<digest>              strictly ascending; disjoint from `defined`
                       declared_only_members: list<DeclaredOnlyMember>  strictly ascending by `member`; disjoint from `defined` and `declared_only`
 
-DeclaredOnlyMember := member:     digest                               pre-image KeyId of the class member (`member != unit`)
+DeclaredOnlyMember := member:     digest                               pre-image KeyId of the class member, or of an explicitly instantiated class (`member != unit`)
                       unit:       digest                               pre-image KeyId of its enclosing namespace-scope class unit
-                      is_virtual: bool                                 1 iff virtual (written or overriding)
+                      is_virtual: bool                                 1 iff virtual (written or overriding), or a class (its vtable group)
 ```
 
 At least one of `defined`, `declared_only` or `declared_only_members` must be non-empty.
@@ -260,6 +285,23 @@ no file (`unit_unknown: … is declared at block scope, and {cause}, so its tie 
 the unit whose text writes the declaration cannot be recorded …`); none is a
 silent skip.
 
+**Using-declarations of functions (interim, WP-221 fix round 1, ledger row 45).** A using-declaration under `from` at namespace scope that brings a function or
+function template into namespace `N` holds, at each of its spans, the unit of
+every class and enumeration whose innermost enclosing namespace has `N`'s inline
+root (a closure type's: the declaration owning its lambda), as a friend-first
+entity is held at its class's spans; a keyless using-declaration holds them as
+a keyless unit holds its partners, and a keyless class or enumeration holds the
+using-declaration. Argument-dependent lookup on such a class finds the function
+through the using-declaration from `N`: under `stay legacy::F`, `using
+detail::operator|;` beside `enum F` stays with `F` or the fold refuses and
+pins. It reads only Kiln's using-declaration targets (their kinds) and
+declaration contexts, no associated or overload set, so it is coarse: one
+staying class pins the using-declaration and every class recorded with it,
+whatever keeps it (S2 included: with no policy, a class with a member declared
+only stays, so every class of its namespace that such a using-declaration
+reaches stays too). A using-declaration of a type or a variable holds nothing. It is removed by the
+design that reads Kiln's `AdlSet::namespaces()` for it.
+
 **Elaborated-type-specifier first declarations (WP-175 fix round 9, MF-I2).** A
 class first declared by an elaborated-type-specifier inside another declaration
 (`struct C { struct F *p; };`, `int use(struct F *);`, `Box<struct F>`, a base
@@ -283,7 +325,20 @@ declaration reaches the class through the friend; fix round 9, SF-I1). The
 extract then checks each opening's member spans: two that overlap without being
 equal fail it closed (`unit_unknown: overlapping_members: in {file} (namespace
 {path}), the member spans … overlap without being equal …`), since no wrap may
-land inside another declaration:
+land inside another declaration. Before that check, the units that share one
+macro invocation's text are one text (WP-221): a member span with an end
+written by a macro holds the file range of the outermost invocation holding
+that end (Kiln's expansion span), so the spans of declarations an invocation
+writes overlap (`LLVM_DECLARE_ENUM_AS_BITMASK(E, L);` writes two explicit
+specialisations, the second ending at the `;` after the invocation). Every span
+that holds one invocation's text, linked transitively, is recorded at the union
+of the group's spans, with every unit, barrier and keyless row of the group;
+an overlap no invocation explains still fails closed. A declaration written
+inside another declaration (a member of a class, a local of a function: its
+Kiln lexical context is that declaration) is never a member of an opening; one
+reached for an opening that does not hold the enclosing declaration fails the
+extract closed (`unit_unknown: member_outside_its_declaration: …`; Kiln request
+KM1, ledger row 46):
 
 ```
 MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (open_offset, namespace_path, in_included_root)
