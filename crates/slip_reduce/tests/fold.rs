@@ -4194,7 +4194,14 @@ fn k2_each_instance_of_a_blob_must_account_for_the_block() {
     let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
     // The second records an opening elsewhere (a nested one) but not this one.
-    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), inst(&[], &[29])]);
+    // (Both record the nested one, whose block row the blob holds: a complete
+    // role row with no block row is a malformed blob, re-check l finding 4.)
+    let nested = opening_at(&["legacy", "v2"], 29, 43, 75, &[], false);
+    let a = x_reading_blob(
+        &mut store,
+        vec![root_x(k), nested],
+        vec![inst(&[], &[0, 29]), inst(&[], &[29])],
+    );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
     let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     assert_eq!(root_refusals(&out).len(), 1);
@@ -4473,9 +4480,14 @@ fn k3_a_reading_with_another_path_at_the_offset_is_unaccounted() {
     let k = d(1);
     let mut store = BTreeMap::new();
     let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![root_role()])]);
+    // The includer's reading writes a view (no members) for its complete row.
+    let view = NamespaceOpening {
+        in_included_root: true,
+        ..opening_at(&["other", "legacy"], 0, 18, 110, &[], false)
+    };
     let b = x_reading_blob(
         &mut store,
-        Vec::new(),
+        vec![view],
         vec![inst_roles(vec![role(&["other", "legacy"], 0, (0, 1), Some((0, 1)))])],
     );
     let files = blank_x(110);
@@ -4489,7 +4501,7 @@ fn k3_a_reading_with_another_path_at_the_offset_is_unaccounted() {
         out.notes
     );
     // The same path in both: accounted.
-    let b = x_reading_blob(&mut store, Vec::new(), vec![inst_roles(vec![root_role()])]);
+    let b = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![root_role()])]);
     let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
         .unwrap();
     assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
@@ -4542,10 +4554,29 @@ fn k3_role_lists_must_be_equal() {
     let mut nested0 = nested.clone();
     nested0[0].1.component = (0, 2);
     let plain = vec![root_role()];
+    // The block row each list's writer writes (re-check l finding 4: a complete
+    // role row has one): `namespace legacy::a {` keeps its innermost component.
+    let inner = NamespaceOpening {
+        namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
+        name: Some((8, 9)),
+        ..root_x(k)
+    };
     let files = blank_x(110);
+    let blob = |store: &mut BTreeMap<Digest, Vec<u8>>, l: &Vec<TRole>| {
+        let ops = if l.iter().any(|(p, _)| p.len() == 2) {
+            if l.iter().any(|(_, r)| r.component == (0, 1)) {
+                vec![root_x(k), inner.clone()]
+            } else {
+                vec![inner.clone()]
+            }
+        } else {
+            vec![root_x(k)]
+        };
+        x_reading_blob(store, ops, vec![inst_roles(l.clone())])
+    };
     for (la, lb) in [(nested0.clone(), plain.clone()), (plain.clone(), nested0.clone())] {
-        let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(la)]);
-        let b = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(lb)]);
+        let a = blob(&mut store, &la);
+        let b = blob(&mut store, &lb);
         let out =
             fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
                 .unwrap();
@@ -4561,25 +4592,25 @@ fn k3_role_lists_must_be_equal() {
     let mut superset = plain.clone();
     superset.push(role(&["legacy", "a"], 0, (1, 2), Some((8, 9))));
     for (la, lb) in [(plain.clone(), superset.clone()), (superset, plain.clone())] {
-        let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(la)]);
-        let b = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(lb)]);
+        let a = blob(&mut store, &la);
+        let b = blob(&mut store, &lb);
         let out =
             fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
                 .unwrap();
         assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
     }
     // Same count, another component index at the offset.
-    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(plain.clone())]);
+    let a = blob(&mut store, &plain);
     let mut other = plain.clone();
     other[0].1.component = (0, 2);
-    let b = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(other)]);
+    let b = blob(&mut store, &other);
     let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
         .unwrap();
     assert_eq!(root_refusals(&out).len(), 1, "{:?}", out.notes);
     assert!(refusal_notes(&out).iter().any(|n| n.contains("(component)")), "{:?}", out.notes);
     // Equal nested lists in both: accounted.
-    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(nested0.clone())]);
-    let b = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(nested0)]);
+    let a = blob(&mut store, &nested0);
+    let b = blob(&mut store, &nested0);
     let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule(), no_owned()))
         .unwrap();
     assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
@@ -4708,6 +4739,104 @@ fn k3_a_members_opening_without_its_role_row_is_a_bad_blob() {
     let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).unwrap();
     assert_eq!(root_refusals(&out).len(), 1, "{:?}", out.notes);
     assert_eq!(counter(&out, "m4.fold.opaque_reading"), 1);
+}
+
+/// The reverse direction (WP-193 closing round, re-check l finding 4; the
+/// class: a cross-check that compares in one direction only). A complete role
+/// row wrote its block row, so the blob's kind 3 row has an opening with its
+/// offset, name and path, or, for an outer component of a nested-name
+/// definition, an opening at its offset whose path extends its own. A complete
+/// row with none is a malformed blob, with or without a kind 3 row. Kills
+/// mutant R2 at the fold (a whole-macro-nested row written complete) and "the
+/// reverse check matches the offset only".
+#[test]
+fn k3_a_complete_role_row_without_its_opening_is_a_bad_blob() {
+    let k = d(1);
+    let files = blank_x(110);
+    let named = NamespaceOpening { name: Some((10, 16)), ..root_x(k) };
+    let (rp, rr) = role(&["legacy"], 0, (0, 1), Some((10, 16)));
+    let own = (rp.clone(), rr.clone());
+    let nested = role(&["legacy", "yaml"], 0, (0, 1), Some((20, 24)));
+    let outer = (rp.clone(), OpeningRole { component: (0, 2), ..rr.clone() });
+    let inner_declined = (
+        vec![b"legacy".to_vec(), b"a".to_vec()],
+        OpeningRole {
+            component: (1, 2),
+            name: Some((18, 19)),
+            complete: Some(RoleGap::NameElsewhere),
+            ..rr.clone()
+        },
+    );
+    let run = |openings: Vec<NamespaceOpening>, roles: Vec<TRole>| {
+        let mut store = BTreeMap::new();
+        let reading = build_reading(&[], vec![inst_roles(roles)]);
+        let mut rows = Vec::new();
+        if !openings.is_empty() {
+            rows.push(MembersFact { openings, outside: Vec::new() }.into_row());
+        }
+        rows.push(reading.into_row());
+        let a = put_raw(&mut store, &FactBlob::new(b"/src/x.h".to_vec(), rows));
+        let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned())).map(|_| ())
+    };
+    let bad = |what: &str, r: Result<(), FoldError>| {
+        assert!(
+            matches!(&r, Err(FoldError::BadBlob { detail, .. })
+                if detail.contains("has no opening in the members row")),
+            "{what}: {r:?}"
+        );
+    };
+    // A blob with no kind 3 row and a complete role row (mutant R2's blob when
+    // the nested row is the only one of its file).
+    bad("no members row", run(Vec::new(), vec![nested.clone()]));
+    // The root's row and its opening, plus a complete nested row at the same
+    // offset with no opening of its own (R2 on `m-both`).
+    bad("nested at the offset", run(vec![named.clone()], vec![own.clone(), nested.clone()]));
+    // Another name, another path, another offset: each with the root's own row.
+    let other_name = role(&["legacy"], 0, (0, 1), Some((11, 17)));
+    bad("another name", run(vec![named.clone()], vec![own.clone(), other_name]));
+    let other_path = role(&["other"], 0, (0, 1), Some((10, 16)));
+    bad("another path", run(vec![named.clone()], vec![own.clone(), other_path]));
+    let other_offset = role(&["legacy"], 29, (0, 1), Some((39, 45)));
+    bad("another offset", run(vec![named.clone()], vec![own.clone(), other_offset]));
+    // An outer component whose inner component declined and that has no opening
+    // of its own (its path is not extended by any opening at the offset).
+    bad("outer alone", run(Vec::new(), vec![outer.clone(), inner_declined.clone()]));
+    // An outer component, its inner one declined, and at its offset only an
+    // opening (with its own complete row) whose path does not extend the outer
+    // row's: not accounted for (variant V6: any opening at the offset).
+    let a_name = Some((18, 19));
+    let other_a = NamespaceOpening {
+        name: a_name,
+        ..opening_at(&["other", "a"], 0, 18, 110, &[(51, 71, k)], false)
+    };
+    let other_a_row = role(&["other", "a"], 0, (1, 2), a_name);
+    bad(
+        "outer with an unrelated opening",
+        run(vec![other_a], vec![outer.clone(), inner_declined.clone(), other_a_row]),
+    );
+    // A row that is not an outer component is accounted for by its own opening
+    // only, not by one that extends its path (variant V7).
+    let legacy_a = NamespaceOpening {
+        name: a_name,
+        ..opening_at(&["legacy", "a"], 0, 18, 110, &[(51, 71, k)], false)
+    };
+    let legacy_a_row = role(&["legacy", "a"], 0, (0, 1), a_name);
+    bad(
+        "a single row and an extending opening",
+        run(vec![legacy_a], vec![own.clone(), legacy_a_row]),
+    );
+    // Well formed: an incomplete row needs no opening; an outer component is
+    // accounted for by its own opening when the inner one declined.
+    let declined = (
+        nested.0.clone(),
+        OpeningRole { complete: Some(RoleGap::WholeMacroNested), ..nested.1.clone() },
+    );
+    assert!(run(vec![named.clone()], vec![own.clone(), declined]).is_ok());
+    assert!(
+        run(Vec::new(), vec![(rp, OpeningRole { complete: Some(RoleGap::Bounds), ..rr })]).is_ok()
+    );
+    assert!(run(vec![named], vec![outer, inner_declined]).is_ok());
 }
 
 /// Completeness holds for every observer, not the first (review K finding 3,

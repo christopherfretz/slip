@@ -13,8 +13,9 @@ use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
     BlockDisposition, BlockRefusalKind, DefinedFact, FACT_KIND_DEFINED, FACT_KIND_MEMBERS,
-    FACT_KIND_OWNERSHIP, FACT_KIND_USED_DECLARED_ONLY, FactBlob, LocalResident, MembersFact,
-    MigrateRule, OwnershipFact, Policy, StayReason, UsedDeclaredOnlyFact, local_unit_key,
+    FACT_KIND_OWNERSHIP, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, LocalResident,
+    MembersFact, MigrateRule, OwnershipFact, Policy, ReadingFact, RoleGap, StayReason,
+    UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
@@ -4597,4 +4598,52 @@ fn fold_fr3_wa2_mfb_sfa_multi_observer_shapes() {
             }
         }
     }
+}
+
+/// WP-193 closing round, re-check l finding 4 (mutant R2): one owned macro
+/// writes the root and the nested `yaml` opening at one offset (`m-both`). The
+/// members writer declines the nested opening (`whole_macro_nested`: its units
+/// are members of the root), so its role row is incomplete and the root's is
+/// complete, and the fold refuses the root block `include_split` (the
+/// incomplete row) and `macro_body` (its name is a macro's token), both pinning
+/// the specialisation. A complete nested row with no block row would be a
+/// malformed blob (`BadBlob`, the cross-check's reverse direction).
+#[test]
+fn fold_k3_a_whole_macro_nested_opening_writes_an_incomplete_role_row() {
+    let m = "#pragma once\n#define BOTH(T) namespace legacy { namespace yaml { template <> struct Tr<T> {}; } }\nnamespace legacy { namespace yaml { template <class T> struct Tr; } }\n";
+    let fx = Fixture::build(
+        "fold_k3_m_both",
+        &[("m.h", m), ("a.cpp", "#include \"m.h\"\nBOTH(int)\n")],
+        &[("a.cpp", &[])],
+    );
+    let a = fx.path("a.cpp");
+    let (blob, _) = fx.extracted[0].blobs.values().find(|(b, _)| b.file == a).unwrap();
+    let row = blob.rows.iter().find(|r| r.kind == FACT_KIND_READING).unwrap();
+    let rf = ReadingFact::from_bytes(&row.payload).unwrap();
+    let at_invocation: Vec<(Vec<Vec<u8>>, Option<RoleGap>)> = rf
+        .instances
+        .iter()
+        .flat_map(|i| i.roles.iter())
+        .map(|r| (rf.path_of(r).to_vec(), r.complete))
+        .collect();
+    let path = |p: &[&str]| p.iter().map(|c| c.as_bytes().to_vec()).collect::<Vec<_>>();
+    assert_eq!(
+        at_invocation,
+        vec![
+            (path(&["legacy"]), None),
+            (path(&["legacy", "yaml"]), Some(RoleGap::WholeMacroNested))
+        ]
+    );
+    let out = fx.fold_default();
+    let fp = out.file_parts.get(&a).unwrap();
+    let spec = fx.key_named("legacy::yaml::Tr<int>");
+    let r: Vec<_> = fp.blocks[0].refusals.iter().map(|r| (r.kind, r.pins.clone())).collect();
+    assert_eq!(
+        r,
+        vec![
+            (BlockRefusalKind::IncludeSplit, vec![spec]),
+            (BlockRefusalKind::MacroBody, vec![spec])
+        ],
+        "{fp:?}"
+    );
 }

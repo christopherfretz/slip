@@ -815,6 +815,24 @@ fn fold_from_summary(
             reading_blob_file.insert(blob_idx, blob.file.clone());
         }
         let mut blob_reading = blob_reading;
+        // WP-193 close (re-check l finding 4): the cross-check runs both ways. A
+        // complete role row with no block row in this blob is malformed too, so a
+        // blob with no kind 3 row may hold no complete role row.
+        let role_with_no_block = blob_reading.as_ref().and_then(|rf| {
+            if blob.rows.iter().any(|r| r.kind == FACT_KIND_MEMBERS) {
+                return None;
+            }
+            first_complete_role(rf, &[]).map(|r| r.open)
+        });
+        if let Some(open) = role_with_no_block {
+            return Err(FoldError::BadBlob {
+                blob: blob_id,
+                detail: format!(
+                    "reading row: the complete role row at {open} has no opening in the \
+                     members row"
+                ),
+            });
+        }
 
         for row in &blob.rows {
             match row.kind {
@@ -939,6 +957,18 @@ fn fold_from_summary(
                                 "members row: the opening at {} has no complete role row in \
                                  the reading row",
                                 op.open_offset
+                            ),
+                        });
+                    }
+                    if let Some(rf) = &blob_reading
+                        && let Some(r) = first_complete_role(rf, &fact.openings)
+                    {
+                        return Err(FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!(
+                                "reading row: the complete role row at {} has no opening in \
+                                 the members row",
+                                r.open
                             ),
                         });
                     }
@@ -2202,6 +2232,30 @@ fn has_role_row(rf: &ReadingFact, op: &NamespaceOpening) -> bool {
                     && rf.path_of(r) == op.namespace_path.as_slice()
             })
         })
+}
+
+/// The first complete role row of `rf` that no opening of `openings` accounts
+/// for (WP-193 close, re-check l finding 4: the reverse of [`has_role_row`]). A
+/// complete row wrote its block row, so an opening has its `open`, `name` and
+/// path; an outer component of a nested-name definition (`index + 1 < count`)
+/// may instead be accounted for by an inner component's opening at its offset,
+/// whose path extends its own (the members writer keeps the innermost). Opaque
+/// instances hold no rows.
+fn first_complete_role<'a>(
+    rf: &'a ReadingFact,
+    openings: &[NamespaceOpening],
+) -> Option<&'a OpeningRole> {
+    rf.instances.iter().flat_map(|i| i.roles.iter()).filter(|r| r.complete.is_none()).find(|r| {
+        let path = rf.path_of(r);
+        let outer = r.component.0 + 1 < r.component.1;
+        !openings.iter().any(|op| {
+            op.open_offset == r.open
+                && ((op.name == r.name && op.namespace_path.as_slice() == path)
+                    || (outer
+                        && op.namespace_path.len() > path.len()
+                        && op.namespace_path.starts_with(path)))
+        })
+    })
 }
 
 #[allow(clippy::too_many_lines, reason = "one index, three directive kinds, the SF-I2 unit map")]

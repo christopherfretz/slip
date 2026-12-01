@@ -5837,3 +5837,22 @@ fn k2_a_has_embed_probe_of_an_owned_header_refuses_until_kiln_names_its_file() {
     let refused = ["refuse(include_split) b.h:1:1 pin legacy::g()"];
     assert_refused_then_kept("l5-has-embed-only", &lp, &refused, &files, None);
 }
+
+/// Re-check l finding 4 (`m-both`): one owned macro writes the root and the
+/// nested `yaml` opening at one offset. The nested opening's role row is
+/// incomplete (`whole_macro_nested`), so the block refuses `include_split`, and
+/// its unspelled root refuses `macro_body`; both are asserted (finding 5 notes
+/// the double refusal: the pins are the same). With the pin the run keeps every
+/// file. Kills mutant R2 (the nested row written complete): the blob is then
+/// malformed, a complete role row with no block row (`BadBlob`).
+#[test]
+fn k3_one_macro_writing_the_root_and_a_nested_opening_refuses_both() {
+    let m = "#pragma once\n#define BOTH(T) namespace legacy { namespace yaml { template <> struct Tr<T> {}; } }\nnamespace legacy { namespace yaml { template <class T> struct Tr; } }\n";
+    let files = [("m.h", m), ("a.cpp", "#include \"m.h\"\nBOTH(int)\n")];
+    let lp = pin_loop("m-both", &rule(), "", &files, None);
+    let refused = [
+        "refuse(include_split) a.cpp:2:1 pin legacy::yaml::Tr<int>",
+        "refuse(macro_body) a.cpp:2:1 pin legacy::yaml::Tr<int>",
+    ];
+    assert_refused_then_kept("m-both", &lp, &refused, &files, None);
+}
