@@ -1,0 +1,64 @@
+== p1 errors=0
+p1_anon_fn DeclId(19) first=DeclId(19) C key=13eb CLinkage Identifier([112, 49, 95, 97, 110, 111, 110, 95, 102, 110])
+p1_inl_fn DeclId(23) first=DeclId(23) C key=f9fa CLinkage Identifier([112, 49, 95, 105, 110, 108, 95, 102, 110])
+p1_anon_in_ns DeclId(28) first=DeclId(28) C key=12f4 CLinkage Identifier([112, 49, 95, 97, 110, 111, 110, 95, 105, 110, 95, 110, 115])
+p1_use DeclId(29) first=DeclId(29) Cxx key=5ca5 Root Identifier([112, 49, 95, 117, 115, 101])
+== p2 errors=0
+p2_cv DeclId(18) first=DeclId(18) C key=8033 CLinkage Identifier([112, 50, 95, 99, 118])
+p2_cv DeclId(21) first=DeclId(18) C key=8033 CLinkage Identifier([112, 50, 95, 99, 118])
+p2_cv DeclId(23) first=DeclId(18) C key=8033 CLinkage Identifier([112, 50, 95, 99, 118])
+p2_cf DeclId(27) first=DeclId(27) C key=a442 CLinkage Identifier([112, 50, 95, 99, 102])
+p2_cf DeclId(31) first=DeclId(27) C key=a442 CLinkage Identifier([112, 50, 95, 99, 102])
+p2_use DeclId(32) first=DeclId(32) Cxx key=6788 Root Identifier([112, 50, 95, 117, 115, 101])
+== p3 errors=0
+p3_cpp_in_c DeclId(19) first=DeclId(19) Cxx key=3e0d Root Identifier([112, 51, 95, 99, 112, 112, 95, 105, 110, 95, 99])
+p3_cppvar DeclId(20) first=DeclId(20) Cxx key=dfb9 Root Identifier([112, 51, 95, 99, 112, 112, 118, 97, 114])
+p3_c_fn DeclId(22) first=DeclId(22) C key=499a CLinkage Identifier([112, 51, 95, 99, 95, 102, 110])
+p3_cpp_ns DeclId(26) first=DeclId(26) Cxx key=c4b0 Unit(Digest(896a3114aee9f83c740ed641ebe29a12acf97058c36ae76402686caa074b9099)) Identifier([112, 51, 95, 99, 112, 112, 95, 110, 115])
+p3_c_ns DeclId(28) first=DeclId(28) C key=641f CLinkage Identifier([112, 51, 95, 99, 95, 110, 115])
+p3_host DeclId(30) first=DeclId(30) Cxx key=0380 Root Identifier([112, 51, 95, 104, 111, 115, 116])
+p3_blk_cpp DeclId(31) first=DeclId(31) Cxx key=fc3b Root Identifier([112, 51, 95, 98, 108, 107, 95, 99, 112, 112])
+p3_blk_cpp DeclId(32) first=DeclId(31) Cxx key=fc3b Root Identifier([112, 51, 95, 98, 108, 107, 95, 99, 112, 112])
+p3_use DeclId(33) first=DeclId(33) Cxx key=ee4d Root Identifier([112, 51, 95, 117, 115, 101])
+== p4 errors=0
+p4_fr DeclId(19) first=DeclId(19) C key=11c2 CLinkage Identifier([112, 52, 95, 102, 114])
+p4_frdef DeclId(22) first=DeclId(22) C key=cc33 CLinkage Identifier([112, 52, 95, 102, 114, 100, 101, 102])
+p4_fr DeclId(25) first=DeclId(19) C key=11c2 CLinkage Identifier([112, 52, 95, 102, 114])
+p4_use DeclId(26) first=DeclId(26) Cxx key=d4ef Root Identifier([112, 52, 95, 117, 115, 101])
+== p5 errors=0
+CAUSE Some("p5_lv2") Collision
+p5_host DeclId(17) first=DeclId(17) C key=f6f6 CLinkage Identifier([112, 53, 95, 104, 111, 115, 116])
+p5_lv DeclId(21) first=DeclId(21) C key=d2cc CLinkage Identifier([112, 53, 95, 108, 118])
+p5_host2 DeclId(26) first=DeclId(26) C key=7689 CLinkage Identifier([112, 53, 95, 104, 111, 115, 116, 50])
+p5_lv2 DeclId(30) first=DeclId(30) C key=5314 CLinkage Identifier([112, 53, 95, 108, 118, 50])
+p5_lv DeclId(34) first=DeclId(21) C key=d2cc CLinkage Identifier([112, 53, 95, 108, 118])
+p5_lv2 DeclId(36) first=DeclId(36) C key=5314 CLinkage Identifier([112, 53, 95, 108, 118, 50])
+p5_use DeclId(37) first=DeclId(37) Cxx key=02c4 Root Identifier([112, 53, 95, 117, 115, 101])
+== p6 errors=0
+p6_tf DeclId(19) first=DeclId(19) C key=8c92 Root Identifier([112, 54, 95, 116, 102])
+== p7 errors=0
+p7_use DeclId(28) first=DeclId(28) Cxx key=32eb Root Identifier([112, 55, 95, 117, 115, 101])
+== p9 errors=0
+CAUSE Some("p9_anonblk") Collision
+p9_x DeclId(19) first=DeclId(19) C key=b03c CLinkage Identifier([112, 57, 95, 120])
+p9_f DeclId(21) first=DeclId(21) C key=110b CLinkage Identifier([112, 57, 95, 102])
+p9_x DeclId(23) first=DeclId(19) C key=b03c CLinkage Identifier([112, 57, 95, 120])
+p9_f DeclId(26) first=DeclId(21) C key=110b CLinkage Identifier([112, 57, 95, 102])
+p9_anonblk DeclId(32) first=DeclId(32) C key=c125 CLinkage Identifier([112, 57, 95, 97, 110, 111, 110, 98, 108, 107])
+p9_anonblk DeclId(34) first=DeclId(34) C key=c125 CLinkage Identifier([112, 57, 95, 97, 110, 111, 110, 98, 108, 107])
+p9_use DeclId(35) first=DeclId(35) Cxx key=aa5d Root Identifier([112, 57, 95, 117, 115, 101])
+== k1 errors=1
+CAUSE Some("A::f()") Error
+CAUSE Some("k1_use()") Error
+f DeclId(18) first=DeclId(18) Cxx key=301a Unit(Digest(aa58cdd94d933c6997b51e4e603a08156f687f9cd163a7a5dc1a9f0cc091084a)) Identifier([102])
+f DeclId(20) first=DeclId(18) Cxx key=301a Unit(Digest(aa58cdd94d933c6997b51e4e603a08156f687f9cd163a7a5dc1a9f0cc091084a)) Identifier([102])
+== k2 errors=0
+CAUSE Some("b::cf(int)") Collision
+cf DeclId(20) first=DeclId(20) C key=7c32 CLinkage Identifier([99, 102])
+cf DeclId(25) first=DeclId(25) C key=7c32 CLinkage Identifier([99, 102])
+== k3 errors=0
+CAUSE Some("cv") Collision
+cv DeclId(20) first=DeclId(20) C key=59bf CLinkage Identifier([99, 118])
+cv DeclId(23) first=DeclId(23) C key=59bf CLinkage Identifier([99, 118])
+== p8 c11 PARSE-ERR unknown std `c11`; one of c++17, c++20, c++23, c++26
+== p8 c17 PARSE-ERR unknown std `c17`; one of c++17, c++20, c++23, c++26
