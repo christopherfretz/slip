@@ -20,7 +20,7 @@
 use slip_digest::trace::{Trace, trace};
 use slip_digest::{Detail, Input, Options, ReadOnly, ReadOnlyFiles};
 use slip_model::Digest;
-use slip_model::declared::ExistingLocal;
+use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::digests::GroupClass;
 use slip_model::keys::RuleTable;
 use slip_model::transform::Ownership;
@@ -128,12 +128,18 @@ impl Side {
 /// duplicates). Detail `all`: the unit lists say which units a wanted
 /// key has, in which class of group, and which are indeterminate; the
 /// `tu` digest does not depend on detail.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "mirrors verify walk inputs plus keys"
+)]
 pub fn take(
     input: &Input<'_>,
     rules: &RuleTable,
     files: Option<&Ownership>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
     keys: &[Digest],
 ) -> Side {
     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
@@ -142,6 +148,7 @@ pub fn take(
         read_only: ReadOnly::files(&read_only),
         existing,
         existing_local,
+        existing_openings,
         detail: Detail::All,
         names: true,
         rule_use: false,

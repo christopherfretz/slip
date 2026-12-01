@@ -679,7 +679,8 @@ fn wp172_item7_deep_chain_climbing_and_sorted_outputs() {
             | ReviewLine::Local { key, name, .. }
             | ReviewLine::Unlisted { key, name }
             | ReviewLine::Given { key, name, .. }
-            | ReviewLine::Members { key, name, .. } => (name.as_str(), *key),
+            | ReviewLine::Members { key, name, .. }
+            | ReviewLine::Opening { key, name, .. } => (name.as_str(), *key),
         })
         .collect();
     assert!(
@@ -1814,4 +1815,115 @@ fn wp172_round4_n2_moved_overridden_zero_entries() {
     );
     assert!(res.existing.is_empty() && res.existing_local.is_empty(), "{res:?}");
     assert_eq!(members_lines(&res), [("acme::empty_sub".to_owned(), 0)]);
+    assert!(
+        res.existing_openings.is_empty(),
+        "produced_members override must not emit existing_openings: {:?}",
+        res.existing_openings
+    );
+}
+
+/// WP-223: `existing_openings` records `(ns_key, file)` ONLY for empty
+/// `State::Members` spaces with `opened: true` (excluding `produced_members`
+/// overrides and spaces covered by a staying member or child in the same file).
+#[test]
+fn wp223_existing_openings_selection_rules() {
+    use slip_model::declared::ExistingOpening;
+
+    let acme = ns(Parent::Root, "acme");
+    let acme_v2 = ns(Parent::Unit(acme.id()), "v2");
+    let acme_newlib = ns(Parent::Unit(acme.id()), "newlib");
+    let legacy = ns(Parent::Root, "legacy");
+    let rules =
+        RuleTable::new(vec![relocate_ns(Parent::Root, "legacy", Parent::Root, "acme")]).unwrap();
+
+    // 1. Multi-observer: a.cpp has empty `acme {}`, b.cpp has `acme::d()`,
+    //    c.cpp has only `legacy::h()`, d.cpp has `acme { namespace newlib {} }`.
+    let k_d = Digest([0x11; 32]);
+    let k_f = Digest([0x12; 32]);
+    let k_g = Digest([0x13; 32]);
+    let k_h = Digest([0x14; 32]);
+    let list_a = make_list(
+        "/src/a.cpp",
+        vec![
+            Space { space: acme.clone(), opened: true, wide: vec![], local: vec![] },
+            Space {
+                space: legacy.clone(),
+                opened: true,
+                wide: vec![entry(k_f, 2, 1, "legacy::f()")],
+                local: vec![],
+            },
+        ],
+    );
+    let list_b = make_list(
+        "/src/b.cpp",
+        vec![
+            Space {
+                space: acme.clone(),
+                opened: true,
+                wide: vec![entry(k_d, 1, 1, "acme::d()")],
+                local: vec![],
+            },
+            Space {
+                space: legacy.clone(),
+                opened: true,
+                wide: vec![entry(k_g, 2, 1, "legacy::g()")],
+                local: vec![],
+            },
+        ],
+    );
+    let list_c = make_list(
+        "/src/c.cpp",
+        vec![Space {
+            space: legacy.clone(),
+            opened: true,
+            wide: vec![entry(k_h, 1, 1, "legacy::h()")],
+            local: vec![],
+        }],
+    );
+    let list_d = make_list(
+        "/src/d.cpp",
+        vec![
+            Space { space: acme.clone(), opened: true, wide: vec![], local: vec![] },
+            Space { space: acme_newlib.clone(), opened: true, wide: vec![], local: vec![] },
+        ],
+    );
+
+    let res = run_enum(&[list_a, list_b, list_c, list_d], &rules, &Amend::default());
+    assert!(res.existing.contains(&k_d), "b.cpp's acme::d() in existing");
+    assert!(res.existing.contains(&acme_newlib.id()), "d.cpp's acme::newlib listed whole");
+    assert_eq!(
+        res.existing_openings,
+        vec![ExistingOpening { key: acme.id(), file: b"/src/a.cpp".to_vec() }],
+        "only empty a.cpp emits an existing_opening; b.cpp (wide) and d.cpp (whole child) are covered"
+    );
+    assert!(res.review.contains(&ReviewLine::Opening {
+        key: acme.id(),
+        name: "acme".to_owned(),
+        file: b"/src/a.cpp".to_vec(),
+    }));
+
+    // 2. Empty nested target: `relocate legacy => acme :: v2` where `acme::v2 {}` is empty.
+    let nested_rules =
+        RuleTable::new(vec![relocate_ns(Parent::Root, "legacy", Parent::Unit(acme.id()), "v2")])
+            .unwrap();
+    let list_nested = make_list(
+        "/src/nested.cpp",
+        vec![
+            Space { space: acme.clone(), opened: true, wide: vec![], local: vec![] },
+            Space { space: acme_v2.clone(), opened: true, wide: vec![], local: vec![] },
+            Space {
+                space: legacy,
+                opened: true,
+                wide: vec![entry(k_f, 3, 1, "legacy::f()")],
+                local: vec![],
+            },
+        ],
+    );
+    let res_nested = run_enum(&[list_nested], &nested_rules, &Amend::default());
+    assert!(res_nested.existing.is_empty() && res_nested.existing_local.is_empty());
+    assert_eq!(
+        res_nested.existing_openings,
+        vec![ExistingOpening { key: acme_v2.id(), file: b"/src/nested.cpp".to_vec() }],
+        "only empty target acme::v2 emits an existing_opening; Plain parent acme does not"
+    );
 }

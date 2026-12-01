@@ -1,13 +1,15 @@
 //! The declared changes of a run (`spec/verify.md` §2): the rule table,
 //! the three exemption lists, `kept`, the run's read-only files,
-//! `existing` / `existing_local` (WP-144) and respelled dependent tokens
-//! (WP-154). Work packages WP-022, WP-110, WP-118, WP-144 and WP-154.
+//! `existing` / `existing_local` (WP-144), respelled dependent tokens
+//! (WP-154) and pre-existing owned namespace openings `existing_openings`
+//! (WP-223). Work packages WP-022, WP-110, WP-118, WP-144, WP-154 and WP-223.
 //!
 //! Plain data. Its container, kind `DECL`, version 2, 3 when the run's
 //! files have a `rebuilt` entry (WP-118), 4 when either `existing` list is
-//! not empty (WP-144), or 5 when `tokens` is not empty (WP-154; versions 1
-//! to 5 are read), one required section `declared` (id 1), and its JSON
-//! rendering are implemented in `formats`.
+//! not empty (WP-144), 5 when `tokens` is not empty (WP-154), or 6 when
+//! `existing_openings` is not empty (WP-223; versions 1 to 6 are read), one
+//! required section `declared` (id 1), and its JSON rendering are
+//! implemented in `formats`.
 
 use std::fmt;
 
@@ -27,9 +29,15 @@ pub const RULES_V2_TAG: &str = "slip.rules.v2";
 pub const RULES_V3_TAG: &str = "slip.rules.v3";
 
 /// The tag of `rules_id` when `existing` or `existing_local` is not empty
-/// (`spec/verify.md` §2, WP-144): `H("slip.rules.v4", rules, owned,
-/// readonly, rebuilt, existing, existing_local)`.
+/// and `existing_openings` is empty (`spec/verify.md` §2, WP-144):
+/// `H("slip.rules.v4", rules, owned, readonly, rebuilt, existing,
+/// existing_local)`.
 pub const RULES_V4_TAG: &str = "slip.rules.v4";
+
+/// The tag of `rules_id` when `existing_openings` is not empty
+/// (`spec/verify.md` §2, WP-223): `H("slip.rules.v5", rules, owned,
+/// readonly, rebuilt, existing, existing_local, existing_openings)`.
+pub const RULES_V5_TAG: &str = "slip.rules.v5";
 
 /// One entry of [`Declared::existing_local`] (`spec/verify.md` §2, WP-144):
 /// a local entity that was already in the target namespace before the edit,
@@ -37,6 +45,18 @@ pub const RULES_V4_TAG: &str = "slip.rules.v4";
 /// file a declaration of it lies in.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ExistingLocal {
+    pub key: Digest,
+    pub file: Vec<u8>,
+}
+
+/// One entry of [`Declared::existing_openings`] (`spec/verify.md` §2, WP-223):
+/// an owned namespace opening that already existed in `file` before the edit,
+/// identified by the namespace's pre-image key (`U(ns)`) and the canonical
+/// absolute subject path of that file. Presence-only: sets `stays`/`holds[0]`
+/// for the namespace when an owned opening of it lies in `file`, never sets
+/// `listed` and never makes any entity existing. Enumerate-only.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ExistingOpening {
     pub key: Digest,
     pub file: Vec<u8>,
 }
@@ -65,9 +85,9 @@ pub struct Token {
 
 /// Declared changes (`spec/verify.md` §2). Every list is strictly
 /// ascending: rules by the bytes of their `(parent, kind, name, disc)`,
-/// keys by their bytes, `existing_local` by `(key, file)`, tokens by
-/// `(file, lo)` with no shared byte. A key may be in more than one
-/// exemption list.
+/// keys by their bytes, `existing_local` and `existing_openings` by
+/// `(key, file)`, tokens by `(file, lo)` with no shared byte. A key may
+/// be in more than one exemption list.
 ///
 /// A value may hold rules and no `files` (what [`Declared::new`] makes):
 /// [`Declared::validate`] refuses it, and no container holds one
@@ -83,6 +103,7 @@ pub struct Declared {
     existing: Vec<Digest>,
     existing_local: Vec<ExistingLocal>,
     tokens: Vec<Token>,
+    existing_openings: Vec<ExistingOpening>,
 }
 
 /// Lists that cannot be declared changes.
@@ -117,6 +138,13 @@ pub(crate) fn first_not_ascending(list: &[Digest]) -> Option<usize> {
 /// The index of the first element of `list` not above the one before it,
 /// by `(key, file)`.
 pub(crate) fn first_local_not_ascending(list: &[ExistingLocal]) -> Option<usize> {
+    (1..list.len())
+        .find(|&i| (&list[i - 1].key, &list[i - 1].file) >= (&list[i].key, &list[i].file))
+}
+
+/// The index of the first element of `list` not above the one before it,
+/// by `(key, file)`.
+pub(crate) fn first_opening_not_ascending(list: &[ExistingOpening]) -> Option<usize> {
     (1..list.len())
         .find(|&i| (&list[i - 1].key, &list[i - 1].file) >= (&list[i].key, &list[i].file))
 }
@@ -164,6 +192,7 @@ impl Declared {
             existing: Vec::new(),
             existing_local: Vec::new(),
             tokens: Vec::new(),
+            existing_openings: Vec::new(),
         })
     }
 
@@ -210,6 +239,20 @@ impl Declared {
         Declared { tokens, ..self }
     }
 
+    /// The same, with `existing_openings` (`spec/verify.md` §2, WP-223):
+    /// strictly ascending by `(key, file)`, or `NotAscending`. Whether
+    /// `file` is a canonical absolute file path and a namespace rule is
+    /// present is [`Declared::validate`]'s.
+    pub fn with_existing_openings(
+        self,
+        existing_openings: Vec<ExistingOpening>,
+    ) -> Result<Declared, DeclaredError> {
+        if let Some(index) = first_opening_not_ascending(&existing_openings) {
+            return Err(DeclaredError::NotAscending { list: "existing_openings", index });
+        }
+        Ok(Declared { existing_openings, ..self })
+    }
+
     /// A value whose lists the caller has checked.
     pub(crate) fn from_checked(
         rules: RuleTable,
@@ -218,13 +261,25 @@ impl Declared {
         existing: Vec<Digest>,
         existing_local: Vec<ExistingLocal>,
         tokens: Vec<Token>,
+        existing_openings: Vec<ExistingOpening>,
     ) -> Declared {
-        Declared { rules, changed, created, removed, kept, files, existing, existing_local, tokens }
+        Declared {
+            rules,
+            changed,
+            created,
+            removed,
+            kept,
+            files,
+            existing,
+            existing_local,
+            tokens,
+            existing_openings,
+        }
     }
 
     /// The rule table. The run's `rules_id` is [`Declared::rules_id`],
     /// which is this table's `id()` only when `files` is absent and
-    /// `existing` / `existing_local` are empty.
+    /// `existing` / `existing_local` / `existing_openings` are empty.
     pub fn rules(&self) -> &RuleTable {
         &self.rules
     }
@@ -233,13 +288,17 @@ impl Declared {
     /// rules)` without `files` (and no existing entry), `H("slip.rules.v2",
     /// rules, files)` with them and empty `rebuilt` and existing lists,
     /// `H("slip.rules.v3", rules, owned, readonly, rebuilt)` when `rebuilt`
-    /// is not empty and existing lists are empty (WP-118 R5.5), and
+    /// is not empty and existing lists are empty (WP-118 R5.5),
     /// `H("slip.rules.v4", rules, owned, readonly, rebuilt, existing,
     /// existing_local)` when `existing` or `existing_local` is not empty
-    /// (WP-144).
+    /// and `existing_openings` is empty (WP-144), and
+    /// `H("slip.rules.v5", rules, owned, readonly, rebuilt, existing,
+    /// existing_local, existing_openings)` when `existing_openings` is not
+    /// empty (WP-223).
     pub fn rules_id(&self) -> Digest {
+        let v5 = !self.existing_openings.is_empty();
         let v4 = !self.existing.is_empty() || !self.existing_local.is_empty();
-        if v4 {
+        if v5 || v4 {
             let mut e = Encoder::new();
             e.count(self.rules.rules().len());
             for rule in self.rules.rules() {
@@ -263,6 +322,13 @@ impl Declared {
             e.count(self.existing_local.len());
             for entry in &self.existing_local {
                 e.digest(&entry.key).bytes(&entry.file);
+            }
+            if v5 {
+                e.count(self.existing_openings.len());
+                for entry in &self.existing_openings {
+                    e.digest(&entry.key).bytes(&entry.file);
+                }
+                return tagged_digest(RULES_V5_TAG, e.as_bytes());
             }
             return tagged_digest(RULES_V4_TAG, e.as_bytes());
         }
@@ -335,5 +401,11 @@ impl Declared {
     /// (`spec/verify.md` §2, WP-154 §5.1). Not part of [`Self::rules_id`].
     pub fn tokens(&self) -> &[Token] {
         &self.tokens
+    }
+
+    /// Pre-existing owned namespace openings (`spec/verify.md` §2, WP-223):
+    /// `(ns_key, file)` entries enumerated from map shards. Presence-only.
+    pub fn existing_openings(&self) -> &[ExistingOpening] {
+        &self.existing_openings
     }
 }
