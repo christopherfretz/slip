@@ -175,3 +175,13 @@ Run [46371143909](https://github.com/christopherfretz/slip/actions/runs/46371143
 `[durations]` in `xtask/ci-shards.toml` now holds that run's per-binary times (Actions is about 1.2 to 2.5 times slower per binary than this host), so the balance is computed for the runners it is used on.
 
 **The floor of `kiln`.** `kiln (4/4)` was not unbalanced by the table: one test, `slip_kiln::test::ranges::s5_4_test4_property_over_digest_pair_tests_shard_01`, takes 281 s alone on this host (the binary's other 51 tests take about 25 s together) and about 300 s on Actions. The split gives every `ranges` slice the same estimate, so the slice holding that test (`ranges [2/4]`, 338 s) is about three times its estimate. Its shard's test phase cannot be shorter than that test, whatever the shard count: a fifth `kiln` shard would not shorten the longest job, and is not added. The longest job is therefore cold build (390–470 s) plus about 340 s, about 13 minutes, over the 10-minute target; with a cache restored from `main`, the build part shrinks. Shortening it below that needs the test itself split (a product change, outside this package). The coordinator adds the next run's per-job times here.
+
+### What the proof runs show, and what they do not
+
+The new workflow cannot run on its own pull request into `main` (its judge is built from `main`, which lacks it), so it was proven on throwaway branches: `zz/213-proof-base` (this branch with two lines changed: `pull_request` also on `zz/213-proof-base`, and `gate-files` judged against it) and `zz/213-proof-head` (one doc-only commit on top). That run covers the pull-request path end to end: the judge built from the base, `gate-files` against the base branch, every shard, and the aggregation in `gate`. Still unproven until `main`'s first push run:
+
+- the push-to-`main` path, with `gate-files` passing a head already on `main`;
+- the cache: it is saved only from `main`, so no run so far restored one;
+- `cancel-in-progress`: no proof run was superseded, and the exception for `main` has not run;
+- `workflow_dispatch`;
+- the exact `main`-targeted workflow text (the proof base differs from it in those two lines).
