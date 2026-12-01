@@ -5637,6 +5637,7 @@ fn wp223_list_ids(st: &Store, plan_id: &Digest, obs: &slip_model::Observer) -> V
 #[allow(clippy::too_many_lines, reason = "one fixture, ten tamper cases with their exit codes")]
 fn wp223_tampered_section_43_inert_or_err() {
     use slip_model::declared::ExistingOpening;
+    type Tamper = Box<dyn Fn(&Store, &Digest, &Plan)>;
 
     let fx = Fixture::new("wp223-fr2-mf2");
     fx.write(
@@ -5701,7 +5702,6 @@ fn wp223_tampered_section_43_inert_or_err() {
             });
         }
     };
-    type Tamper = Box<dyn Fn(&Store, &Digest, &Plan)>;
     let cases: Vec<(&str, i32, Tamper)> = vec![
         (
             "wrong-digest",
