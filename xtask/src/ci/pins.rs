@@ -9,9 +9,10 @@
 //! - the test runner, resolved once here and passed explicitly to every
 //!   test binary the gate runs; cargo, resolved to an absolute path that
 //!   every later call runs; and the files of cargo, of rustc (as `rustc
-//!   -vV` finds it) and of the runner's program (path and identity: a
-//!   build script that puts a program of the same name earlier on `PATH`,
-//!   or rewrites one, is seen; fix round 3, N-C1);
+//!   -vV` finds it), of the runner's program and of the gate's own
+//!   executable (path and identity: a build script that puts a program of
+//!   the same name earlier on `PATH`, or rewrites one, is seen; fix round
+//!   3, N-C1; fix round 4, SF-D1);
 //! - `xtask/ci-shards.toml`, read once here;
 //! - every file cargo and rustup read their settings from: `.cargo/config`
 //!   and `.cargo/config.toml`, `rust-toolchain` and `rust-toolchain.toml`
@@ -63,9 +64,13 @@ pub struct Pins {
     /// absolute path (a bare name on `PATH`).
     pub cargo: OsString,
     /// The programs the gate runs, by what names them: cargo, rustc (as
-    /// `rustc -vV` finds it) and the runner's program, each with its
-    /// resolved path and the file's identity there.
+    /// `rustc -vV` finds it), the runner's program and the gate's own
+    /// executable, each with its resolved path and the file's identity
+    /// there.
     programs: Vec<Program>,
+    /// The toolchain's sysroot ([`sysroot`]), resolved once: its programs
+    /// are among [`Self::programs`].
+    sysroot: Option<PathBuf>,
     /// `xtask/ci-shards.toml`, read when the run is sharded (else empty).
     pub shards: ShardConfig,
     configs: Contents,
@@ -88,8 +93,8 @@ pub struct Pins {
 /// runs though no settings file changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Program {
-    /// `cargo`, `rustc` or `the runner`.
-    role: &'static str,
+    /// `cargo`, `rustc`, `the runner`, …
+    role: String,
     /// Where it resolved (`None`: nowhere) and that file's identity.
     at: Option<(OsString, FileId)>,
 }
@@ -135,37 +140,83 @@ fn programs(
     cargo: &OsStr,
     env: &StepEnv,
     runner: Option<&[OsString]>,
+    sysroot: Option<&Path>,
 ) -> Vec<Program> {
-    let lookup = |name: &str| {
-        env.runner_env.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
-    };
-    let rustc = lookup("RUSTC").filter(|v| !v.is_empty()).unwrap_or_else(|| "rustc".into());
     let process_path = std::env::var_os("PATH");
     let at = |found: Option<OsString>| found.and_then(|p| file_id(Path::new(&p)).map(|id| (p, id)));
+    let program =
+        |role: &str, found: Option<OsString>| Program { role: role.to_owned(), at: at(found) };
     let mut out = vec![
-        Program {
-            role: "cargo",
-            at: at(test_runner::resolve_executable(cargo, root, process_path.as_deref())),
-        },
-        Program {
-            role: "rustc",
-            at: at(test_runner::resolve_executable(&rustc, root, lookup("PATH").as_deref())),
-        },
+        program("cargo", test_runner::resolve_executable(cargo, root, process_path.as_deref())),
+        program("rustc", resolve_rustc(root, env)),
     ];
     if let Some(first) = runner.and_then(|r| r.first()) {
-        out.push(Program { role: "the runner", at: at(Some(first.clone())) });
+        out.push(program("the runner", Some(first.clone())));
+    }
+    // The toolchain's own programs, which the proxies (`cargo` and `rustc`
+    // above, under rustup) run, and the `cargo clippy` and `cargo fmt`
+    // subcommands as cargo finds them (`$CARGO_HOME/bin`, then `PATH`):
+    // a test that rewrites `cargo-clippy` before the `kiln` step's clippy
+    // makes that clippy say nothing (fix round 4, N-D4).
+    if let Some(sysroot) = sysroot {
+        for name in TOOLCHAIN_PROGRAMS {
+            let path = sysroot.join("bin").join(name);
+            out.push(program(&format!("the toolchain's {name}"), Some(path.into_os_string())));
+        }
+    }
+    for name in ["cargo-clippy", "cargo-fmt"] {
+        let in_home = env.cargo_home.as_ref().and_then(|h| {
+            test_runner::resolve_executable(h.join("bin").join(name).as_os_str(), root, None)
+        });
+        let found = in_home.or_else(|| {
+            test_runner::resolve_executable(OsStr::new(name), root, process_path.as_deref())
+        });
+        out.push(program(name, found));
     }
     // The gate's own executable ([`StepEnv::xtask`]), which the `transform`
     // and `clang-lint` steps run again: locally it is `target/debug/xtask`,
     // in the target directory the tests of an earlier step write to (fix
     // round 4, SF-D1).
     if let Some(own) = env.xtask.first() {
-        out.push(Program {
-            role: "the gate's own executable",
-            at: at(test_runner::resolve_executable(own, root, process_path.as_deref())),
-        });
+        out.push(program(
+            "the gate's own executable",
+            test_runner::resolve_executable(own, root, process_path.as_deref()),
+        ));
     }
     out
+}
+
+/// The programs of the toolchain's `bin/` the gate's cargo calls run
+/// (fix round 4, N-D4): cargo and rustc themselves (under rustup, the
+/// proxies on `PATH` run these), rustdoc (doc tests), clippy's and
+/// rustfmt's.
+const TOOLCHAIN_PROGRAMS: [&str; 7] =
+    ["cargo", "rustc", "rustdoc", "clippy-driver", "cargo-clippy", "rustfmt", "cargo-fmt"];
+
+/// rustc as `rustc -vV` finds it: `RUSTC`, else `rustc`, on the runner
+/// environment's `PATH`.
+fn resolve_rustc(root: &Path, env: &StepEnv) -> Option<OsString> {
+    let lookup = |name: &str| {
+        env.runner_env.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
+    };
+    let rustc = lookup("RUSTC").filter(|v| !v.is_empty()).unwrap_or_else(|| "rustc".into());
+    test_runner::resolve_executable(&rustc, root, lookup("PATH").as_deref())
+}
+
+/// The toolchain's sysroot, as `rustc --print sysroot` says in `root`
+/// (under rustup, the toolchain `root`'s `rust-toolchain` files name, which
+/// are pinned); `None` if there is no rustc or it does not say.
+fn sysroot(root: &Path, env: &StepEnv) -> Option<PathBuf> {
+    let rustc = resolve_rustc(root, env)?;
+    let mut cmd = std::process::Command::new(rustc);
+    cmd.args(["--print", "sysroot"]).current_dir(root).stdin(std::process::Stdio::null());
+    if let Some((_, path)) = env.runner_env.iter().rev().find(|(k, _)| k == OsStr::new("PATH")) {
+        cmd.env("PATH", path);
+    }
+    let out = cmd.output().ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    let line = text.trim();
+    (out.status.success() && !line.is_empty()).then(|| PathBuf::from(line))
 }
 
 /// The gate files' state.
@@ -247,7 +298,8 @@ impl Pins {
             ));
         }
         let runner = test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.runner_env)?;
-        let programs = programs(root, cargo, env, runner.as_deref());
+        let sysroot = sysroot(root, env);
+        let programs = programs(root, cargo, env, runner.as_deref(), sysroot.as_deref());
         // A cargo that is not there is run as given, and its step fails
         // (spec/harness.md §2); that it is still not there is pinned.
         let cargo_at =
@@ -278,6 +330,7 @@ impl Pins {
             runner,
             cargo: cargo_at,
             programs,
+            sysroot,
             shards,
             configs,
             git_files,
@@ -345,7 +398,7 @@ impl Pins {
             )),
             Err(e) => problems.push(format!("the test runner no longer resolves: {e}")),
         }
-        let now = programs(root, &self.cargo, env, self.runner.as_deref());
+        let now = programs(root, &self.cargo, env, self.runner.as_deref(), self.sysroot.as_deref());
         for (before, after) in self.programs.iter().zip(&now) {
             if before.at != after.at {
                 let shown = |p: &Program| {

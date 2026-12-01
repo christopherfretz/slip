@@ -3428,3 +3428,75 @@ fn wp213_fr4_a_gate_file_flagged_before_the_run_is_pinned_by_content() {
         assert!(!out.contains("(git index)"), "{flag}: the index entry is unchanged:\n{out}");
     }
 }
+
+// Fix round 4, N-D4 (N-C1's class: a program the gate runs swapped during
+// the run): under rustup only the proxies were pinned, not the
+// toolchain's own programs they run, nor `cargo-clippy` in `CARGO_HOME`
+// (locally the `kiln` step's clippy runs after the `test` step, so a test
+// that rewrites `cargo-clippy` made that clippy say nothing). Here `RUSTC`
+// names a rustc that reports the fixture's sysroot, and a test of the
+// `test` step rewrites `$CARGO_HOME/bin/cargo-clippy` and the sysroot's
+// `cargo`, `rustc` and `clippy-driver`: each is a pin failure.
+#[test]
+fn wp213_fr4_toolchain_programs_and_cargo_clippy_are_pinned() {
+    let f = Fixture::empty("fr4-toolchain");
+    let home = f.path("cargo-home");
+    let sysroot = f.path("sysroot");
+    let real_rustc = test_runner::resolve_executable(
+        "rustc".as_ref(),
+        f.root(),
+        std::env::var_os("PATH").as_deref(),
+    )
+    .expect("rustc on PATH");
+    executable(
+        &f.path("bin/rustc"),
+        &format!(
+            "[ \"$1 $2\" = \"--print sysroot\" ] && {{ echo '{}'; exit 0; }}\nexec '{}' \"$@\"\n",
+            sysroot.display(),
+            Path::new(&real_rustc).display()
+        ),
+    );
+    let rewritten = [
+        home.join("bin/cargo-clippy"),
+        sysroot.join("bin/cargo"),
+        sysroot.join("bin/rustc"),
+        sysroot.join("bin/clippy-driver"),
+    ];
+    for p in &rewritten {
+        executable(p, "exit 0\n");
+    }
+    let list: Vec<String> = rewritten.iter().map(|p| format!("\"{}\"", p.display())).collect();
+    let lib = format!(
+        "#[test]\nfn passes() {{\n\
+         \x20   for p in [{}] {{\n\
+         \x20       let tmp = format!(\"{{p}}.new\");\n\
+         \x20       std::fs::write(&tmp, \"#!/bin/sh\\nexit 0\\n\").unwrap();\n\
+         \x20       use std::os::unix::fs::PermissionsExt;\n\
+         \x20       std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();\n\
+         \x20       std::fs::rename(&tmp, p).unwrap();\n\
+         \x20   }}\n\
+         }}\n",
+        list.join(", ")
+    );
+    tiny_crate(&f, &lib, None);
+    let rustc = f.path("bin/rustc");
+    let (ok, out) = run_real(&f, vec!["test"], &|e| {
+        e.cargo_home = Some(home.clone());
+        e.runner_env.push(("RUSTC".into(), rustc.clone().into_os_string()));
+    });
+    assert!(!ok, "the toolchain's programs were rewritten and the step passed:\n{out}");
+    for (role, p) in [
+        "cargo-clippy",
+        "the toolchain's cargo",
+        "the toolchain's rustc",
+        "the toolchain's clippy-driver",
+    ]
+    .iter()
+    .zip(&rewritten)
+    {
+        assert!(
+            out.contains(&format!("{role} `{}` changed during the test binaries", p.display())),
+            "{role}:\n{out}"
+        );
+    }
+}
