@@ -22,7 +22,7 @@ fn checked_file(path: &str) -> bool {
 }
 
 /// Whether `toks[i..]` starts with the outer attribute `#[cfg(test)]`.
-pub(super) fn is_cfg_test(toks: &[Token<'_>], i: usize) -> bool {
+fn is_cfg_test(toks: &[Token<'_>], i: usize) -> bool {
     const ATTR: [&str; 7] = ["#", "[", "cfg", "(", "test", ")", "]"];
     toks.get(i..i + ATTR.len()).is_some_and(|s| s.iter().zip(ATTR).all(|(t, w)| t.text == w))
 }
@@ -48,7 +48,7 @@ fn skip_balanced(toks: &[Token<'_>], mut i: usize, open: &str, close: &str) -> u
 /// Starting at `#[cfg(test)]`, the index after the annotated item (including
 /// any stacked outer attributes and its `{ ... }` body, terminating `;` or
 /// `,`, or stopping before an enclosing `}` that was not opened here).
-pub(super) fn skip_cfg_test_item(toks: &[Token<'_>], mut i: usize) -> usize {
+fn skip_cfg_test_item(toks: &[Token<'_>], mut i: usize) -> usize {
     i += 7;
     while toks.get(i).is_some_and(|t| t.text == "#")
         && toks.get(i + 1).is_some_and(|t| t.text == "[")

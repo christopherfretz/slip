@@ -57,7 +57,7 @@ Steps, in order. A failing step stops the gate unless `--keep-going`.
 | `kiln` | the same clippy and test over the crates that link Kiln | no |
 | `transform` | transform tests (§6) | no |
 | `clang-lint` | `cargo xtask transform --clang-lint` over `migrate` fixtures (§6.4) | no |
-| `release` | `cargo check --workspace --release --all-targets`, then the `kiln-emulation` test modules against its dep-info (§3.2) | no |
+| `release` | `cargo check --workspace --release --all-targets` | no |
 
 The *selected crates* are the workspace's default members (the crates that
 do not link Kiln). `--quick` is the implementer's bar before handback for
@@ -84,15 +84,9 @@ exit status 2, nothing runs.
   over the `migrate` fixtures and fails if clang is absent, no `migrate`
   fixture is found, or any fixture's `pre/` or expected `post/` is
   rejected or uncompiled.
-- `release` runs `cargo check --workspace --release --all-targets
-  --message-format=json-render-diagnostics` so
+- `release` runs `cargo check --workspace --release --all-targets` so
   `#[cfg(debug_assertions)]` / release-only compilation breaks across the
-  workspace (including tests and benchmarks) fail the gate. It then checks
-  the `kiln-emulation` lint's test modules against the dep-info rustc
-  wrote for that build (§3.2): every violation it finds is printed, then
-  `release: kiln-emulation's test modules agree with rustc's dep-info
-  (<n> units, <r> test files by rustc, <l> by the lint; <seconds>s)` (or
-  `DISAGREE with`), and any violation fails the step.
+  workspace (including tests and benchmarks) fail the gate.
 
 Cargo is `$CARGO` if set and non-empty, else `cargo` on `PATH`, run in the
 repository root with the inherited environment and output. A cargo that
@@ -138,10 +132,8 @@ xtask` uses the checkout it was built from) and reports every violation on
 standard output, one per line, as `<path>[:<line>]: <lint>: <message>`:
 lints in the order of the table below and, within a lint, by path then
 line. Nothing is printed when there is none. With any, standard error gets
-`xtask lint: <n> violation(s)` and the exit status is 1. The one argument
-`--kiln-emulation-baseline` prints the `kiln-emulation` baseline the tree
-derives instead (§3.2) and exits 0; any other argument after `lint` is a
-usage error, exit status 2.
+`xtask lint: <n> violation(s)` and the exit status is 1. An argument after
+`lint` is a usage error, exit status 2.
 
 | Lint | Rule |
 |---|---|
@@ -157,7 +149,6 @@ usage error, exit status 2.
 | `api-tests` | Every directory under `crates/slip_script/tests/api/` with a `transform.cpp` has `t.cpp` and `expect.txt`, lies in no other, and its `// spec:` line names a heading of `spec/api.md`; no other file lies there (`spec/api.md` §11). |
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
-| `kiln-emulation` | Non-test code under `crates/*/src/` that cites a C++ rule Kiln implements (`[basic.lookup`, `[namespace.`, `[over.`, `[basic.link`, `[basic.def`, `[class.member.lookup`, `[temp.`) or says `Kiln has no` or ``mirrors `Sema::`` names a row of `docs/requests/kiln-workarounds.md` as `ledger row N`, or is listed in `xtask/src/lint/kiln_emulation_baseline.txt` (WP-219), a ratchet. |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -281,109 +272,6 @@ in both places.
   and `.ok()`, `.unwrap_or_default()`, `.unwrap_or(...)`, `.is_ok()`, or
   a discarding `.unwrap_or_else(|_| ...)` / `.unwrap_or_else(|...| ())`
   on the call or tracked binding.
-
-- **`kiln-emulation`.** Every listed `.rs` file under `crates/<crate>/src/`
-  that is not a test module is read line by line, `#[cfg(test)]` items
-  skipped as for `real-path` (the whole file when its inner attributes hold
-  `#![cfg(test)]`). A directory's name never makes a file a test module: a
-  file under a `tests/` directory that production code reaches is checked
-  (WP-219 fix round 3). Which files are test modules is rustc's answer
-  (below, *The authority*); the lint finds them by a fast walk from the
-  crate roots Cargo finds by itself
-  (`src/lib.rs`, `src/main.rs`, `src/bin/<name>.rs`,
-  `src/bin/<name>/main.rs`), following `mod <name>;` declarations as
-  rustc resolves them: by a `#[path = "…"]` attribute (relative to the
-  declaring file's directory at file level, to the inline module's
-  directory inside one; the file it names owns its directory), else
-  `<name>.rs` or `<name>/mod.rs` in the declaring module's directory,
-  where a declaration inside an inline `mod m { … }` is in `m`'s
-  directory (or the directory of `m`'s own `#[path]`). A declaration
-  inside a `#[cfg(test)]` item (only that exact attribute; `cfg(all(test,
-  …))` is not read as one), or any declaration in a file reached only
-  through such declarations, reaches its file as test code; every other
-  declaration reaches it as production code. A test module is a file
-  test code reaches and production code does not, so a file that both a
-  production and a test declaration name is checked, and so is a file
-  nothing reaches. A file's name does not make it one. A file whose inner
-  attributes hold `#![cfg(test)]` reaches its declarations as test code.
-
-  *The authority (WP-219 fix round 3).* A file is test code when rustc
-  compiles it only under `--test`: some unit compiled with `--test` lists
-  it in its dep-info (`--emit=dep-info`) and no other unit does (a
-  library, binary, example, build script or proc-macro; a file an example
-  or a build script loads is not test code). The walk above is a fast
-  path, which does not follow every shape rustc does (a `mod` in a block,
-  `cfg_attr` paths, `include!`, raw identifiers, a `mod` a macro expands
-  to, build scripts, examples, `[lib]`/`[[bin]] path` roots). The gate
-  checks it: the `release` step (§2) reads the dep-info file of every unit
-  its `cargo check` reports (`<dir>/<crate>-<hash>.d` beside the
-  artifact; a build script's `build_script_build-<hash>.d` in its
-  `<package>-<hash>` directory), takes the prerequisites of its first
-  rule as paths relative to the workspace root (absolute ones with the
-  root stripped, `..` resolved), and compares the files under
-  `crates/*/src/` the repository lists. These are violations, at the
-  file:
-  - a file the lint leaves out that is not test code by rustc: ``the lint
-    leaves this file out as a test module, but by rustc's dep-info it is
-    not test code (it is compiled into <units>): a production file treated
-    as test code. …`` (or ``(no unit compiles it)``);
-  - a file that is test code by rustc and that the lint checks: ``by
-    rustc's dep-info this file is test code (only <units> compile it), but
-    the lint checks it as production code: a test file treated as
-    production code. …``;
-  - a crate root the walk starts from that no unit lists: ``the lint
-    walks the modules from this crate root, but no unit cargo compiled
-    lists it in its dep-info, so rustc gives no answer for its files``.
-
-  A unit whose dep-info file is not found, a malformed cargo message or
-  no unit at all fails the step (`release: kiln-emulation cross-check:
-  <error>`). The remedy for a violation is to declare the module in a
-  shape the walk follows, not to grow the walk: Slip does not
-  re-implement rustc's module resolution (the rule of "no second
-  reader"). On the tree at WP-219 fix round 3 (231 units, 8 test
-  files) the cross-check adds about 0.6 s to the gate's wall time; the
-  build is the one the step already runs.
-
-  A line is a site
-  when it contains one of
-  `[basic.lookup`, `[namespace.`, `[over.`, `[basic.link`, `[basic.def`,
-  `[class.member.lookup`, `[temp.`, `Kiln has no` or ``mirrors `Sema::``
-  (in a comment, in code or in a string literal alike) and none of these
-  lines names a row of the ledger `docs/requests/kiln-workarounds.md` (a
-  `| N |` row of its table) as `ledger row N` (or `ledger rows N, M and
-  K`): the line itself; the `//` comment block it is in, when it is a
-  comment; the `//` comment block directly above it.
-  `xtask/src/lint/kiln_emulation_baseline.txt` lists the sites on `main`
-  when the lint landed, one `<path>: <the site's line, trimmed>` line
-  each (`#` starts a comment). The baseline is a ratchet, matched per
-  file as a multiset of lines, and these are violations:
-  - a site the baseline does not list, at the site's line: ``cites a C++
-    rule Kiln implements, or says Kiln lacks or is mirrored, with no
-    `ledger row N` of docs/requests/kiln-workarounds.md on the line or in
-    its comment block, and xtask/src/lint/kiln_emulation_baseline.txt does
-    not list it (<n> such sites in the file, <m> listed); ask Kiln, or
-    ledger it``. A site swapped for another in the same file is one;
-  - an entry that matches no site of its file, at the entry's line:
-    ``lists `<line>`, which is no longer a site of <file>; lower the
-    baseline for <file> to <n> (remove the line)``;
-  - an entry whose file the lint does not check, at the entry's line:
-    ``names <file>, which is not a file the lint checks (it no longer
-    exists, or is a test module or outside crates/*/src/); remove the
-    line``.
-
-  The baseline is never added to. `cargo xtask lint
-  --kiln-emulation-baseline` prints the baseline the tree derives (the
-  header comment and every current site), to lower it from.
-
-  Limits of the ratchet (WP-219 fix round 2):
-  - An entry is a site's trimmed line, so reformatting that line (rustfmt
-    splitting a call, a reworded comment) or moving the site to another
-    file gives one new-site violation and one stale entry. The baseline
-    is then edited by hand: the old line out, the new one in.
-  - Nothing checks whether the baseline grew. Re-deriving it with
-    `--kiln-emulation-baseline` admits every current site, new ones
-    included, so a re-derived baseline is reviewed as a diff: a line it
-    adds is a new site, which needs a ledger row instead.
 
 ## 4. Work packages
 

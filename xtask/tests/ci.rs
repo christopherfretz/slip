@@ -39,9 +39,6 @@ const FAKE: &str = "#!/bin/sh\n\
       esac\n\
       exit 0\n\
     fi\n\
-    if [ \"$1\" = check ] && [ -n \"$FAKE_CARGO_CHECK_JSON\" ] && [ -f \"$FAKE_CARGO_CHECK_JSON\" ]; then\n\
-      cat \"$FAKE_CARGO_CHECK_JSON\"\n\
-    fi\n\
     exit 0\n";
 
 fn write_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
@@ -164,7 +161,6 @@ impl FakeEnv {
             packages_json.join(",")
         );
         f.write("meta.json", &meta_text);
-        write_check_json(&f, &target_dir);
         f.write("test.jsonl", &(test_lines.join("\n") + "\n"));
         f.write("kiln.jsonl", &(kiln_lines.join("\n") + "\n"));
 
@@ -198,7 +194,6 @@ impl FakeEnv {
             .env("FAKE_CARGO_META", &self.meta)
             .env("FAKE_CARGO_TEST_JSON", &self.test_json)
             .env("FAKE_CARGO_KILN_JSON", &self.kiln_json)
-            .env("FAKE_CARGO_CHECK_JSON", self.f.path("check.jsonl"))
             .env_remove("SLIP_BLESS")
             .env_remove("SLIP_CI_JOBS")
             .env_remove("SLIP_CI_EST_RSS_KB")
@@ -224,47 +219,15 @@ impl FakeEnv {
             &format!(
                 "FAKE_CARGO_LOG='{}' FAKE_CARGO_FAIL='{fail}' \
                  FAKE_CARGO_META='{}' FAKE_CARGO_TEST_JSON='{}' FAKE_CARGO_KILN_JSON='{}' \
-                 FAKE_CARGO_CHECK_JSON='{}' exec '{}' \"$@\"\n",
+                 exec '{}' \"$@\"\n",
                 self.log.display(),
                 self.meta.display(),
                 self.test_json.display(),
                 self.kiln_json.display(),
-                self.f.path("check.jsonl").display(),
                 self.cargo.display(),
             ),
         )
     }
-}
-
-/// Writes `check.jsonl`, the fake `check --release` stream: one unit per
-/// crate root of the fixture, each with the dep-info rustc writes
-/// (spec/harness.md §3.2).
-fn write_check_json(f: &Fixture, target_dir: &Path) {
-    let mut check_lines = Vec::new();
-    for (krate, kind, name, files) in [
-        ("slip_kiln", "lib", "slip_kiln", "crates/slip_kiln/src/lib.rs"),
-        ("slip_digest", "lib", "slip_digest", "crates/slip_digest/src/lib.rs"),
-        (
-            "slip_model",
-            "lib",
-            "slip_model",
-            "crates/slip_model/src/lib.rs crates/slip_model/src/x.rs",
-        ),
-        ("slip_model", "bin", "tool", "crates/slip_model/src/bin/tool.rs"),
-        ("slip_cdb", "lib", "slip_cdb", "crates/slip_cdb/src/lib.rs"),
-    ] {
-        let deps = target_dir.join("release/deps");
-        std::fs::create_dir_all(&deps).unwrap();
-        let d = deps.join(format!("{name}-0.d"));
-        std::fs::write(&d, format!("{}: {files}\n", d.display())).unwrap();
-        check_lines.push(format!(
-            r#"{{"reason":"compiler-artifact","manifest_path":"{}","target":{{"kind":["{kind}"],"name":"{name}"}},"profile":{{"test":false}},"filenames":["{}"]}}"#,
-            json_escape(&f.path(&format!("crates/{krate}/Cargo.toml")).to_string_lossy()),
-            json_escape(&deps.join(format!("lib{name}-0.rmeta")).to_string_lossy()),
-        ));
-    }
-    check_lines.push(r#"{"reason":"build-finished","success":true}"#.to_owned());
-    f.write("check.jsonl", &(check_lines.join("\n") + "\n"));
 }
 
 fn args(a: &[&str]) -> Vec<String> {
@@ -490,7 +453,7 @@ fn s2_full_gate_order() {
              metadata --no-deps --format-version 1\n\
              test --doc {k}\n\
              xtask transform --clang-lint\n\
-             check --workspace --release --all-targets --message-format=json-render-diagnostics\n"
+             check --workspace --release --all-targets\n"
         )
     );
 }
@@ -508,56 +471,6 @@ fn s2_lint_step_fails_on_violations() {
         String::from_utf8(out).unwrap(),
         "==> lint\ndocs/x.md:1: doc-links: link `missing.md` points at no file\nlint: FAILED\n\
          ci: FAILED (lint)\n"
-    );
-}
-
-// §2 and §3.2 (WP-219 fix round 3): the `release` step checks the
-// `kiln-emulation` lint's test modules against the dep-info of its build. A
-// file the lint leaves out as a test module that no test unit lists fails
-// the step and is named; the fixture as it is passes.
-#[test]
-fn wp219_release_step_cross_checks_test_modules_against_dep_info() {
-    let env = FakeEnv::new("release-dep-info", &[("alpha", "echo alpha-ok")]);
-    let wrap = env.wrapped("");
-    let opts = Options { steps: vec!["release"], keep_going: false };
-    let step_env = env.step_env();
-    let mut out = Vec::new();
-    assert!(ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut out));
-    let text = String::from_utf8(out).unwrap();
-    assert!(
-        text.contains(
-            "release: kiln-emulation's test modules agree with rustc's dep-info (5 units, 0 \
-             test files by rustc, 0 by the lint; "
-        ),
-        "{text}"
-    );
-    env.f.write("crates/slip_cdb/src/lib.rs", "#[cfg(test)]\nmod t;\n");
-    env.f.write("crates/slip_cdb/src/t.rs", "// [over.match]\n");
-    let mut out = Vec::new();
-    assert!(!ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut out));
-    let text = String::from_utf8(out).unwrap();
-    assert!(
-        text.contains(
-            "crates/slip_cdb/src/t.rs: kiln-emulation: the lint leaves this file out as a test \
-             module, but by rustc's dep-info it is not test code (no unit compiles it)"
-        ),
-        "{text}"
-    );
-    assert!(text.contains("DISAGREE with rustc's dep-info"), "{text}");
-    assert!(text.ends_with("release: FAILED\nci: FAILED (release)\n"), "{text}");
-    // A crate root the walk starts from that no unit compiles: rustc gives
-    // no answer for its files, so the step fails.
-    env.f.write("crates/slip_cdb/src/lib.rs", "pub fn f() {}\n");
-    env.f.write("crates/slip_cdb/src/bin/extra.rs", "fn main() {}\n");
-    let mut out = Vec::new();
-    assert!(!ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut out));
-    let text = String::from_utf8(out).unwrap();
-    assert!(
-        text.contains(
-            "crates/slip_cdb/src/bin/extra.rs: kiln-emulation: the lint walks the modules from \
-             this crate root, but no unit cargo compiled lists it in its dep-info"
-        ),
-        "{text}"
     );
 }
 
