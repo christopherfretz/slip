@@ -5155,7 +5155,7 @@ fn k2_a_skipped_header_or_a_moved_name_refuses() {
 
 /// 194 re-check f, P1-1 (probes q2f, q2g): an owned header some unit `#embed`s
 /// is a reading no edit is safe for (the data would change). Kiln's `Embedded`
-/// row names no file (ledger row 95), so the unit's every owned file reads
+/// row names no file (ledger row 44), so the unit's every owned file reads
 /// opaque: `include_split`, cause `kiln/per-inclusion-reading`.
 #[test]
 fn k2_an_embedded_owned_header_refuses() {
