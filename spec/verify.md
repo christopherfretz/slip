@@ -59,7 +59,8 @@ table's identity (below).
 Each list is sorted and has no duplicate (rules by the bytes of their
 encoded `(parent, kind, name, disc)`, keys by their bytes, `existing_local`
 by `(key, file)`, `tokens` by `(file, lo)` with no shared byte); a key may be in more than one of
-the exemption lists and in `kept`. Every `KeyId` is in the key space
+the exemption lists and in `kept`, except that a kept key is in neither
+`removed` nor the keys a rule produces (row 3a). Every `KeyId` is in the key space
 of the pre-image: for an entity a rule renames, the key it had before. The
 container form is kind `DECL`, versions 1 to 5 (one required section
 `declared`, id 1, holding this record); its JSON rendering follows
@@ -113,6 +114,15 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
 2. `changed`, `created`, `removed`, in that order:
    `<list> is not strictly ascending`, at the later key.
 3. `kept is not strictly ascending`, at the later key.
+3a. (WP-220 fix round 2) A kept key says its pre-image entity stays,
+   keyed as it was (§9.2), so it contradicts two other declarations; at
+   the first kept key (`sections.declared.kept[i]`) that does:
+   `a kept key is also in removed` (the post-image may lack it), then
+   `a kept key is the key a rule produces` (`H("slip.key.v1", kind,
+   to_parent, to_name, disc)` of a rule: the entity the rule maps onto
+   it cannot also stay, as `kept legacy` beside `relocate legacy => acme`).
+   `kept` with `created` (what a `placed` line writes, §2.3) or `changed`
+   is legal.
 4. `files`, as a transform request's ownership (`spec/edits.md` §2.1,
    `spec/landed/edits/WP-060.md` §3), with its messages and in its order:
    `owned is empty` (at `owned`); `not a canonical absolute path`,

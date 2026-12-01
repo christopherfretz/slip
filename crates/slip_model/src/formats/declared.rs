@@ -10,8 +10,8 @@ use crate::declared::{
 };
 use crate::json::Value;
 use crate::keys::{
-    DUPLICATE_RULE, KEY_KINDS, KeyKind, NAME_FORMS, Name, OPERATOR_ZERO, Parent, Rule, RuleTable,
-    SAME_PRODUCED_RULE, SortError, TOO_DEEP, UNNAMED_BY_MAX, UNSORTED_RULES,
+    DUPLICATE_RULE, KEY_KINDS, Key, KeyKind, NAME_FORMS, Name, OPERATOR_ZERO, Parent, Rule,
+    RuleTable, SAME_PRODUCED_RULE, SortError, TOO_DEEP, UNNAMED_BY_MAX, UNSORTED_RULES,
 };
 use crate::transform::{Ownership, is_canonical, is_file_path, is_plain};
 use crate::wire::{Decoder, Encoder};
@@ -121,6 +121,8 @@ impl Loc {
 }
 
 pub(super) const KEPT_UNSORTED: &str = "kept is not strictly ascending";
+pub(super) const KEPT_REMOVED: &str = "a kept key is also in removed";
+pub(super) const KEPT_PRODUCED: &str = "a kept key is the key a rule produces";
 pub(super) const OWNED_EMPTY: &str = "owned is empty";
 pub(super) const NOT_CANONICAL: &str = "not a canonical absolute path";
 pub(super) const OWNED_UNSORTED: &str = "owned is not strictly ascending";
@@ -158,6 +160,9 @@ fn paths_not_ascending(list: &[Vec<u8>]) -> Option<usize> {
 fn violation(x: &Declared, version: u32) -> Option<(Loc, &'static str)> {
     if let Some(i) = first_not_ascending(x.kept()) {
         return Some((Loc::KeptAt(i), KEPT_UNSORTED));
+    }
+    if let Some(v) = kept_contradiction(x) {
+        return Some(v);
     }
     if let Some(o) = x.files()
         && let Some(v) = ownership_violation(o)
@@ -246,6 +251,32 @@ fn violation(x: &Declared, version: u32) -> Option<(Loc, &'static str)> {
     }
     if version < 5 && !tokens.is_empty() {
         return Some((Loc::TokenAt(0), V4_TOKEN));
+    }
+    None
+}
+
+/// Row 3a (WP-220 fix round 2, `spec/verify.md` §2): a kept key says its
+/// entity stays, keyed as it was, so it cannot also be one the post-image
+/// may lack (`removed`), nor the key a rule maps another key onto (the
+/// entity a rule moves cannot stay). At the first kept key that is.
+fn kept_contradiction(x: &Declared) -> Option<(Loc, &'static str)> {
+    let kept = x.kept();
+    if kept.is_empty() {
+        return None;
+    }
+    if let Some(i) = kept.iter().position(|k| x.removed().binary_search(k).is_ok()) {
+        return Some((Loc::KeptAt(i), KEPT_REMOVED));
+    }
+    let produced: std::collections::BTreeSet<Digest> = x
+        .rules()
+        .rules()
+        .iter()
+        .map(|r| {
+            Key { kind: r.kind, parent: r.to_parent, name: r.to_name.clone(), disc: r.disc }.id()
+        })
+        .collect();
+    if let Some(i) = kept.iter().position(|k| produced.contains(k)) {
+        return Some((Loc::KeptAt(i), KEPT_PRODUCED));
     }
     None
 }

@@ -480,6 +480,80 @@ fn rejects_kept_unsorted_or_duplicated() {
     round_trip(&x);
 }
 
+// verify §2 (row 3a, WP-220 fix round 2): a kept key also in `removed` is
+// refused, at the kept key, in a file and in JSON; `kept` with `changed`
+// or `created` stays legal (`placed` writes both).
+#[test]
+fn rejects_kept_also_removed() {
+    let rules = golden_rules();
+    let o = files();
+    let kept = [d(1), d(2), d(3)];
+    let removed = [d(2)];
+    let (payload, at) = raw_payload_v2(&rules, [&[], &[], &removed], &kept, Some(&o));
+    let mut json = json_with("kept", json_keys(&kept));
+    for (list, keys) in [("changed", &[][..]), ("created", &[][..]), ("removed", &removed[..])] {
+        set(&mut json, &["sections", "declared", list], json_keys(keys));
+    }
+    let offset = base(&payload) + at.kept_at[1];
+    rejected(&decl2(&payload), offset, &json, "sections.declared.kept[1]");
+    assert_eq!(
+        Declared::from_bytes(&decl2(&payload)).unwrap_err().what,
+        "a kept key is also in removed"
+    );
+    let x = with_files(
+        Declared::new(rules.clone(), vec![], vec![], removed.to_vec())
+            .unwrap()
+            .with_kept(kept.to_vec())
+            .unwrap(),
+    );
+    assert!(x.validate().is_err());
+    let ok = with_files(
+        Declared::new(rules, vec![d(2)], vec![d(2)], vec![])
+            .unwrap()
+            .with_kept(kept.to_vec())
+            .unwrap(),
+    );
+    round_trip(&ok);
+}
+
+// verify §2 (row 3a, WP-220 fix round 2): a kept key that is the key a
+// rule produces, `(to_parent, kind, to_name, disc)`, is refused at the
+// kept key: the entity a rule maps onto it cannot also stay (`kept legacy`
+// beside `relocate legacy => acme`). The key the rule matches is not.
+#[test]
+fn rejects_kept_key_a_rule_produces() {
+    use slip_model::keys::Key;
+    let rules = golden_rules();
+    let o = files();
+    let r = &rules[1];
+    let produced =
+        Key { kind: r.kind, parent: r.to_parent, name: r.to_name.clone(), disc: r.disc }.id();
+    let matched = Key { kind: r.kind, parent: r.parent, name: r.name.clone(), disc: r.disc }.id();
+    let mut kept = vec![produced, d(0)];
+    kept.sort();
+    let i = kept.iter().position(|k| *k == produced).unwrap();
+    let (payload, at) = raw_payload_v2(&rules, [&[], &[], &[]], &kept, Some(&o));
+    let mut json = json_with("kept", json_keys(&kept));
+    for list in ["changed", "created", "removed"] {
+        set(&mut json, &["sections", "declared", list], Value::Array(vec![]));
+    }
+    let offset = base(&payload) + at.kept_at[i];
+    rejected(&decl2(&payload), offset, &json, &format!("sections.declared.kept[{i}]"));
+    assert_eq!(
+        Declared::from_bytes(&decl2(&payload)).unwrap_err().what,
+        "a kept key is the key a rule produces"
+    );
+    let x = with_files(
+        Declared::new(rules.clone(), vec![], vec![], vec![]).unwrap().with_kept(kept).unwrap(),
+    );
+    assert!(x.validate().is_err());
+    // The key a rule matches (a post-image key) is no contradiction.
+    let ok = with_files(
+        Declared::new(rules, vec![], vec![], vec![]).unwrap().with_kept(vec![matched]).unwrap(),
+    );
+    round_trip(&ok);
+}
+
 /// One bad `files`: (owned, readonly, message, which list, index).
 type BadOwnership<'a> = (Vec<Vec<u8>>, Vec<Vec<u8>>, &'a str, u8, usize);
 
