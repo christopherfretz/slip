@@ -59,6 +59,8 @@ pub const FACT_KIND_PRIMARIES: u64 = 4;
 pub const FACT_KIND_EXISTING: u64 = 5;
 /// Built-in fact kind 6: declared-only class members used (or incomplete use record) (`09` §4 S2).
 pub const FACT_KIND_USED_DECLARED_ONLY: u64 = 6;
+/// Built-in fact kind 7: lookup holds for calls that cannot be respelled (`spec/migrate.md` §2.2, F1-ADL §3.2).
+pub const FACT_KIND_LOOKUP_HOLDS: u64 = 7;
 /// Fact kind 32 (WP-193 fix round 2, from WP-193's block 32 to 39): what an
 /// observer sees declared at the destination path `--to` and at each of its
 /// prefixes (`09` §4 S5 and §5.3 `inline_mismatch`, root form).
@@ -830,6 +832,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_USED_DECLARED_ONLY => {
             UsedDeclaredOnlyFact::from_bytes(payload)?;
         }
+        FACT_KIND_LOOKUP_HOLDS => {
+            LookupHoldsFact::from_bytes(payload)?;
+        }
         FACT_KIND_SIGNATURES..=FACT_KIND_GENERATED => {
             crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;
         }
@@ -839,7 +844,7 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_READING => {
             ReadingFact::from_bytes(payload)?;
         }
-        // Unknown future fact kinds (`7..=15`, `29..=31`, `34..`) are admitted without error
+        // Unknown future fact kinds (`8..=15`, `29..=31`, `34..`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }
@@ -1953,6 +1958,432 @@ impl UsedDeclaredOnlyFact {
     /// Wraps as a [`FactRow`].
     pub fn into_row(&self) -> FactRow {
         FactRow { kind: FACT_KIND_USED_DECLARED_ONLY, payload: self.to_bytes() }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fact kind 7: LookupHoldsFact (`spec/migrate.md` §2.2, F1-ADL §3.2)
+
+/// Why a lookup gets a hold rather than a respelling (`spec/migrate.md` §2.2 kind 7, F1-ADL §3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum HoldClass {
+    /// Role `Operator` and `UdSuffix` rows, `co_await`.
+    HOp = 1,
+    /// Implicit lookups (range-`for` `begin`/`end`, structured-binding `get`).
+    HImp = 2,
+    /// Per-specialisation rows and dependent entries.
+    HDep = 3,
+    /// Rows in read-only text or a macro body.
+    HRo = 4,
+    /// Keyless entity or hidden friend.
+    HEnt = 5,
+    /// Named call found by `Adl` alone (applied by default; fail-closed).
+    HNamed = 6,
+}
+
+impl HoldClass {
+    /// Wire code (`1..=6`).
+    pub const fn code(self) -> u64 {
+        self as u64
+    }
+
+    /// Decodes a wire code.
+    pub const fn from_code(code: u64) -> Option<HoldClass> {
+        match code {
+            1 => Some(HoldClass::HOp),
+            2 => Some(HoldClass::HImp),
+            3 => Some(HoldClass::HDep),
+            4 => Some(HoldClass::HRo),
+            5 => Some(HoldClass::HEnt),
+            6 => Some(HoldClass::HNamed),
+            _ => None,
+        }
+    }
+
+    /// Canonical name used in reports and diagnostics.
+    pub const fn name(self) -> &'static str {
+        match self {
+            HoldClass::HOp => "h_op",
+            HoldClass::HImp => "h_imp",
+            HoldClass::HDep => "h_dep",
+            HoldClass::HRo => "h_ro",
+            HoldClass::HEnt => "h_ent",
+            HoldClass::HNamed => "h_named",
+        }
+    }
+}
+
+/// Reference to a declaration's unit in a [`HoldRow`] (`spec/migrate.md` §2.2 kind 7, F1-ADL §3.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum UnitRef {
+    /// A keyed namespace-scope unit under `--from` (raw `KeyId` for program-wide,
+    /// [`local_unit_key`] for TU-local).
+    Keyed(Digest),
+    /// A keyless unit under `--from`: always stays (`σ = S`).
+    Pinned,
+    /// A declaration outside `--from`: fixed (`σ = S`, never moves).
+    Fixed,
+}
+
+impl UnitRef {
+    fn encode(self, e: &mut Encoder) {
+        match self {
+            UnitRef::Keyed(k) => {
+                e.uv(1).digest(&k);
+            }
+            UnitRef::Pinned => {
+                e.uv(2);
+            }
+            UnitRef::Fixed => {
+                e.uv(3);
+            }
+        }
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<UnitRef, Error> {
+        let at = d.offset();
+        match d.uv()? {
+            1 => Ok(UnitRef::Keyed(d.digest()?)),
+            2 => Ok(UnitRef::Pinned),
+            3 => Ok(UnitRef::Fixed),
+            _ => Err(malformed(at, "unlisted UnitRef tag")),
+        }
+    }
+}
+
+/// How lookup found the selected function on one [`HoldRoute`]
+/// (`spec/migrate.md` §2.2 kind 7, F1-ADL §3.2).
+///
+/// Variants are ordered ADL-first (`AdlNs < OrdNs < OrdUdir`) so canonical
+/// route lists and tie-breaking match F1-ADL §3.3.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RouteKind {
+    /// ADL in an associated namespace (`σ(found) ∈ σ(bringers)`).
+    /// `bringers` is non-empty and strictly ascending.
+    AdlNs { bringers: Vec<UnitRef> },
+    /// Ordinary namespace-scope lookup (`σ(found) = σ(holder)`).
+    OrdNs,
+    /// Ordinary lookup through a using-directive (`σ(found) = σ(directive) = σ(holder)`).
+    OrdUdir { directive: UnitRef },
+}
+
+impl RouteKind {
+    /// Returns `true` iff this route kind is an ordinary route requiring a `holder`.
+    pub const fn needs_holder(&self) -> bool {
+        matches!(self, RouteKind::OrdNs | RouteKind::OrdUdir { .. })
+    }
+
+    fn validate(&self) -> Result<(), &'static str> {
+        if let RouteKind::AdlNs { bringers } = self {
+            if bringers.is_empty() {
+                return Err("AdlNs route has no bringers");
+            }
+            if bringers.windows(2).any(|w| w[0] >= w[1]) {
+                return Err("AdlNs bringers are not strictly ascending");
+            }
+        }
+        Ok(())
+    }
+
+    fn encode(&self, e: &mut Encoder) {
+        match self {
+            RouteKind::AdlNs { bringers } => {
+                e.uv(1).count(bringers.len());
+                for &b in bringers {
+                    b.encode(e);
+                }
+            }
+            RouteKind::OrdNs => {
+                e.uv(2);
+            }
+            RouteKind::OrdUdir { directive } => {
+                e.uv(3);
+                directive.encode(e);
+            }
+        }
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<RouteKind, Error> {
+        let at = d.offset();
+        match d.uv()? {
+            1 => {
+                let count_at = d.offset();
+                let n = d.count()?;
+                if n == 0 {
+                    return Err(malformed(count_at, "AdlNs route has no bringers"));
+                }
+                let mut bringers = Vec::with_capacity(n.min(64));
+                for i in 0..n {
+                    let item_at = d.offset();
+                    let b = UnitRef::decode(d)?;
+                    if i > 0 && bringers[i - 1] >= b {
+                        return Err(malformed(
+                            item_at,
+                            "AdlNs bringers are not strictly ascending",
+                        ));
+                    }
+                    bringers.push(b);
+                }
+                Ok(RouteKind::AdlNs { bringers })
+            }
+            2 => Ok(RouteKind::OrdNs),
+            3 => {
+                let directive = UnitRef::decode(d)?;
+                Ok(RouteKind::OrdUdir { directive })
+            }
+            _ => Err(malformed(at, "unlisted RouteKind tag")),
+        }
+    }
+}
+
+/// One route by which lookup found the selected function (`spec/migrate.md` §2.2 kind 7).
+///
+/// Ordered by `(kind, found)` so ADL routes precede ordinary routes canonically.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HoldRoute {
+    /// Unit of the declaration lookup found (the using-declaration shadow if any).
+    pub found: UnitRef,
+    /// How lookup reached `found`.
+    pub kind: RouteKind,
+}
+
+impl HoldRoute {
+    /// Returns `true` iff this route requires a `holder` on its [`HoldRow`].
+    pub const fn needs_holder(&self) -> bool {
+        self.kind.needs_holder()
+    }
+}
+
+impl Ord for HoldRoute {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.kind.cmp(&other.kind).then_with(|| self.found.cmp(&other.found))
+    }
+}
+
+impl PartialOrd for HoldRoute {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// One lookup-hold constraint in a [`LookupHoldsFact`] (`spec/migrate.md` §2.2 kind 7,
+/// F1-ADL §3.2).
+///
+/// A row is a disjunction over `routes`: at least one route must stay alive under `σ`.
+/// `holder` is `Some` iff at least one route in `routes` is `OrdNs` or `OrdUdir`; an
+/// ADL-only row carries `holder: None`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HoldRow {
+    pub class: HoldClass,
+    /// File byte offset of the token or construct (reports only).
+    pub site: u64,
+    /// Unit holding the lookup site; present iff any route is ordinary (`OrdNs`/`OrdUdir`).
+    pub holder: Option<UnitRef>,
+    /// Non-empty, strictly ascending list of routes (ADL routes first).
+    pub routes: Vec<HoldRoute>,
+}
+
+impl HoldRow {
+    /// Checks the invariants of one row.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.routes.is_empty() {
+            return Err("HoldRow routes is empty");
+        }
+        let mut has_ord = false;
+        for (i, r) in self.routes.iter().enumerate() {
+            r.kind.validate()?;
+            has_ord |= r.needs_holder();
+            if i > 0 && self.routes[i - 1] >= *r {
+                return Err("HoldRow routes are not strictly ascending");
+            }
+        }
+        if has_ord && self.holder.is_none() {
+            return Err("HoldRow has an ordinary route without a holder");
+        }
+        if !has_ord && self.holder.is_some() {
+            return Err("ADL-only HoldRow must not carry a holder");
+        }
+        Ok(())
+    }
+
+    fn dedup_key(&self) -> (&[HoldRoute], &Option<UnitRef>) {
+        (&self.routes, &self.holder)
+    }
+
+    fn encode(&self, e: &mut Encoder) {
+        e.uv(self.class.code()).uv(self.site);
+        match self.holder {
+            None => {
+                e.u8(0);
+            }
+            Some(h) => {
+                e.u8(1);
+                h.encode(e);
+            }
+        }
+        e.count(self.routes.len());
+        for r in &self.routes {
+            r.found.encode(e);
+            r.kind.encode(e);
+        }
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<HoldRow, Error> {
+        let class_at = d.offset();
+        let class = HoldClass::from_code(d.uv()?)
+            .ok_or_else(|| malformed(class_at, "unlisted HoldClass value"))?;
+        let site = d.uv()?;
+        let holder_at = d.offset();
+        let holder = match d.u8()? {
+            0 => None,
+            1 => Some(UnitRef::decode(d)?),
+            _ => return Err(malformed(holder_at, "boolean byte is not 0 or 1")),
+        };
+        let routes_at = d.offset();
+        let n = d.count()?;
+        if n == 0 {
+            return Err(malformed(routes_at, "HoldRow routes is empty"));
+        }
+        let mut routes = Vec::with_capacity(n.min(32));
+        let mut has_ord = false;
+        for i in 0..n {
+            let item_at = d.offset();
+            let found = UnitRef::decode(d)?;
+            let kind = RouteKind::decode(d)?;
+            has_ord |= kind.needs_holder();
+            let route = HoldRoute { found, kind };
+            if i > 0 && routes[i - 1] >= route {
+                return Err(malformed(item_at, "HoldRow routes are not strictly ascending"));
+            }
+            routes.push(route);
+        }
+        if has_ord && holder.is_none() {
+            return Err(malformed(holder_at, "HoldRow has an ordinary route without a holder"));
+        }
+        if !has_ord && holder.is_some() {
+            return Err(malformed(holder_at, "ADL-only HoldRow must not carry a holder"));
+        }
+        Ok(HoldRow { class, site, holder, routes })
+    }
+}
+
+/// Built-in fact kind 7 (`FACT_KIND_LOOKUP_HOLDS`): σ-free lookup holds for calls that
+/// cannot be respelled (`spec/migrate.md` §2.2, F1-ADL §3.2).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LookupHoldsFact {
+    /// Non-empty, deduplicated and strictly ascending by `(routes, holder)`.
+    pub rows: Vec<HoldRow>,
+}
+
+impl LookupHoldsFact {
+    /// Canonicalises and deduplicates `rows` into a valid `LookupHoldsFact`
+    /// (`spec/migrate.md` §2.2 kind 7).
+    ///
+    /// Within each row, `bringers` and `routes` are sorted and deduplicated. Rows sharing
+    /// `(routes, holder)` are deduplicated by keeping the row with the **least `(class, site)`**
+    /// (least [`HoldClass`] wire code first, so mandatory hold classes `h_op..=h_ent` take
+    /// precedence over `h_named`, then least `site` offset). The resulting rows are strictly
+    /// ascending by `(routes, holder)`.
+    pub fn from_rows(rows: Vec<HoldRow>) -> Result<LookupHoldsFact, &'static str> {
+        if rows.is_empty() {
+            return Err("LookupHoldsFact is empty");
+        }
+        let mut deduped: BTreeMap<(Vec<HoldRoute>, Option<UnitRef>), (HoldClass, u64)> =
+            BTreeMap::new();
+        for mut row in rows {
+            if row.routes.is_empty() {
+                return Err("HoldRow routes is empty");
+            }
+            let mut has_ord = false;
+            for route in &mut row.routes {
+                if let RouteKind::AdlNs { bringers } = &mut route.kind {
+                    if bringers.is_empty() {
+                        return Err("AdlNs route has no bringers");
+                    }
+                    bringers.sort();
+                    bringers.dedup();
+                }
+                has_ord |= route.needs_holder();
+            }
+            if has_ord && row.holder.is_none() {
+                return Err("HoldRow has an ordinary route without a holder");
+            }
+            if !has_ord && row.holder.is_some() {
+                return Err("ADL-only HoldRow must not carry a holder");
+            }
+            row.routes.sort();
+            row.routes.dedup();
+            let meta = (row.class, row.site);
+            deduped
+                .entry((row.routes, row.holder))
+                .and_modify(|cur| {
+                    if meta < *cur {
+                        *cur = meta;
+                    }
+                })
+                .or_insert(meta);
+        }
+        let rows: Vec<HoldRow> = deduped
+            .into_iter()
+            .map(|((routes, holder), (class, site))| HoldRow { class, site, holder, routes })
+            .collect();
+        let fact = LookupHoldsFact { rows };
+        fact.validate()?;
+        Ok(fact)
+    }
+
+    /// Checks invariants.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.rows.is_empty() {
+            return Err("LookupHoldsFact is empty");
+        }
+        for (i, row) in self.rows.iter().enumerate() {
+            row.validate()?;
+            if i > 0 && self.rows[i - 1].dedup_key() >= row.dedup_key() {
+                return Err("LookupHoldsFact rows are not strictly ascending by (routes, holder)");
+            }
+        }
+        Ok(())
+    }
+
+    /// Encodes to canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok(), "invalid LookupHoldsFact: {:?}", self.validate());
+        let mut e = Encoder::new();
+        e.count(self.rows.len());
+        for row in &self.rows {
+            row.encode(&mut e);
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<LookupHoldsFact, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        if n == 0 {
+            return Err(malformed(0, "LookupHoldsFact is empty"));
+        }
+        let mut rows: Vec<HoldRow> = Vec::with_capacity(n.min(1024));
+        for i in 0..n {
+            let at = d.offset();
+            let row = HoldRow::decode(&mut d)?;
+            if i > 0 && rows[i - 1].dedup_key() >= row.dedup_key() {
+                return Err(malformed(
+                    at,
+                    "LookupHoldsFact rows are not strictly ascending by (routes, holder)",
+                ));
+            }
+            rows.push(row);
+        }
+        d.finish()?;
+        Ok(LookupHoldsFact { rows })
+    }
+
+    /// Wraps as a [`FactRow`].
+    pub fn into_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_LOOKUP_HOLDS, payload: self.to_bytes() }
     }
 }
 
