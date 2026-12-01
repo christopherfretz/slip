@@ -404,7 +404,9 @@ name), while a globally qualified `using ::from::â€¦;` or `using enum ::from::â€
 is left untied to its entity targets because a global entity path resolves
 identically from `from` and `to` and votes unanimously at tier 2 (preserving
 `LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()`). External targets (`::ext`) and
-non-macro declarations tie nothing. The extract fails closed with `unit_unknown`
+non-macro declarations tie nothing; block-scope macro-written aliases and
+directives are out of scope (namespace-scope limit; the non-macro control fails
+the same way). The extract fails closed with `unit_unknown`
 when any target or qualifying namespace `N` under `from` required by a
 macro-written `UsingDirective`, `NamespaceAlias`, or relative `Using` /
 `UsingEnum` has no keyed unit declared before it or holds a prior unkeyed

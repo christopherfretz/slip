@@ -855,8 +855,10 @@ pub(super) fn macro_using_ties(
         return Ok(());
     }
 
-    // Lazily index written_refs for UsingDirective (by `range.hi`) and NamespaceAlias
-    // (by `enclosing`) only when those candidate kinds are present, so normal TUs pay zero.
+    // Lazily index written_refs for UsingDirective (by `range.hi` — Kiln WP-3901, ledger
+    // row 75: `RefRole::UsingDirective` rows do not yet carry `enclosing = Some(udir)`) and
+    // NamespaceAlias (by `enclosing`) only when those candidate kinds are present, so normal
+    // TUs pay zero.
     let mut udir_refs: HashMap<Loc, Vec<WrittenRefId>> = HashMap::new();
     let mut alias_refs: HashMap<DeclId, Vec<WrittenRefId>> = HashMap::new();
     if need_udir_refs || need_alias_refs {
@@ -996,7 +998,7 @@ pub(super) fn macro_using_ties(
         let mut tied = 0usize;
         if let Some(units) = ns_units.get(&target_ns) {
             for (m, key_res) in units {
-                // Kiln WP-3900 (ledger row 74): raw `DeclId` order is read as TU
+                // Kiln WP-3900 (ledger row 76): raw `DeclId` order is read as TU
                 // declaration order until Kiln guarantees TU order or exposes an explicit
                 // declaration sequence stamp.
                 if m.raw() >= d.raw() {
@@ -1065,7 +1067,7 @@ fn collect_macro_using_deps(
                      nominated namespace target in Kiln (`spec/migrate.md` §2.2, kind 3)"
                     .to_owned());
             };
-            // Kiln WP-3901 (ledger row 73): Kiln does not yet set `enclosing = Some(udir)`
+            // Kiln WP-3901 (ledger row 75): Kiln does not yet set `enclosing = Some(udir)`
             // on `RefRole::UsingDirective` rows, so we join by `e.range.hi == ext.name.hi`.
             // Fail closed rather than dropping alias dependencies silently when no matching
             // row exists.
