@@ -2138,13 +2138,14 @@ fn wd4_readings_of_one_opening_share_its_close_brace_and_its_pins() {
 /// every refusal it gives pins the movers that cure it: FR1's interim `pin none`
 /// entries are gone.
 ///
-/// WP-195 FR3 (SF-C3): a name Kiln gives no bytes for has no identifier for the
-/// capture test; where the free reading keeps and the captured one does not, no
-/// stay decides it (Q4, WP-3696, answers it).
+/// WP-195 FR3 (SF-C3): a name with no spelled range (here a friend declarator-id
+/// outside the main file: Kiln gives no `editable_file_range`, FR2's request 4)
+/// has no identifier for the capture test; where the free reading keeps and the
+/// captured one does not, no stay decides it (Q4, WP-3696, answers it).
 const UNCURABLE: &[(&str, &str, &str)] = &[(
     "friend-first-declaration-refused",
-    "refuse(pasted) box.h:5:24 pin none",
-    "SF-C3: the friend declarator's name has no bytes; capture is Q4's (WP-3696)",
+    "refuse(crossing) box.h:5:24 pin none",
+    "SF-C3: the friend declarator-id in a header has no spelled range; capture is Q4's",
 )];
 
 #[test]

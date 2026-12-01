@@ -2051,13 +2051,14 @@ fn check_first_identifier<L: BasisPartLoader>(
 /// about (SF-C3): judged both ways, free (`v_free`) and captured
 /// (`v_capt`). Where both keep, capture does not matter and the free keep
 /// stands; a refusal either way stands as refused. Otherwise the answer
-/// depends on what Slip cannot ask: refused, `pasted` when the name has no
-/// spelled bytes, else `not_plain`, cause [`cause::KILN_UNQUALIFIED_LOOKUP`],
+/// depends on what Slip cannot ask: refused with the placement's reason
+/// (`pasted`, `crossing`, ...; else `not_plain`), cause
+/// [`cause::KILN_UNQUALIFIED_LOOKUP`],
 /// pinning what cures the free reading (`09` §11.3: `{ctx(p)}` and the
 /// moving referent); `pin none` with `subjects` named when the free
 /// reading keeps and only the captured one does not.
 fn unknown_capture_verdict<L: BasisPartLoader>(
-    ctx: &UnitContext<'_, '_, '_, '_, L>,
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     rd: &Reading,
     v_free: Verdict,
     v_capt: &Verdict,
@@ -2072,10 +2073,11 @@ fn unknown_capture_verdict<L: BasisPartLoader>(
             pins.clone()
         }
     };
-    let reason = if written_unqual_bytes(ctx.sm(), rd.name).is_none() {
-        Reason::Pasted
-    } else {
-        Reason::NotPlain
+    // The placement's own reason (`pasted`, `crossing`, ...: R8/R12 from
+    // Kiln's ranges), else `not_plain`.
+    let reason = match classify_whole_name(ctx, &rd.qual, rd.name) {
+        WholeNamePlacement::Uneditable { reason, .. } => reason,
+        WholeNamePlacement::Editable { .. } => Reason::NotPlain,
     };
     // Free keeps and captured does not: no stay decides capture (`09`
     // §11.3), `pin none`, the unit named; Q4 (WP-3696) answers it.
