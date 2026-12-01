@@ -669,6 +669,9 @@ pub(crate) struct Walk<'a> {
     pub relax: Option<crate::relax::RelaxState<'a>>,
     /// Memoised relaxed drafts of content-keyed entities (`Walk::content_hash`).
     pub content_relaxed: FastMap<DeclId, crate::relax::UnitRelaxOut>,
+    /// Deterministic work-step counter (key queries and redeclaration-chain
+    /// steps, WP-229): load-independent scaling metric for callers of [`Keys`].
+    pub work_steps: std::cell::Cell<u64>,
 }
 
 /// `H("slip.names.v1", entries)`: the names digest of a unit or a constant
@@ -828,7 +831,14 @@ impl<'a> Walk<'a> {
             unit_pool: Vec::new(),
             relax: None,
             content_relaxed: FastMap::default(),
+            work_steps: std::cell::Cell::new(0),
         }
+    }
+
+    /// Adds `n` to the deterministic work-step counter.
+    #[inline]
+    pub(crate) fn count_work(&self, n: u64) {
+        self.work_steps.set(self.work_steps.get().saturating_add(n));
     }
 
     /// Encodes `key` once into a reused scratch buffer, adds its byte length

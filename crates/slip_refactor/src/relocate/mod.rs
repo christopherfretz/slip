@@ -55,6 +55,25 @@ impl BlobSink for BTreeMap<Digest, Vec<u8>> {
     }
 }
 
+/// Exact deterministic work counters recorded during [`extract_facts_from_digest`]
+/// (WP-229): load-independent scaling metrics covering key/redeclaration walks and
+/// per-opening preprocessor barrier scans.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExtractWork {
+    /// Key query and redeclaration-chain steps recorded by `slip_digest::query::Keys`.
+    pub key_steps: u64,
+    /// Preprocessor record comparisons and iterations across all openings (`conds`,
+    /// `incs`, `defs_undefs`).
+    pub pp_barrier_checks: u64,
+}
+
+impl ExtractWork {
+    /// Combined deterministic work units (`key_steps + pp_barrier_checks`).
+    pub fn total(self) -> u64 {
+        self.key_steps.saturating_add(self.pp_barrier_checks)
+    }
+}
+
 /// All raw facts extracted from one translation unit.
 #[derive(Clone, Debug)]
 pub struct ObserverFacts {
@@ -71,6 +90,8 @@ pub struct ObserverFacts {
     /// main file instead (ledger row 13). The stay decision is the same; a census reads
     /// how often the scan misses.
     pub used_attributed: u64,
+    /// Exact deterministic work counters recorded during fact extraction (WP-229).
+    pub work: ExtractWork,
 }
 
 /// Returns the [`slip_digest::Options`] that produce the `made` and `fixed`
@@ -145,8 +166,16 @@ pub fn extract_facts_from_digest(
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::adl_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
-    let mem_rows =
-        members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    let mut pp_barrier_checks = 0u64;
+    let mem_rows = members::collect(
+        unit,
+        rule,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &mut ties,
+        &mut pp_barrier_checks,
+    )?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     ownership::add_link_endpoints(
         unit,
@@ -158,6 +187,7 @@ pub fn extract_facts_from_digest(
         &mut own_rows,
     );
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
+    let work = ExtractWork { key_steps: keys.work_steps(), pp_barrier_checks };
 
     // Group rows by canonical file path.
     let mut by_file: BTreeMap<Vec<u8>, Vec<FactRow>> = BTreeMap::new();
@@ -193,7 +223,14 @@ pub fn extract_facts_from_digest(
         blobs.insert(id, (blob, bytes));
     }
 
-    Ok(ObserverFacts { rule: rule.clone(), pp_complete, blobs, used_unconfirmed, used_attributed })
+    Ok(ObserverFacts {
+        rule: rule.clone(),
+        pp_complete,
+        blobs,
+        used_unconfirmed,
+        used_attributed,
+        work,
+    })
 }
 
 /// Convenience wrapper over [`extract_facts_from_digest`] for callers that do

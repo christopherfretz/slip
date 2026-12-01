@@ -221,6 +221,13 @@ fn behave(job: &Job) -> Result<Shard, String> {
             std::thread::sleep(Duration::from_millis(ms));
             Ok(ok_shard(job))
         }
+        "wait" => {
+            let gate = std::path::Path::new(value);
+            while !gate.exists() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(ok_shard(job))
+        }
         "garbage" => {
             let mut out = std::io::stdout();
             let _ = out.write_all(b"\xff\xff\xff\xffgarbage");

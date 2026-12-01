@@ -3133,14 +3133,17 @@ fn fold_sf2_cxx_observer_with_errors_fails() {
     assert!(msg.starts_with("observer ") && msg.contains("b.cpp has errors:"), "{msg}");
 }
 
-/// MF2' & MF-D: fact extraction grows linearly (NOT quadratically) in namespace openings
-/// from 1,600 to 6,400 openings (4× openings -> time ratio <= 5.5×; the FR1 quadratic
-/// mutant grows ~10–16× and is killed by this assertion).
+/// MF2' & MF-D (WP-229 load-independent): fact extraction work grows linearly
+/// / O(N log N) (NOT quadratically) in namespace openings from 1,600 to 6,400
+/// openings (4× openings -> exact deterministic work ratio <= 5.2× for total
+/// work, key/redecl steps, and PP barrier checks; both the `ownership.rs`
+/// M-MFD-a and `members.rs` M-MFD-b quadratic mutants grow ~16× and are killed
+/// deterministically under any host load).
 #[test]
 fn fold_mf2_openings_linear_growth_1600_vs_6400() {
-    use std::time::{Duration, Instant};
+    use slip_refactor::relocate::ExtractWork;
 
-    let measure_best_of_5 = |tag: &str, n: usize| -> f64 {
+    let measure_work = |tag: &str, n: usize| -> ExtractWork {
         let mut src = String::new();
         for i in 0..n {
             let _ = writeln!(src, "#define MF2_MACRO_{i} {i}");
@@ -3163,7 +3166,7 @@ fn fold_mf2_openings_linear_growth_1600_vs_6400() {
         std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
-                let mut best = Duration::MAX;
+                let mut recorded = None;
                 let _ =
                     slip_kiln::parse_observer_with(&obs, slip_model::Phase::Map, 1, opts, |unit| {
                         let subject_path = |f: FileId| -> Vec<u8> {
@@ -3181,38 +3184,56 @@ fn fold_mf2_openings_linear_growth_1600_vs_6400() {
                             inclusions: unit.inclusions(),
                         };
                         let d = slip_digest::digest(&input, &digest_options(&key_rules, &ro));
-                        for _ in 0..5 {
-                            let t_ext = Instant::now();
-                            let _f =
-                                extract_facts_from_digest(unit, &d, &r, &ownership, &subject_path)
-                                    .unwrap();
-                            best = best.min(t_ext.elapsed());
-                        }
+                        let f = extract_facts_from_digest(unit, &d, &r, &ownership, &subject_path)
+                            .unwrap();
+                        recorded = Some(f.work);
                     })
                     .unwrap();
-                best.as_secs_f64()
+                recorded.expect("unit produced")
             })
             .unwrap()
             .join()
             .unwrap()
     };
 
-    let facts_1600 = measure_best_of_5("mf2_growth_1600", 1600);
-    let facts_6400 = measure_best_of_5("mf2_growth_6400", 6400);
-    let growth = facts_6400 / facts_1600.max(1e-6);
+    let w1600 = measure_work("mf2_growth_1600", 1600);
+    let w6400 = measure_work("mf2_growth_6400", 6400);
+    assert!(w1600.key_steps > 0 && w1600.pp_barrier_checks > 0, "work must be measured: {w1600:?}");
+    let total_growth = w6400.total() as f64 / w1600.total() as f64;
+    let key_growth = w6400.key_steps as f64 / w1600.key_steps as f64;
+    let pp_growth = w6400.pp_barrier_checks as f64 / w1600.pp_barrier_checks as f64;
     eprintln!(
-        "MF-D growth (4x openings): 1600={:.2}ms, 6400={:.2}ms, growth={:.2}x",
-        facts_1600 * 1000.0,
-        facts_6400 * 1000.0,
-        growth,
+        "MF-D exact work growth (4x openings): total {}->{} ({total_growth:.2}x), \
+         key_steps {}->{} ({key_growth:.2}x), pp_barrier_checks {}->{} ({pp_growth:.2}x)",
+        w1600.total(),
+        w6400.total(),
+        w1600.key_steps,
+        w6400.key_steps,
+        w1600.pp_barrier_checks,
+        w6400.pp_barrier_checks,
     );
-    // Exact linear scaling is ~4.0x for 4x openings; quadratic scaling grows ~6.3-16x.
+    // Exact linear / O(N log N) scaling is ~4.0-4.7x for 4x openings; quadratic
+    // scaling grows ~16x in key_steps (M-MFD-a) or pp_barrier_checks (M-MFD-b).
     assert!(
-        growth <= 5.2,
-        "MF-D quadratic regression: 1600->6400 openings grew {:.2}x ({:.2}ms -> {:.2}ms; limit 5.2x)",
-        growth,
-        facts_1600 * 1000.0,
-        facts_6400 * 1000.0,
+        total_growth <= 5.2,
+        "MF-D quadratic regression (total): 1600->6400 openings grew {total_growth:.2}x \
+         ({} -> {}; limit 5.2x)",
+        w1600.total(),
+        w6400.total(),
+    );
+    assert!(
+        key_growth <= 5.2,
+        "MF-D quadratic regression (key_steps): 1600->6400 openings grew {key_growth:.2}x \
+         ({} -> {}; limit 5.2x)",
+        w1600.key_steps,
+        w6400.key_steps,
+    );
+    assert!(
+        pp_growth <= 5.2,
+        "MF-D quadratic regression (pp_barrier_checks): 1600->6400 openings grew {pp_growth:.2}x \
+         ({} -> {}; limit 5.2x)",
+        w1600.pp_barrier_checks,
+        w6400.pp_barrier_checks,
     );
 }
 

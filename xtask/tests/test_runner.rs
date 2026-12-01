@@ -508,14 +508,26 @@ fn wp206_mf1_fifo_16_and_0_tokens_respect_n() {
 
 /// WP-206 Tests item 2 (and Mutation 2 kill): the scheduler runs at most N
 /// binaries concurrently, both with `Pool::none()` and with a FIFO jobserver,
-/// and returns every jobserver token on completion.
+/// and returns every jobserver token on completion. Uses explicit per-job FIFO
+/// barriers (WP-229) so concurrency overlap never depends on wall-clock sleeps.
 #[test]
+#[allow(clippy::too_many_lines, reason = "explicit FIFO barrier harness for both pool modes")]
 fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
+    use std::collections::BTreeSet;
+
     let f = Fixture::new("concurrency");
     let active = f.path("active");
     let peaks = f.path("peaks");
+    let release = f.path("release");
     std::fs::create_dir_all(&active).unwrap();
     std::fs::create_dir_all(&peaks).unwrap();
+    std::fs::create_dir_all(&release).unwrap();
+
+    let make_gate_fifo = |id: &str| {
+        let p = release.join(id);
+        let st = Command::new("mkfifo").arg(&p).status().unwrap();
+        assert!(st.success(), "mkfifo {}", p.display());
+    };
 
     let probe = script(
         &f,
@@ -525,46 +537,124 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
              id=\"$1\"\n\
              mark=\"{active}/$id\"\n\
              : > \"$mark\"\n\
+             read -r _ < \"{release}/$id\"\n\
              n=$(ls -1 \"{active}\" | wc -l | tr -d ' ')\n\
              echo \"$n\" > \"{peaks}/$id\"\n\
-             sleep 0.15\n\
-             n2=$(ls -1 \"{active}\" | wc -l | tr -d ' ')\n\
-             if [ \"$n2\" -gt \"$n\" ]; then echo \"$n2\" > \"{peaks}/$id\"; fi\n\
              rm -f \"$mark\"\n\
              echo \"ok $id\"\n",
             active = active.display(),
             peaks = peaks.display(),
+            release = release.display(),
         ),
     );
 
+    let drive_gates = |ids: &[String], expected_cap: usize| -> usize {
+        let active_dir = active.clone();
+        let release_dir = release.clone();
+        let total = ids.len();
+        let mut released: BTreeSet<String> = BTreeSet::new();
+        let mut peak_observed = 0usize;
+
+        let active_ids = || -> Vec<String> {
+            let mut list: Vec<String> = std::fs::read_dir(&active_dir)
+                .unwrap()
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect();
+            list.sort();
+            list
+        };
+
+        while released.len() < total {
+            let remaining = total - released.len();
+            let want = expected_cap.min(remaining);
+            // Wait up to 10s for `want` concurrent binaries to enter `active/`.
+            // If a sequential mutant caps concurrency at 1, this times out and
+            // releases the single active job so `peak_observed == 1` fails cleanly.
+            let fill_deadline = Instant::now() + Duration::from_secs(10);
+            let mut unreleased_active: Vec<String>;
+            loop {
+                let cur = active_ids();
+                peak_observed = peak_observed.max(cur.len());
+                unreleased_active = cur.into_iter().filter(|id| !released.contains(id)).collect();
+                if unreleased_active.len() >= want || Instant::now() >= fill_deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(
+                !unreleased_active.is_empty(),
+                "timed out waiting for any gated job to become active (released={released:?})"
+            );
+            // While `want == expected_cap` jobs are held and more are queued,
+            // observe briefly so a scheduler ignoring the concurrency cap has
+            // time to illegally launch a (cap + 1)th binary.
+            if unreleased_active.len() >= expected_cap && remaining > expected_cap {
+                let hold_until = Instant::now() + Duration::from_millis(80);
+                while Instant::now() < hold_until {
+                    peak_observed = peak_observed.max(active_ids().len());
+                    if peak_observed > expected_cap {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let victim = unreleased_active[0].clone();
+            released.insert(victim.clone());
+            let mut w = OpenOptions::new().write(true).open(release_dir.join(&victim)).unwrap();
+            w.write_all(b"go\n").unwrap();
+            drop(w);
+            let exit_deadline = Instant::now() + Duration::from_secs(30);
+            while active_dir.join(&victim).exists() {
+                peak_observed = peak_observed.max(active_ids().len());
+                assert!(
+                    Instant::now() < exit_deadline,
+                    "timed out waiting for released job {victim} to clear active mark"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        peak_observed
+    };
+
     // 1. Cap N = 2 without jobserver over 6 binaries.
-    let specs: Vec<BinarySpec> = (0..6)
-        .map(|i| {
+    let ids1: Vec<String> = (0..6).map(|i| format!("j{i}")).collect();
+    for id in &ids1 {
+        make_gate_fifo(id);
+    }
+    let specs: Vec<BinarySpec> = ids1
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
             let mut s = spec_for(&format!("job{i}"), probe.clone());
-            s.args = vec![OsString::from(format!("j{i}"))];
+            s.args = vec![OsString::from(id)];
             s
         })
         .collect();
 
-    let mut out = Vec::new();
-    let mut opts = RunOptions::new(2, None);
-    opts.scratch_base = Some(f.root());
-    let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
+    let (summary, watcher_peak) = std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| drive_gates(&ids1, 2));
+        let mut out = Vec::new();
+        let mut opts = RunOptions::new(2, None);
+        opts.scratch_base = Some(f.root());
+        let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
+        let peak = watcher.join().unwrap();
+        (summary, peak)
+    });
     assert!(summary.ok);
     assert_eq!(summary.binaries_run, 6);
 
-    let max_seen: usize = (0..6)
-        .map(|i| {
-            std::fs::read_to_string(peaks.join(format!("j{i}")))
-                .unwrap()
-                .trim()
-                .parse::<usize>()
-                .unwrap()
-        })
+    let max_seen: usize = ids1
+        .iter()
+        .map(|id| std::fs::read_to_string(peaks.join(id)).unwrap().trim().parse::<usize>().unwrap())
         .max()
         .unwrap();
-    assert!(max_seen <= 2, "scheduler exceeded max_parallel=2: saw {max_seen} concurrent binaries");
+    assert!(
+        max_seen <= 2 && watcher_peak <= 2,
+        "scheduler exceeded max_parallel=2: probe={max_seen}, watcher={watcher_peak}"
+    );
     assert_eq!(max_seen, 2, "scheduler failed to run 2 binaries concurrently");
+    assert_eq!(watcher_peak, 2, "watcher did not observe 2 binaries concurrently");
 
     // 2. FIFO jobserver with 1 pool token (+ 1 implicit = 2 concurrent), even
     //    when max_parallel is 8. Every token must be returned after completion
@@ -579,16 +669,22 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
              id=\"$1\"\n\
              mark=\"{active}/$id\"\n\
              : > \"$mark\"\n\
-             sleep 0.15\n\
+             read -r _ < \"{release}/$id\"\n\
              n=$(ls -1 \"{active}\" | wc -l | tr -d ' ')\n\
              echo \"$n\" > \"{peaks}/$id\"\n\
              rm -f \"$mark\"\n\
              exit 7\n",
             active = active.display(),
             peaks = peaks.display(),
+            release = release.display(),
         ),
     );
 
+    let ids2: Vec<String> =
+        ["f0", "ffail", "f1", "f2", "f3"].iter().map(|s| (*s).to_owned()).collect();
+    for id in &ids2 {
+        make_gate_fifo(id);
+    }
     let mut fifo_specs: Vec<BinarySpec> = (0..4)
         .map(|i| {
             let mut s = spec_for(&format!("fjob{i}"), probe.clone());
@@ -600,23 +696,29 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
     failing.args = vec![OsString::from("ffail")];
     fifo_specs.insert(1, failing);
 
-    let mut out = Vec::new();
-    let mut opts = RunOptions::new(8, None);
-    opts.scratch_base = Some(f.root());
-    let summary = test_runner::run_binaries_with_options(fifo_specs, &pool, &opts, &mut out);
+    let (summary, fifo_watcher_peak) = std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| drive_gates(&ids2, 2));
+        let mut out = Vec::new();
+        let mut opts = RunOptions::new(8, None);
+        opts.scratch_base = Some(f.root());
+        let summary = test_runner::run_binaries_with_options(fifo_specs, &pool, &opts, &mut out);
+        let peak = watcher.join().unwrap();
+        (summary, peak)
+    });
     assert!(!summary.ok);
     assert_eq!(summary.binaries_run, 5);
     assert_eq!(jobserver::status(&fifo).unwrap(), 1, "all jobserver tokens must be returned");
 
-    let fifo_max: usize = ["f0", "f1", "f2", "f3", "ffail"]
+    let fifo_max: usize = ids2
         .iter()
         .map(|id| std::fs::read_to_string(peaks.join(id)).unwrap().trim().parse::<usize>().unwrap())
         .max()
         .unwrap();
     assert!(
-        fifo_max <= 2,
-        "jobserver pool (1 implicit + 1 fifo) exceeded 2 concurrent: saw {fifo_max}"
+        fifo_max <= 2 && fifo_watcher_peak <= 2,
+        "jobserver pool (1 implicit + 1 fifo) exceeded 2 concurrent: probe={fifo_max}, watcher={fifo_watcher_peak}"
     );
+    assert_eq!(fifo_max, 2, "jobserver pool failed to run 2 binaries concurrently");
 }
 
 const SIG_PROBE_ENV: &str = "SLIP_TEST_RUNNER_SIG_PROBE";
@@ -641,14 +743,18 @@ fn wp206_signal_probe_entry() {
     };
     let marker = format!("slip-runner-sig-{}", dir.file_name().unwrap().to_string_lossy());
     let specs: Vec<BinarySpec> = if mode == "race-finish" {
+        let sleeper = dir.join("bin/sleeper");
         let fast = dir.join("bin/fast");
-        (0..20)
-            .map(|i| {
-                let mut s = spec_for(&format!("fast{i}"), fast.clone());
-                s.args = vec![OsString::from(format!("fast{i}")), OsString::from(&marker)];
-                s
-            })
-            .collect()
+        let mut all = Vec::with_capacity(61);
+        let mut anchor = spec_for("anchor0", sleeper);
+        anchor.args = vec![OsString::from("anchor0"), OsString::from(&marker)];
+        all.push(anchor);
+        for i in 0..60 {
+            let mut s = spec_for(&format!("fast{i}"), fast.clone());
+            s.args = vec![OsString::from(format!("fast{i}")), OsString::from(&marker)];
+            all.push(s);
+        }
+        all
     } else {
         let sleeper = dir.join("bin/sleeper");
         (0..4)
@@ -676,10 +782,33 @@ fn pid_alive_with_marker(pid: u32, marker: &str) -> bool {
 fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
     let f = Fixture::new(tag);
     let pids_dir = f.path("pids");
+    let ready_dir = f.path("ready");
+    let done_dir = f.path("done");
     let scratch_dir = f.path("scratch");
     std::fs::create_dir_all(&pids_dir).unwrap();
+    std::fs::create_dir_all(&ready_dir).unwrap();
+    std::fs::create_dir_all(&done_dir).unwrap();
     std::fs::create_dir_all(&scratch_dir).unwrap();
     let marker = format!("slip-runner-sig-{}", f.root().file_name().unwrap().to_string_lossy());
+
+    // Each sleeper records its own PID and grandchild PID BEFORE touching its
+    // ready marker so the parent never signals before both PIDs are recorded.
+    let _sleeper = script(
+        &f,
+        "bin/sleeper",
+        &format!(
+            "id=\"$1\"\n\
+             marker=\"$2\"\n\
+             sh -c 'sleep 30' \"$marker\" &\n\
+             gpid=$!\n\
+             echo \"$$\" > \"{pids}/$id.pid\"\n\
+             echo \"$gpid\" > \"{pids}/$id.gpid\"\n\
+             : > \"{ready}/$id.ready\"\n\
+             exec sh -c 'sleep 30' \"$marker\"\n",
+            pids = pids_dir.display(),
+            ready = ready_dir.display(),
+        ),
+    );
 
     if mode == "race-finish" {
         let _fast = script(
@@ -688,26 +817,10 @@ fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
             &format!(
                 "id=\"$1\"\n\
                  echo \"$$\" > \"{pids}/$id.pid\"\n\
-                 sleep 0.15\n",
-                pids = pids_dir.display()
-            ),
-        );
-    } else {
-        // Each binary records its own PID and spawns a background grandchild
-        // (`sh -c 'sleep 30' <marker>`) whose PID is also recorded, proving
-        // process-group kill reaches grandchildren too.
-        let _sleeper = script(
-            &f,
-            "bin/sleeper",
-            &format!(
-                "id=\"$1\"\n\
-                 marker=\"$2\"\n\
-                 sh -c 'sleep 30' \"$marker\" &\n\
-                 gpid=$!\n\
-                 echo \"$$\" > \"{pids}/$id.pid\"\n\
-                 echo \"$gpid\" > \"{pids}/$id.gpid\"\n\
-                 exec sh -c 'sleep 30' \"$marker\"\n",
-                pids = pids_dir.display()
+                 sleep 0.03\n\
+                 : > \"{done}/$id.done\"\n",
+                pids = pids_dir.display(),
+                done = done_dir.display(),
             ),
         );
     }
@@ -730,31 +843,41 @@ fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
     }
     let mut child = cmd.spawn().unwrap();
 
-    // Wait until all 4 binaries (or at least 3 in race-finish) have started
-    // and (when using FIFO) tokens have been taken from the FIFO.
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let wanted = if mode == "race-finish" { 3 } else { 4 };
+    // Wait until all required binaries have explicitly signalled readiness
+    // (and in race-finish mode, the anchor is live while fast jobs have begun
+    // churning through spawns/completions, so the probe cannot finish early).
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(st) = child.try_wait().unwrap() {
             panic!("{tag}: probe exited prematurely with {st}");
         }
-        let pid_count = std::fs::read_dir(&pids_dir)
+        let ready_count = std::fs::read_dir(&ready_dir)
             .unwrap()
             .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "pid"))
+            .filter(|e| e.path().extension().is_some_and(|x| x == "ready"))
+            .count();
+        let done_count = std::fs::read_dir(&done_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "done"))
             .count();
         let fifo_taken = match &fifo_pair {
             Some((fifo, _)) => jobserver::status(fifo).unwrap() < 4,
             None => true,
         };
-        if pid_count >= wanted && fifo_taken {
+        let ready_ok = if mode == "race-finish" {
+            ready_dir.join("anchor0.ready").exists() && done_count >= 2 && fifo_taken
+        } else {
+            ready_count >= 4 && fifo_taken
+        };
+        if ready_ok {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "{tag}: timed out waiting for binaries (count={pid_count})"
+            "{tag}: timed out waiting for binaries (ready={ready_count}, done={done_count})"
         );
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(10));
     }
 
     // Send signal to the probe process.

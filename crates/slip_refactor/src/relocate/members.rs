@@ -146,6 +146,7 @@ pub(super) fn collect(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
+    pp_barrier_checks: &mut u64,
 ) -> Result<BTreeMap<Vec<u8>, MembersFact>, String> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -1014,8 +1015,10 @@ pub(super) fn collect(
         let mut has_skipped_group = false;
         if let Some(file_pp) = pp_by_file.get(&file) {
             // Conditionals inside `[body_lo, body_hi]` via binary search.
-            let c_start = file_pp.conds.partition_point(|c| c.lo < body_lo);
+            let c_start =
+                partition_point_counted(&file_pp.conds, |c| c.lo < body_lo, pp_barrier_checks);
             for c in &file_pp.conds[c_start..] {
+                *pp_barrier_checks += 1;
                 if c.lo > body_hi {
                     break;
                 }
@@ -1041,8 +1044,10 @@ pub(super) fn collect(
             }
 
             // `#include` directives inside `[body_lo, body_hi]` via binary search.
-            let i_start = file_pp.incs.partition_point(|&(lo, _)| lo < body_lo);
+            let i_start =
+                partition_point_counted(&file_pp.incs, |&(lo, _)| lo < body_lo, pp_barrier_checks);
             for &(ilo, ihi) in &file_pp.incs[i_start..] {
+                *pp_barrier_checks += 1;
                 if ilo > body_hi {
                     break;
                 }
@@ -1056,8 +1061,13 @@ pub(super) fn collect(
             }
 
             // `#define` and `#undef` directives inside `[body_lo, body_hi)` via binary search.
-            let d_start = file_pp.defs_undefs.partition_point(|&lo| lo < body_lo);
+            let d_start = partition_point_counted(
+                &file_pp.defs_undefs,
+                |&lo| lo < body_lo,
+                pp_barrier_checks,
+            );
             for &dlo in &file_pp.defs_undefs[d_start..] {
+                *pp_barrier_checks += 1;
                 if dlo >= body_hi {
                     break;
                 }
@@ -1521,6 +1531,18 @@ fn bucket_pp_records(
         bucket.defs_undefs.dedup();
     }
     by_file
+}
+
+/// Binary search counting each predicate comparison into `steps` (WP-229).
+fn partition_point_counted<T>(
+    slice: &[T],
+    mut pred: impl FnMut(&T) -> bool,
+    steps: &mut u64,
+) -> usize {
+    slice.partition_point(|item| {
+        *steps += 1;
+        pred(item)
+    })
 }
 
 /// Sorts spans by `(lo asc, hi desc)` and drops any span contained inside a
