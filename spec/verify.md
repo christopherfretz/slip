@@ -3612,6 +3612,28 @@ empty message.
   the rule's consequence, not a finding (`digest.md` §3.4, "the same
   enclosing namespace entity"; `tests/rules/views/a3-f4-edit-b`).
 
+- **Which namespaces declare an entity with C language linkage** (WP-220
+  fix round 4, design 220r2 §1). A C-linkage entity is a member of every
+  namespace one of its declarations is in ([dcl.link]), and qualified
+  lookup finds it only there ([namespace.qual]); its key has no namespace
+  (`c_linkage`), so a run does not show where its declarations lie, in
+  either direction:
+  - a C-linkage entity the plan **keeps** (a `stayer` or `kept` line):
+    refused, never accepted. Its cover is its own key, which §9.2 finds
+    `unfit`, so the run is `not_verified` (`kept unfit <key16> <name>`),
+    the image right or wrong (re-check d V1; `unobserved_c_linkage_stayer_*`,
+    the hook test `planner_c_linkage_stayer_is_rejected`);
+  - a C-linkage entity the plan **moves** and the image leaves behind in
+    the old namespace (or moves and the image declares elsewhere): not
+    shown. §9.2 does not count a C-linkage entity in `direct`, so the
+    image verifies (open item O1 of design 220r2).
+  Both close when §9.2 counts a C-linkage entity's declarations one by
+  one, each by the namespace chain of its own semantic context, and its
+  digest holds the set of namespaces that declare it (the C-linkage
+  package, design 220r2 §1). It depends on Kiln joining `extern "C"`
+  declarations of one function in two namespaces into one chain, each
+  keeping its own context (`slip_kiln` `tests/written.rs`,
+  `c_linkage_function_in_two_namespaces_is_one_chain`).
 - **Only analysed observers.** A configuration that is not in a database,
   a branch of `#if` no observer takes, and a template nothing instantiates
   are not verified. The coverage report says which

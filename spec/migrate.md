@@ -1511,6 +1511,19 @@ it is checked as owned; the extract gives every key a friend tie names an
 entry (kind 1; a block-scope tie's ends are listed by the digest already), so a read-only one is exempt by its entry, never by a weaker
 guard (WP-192 review C2).
 
+**Contract E1: what `kept` holds** (WP-220 fix round 4, design 220r2 §4).
+`kept` and `local_kept` hold the pre-image key of **every keyed unit whose
+text stays** in a namespace the rule leaves, less the entities that are a
+dependency's in every observer. A unit here is a unit as `slip units` lists
+it. In particular: a using-declaration that stays, and each of its
+using-shadows (the extract writes a `MemberUnit` row for each shadow at the
+using-declaration's span, so the shadow shares its disposition;
+`relocate_render`, `stay_set_holds_a_kept_using_declaration_and_its_shadows`).
+A writer of a declared file writes one `stayer @<key>` line per key of the
+two lists, verbatim, and decides nothing about a key (`spec/verify.md` §2.3,
+"`stayer`, and what covers a stayer"; `docs/design/09-namespace-migration.md`
+§12.1).
+
 **The mirror (WP-175 fix round 6).** Every owned **moving** key (an entity
 with `ever_owned == true` outside the stay set) MUST likewise appear as a
 `MemberUnit` or in `outside` in at least one `MembersFact`; otherwise the

@@ -2202,3 +2202,53 @@ Agg use_agg() { return make<Agg>(1, 2); }
         }
     });
 }
+
+/// WP-220 fix round 4 (design 220r2 §1, §7; the brief's ruling 6): the Kiln property the
+/// later C-linkage package needs, pinned at this Kiln pin. Two `extern "C"` declarations
+/// of one function in two namespaces declare one entity ([dcl.link]/6: "Two declarations
+/// for a function with C language linkage with the same function name ... that appear
+/// in different namespace scopes refer to the same function"): Kiln joins them in one
+/// redeclaration chain, and each declaration keeps its own semantic context (`a`, `b`:
+/// the namespace the walk would climb per declaration). The written references
+/// `a::f` and `b::f` both name that entity.
+#[test]
+fn c_linkage_function_in_two_namespaces_is_one_chain() {
+    let src = "\
+namespace a { extern \"C\" int f(double); }
+namespace b { extern \"C\" int f(double); }
+int u() { return a::f(1.5) + b::f(2.5); }
+";
+    with_unit("c-linkage-two-ns", src, |u| {
+        let ast = u.ast();
+        let da = decl_at(u, at(src, "namespace a { extern \"C\" int f", "f").0);
+        let db = decl_at(u, at(src, "namespace b { extern \"C\" int f", "f").0);
+        assert_ne!(da, db, "two declarations");
+        assert_eq!(ast.first(da), ast.first(db), "one entity");
+        let chain: Vec<DeclId> = ast.redecls_of(da).collect();
+        assert!(chain.contains(&da) && chain.contains(&db), "one chain: {chain:?}");
+        assert_eq!(chain.len(), 2, "{chain:?}");
+        // Each declaration's semantic context: its own namespace (through the
+        // linkage specification).
+        let ns = |d: DeclId| {
+            let mut c = ast.decls.get(d).ctx();
+            while let Some(x) = c {
+                if ast.decls.get(x).kind() == DeclKind::Namespace {
+                    return Some(x);
+                }
+                c = ast.decls.get(x).ctx();
+            }
+            None
+        };
+        let (na, nb) = (ns(da).expect("a"), ns(db).expect("b"));
+        assert_ne!(ast.first(na), ast.first(nb), "the two namespaces differ");
+        assert_eq!(decl_at(u, at(src, "namespace a {", "a").0), na);
+        assert_eq!(decl_at(u, at(src, "namespace b {", "b").0), nb);
+        // Both qualified uses name the one entity.
+        let fa = refs_of(u, Role::Expr)
+            .into_iter()
+            .filter(|(r, _)| [at(src, "a::f(1.5", "f"), at(src, "b::f(2.5", "f")].contains(r))
+            .map(|(_, d)| ast.first(d))
+            .collect::<Vec<_>>();
+        assert_eq!(fa, [ast.first(da), ast.first(da)], "both uses");
+    });
+}
