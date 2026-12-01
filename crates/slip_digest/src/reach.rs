@@ -5976,6 +5976,13 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             // placeholder, no `Paren` sugar, so row 54 refuses it.
             ("FR3-P0 parenthesized variable template declarator (clang 19 rejects, GCC 14 accepts)", "template <class T> inline H2 (vt2p) = T{};\nauto *use = &vt2p<int>;\n".to_owned()),
             ("FR3-P1 parenthesized static member declarator (clang 19 rejects, GCC 14 accepts)", "struct SM { template <class T> static inline H2 (v) = T{}; };\nauto *use = &SM::v<int>;\n".to_owned()),
+            // Fix round 4, N-3 (re-check d R1; batch item 30, Kiln WP-3916):
+            // a range-for loop variable with class template argument
+            // deduction over a dependent range in a pattern is recorded with
+            // `deduced` `None`, not `DEPENDENT`. Kiln binds `pick(&h)` at the
+            // definition (and rejects valid code when `pick(H2<int> *)` is
+            // declared too); the `DeclRefExpr` `h` trips row 54. Side A here.
+            ("R1 range-for CTAD over a dependent range", "long pick(const void *);\ntemplate <class T> auto f(T t) { T a[1] = {t}; for (H2 h : a) return pick(&h); return decltype(pick(&*new H2<int>(1))){}; }\nauto use = f(1);\n".to_owned()),
         ];
         // Row 55 (re-check c WA-1 and fix round 3's variants): a
         // new-expression's allocated type with `deduced` `None`.
@@ -6144,6 +6151,12 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             (
                 "W18 dependent CTAD cast in a braced-init list",
                 "struct Any { template <class U> Any(const U &) {} };\nlong pick(Any);\nint pick(const H2<int> &);\ntemplate <class T> auto f(T t) { return pick({H2(t)}); }\nauto use = f(1);\n",
+            ),
+            // Fix round 4, N-3's control (re-check d R4): the range is not
+            // dependent, so Kiln deduces `h` at the definition, as clang 19.
+            (
+                "R4 range-for CTAD over a non-dependent range in a pattern",
+                "long pick(const void *);\nint pick(H2<int> *);\ntemplate <class T> auto f(T) { int a[1] = {1}; for (H2 h : a) return pick(&h); return int{}; }\nauto use = f(1);\n",
             ),
             (
                 "W19 non-dependent new in a pattern",
