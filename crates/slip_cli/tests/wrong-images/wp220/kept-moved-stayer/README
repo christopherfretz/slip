@@ -1,0 +1,1 @@
+Re-check b of WP-220 fix round 1, probe q1_a (WP-220 fix round 2): the image moves the stayer `legacy::s()` that the policy keeps. `kept legacy::s()` binds the pre-image unit; under the rule the moved `acme::s()` has its key through a rule (`via`), so the observer is stale (`kept_via`, spec/verify.md §9.2). clang++-19 -std=c++20 compiles both images.

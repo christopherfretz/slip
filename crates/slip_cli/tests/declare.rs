@@ -13,8 +13,8 @@
 //! `Fallback`, and a rule is what verification then checks.
 
 use slip_cli::declare::{
-    Entity, ErrorKind, Line, LineError, Needs, Resolved, finish, finish_with, kept_needs_pre,
-    needs, read, resolve, resolve_with,
+    Entity, ErrorKind, Line, LineError, Needs, Resolved, finish, finish_bound, needs, read,
+    resolve, resolve_with, with_placed_hint,
 };
 use slip_digest::records::{Facts, Record, facts, records};
 use slip_digest::{Detail, Input, Options, Output};
@@ -79,6 +79,12 @@ fn read_every_line_form() {
         [(1, Line::Kept(ent(Some(KeyKind::Class), "a::B")))]
     );
     assert_eq!(read("kept").unwrap_err().kind, ErrorKind::Syntax);
+    assert_eq!(read("placed a::B").unwrap(), [(1, Line::Placed(ent(None, "a::B")))]);
+    assert_eq!(read("placed").unwrap_err().kind, ErrorKind::Syntax);
+    assert_eq!(
+        read("kept @0123456789abcdef").unwrap(),
+        [(1, Line::Kept(ent(None, "@0123456789abcdef")))]
+    );
     // WP-144: `existing`.
     assert_eq!(
         read("existing  [function] acme::x(int) ").unwrap(),
@@ -148,7 +154,10 @@ fn what_lines_need() {
     assert_eq!(n("relocate a => x :: b"), Needs { post: true, post_mapped: false });
     assert_eq!(n("created a"), Needs { post: false, post_mapped: true });
     assert_eq!(n("created a\nrelocate a => x :: ="), Needs { post: true, post_mapped: true });
-    assert_eq!(n("kept a"), Needs { post: false, post_mapped: true });
+    // WP-220 fix round 2: `kept` resolves in the pre-images, `placed` in the
+    // post-images under the rules.
+    assert_eq!(n("kept a"), Needs { post: false, post_mapped: false });
+    assert_eq!(n("placed a"), Needs { post: false, post_mapped: true });
     assert_eq!(n("existing a"), Needs { post: false, post_mapped: false });
 }
 
@@ -356,7 +365,13 @@ fn exemptions_resolve_in_the_pre_image() {
             members: vec![],
             unlisted: vec![],
             unwritten: vec![],
+            kept: vec![],
+            bound: r.bound.clone(),
         }
+    );
+    assert_eq!(
+        r.bound.iter().map(|b| (b.line, b.word)).collect::<Vec<_>>(),
+        [(1, "changed"), (2, "changed"), (3, "removed")]
     );
 }
 
@@ -568,74 +583,211 @@ fn finish_resolves_created_in_the_mapped_post_image() {
     assert_eq!(finish(&twice, r, &mapped).unwrap_err().line, 2);
 }
 
-// WP-111 item 4: `kept` resolves as `created` does, in the post-images
-// under the file's rules (`post_mapped`), into `Declared.kept`, sorted; a
-// name no unit has is `NoUnit` and a second line for one key `Duplicate`,
-// at its line; a key both `created` and `kept` is in both lists.
+// WP-220 fix round 2 (design §1.1, §2.2): a `kept` line names a
+// pre-image entity, resolved in the pre-images with no rules, into
+// `Declared.kept`, sorted; a name no pre-image unit has is `NoUnit` even
+// when a post-image unit has it (no fall-through between images), and a
+// second line for one key `Duplicate`, at its line.
 #[test]
-fn s2_3_kept_resolves_in_the_mapped_post_image() {
+fn s2_3_kept_resolves_in_the_pre_images() {
     let p = pre();
-    let lines = read(
-        "relocate n => :: fresh\nkept fresh::stay\ncreated fresh::add\nkept fresh::other\nkept fresh::add\n",
-    )
-    .unwrap();
+    let lines = read("relocate n => :: fresh\nkept n::f(char)\nkept n::C\n").unwrap();
     let r = resolve(&lines, &p.recs, &[]).unwrap();
-    let var = |name: &str| key(KeyKind::Variable, Parent::Unit(p.n.id()), ident(name), None);
-    let (stay, other, add) = (var("stay"), var("other"), var("add"));
-    let mapped = sorted(vec![
-        rec(&stay, "fresh::stay"),
-        rec(&other, "fresh::other"),
-        rec(&add, "fresh::add"),
-    ]);
-    let d = finish(&lines, r.clone(), &mapped).unwrap();
-    let mut kept = vec![stay.id(), other.id(), add.id()];
-    kept.sort_unstable();
-    assert_eq!(d.kept(), kept);
-    assert_eq!(d.created(), [add.id()]);
-    let e =
-        finish(&read("kept fresh::stay\nkept nothing").unwrap(), r.clone(), &mapped).unwrap_err();
-    assert_eq!((e.line, e.kind), (2, ErrorKind::NoUnit), "{e}");
-    let e = finish(&read("kept fresh::stay\n\nkept fresh::stay").unwrap(), r, &mapped).unwrap_err();
-    assert_eq!((e.line, e.kind), (3, ErrorKind::Duplicate), "{e}");
-    assert_eq!(e.detail, "a second `kept` line for `fresh::stay`");
+    let mut want = vec![p.f_char.id(), p.c.id()];
+    want.sort_unstable();
+    assert_eq!(r.kept, want);
+    // Nothing of the post-images is read: a post-image unit of the name
+    // does not bind it.
+    let other = key(KeyKind::Class, Parent::Unit(p.n.id()), ident("Other"), None);
+    let d = finish(&lines, r.clone(), &[rec(&other, "n::C")]).unwrap();
+    assert_eq!(d.kept(), want);
+    let e = err("relocate n => :: fresh\nkept n::f(char)\nkept nothing", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (3, ErrorKind::NoUnit), "{e}");
+    assert!(e.detail.contains("no unit of the pre-images is named `nothing`"), "{e}");
+    let e = err("relocate n => :: fresh\nkept n::C\n\nkept n::C", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (4, ErrorKind::Duplicate), "{e}");
+    assert_eq!(e.detail, "a second `kept` line for `n::C`");
+    // The bound lines (§8.8's output), in file order.
+    let (_, bound) = finish_bound(&lines, r, &[]).unwrap();
+    let short = |k: &Key| k.id().to_string()[..16].to_owned();
+    assert_eq!(
+        bound.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        [
+            format!("kept {} [function] n::f(char) pre", short(&p.f_char)),
+            format!("kept {} [class] n::C pre", short(&p.c)),
+        ]
+    );
 }
 
-// WP-220 ruling 6 (review-220 SF4, the declare-only gap): a `kept` line
-// whose name no post-image unit has (the stayer was moved) resolves in the
-// pre-images under the rules, so its key is listed and verify finds the
-// moved stayer stale; a name the post-images have resolves there first; a
-// name in neither is `NoUnit` with the post-images' message (a typo still
-// refuses); one ambiguous in the pre-images is `Ambiguous`.
+// WP-220 fix round 2 (design §2.3, re-check b V1 and V2, MF3 m7): one test
+// per refusal of a `kept` line, each at its line, and the kind-less and
+// kinded names that bind nothing or two keys.
 #[test]
-fn wp220_kept_of_a_moved_stayer_resolves_in_the_pre_images() {
+fn wp220_kept_refusals() {
     let p = pre();
-    let lines = read("relocate n => :: fresh\nkept n::stay\n").unwrap();
+    let refused = |text: &str, recs: &[Record], line: u64, has: &str| {
+        let e = err(text, recs, &[]);
+        assert_eq!((e.line, e.kind), (line, ErrorKind::Refused), "{text}: {e}");
+        assert!(e.detail.contains(has), "{text}: {e}");
+    };
+    // Not fit: a namespace (K), a class member, C language linkage, a
+    // builtin, a parent with no record (fail closed).
+    refused("relocate n => :: fresh\nkept m", &p.recs, 2, "a namespace is not kept");
+    refused(
+        "relocate n => :: fresh\nkept n::C::operator+(n::C)",
+        &p.recs,
+        2,
+        "it follows its class or template",
+    );
+    let cf = key(KeyKind::Function, Parent::CLinkage, ident("cf"), Some(Digest([4; 32])));
+    let bi = key(KeyKind::Function, Parent::Builtin, ident("bf"), Some(Digest([5; 32])));
+    let orphan = key(KeyKind::Variable, Parent::Unit(Digest([6; 32])), ident("o"), None);
+    let mut recs = p.recs.clone();
+    recs.extend([rec(&cf, "cf()"), rec(&bi, "bf()"), rec(&orphan, "x::o")]);
+    let recs = sorted(recs);
+    refused("relocate n => :: fresh\nkept cf()", &recs, 2, "C language linkage");
+    refused("relocate n => :: fresh\nkept bf()", &recs, 2, "a builtin is not kept");
+    refused("relocate n => :: fresh\nkept x::o", &recs, 2, "the record of its parent is missing");
+    // `kept` and `removed` give one key (D, D2), whichever comes first.
+    refused(
+        "relocate n => :: fresh\nremoved n::C\nkept n::C",
+        &p.recs,
+        3,
+        "both `kept` and `removed`",
+    );
+    refused(
+        "relocate n => :: fresh\nkept n::C\nremoved n::C",
+        &p.recs,
+        2,
+        "both `kept` and `removed`",
+    );
+    // A rule of the file produces the key (E2; also a namespace's rule).
+    refused("relocate n::C => :: D\nkept n::C", &p.recs, 2, "the key rule 0 produces");
+    refused("kept n::f(char)\nrelocate n::f(char) => :: g", &p.recs, 1, "the key rule 0 produces");
+    // `kept` with no rule: nothing could move it, nothing proves it.
+    refused("kept n::C", &p.recs, 1, "`kept` without a rule");
+    // m7: a kind no pre-image unit of the name has is `NoUnit`; the
+    // kind-less name of two keys is `Ambiguous`; the kind tells them apart.
+    let e = err("relocate n => :: fresh\nkept [class] n::f(char)", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (2, ErrorKind::NoUnit), "{e}");
+    let e = err("relocate n => :: fresh\nkept n::f(int)", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Ambiguous), "{e}");
+    let r =
+        resolve(&read("relocate n => :: fresh\nkept [function] n::f(int)").unwrap(), &p.recs, &[])
+            .unwrap();
+    assert_eq!(r.kept, [p.f_int.id()]);
+    // A fallback key cannot be named.
+    let e = err("relocate n => :: fresh\nkept n::C::<friend>", &p.recs, &[]);
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Fallback), "{e}");
+    // A typo that a post-image unit is named by: the message says `placed`.
+    let lines = read("relocate n => :: fresh\nkept fresh::add").unwrap();
+    let e = resolve(&lines, &p.recs, &[]).unwrap_err();
+    let add = key(KeyKind::Variable, Parent::Unit(p.n.id()), ident("add"), None);
+    let hinted = with_placed_hint(e.clone(), &lines, &[rec(&add, "fresh::add")]);
+    assert_eq!((hinted.line, hinted.kind), (2, ErrorKind::NoUnit));
+    assert!(hinted.detail.ends_with("write `placed` if the edit adds it"), "{hinted}");
+    assert_eq!(with_placed_hint(e.clone(), &lines, &[]), e);
+}
+
+// WP-220 fix round 2 (design §2.1): `@<hex>` names the one key of the
+// line's image set that starts with it: none is `NoUnit`, two `Ambiguous`;
+// a kind or a malformed key is `Syntax`.
+#[test]
+fn wp220_entity_by_key_prefix() {
+    let p = pre();
+    let hex = |k: &Key, n: usize| k.id().to_string()[..n].to_owned();
+    let r = resolve(
+        &read(&format!("relocate n => :: fresh\nkept @{}", hex(&p.c, 16))).unwrap(),
+        &p.recs,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(r.kept, [p.c.id()]);
+    let r = resolve(&read(&format!("changed @{}", hex(&p.c, 64))).unwrap(), &p.recs, &[]).unwrap();
+    assert_eq!(r.changed, [p.c.id()]);
+    // Two records whose keys share 16 hex digits.
+    let mut a = rec(&key(KeyKind::Variable, Parent::Root, ident("a"), None), "a");
+    let mut b = rec(&key(KeyKind::Variable, Parent::Root, ident("b"), None), "b");
+    a.id = Digest([0xab; 32]);
+    let mut bid = [0xab; 32];
+    bid[31] = 0xcd;
+    b.id = Digest(bid);
+    let mut recs = p.recs.clone();
+    recs.extend([a, b]);
+    let recs = sorted(recs);
+    let e = err("changed @abababababababab", &recs, &[]);
+    assert_eq!((e.line, e.kind), (1, ErrorKind::Ambiguous), "{e}");
+    let r = resolve(&read(&format!("changed @{}", "ab".repeat(32))).unwrap(), &recs, &[]).unwrap();
+    assert_eq!(r.changed, [Digest([0xab; 32])]);
+    let none = (0u8..=255)
+        .map(|x| format!("{x:02x}").repeat(8))
+        .find(|h| !recs.iter().any(|r| r.id.to_string().starts_with(h)))
+        .unwrap();
+    let e = err(&format!("changed @{none}"), &recs, &[]);
+    assert_eq!((e.line, e.kind), (1, ErrorKind::NoUnit), "{e}");
+    for bad in [
+        "kept @abc",
+        "kept [class] @abababababababab",
+        "kept @ABABABABABABABAB",
+        &format!("kept @{}", "a".repeat(65)),
+    ] {
+        assert_eq!(read(bad).unwrap_err().kind, ErrorKind::Syntax, "{bad}");
+    }
+}
+
+// WP-220 fix round 2 (design §1.2): `placed` resolves in the post-images
+// under the rules, as `created` does, and writes its key in `created` and
+// `kept`; it is refused as `kept` is, and a key both `placed` and
+// `created`, or `placed` and `kept`, is `Duplicate`.
+#[test]
+fn wp220_placed() {
+    let p = pre();
+    let lines = read("relocate n => :: fresh\nplaced fresh::compat\ncreated fresh::add\n").unwrap();
     let r = resolve(&lines, &p.recs, &[]).unwrap();
     let var = |name: &str| key(KeyKind::Variable, Parent::Unit(p.n.id()), ident(name), None);
-    let stay = var("stay");
-    // The post-image moved `stay`: under the rules it is `fresh::stay`.
-    let post = sorted(vec![rec(&stay, "fresh::stay")]);
-    let pre_mapped = sorted(vec![rec(&stay, "n::stay")]);
-    assert!(kept_needs_pre(&lines, &post));
-    let e = finish(&lines, r.clone(), &post).unwrap_err();
+    let (compat, add) = (var("compat"), var("add"));
+    let mapped = sorted(vec![
+        rec(&p.n, "fresh"),
+        rec(&compat, "fresh::compat"),
+        rec(&add, "fresh::add"),
+        rec(&p.c, "fresh::C"),
+        rec(&p.f_char, "fresh::f(char)"),
+    ]);
+    let (d, bound) = finish_bound(&lines, r.clone(), &mapped).unwrap();
+    assert_eq!(d.kept(), [compat.id()]);
+    let mut created = vec![compat.id(), add.id()];
+    created.sort_unstable();
+    assert_eq!(d.created(), created);
+    assert_eq!(
+        bound[0].to_string(),
+        format!("placed {} [variable] fresh::compat post", &compat.id().to_string()[..16])
+    );
+    assert_eq!(
+        bound[1].to_string(),
+        format!("created {} [variable] fresh::add post", &add.id().to_string()[..16])
+    );
+    let fin = |text: &str| {
+        let lines = read(text).unwrap();
+        let r = resolve(&lines, &p.recs, &[]).unwrap();
+        finish(&lines, r, &mapped)
+    };
+    let e = fin("relocate n => :: fresh\nplaced fresh::compat\ncreated fresh::compat").unwrap_err();
+    assert_eq!((e.line, e.kind), (3, ErrorKind::Duplicate), "{e}");
+    let e = fin("relocate n => :: fresh\ncreated fresh::compat\nplaced fresh::compat").unwrap_err();
+    assert_eq!((e.line, e.kind), (3, ErrorKind::Duplicate), "{e}");
+    let e = fin("relocate n => :: fresh\nkept n::C\nplaced fresh::C").unwrap_err();
+    assert_eq!((e.line, e.kind), (3, ErrorKind::Duplicate), "{e}");
+    let e = fin("relocate n => :: fresh\nplaced fresh").unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "{e}");
+    let e = fin("relocate n => :: fresh\nremoved n::C\nplaced fresh::C").unwrap_err();
+    assert_eq!((e.line, e.kind), (3, ErrorKind::Refused), "{e}");
+    let e = fin("relocate n::f(char) => :: g\nplaced fresh::f(char)").unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Refused), "{e}");
+    assert!(e.detail.contains("the key rule 0 produces"), "{e}");
+    let e = fin("placed fresh::compat").unwrap_err();
+    assert_eq!((e.line, e.kind), (1, ErrorKind::Refused), "{e}");
+    let e = fin("relocate n => :: fresh\nplaced nothing").unwrap_err();
     assert_eq!((e.line, e.kind), (2, ErrorKind::NoUnit), "{e}");
-    let d = finish_with(&lines, r.clone(), &post, &pre_mapped).unwrap();
-    assert_eq!(d.kept(), [stay.id()]);
-    // A name the post-images have resolves there, not in the pre-images.
-    let other = var("other");
-    let post2 = sorted(vec![rec(&stay, "n::stay")]);
-    assert!(!kept_needs_pre(&lines, &post2));
-    let d = finish_with(&lines, r.clone(), &post2, &sorted(vec![rec(&other, "n::stay")])).unwrap();
-    assert_eq!(d.kept(), [stay.id()]);
-    // A typo: in neither image; the post-images' message.
-    let typo = read("relocate n => :: fresh\nkept n::stya\n").unwrap();
-    let e = finish_with(&typo, r.clone(), &post, &pre_mapped).unwrap_err();
-    assert_eq!((e.line, e.kind), (2, ErrorKind::NoUnit), "{e}");
-    assert!(e.detail.contains("no unit of the post-images is named `n::stya`"), "{e}");
-    // Ambiguous in the pre-images: nothing is chosen.
-    let two = sorted(vec![rec(&stay, "n::stay"), rec(&other, "n::stay")]);
-    let e = finish_with(&lines, r, &post, &two).unwrap_err();
-    assert_eq!((e.line, e.kind), (2, ErrorKind::Ambiguous), "{e}");
 }
 
 // WP-111 item 4, spec/verify.md §2.1 rule 1: a `relocate` line whose entity
@@ -1195,6 +1347,8 @@ fn records_in_any_order() {
         members: vec![],
         unlisted: vec![],
         unwritten: vec![],
+        kept: vec![],
+        bound: vec![],
     };
     let want = finish(&lines, r.clone(), &mapped).unwrap();
     mapped.reverse();

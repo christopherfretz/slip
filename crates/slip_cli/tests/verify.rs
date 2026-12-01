@@ -1067,11 +1067,21 @@ fn s8_8_declare_output() {
     assert_eq!(
         out.stdout,
         format!(
-            "declared {}\nrules {} 1\nchanged 1\ncreated 1\nremoved 1\nkept 1\n",
+            "declared {}\nrules {} 1\nchanged 1\ncreated 1\nremoved 1\nkept 1\n\
+             changed {h_int} [function] h(int) pre\n\
+             removed {} [function] h(char) pre\n\
+             created {} [function] fresh::g(fresh::S *) post\n\
+             kept {h_int} [function] h(int) pre\n",
             content_id(&bytes).unwrap(),
-            d.rules_id()
+            d.rules_id(),
+            &d.removed()[0].to_string()[..16],
+            &d.created()[0].to_string()[..16],
+            h_int = &d.kept()[0].to_string()[..16],
         )
     );
+    // WP-220 fix round 2 (§8.8): one line per bound line, its key's 16
+    // hex digits, kind, name and image; `kept` and `changed` name one key.
+    assert_eq!(d.changed(), d.kept());
     assert_eq!(
         d.files(),
         Some(&Ownership { owned: vec![real_path(&f, "s")], readonly: vec![], rebuilt: Vec::new() })
@@ -1778,16 +1788,20 @@ fn wp140_a_view_unit_is_named_by_its_key_and_its_namespace() {
     let (out, report) = f.verify_report(&plan, &with);
     assert_verdict(&out, &report, "verified");
     assert_eq!(out.value("agreement"), Some("rules 1 stale 0 unused 0"), "{out:?}");
+    // WP-220 fix round 2 (§2.3): `kept` names a pre-image unit, and the
+    // view unit is the post-image's under the rules: `no unit` (with no
+    // `placed` hint: the post-images with no rule have no view unit);
+    // `placed` takes the name and refuses it (a namespace's unit is not
+    // kept: its members are named).
     f.write("t.txt", "relocate old => :: fresh\nkept old (the owned part of fresh)\n");
-    // `kept` takes the name too (its key is the view unit's), and exempts
-    // nothing: it says an entity stays in the old namespace (§9.2), which
-    // the stale check reads; the three findings stay.
     let out = declare(&f, &plan, "t.txt", &extra);
-    assert_eq!(out.code(), Some(0), "{out:?}");
-    assert!(out.stdout.contains("kept 1\n"), "{out:?}");
-    let (out, report) = f.verify_report(&plan, &with);
-    assert_verdict(&out, &report, "not_verified");
-    assert_eq!(groups(&report).len(), 3, "{out:?}");
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(out.stderr.contains("t.txt:2: no unit: "), "{out:?}");
+    f.write("t.txt", "relocate old => :: fresh\nplaced old (the owned part of fresh)\n");
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(out.stderr.contains("t.txt:2: refused: "), "{out:?}");
+    assert!(out.stderr.contains("a namespace is not kept"), "{out:?}");
 }
 
 // WP-140 review F3: an empty owned `namespace old {}` moved to `namespace

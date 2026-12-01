@@ -1,0 +1,1 @@
+Re-check b of WP-220 fix round 1, probe q1_e2 (V1, E2): a rule on the kept entity itself. The kept key is the key the rule produces, which `slip declare` and the `Declared` reader refuse (spec/verify.md §2 row 3a, §2.3); the walk counts such an entity `via` (kept_via) in any case (`crates/slip_digest/tests/rules/kept/entity-rule-own-via`).

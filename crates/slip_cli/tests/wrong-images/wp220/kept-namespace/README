@@ -1,0 +1,1 @@
+Re-check b of WP-220 fix round 1, probe q1_k (V1, K): `kept` of a nested namespace the image moves whole. A namespace is not kept (its members move with it): `slip declare` refuses the line; verify finds such a key `unfit` (`crates/slip_digest/tests/rules/kept/namespace-unfit`).

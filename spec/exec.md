@@ -1753,22 +1753,24 @@ as a `DECL` container to `--out`.
     in plan order that names it) is an input error (status 3) and
     **nothing is written** (`--out`, `--existing-list`, and
     `<store>/existing/` are untouched).
-  - Enumeration runs before resolving `created`/`kept` lines in
+  - Enumeration runs before resolving `created`/`placed` lines in
     post-images. On success, `<store>/existing/<declared id>` is
     published with the latest map run id, `files` id, and counts.
 - For each selected observer, in plan order: the pre-image is parsed and
   its unit records taken (`slip_digest::records`), with no rules; if the
   text has a `relocate` with a parent, the post-image is parsed with no
   rules (a `created` line is resolved only in the records under the
-  rules, `spec/verify.md` §2.3); if it has a `created` or `kept` line, the
-  post-image is parsed again with the rules (and any `existing` lists) the
-  file gave and
+  rules, `spec/verify.md` §2.3); if it has a `created` or `placed` line,
+  the post-image is parsed again with the rules (and any `existing`
+  lists) the file gave and
   the run's files, each buffer decided by the subject path of its real
-  path as the verify job decides it (`spec/verify.md` §2.1). If a `kept`
-  line names no unit of those records, every pre-image is parsed again
-  with the same rules, lists and files, and the line is resolved there
-  (WP-220, `spec/verify.md` §2.3: a stayer the edit moved is then stale
-  in verify, not refused here). Every
+  path as the verify job decides it (`spec/verify.md` §2.1). A `kept`
+  line is resolved in the pre-images' records with no rules (WP-220 fix
+  round 2, `spec/verify.md` §2.3: a stayer the edit moved binds there and
+  is stale in verify, not refused here); only when one names no unit of
+  them, and no post-image parse with no rules was made, are the
+  post-images parsed with no rules, for the message's `placed` hint.
+  Every
   post-image parse of `declare` and `units --post-image` with an image
   other than the identity is checked by the guards of the verify job
   that need only that parse, in its order: G1, L1, G4, G5 and G6
@@ -1823,7 +1825,11 @@ existing <n>           when either `existing` list is not empty (WP-144)
 existing_local <n>     when either `existing` list is not empty (WP-144)
 enumerated <whole> <keys> <local> from <lists> lists of <observers> observers, <skipped> without an ok map shard   with `enumerate` (WP-172)
 members <key, 16 hex> <name> <entries>   one per space in a produced space's scope overridden by an explicit `members` line (0 entries when not moved, `unlisted`, or a moved overridden space whose members are all produced or `unlisted`, or empty), sorted by `(name, key)` (WP-172)
+<word> <key, 16 hex> [<kind>] <name> pre|post   one per `changed`, `removed`, `kept`, `created` and `placed` line, in file order: the unit it bound and the images it was bound in (WP-220 fix round 2)
 ```
+
+`kept <n>` counts `Declared.kept`, the `placed` keys included, and
+`created <n>` counts `Declared.created`, the `placed` keys included.
 
 A `relocate` line that writes no rule (`spec/verify.md` §2.3: an entity
 with C language linkage moved without a new name) is said on standard

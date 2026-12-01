@@ -1,8 +1,9 @@
 //! Wrong images that `slip verify` must not accept (`docs/wp/WP-220.md`).
 //!
 //! Each fixture under `tests/wrong-images/<unit>/<probe>/` is a wrong image
-//! that a review of WP-193, WP-194 or WP-195 found, or a direct probe of
-//! revisit §7 (unit `revisit7`):
+//! that a review of WP-193, WP-194 or WP-195 found, a direct probe of
+//! revisit §7 (unit `revisit7`), or a `kept` line of WP-220 fix round 2
+//! (unit `wp220`):
 //! - `pre/`: the subject;
 //! - `post/`: the image a planner wrote, which clang rejects or which means
 //!   something else;
@@ -18,15 +19,24 @@
 //! `slip verify --root pre --post post` and its report (`spec/verify.md`
 //! §7.1). When `declare` refuses a line with `no unit`, that line is left
 //! out and `declare` runs again (as in `pitfalls.rs`), and the line is
-//! recorded as refused. The image is ACCEPTED when no line was refused and
+//! recorded as refused (and so is a `kept` line that is then refused as
+//! `kept` without a rule). The image is ACCEPTED when no line was refused and
 //! the verdict is `verified`. Every test except the control asserts that
 //! the image is not accepted, then checks the lines of `expect`:
 //! - `declare ok` or `declare refuses <line>`: the refused lines, in order;
+//! - `declare error <kind>: <line>` (WP-220 fix round 2): `slip declare`
+//!   refuses the rule with an error of that kind (`refused`, `duplicate`,
+//!   …, `spec/verify.md` §2.3) at that line, which no `no unit` retry
+//!   drops; nothing is verified;
 //! - `states <state>…`: the report's observer states, other than `plan`
 //!   and `selected`;
 //! - `finding <kind> <name>`: a finding group of the report;
 //! - `stale kept_via` or `stale direct`: an observer the report finds stale
 //!   (`agreement.stale`, `spec/verify.md` §9.2) by that count;
+//! - `stale observers <n>`: the report has exactly `n` stale entries;
+//! - `kept unheld`, `kept via` or `kept unfit` (WP-220 fix round 2): a key
+//!   of `agreement.kept` that no observer held, that a unit has through a
+//!   rule, or that an entity of an unfit kind has (§9.2);
 //! - `accept`: a control, whose image is right and must be accepted.
 //!
 //! A wrong image whose rule asks for a namespace no pre-image has (a
@@ -151,6 +161,9 @@ fn path_str(p: &Path) -> &str {
 struct Run {
     /// The declared lines `slip declare` refused with `no unit`, in order.
     refused: Vec<String>,
+    /// `slip declare`'s error other than `no unit`, as `<kind>: <line>`;
+    /// nothing is verified then.
+    declare_error: Option<String>,
     verdict: String,
     /// The report's observer states with a count, other than `plan` and `selected`.
     states: Vec<String>,
@@ -158,11 +171,13 @@ struct Run {
     findings: Vec<(String, String)>,
     /// The report's stale entries, `(direct, kept_via)`.
     stale: Vec<(u64, u64)>,
+    /// The report's `agreement.kept` entries, `(held, via, unfit)`.
+    kept: Vec<(u64, u64, u64)>,
 }
 
 impl Run {
     fn accepted(&self) -> bool {
-        self.refused.is_empty() && self.verdict == "verified"
+        self.refused.is_empty() && self.declare_error.is_none() && self.verdict == "verified"
     }
 }
 
@@ -196,6 +211,18 @@ fn no_unit_line(stderr: &str) -> Option<usize> {
     stderr.lines().find_map(|l| {
         let i = l.find(": no unit: ")?;
         l[..i].rsplit(':').next()?.parse::<usize>().ok()
+    })
+}
+
+/// The line (1-based) and kind of a `slip declare` refusal of the rule
+/// file (`slip: <file>:<line>: <kind>: <detail>`).
+fn declare_error(stderr: &str) -> Option<(usize, String)> {
+    stderr.lines().find_map(|l| {
+        let rest = l.strip_prefix("slip: ")?;
+        let i = rest.find("rule.txt:")? + "rule.txt:".len();
+        let (n, rest) = rest[i..].split_once(": ")?;
+        let (kind, _) = rest.split_once(": ")?;
+        Some((n.parse().ok()?, kind.to_owned()))
     })
 }
 
@@ -266,7 +293,23 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
                 refused.push(lines[n - 1].trim().to_owned());
                 lines[n - 1].clear();
             }
-            _ => panic!("{rel}: slip declare refuses the rule: {}", out.stderr),
+            // A `kept` line left without a rule because its rule was
+            // refused above: refused with it (WP-220 fix round 2).
+            _ if !refused.is_empty() && out.stderr.contains("`kept` without a rule") => {
+                let n = declare_error(&out.stderr).map_or(0, |(n, _)| n);
+                assert!(n >= 1 && n <= lines.len(), "{rel}: slip declare: {}", out.stderr);
+                refused.push(lines[n - 1].trim().to_owned());
+                lines[n - 1].clear();
+            }
+            _ => match declare_error(&out.stderr) {
+                Some((n, kind)) if out.code() == Some(1) && n >= 1 && n <= lines.len() => {
+                    let declare_error = Some(format!("{kind}: {}", lines[n - 1].trim()));
+                    let (verdict, states, findings, stale, kept) =
+                        (String::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                    return Run { refused, declare_error, verdict, states, findings, stale, kept };
+                }
+                _ => panic!("{rel}: slip declare refuses the rule: {}", out.stderr),
+            },
         }
     }
 
@@ -318,7 +361,18 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
             (n("direct"), n("kept_via"))
         })
         .collect();
-    Run { refused, verdict, states, findings, stale }
+    let kept = report
+        .get("agreement")
+        .and_then(|a| a.get("kept"))
+        .and_then(Value::as_array)
+        .unwrap_or(&[])
+        .iter()
+        .map(|k| {
+            let n = |m: &str| k.get(m).and_then(Value::as_u64).expect("a count");
+            (n("held"), n("via"), n("unfit"))
+        })
+        .collect();
+    Run { refused, declare_error: None, verdict, states, findings, stale, kept }
 }
 
 /// The test of the fixture `rel`.
@@ -333,7 +387,12 @@ fn check(rel: &str) {
     } else {
         assert!(!r.accepted(), "{rel}: verify ACCEPTS a wrong image: {r:?}");
         let mut declare: Option<Vec<String>> = None;
+        let mut declare_error = None;
         for l in &lines {
+            if let Some(e) = l.strip_prefix("declare error ") {
+                declare_error = Some(e.to_owned());
+                continue;
+            }
             if *l == "declare ok" {
                 declare.get_or_insert_with(Vec::new);
             } else if let Some(line) = l.strip_prefix("declare refuses ") {
@@ -341,6 +400,17 @@ fn check(rel: &str) {
             } else if let Some(s) = l.strip_prefix("states ") {
                 let want: Vec<&str> = s.split_whitespace().collect();
                 assert_eq!(r.states, want, "{rel}: the observer states: {r:?}");
+            } else if let Some(n) = l.strip_prefix("stale observers ") {
+                let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+                assert_eq!(r.stale.len(), n, "{rel}: the stale entries: {r:?}");
+            } else if let Some(c) = l.strip_prefix("kept ") {
+                let by = |k: &(u64, u64, u64)| match c {
+                    "unheld" => k.0 == 0,
+                    "via" => k.1 > 0,
+                    "unfit" => k.2 > 0,
+                    _ => panic!("{rel}: expect: {l}"),
+                };
+                assert!(r.kept.iter().any(by), "{rel}: no kept key {c}: {r:?}");
             } else if let Some(c) = l.strip_prefix("stale ") {
                 let by = |e: &(u64, u64)| match c {
                     "kept_via" => e.1 > 0,
@@ -362,6 +432,7 @@ fn check(rel: &str) {
         if let Some(d) = declare {
             assert_eq!(r.refused, d, "{rel}: the lines declare refused: {r:?}");
         }
+        assert_eq!(r.declare_error, declare_error, "{rel}: declare's error: {r:?}");
     }
     let _ = std::fs::remove_dir_all(&work);
 }
@@ -624,6 +695,20 @@ wrong_images! {
     wp195_p18_two_config_global_values => "wp195/p18-two-config-global-values";
     wp195_p20_tier2_local_vs_mover => "wp195/p20-tier2-local-vs-mover";
     wp195_p20_tier2_local_vs_mover_values => "wp195/p20-tier2-local-vs-mover-values";
+    wp220_kept_kind_beside_post_alias => "wp220/kept-kind-beside-post-alias";
+    wp220_kept_moved_stayer => "wp220/kept-moved-stayer";
+    wp220_kept_moved_stayer_right => "wp220/kept-moved-stayer-right";
+    wp220_kept_namespace => "wp220/kept-namespace";
+    wp220_kept_renamed_under_namespace_rule => "wp220/kept-renamed-under-namespace-rule";
+    wp220_kept_signature_drift_left => "wp220/kept-signature-drift-left";
+    wp220_kept_signature_drift_moved => "wp220/kept-signature-drift-moved";
+    wp220_kept_stayer_deleted => "wp220/kept-stayer-deleted";
+    wp220_kept_two_local_units => "wp220/kept-two-local-units";
+    wp220_kept_typo_and_removed => "wp220/kept-typo-and-removed";
+    wp220_kept_typo_unit_removed_no_line => "wp220/kept-typo-unit-removed-no-line";
+    wp220_kept_under_entity_rule => "wp220/kept-under-entity-rule";
+    wp220_kindless_kept_beside_post_alias => "wp220/kindless-kept-beside-post-alias";
+    wp220_kindless_kept_beside_post_alias_right => "wp220/kindless-kept-beside-post-alias-right";
     revisit7_s0_control => "revisit7/s0-control";
     revisit7_s1_static_assert => "revisit7/s1-static-assert";
     revisit7_s2_using_directive => "revisit7/s2-using-directive";

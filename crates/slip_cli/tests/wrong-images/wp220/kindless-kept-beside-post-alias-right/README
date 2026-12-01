@@ -1,0 +1,1 @@
+Control of kindless-kept-beside-post-alias (WP-220 fix round 2, Cr): the class moves with no `kept` line, and the compatibility alias is `placed` (created in `legacy` on purpose, and held there). The image verifies.
