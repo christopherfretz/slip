@@ -128,7 +128,11 @@ impl Side {
 /// duplicates). Detail `all`: the unit lists say which units a wanted
 /// key has, in which class of group, and which are indeterminate; the
 /// `tu` digest does not depend on detail.
-#[allow(clippy::too_many_arguments, reason = "mirrors verify walk inputs plus keys")]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "mirrors verify walk inputs plus keys"
+)]
 pub fn take(
     input: &Input<'_>,
     rules: &RuleTable,

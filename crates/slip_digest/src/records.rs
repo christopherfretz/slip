@@ -184,6 +184,10 @@ fn defines(w: &Walk<'_>, e: DeclId) -> bool {
 ///    buffer that is no file: read-only under every ownership) is not
 ///    checked in the owned view. Under a table that holds a refused rule
 ///    only part 1 runs.
+#[allow(
+    clippy::too_many_lines,
+    reason = "oracle walk, reverse replay, counterfactuals, and view checks"
+)]
 pub fn key_agreement(
     input: &Input<'_>,
     rules: &RuleTable,
@@ -997,6 +1001,7 @@ mod tests {
     // `resolve_probe_abort` (closure class's parent is `f`), passes
     // `key_agreement`, and catches a stripped cause on `acme`.
     #[test]
+    #[allow(clippy::too_many_lines, reason = "sets up real key cycle and verifies oracle checks")]
     fn counterfactual_oracle_real_key_cycle() {
         use slip_model::keys::Rule;
 

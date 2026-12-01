@@ -5796,12 +5796,7 @@ fn wp172_item9_enumerate_existing_fixtures() {
                     // Re-run Side B with `gen_def` in place of `existing.txt`, and
                     // also with `gen_mem` whenever no empty-opened whole space was
                     // omitted by `--members-only` (W6).
-                    let mut modes: Vec<(
-                        &str,
-                        &[slip_model::Digest],
-                        &[slip_model::declared::ExistingLocal],
-                        &[slip_model::declared::ExistingOpening],
-                    )> = vec![(
+                    let mut modes = vec![(
                         "default",
                         gen_def.existing.as_slice(),
                         gen_def.existing_local.as_slice(),

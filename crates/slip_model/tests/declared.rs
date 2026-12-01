@@ -1673,6 +1673,7 @@ fn declared_v6_roundtrip_v5_compat_and_rules_id_v5() {
 
 // WP-223 row 10: every `existing_openings` reader check at exact byte offset and JSON path.
 #[test]
+#[allow(clippy::too_many_lines, reason = "every row-10 existing_openings check in one table")]
 fn declared_v6_rejects_each_existing_openings_check() {
     let rules = vec![ns_rule_acme()];
     let f = files();
@@ -1771,7 +1772,7 @@ fn declared_v6_rejects_each_existing_openings_check() {
     };
     let bad_openings = vec![opening(1, "/src/a.cpp")];
     let (payload, openings_at, _, _) = raw_payload_v6(
-        &[fn_rule.clone()],
+        std::slice::from_ref(&fn_rule),
         [&[], &[], &[]],
         &[],
         Some(&f),

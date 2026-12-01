@@ -992,6 +992,7 @@ impl Decided {
     /// `amend.given_local` in normal form, returning strictly ascending
     /// `existing` and `existing_local` lists, sorted review lines, and
     /// peak counts.
+    #[allow(clippy::too_many_lines, reason = "seven ordered normal-form assembly sections")]
     pub fn finish(self, parts: Vec<Selected>) -> Enumerated {
         let mut merged = Selected::new();
         for part in parts {

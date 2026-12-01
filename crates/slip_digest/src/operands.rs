@@ -3226,6 +3226,7 @@ G<n::R> gr;
     /// and retained bytes per TU on a fixed multi-shape C++20 input (templates,
     /// alias operands, `decltype`/`noexcept`, macros, and a large function).
     #[test]
+    #[allow(clippy::too_many_lines, reason = "byte-bound assertions across operand structures")]
     fn wp210_operand_structures_stay_within_byte_bound() {
         use std::fmt::Write as _;
 
