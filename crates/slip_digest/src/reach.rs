@@ -5932,11 +5932,14 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
     /// are `.build/impl-218-fr2/v/ttp.cpp`; c-V* are re-check c's
     /// (`.build/review-218/c/clang/q1.cpp`, in which Kiln picks the other
     /// overload or constraint with no error, or rejects); W* are fix round
-    /// 3's (`.build/impl-218-fr3/v/newctad.cpp`, each checked with clang 19).
+    /// 3's (`.build/impl-218-fr3/v/newctad.cpp`, each checked with clang 19);
+    /// D*, R* and fix round 4's MF-1 and X1 to X6 are re-check d's and its
+    /// fix round's (`.build/review-218/d/clang/d.cpp`, `zz_review218d_r.cpp`
+    /// at `refs/archive/review-218d`; `.build/impl-218-fr4/`).
     /// `new TT(i)` (L16, W5) trips row 55 though Kiln binds it right (it is
-    /// type-dependent there): the guard's known over-refusal.
+    /// type-dependent there): the guard's known over-refusal; so does R3.
     #[test]
-    #[allow(clippy::too_many_lines, reason = "tables of 73 shapes, each a line of C++")]
+    #[allow(clippy::too_many_lines, reason = "tables of 91 shapes, each a line of C++")]
     fn wp218_fr2_ctad_gate_shapes() {
         let head = "template <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };\n\
                     template <class T> struct H2c { constexpr H2c(T) {} };\n";
