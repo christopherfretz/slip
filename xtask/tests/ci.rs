@@ -3372,3 +3372,59 @@ fn wp213_fr4_a_cargo_planted_on_path_never_runs() {
     assert!(!marker.exists(), "a cargo a build script planted on PATH ran:\n{out}");
     assert!(ok, "{out}");
 }
+
+// Fix round 4, SF-D3 (re-check d's mutant D3 and probe
+// `zz_213d_build_script_writes_parent_rust_toolchain`): rustup reads
+// `rust-toolchain` and `rust-toolchain.toml` from the root and from every
+// directory above it, so those above it are pinned too. A build script
+// writes one in the root's parent: the step fails, naming it.
+#[test]
+fn wp213_fr4_a_parent_rust_toolchain_is_pinned() {
+    for name in ["rust-toolchain", "rust-toolchain.toml"] {
+        let f = Fixture::empty("fr4-parent-toolchain");
+        let build = writing_build_script(&format!("{{dir}}/../{name}"), "");
+        f.write(
+            "repo/Cargo.toml",
+            "[package]\nname = \"tiny\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        );
+        f.write("repo/src/lib.rs", PASSING_LIB);
+        f.write("repo/build.rs", &build);
+        let cargo = real_cargo(&f);
+        let opts = Options { steps: vec!["test"], keep_going: true, ..Options::default() };
+        let env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+        let mut buf = Vec::new();
+        let ok = ci::run(&opts, &f.path("repo"), cargo.as_os_str(), &env, &mut buf);
+        let out = String::from_utf8(buf).unwrap();
+        assert!(!ok, "{name} written above the root passed:\n{out}");
+        assert!(
+            out.contains(&format!(
+                "{} appeared during cargo test --no-run",
+                f.path(name).display()
+            )),
+            "{name}:\n{out}"
+        );
+    }
+}
+
+// Fix round 4, SF-D3 (re-check d's mutant D5, which does not read the
+// content of the index's entries): a gate file already marked
+// skip-worktree or assume-unchanged when the gate starts, rewritten by a
+// build script. `git status` does not look at it, and its index entry
+// (flag included) is the same text before and after: only the content
+// pinned with the entry sees the rewrite.
+#[test]
+fn wp213_fr4_a_gate_file_flagged_before_the_run_is_pinned_by_content() {
+    for flag in ["--skip-worktree", "--assume-unchanged"] {
+        let build = writing_build_script("{dir}/rustfmt.toml", "max_width = 40\\n");
+        let f = git_tiny("fr4-flagged", &build, &[("rustfmt.toml", "max_width = 100\n")]);
+        git_ok(f.root(), &["update-index", flag, "rustfmt.toml"]);
+        let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+        assert!(!ok, "{flag}: a flagged gate file rewritten by a build script passed:\n{out}");
+        assert!(
+            out.contains("rustfmt.toml` (content) during cargo test --no-run"),
+            "{flag}:\n{out}"
+        );
+        assert!(!out.contains("(git status)"), "{flag}: git status saw nothing here:\n{out}");
+        assert!(!out.contains("(git index)"), "{flag}: the index entry is unchanged:\n{out}");
+    }
+}
