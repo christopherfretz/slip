@@ -3158,8 +3158,11 @@ fn fold_fr3_wa2_mfb_sfa_multi_observer_shapes() {
         &[("a.cpp", &[]), ("b.cpp", &[])],
     );
     let out_mfb_hdr = fx_mfb_hdr.fold_default();
-    assert_eq!(out_mfb_hdr.distinct_blobs, 1, "shared header with static must dedup to 1 blob");
-    assert_eq!(out_mfb_hdr.total_blob_refs, 2);
+    // WP-193 K2: each owned main file now has its own reading-only blob (fact kind 33),
+    // one reference each; `h.h` is the one blob both observers reference (3 distinct,
+    // 4 references: the two `.cpp` blobs differ by path, so `h.h` holds 2 references).
+    assert_eq!(out_mfb_hdr.distinct_blobs, 3, "shared header with static must dedup to 1 blob");
+    assert_eq!(out_mfb_hdr.total_blob_refs, 4);
 
     // 7. MF-A: nested `BEGIN_A` / `#include "inner.h"` / `END_A` macro opening refuses on root
     //    with non-empty pins `[Mine]`.

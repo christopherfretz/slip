@@ -4141,6 +4141,29 @@ fn k2_a_mixed_root_refuses_and_an_all_stayers_one_is_kept() {
     assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
 }
 
+/// A `Mixed` block that another reading lexes and records nothing at is
+/// unaccounted itself (no `AllMovers` child carries the refusal): the root
+/// refuses with its movers and writes no run. Kills "skip the check for
+/// `Mixed`" (M7).
+#[test]
+fn k2_a_mixed_block_read_silently_refuses() {
+    let (k_m, k_s) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let root = opening_at(&["legacy"], 0, 18, 110, &[(20, 40, k_m), (60, 80, k_s)], false);
+    let a = x_reading_blob(&mut store, vec![root], vec![inst(&[], &[0])]);
+    // Observer B lexes the same bytes and records no opening (a class head there).
+    let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[], &[])]);
+    let files = blank_x(110);
+    let mut opts = FoldOptions::new(rule());
+    opts.pins = vec![k_s];
+    let out = fold(&two_observers(a, b), &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_m])]);
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 1);
+}
+
 /// An unaccounted block with no mover anywhere (every member pinned, or none):
 /// no refusal with an empty pin set, no loop; the block is kept as written.
 #[test]

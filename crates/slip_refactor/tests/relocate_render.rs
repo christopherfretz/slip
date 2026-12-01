@@ -2006,13 +2006,17 @@ fn mfe1_variant(ctl: Ctl, pos: Pos, kind: Kind, one_tu: bool) {
         assert!(all_stay(&r, "x.h"), "{tag}: {}", r.summary());
         assert!(!r.stays("legacy::Mine"), "{tag}: {}", r.summary());
     } else {
-        // The stayer is a root member in every reading; the conditional member moves in
-        // both: no refusal, the block splits.
-        assert!(r.rounds[0].is_empty(), "{tag}: {}", r.summary());
-        assert!(!r.stays(&in_a) && !r.stays(&in_b), "{tag}: {}", r.summary());
-        assert!(!r.rounds.is_empty());
+        // WP-193 K2 (the reading guard): the conditional opening's header is skipped in
+        // one reading and its body lexed there, with no opening recorded at its offset.
+        // That reading is unaccounted for the nested block (design-k1 §6, "the opening
+        // header skipped and its body lexed in another reading: refuses"), so the root
+        // refuses `include_split` and the header is kept whole. Before K2 the stayer was
+        // kept and the block split; this is a known over-refusal, lifted only by a
+        // finer guard (accounting per edited byte, package G2).
+        assert!(r.refused(0, "x.h", IS), "{tag}: {}", r.summary());
         assert!(r.stays(&format!("legacy::{stayer_name}")), "{tag}: {}", r.summary());
-        assert!(r.dispositions("x.h").contains(&BlockDisposition::Mixed), "{tag}: {}", r.summary());
+        assert!(all_stay(&r, "x.h"), "{tag}: {}", r.summary());
+        assert!(!r.stays("legacy::Mine"), "{tag}: {}", r.summary());
     }
 }
 
@@ -2530,13 +2534,11 @@ fn render_sff1_moving_close() {
         ("sff1_moving_close_none", ""),
     ] {
         let r = run(tag, &[x, a, b, c], &obs, policy);
-        if policy.is_empty() {
-            assert!(r.rounds[0].is_empty(), "{tag}: {}", r.summary());
-            assert!(!r.stays("legacy::v2::Z") && !r.stays("legacy::W"), "{tag}: {}", r.summary());
-        } else {
-            assert!(r.refused(0, "x.h", IS), "{tag}: {}", r.summary());
-            assert!(all_stay(&r, "x.h") && stays_every(&r, "legacy::Z"), "{tag}: {}", r.summary());
-        }
+        // WP-193 K2: `a.cpp` skips `namespace v2 {` and lexes its body, recording no
+        // opening there; the guard refuses even with no stayer (before K2, `none` moved
+        // everything). A known over-refusal, as in `mfe1_variant`.
+        assert!(r.refused(0, "x.h", IS), "{tag}: {}", r.summary());
+        assert!(all_stay(&r, "x.h") && stays_every(&r, "legacy::Z"), "{tag}: {}", r.summary());
         assert!(!r.stays("legacy::Mine"), "{tag}: {}", r.summary());
     }
 }
