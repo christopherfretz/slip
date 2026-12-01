@@ -5649,7 +5649,7 @@ static_assert(__is_same(decltype(g2), G2<int, lib::A>));
 /// template of a non-template class whose explicit-specifier is dependent
 /// (CWG727) is a specialization of the template and keeps its evaluated
 /// `explicit`, as clang 19 does (in a class template it does not: WP-218
-/// fix round 1, ledger row 92); and an
+/// fix round 1, ledger row 49); and an
 /// in-class specialization of a static member function template is chosen
 /// for `int`. Until the pin `76435783a` Kiln made the constructor a plain
 /// one and failed the first `static_assert` (`.build/review-191/f/pairs/
@@ -5745,10 +5745,10 @@ C3 c3 = lib::A{};
     });
 }
 
-/// WP-218 review (probe landed in fix round 1): ledger row 91's
+/// WP-218 review (probe landed in fix round 1): ledger row 48's
 /// same-result variant (the alias guide's `==` at 320 has its pattern
 /// entry only: no row, open in `operator_exprs`) and K-f1 in a class
-/// template (ledger row 92; 482: the dependent `==` of the constructor
+/// template (ledger row 49; 482: the dependent `==` of the constructor
 /// template's `explicit` fails closed on its specialization).
 #[test]
 fn wp218_fr1_r91_and_kf1_class_template_entries() {

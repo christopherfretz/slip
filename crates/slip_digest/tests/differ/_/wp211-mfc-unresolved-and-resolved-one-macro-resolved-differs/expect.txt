@@ -1,7 +1,7 @@
 # WP-218 (Kiln 1.4.0, WP-3781): side A's unqualified friend class template in
 # the templated class is left unlinked at the pattern (as clang
 # CheckClassTemplate) and Kiln records no declaration it redeclares there
-# (KR18 item 2, ledger row 90): Slip keys it in its class (keys.rs
+# (KR18 item 2, ledger row 47): Slip keys it in its class (keys.rs
 # friend_class), so side A also has the friend's own entry.
 changed N::S
 added N::S::<friend N::X>

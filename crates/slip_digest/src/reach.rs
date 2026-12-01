@@ -5864,7 +5864,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         });
     }
 
-    /// Ledger row 93 (WP-218 fix round 1, SF-1): the row's gate trips on
+    /// Ledger row 50 (WP-218 fix round 1, SF-1): the row's gate trips on
     /// Kiln's undeduced placeholder type for a reference to a variable
     /// template specialization (namespace scope and static member), and on
     /// none of the controls a correct record gives (a deduced CTAD variable,
@@ -5914,10 +5914,10 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         ));
     }
 
-    /// Ledger row 93's gate over the shapes of WP-218 review b (Q2) and fix
+    /// Ledger row 50's gate over the shapes of WP-218 review b (Q2) and fix
     /// round 2's variants. Kiln's record decides each: a name expression
     /// (`DeclRefExpr`, `MemberExpr`) typed with an undeduced placeholder
-    /// trips the gate (the row-93 defect, where clang 19 has the deduced
+    /// trips the gate (the row-50 defect, where clang 19 has the deduced
     /// type); nothing else does. Negative controls are valid code that
     /// clang 19 and Kiln type alike: the template template parameter shapes
     /// (`CXXUnresolvedConstructExpr` with `deduced` `None`, MF-1), dependent
@@ -5949,7 +5949,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             ("M16", "namespace n { template <class T> inline H2 vt2 = T{}; }\nauto *use = &n::vt2<int>;\n".to_owned()),
             ("V3 using-declaration in a class", "struct B { template <class T> static inline H2 v = T{}; };\nstruct D : B { using B::v; };\nauto *use = &D::v<int>;\n".to_owned()),
             ("V4 member access through ->", format!("{sm}SM *ps = nullptr;\nauto *use = &ps->v<int>;\n")),
-            ("V7 row 93 inside a TTP CTAD", format!("{vt}template <template <class> class TT> auto mix() {{ return TT(&vt2<int>); }}\nauto mm = mix<H2>();\n")),
+            ("V7 row 50 inside a TTP CTAD", format!("{vt}template <template <class> class TT> auto mix() {{ return TT(&vt2<int>); }}\nauto mm = mix<H2>();\n")),
         ];
         let clean: &[(&str, &str)] = &[
             ("L1", "auto l = [](auto x) { return x; };\nint i = l(1);\n"),
@@ -6046,7 +6046,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         assert!(missed.is_empty() && over.is_empty(), "missed {missed:?}, over-refused {over:?}");
     }
 
-    /// Ledger row 92 (WP-218 fix round 1, WA-1; Kiln K-f1 in a class
+    /// Ledger row 49 (WP-218 fix round 1, WA-1; Kiln K-f1 in a class
     /// template, requested 2026-11-30): pins Kiln's record at the pin. The
     /// in-class (CWG727) explicit specialization of a constructor template
     /// has an `ExplicitSpecialization` record in a non-template class (Q6)
@@ -6094,7 +6094,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             assert_eq!(
                 explicit_spec_ctors(src),
                 0,
-                "{name}: Kiln now records the specialization (ledger row 92)"
+                "{name}: Kiln now records the specialization (ledger row 49)"
             );
         }
     }

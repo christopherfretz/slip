@@ -1,6 +1,6 @@
 #include "side.h"
 // std: c++20
-// WP-218 review (ledger row 91's control, no alias template): side B adds a
+// WP-218 review (ledger row 48's control, no alias template): side B adds a
 // non-template operator== that ADL prefers in the user guide's
 // explicit-specifier; the
 // result is the same (false) but clang 19 calls lib::operator==(A, A) on

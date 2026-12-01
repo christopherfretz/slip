@@ -2,7 +2,7 @@
 # needs: kiln
 # WP-218 fix round 1 (review SF-1): side A disagrees with clang 19 (Kiln
 # types the reference `SM::sv<NS::X>` with the bare CTAD placeholder), so
-# every unit is now refused (ledger row 93, `kiln/var-template-ctad-undeduced`;
+# every unit is now refused (ledger row 50, `kiln/var-template-ctad-undeduced`;
 # `indeterminate/_/k6-tu-var-template-ctad-undeduced-member`). The lines
 # below are the answer after the Kiln fix; drop `# pending` with it.
 # WP-218: was indeterminate (every unit refused for Kiln K6 or K-e1,

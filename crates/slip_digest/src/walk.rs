@@ -1402,10 +1402,10 @@ pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld
 
 /// The cause of every unit of a translation unit where Kiln typed an
 /// expression with an undeduced class template argument deduction
-/// placeholder (ledger row 93; WP-218 fix round 1, SF-1).
+/// placeholder (ledger row 50; WP-218 fix round 1, SF-1).
 pub(crate) const VAR_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/var-template-ctad-undeduced");
 
-/// Fails the whole translation unit closed for ledger row 93 (WP-218 fix
+/// Fails the whole translation unit closed for ledger row 50 (WP-218 fix
 /// round 1, SF-1; Kiln request of 2026-11-30): when Kiln gives an
 /// expression a type that is, through its sugar, a class template argument
 /// deduction placeholder with nothing deduced (`deduced` is `None`; a
@@ -1435,7 +1435,7 @@ fn refuse_var_ctad_tu(w: &Walk<'_>, written: &mut [Written]) {
 
 /// Whether Kiln typed a name expression (a `DeclRefExpr` or a
 /// `MemberExpr`) with an undeduced class template argument deduction
-/// placeholder (ledger row 93; [`refuse_var_ctad_tu`]).
+/// placeholder (ledger row 50; [`refuse_var_ctad_tu`]).
 ///
 /// Only those two kinds trip it (WP-218 fix round 2, MF-1). Kiln also
 /// leaves `deduced` `None` on class template argument deduction through a
@@ -1443,7 +1443,7 @@ fn refuse_var_ctad_tu(w: &Walk<'_>, written: &mut [Written]) {
 /// `new TT(i)`: a `CXXUnresolvedConstructExpr`, `InitListExpr` or
 /// `CXXNewExpr`), where it should be dependent. That shape is valid code
 /// (libc++'s `ranges::to` in C++23) and is a different Kiln record from
-/// row 93's, so refusing it would refuse every C++23 translation unit that
+/// row 50's, so refusing it would refuse every C++23 translation unit that
 /// includes `<ranges>`. The kind is Kiln's record; nothing is re-derived.
 pub(crate) fn var_ctad_undeduced(ast: &Ast) -> bool {
     use slip_kiln::kiln::ast::ExprId;

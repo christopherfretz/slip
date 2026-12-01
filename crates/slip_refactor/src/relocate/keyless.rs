@@ -998,9 +998,10 @@ mod tests {
     /// K2 (Kiln WP-3790): in `co<int>`, `co_await t` through `await_transform` to
     /// `x::X`, which has no `operator co_await`, is the built-in `co_await` (no
     /// entity, so no `written_uses` row); its operator lookup still ran on `x::X`, so
-    /// its specialization row carries `{x}/{x::X}` (WP-191 W3). At Slip's pin the row
-    /// is `SPEC_BUILTIN` with no set. With a set, adding `x::operator co_await`
-    /// or moving `X` is a change relocate can see.
+    /// its specialization row carries `{x}/{x::X}` (WP-191 W3). Before Kiln WP-3790
+    /// (pins up to `fba458ceb`) the row was `SPEC_BUILTIN` with no set; at the pin
+    /// `76435783a` it carries the set, so adding `x::operator co_await` or moving
+    /// `X` is a change relocate can see.
     #[test]
     fn adl_set_k2_co_await_through_await_transform() {
         let got = with_ast(

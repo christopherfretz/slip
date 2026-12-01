@@ -1,4 +1,4 @@
-# WP-218 (Kiln WP-3781, ledger row 90): see `t.cpp`.
+# WP-218 (Kiln WP-3781, ledger row 47): see `t.cpp`.
 changed N::T
 added N::T::<friend N::X1>
 added N::T::<friend N::X3>

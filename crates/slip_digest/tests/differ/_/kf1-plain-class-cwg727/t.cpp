@@ -1,6 +1,6 @@
 #include "side.h"
 // std: c++20
-// WP-218 review (control of ledger row 92, K-f1 / CWG727 in a non-template
+// WP-218 review (control of ledger row 49, K-f1 / CWG727 in a non-template
 // class): clang 19 and Kiln 76435783a both keep the dependent
 // explicit-specifier of an in-class explicit specialization of a
 // constructor template of a non-template class (Kiln WP-3794). Side A:

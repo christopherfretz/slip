@@ -1,6 +1,6 @@
 #include "side.h"
 // std: c++20
-// WP-218 fix round 2, MF-1 (review b Q2, over-refusal by ledger row 93's
+// WP-218 fix round 2, MF-1 (review b Q2, over-refusal by ledger row 50's
 // guard): CTAD through a template template parameter, `TT(i)`, is valid
 // C++17 (clang 19 and Kiln agree: `mk<H2>(1)` is `H2<int>`,
 // `.build/review-218/b/clang/q2.cpp` V=4). Kiln types the pattern's `TT(i)`
