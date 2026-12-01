@@ -549,10 +549,37 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
     );
 
     let drive_gates = |ids: &[String], expected_cap: usize| -> usize {
+        // N-2 (WP-229 FR1): RAII guard ensures every remaining per-job FIFO is
+        // opened and released if the watcher unwinds on panic, so
+        // `run_binaries_with_options` can never hang on a failed assertion.
+        struct GateReleaseGuard {
+            release_dir: PathBuf,
+            ids: Vec<String>,
+            released: BTreeSet<String>,
+        }
+        impl Drop for GateReleaseGuard {
+            fn drop(&mut self) {
+                for id in &self.ids {
+                    if self.released.contains(id) {
+                        continue;
+                    }
+                    let path = self.release_dir.join(id);
+                    let _ = std::thread::spawn(move || {
+                        if let Ok(mut w) = OpenOptions::new().write(true).open(&path) {
+                            let _ = w.write_all(b"go\n");
+                        }
+                    });
+                }
+            }
+        }
+
         let active_dir = active.clone();
-        let release_dir = release.clone();
         let total = ids.len();
-        let mut released: BTreeSet<String> = BTreeSet::new();
+        let mut guard = GateReleaseGuard {
+            release_dir: release.clone(),
+            ids: ids.to_vec(),
+            released: BTreeSet::new(),
+        };
         let mut peak_observed = 0usize;
 
         let active_ids = || -> Vec<String> {
@@ -565,8 +592,8 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
             list
         };
 
-        while released.len() < total {
-            let remaining = total - released.len();
+        while guard.released.len() < total {
+            let remaining = total - guard.released.len();
             let want = expected_cap.min(remaining);
             // Wait up to 10s for `want` concurrent binaries to enter `active/`.
             // If a sequential mutant caps concurrency at 1, this times out and
@@ -576,7 +603,8 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
             loop {
                 let cur = active_ids();
                 peak_observed = peak_observed.max(cur.len());
-                unreleased_active = cur.into_iter().filter(|id| !released.contains(id)).collect();
+                unreleased_active =
+                    cur.into_iter().filter(|id| !guard.released.contains(id)).collect();
                 if unreleased_active.len() >= want || Instant::now() >= fill_deadline {
                     break;
                 }
@@ -584,7 +612,8 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
             }
             assert!(
                 !unreleased_active.is_empty(),
-                "timed out waiting for any gated job to become active (released={released:?})"
+                "timed out waiting for any gated job to become active (released={:?})",
+                guard.released
             );
             // While `want == expected_cap` jobs are held and more are queued,
             // observe briefly so a scheduler ignoring the concurrency cap has
@@ -600,8 +629,9 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
                 }
             }
             let victim = unreleased_active[0].clone();
-            released.insert(victim.clone());
-            let mut w = OpenOptions::new().write(true).open(release_dir.join(&victim)).unwrap();
+            guard.released.insert(victim.clone());
+            let mut w =
+                OpenOptions::new().write(true).open(guard.release_dir.join(&victim)).unwrap();
             w.write_all(b"go\n").unwrap();
             drop(w);
             let exit_deadline = Instant::now() + Duration::from_secs(30);
@@ -1717,4 +1747,225 @@ fn wp206_mfa_target_triple_does_not_leak_ambient_env() {
         }),
         Some("wasm32-unknown-unknown".to_owned())
     );
+}
+
+// ---------------------------------------------------------------------------
+// WP-229 FR1 (MF-3): production-path F1 race tests (`R2` mkdir-vs-registration
+// and `R3` capture-file-vs-cleanup) through `run_binaries_with_options` + real
+// signals using a tiny `LD_PRELOAD` delay shim (zero Rust `unsafe`).
+
+#[cfg(target_os = "linux")]
+const F1_SHIM_MODE_ENV: &str = "SLIP_WP229_F1_MODE";
+#[cfg(target_os = "linux")]
+const F1_SHIM_DIR_ENV: &str = "SLIP_WP229_F1_DIR";
+
+#[cfg(target_os = "linux")]
+const F1_SHIM_C: &str = r#"
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/stat.h>
+
+static void hold_ms(long ms) {
+    struct timespec now, end;
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    end.tv_sec += ms / 1000;
+    end.tv_nsec += (ms % 1000) * 1000000L;
+    if (end.tv_nsec >= 1000000000L) { end.tv_sec += 1; end.tv_nsec -= 1000000000L; }
+    for (;;) {
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (now.tv_sec > end.tv_sec || (now.tv_sec == end.tv_sec && now.tv_nsec >= end.tv_nsec)) return;
+        struct timespec d = { 0, 5000000L };
+        nanosleep(&d, 0);
+    }
+}
+
+static int mode_is(const char *m) {
+    const char *v = getenv("SLIP_WP229_F1_SHIM");
+    return v && strcmp(v, m) == 0;
+}
+
+static int is_capture(const char *p, const char *ext) {
+    if (!p || !strstr(p, "xtask-ci-out-")) return 0;
+    size_t n = strlen(p), e = strlen(ext);
+    return n >= e && strcmp(p + n - e, ext) == 0;
+}
+
+typedef int (*open_fn)(const char *, int, ...);
+
+static int do_open(const char *sym, const char *p, int flags, mode_t mode) {
+    open_fn real = (open_fn)dlsym(RTLD_NEXT, sym);
+    int fd = real(p, flags, mode);
+    if (mode_is("capture") && (flags & O_CREAT) && is_capture(p, "/job-0.stdout")) hold_ms(1200);
+    return fd;
+}
+
+int open64(const char *p, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, int); va_end(ap); }
+    return do_open("open64", p, flags, mode);
+}
+
+int open(const char *p, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, int); va_end(ap); }
+    return do_open("open", p, flags, mode);
+}
+
+int unlinkat(int fd, const char *p, int flags) {
+    int (*real)(int, const char *, int) = dlsym(RTLD_NEXT, "unlinkat");
+    if (mode_is("capture") && (flags & AT_REMOVEDIR) && p && strstr(p, "xtask-ci-out-")) hold_ms(2500);
+    return real(fd, p, flags);
+}
+
+int unlink(const char *p) {
+    int (*real)(const char *) = dlsym(RTLD_NEXT, "unlink");
+    if (mode_is("capture") && p && strstr(p, "xtask-ci-out-") && strstr(p, "/job-")) hold_ms(8000);
+    return real(p);
+}
+
+int mkdir(const char *p, mode_t mode) {
+    int (*real)(const char *, mode_t) = dlsym(RTLD_NEXT, "mkdir");
+    int r = real(p, mode);
+    if (mode_is("mkdir") && p && strstr(p, "xtask-ci-out-")) hold_ms(1500);
+    return r;
+}
+"#;
+
+/// Re-executed helper for MF-3 F1 race tests (`wp229_f1_*`). No-op unless
+/// `SLIP_WP229_F1_MODE` and `SLIP_WP229_F1_DIR` are set.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp229_f1_probe_entry() {
+    let (Ok(_mode), Some(dir)) =
+        (std::env::var(F1_SHIM_MODE_ENV), std::env::var_os(F1_SHIM_DIR_ENV))
+    else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let spec = BinarySpec {
+        name: "job".to_owned(),
+        timing_key: "pkg::test::job".to_owned(),
+        display_path: "tests/job.rs".to_owned(),
+        target_key: None,
+        executable: PathBuf::from("/bin/true"),
+        args: Vec::new(),
+        cwd: None,
+        env: Vec::new(),
+        env_remove: Vec::new(),
+    };
+    let mut out = Vec::new();
+    let mut opts = RunOptions::new(1, None);
+    opts.scratch_base = Some(&dir);
+    let _ = test_runner::run_binaries_with_options(vec![spec], &Pool::none(), &opts, &mut out);
+}
+
+#[cfg(target_os = "linux")]
+fn f1_find_entry(dir: &Path, pred: &dyn Fn(&Path) -> bool) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    rd.flatten().any(|e| {
+        let p = e.path();
+        pred(&p) || (p.is_dir() && f1_find_entry(&p, pred))
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn f1_list_entries(dir: &Path) -> Vec<String> {
+    let mut v = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            v.push(p.display().to_string());
+            if p.is_dir() {
+                v.extend(f1_list_entries(&p));
+            }
+        }
+    }
+    v
+}
+
+#[cfg(target_os = "linux")]
+fn run_f1_race_case(tag: &str, mode: &str, sig: i32, trigger: &dyn Fn(&Path) -> bool) {
+    let f = Fixture::new(tag);
+    f.write("f1_shim.c", F1_SHIM_C);
+    let so = f.path("f1_shim.so");
+    let st = Command::new("cc")
+        .args(["-shared", "-fPIC", "-O1", "-o"])
+        .arg(&so)
+        .arg(f.path("f1_shim.c"))
+        .arg("-ldl")
+        .status()
+        .expect("compile F1 LD_PRELOAD shim with cc");
+    assert!(st.success(), "{tag}: cc failed to build F1 shim");
+
+    let scratch = f.path("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let mut child = Command::new(&exe)
+        .args(["--exact", "wp229_f1_probe_entry", "--nocapture"])
+        .current_dir(f.root())
+        .env(F1_SHIM_MODE_ENV, mode)
+        .env(F1_SHIM_DIR_ENV, &scratch)
+        .env("SLIP_WP229_F1_SHIM", mode)
+        .env("LD_PRELOAD", &so)
+        .env_remove("MAKEFLAGS")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !f1_find_entry(&scratch, trigger) {
+        if let Some(st) = child.try_wait().unwrap() {
+            panic!("{tag}: probe exited prematurely ({st}) before trigger");
+        }
+        assert!(Instant::now() < deadline, "{tag}: trigger never seen");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    let ok =
+        Command::new("kill").args([format!("-{sig}"), child.id().to_string()]).status().unwrap();
+    assert!(ok.success(), "{tag}: kill -{sig} failed");
+    let st = child.wait().unwrap();
+    assert_eq!(st.signal(), Some(sig), "{tag}: expected signal {sig}, got {st:?}");
+    let left = f1_list_entries(&scratch);
+    assert!(left.is_empty(), "{tag}: scratch left behind after signal {sig}: {left:?}");
+}
+
+/// WP-229 FR1 (MF-3, kills R3): `SIGTERM` arriving while `execute_one` is
+/// creating capture files (`job-0.stdout` -> `job-0.stderr`) must not race
+/// `remove_dir_all` or leave `xtask-ci-out-*` behind.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp229_f1_sigterm_capture_vs_cleanup_leaves_no_scratch() {
+    run_f1_race_case("f1-capture-sigterm", "capture", 15, &|p| {
+        p.file_name().is_some_and(|n| n == "job-0.stdout")
+    });
+}
+
+/// WP-229 FR1 (MF-3, kills R2): `SIGTERM` arriving immediately after
+/// `mkdir("xtask-ci-out-*")` returns must wait for registration under
+/// `ScratchRegistry`'s lock and remove the directory cleanly.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp229_f1_sigterm_mkdir_vs_registration_leaves_no_scratch() {
+    run_f1_race_case("f1-mkdir-sigterm", "mkdir", 15, &|p| {
+        p.is_dir()
+            && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("xtask-ci-out-"))
+    });
+}
+
+/// WP-229 FR1 (MF-3 variant): same `mkdir`-vs-registration window under `SIGINT`.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp229_f1_sigint_mkdir_vs_registration_leaves_no_scratch() {
+    run_f1_race_case("f1-mkdir-sigint", "mkdir", 2, &|p| {
+        p.is_dir()
+            && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("xtask-ci-out-"))
+    });
 }

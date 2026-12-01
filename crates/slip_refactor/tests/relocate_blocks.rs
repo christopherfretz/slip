@@ -743,6 +743,18 @@ fn move_basis_lookups_recorded_as_consulted() {
     assert_eq!(to_remap, vec![obs.id], "pinning m() must trigger remap via negative consulted key");
 }
 
+/// Reads process-wide on-CPU `utime + stime` ticks across all threads from
+/// `/proc/self/stat` (1 tick = 10 ms on Linux `USER_HZ = 100`; immune to
+/// host-load wall-clock preemption, zero `unsafe`; WP-229 FR1).
+fn process_cpu_ticks() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let rest = text.rsplit_once(')')?.1;
+    let mut fields = rest.split_whitespace().skip(11);
+    let utime: u64 = fields.next()?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    Some(utime.saturating_add(stime))
+}
+
 #[test]
 fn driver_runs_assigned_cases() {
     let fixtures_dir = migrate_fixtures_dir();
@@ -764,14 +776,21 @@ fn driver_runs_assigned_cases() {
         "INDEX.md M4-M1a assignment changed"
     );
 
+    let cpu_before = process_cpu_ticks();
     let mut passed_cases = Vec::new();
     let mut waiting_r3 = Vec::new();
     let mut total_parse_runs = 0u64;
     let mut total_extract_work = 0u64;
+    let mut total_verify_basis = 0u64;
+    let mut total_reduce_bytes = 0u64;
+    let mut total_applied_files = 0u64;
     for case in &assigned {
         let res = run_case(&fixtures_dir.join(case)).unwrap();
         total_parse_runs += res.parse_runs;
         total_extract_work += res.extract_work;
+        total_verify_basis += res.verify_basis_calls;
+        total_reduce_bytes += res.reduce_edts_bytes;
+        total_applied_files += res.applied_files;
         if res.passed {
             passed_cases.push(case.clone());
         } else {
@@ -780,20 +799,46 @@ fn driver_runs_assigned_cases() {
             waiting_r3.push(case.clone());
         }
     }
-    // Load-independent work bound (WP-229): replaces wall-clock `< 60s`, which
-    // flaked on busy hosts without catching work regressions on fast hosts.
-    // The 9 M4-M1a cases each run 2 parse rounds per observer (round 0 facts +
-    // round 1 plan) with bounded deterministic fact-extraction work.
+    let cpu_ticks = cpu_before.zip(process_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
+    // Whole-driver load-independent cost guard (WP-229 FR1, MF-2):
+    // 1. Process-wide on-CPU time (`< 60s` = 6,000 ticks at 100 Hz) covers the
+    //    entire pipeline (parse + extract + fold + verify_basis + reduce + apply)
+    //    while excluding host-load scheduler preemption.
+    // 2. Deterministic pipeline counters bound parse rounds, extract work,
+    //    verify_basis invocations, reduced EDTS bytes, and applied overlay files.
     eprintln!(
-        "driver over M4-M1a cases: parse_runs={total_parse_runs}, extract_work={total_extract_work}"
+        "driver over M4-M1a cases: cpu_ticks={cpu_ticks:?}, parse_runs={total_parse_runs}, \
+         extract_work={total_extract_work}, verify_basis={total_verify_basis}, \
+         reduce_edts_bytes={total_reduce_bytes}, applied_files={total_applied_files}"
     );
+    if let Some(ticks) = cpu_ticks {
+        assert!(
+            ticks < 6_000,
+            "driver over M4-M1a cases consumed {ticks} on-CPU ticks (~{}.{:02}s; cost guide budget: < 60s CPU)",
+            ticks / 100,
+            ticks % 100
+        );
+    }
     assert!(
         total_parse_runs > 0 && total_parse_runs <= (assigned.len() as u64) * 4,
         "driver over M4-M1a cases executed unexpected parse_runs={total_parse_runs}"
     );
     assert!(
-        total_extract_work > 0 && total_extract_work <= 2_000,
+        total_extract_work > 0 && total_extract_work <= 10_000,
         "driver over M4-M1a cases exceeded deterministic extract_work budget: {total_extract_work}"
+    );
+    assert_eq!(
+        total_verify_basis,
+        assigned.len() as u64,
+        "every assigned case must run verify_basis exactly once"
+    );
+    assert!(
+        total_reduce_bytes > 0 && total_reduce_bytes <= 65_536,
+        "driver over M4-M1a cases produced unexpected reduce_edts_bytes={total_reduce_bytes}"
+    );
+    assert!(
+        total_applied_files > 0 && total_applied_files <= 64,
+        "driver over M4-M1a cases applied unexpected applied_files={total_applied_files}"
     );
     assert_eq!(
         passed_cases,

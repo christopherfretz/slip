@@ -632,12 +632,14 @@ pub(super) fn collect(
         // MF1: openings are indexed per inclusion (buffer range), not per file.
         let entry_key = sm.entry_bounds(exp_lo).map_or(exp_lo, |(lo, _)| lo);
         let slots = file_openings.get(&entry_key);
-        let inc_targets = inc_targets_cache
-            .entry(entry_key)
-            .or_insert_with(|| compute_include_targets(sm, exp_lo, &file_openings, &pp_by_file));
+        let inc_targets = inc_targets_cache.entry(entry_key).or_insert_with(|| {
+            compute_include_targets(sm, exp_lo, &file_openings, &pp_by_file, pp_barrier_checks)
+        });
         let span = file_span_offsets(sm, ext.full).filter(|&(sf, _, _)| sf == mf);
         let inner = match (slots, span) {
-            (Some(slots), Some((_, mlo, mhi))) => innermost_opening(slots, mlo, mhi),
+            (Some(slots), Some((_, mlo, mhi))) => {
+                innermost_opening(slots, mlo, mhi, pp_barrier_checks)
+            }
             _ => None,
         };
         if inner.is_none() && inc_targets.is_empty() {
@@ -2001,13 +2003,19 @@ fn build_file_opening_index(candidates: &[OpeningCandidate]) -> HashMap<Loc, Vec
 }
 
 /// O(log K + depth) lookup of the innermost opening in `slots` containing `[lo, hi]`.
-fn innermost_opening(slots: &[FileOpeningSlot], lo: u64, hi: u64) -> Option<usize> {
-    let idx = slots.partition_point(|s| s.body_lo <= lo);
+fn innermost_opening(
+    slots: &[FileOpeningSlot],
+    lo: u64,
+    hi: u64,
+    steps: &mut u64,
+) -> Option<usize> {
+    let idx = partition_point_counted(slots, |s| s.body_lo <= lo, steps);
     if idx == 0 {
         return None;
     }
     let mut cur = Some(idx - 1);
     while let Some(i) = cur {
+        *steps = steps.saturating_add(1);
         if hi <= slots[i].body_hi {
             return Some(slots[i].cand_idx);
         }
@@ -2023,6 +2031,7 @@ fn compute_include_targets(
     start_loc: Loc,
     file_openings: &HashMap<Loc, Vec<FileOpeningSlot>>,
     pp_by_file: &HashMap<FileId, FilePpRecords>,
+    steps: &mut u64,
 ) -> Vec<(usize, u64, u64)> {
     let mut out = Vec::new();
     let mut cur = start_loc;
@@ -2030,6 +2039,7 @@ fn compute_include_targets(
         return out;
     }
     for _ in 0..64 {
+        *steps = steps.saturating_add(1);
         let inc = sm.include_loc(cur);
         if !inc.is_valid() {
             break;
@@ -2043,12 +2053,12 @@ fn compute_include_targets(
             && let Some(pp) = pp_by_file.get(&inc_file)
         {
             let off = u64::from(inc_off);
-            let idx = pp.incs.partition_point(|&(ilo, _)| ilo <= off);
+            let idx = partition_point_counted(&pp.incs, |&(ilo, _)| ilo <= off, steps);
             if idx > 0 {
                 let (ilo, ihi) = pp.incs[idx - 1];
                 if off <= ihi
                     && ilo < ihi
-                    && let Some(cand_idx) = innermost_opening(slots, ilo, ihi)
+                    && let Some(cand_idx) = innermost_opening(slots, ilo, ihi, steps)
                 {
                     out.push((cand_idx, ilo, ihi));
                 }

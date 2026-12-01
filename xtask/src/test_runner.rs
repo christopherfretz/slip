@@ -2404,4 +2404,33 @@ mod scratch_cleanup_tests {
         }
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn scratch_registry_concurrent_dir_creation_vs_cleanup_leaves_empty_dir() {
+        let base = test_base("concurrent-mkdir-race");
+        for iter in 0..50usize {
+            let reg = ScratchRegistry::new();
+            let workers = 8usize;
+            let barrier = Barrier::new(workers + 1);
+            std::thread::scope(|s| {
+                for w in 0..workers {
+                    let reg = &reg;
+                    let base = &base;
+                    let barrier = &barrier;
+                    s.spawn(move || {
+                        barrier.wait();
+                        let _ = reg.create_dir(base.join(format!("xtask-ci-out-{iter}-{w}")));
+                    });
+                }
+                barrier.wait();
+                reg.cleanup_all();
+            });
+            let leftovers: Vec<_> = std::fs::read_dir(&base).unwrap().flatten().collect();
+            assert!(
+                leftovers.is_empty(),
+                "iter {iter}: scratch dir survived concurrent create_dir vs cleanup_all: {leftovers:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

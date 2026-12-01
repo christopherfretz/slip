@@ -3262,20 +3262,39 @@ fn fold_sf2_cxx_observer_with_errors_fails() {
     assert!(msg.starts_with("observer ") && msg.contains("b.cpp has errors:"), "{msg}");
 }
 
-/// MF2' & MF-D (WP-229 load-independent): fact extraction work grows linearly
-/// / O(N log N) (NOT quadratically) in namespace openings from 1,600 to 6,400
-/// openings (4× openings -> exact deterministic work ratio <= 5.2× for total
-/// work, key/redecl steps, and PP barrier checks; both the `ownership.rs`
-/// M-MFD-a and `members.rs` M-MFD-b quadratic mutants grow ~16× and are killed
-/// deterministically under any host load).
+/// Reads on-CPU `utime + stime` ticks from a Linux `/proc/*/stat` file
+/// (immune to host-load scheduler preemption, zero `unsafe`; WP-229 FR1).
+fn proc_cpu_ticks(path: &str) -> Option<u64> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let rest = text.rsplit_once(')')?.1;
+    let mut fields = rest.split_whitespace().skip(11);
+    let utime: u64 = fields.next()?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    Some(utime.saturating_add(stime))
+}
+
+/// MF2' & MF-D (WP-229 FR1 load-independent): fact extraction scales linearly /
+/// O(N log N) (NOT quadratically) in namespace openings from 1,600 to 6,400
+/// openings (4× openings -> `<= 5.2×` on BOTH exact deterministic `ExtractWork`
+/// counters covering every extract pass AND preemption-immune thread on-CPU
+/// time from `/proc/thread-self/stat`). Kills counted mutants (`M1a` in
+/// `ownership.rs`, `M1b` in `members.rs`) AND uncounted quadratic scans (`R1`:
+/// replacing `partition_point_counted` with an uncounted `take_while` scan).
 #[test]
+#[allow(clippy::too_many_lines, reason = "measures both exact ExtractWork and on-CPU scaling")]
 fn fold_mf2_openings_linear_growth_1600_vs_6400() {
     use slip_refactor::relocate::ExtractWork;
 
-    let measure_work = |tag: &str, n: usize| -> ExtractWork {
+    let measure = |tag: &str, n: usize| -> (ExtractWork, Option<f64>) {
         let mut src = String::new();
         for i in 0..n {
-            let _ = writeln!(src, "#define MF2_MACRO_{i} {i}");
+            // 4 macros per opening (6,400 vs 25,600 file `#define`s across
+            // 1,600 vs 6,400 openings) so an uncounted linear scan of
+            // `defs_undefs` (R1) unambiguously exceeds 5.2x on-CPU time even
+            // beside survey extraction, while binary search stays O(N log N).
+            for k in 0..4 {
+                let _ = writeln!(src, "#define MF2_MACRO_{i}_{k} {i}");
+            }
             let _ = writeln!(src, "namespace legacy {{ struct S{i} {{ int v; }}; }}");
         }
         src.push_str("int main() { return 0; }\n");
@@ -3296,6 +3315,7 @@ fn fold_mf2_openings_linear_growth_1600_vs_6400() {
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
                 let mut recorded = None;
+                let mut cpu_per_call = None;
                 let _ =
                     slip_kiln::parse_observer_with(&obs, slip_model::Phase::Map, 1, opts, |unit| {
                         let subject_path = |f: FileId| -> Vec<u8> {
@@ -3313,38 +3333,79 @@ fn fold_mf2_openings_linear_growth_1600_vs_6400() {
                             inclusions: unit.inclusions(),
                         };
                         let d = slip_digest::digest(&input, &digest_options(&key_rules, &ro));
+                        // Warm one run and record exact deterministic `ExtractWork`.
                         let f = extract_facts_from_digest(unit, &d, &r, &ownership, &subject_path)
                             .unwrap();
                         recorded = Some(f.work);
+                        // Accumulate at least 40 kernel ticks (~400 ms on-CPU) so
+                        // 1-tick quantization is <= 2.5% while preemption adds 0 ticks.
+                        if let Some(t0) = proc_cpu_ticks("/proc/thread-self/stat") {
+                            let mut iters = 0u64;
+                            let dt = loop {
+                                let _ = extract_facts_from_digest(
+                                    unit,
+                                    &d,
+                                    &r,
+                                    &ownership,
+                                    &subject_path,
+                                )
+                                .unwrap();
+                                iters += 1;
+                                let elapsed_ticks = proc_cpu_ticks("/proc/thread-self/stat")
+                                    .unwrap_or(t0)
+                                    .saturating_sub(t0);
+                                if iters >= 5 && elapsed_ticks >= 40 {
+                                    break elapsed_ticks;
+                                }
+                                if iters >= 200 {
+                                    break elapsed_ticks.max(1);
+                                }
+                            };
+                            #[allow(
+                                clippy::cast_precision_loss,
+                                reason = "tick and iter counts are tiny integers"
+                            )]
+                            {
+                                cpu_per_call = Some(dt as f64 / iters as f64);
+                            }
+                        }
                     })
                     .unwrap();
-                recorded.expect("unit produced")
+                (recorded.expect("unit produced"), cpu_per_call)
             })
             .unwrap()
             .join()
             .unwrap()
     };
 
-    let w1600 = measure_work("mf2_growth_1600", 1600);
-    let w6400 = measure_work("mf2_growth_6400", 6400);
-    assert!(w1600.key_steps > 0 && w1600.pp_barrier_checks > 0, "work must be measured: {w1600:?}");
+    let (w1600, cpu1600) = measure("mf2_growth_1600", 1600);
+    let (w6400, cpu6400) = measure("mf2_growth_6400", 6400);
+    assert!(
+        w1600.key_steps > 0 && w1600.pp_barrier_checks >= 1600 && w1600.lookup_steps > 0,
+        "work must be measured across all passes (incl. >=1 PP check per opening): {w1600:?}"
+    );
     #[allow(clippy::cast_precision_loss, reason = "work counts are well below 2^52")]
     let ratio = |hi: u64, lo: u64| hi as f64 / lo as f64;
     let total_growth = ratio(w6400.total(), w1600.total());
     let key_growth = ratio(w6400.key_steps, w1600.key_steps);
     let pp_growth = ratio(w6400.pp_barrier_checks, w1600.pp_barrier_checks);
+    let lookup_growth = ratio(w6400.lookup_steps, w1600.lookup_steps);
+    let cpu_growth = cpu1600.zip(cpu6400).map(|(a, b)| b / a.max(1e-6));
     eprintln!(
-        "MF-D exact work growth (4x openings): total {}->{} ({total_growth:.2}x), \
-         key_steps {}->{} ({key_growth:.2}x), pp_barrier_checks {}->{} ({pp_growth:.2}x)",
+        "MF-D growth (4x openings): total {}->{} ({total_growth:.2}x), \
+         key_steps {}->{} ({key_growth:.2}x), pp_barrier_checks {}->{} ({pp_growth:.2}x), \
+         lookup_steps {}->{} ({lookup_growth:.2}x), thread_cpu_ticks={cpu1600:?}->{cpu6400:?} ({cpu_growth:?}x)",
         w1600.total(),
         w6400.total(),
         w1600.key_steps,
         w6400.key_steps,
         w1600.pp_barrier_checks,
         w6400.pp_barrier_checks,
+        w1600.lookup_steps,
+        w6400.lookup_steps,
     );
     // Exact linear / O(N log N) scaling is ~4.0-4.7x for 4x openings; quadratic
-    // scaling grows ~16x in key_steps (M-MFD-a) or pp_barrier_checks (M-MFD-b).
+    // scaling grows ~6.3-16x in counted work OR in uncounted on-CPU ticks (R1).
     assert!(
         total_growth <= 5.2,
         "MF-D quadratic regression (total): 1600->6400 openings grew {total_growth:.2}x \
@@ -3366,6 +3427,20 @@ fn fold_mf2_openings_linear_growth_1600_vs_6400() {
         w1600.pp_barrier_checks,
         w6400.pp_barrier_checks,
     );
+    assert!(
+        lookup_growth <= 5.2,
+        "MF-D quadratic regression (lookup_steps): 1600->6400 openings grew {lookup_growth:.2}x \
+         ({} -> {}; limit 5.2x)",
+        w1600.lookup_steps,
+        w6400.lookup_steps,
+    );
+    if let Some(cg) = cpu_growth {
+        assert!(
+            cg <= 5.2,
+            "MF-D quadratic regression (thread on-CPU time): 1600->6400 openings grew {cg:.2}x \
+             ({cpu1600:?} -> {cpu6400:?} ticks/call; limit 5.2x)",
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

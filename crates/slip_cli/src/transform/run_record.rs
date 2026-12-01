@@ -155,8 +155,9 @@ fn progress() -> std::sync::MutexGuard<'static, Progress> {
 /// and the record are published within milliseconds of the phase's end;
 /// this bounds a coordinator that is slow to get there (a report written
 /// to a slow file) and keeps the rest of `spec/exec.md` §7's 15 s for
-/// the cleanup. At 0 an interrupted run publishes nothing: the test
-/// `s10_6_rename_interrupted_after_its_verify_phase` fails.
+/// the cleanup. At 0 an interrupted run publishes nothing: both
+/// `publish_wait_waits_for_delayed_publication` and
+/// `s10_6_rename_interrupted_after_its_verify_phase` fail.
 const PUBLISH_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Dropped when the command has published its result and its record, or
@@ -278,5 +279,27 @@ mod tests {
     fn the_signal_path_waits_out_a_write_in_progress() {
         assert!(waited(false) < std::time::Duration::from_millis(400));
         assert!(waited(true) >= std::time::Duration::from_millis(400));
+    }
+
+    // WP-229 FR1 (MF-1, kills M8 deterministically): `PUBLISH_WAIT` must be
+    // non-zero so `wait_published(..., PUBLISH_WAIT)` actually waits for a
+    // coordinator that finishes publishing shortly after the signal arrives.
+    #[test]
+    fn publish_wait_waits_for_delayed_publication() {
+        use std::sync::{Arc, Condvar, Mutex};
+        let shared = Arc::new((Mutex::new(Progress::default()), Condvar::new()));
+        let other = Arc::clone(&shared);
+        let publisher = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            other.0.lock().unwrap().published = true;
+            other.1.notify_all();
+        });
+        wait_published(&shared.0, &shared.1, PUBLISH_WAIT);
+        let published = shared.0.lock().unwrap().published;
+        publisher.join().unwrap();
+        assert!(
+            published,
+            "wait_published with PUBLISH_WAIT={PUBLISH_WAIT:?} returned before publication"
+        );
     }
 }

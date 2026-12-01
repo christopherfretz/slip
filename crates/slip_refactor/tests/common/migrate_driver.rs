@@ -173,6 +173,12 @@ pub struct CaseResult {
     pub extract_work: u64,
     /// Exact number of observer parses executed for this case (WP-229).
     pub parse_runs: u64,
+    /// Number of `verify_basis` checks completed (WP-229 FR1).
+    pub verify_basis_calls: u64,
+    /// Encoded EDTS byte size produced by `slip_reduce::reduce` (WP-229 FR1).
+    pub reduce_edts_bytes: u64,
+    /// Number of overlay files built by `slip_apply::build` (WP-229 FR1).
+    pub applied_files: u64,
 }
 
 impl CaseResult {
@@ -254,6 +260,9 @@ fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, S
                 elapsed: t0.elapsed(),
                 extract_work: 0,
                 parse_runs: 0,
+                verify_basis_calls: 0,
+                reduce_edts_bytes: 0,
+                applied_files: 0,
             });
         }
     };
@@ -550,6 +559,9 @@ fn run_pipeline(
                     elapsed: t0.elapsed(),
                     extract_work,
                     parse_runs,
+                    verify_basis_calls: 0,
+                    reduce_edts_bytes: 0,
+                    applied_files: 0,
                 });
             }
             None => return Err(format!("observer {tu_rel} produced no unit")),
@@ -629,6 +641,9 @@ fn run_pipeline(
                 elapsed: t0.elapsed(),
                 extract_work,
                 parse_runs,
+                verify_basis_calls: 0,
+                reduce_edts_bytes: 0,
+                applied_files: 0,
             });
         }
     };
@@ -794,9 +809,11 @@ fn run_pipeline(
 
     // Apply edits if accepted.
     let mut actual_post = pre_files.clone();
+    let mut applied_files = 0u64;
     if edit_set.state == SetState::Accepted {
         let built = slip_apply::build(&edit_set, edit_set_id, &mem_files)
             .map_err(|e| format!("apply::build: {e:?}"))?;
+        applied_files = built.overlay.files.len() as u64;
         let blobs_by_id: BTreeMap<Digest, &[u8]> =
             built.blobs.iter().map(|(id, b)| (*id, b.as_slice())).collect();
         for f in &built.overlay.files {
@@ -848,6 +865,9 @@ fn run_pipeline(
         elapsed: t0.elapsed(),
         extract_work,
         parse_runs,
+        verify_basis_calls: 1,
+        reduce_edts_bytes: edit_set_bytes.len() as u64,
+        applied_files,
     })
 }
 

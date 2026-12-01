@@ -902,6 +902,36 @@ fn children_with(pid: u32, arg: &str) -> Vec<u32> {
         .collect()
 }
 
+/// Wait channels for opening a named FIFO (`open(fifo, O_RDONLY|O_WRONLY)`):
+/// `wait_for_partner` / `fifo_open` never fire on an anonymous pipe (whose
+/// read wait channel is `pipe_read` on Linux >= 5.9 or `pipe_wait` on < 5.9).
+const FIFO_OPEN_WCHANS: &[&str] = &["wait_for_partner", "fifo_open"];
+
+/// Wait channels for a process with no open anonymous pipes (such as the
+/// `slip rename` coordinator after verify, with `stdin = Stdio::null()`):
+/// accepts `pipe_wait` (kernels < 5.9) in addition to [`FIFO_OPEN_WCHANS`] (N-4).
+const COORDINATOR_FIFO_WCHANS: &[&str] = &["wait_for_partner", "fifo_open", "pipe_wait"];
+
+/// Snapshot of `(comm, wchan)` for every thread of `pid`, for timeout diagnostics (N-4).
+fn task_wchans(pid: u32) -> Vec<(String, String)> {
+    let Ok(dir) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return Vec::new();
+    };
+    dir.flatten()
+        .map(|entry| {
+            let comm = std::fs::read_to_string(entry.path().join("comm"))
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            let wchan = std::fs::read_to_string(entry.path().join("wchan"))
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            (comm, wchan)
+        })
+        .collect()
+}
+
 /// Whether any thread of process `pid` is currently blocked in one of the
 /// kernel wait channels `expected` (e.g. `wait_for_partner` / `fifo_open`
 /// when blocked opening a FIFO; WP-229).
@@ -943,11 +973,16 @@ fn interrupted(t: &Tree, args: &[&str]) -> Out {
     let stderr = reader(child.stderr.take().unwrap());
     let pid = child.id();
     let deadline = Instant::now() + Duration::from_mins(1);
-    while !children_with(pid, "__worker")
-        .iter()
-        .any(|&w| any_task_wchan(w, &["wait_for_partner", "fifo_open"]))
-    {
-        assert!(Instant::now() < deadline, "no worker blocked on fifo");
+    while !children_with(pid, "__worker").iter().any(|&w| any_task_wchan(w, FIFO_OPEN_WCHANS)) {
+        if Instant::now() >= deadline {
+            let workers: Vec<_> =
+                children_with(pid, "__worker").into_iter().map(|w| (w, task_wchans(w))).collect();
+            panic!(
+                "no worker blocked on fifo (expected {FIFO_OPEN_WCHANS:?}); \
+                 coordinator={:?}, workers={workers:?}",
+                task_wchans(pid)
+            );
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
@@ -1197,21 +1232,32 @@ fn s10_6_rename_interrupted_after_its_verify_phase() {
     // Wait until the verify phase record is published AND `slip` is blocked
     // inside `write_report` opening `.rep.json.<pid>.tmp` (FIFO) — never send
     // SIGINT on a wall-clock sleep.
-    while !(verified() && any_task_wchan(pid, &["wait_for_partner", "fifo_open"])) {
+    while !(verified() && any_task_wchan(pid, COORDINATOR_FIFO_WCHANS)) {
         if let Some(st) = child.try_wait().unwrap() {
             panic!("slip exited prematurely ({st}) before blocking on report fifo");
         }
-        assert!(Instant::now() < deadline, "slip never blocked on report fifo after verify");
+        if Instant::now() >= deadline {
+            panic!(
+                "slip never blocked on report fifo after verify (expected \
+                 {COORDINATOR_FIFO_WCHANS:?}); verified={}, wchans={:?}",
+                verified(),
+                task_wchans(pid)
+            );
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
-    // Wait until `slip-cleanup` has been spawned (which happens strictly AFTER
-    // `INTERRUPTED.store(SIGINT, SeqCst)` so `Scan` is guaranteed skipped) and
-    // is parked in `wait_published` (`futex*`). Under `PUBLISH_WAIT == 0`,
-    // `slip-cleanup` never parks and `slip` exits immediately before the FIFO
-    // is drained, failing the check below.
+    // Wait until `slip-cleanup` has been spawned (strictly AFTER
+    // `INTERRUPTED.store(SIGINT, SeqCst)` so `Scan` is guaranteed skipped) AND
+    // stays continuously parked in `wait_published` (`futex*`) with the store
+    // lock still held for 300 ms (well inside `PUBLISH_WAIT = 5s`). Under
+    // `PUBLISH_WAIT == 0` (M8), `wait_published` returns immediately without
+    // parking, `slip-cleanup` removes the store lock, and `slip` exits within
+    // milliseconds — failing this check 100% deterministically (WP-229 FR1, MF-1).
     let sig_deadline = Instant::now() + Duration::from_secs(15);
+    let lock_path = t.path("store").join("lock");
+    let mut parked_since: Option<Instant> = None;
     loop {
         if let Some(st) = child.try_wait().unwrap() {
             panic!(
@@ -1219,10 +1265,24 @@ fn s10_6_rename_interrupted_after_its_verify_phase() {
                  (signal cleanup did not wait for publication)"
             );
         }
-        if named_task_wchan(pid, "slip-cleanup").is_some_and(|w| w.starts_with("futex")) {
-            break;
+        let in_futex =
+            named_task_wchan(pid, "slip-cleanup").is_some_and(|w| w.starts_with("futex"));
+        if in_futex && lock_path.exists() {
+            let start = *parked_since.get_or_insert_with(Instant::now);
+            if start.elapsed() >= Duration::from_millis(300) {
+                break;
+            }
+        } else {
+            parked_since = None;
         }
-        assert!(Instant::now() < sig_deadline, "slip-cleanup never parked in wait_published");
+        if Instant::now() >= sig_deadline {
+            panic!(
+                "slip-cleanup never stayed parked in wait_published; \
+                 lock_exists={}, wchans={:?}",
+                lock_path.exists(),
+                task_wchans(pid)
+            );
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     let report = drain_fifo(&t.path(&tmp), Duration::from_secs(10));
@@ -1423,14 +1483,21 @@ fn interrupted_map(name: &str, call: &str) -> (Tree, String, Vec<String>) {
     // worker is explicitly blocked in the kernel opening its FIFO header
     // (WP-229: no wall-clock sleep).
     while !(map_shards(&t, &plan) == 2
-        && children_with(pid, "__worker")
-            .iter()
-            .any(|&w| any_task_wchan(w, &["wait_for_partner", "fifo_open"])))
+        && children_with(pid, "__worker").iter().any(|&w| any_task_wchan(w, FIFO_OPEN_WCHANS)))
     {
         if let Some(st) = child.try_wait().unwrap() {
             panic!("slip map exited prematurely ({st}) before third worker blocked on fifo");
         }
-        assert!(Instant::now() < deadline, "third worker never blocked on fifo after two shards");
+        if Instant::now() >= deadline {
+            let workers: Vec<_> =
+                children_with(pid, "__worker").into_iter().map(|w| (w, task_wchans(w))).collect();
+            panic!(
+                "third worker never blocked on fifo after two shards (expected \
+                 {FIFO_OPEN_WCHANS:?}); shards={}, coordinator={:?}, workers={workers:?}",
+                map_shards(&t, &plan),
+                task_wchans(pid)
+            );
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
