@@ -19,11 +19,13 @@ pub enum Expected {
     Usage,
     /// The run ends with an input error (status 3).
     Input,
+    /// `slip migrate survey` completes cleanly (status 0, prints the survey report).
+    Survey,
 }
 
 impl Expected {
     /// Every value, by its name in `test.txt`.
-    pub const ALL: [(&'static str, Expected); 7] = [
+    pub const ALL: [(&'static str, Expected); 8] = [
         ("verified", Expected::Verified),
         ("verified_with_residue", Expected::VerifiedWithResidue),
         ("not_verified", Expected::NotVerified),
@@ -31,6 +33,7 @@ impl Expected {
         ("refused", Expected::Refused),
         ("usage", Expected::Usage),
         ("input", Expected::Input),
+        ("survey", Expected::Survey),
     ];
 
     /// Its name, as in `test.txt` and in the `state` line of a run.
@@ -41,7 +44,7 @@ impl Expected {
     /// The default `exit` (§6.2).
     pub fn default_exit(self) -> i32 {
         match self {
-            Expected::Verified => 0,
+            Expected::Verified | Expected::Survey => 0,
             Expected::Usage => 2,
             Expected::Input => 3,
             Expected::Incomplete => 4,
@@ -51,7 +54,7 @@ impl Expected {
 
     /// A `State` of a result: the run prints a `result` and a `state` line.
     pub fn is_state(self) -> bool {
-        !matches!(self, Expected::Usage | Expected::Input)
+        !matches!(self, Expected::Usage | Expected::Input | Expected::Survey)
     }
 
     /// A state that may permit `--write` (`spec/edits.md` §8.5); see
@@ -158,6 +161,7 @@ pub struct Test {
     /// Relative to the tree; `.` for the tree itself.
     pub owned: Vec<String>,
     pub readonly: Vec<String>,
+    pub rebuilt: Vec<String>,
     /// Sorted, no two equal.
     pub allow: Vec<Allow>,
     /// The oracles turned off, with their reasons; sorted, no two equal.
@@ -189,6 +193,11 @@ impl Test {
     /// `<area>/<name>`.
     pub fn id(&self) -> String {
         format!("{}/{}", self.area, self.name)
+    }
+
+    /// Whether `run` invokes `slip migrate survey` (round-0 survey report, no `--write`).
+    pub fn is_migrate_survey(&self) -> bool {
+        self.run.len() >= 2 && self.run[0] == "migrate" && self.run[1] == "survey"
     }
 
     /// Whether `oracle` runs (not turned off by `oracle: no-<name>`).
@@ -230,11 +239,12 @@ const RESERVED_ENTRIES: [&str; 6] = ["test.txt", "pre", "post", "expect.txt", "c
 
 /// Options the runner gives every run itself (§6.3 step 2), which `run`
 /// may not name.
-const RUNNER_OPTIONS: [&str; 14] = [
+const RUNNER_OPTIONS: [&str; 15] = [
     "--db",
     "--plan",
     "--owned",
     "--readonly",
+    "--rebuilt",
     "--policy",
     "--store",
     "--relative-to",
@@ -328,6 +338,7 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
         tu,
         owned,
         readonly,
+        rebuilt: d.rebuilt,
         allow,
         oracle_off,
         require,
@@ -342,7 +353,15 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
     };
     check_post(&parsed, &pre)?;
     if parsed.area == "migrate" && parsed.expect {
-        check_migrate_expect(&dir.join("expect.txt"), parsed.state)?;
+        if parsed.is_migrate_survey() {
+            let bytes =
+                std::fs::read(dir.join("expect.txt")).map_err(|e| format!("expect.txt: {e}"))?;
+            if String::from_utf8(bytes).is_err() {
+                return Err("expect.txt: not UTF-8".to_owned());
+            }
+        } else {
+            check_migrate_expect(&dir.join("expect.txt"), parsed.state)?;
+        }
     }
     Ok(parsed)
 }
@@ -553,6 +572,7 @@ struct Directives {
     tu: Option<Vec<String>>,
     owned: Vec<String>,
     readonly: Vec<String>,
+    rebuilt: Vec<String>,
     allow: Vec<Allow>,
     oracle_off: Vec<(Oracle, String)>,
     require: Vec<Capability>,
@@ -616,7 +636,7 @@ impl Directives {
                 let Some((_, s)) = Expected::ALL.iter().find(|(n, _)| *n == value) else {
                     return Err(format!(
                         "state: `{value}` is not a state (verified, verified_with_residue, \
-                         not_verified, incomplete, refused) nor `usage` or `input`"
+                         not_verified, incomplete, refused) nor `usage`, `input` or `survey`"
                     ));
                 };
                 once(&mut self.state, "state", *s)?;
@@ -654,13 +674,17 @@ impl Directives {
                 }
                 once(&mut self.tu, "tu", w)?;
             }
-            "owned" | "readonly" => {
+            "owned" | "readonly" | "rebuilt" => {
                 check_relative(value, true)?;
                 let exists = value == "." || pre.contains_key(value);
                 if !exists {
                     return Err(format!("{name}: `{value}` is not a file or directory of pre/"));
                 }
-                let list = if name == "owned" { &mut self.owned } else { &mut self.readonly };
+                let list = match name {
+                    "owned" => &mut self.owned,
+                    "readonly" => &mut self.readonly,
+                    _ => &mut self.rebuilt,
+                };
                 if list.iter().any(|p| p == value) {
                     return Err(format!("{name}: `{value}` given twice"));
                 }

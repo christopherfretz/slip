@@ -1,0 +1,860 @@
+//! Directives (`FACT_KIND_DIRECTIVES`, kind 21), one-pass per-TU directive token table
+//! (`FACT_KIND_DIRECTIVE_TABLE`, kind 22), and namespace aliases (`FACT_KIND_ALIASES`,
+//! kind 24) raw fact writers (`09` §3.3, §7 U1/U3, §14.3; WP-192).
+//!
+//! Pure functions of one translation unit, the migration rule, and the file
+//! ownership classes: never reads a stay set, policy, or basis.
+//!
+//! **Scale invariant (`09` §14.3):** the directive token table is built in
+//! **one single pass** over the translation unit's tokens, verified by
+//! `directive_table_passes == 1` (`m4.s0.directive_table_passes`). Each directive's
+//! `unit_pos` is resolved by binary search against that single-pass table.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use slip_digest::query::Keys;
+use slip_kiln::Unit;
+use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::decl::{DeclKind, TemplLinkKind};
+use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::types::TypeNames;
+use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use slip_kiln::kiln::pp::{Origin, PpRecord};
+use slip_kiln::kiln::source::{Loc, SourceManager};
+use slip_kiln::ranges::unit_order;
+use slip_kiln::written::{DetailedRef, Lookup, all_dependent_names, decl_names};
+use slip_model::Digest;
+use slip_model::migrate::{
+    AliasEntry, AliasesFact, DIRECTIVE_BEFORE_SAMPLE_MAX, DirectiveEntry, DirectiveScope,
+    DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectivesFact, MigrateRule,
+    TokenTier,
+};
+use slip_model::transform::FileClass;
+
+use super::keyless::{Holder, unit_holding};
+use super::survey_names::{first_ident_at, immediate_namespace};
+use super::{
+    AliasRedecls, FileCache, NsCache, alias_scope, is_synthetic_or_invalid, unit_key, unit_key_why,
+};
+
+pub(super) struct DirectivesSurveyOutput {
+    pub directives: BTreeMap<Vec<u8>, DirectivesFact>,
+    /// Stored in the TU's main file `FactBlob` when non-empty.
+    pub directive_table: Option<(Vec<u8>, DirectiveTableFact)>,
+    pub aliases: BTreeMap<Vec<u8>, AliasesFact>,
+    /// Number of token-table passes made for this translation unit (must always be 1).
+    pub directive_table_passes: u64,
+}
+
+struct RawTableToken {
+    loc: Loc,
+    file: Vec<u8>,
+    lo: u64,
+    hi: u64,
+    ident: Vec<u8>,
+    tier: TokenTier,
+    class: DirectiveTokenClass,
+}
+
+type PerFileAliasMap = BTreeMap<Vec<u8>, BTreeMap<(u64, u64, Vec<u8>), AliasEntry>>;
+type UdirDeclEntry = (DeclId, Vec<Vec<u8>>, Vec<u8>, u64);
+
+struct DirectiveTableBuild {
+    table_locs: Vec<Loc>,
+    directive_table: Option<(Vec<u8>, DirectiveTableFact)>,
+}
+
+/// Reach recorded for one `UsingDirective` or `NamespaceAlias` (WP-192 WA3/WA4).
+#[derive(Default)]
+struct ReachAcc {
+    keys: BTreeSet<Digest>,
+    unkeyed: bool,
+}
+
+impl ReachAcc {
+    fn record(&mut self, unit: Option<Digest>) {
+        match unit {
+            Some(k) => {
+                self.keys.insert(k);
+            }
+            None => {
+                self.unkeyed = true;
+            }
+        }
+    }
+
+    fn merge_from(&mut self, other: &ReachAcc) {
+        self.keys.extend(other.keys.iter().copied());
+        self.unkeyed |= other.unkeyed;
+    }
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "single-pass directive table build plus O(D log T) directive and alias fact extraction"
+)]
+pub(super) fn collect(
+    unit: &Unit<'_>,
+    all_refs: &[DetailedRef],
+    dest_closure_idents: &HashSet<Vec<u8>>,
+    rule: &MigrateRule,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> DirectivesSurveyOutput {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let pp = unit.pp_record();
+    let mut params: Option<HashMap<DeclId, DeclId>> = None;
+
+    // 1. Build the ONE per-TU directive token table in ONE SINGLE PASS (`09` §3.3, §14.3).
+    //    `directive_table_passes` counts actual invocations of `build_directive_table_one_pass`
+    //    (MF2: real counter, not a literal).
+    let mut directive_table_passes: u64 = 0;
+    let DirectiveTableBuild { table_locs, directive_table } = build_directive_table_one_pass(
+        unit,
+        all_refs,
+        dest_closure_idents,
+        pp,
+        keys,
+        &mut params,
+        file_cache,
+        &mut directive_table_passes,
+    );
+
+    // 2a. Build the transitive alias-parent map (WA4): for every `NamespaceAlias` `A`, record
+    //     every alias `P` that `A`'s target names directly (`namespace A = P;`) or in its
+    //     qualifier (`namespace A = P::sub;`), keyed by the representative of the alias's
+    //     re-declarations (WB2).
+    //     Also index `RefRole::UsingDirective` written-ref entries by `range.hi` so directives
+    //     written through an alias (`using namespace GL;` / `using namespace GL::sub;`) credit
+    //     their reached units to that alias's chain.
+    let wr_table = &ast.written_refs;
+    // WB2 (fix round 2): an alias is keyed by its re-declarations' representative, not by
+    // `ast.first` (Kiln chains no alias re-declarations; `AliasRedecls`).
+    let redecls = AliasRedecls::build(ast);
+    let mut alias_parents: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
+    let mut udir_refs_by_hi: HashMap<Loc, Vec<WrittenRefId>> = HashMap::new();
+
+    for (id, e) in wr_table.iter() {
+        match e.role {
+            RefRole::NamespaceAlias => {
+                if let Some(enc) = e.enclosing
+                    && ast.decls.get(enc).kind() == DeclKind::NamespaceAlias
+                {
+                    let child = redecls.canon(enc);
+                    if let Some(ent) = e.entity
+                        && ast.decls.get(ent).kind() == DeclKind::NamespaceAlias
+                    {
+                        push_unique(&mut alias_parents, child, redecls.canon(ent));
+                    }
+                    collect_qual_aliases(ast, &redecls, id, &mut |parent_alias| {
+                        push_unique(&mut alias_parents, child, parent_alias);
+                    });
+                }
+            }
+            RefRole::UsingDirective => {
+                if e.range.hi.is_valid() {
+                    udir_refs_by_hi.entry(e.range.hi).or_default().push(id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Also include `ast.using_target` edges for aliases (covers aliases even when written-ref
+    // enclosing was not set or for aliases in headers/macros).
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() == DeclKind::NamespaceAlias
+            && let Some(target) = ast.using_target(d)
+            && ast.decls.get(target).kind() == DeclKind::NamespaceAlias
+        {
+            push_unique(&mut alias_parents, redecls.canon(d), redecls.canon(target));
+        }
+    }
+
+    // 2b. Index references reached through each `UsingDirective` and through each
+    //     `NamespaceAlias` (credited transitively along `alias_parents`, WA4; tracking
+    //     keyless/unkeyed reached units, WA3; routing closures through `unit_holding`, SF2).
+    let mut reached_by_udir: HashMap<DeclId, ReachAcc> = HashMap::new();
+    let mut reached_by_alias: HashMap<DeclId, ReachAcc> = HashMap::new();
+
+    // Helper: resolve a non-namespace/non-alias referent to `Some(key)` or `None` (unkeyed).
+    let resolve_reached = |keys: &mut Keys<'_>,
+                           params: &mut Option<HashMap<DeclId, DeclId>>,
+                           file_cache: &mut FileCache<'_>,
+                           referent: DeclId|
+     -> Option<Option<Digest>> {
+        if matches!(
+            ast.decls.get(referent).kind(),
+            DeclKind::Namespace | DeclKind::NamespaceAlias | DeclKind::TranslationUnit
+        ) {
+            return None;
+        }
+        let unit_opt = match unit_holding(ast, keys, params, referent) {
+            Holder::Unit(u) => unit_key(ast, sm, keys, file_cache, u),
+            Holder::Text | Holder::Outside => None,
+        };
+        Some(unit_opt)
+    };
+
+    for r in all_refs {
+        let Some(unit_opt) = resolve_reached(keys, &mut params, file_cache, r.referent) else {
+            continue;
+        };
+        if let Some(udir) = r.using_directive {
+            reached_by_udir.entry(udir).or_default().record(unit_opt);
+        }
+        // Walk the qualifier link chain to see if this reference passed through any NamespaceAlias.
+        collect_qual_aliases(ast, &redecls, r.id, &mut |q_alias| {
+            credit_alias_chain(q_alias, &alias_parents, &mut |a| {
+                reached_by_alias.entry(a).or_default().record(unit_opt);
+            });
+        });
+    }
+
+    // Also inspect per-specialisation rows (`ast.written_refs.specs()`) so dependent calls
+    // resolved inside template instantiations (`GL::rf(t)`, `rf(t)` via directive) are credited.
+    for (_, inst) in wr_table.specs() {
+        let Some(referent) = inst.entity else { continue };
+        let Some(unit_opt) = resolve_reached(keys, &mut params, file_cache, referent) else {
+            continue;
+        };
+        if let Some(udir) = inst.udir {
+            reached_by_udir.entry(udir).or_default().record(unit_opt);
+        }
+        collect_qual_aliases(ast, &redecls, inst.entry, &mut |q_alias| {
+            credit_alias_chain(q_alias, &alias_parents, &mut |a| {
+                reached_by_alias.entry(a).or_default().record(unit_opt);
+            });
+        });
+    }
+
+    // 2c. WA4: for EVERY `UsingDirective` `d` in the TU that reached anything (keyed or unkeyed),
+    //     if `d`'s nominated name is written through a `NamespaceAlias` (`using namespace GL;` or
+    //     `using namespace GL::sub;`), credit `d`'s reached units (keys + unkeyed flag) to every
+    //     alias on that alias's transitive chain!
+    for (&udir, udir_reach) in &reached_by_udir {
+        if udir_reach.keys.is_empty() && !udir_reach.unkeyed {
+            continue;
+        }
+        let Some(ext) = ast.decl_extents.get(udir) else { continue };
+        let Some(ref_ids) = udir_refs_by_hi.get(&ext.name.hi) else { continue };
+        for &ref_id in ref_ids {
+            let e = wr_table.get(ref_id);
+            if ext.name.lo.is_valid()
+                && e.range.lo.is_valid()
+                && unit_order(sm, e.range.lo, ext.name.lo).is_lt()
+            {
+                continue;
+            }
+            if let Some(ent) = e.entity
+                && ast.decls.get(ent).kind() == DeclKind::NamespaceAlias
+            {
+                credit_alias_chain(redecls.canon(ent), &alias_parents, &mut |a| {
+                    reached_by_alias.entry(a).or_default().merge_from(udir_reach);
+                });
+            }
+            collect_qual_aliases(ast, &redecls, ref_id, &mut |q_alias| {
+                credit_alias_chain(q_alias, &alias_parents, &mut |a| {
+                    reached_by_alias.entry(a).or_default().merge_from(udir_reach);
+                });
+            });
+        }
+    }
+
+    // 3a. Collect all owned `using namespace` directives under `--from` and owned
+    //     `NamespaceAlias` declarations targeting `--from`.
+    let mut udir_decls: Vec<UdirDeclEntry> = Vec::new();
+    let mut alias_decls: Vec<(DeclId, DeclId, Vec<u8>)> = Vec::new();
+    let mut nominated_paths: HashSet<Vec<Vec<u8>>> = HashSet::new();
+
+    for d in ast.decls.ids() {
+        if is_synthetic_or_invalid(ast, d) {
+            continue;
+        }
+        let node = ast.decls.get(d);
+        match node.kind() {
+            DeclKind::UsingDirective => {
+                if let Some(target) = ast.using_target(d)
+                    && ast.decls.get(target).kind() == DeclKind::Namespace
+                    && ns_cache.under_from(ast, target)
+                    && let Some((file, class)) = file_cache.loc_file(sm, node.loc())
+                    && class == FileClass::Owned
+                {
+                    let exp = if node.loc().is_macro() {
+                        sm.expansion_loc(node.loc())
+                    } else {
+                        node.loc()
+                    };
+                    let off = sm.offset_of(exp).map_or(0, |(_, o)| u64::from(o));
+                    let target_path = ns_cache
+                        .canonical_path(ast, target)
+                        .unwrap_or_else(|| ns_cache.path_with_anon(ast, target));
+                    nominated_paths.insert(target_path.clone());
+                    udir_decls.push((d, target_path, file, off));
+                }
+            }
+            DeclKind::NamespaceAlias => {
+                let resolved = ast.resolve_alias(d);
+                if ast.decls.get(resolved).kind() == DeclKind::Namespace
+                    && ns_cache.under_from(ast, resolved)
+                    && let Some((file, class)) = file_cache.loc_file(sm, node.loc())
+                    && class == FileClass::Owned
+                {
+                    alias_decls.push((d, ast.primary_context(resolved), file));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // 3b. Only when the unit contains at least one owned `using namespace` directive
+    //     under `--from`, index members of the nominated namespaces keyed by canonical
+    //     namespace path (O(1) via `NsCache` — never walking `prev_redecl` chains).
+    //     Walks through transparent `LinkageSpec`/`Export` blocks (WA2) and tracks the
+    //     earliest unkeyed member per nominated namespace for `before_unkeyed` (WA3).
+    let mut ns_members: HashMap<Vec<Vec<u8>>, Vec<(Loc, Digest)>> = HashMap::new();
+    let mut earliest_unkeyed: HashMap<Vec<Vec<u8>>, Loc> = HashMap::new();
+    if !udir_decls.is_empty() {
+        for d in ast.decls.ids() {
+            if is_synthetic_or_invalid(ast, d) {
+                continue;
+            }
+            if matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _))) {
+                continue;
+            }
+            let node = ast.decls.get(d);
+            if matches!(
+                node.kind(),
+                DeclKind::UsingDirective
+                    | DeclKind::NamespaceAlias
+                    | DeclKind::Namespace
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+                    | DeclKind::AccessSpec
+                    | DeclKind::StaticAssert
+                    | DeclKind::Empty
+                    | DeclKind::Friend
+                    | DeclKind::Using
+                    | DeclKind::UsingEnum
+                    | DeclKind::UsingShadow
+                    | DeclKind::ConstructorUsingShadow
+            ) {
+                continue;
+            }
+            if ast.closure_lambda(d).is_some() {
+                continue;
+            }
+            let Some(ctx) = immediate_namespace(ast, node.ctx()) else { continue };
+            if !ns_cache.under_from(ast, ctx) {
+                continue;
+            }
+            let ctx_path = ns_cache
+                .canonical_path(ast, ctx)
+                .unwrap_or_else(|| ns_cache.path_with_anon(ast, ctx));
+            if !nominated_paths.contains(&ctx_path) {
+                continue;
+            }
+            let mloc = node.loc();
+            match unit_holding(ast, keys, &mut params, d) {
+                Holder::Unit(u) => match unit_key_why(ast, sm, keys, file_cache, u) {
+                    Ok(k) => {
+                        ns_members.entry(ctx_path).or_default().push((mloc, k));
+                    }
+                    Err(Some(_)) => {
+                        record_earliest_loc(sm, &mut earliest_unkeyed, ctx_path, mloc);
+                    }
+                    Err(None) => {}
+                },
+                Holder::Text | Holder::Outside => {
+                    record_earliest_loc(sm, &mut earliest_unkeyed, ctx_path, mloc);
+                }
+            }
+        }
+        // Sort each nominated namespace's member list once in unit order.
+        for members in ns_members.values_mut() {
+            members.sort_by(|(a, ka), (b, kb)| unit_order(sm, *a, *b).then_with(|| ka.cmp(kb)));
+        }
+    }
+
+    // 4. Build `DirectivesFact` per owned file (O(D_dir log T) via binary search on `table_locs`).
+    let mut dirs_by_file: BTreeMap<Vec<u8>, BTreeMap<(u64, u64), DirectiveEntry>> = BTreeMap::new();
+    for (d, target_path, file, file_offset) in udir_decls {
+        let loc = ast.decls.get(d).loc();
+        let unit_pos = table_locs.partition_point(|&tl| unit_order(sm, tl, loc).is_lt()) as u64;
+        let nominated =
+            if target_path.is_empty() { rule.from.clone() } else { target_path.clone() };
+
+        let scope = classify_directive_scope(ast, sm, d, unit_pos, &table_locs, ns_cache);
+        let (reached, reached_unkeyed) = match reached_by_udir.get(&d) {
+            Some(acc) => (acc.keys.iter().copied().collect(), acc.unkeyed),
+            None => (Vec::new(), false),
+        };
+
+        // Up to 8 distinct keys of members of `nominated` declared before this directive.
+        let mut before_set: BTreeSet<Digest> = BTreeSet::new();
+        let mut has_more_before = false;
+        if let Some(members) = ns_members.get(&target_path) {
+            let cut = members.partition_point(|(mloc, _)| unit_order(sm, *mloc, loc).is_lt());
+            for &(_, k) in &members[..cut] {
+                if before_set.contains(&k) {
+                    continue;
+                }
+                if before_set.len() < DIRECTIVE_BEFORE_SAMPLE_MAX {
+                    before_set.insert(k);
+                } else {
+                    has_more_before = true;
+                    break;
+                }
+            }
+        }
+        let before_unkeyed = earliest_unkeyed
+            .get(&target_path)
+            .is_some_and(|&uloc| unit_order(sm, uloc, loc).is_lt());
+
+        dirs_by_file.entry(file).or_default().entry((file_offset, unit_pos)).or_insert(
+            DirectiveEntry {
+                file_offset,
+                unit_pos,
+                scope,
+                nominated,
+                reached,
+                before_sample: before_set.into_iter().collect(),
+                has_more_before,
+                reached_unkeyed,
+                before_unkeyed,
+            },
+        );
+    }
+
+    // 5. Build `AliasesFact` per owned file.
+    let mut aliases_by_file: PerFileAliasMap = BTreeMap::new();
+    for (d, target_ns, file) in alias_decls {
+        let mut name_s = String::new();
+        ast.write_decl_name(d, false, &mut name_s);
+        let name = name_s.into_bytes();
+        if name.is_empty() || name.contains(&0) {
+            continue;
+        }
+        let target = ns_cache
+            .canonical_path(ast, target_ns)
+            .unwrap_or_else(|| ns_cache.path_with_anon(ast, target_ns));
+        let target = if target.is_empty() { rule.from.clone() } else { target };
+
+        let (lo, hi) = alias_span_offsets(ast, sm, d, name.len() as u64);
+        // WB2: every re-declaration of the alias carries the alias's reach.
+        let (reached, reached_unkeyed) = match reached_by_alias.get(&redecls.canon(d)) {
+            Some(acc) => (acc.keys.iter().copied().collect(), acc.unkeyed),
+            None => (Vec::new(), false),
+        };
+
+        // WB2: the declaring scope. With `name` it is shared by the alias's re-declarations,
+        // but not its identity across translation units (an alias has no linkage; SF-c1).
+        let context = alias_scope(ast, d).and_then(|sc| match ast.decls.get(sc).kind() {
+            DeclKind::TranslationUnit => Some(Vec::new()),
+            DeclKind::Namespace => Some(
+                ns_cache
+                    .canonical_path(ast, sc)
+                    .unwrap_or_else(|| ns_cache.path_with_anon(ast, sc)),
+            ),
+            _ => None,
+        });
+
+        aliases_by_file
+            .entry(file)
+            .or_default()
+            .entry((lo, hi, name.clone()))
+            .or_insert(AliasEntry { name, lo, hi, target, reached, reached_unkeyed, context });
+    }
+
+    let directives = dirs_by_file
+        .into_iter()
+        .filter_map(|(file, map)| {
+            if map.is_empty() {
+                None
+            } else {
+                Some((file, DirectivesFact { entries: map.into_values().collect() }))
+            }
+        })
+        .collect();
+
+    let aliases = aliases_by_file
+        .into_iter()
+        .filter_map(|(file, map)| {
+            if map.is_empty() {
+                None
+            } else {
+                Some((file, AliasesFact { aliases: map.into_values().collect() }))
+            }
+        })
+        .collect();
+
+    DirectivesSurveyOutput { directives, directive_table, aliases, directive_table_passes }
+}
+
+fn push_unique(map: &mut HashMap<DeclId, Vec<DeclId>>, key: DeclId, val: DeclId) {
+    if key == val {
+        return;
+    }
+    let list = map.entry(key).or_default();
+    if !list.contains(&val) {
+        list.push(val);
+    }
+}
+
+fn record_earliest_loc(
+    sm: &SourceManager,
+    map: &mut HashMap<Vec<Vec<u8>>, Loc>,
+    path: Vec<Vec<u8>>,
+    loc: Loc,
+) {
+    if !loc.is_valid() {
+        return;
+    }
+    map.entry(path)
+        .and_modify(|cur| {
+            if unit_order(sm, loc, *cur).is_lt() {
+                *cur = loc;
+            }
+        })
+        .or_insert(loc);
+}
+
+/// Walks the qualifier chain of `start_id` and invokes `on_alias(redecls.canon(alias))`
+/// for every `NamespaceAlias` component on it.
+fn collect_qual_aliases(
+    ast: &Ast,
+    redecls: &AliasRedecls,
+    start_id: WrittenRefId,
+    on_alias: &mut impl FnMut(DeclId),
+) {
+    let wr_table = &ast.written_refs;
+    let mut cur_id = start_id;
+    for _ in 0..64 {
+        let entry = wr_table.get(cur_id);
+        match entry.qualifier.link() {
+            QualLink::Entry(qid) => {
+                if let Some(qent) = wr_table.get(qid).entity
+                    && ast.decls.get(qent).kind() == DeclKind::NamespaceAlias
+                {
+                    on_alias(redecls.canon(qent));
+                }
+                cur_id = qid;
+            }
+            QualLink::None | QualLink::Global | QualLink::Specifier => break,
+        }
+    }
+}
+
+/// Visits `start_alias` and every ancestor alias reachable along `alias_parents`
+/// (WA4: transitive alias-of-alias and qualified-alias chains).
+fn credit_alias_chain(
+    start_alias: DeclId,
+    alias_parents: &HashMap<DeclId, Vec<DeclId>>,
+    visit: &mut impl FnMut(DeclId),
+) {
+    let mut seen: HashSet<DeclId> = HashSet::new();
+    let mut stack = vec![start_alias];
+    while let Some(a) = stack.pop() {
+        if !seen.insert(a) {
+            continue;
+        }
+        visit(a);
+        if let Some(parents) = alias_parents.get(&a) {
+            for &p in parents {
+                if !seen.contains(&p) {
+                    stack.push(p);
+                }
+            }
+        }
+    }
+}
+
+/// Builds the ONE per-TU directive token table in ONE SINGLE PASS (`09` §3.3, §14.3).
+///
+/// Increments `*passes` once per invocation so `m4.s0.directive_table_passes` records
+/// the real number of table builds performed for this translation unit (MF2).
+#[allow(clippy::too_many_arguments, reason = "shared TU extraction caches plus real pass counter")]
+fn build_directive_table_one_pass(
+    unit: &Unit<'_>,
+    all_refs: &[DetailedRef],
+    dest_closure_idents: &HashSet<Vec<u8>>,
+    pp: Option<&PpRecord>,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    file_cache: &mut FileCache<'_>,
+    passes: &mut u64,
+) -> DirectiveTableBuild {
+    let sm = unit.sm();
+    *passes = passes.saturating_add(1);
+
+    if dest_closure_idents.is_empty() {
+        return DirectiveTableBuild { table_locs: Vec::new(), directive_table: None };
+    }
+
+    let mut raw_tokens = collect_raw_directive_tokens(
+        unit,
+        all_refs,
+        dest_closure_idents,
+        pp,
+        keys,
+        params,
+        file_cache,
+    );
+    if raw_tokens.is_empty() {
+        return DirectiveTableBuild { table_locs: Vec::new(), directive_table: None };
+    }
+
+    // Sort once in unit order (tie-breaking deterministically by file, lo, hi, ident).
+    raw_tokens.sort_by(|a, b| {
+        unit_order(sm, a.loc, b.loc)
+            .then_with(|| a.file.cmp(&b.file))
+            .then_with(|| a.lo.cmp(&b.lo))
+            .then_with(|| a.hi.cmp(&b.hi))
+            .then_with(|| a.ident.cmp(&b.ident))
+    });
+
+    // Intern files and identifiers; deduplicate identical `(file, lo, hi, ident)` at the same loc.
+    let mut file_map: HashMap<Vec<u8>, u64> = HashMap::new();
+    let mut files: Vec<Vec<u8>> = Vec::new();
+    let mut ident_map: HashMap<Vec<u8>, u64> = HashMap::new();
+    let mut idents: Vec<Vec<u8>> = Vec::new();
+    let mut table_locs: Vec<Loc> = Vec::with_capacity(raw_tokens.len());
+    let mut entries: Vec<DirectiveTokenEntry> = Vec::with_capacity(raw_tokens.len());
+
+    for tok in raw_tokens {
+        let file_idx = if let Some(&idx) = file_map.get(&tok.file) {
+            idx
+        } else {
+            let idx = files.len() as u64;
+            files.push(tok.file.clone());
+            file_map.insert(tok.file, idx);
+            idx
+        };
+        let ident_idx = if let Some(&idx) = ident_map.get(&tok.ident) {
+            idx
+        } else {
+            let idx = idents.len() as u64;
+            idents.push(tok.ident.clone());
+            ident_map.insert(tok.ident, idx);
+            idx
+        };
+        // Skip exact duplicate at the same location.
+        if let Some(last) = entries.last()
+            && last.file_idx == file_idx
+            && last.lo == tok.lo
+            && last.hi == tok.hi
+            && last.ident_idx == ident_idx
+        {
+            continue;
+        }
+        let unit_pos = entries.len() as u64;
+        table_locs.push(tok.loc);
+        entries.push(DirectiveTokenEntry {
+            unit_pos,
+            file_idx,
+            lo: tok.lo,
+            hi: tok.hi,
+            ident_idx,
+            tier: tok.tier,
+            class: tok.class,
+        });
+    }
+
+    let main_file = unit.main_file().and_then(|f| file_cache.path(f).map(<[u8]>::to_vec));
+    let directive_table = main_file.map(|mf| (mf, DirectiveTableFact { files, idents, entries }));
+    DirectiveTableBuild { table_locs, directive_table }
+}
+
+fn collect_raw_directive_tokens(
+    unit: &Unit<'_>,
+    all_refs: &[DetailedRef],
+    dest_closure_idents: &HashSet<Vec<u8>>,
+    pp: Option<&PpRecord>,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    file_cache: &mut FileCache<'_>,
+) -> Vec<RawTableToken> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut raw_tokens: Vec<RawTableToken> = Vec::new();
+
+    // Declaring names (`decl_names`).
+    for dn in decl_names(unit) {
+        let Some(ident) = first_ident_at(sm, dn.name.lo) else { continue };
+        if !dest_closure_idents.contains(&ident) {
+            continue;
+        }
+        let Some((file, lo, hi)) = loc_file_span(sm, dn.name.lo, ident.len() as u64, file_cache)
+        else {
+            continue;
+        };
+        let tier = classify_token_tier(sm, pp, dn.name.lo, file_cache);
+        raw_tokens.push(RawTableToken {
+            loc: dn.name.lo,
+            file,
+            lo,
+            hi,
+            ident,
+            tier,
+            class: DirectiveTokenClass::DeclaringName,
+        });
+    }
+
+    // Resolved written references (`all_refs`).
+    for r in all_refs {
+        let Some(ident) = first_ident_at(sm, r.name.lo) else { continue };
+        if !dest_closure_idents.contains(&ident) {
+            continue;
+        }
+        let Some((file, lo, hi)) = loc_file_span(sm, r.name.lo, ident.len() as u64, file_cache)
+        else {
+            continue;
+        };
+        let tier = classify_token_tier(sm, pp, r.name.lo, file_cache);
+        let class = if r.how == Lookup::Member {
+            DirectiveTokenClass::MemberAccess
+        } else if r.found_in.is_local() {
+            DirectiveTokenClass::LocalScope
+        } else {
+            let key_opt = match unit_holding(ast, keys, params, r.referent) {
+                Holder::Unit(u) => unit_key(ast, sm, keys, file_cache, u),
+                Holder::Text | Holder::Outside => None,
+            };
+            match key_opt {
+                Some(k) => DirectiveTokenClass::Reference(k),
+                None => DirectiveTokenClass::Dependent,
+            }
+        };
+        raw_tokens.push(RawTableToken { loc: r.name.lo, file, lo, hi, ident, tier, class });
+    }
+
+    // Dependent / unresolved names (`all_dependent_names`).
+    for dep in all_dependent_names(unit) {
+        let Some(ident) = first_ident_at(sm, dep.name.lo) else { continue };
+        if !dest_closure_idents.contains(&ident) {
+            continue;
+        }
+        let Some((file, lo, hi)) = loc_file_span(sm, dep.name.lo, ident.len() as u64, file_cache)
+        else {
+            continue;
+        };
+        let tier = classify_token_tier(sm, pp, dep.name.lo, file_cache);
+        raw_tokens.push(RawTableToken {
+            loc: dep.name.lo,
+            file,
+            lo,
+            hi,
+            ident,
+            tier,
+            class: DirectiveTokenClass::Dependent,
+        });
+    }
+
+    raw_tokens
+}
+
+/// Classifies the scope of a `UsingDirective`, walking through transparent
+/// `LinkageSpec` (`extern "C"` / `extern "C++"`) and `Export` blocks (WA2).
+fn classify_directive_scope(
+    ast: &Ast,
+    sm: &SourceManager,
+    d: DeclId,
+    unit_pos: u64,
+    table_locs: &[Loc],
+    ns_cache: &mut NsCache<'_>,
+) -> DirectiveScope {
+    let mut cur = ast.decls.get(d).ctx();
+    for _ in 0..64 {
+        let Some(ctx) = cur else {
+            return DirectiveScope::Namespace(Vec::new());
+        };
+        match ast.decls.get(ctx).kind() {
+            DeclKind::LinkageSpec | DeclKind::Export => {
+                cur = ast.decls.get(ctx).ctx();
+            }
+            DeclKind::TranslationUnit => return DirectiveScope::Namespace(Vec::new()),
+            DeclKind::Namespace => {
+                let p = ns_cache
+                    .canonical_path(ast, ctx)
+                    .unwrap_or_else(|| ns_cache.path_with_anon(ast, ctx));
+                return DirectiveScope::Namespace(p);
+            }
+            _ => {
+                // Block scope: find end of the enclosing function/block extent if available.
+                let end_pos = ast
+                    .decl_extents
+                    .get(ctx)
+                    .map_or(table_locs.len() as u64, |ext| {
+                        let end_loc = ext.full.hi;
+                        table_locs.partition_point(|&tl| unit_order(sm, tl, end_loc).is_le()) as u64
+                    })
+                    .max(unit_pos);
+                return DirectiveScope::Block { end_unit_pos: end_pos };
+            }
+        }
+    }
+    DirectiveScope::Namespace(Vec::new())
+}
+
+fn alias_span_offsets(ast: &Ast, sm: &SourceManager, d: DeclId, name_len: u64) -> (u64, u64) {
+    if let Some(ext) = ast.decl_extents.get(d) {
+        let lo_loc =
+            if ext.full.lo.is_macro() { sm.expansion_loc(ext.full.lo) } else { ext.full.lo };
+        let hi_loc =
+            if ext.full.hi.is_macro() { sm.expansion_loc(ext.full.hi) } else { ext.full.hi };
+        if let (Some((f1, o1)), Some((f2, o2))) = (sm.offset_of(lo_loc), sm.offset_of(hi_loc))
+            && f1 == f2
+            && o1 < o2
+        {
+            return (u64::from(o1), u64::from(o2));
+        }
+    }
+    let loc = ast.decls.get(d).loc();
+    let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+    let lo = sm.offset_of(exp).map_or(0, |(_, o)| u64::from(o));
+    (lo, lo.saturating_add(name_len.max(1)))
+}
+
+fn loc_file_span(
+    sm: &SourceManager,
+    loc: Loc,
+    len: u64,
+    file_cache: &mut FileCache<'_>,
+) -> Option<(Vec<u8>, u64, u64)> {
+    if !loc.is_valid() {
+        return None;
+    }
+    let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+    let (fid, off) = sm.offset_of(exp)?;
+    let file = file_cache.path(fid)?.to_vec();
+    let lo = u64::from(off);
+    let hi = lo.saturating_add(len.max(1));
+    Some((file, lo, hi))
+}
+
+fn classify_token_tier(
+    sm: &SourceManager,
+    pp: Option<&PpRecord>,
+    loc: Loc,
+    file_cache: &mut FileCache<'_>,
+) -> TokenTier {
+    let Some(pp) = pp else {
+        return if loc.is_macro() { TokenTier::Tier3OrX } else { TokenTier::Tier0 };
+    };
+    match pp.origin(sm, loc) {
+        Origin::File(_) => TokenTier::Tier0,
+        Origin::Arg { .. } => TokenTier::Tier1,
+        Origin::Body { exp, .. } => {
+            let def_ix = pp.exp(exp).def;
+            let def_loc = pp.def(def_ix).hash;
+            match file_cache.loc_file(sm, def_loc) {
+                Some((_, FileClass::Owned)) => TokenTier::Tier2Owned,
+                _ => TokenTier::Tier2ReadOnly,
+            }
+        }
+        Origin::Imported { .. } => TokenTier::Tier2ReadOnly,
+        Origin::Made { .. } | Origin::Unknown => TokenTier::Tier3OrX,
+    }
+}
