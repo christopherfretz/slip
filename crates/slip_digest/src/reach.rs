@@ -5995,6 +5995,19 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             ("W22 default argument", format!("{pk}template <class T> auto f(T t, decltype(pick(new H2(t))) r = 0) {{ return r; }}\nauto use = f(1);\n")),
             ("W23 trailing return type's decltype (differ/_/ctad-new-differ)", "template <class T> auto g(T t) -> decltype(new H2(t));\n".to_owned()),
             ("L16 new TT(i) (over-refusal)", "template <template <class> class TT> void g(int i) { (void)TT{i}; delete new TT(i); }\n".to_owned()),
+            // Fix round 4, MF-1 (re-check d): the bad `new` is not the
+            // first new-expression of the TU, as in any TU that includes
+            // `<memory>`. Bug class: a guard tested only where the bad
+            // record is the first of its kind (mutant `md-first-new`, which
+            // reads only the first `CXXNewExpr`, survived every test). The
+            // second-header variant is `wp218_fr4_new_ctad_not_first_header`.
+            ("MF-1 after a non-template new", format!("int *pi = new int(1);\n{pk}template <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f(1);\n")),
+            ("X1 after several news", format!("struct S {{}};\nint *pa = new int(1);\ndouble *pb = new double[2];\nS *ps = new S;\n{pk}template <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f(1);\n")),
+            ("X2 after a deduced CTAD new", format!("H2<int> *h1 = new H2(1);\n{pk}template <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f(1);\n")),
+            ("X3 after a dependent CTAD cast and a new in the same body", format!("{pk}template <class T> auto f(T t) {{ auto c = H2(t); (void)c; delete new int(1); return pick(new H2(t)); }}\nauto use = f(1);\n")),
+            ("X4 in a second function template", format!("{pk}template <class T> auto f0(T) {{ return pick(new H2(1)); }}\ntemplate <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f0(1) + f(1);\n")),
+            ("X5 after an instantiated new of a specialization", format!("template <class T> auto mk(T t) {{ return new H2<T>(t); }}\nauto *m = mk(1);\n{pk}template <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f(1);\n")),
+            ("X6 second operand of the same call", "long pick(const void *, const void *);\nint pick(const void *, H2<int> *);\ntemplate <class T> auto f(T t) { return pick(new int(1), new H2(t)); }\nauto use = f(1);\n".to_owned()),
         ];
         // Row 55 where Kiln also rejects the valid code (the same record;
         // batch item 31): the error fails closed, and the gate trips too.
@@ -6153,6 +6166,37 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
              rejected but not tripped (or no longer rejected: move to row 55's table) \
              {rejected_untripped:?}"
         );
+    }
+
+    /// Ledger row 55's gate (WP-218 fix round 4, MF-1 variant): the bad
+    /// `new H2(t)` is in a second header, after a first header whose
+    /// new-expressions (non-template, deduced CTAD, an instantiation's) come
+    /// first in Kiln's arena. The gate reads every `CXXNewExpr`, so it
+    /// trips; the first header alone trips nothing.
+    #[test]
+    fn wp218_fr4_new_ctad_not_first_header() {
+        let head =
+            "#pragma once\ntemplate <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };\n";
+        let a = "#pragma once\n#include \"h.h\"\ninline int *mk() { return new int(1); }\n\
+                 inline H2<int> *mk2() { return new H2(1); }\n\
+                 template <class T> H2<T> *mk3(T t) { return new H2<T>(t); }\ninline auto *m3 = mk3(1);\n";
+        let b = "#pragma once\n#include \"h.h\"\nlong pick(const void *);\nint pick(H2<int> *);\n\
+                 template <class T> auto f(T t) { return pick(new H2(t)); }\n";
+        let gate = |main: &str| {
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &[("h.h", head), ("a.h", a), ("b.h", b), ("main.cpp", main)],
+                main: "main.cpp",
+                include: &[""],
+                std: "c++20",
+            };
+            slip_kiln::snippet::parse(&snippet, |p| {
+                assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
+                crate::walk::new_ctad_undeduced(p.ast)
+            })
+            .expect("snippet parses")
+        };
+        assert!(gate("#include \"a.h\"\n#include \"b.h\"\nauto use = f(1);\n"));
+        assert!(!gate("#include \"a.h\"\nauto *use = mk();\n"));
     }
 
     /// Ledger row 53 (WP-218 fix round 1, WA-1; Kiln K-f1 in a class
