@@ -1,1 +1,1 @@
-stay legacy::Box
+stay legacy::Box<int>

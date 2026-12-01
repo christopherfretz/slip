@@ -187,6 +187,7 @@ pub(super) fn collect(
         let ns = ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
         let namespace_path = if ns.is_empty() { rule.from.clone() } else { ns };
         let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, e, e);
+        let designator = keys.designator(e);
         // A rebuilt file that opens `--from` itself (`opens_root`, `09` §10)
         // cannot be edited by Slip and has no owned `MembersFact` opening;
         // mark its entities non-owned (`dependency: true`) unless they sit
@@ -201,6 +202,8 @@ pub(super) fn collect(
             dependency: rebuilt_outside_owned,
             is_unit,
             unit: unit_of,
+            designator,
+            designator_known: true,
             name,
             namespace_path,
         });
@@ -236,6 +239,7 @@ pub(super) fn collect(
         let ns = ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
         let namespace_path = if ns.is_empty() { rule.from.clone() } else { ns };
         let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, e, e);
+        let designator = keys.designator(e);
         let name = if f.name.is_empty() { format!("{pre_key}") } else { f.name.clone() };
         program_wide_keys.insert(pre_key);
         by_file
@@ -247,6 +251,11 @@ pub(super) fn collect(
                 cur.dependency = true;
                 if name < cur.name {
                     cur.name.clone_from(&name);
+                    if designator.is_some() {
+                        cur.designator.clone_from(&designator);
+                    }
+                } else if cur.designator.is_none() && designator.is_some() {
+                    cur.designator.clone_from(&designator);
                 }
             })
             .or_insert(OwnershipEntry {
@@ -255,6 +264,8 @@ pub(super) fn collect(
                 dependency: true,
                 is_unit,
                 unit: unit_of,
+                designator,
+                designator_known: true,
                 name,
                 namespace_path,
             });
@@ -281,12 +292,15 @@ pub(super) fn collect(
                 name = format!("{id}");
             }
             let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
+            let designator = keys.designator(e);
             let entry = OwnershipEntry {
                 key: id,
                 kind: key_kind,
                 dependency,
                 is_unit,
                 unit: unit_of,
+                designator,
+                designator_known: true,
                 name,
                 namespace_path: ns,
             };
@@ -310,6 +324,11 @@ pub(super) fn collect(
                 cur.unit = if cur.is_unit { None } else { cur.unit.or(ent.unit) };
                 if ent.name < cur.name {
                     cur.name.clone_from(&ent.name);
+                    if ent.designator.is_some() {
+                        cur.designator.clone_from(&ent.designator);
+                    }
+                } else if cur.designator.is_none() && ent.designator.is_some() {
+                    cur.designator.clone_from(&ent.designator);
                 }
             })
             .or_insert(ent);
@@ -329,6 +348,11 @@ pub(super) fn collect(
                 cur.unit = if cur.is_unit { None } else { cur.unit.or(ent.unit) };
                 if ent.name < cur.name {
                     cur.name.clone_from(&ent.name);
+                    if ent.designator.is_some() {
+                        cur.designator.clone_from(&ent.designator);
+                    }
+                } else if cur.designator.is_none() && ent.designator.is_some() {
+                    cur.designator.clone_from(&ent.designator);
                 }
             })
             .or_insert(ent);
@@ -397,12 +421,15 @@ pub(super) fn add_link_endpoints(
             name = format!("{id}");
         }
         let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, e, e);
+        let designator = keys.designator(e);
         let entry = OwnershipEntry {
             key: id,
             kind,
             dependency: !keys.owned(e),
             is_unit,
             unit: unit_of,
+            designator,
+            designator_known: true,
             name,
             namespace_path: ns,
         };

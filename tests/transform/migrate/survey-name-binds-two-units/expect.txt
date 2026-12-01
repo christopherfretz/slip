@@ -1,0 +1,6 @@
+## 2. stay set
+S3 policy: 2
+policy bindings:
+  stay legacy::f (name): @3b8c763f9784d270, @483ecdc68aee6711
+notes:
+  policy: stay legacy::f binds 2 units: legacy::f(double) (@3b8c763f9784d270), legacy::f(int) (@483ecdc68aee6711)

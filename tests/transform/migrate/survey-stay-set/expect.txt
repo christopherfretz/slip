@@ -11,4 +11,4 @@ list S2:
 list S4: pending M4-R2
 list S5: pending WP-196
 list S7:
-  legacy::Box<int>
+  legacy::Box
