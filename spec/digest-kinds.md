@@ -2311,12 +2311,14 @@ Further rules:
   never under `c_linkage`, whatever its language linkage: its name is
   unique ([dcl.struct.bind]/1) and only declarations with the same name
   are one C-linkage entity ([dcl.link]/7), so it is keyed under its
-  namespace like any other (GCC and Kiln emit `_ZN1ADC1p1qEE` and
-  `_ZN1BDC1p1qEE` for holders in `A` and `B` inside `extern "C"`, clang
-  19 wrongly one `_ZDC1p1qE`). The holding variables of a tuple-like
-  binding ([dcl.struct.bind]/4) are not holders: in an `extern "C"`
-  context they are under `c_linkage` by their names, as clang, Kiln
-  (`is_unmangled`) and GCC agree.
+  namespace like any other (WP-219 fix round 1; GCC emits
+  `_ZN1ADC1p1qEE` and `_ZN1BDC1p1qEE` for holders in `A` and `B` inside
+  `extern "C"`, clang 19 wrongly one `_ZDC1p1qE`). The holding variables
+  of a tuple-like binding ([dcl.struct.bind]/4) are not holders: in an
+  `extern "C"` context they are under `c_linkage` by their names, so two
+  with the same name in different namespaces share one key, as clang (one
+  unmangled symbol), Kiln (`is_unmangled`) and GCC (which rejects the
+  pair as conflicting C language linkage) agree (WP-219 fix round 2).
 - An injected-class-name is not a unit and a `Ref` never names one.
 - An entity with an effective kind (§11.10) is a declared unit when that
   kind is an explicit instantiation (declaration or definition) or an
@@ -7682,11 +7684,7 @@ kind** (`demand::effective_kind`), computed from facts that do not move:
 - a member whose `MemberSpecInfo` kind is `ExplicitSpecialization` has
   that kind;
 - any other member of a class or enumeration that has the effective kind
-  of an instantiation has the greater of its own `MemberSpecInfo` kind
-  and the effective kind of its class, in the order
-  `ImplicitInstantiation` < `ExplicitInstantiationDeclaration` <
-  `ExplicitInstantiationDefinition` (`Undeclared` and no kind count as
-  least);
+  of an instantiation has the kind of an instantiation too;
 - a member of an explicit specialisation, or of a class that is not
   made by instantiation, has none (it is written in source);
 - a declaration that is no member (a friend an instantiation declared)
@@ -7695,6 +7693,17 @@ kind** (`demand::effective_kind`), computed from facts that do not move:
   outside-only rule's (§2.2);
 - a local entity has none: it is written in full in the stream of what
   holds it.
+
+Which kind of instantiation an entity made by instantiation has is
+Kiln's answer, not the digest's (WP-219 T6):
+`Ast::governing_explicit_inst_kind` of the innermost declaration among
+the entity and its classes that has a `SpecInfo` or a `MemberSpecInfo`
+(a field, which has neither, takes its class's), and
+`ImplicitInstantiation` when it gives none. Kiln propagates an explicit
+instantiation of a class to its members ([temp.explicit]/10) and leaves
+out a member declared `exclude_from_explicit_instantiation` (libc++'s
+`_LIBCPP_HIDE_FROM_ABI`), or one in a member class so declared, which
+stays an implicit instantiation.
 
 `MemberSpecInfo` and `SpecInfo` are read from the entity's first
 declaration, which Kiln keys them by. What reads the effective kind:

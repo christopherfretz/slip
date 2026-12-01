@@ -2,7 +2,7 @@
 //! key each declaration has, its parent, name and discriminator, mapped
 //! under the walk's rules.
 
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, LinkageLang, TemplLinkKind, VarStorage};
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, LinkageLang, TemplLinkKind};
 use slip_kiln::kiln::ast::linkage::LanguageLinkage;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::types::TypeView;
@@ -215,24 +215,12 @@ impl Walk<'_> {
     }
 
     /// A block-scope declaration of a function or of a variable with
-    /// linkage (`DeclMisc` `0-local-extern`): it belongs to the
-    /// namespace (digest-kinds §2.4).
-    ///
-    /// Kiln does not set the bit yet, so the walk also reads it off the
-    /// declaration the way Kiln's mangler does (`kiln_abi::mangle::
-    /// local_extern_ns`): a function, or a variable declared `extern`,
-    /// whose semantic context is a function (`spec/landed/digest/WP-024.md`).
+    /// linkage: it belongs to the namespace (digest-kinds §2.4). Kiln's
+    /// `Ast::is_block_scope_extern`, which reads
+    /// `DeclMisc` `0-local-extern` and, as long as nothing sets that bit,
+    /// the declaration's shape (WP-219 T9).
     pub(crate) fn is_local_extern(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        let n = ast.decls.get(d);
-        if n.misc().local_extern() {
-            return true;
-        }
-        let kind = n.kind();
-        let candidate = kind == DeclKind::Function
-            || (kind == DeclKind::Var
-                && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
-        candidate && n.ctx().is_some_and(|c| info(ast.decls.get(c).kind()).function)
+        self.ast.is_block_scope_extern(d)
     }
 
     /// The key of `d`'s entity, mapped (`spec/digest.md` §3.4).
@@ -1136,7 +1124,8 @@ impl Walk<'_> {
     ///   (`kiln_sema/src/decl.rs:5465`): that class
     ///   (`spec/landed/digest/WP-032.md`).
     ///
-    /// `None` for any other declaration, which keeps its namespace.
+    /// `None` for any other declaration, which keeps its namespace. Both
+    /// rules are Kiln's, read here by hand (ledger row 58).
     pub(crate) fn friend_class(&self, e: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         let n = ast.decls.get(e);

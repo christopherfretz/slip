@@ -1595,3 +1595,373 @@ fn wp230_c_linkage_in_c_tu() {
     let errs = errs.expect("c tu parses");
     assert!(errs.is_empty(), "{errs:#?}");
 }
+
+// WP-219 T1: C language linkage, which puts a key under `c_linkage`, is
+// Kiln's `Ast::language_linkage`, not a rule of the walk's. Each case is
+// what clang 19 emits (`nm`): the two `const` arrays are internal
+// (`_ZN1AL1tE`, `_ZN1BL1tE`), so two entities each under its namespace;
+// the friend declared in a class inside `extern "C"`, the function first
+// declared in an `extern "C"` context in an unnamed namespace, the
+// `const volatile` and the `inline const` variable have C symbols (`f`,
+// `g`, `cv`, `ic`). The walk's old rule keyed both arrays `c_linkage/t`
+// (one key for two entities) and the four others under their namespaces.
+//
+// Fix round 1 (MF-1 of the review): Kiln follows a block-scope `extern`
+// through classes and lambdas, not only functions, as clang does. clang
+// 19 `nm` (and GCC 12) give `U bv`, `U lv3` and `U lcv`, unmangled, for
+// the declaration in a member function of a class inside `extern "C"`,
+// in a lambda there and in a local class's member function there; and
+// for the variants `U nv` (a nested class's member), `U sv` (a `static`
+// member function), `U cv2` (a constructor) and `U gv` (a generic
+// lambda, instantiated). Inside `extern "C++"` within `extern "C"` (a
+// class template's member, instantiated) it is `U _ZN2V63ctvE`, and
+// without `extern "C"` `U _ZN2V73cxvE`: each under its namespace. The
+// walk's old rule (through functions only) keyed the first seven under
+// their namespaces (mutant M5).
+#[test]
+#[allow(clippy::many_single_char_names, reason = "the namespaces and entities of the source")]
+fn wp219_t1_c_language_linkage_is_kilns() {
+    let src = "namespace A { extern \"C\" { const int t[1] = {1}; } }\n\
+               namespace B { extern \"C\" { const int t[1] = {2}; } }\n\
+               extern \"C\" { namespace N { struct S { friend void f(S); }; } }\n\
+               namespace N { void f(S) {} }\n\
+               namespace { extern \"C\" void g() {} }\n\
+               extern \"C\" { const volatile int cv = 1; inline const int ic = 2; }\n\
+               extern \"C\" { namespace L { void h() { extern int le; } } }\n\
+               namespace P { void h2() { extern int le2; void lf(); } }\n\
+               extern \"C\" { namespace M { struct S { void m() { extern int bv; bv = 1; } }; } }\n\
+               extern \"C\" { namespace LL { inline auto l = [] { extern int lv3; return lv3; }; } }\n\
+               extern \"C\" { namespace CO { void outer() {\n\
+                 struct L { void lm() { extern int lcv; lcv = 2; } }; L().lm(); } } }\n\
+               extern \"C\" { namespace V1 { struct O { int i;\n\
+                 struct I { int j; void m() { extern int nv; nv = 1; } }; }; } }\n\
+               extern \"C\" { namespace V2 { struct S { static void sm() { extern int sv; sv = 1; } }; } }\n\
+               extern \"C\" { namespace V4 { struct S { S() { extern int cv2; cv2 = 1; } }; inline S s4; } }\n\
+               extern \"C\" { namespace V5 {\n\
+                 inline auto g5 = [](auto x) { extern int gv; return gv + x; }; inline int u5 = g5(1); } }\n\
+               extern \"C\" { namespace V6 { extern \"C++\" {\n\
+                 template <class T> struct C { void m() { extern int ctv; ctv = 1; } }; }\n\
+                 inline void u6() { C<int>().m(); } } }\n\
+               namespace V7 { struct S { void m() { extern int cxv; cxv = 1; } }; }\n";
+    let errs = snippet(src, |input| {
+        let ast = input.ast;
+        let mut k = Keys::new(input);
+        let mut errs: Vec<String> = Vec::new();
+        let a = ast.first(decls(ast, "A", DeclKind::Namespace)[0]);
+        let b = ast.first(decls(ast, "B", DeclKind::Namespace)[0]);
+        let t = written(ast, "t", DeclKind::Var);
+        assert_eq!(t.len(), 2, "two arrays: {t:?}");
+        let (ka, kb) = (k.key(t[0]).expect("A::t"), k.key(t[1]).expect("B::t"));
+        if ka.parent != Parent::Unit(k.key_id(a).expect("A"))
+            || kb.parent != Parent::Unit(k.key_id(b).expect("B"))
+            || k.key_id(t[0]) == k.key_id(t[1])
+        {
+            errs.push(format!(
+                "t: two internal arrays, one key each: {:?} {:?}",
+                ka.parent, kb.parent
+            ));
+        }
+        for (name, kind) in [
+            ("f", DeclKind::Function),
+            ("g", DeclKind::Function),
+            ("cv", DeclKind::Var),
+            ("ic", DeclKind::Var),
+            ("le", DeclKind::Var),
+            ("bv", DeclKind::Var),
+            ("lv3", DeclKind::Var),
+            ("lcv", DeclKind::Var),
+            ("nv", DeclKind::Var),
+            ("sv", DeclKind::Var),
+            ("cv2", DeclKind::Var),
+            ("gv", DeclKind::Var),
+        ] {
+            // Every declaration, an instantiation's copy (`gv`) included.
+            let all = decls(ast, name, kind);
+            assert!(!all.is_empty(), "{name}");
+            for d in all {
+                let parent = k.key(d).expect(name).parent;
+                if parent != Parent::CLinkage {
+                    errs.push(format!("{name} {d:?}: {parent:?}, not c_linkage"));
+                }
+            }
+        }
+        // An instantiation's copy of a block-scope `extern` is the same
+        // entity as the pattern's: one key.
+        for name in ["gv", "ctv"] {
+            let all = decls(ast, name, DeclKind::Var);
+            let ids: BTreeSet<_> = all.iter().map(|&d| k.key_id(d).ok()).collect();
+            if all.len() < 2 || ids.len() != 1 {
+                errs.push(format!("{name}: {} declarations, keys {ids:?}", all.len()));
+            }
+        }
+        for (name, ns) in [("ctv", "V6"), ("cxv", "V7")] {
+            let n = k.key_id(ast.first(decls(ast, ns, DeclKind::Namespace)[0])).expect(ns);
+            for d in decls(ast, name, DeclKind::Var) {
+                let parent = k.key(d).expect(name).parent;
+                if parent != Parent::Unit(n) {
+                    errs.push(format!("{name} {d:?}: {parent:?}, not {ns}"));
+                }
+            }
+        }
+        // T9: a block-scope `extern` variable or function declaration
+        // (Kiln's `Ast::is_block_scope_extern`) is a member of its
+        // namespace.
+        let p = k.key_id(ast.first(decls(ast, "P", DeclKind::Namespace)[0])).expect("P");
+        for (name, kind) in [("le2", DeclKind::Var), ("lf", DeclKind::Function)] {
+            let parent = k.key(one(ast, name, kind)).expect(name).parent;
+            if parent != Parent::Unit(p) {
+                errs.push(format!("{name}: {parent:?}, not P"));
+            }
+        }
+        // The whole walk keys them so as well, and finds no clash.
+        let out = digest(input, &RuleTable::empty());
+        let names: BTreeSet<String> = names(&out).into_values().collect();
+        if !(names.contains("A::t") && names.contains("B::t")) {
+            errs.push(format!("the walk's names: {names:?}"));
+        }
+        errs
+    });
+    assert!(errs.is_empty(), "{errs:#?}");
+}
+
+// WP-219 fix round 1 (N1 of the review, the coordinator's ruling): a
+// structured-binding holder in an `extern "C"` context has C language
+// linkage by Kiln's `Ast::language_linkage` ([dcl.link]/5), but its name
+// is unique ([dcl.struct.bind]/1), and declarations with C language
+// linkage are one entity only when they have the same name
+// ([dcl.link]/7). So the holders in `A` and `B` are two entities, each
+// keyed under its namespace by its binding list, never under
+// `c_linkage`. GCC 12 emits `_ZN1ADC1p1qEE` and `_ZN1BDC1p1qEE`, and
+// Kiln agrees. clang 19 emits one `_ZDC1p1qE` for both, a clang
+// wrong-code bug (the program returns 6 where GCC and Kiln return 4).
+// Before this round the walk (on `main` too, before A3) keyed both holders
+// `c_linkage/[p, q]`: one key for two entities. The bindings `p` and `q`
+// are not variables and have no linkage of their own; each is keyed
+// under its own namespace, so `A::p` and `B::p` differ as well.
+#[test]
+fn wp219_c_linkage_binding_holders_are_two_entities() {
+    let src = "struct Pair { int p, q; };\n\
+               extern \"C\" { namespace A { auto [p, q] = Pair{1, 2}; }\n\
+                 namespace B { auto [p, q] = Pair{3, 4}; } }\n\
+               int use() { return A::p + B::q; }\n";
+    let errs = snippet(src, |input| {
+        let ast = input.ast;
+        let mut k = Keys::new(input);
+        let mut errs: Vec<String> = Vec::new();
+        let holders: Vec<DeclId> = of_kind(ast, DeclKind::Var)
+            .into_iter()
+            .filter(|&d| ast.decls.is_decomposition(d))
+            .collect();
+        assert_eq!(holders.len(), 2, "two holders: {holders:?}");
+        let ns = |k: &mut Keys<'_>, n: &str| {
+            Parent::Unit(k.key_id(ast.first(decls(ast, n, DeclKind::Namespace)[0])).expect(n))
+        };
+        let (a, b) = (ns(&mut k, "A"), ns(&mut k, "B"));
+        for (&h, want) in holders.iter().zip([a, b]) {
+            let parent = k.key(h).expect("a holder's key").parent;
+            if parent != want {
+                errs.push(format!("holder {h:?}: {parent:?}, not {want:?}"));
+            }
+        }
+        if k.key_id(holders[0]) == k.key_id(holders[1]) {
+            errs.push("the two holders share one key".into());
+        }
+        for name in ["p", "q"] {
+            let bs = written(ast, name, DeclKind::Binding);
+            assert_eq!(bs.len(), 2, "{name}: {bs:?}");
+            for (&d, want) in bs.iter().zip([a, b]) {
+                let parent = k.key(d).expect(name).parent;
+                if parent != want {
+                    errs.push(format!("binding {name}: {parent:?}, not {want:?}"));
+                }
+            }
+            if k.key_id(bs[0]) == k.key_id(bs[1]) {
+                errs.push(format!("A::{name} and B::{name} share one key"));
+            }
+        }
+        // The whole walk names them so, and finds no clash.
+        let out = digest(input, &RuleTable::empty());
+        let names: BTreeSet<String> = names(&out).into_values().collect();
+        for n in ["A::[p, q]", "B::[p, q]", "A::p", "B::p", "A::q", "B::q"] {
+            if !names.contains(n) {
+                errs.push(format!("the walk does not name {n}: {names:?}"));
+            }
+        }
+        errs
+    });
+    assert!(errs.is_empty(), "{errs:#?}");
+}
+
+// WP-219 fix round 2 (MF-1 of re-check b, the reviewer's Q2): the
+// ownership facts (`owned.rs` `c_linkage_entity`) agree with the key
+// (`Walk::keyed_c_linkage`). A structured-binding holder in `extern "C"`
+// in a rebuilt file is keyed under its namespace, so it is a namespace
+// member of a rebuilt file, like the struct `Mine` beside it, and never
+// an R2.2 C-linkage declaration; the plain `extern "C"` variable `cv` is.
+// The mutant X2 (the old rule `c_linkage && in_c_linkage` back in
+// `owned.rs`) puts the holder in `c_linkage_rebuilt`.
+#[test]
+fn wp219_owned_agrees_with_the_key_on_a_c_block_holder() {
+    use slip_digest::ReadOnlyFiles;
+    use slip_model::transform::Ownership;
+    let files = [
+        ("main.cpp", "#include \"h.h\"\nint use() { return A::p + A::cv; }\n"),
+        (
+            "h.h",
+            "struct Pair { int p, q; };\n\
+             extern \"C\" { namespace A { auto [p, q] = Pair{1, 2}; int cv = 3; \
+             struct Mine { int v; }; } }\n",
+        ),
+    ];
+    let (r, errors) = with_input(&files, "c++20", &[], &[], None, |input| {
+        let o = Ownership {
+            owned: vec![b"/case".to_vec()],
+            readonly: vec![],
+            rebuilt: vec![b"/case/h.h".to_vec()],
+        };
+        let subject = |f| {
+            let p = (input.subject_path)(f);
+            if p.is_empty() { p } else { [b"/case/".as_slice(), &p].concat() }
+        };
+        let ro = ReadOnlyFiles::new(Some(&o), input.sm, &subject);
+        let facts = slip_digest::records::facts(input, ReadOnly::files(&ro));
+        let ast = input.ast;
+        let mut k = Keys::new(input);
+        let holders: Vec<DeclId> = of_kind(ast, DeclKind::Var)
+            .into_iter()
+            .filter(|&d| ast.decls.is_decomposition(d))
+            .collect();
+        assert_eq!(holders.len(), 1, "{holders:?}");
+        let hk = k.key_id(holders[0]).expect("holder key");
+        let ck = k.key_id(decls(ast, "cv", DeclKind::Var)[0]).expect("cv key");
+        let mk = k.key_id(decls(ast, "Mine", DeclKind::CXXRecord)[0]).expect("Mine key");
+        let at = |key| (facts.dependency.contains(&key), facts.c_linkage_rebuilt.contains(&key));
+        (at(hk), at(ck), at(mk))
+    })
+    .expect("parses");
+    assert_eq!(errors, 0);
+    let (holder, cv, mine) = r;
+    assert_eq!(cv, (true, true), "the C-linkage variable is the R2.2 case");
+    assert_eq!(mine, (true, false), "the struct beside it is a rebuilt file's member");
+    assert_eq!(holder, mine, "the holder is what `Mine` is, not R2.2");
+}
+
+// WP-219 T6: which explicit instantiation governs a member is Kiln's
+// `Ast::governing_explicit_inst_kind`, which leaves out a member declared
+// `exclude_from_explicit_instantiation` (libc++'s `_LIBCPP_HIDE_FROM_ABI`):
+// `template struct X<int>;` neither instantiates nor suppresses it, so it
+// stays an implicit instantiation and its unit is derived, as are the
+// members of a member class so declared. The walk's old rule (the greater
+// of the member's kind and its class's) made them declared.
+#[test]
+fn wp219_t6_excluded_member_stays_implicit() {
+    let src = "#define HIDE __attribute__((exclude_from_explicit_instantiation))\n\
+               template <class T> struct X {\n\
+                 HIDE int hidden() { return 1; }\n\
+                 int shown() { return 2; }\n\
+                 struct HIDE M { int inner() { return 3; } };\n\
+               };\n\
+               template struct X<int>;\n\
+               int use = X<int>().hidden() + X<int>::M().inner();\n";
+    snippet(src, |input| {
+        let ast = input.ast;
+        let units = walk_units(input, &RuleTable::empty(), ReadOnly::NO_FILE, &[], &[]);
+        let derived = |name: &str| -> bool {
+            let inst: Vec<DeclId> = decls(ast, name, DeclKind::CXXMethod)
+                .into_iter()
+                .filter(|&d| ast.member_spec_info(d).is_some())
+                .map(|d| ast.first(d))
+                .collect();
+            assert_eq!(inst.len(), 1, "{name}: {inst:?}");
+            let own: Vec<&WalkUnit> =
+                units.iter().filter(|u| u.entity == inst[0] && !u.part).collect();
+            assert_eq!(own.len(), 1, "{name}: {own:?}");
+            own[0].derived
+        };
+        // (member, whether its unit is derived)
+        let got: Vec<(&str, bool)> =
+            ["shown", "hidden", "inner"].into_iter().map(|n| (n, derived(n))).collect();
+        assert_eq!(got, [("shown", false), ("hidden", true), ("inner", true)]);
+    });
+}
+
+// WP-219, ledger row 55 (a Kiln defect, pinned): a member declared by an
+// explicit instantiation declaration (`extern template`) and then by an
+// explicit instantiation definition of its class is defined there (clang
+// 19 emits `_ZN1XIiE1fEv` as well as `_ZN1XIiE1gEv`), but Kiln's
+// `governing_explicit_inst_kind` stays `ExplicitInstantiationDeclaration`
+// for it. The digest takes Kiln's answer (T6). When Kiln is fixed this
+// test fails: assert `ExplicitInstantiationDefinition` for both and
+// delete ledger row 55.
+#[test]
+fn wp219_row55_extern_member_then_class_definition_is_kilns_declaration() {
+    let src = "template <class T> struct X { int f() { return 1; } int g() { return 2; } };\n\
+               extern template int X<int>::f();\n\
+               template struct X<int>;\n";
+    snippet(src, |input| {
+        let ast = input.ast;
+        let kind = |name: &str| {
+            let inst: Vec<DeclId> = decls(ast, name, DeclKind::CXXMethod)
+                .into_iter()
+                .filter(|&d| ast.member_spec_info(d).is_some())
+                .collect();
+            assert!(!inst.is_empty(), "{name}");
+            let mut kinds: Vec<_> =
+                inst.iter().map(|&d| ast.governing_explicit_inst_kind(d)).collect();
+            kinds.dedup();
+            kinds
+        };
+        assert_eq!(kind("g"), [Some(SpecKind::ExplicitInstantiationDefinition)]);
+        assert_eq!(kind("f"), [Some(SpecKind::ExplicitInstantiationDeclaration)]);
+    });
+}
+
+// WP-219 T2 (ledger row 51): the digest's visibility row reads only the
+// namespaces around a declaration (`enclosing.rs` `namespace_visibility`),
+// not the visibility clang merges from template arguments. Moving `T` out
+// of a hidden namespace changes the symbol of `S<T>::f` (clang 19,
+// `readelf -s`: `WEAK HIDDEN _ZN1SIN1h1TEE1fEv`, then `WEAK DEFAULT
+// _ZN1SIN1p1TEE1fEv`). The move must not compare equal: `T`'s own unit,
+// whose row holds the hidden namespace's visibility, differs, so the
+// verification fails closed though no unit of `S<T>` holds the merge.
+#[test]
+fn wp219_t2_moving_out_of_a_hidden_namespace_differs() {
+    let pre = "namespace __attribute__((visibility(\"hidden\"))) h { struct T {}; }\n\
+               namespace p {}\n\
+               template <class X> struct S { static int f() { return 1; } };\n\
+               int use() { return S<h::T>::f(); }\n";
+    let post = "namespace __attribute__((visibility(\"hidden\"))) h {}\n\
+                namespace p { struct T {}; }\n\
+                template <class X> struct S { static int f() { return 1; } };\n\
+                int use() { return S<p::T>::f(); }\n";
+    let (h, t_id, units, names) = snippet(pre, |input| {
+        let ast = input.ast;
+        let mut k = Keys::new(input);
+        let h = k.key_id(ast.first(decls(ast, "h", DeclKind::Namespace)[0])).expect("h");
+        let t = k.key_id(one(ast, "T", DeclKind::CXXRecord)).expect("T");
+        let out = digest(input, &RuleTable::empty());
+        (h, t, unit_digests(&out), names(&out))
+    });
+    let after = snippet(post, |input| {
+        let ast = input.ast;
+        let mut k = Keys::new(input);
+        let p = k.key_id(ast.first(decls(ast, "p", DeclKind::Namespace)[0])).expect("p");
+        let rule = Rule {
+            parent: Parent::Unit(p),
+            kind: KeyKind::Class,
+            name: Name::Identifier(b"T".to_vec()),
+            disc: None,
+            to_parent: Parent::Unit(h),
+            to_name: Name::Identifier(b"T".to_vec()),
+        };
+        let table = RuleTable::new(vec![rule]).expect("a rule table");
+        unit_digests(&digest(input, &table))
+    });
+    let differ: BTreeSet<String> = units
+        .iter()
+        .filter(|(k, v)| after.get(k) != Some(v))
+        .map(|(k, _)| names.get(k).cloned().unwrap_or_else(|| format!("{k}")))
+        .collect();
+    assert!(after.contains_key(&t_id), "the rule maps T back to its key");
+    assert!(differ.contains("h::T"), "T's unit must differ: {differ:?}");
+}
