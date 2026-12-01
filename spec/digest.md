@@ -2988,7 +2988,13 @@ closes and keeps `scheme = 3`
   WP-218 fix round 1); a reference to a variable template specialization
   typed with the bare CTAD placeholder (ledger row 50: the TU is
   indeterminate, `kiln/var-template-ctad-undeduced`, `walk.rs`
-  `refuse_var_ctad_tu`); and items 1, 2 and 4 of the `fba458ceb` list. Ledger row 48 is a gap in Kiln's record,
+  `refuse_var_ctad_tu`); a dependent class template argument deduction in
+  a new-expression of a pattern (`new H2(t)`, `new H2{t}`) recorded with
+  an undeduced, not a dependent, placeholder, so a call around it binds at
+  the definition (ledger row 51, WP-218 fix round 3: the TU is
+  indeterminate, `kiln/new-ctad-undeduced`, the same function; it also
+  refuses `new TT(i)` through a template template parameter, which Kiln
+  binds right); and items 1, 2 and 4 of the `fba458ceb` list. Ledger row 48 is a gap in Kiln's record,
   not a divergence.
 
 WP-214 reads `TemplateTables` `pattern_mem_inits` (Kiln WP-3026,
