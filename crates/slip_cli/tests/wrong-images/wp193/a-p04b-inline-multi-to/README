@@ -5,3 +5,5 @@ On the post-image: rejects it: a.cpp: a.cpp:1:1: error: nested namespace definit
 slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; changed `legacy`, added `acme`.
 
 WP-220 fix round 1 (review-220): the rule now carries `created acme`, so the right image verifies (control `a-p04b-inline-multi-to-right`); this image stays rejected (`changed legacy`). Kiln accepts `inline namespace acme::v2 {}` (N1, sent to Kiln).
+
+WP-220 closing commit (Kiln pin 49015a109, 1.4.0 RC#3): Kiln now rejects `inline namespace acme::v2 {}` as clang does (N1 fixed at Kiln), so the post-image is diagnosed: `slip declare` warns and finds no unit named `acme` in it (both lines refused, `no unit`), the observer is `not_parsed` and there is no finding; the image stays rejected.

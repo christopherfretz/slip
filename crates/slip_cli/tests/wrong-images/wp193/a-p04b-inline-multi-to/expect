@@ -1,3 +1,3 @@
-declare ok
-states mismatch
-finding changed legacy
+declare refuses relocate legacy => acme :: v2
+declare refuses created acme
+states not_parsed
