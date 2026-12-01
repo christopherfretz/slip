@@ -5,6 +5,7 @@
 
 pub mod migrate_driver;
 pub mod wraps_driver;
+pub mod verify_cli;
 
 #[path = "../../../slip_kiln/tests/common/work_root.rs"]
 pub mod work_root;

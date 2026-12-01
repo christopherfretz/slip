@@ -192,6 +192,9 @@ pub fn cure_loop_with(
         }
         let pins = pins_of(&r);
         let done = r.rendered_refusals.is_empty();
+        if done && std::env::var_os("ZZ_VERIFY").is_some() {
+            zz_review194f_verify(rule, name, &policy, files, views, &r);
+        }
         rounds.push(r);
         if done {
             return (rounds, policy);
@@ -345,4 +348,69 @@ pub fn run_variant_with(v: &Variant, r: &MigrateRule, to: &str) -> Vec<CaseResul
 
 pub fn post(res: &CaseResult, file: &str) -> String {
     String::from_utf8_lossy(&res.actual_post[file]).into_owned()
+}
+
+/// Review 194f probe: `slip verify` (WP-220's hook) on a converged image. Prints
+/// `ZZV|<name>|<outcome>`; never fails the case (the reviewer reads the lines).
+pub fn zz_review194f_verify(
+    rule: &MigrateRule,
+    name: &str,
+    policy: &str,
+    files: Files,
+    views: Option<Views>,
+    last: &CaseResult,
+) {
+    let root = super::work_root().join(format!("zzv-{name}"));
+    let _ = std::fs::remove_dir_all(&root);
+    let (pre_dir, post_dir) = (root.join("pre"), root.join("post"));
+    for &(k, s) in files {
+        let p = pre_dir.join(k);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, s).unwrap();
+    }
+    for (k, b) in &last.actual_post {
+        let p = post_dir.join(k);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, b).unwrap();
+    }
+    let owned_words: Vec<(String, Vec<String>)> = views
+        .unwrap_or(&[])
+        .iter()
+        .map(|(m, ws)| ((*m).to_owned(), ws.iter().map(|w| w.replace("@ROOT@/", "")).collect()))
+        .collect();
+    let word_refs: Vec<Vec<&str>> =
+        owned_words.iter().map(|(_, ws)| ws.iter().map(String::as_str).collect()).collect();
+    let obs: Vec<(&str, &[&str])> = match views {
+        Some(_) => owned_words
+            .iter()
+            .zip(&word_refs)
+            .map(|((m, _), ws)| (m.as_str(), ws.as_slice()))
+            .collect(),
+        None => files
+            .iter()
+            .filter(|(k, _)| k.ends_with(".cpp") && !k.starts_with("dep/"))
+            .map(|&(k, _)| (k, &[][..]))
+            .collect(),
+    };
+    let path = |p: &[Vec<u8>]| -> String {
+        p.iter().map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("::")
+    };
+    let from = path(&rule.from);
+    let (to_parent, to_leaf) = rule.to.split_at(rule.to.len() - 1);
+    let mut declared =
+        format!("relocate {from} => {} :: {}\n", path(to_parent), path(to_leaf));
+    for l in policy.lines().filter_map(|l| l.strip_prefix("stay ")) {
+        declared.push_str(&format!("kept {l}\n"));
+    }
+    let img = super::verify_cli::Image {
+        pre: &pre_dir,
+        post: &post_dir,
+        observers: &obs,
+        declared: &declared,
+        kept_keys: &[],
+        std: "c++20",
+    };
+    let out = super::verify_cli::verify_image(&root.join("work"), &img);
+    let same = files.iter().all(|&(k, s)| last.actual_post.get(k).is_some_and(|b| b == s.as_bytes()));
+    eprintln!("ZZV|{name}|identity={same}|{out:?}|declared={declared:?}");
 }
