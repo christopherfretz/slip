@@ -965,8 +965,8 @@ fn n_b1_an_inline_root_s_pins_name_what_stay_names() {
 
     // The edit set's subjects display by the same name (what `slip migrate` prints
     // when no ownership fact names the key).
-    let res = run_inline_case("n-b1-subjects", rule(), "", &files, &[], "refused", &[], None)
-        .unwrap();
+    let res =
+        run_inline_case("n-b1-subjects", rule(), "", &files, &[], "refused", &[], None).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     let shown: BTreeSet<&str> = set.subjects.iter().map(|s| s.display.as_str()).collect();
     assert!(shown.contains("legacy::f()") && !shown.contains("f()"), "{shown:?}");
@@ -1804,7 +1804,10 @@ fn wc3_a_local_nested_opening_the_basis_does_not_refuse_fails_closed() {
             }
         })
         .unwrap_err();
-        assert!(err.contains("kiln/opening-header") && err.contains("writes 2 components"), "{tag}: {err}");
+        assert!(
+            err.contains("kiln/opening-header") && err.contains("writes 2 components"),
+            "{tag}: {err}"
+        );
     }
 }
 
@@ -2165,9 +2168,14 @@ fn wd3_any_macro_in_the_opening_s_header_forbids_the_multi_component_tail() {
             ("direct", format!("namespace {at} legacy {{\ninline int f() {{ return 1; }}\n}}\n")),
             (
                 "macro-all",
-                format!("#define ATTR {at}\nnamespace ATTR legacy {{\ninline int f() {{ return 1; }}\n}}\n"),
+                format!(
+                    "#define ATTR {at}\nnamespace ATTR legacy {{\ninline int f() {{ return 1; }}\n}}\n"
+                ),
             ),
-            ("macro-one", format!("{cond}namespace ATTR legacy {{\ninline int f() {{ return 1; }}\n}}\n")),
+            (
+                "macro-one",
+                format!("{cond}namespace ATTR legacy {{\ninline int f() {{ return 1; }}\n}}\n"),
+            ),
             (
                 "attr-local",
                 format!(
@@ -2207,7 +2215,12 @@ fn wd3_variants_pragma_function_like_and_empty_macros() {
             "namespace VIS(\"default\") legacy {",
             "namespace VIS(\"default\") acme {",
         ),
-        ("empty-macro", "#define NOTHING\n", "namespace NOTHING legacy {", "namespace NOTHING acme {"),
+        (
+            "empty-macro",
+            "#define NOTHING\n",
+            "namespace NOTHING legacy {",
+            "namespace NOTHING acme {",
+        ),
         (
             "empty-fn-macro",
             "#define NOTHING()\n",
@@ -2855,7 +2868,12 @@ fn we2_a_using_directive_in_a_prefix_scope_of_to_refuses() {
     let a = format!("#include \"dep/o.h\"\n{LG}#include \"dep/use.h\"\n");
     let files = [("dep/o.h", dep), ("dep/use.h", use_), ("a.cpp", a.as_str())];
     // (WP-193 package K1: such a `--to` is refused at the rule.)
-    rename_changes_meaning("we2-multi-parent-directive-silent", &files, None, "namespace acme::v2 {");
+    rename_changes_meaning(
+        "we2-multi-parent-directive-silent",
+        &files,
+        None,
+        "namespace acme::v2 {",
+    );
     let lp = pin_loop("we2-multi-parent-directive-silent", &multi(), "", &files, None);
     assert_to_tail("we2-multi-parent-directive-silent", &lp);
     // `we2-inline-parent-directive-silent` and `we2-plain-parent-directive-silent`:
@@ -3664,7 +3682,11 @@ fn wf2_variants_nesting_scopes_enum_kinds_and_parents() {
         ("enumerator-elsewhere", "namespace other { enum E { acme = 1 }; }\n"),
     ] {
         let dep = format!("#pragma once\n{decl}");
-        assert_wf_over_refused(&format!("wf2-ok-{t}"), &rule(), &[("dep/o.h", &dep), ("a.cpp", &a1)]);
+        assert_wf_over_refused(
+            &format!("wf2-ok-{t}"),
+            &rule(),
+            &[("dep/o.h", &dep), ("a.cpp", &a1)],
+        );
     }
 }
 
@@ -3740,7 +3762,11 @@ fn n_f4_a_directive_nominating_an_inline_child_does_not_reach_a_sibling() {
     let a = format!("#include \"dep/o.h\"\n{LG}");
     // (Renamed until fix round 9; WP-193 package K1's predicate (b) refuses the
     // class `other::acme` itself, an over-refusal.)
-    assert_wf_over_refused("n-f4-inline-child-sibling", &rule(), &[("dep/o.h", dep), ("a.cpp", &a)]);
+    assert_wf_over_refused(
+        "n-f4-inline-child-sibling",
+        &rule(),
+        &[("dep/o.h", dep), ("a.cpp", &a)],
+    );
     // Control: the same directive reaches a name inside the inline child.
     let dep = "#pragma once\nnamespace other { inline namespace v1 { struct acme { static constexpr int g() { return 1; } }; } }\nusing namespace other::v1;\nconstexpr int u() { return ::acme::g(); }\nstatic_assert(u() == 1);\n";
     let a = format!("{LG}#include \"dep/o.h\"\n");
@@ -3854,13 +3880,8 @@ fn n_f1_a_display_qualified_only_inside_its_template_arguments_pins_its_namespac
     );
     assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2));
     // The old spelling names nothing now.
-    let lp = pin_loop(
-        "n-f1-old-spelling",
-        &rule(),
-        "stay Z<int type-parameter-0-0::*>\n",
-        &files,
-        None,
-    );
+    let lp =
+        pin_loop("n-f1-old-spelling", &rule(), "stay Z<int type-parameter-0-0::*>\n", &files, None);
     assert!(matches!(&lp.end, End::FoldError(e) if e.contains("names no entity")), "{:?}", lp.end);
     // Two namespaces still display alike when the display leaves out an inline
     // namespace between named ones (`legacy::sub::Z` and `legacy::v1::sub::Z` are
@@ -4130,7 +4151,14 @@ fn fr7_a_macro_named_like_a_keyword_cannot_pass_the_whitelist() {
     let a = format!("#include \"dep/o.h\"\n#define inline\nnamespace inline legacy {{ {G2} }}\n");
     let files = [("dep/o.h", dep), ("a.cpp", a.as_str())];
     // (WP-193 package K1: `inline_unknown`, an extension of an inline entity.)
-    assert_unknown_refused("fr7-keyword-macro-form", &rule(), &files, None, "a.cpp:3:1", "legacy::g()");
+    assert_unknown_refused(
+        "fr7-keyword-macro-form",
+        &rule(),
+        &files,
+        None,
+        "a.cpp:3:1",
+        "legacy::g()",
+    );
 }
 
 #[test]
@@ -4539,6 +4567,212 @@ fn wa_i1_d_both_inclusions_opening_at_one_text_refuses_include_split() {
             "refuse(inline_unknown) b.h:1:1 pin a::g(int)",
         ],
         &files,
+        None,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// WP-193 re-check j, WA-J1 (a `#define` inside a macro's arguments: the argument
+// `X a::` is pre-expanded after the whole list is read, so `X` takes the
+// definition spelled later in it) and WA-J5 (the same shape in a dependency's
+// reopening). Fix round 9's reader read the opening `Inline`; package K1 reads
+// no text: each opening is an extension of an inline entity, `inline_unknown`.
+
+const J_DEP: &str = "#pragma once\nnamespace a { inline namespace a { inline namespace legacy { constexpr int f() { return 1; } } } }\n";
+const J_USE: &str =
+    "namespace a::a { constexpr int g(long) { return 1; } static_assert(g(0) == 2); }\n";
+
+#[test]
+fn wa_j1_a_define_in_macro_arguments_refuses_inline_unknown() {
+    let r = rr("a::a::legacy", "a::a::acme");
+    let (open, renamed) = ("\nlegacy {", "\nacme {");
+    // `j1`: one inclusion, the invocation in the main file.
+    let a = format!(
+        "#include \"dep/o.h\"\n#define F(...) __VA_ARGS__\nF(X a::\n#define X namespace a::inline\nlegacy {{ constexpr int g(int) {{ return 2; }} }})\n{J_USE}"
+    );
+    let files = [("dep/o.h", J_DEP), ("a.cpp", a.as_str())];
+    old_image_fails("j1", &files, None, open, renamed, STATIC_ASSERT);
+    assert_unknown_refused("j1", &r, &files, None, "a.cpp:3:1", "a::g(int)");
+    // `j1c`: the whole invocation in a header.
+    let b = "#define F(...) __VA_ARGS__\nF(X a::\n#define X namespace a::inline\nlegacy { constexpr int g(int) { return 2; } })\n";
+    let a = format!("#include \"dep/o.h\"\n#include \"b.h\"\n{J_USE}");
+    let files = [("dep/o.h", J_DEP), ("b.h", b), ("a.cpp", a.as_str())];
+    old_image_fails("j1c", &files, None, open, renamed, STATIC_ASSERT);
+    assert_unknown_refused("j1c", &r, &files, None, "b.h:2:1", "a::g(int)");
+}
+
+#[test]
+fn wa_j5_a_dependency_reopening_spelled_in_macro_arguments_refuses() {
+    // `j5`: the first declaration is owned and renamed; the dependency's reopening
+    // (never renamed) is plain in effect, so renaming the owned one leaves the
+    // reopening the first declaration of a non-inline `a::a::legacy`, and `g(0)`
+    // picks `g(long)`. `j5c` (the reopening written plainly) refuses the same.
+    let r = rr("a::a::legacy", "a::a::acme");
+    let a = "namespace a { inline namespace a { inline namespace legacy { constexpr int f() { return 1; } } } }\n#include \"dep/m.h\"\nnamespace a::a { constexpr int g(long) { return 1; } static_assert(g(0) == 2); }\n";
+    let (open, renamed) = ("inline namespace legacy {", "inline namespace acme {");
+    for (t, m) in [
+        (
+            "j5",
+            "#define F(...) __VA_ARGS__\nF(X a::\n#define X namespace a::inline\nlegacy { constexpr int g(int) { return 2; } })\n",
+        ),
+        ("j5c", "namespace a::inline a::legacy { constexpr int g(int) { return 2; } }\n"),
+    ] {
+        let files = [("dep/m.h", m), ("a.cpp", a)];
+        old_image_fails(t, &files, None, open, renamed, STATIC_ASSERT);
+        assert_unknown_refused(t, &r, &files, None, "a.cpp:1:36", "a::f()");
+    }
+}
+
+/// Re-check j's `j7`: a module image makes the preprocessing record `IMPORTED`
+/// (its macros are not listed), so [`slip_kiln::openings::macro_clear`] cannot
+/// rule out a macro named `acme` (cause `kiln/macro-state`) and every renamed
+/// opening refuses `to_ambiguous`, end to end. Fix round 9 left this gap open.
+#[test]
+fn wa_j7_an_imported_record_refuses_to_ambiguous_end_to_end() {
+    let dir = common::work_root().join("k1-j7-pcm");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("m.cppm");
+    std::fs::write(&src, "export module m;\nexport int v = 42;\n").unwrap();
+    let pcm = dir.join("m.pcm");
+    let args: Vec<String> = [
+        "-std=c++20",
+        "-fkiln-bmi-image",
+        "-fkiln-reproducible-time",
+        "--precompile",
+        src.to_str().unwrap(),
+        "-o",
+        pcm.to_str().unwrap(),
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let io = kiln_driver::Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: kiln_driver::SharedWriter::new(std::io::sink()),
+        stdin: Box::new(std::io::empty()),
+    };
+    assert_eq!(kiln_driver::run_as("kiln++", &args, io), 0, "the module image");
+    let fm = format!("-fmodule-file=m={}", pcm.to_str().unwrap());
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            "j7-plain",
+            "legacy",
+            "acme",
+            "import m;\nnamespace legacy { int f() { return v; } }\n",
+            "legacy::f()",
+        ),
+        (
+            "j7-inline",
+            "legacy",
+            "acme",
+            "import m;\ninline namespace legacy { int f() { return v; } }\n",
+            "legacy::f()",
+        ),
+        (
+            "j7-nested",
+            "a::legacy",
+            "a::acme",
+            "import m;\nnamespace a::inline legacy { int f() { return v; } }\n",
+            "a::f()",
+        ),
+    ];
+    for (t, from, to, a, pin) in cases {
+        let obs: &[(&str, &[&str])] = &[("a.cpp", &["-fkiln-bmi-image", fm.as_str()])];
+        let rule = MigrateRule::parse(from, to).unwrap();
+        let res = run_inline_case(t, rule, "", &[("a.cpp", a)], &[], "verified", &[], Some(obs))
+            .unwrap_or_else(|e| panic!("{t}: {e}"));
+        assert_eq!(res.fold_error, None, "{t}");
+        assert_eq!(
+            res.rendered_refusals,
+            BTreeSet::from([format!("refuse(to_ambiguous) a.cpp:2:1 pin {pin}")]),
+            "{t}"
+        );
+        assert_eq!(res.actual_post["a.cpp"], a.as_bytes(), "{t}: a.cpp was edited");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WP-193 package K1, WA-K1: the renamed name token of a namespace opening is
+// read, by another inclusion or another observer of the same header text, as
+// the name of a class. Fix round 9's reader refused R1, R2b, R5, R6 and R7
+// incidentally (a macro word or a `#` in the opening's run); package K1 reads
+// no text, the fold compares only readings that record a block at an offset, so
+// the rename converges and the class is renamed with it. R8 (a macro named
+// `namespace` in the other observer) converged before K1 too. No reading in
+// Slip can close this (no second reader): it needs Kiln to say, for each
+// reading of the edited bytes, which entity's name they are. These tests assert
+// the correct outcome (whatever is written, clang accepts the image in every
+// view) and stay ignored until Kiln's record lands: K-F (each opening's header,
+// with whether any of its tokens is not spelled contiguously in one inclusion)
+// closes R1, R2b, R5, R6 and R7; R8 and the general class need the per-reading
+// name-token record (WP-193.md, package K1).
+
+fn image_holds(name: &str, r: &MigrateRule, files: &[(&str, &str)], obs: Obs<'_>) {
+    let pre: BTreeMap<String, Vec<u8>> =
+        files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
+    compile_with(&format!("{name}-pre"), &pre, obs, &[]).unwrap();
+    let lp = pin_loop(name, r, "", files, obs);
+    assert_eq!(lp.end, End::Converged, "{name}: {:?}", lp.end);
+    let image = &lp.last.as_ref().unwrap().actual_post;
+    if let Err(e) = compile_with(&format!("{name}-post"), image, obs, &[]) {
+        panic!("{name}: the image changed a reading of the header: {e}");
+    }
+}
+
+const WA_K1_TRAIT: &str = "template <class T> constexpr bool has = requires { typename T::legacy; };\nconstexpr int pick = has<Outer> ? 1 : 2;\nstatic_assert(pick == 1);\n";
+
+#[test]
+#[ignore = "WA-K1: needs Kiln's opening-header record (K-F); see docs/wp/WP-193.md, package K1"]
+fn wa_k1_a_class_in_one_inclusion_and_a_namespace_in_another() {
+    let r = rr("legacy", "acme");
+    // R2b: the keyword from a macro redefined between the two inclusions.
+    let b = "X\n#define X namespace\nlegacy { static constexpr int g() { return 2; } }\n";
+    let a = format!(
+        "struct Outer {{\n#define X struct\n#include \"b.h\"\n;\n}};\n#undef X\n#define X namespace\n#include \"b.h\"\n{WA_K1_TRAIT}"
+    );
+    image_holds("wa-k1-r2b", &r, &[("b.h", b), ("a.cpp", a.as_str())], None);
+    // R5: no macro: a conditional picks the keyword for each inclusion.
+    let b = "#ifdef AS_CLASS\nstruct\n#else\nnamespace\n#endif\nlegacy { static constexpr int g() { return 2; } }\n";
+    let a = format!(
+        "struct Outer {{\n#define AS_CLASS\n#include \"b.h\"\n;\n}};\n#undef AS_CLASS\n#include \"b.h\"\n{WA_K1_TRAIT}"
+    );
+    image_holds("wa-k1-r5", &r, &[("b.h", b), ("a.cpp", a.as_str())], None);
+    // R1 (re-check i's `i1h` without `acme`): the first inclusion's `legacy` is
+    // a base class; the image is rejected (loud, but still a wrong rewrite).
+    let b = "X\n#define X namespace\nlegacy { constexpr int g() { return 2; } }\n";
+    let a = "namespace other { struct legacy {};\n#define X struct S :\n#include \"b.h\"\n; static_assert(__is_base_of(legacy, S)); }\n#include \"b.h\"\nstatic_assert(legacy::g() == 2);\n";
+    image_holds("wa-k1-r1", &r, &[("b.h", b), ("a.cpp", a)], None);
+}
+
+#[test]
+#[ignore = "WA-K1: needs Kiln's opening-header record (K-F) and a per-reading name record; see docs/wp/WP-193.md, package K1"]
+fn wa_k1_a_class_in_one_observer_and_a_namespace_in_another() {
+    let r = rr("legacy", "acme");
+    let outer = |def: &str, undef: &str| {
+        format!("struct Outer {{\n{def}\n#include \"b.h\"\n;\n{undef}}};\n{WA_K1_TRAIT}")
+    };
+    // R6: a conditional, one inclusion in each observer.
+    let b = "#ifdef AS_CLASS\nstruct\n#else\nnamespace\n#endif\nlegacy { static constexpr int g() { return 2; } }\n";
+    let a = outer("#define AS_CLASS", "");
+    image_holds(
+        "wa-k1-r6",
+        &r,
+        &[("b.h", b), ("a.cpp", a.as_str()), ("c.cpp", "#include \"b.h\"\n")],
+        None,
+    );
+    // R7: the keyword from a macro each observer defines its own way.
+    let b = "X legacy { static constexpr int g() { return 2; } }\n";
+    let a = outer("#define X struct", "");
+    let c = "#define X namespace\n#include \"b.h\"\n";
+    image_holds("wa-k1-r7", &r, &[("b.h", b), ("a.cpp", a.as_str()), ("c.cpp", c)], None);
+    // R8: the opening is clean text; the other observer reads it as a class
+    // through a macro named `namespace` (converged before package K1 too).
+    let b = "namespace legacy { static constexpr int g() { return 2; } }\n";
+    let a = outer("#define namespace struct", "#undef namespace\n");
+    image_holds(
+        "wa-k1-r8",
+        &r,
+        &[("b.h", b), ("a.cpp", a.as_str()), ("c.cpp", "#include \"b.h\"\n")],
         None,
     );
 }
