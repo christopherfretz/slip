@@ -619,6 +619,7 @@ fn new_shard(
         ownership_pending: None,
         pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 

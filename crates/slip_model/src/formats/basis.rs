@@ -209,7 +209,7 @@ pub(super) fn render(b: &BasisRoot, extras: &[Extra<'_>]) -> Value {
         ("files", Value::Array(files)),
         ("extensions", Value::Array(extensions)),
     ]);
-    render_container(BasisRoot::KIND, BasisRoot::VERSION, vec![("basis", basis)], extras)
+    render_container(BasisRoot::KIND, BasisRoot::VERSION, &NAMES, vec![("basis", basis)], extras)
 }
 
 pub(super) fn read(v: &Value) -> JResult<(BasisRoot, OwnedExtras)> {

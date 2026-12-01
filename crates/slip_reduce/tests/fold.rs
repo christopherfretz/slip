@@ -89,6 +89,7 @@ fn make_shard_full(
         ownership_pending: None,
         pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     };
     shard.to_bytes()
 }
@@ -2282,6 +2283,7 @@ fn fold_rejects_observer_with_error_diagnostic() {
             ownership_pending: None,
             pins: None,
             cmdline_skipped: None,
+            read_only_cuts: None,
         };
         s.facts.as_mut().unwrap().blobs.sort();
         s.to_bytes()
@@ -3208,6 +3210,7 @@ fn fold_sfa_observer_error_prefers_main_input_over_header_prefix() {
         ownership_pending: None,
         pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     };
     let bytes = shard.to_bytes();
     let _ = &mut shard;

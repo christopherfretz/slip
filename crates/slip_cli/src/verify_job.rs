@@ -176,6 +176,7 @@ pub fn verify_caching<S: BuildHasher>(
     };
     let mut post = Post::new(&mut shard, output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
+    post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
     post.spellings = through.as_mut().and_then(|t| t.spellings.take());
     post.ownership = ownership;
     let unverifiable_now = |post: Post, mut shard: Shard, reason: &str| -> Result<Shard, String> {
@@ -1016,6 +1017,10 @@ struct Post {
     /// `verify.ownership.cmdline_skipped_groups`.
     cmdline_skipped: Option<Vec<slip_model::ownership::CmdlineSkipped>>,
     cmdline_skipped_count: u64,
+    /// Section 64 (ignorable): read-only files that cut an include chain to
+    /// owned or rebuilt code (entered directly or WP-180 guard-skip tainted),
+    /// regardless of `cmd.directory` or `--readonly`.
+    read_only_cuts: Option<slip_model::ownership::ReadOnlyCuts>,
 }
 
 impl Post {
@@ -1074,6 +1079,7 @@ impl Post {
             ownership_pending,
             cmdline_skipped,
             cmdline_skipped_count,
+            read_only_cuts: None,
         }
     }
 
@@ -1120,6 +1126,7 @@ impl Post {
             ownership_pending,
             cmdline_skipped,
             cmdline_skipped_count,
+            read_only_cuts,
         } = self;
         let by_name = [
             ("verify.groups.differing", differing),
@@ -1185,6 +1192,7 @@ impl Post {
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
         out.ownership_pending = ownership_pending;
         out.cmdline_skipped = cmdline_skipped;
+        out.read_only_cuts = read_only_cuts;
         out
     }
 }
@@ -1396,6 +1404,49 @@ fn rebuilt_section(
         hints_more: more,
     };
     (!section.is_empty()).then_some(section)
+}
+
+/// Section 64 (`read_only_cuts`, ignorable) of an `ok` verify shard
+/// (`spec/model.md` §8, `spec/verify.md` §9.3, §9.4): read-only files that cut
+/// an include chain to owned or rebuilt code (entered directly or WP-180
+/// guard-skip tainted), regardless of `cmd.directory` or `--readonly`.
+fn read_only_cuts_section(
+    details: &[slip_digest::CutDetail],
+) -> Option<slip_model::ownership::ReadOnlyCuts> {
+    use slip_model::ownership::{ReadOnlyCut, ReadOnlyCuts};
+    use slip_model::transform::is_file_path;
+    let mut cuts = Vec::new();
+    let mut cuts_more: u64 = 0;
+    for d in details {
+        if !is_file_path(&d.file) {
+            continue;
+        }
+        let has_any =
+            d.entered.iter().any(|p| is_file_path(p)) || d.tainted.iter().any(|p| is_file_path(p));
+        if !has_any {
+            continue;
+        }
+        if cuts.len() >= ReadOnlyCut::CUTS_MAX {
+            cuts_more = cuts_more.saturating_add(1);
+            continue;
+        }
+        let mut entered: Vec<Vec<u8>> =
+            d.entered.iter().filter(|p| is_file_path(p)).cloned().collect();
+        let entered_more = entered.len().saturating_sub(ReadOnlyCut::FILES_MAX) as u64;
+        entered.truncate(ReadOnlyCut::FILES_MAX);
+        let mut tainted: Vec<Vec<u8>> =
+            d.tainted.iter().filter(|p| is_file_path(p)).cloned().collect();
+        let tainted_more = tainted.len().saturating_sub(ReadOnlyCut::FILES_MAX) as u64;
+        tainted.truncate(ReadOnlyCut::FILES_MAX);
+        cuts.push(ReadOnlyCut {
+            file: d.file.clone(),
+            entered,
+            entered_more,
+            tainted,
+            tainted_more,
+        });
+    }
+    (!cuts.is_empty()).then_some(ReadOnlyCuts { cuts, cuts_more })
 }
 
 /// Guard RB (WP-118 R6.3): no `declares` row with `left > 0` names a file

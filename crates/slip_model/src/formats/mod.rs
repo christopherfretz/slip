@@ -56,6 +56,7 @@ mod ownership;
 mod ownership_pending;
 mod pins;
 mod plan;
+mod read_only_cuts;
 mod rebuilt_use;
 mod relaxed;
 mod result;
@@ -181,7 +182,7 @@ pub(super) fn open<const N: usize>(
     let sections = ids.map(|id| reader.decoder(id));
     let extras = reader
         .ids()
-        .filter(|&id| id >= FIRST_IGNORABLE)
+        .filter(|&id| id >= FIRST_IGNORABLE && !ids.contains(&id))
         .filter_map(|id| reader.section(id).map(|p| (id, p)))
         .collect();
     let content_id = reader.content_id();
@@ -200,7 +201,8 @@ pub(super) fn required<'a>(
     section.ok_or(Error::new(ErrorKind::Malformed, end, what))
 }
 
-/// A whole file: the known sections in ascending id order, then `extras`.
+/// A whole file: the known sections and unknown ignorable `extras`, merged in
+/// strictly ascending id order.
 pub(super) fn seal(
     kind: [u8; 4],
     version: u32,
@@ -208,7 +210,20 @@ pub(super) fn seal(
     extras: &[Extra<'_>],
 ) -> Vec<u8> {
     let mut w = Writer::new(kind, version);
-    for &(id, payload) in sections.iter().chain(extras) {
+    let (mut i, mut j) = (0, 0);
+    while i < sections.len() && j < extras.len() {
+        if sections[i].0 < extras[j].0 {
+            w.section(sections[i].0, sections[i].1);
+            i += 1;
+        } else {
+            w.section(extras[j].0, extras[j].1);
+            j += 1;
+        }
+    }
+    for &(id, payload) in &sections[i..] {
+        w.section(id, payload);
+    }
+    for &(id, payload) in &extras[j..] {
         w.section(id, payload);
     }
     w.finish()
@@ -224,18 +239,34 @@ pub(super) struct SectionName {
     pub required: bool,
 }
 
-/// `{ "kind", "version", "sections" }` with `known` (in ascending id order)
-/// followed by `extras` rendered as `"#<id>": { "hex": … }`.
+/// `{ "kind", "version", "sections" }` with `known` (in ascending id order,
+/// each named as in `names`) and the unknown ignorable `extras` rendered as
+/// `"#<id>": { "hex": … }`, merged in strictly ascending id order as [`seal`]
+/// merges them: a known ignorable section sorts among the unknown ones by
+/// its id, so [`read_container`] reads the rendering back.
 pub(super) fn render_container(
     kind: [u8; 4],
     version: u32,
+    names: &[SectionName],
     known: Vec<(&str, Value)>,
     extras: &[Extra<'_>],
 ) -> Value {
-    let mut sections: Vec<(String, Value)> =
-        known.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
-    for &(id, payload) in extras {
-        sections.push((format!("#{id}"), common::json_hex(payload)));
+    let mut sections: Vec<(String, Value)> = Vec::with_capacity(known.len() + extras.len());
+    let mut rest = extras.iter().peekable();
+    for (k, v) in known {
+        let id = names.iter().find(|n| n.name == k).map(|n| n.id);
+        debug_assert!(id.is_some(), "a known section {k} not in the format's names");
+        let id = id.unwrap_or(0);
+        while let Some(&&(x, payload)) = rest.peek()
+            && x < id
+        {
+            sections.push((format!("#{x}"), common::json_hex(payload)));
+            rest.next();
+        }
+        sections.push((k.to_owned(), v));
+    }
+    for &(x, payload) in rest {
+        sections.push((format!("#{x}"), common::json_hex(payload)));
     }
     common::object(vec![
         ("kind", Value::Str(String::from_utf8_lossy(&kind).into_owned())),
@@ -285,7 +316,9 @@ pub(super) fn read_container<'v, const N: usize>(
             known[i] = Some(value);
             names[i].id
         } else {
-            let id = unknown_section_id(key).ok_or_else(|| here.error("unknown member"))?;
+            let id = unknown_section_id(key)
+                .filter(|id| !names.iter().any(|n| n.id == *id))
+                .ok_or_else(|| here.error("unknown member"))?;
             extras.push((id, read_hex(value, &here)?));
             id
         };
@@ -569,4 +602,57 @@ pub fn encode_phase(phase: Phase, out: &mut Encoder) {
 /// Reads one `Phase` (§8); an unlisted value is `Malformed`.
 pub fn decode_phase(input: &mut Decoder<'_>) -> std::result::Result<Phase, Error> {
     common::dec_enum(input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Value, open, read_container, render_container, seal};
+    use crate::formats::SectionName;
+
+    const KIND: [u8; 4] = *b"TEST";
+
+    /// Test-only names: 66 is a known ignorable id (no format has one but
+    /// `SHRD`'s 64 yet), so an unknown 65 and 67 sort around it.
+    const NAMES: [SectionName; 2] = [
+        SectionName { id: 1, name: "a", required: true },
+        SectionName { id: 66, name: "b", required: false },
+    ];
+
+    /// N1 of PR #69 re-check b: a known ignorable section between unknown
+    /// ones is written and rendered in id order by both forms, and each
+    /// form reads back (a concatenation would put 66 before 65 and be
+    /// refused as out of order).
+    #[test]
+    fn known_and_unknown_ignorable_sections_merge_in_id_order() {
+        let extras: [(u64, &[u8]); 2] = [(65, b"p"), (67, b"q")];
+
+        let bytes = seal(KIND, 1, &[(1, b"x"), (66, b"y")], &extras);
+        let o = open(&bytes, KIND, 1, [1, 66]).expect("the sealed file opens");
+        assert_eq!(o.extras, extras.to_vec());
+        assert_eq!(o.sections.iter().filter(|s| s.is_some()).count(), 2);
+
+        let v = render_container(
+            KIND,
+            1,
+            &NAMES,
+            vec![("a", Value::Int(1)), ("b", Value::Int(2))],
+            &extras,
+        );
+        let Value::Object(top) = &v else { panic!("an object") };
+        let Some((_, Value::Object(sections))) = top.iter().find(|(k, _)| k == "sections") else {
+            panic!("sections")
+        };
+        let keys: Vec<&str> = sections.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["a", "#65", "b", "#67"]);
+        let s = read_container(&v, KIND, 1, &NAMES).expect("the rendering reads back");
+        assert_eq!(s.extras, vec![(65, b"p".to_vec()), (67, b"q".to_vec())]);
+        assert!(s.known.iter().all(Option::is_some));
+
+        // Unknown ids all below or all above the known ones: the merge is the
+        // plain concatenation it replaced.
+        let low: [(u64, &[u8]); 1] = [(64, b"p")];
+        let v = render_container(KIND, 1, &NAMES, vec![("a", Value::Int(1))], &low);
+        let s = read_container(&v, KIND, 1, &NAMES).expect("reads back");
+        assert_eq!(s.extras, vec![(64, b"p".to_vec())]);
+    }
 }

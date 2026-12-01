@@ -529,6 +529,7 @@ impl World {
                             ownership_pending: None,
                             pins: None,
                             cmdline_skipped: None,
+                            read_only_cuts: None,
                         };
                         let sh_bytes = sh.to_bytes();
                         let sh_id = id(&sh_bytes);
@@ -698,6 +699,7 @@ impl World {
                 ownership_pending: None,
                 pins: None,
                 cmdline_skipped: None,
+                read_only_cuts: None,
             };
             let bytes = sh.to_bytes();
             let sid = id(&bytes);
@@ -1815,6 +1817,7 @@ fn s6_5_coverage_lists_at_most_ten() {
             ownership_pending: None,
             pins: None,
             cmdline_skipped: None,
+            read_only_cuts: None,
         };
         let bytes = sh.to_bytes();
         let sid = id(&bytes);
@@ -2122,6 +2125,7 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         ownership_pending: None,
         pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 
