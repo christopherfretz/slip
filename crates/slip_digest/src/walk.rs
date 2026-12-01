@@ -379,6 +379,9 @@ pub(crate) struct Walk<'a> {
     /// Local entities already in the target namespace (`spec/verify.md`
     /// §2.1, WP-144).
     pub existing_local: &'a [slip_model::declared::ExistingLocal],
+    /// Pre-existing owned namespace openings (`spec/verify.md` §2.1, WP-223):
+    /// presence-only (`stays`/`holds[0]`, never `listed`).
+    pub existing_openings: &'a [slip_model::declared::ExistingOpening],
     /// Ownership of entities and namespace views (`owned.rs`).
     pub owned_state: crate::owned::OwnedState,
     /// State for `existing` / `existing_local` (`owned.rs`, WP-144).
@@ -741,6 +744,7 @@ impl<'a> Walk<'a> {
             read_only: crate::ReadOnly::EVERY_FILE,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             owned_state: crate::owned::OwnedState::default(),
             existing_state: crate::owned::ExistingState::default(),
             probe: 0,
@@ -1587,6 +1591,7 @@ fn run_decided<R>(
     w.read_only = options.read_only;
     w.existing = options.existing;
     w.existing_local = options.existing_local;
+    w.existing_openings = options.existing_openings;
     if let Some(cfg) = relax {
         w.relax = Some(crate::relax::RelaxState::new(cfg));
     }

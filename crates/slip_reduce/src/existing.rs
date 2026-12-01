@@ -10,11 +10,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use slip_model::Digest;
-use slip_model::declared::ExistingLocal;
+use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::digests::SCHEME;
 use slip_model::hash::Hasher;
 use slip_model::keys::{Key, KeyKind, Name, Parent, RuleTable};
 use slip_model::owned_lists::{OwnedList, Space};
+use slip_model::transform::is_file_path;
 
 /// Tag for deduplicating `(key, file)` entries counted under a `whole` space.
 const LOCAL_COUNT_TAG: &str = "slip.existing.local_count.v1";
@@ -100,6 +101,9 @@ pub enum ReviewLine {
     /// produced or `unlisted` (or has no direct members) (WP-172 Stage 2
     /// follow-ups round 2, S2; round 3, N1; round 4, N2).
     Members { key: Digest, name: String, entries: u64 },
+    /// `opening <key, 16 hex> <name> @ <file>` for a pre-existing empty owned
+    /// namespace opening enumerated into `Declared.existing_openings` (WP-223).
+    Opening { key: Digest, name: String, file: Vec<u8> },
 }
 
 impl ReviewLine {
@@ -112,7 +116,8 @@ impl ReviewLine {
             | ReviewLine::Local { name, .. }
             | ReviewLine::Unlisted { name, .. }
             | ReviewLine::Given { name, .. }
-            | ReviewLine::Members { name, .. } => name,
+            | ReviewLine::Members { name, .. }
+            | ReviewLine::Opening { name, .. } => name,
         }
     }
 
@@ -124,7 +129,8 @@ impl ReviewLine {
             | ReviewLine::Local { key, .. }
             | ReviewLine::Unlisted { key, .. }
             | ReviewLine::Given { key, .. }
-            | ReviewLine::Members { key, .. } => *key,
+            | ReviewLine::Members { key, .. }
+            | ReviewLine::Opening { key, .. } => *key,
         }
     }
 
@@ -136,6 +142,7 @@ impl ReviewLine {
             ReviewLine::Given { .. } => 3,
             ReviewLine::Unlisted { .. } => 4,
             ReviewLine::Members { .. } => 5,
+            ReviewLine::Opening { .. } => 6,
         }
     }
 
@@ -143,7 +150,9 @@ impl ReviewLine {
         match self {
             ReviewLine::Entity { file, line, column, .. }
             | ReviewLine::Local { file, line, column, .. } => (file.as_slice(), *line, *column),
-            ReviewLine::Given { file: Some(f), .. } => (f.as_slice(), 0, 0),
+            ReviewLine::Given { file: Some(f), .. } | ReviewLine::Opening { file: f, .. } => {
+                (f.as_slice(), 0, 0)
+            }
             ReviewLine::Whole { .. }
             | ReviewLine::Unlisted { .. }
             | ReviewLine::Members { .. }
@@ -169,6 +178,10 @@ pub struct Enumerated {
     pub existing: Vec<Digest>,
     /// Strictly ascending `Declared.existing_local` entries, in normal form.
     pub existing_local: Vec<ExistingLocal>,
+    /// Strictly ascending `Declared.existing_openings` entries (WP-223):
+    /// empty pre-existing owned namespace openings `(ns_key, file)` in
+    /// `Members` spaces. Presence-only; `slip declare` writes it only from `enumerate`.
+    pub existing_openings: Vec<ExistingOpening>,
     /// Review lines sorted by `(name, key)`.
     pub review: Vec<ReviewLine>,
     /// Counts held by the enumeration.
@@ -725,6 +738,8 @@ pub struct Selected {
     /// Distinct entries (wide keys and `(key, file)` hashes) listed from each
     /// produced space an explicit `members` line overrode (review counts).
     produced_members_hit: HashMap<Digest, HashSet<Digest>>,
+    /// Empty pre-existing owned namespace openings `(ns_key, file)` (WP-223).
+    openings: HashSet<(Digest, Vec<u8>)>,
 }
 
 impl Selected {
@@ -764,6 +779,7 @@ impl Selected {
         for (sid, set) in other.produced_members_hit {
             self.produced_members_hit.entry(sid).or_default().extend(set);
         }
+        self.openings.extend(other.openings);
         for (k, name) in other.unlisted_entities {
             match self.unlisted_entities.get_mut(&k) {
                 Some(cur) if name < *cur => *cur = name,
@@ -829,6 +845,80 @@ impl Decided {
                     }
                 }
                 State::Members => self.select_members(sid, &list.file, sp, out),
+            }
+        }
+        self.select_empty_openings(list, out);
+    }
+
+    /// WP-223: records `(ns_key, list.file)` in `out.openings` for any
+    /// `State::Members` space (excluding `produced_members` overrides) that
+    /// has an owned opening in `list.file` (`sp.opened`), holds no wide or
+    /// local candidate in `list`, and has no descendant space in `list` that
+    /// already covers it (`Whole`, `Covered`, `Unlisted`, non-empty, or itself
+    /// recorded in `out.openings`). Evaluated bottom-up within `list`.
+    fn select_empty_openings(&self, list: &OwnedList, out: &mut Selected) {
+        if !is_file_path(&list.file) || list.spaces.is_empty() {
+            return;
+        }
+        let ids: Vec<Digest> = list.spaces.iter().map(|sp| sp.space.id()).collect();
+        let by_id: HashMap<Digest, usize> =
+            ids.iter().enumerate().map(|(i, &sid)| (sid, i)).collect();
+        let mut children: HashMap<Digest, Vec<Digest>> = HashMap::new();
+        for (i, sp) in list.spaces.iter().enumerate() {
+            if let Parent::Unit(pid) = sp.space.parent
+                && by_id.contains_key(&pid)
+            {
+                children.entry(pid).or_default().push(ids[i]);
+            }
+        }
+        let depth = |start: Digest| -> usize {
+            let mut d = 0usize;
+            let mut cur = start;
+            while let Some(&idx) = by_id.get(&cur) {
+                match list.spaces[idx].space.parent {
+                    Parent::Unit(pid) if by_id.contains_key(&pid) => {
+                        d += 1;
+                        cur = pid;
+                        if d > list.spaces.len() {
+                            break;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+            d
+        };
+        let mut order: Vec<(usize, usize)> =
+            (0..list.spaces.len()).map(|i| (depth(ids[i]), i)).collect();
+        order.sort_by(|a, b| b.cmp(a));
+
+        let mut covered: HashSet<Digest> = HashSet::new();
+        for (_, idx) in order {
+            let sid = ids[idx];
+            let sp = &list.spaces[idx];
+            let Some(&state) = self.states.get(&sid) else {
+                continue;
+            };
+            let child_covered =
+                children.get(&sid).is_some_and(|ch| ch.iter().any(|c| covered.contains(c)));
+            let non_empty = !sp.wide.is_empty() || !sp.local.is_empty();
+            match state {
+                State::Whole | State::Covered | State::Unlisted => {
+                    covered.insert(sid);
+                }
+                State::Members => {
+                    if non_empty || child_covered {
+                        covered.insert(sid);
+                    } else if sp.opened && !self.produced_members.contains(&sid) {
+                        out.openings.insert((sid, list.file.clone()));
+                        covered.insert(sid);
+                    }
+                }
+                State::Plain | State::Produced => {
+                    if non_empty || child_covered {
+                        covered.insert(sid);
+                    }
+                }
             }
         }
     }
@@ -902,6 +992,7 @@ impl Decided {
     /// `amend.given_local` in normal form, returning strictly ascending
     /// `existing` and `existing_local` lists, sorted review lines, and
     /// peak counts.
+    #[allow(clippy::too_many_lines, reason = "seven ordered normal-form assembly sections")]
     pub fn finish(self, parts: Vec<Selected>) -> Enumerated {
         let mut merged = Selected::new();
         for part in parts {
@@ -1007,6 +1098,19 @@ impl Decided {
             review.push(ReviewLine::Members { key: sid, name: self.names[&sid].clone(), entries });
         }
 
+        // 7. Pre-existing empty owned namespace openings (`Declared.existing_openings`, WP-223).
+        let mut openings_sorted: Vec<(Digest, Vec<u8>)> = merged.openings.into_iter().collect();
+        openings_sorted.sort();
+        let mut existing_openings: Vec<ExistingOpening> = Vec::with_capacity(openings_sorted.len());
+        for (key, file) in openings_sorted {
+            review.push(ReviewLine::Opening {
+                key,
+                name: self.names.get(&key).cloned().unwrap_or_default(),
+                file: file.clone(),
+            });
+            existing_openings.push(ExistingOpening { key, file });
+        }
+
         review.sort_by(ReviewLine::cmp_review);
 
         let existing: Vec<Digest> = existing.into_iter().collect();
@@ -1014,9 +1118,9 @@ impl Decided {
         let peak = Peak {
             lists: self.list_count,
             spaces: self.spaces_count,
-            entries: existing.len() + existing_local.len(),
+            entries: existing.len() + existing_local.len() + existing_openings.len(),
         };
 
-        Enumerated { existing, existing_local, review, peak }
+        Enumerated { existing, existing_local, existing_openings, review, peak }
     }
 }

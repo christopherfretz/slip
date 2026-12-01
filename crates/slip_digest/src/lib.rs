@@ -337,6 +337,12 @@ pub struct Options<'a> {
     /// it lies in (`spec/verify.md` §2.1, WP-144). Strictly ascending by
     /// `(key, file)`. Not read when `rules` is empty.
     pub existing_local: &'a [slip_model::declared::ExistingLocal],
+    /// Pre-existing owned namespace openings (`spec/verify.md` §2.1, WP-223),
+    /// each `(ns_key, file)` enumerated from map shards. Presence-only: sets
+    /// `stays`/`holds[0]` for the namespace when an owned opening lies in
+    /// `file`, never sets `listed` and never makes any entity existing.
+    /// Strictly ascending by `(key, file)`. Not read when `rules` is empty.
+    pub existing_openings: &'a [slip_model::declared::ExistingOpening],
     pub detail: Detail<'a>,
     /// Fill `Output::names`.
     pub names: bool,
