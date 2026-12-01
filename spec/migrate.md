@@ -336,16 +336,26 @@ of the group's spans, with every unit, barrier and keyless row of the group;
 an overlap no invocation explains still fails closed. **Macro-written
 using-directives, namespace aliases, using-declarations and using-enum
 declarations (WP-228):** an owned macro-written `UsingDirective` or
-`NamespaceAlias` at namespace scope under `from` that names a namespace `N`
-under `from` holds at its span every keyed unit lexically declared in `N` (or a
-nested namespace of `N`) before it, plus any namespace alias under `from` in
-its target or qualifier, and fails the extract closed (`unit_unknown`) if `N`
-has no keyed unit declared before it; a macro-written `Using` or `UsingEnum`
-with a relative qualifier (or unqualified `using enum`) holds at its span the
-namespace-scope units of its targets under `from` (and any qualifying namespace
-alias or type under `from`, or the qualifying namespace's prior keyed units
-when no target lies under it), while a globally qualified `using ::from::…;`
-and external targets tie nothing. Because these ties are expanded onto member
+`NamespaceAlias` at namespace scope under `from` targets a namespace (handled
+by U1/U3 rather than R2/R7 entity requalification), so whenever its target
+namespace `N` is under `from` — whether written relatively (`inner`) or
+globally (`::from::inner`) — it holds at its span every keyed unit lexically
+declared in `N` (or a nested namespace of `N`) before it, plus any namespace
+alias under `from` in its target or qualifier. A macro-written `Using` or
+`UsingEnum` targets a keyed entity: when unqualified (`using enum E;`) or
+relatively qualified, it holds at its span the namespace-scope units of its
+targets under `from` (and any qualifying namespace alias or type under `from`,
+or the qualifying namespace's prior keyed units when no target lies under it,
+e.g. re-exporting an external name), while a globally qualified
+`using ::from::…;` or `using enum ::from::…;` is left untied because a global
+entity path resolves identically from `from` and `to` and votes unanimously at
+tier 2 (preserving `LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()`). External
+targets (`::ext`) and non-macro declarations tie nothing. The extract fails
+closed with `unit_unknown` when any target or qualifying namespace `N` under
+`from` required by a macro-written `UsingDirective`, `NamespaceAlias`, or
+relative `Using` / `UsingEnum` has no keyed unit declared before it, or when
+Kiln's target, qualifier, or `RefRole::UsingDirective` written-reference record
+for the declaration is missing. Because these ties are expanded onto member
 spans after macro-span merging, the dependency counts whether the macro's span
 is shared with another declaration or stands alone. A declaration written
 inside another declaration (a member of a class, a local of a function: its

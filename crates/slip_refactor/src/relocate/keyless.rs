@@ -747,25 +747,34 @@ pub(super) fn adl_using_ties(
 /// units its target depends on, so its dependency counts whether its span is shared with
 /// another macro-written declaration (`merge_macro_shared_spans`) or stands alone.
 ///
-/// - A macro-written `UsingDirective` (`using namespace N;`) or `NamespaceAlias`
-///   (`namespace A = N;`) naming a namespace `N` under `--from` holds at its span every
-///   keyed unit lexically declared inside `N` (or a nested namespace of `N`) before it,
-///   plus any namespace alias under `--from` named in its target or qualifier. If `N` has
-///   no keyed unit declared before it (e.g. an empty `namespace inner {}` or a namespace
-///   only populated later), the extract fails closed with `unit_unknown`.
-/// - A macro-written `Using` (`using qual::X;`) or `UsingEnum` (`using enum qual::E;`)
-///   with a relative qualifier (or unqualified `using enum E;`) holds at its span the
-///   namespace-scope unit of every target under `--from` (plus any qualifying namespace
-///   alias or type under `--from`, and if the qualifying namespace under `--from` holds no
-///   such target — e.g. re-exporting an external name — that namespace's keyed units
-///   declared before it). A globally qualified `using ::from::...;` is left untied because
-///   it does not depend on which namespace the invocation lands in (tier 2 handles it).
-/// - External targets (not under `--from`, e.g. `using namespace ::ext;`) tie nothing.
+/// - **Namespace-targeting forms (`UsingDirective`, `NamespaceAlias`):** target a
+///   namespace (handled by U1/U3 rather than R2/R7 entity requalification), so they tie
+///   whenever the target namespace `N` is under `--from` — whether written relatively
+///   (`inner`) or globally (`::legacy::inner`). Each holds at its span every keyed unit
+///   lexically declared inside `N` (or a nested namespace of `N`) before it, plus any
+///   namespace alias under `--from` named in its target or qualifier. If `N` has no keyed
+///   unit declared before it (e.g. an empty `namespace inner {}` or a namespace only
+///   populated later), the extract fails closed with `unit_unknown`.
+/// - **Entity-targeting forms (`Using`, `UsingEnum`):** target a keyed entity. When
+///   unqualified (`using enum E;`) or relatively qualified (`relative_nns`), each holds at
+///   its span the namespace-scope unit of every target under `--from` (plus any qualifying
+///   namespace alias or type under `--from`, and if the qualifying namespace under `--from`
+///   holds no such target — e.g. re-exporting an external name — that namespace's prior
+///   keyed units, refusing `unit_unknown` if it has none). A globally qualified
+///   `using ::from::...;` or `using enum ::from::...;` is left untied because a global
+///   entity path resolves identically from `from` and `to` and votes unanimously at tier 2
+///   (preserving WP-227's `LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()` contract).
+/// - **External targets** (not under `--from`, e.g. `using namespace ::ext;`) tie nothing.
+/// - **Missing Kiln records fail closed:** a `UsingDirective`, `NamespaceAlias`, or
+///   `UsingEnum` with `using_target == None`, a `Using` with `using_qualifier == None`, or
+///   a `UsingDirective` whose name span matches no `RefRole::UsingDirective` row refuses
+///   `unit_unknown`.
 ///
 /// # Errors
 ///
 /// `unit_unknown` when a macro-written directive, namespace alias, or relative using-form
-/// depends on a namespace under `--from` that has no keyed unit declared before it.
+/// depends on a namespace under `--from` that has no keyed unit declared before it, or
+/// when Kiln's target/qualifier/written-reference record for the declaration is missing.
 #[allow(clippy::too_many_lines, reason = "covers all four macro-written using/alias forms")]
 pub(super) fn macro_using_ties(
     unit: &Unit<'_>,
@@ -834,133 +843,16 @@ pub(super) fn macro_using_ties(
     let mut ns_deps: Vec<(DeclId, &'static str, DeclId)> = Vec::new();
 
     for &d in &candidates {
-        let uu = namespace_scope_unit(ast, keys, d);
-        match ast.decls.get(d).kind() {
-            DeclKind::UsingDirective => {
-                if let Some(ext) = ast.decl_extents.get(d)
-                    && ext.name.hi.is_valid()
-                    && let Some(ids) = udir_refs.get(&ext.name.hi)
-                {
-                    for &id in ids {
-                        let e = refs.get(id);
-                        if let Some(ent) = e.entity
-                            && ast.decls.get(ent).kind() == DeclKind::NamespaceAlias
-                            && ns_cache.under_from(ast, ent)
-                        {
-                            entity_deps.push((uu, namespace_scope_unit(ast, keys, ent)));
-                        }
-                        collect_qual_aliases(
-                            ast,
-                            ns_cache,
-                            refs,
-                            e.qualifier,
-                            keys,
-                            uu,
-                            &mut entity_deps,
-                        );
-                    }
-                }
-                if let Some(target) = ast.using_target(d) {
-                    let ns = ast.primary_context(ast.resolve_alias(target));
-                    if ast.decls.get(ns).kind() == DeclKind::Namespace
-                        && ns_cache.under_from(ast, ns)
-                    {
-                        ns_deps.push((d, "using-directive", ns));
-                    }
-                }
-            }
-            DeclKind::NamespaceAlias => {
-                if let Some(ids) = alias_refs.get(&d) {
-                    for &id in ids {
-                        let e = refs.get(id);
-                        collect_qual_aliases(
-                            ast,
-                            ns_cache,
-                            refs,
-                            e.qualifier,
-                            keys,
-                            uu,
-                            &mut entity_deps,
-                        );
-                    }
-                }
-                if let Some(mut cur) = ast.using_target(d) {
-                    for _ in 0..256 {
-                        if ast.decls.get(cur).kind() != DeclKind::NamespaceAlias {
-                            break;
-                        }
-                        if ns_cache.under_from(ast, cur) {
-                            entity_deps.push((uu, namespace_scope_unit(ast, keys, cur)));
-                        }
-                        let Some(next) = ast.using_target(cur) else { break };
-                        cur = next;
-                    }
-                    if ast.decls.get(cur).kind() == DeclKind::Namespace {
-                        let ns = ast.primary_context(cur);
-                        if ns_cache.under_from(ast, ns) {
-                            ns_deps.push((d, "namespace alias", ns));
-                        }
-                    }
-                }
-            }
-            DeclKind::Using => {
-                let Some(nns) = ast.using_qualifier(d) else { continue };
-                collect_nns_aliases(ast, ns_cache, nns, keys, uu, &mut entity_deps);
-                if !relative_nns(ast, ns_cache, nns) {
-                    continue;
-                }
-                let qns = innermost_nns_namespace(ast, ns_cache, nns);
-                let mut hit_qns = false;
-                for n in ast.using_named(d) {
-                    let tu = namespace_scope_unit(ast, keys, n.target);
-                    if ns_cache.under_from(ast, tu) {
-                        entity_deps.push((uu, tu));
-                        if qns.is_some_and(|q| in_namespace_subtree(ast, tu, q)) {
-                            hit_qns = true;
-                        }
-                    }
-                }
-                if let Nns::Type { ty, .. } = ast.types.nns_view(nns)
-                    && let Some(td) = qual_type_decl(ast, ty)
-                {
-                    let tu = namespace_scope_unit(ast, keys, td);
-                    if ns_cache.under_from(ast, tu) {
-                        entity_deps.push((uu, tu));
-                    }
-                }
-                if let Some(q) = qns
-                    && !hit_qns
-                {
-                    ns_deps.push((d, "using-declaration", q));
-                }
-            }
-            DeclKind::UsingEnum => {
-                let nns = ast.decl_qualifier(d);
-                if let Some(n) = nns {
-                    collect_nns_aliases(ast, ns_cache, n, keys, uu, &mut entity_deps);
-                }
-                if nns.is_some_and(|n| !relative_nns(ast, ns_cache, n)) {
-                    continue;
-                }
-                let qns = nns.and_then(|n| innermost_nns_namespace(ast, ns_cache, n));
-                let mut hit_qns = false;
-                if let Some(e) = ast.using_target(d) {
-                    let tu = namespace_scope_unit(ast, keys, e);
-                    if ns_cache.under_from(ast, tu) {
-                        entity_deps.push((uu, tu));
-                        if qns.is_some_and(|q| in_namespace_subtree(ast, tu, q)) {
-                            hit_qns = true;
-                        }
-                    }
-                }
-                if let Some(q) = qns
-                    && !hit_qns
-                {
-                    ns_deps.push((d, "using-enum", q));
-                }
-            }
-            _ => {}
-        }
+        collect_macro_using_deps(
+            ast,
+            keys,
+            ns_cache,
+            &udir_refs,
+            &alias_refs,
+            d,
+            &mut entity_deps,
+            &mut ns_deps,
+        )?;
     }
 
     for (uu, tu) in entity_deps {
@@ -1062,6 +954,9 @@ pub(super) fn macro_using_ties(
         let mut tied = 0usize;
         if let Some(units) = ns_units.get(&target_ns) {
             for &(m, key) in units {
+                // FU-1 (Kiln request: guarantee `DeclId` order matches translation-unit
+                // declaration order, or expose an explicit declaration sequence stamp, so
+                // Slip does not rely on `DeclId::raw()` ordering implicitly).
                 if m.raw() >= d.raw() {
                     continue;
                 }
@@ -1085,6 +980,175 @@ pub(super) fn macro_using_ties(
         }
     }
 
+    Ok(())
+}
+
+/// Extracts the direct entity dependencies and target-namespace dependencies of one
+/// macro-written using/alias declaration `d` under `--from`, failing closed (`unit_unknown`)
+/// when Kiln's target, qualifier, or `RefRole::UsingDirective` written-reference record is
+/// missing (WP-228 FR1 N-1).
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "per-kind dependency extraction for macro_using_ties"
+)]
+fn collect_macro_using_deps(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    udir_refs: &HashMap<Loc, Vec<WrittenRefId>>,
+    alias_refs: &HashMap<DeclId, Vec<WrittenRefId>>,
+    d: DeclId,
+    entity_deps: &mut Vec<(DeclId, DeclId)>,
+    ns_deps: &mut Vec<(DeclId, &'static str, DeclId)>,
+) -> Result<(), String> {
+    let refs = &ast.written_refs;
+    let uu = namespace_scope_unit(ast, keys, d);
+    match ast.decls.get(d).kind() {
+        DeclKind::UsingDirective => {
+            let Some(target) = ast.using_target(d) else {
+                return Err("unit_unknown: macro-written using-directive under --from has no \
+                     nominated namespace target in Kiln (`spec/migrate.md` §2.2, kind 3)"
+                    .to_owned());
+            };
+            // Kiln does not currently set `enclosing` on `RefRole::UsingDirective` rows
+            // (Kiln request: populate `enclosing = Some(udir)` on `RefRole::UsingDirective`
+            // so this `ext.name.hi` location join can be removed). Fail closed rather than
+            // dropping alias dependencies silently when no matching row exists.
+            let Some(ids) = ast
+                .decl_extents
+                .get(d)
+                .filter(|ext| ext.name.hi.is_valid())
+                .and_then(|ext| udir_refs.get(&ext.name.hi))
+            else {
+                return Err(format!(
+                    "unit_unknown: macro-written using-directive under --from naming {} \
+                     has no matching written-reference row at its name span, so alias \
+                     dependencies cannot be read (`spec/migrate.md` §2.2, kind 3)",
+                    slip_digest::display_name(ast, target),
+                ));
+            };
+            for &id in ids {
+                let e = refs.get(id);
+                if let Some(ent) = e.entity
+                    && ast.decls.get(ent).kind() == DeclKind::NamespaceAlias
+                    && ns_cache.under_from(ast, ent)
+                {
+                    entity_deps.push((uu, namespace_scope_unit(ast, keys, ent)));
+                }
+                collect_qual_aliases(ast, ns_cache, refs, e.qualifier, keys, uu, entity_deps);
+            }
+            let ns = ast.primary_context(ast.resolve_alias(target));
+            if ast.decls.get(ns).kind() == DeclKind::Namespace && ns_cache.under_from(ast, ns) {
+                ns_deps.push((d, "using-directive", ns));
+            }
+        }
+        DeclKind::NamespaceAlias => {
+            if let Some(ids) = alias_refs.get(&d) {
+                for &id in ids {
+                    let e = refs.get(id);
+                    collect_qual_aliases(ast, ns_cache, refs, e.qualifier, keys, uu, entity_deps);
+                }
+            }
+            let Some(mut cur) = ast.using_target(d) else {
+                return Err(format!(
+                    "unit_unknown: macro-written namespace alias {} under --from has no \
+                     aliased target in Kiln (`spec/migrate.md` §2.2, kind 3)",
+                    slip_digest::display_name(ast, d),
+                ));
+            };
+            for _ in 0..256 {
+                if ast.decls.get(cur).kind() != DeclKind::NamespaceAlias {
+                    break;
+                }
+                if ns_cache.under_from(ast, cur) {
+                    entity_deps.push((uu, namespace_scope_unit(ast, keys, cur)));
+                }
+                let Some(next) = ast.using_target(cur) else {
+                    return Err(format!(
+                        "unit_unknown: macro-written namespace alias {} under --from \
+                         chains through alias {} with no target in Kiln (`spec/migrate.md` \
+                         §2.2, kind 3)",
+                        slip_digest::display_name(ast, d),
+                        slip_digest::display_name(ast, cur),
+                    ));
+                };
+                cur = next;
+            }
+            if ast.decls.get(cur).kind() == DeclKind::Namespace {
+                let ns = ast.primary_context(cur);
+                if ns_cache.under_from(ast, ns) {
+                    ns_deps.push((d, "namespace alias", ns));
+                }
+            }
+        }
+        DeclKind::Using => {
+            let Some(nns) = ast.using_qualifier(d) else {
+                return Err(format!(
+                    "unit_unknown: macro-written using-declaration {} under --from has \
+                     no qualifier in Kiln (`spec/migrate.md` §2.2, kind 3)",
+                    slip_digest::display_name(ast, d),
+                ));
+            };
+            collect_nns_aliases(ast, ns_cache, nns, keys, uu, entity_deps);
+            if !relative_nns(ast, ns_cache, nns) {
+                return Ok(());
+            }
+            let qns = innermost_nns_namespace(ast, ns_cache, nns);
+            let mut hit_qns = false;
+            for n in ast.using_named(d) {
+                let tu = namespace_scope_unit(ast, keys, n.target);
+                if ns_cache.under_from(ast, tu) {
+                    entity_deps.push((uu, tu));
+                    if qns.is_some_and(|q| in_namespace_subtree(ast, tu, q)) {
+                        hit_qns = true;
+                    }
+                }
+            }
+            if let Nns::Type { ty, .. } = ast.types.nns_view(nns)
+                && let Some(td) = qual_type_decl(ast, ty)
+            {
+                let tu = namespace_scope_unit(ast, keys, td);
+                if ns_cache.under_from(ast, tu) {
+                    entity_deps.push((uu, tu));
+                }
+            }
+            if let Some(q) = qns
+                && !hit_qns
+            {
+                ns_deps.push((d, "using-declaration", q));
+            }
+        }
+        DeclKind::UsingEnum => {
+            let nns = ast.decl_qualifier(d);
+            if let Some(n) = nns {
+                collect_nns_aliases(ast, ns_cache, n, keys, uu, entity_deps);
+            }
+            if nns.is_some_and(|n| !relative_nns(ast, ns_cache, n)) {
+                return Ok(());
+            }
+            let qns = nns.and_then(|n| innermost_nns_namespace(ast, ns_cache, n));
+            let mut hit_qns = false;
+            let Some(e) = ast.using_target(d) else {
+                return Err("unit_unknown: macro-written using-enum under --from has no target \
+                     enumeration in Kiln (`spec/migrate.md` §2.2, kind 3)"
+                    .to_owned());
+            };
+            let tu = namespace_scope_unit(ast, keys, e);
+            if ns_cache.under_from(ast, tu) {
+                entity_deps.push((uu, tu));
+                if qns.is_some_and(|q| in_namespace_subtree(ast, tu, q)) {
+                    hit_qns = true;
+                }
+            }
+            if let Some(q) = qns
+                && !hit_qns
+            {
+                ns_deps.push((d, "using-enum", q));
+            }
+        }
+        _ => {}
+    }
     Ok(())
 }
 
@@ -1554,5 +1618,149 @@ mod tests {
             "n::operator==",
         );
         assert!(got.contains(&Some(set_of(&["n"], &["n::V"]))), "{got:?}");
+    }
+
+    /// WP-228 FR1 N-1: missing Kiln records on a macro-written using-directive, namespace
+    /// alias, using-declaration, or using-enum fail closed (`unit_unknown`) rather than
+    /// skipping silently — covering `using_target == None`, `using_qualifier == None`, a
+    /// broken alias chain, and an unmatched `RefRole::UsingDirective` location join.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "tests all five N-1 fail-closed Kiln-record guards together"
+    )]
+    fn macro_using_missing_kiln_records_fail_closed() {
+        use std::sync::Arc;
+
+        use slip_kiln::kiln::ast::builder::{AstBuilder, DeclHead};
+        use slip_kiln::kiln::ast::decl::{DeclFlags, DeclMisc, NewDecl, Payload};
+        use slip_kiln::kiln::ast::names::DeclName;
+        use slip_kiln::kiln::ast::types::TypeContext;
+        use slip_kiln::kiln::source::SourceManager;
+        use slip_kiln::kiln::source::symbol::Interner;
+        use slip_model::migrate::MigrateRule;
+
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+
+        // Part 1: synthetic AST exercising `using_target == None` (UsingDirective,
+        // NamespaceAlias, chained NamespaceAlias, UsingEnum) and `using_qualifier == None`
+        // (Using).
+        let interner = Arc::new(Interner::new());
+        let leg_sym = interner.intern("legacy");
+        let al1_sym = interner.intern("al1");
+        let al2_sym = interner.intern("al2");
+        let u_sym = interner.intern("I");
+        let mut ast = Ast::new(interner, TypeContext::default());
+        let tu = ast.tu;
+        let legacy_ns = AstBuilder::new(&mut ast).namespace(
+            DeclHead::new(tu, DeclName::ident(leg_sym), Loc::INVALID),
+            false,
+            None,
+        );
+        let mk = |ast: &mut Ast, kind: DeclKind, name: DeclName, data: u32| {
+            ast.decls.push(
+                NewDecl {
+                    kind,
+                    flags: DeclFlags::empty(),
+                    misc: DeclMisc::default(),
+                    name,
+                    ctx: Some(legacy_ns),
+                    loc: Loc::INVALID,
+                    ty: None,
+                },
+                Payload::None(data),
+            )
+        };
+        let udir_no_target = mk(&mut ast, DeclKind::UsingDirective, DeclName::EMPTY, 0);
+        let alias_no_target = mk(&mut ast, DeclKind::NamespaceAlias, DeclName::ident(al1_sym), 0);
+        let alias_broken_chain =
+            mk(&mut ast, DeclKind::NamespaceAlias, DeclName::ident(al2_sym), alias_no_target.raw());
+        let using_no_qual = mk(&mut ast, DeclKind::Using, DeclName::ident(u_sym), 0);
+        let uenum_no_target = mk(&mut ast, DeclKind::UsingEnum, DeclName::EMPTY, 0);
+
+        let sm = SourceManager::new();
+        let subject_path = |_: slip_kiln::kiln::source::FileId| Vec::new();
+        let input = slip_digest::Input {
+            ast: &ast,
+            sm: &sm,
+            subject_path: &subject_path,
+            inclusions: None,
+        };
+        let keys = Keys::new(&input);
+        let mut ns_cache = NsCache::new(&rule);
+        let empty_udir = HashMap::new();
+        let empty_alias = HashMap::new();
+
+        for (label, decl, expect_substr) in [
+            ("udir_no_target", udir_no_target, "no nominated namespace target"),
+            ("alias_no_target", alias_no_target, "no aliased target"),
+            ("alias_broken_chain", alias_broken_chain, "chains through alias"),
+            ("using_no_qual", using_no_qual, "no qualifier"),
+            ("uenum_no_target", uenum_no_target, "no target enumeration"),
+        ] {
+            let mut entity_deps = Vec::new();
+            let mut ns_deps = Vec::new();
+            let err = collect_macro_using_deps(
+                &ast,
+                &keys,
+                &mut ns_cache,
+                &empty_udir,
+                &empty_alias,
+                decl,
+                &mut entity_deps,
+                &mut ns_deps,
+            )
+            .expect_err(label);
+            assert!(
+                err.starts_with("unit_unknown:") && err.contains(expect_substr),
+                "{label}: unexpected error: {err}"
+            );
+        }
+
+        // Part 2: real parsed macro-written `using namespace inner;` with an empty
+        // `udir_refs` map (simulating an unmatched `e.range.hi == ext.name.hi` join).
+        let src = "namespace legacy {\nnamespace inner { struct I { int i; }; }\n\
+                   #define M(n) using namespace inner; struct n { int v; }\nM(A);\n}\n";
+        let exe = std::env::current_exe().unwrap();
+        let tree =
+            Tree::new(exe.parent().unwrap(), "wp228-fr1-n1-join", &[("main.cpp", src.as_bytes())])
+                .unwrap();
+        let obs = tree.observer("main.cpp", "c++20", &[]);
+        let mut o = ParseOptions::default();
+        o.written = true;
+        let (_, err) = tree
+            .parse(&obs, &o, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let sm = unit.sm();
+                let udir = ast
+                    .decls
+                    .ids()
+                    .find(|&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
+                    .expect("parsed UsingDirective");
+                let sp = |_: slip_kiln::kiln::source::FileId| Vec::new();
+                let inp = slip_digest::Input { ast, sm, subject_path: &sp, inclusions: None };
+                let keys = Keys::new(&inp);
+                let mut ns_cache = NsCache::new(&rule);
+                let mut entity_deps = Vec::new();
+                let mut ns_deps = Vec::new();
+                collect_macro_using_deps(
+                    ast,
+                    &keys,
+                    &mut ns_cache,
+                    &HashMap::new(),
+                    &HashMap::new(),
+                    udir,
+                    &mut entity_deps,
+                    &mut ns_deps,
+                )
+                .expect_err("unmatched udir_refs join must fail closed")
+            })
+            .unwrap();
+        let err = err.unwrap();
+        assert!(
+            err.starts_with("unit_unknown:") && err.contains("no matching written-reference row"),
+            "unmatched udir join: {err}"
+        );
     }
 }
