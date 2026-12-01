@@ -1450,15 +1450,25 @@ pub(crate) const NEW_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/new-ctad-u
 /// undeduced placeholder (a dependent one is `QualType::DEPENDENT`), so a
 /// correct Kiln trips nothing. Until Kiln types them (then the rows go).
 fn refuse_var_ctad_tu(w: &Walk<'_>, written: &mut [Written]) {
-    let causes = [
-        var_ctad_undeduced(w.ast).then_some(VAR_CTAD_UNDEDUCED),
-        new_ctad_undeduced(w.ast).then_some(NEW_CTAD_UNDEDUCED),
-    ];
-    for cause in causes.into_iter().flatten() {
+    for cause in var_ctad_tu_causes(w) {
         for u in written.iter_mut() {
             u.set_cause(Some(crate::units::merge(u.cause(), cause)));
         }
     }
+}
+
+/// The causes [`refuse_var_ctad_tu`] gives every unit of the translation
+/// unit `w` walks, in the order it merges them. The entity and definition
+/// trees take the first, before any other cause (WP-185 fix round 4,
+/// WA-d1; the closing commit's merge of WP-218, which replaced the K9 and
+/// K6 refusals with these).
+pub(crate) fn var_ctad_tu_causes(w: &Walk<'_>) -> impl Iterator<Item = Cause> {
+    [
+        var_ctad_undeduced(w.ast).then_some(VAR_CTAD_UNDEDUCED),
+        new_ctad_undeduced(w.ast).then_some(NEW_CTAD_UNDEDUCED),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// Whether `t` is, through its sugar, a class template argument deduction
