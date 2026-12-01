@@ -106,7 +106,9 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// when a keyless unit is found by argument-dependent lookup whose recorded set does not
 /// say which classes it depends on (WP-217, `keyless.rs`), and `use_unplaced` when Kiln
 /// marks a declared-only member under `--from` odr-used, the S2 use scan found no use of
-/// it, and the unit has no main file to record the use in (WP-217, `defined.rs`).
+/// it, and the unit has no main file to record the use in (WP-217, `defined.rs`), and
+/// `ownership_unkeyed` when a `made` or `fixed` (`FixedAs::M`) entity carried by
+/// `digest_out` has no pre-image key (WP-222 FR1, `ownership.rs`).
 pub fn extract_facts_from_digest(
     unit: &Unit<'_>,
     digest_out: &slip_digest::Output,
@@ -132,16 +134,8 @@ pub fn extract_facts_from_digest(
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
 
-    let mut own_rows = ownership::collect(
-        unit,
-        &input,
-        &ro_files,
-        digest_out,
-        rule,
-        &mut keys,
-        &mut ns_cache,
-        &mut file_cache,
-    );
+    let mut own_rows =
+        ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
     let defined::Collected {
         defined: def_rows,
         used: used_rows,

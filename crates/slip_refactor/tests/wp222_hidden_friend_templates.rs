@@ -1,29 +1,44 @@
-//! WP-222 — hidden friend templates of a class template: "not in any members fact" (F2).
+//! WP-222 — hidden friend templates of a class template: "not in any members fact" (F2)
+//! and FR1 direct `entity: DeclId` ownership resolution.
 //!
-//! Covers the minimal reproduction, all seven required variants (each checked with fold,
-//! rendered post-image, `clang++-19 -std=c++20 -fsyntax-only`, and `slip_digest` pre/post
-//! verification under the migration rule), and adversarial bug-class probes (`FixedAs::M`
-//! dependency class templates instantiated with owned types, `DEPENDENT_CTX` pattern-friend
-//! collision guard, and macro-expanded overloaded function templates sharing one location).
+//! Covers:
+//! - Minimal reproduction (move + stay)
+//! - All seven required variants (each checked with the ownership oracle, fold,
+//!   `clang++-19 -std=c++20 -fsyntax-only`, and `slip_digest` pre/post verification)
+//! - FR1 F2 named extract error (`unit_unknown: ownership_unkeyed`) for unkeyed `made`
+//!   and `fixed` (`FixedAs::M`) entities
+//! - FR1 F3 rendered post-image verification (M1/M3/R7 renderer driven directly by
+//!   `FoldOutput`, verified through `clang++-19` and `slip_digest` for both all-movers
+//!   and Variant 5b split migration)
+//! - Adversarial and bug-class variants (dependency `FixedAs::M` ×2 owned insts,
+//!   macro-expanded overloads, read-only overload vs owned overload, hidden friend classes
+//!   & class templates, same-line/same-name `Made` + `Fixed` overloads, anonymous union
+//!   `IndirectField` members, explicit class specializations with hidden friend templates,
+//!   and variadic class templates with deduction guides).
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use slip_digest::query::Keys;
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::ParseOptions;
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::Digest;
 use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::migrate::{
-    BlockDisposition, FACT_KIND_OWNERSHIP, MigrateRule, OwnershipFact, Policy,
+    BlockDecision, BlockDisposition, FACT_KIND_OWNERSHIP, MigrateRule, OwnershipEntry,
+    OwnershipFact, Policy,
 };
 use slip_model::transform::Ownership;
 use slip_reduce::Shards;
 use slip_reduce::fold::{FoldOptions, FoldOutput, fold};
-use slip_refactor::relocate::{BlobSink, ObserverFacts, extract_facts, publish_facts};
+use slip_refactor::relocate::{
+    BlobSink, ObserverFacts, digest_options, extract_facts_from_digest, publish_facts,
+};
 
 #[derive(Default)]
 struct MemStore(BTreeMap<Digest, Vec<u8>>);
@@ -154,8 +169,46 @@ fn digest_tu(tree: &Tree, main: &str, rules: &RuleTable) -> slip_digest::Output 
         .expect("join")
 }
 
-/// Runs extract + fold + clang++ (pre & post) + `slip_digest` verification (pre vs post)
-/// for a full-migration case. Returns `(FoldOutput, Vec<ObserverFacts>)`.
+/// Ownership oracle (WP-222 FR1): every ownership entry (program-wide or local) must have
+/// a key equal to the unmapped key of a real entity of the TU, with matching `KeyKind` and
+/// matching ownership (`owned == !entry.dependency`).
+fn assert_ownership_oracle(
+    label: &str,
+    unit: &slip_kiln::Unit<'_>,
+    input: &slip_digest::Input<'_>,
+    ro: &ReadOnlyFiles,
+    facts: &ObserverFacts,
+) {
+    let mut keys = Keys::with_read_only(input, ReadOnly::files(ro));
+    let mut real: HashMap<Digest, (KeyKind, bool)> = HashMap::new();
+    for dcl in unit.ast().decls.ids() {
+        let e = keys.entity(dcl);
+        if let Ok(k) = keys.key(e) {
+            let owned = keys.owned(e);
+            real.insert(k.id(), (k.kind, owned));
+        }
+    }
+    let mut phantom: Vec<OwnershipEntry> = Vec::new();
+    let mut wrong: Vec<(OwnershipEntry, KeyKind, bool)> = Vec::new();
+    for (blob, _) in facts.blobs.values() {
+        if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
+            let fact = OwnershipFact::from_bytes(pl).unwrap();
+            for e in fact.entities.iter().chain(fact.local.iter()) {
+                match real.get(&e.key) {
+                    None => phantom.push(e.clone()),
+                    Some(&(k, owned)) => {
+                        if k != e.kind || owned == e.dependency {
+                            wrong.push((e.clone(), k, owned));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(phantom.is_empty(), "{label}: ownership oracle found phantom entries: {phantom:#?}");
+    assert!(wrong.is_empty(), "{label}: ownership oracle found mis-bound entries: {wrong:#?}");
+}
+
 struct CaseResult {
     tree: Tree,
     fold: FoldOutput,
@@ -167,7 +220,7 @@ impl CaseResult {
         format!("{}/{rel}", self.tree.root().to_string_lossy()).into_bytes()
     }
 
-    fn all_ownership_entries(&self) -> Vec<slip_model::migrate::OwnershipEntry> {
+    fn all_ownership_entries(&self) -> Vec<OwnershipEntry> {
         let mut out = Vec::new();
         for obs in &self.extracted {
             for (blob, _) in obs.blobs.values() {
@@ -178,6 +231,14 @@ impl CaseResult {
             }
         }
         out
+    }
+
+    fn key_named(&self, name: &str) -> Digest {
+        self.all_ownership_entries()
+            .into_iter()
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| panic!("no ownership entry named {name}"))
+            .key
     }
 }
 
@@ -231,7 +292,25 @@ fn run_fold_case(
                         let subject_path = |f: FileId| -> Vec<u8> {
                             unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
                         };
-                        extract_facts(unit, &r, &own, &subject_path)
+                        let ro = ReadOnlyFiles::new(Some(&own), unit.sm(), &subject_path);
+                        let input = slip_digest::Input {
+                            ast: unit.ast(),
+                            sm: unit.sm(),
+                            subject_path: &subject_path,
+                            inclusions: unit.inclusions(),
+                        };
+                        let rules = RuleTable::new(vec![r.to_key_rule()]).unwrap();
+                        let d_out = slip_digest::digest(&input, &digest_options(&rules, &ro));
+                        let facts =
+                            extract_facts_from_digest(unit, &d_out, &r, &own, &subject_path)?;
+                        assert_ownership_oracle(
+                            &format!("{name_owned} ({main_owned})"),
+                            unit,
+                            &input,
+                            &ro,
+                            &facts,
+                        );
+                        Ok::<_, String>(facts)
                     },
                 )
                 .expect("parse_observer_with")
@@ -303,9 +382,104 @@ fn verify_migration(
     }
 }
 
+/// First occurrence of `word` in `hay` as a whole identifier not preceded by `::`.
+fn find_root_word(hay: &[u8], word: &[u8]) -> Option<usize> {
+    (0..hay.len().saturating_sub(word.len() - 1)).find(|&i| {
+        &hay[i..i + word.len()] == word
+            && (i == 0
+                || !(hay[i - 1].is_ascii_alphanumeric() || matches!(hay[i - 1], b'_' | b':')))
+            && hay.get(i + word.len()).is_none_or(|c| !(c.is_ascii_alphanumeric() || *c == b'_'))
+    })
+}
+
+/// Reference M1/M3/R7 renderer driven directly by `FoldOutput` (`FileBasisPart::blocks`,
+/// `disposition`, `runs`, `stay_set`): renames moving root openings (`legacy` -> `acme`),
+/// wraps each `StayerRun` of a `Mixed` block by closing and reopening its opening chain
+/// under `legacy` then `acme`, and requalifies `(byte_offset, byte_len, entity_name)` use
+/// sites according to whether `FoldOutput::stay_set` kept or moved that entity.
+fn render_from_fold(
+    res: &CaseResult,
+    rel: &str,
+    pre: &str,
+    use_sites: &[(usize, usize, &str)],
+) -> String {
+    let fp = res.fold.file_parts.get(&res.path(rel)).expect("file basis part");
+    let bytes = pre.as_bytes();
+    let blocks = &fp.blocks;
+    let contains = |o: &BlockDecision, c: &BlockDecision| {
+        o.open_offset != c.open_offset && o.body_lo <= c.open_offset && c.close_offset <= o.body_hi
+    };
+    let header = |b: &BlockDecision| bytes[b.open_offset as usize..b.body_lo as usize].to_vec();
+    let mut edits: Vec<(usize, usize, Vec<u8>, u8)> = Vec::new();
+    for b in blocks {
+        assert!(
+            b.refusals.is_empty(),
+            "{rel}@{}: unexpected refusal {:?}",
+            b.open_offset,
+            b.refusals
+        );
+        let is_root = !blocks.iter().any(|o| contains(o, b));
+        if is_root && b.disposition != BlockDisposition::AllStayers {
+            let h = header(b);
+            if let Some(i) = find_root_word(&h, b"legacy") {
+                edits.push((b.open_offset as usize + i, 6, b"acme".to_vec(), 0));
+            }
+        }
+        if b.disposition == BlockDisposition::Mixed {
+            let mut chain: Vec<&BlockDecision> = blocks.iter().filter(|o| contains(o, b)).collect();
+            chain.sort_by_key(|o| o.open_offset);
+            chain.push(b);
+            let wrap = |root: &[u8]| {
+                let mut s = b"\n".to_vec();
+                for _ in &chain {
+                    s.extend_from_slice(b"} ");
+                }
+                for (ix, o) in chain.iter().enumerate() {
+                    let mut h = header(o);
+                    if ix == 0
+                        && let Some(i) = find_root_word(&h, b"legacy")
+                    {
+                        h.splice(i..i + 6, root.iter().copied());
+                    }
+                    s.extend_from_slice(&h);
+                    s.push(b' ');
+                }
+                s.push(b'\n');
+                s
+            };
+            for r in &b.runs {
+                edits.push((r.lo as usize, 0, wrap(b"legacy"), 1));
+                edits.push((r.hi as usize, 0, wrap(b"acme"), 2));
+            }
+        }
+    }
+    let stayed = |entity_name: &str| {
+        let k = res.key_named(entity_name);
+        res.fold.stay_set.entries.iter().any(|e| e.key == k)
+    };
+    for &(lo, len, entity_name) in use_sites {
+        if !stayed(entity_name) {
+            let orig = &pre[lo..lo + len];
+            let repl = orig.replacen("legacy::", "acme::", 1);
+            edits.push((lo, len, repl.into_bytes(), 3));
+        }
+    }
+    edits.sort_by_key(|&(pos, _, _, ord)| (pos, ord));
+    let mut out = Vec::with_capacity(bytes.len() + 128);
+    let mut cur = 0usize;
+    for (pos, del, ins, _) in edits {
+        assert!(pos >= cur, "overlapping render edits at {pos} < {cur}");
+        out.extend_from_slice(&bytes[cur..pos]);
+        out.extend_from_slice(&ins);
+        cur = pos + del;
+    }
+    out.extend_from_slice(&bytes[cur..]);
+    String::from_utf8(out).expect("utf-8 rendered post-image")
+}
+
 /// Minimal WP-222 F2 repro: two instantiations of a class template with a hidden friend
-/// function template must fold (both when moving and when staying), record every friend
-/// entry as `KeyKind::FunctionTemplate` (no fallback `KeyKind::Class`), compile under
+/// function template must fold (both when moving and when staying), pass the ownership
+/// oracle, record every friend entry as `KeyKind::FunctionTemplate`, compile under
 /// `clang++-19`, and pass `slip_digest` verification.
 #[test]
 fn wp222_minimal_repro_two_instantiations_moves_and_stays() {
@@ -318,16 +492,6 @@ inline Q<int> a;
 inline Q<long> b;
 }
 int use() { return f(legacy::a, 1) + f(legacy::b, 2.0); }
-";
-    let post = "\
-namespace acme {
-template <class T> struct Q {
-  template <class U> friend int f(const Q &, U) { return 0; }
-};
-inline Q<int> a;
-inline Q<long> b;
-}
-int use() { return f(acme::a, 1) + f(acme::b, 2.0); }
 ";
     let res = run_fold_case(
         "wp222_min_move",
@@ -351,12 +515,23 @@ int use() { return f(acme::a, 1) + f(acme::b, 2.0); }
             "friend template must resolve to FunctionTemplate, never fallback Class: {e:?}"
         );
     }
+
+    // Render post-image directly from `FoldOutput` (M1 + R7) and verify with clang-19 & slip_digest.
+    let use_a = pre.find("legacy::a").unwrap();
+    let use_b = pre.find("legacy::b").unwrap();
+    let rendered = render_from_fold(
+        &res,
+        "t.cpp",
+        pre,
+        &[(use_a, "legacy::a".len(), "legacy::a"), (use_b, "legacy::b".len(), "legacy::b")],
+    );
+    assert!(rendered.contains("namespace acme {"), "M1 must rename opening:\n{rendered}");
     verify_migration(
-        "wp222_min_move",
+        "wp222_min_move_rendered",
         "legacy",
         "acme",
         &[("t.cpp", pre)],
-        &[("t.cpp", post)],
+        &[("t.cpp", &rendered)],
         &["t.cpp"],
     );
 
@@ -375,6 +550,121 @@ int use() { return f(acme::a, 1) + f(acme::b, 2.0); }
         res_stay.fold.stay_set.entries.len() >= 4,
         "Q + all 3 friend template keys must stay: {:?}",
         res_stay.fold.stay_set.entries
+    );
+}
+
+/// FR1 F2: any `made` or `fixed` (`FixedAs::M`) entry whose carried `entity: DeclId` has
+/// no pre-image key (`keys.key(e)` returns `Err`) MUST fail extract closed with the named
+/// error `unit_unknown: ownership_unkeyed` naming the entity and its location — never a
+/// phantom `(post, KeyKind::Class)` unit and never a phantom `dependency=true` row.
+#[test]
+fn wp222_fr1_f2_unkeyed_made_and_fixed_fail_closed() {
+    let dep_h = "#pragma once\nnamespace legacy { struct Dep {}; }\n";
+    let main_cpp = "\
+#include \"dep/d.h\"
+namespace legacy {
+struct Owned {};
+static_assert(true);
+void fn(int p) { (void)p; Dep d; Owned o; (void)d; (void)o; }
+}
+";
+    let tree = Tree::new(
+        &common::work_root(),
+        "wp222_fr1_f2_unkeyed",
+        &[("dep/d.h", dep_h.as_bytes()), ("t.cpp", main_cpp.as_bytes())],
+    )
+    .unwrap();
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let ownership = Ownership {
+        owned: vec![root_str.as_bytes().to_vec()],
+        readonly: vec![format!("{root_str}/dep").into_bytes()],
+        rebuilt: Vec::new(),
+    };
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let obs = tree.observer("t.cpp", "c++20", &[]);
+
+    let (made_err, fixed_err) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            slip_kiln::parse_observer_with(
+                &obs,
+                slip_model::Phase::Map,
+                1,
+                {
+                    let mut opts = ParseOptions::default();
+                    opts.pp_record = true;
+                    opts.written = true;
+                    opts
+                },
+                |unit| {
+                    assert_eq!(unit.errors(), 0);
+                    let sp = |f: FileId| -> Vec<u8> {
+                        unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+                    };
+                    let ro = ReadOnlyFiles::new(Some(&ownership), unit.sm(), &sp);
+                    let input = slip_digest::Input {
+                        ast: unit.ast(),
+                        sm: unit.sm(),
+                        subject_path: &sp,
+                        inclusions: unit.inclusions(),
+                    };
+                    let rules = RuleTable::new(vec![rule.to_key_rule()]).unwrap();
+                    let d_out = slip_digest::digest(&input, &digest_options(&rules, &ro));
+
+                    // Pick a real non-unit declaration (`ParmVar`) and a content-keyed
+                    // declaration (`StaticAssert`) from this AST.
+                    let parm_decl = unit
+                        .ast()
+                        .decls
+                        .ids()
+                        .find(|&d| unit.ast().decls.get(d).kind() == DeclKind::ParmVar)
+                        .expect("ParmVar in AST");
+                    let sa_decl = unit
+                        .ast()
+                        .decls
+                        .ids()
+                        .find(|&d| unit.ast().decls.get(d).kind() == DeclKind::StaticAssert)
+                        .expect("StaticAssert in AST");
+
+                    // 1. Corrupt a `made` entry's entity to `ParmVar` (`NoKey::NotAUnit`).
+                    let mut d_made = d_out.clone();
+                    assert!(!d_made.made.is_empty());
+                    d_made.made[0].entity = parm_decl;
+                    let made_err = extract_facts_from_digest(unit, &d_made, &rule, &ownership, &sp)
+                        .expect_err("unkeyed made entity must fail extract closed");
+
+                    // 2. Corrupt a `FixedAs::M` entry's entity to `StaticAssert` (`NoKey::ContentKeyed`).
+                    let mut d_fixed = d_out;
+                    let fm = d_fixed
+                        .fixed
+                        .iter_mut()
+                        .find(|f| f.as_ == slip_digest::FixedAs::M)
+                        .expect("FixedAs::M entry for legacy::Dep");
+                    fm.entity = sa_decl;
+                    let fixed_err =
+                        extract_facts_from_digest(unit, &d_fixed, &rule, &ownership, &sp)
+                            .expect_err("unkeyed fixed entity must fail extract closed");
+
+                    (made_err, fixed_err)
+                },
+            )
+            .expect("parse")
+            .1
+            .expect("unit")
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+
+    assert!(
+        made_err.starts_with("unit_unknown: ownership_unkeyed: made entity ")
+            && made_err.contains("NotAUnit"),
+        "unexpected made error: {made_err}"
+    );
+    assert!(
+        fixed_err.starts_with("unit_unknown: ownership_unkeyed: fixed entity ")
+            && fixed_err.contains("ContentKeyed"),
+        "unexpected fixed error: {fixed_err}"
     );
 }
 
@@ -524,7 +814,6 @@ int run() { return f(legacy::a) + f(legacy::b); }
 /// instantiation at namespace scope).
 #[test]
 fn wp222_variant4_friend_declared_in_class_defined_at_namespace_scope() {
-    // 4a: friend template declared in class, defined at namespace scope.
     let pre_a = "\
 namespace legacy {
 template <class T> struct Q;
@@ -562,7 +851,6 @@ int run() { return legacy::g(legacy::a, 1) + legacy::g(legacy::b, 2); }
         &["t.cpp"],
     );
 
-    // 4b: non-template friend declared in class template, defined at namespace scope per inst.
     let pre_b = "\
 namespace legacy {
 template <class T> struct Q {
@@ -595,9 +883,9 @@ int run() { return h(legacy::a) + h(legacy::b); }
     );
 }
 
-/// Variant 5: class template nested in a namespace that stays (both an enclosing outer
-/// namespace that stays while its child moves, a nested sub-namespace pinned to stay while
-/// its parent moves, and an unrelated staying namespace instantiated with moving types).
+/// Variant 5: class template nested in a namespace that stays (5a outer stays, 5b inner
+/// stays via policy with rendered M1/M3/R7 split post-image verified through `clang++-19`
+/// AND `slip_digest`, and 5c unrelated staying namespace instantiated with moving types).
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -644,6 +932,8 @@ int run() { return f(keep::legacy::a, 1) + f(keep::legacy::b, 2L); }
     );
 
     // 5b: `legacy::pinned` stays via policy while sibling `legacy::Mover` moves to `acme`.
+    // Renders the split post-image directly from `FoldOutput` (M1 + M3 stayer-run wrap +
+    // R7 use-site requalification) and verifies BOTH clang-19 AND `slip_digest` TU equality!
     let pre_b = "\
 namespace legacy {
 namespace pinned {
@@ -666,8 +956,6 @@ int run() { legacy::Mover m; (void)m; return f(legacy::pinned::a, 1) + f(legacy:
         Policy::parse("stay legacy::pinned::*\n").unwrap(),
     );
     let fp_b = res_b.fold.file_parts.get(&res_b.path("t.cpp")).unwrap();
-    // Root `legacy` block is Mixed (inner `pinned` stays in a 6-key stayer run: Q, a, b, and
-    // pattern + 2 instantiated friend templates; `Mover` moves to `acme`).
     assert_eq!(fp_b.blocks.len(), 2);
     assert_eq!(fp_b.blocks[0].disposition, BlockDisposition::Mixed);
     assert_eq!(fp_b.blocks[1].disposition, BlockDisposition::Mixed);
@@ -683,29 +971,29 @@ int run() { legacy::Mover m; (void)m; return f(legacy::pinned::a, 1) + f(legacy:
             assert_eq!(e.kind, KeyKind::FunctionTemplate, "{e:?}");
         }
     }
-    let post_b = "\
-namespace legacy {
-namespace pinned {
-template <class T> struct Q {
-  template <class U> friend int f(const Q &, U) { return 0; }
-};
-inline Q<int> a;
-inline Q<long> b;
-}
-}
-namespace acme {
-struct Mover {};
-}
-int run() { acme::Mover m; (void)m; return f(legacy::pinned::a, 1) + f(legacy::pinned::b, 2L); }
-";
-    // Check clang++-19 accepts the split post-image (`pinned` stayed, `Mover` moved).
-    let post_b_tree = Tree::new(
-        &common::work_root(),
-        "wp222_v5b_inner_stays_post",
-        &[("t.cpp", post_b.as_bytes())],
-    )
-    .unwrap();
-    check_clang(post_b_tree.root(), "t.cpp", "wp222_v5b_inner_stays post");
+    let use_m = pre_b.find("legacy::Mover").unwrap();
+    let use_pa = pre_b.find("legacy::pinned::a").unwrap();
+    let use_pb = pre_b.find("legacy::pinned::b").unwrap();
+    let rendered_b = render_from_fold(
+        &res_b,
+        "t.cpp",
+        pre_b,
+        &[
+            (use_m, "legacy::Mover".len(), "legacy::Mover"),
+            (use_pa, "legacy::pinned::a".len(), "legacy::pinned::a"),
+            (use_pb, "legacy::pinned::b".len(), "legacy::pinned::b"),
+        ],
+    );
+    assert!(rendered_b.contains("acme::Mover"), "Mover must requalify:\n{rendered_b}");
+    assert!(rendered_b.contains("legacy::pinned::a"), "pinned::a must stay:\n{rendered_b}");
+    verify_migration(
+        "wp222_v5b_inner_stays_rendered",
+        "legacy",
+        "acme",
+        &[("t.cpp", pre_b)],
+        &[("t.cpp", &rendered_b)],
+        &["t.cpp"],
+    );
 
     // 5c: `keep` is outside `legacy` (stays), instantiated with two moving types `legacy::A`, `legacy::B`.
     let pre_c = "\
@@ -858,10 +1146,7 @@ int u4() { return 0; }
 }
 
 /// Adversarial A (`FixedAs::M` path): a read-only dependency class template with a hidden
-/// friend template instantiated twice with owned `--from` types (`Q<OwnedA>`, `Q<OwnedB>`).
-/// Both `fixed` entries share `(file, line, col)` and display name `"legacy::f"` and have
-/// mapped types in their discriminators; both must resolve to `KeyKind::FunctionTemplate`
-/// with `dependency == true` (never fallback `KeyKind::Class`) and stay via S1.
+/// friend template instantiated twice with owned `--from` types (`DepQ<OwnedA>`, `DepQ<OwnedB>`).
 #[test]
 fn wp222_adversarial_dependency_fixed_two_owned_instantiations() {
     let dep_q_h = "\
@@ -897,20 +1182,17 @@ int run() { return df(legacy::a, 1) + df(legacy::b, 2L); }
         assert_eq!(e.kind, KeyKind::FunctionTemplate, "fixed friend must not fall back: {e:?}");
         assert!(e.dependency, "read-only friend must be marked dependency: {e:?}");
     }
-    // OwnedA, OwnedB, a, b are in owned `t.cpp` and move cleanly (all movers).
     let fp = res.fold.file_parts.get(&res.path("t.cpp")).unwrap();
     assert_eq!(fp.blocks.len(), 1);
     assert_eq!(fp.blocks[0].disposition, BlockDisposition::AllMovers);
 }
 
-/// Adversarial B: two overloaded function templates expanded from one macro (identical
-/// expansion location and display name) whose discriminators both reference a mapped type.
+/// Adversarial B: two overloaded function templates expanded from one macro (same line &
+/// same display name) whose discriminators both reference a mapped type.
 #[test]
 fn wp222_adversarial_macro_overloaded_function_templates() {
     let pre = "\
-#define DECL_PAIR(T) \\
-  template <class U> int h(const T &, U) { return 1; } \\
-  template <class U> int h(const T *, U) { return 2; }
+#define DECL_PAIR(T) template <class U> int h(const T &, U) { return 1; } template <class U> int h(const T *, U) { return 2; }
 namespace legacy {
 struct S {};
 DECL_PAIR(S)
@@ -943,12 +1225,8 @@ int run() { legacy::S s; return legacy::h(s, 0) + legacy::h(&s, 0); }
     );
 }
 
-/// Adversarial C (`keys.owned(e)` fast-path guard): a read-only dependency
-/// `legacy::hook(const acme::S &)` has unmapped pre-image key equal to `m.post` of the
-/// owned `legacy::hook(const legacy::S &)`. Requiring `keys.owned(e)` on the `made_by_post`
-/// fast path ensures the read-only overload resolves to `fixed_meta` (`dependency: true`)
-/// while the owned overload resolves via `ruled_keys` to `made_meta` (`dependency: false`)
-/// and moves cleanly.
+/// Adversarial C: read-only dependency `legacy::hook(const acme::S &)` whose unmapped key
+/// equals `m.post` of owned `legacy::hook(const legacy::S &)`.
 #[test]
 fn wp222_adversarial_dep_overload_does_not_steal_made_fast_path() {
     let dep_h = "\
@@ -991,8 +1269,211 @@ void run() { acme::S a; legacy::S b; legacy::hook(a); legacy::hook(b); }
         .unwrap_or_else(|| panic!("owned hook missing: {hooks:?}"));
     assert!(dep_hook.dependency, "dep hook must be dependency: {dep_hook:?}");
     assert!(!own_hook.dependency, "owned hook must be owned: {own_hook:?}");
-    // Owned `t.cpp` block moves cleanly (`AllMovers`), while `dep_hook` stays via S1.
     let fp = res.fold.file_parts.get(&res.path("t.cpp")).unwrap();
     assert_eq!(fp.blocks.len(), 1);
     assert_eq!(fp.blocks[0].disposition, BlockDisposition::AllMovers);
+}
+
+// ---------------------------------------------------------------------------
+// FR1 Own bug-class variants (entity identity across made/fixed/specs/guides)
+
+/// FR1 Own Variant 1: hidden friend class and hidden friend class template inside a class
+/// template instantiated twice.
+#[test]
+fn wp222_fr1_own_friend_class_and_class_template_in_class_template() {
+    let pre = "\
+namespace legacy {
+template <class T> struct Box {
+  friend struct HiddenPeer;
+  template <class U> friend struct HiddenPeerTmpl;
+  template <class U> friend int inspect(const Box &, U) { return 0; }
+};
+struct HiddenPeer {};
+template <class U> struct HiddenPeerTmpl {};
+inline Box<int> a;
+inline Box<long> b;
+inline HiddenPeer p;
+inline HiddenPeerTmpl<int> pt;
+}
+int run() { return inspect(legacy::a, 1) + inspect(legacy::b, 2L); }
+";
+    let post = pre.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+    let res = run_fold_case(
+        "wp222_fr1_friend_cls",
+        "legacy",
+        "acme",
+        &[("t.cpp", pre)],
+        &["t.cpp"],
+        Policy::empty(),
+    );
+    assert!(res.fold.stay_set.entries.is_empty());
+    verify_migration(
+        "wp222_fr1_friend_cls",
+        "legacy",
+        "acme",
+        &[("t.cpp", pre)],
+        &[("t.cpp", &post)],
+        &["t.cpp"],
+    );
+}
+
+/// FR1 Own Variant 2: same-line same-name overloaded function templates in owned code
+/// alongside a read-only dependency function template of the exact same display name
+/// (`FixedAs::M` and multiple `Made` entries sharing display name `"legacy::ov"`).
+#[test]
+fn wp222_fr1_own_same_line_same_name_made_and_fixed() {
+    let dep_h = "\
+#pragma once
+namespace legacy {
+struct DepTag {};
+template <class U> int ov(DepTag, U) { return 0; }
+}
+";
+    let main_cpp = "\
+#include \"dep/d.h\"
+namespace legacy {
+struct OwnA {}; struct OwnB {};
+template <class U> int ov(OwnA, U) { return 1; } template <class U> int ov(OwnB, U) { return 2; }
+}
+int run() { return legacy::ov(legacy::DepTag{}, 0) + legacy::ov(legacy::OwnA{}, 1) + legacy::ov(legacy::OwnB{}, 2); }
+";
+    let res = run_fold_case(
+        "wp222_fr1_same_line_mf",
+        "legacy",
+        "acme",
+        &[("dep/d.h", dep_h), ("t.cpp", main_cpp)],
+        &["t.cpp"],
+        Policy::empty(),
+    );
+    let ovs: Vec<_> =
+        res.all_ownership_entries().into_iter().filter(|e| e.name == "legacy::ov").collect();
+    assert_eq!(ovs.len(), 3, "1 fixed + 2 made ov templates must all resolve distinctly: {ovs:?}");
+    assert_eq!(ovs.iter().filter(|e| e.dependency).count(), 1);
+    assert_eq!(ovs.iter().filter(|e| !e.dependency).count(), 2);
+    for e in &ovs {
+        assert_eq!(e.kind, KeyKind::FunctionTemplate, "{e:?}");
+    }
+    let fp = res.fold.file_parts.get(&res.path("t.cpp")).unwrap();
+    assert_eq!(fp.blocks.len(), 1);
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::AllMovers);
+}
+
+/// FR1 Own Variant 3: namespace-scope anonymous union (`IndirectField` members with
+/// `is_unit == false`, `unit == Some(union_key)`) and unnamed enum alongside hidden friend
+/// templates instantiated twice.
+#[test]
+fn wp222_fr1_own_anonymous_union_and_unnamed_enum() {
+    let pre = "\
+namespace legacy {
+static union { int au_i; long au_l; };
+enum { E_ZERO = 0, E_ONE = 1 };
+template <class T> struct Q {
+  template <class U> friend int f(const Q &, U) { return E_ONE; }
+};
+inline Q<int> a;
+inline Q<long> b;
+}
+int run() { legacy::au_i = 1; return legacy::au_i + legacy::E_ZERO + f(legacy::a, 1) + f(legacy::b, 2L); }
+";
+    let post = pre.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+    let res = run_fold_case(
+        "wp222_fr1_anon_union",
+        "legacy",
+        "acme",
+        &[("t.cpp", pre)],
+        &["t.cpp"],
+        Policy::empty(),
+    );
+    assert!(res.fold.stay_set.entries.is_empty());
+    verify_migration(
+        "wp222_fr1_anon_union",
+        "legacy",
+        "acme",
+        &[("t.cpp", pre)],
+        &[("t.cpp", &post)],
+        &["t.cpp"],
+    );
+}
+
+/// FR1 Own Variant 4: explicit class template specialization defining its own hidden friend
+/// template of the same name alongside two implicit instantiations of the primary template.
+#[test]
+fn wp222_fr1_own_explicit_spec_and_implicit_inst_friend_templates() {
+    let pre = "\
+namespace legacy {
+struct Tag {};
+template <class T> struct Q {
+  template <class U> friend int f(const Q &, U) { return 1; }
+};
+template <> struct Q<Tag> {
+  template <class U> friend int f(const Q &, U) { return 2; }
+};
+inline Q<int> a;
+inline Q<long> b;
+inline Q<Tag> c;
+}
+int run() { return f(legacy::a, 1) + f(legacy::b, 2L) + f(legacy::c, 3); }
+";
+    let post = pre.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+    let res = run_fold_case(
+        "wp222_fr1_expl_spec",
+        "legacy",
+        "acme",
+        &[("t.cpp", pre)],
+        &["t.cpp"],
+        Policy::empty(),
+    );
+    assert!(res.fold.stay_set.entries.is_empty());
+    let fs: Vec<_> =
+        res.all_ownership_entries().into_iter().filter(|e| e.name == "legacy::f").collect();
+    assert_eq!(fs.len(), 4, "pattern + Q<int> + Q<long> + Q<Tag> friend templates: {fs:?}");
+    for e in &fs {
+        assert_eq!(e.kind, KeyKind::FunctionTemplate, "{e:?}");
+    }
+    verify_migration(
+        "wp222_fr1_expl_spec",
+        "legacy",
+        "acme",
+        &[("t.cpp", pre)],
+        &[("t.cpp", &post)],
+        &["t.cpp"],
+    );
+}
+
+/// FR1 Own Variant 5: variadic class template with written deduction guide and hidden
+/// friend template instantiated across three distinct parameter packs.
+#[test]
+fn wp222_fr1_own_variadic_and_deduction_guide_friend_template() {
+    let pre = "\
+namespace legacy {
+struct S {};
+template <class... Ts> struct Pack {
+  Pack(Ts...) {}
+  template <class U> friend int score(const Pack &, U) { return static_cast<int>(sizeof...(Ts)); }
+};
+template <class... Ts> Pack(Ts...) -> Pack<Ts...>;
+inline Pack p1(1);
+inline Pack p2(1, 2L);
+inline Pack p3(S{}, S{});
+}
+int run() { return score(legacy::p1, 0) + score(legacy::p2, 0) + score(legacy::p3, 0); }
+";
+    let post = pre.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+    let res = run_fold_case(
+        "wp222_fr1_variadic",
+        "legacy",
+        "acme",
+        &[("t.cpp", pre)],
+        &["t.cpp"],
+        Policy::empty(),
+    );
+    assert!(res.fold.stay_set.entries.is_empty());
+    verify_migration(
+        "wp222_fr1_variadic",
+        "legacy",
+        "acme",
+        &[("t.cpp", pre)],
+        &[("t.cpp", &post)],
+        &["t.cpp"],
+    );
 }

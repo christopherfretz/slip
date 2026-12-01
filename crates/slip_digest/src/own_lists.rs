@@ -89,6 +89,8 @@ pub struct Made {
     pub column: u64,
     /// The entity as a person writes it.
     pub name: String,
+    /// The canonical entity declaration in this unit's AST (in-memory only; not on the wire).
+    pub entity: DeclId,
 }
 
 /// Which test put a dependency entity in `Output::fixed`.
@@ -120,6 +122,8 @@ pub struct Fixed {
     /// include chain of `file` when that declaration lies in a file that is
     /// not read-only by its own path (WP-150 stage 2, additive).
     pub through: Vec<u8>,
+    /// The canonical entity declaration in this unit's AST (in-memory only; not on the wire).
+    pub entity: DeclId,
 }
 
 /// The two lists of the walk `w`, its rule use `counting` (taken from it):
@@ -160,7 +164,16 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
                 let (file, line, column) = place(w, at);
                 let name = name(w, e, kind);
                 let post = post_key(w, e);
-                made.push(Made { key: id, rule: rule as u64, post, file, line, column, name });
+                made.push(Made {
+                    key: id,
+                    rule: rule as u64,
+                    post,
+                    file,
+                    line,
+                    column,
+                    name,
+                    entity: e,
+                });
             }
             continue;
         }
@@ -195,6 +208,7 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
                 column,
                 name: name.clone(),
                 through: through.clone(),
+                entity: e,
             });
         }
         if as_m {
@@ -206,6 +220,7 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
                 column,
                 name: name.clone(),
                 through: through.clone(),
+                entity: e,
             });
         }
         if unkeyable {
@@ -217,6 +232,7 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
                 column,
                 name,
                 through,
+                entity: e,
             });
         }
     }
