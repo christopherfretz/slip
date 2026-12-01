@@ -7291,3 +7291,62 @@ fn render_wp221_kiln_km1_renders() {
         }
     }
 }
+
+/// Review 220e probes (Q1 a using-declaration in a macro; Q3 `using enum`): each case
+/// runs the planner and, in `relocate_render_verify`, verify on the converged image.
+#[test]
+fn zz_review220e_probes() {
+    let dep = "#pragma once\nnamespace dep_ns { inline int g() { return 0; } enum class E { ea = 1, eb = 2 }; }\n";
+    let cases: [(&str, &str, &str, &str); 5] = [
+        (
+            "macro_using",
+            "#pragma once\n#include \"d.h\"\n#define USE_G using ::dep_ns::g;\nnamespace legacy {\nUSE_G\ninline int h() { return 1; }\n}\n",
+            "#include \"x.h\"\nint main() { return legacy::g() + $(legacy::h)() - 1; }\n",
+            "stay legacy::g\n",
+        ),
+        (
+            "macro_using_enum",
+            "#pragma once\n#include \"d.h\"\nnamespace legacy {\n#define DECLS struct K { int v; }; using enum ::dep_ns::E;\nDECLS\ninline int h() { return 1; }\n}\n",
+            "#include \"x.h\"\nint main() { return $(legacy::K){}.v + $(legacy::h)() - 1; }\n",
+            "stay legacy::K\n",
+        ),
+        (
+            "plain_using_enum_stay_K",
+            "#pragma once\n#include \"d.h\"\nnamespace legacy {\nusing enum ::dep_ns::E;\nstruct K { int v; };\ninline int h() { return 1; }\n}\n",
+            "#include \"x.h\"\nint main() { return $(legacy::K){}.v + $(legacy::h)() - 1; }\n",
+            "stay legacy::K\n",
+        ),
+        (
+            "plain_using_enum_none",
+            "#pragma once\n#include \"d.h\"\nnamespace legacy {\nusing enum ::dep_ns::E;\nstruct K { int v; };\ninline int h() { return 1; }\n}\n",
+            "#include \"x.h\"\nint main() { return $(legacy::K){}.v + $(legacy::h)() - 1; }\n",
+            "",
+        ),
+        (
+            "macro_using_two",
+            "#pragma once\n#include \"d.h\"\nnamespace legacy {\n#define DECLS struct K { int v; }; using ::dep_ns::g;\nDECLS\ninline int h() { return 1; }\n}\n",
+            "#include \"x.h\"\nint main() { return $(legacy::K){}.v + $(legacy::h)() - 1; }\n",
+            "stay legacy::K\n",
+        ),
+    ];
+    let mut fails = Vec::new();
+    for (tag, x, m, pol) in cases {
+        let name = format!("zz_review220e_{tag}");
+        let files = [("d.h", dep), ("x.h", x), ("m.cpp", m)];
+        let r = std::panic::catch_unwind(|| {
+            let d = run(&name, &files, &one("m.cpp"), pol);
+            let names = d.fx.names();
+            let kept = &d.out.stay_set.kept;
+            let kn: Vec<String> = names
+                .iter()
+                .filter(|(_, k)| kept.contains(k))
+                .map(|(n, _)| (*n).to_string())
+                .collect();
+            eprintln!("ZZ {name}: kept {} keys, named {kn:?}", kept.len());
+        });
+        if r.is_err() {
+            fails.push(name);
+        }
+    }
+    assert!(fails.is_empty(), "ZZ failed: {fails:?}");
+}

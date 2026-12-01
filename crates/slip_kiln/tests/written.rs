@@ -2252,3 +2252,44 @@ int u() { return a::f(1.5) + b::f(2.5); }
         assert_eq!(fa, [ast.first(da), ast.first(da)], "both uses");
     });
 }
+
+/// Review 220e Q4: ruling 6's property with differing parameter names, and with a
+/// block-scope declaration inside an `extern "C"` block (clang 19 `nm`: both `U f`); a
+/// block-scope declaration with no linkage specification is `b::f` (`_ZN1b1fEd`), apart.
+#[test]
+fn zz_review220e_c_linkage_chain_variants() {
+    let one = |name: &str, src: &str, first: &str, second: &str, same: bool| {
+        let src = src.to_owned();
+        let (first, second) = (first.to_owned(), second.to_owned());
+        with_unit(name, &src.clone(), move |u| {
+            let ast = u.ast();
+            let da = decl_at(u, at(&src, &first, "f").0);
+            let db = decl_at(u, at(&src, &second, "f").0);
+            assert_ne!(da, db, "two declarations");
+            let chain: Vec<DeclId> = ast.redecls_of(da).collect();
+            eprintln!("ZZ {first} / {second}: first equal {} chain {chain:?} db {db:?}", ast.first(da) == ast.first(db));
+            assert_eq!(ast.first(da) == ast.first(db), same, "{first} / {second}");
+        });
+    };
+    one(
+        "zz-cl-names",
+        "namespace a { extern \"C\" int f(double x); }\nnamespace b { extern \"C\" int f(double y); }\nint u() { return a::f(1.5) + b::f(2.5); }\n",
+        "namespace a { extern \"C\" int f",
+        "namespace b { extern \"C\" int f",
+        true,
+    );
+    one(
+        "zz-cl-block",
+        "namespace a { extern \"C\" int f(double); }\nextern \"C\" { namespace b { inline int g() { extern int f(double); return f(1.0); } } }\nint u() { return a::f(1.5) + b::g(); }\n",
+        "namespace a { extern \"C\" int f",
+        "{ extern int f",
+        true,
+    );
+    one(
+        "zz-cl-block-cxx",
+        "namespace a { extern \"C\" int f(double); }\nnamespace b { inline int g() { extern int f(double); return f(1.0); } }\nint u() { return a::f(1.5) + b::g(); }\n",
+        "namespace a { extern \"C\" int f",
+        "{ extern int f",
+        false,
+    );
+}
