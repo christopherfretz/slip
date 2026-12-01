@@ -2953,3 +2953,238 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
         Some(4)
     );
 }
+
+// ----- WP-220 fix round 2, step 8: a declared line verify does not observe ----------
+
+/// One probe of [`wp220_v_declared_lines_are_observed`]: the fixture `name`
+/// with pre-image `pre`, post-image `post` and the declared text `text`
+/// (rule first). `Err` is `slip declare`'s first error line; `Ok` the
+/// verify run's output and report.
+fn v_probe(
+    name: &str,
+    pre: &[(&str, &str)],
+    post: &[(&str, &str)],
+    text: &str,
+) -> Result<(Out, Value), String> {
+    let f = Fixture::new(name);
+    for (rel, t) in pre {
+        f.both(rel, t);
+    }
+    let mains: Vec<&str> = pre.iter().map(|(r, _)| *r).collect();
+    f.db(&mains);
+    let plan = f.parse();
+    for (rel, t) in post {
+        f.write(&format!("post/{rel}"), t);
+    }
+    f.write("t.txt", text);
+    let mut s = Vec::new();
+    let mut extra = image(&f, &mut s);
+    extra.extend(["--owned", "s"]);
+    let out = declare(&f, &plan, "t.txt", &extra);
+    if out.code() != Some(0) {
+        return Err(out
+            .stderr
+            .lines()
+            .find(|l| l.starts_with("slip: t.txt:"))
+            .unwrap_or("")
+            .to_owned());
+    }
+    Ok(verify_declared(&f, &plan))
+}
+
+/// `(name, held, via, unfit)` of each `agreement.kept` entry; the name is
+/// that of an entity that has the key through a rule (§9.4), else `-`.
+fn v_kept(report: &Value) -> Vec<(String, u64, u64, u64)> {
+    get(report, "agreement.kept")
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| {
+            let name = k.get("name").and_then(Value::as_str).unwrap_or("-").to_owned();
+            (name, u64_at(k, "held"), u64_at(k, "via"), u64_at(k, "unfit"))
+        })
+        .collect()
+}
+
+// WP-220 fix round 2, step 8 (design 220r §7): the implementer's variant
+// probes of the bug class "a declared line verify does not observe", each
+// through `slip declare` and `slip verify` on a real tree. Every list
+// (`kept`, `placed`, `created`, `removed`, `changed`, `existing`) with a
+// key no unit has, an entity of a kind `kept` cannot name, a key a rule
+// produces and a key in a second list; `placed` of a unit the pre-image
+// has; `kept` with no rule; `kept` of a TU-local unit two observers see.
+// A line either binds and is proved (`agreement.kept`), is a permission
+// that weakens nothing (`created`, `removed`, `changed`), or is refused.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one table of probes")]
+fn wp220_v_declared_lines_are_observed() {
+    const PRE: &str = "namespace legacy { int s() { return 1; } int m() { return 2; } \
+                       struct C { int f() { return 3; } }; }\n\
+                       int u() { return legacy::s() + legacy::m() + legacy::C{}.f(); }\n";
+    // `s` stays, `m` and `C` move: the right image.
+    const RIGHT: &str = "namespace legacy { int s() { return 1; } }\n\
+                         namespace acme { int m() { return 2; } struct C { int f() { return 3; } }; }\n\
+                         int u() { return legacy::s() + acme::m() + acme::C{}.f(); }\n";
+    // `s` moved too: wrong when `s` is kept.
+    const MOVED: &str = "namespace acme { int s() { return 1; } }\n\
+                         namespace acme { int m() { return 2; } struct C { int f() { return 3; } }; }\n\
+                         int u() { return acme::s() + acme::m() + acme::C{}.f(); }\n";
+    const R: &str = "relocate legacy => :: acme\n";
+    // Two observers, each with its own TU-local `legacy::s()` (one key).
+    const LA: &str = "namespace legacy { static int s() { return 1; } int m() { return 2; } }\n\
+                      int ua() { return legacy::s() + legacy::m(); }\n";
+    const LB: &str = "namespace legacy { static int s() { return 3; } int m(); }\n\
+                      int ub() { return legacy::s() + legacy::m(); }\n";
+    const PA: &str = "namespace legacy { static int s() { return 1; } }\n\
+                      namespace acme { int m() { return 2; } }\n\
+                      int ua() { return legacy::s() + acme::m(); }\n";
+    const PB: &str = "namespace legacy { static int s() { return 3; } }\nnamespace acme { int m(); }\n\
+                      int ub() { return legacy::s() + acme::m(); }\n";
+    let pre = [("a.cpp", PRE)];
+    let refused = |name: &str, text: &str, line: u32, kind: &str| {
+        let e = v_probe(name, &pre, &[("a.cpp", RIGHT)], text).map(|(o, _)| o).unwrap_err();
+        assert!(e.starts_with(&format!("slip: t.txt:{line}: {kind}: ")), "{name}: {e}");
+    };
+    // A key no unit has, in every list: `no unit` in the images the list
+    // resolves in.
+    for list in ["kept", "placed", "created", "removed", "changed", "existing"] {
+        refused(
+            &format!("v-nokey-{list}"),
+            &format!("{R}{list} @0123456789abcdef\n"),
+            2,
+            "no unit",
+        );
+    }
+    // A kind `kept` cannot name: refused for `kept`, `placed` and
+    // `existing`; a permission (`created`, `removed`, `changed`) may name
+    // any unit and weakens nothing: with `kept legacy::s()`, verified.
+    refused("v-unfit-kept", &format!("{R}kept legacy::C::f()\n"), 2, "refused");
+    refused("v-unfit-placed", &format!("{R}placed acme::C::f()\n"), 2, "refused");
+    refused("v-unfit-existing", &format!("{R}existing legacy::C::f()\n"), 2, "refused");
+    refused("v-ns-kept", &format!("{R}kept legacy\n"), 2, "refused");
+    refused("v-ns-placed", &format!("{R}placed acme\n"), 2, "refused");
+    for (list, name) in
+        [("created", "acme::C::f()"), ("removed", "legacy::C::f()"), ("changed", "legacy::C::f()")]
+    {
+        let (out, report) = v_probe(
+            &format!("v-unfit-{list}"),
+            &pre,
+            &[("a.cpp", RIGHT)],
+            &format!("{R}kept legacy::s()\n{list} {name}\n"),
+        )
+        .unwrap();
+        assert_verdict(&out, &report, "verified");
+        assert_eq!(v_kept(&report), [("-".to_owned(), 1, 0, 0)], "{list}: {out:?}");
+    }
+    // A key a rule produces: an entity rule on the kept entity (E2), either
+    // order.
+    refused(
+        "v-produced-kept",
+        "relocate [function] legacy::m() => :: acme\nkept legacy::m()\n",
+        2,
+        "refused",
+    );
+    refused(
+        "v-produced-kept-first",
+        "kept legacy::m()\nrelocate [function] legacy::m() => :: acme\n",
+        1,
+        "refused",
+    );
+    // The key a namespace rule produces (`acme`, absent from the pre-image):
+    // no unit for the lists that resolve in the pre-images; `created acme`
+    // binds the post-image's `acme` under the rule, which is `legacy`'s key:
+    // a permission no observer uses, a report line that weakens nothing
+    // (design 220r §1.3).
+    for list in ["kept", "removed", "changed", "existing"] {
+        refused(&format!("v-produced-{list}"), &format!("{R}{list} acme\n"), 2, "no unit");
+    }
+    let (out, report) = v_probe(
+        "v-produced-created",
+        &pre,
+        &[("a.cpp", RIGHT)],
+        &format!("{R}created acme\nkept legacy::s()\n"),
+    )
+    .unwrap();
+    assert_verdict(&out, &report, "verified");
+    assert!(
+        out.stdout
+            .lines()
+            .any(|l| l.starts_with("exemption created ") && l.ends_with(" observers 0")),
+        "{out:?}"
+    );
+    // A key in a second list: `kept` or `placed` with `removed` is refused,
+    // `kept` with `placed` is a duplicate; `kept` with `changed` or
+    // `created` is legal and proved.
+    refused(
+        "v-two-kept-removed",
+        &format!("{R}kept legacy::s()\nremoved legacy::s()\n"),
+        2,
+        "refused",
+    );
+    refused(
+        "v-two-removed-placed",
+        &format!("{R}removed legacy::s()\nplaced legacy::s()\n"),
+        3,
+        "refused",
+    );
+    refused(
+        "v-two-kept-placed",
+        &format!("{R}kept legacy::s()\nplaced legacy::s()\n"),
+        3,
+        "duplicate",
+    );
+    for list in ["changed", "created"] {
+        let (out, report) = v_probe(
+            &format!("v-two-kept-{list}"),
+            &pre,
+            &[("a.cpp", RIGHT)],
+            &format!("{R}kept legacy::s()\n{list} legacy::s()\n"),
+        )
+        .unwrap();
+        assert_verdict(&out, &report, "verified");
+        assert_eq!(v_kept(&report), [("-".to_owned(), 1, 0, 0)], "{list}: {out:?}");
+    }
+    // `kept` and `placed` with no rule: nothing could move the entity.
+    refused("v-norule-kept", "kept legacy::s()\n", 1, "refused");
+    refused("v-norule-placed", "placed legacy::s()\n", 1, "refused");
+    // `placed` of a unit the pre-image has: it is a kept key, proved held
+    // when it stays; when it moved, `placed` by its new name is `via` and
+    // the run is not verified, and by its old name binds nothing.
+    let (out, report) =
+        v_probe("v-placed-stayer", &pre, &[("a.cpp", RIGHT)], &format!("{R}placed legacy::s()\n"))
+            .unwrap();
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(v_kept(&report), [("-".to_owned(), 1, 0, 0)], "{out:?}");
+    for (name, text) in
+        [("v-moved-kept", "kept legacy::s()"), ("v-moved-placed", "placed acme::s()")]
+    {
+        let (out, report) =
+            v_probe(name, &pre, &[("a.cpp", MOVED)], &format!("{R}{text}\n")).unwrap();
+        assert_verdict(&out, &report, "not_verified");
+        assert_eq!(v_kept(&report), [("acme::s()".to_owned(), 0, 1, 0)], "{name}: {out:?}");
+        assert!(
+            out.stdout.contains(" acme::s()\n") && out.stdout.contains("\n  moved "),
+            "{out:?}"
+        );
+    }
+    let e = v_probe(
+        "v-moved-placed-old",
+        &pre,
+        &[("a.cpp", MOVED)],
+        &format!("{R}placed legacy::s()\n"),
+    )
+    .map(|(o, _)| o)
+    .unwrap_err();
+    assert!(e.starts_with("slip: t.txt:2: no unit: "), "{e}");
+    // `kept` of a TU-local unit two observers see (one key, two entities):
+    // held by both when both stay; with no line, stale in both.
+    let local = [("a.cpp", LA), ("b.cpp", LB)];
+    let post = [("a.cpp", PA), ("b.cpp", PB)];
+    let (out, report) =
+        v_probe("v-local-kept", &local, &post, &format!("{R}kept legacy::s()\n")).unwrap();
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(v_kept(&report), [("-".to_owned(), 2, 0, 0)], "{out:?}");
+    let (out, report) = v_probe("v-local-none", &local, &post, R).unwrap();
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(get(&report, "agreement.stale").as_array().unwrap().len(), 2, "{out:?}");
+}
