@@ -4,10 +4,11 @@
 use std::collections::BTreeMap;
 
 use slip_model::container::{TRAILER_LEN, Writer};
+use slip_model::designator::{Designator, DesignatorHow, Index as DesignatorIndex, ScopeSeg};
 use slip_model::formats::{content_id, dump, undump};
 use slip_model::hash::content_digest;
 use slip_model::json;
-use slip_model::keys::KeyKind;
+use slip_model::keys::{KeyKind, Name};
 use slip_model::migrate::{
     BASIS_PART_FORMAT, BarrierKind, BasisFilePartRef, BasisLookup, BasisPartLoader, BasisRoot,
     BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DeclaredOnlyMember,
@@ -24,6 +25,7 @@ use slip_model::migrate::{
     consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
     local_unit_key, normalise_signature, policy_name,
 };
+use slip_model::unit_ref::{self, Resolution};
 use slip_model::wire::{Encoder, ErrorKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
 
@@ -197,6 +199,13 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 dependency: false,
                 is_unit: true,
                 unit: None,
+                designator: Some(Designator {
+                    scope: vec![ScopeSeg::named(b"legacy".to_vec(), false)],
+                    name: Name::Identifier(b"A".to_vec()),
+                    spelling: b"A".to_vec(),
+                    how: DesignatorHow::Declared,
+                }),
+                designator_known: true,
                 name: "legacy::A".to_owned(),
                 namespace_path: vec![b"legacy".to_vec()],
             },
@@ -206,6 +215,13 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 dependency: true,
                 is_unit: true,
                 unit: None,
+                designator: Some(Designator {
+                    scope: vec![ScopeSeg::named(b"legacy".to_vec(), false)],
+                    name: Name::Identifier(b"f".to_vec()),
+                    spelling: b"f".to_vec(),
+                    how: DesignatorHow::Declared,
+                }),
+                designator_known: true,
                 name: "legacy::f()".to_owned(),
                 namespace_path: vec![b"legacy".to_vec()],
             },
@@ -216,6 +232,8 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 dependency: false,
                 is_unit: false,
                 unit: Some(d(1)),
+                designator: None,
+                designator_known: true,
                 name: "legacy::au".to_owned(),
                 namespace_path: vec![b"legacy".to_vec()],
             },
@@ -226,6 +244,13 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             dependency: false,
             is_unit: true,
             unit: None,
+            designator: Some(Designator {
+                scope: vec![ScopeSeg::named(b"legacy".to_vec(), false)],
+                name: Name::Identifier(b"local_helper".to_vec()),
+                spelling: b"local_helper".to_vec(),
+                how: DesignatorHow::Declared,
+            }),
+            designator_known: true,
             name: "legacy::local_helper()".to_owned(),
             namespace_path: vec![b"legacy".to_vec()],
         }],
@@ -387,7 +412,8 @@ fn fact_blob_and_payload_reader_guards() {
         assert_eq!(f.to_bytes(), e.as_bytes(), "flags byte {byte} round-trips");
     }
     // Bit 2 (WP-175 FR9, SF-I2): a unit digest follows the byte; only with bit 1 (an
-    // entity that is no unit of its own); bits 3..7 are malformed.
+    // entity that is no unit of its own); bits 3 & 4 are `has_designator` / `no_designator`
+    // (224r §1.1, mutually exclusive); bits 5..7 are malformed.
     for byte in [6u8, 7] {
         let mut e = Encoder::new();
         e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(byte).digest(&d(9));
@@ -395,9 +421,10 @@ fn fact_blob_and_payload_reader_guards() {
         let f = OwnershipFact::from_bytes(e.as_bytes()).unwrap();
         assert_eq!((f.entities[0].is_unit, f.entities[0].unit), (false, Some(d(9))), "{byte}");
         assert_eq!(f.entities[0].dependency, byte == 7);
+        assert!(!f.entities[0].designator_known, "neither bit 3 nor bit 4 => old blob");
         assert_eq!(f.to_bytes(), e.as_bytes(), "flags byte {byte} round-trips");
     }
-    for byte in [5u8, 8, 14] {
+    for byte in [5u8, 24, 30, 32] {
         let mut e = Encoder::new();
         e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(byte).digest(&d(9));
         e.str("a").count(0).count(0);
@@ -414,6 +441,8 @@ fn fact_blob_and_payload_reader_guards() {
             dependency: false,
             is_unit: true,
             unit: Some(d(2)),
+            designator: None,
+            designator_known: true,
             name: "a".to_owned(),
             namespace_path: Vec::new(),
         }],
@@ -1411,6 +1440,405 @@ fn lookup_holds_class_is_not_in_dedup_key() {
         enc.uv(cls.code()).uv(1).u8(0).count(1).uv(1).digest(&k).uv(1).count(1).uv(2);
     }
     assert_eq!(LookupHoldsFact::from_bytes(enc.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+}
+
+#[test]
+fn policy_key_target_round_trip_and_guards() {
+    let k1 = d(0xab);
+    let k2 = d(0xcd);
+    let h1 = k1.to_string();
+    let h2 = k2.to_string();
+
+    let text = format!(
+        "# key-disambiguated policy\n\
+         stay @{h2}\n\
+         stay legacy::KeepMe\n\
+         stay legacy::TS<int *>\n\
+         stay legacy::operator*\n\
+         moves @{h1}  # inline comment\n\
+         adl-hook swap\n"
+    );
+    let p = Policy::parse(&text).unwrap();
+    p.validate().unwrap();
+    assert_eq!(p.entries[0].target_key_prefix(), Some(h2.as_str()));
+    assert!(
+        p.entries
+            .iter()
+            .any(|e| e.kind == PolicyKind::Moves && e.target_key_prefix() == Some(h1.as_str()))
+    );
+    assert!(
+        p.entries.iter().any(|e| e.kind == PolicyKind::Stay && e.target == "legacy::TS<int *>")
+    );
+    assert!(
+        p.entries.iter().any(|e| e.kind == PolicyKind::Stay && e.target == "legacy::operator*")
+    );
+
+    // Display -> Policy::parse round-trips identically.
+    let rendered = p.to_string();
+    assert_eq!(Policy::parse(&rendered).unwrap(), p);
+
+    // Binary and JSON round-trip through BasisRoot.
+    let stay = StaySetPart { entries: Vec::new(), kept: Vec::new(), local_kept: Vec::new() };
+    let res = ResidentsPart { existing: Vec::new(), existing_local: Vec::new() };
+    let pins = PinsPart { pins: Vec::new() };
+    let root = BasisRoot {
+        rule: rule(),
+        policy: p.clone(),
+        observers: vec![d(1)],
+        stay_set: stay.content_id(),
+        residents: res.content_id(),
+        pins: pins.content_id(),
+        files: Vec::new(),
+        extensions: Vec::new(),
+    };
+    let wire = root.to_bytes();
+    assert_eq!(BasisRoot::from_bytes(&wire).unwrap(), root);
+    let json = root.to_json();
+    assert_eq!(BasisRoot::from_json(&json).unwrap(), root);
+
+    // Malformed `@<key>` targets and disallowed directives are rejected by `Policy::parse`.
+    for bad in [
+        "stay @\n".to_owned(),
+        "moves @\n".to_owned(),
+        "stay @deadbeef\n".to_owned(),
+        format!("stay @{}\n", &h1[..15]),
+        format!("stay @{h1}0\n"),
+        format!("stay @{}\n", h1.to_uppercase()),
+        format!("stay @{h1} extra\n"),
+        format!("stay @ {h1}\n"),
+        format!("stay ::@{h1}\n"),
+        format!("moves ::@{h1}\n"),
+        format!("adl-hook @{h1}\n"),
+        format!("stay @{h1}\nstay @{h1}\n"),
+    ] {
+        assert!(Policy::parse(&bad).is_err(), "expected parse error for `{bad}`");
+    }
+
+    // Valid operator/pointer forms remain accepted.
+    for good in [
+        "stay legacy::operator*(legacy::A, legacy::A)\n",
+        "stay legacy::operator->*\n",
+        "stay legacy::S::operator int*()\n",
+    ] {
+        let parsed =
+            Policy::parse(good).unwrap_or_else(|e| panic!("unexpected error on `{good}`: {e}"));
+        parsed.validate().unwrap();
+        assert_eq!(Policy::parse(&parsed.to_string()).unwrap(), parsed);
+    }
+
+    // `Policy::validate` and `BasisRoot` wire/JSON readers reject invalid `@<key>` entries.
+    for bad_entry in [
+        PolicyEntry { kind: PolicyKind::AdlHook, target: format!("@{h1}") },
+        PolicyEntry { kind: PolicyKind::Stay, target: "@not-hex".to_owned() },
+        PolicyEntry { kind: PolicyKind::Stay, target: format!("@{}", &h1[..15]) },
+        PolicyEntry { kind: PolicyKind::Moves, target: format!("@{}", h1.to_uppercase()) },
+        PolicyEntry { kind: PolicyKind::Stay, target: "@".to_owned() },
+    ] {
+        let bad_policy = Policy { entries: vec![bad_entry] };
+        assert!(bad_policy.validate().is_err(), "expected validate error for {bad_policy:?}");
+        let mut bad_root = root.clone();
+        bad_root.policy = bad_policy;
+        let bad_json = bad_root.to_json();
+        assert!(BasisRoot::from_json(&bad_json).is_err(), "JSON reader must reject invalid @key");
+    }
+}
+
+#[test]
+fn policy_key_prefix_16_to_64() {
+    let k1 = d(0xab);
+    let h1 = k1.to_string();
+
+    // 15 hex digits is refused by parse, validate, and `unit_ref::is_valid_hex_prefix` (kills U3).
+    assert!(!unit_ref::is_valid_hex_prefix(&h1[..15]));
+    assert!(Policy::parse(&format!("stay @{}\n", &h1[..15])).is_err());
+    assert!(
+        Policy {
+            entries: vec![PolicyEntry {
+                kind: PolicyKind::Stay,
+                target: format!("@{}", &h1[..15])
+            }],
+        }
+        .validate()
+        .is_err()
+    );
+
+    // 16..=64 lower-case hex digits are accepted and round-trip verbatim.
+    for len in [16usize, 17, 24, 32, 63, 64] {
+        let prefix = &h1[..len];
+        assert!(unit_ref::is_valid_hex_prefix(prefix), "len {len}");
+        let p = Policy::parse(&format!("stay @{prefix}\nmoves @{prefix}\n")).unwrap();
+        p.validate().unwrap();
+        assert_eq!(p.entries[0].target_key_prefix(), Some(prefix));
+        assert_eq!(p.entries[1].target_key_prefix(), Some(prefix));
+        assert_eq!(Policy::parse(&p.to_string()).unwrap(), p);
+    }
+
+    // 65 digits, uppercase, and non-hex are refused.
+    assert!(!unit_ref::is_valid_hex_prefix(&format!("{h1}0")));
+    assert!(!unit_ref::is_valid_hex_prefix(&h1[..16].to_uppercase()));
+    assert!(!unit_ref::is_valid_hex_prefix("0123456789abcdefg"));
+
+    // `unit_ref::resolve` and `short_labels`: unique, missing, ambiguous, and 16-digit collision.
+    let mut a_bytes = [0x11u8; 32];
+    let mut b_bytes = [0x11u8; 32];
+    a_bytes[8] = 0xaa;
+    b_bytes[8] = 0xbb;
+    let a = Digest(a_bytes);
+    let b = Digest(b_bytes);
+    let c = d(0x22);
+    let ids = [a, b, c];
+
+    let a_hex = a.to_string();
+    let b_hex = b.to_string();
+    let c_hex = c.to_string();
+
+    assert_eq!(unit_ref::resolve(&c_hex[..16], &ids), Resolution::One(c));
+    assert_eq!(unit_ref::resolve(&a_hex[..18], &ids), Resolution::One(a));
+    assert_eq!(unit_ref::resolve(&b_hex[..18], &ids), Resolution::One(b));
+    assert_eq!(unit_ref::resolve(&a_hex[..16], &ids), Resolution::Many(vec![a, b]));
+    assert_eq!(unit_ref::resolve("ffffffffffffffff", &ids), Resolution::None);
+    assert_eq!(unit_ref::resolve(&c_hex[..15], &ids), Resolution::None);
+
+    // `short_labels`: colliding first 16 digits print full 64; unique prints 16.
+    let labels = unit_ref::short_labels(&ids);
+    assert_eq!(labels.get(&a), Some(&a_hex));
+    assert_eq!(labels.get(&b), Some(&b_hex));
+    assert_eq!(labels.get(&c), Some(&c_hex[..16].to_owned()));
+}
+
+#[test]
+fn policy_target_with_hash_refused_by_validate() {
+    let stay = StaySetPart { entries: Vec::new(), kept: Vec::new(), local_kept: Vec::new() };
+    let res = ResidentsPart { existing: Vec::new(), existing_local: Vec::new() };
+    let pins = PinsPart { pins: Vec::new() };
+    let base_root = BasisRoot {
+        rule: rule(),
+        policy: Policy::empty(),
+        observers: vec![d(1)],
+        stay_set: stay.content_id(),
+        residents: res.content_id(),
+        pins: pins.content_id(),
+        files: Vec::new(),
+        extensions: Vec::new(),
+    };
+
+    for bad_target in [
+        "legacy::f # comment",
+        "legacy::f#x",
+        "legacy::f\nstay legacy::g",
+        "legacy::f\rlegacy::g",
+        "legacy::f\0g",
+    ] {
+        let p = Policy {
+            entries: vec![PolicyEntry { kind: PolicyKind::Stay, target: bad_target.to_owned() }],
+        };
+        assert!(p.validate().is_err(), "validate must refuse `{bad_target:?}`");
+        let mut r = base_root.clone();
+        r.policy = p;
+        let json = r.to_json();
+        assert!(BasisRoot::from_json(&json).is_err(), "JSON reader must refuse `{bad_target:?}`");
+    }
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers wire bits 3/4, old blobs, validation guards, renderings, and Index"
+)]
+fn ownership_entry_designator_wire_round_trip_and_guards() {
+    let d_declared = Designator {
+        scope: vec![
+            ScopeSeg::named(b"legacy".to_vec(), false),
+            ScopeSeg::named(b"v1".to_vec(), true),
+        ],
+        name: Name::Identifier(b"In".to_vec()),
+        spelling: b"In".to_vec(),
+        how: DesignatorHow::Declared,
+    };
+    let d_block = Designator {
+        scope: vec![ScopeSeg::named(b"legacy".to_vec(), false)],
+        name: Name::Operator(22),
+        spelling: b"operator<<".to_vec(),
+        how: DesignatorHow::BlockFirst,
+    };
+    let d_friend = Designator {
+        scope: vec![ScopeSeg::named(b"legacy".to_vec(), false), ScopeSeg::unnamed(false)],
+        name: Name::LiteralOperator(b"_x".to_vec()),
+        spelling: b"operator\"\"_x".to_vec(),
+        how: DesignatorHow::FriendFirst,
+    };
+
+    // Round-trip `has_designator` (bit 3) and `no_designator` (bit 4) through `OwnershipFact`.
+    let fact = OwnershipFact {
+        entities: vec![
+            OwnershipEntry {
+                key: d(1),
+                kind: KeyKind::Class,
+                dependency: false,
+                is_unit: true,
+                unit: None,
+                designator: Some(d_declared.clone()),
+                designator_known: true,
+                name: "legacy::v1::In".to_owned(),
+                namespace_path: vec![b"legacy".to_vec(), b"v1".to_vec()],
+            },
+            OwnershipEntry {
+                key: d(2),
+                kind: KeyKind::Function,
+                dependency: true,
+                is_unit: true,
+                unit: None,
+                designator: Some(d_block.clone()),
+                designator_known: true,
+                name: "operator<<".to_owned(),
+                namespace_path: vec![b"legacy".to_vec()],
+            },
+            OwnershipEntry {
+                key: d(3),
+                kind: KeyKind::Function,
+                dependency: false,
+                is_unit: false,
+                unit: Some(d(1)),
+                designator: None,
+                designator_known: true,
+                name: "legacy::In::operator int()".to_owned(),
+                namespace_path: vec![b"legacy".to_vec()],
+            },
+        ],
+        local: vec![OwnershipEntry {
+            key: d(4),
+            kind: KeyKind::Function,
+            dependency: false,
+            is_unit: true,
+            unit: None,
+            designator: Some(d_friend.clone()),
+            designator_known: true,
+            name: "legacy::(anonymous namespace)::operator\"\"_x".to_owned(),
+            namespace_path: vec![b"legacy".to_vec(), b"(anonymous namespace)".to_vec()],
+        }],
+    };
+    fact.validate().unwrap();
+    let bytes = fact.to_bytes();
+    assert_eq!(OwnershipFact::from_bytes(&bytes).unwrap(), fact);
+
+    // Old blob (neither bit 3 nor bit 4) decodes as `designator: None, designator_known: false`.
+    let mut old_enc = Encoder::new();
+    old_enc
+        .count(1)
+        .digest(&d(1))
+        .uv(KeyKind::Class.code())
+        .u8(0)
+        .str("legacy::Old")
+        .count(1)
+        .bytes(b"legacy")
+        .count(0);
+    let old_fact = OwnershipFact::from_bytes(old_enc.as_bytes()).unwrap();
+    assert_eq!(old_fact.entities[0].designator, None);
+    assert!(!old_fact.entities[0].designator_known);
+
+    // In-memory validation rejects `designator: Some(_)` with `designator_known: false`.
+    let bad_known = OwnershipFact {
+        entities: vec![OwnershipEntry {
+            key: d(1),
+            kind: KeyKind::Class,
+            dependency: false,
+            is_unit: true,
+            unit: None,
+            designator: Some(d_declared.clone()),
+            designator_known: false,
+            name: "legacy::In".to_owned(),
+            namespace_path: vec![b"legacy".to_vec()],
+        }],
+        local: Vec::new(),
+    };
+    assert!(bad_known.validate().is_err());
+
+    // Invalid Designators rejected by `validate()`.
+    for bad in [
+        // Disallowed `Name` variant (`Constructor`).
+        Designator {
+            scope: vec![],
+            name: Name::Constructor,
+            spelling: b"S".to_vec(),
+            how: DesignatorHow::Declared,
+        },
+        // Empty spelling.
+        Designator {
+            scope: vec![],
+            name: Name::Identifier(b"f".to_vec()),
+            spelling: Vec::new(),
+            how: DesignatorHow::Declared,
+        },
+        // Spelling with line break / NUL.
+        Designator {
+            scope: vec![],
+            name: Name::Identifier(b"f".to_vec()),
+            spelling: b"f\ng".to_vec(),
+            how: DesignatorHow::Declared,
+        },
+        // Unnamed segment with non-empty name.
+        Designator {
+            scope: vec![ScopeSeg { inline: false, unnamed: true, name: b"x".to_vec() }],
+            name: Name::Identifier(b"f".to_vec()),
+            spelling: b"f".to_vec(),
+            how: DesignatorHow::Declared,
+        },
+        // Named segment with empty name.
+        Designator {
+            scope: vec![ScopeSeg { inline: false, unnamed: false, name: Vec::new() }],
+            name: Name::Identifier(b"f".to_vec()),
+            spelling: b"f".to_vec(),
+            how: DesignatorHow::Declared,
+        },
+    ] {
+        assert!(bad.validate().is_err(), "expected invalid designator: {bad:?}");
+    }
+
+    // Renderings: inline elision, unnamed never elided, non-inline never elided, > 6 inline cap.
+    let mut r_decl = d_declared.renderings();
+    r_decl.sort();
+    assert_eq!(r_decl, vec![b"legacy::In".to_vec(), b"legacy::v1::In".to_vec()]);
+    assert_eq!(d_declared.full_rendering(), b"legacy::v1::In");
+
+    // Unnamed inline segment MUST NOT be elided (kills D4).
+    let d_inline_anon = Designator {
+        scope: vec![ScopeSeg::named(b"legacy".to_vec(), false), ScopeSeg::unnamed(true)],
+        name: Name::Identifier(b"f".to_vec()),
+        spelling: b"f".to_vec(),
+        how: DesignatorHow::Declared,
+    };
+    assert_eq!(d_inline_anon.renderings(), vec![b"legacy::(anonymous namespace)::f".to_vec()]);
+
+    // Non-inline segment MUST NOT be elided (kills D4).
+    let d_non_inline = Designator {
+        scope: vec![
+            ScopeSeg::named(b"legacy".to_vec(), false),
+            ScopeSeg::named(b"sub".to_vec(), false),
+        ],
+        name: Name::Identifier(b"Z".to_vec()),
+        spelling: b"Z".to_vec(),
+        how: DesignatorHow::Declared,
+    };
+    assert_eq!(d_non_inline.renderings(), vec![b"legacy::sub::Z".to_vec()]);
+
+    // > 6 inline segments: only full and fully elided renderings.
+    let d_seven_inline = Designator {
+        scope: (0..7).map(|i| ScopeSeg::named(format!("v{i}").into_bytes(), true)).collect(),
+        name: Name::Identifier(b"X".to_vec()),
+        spelling: b"X".to_vec(),
+        how: DesignatorHow::Declared,
+    };
+    assert_eq!(
+        d_seven_inline.renderings(),
+        vec![b"X".to_vec(), b"v0::v1::v2::v3::v4::v5::v6::X".to_vec()]
+    );
+
+    // `designator::Index`: exact byte equality only — never prefix-matches (kills D2).
+    let mut idx = DesignatorIndex::new();
+    idx.insert(d(1), &d_block); // `legacy::operator<<`
+    assert_eq!(idx.lookup(b"legacy::operator<<"), &[d(1)]);
+    assert_eq!(idx.lookup(b"legacy::operator<"), &[]);
+    assert_eq!(idx.lookup(b"legacy::operator<<<"), &[]);
 }
 
 #[test]
