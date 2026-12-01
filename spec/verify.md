@@ -426,9 +426,10 @@ is a **dependency entity** if
   unfaithful pop lies inside) is *unfaithful*: the dependency's build
   may have matched another push, so a read of the name's binding is a
   hit, `cleared_by_owned` is set, and `p` is `N`'s latest unfaithful
-  pop. Pairs nest, so an unfaithful pop inside `(q,p)` is exactly a pair
-  the dependency's build may lack or match differently, which re-matches
-  every pop that encloses it (`wp180_rule2_ro_pop_after_owned_stack_shift_refused`:
+  pop. An unfaithful pop inside `(q,p)` is a pair the dependency's build
+  may lack or match differently. The rule judges only stack events this
+  build ran; see limit (vi)
+  (`wp180_rule2_ro_pop_after_owned_stack_shift_refused`:
   an owned or owned-chosen push or pop inside a read-only push…pop;
   `wp180r_rule2_influenced_pair_and_mixed_bracket_refused`: an
   influenced pair, and a non-owned directive inside an owned bracket,
@@ -443,10 +444,10 @@ is a **dependency entity** if
   `#include` of a read-only header is not (`skipped-v08`, `skipped-v13`;
   limit (iv)); (f) when a condition expands the builtin `__COUNTER__`
   (Kiln's builtin definition, never a spelling), the walk orders every
-  expansion of it, and a condition's expansion of it is a hit exactly
-  when an earlier one was owned, influenced, or produced by an owned or
+  expansion of it, and a condition's expansion of it is a hit when an
+  earlier one was owned, influenced, or produced by an owned or
   influenced definition (in its chain of expansions)
-  (`wp180r_rule2_counter_after_owned_expansion_refused`). A taken group
+  (`wp180r_rule2_counter_after_owned_expansion_refused`); see limit (vi). A taken group
   that reads an owned macro and makes no directive influences nothing (`skipped-v08`). When the walk cannot place
   a directive in order (an instance it cannot reach; a `push_macro`,
   `pop_macro` or `#undef` in no known context; a `#define`, `#undef`,
@@ -497,8 +498,9 @@ is a **dependency entity** if
   before any entry so the file body was never parsed), the walk does
   not parse the file a second time; only the declarations present in
   the translation unit's AST are read; (ii) **residual WP-3728 limits**:
-  a two-step read-only pattern where a skipped group defines a macro (with
-  no `#include`) that controls a later skipped `#include` in a read-only
+  a two-step read-only pattern where a skipped group holds a `#define`,
+  `#undef`, `push_macro`, `pop_macro` or `#line` (with no `#include`;
+  `i10`) that controls a later skipped `#include` in a read-only
   file, and a C++20 `import "own.h";` inside a skipped conditional group
   (not a `#` directive, so WP-3728 does not record it), are not caught by
   `has_skipped_inc`; (iii) **command-line macros and predefines (option (c): counted
@@ -539,9 +541,9 @@ is a **dependency entity** if
   ([KR15](../docs/requests/KR15-skipped-inclusions.md)). Compiler predefines and command-line flags other than
   `-D` (and definition-ending `-U`) are excluded by definition.
   *The count's contract* (design 180r §4; `N-F1`, `WA-g2`, `MF-g1`,
-  `SF-h1`): the count is informational, per observer, and exact outside
-  these named classes; a zero count never proves independence from
-  flags, and a group refused by rule (2) is never counted.
+  `SF-h1`; design 180r2): the count is informational and per observer;
+  it is a lower bound, and the classes below are the known ways it is
+  off; a zero count never proves independence from flags, and a group refused by rule (2) is never counted.
   **Over-counts** (the count may exceed the truth): (U1) short-circuited
   operands (`#if 0 && CMD_X`, `f10`), because macro expansion precedes
   evaluation; (U2) a command-line-dependent `push_macro`/`pop_macro` or
@@ -563,10 +565,13 @@ is a **dependency entity** if
   `WA-g2`), because the stream records no reads for inclusion operands
   at this pin (Kiln WP-3828 records them; `#if !__has_include(CFG)` is a
   conditional read and is counted); (L3) `#line` (`#line 100` under
-  `#ifdef A`, `#line LN`; `h09`, `h09b`), until Kiln WP-3893; (L4)
+  `#ifdef A`, `#line LN`; `h09`, `h09b`), until Kiln WP-3893, also a rule (2) limit, (vi); (L4)
   macros the dependency's build defines and this observer's command line
   does not mention at all; (L5) predefines and flags other than `-D` and
-  definition-ending `-U`, by definition. Until Kiln WP-3894, a
+  definition-ending `-U`, by definition; (L6) a `-D` macro whose
+  replacement in the dependency's build would run a stack event or
+  `__COUNTER__`, or name another macro in a pragma operand (`k1`–`k4`).
+  Until Kiln WP-3894, a
   `push_macro`/`pop_macro` run by `_Pragma` or with a macro-expanded
   operand in a read-only context is refused by rule (2) (interims (A),
   (B)) rather than counted, though its name or existence was chosen by a
@@ -600,7 +605,17 @@ is a **dependency entity** if
   header-unit import without a built module file (its row is
   `Entered`, `is_header_import`) produces no `IncContext::Imported`
   conditional, so that path of the checks is
-  tested only synthetically. The dependency was compiled against what it
+  tested only synthetically; (vi) **events only the dependency's build
+  runs** (known wrong answers until P1b, design 180r2): rule (2) judges
+  only the stack events and `__COUNTER__` expansions this build ran, so
+  it accepts a read-only macro an owned file redefines, or an owned
+  macro, expanded in read-only text, that runs a stack event or
+  `__COUNTER__` there (`i01`, `i01b`, `i02`, `i03`, `i04`); a
+  `push_macro` or `pop_macro` whose operand an owned macro chose and that
+  names a macro the walk does not track here (`i14`, `i14b`, `i14c`);
+  `__COUNTER__` read through a binding an unfaithful pop restored
+  (`i06`); `#line` (`i07`, `i07b`); and a guard skip after an unfaithful
+  pop (`i08b`). The dependency was compiled against what it
   includes, so its binary bakes in the types, typedefs, exception types
   and RTTI of an owned header it includes: moving them breaks it
   (`tests/rules/owned/dependency-built-against-owned-*`,
@@ -4142,8 +4157,9 @@ groups containing a skipped inclusion directive (`has_skipped_inc`;
 non-read-only files on a read-only chain remain checked on all skipped
 groups, and `-fkiln-pp-record=full` / `PpRecordScope::Full` is required
 per Kiln WP-3729, failing closed on `Structure` scope). *Named limits*:
-(a) *residual WP-3728 limits*: a two-step skipped `#define` (no `#include`)
-controlling a later skipped `#include` in a read-only file, and a C++20
+(a) *residual WP-3728 limits*: a two-step skipped group holding a
+`#define`, `#undef`, `push_macro`, `pop_macro` or `#line` (no `#include`;
+`i10`) controlling a later skipped `#include` in a read-only file, and a C++20
 `import "own.h";` inside a skipped group (not a `#` directive), are not
 caught by `has_skipped_inc` (the former classic non-MI `#ifndef ... #else ... #endif`
 `q14` over-refusal is now determinate); (b) *command-line macros and predefines (option (c): counted and noted,
@@ -4160,14 +4176,18 @@ command-line macro hit (`SF-F1`, `f01`, `f01b`; through a clean
 `g06a`, `g06c`, `h01`–`h03b`, and through `__COUNTER__` `h08`; excluding
 compiler predefines, flags other than `-D`/definition-ending `-U`, plain
 `-U` of an undefined name, and groups refused by rule (2), never counted;
-under §2.1 limit (iii)'s contract: the count is informational, per
-observer, and exact outside the named over-counts U1–U5 (short-circuited
+under §2.1 limit (iii)'s contract: the count is informational and per
+observer; it is a lower bound, and the classes below are the known ways
+it is off: the named over-counts U1–U5 (short-circuited
 operands `f10`, a nil-effect command-line-dependent stack shift `h07`,
 a same-either-way `__COUNTER__`/`__LINE__` read, the per-macro
 breakdown crediting each macro of a site's union with the site's whole
-count) and under-counts L1–L5 (directives in a skipped group `MF-g1`,
-`h04`; macro-named `#include` `WA-g2`, `g10`; `#line` `h09`, `h09b`;
-macros the observer never mentions; predefines and other flags), a zero
+count) and under-counts L1–L6 (directives in a skipped group `MF-g1`,
+`h04`; macro-named `#include` `WA-g2`, `g10`; `#line` `h09`, `h09b`,
+also a rule (2) limit, (g) below; macros the observer never mentions;
+predefines and other flags; a `-D` macro whose replacement in the
+dependency's build would run a stack event or `__COUNTER__`, or name
+another macro in a pragma operand, `k1`–`k4`), a zero
 count never proves independence from flags, and a `_Pragma` or
 macro-expanded `push_macro`/`pop_macro` in a read-only context is
 refused, not counted, until Kiln WP-3894 (`h05`–`h05f`, `r07`);
@@ -4207,7 +4227,20 @@ its `#pragma once` form in one header, `skipped-d04c-once-infl-first`)
 is refused, although the dependency's own build makes the same
 definition: the observer's translation unit does not re-enter the
 header, so what that second inclusion would define is not shown, and
-the walk keeps the first inclusion influenced throughout.
+the walk keeps the first inclusion influenced throughout;
+(g) *events only the dependency's build runs* (§2.1 limit (vi); known
+wrong answers until P1b, design 180r2): rule (2)(d′) and (f) judge only
+the stack events and `__COUNTER__` expansions this build ran (an
+unfaithful pop inside `(q,p)` is a pair the dependency's build may lack
+or match differently; a condition's `__COUNTER__` read is a hit *when*,
+not *exactly when*, an earlier expansion was owned or influenced), so a
+read-only macro an owned file redefines, or an owned macro, expanded in
+read-only text, that runs a stack event or `__COUNTER__` there (`i01`,
+`i01b`, `i02`, `i03`, `i04`), a stack event whose operand an owned
+macro chose naming an untracked macro (`i14`, `i14b`, `i14c`),
+`__COUNTER__` through a binding an unfaithful pop restored (`i06`),
+`#line` (`i07`, `i07b`) and a guard skip after an unfaithful pop
+(`i08b`) are accepted.
 
 **A stated limit: TU-local entities of one name** (WP-111 review F3).
 Two translation units may each have their own entity of one name and

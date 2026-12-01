@@ -38,7 +38,7 @@
 //!   is set, and the pop is the name's latest unfaithful pop. A
 //!   `pop_macro` with nothing pushed, not owned, after an unfaithful pop
 //!   of the name is unfaithful too.
-//! - A `__COUNTER__` read by a condition is a hit iff an earlier
+//! - A `__COUNTER__` read by a condition is a hit when an earlier
 //!   `__COUNTER__` expansion was owned or influenced (one produced by an
 //!   owned or influenced definition included), and takes the command-line
 //!   provenance of every earlier one (design 180r §1).
