@@ -493,11 +493,26 @@ pub fn judge_closure(lock: &str) -> BTreeMap<String, String> {
     out
 }
 
+/// The git every git call of the gate (and of the lints) runs: `git` on
+/// this process's `PATH`, resolved to an absolute path once (fix round 4,
+/// N-C1's class). A build script that puts a `git` into a directory
+/// earlier on `PATH` (`$CARGO_HOME/bin` comes before `/usr/bin` on the
+/// runners) would otherwise answer the gate's own `git status`; the pins
+/// check that `git` still resolves to this file, unchanged.
+pub fn git_program() -> &'static OsStr {
+    static GIT: std::sync::OnceLock<OsString> = std::sync::OnceLock::new();
+    GIT.get_or_init(|| {
+        let path = std::env::var_os("PATH");
+        test_runner::resolve_executable(OsStr::new("git"), Path::new("/"), path.as_deref())
+            .unwrap_or_else(|| "git".into())
+    })
+}
+
 /// `git merge-base --is-ancestor <ancestor> <of>`: exit 0 is yes, 1 is no,
 /// anything else an error.
 fn is_ancestor(root: &Path, ancestor: &str, of: &str) -> Result<bool, String> {
     let args = ["merge-base", "--is-ancestor", ancestor, of];
-    let out = Command::new("git")
+    let out = Command::new(git_program())
         .args(args)
         .current_dir(root)
         .stdin(Stdio::null())
@@ -560,7 +575,7 @@ fn dirty_gate_files(root: &Path, head_sha: &str) -> Result<Vec<String>, String> 
 }
 
 fn git_stdout(root: &Path, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(git_program());
     cmd.args(args).current_dir(root);
     let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
     let mut child = Child::spawn(&cmd, io, &Limits::default())

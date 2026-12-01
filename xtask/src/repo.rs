@@ -92,7 +92,7 @@ impl Repo {
 fn git_files(root: &Path) -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
     // `safe.directory`: a checkout owned by another user (a container's
     // bind mount) would otherwise be refused as "dubious ownership".
-    let out = Command::new("git")
+    let out = Command::new(crate::ci::git_program())
         .args(["-c", "safe.directory=*", "ls-files", "-z", "--stage"])
         .current_dir(root)
         .output()

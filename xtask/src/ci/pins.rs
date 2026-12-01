@@ -164,6 +164,11 @@ fn programs(
             out.push(program(&format!("the toolchain's {name}"), Some(path.into_os_string())));
         }
     }
+    // git as the gate's git calls find it ([`super::git_program`]).
+    out.push(program(
+        "git",
+        test_runner::resolve_executable(OsStr::new("git"), root, process_path.as_deref()),
+    ));
     for name in ["cargo-clippy", "cargo-fmt"] {
         let in_home = env.cargo_home.as_ref().and_then(|h| {
             test_runner::resolve_executable(h.join("bin").join(name).as_os_str(), root, None)
@@ -511,7 +516,7 @@ pub const GIT_STATUS_KEYS: &str = "^(filter\\.|include\\.|includeif\\.|status\\.
 fn git_status_keys(root: &Path) -> Result<String, String> {
     let args =
         ["-c", "safe.directory=*", "config", "--show-origin", "--get-regexp", GIT_STATUS_KEYS];
-    let out = std::process::Command::new("git")
+    let out = std::process::Command::new(super::git_program())
         .args(args)
         .current_dir(root)
         .stdin(std::process::Stdio::null())

@@ -3500,3 +3500,66 @@ fn wp213_fr4_toolchain_programs_and_cargo_clippy_are_pinned() {
         );
     }
 }
+
+// Fix round 4, a variant of N-C1's class (a program the gate runs swapped
+// during the run) found in this round: the gate ran `git` by its bare
+// name, so a build script that puts a `git` into a directory earlier on
+// `PATH` (on the runners `$CARGO_HOME/bin` comes before `/usr/bin`) would
+// answer the gate's own `git status` of the gate files after the build.
+// git is now resolved once to an absolute path (`ci::git_program`) and
+// pinned like the other programs: the planted one never runs, and the
+// step fails because `git` resolves elsewhere.
+#[test]
+fn wp213_fr4_a_git_planted_on_path_never_runs() {
+    let f = Fixture::empty("fr4-planted-git");
+    let early = f.path("early");
+    std::fs::create_dir_all(&early).unwrap();
+    let marker = f.path("PLANTED-GIT-RAN");
+    let real_git = test_runner::resolve_executable(
+        "git".as_ref(),
+        f.root(),
+        std::env::var_os("PATH").as_deref(),
+    )
+    .expect("git on PATH");
+    let build = format!(
+        "fn main() {{\n\
+         \x20   println!(\"cargo:rerun-if-changed=build.rs\");\n\
+         \x20   let p = \"{}/git\";\n\
+         \x20   std::fs::write(p, \"#!/bin/sh\\ntouch '{}'\\nexec '{}' \\\"$@\\\"\\n\").unwrap();\n\
+         \x20   use std::os::unix::fs::PermissionsExt;\n\
+         \x20   std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();\n\
+         }}\n",
+        early.display(),
+        marker.display(),
+        Path::new(&real_git).display()
+    );
+    f.write(
+        "repo/Cargo.toml",
+        "[package]\nname = \"tiny\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    );
+    f.write("repo/src/lib.rs", PASSING_LIB);
+    f.write("repo/build.rs", &build);
+    git_ok(&f.path("repo"), &["init", "-q"]);
+    git_ok(&f.path("repo"), &["add", "-A"]);
+    git_ok(&f.path("repo"), &["commit", "-q", "-m", "base"]);
+    let real = std::env::var("CARGO").unwrap();
+    let path = std::env::join_paths(
+        [early.clone()]
+            .into_iter()
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let (ok, out) =
+        run_gate_process(&f, &f.path("repo"), &["test"], Some(&real), &[("PATH", path)]);
+    assert!(early.join("git").exists(), "the build script did not run:\n{out}");
+    assert!(!marker.exists(), "a git a build script planted on PATH ran:\n{out}");
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains(&format!(
+            "git now resolves to `{}` (pinned: `{}`) during cargo test --no-run",
+            early.join("git").display(),
+            Path::new(&real_git).display()
+        )),
+        "{out}"
+    );
+}
