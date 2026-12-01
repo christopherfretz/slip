@@ -5856,3 +5856,97 @@ fn k3_one_macro_writing_the_root_and_a_nested_opening_refuses_both() {
     ];
     assert_refused_then_kept("m-both", &lp, &refused, &files, None);
 }
+
+/// Re-check l finding 5 (mutant R3): the name of a definition whose two ends
+/// lie in one inclusion of `b.h` comes from another inclusion of the same file
+/// (`b.h` includes itself between the keyword and the brace). `spans_inclusions`
+/// does not decline it (its two ends are in one inclusion); `same_inclusion`
+/// does (`name_elsewhere`), so no opening holds `g` and the extract fails
+/// closed (`unit_unknown`, the q2-9b class). Kills R3 (drop `same_inclusion`),
+/// under which the opening is recorded with the name token of the inner
+/// inclusion and `b.h`'s `legacy` at line 7 is renamed in one round.
+#[test]
+fn k3_a_name_from_another_inclusion_of_the_same_file_fails_closed() {
+    let b = "#ifndef B_ONCE\n#define B_ONCE\nnamespace\n#include \"b.h\"\n{ inline int g() { return 2; } }\n#else\nlegacy\n#endif\n";
+    let files = [("b.h", b), ("a.cpp", "#include \"b.h\"\nint x = legacy::g();\n")];
+    let pre: BTreeMap<String, Vec<u8>> =
+        files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
+    compile_with("r3-self-include-pre", &pre, None, &[]).unwrap();
+    let lp = pin_loop("r3-self-include", &rule(), "", &files, None);
+    assert!(
+        matches!(&lp.end, End::FoldError(e) if e.contains("unit_unknown") && e.contains("legacy::g()")),
+        "{:?}",
+        lp.end
+    );
+    assert_eq!(lp.rounds, 1);
+}
+
+/// Re-check l's Q1 variants v2 and v3 (finding 5, N): the keyword or the name
+/// token of a header's opening comes from another file in one reading. These
+/// fail closed: a fold error naming the unit (`unit_unknown`, the q2-9b class:
+/// no pin cures it), or an `include_split` refusal that converges with nothing
+/// edited. Pinned as they are.
+#[test]
+fn k3_a_keyword_or_name_from_another_file_fails_closed() {
+    let unit_unknown = |tag: &str, files: &[(&str, &str)], obs: Obs<'_>| {
+        let lp = pin_loop(tag, &rule(), "", files, obs);
+        assert!(
+            matches!(&lp.end, End::FoldError(e) if e.contains("unit_unknown") && e.contains("legacy::g()")),
+            "{tag}: {:?}",
+            lp.end
+        );
+        assert_eq!(lp.rounds, 1, "{tag}");
+    };
+    let a = "#include \"b.h\"\nint x = legacy::g();\n";
+    let c = "#define KW\n#include \"b.h\"\nint y = legacy::g();\n";
+    // v2: the keyword from an owned header in one reading.
+    let b = "#ifdef KW\n#include \"kw.h\"\n#else\nnamespace\n#endif\nlegacy { inline int g() { return 2; } }\n";
+    unit_unknown(
+        "l1-v2-kw-owned",
+        &[("b.h", b), ("kw.h", "namespace\n"), ("a.cpp", a), ("c.cpp", c)],
+        None,
+    );
+    // v2b: ... from a read-only dependency.
+    let b = "#ifdef KW\n#include <kw.h>\n#else\nnamespace\n#endif\nlegacy { inline int g() { return 2; } }\n";
+    unit_unknown(
+        "l1-v2b-kw-dep",
+        &[("b.h", b), ("dep/kw.h", "namespace\n"), ("a.cpp", a), ("c.cpp", c)],
+        None,
+    );
+    // v2c: the other reading opens `other` and a class from the other file.
+    let b = "#ifdef KW\n#include \"kw2.h\"\n#else\nnamespace\n#endif\nlegacy { static constexpr int g() { return 2; } }\n#ifdef KW\n;}\n#endif\n";
+    let c2 = "#define KW\n#include \"b.h\"\nstatic_assert(other::legacy::g() == 2);\n";
+    let files = [("b.h", b), ("kw2.h", "namespace other { struct\n"), ("a.cpp", a), ("c.cpp", c2)];
+    let lp = pin_loop("l1-v2c-kw-other", &rule(), "", &files, None);
+    assert_refused_then_kept(
+        "l1-v2c-kw-other",
+        &lp,
+        &["refuse(include_split) b.h:4:1 pin legacy::g()"],
+        &files,
+        None,
+    );
+    // v3: the name token from a header in one reading, from the main file in the other.
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DH"]), ("a.cpp", &[])];
+    let a3 = "namespace\n#ifdef H\n#include \"n.h\"\n#else\nlegacy\n#endif\n{ inline int g() { return 2; } }\nint x = legacy::g();\n";
+    unit_unknown("l1-v3-name-in-header", &[("a.cpp", a3), ("n.h", "legacy\n")], Some(obs));
+    // v3b: the header names another namespace.
+    let a3b = "namespace\n#ifdef H\n#include \"n.h\"\n#else\nlegacy\n#endif\n{ inline int g() { return 2; } }\n#ifdef H\nint x = other::g();\n#else\nint x = legacy::g();\n#endif\n";
+    let files = [("a.cpp", a3b), ("n.h", "other\n")];
+    let lp = pin_loop("l1-v3b-other-name-in-header", &rule(), "", &files, Some(obs));
+    assert_refused_then_kept(
+        "l1-v3b",
+        &lp,
+        &["refuse(include_split) a.cpp:1:1 pin legacy::g()"],
+        &files,
+        Some(obs),
+    );
+    // v3c: the header's keyword, the main file's name.
+    let k = "#pragma once\nnamespace\n";
+    let c3 = "#include \"k.h\"\nlegacy { inline int g() { return 2; } }\nint y = legacy::g();\n";
+    let a3c = "namespace legacy { inline int h() { return 3; } }\nint x = legacy::h();\n";
+    unit_unknown(
+        "l1-v3c-keyword-header-name-main",
+        &[("k.h", k), ("c.cpp", c3), ("a.cpp", a3c)],
+        None,
+    );
+}
