@@ -53,7 +53,7 @@ use slip_kiln::kiln::ast::consts::{
 };
 use slip_kiln::kiln::ast::decl::LetData;
 use slip_kiln::kiln::ast::expr::{ExprKind, PredefinedKind};
-use slip_kiln::kiln::ast::{ConstValueId, DeclId, ExprId, StringLitId};
+use slip_kiln::kiln::ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StringLitId};
 use slip_model::Digest;
 
 use crate::Cause;
@@ -226,7 +226,13 @@ fn write_scalar(w: &mut Walk<'_>, s: &mut Stream, x: Scalar<'_>, cx: &mut Ctx) {
             w.write_type(s, ty);
             variant(s, null_kind::row(&kind), null_name(kind));
         }
-        Scalar::Pointer { ty, base, offset, designated, past, unions } => {
+        Scalar::Pointer { .. } => {
+            let ast = w.ast;
+            let Some(PointerFields { ty, base, offset, designated, past, unions }) =
+                pointer_fields(ast, x)
+            else {
+                return;
+            };
             variant(s, value_kind::POINTER, "ValueKind/Pointer");
             w.write_type(s, ty);
             let named = write_base(w, s, base, cx);
@@ -247,8 +253,7 @@ fn write_scalar(w: &mut Walk<'_>, s: &mut Stream, x: Scalar<'_>, cx: &mut Ctx) {
             // enters off their unions' default members, outermost first
             // (Kiln WP-2200; canonical, so equal pointers have equal
             // lists).
-            let ast = w.ast;
-            w.write_refs(s, ast.consts.union_path(unions));
+            w.write_refs(s, unions);
         }
         Scalar::MemberPtr { ty, member, kind, derived, path } => {
             variant(s, value_kind::MEMBER_PTR, "ValueKind/MemberPtr");
@@ -265,6 +270,38 @@ fn write_scalar(w: &mut Walk<'_>, s: &mut Stream, x: Scalar<'_>, cx: &mut Ctx) {
             variant(s, value_kind::REFLECTION, "ValueKind/Reflection");
         }
     }
+}
+
+/// The fields of a `Scalar::Pointer`, its union path read from the
+/// store: the one place they are destructured (WP-212 fix round 2, design
+/// 212r §2 rule N1). [`write_scalar`] hashes every field and `names.rs`
+/// prints every field from this record, each destructuring it without
+/// `..`, so a field Kiln adds to the variant, or that is added here, fails
+/// to compile in both until it is hashed and printed.
+#[derive(Clone, Copy)]
+pub(crate) struct PointerFields<'a> {
+    /// The pointer (or reference) type.
+    pub(crate) ty: QualType,
+    /// What it points into.
+    pub(crate) base: PtrBase,
+    /// Byte offset from the start of `base`.
+    pub(crate) offset: u64,
+    /// For a `cv void *`, the type of the object its conversion named.
+    pub(crate) designated: Option<QualType>,
+    /// One past the end of the object it designates.
+    pub(crate) past: bool,
+    /// The union members the designator enters off their unions' default
+    /// members, outermost first (`ConstStore::union_path`).
+    pub(crate) unions: &'a [DeclId],
+}
+
+/// [`PointerFields`] of `x`, or `None` if `x` is not a `Scalar::Pointer`.
+pub(crate) fn pointer_fields<'a>(ast: &'a Ast, x: Scalar<'_>) -> Option<PointerFields<'a>> {
+    let Scalar::Pointer { ty, base, offset, designated, past, unions } = x else {
+        return None;
+    };
+    let unions = ast.consts.union_path(unions);
+    Some(PointerFields { ty, base, offset, designated, past, unions })
 }
 
 /// The cause name of a `FloatKind` row.
@@ -590,11 +627,7 @@ pub(crate) const IMPL_NAME_CAUSE: Cause = Cause::Unaccounted("value/source-locat
 /// `source_location_object` placed it (the fields of the definition in
 /// declaration order, beside `RecordLayout::fields`). `None` where `ty`
 /// is no record with a layout and such a field.
-fn impl_field_offset(
-    ast: &slip_kiln::kiln::ast::Ast,
-    ty: slip_kiln::kiln::ast::QualType,
-    name: &str,
-) -> Option<u32> {
+fn impl_field_offset(ast: &Ast, ty: QualType, name: &str) -> Option<u32> {
     use slip_kiln::kiln::ast::decl::DeclKind;
     use slip_kiln::kiln::ast::types::TypeView;
     let TypeView::Record(d) = ast.types.view(ty.ty()) else { return None };
@@ -619,7 +652,7 @@ fn impl_field_offset(
 /// declaration order; the first declaration met holds a use met twice (a
 /// shared expression). A use no such expression holds has none.
 fn holders(
-    ast: &slip_kiln::kiln::ast::Ast,
+    ast: &Ast,
     uses: &[(ExprId, slip_kiln::kiln::ast::expr::SourceLocValues)],
 ) -> HashMap<u32, DeclId> {
     let wanted: HashSet<u32> = uses
@@ -668,7 +701,7 @@ fn holders(
 /// locations (raw).
 #[allow(clippy::type_complexity, reason = "two lists, built together")]
 fn definition_extents(
-    ast: &slip_kiln::kiln::ast::Ast,
+    ast: &Ast,
     sm: &slip_kiln::kiln::source::SourceManager,
 ) -> (Vec<(u32, u32, DeclId)>, Vec<DeclId>) {
     use slip_kiln::kiln::ast::stmt::StmtKind;

@@ -231,8 +231,8 @@ fn in_tu_uniqueness_across_all_nttp_referent_shapes() {
         "ei_auto<&S{2}>()",
         "ei_auto<(void (*)(int))nullptr>()",
         "ei_auto<(void (*)(long))nullptr>()",
-        "ei_dia<&A::x via B1 -> D>()",
-        "ei_dia<&A::x via B2 -> D>()",
+        "ei_dia<(int D::*)&A::x via B1 -> D>()",
+        "ei_dia<(int D::*)&A::x via B2 -> D>()",
         "ei_bfn<BoxFn{&(void f<int>(int))}>()",
         "ei_bfn<BoxFn{&f(int)}>()",
         "ei_bmem<BoxMem{&(void C::m<int>(int))}>()",
@@ -594,6 +594,10 @@ template int ei<static_cast<const volatile int *>(&cs.a)>();
 /// WP-212 FR1 (MF1): same referent with a different pointer, reference, or
 /// member-pointer type must yield distinct printed names in both `Output::names`
 /// and `display_name` (reviewer reproduction + full bug-class variants).
+/// Round 2 re-blessed them to the literal form of the key's fields
+/// (`spec/verify.md` §6.1): a pointer that is not plain prints its cast, then
+/// ` + N bytes`, ` (past-the-end)`, ` as D` and ` in m` as stored; an array
+/// root is never plain (`(int *)&arr`).
 #[test]
 fn pointer_type_differs_same_referent_names() {
     let (rows, disp) = digest_src(POINTER_TYPE_DIFFERS_SRC, &[]);
@@ -602,10 +606,10 @@ fn pointer_type_differs_same_referent_names() {
         "ei<(void (*)(int))&f(int) noexcept>()",
         "ei<&x>()",
         "ei<(const int *)&x>()",
-        "ei<(const void *)&x>()",
+        "ei<(const void *)&x as int>()",
         "ei<(volatile int *)&x>()",
         "ei<(const volatile int *)&x>()",
-        "ei<(void *)&x>()",
+        "ei<(void *)&x as int>()",
         "er<f(int) noexcept>()",
         "er<(void (&)(int))f(int) noexcept>()",
         "er<x>()",
@@ -614,30 +618,30 @@ fn pointer_type_differs_same_referent_names() {
         "ei<(void (C::*)())&C::mf() noexcept>()",
         "ei<&Base::a>()",
         "ei<(const int Base::*)&Base::a>()",
-        "ei<&Base::a via Der>()",
-        "ei<&s.a>()",
-        "ei<(const int *)&s.a>()",
-        "ei<(void *)&s.a>()",
-        "ei<(const void *)&s.a>()",
-        "ei<(void *)&s>()",
-        "ei<(const void *)&s>()",
+        "ei<(int Der::*)&Base::a via Der>()",
+        "ei<(int *)&s>()",
+        "ei<(const int *)&s>()",
+        "ei<(void *)&s as int>()",
+        "ei<(const void *)&s as int>()",
+        "ei<(void *)&s as P>()",
+        "ei<(const void *)&s as P>()",
         "ei<&d>()",
         "ei<(Base *)&d>()",
         "ei<(const Base *)&d>()",
-        "ei<(const void *)&d>()",
-        "ei<(const void *)(Base *)&d>()",
+        "ei<(const void *)&d as Der>()",
+        "ei<(const void *)&d as Base>()",
         "ei<(A *)&dia>()",
-        "ei<(A *)&dia [offset 4]>()",
-        "ei<&dia.x>()",
-        "ei<&dia.x [offset 4]>()",
-        "ei<&arr[0]>()",
-        "ei<(const int *)&arr[0]>()",
-        "ei<&arr>()",
+        "ei<(A *)&dia + 4 bytes>()",
+        "ei<(int *)&dia>()",
+        "ei<(int *)&dia + 4 bytes>()",
+        "ei<(int *)&arr>()",
+        "ei<(const int *)&arr>()",
+        "ei<(int (*)[3])&arr>()",
         "ei<(const int (*)[3])&arr>()",
         "ei<&Tpo{1}>()",
-        "ei<(const void *)&Tpo{1}>()",
-        "ei<&cs.a>()",
-        "ei<(const volatile int *)&cs.a>()",
+        "ei<(const void *)&Tpo{1} as Tpo>()",
+        "ei<(const int *)&cs>()",
+        "ei<(const volatile int *)&cs>()",
     ];
     assert_unique_declared(&rows, &expected);
     for want in expected {
@@ -648,7 +652,10 @@ fn pointer_type_differs_same_referent_names() {
 /// WP-212 FR1 (MF2): one-past-the-end subobject pointers (top-level, cv-cast,
 /// whole-object vs last-field, array-member end, inside class-type NTTP
 /// aggregates, and inside TPO pointers) plus union-member & base/member
-/// subobject pointers all produce distinct keys and printed names.
+/// subobject pointers all produce distinct keys and printed names. Round 2:
+/// the names are the literal fields (`(int *)&s + 4 bytes (past-the-end)`,
+/// `(int *)&u in U::b`), and inside an aggregate Kiln's value is followed by
+/// `[at: <literal form>]` for each pointer that is not plain.
 #[test]
 fn past_the_end_and_subobject_pointers_unique() {
     let src = r"
@@ -708,28 +715,28 @@ template int ebox<Box{&static_cast<B2 &>(dia).x}>();
 ";
     let (rows, disp) = digest_src(src, &[]);
     let expected = [
-        "ei<&s.b (past-the-end)>()",
-        "ei<&s.b>()",
-        "ei<(const int *)&s.b (past-the-end)>()",
-        "ei<(const int *)&s.b>()",
-        "ei<(int *)&s+8>()",
-        "ei<(P *)&s+8>()",
-        "ei<&q.b (past-the-end)>()",
-        "ei<&q.b>()",
-        "ebox<Box{&s.b} [0: past-the-end]>()",
-        "ebox<Box{&s.b}>()",
-        "ei<&Box{&s.b} [0: past-the-end]>()",
-        "ei<&Box{&s.b}>()",
-        "ei<&u.a>()",
-        "ei<&u.b>()",
+        "ei<(int *)&s + 4 bytes (past-the-end)>()",
+        "ei<(int *)&s + 4 bytes>()",
+        "ei<(const int *)&s + 4 bytes (past-the-end)>()",
+        "ei<(const int *)&s + 4 bytes>()",
+        "ei<(int *)&s + 8 bytes>()",
+        "ei<(P *)&s + 8 bytes>()",
+        "ei<(int *)&q + 8 bytes (past-the-end)>()",
+        "ei<(int *)&q + 8 bytes>()",
+        "ebox<Box{&s.b} [0: (int *)&s + 4 bytes (past-the-end)]>()",
+        "ebox<Box{&s.b} [0: (int *)&s + 4 bytes]>()",
+        "ei<&Box{&s.b} [0: (int *)&s + 4 bytes (past-the-end)]>()",
+        "ei<&Box{&s.b} [0: (int *)&s + 4 bytes]>()",
+        "ei<(int *)&u>()",
+        "ei<(int *)&u in U::b>()",
         "ev<V{{.a = 1}}>()",
         "ev<V{{.b = 1}}>()",
-        "ei<&o.i>()",
-        "ei<&o.m.i>()",
-        "eboxv<BoxV{&d} [0: designated Base]>()",
-        "eboxv<BoxV{&d}>()",
-        "ebox<Box{&dia.x}>()",
-        "ebox<Box{&dia.x} [0: offset 4]>()",
+        "ei<(int *)&o + 4 bytes>()",
+        "ei<(int *)&o>()",
+        "eboxv<BoxV{&d} [0: (const void *)&d as Base]>()",
+        "eboxv<BoxV{&d} [0: (const void *)&d as Der]>()",
+        "ebox<Box{&dia.x} [0: (int *)&dia]>()",
+        "ebox<Box{&dia.x} [0: (int *)&dia + 4 bytes]>()",
     ];
     assert_unique_declared(&rows, &expected);
     for want in expected {
@@ -811,6 +818,13 @@ int ext_v2 = 8;
 /// off, W1 via a call `ei<f>()` reports the exact referent difference; with
 /// `reach_net` on, all affected forms fail closed (`indeterminate`), while the
 /// class-template control `S<f> s;` stays determinate.
+///
+/// **This pins a Kiln defect (For Kiln #3):** it asserts that Kiln writes no
+/// resolved `written_refs` entry for these template arguments, and that the
+/// single-template instantiation is therefore indeterminate under
+/// `reach_net`. When Kiln resolves them, this test fails on purpose: flip
+/// the `unresolved_lines` and `rows_ei` assertions to "resolved" and
+/// "determinate" (review 212 b, N-B3).
 #[test]
 fn explicit_template_arg_call_and_single_template() {
     let call_w1 = r"
@@ -942,4 +956,319 @@ int use() { return Pr<double>::Inner::run() + fn(1.0); }
         disp.contains("fn<double>(double)::RangeChk::check()"),
         "display_name missing canonical function scope: {disp:#?}"
     );
+}
+
+/// The `display_name` of every function and every class-template
+/// specialisation in `src`, one per declaration (a list, so that a name two
+/// declarations share shows twice).
+fn display_list(src: &str, defines: &[&str]) -> Vec<String> {
+    let files = [("main.cpp", src)];
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &files,
+        main: "main.cpp",
+        include: &[""],
+        std: "c++20",
+    };
+    let extra = slip_kiln::snippet::Extra { defines, ..Default::default() };
+    slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+        assert_eq!(p.errors, 0, "parse errors:\n{}", p.diagnostics);
+        p.ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                let k = p.ast.decls.get(d).kind();
+                p.ast.first(d) == d
+                    && (matches!(k, DeclKind::Function | DeclKind::CXXMethod)
+                        || (p.ast.decls.record(d).is_some() && p.ast.spec_info(d).is_some()))
+            })
+            .map(|d| display_name(p.ast, d))
+            .collect()
+    })
+    .expect("snippet parses")
+}
+
+/// The printed names (`Output::names`) of declared units that two or more
+/// distinct keys share, each with its number of keys, among the names
+/// starting with `prefix`.
+fn name_collisions(rows: &[UnitRow], prefix: &str) -> BTreeMap<String, usize> {
+    let mut keys: BTreeMap<&str, BTreeSet<Digest>> = BTreeMap::new();
+    for r in rows.iter().filter(|r| r.class == GroupClass::Declared && r.name.starts_with(prefix)) {
+        keys.entry(r.name.as_str()).or_default().insert(r.key);
+    }
+    keys.into_iter()
+        .filter(|(_, ks)| ks.len() > 1)
+        .map(|(n, ks)| (n.to_owned(), ks.len()))
+        .collect()
+}
+
+/// The declared units of both sides (`B` unset, `B=1`) whose name starts with
+/// `prefix`, as `(key, name, indeterminate)`, deduplicated.
+fn sides(src: &str, prefix: &str) -> [BTreeSet<(Digest, String, bool)>; 2] {
+    [&[][..], &["B=1"][..]].map(|defines| {
+        let (rows, _, _) = digest_src_full(src, "c++20", defines, false);
+        rows.into_iter()
+            .filter(|r| r.class == GroupClass::Declared && r.name.starts_with(prefix))
+            .map(|r| (r.key, r.name, r.indeterminate))
+            .collect()
+    })
+}
+
+/// Review 212 b, b5 (WB1). **Tripwire for Kiln K1 (WP-3869):** a pointer past
+/// the end of one union member and a pointer past the end of another member
+/// at the same offset are one Kiln constant (`ConstValueId`), so Slip gives
+/// the two different specialisations ONE key and ONE name, and the
+/// comparison is a silent `equal` (clang: `_Z3use1SIXadsoiL_Z1tE4_pEEE`
+/// against `…E4_0pEEE`). Kiln's `covers()` excludes `off == at + size`, so
+/// the value records no union path. Accepted until K1 (ledger row 97); when
+/// Kiln records the member, each form here has two keys and two names, this
+/// test fails, and 212-K turns it into a `differ` pair.
+#[test]
+fn union_member_past_the_end_is_one_key_until_kiln_k1() {
+    let in_struct = r"
+struct T { union { int a; int b; } u; int c; } t;
+template <int *p> struct S {};
+#ifdef B
+void use(S<&t.u.b + 1>) {}
+#else
+void use(S<&t.u.a + 1>) {}
+#endif
+";
+    let arrays = r"
+union UA { int a[2]; int b[2]; } ua;
+template <int *p> struct S {};
+#ifdef B
+void use(S<ua.b + 2>) {}
+#else
+void use(S<ua.a + 2>) {}
+#endif
+";
+    for (label, src, name) in [
+        ("struct-in-union", in_struct, "use(S<(int *)&t + 4 bytes (past-the-end)>)"),
+        // The end of the complete object: Kiln sets no `past` there.
+        ("union of arrays", arrays, "use(S<(int *)&ua + 8 bytes>)"),
+    ] {
+        let [a, b] = sides(src, "use(");
+        assert_eq!(a.len(), 1, "{label}: {a:#?}");
+        assert_eq!(a, b, "{label}: K1 fixed? the two sides now differ");
+        let (_, got, indeterminate) = a.first().expect("one unit");
+        assert_eq!(got, name, "{label}");
+        assert!(!indeterminate, "{label}");
+    }
+}
+
+/// Review 212 b, b7 (MF-B2): a `const void *` to a virtual base subobject and
+/// one to that base's first member have the same offset; their designated
+/// types (`VB`, `int`) keep the two keys and the two names apart, at the top
+/// level and inside a class-type argument (clang: `cvPKvadso2VBL_Z2vdE32`
+/// against `cvPKvadsoiL_Z2vdE32`). After Kiln's designator record (212-K)
+/// the names become `(const void *)&vd.(virtual VB)` and `….v`.
+#[test]
+fn virtual_base_void_pointer_keeps_designated_type() {
+    let src = r"
+struct VB { int v; };
+struct M1 : virtual VB { int m1; };
+struct M2 : virtual VB { int m2; };
+struct VD : M1, M2 { int z; } vd;
+struct BoxV { const void *p; };
+template <auto p> int ei() { return 0; }
+template <BoxV b> int eb() { return 0; }
+template int ei<static_cast<const void *>(static_cast<VB *>(&vd))>();
+template int ei<static_cast<const void *>(&vd.v)>();
+template int eb<BoxV{static_cast<VB *>(&vd)}>();
+template int eb<BoxV{&vd.v}>();
+";
+    let (rows, disp) = digest_src(src, &[]);
+    let expected = [
+        "ei<(const void *)&vd + 32 bytes as VB>()",
+        "ei<(const void *)&vd + 32 bytes as int>()",
+        "eb<BoxV{&vd+32} [0: (const void *)&vd + 32 bytes as VB]>()",
+        "eb<BoxV{&vd+32} [0: (const void *)&vd + 32 bytes as int]>()",
+    ];
+    assert_unique_declared(&rows, &expected);
+    for want in expected {
+        assert!(disp.contains(want), "display_name missing `{want}` in {disp:#?}");
+    }
+}
+
+/// Review 212 b, b9 (SF-B2): one entity, one key, one name, whatever the
+/// spelling of its declarations. Side A declares `extern int ua[];` first
+/// (and instantiates before the definition), side B does not; the decayed
+/// pointer prints `(int *)&ua` on both, because an array root is never
+/// plain (its type is the one entity type redeclarations change). The whole
+/// array `&ua` prints its cast on both sides too. After 212-K: `&ua[0]`.
+#[test]
+fn incomplete_array_redeclaration_prints_one_name() {
+    let decayed = r"
+#ifndef B
+extern int ua[];
+template <auto p> int ei() { return 0; }
+template int ei<ua>();
+#endif
+int ua[3];
+#ifdef B
+template <auto p> int ei() { return 0; }
+template int ei<ua>();
+#endif
+";
+    let whole = r"
+#ifndef B
+extern int ua[];
+#endif
+int ua[3];
+template <auto p> int ei() { return 0; }
+template int ei<ua>();
+template int ei<&ua>();
+";
+    for (label, src, names) in [
+        ("decayed", decayed, &["ei<(int *)&ua>()"][..]),
+        ("whole array", whole, &["ei<(int (*)[3])&ua>()", "ei<(int *)&ua>()"][..]),
+    ] {
+        let [a, b] = sides(src, "ei<");
+        assert_eq!(a, b, "{label}: one key and one name on both sides");
+        let got: Vec<&str> = a.iter().map(|(_, n, _)| n.as_str()).collect();
+        let mut got_sorted = got.clone();
+        got_sorted.sort_unstable();
+        let mut want = names.to_vec();
+        want.sort_unstable();
+        assert_eq!(got_sorted, want, "{label}");
+    }
+}
+
+/// Review 212 b, b1 (MF-B1). **Tripwire for K6 / package 212-L:** a `(T)`
+/// cast whose `T` is a local class or a closure type prints that type
+/// without its function or closure number, so 9 correct keys carry exactly
+/// these 3 name collisions (clang tells them apart: `adsoZ3mk1vE1LL_Z2dlE`
+/// against `adsoZ3mk2vE1LL_Z2dlE`, `adso3$_0L…` against `adso3$_1L…`). No
+/// verdict reads a name; the cost is in reports and pins. When 212-L names a
+/// local type as its own unit is named, the collisions go and this fails.
+#[test]
+fn local_class_and_closure_casts_collide_by_name_until_212l() {
+    let src = r"
+inline auto mk1() { struct L {}; return L{}; }
+inline auto mk2() { struct L {}; return L{}; }
+using L1 = decltype(mk1());
+using L2 = decltype(mk2());
+auto lam1 = [] {};
+auto lam2 = [] {};
+using La1 = decltype(lam1);
+using La2 = decltype(lam2);
+struct DL : L1, L2 { int x; } dl;
+struct DLa : La1, La2 { int x; } dla;
+namespace { struct E {}; }
+namespace n { struct E {}; }
+struct DE : E, n::E { int x; } de;
+using IP = const int *;
+int x;
+template <auto p> int ei() { return 0; }
+template int ei<static_cast<L1 *>(&dl)>();
+template int ei<static_cast<L2 *>(&dl)>();
+template int ei<static_cast<La1 *>(&dla)>();
+template int ei<static_cast<La2 *>(&dla)>();
+template int ei<static_cast<E *>(&de)>();
+template int ei<static_cast<n::E *>(&de)>();
+template int ei<static_cast<const void *>(static_cast<L1 *>(&dl))>();
+template int ei<static_cast<const void *>(static_cast<L2 *>(&dl))>();
+template int ei<static_cast<IP>(&x)>();
+";
+    let (rows, _, _) = digest_src_full(src, "c++20", &[], false);
+    let keys: BTreeSet<Digest> = rows
+        .iter()
+        .filter(|r| r.class == GroupClass::Declared && r.name.starts_with("ei<"))
+        .map(|r| r.key)
+        .collect();
+    assert_eq!(keys.len(), 9, "9 specialisations, 9 keys");
+    let want: BTreeMap<String, usize> =
+        [("ei<((lambda) *)&dla>()", 2), ("ei<(L *)&dl>()", 2), ("ei<(const void *)&dl as L>()", 2)]
+            .into_iter()
+            .map(|(n, c)| (n.to_owned(), c))
+            .collect();
+    assert_eq!(name_collisions(&rows, "ei<"), want, "212-L landed? the collisions changed");
+    let disp = display_list(src, &[]);
+    for n in want.keys() {
+        assert_eq!(disp.iter().filter(|d| d == &n).count(), 2, "display_name of `{n}`: {disp:#?}");
+    }
+}
+
+/// Review 212 b, b6 (MF-B1, type arguments). **Tripwire for K6 / package
+/// 212-L:** `TS<L>` for two different local classes and `TS<(lambda)>` for
+/// two different closures have distinct keys but one name each (predates
+/// WP-212). When 212-L lands, the names differ and this fails.
+#[test]
+fn local_class_and_closure_type_arguments_collide_by_name_until_212l() {
+    let src = r"
+inline auto mk1() { struct L {}; return L{}; }
+inline auto mk2() { struct L {}; return L{}; }
+auto lam1 = [] {};
+auto lam2 = [] {};
+template <class T> struct TS {};
+void use(TS<decltype(mk1())>) {}
+void use(TS<decltype(mk2())>) {}
+void use(TS<decltype(lam1)>) {}
+void use(TS<decltype(lam2)>) {}
+";
+    let (rows, _, _) = digest_src_full(src, "c++20", &[], false);
+    let keys: BTreeSet<Digest> = rows
+        .iter()
+        .filter(|r| r.class == GroupClass::Declared && r.name.starts_with("use("))
+        .map(|r| r.key)
+        .collect();
+    assert_eq!(keys.len(), 4, "four functions, four keys");
+    let want: BTreeMap<String, usize> = [("use(TS<(lambda)>)", 2), ("use(TS<L>)", 2)]
+        .into_iter()
+        .map(|(n, c)| (n.to_owned(), c))
+        .collect();
+    assert_eq!(name_collisions(&rows, "use("), want, "212-L landed? the collisions changed");
+}
+
+/// Review 212 b, b4 (SF-B1). Local statics as arguments. The walk side is
+/// indeterminate (`key/local-ref`), so verify refuses; its name of a static
+/// in a local class's member function writes the scope ONCE
+/// (`outer2()::local(0)::m()::s`, fixed in round 2; it was
+/// `…::m()::outer2()::local(0)::m::s`). **Tripwire for K6 / package 212-L:**
+/// `display_name` still gives the two namespace-scope lambdas' statics one
+/// name (clang: `$_1`, `$_2`) and the statics of two sibling blocks one name
+/// (clang: `_ZZ6blocksvE1s`, `_ZZ6blocksvE1s_0`).
+#[test]
+fn local_static_scopes_and_display_collisions_until_212l() {
+    let src = r"
+template <int *p> struct S { static int k() { return *p; } };
+auto l1 = [] { static int s = 1; return S<&s>::k(); };
+auto l2 = [] { static int s = 2; return S<&s>::k(); };
+struct C {
+  C() { static int s = 4; S<&s>::k(); }
+  ~C() { static int s = 5; S<&s>::k(); }
+};
+inline int outer1() {
+  struct L { static int m() { static int s = 7; return S<&s>::k(); } };
+  return L::m();
+}
+inline int outer2() {
+  struct L { static int m() { static int s = 8; return S<&s>::k(); } };
+  return L::m();
+}
+inline int blocks() {
+  int r = 0;
+  { static int s = 13; r += S<&s>::k(); }
+  { static int s = 14; r += S<&s>::k(); }
+  return r;
+}
+int use() { C c; return l1() + l2() + outer1() + outer2() + blocks(); }
+";
+    let (rows, names, _) = digest_src_full(src, "c++20", &[], false);
+    let walk: BTreeSet<&str> =
+        names.iter().map(|(_, n)| n.as_str()).filter(|n| n.starts_with("S<&")).collect();
+    assert!(walk.contains("S<&outer2()::local(0)::m()::s>"), "{walk:#?}");
+    assert!(walk.iter().all(|n| !n.contains("::m()::outer")), "scope written twice: {walk:#?}");
+    for r in rows.iter().filter(|r| r.name.starts_with("S<&")) {
+        assert!(r.indeterminate, "`{}` must stay indeterminate (key/local-ref)", r.name);
+    }
+    let disp = display_list(src, &[]);
+    let count = |n: &str| disp.iter().filter(|d| *d == n).count();
+    assert_eq!(count("S<&(anonymous class)::operator()() const::s>"), 2, "{disp:#?}");
+    assert_eq!(count("S<&blocks()::s>"), 2, "{disp:#?}");
+    for n in
+        ["S<&outer1()::L::m()::s>", "S<&outer2()::L::m()::s>", "S<&C::C()::s>", "S<&C::~C()::s>"]
+    {
+        assert_eq!(count(n), 1, "`{n}`: {disp:#?}");
+    }
 }

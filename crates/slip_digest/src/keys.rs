@@ -7,7 +7,7 @@ use slip_kiln::kiln::ast::decl::{
 };
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::types::TypeView;
-use slip_kiln::kiln::ast::{DeclId, QualType};
+use slip_kiln::kiln::ast::{Ast, DeclId, QualType};
 use slip_model::Digest;
 use slip_model::keys::{DISC_TAG, Key, KeyKind, Name, Parent};
 
@@ -217,23 +217,9 @@ impl Walk<'_> {
 
     /// A block-scope declaration of a function or of a variable with
     /// linkage (`DeclMisc` `0-local-extern`): it belongs to the
-    /// namespace (digest-kinds §2.4).
-    ///
-    /// Kiln does not set the bit yet, so the walk also reads it off the
-    /// declaration the way Kiln's mangler does (`kiln_abi::mangle::
-    /// local_extern_ns`): a function, or a variable declared `extern`,
-    /// whose semantic context is a function (`spec/landed/digest/WP-024.md`).
+    /// namespace (digest-kinds §2.4). The free [`is_local_extern`].
     pub(crate) fn is_local_extern(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        let n = ast.decls.get(d);
-        if n.misc().local_extern() {
-            return true;
-        }
-        let kind = n.kind();
-        let candidate = kind == DeclKind::Function
-            || (kind == DeclKind::Var
-                && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
-        candidate && n.ctx().is_some_and(|c| info(ast.decls.get(c).kind()).function)
+        is_local_extern(self.ast, d)
     }
 
     /// The key of `d`'s entity, mapped (`spec/digest.md` §3.4).
@@ -2018,6 +2004,27 @@ fn merge(a: Option<Cause>, b: Option<Cause>) -> Option<Cause> {
         (None, x) | (x, None) => x,
         (Some(x), Some(y)) => Some(crate::units::merge(Some(x), y)),
     }
+}
+
+/// [`Walk::is_local_extern`], for a reader without a walk (`names.rs`,
+/// `display_name`): the one test of a block-scope declaration of a
+/// function or of a variable with linkage (WP-212 re-check b N-B2).
+///
+/// Kiln does not set the `DeclMisc` `0-local-extern` bit yet, so this
+/// also reads it off the declaration the way Kiln's mangler does
+/// (`kiln_abi::mangle::local_extern_ns`): a function, or a variable
+/// declared `extern`, whose semantic context is a function
+/// (`spec/landed/digest/WP-024.md`).
+pub(crate) fn is_local_extern(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    if n.misc().local_extern() {
+        return true;
+    }
+    let kind = n.kind();
+    let candidate = kind == DeclKind::Function
+        || (kind == DeclKind::Var
+            && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
+    candidate && n.ctx().is_some_and(|c| info(ast.decls.get(c).kind()).function)
 }
 
 #[cfg(test)]

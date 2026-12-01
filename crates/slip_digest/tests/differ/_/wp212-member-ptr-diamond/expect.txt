@@ -1,2 +1,2 @@
-removed ei<&A::x via B1 -> D>()
-added ei<&A::x via B2 -> D>()
+removed ei<(int D::*)&A::x via B1 -> D>()
+added ei<(int D::*)&A::x via B2 -> D>()

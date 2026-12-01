@@ -2152,6 +2152,74 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
     assert_eq!(err_wild.to_string(), "policy: stay legacy::empty_ns::* names no entity");
 }
 
+/// WP-212 fix round 2 (design 212r §3.3): a `stay` or `moves` entry whose
+/// name is the display name of two keys. Two entities print one name where
+/// the printed name of a local class or closure in argument position is
+/// ambiguous (re-check b MF-B1: `ei<(L *)&dl>()` for `mk1()::L` and
+/// `mk2()::L`, keys distinct; package 212-L names them apart). The pin
+/// reader does not refuse such an entry today: it applies it to both keys.
+/// TRIPWIRE of that finding: when the reader refuses an entry naming two
+/// keys (`Ambiguous`, as `slip declare` does), this test flips and is
+/// rewritten to assert the refusal.
+#[test]
+fn fold_policy_entry_naming_two_keys_applies_to_both_tripwire() {
+    let mut store = BTreeMap::new();
+    let (k1, k2, k_other) = (d(1), d(2), d(3));
+    let entry = |key, name: &str| OwnershipEntry {
+        key,
+        kind: KeyKind::FunctionTemplate,
+        dependency: false,
+        is_unit: true,
+        unit: None,
+        name: name.to_owned(),
+        namespace_path: vec![b"legacy".to_vec()],
+    };
+    let b1 = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/a.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        entry(k1, "legacy::ei<(legacy::L *)&legacy::dl>()"),
+                        entry(k2, "legacy::ei<(legacy::L *)&legacy::dl>()"),
+                        entry(k_other, "legacy::ei<(const int *)&legacy::x>()"),
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                // Declared only, so each stays (S2) unless a `moves` entry
+                // names it: what `moves` matched is what left the stay set.
+                DefinedFact {
+                    defined: Vec::new(),
+                    declared_only: vec![k1, k2, k_other],
+                    declared_only_members: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k1, k2, k_other]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1])))] };
+    for directive in ["stay", "moves"] {
+        let mut opts = FoldOptions::new(rule());
+        opts.policy =
+            Policy::parse(&format!("{directive} legacy::ei<(legacy::L*)&legacy::dl>()\n")).unwrap();
+        let out = fold(&shards, &store, &NoFiles, &mut opts)
+            .unwrap_or_else(|e| panic!("{directive}: today the entry is not refused: {e}"));
+        if directive == "stay" {
+            for k in [k1, k2] {
+                let reasons = out.stay_set.get(&k).expect("pinned");
+                assert!(reasons.contains(&StayReason::S3Policy), "{reasons:?}");
+            }
+        } else {
+            assert!(!out.stay_set.contains(&k1), "moves applied to the first key");
+            assert!(!out.stay_set.contains(&k2), "moves applied to the second key too");
+            assert!(out.stay_set.contains(&k_other), "another name is not matched");
+        }
+    }
+}
+
 /// SF2': `incomplete` applies per observer ONLY to the declared-only members that
 /// observer saw — never pooled across observers (`09` §4 S2).
 #[test]

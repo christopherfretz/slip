@@ -932,3 +932,41 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
         );
     }
 }
+
+/// WP-212 (re-check b Q3, landed from its `zz_review212b_policy` probe and
+/// re-blessed in fix round 2): every printed form of a non-type template
+/// argument (`spec/verify.md` §6.1), the literal pointer forms of fix round
+/// 2 included, can be written as a `stay` or `moves` entry and names the
+/// entity whose printed name it is: `Policy::parse` keeps it whole (no `#`,
+/// a `*` only inside parentheses, never the `::*` of a wildcard) and
+/// `normalise_signature` gives the entry and the name one spelling.
+#[test]
+fn policy_entries_round_trip_every_nttp_printed_form() {
+    let names = [
+        "legacy::ei<&(void legacy::f<int>(int))>()",
+        "legacy::ei<(const int *)&legacy::x>()",
+        "legacy::ei<(int *)&legacy::s + 4 bytes (past-the-end)>()",
+        "legacy::ei<(int *)&legacy::dia + 4 bytes>()",
+        "legacy::S<(int *)&legacy::dia + 4 bytes>",
+        "legacy::ei<(const void *)&legacy::vd + 32 bytes as legacy::VB>()",
+        "legacy::ei<(int *)&legacy::t in legacy::T::(anonymous union for u)::b>()",
+        "legacy::ei<(int *)&legacy::uarr + 12 bytes in legacy::UA::b>()",
+        "legacy::ei<(int legacy::D::*)&legacy::A::x via legacy::B1 -> legacy::D>()",
+        "legacy::er<(const int &)legacy::cp + 4 bytes>()",
+        "legacy::S<&legacy::f1()::s>",
+        "legacy::S<&legacy::outer()::local(0)::m(long)::s>",
+        "legacy::eb<legacy::BoxV{&legacy::d} [0: (const void *)&legacy::d as legacy::Base]>()",
+        "legacy::eb<legacy::Box{&legacy::s.b} [0: (int *)&legacy::s + 4 bytes (past-the-end)]>()",
+        "legacy::ei_bdia<legacy::BoxDia{&legacy::A::x} [0: via legacy::B1 -> legacy::D]>()",
+    ];
+    for n in names {
+        for dir in ["stay", "moves"] {
+            let text = format!("{dir} {n}\n");
+            let p = Policy::parse(&text).unwrap_or_else(|e| panic!("`{text}`: {e}"));
+            assert_eq!(p.entries.len(), 1, "{text}");
+            let t = &p.entries[0].target;
+            assert!(!t.ends_with("::*"), "{n} is no wildcard");
+            assert_eq!(normalise_signature(t), normalise_signature(n), "{n}");
+        }
+    }
+}
