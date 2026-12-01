@@ -361,3 +361,41 @@ Early amendments from Kiln:
   - A complete-class context reads from the end of the class.
   - Per-specialisation rows and definition-context sets read the ordinary part at the definition and ADL at the point of instantiation.
 - **V3:** becomes a corpus self-check lane.
+
+## Kiln's reconciled design (WP-3890, 2026-12-01)
+
+The design is on Kiln branch `ext/design-3890` (`12f974e76`), in `docs/design/replay-kq.md`. Its probes are in `docs/design/replay-kq/` and were compiled with clang 19 and clang 22.
+
+Kiln adopts our shapes, with four changes:
+- `NsView` is the only public constructor. Kiln lowers it to 3854's edit list.
+- `retarget` stays as declared intent. Kiln checks it at the declaration's own row.
+- `Spelling` and `overlay` are adopted. Kiln adds `spell()`, which returns the identifiers it judged. **Slip writes only what `spell()` returns.**
+- `Answer` gets two more variants: **`Kept`** and 3854's open bits.
+
+**Rules for Slip's engine (S4–S7):**
+- **`Kept` is not `Same`.** It means `winner ∈ post ⊆ pre` without proof that overload resolution is unchanged. Kiln's counterexample v2a: moving only an `operator!=` flips `B{} == A{}` to the reversed candidate. The `operator==` sets stay equal and both images compile.
+  - Arm E0 (keep) needs `Same`.
+  - For a respellable row, `Kept` goes to arm E1 (try `lookup_as`).
+  - Otherwise it is a refusal.
+  - Fold holds (F1-ADL) may use `Kept` only for retention, never as proof.
+- **V2 amended.** "Equal sets" also needs the [over.match.oper]/4 searches, declaration-level identity (v2b) and a clean ledger. Where routes are recorded, it also needs the same `found` per route.
+- **V4 amended.** "Precedes" means the lookup-time mark. Whether a side exists comes from an opening header or an exception run.
+- **V5 amended.** Inline is derived per side from the first header the image writes, not carried over. `InlineMismatch` covers only the ill-formed case.
+- **V6 is conditional.** Other rows' answers hold only if each retargeted declaration's own row is `Same`. Slip must check those rows first.
+- **V9 is conditional.** It holds only with no collisions, spellings from `spell()`, and retargets checked.
+- **V10 amended.** Build cost also covers the path's direct members and ancestor namespaces. Rows are O(1) amortised per distinct name.
+- **V11 (new): the collision scope.**
+  - It is the M namespace's own scope only, **not** its inline set (probe k1).
+  - Using-declarations count; using-directives do not.
+  - Coupled bindings count: friends, block-scope `extern`, and classes introduced by an elaborated specifier (k4, k7).
+  - The namespace-header rule applies.
+  - It is enforced at the view (`collisions()`) and at the row (`NotRecomputed(Collision)`) until 3854 package 7.
+- **V1, V3, V7 and V8** are confirmed.
+
+**Repro answers that differ from ours.** Neither is ever `Same`.
+- **A2** answers `Changed{lost: legacy}` at the first component, because no S side of `legacy` exists. The alias is the lost element only if part of `legacy` stays S before r1.
+- **B2** also reports `lost:` the hider `legacy::operator+(Q, const char*)`.
+
+**WP-3848 lands as is.** It is an end-of-unit set query, **not** relookup: on A1 view 1 it reports `legacy` as present. **Slip must never use it as a positional answer.**
+
+**Critical path:** 3848 → the split view → relookup of names → one walk plus the namespace-level first component.
