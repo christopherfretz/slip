@@ -113,7 +113,8 @@ pub(super) fn collect(
                 | DeclKind::CXXConversion
         );
         let is_var = matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization);
-        let is_class = matches!(kind, DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization);
+        // Kiln gives every class specialization `DeclKind::CXXRecord` (re-check d, N-1).
+        let is_class = kind == DeclKind::CXXRecord;
         if !is_func && !is_var && !is_class {
             continue;
         }

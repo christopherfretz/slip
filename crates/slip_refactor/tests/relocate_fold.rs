@@ -1979,6 +1979,15 @@ fn fold_wp217_fr3_unused_pure_interface_moves() {
 /// variants (`.build/impl-217i/clang/var/`, each `U` and a failed link after the move):
 /// the attribute on a non-defining redeclaration only (`gnuredecl`), and on a member
 /// function (`gnumember`). Kills the mutant "refusal removed".
+///
+/// Re-check d's MF-1 (class: a check that reads only one redeclaration): the attribute
+/// on a later defining redeclaration only (`later_definition`; the reviewer's `glater`,
+/// `U acme::gi()`, the link fails). Fix round 1's variants, each with the attribute
+/// absent from the first declaration and each `U` and a failed link after the move
+/// (`.build/impl-217i-fr1/clang/`): a third redeclaration (`third`), a middle
+/// non-defining redeclaration before a plain definition (`middle`), the definition in
+/// another header (`otherhdr`), and an out-of-class member definition (`member`). Kills
+/// the mutant "check `Ast::first` only" (M7).
 #[test]
 fn fold_wp217_fr3_gnu_inline_refuses() {
     for (tag, h, u, name) in [
@@ -2002,12 +2011,56 @@ fn fold_wp217_fr3_gnu_inline_refuses() {
             "#include \"h.h\"\nint g() { legacy::S s; return s.f(); }\n",
             "legacy::S::f",
         ),
+        (
+            "later_definition",
+            "namespace legacy { int gi(); extern inline __attribute__((gnu_inline)) int gi() \
+             { return 1; } }\n",
+            "#include \"h.h\"\nint f() { return legacy::gi(); }\n",
+            "legacy::gi",
+        ),
+        (
+            "third",
+            "namespace legacy { int gi(); int gi();\n\
+             extern inline __attribute__((gnu_inline)) int gi() { return 1; } }\n",
+            "#include \"h.h\"\nint f() { return legacy::gi(); }\n",
+            "legacy::gi",
+        ),
+        (
+            "middle",
+            "namespace legacy { int gi(); extern __attribute__((gnu_inline)) inline int gi();\n\
+             inline int gi() { return 1; } }\n",
+            "#include \"h.h\"\nint f() { return legacy::gi(); }\n",
+            "legacy::gi",
+        ),
+        (
+            "member",
+            "namespace legacy { struct S { int f(); };\n\
+             __attribute__((gnu_inline)) inline int S::f() { return 1; } }\n",
+            "#include \"h.h\"\nint g() { legacy::S s; return s.f(); }\n",
+            "legacy::S::f",
+        ),
     ] {
         let r = try_extract(&format!("wp217_fr3_gnu_{tag}"), &[("h.h", h), ("u.cpp", u)], "u.cpp");
         let e = r.err().unwrap_or_else(|| panic!("{tag}: the extract must refuse"));
         assert!(e.starts_with("unit_unknown: kiln/emission: gnu_inline: "), "{tag}: {e}");
         assert!(e.contains(name), "{tag}: {e}");
     }
+    // The definition in another header than the first declaration.
+    let r = try_extract(
+        "wp217_fr3_gnu_otherhdr",
+        &[
+            ("h.h", "#pragma once\nnamespace legacy { int gi(); }\n"),
+            (
+                "h2.h",
+                "#pragma once\n#include \"h.h\"\nnamespace legacy { extern inline \
+                 __attribute__((gnu_inline)) int gi() { return 1; } }\n",
+            ),
+            ("u.cpp", "#include \"h2.h\"\nint f() { return legacy::gi(); }\n"),
+        ],
+        "u.cpp",
+    );
+    let e = r.err().unwrap_or_else(|| panic!("otherhdr: the extract must refuse"));
+    assert!(e.starts_with("unit_unknown: kiln/emission: gnu_inline: legacy::gi"), "otherhdr: {e}");
 }
 
 /// WP-217-I: a class under an explicit instantiation declaration whose key Slip cannot
@@ -2097,6 +2150,107 @@ fn fold_wp217_fr3_implicit_instantiation_class_level_overpinned() {
         ),
         None
     );
+}
+
+/// G-1 (re-check d of WP-217-I; pre-existing on `main`; class: a moving unit named in
+/// the mangled name of a symbol defined outside the plan). S2's kind 2 never ties a
+/// moving unit to the symbols whose mangled names mention it, so `legacy::X` moves
+/// while a symbol defined in a library the plan does not rebuild still names
+/// `legacy::X`. Clang (clang++-19 `-O0`, only `X` renamed; `.build/review-217/d/clang/`)
+/// gives a post-image `U` naming `acme::X` and a failed link for each shape:
+/// - inside `--from`: `legacy::g(X)` declared only, which stays (S2) while `X` moves
+///   (`out/g1split`: `U legacy::g(acme::X)`), and a static member of a staying class
+///   (`U acme::K::take(acme::X)`);
+/// - outside `--from`: `void g(legacy::X)` (`U g(acme::X)`), `extern template struct
+///   other::V<legacy::X>`, `struct O { static int take(const legacy::X &); }`
+///   (`U O::take(acme::X const&)`), and `extern template struct W<legacy::X>` with a
+///   static data member (`U W<acme::X>::n`).
+///
+/// Each asserts `legacy::X` stays. Fails open until Kiln's `Ast::symbol_mentions(d)`
+/// and WP-3867 (ledger row 44); `fold_g1_unmangled_mentions_move` pins the shapes that
+/// move correctly today.
+#[test]
+#[ignore = "G-1: needs Kiln symbol_mentions, ledger row 44"]
+fn fold_g1_signature_mentions_stay() {
+    let shapes: [(&str, &str, &str); 6] = [
+        (
+            "in_from_declared_only",
+            "namespace legacy { struct X { int v; }; int g(X); }\n",
+            "#include \"h.h\"\nint f() { return legacy::g(legacy::X{1}); }\n",
+        ),
+        (
+            "in_from_static_member",
+            "namespace legacy { struct X { int v; }; struct K { static int take(X); }; }\n",
+            "#include \"h.h\"\nint f() { return legacy::K::take(legacy::X{1}); }\n",
+        ),
+        (
+            "global_fn",
+            "namespace legacy { struct X { int v; }; }\nvoid g(legacy::X);\n",
+            "#include \"h.h\"\nint f() { g(legacy::X{1}); return 0; }\n",
+        ),
+        (
+            "other_extern_template",
+            "namespace legacy { struct X { int v; }; }\nnamespace other { template <class T> \
+             struct V { int h() { return 1; } }; extern template struct V<legacy::X>; }\n",
+            "#include \"h.h\"\nint f() { other::V<legacy::X> v; return v.h(); }\n",
+        ),
+        (
+            "member_of_other_class",
+            "namespace legacy { struct X { int v; }; }\n\
+             struct O { static int take(const legacy::X &); };\n",
+            "#include \"h.h\"\nint f() { return O::take(legacy::X{1}); }\n",
+        ),
+        (
+            "extern_template_static_data",
+            "namespace legacy { struct X { int v; }; }\n\
+             template <class T> struct W { static int n; };\nextern template struct W<legacy::X>;\n",
+            "#include \"h.h\"\nint f() { return W<legacy::X>::n; }\n",
+        ),
+    ];
+    let mut moved = Vec::new();
+    for (tag, h, u) in shapes {
+        let s = stay_of(
+            &format!("g1_mentions_{tag}"),
+            &[("h.h", h), ("u.cpp", u)],
+            &[("u.cpp", &[])],
+            "legacy::X",
+        );
+        if s.is_none() {
+            moved.push(tag);
+        }
+    }
+    assert!(
+        moved.is_empty(),
+        "legacy::X moves though a symbol outside the plan names it: {moved:?}"
+    );
+}
+
+/// G-1's boundary (re-check d of WP-217-I): a mention that is not in any mangled name
+/// does not hold the unit. A non-template function's return type is not mangled
+/// (`legacy::X *mk();`, clang `U mk()`, links after the move), nor is an `extern "C"`
+/// function's signature. `legacy::X` moves in both, today and after G-1's fix.
+#[test]
+fn fold_g1_unmangled_mentions_move() {
+    for (tag, h, u) in [
+        (
+            "return_type",
+            "namespace legacy { struct X { int v; }; }\nlegacy::X *mk();\n",
+            "#include \"h.h\"\nint f() { return mk()->v; }\n",
+        ),
+        (
+            "extern_c",
+            "namespace legacy { struct X { int v; }; }\nextern \"C\" void cg(legacy::X *);\n",
+            "#include \"h.h\"\nint f() { cg(nullptr); return 0; }\n",
+        ),
+    ] {
+        let s = stay_of(
+            &format!("g1_unmangled_{tag}"),
+            &[("h.h", h), ("u.cpp", u)],
+            &[("u.cpp", &[])],
+            "legacy::X",
+        );
+        assert_eq!(s, None, "{tag}");
+    }
 }
 
 // ---------------------------------------------------------------------------

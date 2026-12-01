@@ -187,6 +187,10 @@ definition is not emitted here. Open (ledger row 43): a pure function counts as
 defined even when its body is in a library the plan does not rebuild (WA-3), and
 an implicit instantiation's definition counts as providing the symbol to every
 observer, though observers are not one link unit (W-5).
+Open (ledger row 44, G-1): no record ties a unit to the symbols whose mangled
+names mention it, so a unit named in the signature of a function or static data
+member defined in no plan translation unit (`int g(legacy::X);` with `g`'s body in
+a library) moves, inside `from` or outside it, and the post-image does not link.
 Class members, implicit/explicit
 instantiations of class, function and variable templates, and declared-only
 hidden friends (`FriendKind::Undeclared` on every redeclaration, with a class
