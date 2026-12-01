@@ -528,7 +528,7 @@ impl Walk<'_> {
     /// The namespace entity `d` is a member of, through transparent
     /// contexts (a linkage specification, an export); `None` for the
     /// global namespace or any other scope.
-    fn enclosing_namespace(&self, d: DeclId) -> Option<DeclId> {
+    pub(crate) fn enclosing_namespace(&self, d: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         let mut c = ast.decls.get(d).ctx();
         for _ in 0..ROUTE_LIMIT {

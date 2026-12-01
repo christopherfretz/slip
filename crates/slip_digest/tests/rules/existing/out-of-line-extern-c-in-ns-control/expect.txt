@@ -1,0 +1,2 @@
+# WP-209 S1 (q2h2 control): extern "C" function defined directly inside nested namespace -> equal.
+use 1 via 1 direct 0

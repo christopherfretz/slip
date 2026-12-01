@@ -480,9 +480,10 @@ fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         if written != semantic_scope(w, x) {
             let mut one = Stream::new();
             // WP-209 (`spec/digest.md` §3.4): when the lexical scope is a
-            // namespace, write it in the same view (mapped or unmapped) as
-            // the entity's semantic parent chain rather than the namespace's
-            // own view.
+            // namespace (outside probe writing and numbering mode), write it
+            // in the same view (mapped or unmapped) as the entity's semantic
+            // parent chain (or §3.4's C-linkage membership view) rather than
+            // the namespace's own view.
             match written {
                 Some(scope)
                     if ast.decls.get(scope).kind() == DeclKind::Namespace
