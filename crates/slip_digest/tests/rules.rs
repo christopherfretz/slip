@@ -3658,8 +3658,8 @@ fn wp180_disk_try(
         };
         slip_digest::map::digest_unit(unit, &d_opts, &subject).expect("digest")
     })
-    .ok()
-    .and_then(|(_shard, res)| res);
+    .expect("parse")
+    .1;
     let order_key =
         Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
     (res, order_key)
