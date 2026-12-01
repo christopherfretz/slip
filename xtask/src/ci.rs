@@ -1178,6 +1178,9 @@ fn run_test_step(
     let times_path = target_dir.join(test_runner::TIMES_FILE);
 
     let mut specs = test_runner::build_specs(&parsed, &meta, cargo, root, &PAIR_TEST_VARS);
+    for spec in &mut specs {
+        spec.env.extend(TERM_ENV.iter().map(|&(k, v)| (k.into(), v.into())));
+    }
     let prev_times = test_runner::load_times(&times_path);
 
     let expected_targets =
@@ -1389,10 +1392,16 @@ const GATE_ENV: &[&str] = &[
 
 /// Refuses a build script's `cargo:rustc-env` of a [`GATE_ENV`] variable,
 /// or of any `CARGO_TARGET_*`, `CARGO_BUILD_*`, `CARGO_PROFILE_*`,
-/// `SLIP_DIGEST_*` or `SLIP_TEST_*` one (`docs/ci.md`).
+/// `CARGO_TERM_*`, `SLIP_DIGEST_*` or `SLIP_TEST_*` one (`docs/ci.md`).
 fn refuse_gate_env(parsed: &test_runner::ParsedBuild) -> Result<(), String> {
-    let prefixes =
-        ["CARGO_TARGET_", "CARGO_BUILD_", "CARGO_PROFILE_", "SLIP_DIGEST_", "SLIP_TEST_"];
+    let prefixes = [
+        "CARGO_TARGET_",
+        "CARGO_BUILD_",
+        "CARGO_PROFILE_",
+        "CARGO_TERM_",
+        "SLIP_DIGEST_",
+        "SLIP_TEST_",
+    ];
     let mut bad = Vec::new();
     for (package, vars) in &parsed.build_env {
         for (name, _) in vars {
@@ -1568,6 +1577,24 @@ pub fn bless_refusal(value: Option<&OsStr>) -> Option<String> {
 const PAIR_TEST_VARS: [&str; 4] =
     ["SLIP_DIGEST_ONLY", "SLIP_TEST_THREADS", "SLIP_DIGEST_DERIVED", "SLIP_DIGEST_TIMES"];
 
+/// The terminal settings of cargo every child of the gate runs with
+/// (WP-213 fix round 4, WD1): the text of cargo's output (its status lines,
+/// rustc's and rustdoc's diagnostics, which cargo asks for in its own
+/// colour) must not depend on the shell or the job that started the gate.
+/// The workflow sets `CARGO_TERM_COLOR: always`, which a local shell does
+/// not, so a check of `Compiling tiny` that passes locally failed on
+/// Actions. Set on the gate's cargo calls, on the `xtask` it runs again,
+/// and on every test binary (a test that runs cargo reads the same text
+/// locally and on Actions); a build script's `cargo:rustc-env` of a
+/// `CARGO_TERM_*` variable is refused ([`refuse_gate_env`]).
+pub const TERM_ENV: [(&str, &str); 5] = [
+    ("CARGO_TERM_COLOR", "never"),
+    ("CARGO_TERM_QUIET", "false"),
+    ("CARGO_TERM_VERBOSE", "false"),
+    ("CARGO_TERM_PROGRESS_WHEN", "never"),
+    ("CARGO_TERM_HYPERLINKS", "false"),
+];
+
 fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str]) -> Command {
     // A setting of the digest's pair tests left in the shell is never the
     // gate's (spec/harness.md §6.1, spec/landed/harness/WP-047.md): a
@@ -1578,6 +1605,7 @@ fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str]) -> Command {
     for var in PAIR_TEST_VARS {
         cmd.env_remove(var);
     }
+    cmd.envs(TERM_ENV);
     cmd
 }
 

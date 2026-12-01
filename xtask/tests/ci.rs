@@ -2869,6 +2869,7 @@ fn wp213_fr2_rustc_env_of_the_gates_own_is_refused() {
         "LD_PRELOAD",
         "SLIP_TEST_ROOT",
         "SLIP_TEST_VOLUME",
+        "CARGO_TERM_COLOR",
     ] {
         let env = FakeEnv::new("fr2-rustc-env", &[("alpha", "")]);
         let kiln = std::fs::read_to_string(&env.kiln_json).unwrap();
@@ -3162,4 +3163,123 @@ fn wp213_fr3_rustup_settings_xdg_attributes_and_ignored_gate_files() {
         out.contains("gate file `!! rustfmt.toml` (git status) during cargo test --no-run"),
         "{out}"
     );
+}
+
+// ---- WP-213 fix round 4: re-check d's findings -------------------------
+
+/// Runs `xtask ci` over `root` as a process, as the workflow's `"$JUDGE"
+/// ci` does: steps `steps`, the target directory in the fixture, no
+/// jobserver, no runner, `SLIP_CI` unset, `CARGO` the real cargo unless
+/// `cargo` is `None` (then cargo is looked up on `PATH`, as on Actions),
+/// and the variables `set` (a `PATH` among them replaces this process's).
+fn run_gate_process(
+    f: &Fixture,
+    root: &Path,
+    steps: &[&str],
+    cargo: Option<&str>,
+    set: &[(&str, OsString)],
+) -> (bool, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
+    cmd.arg("ci");
+    for s in steps {
+        cmd.args(["--step", s]);
+    }
+    cmd.env("CARGO_MANIFEST_DIR", root.join("xtask"))
+        .env("CARGO_TARGET_DIR", f.path("target"))
+        .env_remove("MAKEFLAGS")
+        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove("MFLAGS")
+        .env_remove("SLIP_BLESS")
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove(xtask::tools::CI);
+    match cargo {
+        Some(c) => cmd.env("CARGO", c),
+        None => cmd.env_remove("CARGO"),
+    };
+    for (k, _) in std::env::vars_os() {
+        if let Some(ks) = k.to_str()
+            && ((ks.starts_with("CARGO_TARGET_") && ks.ends_with("_RUNNER"))
+                || ks.starts_with("CARGO_TERM_"))
+        {
+            cmd.env_remove(&k);
+        }
+    }
+    for (k, v) in set {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().unwrap();
+    let text =
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    (out.status.success(), text)
+}
+
+// Fix round 4, WD1 (the proof run 46437186499 was red while the local gate
+// was green on the same code): the workflow sets `CARGO_TERM_COLOR:
+// always`, the gate's cargo calls inherited it, and the step's text read
+// `\e[1m\e[92m   Compiling\e[0m tiny`. The class: the verdict depends on the
+// environment the gate was started in. The gate now runs every cargo call,
+// the `xtask` it runs again and every test binary with cargo's terminal
+// settings fixed (`ci::TERM_ENV`); here the test step, run as the workflow
+// runs it, under each setting that changes cargo's text (as a variable,
+// and in a cargo config): the step's text
+// is the same plain text, and a test that runs cargo sees the fixed
+// settings.
+#[test]
+fn wp213_fr4_the_step_text_does_not_depend_on_cargo_term_settings() {
+    let real = std::env::var("CARGO").unwrap();
+    for (tag, set) in [
+        ("color", vec![("CARGO_TERM_COLOR", "always")]),
+        ("quiet", vec![("CARGO_TERM_QUIET", "true")]),
+        (
+            "verbose",
+            vec![
+                ("CARGO_TERM_VERBOSE", "true"),
+                ("CARGO_TERM_PROGRESS_WHEN", "always"),
+                ("CARGO_TERM_PROGRESS_WIDTH", "80"),
+                ("CARGO_TERM_HYPERLINKS", "true"),
+            ],
+        ),
+        ("config", vec![]),
+    ] {
+        let f = Fixture::empty(&format!("fr4-term-{tag}"));
+        if tag == "config" {
+            // The same settings from a cargo config (the variables win).
+            f.write("repo/.cargo/config.toml", "[term]\ncolor = \"always\"\nquiet = true\n");
+        }
+        f.write(
+            "repo/nested/Cargo.toml",
+            "[package]\nname = \"nested\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        );
+        f.write("repo/nested/src/lib.rs", "#[test]\nfn inner() {}\n");
+        f.write(
+            "repo/Cargo.toml",
+            "[package]\nname = \"tiny\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        );
+        f.write(
+            "repo/src/lib.rs",
+            "/// ```\n/// assert!(true);\n/// ```\npub fn y() {}\n\n\
+             #[test]\nfn runs_cargo() {\n\
+             \x20   for (k, v) in [(\"CARGO_TERM_COLOR\", \"never\"), (\"CARGO_TERM_QUIET\", \"false\"), (\"CARGO_TERM_VERBOSE\", \"false\")] {\n\
+             \x20       assert_eq!(std::env::var(k).as_deref(), Ok(v), \"{k}\");\n\
+             \x20   }\n\
+             \x20   let dir = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/nested\");\n\
+             \x20   let out = std::process::Command::new(env!(\"CARGO\"))\n\
+             \x20       .args([\"test\", \"--offline\", \"--manifest-path\", &format!(\"{dir}/Cargo.toml\")])\n\
+             \x20       .args([\"--target-dir\", &format!(\"{dir}/target\")])\n\
+             \x20       .output()\n\
+             \x20       .unwrap();\n\
+             \x20   let err = String::from_utf8_lossy(&out.stderr);\n\
+             \x20   assert!(out.status.success(), \"{err}\");\n\
+             \x20   assert!(err.contains(\"   Compiling nested v0.0.0\"), \"{err}\");\n\
+             }\n",
+        );
+        let set: Vec<(&str, OsString)> = set.iter().map(|&(k, v)| (k, v.into())).collect();
+        let (ok, out) = run_gate_process(&f, &f.path("repo"), &["test"], Some(&real), &set);
+        assert!(ok, "{tag}: the test step failed:\n{out}");
+        assert!(!out.contains('\x1b'), "{tag}: a terminal escape in the step's text:\n{out}");
+        assert!(out.contains("   Compiling tiny v0.0.0"), "{tag}:\n{out}");
+        assert!(out.contains("   Doc-tests tiny"), "{tag}:\n{out}");
+        assert!(!out.contains("Running `"), "{tag}: cargo's verbose lines:\n{out}");
+        assert!(out.contains("test: ok"), "{tag}:\n{out}");
+    }
 }
