@@ -8927,8 +8927,8 @@ fn r3_accepted(name: &str, head: &str, extra: &[(&str, &str)], main: Option<&str
 /// `push_macro`/`pop_macro` in the unit is evented, and every judged read
 /// of it is a hit. Closes the hidden stack events of review i, design 180r2
 /// (`j2`, `j3`), P1b (`A(a)`, `A(c)`), design 180r3 (`A3`, `U4`) and Kiln's
-/// `r1`, `r9`. P3: refused. Mutants U1, U4 (pushes only: `U4`), U5 (own-file
-/// exemption: `A(a)`, whose definitions are in `dep.h`).
+/// `r1`, `r9`. P3: refused. Mutants U1, U4 (pushes only: `U4`); U5 (own-file
+/// exemption) in `wp180r3_evented_name_not_exempt_for_own_file`.
 #[allow(clippy::too_many_lines, reason = "one case per closed shape")]
 #[test]
 fn wp180r3_evented_name_read_refused() {
@@ -9242,6 +9242,45 @@ fn wp180r3_guard_skip_of_disturbed_guard_refused() {
         &[],
     );
     assert!(!r.refused, "g4own-ctl: {:?}", r.sites);
+}
+
+/// Design 180r3 G1 (`spec/verify.md` §2.1 rule (2) (d)): a read of an
+/// evented name is not exempt for the condition's own file. `own/g.h` has a
+/// non-MI guard (`#if !defined(OWN_G) && !defined(OWN_ALT)`); its second
+/// entry, through read-only `dep.h`, is skipped reading its own `OWN_G`
+/// (`reads_earlier_self`, so the file's own definitions are exempt). With a
+/// `push_macro`/`pop_macro` of `OWN_G` in the unit the read is a hit all the
+/// same: refused (`eg1`). Without it the exemption holds: accepted
+/// (`eg1-ctl`, as fixture `skipped-non-mi-guard`). clang 0 / 0 for both
+/// (`t/eg1`: a named over-refusal of §2.4's first class). P3: refused per
+/// Kiln's shadow. Mutant U5.
+#[test]
+fn wp180r3_evented_name_not_exempt_for_own_file() {
+    let g = "#if !defined(OWN_G) && !defined(OWN_ALT)\n#define OWN_G 1\n\
+             namespace acme { struct G { int v; }; }\n#endif\n";
+    let main = "#include \"own/g.h\"\n#include \"dep/dep.h\"\nint u(acme::G* p) { return p->v; }\n";
+    let tail = "#include \"../own/g.h\"\nnamespace dep_ns { void k(); }\n";
+    let dep = format!("{}{}{tail}", r180_push("OWN_G"), r180_pop("OWN_G"));
+    let r = r180_whole("eg1", &dep, &[("own/g.h", g)], Some(main), &[]);
+    assert!(r.refused, "eg1: an evented read is not exempt for its own file: {:?}", r.sites);
+    let r = r180_whole("eg1-ctl", tail, &[("own/g.h", g)], Some(main), &[]);
+    assert!(!r.refused, "eg1-ctl: the own-file exemption holds: {:?}", r.sites);
+}
+
+/// `spec/verify.md` §2.1 rule (2) (c), kept by design 180r3: a name an
+/// owned `#undef` cleared (ending a read-only definition) is a hit when a
+/// judged condition reads it undefined (`c2r`: clang 0 / 1, `t/c2r`), and a
+/// clean `#define` re-establishes it: after a clean `#define` and a clean
+/// `#undef` the same read is no hit (`c2`: clang 0 / 0, `t/c2`). P3: the same.
+/// Mutant Pc2 (a clean `#define` does not reset `cleared`).
+#[test]
+fn wp180r3_clean_define_resets_cleared() {
+    let u = [("own/u.h", "#undef X\n")];
+    let c2r = "#define X 1\n#include \"../own/u.h\"\n#ifdef X\n";
+    let r = r3_refused("c2r", c2r, &u, None);
+    assert!(r.sites.is_empty(), "c2r: {:?}", r.sites);
+    let c2 = "#define X 1\n#include \"../own/u.h\"\n#define X 2\n#undef X\n#ifdef X\n";
+    r3_accepted("c2", c2, &u, None);
 }
 
 /// Design 180r3 §2.3 `A2`: `#if OWN_P` with `OWN_P` function-like here:
