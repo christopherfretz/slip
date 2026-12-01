@@ -1656,8 +1656,9 @@ using-shadows are not kept either, since the fold's pin for a shadow,
 `stay legacy::<enumerator>`, binds no entity today (review 220e N1;
 `stay_set_holds_a_kept_using_enum_and_its_shadows`, ignored until the
 binder takes it). A writer of a
-declared file writes one `stayer @<key>` line per key of the
-two lists, verbatim, and decides nothing about a key (`spec/verify.md` §2.3,
+declared file writes one `stayer @<id>` line per unit id of the
+two lists (`spec/model.md` §3.1: a `kept` key as it is, a `local_kept`
+entry's `local_unit_key(key, file)`), verbatim, and decides nothing about a key (`spec/verify.md` §2.3,
 "`stayer`, and what covers a stayer"; `docs/design/09-namespace-migration.md`
 §12.1).
 

@@ -495,7 +495,7 @@ fn run(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str)
 }
 
 /// The planner's stayer keys for `files` under `policy` (`StaySetPart.kept`, then the
-/// raw keys of `local_kept`, as [`check_images`] hands them to the verify hook), with
+/// unit ids of `local_kept`, as [`check_images`] hands them to the verify hook), with
 /// no image rendered: for the hook tests that verify a hand-made image under the
 /// planner's own keys (WP-220 fix round 4, re-check d V1 c1).
 #[allow(dead_code, reason = "used by slip_cli's relocate_render_verify, not by this target")]
@@ -506,8 +506,50 @@ pub(crate) fn planner_kept(
     policy: &str,
 ) -> Vec<Digest> {
     let done = converge(tag, files, obs, policy);
-    let st = &done.out.stay_set;
-    st.kept.iter().copied().chain(st.local_kept.iter().map(|l| l.key)).collect()
+    stayer_unit_ids(&done.out.stay_set, done.fx.tree.root(), done.fx.tree.root())
+}
+
+/// What the fold binds each policy entry to (`FoldOutput::bindings`: the target as
+/// written and its unit ids), handed to `f` with the root of the fixture's own tree,
+/// which exists while `f` runs: for `slip units --name`, which must list the same unit
+/// ids over the same files (P-b, design 224r §5, "one source").
+#[allow(dead_code, reason = "used by slip_cli's relocate_render_verify, not by this target")]
+pub(crate) fn with_planner_bindings<R>(
+    tag: &str,
+    files: &[(&str, &str)],
+    obs: &[(&str, &[&str])],
+    policy: &str,
+    f: impl FnOnce(&Path, &[(String, Vec<Digest>)]) -> R,
+) -> R {
+    let done = converge(tag, files, obs, policy);
+    let bound: Vec<(String, Vec<Digest>)> =
+        done.out.bindings.iter().map(|b| (b.entry.target.clone(), b.units.clone())).collect();
+    f(done.fx.tree.root(), &bound)
+}
+
+/// The planner's stayers as unit ids (`spec/model.md` §3.1, design 224r §2, §5): the
+/// program-wide `kept` keys, then `local_unit_key(key, file)` of each `local_kept`
+/// entry, which `slip declare` binds (a TU-local unit's raw `KeyId` names nothing). A
+/// TU-local unit id is of its file's path, so a `local_kept` file under the fixture's
+/// `root` is taken to the same relative path under `image` (the tree verify reads, its
+/// real path); any other file is kept as it is (its line then binds nothing, and the
+/// signature says `unbound no_unit`: never a unit of another file).
+fn stayer_unit_ids(
+    st: &slip_model::migrate::StaySetPart,
+    root: &Path,
+    image: &Path,
+) -> Vec<Digest> {
+    let image = std::fs::canonicalize(image).unwrap_or_else(|_| image.to_path_buf());
+    let (from, to) =
+        (format!("{}/", root.to_string_lossy()), format!("{}/", image.to_string_lossy()));
+    let local = st.local_kept.iter().map(|l| {
+        let file = match l.file.strip_prefix(from.as_bytes()) {
+            Some(rel) => [to.as_bytes(), rel].concat(),
+            None => l.file.clone(),
+        };
+        slip_model::migrate::local_unit_key(&l.key, &file)
+    });
+    st.kept.iter().copied().chain(local).collect()
 }
 
 /// [`run`] without the image check.
@@ -620,9 +662,7 @@ fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str) {
     // set less the entities that are a dependency's in every observer), and per `stay`
     // line of the case's policy as the user wrote it (WP-220 SF4: not from the planner
     // alone, so a stayer the planner moved is stale in verify).
-    let st = &done.out.stay_set;
-    let kept: Vec<Digest> =
-        st.kept.iter().copied().chain(st.local_kept.iter().map(|l| l.key)).collect();
+    let kept = stayer_unit_ids(&done.out.stay_set, root, &pre_dir);
     let stays = policy_stays(policy);
     let img = verify_cli::Image {
         pre: &pre_dir,
@@ -789,16 +829,14 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // `stay_target_partial` and `unfit_stay_owner_moves` too: the harness writes every
         // stayer key as a `stayer` line, verbatim, and `slip declare` covers it,
         // `spec/verify.md` §2.3. A C-linkage stayer is `c_linkage_stayer` below.)
-        // A policy `stay` target that no unit of either image is named by, as `slip units`
-        // names units: a function template (`template <class> int legacy::ff(…)`), a
-        // member of an inline namespace (`legacy::lts_1::In` for `legacy::In`), a
-        // block-scope declaration (`aa`, `hh()`, `x` in `legacy::inner::g3`). The harness
-        // writes no `stayer` line for it and reports `unbound no_unit <target>`, so that
-        // stayer is not checked; the rest of the image is. Matching a policy's C++ name
-        // against display names is fix-up (`docs/requests/kiln-workarounds.md`) until
-        // Kiln's designated-members query (KQ, Kiln WP-3872) binds the target. WP-220 fix
-        // round 2: 20 keyless cases pinned `I_*` before had such a target too (the old
-        // pins did not see it).
+        // A policy `stay` target that binds no unit (design 224r §5, ledger row 83): no
+        // designator renders as it (`slip units --name`) and no display name equals it
+        // whole. P-b took off the pins of targets a designator names (function templates,
+        // inline namespaces' members, block-scope and friend declarations); left: a
+        // block-scope declaration in a default argument (`mfh1_writer_defarg_stay_aa`).
+        // The harness writes no `stayer` line for it and reports `unbound no_unit
+        // <target>`, so that stayer is not checked; the rest of the image is. Until Kiln's
+        // designated-members query (KQ2, Kiln WP-3872) binds the target.
         "stay_target_unnamed" => (H, "H: a policy stay target no unit is named by"),
         // WP-220 re-check b N1: a policy `stay` target that no unit of the pre-image
         // stands for at all (a block-scope declaration inside a lambda, a stayer the fold
@@ -808,13 +846,6 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // WP-228's `stay legacy::inner::*` (a policy wildcard): the harness's binder
         // (ledger row 83) binds names, not wildcards, so it is `unbound no_unit`.
         "stay_target_wildcard" => (H, "H: the harness binds no policy wildcard target"),
-        // WP-228's `wp228_n1_only_using_stay_X`: `stay legacy::other::X` claims every unit
-        // of the `Key` name `X` (ledger row 83, coarse on purpose), so the using-declaration
-        // `legacy::inner::X` and its shadow, which the plan moves, are `stayer` lines too:
-        // `kept unheld`. A harness over-rejection, cured by KQ2.
-        "stay_target_claims_moved" => {
-            (H, "H: the harness's claims take a moved unit of the same Key name (row 83)")
-        }
         // WP-220 fix round 4 (design 220r2 §1): the plan keeps a key of C language
         // linkage. `slip declare` covers it with itself and verify finds it `unfit` (`kept
         // unfit <key16> <name>`): a C-linkage entity is a member of every namespace one of

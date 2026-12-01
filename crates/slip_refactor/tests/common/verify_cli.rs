@@ -46,8 +46,9 @@ pub struct Image<'a> {
     pub observers: &'a [(&'a str, &'a [&'a str])],
     /// The declared text (`spec/verify.md` §2.3): `relocate`, `kept`, … lines.
     pub declared: &'a str,
-    /// The stayers, by key (the planner's `StaySetPart.kept` and
-    /// `local_kept`): each becomes a line `stayer @<key>`, verbatim, appended
+    /// The stayers, by unit id (the planner's `StaySetPart.kept`, and
+    /// `local_unit_key` of each `local_kept` entry: design 224r §2): each
+    /// becomes a line `stayer @<id>`, verbatim, appended
     /// to `declared` (WP-220 fix round 4, design 220r2 §2; [`stayer_lines`]).
     /// The harness decides nothing about a key: `slip declare` binds it to
     /// the pre-image unit of that key and writes its cover, and verify proves
@@ -57,13 +58,14 @@ pub struct Image<'a> {
     pub kept_keys: &'a [Digest],
     /// The targets of the policy's `stay` lines, as the user wrote them
     /// (WP-220 SF4: the stayers must not come from the planner's own stay
-    /// set alone). Each claims pre-image units ([`claims`], ledgered as
-    /// fix-up until Kiln's designated-members query,
-    /// `docs/requests/kiln-workarounds.md` row 83), one `stayer @<key16>`
-    /// line per unit no line names yet (WP-220 fix round 4, design 220r2
-    /// §5). A target that binds no pre-image unit is `unbound no_unit
-    /// <target>` in the signature, which only a pin naming it takes; the
-    /// image is still verified with the other lines. Never dropped.
+    /// set alone). Each binds pre-image units as the fold binds it
+    /// ([`bind`], design 224r §5: `slip units --name`, else a byte-equal
+    /// display name, ledgered until Kiln's designated-members query,
+    /// `docs/requests/kiln-workarounds.md` row 83), one `stayer @<unit id>`
+    /// line per unit no line names yet. A target that binds no pre-image
+    /// unit is `unbound no_unit <target>` in the signature, which only a pin
+    /// naming it takes; the image is still verified with the other lines.
+    /// Never dropped.
     pub stays: &'a [&'a str],
     /// The language standard, as in `-std=<std>`.
     pub std: &'a str,
@@ -367,46 +369,61 @@ pub fn verify_image(work: &Path, img: &Image<'_>) -> Outcome {
     }
 }
 
-/// One unit of the pre-image as `slip units --key-fields` prints it
-/// (`spec/exec.md` §8.9): the fields of the unit's `Key` are Kiln's parent
-/// and name records as the walk keys the unit, not a reading of the display
-/// name.
+/// One unit of an image as `slip units --fields` prints it (`spec/exec.md`
+/// §8.9, design 224r §2): a line per unit id (a TU-local unit has one per
+/// file it is declared in).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unit {
-    /// The `KeyId`, 16 hexadecimal digits.
+    /// The unit id, 64 hexadecimal digits, or `-` (a TU-local unit declared
+    /// in no file has none).
+    pub id: String,
+    /// The `KeyId`, 64 hexadecimal digits.
     pub key: String,
     /// `KeyKind`'s name (`namespace`, `class`, `function`, …).
     pub kind: String,
     /// `-`, `i`, `f` or `if`.
     pub flags: String,
-    /// `root`, `c_linkage`, `builtin`, the parent's `KeyId` (16 digits), or
-    /// `-` for a fallback key.
-    pub parent: String,
-    /// The `Key`'s name (`spec/exec.md` §8.9), `-` for a fallback key.
-    pub simple: String,
+    /// The rendered designator (`224r` §1.1), or `-`.
+    pub designator: String,
+    /// The file of a TU-local unit, or `-`.
+    pub file: String,
     /// The display name (`spec/verify.md` §6.1).
     pub name: String,
 }
 
 impl Unit {
-    /// Reads a `--key-fields` line: `<key> <kind> <class> <flags> <parent>
-    /// <simple name> <name>`.
+    /// Reads a `--fields` line: `<unit id>\t<KeyId>\t<kind>\t<class>\t<flags>\t
+    /// <designator>\t<file>\t<name>`.
     pub fn parse(line: &str) -> Option<Unit> {
-        let mut w = line.splitn(7, ' ');
+        let mut w = line.splitn(8, '\t');
+        let id = w.next()?.to_owned();
         let key = w.next()?.to_owned();
         let kind = w.next()?.to_owned();
         let _class = w.next()?;
         let flags = w.next()?.to_owned();
-        let parent = w.next()?.to_owned();
-        let simple = w.next()?.to_owned();
+        let designator = w.next()?.to_owned();
+        let file = w.next()?.to_owned();
         let name = w.next()?.to_owned();
-        Some(Unit { key, kind, flags, parent, simple, name })
+        Some(Unit { id, key, kind, flags, designator, file, name })
     }
 }
 
-fn units(bin: &Path, work: &Path, plan: &str, image: [&str; 4]) -> Result<Vec<Unit>, String> {
-    let mut args = vec!["units", "--key-fields", "--plan", plan, "--store", "store"];
+/// `slip units --fields` over the pre-image, with `--name <t>` when `name`
+/// is given: the units a policy name target `t` binds, as the fold binds it
+/// (`slip_model::designator::Index`, design 224r §1.3 step 3, §5). Never the
+/// post-image: a `stay` target names pre-image units.
+fn units(
+    bin: &Path,
+    work: &Path,
+    plan: &str,
+    image: [&str; 4],
+    name: Option<&str>,
+) -> Result<Vec<Unit>, String> {
+    let mut args = vec!["units", "--fields", "--plan", plan, "--store", "store"];
     args.extend(image);
+    if let Some(t) = name {
+        args.extend(["--name", t]);
+    }
     let out = run(bin, work, &args)?;
     if out.status.code() != Some(0) {
         return Err(format!("slip units: {}", out.stderr.trim()));
@@ -421,50 +438,58 @@ fn units(bin: &Path, work: &Path, plan: &str, image: [&str; 4]) -> Result<Vec<Un
 /// `@<key16>` for a stayer key, the target for a policy `stay` line.
 pub type KeptLine = (String, String);
 
-/// The policy `stay` target `t`'s claims (ledger row 83, fix-up until Kiln's
-/// designated-members query KQ2, WP-3872; design 220r2 §5): `found(t)`, the
-/// pre-image units whose display name is `t` (or is `t` before the parameter
-/// list, when `t` has none). Empty: the target binds nothing. With a
-/// parameter list, `found(t)`; without one, every unit of `units` whose `Key`
-/// name (`slip units --key-fields`) is that of a unit of `found(t)`,
-/// **whatever its parent**: a coarse superset of what the target designates
-/// (overloads, an inline namespace's members, a block-scope `extern`, a
-/// hidden friend, a using-declaration and its shadows, specialisations).
-/// Verify proves each claim (`held`) or rejects the image (`stale … moved`).
-/// One function, so that KQ2 replaces it whole.
-fn claims<'u>(t: &str, units: &'u [Unit]) -> Vec<&'u Unit> {
-    let found: Vec<&Unit> = units
-        .iter()
-        .filter(|u| u.name == t || (!t.contains('(') && u.name.split('(').next() == Some(t)))
-        .collect();
-    if t.contains('(') || found.is_empty() {
-        return found;
+/// What a policy `stay` target binds in the pre-image (design 224r §5,
+/// ledger row 83).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Binding {
+    /// A name target: the unit ids `slip units --name <t>` lists, the fold's
+    /// own binding (every overload, every function template of the name,
+    /// the inline namespace set, block-scope and hidden-friend entities,
+    /// TU-local units in every file).
+    Name(Vec<String>),
+    /// A label target (no designator hit): the unit ids of the units whose
+    /// display name is byte-equal to the target. Interim until Kiln's KQ2
+    /// (WP-3872; ledger row 83).
+    Label(Vec<String>),
+    /// Neither: `unbound no_unit <t>` in the signature.
+    Unbound,
+}
+
+/// The binding of target `t` (trimmed, no leading `::`): `named`, the lines
+/// of `slip units --name <t>`, when there are any; otherwise the units of
+/// `all` (every line of `slip units --fields`) whose display name is `t`,
+/// byte for byte (no splitting, no "contains"); otherwise unbound. A unit
+/// with no unit id (`-`) binds nothing.
+pub fn bind(t: &str, named: &[Unit], all: &[Unit]) -> Binding {
+    let ids = |us: &mut dyn Iterator<Item = &Unit>| -> Vec<String> {
+        let mut v: Vec<String> = us.filter(|u| u.id != "-").map(|u| u.id.clone()).collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    let n = ids(&mut named.iter());
+    if !n.is_empty() {
+        return Binding::Name(n);
     }
-    let names: Vec<&str> =
-        found.iter().filter(|u| u.simple != "-").map(|u| u.simple.as_str()).collect();
-    units
-        .iter()
-        .filter(|u| names.contains(&u.simple.as_str()) || found.iter().any(|f| f.key == u.key))
-        .collect()
+    let l = ids(&mut all.iter().filter(|u| u.name == t));
+    if l.is_empty() { Binding::Unbound } else { Binding::Label(l) }
 }
 
 /// The `stayer` lines and the `unbound` lines of the signature (WP-220 fix
-/// round 4, design 220r2 §2, §5; `spec/verify.md` §2.3):
+/// round 4, design 220r2 §2; design 224r §5; `spec/verify.md` §2.3):
 ///
 /// - per stayer key of the plan, in order: `stayer @<key>`, verbatim. The
 ///   harness decides nothing about a key: `slip declare` covers it (its own
 ///   key, its owner's, or itself `unfit`), and verify proves the cover or
 ///   rejects the run;
-/// - per policy `stay` target: a `stayer @<key16>` line per unit it claims
-///   ([`claims`]) that no line names yet, or `unbound no_unit <target>`
-///   when it binds no unit.
+/// - per policy `stay` target, in order, its [`Binding`]: a `stayer @<unit
+///   id>` line per unit id it binds that no line names yet, or `unbound
+///   no_unit <target>` when it binds none.
 ///
-/// Pure over `units` (`slip units --key-fields`), which only the policy's
-/// targets read.
+/// Pure over the bindings, which the policy's targets alone read.
 pub fn stayer_lines(
     kept_keys: &[Digest],
-    stays: &[&str],
-    units: &[Unit],
+    stays: &[(&str, Binding)],
 ) -> (Vec<KeptLine>, Vec<String>) {
     let mut lines: Vec<KeptLine> = kept_keys
         .iter()
@@ -474,34 +499,64 @@ pub fn stayer_lines(
         })
         .collect();
     let mut unbound: Vec<String> = Vec::new();
-    for t in stays {
-        let t = t.strip_prefix("::").unwrap_or(t).trim();
-        let claimed = claims(t, units);
-        if claimed.is_empty() {
-            let l = format!("unbound no_unit {t}");
-            if !unbound.contains(&l) {
-                unbound.push(l);
+    for (t, b) in stays {
+        let ids = match b {
+            Binding::Name(ids) | Binding::Label(ids) => ids,
+            Binding::Unbound => {
+                let l = format!("unbound no_unit {t}");
+                if !unbound.contains(&l) {
+                    unbound.push(l);
+                }
+                continue;
             }
-            continue;
-        }
-        for u in claimed {
-            let named = lines
-                .iter()
-                .any(|(l, _)| l.strip_prefix("stayer @").is_some_and(|x| x.starts_with(&u.key)));
-            if !named {
-                lines.push((format!("stayer @{}", u.key), t.to_owned()));
+        };
+        for id in ids {
+            let line = format!("stayer @{id}");
+            if !lines.iter().any(|(l, _)| *l == line) {
+                lines.push((line, (*t).to_owned()));
             }
         }
     }
     (lines, unbound)
 }
 
+/// The policy's `stay` targets, each trimmed and without a leading `::`,
+/// bound in the pre-image ([`bind`]): one `slip units --name` per target,
+/// and one `slip units --fields` for the labels, run only when a target has
+/// no name binding.
+fn bindings<'t>(
+    bin: &Path,
+    work: &Path,
+    plan: &str,
+    image: [&str; 4],
+    stays: &[&'t str],
+) -> Result<Vec<(&'t str, Binding)>, String> {
+    let mut all: Option<Vec<Unit>> = None;
+    let mut out = Vec::with_capacity(stays.len());
+    for t in stays {
+        let t = t.trim();
+        let t = t.strip_prefix("::").unwrap_or(t).trim();
+        let named = units(bin, work, plan, image, Some(t))?;
+        if named.iter().all(|u| u.id == "-") && all.is_none() {
+            all = Some(units(bin, work, plan, image, None)?);
+        }
+        out.push((t, bind(t, &named, all.as_deref().unwrap_or_default())));
+    }
+    Ok(out)
+}
+
 /// Check 2 of design 220r2 §2: every planner key has a line of `slip
 /// declare`'s output (`stayer <key16> …`, `spec/exec.md` §8.8) or an
 /// `unbound no_unit @<key16>` line. `Err` names the first that has neither:
 /// a harness that failed to write a key, which is never a verdict.
+///
+/// A planner key is a unit id (design 224r §2): a TU-local unit's line is
+/// its record's, which `slip declare` prints by its `KeyId`. `units` (the
+/// pre-image's `slip units --fields`, its unit id and `KeyId` fields) takes
+/// such a unit id to that `KeyId`; a program-wide unit's id is its `KeyId`.
 pub fn planner_keys_lined(
     kept_keys: &[Digest],
+    units: &[Unit],
     declare_stdout: &str,
     unbound: &[String],
 ) -> Result<(), String> {
@@ -511,8 +566,11 @@ pub fn planner_keys_lined(
         .filter_map(|l| l.split(' ').next())
         .collect();
     for d in kept_keys {
-        let k16 = &d.to_string()[..16];
+        let id = d.to_string();
+        let k16 = &id[..16];
+        let of_key = |u: &Unit| u.id == id && u.key.get(..16).is_some_and(|k| written.contains(&k));
         if !written.contains(&k16)
+            && !units.iter().any(of_key)
             && !unbound.iter().any(|u| *u == format!("unbound no_unit @{k16}"))
         {
             return Err(format!("a planner key has no line: {k16}"));
@@ -553,16 +611,20 @@ fn unbound_reason(kind: &str) -> Option<&'static str> {
     (kind == "no unit").then_some("no_unit")
 }
 
-#[allow(clippy::too_many_lines, reason = "the five commands of one image, in order")]
-/// [`verify_image`] without its clean-up: `work` (with `declared.txt`) stays whatever
-/// the outcome, for a test that reads the lines the harness wrote.
-pub fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, String> {
+/// The first steps of [`try_verify`]: `work` made empty, the compilation database
+/// over the pre-image, and `slip parse`. The real paths of the pre-image and the
+/// post-image, and the plan's id.
+fn parse_pre(
+    bin: &Path,
+    work: &Path,
+    img: &Image<'_>,
+) -> Result<(PathBuf, PathBuf, String), String> {
     let _ = std::fs::remove_dir_all(work);
     std::fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
     let pre = std::fs::canonicalize(img.pre).map_err(|e| format!("{}: {e}", img.pre.display()))?;
     let post =
         std::fs::canonicalize(img.post).map_err(|e| format!("{}: {e}", img.post.display()))?;
-    let (pre_s, post_s) = (utf8(&pre)?, utf8(&post)?);
+    let pre_s = utf8(&pre)?;
     let entries: Vec<String> = img
         .observers
         .iter()
@@ -601,13 +663,35 @@ pub fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, S
         .find_map(|l| l.strip_prefix("plan "))
         .ok_or("slip parse printed no plan")?
         .to_owned();
+    Ok((pre, post, plan))
+}
+
+/// What each of `img.stays` binds in the pre-image, as [`try_verify`] binds it
+/// ([`bind`]; design 224r §5), under `work` (made here, left as it is): for a test
+/// that compares the harness's binding with the fold's.
+pub fn stay_bindings(work: &Path, img: &Image<'_>) -> Result<Vec<(String, Binding)>, String> {
+    let bin = slip_bin();
+    let (pre, post, plan) = parse_pre(&bin, work, img)?;
+    let image = ["--root", utf8(&pre)?, "--post", utf8(&post)?];
+    let bound = bindings(&bin, work, &plan, image, img.stays)?;
+    Ok(bound.into_iter().map(|(t, b)| (t.to_owned(), b)).collect())
+}
+
+#[allow(clippy::too_many_lines, reason = "the five commands of one image, in order")]
+/// [`verify_image`] without its clean-up: `work` (with `declared.txt`) stays whatever
+/// the outcome, for a test that reads the lines the harness wrote.
+pub fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, String> {
+    let (pre, post, plan) = parse_pre(bin, work, img)?;
+    let (pre_s, post_s) = (utf8(&pre)?, utf8(&post)?);
+    let dep = pre.join("dep");
+    let dep_s = utf8(&dep)?;
     let image = ["--root", pre_s, "--post", post_s];
     // The user's lines (no target), then the harness's.
     let mut lines: Vec<(String, Option<String>)> =
         img.declared.lines().map(|l| (l.to_owned(), None)).collect();
-    // The planner's keys verbatim; the policy's targets need the units.
-    let pre_units = if img.stays.is_empty() { Vec::new() } else { units(bin, work, &plan, image)? };
-    let (stayers, mut unbound) = stayer_lines(img.kept_keys, img.stays, &pre_units);
+    // The planner's keys verbatim; the policy's targets bound in the pre-image.
+    let bound = bindings(bin, work, &plan, image, img.stays)?;
+    let (stayers, mut unbound) = stayer_lines(img.kept_keys, &bound);
     lines.extend(stayers.into_iter().map(|(l, t)| (l, Some(t))));
     // WP-223 Part 2: a rule's owned destination may already exist, so
     // `declare` enumerates the existing entries (with `parse --owned`).
@@ -677,8 +761,12 @@ pub fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, S
     }
     // Check 2 (design 220r2 §2): no planner key without a line. With no
     // rule (`no_root`) the image must be the pre-image, and no line is read.
-    if !no_root && let Err(e) = planner_keys_lined(img.kept_keys, &declare_out, &unbound) {
-        return Ok(Outcome::Failed(format!("{e}; work {}", work.display())));
+    if !no_root && planner_keys_lined(img.kept_keys, &[], &declare_out, &unbound).is_err() {
+        // A TU-local unit id: its line is printed by its record's `KeyId`.
+        let all = units(bin, work, &plan, image, None)?;
+        if let Err(e) = planner_keys_lined(img.kept_keys, &all, &declare_out, &unbound) {
+            return Ok(Outcome::Failed(format!("{e}; work {}", work.display())));
+        }
     }
     let mut args = vec!["verify", "--plan", &plan, "--store", "store", "--round", "1"];
     if !no_root {
