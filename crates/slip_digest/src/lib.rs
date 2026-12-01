@@ -265,6 +265,7 @@ mod wp208_tests;
 mod tests;
 
 pub use gpat::RelaxScope;
+pub use kiln::ast::DeclId;
 pub use names::display_name;
 pub use ns_refs::{NamespaceOpening, NamespacePart};
 pub use own_lists::{Fixed, FixedAs, Made};
