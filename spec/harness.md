@@ -449,12 +449,12 @@ and lines starting with `#` are skipped:
 |---|---|---|
 | `spec` | the section covered, as `edits §9.3`; may repeat | required |
 | `run` | the transform command and its own options: `rename --from a::f --to g` | required, once |
-| `state` | the expected `State` of the result (`spec/edits.md` §8.5), or `usage` or `input` for a run that must end with status 2 or 3 | required |
-| `exit` | the expected exit status | 0 for `verified`, 2 for `usage`, 3 for `input`, 4 for `incomplete`, else 1 |
+| `state` | the expected `State` of the result (`spec/edits.md` §8.5), or `usage`, `input`, or `survey` (for `migrate survey`, exit 0, no `--write`) | required |
+| `exit` | the expected exit status | 0 for `verified` and `survey`, 2 for `usage`, 3 for `input`, 4 for `incomplete`, else 1 |
 | `std` | the language standard | `c++20` |
 | `args` | arguments added to every default command | none |
 | `tu` | the main files, relative to the tree | every `*.cpp` not under `dep/`, in byte order of paths |
-| `owned`, `readonly` | paths relative to the tree; may repeat | `owned: .`, and `readonly: dep` if `pre/dep` exists |
+| `owned`, `readonly`, `rebuilt` | paths relative to the tree; may repeat | `owned: .`, and `readonly: dep` if `pre/dep` exists |
 | `allow` | `residue`, `unparsed`, `partial` or `errors`: the run is given `--allow-<value>`; may repeat | none |
 | `oracle` | `no-<oracle> <reason>` turns one oracle of §6.4 off for this test (`no-clang` is forbidden in area `migrate`) | all on |
 | `require` | `case-insensitive`: a host or volume capability the test needs (may repeat; no duplicates); if unavailable, the test is `SKIP` (or `ERROR` under `SLIP_REQUIRE_ALL=1`) | none |
@@ -1179,6 +1179,7 @@ cargo xtask corpus fetch <name>
 cargo xtask corpus configure <name>
 cargo xtask corpus status <name>
 cargo xtask corpus path <name> [--db]
+cargo xtask corpus survey <name> [--rung <n>] [--from <ns>] [--to <ns>] [--owned <path>]… [--format text|json] [-j <n>] [--slip <path>]
 ```
 
 ### 8.1 `bench/corpora.toml`

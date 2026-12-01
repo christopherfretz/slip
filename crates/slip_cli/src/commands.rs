@@ -63,6 +63,7 @@ pub fn dispatch(invocation: Invocation, out: &mut dyn Write, err: &mut dyn Write
         Invocation::Reduce(a) => crate::transform::reduce::main(&a, out, err),
         Invocation::Check(a) => crate::transform::check::main(&a, out, err),
         Invocation::Apply(a) => crate::transform::apply::main(&a, out, err),
+        Invocation::MigrateSurvey(a) => crate::migrate_survey::main(&a, out, err),
         Invocation::Panic => panic!("slip __panic: a deliberate panic"),
         Invocation::Worker(_) => unreachable!("the worker is run by `run`, not dispatched"),
     };

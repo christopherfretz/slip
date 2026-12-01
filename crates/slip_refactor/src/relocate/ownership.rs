@@ -25,12 +25,39 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::Digest;
 use slip_model::migrate::{MigrateRule, OwnershipEntry, OwnershipFact};
-use slip_model::transform::is_file_path;
+use slip_model::transform::{FileClass, is_file_path};
 
 use super::{
     FileCache, FriendTies, NsCache, deduction_guide_template, is_internal_linkage,
     is_synthetic_or_invalid, namespace_scope_unit, unit_key,
 };
+
+/// `true` iff `d`'s lexical chain has an enclosing `--from` namespace opening
+/// in a `FileClass::Owned` file (e.g. a rebuilt fragment `#include`d inside an
+/// owned namespace block; WP-192, `09` §10).
+fn in_owned_from_opening(
+    ast: &Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    d: DeclId,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> bool {
+    let mut cur = ast.decls.lexical_ctx(d);
+    for _ in 0..64 {
+        let Some(p) = cur else { break };
+        if ast.decls.get(p).kind() == DeclKind::Namespace && ns_cache.under_from(ast, p) {
+            let loc = ast.decls.get(p).loc();
+            let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+            if let Some((_, class)) = file_cache.loc_file(sm, exp)
+                && class == FileClass::Owned
+            {
+                return true;
+            }
+        }
+        cur = ast.decls.lexical_ctx(p);
+    }
+    false
+}
 
 #[derive(Default)]
 struct PerFileOwnership {
@@ -56,6 +83,77 @@ pub(super) fn collect(
 ) -> Result<BTreeMap<Vec<u8>, OwnershipFact>, String> {
     let ast = unit.ast();
     let sm = unit.sm();
+
+    // Single fast pass over AST declarations filtered in O(1) by `ns_cache.under_from`:
+    // - Skip `Namespace` and non-entity decl kinds (MF2': avoids O(openings^2) re-keying).
+    // - Record per-entity `in_owned_opening` (OR over every declaration `d` of `e` under
+    //   `--from`; WP-192) before filtering to extras, so `made` entries in rebuilt files
+    //   distinguish `fragment` (`in_owned_opening == true`, owned) from `opens_root`
+    //   (`in_owned_opening == false`, dependency).
+    // - Collect candidate explicit/partial specialisations (SF1), written deduction
+    //   guides (S1), internal-linkage namespace-scope entities (W3 & MF-B), and owned
+    //   plain units (SF-D1) to merge after `made`/`fixed`.
+    let mut in_owned_opening: HashSet<DeclId> = HashSet::new();
+    let mut extra_candidates: Vec<(DeclId, DeclId, bool, bool, Option<DeclId>)> = Vec::new();
+    let mut seen_extra: HashSet<DeclId> = HashSet::new();
+
+    for d in ast.decls.ids() {
+        let kind = ast.decls.get(d).kind();
+        if matches!(
+            kind,
+            DeclKind::Namespace
+                | DeclKind::Field
+                | DeclKind::ParmVar
+                | DeclKind::TemplateTypeParm
+                | DeclKind::NonTypeTemplateParm
+                | DeclKind::TemplateTemplateParm
+                | DeclKind::AccessSpec
+                | DeclKind::StaticAssert
+                | DeclKind::UsingDirective
+                | DeclKind::LinkageSpec
+        ) || is_skipped_row(ast, kind, d)
+        {
+            continue;
+        }
+        if matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _))) {
+            continue;
+        }
+        if !ns_cache.under_from(ast, d) {
+            continue;
+        }
+        let e = keys.entity(d);
+        if !in_owned_opening.contains(&e)
+            && in_owned_from_opening(ast, sm, d, ns_cache, file_cache)
+        {
+            in_owned_opening.insert(e);
+        }
+        let is_spec =
+            ast.spec_info(d).is_some_and(|(_, si)| si.kind == SpecKind::ExplicitSpecialization)
+                || ast.partial_spec_info(d).is_some();
+        let guide_template = deduction_guide_template(ast, d);
+        let is_guide = guide_template.is_some();
+        let is_internal_unit =
+            is_internal_linkage(ast, e) && namespace_scope_unit(ast, keys, d) == e;
+        // SF-D1 (WP-193 FR4): an owned namespace-scope unit the digest lists in neither
+        // `made` nor `fixed` (a namespace alias, a using-declaration, a function of C
+        // language linkage, whose keys no rule changes) can still be a mover a pin names:
+        // record it under its name, so the policy resolver finds `stay <pin>`. Only an
+        // owned one: a dependency's is never a pinned mover, and recording it would add
+        // an S1 stay no rule asked for.
+        let is_plain_unit = d == e
+            && !is_spec
+            && !is_guide
+            && !is_internal_unit
+            && keys.owned(e)
+            && namespace_scope_unit(ast, keys, d) == e;
+        if !is_spec && !is_guide && !is_internal_unit && !is_plain_unit {
+            continue;
+        }
+        if !seen_extra.insert(e) {
+            continue;
+        }
+        extra_candidates.push((d, e, is_spec, is_internal_unit, guide_template));
+    }
 
     let fallback_file = unit.main_file().and_then(|f| file_cache.path(f).map(<[u8]>::to_vec));
 
@@ -90,12 +188,18 @@ pub(super) fn collect(
         let ns = ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
         let namespace_path = if ns.is_empty() { rule.from.clone() } else { ns };
         let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, e, e);
+        // A rebuilt file that opens `--from` itself (`opens_root`, `09` §10)
+        // cannot be edited by Slip and has no owned `MembersFact` opening;
+        // mark its entities non-owned (`dependency: true`) unless they sit
+        // inside an owned namespace opening (a `fragment` rebuilt file).
+        let rebuilt_outside_owned = file_cache.ownership.class(&file) == FileClass::Rebuilt
+            && !in_owned_opening.contains(&e);
         let name = if m.name.is_empty() { format!("{pre_key}") } else { m.name.clone() };
         program_wide_keys.insert(pre_key);
         by_file.entry(file).or_default().entities.entry(pre_key).or_insert(OwnershipEntry {
             key: pre_key,
             kind,
-            dependency: false,
+            dependency: rebuilt_outside_owned,
             is_unit,
             unit: unit_of,
             name,
@@ -157,65 +261,11 @@ pub(super) fn collect(
             });
     }
 
-    // Single fast pass over AST declarations filtered in O(1) by `ns_cache.under_from`:
-    // - Skip `Namespace` and non-entity decl kinds (MF2': avoids O(openings^2) re-keying).
-    // - Collect ONLY explicit/partial specialisations (SF1), written deduction guides (S1),
-    //   internal-linkage namespace-scope entities (W3 & MF-B) and owned plain units (SF-D1)
-    //   not already listed above.
     let mut extra_public: Vec<(Vec<u8>, OwnershipEntry)> = Vec::new();
     let mut extra_local: Vec<(Vec<u8>, OwnershipEntry)> = Vec::new();
-    let mut seen_extra: HashSet<DeclId> = HashSet::new();
 
-    for d in ast.decls.ids() {
-        let kind = ast.decls.get(d).kind();
-        if matches!(
-            kind,
-            DeclKind::Namespace
-                | DeclKind::Field
-                | DeclKind::ParmVar
-                | DeclKind::TemplateTypeParm
-                | DeclKind::NonTypeTemplateParm
-                | DeclKind::TemplateTemplateParm
-                | DeclKind::AccessSpec
-                | DeclKind::StaticAssert
-                | DeclKind::UsingDirective
-                | DeclKind::LinkageSpec
-        ) || is_skipped_row(ast, kind, d)
-        {
-            continue;
-        }
-        if matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _))) {
-            continue;
-        }
-        if !ns_cache.under_from(ast, d) {
-            continue;
-        }
-        let is_spec =
-            ast.spec_info(d).is_some_and(|(_, si)| si.kind == SpecKind::ExplicitSpecialization)
-                || ast.partial_spec_info(d).is_some();
-        let guide_template = deduction_guide_template(ast, d);
+    for (d, e, is_spec, is_internal_unit, guide_template) in extra_candidates {
         let is_guide = guide_template.is_some();
-        let e = keys.entity(d);
-        let is_internal_unit =
-            is_internal_linkage(ast, e) && namespace_scope_unit(ast, keys, d) == e;
-        // SF-D1 (WP-193 FR4): an owned namespace-scope unit the digest lists in neither
-        // `made` nor `fixed` (a namespace alias, a using-declaration, a function of C
-        // language linkage, whose keys no rule changes) can still be a mover a pin names:
-        // record it under its name, so the policy resolver finds `stay <pin>`. Only an
-        // owned one: a dependency's is never a pinned mover, and recording it would add
-        // an S1 stay no rule asked for.
-        let is_plain_unit = d == e
-            && !is_spec
-            && !is_guide
-            && !is_internal_unit
-            && keys.owned(e)
-            && namespace_scope_unit(ast, keys, d) == e;
-        if !is_spec && !is_guide && !is_internal_unit && !is_plain_unit {
-            continue;
-        }
-        if !seen_extra.insert(e) {
-            continue;
-        }
         let Ok(key) = keys.key(e) else { continue };
         let (id, key_kind) = (key.id(), key.kind);
         if !is_spec && !is_guide && program_wide_keys.contains(&id) {

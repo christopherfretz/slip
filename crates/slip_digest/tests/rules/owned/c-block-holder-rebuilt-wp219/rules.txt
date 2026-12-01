@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-219 fix round 2 (MF-1 of re-check b): rebuilt gen.h writes a structured-binding holder in namespace legacy inside an extern "C" block. Its key is under legacy, not c_linkage (Walk::keyed_c_linkage), so ownership (owned.rs c_linkage_entity) must not take it for an R2.2 C-linkage declaration: owned by the chain, mapped, equal. The old rule in owned.rs (mutant X2) makes gen.h read-only and fails here.

@@ -1,0 +1,5 @@
+## 7. uncovered
+directories: 1
+  dir .: 43 bytes (1 ranges; skipped_group=1, unsubstituted_arg=0, unexpanded_macro=0)
+  a.cpp:51..94 skipped_group affected=Gizmo, legacy
+files no observer reads: 0
