@@ -1,0 +1,5 @@
+# Every file owned: acme::d is not listed whole, so C-linkage decl counts as mapped (WP-144 limit 5, fail-closed).
+use 1 via 1 direct 0
+changed acme::d::cfun()
+added acme::d
+removed acme::d

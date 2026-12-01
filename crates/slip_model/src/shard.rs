@@ -5,7 +5,7 @@
 
 use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse, Surplus};
 use crate::digests::Digests;
-use crate::edits::Edits;
+use crate::edits::{Edits, PinEntry};
 use crate::migrate::{Consulted, Facts};
 use crate::names::Names;
 use crate::owned_lists::OwnedLists;
@@ -146,6 +146,11 @@ pub struct Shard {
     /// opener (`spec/verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4);
     /// only for phase `Verify` and status `Ok`.
     pub ownership_pending: Option<crate::ownership::Pending>,
+    /// Section 46: pin sets for each `refuse` claim of `edits`, sorted strictly
+    /// ascending by site key (`spec/migrate.md` §8, work package WP-193); only
+    /// for phase `Map`, status `Ok`, with `edits` present (`failure` absent),
+    /// and non-empty.
+    pub pins: Option<Vec<PinEntry>>,
     /// Section 47: read-only skipped conditional groups whose condition (or
     /// an earlier branch) read a command-line `-D` definition or `-U`
     /// undefine (`spec/verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180

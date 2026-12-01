@@ -1,0 +1,2 @@
+# WP-209 S1 variant: extern "C" function in listed namespace defined qualified in outer opening -> equal (unmapped view; kills N5-listed / N5-unconditional).
+use 1 via 1 direct 0

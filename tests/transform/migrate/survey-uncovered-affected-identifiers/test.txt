@@ -1,0 +1,5 @@
+spec: migrate §10
+spec: namespace-migration §9.4
+spec: namespace-migration §11.1
+run: migrate survey --from legacy --to acme
+state: survey

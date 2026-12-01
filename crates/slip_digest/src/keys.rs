@@ -2,9 +2,8 @@
 //! key each declaration has, its parent, name and discriminator, mapped
 //! under the walk's rules.
 
-use slip_kiln::kiln::ast::decl::{
-    DeclKind, FnStorage, FriendKind, LinkageLang, NamespaceData, TemplLinkKind, VarStorage,
-};
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, LinkageLang, TemplLinkKind};
+use slip_kiln::kiln::ast::linkage::LanguageLinkage;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::ast::{DeclId, QualType};
@@ -216,24 +215,12 @@ impl Walk<'_> {
     }
 
     /// A block-scope declaration of a function or of a variable with
-    /// linkage (`DeclMisc` `0-local-extern`): it belongs to the
-    /// namespace (digest-kinds §2.4).
-    ///
-    /// Kiln does not set the bit yet, so the walk also reads it off the
-    /// declaration the way Kiln's mangler does (`kiln_abi::mangle::
-    /// local_extern_ns`): a function, or a variable declared `extern`,
-    /// whose semantic context is a function (`spec/landed/digest/WP-024.md`).
+    /// linkage: it belongs to the namespace (digest-kinds §2.4). Kiln's
+    /// `Ast::is_block_scope_extern`, which reads
+    /// `DeclMisc` `0-local-extern` and, as long as nothing sets that bit,
+    /// the declaration's shape (WP-219 T9).
     pub(crate) fn is_local_extern(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        let n = ast.decls.get(d);
-        if n.misc().local_extern() {
-            return true;
-        }
-        let kind = n.kind();
-        let candidate = kind == DeclKind::Function
-            || (kind == DeclKind::Var
-                && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
-        candidate && n.ctx().is_some_and(|c| info(ast.decls.get(c).kind()).function)
+        self.ast.is_block_scope_extern(d)
     }
 
     /// The key of `d`'s entity, mapped (`spec/digest.md` §3.4).
@@ -979,7 +966,7 @@ impl Walk<'_> {
     /// The namespace view (`true`: mapped, `false`: unmapped) that entity
     /// `d`'s key-parent chain uses for its enclosing namespaces, with any
     /// probe-abort cause from deciding that view; `None` if the chain
-    /// reaches `Root`, `Builtin`, `CLinkage`, `Local`, or a cycle without
+    /// reaches `Root`, `Builtin`, `Local`, `Bad`, or a cycle without
     /// passing through a namespace-parented entity (`spec/digest.md` §3.4,
     /// WP-209).
     ///
@@ -988,7 +975,10 @@ impl Walk<'_> {
     /// `Scope::Unit` to the enclosing unit entity) until it reaches an
     /// entity whose [`Walk::parent_scope`] is `Scope::Namespace(_)`: that
     /// anchor entity is the one [`Walk::namespace_parent`] queries
-    /// [`Walk::entity_view`] on.
+    /// [`Walk::entity_view`] on. For an entity with C language linkage
+    /// (`Scope::CLinkage`), uses §3.4's C-linkage membership view for
+    /// declaration `d`: mapped iff `d` lies in an owned file and its
+    /// semantic enclosing namespace is not listed whole.
     pub(crate) fn key_namespace_view(&mut self, d: DeclId) -> Option<(bool, Option<Cause>)> {
         let ast = self.ast;
         let mut cur = self.entity(d);
@@ -1024,6 +1014,10 @@ impl Walk<'_> {
                         cause.or_else(|| self.existing_state.probe_causes.get(&cur).copied());
                     return Some((view, cause));
                 }
+                Scope::CLinkage => {
+                    let n = self.enclosing_namespace(d)?;
+                    return Some(self.c_linkage_ns_view(d, n));
+                }
                 Scope::Unit(p) => {
                     let next = self.entity(p);
                     if next == cur {
@@ -1031,7 +1025,7 @@ impl Walk<'_> {
                     }
                     cur = next;
                 }
-                Scope::Builtin | Scope::Local | Scope::CLinkage | Scope::Root | Scope::Bad(_) => {
+                Scope::Builtin | Scope::Local | Scope::Root | Scope::Bad(_) => {
                     return None;
                 }
             }
@@ -1055,7 +1049,7 @@ impl Walk<'_> {
             return Scope::Unit(class);
         }
         let local_extern = self.is_local_extern(e);
-        if info(n.kind()).c_linkage && self.in_c_linkage(e) {
+        if self.keyed_c_linkage(e) {
             return Scope::CLinkage;
         }
         let mut c = n.ctx();
@@ -1133,7 +1127,8 @@ impl Walk<'_> {
     ///   (`kiln_sema/src/decl.rs:5465`): that class
     ///   (`spec/landed/digest/WP-032.md`).
     ///
-    /// `None` for any other declaration, which keeps its namespace.
+    /// `None` for any other declaration, which keeps its namespace. Both
+    /// rules are Kiln's, read here by hand (ledger row 58).
     pub(crate) fn friend_class(&self, e: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         let n = ast.decls.get(e);
@@ -1255,58 +1250,52 @@ impl Walk<'_> {
         }
     }
 
-    /// The first declaration is lexically inside `extern "C"`, the entity
-    /// is no class member, and its name has external linkage
-    /// (digest-kinds §5.2, [dcl.link]/1). A block-scope declaration looks
-    /// through the functions around it.
+    /// Whether entity `e`, a function or variable, has C language linkage
+    /// (digest-kinds §5.2, [dcl.link]/1): Kiln's `Ast::language_linkage`
+    /// is `C`. Kiln decides it (a class member never; internal linkage,
+    /// a `const` array or an unnamed namespace included, takes it away;
+    /// a friend declared in a class inside `extern "C"`, a block-scope
+    /// declaration in a function inside one, and a declaration first made
+    /// in an `extern "C"` context inside an unnamed namespace have it, as
+    /// in clang). The walk decides none of it itself (WP-219 T1).
     pub(crate) fn in_c_linkage(&self, e: DeclId) -> bool {
-        let ast = self.ast;
-        if ast.decls.get(e).ctx().is_some_and(|c| ast.decls.record(c).is_some()) {
-            return false;
-        }
-        if !self.external_for_c(e) {
-            return false;
-        }
-        match self.linkage_spec(self.representative(e), false) {
-            Some((_, Some(LinkageLang::C))) => true,
-            Some((_, Some(LinkageLang::Cxx) | None)) | None => false,
-        }
+        self.ast.language_linkage(e) == LanguageLinkage::C
+    }
+
+    /// Whether entity `e` is keyed under `Parent::c_linkage` (digest-kinds
+    /// §5.2): its kind may be (`KindInfo::c_linkage`: `Function` or
+    /// `Var`), it is not a structured-binding holder (Kiln's
+    /// `DeclArena::is_decomposition`), and Kiln gives it C language
+    /// linkage ([`Walk::in_c_linkage`]). A holder in an `extern "C"`
+    /// context has C language linkage ([dcl.link]/5), but its name is
+    /// unique ([dcl.struct.bind]/1), and declarations with C language
+    /// linkage are one entity only when they have the same name
+    /// ([dcl.link]/7): two holders are never one entity, so a holder is
+    /// keyed under its namespace like any other (GCC and Kiln emit
+    /// `_ZN1ADC1p1qEE` and `_ZN1BDC1p1qEE`; clang 19's single
+    /// `_ZDC1p1qE` is a clang wrong-code bug). The key's parent, the
+    /// namespace-membership count, ownership and the C-linkage split all
+    /// ask this, so they cannot disagree.
+    pub(crate) fn keyed_c_linkage(&self, e: DeclId) -> bool {
+        info(self.ast.decls.get(e).kind()).c_linkage
+            && !self.ast.decls.is_decomposition(e)
+            && self.in_c_linkage(e)
     }
 
     /// The innermost `LinkageSpec` that lexically encloses `d`, with its
     /// language (`ScopeData` `aux-lang`; `None` for a byte that is no
-    /// `LinkageLang`, which the payload makes `Unaccounted`). With `all` the search goes
-    /// through every enclosing class and function (digest-kinds §5.6, the
-    /// language a function's or variable's stream holds); without it, as
-    /// the key's parent needs it (§5.2): through namespaces and
-    /// transparent scopes only, and through the functions around a
-    /// block-scope declaration.
-    pub(crate) fn linkage_spec(
-        &self,
-        d: DeclId,
-        all: bool,
-    ) -> Option<(DeclId, Option<LinkageLang>)> {
+    /// `LinkageLang`, which the payload makes `Unaccounted`), through every
+    /// enclosing class, function and namespace: the language a function's
+    /// or variable's stream holds (digest-kinds §5.6). This reads the
+    /// written specification; it decides no language linkage (that is
+    /// [`Walk::in_c_linkage`]).
+    pub(crate) fn linkage_spec(&self, d: DeclId) -> Option<(DeclId, Option<LinkageLang>)> {
         let ast = self.ast;
-        let local_extern = !all && self.is_local_extern(d);
         let mut c = ast.decls.lexical_ctx(d);
         for _ in 0..CTX_LIMIT {
             let x = c?;
             let n = ast.decls.get(x);
-            if local_extern && info(n.kind()).local_scope {
-                c = ast.decls.lexical_ctx(x);
-                continue;
-            }
-            let through = match info(n.kind()).role {
-                Role::Root => return None,
-                Role::Transparent | Role::Entity(KeyKind::Namespace) => true,
-                Role::Entity(_)
-                | Role::Nothing
-                | Role::Content(_)
-                | Role::Local
-                | Role::InParent
-                | Role::Unsupported(_) => all,
-            };
-            if !through {
+            if info(n.kind()).role == Role::Root {
                 return None;
             }
             if n.kind() == DeclKind::LinkageSpec {
@@ -1319,58 +1308,6 @@ impl Walk<'_> {
             c = ast.decls.lexical_ctx(x);
         }
         None
-    }
-
-    /// Whether the name of `e`, a function or variable, can have external
-    /// linkage, as far as [dcl.link]/1 needs it: not `static`, not in an
-    /// unnamed namespace, and not a namespace-scope `const` variable
-    /// declared neither `extern` nor in a one-declaration linkage
-    /// specification ([basic.link]/3). Kiln has no public linkage query
-    /// (its linkage bits in `DeclMisc` are a cache).
-    fn external_for_c(&self, e: DeclId) -> bool {
-        let ast = self.ast;
-        for d in self.redecls(e) {
-            let n = ast.decls.get(d);
-            let kind = n.kind();
-            if kind == DeclKind::Function
-                && ast.decls.function(d).is_some_and(|f| f.spec.storage() == FnStorage::Static)
-            {
-                return false;
-            }
-            if kind == DeclKind::Var
-                && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Static)
-            {
-                return false;
-            }
-        }
-        let first = self.representative(e);
-        let n = ast.decls.get(first);
-        if n.kind() == DeclKind::Var && !self.is_local_extern(first) {
-            let explicit_extern = self.redecls(e).iter().any(|&d| {
-                ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern)
-                    || ast.decls.is_single_line_linkage(d)
-            });
-            let constant = n.ty().is_some_and(|q| ast.types.canonical(q).quals().is_const());
-            if constant && !explicit_extern {
-                return false;
-            }
-        }
-        let mut c = n.ctx();
-        for _ in 0..CTX_LIMIT {
-            let Some(x) = c else { return true };
-            let xn = ast.decls.get(x);
-            if xn.kind() == DeclKind::Namespace
-                && (xn.name().is_empty()
-                    || ast
-                        .decls
-                        .namespace(x)
-                        .is_some_and(|ns| ns.flags & NamespaceData::ANONYMOUS != 0))
-            {
-                return false;
-            }
-            c = xn.ctx();
-        }
-        true
     }
 
     /// A named entity's name, or for one without a name the forms of

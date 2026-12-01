@@ -1,6 +1,6 @@
 # KQ2 — the declarations a designator names (designated members)
 
-A request from Slip to Kiln. Status: **sent** by Slip's coordinator (Kiln WP-3872), 2026-12-01; not blocking. From WP-220 fix round 2 (design 220r §5). Ledger rows [47 and 48](kiln-workarounds.md).
+A request from Slip to Kiln. Status: **sent** by Slip's coordinator (Kiln WP-3872), 2026-12-01; not blocking. From WP-220 fix round 2 (design 220r §5). Ledger rows [73 and 74](kiln-workarounds.md).
 
 ## What is asked
 
@@ -44,7 +44,7 @@ template <class T> struct TR { friend int tget(const TR &) { return 1; } };
 
 ## What Slip does with it
 
-One function in `slip_kiln`, mapped from `DeclId` to `KeyId` by the walk. Both `slip_reduce::fold::resolve_policy` and the verify harness's `kept` writer use it, so the planner and the check bind a target the same way and neither matches strings. Then ledger rows 47 and 48 are deleted, and the `stay_target_unnamed` pins of `crates/slip_refactor/tests/relocate_render.p1` whose target it designates come off.
+One function in `slip_kiln`, mapped from `DeclId` to `KeyId` by the walk. Both `slip_reduce::fold::resolve_policy` and the verify harness's `kept` writer use it, so the planner and the check bind a target the same way and neither matches strings. Then ledger rows 73 and 74 are deleted, and the `stay_target_unnamed` pins of `crates/slip_refactor/tests/relocate_render.p1` whose target it designates come off.
 
 ## Size and migration
 

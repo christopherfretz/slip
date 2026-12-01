@@ -657,7 +657,7 @@ impl RuleScope {
     /// longer than `REDECL_LIMIT` is split.
     fn c_linkage_split(w: &mut Walk<'_>, e: DeclId) -> bool {
         let ast = w.ast;
-        if !(info(ast.decls.get(e).kind()).c_linkage && w.in_c_linkage(e)) {
+        if !w.keyed_c_linkage(e) {
             return false;
         }
         let limit = w

@@ -1,0 +1,3 @@
+## 7. uncovered
+files no observer reads: 1
+  orphan.h

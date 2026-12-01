@@ -8407,3 +8407,512 @@ fn wp180_wp3728_and_wp3729_narrowing_probes() {
     );
     assert_eq!(cause(&out, ok), wa1, "non-RO file on RO chain without #include must still refuse");
 }
+
+// ---- Design 180r P1: rule (d′) over Kiln's `push_of`, `__COUNTER__`, interims (A)/(B) ----
+//
+// Every case below carries its clang 19 proof: `here` is `clang++-19 -std=c++20 -E -P` of the
+// observer's `main.cpp` (owned headers included), `dep` is the dependency's own build of
+// `dep/dep.h` alone, with every owned file other than `own/own.h` absent and its flags standing
+// for the owned macros' values there; the number is how many `dep_f` survive. A refusal is
+// justified where the two differ (the group skipped here is taken there); `same` marks a case
+// where they agree. Generator: `.build/impl-180r-p1/proof.py` (review h's for `h*`).
+
+const R180_OWN: &str = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
+const R180_MAIN: &str =
+    "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+const R180_HOOKS_MAIN: &str = "#include \"own/hooks.h\"\n#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+/// The tail of every `dep.h`: the group the head's last line opens hides an
+/// inclusion of the owned header and a declaration that uses it.
+const R180_TAIL: &str =
+    "#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\nnamespace dep_ns { void k(); }\n";
+
+fn r180_push(n: &str) -> String {
+    format!("#pragma push_macro(\"{n}\")\n")
+}
+
+fn r180_pop(n: &str) -> String {
+    format!("#pragma pop_macro(\"{n}\")\n")
+}
+
+/// The outcome of one case: whether `<order>` was refused by rule (2), and
+/// the counted sites `(file tail, line, count, macros)`.
+struct R180 {
+    refused: bool,
+    sites: Vec<(String, u64, u64, Vec<String>)>,
+}
+
+/// Digests `main` (default [`R180_MAIN`]) with `dep/dep.h = head + R180_TAIL`
+/// and the extra owned files, under `argv`.
+fn r180_case(
+    name: &str,
+    head: &str,
+    extra: &[(&str, &str)],
+    main: Option<&str>,
+    argv: &[&[u8]],
+) -> R180 {
+    let dep = format!("{head}{R180_TAIL}");
+    let mut files: Vec<(&str, &str)> =
+        vec![("own/own.h", R180_OWN), ("dep/dep.h", &dep), ("main.cpp", main.unwrap_or(R180_MAIN))];
+    files.extend_from_slice(extra);
+    let root = wp180_fr3_case(&format!("wp180r-{name}"), &files);
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", argv, |_| {});
+    let wa1 = Cause::Unsupported("ownership/skipped-group-reads-owned-macro");
+    let refused = out.causes.iter().any(|(k, c)| *k == ok && *c == wa1);
+    let sites = out
+        .cmdline_skipped_groups
+        .iter()
+        .map(|g| {
+            let f = String::from_utf8_lossy(&g.file);
+            let tail = f.rsplit('/').next().unwrap_or(&f).to_owned();
+            (tail, g.line, g.count, g.macros.clone())
+        })
+        .collect();
+    R180 { refused, sites }
+}
+
+/// The line of a head's last line (the conditional whose group the tail closes).
+fn r180_line(head: &str) -> u64 {
+    head.lines().count() as u64
+}
+
+fn r180_site(head: &str, macros: &[&str]) -> Vec<(String, u64, u64, Vec<String>)> {
+    vec![("dep.h".to_owned(), r180_line(head), 1, macros.iter().map(|&m| m.to_owned()).collect())]
+}
+
+/// Re-check h, WA-h1 (rule (2) on main): an owned or owned-chosen push/pop
+/// of `M` inside a read-only push…pop of `M` makes the read-only pops match
+/// other pushes than in the dependency's build. Rule (d′) 3: the owned event
+/// forms a cross-class pair with a clean pop, which sets `L(M)`, so the
+/// enclosing clean pair is unfaithful too (mutants M1, M6, M7, M10).
+#[test]
+fn wp180_rule2_ro_pop_after_owned_stack_shift_refused() {
+    let (p, q) = (r180_push("M"), r180_pop("M"));
+    // h06: an owned push between. clang: here 0, dep (no owned push) 1.
+    let h06 = format!("#define M 1\n{p}#define M 0\n{p}#include \"../own/shift.h\"\n{q}{q}#if M\n");
+    let r = r180_case("h06", &h06, &[("own/shift.h", &p)], None, &[]);
+    assert!(r.refused && r.sites.is_empty(), "h06: {:?}", r.sites);
+    // h06b: an owned pop between. clang: here 0, dep 1.
+    let h06b = format!("#define M 0\n{p}#define M 1\n{p}#include \"../own/shift.h\"\n{q}#if M\n");
+    let r = r180_case("h06b", &h06b, &[("own/shift.h", &q)], None, &[]);
+    assert!(r.refused && r.sites.is_empty(), "h06b: {:?}", r.sites);
+    // h06c: the owned push under an owned `#ifdef A`, built with -DA. clang:
+    // here 0, dep (-DA, no owned push) 1. Refused, and not counted.
+    let shift_c = format!("#ifdef A\n{p}#endif\n");
+    let r = r180_case("h06c", &h06, &[("own/shift.h", &shift_c)], None, &[b"-DA"]);
+    assert!(r.refused, "h06c: refused");
+    assert!(r.sites.is_empty(), "h06c: a refused group is never counted: {:?}", r.sites);
+    // h06d: an owned macro expands to `_Pragma("push_macro")` in read-only
+    // code: interim (A) makes the push influenced. clang: here 0, dep
+    // (OWN_PROLOGUE empty) 1.
+    let prologue = format!("#define M 1\n{p}#define M 0\n{p}OWN_PROLOGUE\n{q}{q}#if M\n");
+    let hooks = "#define OWN_PROLOGUE _Pragma(\"push_macro(\\\"M\\\")\")\n";
+    let r = r180_case("h06d", &prologue, &[("own/hooks.h", hooks)], Some(R180_HOOKS_MAIN), &[]);
+    assert!(r.refused, "h06d: {:?}", r.sites);
+}
+
+/// Design 180r §0.5: "owned file" and "influenced" are not one side. An
+/// influenced/influenced pair (`r01`, and variant V1 `r01b` with nothing
+/// between), an owned/influenced pair either way round (V15 `o3`, V16 `o4`)
+/// and an owned bracket around a non-owned directive (`r04b`, and variant
+/// V11 `o1` with a clean `#define`) are unfaithful; a read-only
+/// bracket chosen by an owned macro (`r04a`) too. An owned bracket of owned
+/// directives only, alone (`o2`, variant V12) or nested in a clean pair
+/// (`r03`), is not refused (mutants M2, M3).
+#[test]
+fn wp180r_rule2_influenced_pair_and_mixed_bracket_refused() {
+    let (p, q) = (r180_push("M"), r180_pop("M"));
+    let main = Some(R180_HOOKS_MAIN);
+    // r01. clang: here 0, dep (-DOWN_X=1 -DOWN_Y=1) 1.
+    let r01 = format!(
+        "#define M 1\n#if OWN_X\n{p}#undef M\n#define M 0\n#endif\n#if OWN_Y == 2\n{q}#endif\n#if !M\n"
+    );
+    let hooks = "#define OWN_X 1\n#define OWN_Y 2\n";
+    let r = r180_case("r01", &r01, &[("own/hooks.h", hooks)], main, &[]);
+    assert!(r.refused, "r01");
+    // r01b (V1). clang: here 0, dep (-DOWN_X=0 -DOWN_Y=1) 1.
+    let r01b =
+        format!("#define M 1\n{p}#define M 0\n#if OWN_X\n{p}#endif\n#if OWN_Y\n{q}#endif\n#if M\n");
+    let hooks = "#define OWN_X 1\n#define OWN_Y 1\n";
+    let r = r180_case("r01b", &r01b, &[("own/hooks.h", hooks)], main, &[]);
+    assert!(r.refused, "r01b");
+    // r04a. clang: here 0, dep (-DOWN_X=1) 1.
+    let ro_bracket = format!(
+        "#define M 1\n#ifdef OWNED_HDR\n{p}#endif\n#if OWN_X\n#undef M\n#define M 0\n#endif\n\
+         #ifdef OWNED_HDR\n{q}#endif\n#if !M\n"
+    );
+    let hooks = "#define OWNED_HDR\n#define OWN_X 1\n";
+    let r = r180_case("r04a", &ro_bracket, &[("own/hooks.h", hooks)], main, &[]);
+    assert!(r.refused, "r04a");
+    // r04b. clang: here 0, dep (-DOWN_X=1) 1.
+    let r04b = "#define M 1\n#include \"../own/push.h\"\n#if OWN_X\n#undef M\n#define M 0\n#endif\n\
+                #include \"../own/pop.h\"\n#if !M\n";
+    let extra = [("own/hooks.h", "#define OWN_X 1\n"), ("own/push.h", &p), ("own/pop.h", &q)];
+    let r = r180_case("r04b", r04b, &extra, main, &[]);
+    assert!(r.refused, "r04b (M3)");
+    // o1 (V11). clang: here 0, dep 1.
+    let o1 =
+        "#define M 1\n#include \"../own/push.h\"\n#define M 0\n#include \"../own/pop.h\"\n#if !M\n";
+    let r = r180_case("o1", o1, &[("own/push.h", &p), ("own/pop.h", &q)], None, &[]);
+    assert!(r.refused, "o1");
+    // o3 (V15): an owned push popped by an influenced pop, inside a clean
+    // push. clang: here 0, dep (-DOWN_Y=1) 1.
+    let o3 = format!(
+        "#define M 1\n{p}#define M 2\n#include \"../own/push.h\"\n#if OWN_Y\n{q}#endif\n#if M == 1\n"
+    );
+    let extra = [("own/hooks.h", "#define OWN_Y 1\n"), ("own/push.h", &p)];
+    let r = r180_case("o3", &o3, &extra, main, &[]);
+    assert!(r.refused, "o3 (M2)");
+    // o4 (V16): an influenced push popped by an owned pop, inside a clean
+    // push. clang: here 0, dep (-DOWN_Y=1) 1.
+    let o4 = format!(
+        "#define M 1\n{p}#define M 2\n#if OWN_Y\n{p}#endif\n#define M 3\n#include \"../own/pop.h\"\n\
+         #if M != 2\n"
+    );
+    let extra = [("own/hooks.h", "#define OWN_Y 1\n"), ("own/pop.h", &q)];
+    let r = r180_case("o4", &o4, &extra, main, &[]);
+    assert!(r.refused, "o4");
+    // o2 (V12). clang: here 0, dep 0 (same).
+    let bracket = format!("{p}#undef M\n#define M 0\n{q}");
+    let o2 = "#define M 1\n#include \"../own/bracket.h\"\n#if !M\n";
+    let r = r180_case("o2", o2, &[("own/bracket.h", &bracket)], None, &[]);
+    assert!(!r.refused, "o2: an owned bracket is not refused");
+    // r03. clang: here 0, dep 0 (same).
+    let bracket = format!("{p}#undef M\n{q}");
+    let r03 = format!("#define M 1\n{p}#define M 0\n#include \"../own/bracket.h\"\n{q}#if !M\n");
+    let r = r180_case("r03", &r03, &[("own/bracket.h", &bracket)], None, &[]);
+    assert!(!r.refused, "r03: rule 1 inside, rule 2 outside");
+}
+
+/// Design 180r §0.6: a `__COUNTER__` expansion that is owned (`r02o`; an
+/// owned conditional's, V7 `c4`), influenced (`r02`), or produced by an owned
+/// macro (V4 `c1`) or one defined under an influenced group (V5 `c2`) changes
+/// a later read-only `#if __COUNTER__` (mutant M9). One produced by a `-D`
+/// macro is counted with it (V6 `c3`); a read-only one is neither.
+#[test]
+fn wp180r_rule2_counter_after_owned_expansion_refused() {
+    let main = Some(R180_HOOKS_MAIN);
+    let read = "#if __COUNTER__ == 0\n";
+    // r02. clang: here 0, dep 1.
+    let r02 = format!("#ifdef OWNED_HDR\nenum {{ own_e = __COUNTER__ }};\n#endif\n{read}");
+    let r = r180_case("r02", &r02, &[("own/hooks.h", "#define OWNED_HDR\n")], main, &[]);
+    assert!(r.refused, "r02 (M9)");
+    // r02o. clang: here 0, dep 1.
+    let hooks = "enum { own_e = __COUNTER__ };\n";
+    let r = r180_case("r02o", read, &[("own/hooks.h", hooks)], main, &[]);
+    assert!(r.refused, "r02o");
+    // c4 (V7). clang: here 0, dep 1.
+    let main_c4 = "#include \"own/own.h\"\n#if __COUNTER__ >= 0\n#endif\n#include \"dep/dep.h\"\n\
+                   int u(acme::T* p) { return p->v; }\n";
+    let r = r180_case("c4", read, &[], Some(main_c4), &[]);
+    assert!(r.refused, "c4");
+    // c1 (V4). clang: here 0, dep (-DOWN_ID=0) 1.
+    let c1 = format!("enum {{ e = OWN_ID }};\n{read}");
+    let r = r180_case("c1", &c1, &[("own/hooks.h", "#define OWN_ID __COUNTER__\n")], main, &[]);
+    assert!(r.refused, "c1");
+    // c2 (V5). clang: here 0, dep 1.
+    let c2 = format!(
+        "#ifdef OWNED_HDR\n#define RO_ID __COUNTER__\n#else\n#define RO_ID 0\n#endif\n\
+         enum {{ e = RO_ID }};\n{read}"
+    );
+    let r = r180_case("c2", &c2, &[("own/hooks.h", "#define OWNED_HDR\n")], main, &[]);
+    assert!(r.refused, "c2");
+    // c3 (V6). clang: here (-DCNT=__COUNTER__) 0, dep (-DCNT=0) 1.
+    let c3 = format!("enum {{ e = CNT }};\n{read}");
+    let r = r180_case("c3", &c3, &[], None, &[b"-DCNT=__COUNTER__"]);
+    assert!(!r.refused, "c3");
+    assert_eq!(r.sites, r180_site(&c3, &["CNT"]), "c3");
+    // Control: a read-only expansion before. clang: here 0, dep 0 (same).
+    let ctl = format!("enum {{ e = __COUNTER__ }};\n{read}");
+    let r = r180_case("c0", &ctl, &[], None, &[]);
+    assert!(!r.refused && r.sites.is_empty(), "c0: {:?}", r.sites);
+}
+
+/// Design 180r §0.3: a `push_macro`/`pop_macro` operand is macro-expanded,
+/// so an owned macro chooses which name is pushed or popped: `#pragma
+/// push_macro(S)` (`r05`; only the pop, V8 `b1`; interim (B), mutant M8)
+/// and `_Pragma(S)` (`r06`; interim (A)).
+#[test]
+fn wp180r_rule2_pragma_operand_from_owned_macro_refused() {
+    let main = Some(R180_HOOKS_MAIN);
+    let hooks = [("own/hooks.h", "#define S \"M\"\n")];
+    // r05. clang: here 0, dep (-DS="X") 1.
+    let r05 = "#define M 1\n#pragma push_macro(S)\n#undef M\n#define M 2\n#pragma pop_macro(S)\n\
+               #if M == 2\n";
+    let r = r180_case("r05", r05, &hooks, main, &[]);
+    assert!(r.refused, "r05 (M8)");
+    // b1 (V8). clang: here 0, dep (-DS="X") 1.
+    let b1 =
+        format!("#define M 1\n{}#define M 2\n#pragma pop_macro(S)\n#if M == 2\n", r180_push("M"));
+    let r = r180_case("b1", &b1, &hooks, main, &[]);
+    assert!(r.refused, "b1 (M8)");
+    // r06. clang: here 0, dep (-DS="push_macro(\"X\")") 1.
+    let r06 =
+        format!("#define M 1\n_Pragma(S)\n#undef M\n#define M 2\n{}#if M == 2\n", r180_pop("M"));
+    let hooks6 = [("own/hooks.h", "#define S \"push_macro(\\\"M\\\")\"\n")];
+    let r = r180_case("r06", &r06, &hooks6, main, &[]);
+    assert!(r.refused, "r06");
+    // Control: the same lines with a string operand. clang: same.
+    let ctl = format!(
+        "#define M 1\n{}#undef M\n#define M 2\n{}#if M == 2\n",
+        r180_push("M"),
+        r180_pop("M")
+    );
+    let r = r180_case("r05-ctl", &ctl, &hooks, main, &[]);
+    assert!(!r.refused, "control");
+}
+
+/// Re-check h, WA-h2, and design 180r §4: a stack event run by `_Pragma` or
+/// with a macro-expanded operand, its name or its existence chosen by a
+/// command-line macro. Until Kiln WP-3894 records its reads, interims (A)
+/// and (B) make it influenced in a read-only context, so each is refused
+/// (with cause `ownership/skipped-group-reads-owned-macro`) and not counted.
+/// P2 expectation for each: not refused, counted with the root named.
+#[test]
+fn wp180_limit_iii_pragma_operator_shift_from_cmdline_macro() {
+    let (p, q) = (r180_push("M"), r180_pop("M"));
+    let check = |name: &str, head: &str, argv: &[&[u8]]| {
+        let r = r180_case(name, head, &[], None, argv);
+        assert!(r.refused, "{name}");
+        // The refused group is never counted (the `#else` of `h05`'s and
+        // `h05c`'s `#ifdef A` is, as on main).
+        let line = r180_line(head);
+        assert!(r.sites.iter().all(|s| s.1 != line), "{name}: {:?}", r.sites);
+    };
+    // h05: `_Pragma` push in a macro defined under `#ifdef A`. clang: -DA 0, none 1.
+    // P2: counted [A].
+    check(
+        "h05",
+        &format!(
+            "#ifdef A\n#define DOPUSH _Pragma(\"push_macro(\\\"M\\\")\")\n#else\n#define DOPUSH\n\
+             #endif\n#define M 1\n{p}#define M 0\n{p}DOPUSH\n{q}{q}#if M\n"
+        ),
+        &[b"-DA"],
+    );
+    // h05b: the `_Pragma` written inside `#ifdef A`. clang: -DA 0, none 1. P2: counted [A].
+    check(
+        "h05b",
+        &format!(
+            "#define PUSHM _Pragma(\"push_macro(\\\"M\\\")\")\n#define M 1\n{p}#define M 0\n{p}\
+             #ifdef A\nPUSHM\n#endif\n{q}{q}#if M\n"
+        ),
+        &[b"-DA"],
+    );
+    // h05c: a `_Pragma` pop in a derived macro. clang: -DA 0, none 1. P2: counted [A].
+    check(
+        "h05c",
+        &format!(
+            "#ifdef A\n#define DOPOP _Pragma(\"pop_macro(\\\"M\\\")\")\n#else\n#define DOPOP\n\
+             #endif\n#define M 0\n{p}#define M 1\n{p}DOPOP\n{q}#if M\n"
+        ),
+        &[b"-DA"],
+    );
+    let cat = "#define CAT(a,b) a##b\n#define XCAT(a,b) CAT(a,b)\n";
+    // h05d: chosen by pasting -DA=1. clang: -DA=1 0, -DA=0 1. P2: counted [A].
+    check(
+        "h05d",
+        &format!(
+            "{cat}#define PUSH_IF_1 _Pragma(\"push_macro(\\\"M\\\")\")\n#define PUSH_IF_0\n\
+             #define M 1\n{p}#define M 0\n{p}XCAT(PUSH_IF_, A)\n{q}{q}#if M\n"
+        ),
+        &[b"-DA=1"],
+    );
+    // h05e: the same with a pop. clang: -DA=1 0, -DA=0 1. P2: counted [A].
+    check(
+        "h05e",
+        &format!(
+            "{cat}#define POP_IF_1 _Pragma(\"pop_macro(\\\"M\\\")\")\n#define POP_IF_0\n\
+             #define M 0\n{p}#define M 1\n{p}XCAT(POP_IF_, A)\n{q}#if M\n"
+        ),
+        &[b"-DA=1"],
+    );
+    // h05f: the -D macro is the `_Pragma`. clang: 0, -DPROLOGUE= 1. P2: counted [PROLOGUE].
+    check(
+        "h05f",
+        &format!("#define M 1\n{p}#define M 0\n{p}PROLOGUE\n{q}{q}#if M\n"),
+        &[b"-DPROLOGUE=_Pragma(\"push_macro(\\\"M\\\")\")"],
+    );
+    // r07: `#pragma push_macro(S)` with -DS="M" (interim (B)). clang: -DS="M" 0,
+    // -DS="X" 1. P2: counted [S].
+    check(
+        "r07",
+        &format!("#define M 1\n#pragma push_macro(S)\n#undef M\n#define M 2\n{q}#if M == 2\n"),
+        &[b"-DS=\"M\""],
+    );
+    // a1 (V13), the cost of interim (A): a read-only `_Pragma` push with no
+    // owned or command-line influence. clang: here 0, dep 0 (same): an
+    // over-refusal until P2, which expects it not refused and not counted.
+    check(
+        "a1",
+        &format!(
+            "#define PUSHM _Pragma(\"push_macro(\\\"M\\\")\")\n#define M 1\nPUSHM\n#define M 0\n\
+             {q}#if !M\n"
+        ),
+        &[],
+    );
+}
+
+/// Design 180r §1, rule (d′) 2 for limit (iii): a clean pair's provenance is
+/// `cmd(q) ∪ cmd(p) ∪` the marks strictly between them, with `q` Kiln's
+/// `push_of`. Re-check h's `h01` (pops in another file), `h02` (more pops
+/// than pushes), `h03`/`h03b` (`-U`), review g's `g06a`/`g06c`, and V14
+/// `m1` (the pop's own provenance) are counted with the same macros as on
+/// PR #65.
+#[test]
+fn wp180r_limit_iii_stack_provenance_by_matched_push() {
+    let (p, q) = (r180_push("M"), r180_pop("M"));
+    // h01. clang: -DA 0, none 1.
+    let a_h = format!("#define M 1\n{p}#define M 0\n{p}#ifdef A\n{p}#endif\n");
+    let b_h = format!("{q}{q}");
+    let h01 = "#include \"a.h\"\n#include \"b.h\"\n#if M\n";
+    let r = r180_case("h01", h01, &[("dep/a.h", &a_h), ("dep/b.h", &b_h)], None, &[b"-DA"]);
+    assert!(!r.refused);
+    assert_eq!(r.sites, r180_site(h01, &["A"]), "h01");
+    // h02. clang: -DA 0, none 1.
+    let h02 = format!("#define M 1\n{p}#ifdef A\n{q}#endif\n#undef M\n{q}#ifdef M\n");
+    let r = r180_case("h02", &h02, &[], None, &[b"-DA"]);
+    assert!(!r.refused);
+    assert_eq!(r.sites, r180_site(&h02, &["A"]), "h02");
+    // h03 / h03b. clang: 0 with -DA, 1 without.
+    let h03 = format!("{p}#define M 1\n#ifdef A\n{q}#endif\n#ifdef M\n");
+    let r = r180_case("h03", &h03, &[], None, &[b"-DM=1", b"-UM", b"-DA"]);
+    assert_eq!(r.sites, r180_site(&h03, &["A", "M"]), "h03");
+    let r = r180_case("h03b", &h03, &[], None, &[b"-UM", b"-DA"]);
+    assert_eq!(r.sites, r180_site(&h03, &["A"]), "h03b");
+    // g06a: a push under -DA between. clang: -DA 0, none 1.
+    let g06a = format!("#define M 1\n{p}#define M 0\n{p}#ifdef A\n{p}#endif\n{q}{q}#if M\n");
+    let r = r180_case("g06a", &g06a, &[], None, &[b"-DA"]);
+    assert_eq!(r.sites, r180_site(&g06a, &["A"]), "g06a");
+    // g06c: a pop under -DA between. clang: -DA 0, none 1.
+    let pop_between = format!("#define M 0\n{p}#define M 1\n{p}#ifdef A\n{q}#endif\n{q}#if M\n");
+    let r = r180_case("g06c", &pop_between, &[], None, &[b"-DA"]);
+    assert_eq!(r.sites, r180_site(&pop_between, &["A"]), "g06c");
+    // m1 (V14). clang: -DA 0, none 1.
+    let m1 = format!("#define M 0\n{p}#define M 1\n#ifdef A\n{q}#endif\n#if M\n");
+    let r = r180_case("m1", &m1, &[], None, &[b"-DA"]);
+    assert_eq!(r.sites, r180_site(&m1, &["A"]), "m1");
+}
+
+/// Re-check h, SF-h1: the named bounds of limit (iii) (`spec/verify.md`
+/// §2.1). Over-counts: `h07` (U2, a balanced net-nil shift; clang 0 / 0).
+/// Exact: `h07b` is not counted (marks are scoped to `(q, p)`, mutant M4;
+/// clang 0 / 0), `h08` counted `[A]` (`__COUNTER__`), `h10`, `h12`, `h13`
+/// counted, `h14` one site twice under `[A, B]`. Under-counts: `h04` (L1),
+/// `g10` (L2), `h09`, `h09b` (L3) are not counted.
+#[test]
+fn wp180_limit_iii_named_bounds_line_counter_balanced_shift() {
+    let (p, q) = (r180_push("M"), r180_pop("M"));
+    // h07 (U2). clang: -DA 0, none 0 (same).
+    let h07 = format!(
+        "#define M 1\n#ifdef A\n{p}#undef M\n{q}#endif\n{p}#undef M\n#define M 3\n{q}#if M == 2\n"
+    );
+    let r = r180_case("h07", &h07, &[], None, &[b"-DA"]);
+    assert_eq!(r.sites, r180_site(&h07, &["A"]), "h07 (U2)");
+    // h07b. clang: -DA 0, none 0 (same).
+    let h07b = format!(
+        "#define M 1\n#ifdef A\n{p}{q}#endif\n#define M 2\n{p}#define M 3\n{q}#if M == 3\n"
+    );
+    let r = r180_case("h07b", &h07b, &[], None, &[b"-DA"]);
+    assert!(!r.refused && r.sites.is_empty(), "h07b (M4): {:?}", r.sites);
+    // h08. clang: -DA 0, none 1.
+    let h08 = "#ifdef A\nenum { e0 = __COUNTER__ };\n#endif\n#if __COUNTER__ == 0\n";
+    let r = r180_case("h08", h08, &[], None, &[b"-DA"]);
+    assert!(!r.refused);
+    assert_eq!(r.sites, r180_site(h08, &["A"]), "h08");
+    // h10. clang: -DCFG="cfg_fast.h" 0, -DCFG="cfg_none.h" 1.
+    let h10 = "#if !__has_include_next(CFG)\n";
+    let r = r180_case("h10", h10, &[("dep/cfg_fast.h", "\n")], None, &[b"-DCFG=\"cfg_fast.h\""]);
+    assert_eq!(r.sites, r180_site(h10, &["CFG"]), "h10");
+    // h12. clang: as h10.
+    let h12 = "#if !__has_embed(CFG)\n";
+    let r = r180_case("h12", h12, &[("dep/cfg_fast.h", "x\n")], None, &[b"-DCFG=\"cfg_fast.h\""]);
+    assert_eq!(r.sites, r180_site(h12, &["CFG"]), "h12");
+    // h13. clang: -DA 0, none 1.
+    let h13 = "#ifdef A\n#include \"wrap.h\"\n#endif\n#include \"inner.h\"\n#if !defined(DEEP)\n";
+    let extra = [
+        ("dep/wrap.h", "#include \"inner.h\"\n"),
+        ("dep/inner.h", "#if __INCLUDE_LEVEL__ > 2\n#define DEEP 1\n#endif\n"),
+    ];
+    let r = r180_case("h13", h13, &extra, None, &[b"-DA"]);
+    assert!(
+        r.sites.contains(&("dep.h".to_owned(), 5, 1, vec!["A".to_owned()])),
+        "h13: {:?}",
+        r.sites
+    );
+    // h04 (L1): the shift is in a group this observer skipped. clang: none 0, -DA 1.
+    let h04 = format!("#define M 0\n{p}#define M 1\n{p}#ifdef A\n{p}#endif\n{q}{q}#if M\n");
+    let r = r180_case("h04", &h04, &[], None, &[b"-DOTHER"]);
+    assert!(!r.refused && r.sites.is_empty(), "h04 (L1): {:?}", r.sites);
+    // g10 (L2): `#include CFG`. clang: cfg_fast.h 0, another 1.
+    let g10 = "#include CFG\n#if USE_F\n";
+    let r = r180_case(
+        "g10",
+        g10,
+        &[("dep/cfg_fast.h", "#define USE_F 0\n")],
+        None,
+        &[b"-DCFG=\"cfg_fast.h\""],
+    );
+    assert!(!r.refused && r.sites.is_empty(), "g10 (L2): {:?}", r.sites);
+    // h09 (L3). clang: -DA 0, none 1.
+    let r =
+        r180_case("h09", "#ifdef A\n#line 100\n#endif\n#if __LINE__ < 50\n", &[], None, &[b"-DA"]);
+    assert!(!r.refused && r.sites.is_empty(), "h09 (L3): {:?}", r.sites);
+    // h09b (L3). clang: -DLN=100 0, -DLN=2 1.
+    let r = r180_case("h09b", "#line LN\n#if __LINE__ < 50\n", &[], None, &[b"-DLN=100"]);
+    assert!(!r.refused && r.sites.is_empty(), "h09b (L3): {:?}", r.sites);
+    // h14 (U5 is the report's): one site counted twice, under A then B.
+    // clang: -DA -DB 0 at each inclusion, none 1 at each.
+    let root = wp180_fr3_case(
+        "wp180r-h14",
+        &[
+            ("own/own.h", R180_OWN),
+            ("dep/x.h", "#if V\n#include \"../own/own.h\"\nint xf(acme::T*);\n#endif\n"),
+            (
+                "dep/dep.h",
+                "#ifdef A\n#define V 0\n#endif\n#include \"x.h\"\n#undef V\n#ifdef B\n#define V 0\n\
+                 #endif\n#include \"x.h\"\nnamespace dep_ns { void k(); }\n",
+            ),
+            ("main.cpp", R180_MAIN),
+        ],
+    );
+    let (out, _) = wp180_disk_digest(&root, "main.cpp", &[b"-DA", b"-DB"], |_| {});
+    let x: Vec<(u64, u64, Vec<String>)> = out
+        .cmdline_skipped_groups
+        .iter()
+        .filter(|g| g.file.ends_with(b"x.h"))
+        .map(|g| (g.line, g.count, g.macros.clone()))
+        .collect();
+    assert_eq!(x, vec![(1, 2, vec!["A".to_owned(), "B".to_owned()])], "h14");
+}
+
+/// Design 180r §1, `PopUnmatched`: after an unfaithful pop of the name (an
+/// owned pop took a read-only push), a read-only `pop_macro` with nothing
+/// pushed here pops that push in the dependency's build (mutant M5). The
+/// name it leaves undefined is `cleared` (`u1`), the binding it keeps is
+/// `tainted` (V2 `u3`: main's behaviour, which "nothing restored" would
+/// lose), and an influenced one counts as well (V3 `u4`). With no
+/// unfaithful pop, nothing changes (`u2`).
+#[test]
+fn wp180r_unmatched_pop_after_unfaithful_pop() {
+    let (p, q) = (r180_push("M"), r180_pop("M"));
+    let pop = [("own/pop.h", q.as_str())];
+    // u1. clang: here 0, dep (no owned pop) 1.
+    let u1 =
+        format!("#define M 1\n{p}#include \"../own/pop.h\"\n#define M 2\n#undef M\n{q}#ifdef M\n");
+    let r = r180_case("u1", &u1, &pop, None, &[]);
+    assert!(r.refused, "u1 (M5)");
+    // u3 (V2). clang: here 0, dep 1.
+    let u3 = format!("#define M 1\n{p}#include \"../own/pop.h\"\n#define M 2\n{q}#if M != 2\n");
+    let r = r180_case("u3", &u3, &pop, None, &[]);
+    assert!(r.refused, "u3");
+    // u4 (V3). clang: here 0, dep (-DOWN_X=1) 1.
+    let u4 = format!(
+        "#define M 1\n{p}#include \"../own/pop.h\"\n#define M 2\n#if OWN_X\n{q}#endif\n#if M != 2\n"
+    );
+    let extra = [("own/pop.h", q.as_str()), ("own/hooks.h", "#define OWN_X 1\n")];
+    let r = r180_case("u4", &u4, &extra, Some(R180_HOOKS_MAIN), &[]);
+    assert!(r.refused, "u4");
+    // u2. clang: here 0, dep 0 (same).
+    let u2 = format!("#define M 1\n#undef M\n{q}#ifdef M\n");
+    let r = r180_case("u2", &u2, &[], None, &[]);
+    assert!(!r.refused, "u2");
+}
