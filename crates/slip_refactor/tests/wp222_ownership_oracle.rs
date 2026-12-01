@@ -704,6 +704,26 @@ fn wp222_oracle_q1f_nested_target_collision() {
     assert!(err.contains("to_tail") && err.contains("kiln/opening-header"), "o222_q1f: {err}");
 }
 
+/// Merge-round variant of `q1f`: the same collision (a dependency entity's ruled key
+/// equals an owned entity's ruled key) under a one-component `--to` (`legacy => acme`),
+/// which WP-193 K1 does not refuse at the rule, so the fold runs on it.
+#[test]
+fn wp222_oracle_q1f_sibling_target_collision() {
+    let z = "#pragma once\nnamespace legacy { struct Z {}; }\n";
+    let dep = "#pragma once\n#include \"z.h\"\nnamespace acme { int g(legacy::Z); }\n";
+    let t = "#include \"z.h\"\n#include \"dep/d.h\"\nnamespace legacy { int g(Z) { return 0; } }\nint use() { return legacy::g(legacy::Z{}) + acme::g(legacy::Z{}); }\n";
+    let c = run(
+        "o222_q1f_sibling",
+        "legacy",
+        "acme",
+        &[("z.h", z), ("dep/d.h", dep), ("t.cpp", t)],
+        &["t.cpp"],
+        "",
+    );
+    check_oracle("o222_q1f_sibling", &c);
+    assert!(c.fold.is_ok(), "fold failed: {:?}", c.fold.err());
+}
+
 /// Owned merge collision (F5 — S5 collision detection is separate; ownership extraction must
 /// still map both owned `g(legacy::S)` and `g(acme::S)` directly to their distinct pre-image
 /// keys with zero phantoms and zero mis-binds).

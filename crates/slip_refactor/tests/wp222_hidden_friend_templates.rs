@@ -1558,3 +1558,112 @@ struct Plain {};
         );
     }
 }
+
+// Merge round with WP-193 (bug class "the merge drops one side's recording"): main's
+// SF-D1 records an owned namespace-scope unit that is in neither `made` nor `fixed`
+// (a namespace alias, a using-declaration, a function of C language linkage) under
+// its name; this branch resolves `made`/`fixed` entries through their entity. Each
+// variant has both kinds in one translation unit and checks both are recorded.
+
+const MERGE_DEP: &str = "#pragma once\nnamespace dep_ns { inline int g() { return 0; } }\n";
+const MERGE_PRE: &str = "\
+#include \"dep/d.h\"
+namespace legacy {
+template <class T> struct Q {
+  template <class U> friend int f(const Q &, U) { return 0; }
+};
+inline Q<int> a;
+inline Q<long> b;
+namespace L0 = ::dep_ns;
+using ::dep_ns::g;
+extern \"C\" { inline int cf0() { return 0; } }
+}
+";
+
+fn owned_entry<'a>(entries: &'a [OwnershipEntry], name: &str) -> &'a OwnershipEntry {
+    let found: Vec<&OwnershipEntry> = entries.iter().filter(|e| e.name == name).collect();
+    assert_eq!(found.len(), 1, "one ownership entry named {name}: {entries:#?}");
+    assert!(!found[0].dependency, "{name} is owned: {:?}", found[0]);
+    found[0]
+}
+
+/// Variant 1: plain units (SF-D1) beside hidden friend templates (made, resolved by
+/// entity) in one opening: all recorded, owned, and the oracle's binding check holds.
+#[test]
+fn wp222_merge_v1_plain_units_beside_hidden_friend_templates_all_recorded() {
+    let res = run_fold_case(
+        "wp222_merge_v1",
+        "legacy",
+        "acme",
+        &[("dep/d.h", MERGE_DEP), ("t.cpp", MERGE_PRE)],
+        &["t.cpp"],
+        Policy::empty(),
+    );
+    let entries = res.all_ownership_entries();
+    for name in ["legacy::L0", "legacy::g", "legacy::cf0()", "legacy::Q"] {
+        owned_entry(&entries, name);
+    }
+    let f: Vec<_> = entries.iter().filter(|e| e.name == "legacy::f").collect();
+    assert_eq!(f.len(), 3, "pattern + Q<int> + Q<long> friend templates: {f:?}");
+    assert!(res.fold.stay_set.entries.is_empty(), "all units move: {:?}", res.fold.stay_set);
+}
+
+/// Variant 2: each plain unit pinned by `stay` (SF-D1's purpose: the resolver finds
+/// `stay <pin>`), with the hidden friend templates of the same opening: the fold
+/// accepts the policy (no `PolicyNamesNothing`) and keeps exactly the pinned unit.
+#[test]
+fn wp222_merge_v2_plain_unit_pinned_by_stay_beside_hidden_friend_templates() {
+    for (t, pin) in [("alias", "legacy::L0"), ("using", "legacy::g"), ("extern-c", "legacy::cf0()")]
+    {
+        let name = format!("wp222_merge_v2_{t}");
+        let res = run_fold_case(
+            &name,
+            "legacy",
+            "acme",
+            &[("dep/d.h", MERGE_DEP), ("t.cpp", MERGE_PRE)],
+            &["t.cpp"],
+            Policy::parse(&format!("stay {pin}\n")).unwrap(),
+        );
+        let key = owned_entry(&res.all_ownership_entries(), pin).key;
+        let stays: Vec<Digest> = res.fold.stay_set.entries.iter().map(|e| e.key).collect();
+        assert!(stays.contains(&key), "{name}: {pin} stays: {stays:?}");
+        let f_keys: Vec<Digest> = res
+            .all_ownership_entries()
+            .iter()
+            .filter(|e| e.name == "legacy::f")
+            .map(|e| e.key)
+            .collect();
+        assert!(f_keys.iter().all(|k| !stays.contains(k)), "{name}: the friends move: {stays:?}");
+    }
+}
+
+/// Variant 3: a made entry whose dependency-view key differs from its pre-image key
+/// (its signature names a mapped type: main's slow path matched it by place and name)
+/// beside a plain unit: the made one is recorded once, under the digest's name, and
+/// the plain one is recorded too.
+#[test]
+fn wp222_merge_v3_made_with_mapped_signature_beside_plain_unit() {
+    let pre = "\
+#include \"dep/d.h\"
+namespace legacy {
+struct Mine {};
+inline int hash_value(const Mine &) { return 1; }
+namespace L0 = ::dep_ns;
+}
+int use() { return hash_value(legacy::Mine{}); }
+";
+    let res = run_fold_case(
+        "wp222_merge_v3",
+        "legacy",
+        "acme",
+        &[("dep/d.h", MERGE_DEP), ("t.cpp", pre)],
+        &["t.cpp"],
+        Policy::empty(),
+    );
+    let entries = res.all_ownership_entries();
+    let h: Vec<_> = entries.iter().filter(|e| e.name.starts_with("legacy::hash_value")).collect();
+    assert_eq!(h.len(), 1, "hash_value recorded once: {entries:#?}");
+    assert!(!h[0].dependency);
+    owned_entry(&entries, "legacy::L0");
+    owned_entry(&entries, "legacy::Mine");
+}
