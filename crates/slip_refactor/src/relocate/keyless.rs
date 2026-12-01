@@ -27,13 +27,16 @@ use std::collections::{HashMap, HashSet};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
-use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData, TemplLinkKind};
+use slip_kiln::kiln::ast::ids::{DeclId, NnsId, QualType, RawId};
 use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::ast::types::{Nns, TypeView};
 use slip_kiln::kiln::ast::written_refs::{
-    AdlSet, QualLink, REF_BUILTIN, RefLookup, RefQualifier, WrittenRefId, WrittenRefs,
+    AdlSet, QualLink, REF_BUILTIN, RefLookup, RefQualifier, RefRole, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::Loc;
+use slip_model::Digest;
+use slip_model::transform::FileClass;
 
 use super::{
     FileCache, FriendTies, NsCache, closure_text_owner, deduction_guide_template,
@@ -739,6 +742,470 @@ pub(super) fn adl_using_ties(
     }
 }
 
+/// WP-228: ties every owned macro-written `UsingDirective`, `NamespaceAlias`,
+/// relatively-qualified `Using`, and `UsingEnum` at namespace scope under `--from` to the
+/// units its target depends on, so its dependency counts whether its span is shared with
+/// another macro-written declaration (`merge_macro_shared_spans`) or stands alone.
+///
+/// - A macro-written `UsingDirective` (`using namespace N;`) or `NamespaceAlias`
+///   (`namespace A = N;`) naming a namespace `N` under `--from` holds at its span every
+///   keyed unit lexically declared inside `N` (or a nested namespace of `N`) before it,
+///   plus any namespace alias under `--from` named in its target or qualifier. If `N` has
+///   no keyed unit declared before it (e.g. an empty `namespace inner {}` or a namespace
+///   only populated later), the extract fails closed with `unit_unknown`.
+/// - A macro-written `Using` (`using qual::X;`) or `UsingEnum` (`using enum qual::E;`)
+///   with a relative qualifier (or unqualified `using enum E;`) holds at its span the
+///   namespace-scope unit of every target under `--from` (plus any qualifying namespace
+///   alias or type under `--from`, and if the qualifying namespace under `--from` holds no
+///   such target — e.g. re-exporting an external name — that namespace's keyed units
+///   declared before it). A globally qualified `using ::from::...;` is left untied because
+///   it does not depend on which namespace the invocation lands in (tier 2 handles it).
+/// - External targets (not under `--from`, e.g. `using namespace ::ext;`) tie nothing.
+///
+/// # Errors
+///
+/// `unit_unknown` when a macro-written directive, namespace alias, or relative using-form
+/// depends on a namespace under `--from` that has no keyed unit declared before it.
+#[allow(clippy::too_many_lines, reason = "covers all four macro-written using/alias forms")]
+pub(super) fn macro_using_ties(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    out: &mut FriendTies,
+) -> Result<(), String> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let refs = &ast.written_refs;
+
+    let mut candidates: Vec<DeclId> = Vec::new();
+    let mut need_udir_refs = false;
+    let mut need_alias_refs = false;
+    for d in ast.decls.ids() {
+        let kind = ast.decls.get(d).kind();
+        if !matches!(
+            kind,
+            DeclKind::UsingDirective
+                | DeclKind::NamespaceAlias
+                | DeclKind::Using
+                | DeclKind::UsingEnum
+        ) || is_synthetic_or_invalid(ast, d)
+            || !at_namespace_scope(ast, d)
+            || !ns_cache.under_from(ast, d)
+        {
+            continue;
+        }
+        let owned_macro = ast.decl_extents.rows_of(d).any(|ext| {
+            (ext.full.lo.is_macro() || ext.full.hi.is_macro())
+                && file_cache.loc_file(sm, ext.full.lo).is_some_and(|(_, c)| c == FileClass::Owned)
+        });
+        if !owned_macro {
+            continue;
+        }
+        if kind == DeclKind::UsingDirective {
+            need_udir_refs = true;
+        } else if kind == DeclKind::NamespaceAlias {
+            need_alias_refs = true;
+        }
+        candidates.push(d);
+    }
+    if candidates.is_empty() {
+        return Ok(());
+    }
+
+    // Lazily index written_refs for UsingDirective (by `range.hi`) and NamespaceAlias
+    // (by `enclosing`) only when those candidate kinds are present, so normal TUs pay zero.
+    let mut udir_refs: HashMap<Loc, Vec<WrittenRefId>> = HashMap::new();
+    let mut alias_refs: HashMap<DeclId, Vec<WrittenRefId>> = HashMap::new();
+    if need_udir_refs || need_alias_refs {
+        for (id, e) in refs.iter() {
+            if need_udir_refs && e.role == RefRole::UsingDirective && e.range.hi.is_valid() {
+                udir_refs.entry(e.range.hi).or_default().push(id);
+            } else if need_alias_refs
+                && e.role == RefRole::NamespaceAlias
+                && let Some(enc) = e.enclosing
+            {
+                alias_refs.entry(enc).or_default().push(id);
+            }
+        }
+    }
+
+    let mut entity_deps: Vec<(DeclId, DeclId)> = Vec::new();
+    let mut ns_deps: Vec<(DeclId, &'static str, DeclId)> = Vec::new();
+
+    for &d in &candidates {
+        let uu = namespace_scope_unit(ast, keys, d);
+        match ast.decls.get(d).kind() {
+            DeclKind::UsingDirective => {
+                if let Some(ext) = ast.decl_extents.get(d)
+                    && ext.name.hi.is_valid()
+                    && let Some(ids) = udir_refs.get(&ext.name.hi)
+                {
+                    for &id in ids {
+                        let e = refs.get(id);
+                        if let Some(ent) = e.entity
+                            && ast.decls.get(ent).kind() == DeclKind::NamespaceAlias
+                            && ns_cache.under_from(ast, ent)
+                        {
+                            entity_deps.push((uu, namespace_scope_unit(ast, keys, ent)));
+                        }
+                        collect_qual_aliases(
+                            ast,
+                            ns_cache,
+                            refs,
+                            e.qualifier,
+                            keys,
+                            uu,
+                            &mut entity_deps,
+                        );
+                    }
+                }
+                if let Some(target) = ast.using_target(d) {
+                    let ns = ast.primary_context(ast.resolve_alias(target));
+                    if ast.decls.get(ns).kind() == DeclKind::Namespace
+                        && ns_cache.under_from(ast, ns)
+                    {
+                        ns_deps.push((d, "using-directive", ns));
+                    }
+                }
+            }
+            DeclKind::NamespaceAlias => {
+                if let Some(ids) = alias_refs.get(&d) {
+                    for &id in ids {
+                        let e = refs.get(id);
+                        collect_qual_aliases(
+                            ast,
+                            ns_cache,
+                            refs,
+                            e.qualifier,
+                            keys,
+                            uu,
+                            &mut entity_deps,
+                        );
+                    }
+                }
+                if let Some(mut cur) = ast.using_target(d) {
+                    for _ in 0..256 {
+                        if ast.decls.get(cur).kind() != DeclKind::NamespaceAlias {
+                            break;
+                        }
+                        if ns_cache.under_from(ast, cur) {
+                            entity_deps.push((uu, namespace_scope_unit(ast, keys, cur)));
+                        }
+                        let Some(next) = ast.using_target(cur) else { break };
+                        cur = next;
+                    }
+                    if ast.decls.get(cur).kind() == DeclKind::Namespace {
+                        let ns = ast.primary_context(cur);
+                        if ns_cache.under_from(ast, ns) {
+                            ns_deps.push((d, "namespace alias", ns));
+                        }
+                    }
+                }
+            }
+            DeclKind::Using => {
+                let Some(nns) = ast.using_qualifier(d) else { continue };
+                collect_nns_aliases(ast, ns_cache, nns, keys, uu, &mut entity_deps);
+                if !relative_nns(ast, ns_cache, nns) {
+                    continue;
+                }
+                let qns = innermost_nns_namespace(ast, ns_cache, nns);
+                let mut hit_qns = false;
+                for n in ast.using_named(d) {
+                    let tu = namespace_scope_unit(ast, keys, n.target);
+                    if ns_cache.under_from(ast, tu) {
+                        entity_deps.push((uu, tu));
+                        if qns.is_some_and(|q| in_namespace_subtree(ast, tu, q)) {
+                            hit_qns = true;
+                        }
+                    }
+                }
+                if let Nns::Type { ty, .. } = ast.types.nns_view(nns)
+                    && let Some(td) = qual_type_decl(ast, ty)
+                {
+                    let tu = namespace_scope_unit(ast, keys, td);
+                    if ns_cache.under_from(ast, tu) {
+                        entity_deps.push((uu, tu));
+                    }
+                }
+                if let Some(q) = qns
+                    && !hit_qns
+                {
+                    ns_deps.push((d, "using-declaration", q));
+                }
+            }
+            DeclKind::UsingEnum => {
+                let nns = ast.decl_qualifier(d);
+                if let Some(n) = nns {
+                    collect_nns_aliases(ast, ns_cache, n, keys, uu, &mut entity_deps);
+                }
+                if nns.is_some_and(|n| !relative_nns(ast, ns_cache, n)) {
+                    continue;
+                }
+                let qns = nns.and_then(|n| innermost_nns_namespace(ast, ns_cache, n));
+                let mut hit_qns = false;
+                if let Some(e) = ast.using_target(d) {
+                    let tu = namespace_scope_unit(ast, keys, e);
+                    if ns_cache.under_from(ast, tu) {
+                        entity_deps.push((uu, tu));
+                        if qns.is_some_and(|q| in_namespace_subtree(ast, tu, q)) {
+                            hit_qns = true;
+                        }
+                    }
+                }
+                if let Some(q) = qns
+                    && !hit_qns
+                {
+                    ns_deps.push((d, "using-enum", q));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for (uu, tu) in entity_deps {
+        if uu != tu {
+            tie_with_using(ast, sm, keys, file_cache, out, uu, tu);
+        }
+    }
+
+    if ns_deps.is_empty() {
+        return Ok(());
+    }
+
+    let needed_ns: HashSet<DeclId> = ns_deps.iter().map(|&(_, _, ns)| ns).collect();
+    let mut ns_units: HashMap<DeclId, Vec<(DeclId, Digest)>> = HashMap::new();
+    let mut matched: Vec<DeclId> = Vec::new();
+    for m in ast.decls.ids() {
+        let kind = ast.decls.get(m).kind();
+        if matches!(
+            kind,
+            DeclKind::Namespace
+                | DeclKind::LinkageSpec
+                | DeclKind::Export
+                | DeclKind::Field
+                | DeclKind::ParmVar
+                | DeclKind::TemplateTypeParm
+                | DeclKind::NonTypeTemplateParm
+                | DeclKind::TemplateTemplateParm
+                | DeclKind::AccessSpec
+                | DeclKind::StaticAssert
+                | DeclKind::EnumConstant
+                | DeclKind::UsingDirective
+                | DeclKind::UsingEnum
+                | DeclKind::FileScopeAsm
+                | DeclKind::Friend
+                | DeclKind::Empty
+        ) || is_synthetic_or_invalid(ast, m)
+            || matches!(ast.templ_link(m).get(), Some((TemplLinkKind::Pattern, _)))
+        {
+            continue;
+        }
+        // Only declarations lexically written inside a namespace opening (through
+        // transparent linkage/export blocks) actually open that namespace where they sit.
+        let mut lex = ast.decls.lexical_ctx(m).or_else(|| ast.decls.get(m).ctx());
+        let mut first_ns = None;
+        for _ in 0..64 {
+            let Some(c) = lex else { break };
+            match ast.decls.get(c).kind() {
+                DeclKind::Namespace => {
+                    first_ns = Some(c);
+                    break;
+                }
+                DeclKind::LinkageSpec | DeclKind::Export => {
+                    lex = ast.decls.lexical_ctx(c).or_else(|| ast.decls.get(c).ctx());
+                }
+                _ => break,
+            }
+        }
+        let Some(mut cur_ns) = first_ns else { continue };
+        matched.clear();
+        for _ in 0..256 {
+            let pns = ast.primary_context(cur_ns);
+            if needed_ns.contains(&pns) {
+                matched.push(pns);
+            }
+            let mut next = ast.decls.lexical_ctx(cur_ns).or_else(|| ast.decls.get(cur_ns).ctx());
+            let mut parent_ns = None;
+            for _ in 0..64 {
+                let Some(c) = next else { break };
+                match ast.decls.get(c).kind() {
+                    DeclKind::Namespace => {
+                        parent_ns = Some(c);
+                        break;
+                    }
+                    DeclKind::LinkageSpec | DeclKind::Export => {
+                        next = ast.decls.lexical_ctx(c).or_else(|| ast.decls.get(c).ctx());
+                    }
+                    _ => break,
+                }
+            }
+            let Some(p) = parent_ns else { break };
+            cur_ns = p;
+        }
+        if matched.is_empty() {
+            continue;
+        }
+        let unit_ent = namespace_scope_unit(ast, keys, m);
+        if !ns_cache.under_from(ast, unit_ent) {
+            continue;
+        }
+        let Ok(key) = unit_key_why(ast, sm, keys, file_cache, unit_ent) else { continue };
+        for &pns in &matched {
+            ns_units.entry(pns).or_default().push((m, key));
+        }
+    }
+
+    for (d, what, target_ns) in ns_deps {
+        let uu = namespace_scope_unit(ast, keys, d);
+        let uk = unit_key_why(ast, sm, keys, file_cache, uu).ok();
+        let mut tied = 0usize;
+        if let Some(units) = ns_units.get(&target_ns) {
+            for &(m, key) in units {
+                if m.raw() >= d.raw() {
+                    continue;
+                }
+                tied += 1;
+                match uk {
+                    Some(dk) if dk != key => {
+                        out.by_class.entry(dk).or_default().insert(key);
+                    }
+                    Some(_) => {}
+                    None => out.tie(uu, key),
+                }
+            }
+        }
+        if tied == 0 {
+            return Err(format!(
+                "unit_unknown: macro-written {what} under --from names namespace {}, which \
+                 has no keyed unit declared before it to hold its side (`spec/migrate.md` \
+                 §2.2, kind 3)",
+                slip_digest::display_name(ast, target_ns),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// True iff nested-name-specifier `nns` is relative to the enclosing namespace under
+/// `--from` (outermost component is a namespace strictly under `--from`, a namespace alias
+/// under `--from`, a type under `--from`, or unresolved; never `::` or a splice).
+fn relative_nns(ast: &Ast, ns_cache: &mut NsCache<'_>, mut nns: NnsId) -> bool {
+    for _ in 0..256 {
+        match ast.types.nns_view(nns) {
+            Nns::Global | Nns::Splice(_) => return false,
+            Nns::Namespace { prefix: Some(p), .. }
+            | Nns::NamespaceAlias { prefix: Some(p), .. }
+            | Nns::Type { prefix: Some(p), .. }
+            | Nns::Identifier { prefix: Some(p), .. } => nns = p,
+            Nns::Namespace { prefix: None, ns } => {
+                return ns_cache.strictly_under_from(ast, ns);
+            }
+            Nns::NamespaceAlias { prefix: None, alias, .. } => {
+                return ns_cache.under_from(ast, alias);
+            }
+            Nns::Type { prefix: None, ty, .. } => {
+                return qual_type_decl(ast, ty).is_some_and(|d| ns_cache.under_from(ast, d));
+            }
+            Nns::Identifier { prefix: None, .. } => return true,
+        }
+    }
+    false
+}
+
+/// Declaration named by `ty` (preferring an alias/typedef as written, else its record/enum).
+fn qual_type_decl(ast: &Ast, ty: QualType) -> Option<DeclId> {
+    match ast.types.view(ty.ty()) {
+        TypeView::Typedef { decl, .. } => Some(decl),
+        TypeView::Using { shadow, .. } => Some(ast.shadow_using(shadow).unwrap_or(shadow)),
+        _ => ast.types.as_record(ty).or_else(|| ast.types.as_enum(ty)),
+    }
+}
+
+/// Collects every `NamespaceAlias` under `--from` in `nns` into `deps` as `(uu, alias_unit)`.
+fn collect_nns_aliases(
+    ast: &Ast,
+    ns_cache: &mut NsCache<'_>,
+    mut nns: NnsId,
+    keys: &Keys<'_>,
+    uu: DeclId,
+    deps: &mut Vec<(DeclId, DeclId)>,
+) {
+    for _ in 0..256 {
+        match ast.types.nns_view(nns) {
+            Nns::NamespaceAlias { prefix, alias, .. } => {
+                if ns_cache.under_from(ast, alias) {
+                    deps.push((uu, namespace_scope_unit(ast, keys, alias)));
+                }
+                let Some(p) = prefix else { break };
+                nns = p;
+            }
+            Nns::Namespace { prefix, .. }
+            | Nns::Type { prefix, .. }
+            | Nns::Identifier { prefix, .. } => {
+                let Some(p) = prefix else { break };
+                nns = p;
+            }
+            Nns::Global | Nns::Splice(_) => break,
+        }
+    }
+}
+
+/// Collects every `NamespaceAlias` under `--from` in `WrittenRefs` qualifier `q`.
+fn collect_qual_aliases(
+    ast: &Ast,
+    ns_cache: &mut NsCache<'_>,
+    refs: &WrittenRefs,
+    q: RefQualifier,
+    keys: &Keys<'_>,
+    uu: DeclId,
+    deps: &mut Vec<(DeclId, DeclId)>,
+) {
+    let mut link = q.link();
+    for _ in 0..256 {
+        let QualLink::Entry(id) = link else { break };
+        let c = refs.get(id);
+        link = c.qualifier.link();
+        if let Some(ent) = c.entity
+            && ast.decls.get(ent).kind() == DeclKind::NamespaceAlias
+            && ns_cache.under_from(ast, ent)
+        {
+            deps.push((uu, namespace_scope_unit(ast, keys, ent)));
+        }
+    }
+}
+
+/// Innermost namespace under `--from` named by `nns` (if `nns` ends at a namespace or alias).
+fn innermost_nns_namespace(ast: &Ast, ns_cache: &mut NsCache<'_>, nns: NnsId) -> Option<DeclId> {
+    let ns = match ast.types.nns_view(nns) {
+        Nns::Namespace { ns, .. } | Nns::NamespaceAlias { ns, .. } => {
+            ast.primary_context(ast.resolve_alias(ns))
+        }
+        _ => return None,
+    };
+    (ast.decls.get(ns).kind() == DeclKind::Namespace && ns_cache.under_from(ast, ns)).then_some(ns)
+}
+
+/// True iff declaration `d`'s enclosing namespace chain contains primary namespace `ns`.
+fn in_namespace_subtree(ast: &Ast, d: DeclId, ns: DeclId) -> bool {
+    let mut cur = ast.decls.get(d).ctx();
+    for _ in 0..256 {
+        let Some(c) = cur else { return false };
+        match ast.decls.get(c).kind() {
+            DeclKind::Namespace => {
+                if ast.primary_context(c) == ns {
+                    return true;
+                }
+            }
+            DeclKind::TranslationUnit => return false,
+            _ => {}
+        }
+        cur = ast.decls.get(c).ctx();
+    }
+    false
+}
+
 /// [`adl_using_ties`]: class or enumeration unit `h` and using-declaration unit `uu`
 /// keep one disposition. A keyed `uu` writes `h` at its spans (`by_class`); a keyless
 /// `uu` (its block is pinned) holds `h` at its spans; a keyless `h` (pinned) holds `uu`.
@@ -755,7 +1222,9 @@ fn tie_with_using(
     {
         (_, Err(None)) => {}
         (Ok(uk), Ok(hk)) => {
-            out.by_class.entry(uk).or_default().insert(hk);
+            if uk != hk {
+                out.by_class.entry(uk).or_default().insert(hk);
+            }
         }
         (Err(_), Ok(hk)) => out.tie(uu, hk),
         (_, Err(Some(cause))) => {

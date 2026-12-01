@@ -333,7 +333,21 @@ writes overlap (`LLVM_DECLARE_ENUM_AS_BITMASK(E, L);` writes two explicit
 specialisations, the second ending at the `;` after the invocation). Every span
 that holds one invocation's text, linked transitively, is recorded at the union
 of the group's spans, with every unit, barrier and keyless row of the group;
-an overlap no invocation explains still fails closed. A declaration written
+an overlap no invocation explains still fails closed. **Macro-written
+using-directives, namespace aliases, using-declarations and using-enum
+declarations (WP-228):** an owned macro-written `UsingDirective` or
+`NamespaceAlias` at namespace scope under `from` that names a namespace `N`
+under `from` holds at its span every keyed unit lexically declared in `N` (or a
+nested namespace of `N`) before it, plus any namespace alias under `from` in
+its target or qualifier, and fails the extract closed (`unit_unknown`) if `N`
+has no keyed unit declared before it; a macro-written `Using` or `UsingEnum`
+with a relative qualifier (or unqualified `using enum`) holds at its span the
+namespace-scope units of its targets under `from` (and any qualifying namespace
+alias or type under `from`, or the qualifying namespace's prior keyed units
+when no target lies under it), while a globally qualified `using ::from::…;`
+and external targets tie nothing. Because these ties are expanded onto member
+spans after macro-span merging, the dependency counts whether the macro's span
+is shared with another declaration or stands alone. A declaration written
 inside another declaration (a member of a class, a local of a function: its
 Kiln lexical context is that declaration) is never a member of an opening; one
 reached for an opening that does not hold the enclosing declaration fails the
