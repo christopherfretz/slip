@@ -5936,7 +5936,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
     /// `new TT(i)` (L16, W5) trips row 51 though Kiln binds it right (it is
     /// type-dependent there): the guard's known over-refusal.
     #[test]
-    #[allow(clippy::too_many_lines, reason = "tables of 71 shapes, each a line of C++")]
+    #[allow(clippy::too_many_lines, reason = "tables of 73 shapes, each a line of C++")]
     fn wp218_fr2_row93_gate_shapes() {
         let head = "template <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };\n\
                     template <class T> struct H2c { constexpr H2c(T) {} };\n";
@@ -5967,6 +5967,12 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             ("c-V7 requires-expression in a concept", format!("{hv}template <class T> concept C = requires {{ typename decltype(vt2v<T>)::value_type; }};\ntemplate <class T> requires C<T> int pick(T) {{ return 1; }}\nlong pick(...) {{ return 2; }}\nauto use = pick(1);\n")),
             ("c-V8 SFINAE in a return type", format!("{hv}template <class T> auto f(T) -> decltype(sizeof(vt2v<T>), 0) {{ return 0; }}\nlong f(...) {{ return 0; }}\nauto use = f(1);\n")),
             ("c-V13 type-constraint", format!("{hv}template <class T> concept D = __is_same(typename decltype(vt2v<T>)::value_type, T);\ntemplate <D T> int pick(T) {{ return 1; }}\nlong pick(...) {{ return 2; }}\nauto use = pick(1);\n")),
+            // Fix round 3: a parenthesized declarator with a deduced class
+            // type. clang 19 rejects it ([dcl.type.class.deduct]/2); Kiln
+            // accepts it with 0 errors (batch item 33) and records the bare
+            // placeholder, no `Paren` sugar, so row 50 refuses it.
+            ("FR3-P0 parenthesized variable template declarator (accepts-invalid)", "template <class T> inline H2 (vt2p) = T{};\nauto *use = &vt2p<int>;\n".to_owned()),
+            ("FR3-P1 parenthesized static member declarator (accepts-invalid)", "struct SM { template <class T> static inline H2 (v) = T{}; };\nauto *use = &SM::v<int>;\n".to_owned()),
         ];
         // Row 51 (re-check c WA-1 and fix round 3's variants): a
         // new-expression's allocated type with `deduced` `None`.
