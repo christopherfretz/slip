@@ -1,0 +1,5 @@
+## 7. uncovered
+directories: 1
+  dir .: 59 bytes (1 ranges; skipped_group=1, unsubstituted_arg=0, unexpanded_macro=0)
+  shared.h:151..210 skipped_group affected=Target, legacy
+files no observer reads: 0

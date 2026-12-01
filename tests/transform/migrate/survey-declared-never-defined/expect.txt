@@ -1,0 +1,5 @@
+## 3. declared, never defined
+functions and variables (S2): 1
+  legacy::never_defined()
+classes (information): 1
+  legacy::Opaque
