@@ -358,3 +358,23 @@ fn zz_vi_vii_hand_and_stale() {
     }
     eprintln!("keys: other {} legacy {} acme {}", ns_key(&["other"]), ns_key(&["legacy"]), ns_key(&["acme"]));
 }
+
+/// M7 hunt: references to an empty pre-existing destination.
+#[test]
+fn zz_m7_references_to_empty_destination() {
+    let shapes = [
+        ("alias", "namespace A = acme;\n"),
+        ("udir-fn", "int w() { using namespace acme; return 0; }\n"),
+        ("udir-ns", "namespace other { using namespace acme; }\n"),
+        ("nested", "namespace acme { namespace in {} }\nnamespace B = acme::in;\n"),
+    ];
+    for (tag, extra) in shapes {
+        let fx = Fx::new(tag);
+        let pre = format!("namespace acme {{}}\nnamespace legacy {{ inline int f() {{ return 1; }} }}\n{extra}int u() {{ return legacy::f(); }}\n");
+        let post = format!("namespace acme {{}}\nnamespace acme {{ inline int f() {{ return 1; }} }}\n{extra}int u() {{ return acme::f(); }}\n");
+        let r = setup(&fx, &[("a.cpp", &pre)], &[("a.cpp", &post)], &[("a.cpp", "")], None);
+        let (d, _msg) = declare(&fx, &r, "d", "relocate legacy => :: acme\nenumerate\n", None);
+        eprintln!("{tag} openings {}", openings_of(&d).len());
+        show(&format!("m7 {tag}"), &verify(&fx, &r, "v", &d, "post"));
+    }
+}
