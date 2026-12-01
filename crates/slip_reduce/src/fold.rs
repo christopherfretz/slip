@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use slip_model::Digest;
-use slip_model::designator::{self, Designator, DesignatorHow};
+use slip_model::designator::{self, Designator, DesignatorHow, ScopeSeg};
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
@@ -807,6 +807,11 @@ fn fold_from_summary(
     // 224r §1.1: files whose blobs carried ownership entries written before designator metadata
     // existed (neither `has_designator` nor `no_designator` set).
     let mut blobs_without_designators: BTreeSet<Vec<u8>> = BTreeSet::new();
+    // Interim (ledger row 51): namespace paths observed as inline (from structured Kiln
+    // metadata only: `OpeningRole::inline`, `NamespaceOpening::is_inline`, `Designator::scope`),
+    // so `no_designator` units (`using`-declarations, deduction guides) inside an inline root
+    // qualify their interim label without scanning printed text.
+    let mut inline_namespaces: HashSet<Vec<Vec<u8>>> = HashSet::new();
     // Maps file-scoped `local_unit_key(raw_key, decl_file)` back to `(raw_key, decl_file)`.
     let mut scoped_to_local: BTreeMap<Digest, (Digest, Vec<u8>)> = BTreeMap::new();
     let mut all_defined: BTreeSet<Digest> = BTreeSet::new();
@@ -905,6 +910,9 @@ fn fold_from_summary(
                         if !ent.designator_known {
                             blobs_without_designators.insert(blob.file.clone());
                         }
+                        if let Some(d) = &ent.designator {
+                            note_inline_from_designator(d, &mut inline_namespaces);
+                        }
                         entities
                             .entry(ent.key)
                             .and_modify(|cur| {
@@ -940,6 +948,9 @@ fn fold_from_summary(
                     for ent in fact.local {
                         if !ent.designator_known {
                             blobs_without_designators.insert(blob.file.clone());
+                        }
+                        if let Some(d) = &ent.designator {
+                            note_inline_from_designator(d, &mut inline_namespaces);
                         }
                         let scoped = local_unit_key(&ent.key, &blob.file);
                         let local_key = (ent.key, blob.file.clone());
@@ -1086,11 +1097,21 @@ fn fold_from_summary(
                         acc.barriers.extend(op.barriers);
                         acc.unkeyed.extend(op.unkeyed);
                         // WA2: retain `(namespace_path, in_included_root)` per view.
+                        if op.is_inline {
+                            inline_namespaces.insert(op.namespace_path.clone());
+                        }
                         acc.views.insert((op.namespace_path, op.in_included_root));
                     }
                 }
                 FACT_KIND_READING => {
                     let Some(fact) = blob_reading.take() else { continue };
+                    for inst in &fact.instances {
+                        for role in &inst.roles {
+                            if role.inline {
+                                inline_namespaces.insert(fact.path_of(role).to_vec());
+                            }
+                        }
+                    }
                     let seen = file_readings.entry(blob.file.clone()).or_default();
                     if !seen.iter().any(|(f, _)| *f == fact) {
                         seen.push((fact, blob_idx));
@@ -1254,8 +1275,13 @@ fn fold_from_summary(
     }
 
     // Pass 3: resolve policy entries against observed entities (program-wide and file-local).
-    let (policy_stay, policy_moves, bindings, mut notes) =
-        resolve_policy(&options.policy, &entities, &local_entities, &blobs_without_designators)?;
+    let (policy_stay, policy_moves, bindings, mut notes) = resolve_policy(
+        &options.policy,
+        &entities,
+        &local_entities,
+        &blobs_without_designators,
+        &inline_namespaces,
+    )?;
     if let Some((depth, file, offset, what)) = &dest_ambiguous {
         let depth = *depth as usize;
         notes.push(format!(
@@ -2324,19 +2350,46 @@ fn first_complete_role<'a>(
     })
 }
 
+/// Records every named inline-namespace prefix of `d.scope` into `out`
+/// (structured metadata only; never inspects printed names).
+fn note_inline_from_designator(d: &Designator, out: &mut HashSet<Vec<Vec<u8>>>) {
+    let mut path = Vec::with_capacity(d.scope.len());
+    for seg in &d.scope {
+        if seg.unnamed {
+            break;
+        }
+        path.push(seg.name.clone());
+        if seg.inline {
+            out.insert(path.clone());
+        }
+    }
+}
+
 /// Interim (ledger row 51; removed in P-c once Kiln KQ2 / WP-3872 lands): the
 /// normalised display label of `info` for label-target matching.
 ///
-/// Reads ONLY structured [`Designator`] fields — never parses or scans printed
-/// text. When `info` was first declared at block scope (`DesignatorHow::BlockFirst`),
-/// or every enclosing namespace in its designator is inline (`all_scope_inline`),
+/// Reads ONLY structured [`Designator`] and inline-namespace metadata — never
+/// parses or scans printed text. When `info` was first declared at block scope
+/// (`DesignatorHow::BlockFirst`), or every enclosing namespace is inline
+/// (`all_scope_inline`, or for a `no_designator` unit such as a `using`-declaration
+/// or deduction guide, every prefix of `namespace_path` was observed as inline),
 /// Kiln's display name omits the enclosing namespace prefix, so we qualify it with
 /// `info.namespace_path` before normalising.
-fn label_for_entity(info: &EntityInfo) -> String {
-    let qualify = info
-        .designator
-        .as_ref()
-        .is_some_and(|d| d.how == DesignatorHow::BlockFirst || d.all_scope_inline());
+fn label_for_entity(info: &EntityInfo, inline_namespaces: &HashSet<Vec<Vec<u8>>>) -> String {
+    let qualify = match &info.designator {
+        Some(d) => {
+            d.how == DesignatorHow::BlockFirst
+                || d.all_scope_inline()
+                || (d.scope.first().is_some_and(ScopeSeg::is_elidable)
+                    && d.scope.iter().find(|s| !s.is_elidable()).is_some_and(|s| s.unnamed))
+        }
+        None => {
+            info.ever_unit
+                && !info.namespace_path.is_empty()
+                && (1..=info.namespace_path.len())
+                    .all(|len| inline_namespaces.contains(&info.namespace_path[..len]))
+        }
+    };
     if qualify && !info.namespace_path.is_empty() {
         let mut qualified = String::new();
         for seg in &info.namespace_path {
@@ -2470,35 +2523,6 @@ fn tu_local_raw_key_hint(
     Some(lines.join("\n"))
 }
 
-/// `224r` §1.3 step 5: up to 8 renderings and labels that contain `target` as bytes.
-fn similar_target_hint(
-    target: &str,
-    designator_index: &designator::Index,
-    by_label: &HashMap<String, Vec<Digest>>,
-) -> Option<String> {
-    if target.is_empty() {
-        return None;
-    }
-    let mut matches: BTreeSet<String> = BTreeSet::new();
-    for r in designator_index.renderings() {
-        if let Ok(s) = std::str::from_utf8(r)
-            && s.contains(target)
-        {
-            matches.insert(s.to_owned());
-        }
-    }
-    for lbl in by_label.keys() {
-        if lbl.contains(target) {
-            matches.insert(lbl.clone());
-        }
-    }
-    if matches.is_empty() {
-        return None;
-    }
-    let shown: Vec<String> = matches.into_iter().take(8).collect();
-    Some(format!("hint: similar targets: {}", shown.join(", ")))
-}
-
 #[allow(
     clippy::too_many_lines,
     reason = "policy resolution over @<hex>, wildcards, designators and interim labels"
@@ -2508,6 +2532,7 @@ fn resolve_policy(
     entities: &BTreeMap<Digest, EntityInfo>,
     local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
     blobs_without_designators: &BTreeSet<Vec<u8>>,
+    inline_namespaces: &HashSet<Vec<Vec<u8>>>,
 ) -> Result<Resolved, FoldError> {
     let mut stay = BTreeSet::new();
     let mut moves = BTreeSet::new();
@@ -2544,7 +2569,7 @@ fn resolve_policy(
         if let Some(d) = &info.designator {
             designator_index.insert(key, d);
         }
-        let lbl = label_for_entity(info);
+        let lbl = label_for_entity(info, inline_namespaces);
         by_label.entry(lbl).or_default().push(key);
         if need_ns {
             for len in 1..=info.namespace_path.len() {
@@ -2663,8 +2688,7 @@ fn resolve_policy(
                 units: unit_vec,
             });
         } else {
-            let hint = similar_target_hint(&entry.target, &designator_index, &by_label);
-            return Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint });
+            return Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint: None });
         }
     }
 

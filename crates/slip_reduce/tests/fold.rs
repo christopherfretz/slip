@@ -5147,6 +5147,109 @@ fn fold_mixed_inline_root_non_inline_sub_label_never_binds_outside_scope() {
     assert!(matches!(err_bare, FoldError::PolicyNamesNothing { .. }), "{err_bare:?}");
 }
 
+/// Interim label qualification for `no_designator` units (`using`-declarations, deduction guides)
+/// inside an inline root namespace (observed from structured metadata only):
+/// - `ever_unit == true` in `inline namespace legacy` qualifies `g` to `legacy::g`.
+/// - `ever_unit == false` (a class member) in `inline namespace legacy` is NOT prefixed.
+/// - `ever_unit == true` in `inline namespace legacy { namespace sub { ... } }` (non-inline `sub`)
+///   is NOT double-prefixed.
+#[test]
+fn fold_no_designator_inline_root_unit_and_non_unit_labels() {
+    let (k_cls, k_mem, k_using, k_sub_using) = (d(1), d(2), d(3), d(4));
+    let mut store = BTreeMap::new();
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        // `inline namespace legacy { struct S { operator int(); }; }`
+                        OwnershipEntry {
+                            key: k_cls,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: Some(desig_ident(
+                                &[("legacy", true)],
+                                "S",
+                                DesignatorHow::Declared,
+                            )),
+                            designator_known: true,
+                            name: "S".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        // Class member: `no_designator`, `is_unit: false`, `unit: Some(k_cls)`.
+                        OwnershipEntry {
+                            key: k_mem,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: false,
+                            unit: Some(k_cls),
+                            designator: None,
+                            designator_known: true,
+                            name: "S::operator int()".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        // `inline namespace legacy { using ::dep::g; }`: `no_designator`, `is_unit: true`.
+                        OwnershipEntry {
+                            key: k_using,
+                            kind: KeyKind::UsingDeclaration,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: None,
+                            designator_known: true,
+                            name: "g".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        // `inline namespace legacy { namespace sub { using ::dep::h; } }`:
+                        // `sub` is non-inline, so Kiln already prints `sub::h`.
+                        OwnershipEntry {
+                            key: k_sub_using,
+                            kind: KeyKind::UsingDeclaration,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            designator: None,
+                            designator_known: true,
+                            name: "sub::h".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec(), b"sub".to_vec()],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k_cls, k_using, k_sub_using]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule(), no_owned());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &NoFiles, &mut opts)
+    };
+
+    // `using ::dep::g;` under `inline namespace legacy` qualifies to `legacy::g`.
+    let out = run("stay legacy::g\n").unwrap();
+    assert_eq!(out.stay_set.get(&k_using), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out.bindings[0].form, PolicyTargetForm::Label);
+
+    // Non-unit member `S::operator int()` is NOT prefixed with `legacy::`.
+    let out_mem = run("stay S::operator int()\n").unwrap();
+    assert_eq!(out_mem.stay_set.get(&k_cls), Some(&[StayReason::S3Policy][..]));
+    let err_mem = run("stay legacy::S::operator int()\n").unwrap_err();
+    assert!(matches!(err_mem, FoldError::PolicyNamesNothing { .. }), "{err_mem:?}");
+
+    // `sub::h` under non-inline `sub` inside inline `legacy` is NOT double-prefixed.
+    let out_sub = run("stay sub::h\n").unwrap();
+    assert_eq!(out_sub.stay_set.get(&k_sub_using), Some(&[StayReason::S3Policy][..]));
+    let err_sub = run("stay legacy::sub::sub::h\n").unwrap_err();
+    assert!(matches!(err_sub, FoldError::PolicyNamesNothing { .. }), "{err_sub:?}");
+}
+
 // ---------------------------------------------------------------------------
 // WP-193 package K2: the reading guard (WA-K1) and the completeness check
 // (`spec/migrate.md` §4.3). Blobs here carry the `ReadingFact` the test writes,

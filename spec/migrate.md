@@ -1345,11 +1345,16 @@ by S4, not resolved to entities):
 5. **Label target (interim, ledger row 51; replaced by Kiln KQ2 / WP-3872).**
    Consulted for binding only when `N` is empty. `L` is the set of observed
    entities whose normalised label equals `normalise_signature(<target>)`. An
-   entity's label is computed from its display `name` and structured
-   `Designator` fields only (never by scanning text for `::`): if
-   `designator.how == BlockFirst` or every segment in `designator.scope` is an
-   elidable inline namespace (`all_scope_inline()`), `name` is prefixed with
-   `namespace_path` before normalising; otherwise `name` is normalised as is.
+   entity's label is computed from its display `name` and structured Kiln
+   `Designator` and inline-namespace metadata only (never by scanning text for
+   `::`): if `designator.how == BlockFirst`, every segment in `designator.scope`
+   is an elidable inline namespace (`all_scope_inline()`), the scope begins with
+   an elidable inline namespace whose first non-elidable segment is unnamed, or
+   the entity has no designator (`no_designator`), is its own unit (`ever_unit`),
+   and every prefix of its `namespace_path` was observed as an inline namespace
+   (via `OpeningRole::inline`, `NamespaceOpening::is_inline`, or
+   `Designator::scope`), `name` is prefixed with `namespace_path` before
+   normalising; otherwise `name` is normalised as is.
    - Entities in `L` are mapped to distinct unit ids via SF-I2 (`units(L)`)
      before checking multiplicity (so two members of one unit are one unit, not
      ambiguous).
@@ -1364,9 +1369,7 @@ by S4, not resolved to entities):
      ```
    - Otherwise, binds `units(L)`.
 6. **Nothing matched.** If both `N` and `L` are empty, the fold fails with
-   `FoldError::PolicyNamesNothing` (`policy: <directive> <target> names no entity`),
-   optionally appending up to 8 renderings and labels that contain the target as
-   bytes as a hint (never a binding).
+   `FoldError::PolicyNamesNothing` (`policy: <directive> <target> names no entity`).
 
 **SF-I2 unit mapping.** A matched entity that no observer saw as its own unit
 (`!ever_unit`) and whose ownership entries record its enclosing unit(s)
