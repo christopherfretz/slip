@@ -1179,11 +1179,13 @@ namespace is not listed whole), (b) a written content-keyed declaration
 or (c) a nested namespace, named, inline or unnamed, one of whose views
 of that view exists. A read-only opening (decided per inclusion,
 `in_owned_file`, WP-144), a namespace listed whole in `Declared.existing`,
-or a namespace matching an entry of `Declared.existing_openings` holds in
-the unmapped view even when it is empty (Addendum A4, WP-144, WP-223:
-what a dependency opens or what was already there, lookup finds); an
-empty owned opening is nothing (what a transform leaves behind) unless
-listed in `Declared.existing_openings`; a declaration the compiler makes
+or a namespace matching an entry of this observer's active subset of
+`Declared.existing_openings` (`verify.md` §2.1: the entries whose
+opening this observer's own pre-image has) holds in the unmapped view
+even when it is empty (Addendum A4, WP-144, WP-223: what a dependency
+opens or what was already there, lookup finds); an empty owned opening
+is nothing (what a transform leaves behind) unless it matches an entry
+of this observer's active subset; a declaration the compiler makes
 that is no entity (the using-directive an unnamed namespace implies) is
 nothing. The predicate
 is decided from the declarations of the image, never from what the walk

@@ -1100,7 +1100,8 @@ moves a key away from the pre-image's (a finding):
   under it, or a nested namespace, lies in `F` is no opening; when
   absent, mismatched, or incomplete, no entry applies to that observer;
   a list blob that cannot be read or decoded fails the job, §5.2).
-  It never matches post-image openings alone. When an entry `(U(n), F)`
+  These entries are the observer's **active subset**. It never matches
+  post-image openings alone. When an entry `(U(n), F)`
   is active for an observer and the post-image has an owned opening
   (`in_owned_file`) of `n` in `F`, `ns_table` Pass 1 sets `stays = true`
   and `holds[0] = true` for `n` (as an empty read-only opening does,
@@ -1120,9 +1121,9 @@ moves a key away from the pre-image's (a finding):
   safe side and kept (`slip_cli` `enumerate`
   `wp223_post_must_open_n_in_f`).
 - **A namespace's own view.** A namespace **stays** if it is listed,
-  has a matching pre-existing owned opening in
-  `Declared.existing_openings`, holds an existing member, or holds a
-  nested namespace that stays. An
+  has a matching pre-existing owned opening in this observer's active
+  subset of `Declared.existing_openings`, holds an existing member, or
+  holds a nested namespace that stays. An
   owned namespace that stays takes the unmapped (dependency) view as its
   own unit (so untouched `using namespace acme;` and `namespace A = acme;`
   verify even when no dependency opens `acme`, and a namespace whose
@@ -2648,15 +2649,15 @@ post-image's bytes being a blob in the store.
    `digests` section. A pre shard that is there and is not a valid map
    shard of this observer and round fails the job (`spec/exec.md` §5.4).
    Then, when `Declared.existing_openings` is not empty, the **filter**
-   (WP-223 FR1): the entries of it that apply to this observer (§2.1),
-   from the pre shard's section 43. It is empty when the pre shard is missing or
+   (WP-223 FR1): this observer's active subset of it (§2.1), from the
+   pre shard's section 43. It is empty when the pre shard is missing or
    not `ok`, has no section 43, its `files` is not the content id of
    `Declared.files`, or a counter marks the lists incomplete
    (`map.owned.incomplete`, `map.owned.unkeyed`, `map.owned.cause.*`
    above 0). A list blob section 43 names that is missing from the
    store, does not hash to its name, or cannot be decoded fails the job
    (exit 4 under `slip verify`): the store is damaged, and no verdict
-   is given. The walks of steps 1 and 6 take those entries as
+   is given. The walks of steps 1 and 6 take the active subset as
    `Options::existing_openings`; the pre-image parse of step 4 walks
    under no rule and takes none. (A transform's run derives its
    `Declared` in reduce, `spec/edits.md` §6.2, whose `existing_openings`
