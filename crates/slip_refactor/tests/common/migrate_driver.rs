@@ -576,10 +576,9 @@ fn run_pipeline(
 
     // Fold round-0 facts into the basis.
     let r0_table = MemShards { items: r0_shards };
-    let mut fold_opts = FoldOptions::new(cfg.rule.clone());
-    fold_opts.policy = policy.clone();
     // WP-193 K2: every owned input of every shard must carry its readings.
-    fold_opts.ownership = Some(ownership.clone());
+    let mut fold_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone());
+    fold_opts.policy = policy.clone();
     let fold_out = match fold(&r0_table, &blob_store, &mem_files, &mut fold_opts) {
         Ok(o) => o,
         Err(e) => {
@@ -707,9 +706,8 @@ fn run_pipeline(
 
     // Verify basis against round-1 shards (checks section 41 `consulted` too!).
     let r1_table = MemShards { items: r1_shards };
-    let mut verify_opts = FoldOptions::new(cfg.rule.clone());
+    let mut verify_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone());
     verify_opts.policy = policy.clone();
-    verify_opts.ownership = Some(ownership.clone());
     match verify_basis(
         &fold_out.basis,
         &part_store,

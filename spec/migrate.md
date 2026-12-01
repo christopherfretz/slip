@@ -770,20 +770,30 @@ replaced; their tests are kept, re-blessed to these predicates' refusals.
 The fold (§4.6) reads every observer's rows; the map reads the folded root
 extension 32 (§5.1).
 
-#### Kind 33 — `reading` (`FACT_KIND_READING`, WP-193 package K2)
+#### Kind 33 — `reading` (`FACT_KIND_READING`, WP-193 packages K2 and K3)
 
 How one observer reads an owned file, reading by reading. Written for
-**every owned file the observer reads** (enters, imports or embeds), whether
-or not it has another fact, so a blob may hold this row alone. Its absence is
-not "did not read the file": the fold's completeness check (§4.4) fails
-`MissingReading` instead.
+**every owned file the observer reads or probes** (enters, imports, embeds,
+or names in a `__has_include` / `__has_embed` query), whether or not it has
+another fact, so a blob may hold this row alone. Its absence is not "did not
+read the file": the fold's completeness check (§4.4) fails `MissingReading`
+instead.
 
 ```
-ReadingFact  := instances: list<ReadInstance>   non-empty; in entry order
-ReadInstance := opaque:    u8                   0 or 1; when 1 the three lists are empty
-                skipped:   list<(lo, hi)>       ascending, disjoint, each lo < hi
-                openings:  list<uv>             strictly ascending
-                split:     list<uv>             strictly ascending
+ReadingFact  := version:     u8 0, uv 2          the K2 payload (no version) is rejected
+                paths:       list<list<bytes>>   strictly ascending; OpeningRole.path indexes it
+                probed_only: bool                1 iff instances is empty
+                instances:   list<ReadInstance>  in entry order
+ReadInstance := opaque:    u8                    0 or 1; when 1 the two lists are empty
+                skipped:   list<(lo, hi)>        ascending, disjoint, each lo < hi
+                roles:     list<OpeningRole>     ascending (not strictly)
+OpeningRole  := open:      uv                    the offset blocks are keyed by
+                component: (index, count)        index < count
+                path:      uv                    index into paths
+                name:      opt (lo, hi)          lo <= hi
+                flags:     u8                    bit 0 spelled, bit 1 inline,
+                                                 bit 2 in_included_root, bit 3 under_from
+                complete:  u8                    0, or why the row wrote no block row
 ```
 
 - One instance per reading: the main file, and each `Entered`, `Imported` or
@@ -793,23 +803,39 @@ ReadInstance := opaque:    u8                   0 or 1; when 1 the three lists a
   not-evaluated conditional directive's line to the `#` of the next directive
   of its conditional, or to the end of the inclusion when unterminated (Kiln's
   `PpRecord::group`; ledger row 45).
-- `openings`: the `open_offset` of every namespace definition, of any
-  namespace, whose two ends lie in this reading.
-- `split`: an offset inside each end of a namespace definition whose other
-  end lies in another reading (an opening `BEGIN_NS` header and a closing
-  `END_NS` header). No block holding one is accounted for by this reading.
+- `roles` (WP-193 K3, design revisit of 2026-12-01 §3.1): one row per
+  namespace declaration (each component of `namespace a::b {` has its own)
+  whose first token lies in this reading, of any namespace, written by the
+  members writer in the same pass as kind 3, the declarations it declines
+  included. `open` is its `open_offset` (kind 3); `component` its place in a
+  nested-name definition; `path` its absolute path, inline and unnamed
+  namespaces included; `name` the name token's range in this reading
+  (absent: unnamed, or not in this reading); `spelled` the name token is
+  written in the file here (its `Loc` is not a macro location); `inline` the
+  entity's flag; `in_included_root` and `under_from` as in kind 3.
+  `complete` is 0 when the row wrote its block row (or is an outer component
+  of one that did), else the reason: `name_elsewhere = 1`, `brace_elsewhere =
+  2`, `spans_inclusions = 3` (the definition's two ends in different readings:
+  `BEGIN_NS` / `END_NS` headers), `linkage_block = 4`, `whole_macro_nested =
+  5`, `bounds = 6`, `no_path = 7`, `offset_shared = 8` (another declaration at
+  the offset, not a component of it, wrote the block row).
+- `probed_only`: the record names the file in a query row only, and the unit
+  has no unattributed (`Embedded`) row. No reading lexes it.
 - **Opaque** (fail closed): an `Imported` or `Embedded` reading; any reading
   of a unit whose record has a gap (`RESTORED`, `IMPORTED`, a truncated or
   structure-only record) or a skipped group it cannot place; an instance whose
-  skipped groups overlap; an owned input with no row in the record. An
-  `Embedded` row names no file (ledger row 44), so a unit with one gives every
-  owned file it reads one more opaque instance.
+  skipped groups overlap; an owned input with no row in the record that is
+  not `probed_only`. An `Embedded` row names no file (ledger row 44), so a
+  unit with one gives every owned file it reads one more opaque instance.
 
-Encoding: `count`, then per instance `u8 opaque`, `count` skipped groups each
-as `uv (lo - previous hi)`, `uv (hi - lo)`, then `openings` and `split`, each
-a `count` and its offsets as deltas from the previous (the first from 0). The
-writer reads no byte of the file: everything comes from Kiln's records
-(`slip_kiln::readings`).
+Encoding: `u8 0`, `uv 2`, the path table (`count`, each path a `count` of
+`bytes`), `bool probed_only`, `count` instances; per instance `u8 opaque`,
+`count` skipped groups each as `uv (lo - previous hi)`, `uv (hi - lo)`, then
+`count` roles, each `uv (open - previous open)` (the first from 0), `uv
+index`, `uv count`, `uv path`, `u8` name tag (0 none, 1 then `uv lo`, `uv
+(hi - lo)`), `u8 flags`, `u8 complete`. The writer reads no byte of the
+file: everything comes from Kiln's records (`slip_kiln::readings`, the
+declaration extents, `NsCache` paths).
 
 ## 3. Shard section 40 (`facts`)
 
@@ -1045,22 +1071,19 @@ included inside another namespace) is not a block of the migration and has no
   its movers here: the block is kept whole. (`09` §5.3 names this
   refusal `linkage_block`; it has no `BlockRefusalKind` code of its own.)
 - Mixed member-level macro expansion -> `macro_body` pinning its movers.
-- Owned included file with `in_included_root == true` and `Mixed` disposition,
-  OR any non-`AllStayers` block whose observers disagree on
-  `(namespace_path, in_included_root)` (the views of every inclusion, views
-  outside `from` included) -> `include_split` pinning the block's subtree
-  movers across every view.
+- Owned included file with `in_included_root == true` and `Mixed` disposition
+  -> `include_split` pinning the block's subtree movers across every view.
+  (Until WP-193 K3, also any non-`AllStayers` block whose observers disagree
+  on `(namespace_path, in_included_root)`; that check is now part of the
+  reading guard's role-list equality, on the root.)
 - Macro-written braces (`body_lo == open_offset` or `body_hi == close_offset`)
   on a `Mixed` block or a root `AllMovers` block -> `macro_body` recorded on
   the block's **root opening**, pinning the root opening's subtree movers and
-  suppressing partial wraps along the ancestor chain (`09` §5.3). Not a root
-  `AllMovers` block whose `owned_macro` holds in every reading (§2.2, kind 3):
-  an owned `#define BEGIN_NS namespace legacy {` is renamed through the macro
-  body's vote (`09` §9.3 row 1), so its blocks of movers refuse nothing, and
-  one of stayers is `AllStayers` and refuses nothing as before (WP-175 fix
-  round 9, from WP-193's review p05). A `Mixed` block written by an owned
-  macro is still refused: its wraps would spell the chain the expansion
-  opened, which the fold does not build (a limit; `09` §9.3 row 1 wraps it).
+  suppressing partial wraps along the ancestor chain (`09` §5.3). From WP-193
+  K3 (I-b, ledger row 46) this holds when the macro is owned in every reading
+  too: renaming through the macro body (WP-175 fix round 9's body vote) needs
+  every use of the body token, which no record gives yet (cause
+  `kiln/token-uses`, until 193-G2 on Kiln WP-3876).
 - **Nesting split** (one text read two ways through the nesting of openings,
   WP-175 fix round 5): a nested or inline opening that exists in one reading
   and not in another (`#ifdef`, `#if`, or a macro written as `namespace v2 {`
@@ -1097,34 +1120,50 @@ included inside another namespace) is not a block of the migration and has no
   innermost, by its own stayer or by the innermost one's): it is kept as a
   guard, and its "all readings stay" weakening (re-check f's H2) is an
   equivalent mutant.
-- **The reading guard** (WP-193 package K2, WA-K1). Every reading (§2.2,
-  kind 33) of the file, in every blob, must account for each block whose
-  decision lets the map write inside its extent `[open_offset, close_offset)`
-  (`AllMovers` and `Mixed`; an `AllStayers` block writes nothing here):
-  (S) the extent lies inside one of the reading's skipped groups, or (A) the
-  reading records an opening at `open_offset`. A reading that lexes the
-  extent and records no opening there is silent about what those bytes are
-  to it (a class head, a base clause, a stringized macro argument), and
-  nothing can be claimed for it: the block is **unaccounted**. So is a block
-  whose readings put its name at different places (`name`, §2.2 kind 3). An
-  unaccounted block refuses `include_split` on its root opening, pinning the
-  root's subtree movers, and no block of the subtree has runs; with no mover
-  the root is kept whole. An **opaque** reading refuses the same way, with
-  cause `kiln/per-inclusion-reading` in the note. Counters:
-  `m4.fold.unaccounted` (unaccounted blocks) and `m4.fold.opaque_reading`
-  (blocks refused for an opaque reading). The check is per reading, not per
-  blob: one inclusion recording the opening does not account for another
-  inclusion of the same blob. It replaces no other check, and never refuses
-  a file merely for being read many times. Over-refusals it accepts: a
-  reading whose opening starts at a macro that expands to nothing there and
-  to `inline` in another reading records it at another offset (Kiln's
-  extent starts at the first token); an opening header skipped where its
-  body is lexed.
-- **Completeness** (WP-193 package K2). With the plan's ownership
-  (`FoldOptions::ownership`), every owned input of every shard must have a
-  blob of that observer holding a kind 33 row, and a shard with no inputs
-  fails; any blob recording an opening (kind 3) and no kind 33 row fails,
-  with or without the ownership. Either fails the fold `MissingReading`.
+- **The reading guard** (WP-193 packages K2 and K3; WA-K1, WA-K3). Every
+  reading (§2.2, kind 33) of the file, in every blob, must account for each
+  block whose decision lets the map write inside its extent `[open_offset,
+  close_offset)` (`AllMovers` and `Mixed`; an `AllStayers` block writes
+  nothing here): (S) the extent lies inside one of the reading's skipped
+  groups (a `probed_only` reading lexes nothing), or (A′) the reading's role
+  list at `open_offset` is non-empty, every row is complete, and it equals the
+  list of every other reading that lexes the extent (the same rows: component,
+  absolute path, name range, spelled bit, inline, `in_included_root`,
+  `under_from`). The invariant (design revisit of 2026-12-01 §1, use
+  unanimity): the edit replaces the name token only if every reading that
+  lexes its bytes parses it in the role the edit assumes. A reading that lexes
+  the extent and records no opening there (a class head, a base clause, a
+  stringized macro argument), or another namespace there (`other::legacy`, an
+  enclosing inline namespace, a nested-name definition), or a row that did not
+  write its block row (`complete` non-zero), or a name made by a macro in one
+  reading and spelled in another, makes the block **unaccounted**: it
+  refuses `include_split` on its root opening, pinning the root's subtree
+  movers, and no block of the subtree has runs; with no mover the root is
+  kept whole. The note names the reading and the reason or the first field
+  that differs. An **opaque** reading refuses the same way, with cause
+  `kiln/per-inclusion-reading` in the note. When the lists agree but the row
+  of `--from` is not spelled in the file in any reading (a macro writes the
+  name), the edit would be to a macro body token: `macro_body` on the root
+  with the same pins, cause `kiln/token-uses` (I-b, ledger row 46).
+  Counters: `m4.fold.unaccounted`, `m4.fold.opaque_reading` and
+  `m4.fold.macro_name`. The check is per reading, not per blob: one inclusion
+  recording the opening does not account for another inclusion of the same
+  blob. It never refuses a file merely for being read many times.
+  Over-refusals it accepts: a reading whose opening starts at a macro that
+  expands to nothing there and to `inline` in another reading records it at
+  another offset (Kiln's extent starts at the first token); an opening header
+  skipped where its body is lexed; a nested `AllMovers` block the map writes
+  nothing in.
+- **One writer, two rows** (WP-193 K3). Every opening of a blob's kind 3 row
+  has a complete role row in the same blob's kind 33 row with equal `open`,
+  `name` and path, unless that reading has an opaque instance; otherwise the
+  blob is malformed (`BadBlob`).
+- **Completeness** (WP-193 packages K2 and K3). The plan's ownership
+  (`FoldOptions::ownership`, not optional from K3) gives the owned inputs:
+  every owned input of every shard must have a blob of that observer holding
+  a kind 33 row, and a shard with no inputs fails; any blob recording an
+  opening (kind 3) and no kind 33 row fails. Either fails the fold
+  `MissingReading`.
 - **Unit with no unit key** (WP-175 fix round 10, §2.2 kind 3): an opening
   whose merged `unkeyed` list is non-empty keeps its name, and so does its
   root (a wrap reopens the old name only around stayers, and a renamed

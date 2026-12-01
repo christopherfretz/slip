@@ -149,8 +149,9 @@ pub fn extract_facts_from_digest(
     block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    let mem_rows =
-        members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    let rd = slip_kiln::readings::Readings::of(unit);
+    let (mem_rows, role_rows) =
+        members::collect(unit, rule, &rd, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     ownership::add_link_endpoints(
         unit,
@@ -163,7 +164,7 @@ pub fn extract_facts_from_digest(
     );
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
     let dest_rows = destination::collect(unit, rule, &mut file_cache)?;
-    let read_rows = readings::collect(unit, &mut file_cache);
+    let read_rows = readings::collect(unit, &rd, role_rows, &mut file_cache);
 
     // Group rows by canonical file path.
     let mut by_file: BTreeMap<Vec<u8>, Vec<FactRow>> = BTreeMap::new();

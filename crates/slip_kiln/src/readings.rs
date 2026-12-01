@@ -223,6 +223,20 @@ impl<'u> Readings<'u> {
         &self.unattributed
     }
 
+    /// The files the record names only in a query row (`__has_include`,
+    /// `__has_embed`: [`PpRecord::queries`] with `file` set) and in no
+    /// instance: probed for existence, no byte lexed. Ascending. Empty when
+    /// there is no record. The caller decides what a probe accounts for
+    /// (with an unattributed row, a probed file may still have been embedded).
+    pub fn probed(&self) -> Vec<FileId> {
+        let Some(pp) = self.pp else { return Vec::new() };
+        let mut v: Vec<FileId> =
+            pp.queries().filter_map(|q| q.file).filter(|f| self.instances(*f).is_empty()).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
     /// The instance holding `loc`, as `(file, index in instances(file),
     /// offset)`. A macro location is placed by its expansion location (the
     /// file position of the outermost invocation), as Kiln's

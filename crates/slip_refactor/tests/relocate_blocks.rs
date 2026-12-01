@@ -16,7 +16,7 @@ use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::sites::Sites;
 use slip_kiln::tree::Tree;
-use slip_model::edits::{Piece, Reason, tiers};
+use slip_model::edits::{Piece, Reason};
 use slip_model::editset::{Cause, SetState};
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
@@ -288,7 +288,9 @@ fn move_two_observers_one_claim() {
             .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let folded = fold(&TestShards(r0), &store, &mem_files, &mut FoldOptions::new(rule())).unwrap();
+    let folded =
+        fold(&TestShards(r0), &store, &mem_files, &mut FoldOptions::new(rule(), ownership.clone()))
+            .unwrap();
 
     let req_id = content_digest(b"two-observers-one-claim");
     let mut edits_list = Vec::new();
@@ -400,9 +402,12 @@ fn move_nested_opening_inside_renamed_untouched() {
 }
 
 #[test]
-fn move_owned_macro_block_name_votes() {
-    // 09 §9.3 row 1: `#define NSNAME legacy` in an owned file votes at the body with `tiers::T2`.
-    // 1. Unanimous movers across two expansions -> macro body is renamed to `#define NSNAME acme`!
+fn move_owned_macro_block_name_refuses_until_token_uses() {
+    // 09 §9.3 row 1: `#define NSNAME legacy` in an owned file voted at the body with
+    // `tiers::T2` until WP-193 package K3. I-b (design revisit §4): a macro body token
+    // is renamed only once Kiln records its uses (ledger row 46, `kiln/token-uses`), so
+    // every such opening refuses `macro_body` at its root, pinning its movers.
+    // 1. Unanimous movers across two expansions: each opening refuses, nothing edited.
     let res_unanimous = run_inline_case(
         "owned-macro-unanimous",
         rule(),
@@ -412,22 +417,22 @@ fn move_owned_macro_block_name_votes() {
             ("a.cpp", "#include \"ns.h\"\nnamespace NSNAME {\nint m1() { return 1; }\n}\n"),
             ("b.cpp", "#include \"ns.h\"\nnamespace NSNAME {\nint m2() { return 2; }\n}\n"),
         ],
-        &[("ns.h", "#pragma once\n#define NSNAME acme\n")],
-        "verified",
         &[],
+        "refused",
+        &[
+            "refuse(macro_body) a.cpp:2:1 pin legacy::m1()",
+            "refuse(macro_body) b.cpp:2:1 pin legacy::m2()",
+        ],
         None,
     )
     .unwrap();
     assert!(res_unanimous.passed, "{}", res_unanimous.summary());
     let set = res_unanimous.edit_set.as_ref().unwrap();
-    assert_eq!(set.edits.len(), 1);
-    assert_eq!(set.edits[0].observers, 2);
-    assert_eq!(set.edits[0].tiers, tiers::T2, "owned macro-body edit must carry tiers::T2");
+    assert!(set.edits.is_empty(), "no edit in the macro body: {:?}", set.edits);
 
-    // 2. Disagreement: one expansion is AllMovers (votes Replace) and another is AllStayers
-    //    (votes Keep) -> reduce rejects the body site as `contested` and does NOT edit `ns.h`!
-    //    The refusal pins the rejected replace's subject, the mover, so staying it keeps
-    //    the body in the next round (`spec/migrate.md` §8.3; WP-193 fix round 4, OPEN-1).
+    // 2. One expansion is AllMovers and another AllStayers: until K3 the body site was
+    //    `contested` (`ns.h:2:16`); from K3 the movers' opening refuses `macro_body` at
+    //    its root, pinning the mover, and the stayers' opening keeps.
     let res_contested = run_inline_case(
         "owned-macro-contested",
         rule(),
@@ -439,20 +444,27 @@ fn move_owned_macro_block_name_votes() {
         ],
         &[],
         "refused",
-        &["refuse(contested) ns.h:2:16 pin legacy::m1()"],
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::m1()"],
         None,
     )
     .unwrap();
     assert!(res_contested.passed, "{}", res_contested.summary());
     let set_c = res_contested.edit_set.as_ref().unwrap();
     assert_eq!(set_c.state, SetState::Refused);
-    assert!(set_c.refusals.iter().any(|r| r.cause == Cause::Contested));
+    assert!(
+        set_c
+            .refusals
+            .iter()
+            .filter(|r| r.cause == Cause::SiteRefused)
+            .all(|r| r.reason == Reason::MacroBody),
+        "{:?}",
+        set_c.refusals
+    );
 
-    // 3. p05 & p05b (owned BEGIN_NS macro that also supplies `{`):
-    //    With WP-175 FR9 (`052bd2dff`), fold's N3 no longer attaches `MacroBody` to
-    //    owned-macro `AllMovers` blocks, so `p05` renames `BEGIN_NS` cleanly to `acme`
-    //    (with `tiers::T2`, single edit), while `p05b` (SF1) refuses `contested` at
-    //    `ns.h:2:28` waiting on WP-194 wraps.
+    // 3. p05 & p05b (owned BEGIN_NS macro that also supplies `{`): from WP-175 FR9
+    //    (`052bd2dff`) to WP-193 K3, `p05` renamed `BEGIN_NS` to `acme` (`tiers::T2`)
+    //    and `p05b` refused `contested` at `ns.h:2:28`. From K3 (I-b, the fold's
+    //    `owned_movers` exemption deleted) each movers' opening refuses `macro_body`.
     let res_p05 = run_inline_case(
         "p05-owned-begin-macro",
         rule(),
@@ -464,20 +476,17 @@ fn move_owned_macro_block_name_votes() {
                 "#include \"ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\nEND_NS\nBEGIN_NS\ninline int m2() { return 2; }\nEND_NS\n",
             ),
         ],
-        &[("ns.h", "#pragma once\n#define BEGIN_NS namespace acme {\n#define END_NS }\n")],
-        "verified",
         &[],
+        "refused",
+        &[
+            "refuse(macro_body) a.cpp:2:1 pin legacy::m1()",
+            "refuse(macro_body) a.cpp:5:1 pin legacy::m2()",
+        ],
         None,
     )
     .unwrap();
-    assert!(
-        res_p05.passed,
-        "p05 must rename owned BEGIN_NS cleanly after 175 FR9: {}",
-        res_p05.summary()
-    );
-    assert_eq!(res_p05.edit_set.as_ref().unwrap().edits.len(), 1);
-    assert_eq!(res_p05.edit_set.as_ref().unwrap().edits[0].tiers, tiers::T2);
-    assert_post_compiles_cxx20("p05-cxx20", &res_p05.actual_post);
+    assert!(res_p05.passed, "p05 refuses until token uses (K3 I-b): {}", res_p05.summary());
+    assert!(res_p05.edit_set.as_ref().unwrap().edits.is_empty());
 
     let res_p05b = run_inline_case(
         "p05b-owned-begin-stayer-block",
@@ -492,12 +501,11 @@ fn move_owned_macro_block_name_votes() {
         ],
         &[],
         "refused",
-        // The pin is the rejected replace's subject (fix round 4, OPEN-1).
-        &["refuse(contested) ns.h:2:28 pin legacy::m1()"],
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::m1()"],
         None,
     )
     .unwrap();
-    assert!(res_p05b.passed, "p05b (SF1) current contested refusal stands: {}", res_p05b.summary());
+    assert!(res_p05b.passed, "p05b refuses until token uses (K3 I-b): {}", res_p05b.summary());
 }
 
 #[test]
@@ -559,15 +567,16 @@ fn move_crossing_block_name_refused_and_pins_movers() {
         &[],
         "refused",
         // WP-193 fix rounds 7 to 9 refused this `inline_mismatch` (the opening was
-        // outside `opening_inline`'s whitelist); package K1 reads inline-ness from
-        // Kiln's entity flag, so the opening refuses `crossing` again, same pins.
-        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::mover()"],
+        // outside `opening_inline`'s whitelist); package K1 refused `crossing` again.
+        // From package K3 the fold refuses first, `macro_body` (`kiln/token-uses`):
+        // the name is a macro argument or the braces an owned macro's, same pins.
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::sub::mover()"],
         None,
     )
     .unwrap();
     assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
-    assert_eq!(set.refusals[0].reason, Reason::Crossing);
+    assert_eq!(set.refusals[0].reason, Reason::MacroBody);
     assert_eq!(set.pins.len(), 1);
     assert_eq!(set.pins[0].pins.len(), 1);
 }
@@ -673,7 +682,7 @@ fn move_basis_lookups_recorded_as_consulted() {
     let mem_files = TestFiles(BTreeMap::from([(abs_a.clone(), src.as_bytes().to_vec())]));
 
     let policy_s = Policy::parse("stay legacy::s()").unwrap();
-    let mut opts0 = FoldOptions::new(rule());
+    let mut opts0 = FoldOptions::new(rule(), ownership.clone());
     opts0.policy = policy_s.clone();
     let basis0 = fold(&r0_shards, &store, &mem_files, &mut opts0).unwrap();
 
@@ -719,7 +728,7 @@ fn move_basis_lookups_recorded_as_consulted() {
     );
 
     // Pinning `m` changes basis0 -> basis1; `observers_to_remap` MUST schedule `obs` for remapping!
-    let mut opts1 = FoldOptions::new(rule());
+    let mut opts1 = FoldOptions::new(rule(), ownership.clone());
     opts1.policy = policy_s;
     opts1.pins = vec![key_m];
     let basis1 = fold(&r0_shards, &store, &mem_files, &mut opts1).unwrap();
@@ -1133,7 +1142,8 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
 
     // W4 (`p18`): read-only `#define NSNAME legacy` with `#ifdef A` across two configs.
     // Round 1: `-DA` sees no local movers -> writes `keep`; default config sees `m()` ->
-    // writes `refuse(macro_body) h.h:3:11 pin legacy::m()`. Refuse wins with pin `{m}`!
+    // writes `refuse(macro_body) h.h:3:1 pin legacy::m()` (from WP-193 package K3 the
+    // fold's refusal at the root; until then the map's at the name, `h.h:3:11`).
     // Round 2: with `stay legacy::m()`, BOTH configs write `keep` -> converges with 0 refusals!
     let h_p18 = concat!(
         "#pragma once\n",
@@ -1154,7 +1164,7 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("dep/n.h", dep_n), ("h.h", h_p18), ("a.cpp", "#include \"h.h\"\n")],
         &[],
         "refused",
-        &["refuse(macro_body) h.h:3:11 pin legacy::m()"],
+        &["refuse(macro_body) h.h:3:1 pin legacy::m()"],
         Some(obs_p18),
     )
     .unwrap();
@@ -1192,7 +1202,7 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("dep/n.h", dep_n), ("a.cpp", a_p11c)],
         &[],
         "refused",
-        &["refuse(macro_body) a.cpp:2:11 pin legacy::m()"],
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::m()"],
         None,
     )
     .unwrap();
@@ -1245,7 +1255,7 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("dep/n.h", dep_n), ("a.cpp", src_readonly_define)],
         &[],
         "refused",
-        &["refuse(macro_body) a.cpp:2:11 pin legacy::m()"],
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::m()"],
         None,
     )
     .unwrap();
@@ -1270,9 +1280,10 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[],
         "refused",
         // WP-193 fix rounds 7 to 9 refused this `inline_mismatch` (the opening was
-        // outside `opening_inline`'s whitelist); package K1 reads inline-ness from
-        // Kiln's entity flag, so the opening refuses `crossing` again, same pins.
-        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::m()"],
+        // outside `opening_inline`'s whitelist); package K1 refused `crossing` again.
+        // From package K3 the fold refuses first, `macro_body` (`kiln/token-uses`):
+        // the name is a macro argument or the braces an owned macro's, same pins.
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::sub::m()"],
         None,
     )
     .unwrap();
@@ -1312,7 +1323,7 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("dep/n.h", dep_n), ("h.h", h_c2), ("a.cpp", "#include \"h.h\"\n")],
         &[],
         "refused",
-        &["refuse(macro_body) h.h:3:11 pin legacy::m1(), legacy::m2()"],
+        &["refuse(macro_body) h.h:3:1 pin legacy::m1(), legacy::m2()"],
         Some(obs_p18),
     )
     .unwrap();
@@ -1325,7 +1336,7 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("dep/n.h", dep_n), ("h.h", h_c2), ("a.cpp", "#include \"h.h\"\n")],
         &[],
         "refused",
-        &["refuse(macro_body) h.h:3:11 pin legacy::m2()"],
+        &["refuse(macro_body) h.h:3:1 pin legacy::m2()"],
         Some(obs_p18),
     )
     .unwrap();
@@ -1360,9 +1371,10 @@ fn fr1_sf2_p19_refused_block_pins_nested_namespace_movers() {
         &[],
         "refused",
         // WP-193 fix rounds 7 to 9 refused this `inline_mismatch` (the opening was
-        // outside `opening_inline`'s whitelist); package K1 reads inline-ness from
-        // Kiln's entity flag, so the opening refuses `crossing` again, same pins.
-        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::m()"],
+        // outside `opening_inline`'s whitelist); package K1 refused `crossing` again.
+        // From package K3 the fold refuses first, `macro_body` (`kiln/token-uses`):
+        // the name is a macro argument or the braces an owned macro's, same pins.
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::sub::m()"],
         None,
     )
     .unwrap();
@@ -1382,7 +1394,7 @@ fn fr1_sf2_p19_refused_block_pins_nested_namespace_movers() {
         &[("dep/n.h", dep_n), ("a.cpp", a_nested)],
         &[],
         "refused",
-        &["refuse(macro_body) a.cpp:2:11 pin legacy::sub::m()"],
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::sub::m()"],
         None,
     )
     .unwrap();

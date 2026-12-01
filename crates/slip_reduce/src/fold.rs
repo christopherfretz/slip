@@ -20,11 +20,12 @@ use slip_model::migrate::{
     ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
     FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY,
     FactBlob, FactRow, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact,
-    MigrateRule, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact,
-    ReadingFact, ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit,
-    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
-    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
-    local_unit_key, normalise_signature, parse_namespace_path, policy_name,
+    MigrateRule, NamespaceOpening, OpeningRole, OwnershipFact, PinsPart, Policy, PolicyEntry,
+    PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, StayEntry, StayReason,
+    StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
+    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
+    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
+    parse_namespace_path, policy_name,
 };
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Counter, Phase, Shard, Status};
@@ -167,11 +168,11 @@ pub struct FoldOptions {
     pub rules: Vec<Box<dyn FoldRule>>,
     /// Maximum fixed-point iterations before failing closed (`DEFAULT_MAX_FIXED_POINT_STEPS`).
     pub max_fixed_point_steps: u64,
-    /// The run's ownership (WP-193 K2): when set, every owned input of every shard
-    /// must have a blob with a `ReadingFact`, or the fold fails `MissingReading`
-    /// (`spec/migrate.md` §4.3). `None`: only the blob-level rule holds (a blob that
-    /// records an opening carries a `ReadingFact`).
-    pub ownership: Option<Ownership>,
+    /// The run's ownership (WP-193 K2; not optional from K3, review K finding 8):
+    /// every owned input of every shard must have a blob with a `ReadingFact`, or
+    /// the fold fails `MissingReading` (`spec/migrate.md` §4.3). A missing reading
+    /// would otherwise read as "did not read the file".
+    pub ownership: Ownership,
 }
 
 impl fmt::Debug for FoldOptions {
@@ -189,15 +190,16 @@ impl fmt::Debug for FoldOptions {
 }
 
 impl FoldOptions {
-    /// Creates options with no policy, no pins and no extra rules.
-    pub fn new(rule: MigrateRule) -> Self {
+    /// Creates options for the run's `rule` and `ownership`, with no policy, no
+    /// pins and no extra rules.
+    pub fn new(rule: MigrateRule, ownership: Ownership) -> Self {
         FoldOptions {
             rule,
             policy: Policy::empty(),
             pins: Vec::new(),
             rules: Vec::new(),
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
-            ownership: None,
+            ownership,
         }
     }
 }
@@ -450,16 +452,11 @@ struct BlockAcc {
     /// Some reading flags a skipped group at member level without its span (a
     /// `skipped_group` barrier), so no other reading can be shown to have read it.
     unspanned_skip: bool,
-    /// N3 (WP-175 FR9): every reading saw the opening's macro-written tokens spelled in
-    /// owned files (`NamespaceOpening::owned_macro`).
-    owned_macro: bool,
     /// Distinct `(namespace_path, in_included_root)` views observed across all blobs (WA2).
     views: BTreeSet<(Vec<Vec<u8>>, bool)>,
     /// SF-F1 (FR6): readings disagree on the bounds of the opening at this offset (a
     /// close brace at different places by configuration); the bounds are their union.
     bounds_conflict: bool,
-    /// WP-193 K2: the distinct name token ranges the readings record (`None`: unnamed).
-    names: BTreeSet<Option<(u64, u64)>>,
 }
 
 impl BlockAcc {
@@ -496,9 +493,9 @@ struct Pass1Summary {
     observer_blobs: Vec<Vec<u32>>,
     /// The observer of each `observer_blobs` entry (WP-193 K2: notes and completeness).
     observer_ids: Vec<Digest>,
-    /// WP-193 K2: with `FoldOptions::ownership`, each observer's owned inputs, in
+    /// WP-193 K2: each observer's owned inputs (`FoldOptions::ownership`), in
     /// `observer_blobs` order.
-    owned_inputs: Option<Vec<Vec<Vec<u8>>>>,
+    owned_inputs: Vec<Vec<Vec<u8>>>,
     total_blob_refs: u64,
 }
 
@@ -584,8 +581,7 @@ pub fn fold(
     let mut blob_counts: BTreeMap<Digest, (u64, u32)> = BTreeMap::new();
     let mut observer_blobs: Vec<Vec<u32>> = Vec::with_capacity(shards.len());
     let mut observer_ids: Vec<Digest> = Vec::with_capacity(shards.len());
-    let mut owned_inputs: Option<Vec<Vec<Vec<u8>>>> =
-        options.ownership.as_ref().map(|_| Vec::with_capacity(shards.len()));
+    let mut owned_inputs: Vec<Vec<Vec<u8>>> = Vec::with_capacity(shards.len());
     let mut errored_observers: Vec<ObserverError> = Vec::new();
     let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
@@ -680,17 +676,15 @@ pub fn fold(
     fold_from_summary(summary, blobs, files, options)
 }
 
-/// WP-193 K2: with `FoldOptions::ownership`, appends `observer`'s owned inputs, the
+/// WP-193 K2: appends `observer`'s owned inputs (`FoldOptions::ownership`), the
 /// files whose readings the fold must see (`spec/migrate.md` §4.3).
 fn note_owned_inputs(
     options: &FoldOptions,
     inputs: Option<&Vec<slip_model::FileRef>>,
     observer: Digest,
-    owned_inputs: &mut Option<Vec<Vec<Vec<u8>>>>,
+    lists: &mut Vec<Vec<Vec<u8>>>,
 ) -> Result<(), FoldError> {
-    let (Some(own), Some(lists)) = (options.ownership.as_ref(), owned_inputs.as_mut()) else {
-        return Ok(());
-    };
+    let own = &options.ownership;
     let Some(inputs) = inputs else {
         return Err(FoldError::MissingReading {
             observer: Some(observer),
@@ -808,11 +802,19 @@ fn fold_from_summary(
         let blob = FactBlob::from_bytes(&bytes)
             .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
         touched_files.insert(blob.file.clone());
-        // WP-193 K2: a blob that records an opening carries the file's readings.
-        let has_reading = blob.rows.iter().any(|r| r.kind == FACT_KIND_READING);
+        // WP-193 K2: a blob that records an opening carries the file's readings,
+        // decoded first so its openings can be checked against its role rows (K3).
+        let blob_reading = match blob.rows.iter().find(|r| r.kind == FACT_KIND_READING) {
+            Some(row) => Some(ReadingFact::from_bytes(&row.payload).map_err(|e| {
+                FoldError::BadBlob { blob: blob_id, detail: format!("reading row: {e}") }
+            })?),
+            None => None,
+        };
+        let has_reading = blob_reading.is_some();
         if has_reading {
             reading_blob_file.insert(blob_idx, blob.file.clone());
         }
+        let mut blob_reading = blob_reading;
 
         for row in &blob.rows {
             match row.kind {
@@ -924,6 +926,22 @@ fn fold_from_summary(
                             why: "a blob records a namespace opening and no reading",
                         });
                     }
+                    // WP-193 K3 (design revisit §3.1): one writer writes both rows, so
+                    // every block row has a complete role row in the same blob with
+                    // its offset, name and path, unless its reading is opaque (which
+                    // the guard refuses anyway). Otherwise the blob is malformed.
+                    if let Some(rf) = &blob_reading
+                        && let Some(op) = fact.openings.iter().find(|op| !has_role_row(rf, op))
+                    {
+                        return Err(FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!(
+                                "members row: the opening at {} has no complete role row in \
+                                 the reading row",
+                                op.open_offset
+                            ),
+                        });
+                    }
                     let file_blocks = blocks_by_file.entry(blob.file.clone()).or_default();
                     for op in fact.openings {
                         let acc = file_blocks.entry(op.open_offset).or_insert_with(|| BlockAcc {
@@ -934,12 +952,9 @@ fn fold_from_summary(
                             barriers: BTreeSet::new(),
                             unkeyed: BTreeSet::new(),
                             unspanned_skip: false,
-                            owned_macro: op.owned_macro,
                             views: BTreeSet::new(),
                             bounds_conflict: false,
-                            names: BTreeSet::new(),
                         });
-                        acc.owned_macro &= op.owned_macro;
                         // SF-F1: one opening whose bounds differ by reading is one text
                         // nested two ways: the union of its bounds, and a nesting split
                         // at its root (below), never a hard error.
@@ -963,13 +978,10 @@ fn fold_from_summary(
                         acc.unkeyed.extend(op.unkeyed);
                         // WA2: retain `(namespace_path, in_included_root)` per view.
                         acc.views.insert((op.namespace_path, op.in_included_root));
-                        acc.names.insert(op.name);
                     }
                 }
                 FACT_KIND_READING => {
-                    let fact = ReadingFact::from_bytes(&row.payload).map_err(|e| {
-                        FoldError::BadBlob { blob: blob_id, detail: format!("reading row: {e}") }
-                    })?;
+                    let Some(fact) = blob_reading.take() else { continue };
                     let seen = file_readings.entry(blob.file.clone()).or_default();
                     if !seen.iter().any(|(f, _)| *f == fact) {
                         seen.push((fact, blob_idx));
@@ -1100,19 +1112,15 @@ fn fold_from_summary(
     }
     // WP-193 K2 (`spec/migrate.md` §4.3): every owned input of every shard has a blob
     // with a `ReadingFact`, or a missing row would read as "did not read the file".
-    if let Some(lists) = &owned_inputs {
-        for ((obs, obs_blobs), owned) in observer_ids.iter().zip(&observer_blobs).zip(lists) {
-            let read: HashSet<&[u8]> = obs_blobs
-                .iter()
-                .filter_map(|b| reading_blob_file.get(b).map(Vec::as_slice))
-                .collect();
-            if let Some(p) = owned.iter().find(|p| !read.contains(p.as_slice())) {
-                return Err(FoldError::MissingReading {
-                    observer: Some(*obs),
-                    file: p.clone(),
-                    why: "an owned input has no reading",
-                });
-            }
+    for ((obs, obs_blobs), owned) in observer_ids.iter().zip(&observer_blobs).zip(&owned_inputs) {
+        let read: HashSet<&[u8]> =
+            obs_blobs.iter().filter_map(|b| reading_blob_file.get(b).map(Vec::as_slice)).collect();
+        if let Some(p) = owned.iter().find(|p| !read.contains(p.as_slice())) {
+            return Err(FoldError::MissingReading {
+                observer: Some(*obs),
+                file: p.clone(),
+                why: "an owned input has no reading",
+            });
         }
     }
     // WP-193 K2: an observer of each blob with a reading, for the guard's notes.
@@ -1418,6 +1426,7 @@ fn fold_from_summary(
     let mut unkeyed_blocks: u64 = 0;
     let mut unaccounted_blocks: u64 = 0;
     let mut opaque_blocks: u64 = 0;
+    let mut macro_name_blocks: u64 = 0;
     for file in &touched_files {
         let mut block_decisions: Vec<BlockDecision> = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
@@ -1642,15 +1651,12 @@ fn fold_from_summary(
                     }
                 }
 
-                // N2 & WA2: an owned included file's Mixed block whose root opening is in the
-                // includer, OR any non-AllStayers block whose observers disagree on
-                // `(namespace_path, in_included_root)`, must refuse `include_split`, pinning
-                // the block's subtree movers across every view.
+                // N2: an owned included file's Mixed block whose root opening is in the
+                // includer must refuse `include_split`, pinning the block's subtree movers
+                // across every view. (WA2's "the views disagree" moved onto the reading
+                // guard below, WP-193 K3: agreement is read from the role rows only.)
                 let any_included_root = acc.views.iter().any(|(_, inc)| *inc);
-                let views_disagree = acc.views.len() > 1;
-                if (any_included_root && disposition == BlockDisposition::Mixed)
-                    || (views_disagree && disposition != BlockDisposition::AllStayers)
-                {
+                if any_included_root && disposition == BlockDisposition::Mixed {
                     refusal_maps[i]
                         .entry((open_offset, acc.close_offset, BlockRefusalKind::IncludeSplit))
                         .or_default()
@@ -1661,17 +1667,13 @@ fn fold_from_summary(
                 // N3 & MF-A: macro-written braces (`body_lo == open_offset` or
                 // `body_hi == close_offset`) on a Mixed block or a root AllMovers block must
                 // refuse `macro_body`, recorded on the root opening and pinning the root's
-                // subtree movers so the whole block stays intact (`09` §5.3). Not a root
-                // AllMovers block whose macro is owned in every reading (WP-175 FR9, from
-                // WP-193's review): it is renamed through the macro body's vote (`09` §9.3
-                // row 1). A Mixed one is still refused: a wrap there spells the chain the
-                // expansion opened, which the fold does not build.
-                let owned_movers = disposition == BlockDisposition::AllMovers && acc.owned_macro;
+                // subtree movers so the whole block stays intact (`09` §5.3). WP-193 K3
+                // (I-b, ledger row 46): also when the macro is owned in every reading.
+                // Renaming through the macro body needs every use of the body token, which
+                // no record gives yet (cause `kiln/token-uses`; 193-G2 lifts it).
                 if (acc.body_lo == open_offset || acc.body_hi == acc.close_offset)
                     && (disposition == BlockDisposition::Mixed
-                        || (disposition == BlockDisposition::AllMovers
-                            && enclosing[i].is_none()
-                            && !owned_movers))
+                        || (disposition == BlockDisposition::AllMovers && enclosing[i].is_none()))
                 {
                     let root = root_of[i];
                     let (root_open, root_acc) = ordered[root];
@@ -1706,15 +1708,21 @@ fn fold_from_summary(
                 }
             }
 
-            // WP-193 K2, the reading guard (WA-K1; `spec/migrate.md` §4.3): every reading
-            // of the file must account for each block the map may write inside, by
-            // skipping its extent (S) or by recording the opening at its offset with the
-            // tuple every other reading records (A). A reading that lexes the extent and
-            // records no opening there is silent about what those bytes are to it, and
-            // nothing can be claimed for it: `refuse(include_split)` on the root opening,
-            // pinning the root's subtree movers (the empty-pin rule below keeps a root
-            // with none whole). An opaque reading (an import, an `#embed`, a record with
-            // a gap) refuses the same way, with cause `kiln/per-inclusion-reading`.
+            // WP-193 K2/K3, the reading guard (WA-K1, WA-K3; `spec/migrate.md` §4.3):
+            // every reading of the file must account for each block the map may write
+            // inside, by skipping its extent (S) or by recording, at its offset, the same
+            // complete role list as every other reading that lexes it (A′, design revisit
+            // §3.2): the same components, absolute paths, name ranges, spelled bits and
+            // flags, each row written with the block row. A reading that lexes the extent
+            // and records nothing there, or another role, or an incomplete one, is not
+            // shown to read the bytes as this block: `refuse(include_split)` on the root
+            // opening, pinning the root's subtree movers (the empty-pin rule below keeps
+            // a root with none whole). An opaque reading (an import, an `#embed`, a
+            // record with a gap) refuses the same way, with cause
+            // `kiln/per-inclusion-reading`. When the lists agree but the row of `--from`
+            // has no name spelled in the file (a macro writes it, in every reading), the
+            // edit would be to a macro body token: `refuse(macro_body)`, cause
+            // `kiln/token-uses` (I-b).
             let readings = file_readings.get(file).map_or(&[][..], Vec::as_slice);
             let short = |d: &Digest| d.to_string().chars().take(12).collect::<String>();
             let reader = |b: u32| reading_observer.get(&b).map_or_else(String::new, short);
@@ -1724,35 +1732,62 @@ fn fold_from_summary(
                 }
                 let (open_offset, acc) = ordered[i];
                 let (lo, hi) = (open_offset, acc.close_offset);
-                let mut silent: Option<String> = None;
                 let mut opaque: Option<String> = None;
-                let mut recording: Option<String> = None;
+                let mut first: Option<(String, Vec<RoleKey<'_>>)> = None;
+                let mut fault: Option<String> = None;
                 for (rf, b) in readings {
                     for (k, r) in rf.instances.iter().enumerate() {
                         let who = format!("reading {k} of observer {}", reader(*b));
                         if r.opaque {
                             opaque.get_or_insert(who);
-                        } else if !r.lexes(lo, hi) {
-                        } else if r.openings.binary_search(&lo).is_ok() {
-                            recording.get_or_insert(who);
+                            continue;
+                        }
+                        if !r.lexes(lo, hi) {
+                            continue;
+                        }
+                        let list: Vec<RoleKey<'_>> =
+                            r.roles_at(lo).iter().map(|x| RoleKey::of(rf, x)).collect();
+                        if fault.is_some() {
+                            continue;
+                        }
+                        if list.is_empty() {
+                            fault = Some(format!(
+                                "{who} lexes the opening's text and records no opening there"
+                            ));
+                        } else if let Some(gap) = list.iter().find_map(|x| x.complete) {
+                            fault = Some(format!(
+                                "{who} records the opening with an incomplete role ({})",
+                                gap.name()
+                            ));
+                        } else if let Some((w0, l0)) = &first {
+                            if *l0 != list {
+                                fault = Some(format!(
+                                    "{who} and {w0} record different roles there ({})",
+                                    role_diff(l0, &list)
+                                ));
+                            }
                         } else {
-                            let split = r.split.iter().any(|&x| lo <= x && x < hi);
-                            silent.get_or_insert(if split {
-                                format!("{who} has the namespace's other end in another inclusion")
-                            } else {
-                                who
-                            });
+                            first = Some((who, list));
                         }
                     }
                 }
-                let names_disagree = acc.names.len() > 1;
-                if silent.is_none() && opaque.is_none() && !names_disagree {
+                let at = format!("block {}@{lo}..{hi}", String::from_utf8_lossy(file));
+                let unspelled = fault.is_none()
+                    && opaque.is_none()
+                    && first.as_ref().is_some_and(|(_, l)| {
+                        l.iter().any(|x| x.path == options.rule.from.as_slice() && !x.spelled)
+                    });
+                let kind = if unspelled {
+                    BlockRefusalKind::MacroBody
+                } else if opaque.is_some() || fault.is_some() {
+                    BlockRefusalKind::IncludeSplit
+                } else {
                     continue;
-                }
+                };
                 let r = root_of[i];
                 let (root_open, root_acc) = ordered[r];
                 refusal_maps[r]
-                    .entry((root_open, root_acc.close_offset, BlockRefusalKind::IncludeSplit))
+                    .entry((root_open, root_acc.close_offset, kind))
                     .or_default()
                     .extend(subtree_movers[r].iter().copied());
                 for b in 0..n {
@@ -1760,25 +1795,22 @@ fn fold_from_summary(
                         block_refused[b] = true;
                     }
                 }
-                let at = format!("block {}@{lo}..{hi}", String::from_utf8_lossy(file));
-                let rec = recording.unwrap_or_else(|| "no reading".to_owned());
+                let rec = first.map_or_else(|| "no reading".to_owned(), |(w, _)| w);
                 if let Some(who) = opaque {
                     opaque_blocks += 1;
                     notes.push(format!(
                         "{at}: refuse(include_split): {who} is not recorded (cause \
                          kiln/per-inclusion-reading); {rec} records the opening"
                     ));
-                } else if let Some(who) = silent {
+                } else if let Some(why) = fault {
                     unaccounted_blocks += 1;
-                    notes.push(format!(
-                        "{at}: refuse(include_split): {who} lexes the opening's text and \
-                         records no opening there; {rec} records it"
-                    ));
+                    notes.push(format!("{at}: refuse(include_split): {why}; {rec} records it"));
                 } else {
-                    unaccounted_blocks += 1;
+                    macro_name_blocks += 1;
                     notes.push(format!(
-                        "{at}: refuse(include_split): the readings put the opening's name at \
-                         different places"
+                        "{at}: refuse(macro_body): the name of `{}` is not spelled in the file \
+                         in any reading (cause kiln/token-uses)",
+                        MigrateRule::format_path(&options.rule.from)
                     ));
                 }
             }
@@ -2086,6 +2118,7 @@ fn fold_from_summary(
         counters: vec![
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
+            Counter { name: "m4.fold.macro_name".to_owned(), value: macro_name_blocks },
         ],
     })
 }
@@ -2094,6 +2127,82 @@ fn fold_from_summary(
 // Policy resolution (SF6: normalised signature spelling + O(1) name index)
 
 type Resolved = (BTreeSet<Digest>, BTreeSet<Digest>, Vec<String>);
+
+/// WP-193 K3: one role row of a reading with its path resolved, the tuple (A′)
+/// compares across readings (`spec/migrate.md` §4.3). The offset is the key the
+/// rows were selected by and is left out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the role row's independent facts, compared whole"
+)]
+struct RoleKey<'a> {
+    component: (u64, u64),
+    path: &'a [Vec<u8>],
+    name: Option<(u64, u64)>,
+    spelled: bool,
+    inline: bool,
+    in_included_root: bool,
+    under_from: bool,
+    complete: Option<RoleGap>,
+}
+
+impl<'a> RoleKey<'a> {
+    fn of(rf: &'a ReadingFact, r: &OpeningRole) -> Self {
+        RoleKey {
+            component: r.component,
+            path: rf.path_of(r),
+            name: r.name,
+            spelled: r.spelled,
+            inline: r.inline,
+            in_included_root: r.in_included_root,
+            under_from: r.under_from,
+            complete: r.complete,
+        }
+    }
+}
+
+/// The first field two role lists differ in, for the refusal note.
+fn role_diff(a: &[RoleKey<'_>], b: &[RoleKey<'_>]) -> &'static str {
+    if a.len() != b.len() {
+        return "the number of components";
+    }
+    for (x, y) in a.iter().zip(b) {
+        let field = if x.component != y.component {
+            "component"
+        } else if x.path != y.path {
+            "path"
+        } else if x.name != y.name {
+            "name range"
+        } else if x.spelled != y.spelled {
+            "spelled"
+        } else if x.inline != y.inline {
+            "inline"
+        } else if x.in_included_root != y.in_included_root {
+            "in_included_root"
+        } else if x.under_from != y.under_from {
+            "under_from"
+        } else {
+            continue;
+        };
+        return field;
+    }
+    "role"
+}
+
+/// WP-193 K3 (design revisit §3.1): the blob's reading row has a complete role
+/// row for `op`, with its offset, name range and path. A reading with an opaque
+/// instance carries no roles there, and the guard refuses such a block anyway.
+fn has_role_row(rf: &ReadingFact, op: &NamespaceOpening) -> bool {
+    rf.instances.iter().any(|i| i.opaque)
+        || rf.instances.iter().any(|i| {
+            i.roles_at(op.open_offset).iter().any(|r| {
+                r.complete.is_none()
+                    && r.name == op.name
+                    && rf.path_of(r) == op.namespace_path.as_slice()
+            })
+        })
+}
 
 #[allow(clippy::too_many_lines, reason = "one index, three directive kinds, the SF-I2 unit map")]
 fn resolve_policy(
@@ -2600,8 +2709,7 @@ pub fn verify_basis_with_prior(
     let mut blob_counts: BTreeMap<Digest, (u64, u32)> = BTreeMap::new();
     let mut observer_blobs: Vec<Vec<u32>> = Vec::with_capacity(shards.len());
     let mut observer_ids: Vec<Digest> = Vec::with_capacity(shards.len());
-    let mut owned_inputs: Option<Vec<Vec<Vec<u8>>>> =
-        options.ownership.as_ref().map(|_| Vec::with_capacity(shards.len()));
+    let mut owned_inputs: Vec<Vec<Vec<u8>>> = Vec::with_capacity(shards.len());
     let mut errored_observers: Vec<ObserverError> = Vec::new();
     let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;

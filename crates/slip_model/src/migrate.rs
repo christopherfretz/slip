@@ -63,8 +63,8 @@ pub const FACT_KIND_USED_DECLARED_ONLY: u64 = 6;
 pub const FACT_KIND_DESTINATION: u64 = 32;
 /// Fact kind 33 (WP-193 package K2, from WP-193's block 32 to 39): how one
 /// observer reads an owned file, inclusion by inclusion: the skipped groups and
-/// the namespace openings each reading records (`spec/migrate.md` §2.2,
-/// [`ReadingFact`]; the reading guard of WA-K1).
+/// the role each reading gives each namespace opening (`spec/migrate.md` §2.2,
+/// [`ReadingFact`]; the reading guard of WA-K1, role rows from WA-K3).
 pub const FACT_KIND_READING: u64 = 33;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
@@ -2131,7 +2131,111 @@ impl DestinationExtension {
 }
 
 // ---------------------------------------------------------------------------
-// Fact kind 33: ReadingFact (WP-193 K2, the reading guard of WA-K1)
+// Fact kind 33: ReadingFact (WP-193 K2, the reading guard of WA-K1; role rows
+// from WP-193 K3, the design revisit of 2026-12-01 §3.1)
+
+/// The payload version of kind 33 written from WP-193 K3 (role rows). A K2
+/// payload (version 1, offsets only) starts with its instance count, never 0,
+/// so this payload starts with a 0 byte and then the version: the reader
+/// rejects the old payload rather than misread it.
+pub const READING_PAYLOAD_VERSION: u64 = 2;
+
+/// Why a reading's role row did not write its block row (`MembersFact`):
+/// [`OpeningRole::complete`] (WP-193 K3, design revisit §3.1). Each is one
+/// place the members writer declined an opening; the fold refuses a block at
+/// whose offset any lexing reading has such a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum RoleGap {
+    /// The name token is not in this reading (in another file or inclusion).
+    NameElsewhere = 1,
+    /// A brace of the body is not in this reading's file.
+    BraceElsewhere = 2,
+    /// The definition's two ends lie in different inclusions or files.
+    SpansInclusions = 3,
+    /// The opening is written inside a linkage specification or `export`
+    /// block under `--from` (that block, not this opening, is the member).
+    LinkageBlock = 4,
+    /// A nested opening written wholly by one macro invocation (`W2`): its
+    /// units are members of the enclosing opening.
+    WholeMacroNested = 5,
+    /// The body's bounds are not inside the definition's bounds.
+    Bounds = 6,
+    /// No namespace path.
+    NoPath = 7,
+    /// Another opening of this reading at the same offset (not a component
+    /// of a nested-name definition) wrote the block row.
+    OffsetShared = 8,
+}
+
+impl RoleGap {
+    /// The wire code (non-zero).
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+
+    /// Decodes a non-zero code.
+    pub const fn from_code(code: u8) -> Option<RoleGap> {
+        Some(match code {
+            1 => RoleGap::NameElsewhere,
+            2 => RoleGap::BraceElsewhere,
+            3 => RoleGap::SpansInclusions,
+            4 => RoleGap::LinkageBlock,
+            5 => RoleGap::WholeMacroNested,
+            6 => RoleGap::Bounds,
+            7 => RoleGap::NoPath,
+            8 => RoleGap::OffsetShared,
+            _ => return None,
+        })
+    }
+
+    /// The reason as a note prints it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            RoleGap::NameElsewhere => "name_elsewhere",
+            RoleGap::BraceElsewhere => "brace_elsewhere",
+            RoleGap::SpansInclusions => "spans_inclusions",
+            RoleGap::LinkageBlock => "linkage_block",
+            RoleGap::WholeMacroNested => "whole_macro_nested",
+            RoleGap::Bounds => "bounds",
+            RoleGap::NoPath => "no_path",
+            RoleGap::OffsetShared => "offset_shared",
+        }
+    }
+}
+
+/// The role one reading gives one namespace-definition whose keyword lies in
+/// it: one row per `Namespace` declaration (each component of `namespace
+/// a::b {` has its own), written by the members writer for every opening it
+/// considers, the ones it declines included (WP-193 K3, design revisit §3.1).
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[allow(clippy::struct_excessive_bools, reason = "independent wire facts of one role row")]
+pub struct OpeningRole {
+    /// The offset blocks are keyed by ([`NamespaceOpening::open_offset`]); for
+    /// a declined opening, the offset of its first token's expansion.
+    pub open: u64,
+    /// `(index, count)`: the component of a nested-name definition this row
+    /// is (`(0, 1)` for a plain one); `index < count`.
+    pub component: (u64, u64),
+    /// Index into [`ReadingFact::paths`]: the namespace's absolute path, every
+    /// enclosing namespace counted (inline and unnamed ones included).
+    pub path: u64,
+    /// The name token's range `[lo, hi)` in this reading's file; `None`: the
+    /// namespace is unnamed, or the name is not in this reading.
+    pub name: Option<(u64, u64)>,
+    /// The name token's location is a file location (not a macro's): the token
+    /// is spelled there. `false` when `name` is `None`.
+    pub spelled: bool,
+    /// The namespace is inline (Kiln's entity flag).
+    pub inline: bool,
+    /// [`NamespaceOpening::in_included_root`].
+    pub in_included_root: bool,
+    /// The path starts with `rule.from`.
+    pub under_from: bool,
+    /// `None`: this reading wrote the opening's block row (or is an outer
+    /// component of a definition that did); else why not.
+    pub complete: Option<RoleGap>,
+}
 
 /// One reading of the blob's file by the observer: the main file, or one
 /// inclusion of it (an `Entered`, `Imported` or `Embedded` row of Kiln's
@@ -2141,22 +2245,16 @@ pub struct ReadInstance {
     /// Nothing is recorded for this reading (an import, an `#embed`, a record
     /// with a gap): every byte counts as lexed and no opening as recorded, so a
     /// block in the file refuses (cause `kiln/per-inclusion-reading`). Then
-    /// `skipped`, `openings` and `split` are empty.
+    /// `skipped` and `roles` are empty.
     pub opaque: bool,
     /// The groups this reading skips, `[lo, hi)` file byte offsets, ascending
     /// and disjoint, each non-empty: from the end of a not-taken or
     /// not-evaluated conditional directive's line to the `#` of the next
     /// directive of its conditional (to end of file when unterminated).
     pub skipped: Vec<(u64, u64)>,
-    /// The `open_offset` (as [`NamespaceOpening::open_offset`]) of every
-    /// namespace definition this reading records whose text starts and ends in
-    /// this reading, of any namespace, strictly ascending.
-    pub openings: Vec<u64>,
-    /// The file offsets of the ends of every namespace definition with one end
-    /// in this reading and the other in another reading or file (an opening
-    /// `BEGIN_NS` header and a closing `END_NS` header), strictly ascending:
-    /// no block that holds one is accounted for by this reading.
-    pub split: Vec<u64>,
+    /// One role row per namespace-definition whose first token lies in this
+    /// reading, of any namespace, ascending (`OpeningRole`'s order).
+    pub roles: Vec<OpeningRole>,
 }
 
 impl ReadInstance {
@@ -2170,21 +2268,33 @@ impl ReadInstance {
         let at = self.skipped.partition_point(|&(_, h)| h <= lo);
         !self.skipped.get(at).is_some_and(|&(l, h)| l <= lo && hi <= h)
     }
+
+    /// The role rows at offset `open`, in order.
+    pub fn roles_at(&self, open: u64) -> &[OpeningRole] {
+        let lo = self.roles.partition_point(|r| r.open < open);
+        let hi = self.roles.partition_point(|r| r.open <= open);
+        &self.roles[lo..hi]
+    }
 }
 
 /// Built-in fact kind 33 (`FACT_KIND_READING`): every reading of the blob's
 /// file by one observer (`spec/migrate.md` §2.2). Written for every owned file
-/// the observer reads, whether or not it has another fact: a reading that
-/// lexes a block's bytes and records no opening there is what the fold's
-/// accounting check refuses (WA-K1).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// the observer reads or probes, whether or not it has another fact: the fold
+/// accounts for each block in every reading that lexes it by the role rows
+/// at its offset (WA-K1, WA-K3).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ReadingFact {
-    /// Non-empty, in entry order.
+    /// The namespace paths [`OpeningRole::path`] indexes, strictly ascending.
+    pub paths: Vec<Vec<Vec<u8>>>,
+    /// The file was only probed (`__has_include`, `__has_embed`): no reading
+    /// lexed a byte of it. Then `instances` is empty; otherwise it is not.
+    pub probed_only: bool,
+    /// In entry order.
     pub instances: Vec<ReadInstance>,
 }
 
-fn check_read_instance(r: &ReadInstance) -> Result<(), &'static str> {
-    if r.opaque && !(r.skipped.is_empty() && r.openings.is_empty() && r.split.is_empty()) {
+fn check_read_instance(r: &ReadInstance, paths: usize) -> Result<(), &'static str> {
+    if r.opaque && !(r.skipped.is_empty() && r.roles.is_empty()) {
         return Err("ReadInstance is opaque and records something");
     }
     let mut prev_hi = 0u64;
@@ -2197,9 +2307,21 @@ fn check_read_instance(r: &ReadInstance) -> Result<(), &'static str> {
         }
         prev_hi = hi;
     }
-    for list in [&r.openings, &r.split] {
-        if list.windows(2).any(|w| w[0] >= w[1]) {
-            return Err("ReadInstance offsets are not strictly ascending");
+    if r.roles.windows(2).any(|w| w[0] > w[1]) {
+        return Err("ReadInstance roles are not ascending");
+    }
+    for role in &r.roles {
+        if role.component.0 >= role.component.1 {
+            return Err("OpeningRole component index is not below its count");
+        }
+        if role.path >= paths as u64 {
+            return Err("OpeningRole path index is out of range");
+        }
+        if role.name.is_some_and(|(lo, hi)| hi < lo) {
+            return Err("OpeningRole name range is reversed");
+        }
+        if role.name.is_none() && role.spelled {
+            return Err("OpeningRole is spelled with no name");
         }
     }
     Ok(())
@@ -2208,17 +2330,35 @@ fn check_read_instance(r: &ReadInstance) -> Result<(), &'static str> {
 impl ReadingFact {
     /// Checks invariants.
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.instances.is_empty() {
-            return Err("ReadingFact has no instance");
+        if self.probed_only != self.instances.is_empty() {
+            return Err("ReadingFact has no instance and is not probed only, or both");
         }
-        self.instances.iter().try_for_each(check_read_instance)
+        if self.paths.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("ReadingFact paths are not strictly ascending");
+        }
+        self.instances.iter().try_for_each(|r| check_read_instance(r, self.paths.len()))
     }
 
-    /// Encodes to canonical bytes: offsets as deltas from the previous one in
-    /// their list (about 3 bytes a skipped group and 2 an opening).
+    /// The path of `role`.
+    pub fn path_of(&self, role: &OpeningRole) -> &[Vec<u8>] {
+        usize::try_from(role.path).ok().and_then(|i| self.paths.get(i)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Encodes to canonical bytes: `u8 0`, `uv` version, the path table, then
+    /// per instance `u8 opaque`, the skipped groups as deltas, and the roles,
+    /// each `open` as a delta from the previous row's.
     pub fn to_bytes(&self) -> Vec<u8> {
         debug_assert!(self.validate().is_ok());
         let mut e = Encoder::new();
+        e.u8(0).uv(READING_PAYLOAD_VERSION);
+        e.count(self.paths.len());
+        for p in &self.paths {
+            e.count(p.len());
+            for seg in p {
+                e.bytes(seg);
+            }
+        }
+        e.bool(self.probed_only);
         e.count(self.instances.len());
         for r in &self.instances {
             e.u8(u8::from(r.opaque));
@@ -2228,25 +2368,48 @@ impl ReadingFact {
                 e.uv(lo - at).uv(hi - lo);
                 at = hi;
             }
-            for list in [&r.openings, &r.split] {
-                e.count(list.len());
-                let mut at = 0u64;
-                for &o in list {
-                    e.uv(o - at);
-                    at = o;
+            e.count(r.roles.len());
+            let mut at = 0u64;
+            for role in &r.roles {
+                e.uv(role.open - at).uv(role.component.0).uv(role.component.1).uv(role.path);
+                at = role.open;
+                match role.name {
+                    None => {
+                        e.u8(0);
+                    }
+                    Some((lo, hi)) => {
+                        e.u8(1).uv(lo).uv(hi - lo);
+                    }
                 }
+                let flags = u8::from(role.spelled)
+                    | (u8::from(role.inline) << 1)
+                    | (u8::from(role.in_included_root) << 2)
+                    | (u8::from(role.under_from) << 3);
+                e.u8(flags).u8(role.complete.map_or(0, RoleGap::code));
             }
         }
         e.into_bytes()
     }
 
-    /// Decodes and validates from bytes.
+    /// Decodes and validates from bytes. A payload of another version (K2's
+    /// offsets-only rows included) is malformed.
     pub fn from_bytes(bytes: &[u8]) -> Result<ReadingFact, Error> {
         let mut d = Decoder::new(bytes);
-        let n = d.count()?;
-        if n == 0 {
-            return Err(malformed(0, "ReadingFact has no instance"));
+        if d.u8()? != 0 || d.uv()? != READING_PAYLOAD_VERSION {
+            return Err(malformed(0, "ReadingFact payload version is not 2 (role rows)"));
         }
+        let np = d.count()?;
+        let mut paths = Vec::with_capacity(np.min(1024));
+        for _ in 0..np {
+            let k = d.count()?;
+            let mut p = Vec::with_capacity(k.min(64));
+            for _ in 0..k {
+                p.push(d.bytes()?.to_vec());
+            }
+            paths.push(p);
+        }
+        let probed_only = d.bool()?;
+        let n = d.count()?;
         let mut instances = Vec::with_capacity(n.min(256));
         for _ in 0..n {
             let at = d.offset();
@@ -2273,33 +2436,57 @@ impl ReadingFact {
                 skipped.push((lo, hi));
                 prev = hi;
             }
-            let mut lists: [Vec<u64>; 2] = [Vec::new(), Vec::new()];
-            for list in &mut lists {
-                let k = d.count()?;
-                list.reserve(k.min(4096));
-                let mut prev = 0u64;
-                for j in 0..k {
-                    let o_at = d.offset();
-                    let delta = d.uv()?;
-                    if j > 0 && delta == 0 {
-                        return Err(malformed(
-                            o_at,
-                            "ReadInstance offsets are not strictly ascending",
-                        ));
+            let k = d.count()?;
+            let mut roles = Vec::with_capacity(k.min(4096));
+            let mut prev = 0u64;
+            for _ in 0..k {
+                let r_at = d.offset();
+                let open = prev
+                    .checked_add(d.uv()?)
+                    .ok_or_else(|| malformed(r_at, "OpeningRole offset overflows"))?;
+                prev = open;
+                let component = (d.uv()?, d.uv()?);
+                let path = d.uv()?;
+                let name = match d.u8()? {
+                    0 => None,
+                    1 => {
+                        let lo = d.uv()?;
+                        let hi = lo
+                            .checked_add(d.uv()?)
+                            .ok_or_else(|| malformed(r_at, "OpeningRole offset overflows"))?;
+                        Some((lo, hi))
                     }
-                    prev = prev
-                        .checked_add(delta)
-                        .ok_or_else(|| malformed(o_at, "ReadInstance offset overflows"))?;
-                    list.push(prev);
+                    _ => return Err(malformed(r_at, "OpeningRole name tag is not 0 or 1")),
+                };
+                let flags = d.u8()?;
+                if flags & !0x0f != 0 {
+                    return Err(malformed(r_at, "OpeningRole flags has unknown bits"));
                 }
+                let complete =
+                    match d.u8()? {
+                        0 => None,
+                        c => Some(RoleGap::from_code(c).ok_or_else(|| {
+                            malformed(r_at, "OpeningRole complete code is unknown")
+                        })?),
+                    };
+                roles.push(OpeningRole {
+                    open,
+                    component,
+                    path,
+                    name,
+                    spelled: flags & 1 != 0,
+                    inline: flags & 2 != 0,
+                    in_included_root: flags & 4 != 0,
+                    under_from: flags & 8 != 0,
+                    complete,
+                });
             }
-            let [openings, split] = lists;
-            let r = ReadInstance { opaque, skipped, openings, split };
-            check_read_instance(&r).map_err(|w| malformed(at, w))?;
-            instances.push(r);
+            instances.push(ReadInstance { opaque, skipped, roles });
         }
         d.finish()?;
-        Ok(ReadingFact { instances })
+        let rf = ReadingFact { paths, probed_only, instances };
+        rf.validate().map_err(|w| malformed(0, w))?;
+        Ok(rf)
     }
 
     /// Wraps as a [`FactRow`].

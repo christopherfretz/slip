@@ -709,41 +709,23 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 }
             }
             // Tier 2 (macro definition body): check owned vs read-only (`09` §9.3 rows 1 & 2).
+            // WP-193 K3 (I-b, design revisit §4; ledger row 46): an opening that needs
+            // rename takes the read-only path even when the body is owned. Renaming the
+            // body token edits every use of it, and no record lists those uses yet
+            // (`TWICE(M)`, a stringized copy): cause `kiln/token-uses`, until 193-G2 on
+            // Kiln WP-3876. An opening that needs no rename still votes `keep` at the
+            // owned body token, the site another observer's vote would be at.
             Located::Refused { reason: SiteReason::MacroBody, tier, at, macro_site } => {
-                if let Some((def_file, def_lo, def_hi)) =
-                    owned_macro_body_token(sm, ext.name, old_ident, &mut file_cache)
+                if !needs_rename
+                    && let Some((def_file, def_lo, def_hi)) =
+                        owned_macro_body_token(sm, ext.name, old_ident, &mut file_cache)
                 {
-                    // §9.3 row 1: owned macro body -> vote at the body token (`tiers::T2`,
-                    // `spec/edits.md` §4.7); `macro_site` is set iff the invocation is in `def_file`.
+                    // `macro_site` is set iff the invocation is in `def_file`.
                     let body_macro = invocation_macro_site(unit, ext.name.lo, def_file);
-                    if needs_rename && !keep_only {
-                        if let Some(rf) = member_refusal {
-                            return Err(unplanned_refusal(sm, open_file, &file_path, rf));
-                        }
-                        renamed_roots.insert(d);
-                        builder.push_replace(
-                            def_file,
-                            def_lo,
-                            def_hi,
-                            replacement_pieces.clone(),
-                            mover_keys,
-                            tiers::T2,
-                            body_macro,
-                            files,
-                        )?;
-                    } else {
-                        builder.push_keep(
-                            def_file,
-                            def_lo,
-                            def_hi,
-                            tiers::T2,
-                            body_macro,
-                            files,
-                        )?;
-                    }
+                    builder.push_keep(def_file, def_lo, def_hi, tiers::T2, body_macro, files)?;
                     macro_votes += 1;
                 } else if needs_rename {
-                    // §9.3 row 2: read-only (or non-plain/non-file) macro body ->
+                    // §9.3 row 2 (and row 1 until 193-G2): a macro body ->
                     // refuse `macro_body` anchored at the outermost macro invocation in the
                     // expanding file (`09` §11.2), pinning every mover in `B`, or write
                     // `keep` when local `mover_keys` is empty (W4).

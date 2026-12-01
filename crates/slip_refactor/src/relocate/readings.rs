@@ -1,107 +1,85 @@
 //! The `ReadingFact` writer (fact kind 33, `spec/migrate.md` §2.2; WP-193
-//! package K2, the reading guard of WA-K1).
+//! package K2, the reading guard of WA-K1; role rows from package K3, the
+//! design revisit of 2026-12-01 §3.1).
 //!
 //! For every owned file the observer reads, one [`ReadInstance`] per reading
 //! (the main file, each inclusion, import or `#embed` of it), in entry order:
-//! the groups it skips and the namespace openings it records. Everything comes
-//! from Kiln's records through [`slip_kiln::readings`]: the instances and
-//! skipped groups from the preprocessing record, the openings from the
-//! declaration extents, each end placed in its instance. No byte of a file is
-//! read here.
+//! the groups it skips, from Kiln's preprocessing record through
+//! [`slip_kiln::readings`], and the role rows the members writer wrote for the
+//! namespace definitions whose first token lies in it (one writer, one
+//! population: this module walks no declaration). No byte of a file is read
+//! here.
 //!
 //! Fail closed, toward refusal:
 //! - an instance the record does not describe is opaque;
 //! - an `Embedded` row names no file, so when the unit has one, every owned
 //!   file gets an opaque reading too (ledger row 44, until Kiln gives the row
 //!   its `FileId`);
-//! - an owned input with no instance at all gets one opaque reading;
-//! - a namespace definition whose two ends lie in different instances (an
-//!   opening `BEGIN_NS` header and a closing `END_NS` one) is recorded in
-//!   neither, and each end is listed in its instance's `split`.
+//! - an owned input with no instance at all gets one opaque reading, unless the
+//!   record says it was only probed (a `__has_include` or `__has_embed` query
+//!   row names it) and has no unattributed row: then it is `probed_only`, read
+//!   by no reading (review K finding 4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::readings::Readings;
-use slip_model::migrate::{ReadInstance, ReadingFact};
+use slip_model::migrate::{OpeningRole, ReadInstance, ReadingFact};
 use slip_model::transform::{FileClass, is_file_path};
 
-use super::members::file_span_offsets;
-use super::{FileCache, is_synthetic_or_invalid};
+use super::FileCache;
+use super::members::RoleCand;
 
-/// One [`ReadingFact`] per owned file the unit reads, keyed by its path.
+/// One reading before the path table: opaque, its skipped groups, its role
+/// rows.
+type Inst = (bool, Vec<(u64, u64)>, Vec<RoleCand>);
+
+/// One [`ReadingFact`] per owned file the unit reads or probes, keyed by its
+/// path. `roles` are the members writer's role rows ([`super::members`]).
 pub(super) fn collect(
     unit: &Unit<'_>,
+    rd: &Readings<'_>,
+    roles: Vec<RoleCand>,
     file_cache: &mut FileCache<'_>,
 ) -> BTreeMap<Vec<u8>, ReadingFact> {
-    let ast = unit.ast();
-    let sm = unit.sm();
-    let rd = Readings::of(unit);
-
-    // Per (file, instance): the openings it records and the split ends it holds.
-    let mut openings: BTreeMap<(FileId, usize), Vec<u64>> = BTreeMap::new();
-    let mut split: BTreeMap<(FileId, usize), Vec<u64>> = BTreeMap::new();
-    for d in ast.decls.ids() {
-        if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
-            continue;
-        }
-        let Some(ext) = ast.decl_extents.get(d) else { continue };
-        let (Some(lo), Some(hi)) = (rd.instance_of(ext.full.lo), rd.instance_of(ext.full.hi))
-        else {
-            continue;
-        };
-        if (lo.0, lo.1) == (hi.0, hi.1) {
-            // The offset the members writer records (`NamespaceOpening::open_offset`).
-            if let Some((f, open, _)) = file_span_offsets(sm, ext.full)
-                && f == lo.0
-            {
-                openings.entry((lo.0, lo.1)).or_default().push(open);
-            }
-        } else {
-            split.entry((lo.0, lo.1)).or_default().push(lo.2);
-            // The last byte of the definition's last token: inside any block that
-            // holds the close.
-            split.entry((hi.0, hi.1)).or_default().push(hi.2.saturating_sub(1));
-        }
+    // Per (file, instance): the role rows written for it.
+    let mut by_inst: BTreeMap<(FileId, usize), Vec<RoleCand>> = BTreeMap::new();
+    for r in roles {
+        by_inst.entry((r.file, r.inst)).or_default().push(r);
     }
 
     let unattributed = !rd.unattributed().is_empty();
-    let mut out: BTreeMap<Vec<u8>, ReadingFact> = BTreeMap::new();
+    let mut per_path: BTreeMap<Vec<u8>, Vec<Inst>> = BTreeMap::new();
     for file in rd.files() {
         if !file_cache.is_owned(file) {
             continue;
         }
         let Some(path) = file_cache.path(file).map(<[u8]>::to_vec) else { continue };
-        let mut instances: Vec<ReadInstance> = rd
-            .instances(file)
-            .iter()
-            .enumerate()
-            .map(|(i, inst)| {
-                if inst.opaque {
-                    return ReadInstance { opaque: true, ..ReadInstance::default() };
-                }
-                let mut o = openings.remove(&(file, i)).unwrap_or_default();
-                o.sort_unstable();
-                o.dedup();
-                let mut s = split.remove(&(file, i)).unwrap_or_default();
-                s.sort_unstable();
-                s.dedup();
-                ReadInstance { opaque: false, skipped: inst.skipped.clone(), openings: o, split: s }
-            })
-            .collect();
-        if unattributed {
-            instances.push(ReadInstance { opaque: true, ..ReadInstance::default() });
-        }
         // Two buffers of one path (never expected) are both its readings.
-        out.entry(path)
-            .or_insert(ReadingFact { instances: Vec::new() })
-            .instances
-            .extend(instances);
+        let rows = per_path.entry(path).or_default();
+        for (i, inst) in rd.instances(file).iter().enumerate() {
+            let r = by_inst.remove(&(file, i)).unwrap_or_default();
+            rows.push(if inst.opaque {
+                (true, Vec::new(), Vec::new())
+            } else {
+                (false, inst.skipped.clone(), r)
+            });
+        }
+        if unattributed {
+            rows.push((true, Vec::new(), Vec::new()));
+        }
     }
+    let mut out: BTreeMap<Vec<u8>, ReadingFact> =
+        per_path.into_iter().map(|(p, rows)| (p, build(rows))).collect();
     // An owned input the record gives no instance (read, but not entered: an
-    // `#embed`ed resource, or any read the record does not row): opaque.
+    // `#embed`ed resource, or any read the record does not row): opaque, unless
+    // the record names it in a query row only (finding 4).
+    let probed: HashSet<Vec<u8>> = if rd.is_complete() && !unattributed {
+        rd.probed().into_iter().filter_map(|f| file_cache.path(f).map(<[u8]>::to_vec)).collect()
+    } else {
+        HashSet::new()
+    };
     for input in unit.inputs() {
         if !is_file_path(&input.path)
             || out.contains_key(&input.path)
@@ -109,8 +87,47 @@ pub(super) fn collect(
         {
             continue;
         }
-        let opaque = ReadInstance { opaque: true, ..ReadInstance::default() };
-        out.insert(input.path.clone(), ReadingFact { instances: vec![opaque] });
+        let fact = if probed.contains(&input.path) {
+            ReadingFact { probed_only: true, ..ReadingFact::default() }
+        } else {
+            let opaque = ReadInstance { opaque: true, ..ReadInstance::default() };
+            ReadingFact { instances: vec![opaque], ..ReadingFact::default() }
+        };
+        out.insert(input.path.clone(), fact);
     }
     out
+}
+
+/// The fact of one file from its instances, in entry order: the path table
+/// (ascending) and each instance's role rows, sorted.
+fn build(instances: Vec<Inst>) -> ReadingFact {
+    let paths: Vec<Vec<Vec<u8>>> = instances
+        .iter()
+        .flat_map(|(_, _, r)| r.iter().map(|c| c.path.clone()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let index = |p: &Vec<Vec<u8>>| paths.binary_search(p).map_or(0, |i| i as u64);
+    let instances = instances
+        .into_iter()
+        .map(|(opaque, skipped, cands)| {
+            let mut roles: Vec<OpeningRole> = cands
+                .iter()
+                .map(|c| OpeningRole {
+                    open: c.open,
+                    component: c.component,
+                    path: index(&c.path),
+                    name: c.name,
+                    spelled: c.spelled && c.name.is_some(),
+                    inline: c.inline,
+                    in_included_root: c.in_included_root,
+                    under_from: c.under_from,
+                    complete: c.complete,
+                })
+                .collect();
+            roles.sort_unstable();
+            ReadInstance { opaque, skipped, roles }
+        })
+        .collect();
+    ReadingFact { paths, probed_only: false, instances }
 }

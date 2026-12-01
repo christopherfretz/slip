@@ -128,6 +128,8 @@ struct Fixture {
     extracted: Vec<ObserverFacts>,
     /// `(relative path, pre image, marks)` per file.
     sources: Vec<(String, String, Vec<Mark>)>,
+    /// The ownership the map ran with; the fold checks completeness against it.
+    ownership: Ownership,
 }
 
 impl Fixture {
@@ -199,7 +201,15 @@ impl Fixture {
             items.push((obs.id, bytes));
             extracted.push(facts);
         }
-        Ok(Fixture { tree, store, shards: BuiltShards { items }, files_map, extracted, sources })
+        Ok(Fixture {
+            tree,
+            store,
+            shards: BuiltShards { items },
+            files_map,
+            extracted,
+            sources,
+            ownership,
+        })
     }
 
     fn path(&self, rel: &str) -> Vec<u8> {
@@ -489,7 +499,7 @@ fn converge(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: 
     let mut rounds = Vec::new();
     let mut last = None;
     for _ in 0..4 {
-        let mut opts = FoldOptions::new(rule());
+        let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         let out = fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts)
@@ -2172,7 +2182,7 @@ fn fold_error(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy
         Ok(fx) => fx,
         Err(e) => return format!("extract: {e}"),
     };
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
     opts.policy = Policy::parse(policy).unwrap();
     match fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts) {
         Ok(out) => panic!(
