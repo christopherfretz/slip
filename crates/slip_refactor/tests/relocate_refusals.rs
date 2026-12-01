@@ -5707,3 +5707,85 @@ fn k3_class_variants_refuse() {
         assert_refused_then_kept(tag, &lp, &[refused], &files, None);
     }
 }
+
+// ---------------------------------------------------------------------------
+// WP-193 closing round: re-check l's findings as tests
+// (`.build/review-193/l/findings.md` in the coordinator's workspace; probes in
+// its `zz_review193l.rs`).
+
+/// `p.h` of re-check l's Q3 probes: a declared-only primary beside a class that
+/// moves, so its root block is `Mixed` once the primary stays.
+const L7_P_MIXED: &str = "#pragma once\nnamespace legacy { namespace yaml {\ntemplate <class T> struct SequenceElementTraits;\nstruct Hex8 { unsigned char v; };\n} }\n";
+/// The same primary, defined and alone in its block.
+const L7_P_ALONE: &str = "#pragma once\nnamespace legacy { namespace yaml {\ntemplate <class T> struct SequenceElementTraits {};\n} }\n";
+/// An owned macro that writes the root, the nested opening and an explicit
+/// specialisation at one offset (LLVM's `LLVM_YAML_IS_SEQUENCE_VECTOR` shape).
+const L7_M: &str = "#pragma once\n#include \"p.h\"\n#define IS_SEQ(TYPE) namespace legacy { namespace yaml { template <> struct SequenceElementTraits<TYPE> { static const bool flow = true; }; } }\n";
+
+/// Re-check l finding 1 (P1, `l7-d3`), carried to WP-194 (`docs/wp/WP-194.md`
+/// "Carried from WP-193's closing round"). Round 1 refuses the macro-written
+/// block and pins its specialisation; the primary stays with it (`S7Primary`),
+/// but it sits in a `Mixed` block of `p.h`, which WP-193 renames whole (N-D2),
+/// so the primary moves to `acme` and the image does not compile. `slip verify`
+/// rejects it. WP-194's split of `Mixed` blocks keeps the primary in `legacy`
+/// and flips this test to a verified image.
+#[test]
+fn carried_to_wp_194_l7_d3_a_mixed_primary_moves_away_from_its_pinned_macro_specialisation() {
+    let a = "#include \"m.h\"\nIS_SEQ(int)\n";
+    let files = [("p.h", L7_P_MIXED), ("m.h", L7_M), ("a.cpp", a)];
+    let lp = pin_loop("l7-d3", &rule(), "", &files, None);
+    let pin = "legacy::yaml::SequenceElementTraits<int>";
+    let r1 = BTreeSet::from([
+        format!("refuse(include_split) a.cpp:2:1 pin {pin}"),
+        format!("refuse(macro_body) a.cpp:2:1 pin {pin}"),
+    ]);
+    assert_eq!(
+        (&lp.end, lp.rounds, &lp.refusals[0]),
+        (&End::Converged, 2, &r1),
+        "{:?}",
+        lp.refusals
+    );
+    assert_eq!(lp.policy, format!("stay {pin}\n"));
+    // The deviation: the `Mixed` root is renamed whole and its stayer moves.
+    assert_eq!(post(&lp, "p.h"), L7_P_MIXED.replace("namespace legacy {", "namespace acme {"));
+    assert_eq!(post(&lp, "m.h"), L7_M);
+    assert_eq!(post(&lp, "a.cpp"), a);
+    let image = &lp.last.as_ref().unwrap().actual_post;
+    let err = compile("l7-d3", image, None).unwrap_err();
+    assert!(err.contains("no template named 'SequenceElementTraits'"), "{err}");
+    match verify_wa_k1("l7-d3", &files, image, "") {
+        common::verify_cli::Outcome::Rejected(_) => {}
+        common::verify_cli::Outcome::Skipped(why) => eprintln!("l7-d3: verify skipped: {why}"),
+        common::verify_cli::Outcome::Verified => panic!("l7-d3: verify accepts the wrong image"),
+    }
+}
+
+/// Re-check l's Q3 control (`zz_m_q3_primary_follows_pinned_macro_spec`, `d2`):
+/// a primary alone in its block stays with its pinned macro-written
+/// specialisation (`S7Primary`, from Kiln's `spec_info`), so nothing is edited:
+/// with the stay given up front, and through the pin loop from no policy.
+#[test]
+fn k3_a_primary_alone_in_its_block_stays_with_its_pinned_macro_specialisation() {
+    let a = "#include \"m.h\"\nIS_SEQ(int)\n";
+    let files = [("p.h", L7_P_ALONE), ("m.h", L7_M), ("a.cpp", a)];
+    let pin = "legacy::yaml::SequenceElementTraits<int>";
+    let res = run_inline_case(
+        "l7-d2-pinned",
+        rule(),
+        &format!("stay {pin}\n"),
+        &files,
+        &[],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    let lp = pin_loop("l7-d2", &rule(), "", &files, None);
+    let refused = [
+        format!("refuse(include_split) a.cpp:2:1 pin {pin}"),
+        format!("refuse(macro_body) a.cpp:2:1 pin {pin}"),
+    ];
+    let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
+    assert_refused_then_kept("l7-d2", &lp, &refused, &files, None);
+}
