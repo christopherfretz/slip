@@ -2468,7 +2468,7 @@ fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
         (
             "anonymous",
             "namespace { inline int an0() { return 0; } }\n",
-            "legacy::(anonymous)::(anonymous namespace)::an0()",
+            "legacy::(anonymous namespace)::an0()",
             "legacy::(anonymous namespace)::an0()",
         ),
         // SF-K1 (fix round 5): a `*` outside a parameter list, and a pin whose
@@ -3921,12 +3921,10 @@ fn n_f1_a_display_qualified_only_inside_its_template_arguments_pins_its_namespac
     let lp =
         pin_loop("n-f1-old-spelling", &rule(), "stay Z<int type-parameter-0-0::*>\n", &files, None);
     assert!(matches!(&lp.end, End::FoldError(e) if e.contains("names no entity")), "{:?}", lp.end);
-    // Two namespaces still display alike when the display leaves out an inline
-    // namespace between named ones (`legacy::sub::Z` and `legacy::v1::sub::Z` are
-    // both `sub::Z`): the policy refuses the entry (`policy_ambiguous`) rather than
-    // name both. Fails closed; `stay legacy::sub::*` names one of them.
-    // (WP-193 package K1: `inline_mismatch` against a non-inline `acme`;
-    // `nested_opening` under `--to acme::v2` until fix round 9.)
+    // Two namespaces reached through inline namespaces (`legacy::sub::Z` and
+    // `legacy::v1::sub::Z`) both render `sub::Z` (`224r` §1.3): `stay sub::Z` is a
+    // name target (a set, with no ambiguity guard), so the fold converges with both
+    // units staying and the binding note listing both unit ids.
     let a = "#include \"dep/acme.h\"\ninline namespace legacy {\nnamespace sub {\ntemplate <class T> struct Z {};\n}\ninline namespace v1 {\nnamespace sub {\ntemplate <class T> struct Z {};\n}\n}\n}\n";
     let files = [("dep/acme.h", "#pragma once\nnamespace acme {}\n"), ("a.cpp", a)];
     let lp = pin_loop("n-f1-mid-inline", &rule(), "", &files, None);
@@ -3934,10 +3932,17 @@ fn n_f1_a_display_qualified_only_inside_its_template_arguments_pins_its_namespac
         lp.refusals[0],
         BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin sub::Z, sub::Z".to_owned()])
     );
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2));
+    let notes = &lp.last.as_ref().expect("converged round").fold_notes;
     assert!(
-        matches!(&lp.end, End::FoldError(e) if e == "policy: stay sub::Z is ambiguous: it names entities in `legacy::sub`, `legacy::v1::sub`"),
-        "{:?}",
-        lp.end
+        notes
+            .iter()
+            .any(|n| n.starts_with("policy: stay sub::Z binds 2 units:") && n.contains("(@")),
+        "expected multi-unit binding note with unit ids, got {notes:?}"
+    );
+    assert_eq!(
+        lp.last.as_ref().unwrap().actual_post.get("a.cpp").unwrap().as_slice(),
+        a.as_bytes()
     );
 }
 

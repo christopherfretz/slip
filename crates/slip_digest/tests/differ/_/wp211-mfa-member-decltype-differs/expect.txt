@@ -1,6 +1,6 @@
 # WP-218: Kiln WP-3799 drops the parameter's top-level cv, so `decltype(K)`
 # (`const int`) is stored as `int` and K, L are site-9 entries; and Kiln
 # WP-3781 leaves side A's unqualified friend unlinked at the pattern (ledger
-# row 73), so neither side's head names are the friend's: the change is in
+# row 75), so neither side's head names are the friend's: the change is in
 # the befriending class's operand unit.
 derived-changed O::S::<operands>

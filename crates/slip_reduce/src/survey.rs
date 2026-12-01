@@ -24,10 +24,11 @@ use slip_model::migrate::{
     ReadOnlyRefsFact, RootEntitiesFact, ShadowsFact, SignaturesFact, StayReason, StringsRttiEntry,
     StringsRttiFact, StringsRttiKind, UncoveredCause, UncoveredFact, UncoveredRange,
 };
+use slip_model::unit_ref;
 use slip_model::{Shard, Status};
 
 use crate::Shards;
-use crate::fold::{EntityInfo, FoldContext, FoldOutput, FoldRule};
+use crate::fold::{EntityInfo, FoldContext, FoldOutput, FoldRule, PolicyBinding, PolicyTargetForm};
 
 /// JSON format identifier for `slip migrate survey --format json`.
 pub const SURVEY_JSON_FORMAT: &str = "slip.survey.v1";
@@ -858,6 +859,10 @@ pub struct SurveyReport {
     pub adl_watch_list_pending: &'static str,
     pub census: SurveyCensus,
     pub estimate: EstimateSection,
+    /// Per-entry policy bindings in policy order (`FoldOutput::bindings`).
+    pub policy_bindings: Vec<PolicyBinding>,
+    /// Fold diagnostic notes (multi-unit name bindings, SF-I2 notes, etc.; `FoldOutput::notes`).
+    pub notes: Vec<String>,
 }
 
 /// Builds the complete 12-section [`SurveyReport`] from the folded `basis.0`,
@@ -1355,6 +1360,8 @@ pub fn build_report(
         adl_watch_list_pending: "pending WP-196",
         census,
         estimate,
+        policy_bindings: fold_out.bindings.clone(),
+        notes: fold_out.notes.clone(),
     }
 }
 
@@ -1461,6 +1468,27 @@ impl SurveyReport {
         } else {
             for e in &self.stay_set.s7_list {
                 let _ = writeln!(s, "  {e}");
+            }
+        }
+        if !self.policy_bindings.is_empty() {
+            let _ = writeln!(s, "policy bindings:");
+            for b in &self.policy_bindings {
+                let form = policy_target_form_name(b.form);
+                let labels = unit_ref::short_labels(&b.units);
+                let ids: Vec<String> = b
+                    .units
+                    .iter()
+                    .map(|u| {
+                        format!("@{}", labels.get(u).map_or_else(|| u.to_string(), String::clone))
+                    })
+                    .collect();
+                let _ = writeln!(s, "  {} ({form}): {}", b.entry, ids.join(", "));
+            }
+        }
+        if !self.notes.is_empty() {
+            let _ = writeln!(s, "notes:");
+            for note in &self.notes {
+                let _ = writeln!(s, "  {note}");
             }
         }
 
@@ -1985,6 +2013,26 @@ impl SurveyReport {
             ("total_refusals_expected".to_owned(), ju64(self.estimate.total_refusals_expected)),
         ]);
 
+        let bindings_val = Value::Array(
+            self.policy_bindings
+                .iter()
+                .map(|b| {
+                    Value::Object(vec![
+                        ("entry".to_owned(), Value::Str(b.entry.to_string())),
+                        ("kind".to_owned(), Value::Str(b.entry.kind.directive().to_owned())),
+                        ("target".to_owned(), Value::Str(b.entry.target.clone())),
+                        ("form".to_owned(), Value::Str(policy_target_form_name(b.form).to_owned())),
+                        (
+                            "units".to_owned(),
+                            Value::Array(
+                                b.units.iter().map(|u| Value::Str(u.to_string())).collect(),
+                            ),
+                        ),
+                    ])
+                })
+                .collect(),
+        );
+
         Value::Object(vec![
             ("format".to_owned(), Value::Str(SURVEY_JSON_FORMAT.to_owned())),
             ("from".to_owned(), Value::Str(MigrateRule::format_path(&self.rule.from))),
@@ -2003,6 +2051,8 @@ impl SurveyReport {
             ("adl_watch_list".to_owned(), adl_watch_val),
             ("census".to_owned(), census_val),
             ("estimate".to_owned(), estimate_val),
+            ("policy_bindings".to_owned(), bindings_val),
+            ("notes".to_owned(), str_arr(&self.notes)),
         ])
     }
 
@@ -2013,6 +2063,15 @@ impl SurveyReport {
             s.push('\n');
         }
         Ok(s)
+    }
+}
+
+const fn policy_target_form_name(form: PolicyTargetForm) -> &'static str {
+    match form {
+        PolicyTargetForm::Key => "key",
+        PolicyTargetForm::Wildcard => "wildcard",
+        PolicyTargetForm::Name => "name",
+        PolicyTargetForm::Label => "label",
     }
 }
 

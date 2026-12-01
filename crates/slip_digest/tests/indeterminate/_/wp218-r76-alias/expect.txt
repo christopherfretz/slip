@@ -1,4 +1,4 @@
-# WP-218 review SF-2: ledger row 74's shape, fail-closed only through the
+# WP-218 review SF-2: ledger row 76's shape, fail-closed only through the
 # unrelated cause `kiln/template-head-spec-rows`; see `t.cpp`.
 indeterminate <deduction guide for GA2><int>(int, lib::A)::<operands>
 indeterminate template <class> G2<type-parameter-0-0, lib::A> <deduction guide for GA2>(type-parameter-0-0, lib::A)::<operands>

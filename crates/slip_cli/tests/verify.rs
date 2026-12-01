@@ -2934,14 +2934,14 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
     );
 }
 
-/// WP-218 fix round 2, MF-1: ledger row 76's guard (`kiln/var-template-ctad-
+/// WP-218 fix round 2, MF-1: ledger row 78's guard (`kiln/var-template-ctad-
 /// undeduced`) no longer refuses a C++23 translation unit that includes
 /// libc++'s `<ranges>`. libc++ 19's `ranges::to` (`__ranges/to.h`,
 /// `_Deducer`) does class template argument deduction through a template
 /// template parameter, which Kiln types with an undeduced placeholder in
 /// the pattern; before the round every unit of such a translation unit was
 /// refused (review b: 22779 of 22779). The guard now reads name
-/// expressions only. Control: a translation unit with the row-76 defect
+/// expressions only. Control: a translation unit with the row-78 defect
 /// (a reference to a variable template specialization whose type is a
 /// placeholder) is still refused, in the same report form. Every finding
 /// is listed (`--findings`). Skipped when the host has no libc++ 19
@@ -2981,12 +2981,12 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
         "#include <ranges>\nint main() { return 0; }\n",
         "-std=c++23 -stdlib=libc++",
     );
-    assert!(!refused, "<ranges> refused by row 76: {}", out.stdout);
+    assert!(!refused, "<ranges> refused by row 78: {}", out.stdout);
     let (out, refused) = run(
         "wp218-var-ctad-gate",
         "template <class T> struct H2 { H2(T) {} };\n\
          template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n",
         "-std=c++20",
     );
-    assert!(refused, "the row-76 shape is refused: {}", out.stdout);
+    assert!(refused, "the row-78 shape is refused: {}", out.stdout);
 }

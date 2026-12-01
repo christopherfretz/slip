@@ -3,7 +3,7 @@
 // test `wp126-fr3-friend-head-names-met`, equal before the pin `76435783a`.
 // Side A's unqualified friend class templates in the templated class are left
 // unlinked at the pattern (as clang CheckClassTemplate) and Kiln records no
-// declaration they redeclare there (KR18 item 2, ledger row 73): Slip keys
+// declaration they redeclare there (KR18 item 2, ledger row 75): Slip keys
 // them in their class (keys.rs friend_class), so the pair fails closed.
 template<class T> concept C = sizeof(T) > 0;
 namespace N {

@@ -1,6 +1,6 @@
 #include "side.h"
 // std: c++20
-// WP-218 fix round 1, review SF-1 (ledger row 76): the static data member
+// WP-218 fix round 1, review SF-1 (ledger row 78): the static data member
 // template form of `indeterminate/_/k6-tu-var-template-ctad-undeduced`
 // (`.build/review-218/clang/ksm3.cpp`); clang 19 types `SM::vt2<int>` as
 // `H2<int>`, Kiln as the bare placeholder `H2`. The digest refuses the
