@@ -1299,7 +1299,8 @@ combines their pin sets per site as a commutative, associative join:
   Block-level and block-name refusals never emit an empty pin set (when an
   observer sees no local movers at an uneditable block name, it writes `keep`,
   §9); empty pin sets are reserved for genuinely incurable refusals (such as
-  `nested_opening`, `operator_unknown`, or R5).
+  `operator_unknown`, or R5; `nested_opening` pins its root's movers since
+  WP-194 fix round 5).
 - Two non-empty pin sets union: `Some(a) ⊕ Some(b) = Some(a ∪ b)`.
 - `Some([])` (`pin none`) remains distinct from `None` (absent pin set, e.g.
   from a non-migration shard): `Some(x) ⊕ None = Some(x)`, `None ⊕ None = None`.
@@ -1330,13 +1331,37 @@ lookup into shard section 41 (`consulted`):
   (`lo == open_offset`) is emitted as `refuse(include_split)`,
   `refuse(macro_body)`, or `refuse(unkeyed_unit)` (`Reason::UnkeyedUnit = 26`)
   at the opening's anchor with its basis pins (every pin registered in
-  `edits.subjects`).
+  `edits.subjects`). WP-194 fix round 5 (N-E3): the fold's `macro_body` of
+  braces it reads as macro-written (`body_lo == open_offset` or `body_hi ==
+  close_offset`, from body bounds a byte peek makes) is written
+  `refuse(not_plain)` with the note `cause kiln/opening-header-tokens` when
+  every token of the header and braces is a file token (`OpeningWriter::File`):
+  no macro wrote them, the bytes are not the plain `{`/`}` (a digraph `<% %>`),
+  and only Kiln's tokens of the header would say how to write it again
+  (`docs/requests/kiln-workarounds.md` row 64). A wrap that must copy such a
+  header (§10.2) refuses the same way.
+- **A file read more than once (WP-194 fix round 5, ruling 2)**: an opening that
+  needs rename, or an owned macro that votes, in a file this unit enters more
+  than once (`slip_kiln::inclusions`: the main file and every `Entered` or
+  `Imported` row; every file when the record is missing or incomplete), or
+  written by an owned macro defined in such a file, refuses `include_split` at
+  the opening's anchor with the note `cause kiln/per-inclusion-reading`,
+  pinning the unit's movers of the root, the root's movers over every observer
+  (kind 41) and the macro's movers (`RenamingMacro.movers`). Kiln does not
+  record how each inclusion reads the edited bytes (one inclusion may read
+  `legacy` as the namespace and another as a base class), so no edit is made
+  from one inclusion's reading; `plan_wraps` does not rename such a root
+  either (`kiln-workarounds.md` row 63).
 - **Multi-component `--to` openings (`Reason::NestedOpening = 25`)**: when the
   replaced tail has more than one component (`--to acme::v2`) and `needs_rename`
   is true, `inline` openings and openings carrying written attributes (`[[...]]`,
   empty `[[]]`, GNU `__attribute__`, or macro-expanded attributes in the opening
   header; excluding out-of-header `#pragma` attributes) are refused with
-  `Reason::NestedOpening` and `pin none` at the opening's anchor. Valid
+  `Reason::NestedOpening` at the opening's anchor, pinning the unit's movers of
+  the root with the root's movers over every observer (kind 41): keeping the
+  root whole cures it (WP-194 fix round 5, ruling 4, SF-E2, reversing WP-193
+  fix round 1 ruling 3's `pin none`); `pin none` only when the basis lists no
+  mover of the root. Valid
   multi-component replacements are built as structured pieces (`Piece::Identifier`
   interleaved with `Piece::Literal("::")`), never string-joined code.
 - **M1 (`BlockDisposition::AllMovers`)**: emits `replace` at the root opening's
@@ -1514,9 +1539,9 @@ anchor, and pin set:
 | `mixed_expansion` (32) | One macro invocation expands both a stayer and a mover | Invocation name token | Basis refusal pins (movers in that expansion) |
 | `mixed_declaration` (33) | Multi-declarator declaration (`int s = 1, m = 2;`) holding both stayer and mover | First token of declaration | Basis refusal pins (only movers in that declaration) |
 | `conditional_split` (34) | Leading and trailing insertion offsets lie in different conditional groups (or strictly inside a conditional directive) | First token of run | Block/root movers; for an `AllStayers` owned-macro root, the basis's `RenamingMacro.movers` |
-| `inline_reopening` (35) | (Whether an opening writes `inline` is WP-193's whitelist, `opening_inline`, one predicate with `plan_blocks`: `Inline`, `Plain`, or `Unclear` for any opening outside the four [namespace.def] forms, any whose run has a word naming a macro defined in the unit (Kiln's `PpRecord` definitions, WP-193 fix round 8, HA1), or an `Inline` reading of a non-inline entity; WP-194 fix round 3, ruling 2. With `Unclear` openings, this row is an opening that is a culprit under every answer they could have; see row 36.) Owned non-inline reopening of a namespace semantically inline under `rule.from` whose first opening is in a read-only file (`NsWrapMetaBasis`) and whose subtree has movers, or (WP-194 fix round 4) that has none in the unit and lands in `acme` by the basis; or (WP-194 fix round 2, rulings 5 and 6, the **first-opening rule**) for a namespace under `rule.from` whose openings in this unit disagree on the written `inline` keyword, in a target (`acme`, `legacy`) the first opening in this unit's order that lands there does not write `inline`. An opening lands by the basis: not owned, or its root not renamed, in `legacy`; else by its own block's disposition (`AllMovers`: `acme`; `AllStayers`: `legacy`; `Mixed`: both). An empty opening counts (spec row 35) | Opening header start (`opening_anchor`) | For `legacy`: the openings landing in `acme` before the first one landing in `legacy`; for `acme`: the plain openings landing in `acme` before the first inline one landing there (all, if none). Each pins its movers (an opening with none in the unit its root's, then kind 41's: the root's over every observer, fix round 4) |
+| `inline_reopening` (35) | (Whether an opening writes `inline` is `slip_kiln::openings::written_inline`, from Kiln's records alone (WP-194 fix round 5, ruling 1; no byte or token reading): an opening of a non-inline entity is `Plain` (a theorem: Kiln rejects `inline` on an extension of a non-inline namespace, and an observer with errors fails the fold), an inline entity's first declaration is `Inline`, and every other opening is `Unknown`, cause `kiln/written-inline` (Kiln WP-3850). This row is an opening that is a culprit under every answer the `Unknown` openings could have; until WP-3850 no extension of an inline namespace is `Plain`, so the row is reached only through row 36, whose refusal carries the note `cause kiln/written-inline`.) Owned non-inline reopening of a namespace semantically inline under `rule.from` whose first opening is in a read-only file (`NsWrapMetaBasis`) and whose subtree has movers, or (WP-194 fix round 4) that has none in the unit and lands in `acme` by the basis; or (WP-194 fix round 2, rulings 5 and 6, the **first-opening rule**) for a namespace under `rule.from` whose openings in this unit disagree on the written `inline` keyword, in a target (`acme`, `legacy`) the first opening in this unit's order that lands there does not write `inline`. An opening lands by the basis: not owned, or its root not renamed, in `legacy`; else by its own block's disposition (`AllMovers`: `acme`; `AllStayers`: `legacy`; `Mixed`: both). An empty opening counts (spec row 35) | Opening header start (`opening_anchor`) | For `legacy`: the openings landing in `acme` before the first one landing in `legacy`; for `acme`: the plain openings landing in `acme` before the first inline one landing there (all, if none). Each pins its movers (an opening with none in the unit its root's, then kind 41's: the root's over every observer, fix round 4) |
 | `not_owned` (5) | `plan_wrap_member` (`08` §4.9): an opening of the chain is not in an owned file | Opening header start | Member subjects |
-| `inline_mismatch` (36) | Owned opening under `rule.from` whose `inline` flag disagrees with an opening at the same relative path under `rule.to` (`NsWrapMetaBasis`) and whose subtree has movers, or (WP-194 fix round 4) that has none in the unit and lands in `acme` by the basis (an empty opening in a renamed root, or one whose movers another observer parses); or (WP-194 fix round 3, ruling 2) the first-opening rule needs an opening whose `inline` reads `Unclear`: the owned reopening of pass 1 (first opening read-only), or, in the first-opening rule, an opening that is a culprit under some answer of the `Unclear` openings but not under every answer (an `Unclear` first declaration in the unit answers with the AST flag, its own keyword; every other `Unclear` opening is checked both ways; past 10 such openings, every opening landing in `acme` refuses, and once pinned none does). With no mover to pin over every observer, the refusal's note names the user action: write `inline` on the opening (or, against `rule.to`'s namespace, remove it or make the two agree) | Opening header start (`opening_anchor`) | Opening subtree movers; with none in the unit, the root's, then kind 41's (fix round 4) |
+| `inline_mismatch` (36) | Owned opening under `rule.from` whose `inline` flag disagrees with an opening at the same relative path under `rule.to` (`NsWrapMetaBasis`) and whose subtree has movers, or (WP-194 fix round 4) that has none in the unit and lands in `acme` by the basis (an empty opening in a renamed root, or one whose movers another observer parses); or (WP-194 fix round 3, ruling 2; fix round 5: `Unknown`, note `cause kiln/written-inline`) the first-opening rule needs an opening whose `inline` reads `Unclear`: the owned reopening of pass 1 (first opening read-only), or, in the first-opening rule, an opening that is a culprit under some answer of the `Unclear` openings but not under every answer (an `Unclear` first declaration in the unit answers with the AST flag, its own keyword; every other `Unclear` opening is checked both ways; past 10 such openings, every opening landing in `acme` refuses, and once pinned none does). With no mover to pin over every observer, the refusal's note names the user action: write `inline` on the opening (or, against `rule.to`'s namespace, remove it or make the two agree) | Opening header start (`opening_anchor`) | Opening subtree movers; with none in the unit, the root's, then kind 41's (fix round 4) |
 | `linkage_block` (37) | Braced linkage specification (`extern "C" { ... }`) holding both stayer and mover | `extern` token | Basis refusal pins (only movers in that linkage block) |
 
 **Invariant (WP-194 fix round 1, ruling 3; fix round 2, ruling 3; fix round
@@ -1531,9 +1556,10 @@ mover" is not "no pin cures"); a per-observer `pin none` would absorb every
 other observer's pins in the join (§8.3). The inline refusals (pass 1 and the
 first-opening rule) of an opening that holds no mover in the unit refuse when
 the opening lands in `acme` by the basis, pinning the root's movers in the
-unit, else over every observer (kind 41). Exempt: `nested_opening` (§9, an
-opening that cannot take the tail in some observer, which no pin short of
-keeping its root whole cures), and an inline refusal whose root the basis
+unit, else over every observer (kind 41). Fix round 5 (MF-E1): the pins are
+always the unit's movers (of the opening, else of its root) together with the
+root's movers over every observer (kind 41), so one round cures; and
+`nested_opening` pins the same way (§9). Exempt: an inline refusal whose root the basis
 lists no mover of in any observer (a root that declares no entity is
 `AllMovers`, so it is renamed whole): it pins nothing and its claim note names
 the user action ("write `inline` on this opening", or, for `inline_mismatch`

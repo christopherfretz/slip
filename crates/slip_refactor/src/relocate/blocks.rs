@@ -47,8 +47,8 @@ use super::opening::{
     OpeningWriter, header_copyable, macro_header_note, opening_writer, owned_macro_header,
 };
 use super::{
-    FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
-    unit_key,
+    FileCache, FriendTies, MultiRead, NsCache, friend_ties, is_synthetic_or_invalid,
+    namespace_scope_unit, unit_key,
 };
 
 /// Result of planning one translation unit under a migration basis.
@@ -490,6 +490,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
         None => NsWrapMetaBasis::default(),
     };
     let mut cond_maps: BTreeMap<FileId, super::wrap::FileCondMap> = BTreeMap::new();
+    let multi_read = MultiRead::of(unit);
 
     let mut openings_seen = 0u64;
     let mut renamed = 0u64;
@@ -581,12 +582,20 @@ pub fn plan_blocks<L: BasisPartLoader>(
             if !block_refusals.is_empty() {
                 let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
                     opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
+                // WP-194 fix round 5 (N-E3): the fold infers macro-written braces
+                // from body bounds a byte peek made (`members.rs`); where every
+                // token of the header and braces is a file token, no macro wrote
+                // them: the bytes are not the plain `{`/`}` (a digraph), so the
+                // refusal is `not_plain`, cause `kiln/opening-header-tokens`.
+                let file_written = opening_writer(sm, ast.decls.get(d).loc(), ext, &mut file_cache)
+                    == OpeningWriter::File;
                 for rf in block_refusals {
                     if rf.pins.is_empty() {
                         continue;
                     }
                     let reason = match rf.kind {
                         BlockRefusalKind::IncludeSplit => Reason::IncludeSplit,
+                        BlockRefusalKind::MacroBody if file_written => Reason::NotPlain,
                         BlockRefusalKind::MacroBody => Reason::MacroBody,
                         BlockRefusalKind::UnkeyedUnit => Reason::UnkeyedUnit,
                     };
@@ -605,6 +614,11 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         anc_macro.clone(),
                         files,
                     )?;
+                    if reason == Reason::NotPlain {
+                        builder.note_last_claim(super::wrap::opening_header_tokens_note(
+                            super::wrap::OPENING_HEADER_TOKENS_QUERY,
+                        ));
+                    }
                     // The detail of an owned macro's inexact header (ruling 4).
                     if reason == Reason::MacroBody
                         && opening_writer(sm, ast.decls.get(d).loc(), ext, &mut file_cache)
@@ -622,7 +636,11 @@ pub fn plan_blocks<L: BasisPartLoader>(
 
             // W2: for a multi-component `--to` tail, `inline namespace a::b` and
             // `namespace [[attr]] a::b` are ill-formed in C++; refuse with a named
-            // reason and `pin none`.
+            // reason. WP-194 fix round 5 (ruling 4, SF-E2, reversing WP-193 fix round
+            // 1 ruling 3): pinning the root's movers keeps the root whole, which
+            // cures it, so a refusal whose pins cure lists them: this unit's movers
+            // with the root's over every observer (kind 41). `pin none` only when
+            // the basis lists none.
             if new_tail.len() > 1
                 && opening_forbids_multi_component_tail(
                     ast,
@@ -635,13 +653,20 @@ pub fn plan_blocks<L: BasisPartLoader>(
             {
                 let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
                     opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
+                let mut pins: BTreeSet<Digest> = mover_keys.iter().copied().collect();
+                for k in super::wrap::basis_root_movers(basis, &file_path, open_offset)? {
+                    if pins.insert(k) {
+                        builder.ensure_subject(k, format!("{k}"));
+                    }
+                }
+                let pins: Vec<Digest> = pins.into_iter().collect();
                 builder.push_refuse(
                     anc_file,
                     anc_lo,
                     anc_hi,
                     Reason::NestedOpening,
-                    mover_keys,
-                    Vec::new(),
+                    pins.clone(),
+                    pins,
                     anc_tier,
                     anc_macro,
                     files,
@@ -656,6 +681,67 @@ pub fn plan_blocks<L: BasisPartLoader>(
         // files writes (`INL namespace legacy {` with a read-only `INL`) is `09` §9.3
         // row 2: refuse `macro_body` pinning the movers, or keep it when none (W4).
         let writer = opening_writer(sm, ast.decls.get(d).loc(), ext, &mut file_cache);
+
+        // WP-194 fix round 5 (ruling 2, i1h): an edit in a file this unit reads more
+        // than once is made from one inclusion's reading; Kiln does not record how
+        // the others read those bytes (one spelled `legacy` the namespace in one
+        // inclusion and a base class in another). Refuse `include_split` (cause
+        // `kiln/per-inclusion-reading`) pinning the root's movers over every
+        // observer, so the root stays whole and nothing in the file is edited.
+        let owned_def = if writer.is_owned_macro() {
+            owned_macro_body_token(sm, ext.name, old_ident, &mut file_cache)
+        } else {
+            None
+        };
+        let macro_movers: Vec<Digest> = owned_def
+            .and_then(|(df, dlo, dhi)| {
+                file_cache.path(df).and_then(|p| meta_basis.renaming_macro(p, dlo, dhi))
+            })
+            .map(|m| m.movers.clone())
+            .unwrap_or_default();
+        if (needs_rename || !macro_movers.is_empty())
+            && (multi_read.contains(open_file)
+                || owned_def.is_some_and(|(df, _, _)| multi_read.contains(df)))
+        {
+            let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
+                opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
+            let mut pins: BTreeSet<Digest> = mover_keys.iter().copied().collect();
+            pins.extend(super::wrap::basis_root_movers(basis, &file_path, open_offset)?);
+            pins.extend(macro_movers);
+            if pins.is_empty() {
+                builder.push_refuse_no_pin(
+                    anc_file,
+                    anc_lo,
+                    anc_hi,
+                    Reason::IncludeSplit,
+                    anc_tier,
+                    anc_macro,
+                    MultiRead::note(),
+                    files,
+                )?;
+            } else {
+                for &k in &pins {
+                    let disp = movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
+                    builder.ensure_subject(k, disp);
+                }
+                let pins: Vec<Digest> = pins.into_iter().collect();
+                builder.push_refuse(
+                    anc_file,
+                    anc_lo,
+                    anc_hi,
+                    Reason::IncludeSplit,
+                    pins.clone(),
+                    pins,
+                    anc_tier,
+                    anc_macro,
+                    files,
+                )?;
+                builder.note_last_claim(MultiRead::note());
+            }
+            refused += 1;
+            continue;
+        }
+
         // Only a `Mixed` root needs the header respelled (`AllMovers` renames the
         // name where it is written), and a macro-written name is classified below
         // at its own site (`macro_body` for a read-only `NSNAME`, `crossing` for an

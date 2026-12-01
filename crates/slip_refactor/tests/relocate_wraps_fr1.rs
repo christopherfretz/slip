@@ -850,7 +850,7 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening) b.h:3:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // The `inline` opening in a read-only file.
@@ -872,7 +872,7 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening) b.h:3:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // The `inline` opening in a dependency the migration owns none of (another
@@ -895,7 +895,7 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening)"],
+        first: &["refuse(inline_mismatch)"],
         pre_ill_formed: false,
     },
     // Nested two levels deep: `legacy::a::v1`.
@@ -917,7 +917,7 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::a::v1::s()", "a::s"), f("legacy::a::v1::m()", "a::m")],
-        first: &["refuse(inline_reopening)"],
+        first: &["refuse(inline_mismatch)"],
         pre_ill_formed: false,
     },
     // The `inline` opening moves and the plain one stays (the reversed shape).
@@ -939,7 +939,7 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening) a.h:2:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) a.h:2:20 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // The `inline` opening after the plain one: ill-formed C++ before Slip runs.
@@ -984,7 +984,7 @@ const F6_VARIANTS: &[Variant] = &[
         views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "v1::s"), f("legacy::v1::m()", "v1::m")],
-        first: &["refuse(inline_reopening)"],
+        first: &["refuse(inline_mismatch)"],
         pre_ill_formed: false,
     },
 ];

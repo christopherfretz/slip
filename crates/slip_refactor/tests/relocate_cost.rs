@@ -180,7 +180,13 @@ fn migrate_map_cost_on_lib_support() {
     let only = std::env::var("SLIP_COST_ONLY").unwrap_or_else(|_| "/llvm/lib/Support/".to_owned());
     let jobs: usize =
         std::env::var("SLIP_COST_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(6).clamp(1, 8);
-    let obs = observers(&corpus, &only);
+    // `SLIP_COST_EXCLUDE`: comma-separated substrings of unit paths to leave out
+    // (a unit Kiln cannot parse yet, such as `TypeSize.cpp`).
+    let excl = std::env::var("SLIP_COST_EXCLUDE").unwrap_or_default();
+    let obs: Vec<_> = observers(&corpus, &only)
+        .into_iter()
+        .filter(|(_, f)| excl.is_empty() || !excl.split(',').any(|x| f.contains(x)))
+        .collect();
     assert!(!obs.is_empty(), "no unit matches {only}");
     let llvm = corpus.join("llvm");
     let mut readonly =
@@ -268,22 +274,48 @@ fn migrate_map_cost_on_lib_support() {
                 inclusions: unit.inclusions(),
             };
             let d = slip_digest::digest(&input, &digest_options(&rules, &ro));
-            let facts = extract_facts_from_digest(unit, &d, &rule, &own, &sp)?;
+            // Extracted as round 1 does, so its time is measured; not reported.
+            let _facts = extract_facts_from_digest(unit, &d, &rule, &own, &sp)?;
             let sites = Sites::new(unit, &own);
             let files = |f: FileId| sites.file_ref(f);
             let plan =
                 plan_unit(unit, &rule, &own, Digest([7; 32]), &out.basis, &parts, &files, &sp)?;
-            Ok::<_, String>((facts.blobs.len(), plan.counters))
+            // Each refusal as (file, offset, reason, cause): the cause is a
+            // `cause kiln/...` note's query (WP-194 fix round 5), else `-`.
+            let refusals: Vec<(Vec<u8>, u64, &'static str, String)> = plan
+                .edits
+                .claims
+                .iter()
+                .filter(|c| c.reason != slip_model::edits::Reason::None)
+                .map(|c| {
+                    let cause = c
+                        .notes
+                        .iter()
+                        .find_map(|n| {
+                            let n = String::from_utf8_lossy(n);
+                            n.strip_prefix("cause ")
+                                .and_then(|t| t.split(':').next())
+                                .map(str::to_owned)
+                        })
+                        .unwrap_or_else(|| "-".to_owned());
+                    let path = plan.edits.files[c.file as usize].path.clone();
+                    (path, c.lo, c.reason.name(), cause)
+                })
+                .collect();
+            Ok::<_, String>((refusals, plan.counters))
         })
         .unwrap();
         res
     });
     let round1 = t2.elapsed();
     let mut counters: BTreeMap<String, u64> = BTreeMap::new();
+    let mut refusals: std::collections::BTreeSet<(Vec<u8>, u64, &'static str, String)> =
+        std::collections::BTreeSet::new();
     let mut failed = 0usize;
     for r in r1 {
         match r {
-            Some(Ok((_, cs))) => {
+            Some(Ok((rs, cs))) => {
+                refusals.extend(rs);
                 for c in cs {
                     *counters.entry(c.name.clone()).or_default() += c.value;
                 }
@@ -302,6 +334,17 @@ fn migrate_map_cost_on_lib_support() {
     );
     for (k, v) in counters.iter().filter(|(k, _)| k.starts_with("m4.")) {
         eprintln!("COUNTER|{k}|{v}");
+    }
+    // Refusals by reason and cause, each site counted once over every unit.
+    let mut by_cause: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    for (_, _, reason, cause) in &refusals {
+        *by_cause.entry((reason, cause.as_str())).or_default() += 1;
+    }
+    for ((reason, cause), n) in &by_cause {
+        eprintln!("REFUSALS|{reason}|{cause}|{n}");
+    }
+    for (path, lo, reason, cause) in refusals.iter().take(60) {
+        eprintln!("REFUSAL_ROW|{}:{lo}|{reason}|{cause}", String::from_utf8_lossy(path));
     }
 }
 

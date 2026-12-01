@@ -1499,13 +1499,17 @@ fn adv_inline_refusals_cross_observer_and_variants() {
         ],
         &[],
         "refused",
-        &["refuse(inline_reopening) a.cpp:2:1 pin legacy::v1::m()"],
+        &["refuse(inline_mismatch) a.cpp:2:1 pin legacy::v1::m()"],
         None,
     )
     .unwrap();
     assert!(r_v24.passed, "{}", r_v24.summary());
 
-    // V25: Reopening WITH `inline` keyword (`inline namespace v1 {`) -> PASSES cleanly!
+    // V25: Reopening WITH `inline` keyword (`inline namespace v1 {`). Valid C++,
+    // but since WP-194 fix round 5 (ruling 1) Slip cannot see the keyword: an
+    // extension of an inline namespace may omit it, and Kiln's records do not say
+    // which it did (WP-3850). Refused `inline_mismatch`, cause
+    // `kiln/written-inline` (an over-refusal until WP-3850), nothing written.
     let r_v25 = run_inline_case(
         "adv-v25-inline-reopening-with-keyword-ok",
         rule(),
@@ -1517,17 +1521,13 @@ fn adv_inline_refusals_cross_observer_and_variants() {
                 "#include \"dep/ro.h\"\nnamespace legacy {\ninline namespace v1 {\nint m() { return 1; }\n}\n}\n",
             ),
         ],
-        &[(
-            "a.cpp",
-            "#include \"dep/ro.h\"\nnamespace acme {\ninline namespace v1 {\nint m() { return 1; }\n}\n}\n",
-        )],
-        "verified",
         &[],
+        "refused",
+        &["refuse(inline_mismatch) a.cpp:3:1 pin legacy::v1::m()"],
         None,
     )
     .unwrap();
     assert!(r_v25.passed, "{}", r_v25.summary());
-    assert_post_compiles_cxx20("adv-v25-cxx20", &r_v25.actual_post);
 
     // V26: `AllStayers` non-inline reopening of an inline namespace -> NOT refused (stays untouched)!
     let r_v26 = run_inline_case(

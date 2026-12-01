@@ -30,6 +30,7 @@ use slip_kiln::kiln::ast::ids::{AnnId, AttrId, DeclId};
 use slip_kiln::kiln::lex::{Interner, LexOptions, Lexer, Punct, Std, Symbol, TokKind};
 use slip_kiln::kiln::pp::{CondIx, CondKind, CondOutcome, DefSource, IncContext, StackKind};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
+use slip_kiln::openings::{WRITTEN_INLINE_QUERY, WrittenInline, written_inline};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{
@@ -50,12 +51,12 @@ use super::blocks::{
     owned_macro_body_token, rule_new_tail,
 };
 use super::opening::{
-    HeaderTok, OpeningWriter, WroteInline, header_bytes_plain, header_has_directive,
-    name_copy_range, opening_writer, opening_writes_inline, owned_macro_header,
+    HeaderTok, OpeningWriter, header_bytes_plain, header_has_directive, name_copy_range,
+    opening_writer, owned_macro_header,
 };
 use super::{
-    FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
-    unit_key,
+    FileCache, FriendTies, MultiRead, NsCache, friend_ties, is_synthetic_or_invalid,
+    namespace_scope_unit, unit_key,
 };
 
 /// M4 insertion rank for a wrap's closing half (after the stayer run, closing
@@ -213,6 +214,9 @@ pub enum WrapPlan {
         reason: Reason,
         tiers: u64,
         macro_site: Option<MacroSite>,
+        /// The Kiln query whose record would settle what Slip cannot know here
+        /// (written to the claim as a `cause kiln/...` note).
+        cause: Option<&'static str>,
     },
 }
 
@@ -941,6 +945,7 @@ pub fn plan_wrap(
             reason: Reason::FileRecoded,
             tiers: tiers::T0,
             macro_site: None,
+            cause: None,
         });
     }
     let text = sm.text(file);
@@ -960,13 +965,30 @@ pub fn plan_wrap(
         if source.is_none() {
             let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
                 opening_anchor(unit, ext.full.lo, op.file, op.open_offset, Some(op.close_offset));
+            // WP-194 fix round 5 (N-E3): a header no macro writes (no expansion in
+            // it, braces and start file tokens) is no `macro_body`: its bytes are
+            // not the plain `[inline] namespace name {` a copy needs (a digraph
+            // `<%`, a spliced or UCN-spelled name), and only Kiln's tokens of the
+            // header would say how to write it again: `not_plain`, cause
+            // `kiln/opening-header-tokens`.
+            let no_macro = op.writer == OpeningWriter::File
+                && !ext.full.lo.is_macro()
+                && !ext.body.lo.is_macro()
+                && !ext.body.hi.is_macro()
+                && cond_map.header_expansions(unit, op).is_some_and(|(_, e)| e.is_empty());
+            let (reason, cause) = if no_macro {
+                (Reason::NotPlain, Some(OPENING_HEADER_TOKENS_QUERY))
+            } else {
+                (Reason::MacroBody, None)
+            };
             return Ok(WrapPlan::Refuse {
                 file: anc_file,
                 lo: anc_lo,
                 hi: anc_hi,
-                reason: Reason::MacroBody,
+                reason,
                 tiers: anc_tier,
                 macro_site: anc_macro,
+                cause,
             });
         }
         if matches!(source, Some(HeaderSource::Copy))
@@ -980,6 +1002,7 @@ pub fn plan_wrap(
                 reason: Reason::Directive,
                 tiers: tiers::T0,
                 macro_site: None,
+                cause: None,
             });
         }
     }
@@ -997,6 +1020,7 @@ pub fn plan_wrap(
             reason: Reason::Crossing,
             tiers: tiers::T0,
             macro_site: None,
+            cause: None,
         });
     }
 
@@ -1009,6 +1033,7 @@ pub fn plan_wrap(
             reason: Reason::Crossing,
             tiers: tiers::T0,
             macro_site: None,
+            cause: None,
         });
     };
 
@@ -1024,6 +1049,7 @@ pub fn plan_wrap(
                 reason: Reason::Directive,
                 tiers: tiers::T0,
                 macro_site: None,
+                cause: None,
             });
         };
         next_line
@@ -1083,6 +1109,7 @@ pub fn plan_wrap(
             reason: Reason::ConditionalSplit,
             tiers: tiers::T0,
             macro_site: None,
+            cause: None,
         });
     }
 
@@ -1103,6 +1130,7 @@ pub fn plan_wrap(
                     reason: Reason::Directive,
                     tiers: tiers::T0,
                     macro_site: None,
+                    cause: None,
                 });
             }
         }
@@ -1237,6 +1265,7 @@ pub fn plan_wrap_member(
             reason: Reason::LinkageBlock,
             tiers: tiers::T0,
             macro_site: None,
+            cause: None,
         });
     }
 
@@ -1269,6 +1298,7 @@ pub fn plan_wrap_member(
                 reason: Reason::NotOwned,
                 tiers: tiers::T0,
                 macro_site: None,
+                cause: None,
             });
         }
         let is_root = chain.is_empty();
@@ -1301,6 +1331,7 @@ pub fn plan_wrap_member(
             reason,
             tiers: rtier,
             macro_site: rmacro,
+            cause: None,
         });
     };
     if mf != root_file {
@@ -1344,6 +1375,8 @@ enum Staged {
         pins: Vec<(Digest, String)>,
         tier: u64,
         macro_site: Option<MacroSite>,
+        /// A `kiln/...` cause written as the claim's note.
+        cause: Option<&'static str>,
     },
     /// A planned wrap and the displays of the stayers it serves.
     Wrap { leading: Option<WrapHalf>, trailing: Option<WrapHalf>, subjects: Vec<(Digest, String)> },
@@ -1427,6 +1460,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
     let mut inline_checked_anchors: BTreeSet<(FileId, u64, Reason)> = BTreeSet::new();
     // Every opening under `rule.from`, by namespace (`ast.first`), for 1c.
     let mut openings_of: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
+    let multi_read = MultiRead::of(unit);
 
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
@@ -1461,17 +1495,23 @@ pub fn plan_wraps<L: BasisPartLoader>(
             let dest_has_inline = meta.is_some_and(|m| m.dest_has_inline);
             let dest_has_non_inline = meta.is_some_and(|m| m.dest_has_non_inline);
 
-            // WP-194 fix round 3 (ruling 2): an opening whose written `inline` Kiln's
-            // records do not give refuses `inline_mismatch` where the rule needs it.
+            // WP-194 fix round 5 (ruling 1): an opening's written `inline` is Kiln's
+            // records' ([`written_inline`]); where they do not say (an extension of an
+            // inline namespace), the opening refuses `inline_mismatch` where the rule
+            // needs the answer, its cause the Kiln query (`kiln/written-inline`).
             let wrote = if from_is_inline && from_first_readonly {
-                opening_writes_inline(unit, d)
+                written_inline(ast, d)
             } else {
-                WroteInline::Yes
+                WrittenInline::Inline
+            };
+            let unknown_cause = match wrote {
+                WrittenInline::Unknown(q) => Some(q),
+                _ => None,
             };
             let is_mismatch = (from_is_inline && dest_has_non_inline)
                 || (!from_is_inline && dest_has_inline)
-                || wrote == WroteInline::Unclear;
-            let is_reopening = wrote == WroteInline::No;
+                || unknown_cause.is_some();
+            let is_reopening = wrote == WrittenInline::Plain;
 
             if is_mismatch || is_reopening {
                 // WP-194 fix round 4 (MF-D1, "every refusal cures"): an opening with
@@ -1546,6 +1586,11 @@ pub fn plan_wraps<L: BasisPartLoader>(
                                 files,
                             )?;
                         }
+                        if reason == Reason::InlineMismatch
+                            && let Some(q) = unknown_cause
+                        {
+                            builder.note_last_claim(unknown_inline_note(q));
+                        }
                         refused += 1;
                     }
                 }
@@ -1566,16 +1611,22 @@ pub fn plan_wraps<L: BasisPartLoader>(
         let path_here = ns_cache.path_with_anon(ast, d);
         let is_root = path_here == rule.from;
         let writer = opening_writer(sm, ast.decls.get(d).loc(), ext, &mut file_cache);
-        let owned_macro_def = if is_root && writer.is_owned_macro() {
+        let owned_def_at = if is_root && writer.is_owned_macro() {
             owned_macro_body_token(sm, ext.name, old_ident, &mut file_cache)
-                .and_then(|(df, dlo, dhi)| file_cache.path(df).map(|p| (p.to_vec(), dlo, dhi)))
         } else {
             None
         };
+        let owned_macro_def = owned_def_at
+            .and_then(|(df, dlo, dhi)| file_cache.path(df).map(|p| (p.to_vec(), dlo, dhi)));
         // A root some token of which a macro outside the owned files writes is not
         // renamed: `plan_blocks` refuses it `macro_body` (WP-194 fix round 1, ruling 1).
+        // Nor is one in a file this unit reads more than once, or written by a macro
+        // defined in one: `plan_blocks` refuses it `include_split` (fix round 5,
+        // ruling 2).
         let root_can_rename = if !is_root
             || writer == OpeningWriter::OtherMacro
+            || multi_read.contains(open_file)
+            || owned_def_at.is_some_and(|(df, _, _)| multi_read.contains(df))
             || (new_tail.len() > 1
                 && opening_forbids_multi_component_tail(ast, sm, d, ext.body, open_file, s_open))
         {
@@ -1637,15 +1688,13 @@ pub fn plan_wraps<L: BasisPartLoader>(
     // that lands there must write `inline`. Each unit checks its own order, so the
     // rule holds in every observer's order.
     for openings in openings_of.values() {
-        // WP-194 fix round 3 (ruling 2): each opening's written `inline` is WP-193
-        // fix round 7's reading ([`opening_writes_inline`]). Where it is
-        // [`WroteInline::Unclear`] on the entity's first declaration in this unit,
-        // the AST flag is that declaration's own keyword (the record WP-193's
-        // reading checks a first declaration against); on any other opening it is
-        // unknown. The rule is then checked under every answer the unknown
-        // openings could have: an opening that is a culprit under some answer is
-        // refused, `inline_reopening` when it is one under every answer and
-        // `inline_mismatch` otherwise (its `inline` decides). Past
+        // WP-194 fix round 5 (ruling 1): each opening's written `inline` is Kiln's
+        // records' ([`written_inline`]): the entity's first declaration writes it,
+        // and an extension is unknown until Kiln records it (WP-3850). The rule is
+        // checked under every answer the unknown openings could have: an opening
+        // that is a culprit under some answer is refused, `inline_reopening` when
+        // it is one under every answer and `inline_mismatch` otherwise (its
+        // `inline` decides; cause `kiln/written-inline`). Past
         // [`MAX_UNKNOWN_INLINE`] unknown openings, every opening landing in `acme`
         // is refused `inline_mismatch` (once pinned, none does).
         let entity_inline = openings
@@ -1658,11 +1707,10 @@ pub fn plan_wraps<L: BasisPartLoader>(
         let mut base: Vec<bool> = Vec::with_capacity(openings.len());
         let mut unknown: Vec<usize> = Vec::new();
         for (i, &d) in openings.iter().enumerate() {
-            base.push(match opening_writes_inline(unit, d) {
-                WroteInline::Yes => true,
-                WroteInline::No => false,
-                WroteInline::Unclear if ast.first(d) == d => entity_inline,
-                WroteInline::Unclear => {
+            base.push(match written_inline(ast, d) {
+                WrittenInline::Inline => true,
+                WrittenInline::Plain => false,
+                WrittenInline::Unknown(_) => {
                     unknown.push(i);
                     false
                 }
@@ -1689,10 +1737,12 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 continue;
             }
             // The opening's movers; an empty opening's are its root's (`lands.acme`
-            // means its root is renamed, so the root has a mover): in this unit,
-            // else over every observer (kind 41). WP-194 fix round 4 (MF-D1, "every
-            // refusal cures"): "this unit parsed no mover" is not "no pin cures",
-            // so the root's movers come from the basis, never from this parse alone.
+            // means its root is renamed, so the root has a mover). WP-194 fix round 4
+            // (MF-D1, "every refusal cures"): "this unit parsed no mover" is not "no
+            // pin cures", so the root's movers come from the basis. Fix round 5
+            // (MF-E1): the cure is global, so the pins are always this unit's movers
+            // with the root's movers over every observer (kind 41), never one
+            // observer's alone.
             let mut movers = collect_block_movers(ast, sm, d, keys, &mut file_cache, &ties, basis)?;
             if movers.is_empty() {
                 movers = moverless_opening_pins(
@@ -1704,6 +1754,10 @@ pub fn plan_wraps<L: BasisPartLoader>(
                     &ties,
                     basis,
                 )?;
+            } else if let Some((path, off)) = lands[i].root_at.as_ref() {
+                for k in basis_root_movers(basis, path, *off)? {
+                    movers.entry(k).or_insert_with(|| format!("{k}"));
+                }
             }
             if movers.is_empty() {
                 // The basis lists no mover of the root over every observer, so no
@@ -1739,6 +1793,9 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 anc_macro,
                 files,
             )?;
+            if reason == Reason::InlineMismatch {
+                builder.note_last_claim(unknown_inline_note(WRITTEN_INLINE_QUERY));
+            }
             refused += 1;
         }
     }
@@ -1880,6 +1937,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                     pins: rf.pins.iter().map(|&k| (k, format!("{k}"))).collect(),
                     tier: r_tier,
                     macro_site: r_macro,
+                    cause: None,
                 });
             }
 
@@ -1989,6 +2047,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                             pins,
                             tier: rtier,
                             macro_site: rmacro,
+                            cause: None,
                         });
                     }
                 }
@@ -2049,7 +2108,15 @@ pub fn plan_wraps<L: BasisPartLoader>(
                     WrapPlan::Wrap { leading, trailing, .. } => {
                         stage.ops.push(Staged::Wrap { leading, trailing, subjects });
                     }
-                    WrapPlan::Refuse { file: rf, lo, hi, reason, tiers: rtier, macro_site } => {
+                    WrapPlan::Refuse {
+                        file: rf,
+                        lo,
+                        hi,
+                        reason,
+                        tiers: rtier,
+                        macro_site,
+                        cause,
+                    } => {
                         let pins = if let Some(p) = &block_pins {
                             p.clone()
                         } else {
@@ -2078,6 +2145,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                             pins,
                             tier: rtier,
                             macro_site,
+                            cause,
                         });
                     }
                 }
@@ -2090,7 +2158,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
             runs_planned += stage.runs;
             for op in stage.ops {
                 match op {
-                    Staged::Refuse { file: rf, lo, hi, reason, pins, tier, macro_site } => {
+                    Staged::Refuse { file: rf, lo, hi, reason, pins, tier, macro_site, cause } => {
                         let keys_of: Vec<Digest> = pins.iter().map(|(k, _)| *k).collect();
                         for (k, disp) in pins {
                             builder.ensure_subject(k, disp);
@@ -2106,6 +2174,9 @@ pub fn plan_wraps<L: BasisPartLoader>(
                             macro_site,
                             files,
                         )?;
+                        if let Some(q) = cause {
+                            builder.note_last_claim(opening_header_tokens_note(q));
+                        }
                         refused += 1;
                     }
                     Staged::Wrap { leading, trailing, subjects } => {
@@ -2152,7 +2223,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
 
 /// The movers of the renamed root opening at `open_offset` of `file`, over every
 /// observer (per-file basis extension kind 41); empty when the basis lists none.
-fn basis_root_movers<L: BasisPartLoader>(
+pub(super) fn basis_root_movers<L: BasisPartLoader>(
     basis: &mut BasisLookup<'_, L>,
     file: &[u8],
     open_offset: u64,
@@ -2306,9 +2377,10 @@ fn inline_culprits(
 
 /// The pins of an inline refusal (pass 1 or the first-opening rule) of an opening
 /// that holds no mover in this unit and lands in `acme` (`land`): its root's
-/// movers in this unit, else over every observer (per-file extension kind 41;
-/// WP-194 fix round 4, MF-D1). Empty only when the basis lists no mover of the
-/// root in any observer (a root that declares no entity is renamed whole).
+/// movers in this unit together with those over every observer (per-file
+/// extension kind 41; WP-194 fix round 4, MF-D1; fix round 5, MF-E1: the cure is
+/// global, so never this unit's alone). Empty only when the basis lists no mover
+/// of the root in any observer (a root that declares no entity is renamed whole).
 #[allow(clippy::too_many_arguments)]
 fn moverless_opening_pins<L: BasisPartLoader>(
     ast: &Ast,
@@ -2321,14 +2393,39 @@ fn moverless_opening_pins<L: BasisPartLoader>(
 ) -> Result<BTreeMap<Digest, String>, String> {
     let Some(root) = land.root else { return Ok(BTreeMap::new()) };
     let mut movers = collect_block_movers(ast, sm, root, keys, file_cache, ties, basis)?;
-    if movers.is_empty()
-        && let Some((path, off)) = land.root_at.as_ref()
-    {
+    if let Some((path, off)) = land.root_at.as_ref() {
         for k in basis_root_movers(basis, path, *off)? {
-            movers.insert(k, format!("{k}"));
+            movers.entry(k).or_insert_with(|| format!("{k}"));
         }
     }
     Ok(movers)
+}
+
+/// The Kiln query that would let a wrap write again a namespace header that is
+/// not plain bytes and no macro writes (a digraph brace, a spliced name): the
+/// header's tokens with their extents (WP-194 fix round 5, N-E3).
+pub(super) const OPENING_HEADER_TOKENS_QUERY: &str = "kiln/opening-header-tokens";
+
+/// The note of a wrap refusal whose header is not plain bytes and no macro
+/// writes ([`OPENING_HEADER_TOKENS_QUERY`]).
+pub(super) fn opening_header_tokens_note(query: &str) -> Vec<u8> {
+    format!(
+        "cause {query}: this namespace header is written with no macro but is not the plain \
+         bytes `[inline] namespace name {{` (a digraph or a spliced name); Kiln does not record \
+         the header's tokens, so a wrap cannot write it again"
+    )
+    .into_bytes()
+}
+
+/// The note of an inline refusal whose answer needs an opening's written `inline`,
+/// which Kiln's records do not give (`query`, `kiln/written-inline`; WP-194 fix
+/// round 5, ruling 1).
+fn unknown_inline_note(query: &str) -> Vec<u8> {
+    format!(
+        "cause {query}: whether an extension of an inline namespace writes `inline` is not \
+         in Kiln's records (Kiln WP-3850); the rule needs it here"
+    )
+    .into_bytes()
 }
 
 /// The note of an `inline_mismatch` refusal with nothing to pin whose cause is

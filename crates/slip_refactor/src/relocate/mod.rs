@@ -265,6 +265,61 @@ pub(super) fn is_pp_complete(unit: &Unit<'_>) -> bool {
     true
 }
 
+/// The cause of an `include_split` refusal of an edit in a file this unit reads
+/// more than once (WP-194 fix round 5, ruling 2, i1h): Kiln does not record how
+/// each inclusion reads a byte range, so an edit made from one inclusion's reading
+/// cannot be shown to mean the same in the others.
+pub(super) const PER_INCLUSION_READING: &str = "kiln/per-inclusion-reading";
+
+/// The files this unit reads more than once, from Kiln's inclusion record (WP-194
+/// fix round 5, ruling 2): the main file and every inclusion that entered a file
+/// or imported it as a header unit, counted per file. A file entered once and then
+/// skipped (`#pragma once`, an include guard) is read once. Without a complete
+/// record every file counts (fail closed).
+pub(super) struct MultiRead {
+    /// `None`: no record, or a record that may have lost rows.
+    files: Option<BTreeSet<FileId>>,
+}
+
+impl MultiRead {
+    pub(super) fn of(unit: &Unit<'_>) -> Self {
+        let Some(incs) = unit.inclusions() else { return MultiRead { files: None } };
+        if incs.incomplete {
+            return MultiRead { files: None };
+        }
+        let mut seen: HashMap<FileId, u32> = HashMap::new();
+        for f in incs.main_file.into_iter().chain(incs.rows.iter().filter_map(|r| {
+            matches!(
+                r.outcome,
+                slip_kiln::inclusions::InclusionOutcome::Entered { .. }
+                    | slip_kiln::inclusions::InclusionOutcome::Imported
+            )
+            .then_some(r.file)
+            .flatten()
+        })) {
+            *seen.entry(f).or_default() += 1;
+        }
+        MultiRead {
+            files: Some(seen.into_iter().filter(|&(_, n)| n > 1).map(|(f, _)| f).collect()),
+        }
+    }
+
+    /// Whether this unit reads `file` more than once (or cannot tell).
+    pub(super) fn contains(&self, file: FileId) -> bool {
+        self.files.as_ref().is_none_or(|s| s.contains(&file))
+    }
+
+    /// The note of a refusal for an edit in such a file.
+    pub(super) fn note() -> Vec<u8> {
+        format!(
+            "cause {PER_INCLUSION_READING}: this file is read more than once in this \
+             translation unit, and Kiln does not record how each inclusion reads the \
+             edited bytes"
+        )
+        .into_bytes()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Per-TU caches (MF2: O(1) namespace-path & file-ownership lookups)
 

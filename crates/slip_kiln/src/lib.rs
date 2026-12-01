@@ -47,6 +47,7 @@ mod check;
 pub mod inclusions;
 mod lookups;
 mod main_file;
+pub mod openings;
 mod parse;
 pub mod ranges;
 

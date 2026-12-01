@@ -137,7 +137,18 @@ pub fn converged(res: &CaseResult) -> bool {
 }
 
 pub fn run_once(name: &str, policy: &str, files: Files, views: Option<Views>) -> CaseResult {
-    run_inline_case(name, rule(), policy, files, &[], "verified", &[], views)
+    run_once_with(&rule(), name, policy, files, views)
+}
+
+/// [`run_once`] under the rule `r`.
+pub fn run_once_with(
+    r: &MigrateRule,
+    name: &str,
+    policy: &str,
+    files: Files,
+    views: Option<Views>,
+) -> CaseResult {
+    run_inline_case(name, r.clone(), policy, files, &[], "verified", &[], views)
         .unwrap_or_else(|e| panic!("{name}: driver error {e}"))
 }
 
@@ -155,10 +166,22 @@ pub fn cure_loop(
     files: Files,
     views: Option<Views>,
 ) -> (Vec<CaseResult>, String) {
+    cure_loop_with(&rule(), name, policy, files, views)
+}
+
+/// [`cure_loop`] under the rule `r`.
+pub fn cure_loop_with(
+    r: &MigrateRule,
+    name: &str,
+    policy: &str,
+    files: Files,
+    views: Option<Views>,
+) -> (Vec<CaseResult>, String) {
+    let rule = r;
     let mut policy = policy.to_owned();
     let mut rounds: Vec<CaseResult> = Vec::new();
     for round in 0..MAX_ROUNDS {
-        let r = run_once(&format!("{name}-r{round}"), &policy, files, views);
+        let r = run_once_with(rule, &format!("{name}-r{round}"), &policy, files, views);
         assert!(r.fold_error.is_none(), "{name}: fold error {:?}", r.fold_error);
         for refusal in &r.rendered_refusals {
             assert!(
@@ -204,10 +227,17 @@ pub fn run(name: &str, policy: &str, files: Files, views: Option<Views>) -> Case
 /// Runs `v` through its cure loop ([`cure_loop`]), checking that the last round
 /// is accepted, then compiles the pre-image and the final post-image in every view.
 /// Returns every round.
-#[allow(clippy::too_many_lines)]
 pub fn run_variant(v: &Variant) -> Vec<CaseResult> {
+    run_variant_with(v, &rule(), "acme")
+}
+
+/// [`run_variant`] under the rule `r`, whose `--to` is `to` (the namespace the
+/// check TU names a mover under).
+#[allow(clippy::too_many_lines)]
+pub fn run_variant_with(v: &Variant, r: &MigrateRule, to: &str) -> Vec<CaseResult> {
+    let rule = r;
     if v.pre_ill_formed {
-        let r = run_once(&format!("fr1-{}-r0", v.name), v.policy, v.files, v.views);
+        let r = run_once_with(rule, &format!("fr1-{}-r0", v.name), v.policy, v.files, v.views);
         // Slip refuses to run on an observer with errors; nothing is written.
         assert!(r.fold_error.as_deref().is_some_and(|e| e.contains("has errors")), "{}", v.name);
         let pre: BTreeMap<String, Vec<u8>> =
@@ -221,7 +251,8 @@ pub fn run_variant(v: &Variant) -> Vec<CaseResult> {
         );
         return vec![r];
     }
-    let (rounds, policy) = cure_loop(&format!("fr1-{}", v.name), v.policy, v.files, v.views);
+    let (rounds, policy) =
+        cure_loop_with(rule, &format!("fr1-{}", v.name), v.policy, v.files, v.views);
     for want in v.first {
         assert!(
             rounds[0].rendered_refusals.iter().any(|r| r.starts_with(want)),
@@ -263,7 +294,7 @@ pub fn run_variant(v: &Variant) -> Vec<CaseResult> {
         }
         None => vec![&[][..]],
     };
-    let moved_ns = if last.actual_post == pre { "legacy" } else { "acme" };
+    let moved_ns = if last.actual_post == pre { "legacy" } else { to };
     let summary: Vec<String> = rounds
         .iter()
         .map(|r| {

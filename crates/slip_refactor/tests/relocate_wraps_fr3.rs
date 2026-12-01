@@ -367,12 +367,11 @@ fn class_d_header_identifiers_redefined_refuse() {
 }
 
 // ---------------------------------------------------------------------------
-// Class A (ruling 2, WA-C2): an opening wrote `inline` only where WP-193 fix
-// round 7's whitelist reads it (`opening_inline`: the four [namespace.def] forms,
-// the words its own names, agreeing with the AST on a first declaration); anything
-// else is unclear. An unclear first declaration is the AST flag (its own keyword);
-// another unclear opening is checked both ways, and refused `inline_mismatch`
-// where its `inline` decides.
+// Class A (ruling 2, WA-C2): an opening wrote `inline` only where Kiln's records
+// say so. Fix round 5 (ruling 1): `slip_kiln::openings::written_inline` (the byte
+// whitelist `opening_inline` is gone): a first declaration is the AST flag (its own
+// keyword); an extension of an inline namespace is unknown (`kiln/written-inline`),
+// is checked both ways, and is refused `inline_mismatch` where its `inline` decides.
 
 const A_VARIANTS: &[Variant] = &[
     // f1 (WA-C2): a `#define FI inline` line right before a plain opening.
@@ -394,7 +393,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening) b.h:5:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:5:1 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // f1b (own): the same through a skipped group holding `inline`.
@@ -416,7 +415,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening) b.h:7:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:7:1 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // f1c (WA-C2): pass 1, the first opening read-only and inline.
@@ -438,7 +437,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening) b.h:5:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:5:1 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // f7 (WA-C2, C4): the first opening writes `inline` through a macro in the
@@ -463,7 +462,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening) a.h:3:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) a.h:3:1 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // f6 (own): `namespace legacy::inline v1` first and staying, a plain
@@ -486,7 +485,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening) b.h:3:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:1 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // f8 (own): a reopening whose `namespace` a macro writes: not a whitelisted
@@ -531,7 +530,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening) b.h:3:33 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:33 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // f10 (own, over-refusal): a reopening that writes `inline` through a macro is
@@ -577,7 +576,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening) b.h:3:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:1 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // f12 (own): a reopening that is not a whitelisted form (an attribute) lands
@@ -752,7 +751,7 @@ const C_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening) b.h:7:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:7:1 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // h3 (MF-C1): a root mover, a plain reopening holding a stayer, a hidden group.
@@ -771,7 +770,7 @@ const C_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::t()", "t"), f("legacy::x()", "x")],
-        first: &["refuse(inline_reopening) b.h:8:1 pin legacy::x()"],
+        first: &["refuse(inline_mismatch) b.h:8:1 pin legacy::x()"],
         pre_ill_formed: false,
     },
     // h4 (MF-C1 control): a plain namespace, a hidden group, nothing moves: no

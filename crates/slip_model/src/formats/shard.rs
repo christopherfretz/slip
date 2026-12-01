@@ -910,6 +910,9 @@ const SECTION_NAMES: [SectionName; 28] = [
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
 ];
 
+// One push per optional section, in id order; the merge of main's
+// `read_only_cuts` (WP-215) with WP-194's sections passed the limit.
+#[allow(clippy::too_many_lines)]
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     let mut sections = vec![
         (

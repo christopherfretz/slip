@@ -403,8 +403,8 @@ const F6_VARIANTS: &[Variant] = &[
             f("legacy::other()", "other"),
         ],
         first: &[
-            "refuse(inline_reopening) b.h:3:20 pin legacy::v1::m()",
-            "refuse(inline_reopening) c.h:3:20 pin legacy::v1::m3()",
+            "refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()",
+            "refuse(inline_mismatch) c.h:3:20 pin legacy::v1::m3()",
         ],
         pre_ill_formed: false,
     },
@@ -457,7 +457,7 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening) b.h:3:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // q3g2: the empty inline opening alone in its block; everything moves.
@@ -480,6 +480,9 @@ const F6_VARIANTS: &[Variant] = &[
         pre_ill_formed: false,
     },
     // q3e: every opening writes `inline`: the namespace splits with no refusal.
+    // Fix round 5 (ruling 1): `b.h`'s is an extension's `inline`, which Kiln's
+    // records do not give (WP-3850): refused `inline_mismatch` (cause
+    // `kiln/written-inline`), cured in one round.
     Variant {
         class: "C",
         name: "q3e-all-inline-split",
@@ -498,11 +501,15 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &[],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
     // q3f: the empty inline opening is first in each TU; the inline opening of the
-    // stayer is read in one TU only.
+    // stayer is read in one TU only. Fix round 5 (ruling 1): `b.h`'s empty
+    // `inline namespace v1 {}` is an extension (`a.cpp` reads `a.h`'s first), so
+    // whether it writes `inline` is unknown (`kiln/written-inline`, WP-3850); its
+    // root declares nothing, so no pin cures it (`pin none`): refused, not run in
+    // the cure loop (see `class_c_first_opening_rule_cures`).
     Variant {
         class: "C",
         name: "q3f-inline-opening-in-one-tu",
@@ -522,7 +529,10 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["a.h", "b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &[],
+        first: &[
+            "refuse(inline_mismatch) b.h:2:20 pin none",
+            "refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()",
+        ],
         pre_ill_formed: false,
     },
     // q3h: the inline opening moves and a plain opening stays: `legacy::v1` would
@@ -546,7 +556,7 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_reopening)"],
+        first: &["refuse(inline_mismatch)"],
         pre_ill_formed: false,
     },
 ];
@@ -554,6 +564,23 @@ const F6_VARIANTS: &[Variant] = &[
 #[test]
 fn class_c_first_opening_rule_cures() {
     for v in F6_VARIANTS {
+        if v.first.iter().any(|f| f.ends_with("pin none")) {
+            // No pin cures it until Kiln WP-3850 (q3f): one run, refused with
+            // the cause, nothing written.
+            let r = run_once(v.name, v.policy, v.files, v.views);
+            let got: Vec<&str> = r.rendered_refusals.iter().map(String::as_str).collect();
+            assert_eq!(got, v.first, "{}", v.name);
+            assert!(
+                r.claim_notes.iter().any(|n| n.contains("cause kiln/written-inline")),
+                "{}: {:?}",
+                v.name,
+                r.claim_notes
+            );
+            for &(k, text) in v.files {
+                assert_eq!(r.actual_post[k], text.as_bytes(), "{}: {k}", v.name);
+            }
+            continue;
+        }
         let rounds = run_variant(v);
         if v.first.is_empty() {
             assert!(
@@ -564,12 +591,15 @@ fn class_c_first_opening_rule_cures() {
             );
         }
         // Something moves in the final round (MF-B1: a cure keeps the movers it can),
-        // except in q3g and q3h, whose only mover is the pinned one.
+        // except in q3g and q3h, whose only mover is the pinned one, and q3e since
+        // fix round 5 (ruling 1: its only mover is pinned until Kiln WP-3850).
         let last = rounds.last().unwrap();
         let moved = v.files.iter().any(|&(k, text)| last.actual_post[k] != text.as_bytes());
         assert_eq!(
             moved,
-            !(v.name.starts_with("q3g-") || v.name.starts_with("q3h-")),
+            !(v.name.starts_with("q3g-")
+                || v.name.starts_with("q3h-")
+                || v.name.starts_with("q3e-")),
             "{}",
             v.name
         );
@@ -828,7 +858,7 @@ const SF_B1_VARIANTS: &[Variant] = &[
         views: None,
         include: &["a.h"],
         checks: &[f("legacy::v1::m()", "m"), f("legacy::v1::d()", "d")],
-        first: &["refuse(inline_reopening) a.h:3:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) a.h:3:20 pin legacy::v1::m()"],
         pre_ill_formed: false,
     },
 ];

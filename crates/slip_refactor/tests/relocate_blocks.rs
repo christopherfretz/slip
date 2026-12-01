@@ -1057,7 +1057,9 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
     let multi_rule = MigrateRule::parse("legacy", "acme::v2").unwrap();
 
     // W2 (`p04b`): `inline namespace legacy` and `namespace [[deprecated]] legacy` with
-    // `--to acme::v2` MUST both be refused with `nested_opening` and `pin none`!
+    // `--to acme::v2` MUST both be refused with `nested_opening`. WP-194 fix round 5
+    // (ruling 4, SF-E2; reverses WP-193 FR1 ruling 3): the refusal pins its movers, so
+    // the next round keeps the opening and converges (`pin none` never cured).
     let a_p04b = concat!(
         "inline namespace legacy {\n",
         "inline int f() { return 1; }\n",
@@ -1073,14 +1075,17 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[("a.cpp", a_p04b)],
         &[],
         "refused",
-        &["refuse(nested_opening) a.cpp:1:1 pin none", "refuse(nested_opening) a.cpp:4:1 pin none"],
+        &[
+            "refuse(nested_opening) a.cpp:1:1 pin legacy::f()",
+            "refuse(nested_opening) a.cpp:4:1 pin legacy::g()",
+        ],
         None,
     )
     .unwrap();
     assert!(r_p04b.passed, "{}", r_p04b.summary());
     let set = r_p04b.edit_set.as_ref().unwrap();
     assert_eq!(set.pins.len(), 2);
-    assert!(set.pins.iter().all(|p| p.pins.is_empty()), "W2 must emit pin none (empty pin set)");
+    assert!(set.pins.iter().all(|p| p.pins.len() == 1), "W2 pins its movers (fix round 5)");
 
     // Variant B1: valid multi-component `--to acme::v2` openings — plain, nested form,
     // nested `::inline detail`, and `#pragma GCC visibility` (not a written header attribute) —
@@ -1139,7 +1144,10 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[("a.cpp", a_b2)],
         &[],
         "refused",
-        &["refuse(nested_opening) a.cpp:1:1 pin none", "refuse(nested_opening) a.cpp:4:1 pin none"],
+        &[
+            "refuse(nested_opening) a.cpp:1:1 pin legacy::f()",
+            "refuse(nested_opening) a.cpp:4:1 pin legacy::g()",
+        ],
         None,
     )
     .unwrap();
@@ -1159,7 +1167,10 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[("a.cpp", a_b3)],
         &[],
         "refused",
-        &["refuse(nested_opening) a.cpp:3:1 pin none", "refuse(nested_opening) a.cpp:6:1 pin none"],
+        &[
+            "refuse(nested_opening) a.cpp:3:1 pin legacy::f()",
+            "refuse(nested_opening) a.cpp:6:1 pin legacy::g()",
+        ],
         None,
     )
     .unwrap();
@@ -1174,7 +1185,7 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[("a.cpp", "namespace outer::inline legacy {\ninline int f() { return 1; }\n}\n")],
         &[],
         "refused",
-        &["refuse(nested_opening) a.cpp:1:1 pin none"],
+        &["refuse(nested_opening) a.cpp:1:1 pin outer::legacy::f()"],
         None,
     )
     .unwrap();
