@@ -1792,9 +1792,10 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
                 Vec::new()
             } else {
                 // Round 0 is the pre shard of the `slip verify` this
-                // `DECL` is for (`Post.pre` is 0 there, `verify_cmd`); a
-                // transform's run derives its `Declared` in reduce, with
-                // no `existing_openings` (`spec/edits.md` §6.2).
+                // `DECL` is for (`Post.pre` is 0 there, `verify_cmd`); in a
+                // transform's run, reduce's derived `Declared` (`spec/edits.md`
+                // §6.2) has none, while `check --declared` filters against the
+                // run's own round (`params.pre = input.round`).
                 let pre_shard = run
                     .store
                     .read_shard(&run.plan_id, Phase::Map, 0, &o.id)

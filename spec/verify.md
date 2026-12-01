@@ -2659,9 +2659,10 @@ post-image's bytes being a blob in the store.
    (exit 4 under `slip verify`): the store is damaged, and no verdict
    is given. The walks of steps 1 and 6 take the active subset as
    `Options::existing_openings`; the pre-image parse of step 4 walks
-   under no rule and takes none. (A transform's run derives its
-   `Declared` in reduce, `spec/edits.md` §6.2, whose `existing_openings`
-   is empty, so there the filter does nothing.)
+   under no rule and takes none. (In a transform's run, reduce's derived
+   `Declared` (`spec/edits.md` §6.2) has none; a `--declared` `DECL` passed
+   to `slip check` is filtered against the run's own round,
+   `params.pre = input.round`.)
 1. Parse the post-image: the parse of `spec/model.md` §8.4 with the post
    command, digested as `spec/model.md` §8.5 says with `Declared.rules`,
    the classes of §2.1 (`ReadOnlyFiles` of `Declared.files`: owned,

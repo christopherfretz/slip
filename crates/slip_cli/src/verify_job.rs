@@ -105,8 +105,11 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>);
 /// A failure of the job, never a verdict: a job that is not of phase
 /// `verify` or has a `transform`; a store that cannot be read; a pre shard
 /// that is there but is not a valid shard of this observer, phase `map`
-/// and round `params.pre`; a parse that fails (`Image::parse`); a
-/// `CompareError` (step 5), with the observer's main file.
+/// and round `params.pre`; an `OwnedList` blob named by the pre shard's
+/// section 43 (`owned_lists`) that cannot be read from `store`, is missing,
+/// or cannot be decoded when `Declared.existing_openings` is not empty; a
+/// parse that fails (`Image::parse`); a `CompareError` (step 5), with the
+/// observer's main file.
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
 pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String> {
     verify_caching(store, job, params, &mut HashSet::new())
@@ -119,7 +122,10 @@ pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String
 ///
 /// # Errors
 ///
-/// As [`verify`], plus a failure publishing an ownership list blob.
+/// As [`verify`] (including an `OwnedList` blob named by section 43 that
+/// cannot be read, is missing, or cannot be decoded when
+/// `Declared.existing_openings` is not empty), plus a failure publishing an
+/// ownership list blob.
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
 pub fn verify_caching<S: BuildHasher>(
     store: &Store,

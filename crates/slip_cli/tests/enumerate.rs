@@ -5912,3 +5912,545 @@ fn wp223_unopened_space_in_pre_list_does_not_activate() {
     let err = String::from_utf8_lossy(&v.stderr);
     assert!(err.contains("pre/b.cpp: "), "MF3 control: b.cpp needs the entry: {err}");
 }
+
+/// WP-223 re-check c MF1 (kills mutant V3: `slip declare` skipping
+/// `active_existing_openings` when resolving post-image `kept`/`created`
+/// lines): in the WA1 shape (`f.h` has `#ifdef X namespace acme {} #endif` +
+/// `legacy`; `a.cpp` has `-DX`, `b.cpp` does not; post adds `acme::fresh()`),
+/// `relocate legacy => :: acme` / `enumerate` / `kept acme` MUST fail with
+/// `ambiguous` because `a.cpp` keeps `acme` under its unmapped key while
+/// `b.cpp` (filtered to empty `active_openings`) maps `acme` to `legacy`.
+/// Under V3 (unfiltered), `b.cpp` also keeps `acme` unmapped, giving 1 key
+/// and exit 0. Control without `enumerate`: exits 0 with `kept 1`.
+#[test]
+fn wp223_declare_filters_kept_resolution() {
+    let fx = Fixture::new("wp223-c-mf1");
+    let pre_h = "#pragma once\n#ifdef X\nnamespace acme {}\n#endif\nnamespace legacy { inline int f() { return 1; } }\n";
+    let post_h = "#pragma once\n#ifdef X\nnamespace acme {}\n#endif\nnamespace acme { inline int f() { return 1; } inline int fresh() { return 3; } }\n";
+    let pre_tu = "#include \"f.h\"\nint u() { return legacy::f(); }\n";
+    let post_tu = "#include \"f.h\"\nint u() { return acme::f(); }\n";
+    fx.write("pre/f.h", pre_h);
+    fx.write("pre/a.cpp", pre_tu);
+    fx.write("pre/b.cpp", pre_tu);
+    fx.write("post/f.h", post_h);
+    fx.write("post/a.cpp", post_tu);
+    fx.write("post/b.cpp", post_tu);
+    let pre = fx.path("pre");
+    let post = fx.path("post");
+    for dir in [&pre, &post] {
+        assert_clang19_valid(dir, "a.cpp", &["-I.", "-DX"]);
+        assert_clang19_valid(dir, "b.cpp", &["-I."]);
+    }
+    let db = fx.db(
+        "cdb.json",
+        &[
+            ("pre/a.cpp", "clang++ -std=c++20 -Ipre -DX -c pre/a.cpp"),
+            ("pre/b.cpp", "clang++ -std=c++20 -Ipre -c pre/b.cpp"),
+        ],
+    );
+    let store = fx.path("store");
+    let parsed = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+    assert_code(&parsed, 0, "mf1 parse");
+    let plan_s = parse_hex_line(&parsed.stdout, "plan ").to_string();
+
+    // With `enumerate`: `a.cpp` has active `(acme, f.h)` -> unmapped `acme`;
+    // `b.cpp` has empty active openings -> mapped `acme` -> 2 keys -> ambiguous.
+    let txt_enum = fx.write("enum.txt", "relocate legacy => :: acme\nenumerate\nkept acme\n");
+    let out_enum = fx.path("enum.decl");
+    let d_enum = fx.slip(&[
+        "declare",
+        "--plan",
+        &plan_s,
+        "--from",
+        s(&txt_enum),
+        "--out",
+        s(&out_enum),
+        "--owned",
+        s(&pre),
+        "--root",
+        s(&pre),
+        "--post",
+        s(&post),
+        "--store",
+        s(&store),
+    ]);
+    assert_code(&d_enum, 1, "MF1: kept acme with enumerate must fail as ambiguous (kills V3)");
+    let err = String::from_utf8_lossy(&d_enum.stderr);
+    assert!(
+        err.contains(
+            "ambiguous: units named `acme` in the post-images have 2 keys, of the kinds namespace, namespace"
+        ),
+        "unexpected declare stderr:\n{err}"
+    );
+    assert!(!out_enum.exists(), "declare must write nothing on ambiguity");
+
+    // Control without `enumerate`: neither observer has an opening -> 1 key -> exit 0, `kept 1`.
+    let txt_no = fx.write("noenum.txt", "relocate legacy => :: acme\nkept acme\n");
+    let out_no = fx.path("noenum.decl");
+    let d_no = fx.slip(&[
+        "declare",
+        "--plan",
+        &plan_s,
+        "--from",
+        s(&txt_no),
+        "--out",
+        s(&out_no),
+        "--owned",
+        s(&pre),
+        "--root",
+        s(&pre),
+        "--post",
+        s(&post),
+        "--store",
+        s(&store),
+    ]);
+    assert_code(&d_no, 0, "MF1 control: without enumerate kept acme has 1 key");
+    let out = String::from_utf8_lossy(&d_no.stdout);
+    assert!(out.contains("kept 1\n"), "expected `kept 1` in stdout:\n{out}");
+}
+
+/// WP-223 re-check c MF1 variants of `slip declare`'s post-image resolution
+/// under `active_existing_openings`:
+/// 1. `created acme::fresh()` under the WA1 conditional opening: single mapped
+///    key across both observers, `declare` exits 0 (`created 1`) and `verify`
+///    returns `verified`;
+/// 2. nested empty conditional destination `kept acme::v2`: `declare` with
+///    `enumerate` exits 1 (`ambiguous: ... 2 keys, of the kinds namespace, namespace`),
+///    control without `enumerate` exits 0 (`kept 1`) — also kills V3;
+/// 3. `kept acme::fresh()` (a non-namespace member under the conditional opening):
+///    `existing_openings` is presence-only so `acme::fresh()` keeps 1 key across
+///    both observers (`declare` exits 0, `kept 1`).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "3 permanent non-zz variants of declare post-image filtering"
+)]
+fn wp223_declare_filter_variants() {
+    // Variant 1 & Variant 3: `created acme::fresh()` (verifies) and `kept acme::fresh()` (1 key).
+    {
+        let fx = Fixture::new("wp223-c-mf1-v1v3");
+        let pre_h = "#pragma once\n#ifdef X\nnamespace acme {}\n#endif\nnamespace legacy { inline int f() { return 1; } }\n";
+        let post_h = "#pragma once\n#ifdef X\nnamespace acme {}\n#endif\nnamespace acme { inline int f() { return 1; } inline int fresh() { return 3; } }\n";
+        let pre_tu = "#include \"f.h\"\nint u() { return legacy::f(); }\n";
+        let post_tu = "#include \"f.h\"\nint u() { return acme::f(); }\n";
+        fx.write("pre/f.h", pre_h);
+        fx.write("pre/a.cpp", pre_tu);
+        fx.write("pre/b.cpp", pre_tu);
+        fx.write("post/f.h", post_h);
+        fx.write("post/a.cpp", post_tu);
+        fx.write("post/b.cpp", post_tu);
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+        let db = fx.db(
+            "cdb.json",
+            &[
+                ("pre/a.cpp", "clang++ -std=c++20 -Ipre -DX -c pre/a.cpp"),
+                ("pre/b.cpp", "clang++ -std=c++20 -Ipre -c pre/b.cpp"),
+            ],
+        );
+
+        // Variant 1: `created acme::fresh()` declares 1 created unit and verifies both observers.
+        let (v, decl_bytes, findings) = wp223_run(
+            &fx,
+            "created",
+            &db,
+            &pre,
+            &post,
+            None,
+            "relocate legacy => :: acme\nenumerate\ncreated acme::fresh()\n",
+            true,
+        );
+        assert_code(&v, 0, "V1: created acme::fresh() under conditional opening must verify");
+        assert!(findings.is_empty(), "{findings:?}");
+        let decl = Declared::from_bytes(&decl_bytes).unwrap();
+        assert_eq!(decl.created().len(), 1);
+        assert_eq!(decl.existing_openings().len(), 1);
+
+        // Variant 3: `kept acme::fresh()` resolves cleanly to 1 key across both observers.
+        let store = fx.path("store-v3");
+        let parsed = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&parsed, 0, "v3 parse");
+        let plan_s = parse_hex_line(&parsed.stdout, "plan ").to_string();
+        let txt = fx
+            .write("kept-fresh.txt", "relocate legacy => :: acme\nenumerate\nkept acme::fresh()\n");
+        let out_p = fx.path("kept-fresh.decl");
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_s,
+            "--from",
+            s(&txt),
+            "--out",
+            s(&out_p),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d, 0, "V3: kept acme::fresh() has 1 key (presence-only opening)");
+        let stdout = String::from_utf8_lossy(&d.stdout);
+        assert!(stdout.contains("kept 1\n"), "stdout:\n{stdout}");
+        assert!(stdout.contains("existing_openings 1\n"), "stdout:\n{stdout}");
+    }
+
+    // Variant 2: nested empty conditional destination `acme::v2` with `kept acme::v2`.
+    {
+        let fx = Fixture::new("wp223-c-mf1-v2-nested");
+        let pre_h = "#pragma once\n#ifdef X\nnamespace acme { namespace v2 {} }\n#endif\nnamespace legacy { inline int f() { return 1; } }\n";
+        let post_h = "#pragma once\n#ifdef X\nnamespace acme { namespace v2 {} }\n#endif\nnamespace acme::v2 { inline int f() { return 1; } }\n";
+        let pre_tu = "#include \"f.h\"\nint u() { return legacy::f(); }\n";
+        let post_tu = "#include \"f.h\"\nint u() { return acme::v2::f(); }\n";
+        fx.write("pre/f.h", pre_h);
+        fx.write("pre/a.cpp", pre_tu);
+        fx.write("pre/b.cpp", pre_tu);
+        fx.write("post/f.h", post_h);
+        fx.write("post/a.cpp", post_tu);
+        fx.write("post/b.cpp", post_tu);
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+        for dir in [&pre, &post] {
+            assert_clang19_valid(dir, "a.cpp", &["-I.", "-DX"]);
+            assert_clang19_valid(dir, "b.cpp", &["-I."]);
+        }
+        let db = fx.db(
+            "cdb.json",
+            &[
+                ("pre/a.cpp", "clang++ -std=c++20 -Ipre -DX -c pre/a.cpp"),
+                ("pre/b.cpp", "clang++ -std=c++20 -Ipre -c pre/b.cpp"),
+            ],
+        );
+        let store = fx.path("store");
+        let parsed = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&parsed, 0, "v2 parse");
+        let plan_s = parse_hex_line(&parsed.stdout, "plan ").to_string();
+
+        let txt_enum =
+            fx.write("enum.txt", "relocate legacy => acme :: v2\nenumerate\nkept acme::v2\n");
+        let out_enum = fx.path("enum.decl");
+        let d_enum = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_s,
+            "--from",
+            s(&txt_enum),
+            "--out",
+            s(&out_enum),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d_enum, 1, "V2: nested kept acme::v2 with enumerate must fail as ambiguous");
+        let err = String::from_utf8_lossy(&d_enum.stderr);
+        assert!(
+            err.contains(
+                "ambiguous: units named `acme::v2` in the post-images have 2 keys, of the kinds namespace, namespace"
+            ),
+            "unexpected stderr:\n{err}"
+        );
+
+        let txt_no = fx.write("noenum.txt", "relocate legacy => acme :: v2\nkept acme::v2\n");
+        let out_no = fx.path("noenum.decl");
+        let d_no = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_s,
+            "--from",
+            s(&txt_no),
+            "--out",
+            s(&out_no),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d_no, 0, "V2 control: without enumerate kept acme::v2 has 1 key");
+        assert!(String::from_utf8_lossy(&d_no.stdout).contains("kept 1\n"));
+    }
+}
+
+/// WP-223 re-check c SF1: `slip check --declared` with a `DECL` v6 container
+/// filters `existing_openings` against the run's own round (`params.pre =
+/// input.round`), NOT round 0:
+/// - Round 1: both `a.cpp` (`-DX`, section 43 opens `acme` in `f.h`) and
+///   `b.cpp` (no `-DX`, section 43 does not open `acme`) verify (`verified 2`,
+///   `binding.pre == 1`);
+/// - Round 2: `a.cpp`'s round-2 map shard has section 43 removed while round 0
+///   and round 1 keep it -> `a.cpp` mismatches (`verified 1, mismatch 1`),
+///   proving `check --declared` reads `params.pre = input.round`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end slip check --declared across rounds 1 and 2")]
+fn wp223_check_declared_filters_against_round_map_shard() {
+    use slip_exec::store::{Access, Object, Store};
+    use slip_model::edits::{
+        Claim, Edits, Piece, Reason, Role, SCHEME as EDITS_SCHEME, Stance, Subject, tiers,
+    };
+    use slip_model::formats::content_id;
+    use slip_model::hash::content_digest;
+    use slip_model::transform::{Ownership, Script, Transform, TransformKind};
+    use slip_model::transform_run::TransformRun;
+    use slip_model::{FileRef, Phase, Plan, RunRecord, Shard};
+
+    let fx = Fixture::new("wp223-c-sf1-check");
+    let pre_h = "#pragma once\n#ifdef X\nnamespace acme {}\n#endif\nnamespace legacy { inline int f() { return 1; } }\n";
+    let post_h = "#pragma once\n#ifdef X\nnamespace acme {}\n#endif\nnamespace acme { inline int f() { return 1; } }\n";
+    let pre_tu = "#include \"f.h\"\nint u() { return legacy::f(); }\n";
+    let post_tu = "#include \"f.h\"\nint u() { return acme::f(); }\n";
+    fx.write("pre/f.h", pre_h);
+    fx.write("pre/a.cpp", pre_tu);
+    fx.write("pre/b.cpp", pre_tu);
+    fx.write("post/f.h", post_h);
+    fx.write("post/a.cpp", post_tu);
+    fx.write("post/b.cpp", post_tu);
+    let pre = fx.path("pre");
+    let post = fx.path("post");
+    let db = fx.db(
+        "cdb.json",
+        &[
+            ("pre/a.cpp", "clang++ -std=c++20 -Ipre -DX -c pre/a.cpp"),
+            ("pre/b.cpp", "clang++ -std=c++20 -Ipre -c pre/b.cpp"),
+        ],
+    );
+    let store_path = fx.path("store");
+    let parsed = fx.slip(&["parse", "--db", s(&db), "--store", s(&store_path), "--owned", s(&pre)]);
+    assert_code(&parsed, 0, "sf1 parse");
+    let plan_id = parse_hex_line(&parsed.stdout, "plan ");
+    let plan_s = plan_id.to_string();
+
+    let txt = fx.write("d.txt", "relocate legacy => :: acme\nenumerate\n");
+    let decl_path = fx.path("d.decl");
+    let d_out = fx.slip(&[
+        "declare",
+        "--plan",
+        &plan_s,
+        "--from",
+        s(&txt),
+        "--out",
+        s(&decl_path),
+        "--owned",
+        s(&pre),
+        "--root",
+        s(&pre),
+        "--post",
+        s(&post),
+        "--store",
+        s(&store_path),
+    ]);
+    assert_code(&d_out, 0, "sf1 declare");
+    let decl = Declared::from_bytes(&std::fs::read(&decl_path).unwrap()).unwrap();
+    assert_eq!(decl.existing_openings().len(), 1);
+
+    let store = Store::open(&store_path, Access::Exclusive).unwrap();
+    let plan = Plan::from_bytes(&std::fs::read(store.plan_path(&plan_id)).unwrap()).unwrap();
+    let r0_run_bytes = store.latest_run(&plan_id, Phase::Map).unwrap().unwrap();
+    let r0_run = RunRecord::from_bytes(&r0_run_bytes).unwrap();
+
+    // Publish a script transform covering `pre/` and build `Edits` claims replacing `legacy` -> `acme`.
+    let transform = Transform {
+        kind: TransformKind::Script,
+        ownership: Ownership {
+            owned: vec![pre.to_str().unwrap().as_bytes().to_vec()],
+            readonly: Vec::new(),
+            rebuilt: Vec::new(),
+        },
+        indivisible: false,
+        rename: None,
+        script: Some(Script {
+            id: Digest([0x22; 32]),
+            file: pre.join("t.cc").to_str().unwrap().as_bytes().to_vec(),
+            options: Vec::new(),
+            steps: 1 << 20,
+            bytes: 1 << 20,
+            depth: 64,
+        }),
+    };
+    let transform_id = store.publish_object(Object::Transform, &transform.to_bytes()).unwrap();
+
+    let legacy_key = Key {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: Name::Identifier(b"legacy".to_vec()),
+        disc: None,
+    }
+    .id();
+    let file_ref = |rel: &str, text: &str| FileRef {
+        path: pre.join(rel).to_str().unwrap().as_bytes().to_vec(),
+        size: text.len() as u64,
+        content: content_digest(text.as_bytes()),
+    };
+    let make_edits = |main_rel: &str| -> Edits {
+        let mut file_entries =
+            vec![(file_ref(main_rel, pre_tu), pre_tu), (file_ref("f.h", pre_h), pre_h)];
+        file_entries.sort_by(|a, b| a.0.path.cmp(&b.0.path));
+        let mut claims: Vec<Claim> = file_entries
+            .iter()
+            .enumerate()
+            .map(|(idx, (_, text))| {
+                let off = text.find("legacy").unwrap() as u64;
+                Claim {
+                    file: idx as u64,
+                    lo: off,
+                    hi: off + 6,
+                    stance: Stance::Replace,
+                    pieces: vec![Piece::Literal(b"acme".to_vec())],
+                    subjects: vec![legacy_key],
+                    reason: Reason::None,
+                    tiers: tiers::T0,
+                    macro_site: None,
+                    votes: 1,
+                    notes: Vec::new(),
+                }
+            })
+            .collect();
+        claims.sort_by(Claim::cmp_key);
+        Edits {
+            scheme: EDITS_SCHEME,
+            transform: transform_id,
+            failure: None,
+            files: file_entries.into_iter().map(|(f, _)| f).collect(),
+            subjects: vec![Subject {
+                id: legacy_key,
+                rule: None,
+                role: Role::Seed,
+                of: Vec::new(),
+                flags: 0,
+                display: "legacy".to_owned(),
+            }],
+            links: Vec::new(),
+            claims,
+            groups: Vec::new(),
+            reports: Vec::new(),
+            changed: Vec::new(),
+            renamed: Vec::new(),
+            instances: Vec::new(),
+            insertions: Vec::new(),
+            insert_groups: Vec::new(),
+        }
+    };
+    let a_id = wp223_observer(&plan, "a.cpp").id;
+    let edits_a = make_edits("a.cpp");
+    let edits_b = make_edits("b.cpp");
+
+    let publish_round = |round: u64, strip_a_owned_lists: bool| {
+        let mut round_rec = r0_run.clone();
+        round_rec.run.round = round;
+        round_rec.run.started_unix_ns += round;
+        let mut shard_ids = std::collections::HashMap::new();
+        for o in &plan.observers {
+            let bytes = store.read_shard(&plan_id, Phase::Map, 0, &o.id).unwrap().unwrap();
+            let mut sh = Shard::from_bytes(&bytes).unwrap();
+            sh.round = round;
+            sh.edits = Some(if o.id == a_id { edits_a.clone() } else { edits_b.clone() });
+            if strip_a_owned_lists && o.id == a_id {
+                sh.owned_lists = None;
+            }
+            let sh_bytes = sh.to_bytes();
+            let sh_id = content_id(&sh_bytes).unwrap();
+            store.publish_shard(&plan_id, Phase::Map, round, &o.id, &sh_bytes).unwrap();
+            shard_ids.insert(o.id, sh_id);
+        }
+        for job in &mut round_rec.jobs {
+            job.shard = shard_ids.get(&job.observer).copied();
+        }
+        store
+            .publish_run(
+                &plan_id,
+                Phase::Map,
+                round,
+                round_rec.run.started_unix_ns,
+                &round_rec.to_bytes(),
+            )
+            .unwrap();
+        let tr = TransformRun {
+            tool_slip: round_rec.run.tool_slip.clone(),
+            tool_kiln: round_rec.run.tool_kiln.clone(),
+            plan: plan_id,
+            round,
+            transform: transform_id,
+            edits: None,
+            declared: None,
+            overlay: None,
+            result: None,
+            started_unix_ns: round_rec.run.started_unix_ns,
+            wall_ns: 1,
+            steps: Vec::new(),
+        };
+        store
+            .publish_transform_run(&plan_id, round, round_rec.run.started_unix_ns, &tr.to_bytes())
+            .unwrap();
+    };
+
+    publish_round(1, false);
+    publish_round(2, true);
+    drop(store);
+
+    let red1 = fx.slip(&["reduce", "--plan", &plan_s, "--round", "1", "--store", s(&store_path)]);
+    assert_code(&red1, 0, "sf1 reduce round 1");
+    let set_r1 = parse_hex_line(&red1.stdout, "edits ");
+
+    let red2 = fx.slip(&["reduce", "--plan", &plan_s, "--round", "2", "--store", s(&store_path)]);
+    assert_code(&red2, 0, "sf1 reduce round 2");
+    let set_r2 = parse_hex_line(&red2.stdout, "edits ");
+
+    // Round 1: both `a.cpp` (-DX) and `b.cpp` (no -DX) verify cleanly via `check --declared`.
+    let c1 = fx.slip(&[
+        "check",
+        "--plan",
+        &plan_s,
+        "--round",
+        "1",
+        "--edits",
+        &set_r1.to_string(),
+        "--declared",
+        s(&decl_path),
+        "--store",
+        s(&store_path),
+    ]);
+    assert_code(&c1, 0, "SF1: check --declared on round 1 must verify both observers");
+    let out1 = String::from_utf8_lossy(&c1.stdout);
+    assert!(out1.contains("verified 2, unchanged 0, mismatch 0"), "stdout:\n{out1}");
+
+    // Confirm verify shards in round 1 carry `binding.pre == 1`.
+    let store = Store::open(&store_path, Access::Shared).unwrap();
+    for o in &plan.observers {
+        let bytes = store.read_shard(&plan_id, Phase::Verify, 1, &o.id).unwrap().unwrap();
+        let sh = Shard::from_bytes(&bytes).unwrap();
+        assert_eq!(sh.binding.unwrap().pre, 1);
+    }
+    drop(store);
+
+    // Round 2: `a.cpp`'s round-2 map shard lacks section 43 (round 0 & 1 still have it) ->
+    // `a.cpp` mismatches (`verified 1, mismatch 1`), proving filter reads `params.pre = input.round`.
+    let c2 = fx.slip(&[
+        "check",
+        "--plan",
+        &plan_s,
+        "--round",
+        "2",
+        "--edits",
+        &set_r2.to_string(),
+        "--declared",
+        s(&decl_path),
+        "--store",
+        s(&store_path),
+    ]);
+    assert_code(
+        &c2,
+        1,
+        "SF1: check --declared on round 2 must read round 2's map shard, not round 0",
+    );
+    let out2 = String::from_utf8_lossy(&c2.stdout);
+    assert!(out2.contains("verified 1, unchanged 0, mismatch 1"), "stdout:\n{out2}");
+}
