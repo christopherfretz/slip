@@ -125,8 +125,25 @@ pub(super) fn collect(
         let e = keys.entity(d);
         let is_internal_unit =
             is_internal_linkage(ast, e) && namespace_scope_unit(ast, keys, d) == e;
+        // SF-D1 (WP-193 FR4): an owned namespace-scope unit the digest lists in neither
+        // `made` nor `fixed` (a namespace alias, a using-declaration, a function of C
+        // language linkage, whose keys no rule changes) can still be a mover a pin names:
+        // record it under its name, so the policy resolver finds `stay <pin>`. Only an
+        // owned one: a dependency's is never a pinned mover, and recording it would add
+        // an S1 stay no rule asked for.
+        let is_plain_unit = d == e
+            && !is_spec
+            && !is_guide
+            && !is_internal_unit
+            && keys.owned(e)
+            && namespace_scope_unit(ast, keys, d) == e;
 
-        if meta.len() >= needed_keys.len() && !is_spec && !is_guide && !is_internal_unit {
+        if meta.len() >= needed_keys.len()
+            && !is_spec
+            && !is_guide
+            && !is_internal_unit
+            && !is_plain_unit
+        {
             continue;
         }
         let Some((id, key_kind)) =
@@ -156,7 +173,9 @@ pub(super) fn collect(
         // (classified by `Keys::owned` of the template they guide), and internal-linkage
         // namespace-scope units. Internal-linkage units are filed under `e`'s first declaring
         // file in `OwnershipFact::local` so unrelated TUs with the same local name stay disjoint.
-        if (is_spec || is_guide || (is_internal_unit && !needed_keys.contains(&id)))
+        if (is_spec
+            || is_guide
+            || ((is_internal_unit || is_plain_unit) && !needed_keys.contains(&id)))
             && seen_extra.insert(e)
         {
             let loc =

@@ -42,6 +42,7 @@ fn verify_shard(read_only_cuts: Option<ReadOnlyCuts>) -> Shard {
         facts: None,
         consulted: None,
         cmdline_skipped: None,
+        pins: None,
         read_only_cuts,
     }
 }
