@@ -1,0 +1,10 @@
+# clang++-19 -E -P; count of the hidden declaration: here | the dependency's build
+# (run from this directory; 2026-12-01, design 180r3)
+d/main.cpp   (D)  -DOWN_HOOK=            : 0 | '-DOWN_HOOK=_Pragma("once")'                 : 1
+a2/dep.h     (A2) '-DOWN_P(x)=x'         : 0 | -DOWN_P=1                                    : 1
+a2/dep3.h    (A3) '-DOWN_P(x)=x'         : 0 | '-DOWN_P="M"'                                : 1
+b3/dep/dep.h (B3) -DOWN_X=1              : 0 | -DOWN_X=0                                    : 1
+u4/dep.h     (U4) '-DOWN_P(x)=x'         : 0 | '-DOWN_P=_Pragma("push_macro(\"M\")") q'     : 1
+il/main.cpp  (IL) own/wrap.h includes dep: 0 | il/main_dep.cpp includes dep/dep.h directly  : 1
+# A(a), A(c), B(f), C(e): ../../impl-180-p1b/cxx/proofs.txt (sources there)
+j1b/dep.h    (J1B) '-DOWN_S="X"'         : 0 | '-DOWN_S="M"'                                : 1   (F1 residual: M has no visible stack event)

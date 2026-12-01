@@ -1,0 +1,5 @@
+# clang 19 -E -P; count of the hidden declaration: here / dependency's build
+v_fl.h  (a) -DOWN_P(x)=x : 0  | -DOWN_P=_Pragma(push M) q : 1
+v_flc.h (c) -DOWN_P(x)=x : 0 | -DOWN_P=_Pragma(push M) q : 1
+vinc/dep/dep.h  (e) SHIFT=own/shift.h : 0 | SHIFT=own/empty.h : 1
+vinc/dep/depf.h (f) OWN_HDR=b2.h : 0 | OWN_HDR=a.h : 1
