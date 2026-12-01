@@ -96,6 +96,7 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
         read_only: ReadOnly::files(ro_files),
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::None,
         names: false,
         rule_use: true,
@@ -112,6 +113,11 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// Pure function of `(unit, digest_out, rule, ownership)`: takes no stay set,
 /// policy, basis or other observer (`WP-175` decision 1).
 ///
+/// `digest_out` must be `slip_digest::digest`'s output for this same parse of `unit`:
+/// its `made` and `fixed` entries carry `DeclId`s of this unit's AST. Nothing checks
+/// this; `slip_digest::Output` carries no fingerprint of the parse it came from
+/// (review 222b N3).
+///
 /// # Errors
 ///
 /// Returns `Err` if `rule` is invalid, if the unit was not parsed with
@@ -121,7 +127,9 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// when a keyless unit is found by argument-dependent lookup whose recorded set does not
 /// say which classes it depends on (WP-217, `keyless.rs`), and `use_unplaced` when Kiln
 /// marks a declared-only member under `--from` odr-used, the S2 use scan found no use of
-/// it, and the unit has no main file to record the use in (WP-217, `defined.rs`).
+/// it, and the unit has no main file to record the use in (WP-217, `defined.rs`), and
+/// `ownership_unkeyed` when a `made` or `fixed` (`FixedAs::M`) entity carried by
+/// `digest_out` has no pre-image key (WP-222 FR1, `ownership.rs`).
 pub fn extract_facts_from_digest(
     unit: &Unit<'_>,
     digest_out: &slip_digest::Output,
@@ -148,7 +156,7 @@ pub fn extract_facts_from_digest(
     let mut file_cache = FileCache::new(ownership, subject_path);
 
     let mut own_rows =
-        ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache);
+        ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
     let defined::Collected {
         defined: def_rows,
         used: used_rows,
@@ -160,6 +168,7 @@ pub fn extract_facts_from_digest(
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::adl_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
+    keyless::macro_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let rd = slip_kiln::readings::Readings::of(unit);
     let (mem_rows, role_rows) =
         members::collect(unit, rule, &rd, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
@@ -1129,6 +1138,8 @@ pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Dec
             }
             DeclKind::LinkageSpec | DeclKind::Export => {
                 // Transparent iff the linkage spec itself sits at namespace/TU scope.
+                // Re-derives Kiln's private `Ast::is_file_context` (Kiln request sent
+                // to make `is_file_context` public; replace this check once exposed).
                 let mut check = ast.decls.get(parent_ent).ctx();
                 let mut at_ns_scope = false;
                 for _ in 0..64 {
@@ -1244,18 +1255,11 @@ impl AliasRedecls {
 }
 
 /// The scope that declares namespace alias `d`: its semantic context through
-/// transparent linkage and `export` blocks, a namespace by its first declaration
-/// ([`Ast::primary_context`]), the translation unit, or (block scope) the function.
+/// transparent linkage and `export` blocks (`Ast::redecl_context`), a namespace
+/// by its first declaration (`Ast::primary_context`), the translation unit, or
+/// (block scope) the function.
 pub(super) fn alias_scope(ast: &Ast, d: DeclId) -> Option<DeclId> {
-    let mut cur = ast.decls.get(d).ctx();
-    for _ in 0..64 {
-        let c = cur?;
-        match ast.decls.get(c).kind() {
-            DeclKind::LinkageSpec | DeclKind::Export => cur = ast.decls.get(c).ctx(),
-            _ => return Some(ast.primary_context(c)),
-        }
-    }
-    None
+    ast.decls.get(d).ctx().map(|c| ast.primary_context(ast.redecl_context(c)))
 }
 
 /// True if `d` is an implicit or invalid declaration that should be skipped.

@@ -70,10 +70,10 @@ const ROUTE_LIMIT: usize = 4096;
 
 /// The primary declaration of the namespace entity `d` is a member of,
 /// through transparent contexts (`LinkageSpec`, `Export`) via Kiln's
-/// `Ast::redecl_context` and `Ast::primary_context`; `None` for the global
+/// `Ast::semantic_parent` and `Ast::primary_context`; `None` for the global
 /// namespace or any non-namespace scope (WP-230).
 pub(crate) fn enclosing_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
-    let c = ast.redecl_context(ast.decls.get(d).ctx()?);
+    let c = ast.semantic_parent(d)?;
     (ast.decls.get(c).kind() == DeclKind::Namespace).then(|| ast.primary_context(c))
 }
 
@@ -693,12 +693,11 @@ impl Walk<'_> {
     }
 
     /// The enclosing namespace of using-directive `d`, through transparent
-    /// contexts via Kiln's `Ast::redecl_context` and `Ast::primary_context`;
+    /// contexts via Kiln's `Ast::semantic_parent` and `Ast::primary_context`;
     /// `None` if it is not at namespace scope.
     fn directive_scope(&self, d: DeclId) -> Option<NsScope> {
         let ast = self.ast;
-        let Some(c) = ast.decls.get(d).ctx() else { return Some(NsScope::Global) };
-        let x = ast.redecl_context(c);
+        let Some(x) = ast.semantic_parent(d) else { return Some(NsScope::Global) };
         match ast.decls.get(x).kind() {
             DeclKind::TranslationUnit => Some(NsScope::Global),
             DeclKind::Namespace => Some(NsScope::In(ast.primary_context(x))),
@@ -734,7 +733,13 @@ impl Walk<'_> {
         let mut dirs: HashMap<DeclId, Vec<(DeclId, bool, Option<Cause>)>> = HashMap::new();
         let mut seen: HashSet<DeclId> = HashSet::new();
         let ids: Vec<DeclId> = ast.decls.ids().collect();
-        // Pass 1: namespaces (`owned`, `listed`, from chains alone).
+        let mut openings_of: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
+        for &d in &ids {
+            if ast.decls.get(d).kind() == DeclKind::Namespace {
+                openings_of.entry(self.entity(d)).or_default().push(d);
+            }
+        }
+        // Pass 1: namespaces (`owned`, `listed`, `existing_openings`, from chains alone).
         for &d in &ids {
             if ast.decls.get(d).kind() != DeclKind::Namespace {
                 continue;
@@ -745,6 +750,14 @@ impl Walk<'_> {
             }
             let owned = self.owned(e);
             let (listed, listed_cause) = self.listed_res(e);
+            let (has_opening, opening_cause) = if listed {
+                (false, None)
+            } else {
+                let ops = openings_of.get(&e).map_or(&[][..], Vec::as_slice);
+                self.has_existing_opening_res(e, ops)
+            };
+            let stays = listed || has_opening;
+            let stays_cause = if stays { None } else { listed_cause.or(opening_cause) };
             let chain = self.chain(e);
             let mut inline = false;
             if chain.len() <= REDECL_LIMIT {
@@ -757,22 +770,24 @@ impl Walk<'_> {
             let parent = self.directive_scope(e).and_then(NsScope::ns);
             // WP-144 amendment 4: a listed namespace holds in the
             // dependency view even when empty, as a read-only opening does.
+            // WP-223: an owned opening listed in `Declared.existing_openings`
+            // sets `stays` and `member[0]` (presence-only) without setting `listed`.
             info_of.insert(
                 e,
                 NsInfo {
                     owned,
                     listed,
                     listed_cause,
-                    stays: listed,
-                    stays_cause: if listed { None } else { listed_cause },
+                    stays,
+                    stays_cause,
                     inline,
                     parent,
-                    member: [listed, false],
+                    member: [stays, false],
                     clean_member_mapped: false,
                     holds: [false; 2],
                     owned_opening: false,
                     clean_holds_mapped: false,
-                    holds0_cause: if listed { None } else { listed_cause },
+                    holds0_cause: stays_cause,
                     holds1_cause: None,
                     probe_cause: None,
                 },

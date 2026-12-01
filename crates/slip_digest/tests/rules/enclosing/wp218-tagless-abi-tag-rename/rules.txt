@@ -1,0 +1,7 @@
+# WP-218 re-check e N-2 (Kiln pin 49015a109): a tagless `abi_tag` on an inline namespace is
+# the namespace's own name (Kiln records `a=<name>`, as clang does), so renaming the namespace
+# renames the tag and changes the mangling: clang 19 mangles `g` as `_Z1gB6legacyv` in a.cpp
+# and `_Z1gB4acmev` in b.cpp. The namespace's key changes (its tag), and the case differs
+# (`S` and its members only by derivation). Contrast `wp218-tagless-abi-tag-move`, and an
+# explicit `abi_tag("x")`, which keeps `_Z1gB1xv` across the rename.
+relocate legacy => :: acme

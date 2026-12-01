@@ -374,7 +374,7 @@ fn rename_rules(
         return Ok(base);
     }
     let records =
-        slip_digest::records::records(input, &base, slip_digest::ReadOnly::NO_FILE, &[], &[])
+        slip_digest::records::records(input, &base, slip_digest::ReadOnly::NO_FILE, &[], &[], &[])
             .map_err(|e| format!("relocate.txt: the records of side B: {e:?}"))?;
     let mut all = rules.to_vec();
     for (name, from) in renames {
@@ -491,6 +491,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,

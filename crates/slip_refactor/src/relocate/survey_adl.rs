@@ -18,13 +18,10 @@ use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::{ArgView, TemplateName, TypeFlags, TypeNames, TypeView};
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_kiln::written::{
-    AssocSet, AssocSetResult, CAUSE_EXPLICIT_SPEC_NO_ROW, CAUSE_SYNTH_GUIDE_EXPLICIT, DetailedRef,
-    Lookup, OperatorCallee, OperatorExpr, Role, associated_set_of_types, collect_operand_types,
-    dependent_explicit_specializations, k6_tu_refused, operator_expr_operands, operator_exprs,
-    synth_guide_explicit_sites,
+    AssocSet, AssocSetResult, DetailedRef, Lookup, OperatorCallee, OperatorExpr, Role,
+    associated_set_of_types, collect_operand_types, operator_expr_operands, operator_exprs,
 };
 use slip_model::Digest;
-use slip_model::hash::content_digest;
 use slip_model::migrate::{
     AdlUseEntry, AdlUseHow, AdlUsesFact, MigrateRule, SignatureEntry, SignaturesFact,
 };
@@ -209,12 +206,6 @@ fn collect_adl_uses(
     let mut by_file: BTreeMap<Vec<u8>, BTreeSet<AdlUseEntry>> = BTreeMap::new();
     let mut walked_ops_lazy: Option<Vec<OperatorExpr>> = None;
 
-    let synth_k6_sites: HashSet<DeclId> = if k6_tu_refused(unit.ast()) {
-        synth_guide_explicit_sites(unit.ast()).into_iter().collect()
-    } else {
-        HashSet::new()
-    };
-
     collect_adl_refs_and_ops(
         unit,
         all_refs,
@@ -223,7 +214,6 @@ fn collect_adl_uses(
         params,
         ns_cache,
         file_cache,
-        &synth_k6_sites,
         &mut walked_ops_lazy,
         &mut by_file,
     );
@@ -237,7 +227,6 @@ fn collect_adl_uses(
         &mut walked_ops_lazy,
         &mut by_file,
     );
-    collect_k6_unknown_entries(unit, keys, params, file_cache, &mut by_file);
 
     by_file
         .into_iter()
@@ -249,66 +238,6 @@ fn collect_adl_uses(
             }
         })
         .collect()
-}
-
-/// Emits `assoc_unknown: true` entries for K6 `Unknown` sites (`synth_guide_explicit_sites`
-/// and `dependent_explicit_specializations`, WA1) in non-read-only files.
-fn collect_k6_unknown_entries(
-    unit: &Unit<'_>,
-    keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
-    file_cache: &mut FileCache<'_>,
-    by_file: &mut BTreeMap<Vec<u8>, BTreeSet<AdlUseEntry>>,
-) {
-    let ast = unit.ast();
-    if !k6_tu_refused(ast) {
-        return;
-    }
-    let sm = unit.sm();
-    for d in synth_guide_explicit_sites(ast) {
-        record_k6_site(ast, sm, keys, params, file_cache, d, CAUSE_SYNTH_GUIDE_EXPLICIT, by_file);
-    }
-    for (d, _) in dependent_explicit_specializations(ast) {
-        record_k6_site(ast, sm, keys, params, file_cache, d, CAUSE_EXPLICIT_SPEC_NO_ROW, by_file);
-    }
-}
-
-#[allow(clippy::too_many_arguments, reason = "shared per-TU extraction caches")]
-fn record_k6_site(
-    ast: &Ast,
-    sm: &SourceManager,
-    keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
-    file_cache: &mut FileCache<'_>,
-    d: DeclId,
-    cause: &'static str,
-    by_file: &mut BTreeMap<Vec<u8>, BTreeSet<AdlUseEntry>>,
-) {
-    let loc = ast.decls.get(d).loc();
-    let Some((file, class)) = file_cache.loc_file(sm, loc) else { return };
-    if class == FileClass::ReadOnly {
-        return;
-    }
-    let callee = holding_key(ast, sm, keys, params, file_cache, d, false).unwrap_or_else(|| {
-        let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
-        let off = sm.offset_of(exp).map_or(0, |(_, o)| u64::from(o));
-        let mut buf = Vec::with_capacity(cause.len() + file.len() + 16);
-        buf.extend_from_slice(cause.as_bytes());
-        buf.push(0);
-        buf.extend_from_slice(&file);
-        buf.extend_from_slice(&off.to_le_bytes());
-        content_digest(&buf)
-    });
-    by_file.entry(file).or_default().insert(AdlUseEntry {
-        callee,
-        callee_name: cause.to_owned(),
-        is_operator: true,
-        how: AdlUseHow::Adl,
-        op_spelling: "operator".to_owned(),
-        assoc_unknown: true,
-        assoc_entities: Vec::new(),
-        assoc_namespaces: Vec::new(),
-    });
 }
 
 #[allow(
@@ -324,7 +253,6 @@ fn collect_adl_refs_and_ops(
     params: &mut Option<HashMap<DeclId, DeclId>>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    synth_k6_sites: &HashSet<DeclId>,
     walked_ops_lazy: &mut Option<Vec<OperatorExpr>>,
     by_file: &mut BTreeMap<Vec<u8>, BTreeSet<AdlUseEntry>>,
 ) {
@@ -440,7 +368,6 @@ fn collect_adl_refs_and_ops(
             ns_cache,
             file_cache,
             &expr_operands_by_loc,
-            synth_k6_sites,
             walked_ops_lazy,
             &mut op_assoc_cache,
             by_file,
@@ -464,7 +391,6 @@ fn record_operator_use(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     expr_operands_by_loc: &OpExprOperandsMap,
-    synth_k6_sites: &HashSet<DeclId>,
     walked_ops_lazy: &mut Option<Vec<OperatorExpr>>,
     op_assoc_cache: &mut HashMap<Vec<TypeId>, CachedOpAssoc>,
     by_file: &mut BTreeMap<Vec<u8>, BTreeSet<AdlUseEntry>>,
@@ -486,25 +412,18 @@ fn record_operator_use(
     let (assoc_unknown, assoc_entities, assoc_namespaces, assoc_touches) = if let Some(operands) =
         matched_operands
     {
-        // If any operand directly references a K6 CTAD variable, fail closed (`assoc_unknown`).
-        let k6_tainted = !synth_k6_sites.is_empty()
-            && operands.iter().any(|&op| expr_refs_k6_site(ast, op, synth_k6_sites));
-        if k6_tainted {
-            (true, Vec::new(), Vec::new(), true)
-        } else {
-            eval_operands_assoc(
-                ast,
-                sm,
-                operands,
-                r.adl.as_ref(),
-                rule,
-                keys,
-                params,
-                ns_cache,
-                file_cache,
-                op_assoc_cache,
-            )
-        }
+        eval_operands_assoc(
+            ast,
+            sm,
+            operands,
+            r.adl.as_ref(),
+            rule,
+            keys,
+            params,
+            ns_cache,
+            file_cache,
+            op_assoc_cache,
+        )
     } else {
         // Fallback for forms whose AST node loc differs from `r.name.lo` (e.g. comma operator):
         // compute lazily via `slip_kiln::written::operator_exprs`.
@@ -616,17 +535,6 @@ fn eval_operands_assoc(
         // Kiln/walk disagreement (e.g. Kiln WP-3730), matching `operator_exprs`.
         _ => (true, Vec::new(), Vec::new(), false),
     }
-}
-
-fn expr_refs_k6_site(ast: &Ast, e: ExprId, k6_sites: &HashSet<DeclId>) -> bool {
-    let n = ast.exprs.get(e);
-    if n.kind() == ExprKind::DeclRefExpr
-        && let Some(d) = DeclId::try_new(n.a())
-        && k6_sites.contains(&d)
-    {
-        return true;
-    }
-    false
 }
 
 #[allow(

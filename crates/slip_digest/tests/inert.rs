@@ -160,6 +160,7 @@ fn walk_opts(
             read_only,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::All,
             names: true,
             rule_use: true,

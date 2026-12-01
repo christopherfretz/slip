@@ -69,6 +69,7 @@ fn digest(input: &Input<'_>, rules: &RuleTable) -> Output {
             read_only: ReadOnly::NO_FILE,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::All,
             names: true,
             rule_use: false,
@@ -294,7 +295,7 @@ fn sweep_side(dir: &Path, side: Side) -> Result<Tally, String> {
     let got = with_input(&files, &head.std, &args, &defines, head.target.as_deref(), |input| {
         let mut t = Tally { sides: 1, ..Tally::default() };
         let empty = RuleTable::empty();
-        let all_units = walk_units(input, &empty, ReadOnly::NO_FILE, &[], &[]);
+        let all_units = walk_units(input, &empty, ReadOnly::NO_FILE, &[], &[], &[]);
         let units: Vec<(DeclId, Digest, Option<Cause>)> =
             all_units.iter().filter(|u| !u.part).map(|u| (u.entity, u.key, u.key_cause)).collect();
         let out = digest(input, &empty);
@@ -849,10 +850,11 @@ fn check_rename(r: &Rename) -> Result<(), String> {
         let e = one(input.ast, r.new, r.kind);
         let same = digest(input, &table).digests == pre.digests;
         let differs = digest(input, &wrong).digests != pre.digests;
-        let mut k = Keys::with_rules(input, &table, ReadOnly::NO_FILE, &[], &[]);
+        let mut k = Keys::with_rules(input, &table, ReadOnly::NO_FILE, &[], &[], &[]);
         // WP-110 (verify §2.1, rule 1): with every file read-only the rule
         // matches nothing, and the entity keeps its post-image key.
-        let unmapped = Keys::with_rules(input, &table, ReadOnly::EVERY_FILE, &[], &[]).key_id(e);
+        let unmapped =
+            Keys::with_rules(input, &table, ReadOnly::EVERY_FILE, &[], &[], &[]).key_id(e);
         let plain = Keys::new(input).key_id(e);
         assert!(
             unmapped == plain && unmapped != Ok(pre.id),
@@ -1129,7 +1131,7 @@ fn a_refused_table_keys_nothing() {
         let table = RuleTable::new(vec![refused_rule]).expect("a table may hold it");
         assert!(table.refused().is_some());
         let cause = NoKey::Indeterminate(Cause::Unaccounted("key/refused-rule"));
-        let mut k = Keys::with_rules(input, &table, ReadOnly::NO_FILE, &[], &[]);
+        let mut k = Keys::with_rules(input, &table, ReadOnly::NO_FILE, &[], &[], &[]);
         let f = one(ast, "f", DeclKind::Function);
         let s = one(ast, "S", DeclKind::ClassTemplate);
         let sa = of_kind(ast, DeclKind::StaticAssert)[0];
@@ -1145,7 +1147,7 @@ fn a_refused_table_keys_nothing() {
         // The walk agrees: every unit it writes under the table is
         // indeterminate.
         let out = digest(input, &table);
-        let units = walk_units(input, &table, ReadOnly::NO_FILE, &[], &[]);
+        let units = walk_units(input, &table, ReadOnly::NO_FILE, &[], &[], &[]);
         let causes: BTreeSet<Digest> = out.causes.iter().map(|(k, _)| *k).collect();
         assert!(!units.is_empty() && units.iter().all(|u| causes.contains(&u.key)));
     });
@@ -1865,7 +1867,7 @@ fn wp219_t6_excluded_member_stays_implicit() {
                int use = X<int>().hidden() + X<int>::M().inner();\n";
     snippet(src, |input| {
         let ast = input.ast;
-        let units = walk_units(input, &RuleTable::empty(), ReadOnly::NO_FILE, &[], &[]);
+        let units = walk_units(input, &RuleTable::empty(), ReadOnly::NO_FILE, &[], &[], &[]);
         let derived = |name: &str| -> bool {
             let inst: Vec<DeclId> = decls(ast, name, DeclKind::CXXMethod)
                 .into_iter()
@@ -1964,4 +1966,124 @@ fn wp219_t2_moving_out_of_a_hidden_namespace_differs() {
         .collect();
     assert!(after.contains_key(&t_id), "the rule maps T back to its key");
     assert!(differ.contains("h::T"), "T's unit must differ: {differ:?}");
+}
+
+// WP-230 closing MF (bug class (b): test the fail-closed claim for Kiln's
+// `record_extern_c` bugs reported during the survey).
+// Flips when Kiln fixes record_extern_c (sent 12-01).
+const WP230_EXTERN_C_ERROR_CASES: &[(&str, &str)] = &[
+    (
+        "k1",
+        "extern \"C\" {\n\
+           namespace A { __attribute__((internal_linkage)) void f() {} }\n\
+           namespace B { __attribute__((internal_linkage)) void f() {} }\n\
+         }\n\
+         void k1_use() { A::f(); B::f(); }\n",
+    ),
+    (
+        "k1_var",
+        "extern \"C\" {\n\
+           namespace A { __attribute__((internal_linkage)) int v = 1; }\n\
+           namespace B { __attribute__((internal_linkage)) int v = 2; }\n\
+         }\n\
+         int k1v_use() { return A::v + B::v; }\n",
+    ),
+];
+
+const WP230_EXTERN_C_COLLISION_CASES: &[(&str, &str, &str)] = &[
+    (
+        "k2",
+        "namespace a { extern \"C\" { struct S { friend void cf(int); }; } }\n\
+         namespace b { extern \"C\" void cf(int) {} }\n",
+        "cf",
+    ),
+    (
+        "k2_def_in_class",
+        "namespace a { extern \"C\" { struct S { friend int cf2(int) { return 1; } }; } }\n\
+         namespace b { extern \"C\" int cf2(int); }\n\
+         int k2d_use() { return b::cf2(0); }\n",
+        "cf2",
+    ),
+    (
+        "k3",
+        "namespace a { extern \"C\" { struct S { int m() { extern int cv; return cv; } }; } }\n\
+         namespace b { extern \"C\" int cv = 1; }\n\
+         int k3_use() { return a::S().m(); }\n",
+        "cv",
+    ),
+    (
+        "k3_fn",
+        "namespace a { extern \"C\" { struct S { int m() { extern int cf3(); return cf3(); } }; } }\n\
+         namespace b { extern \"C\" int cf3() { return 1; } }\n\
+         int k3f_use() { return a::S().m(); }\n",
+        "cf3",
+    ),
+    (
+        "k3_plain_fn",
+        "namespace a { extern \"C\" { inline int host() { extern int cv4; return cv4; } } }\n\
+         namespace b { extern \"C\" int cv4 = 1; }\n\
+         int k3p_use() { return a::host(); }\n",
+        "cv4",
+    ),
+    (
+        "p5_lv2",
+        "extern \"C\" {\n\
+           inline int p5_host() { auto l = [] { extern int p5_lv; return p5_lv; }; return l(); }\n\
+           namespace n5 {\n\
+             inline int p5_host2() { auto l = [] { extern int p5_lv2; return p5_lv2; }; return l(); }\n\
+           }\n\
+         }\n\
+         int p5_lv = 1;\n\
+         extern \"C\" int p5_lv2 = 2;\n\
+         int p5_use() { return p5_host() + n5::p5_host2(); }\n",
+        "p5_lv2",
+    ),
+    (
+        "p9_anonblk",
+        "namespace o9 { inline namespace v { extern \"C\" int p9_x; extern \"C\" int p9_f(); } }\n\
+         extern \"C\" int p9_x = 1;\n\
+         namespace q9 { extern \"C\" int p9_f() { return 2; } }\n\
+         extern \"C\" { namespace { struct L9 { void m() { extern int p9_anonblk; p9_anonblk = 1; } }; } }\n\
+         extern \"C\" int p9_anonblk = 3;\n\
+         int p9_use() { L9().m(); return o9::p9_x + o9::p9_f(); }\n",
+        "p9_anonblk",
+    ),
+];
+
+#[test]
+fn wp230_record_extern_c_fail_closed() {
+    // k1 (`internal_linkage` fn pair in `extern "C"`) and variant k1_var:
+    // Kiln diagnoses a false redefinition, so Slip fails closed with `Cause::Error`.
+    for &(tag, src) in WP230_EXTERN_C_ERROR_CASES {
+        let (causes, errors) = with_input(&[("main.cpp", src)], "c++20", &[], &[], None, |input| {
+            let out = digest(input, &RuleTable::empty());
+            out.causes.into_iter().map(|(_, c)| c).collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|e| panic!("{tag}: parse harness failed: {e}"));
+        assert!(
+            errors > 0,
+            "{tag}: expected Kiln redefinition error (flips when Kiln fixes record_extern_c)"
+        );
+        assert!(causes.contains(&Cause::Error), "{tag}: expected Cause::Error, got {causes:?}");
+    }
+
+    // k2, k3, p5_lv2, p9_anonblk (from review-probes/230) plus variants k2_def_in_class,
+    // k3_fn, and k3_plain_fn: Kiln leaves the cross-namespace `extern "C"` declarations
+    // unchained, so Slip fails closed with `Cause::Collision` on their shared C-linkage key.
+    for &(tag, src, needle) in WP230_EXTERN_C_COLLISION_CASES {
+        let collisions: Vec<String> = snippet(src, |input| {
+            let out = digest(input, &RuleTable::empty());
+            let map = names(&out);
+            out.causes
+                .iter()
+                .filter(|(_, c)| *c == Cause::Collision)
+                .map(|(k, _)| map.get(k).cloned().unwrap_or_else(|| format!("{k}")))
+                .collect()
+        });
+        assert!(
+            collisions.iter().any(|n| n.contains(needle)),
+            "{tag}: expected Cause::Collision on `{needle}` (flips when Kiln fixes record_extern_c), \
+             got {collisions:?}"
+        );
+    }
 }

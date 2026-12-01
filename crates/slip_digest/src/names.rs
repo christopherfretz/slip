@@ -257,7 +257,7 @@ impl<'n, 'w> Names<'n, 'w> {
                 self.function_template(d, &mut out);
                 return out;
             }
-            KeyKind::Function => {
+            KeyKind::Function | KeyKind::ClassTemplate => {
                 if let Some(class) = self.w.friend_class(e) {
                     out.push_str(&self.unit(class, self.w.entity(class), KeyKind::Class));
                     out.push_str("::friend ");

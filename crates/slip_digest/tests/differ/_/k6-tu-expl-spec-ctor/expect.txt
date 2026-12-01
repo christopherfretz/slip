@@ -1,0 +1,9 @@
+# WP-218: side B writes the misreading Kiln had before the pin `76435783a`;
+# see `t.cpp` (clang 19 checked with `-DPROOF` on both sides).
+changed S::S<a::X>(a::X)
+changed vconv
+added a::operator==(a::X, a::X)
+derived-changed S::S<a::X>(a::X)::<operands>
+derived-changed vconv::<value>
+derived-removed operator==<a::X>(const a::X &, const a::X &)
+derived-removed operator==<a::X>(const a::X &, const a::X &)::<definition>

@@ -20,7 +20,7 @@ These are audit §6 rows 6, 7, 18, 23, 28, 29, 33 and 35, plus three items folde
 | 10 | String pieces of a string literal (KG1) | S | 19 |
 | 11 | The mem-initializer decision per constructor (low priority) | S | none |
 | 12 | Definition-ness for every declaration kind | S | 43 |
-| 13 | Innermost enclosing namespace through classes, enums and functions | S | 42 |
+| 13 | Innermost enclosing namespace through classes, enums and functions | S | none |
 
 ## 1. The name token of a declaration or written reference
 
@@ -97,6 +97,6 @@ Asked: either `Ast::definition` set for these declarations too, or a public `Ast
 
 ## 13. Innermost enclosing namespace through classes, enums and functions
 
-`Ast::redecl_context` skips transparent `LinkageSpec` and `Export` contexts in one step, which collapses direct enclosing-namespace queries (`ns_refs::enclosing_namespace`, `gpat::enclosing_namespace`). Finding the innermost enclosing namespace through arbitrary enclosing classes, enumerations and functions still requires a per-step loop across six Slip sites: `slip_refactor/src/relocate/keyless.rs` `enclosing_namespace`, `slip_digest/src/gpat.rs` `semantic_enclosing_namespace`, `slip_kiln/src/written_assoc.rs` `innermost_namespace`, `slip_refactor/src/relocate/mod.rs` `NsCache::nearest_ns`, `slip_refactor/src/relocate/survey_adl.rs` `add_enclosing_ns_with_inlines`, and the block-scope-extern climbs in `slip_digest/src/keys.rs` (`parent_scope`), `slip_digest/src/decl_scope.rs` (`semantic_scope`) and `slip_refactor/src/rename/subjects.rs` (`declared_scopes`).
+`Ast::redecl_context` and `Ast::semantic_parent` skip transparent `LinkageSpec` and `Export` contexts in one step, which collapses direct enclosing-namespace queries (`ns_refs::enclosing_namespace`, `query::designator` non-block path and `designator_scope_chain`). Finding the innermost enclosing namespace through arbitrary enclosing classes, enumerations and functions still requires a per-step loop across nine Slip sites: `slip_refactor/src/relocate/keyless.rs` (`enclosing_namespace`), `slip_digest/src/gpat.rs` (`semantic_enclosing_namespace`), `slip_kiln/src/written_assoc.rs` (`innermost_namespace`), `slip_refactor/src/relocate/mod.rs` (`NsCache::nearest_ns`), `slip_refactor/src/relocate/survey_adl.rs` (`add_enclosing_ns_with_inlines`), and the block-scope-extern climbs in `slip_digest/src/keys.rs` (`parent_scope`), `slip_digest/src/decl_scope.rs` (`semantic_scope`), `slip_digest/src/query.rs` (`designator`, `block_first`) and `slip_refactor/src/rename/subjects.rs` (`declared_scopes`).
 
-Asked: `Ast::enclosing_namespace(&self, d: DeclId) -> DeclId`, returning the primary `DeclId` of the innermost `Namespace` or `TranslationUnit` semantically enclosing `d` (climbing through classes, enumerations, functions, `LinkageSpec` and `Export`). Reproduction: `namespace a { struct S { void m() { struct Local {}; } }; }` — `enclosing_namespace(Local)` returns primary `a`, and for a global declaration returns `ast.tu`. Deletes the six climb loops above (WP-230).
+Asked: `Ast::enclosing_namespace(&self, d: DeclId) -> DeclId`, returning the primary `DeclId` of the innermost `Namespace` or `TranslationUnit` semantically enclosing `d` (climbing through classes, enumerations, functions, `LinkageSpec` and `Export`). Reproduction: `namespace a { struct S { void m() { struct Local {}; } }; }` — `enclosing_namespace(Local)` returns primary `a`, and for a global declaration returns `ast.tu`. Deletes the nine climb loops above (WP-230; sent 12-01 ~15:00 directly).

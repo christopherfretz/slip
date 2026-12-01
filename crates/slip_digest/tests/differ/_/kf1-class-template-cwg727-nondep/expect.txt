@@ -1,0 +1,9 @@
+# pending
+# needs: kiln
+# Ledger row 79 (Kiln K-f1 in a class template), the non-dependent
+# `explicit` form: clang 19 keeps `explicit` on the in-class explicit
+# specialization; Kiln `76435783a` makes it a plain constructor. See
+# `kf1-class-template-cwg727/expect.txt`; remove `# pending` with the Kiln
+# fix.
+changed template <class> W::W<T>(type-parameter-1-0)
+changed v

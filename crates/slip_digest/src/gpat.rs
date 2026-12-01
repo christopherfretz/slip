@@ -821,21 +821,18 @@ impl RuleScope {
 
         let mut cur = Some(start);
         for _ in 0..CHAIN_LIMIT {
-            let Some(scope) = cur else {
+            let Some(raw) = cur else {
                 return Chain::Closed;
             };
+            // Transparent lexical wrappers (`LinkageSpec`, `Export`) are stepped
+            // through via Kiln's `Ast::redecl_context`; their using declarations
+            // are indexed onto their enclosing context.
+            let scope = ast.redecl_context(raw);
             let kind = ast.decls.get(scope).kind();
             if kind == DeclKind::TranslationUnit {
                 // Global namespace is never a rule's matched/produced namespace:
                 // ordinary lookup from the site reached it unhindered.
                 return Chain::Clear;
-            }
-            // Transparent lexical wrappers (`LinkageSpec`, `Export`) are stepped
-            // through; their using declarations are indexed onto their enclosing
-            // context.
-            if matches!(kind, DeclKind::LinkageSpec | DeclKind::Export) {
-                cur = ast.decls.lexical_ctx(scope);
-                continue;
             }
 
             // Fail closed if this scope on the lexical chain contains a
@@ -1021,20 +1018,12 @@ fn encode_one_sel_row(w: &mut Walk<'_>, slot: u8, row: SpecRef) -> Option<(Vec<u
 /// and unnamed namespaces, matching `[namespace.def.general]/7` and
 /// `[namespace.unnamed]/1`).
 fn index_using_decl(ast: &Ast, d: DeclId, out: &mut HashMap<DeclId, Vec<DeclId>>) {
-    let mut cur = ast.decls.lexical_ctx(d);
-    let mut target = None;
-    for _ in 0..CHAIN_LIMIT {
-        let Some(c) = cur else { break };
-        match ast.decls.get(c).kind() {
-            DeclKind::LinkageSpec | DeclKind::Export => cur = ast.decls.lexical_ctx(c),
-            DeclKind::TranslationUnit => break,
-            _ => {
-                target = Some(ast.first(c));
-                break;
-            }
-        }
+    let Some(raw) = ast.decls.lexical_ctx(d) else { return };
+    let c = ast.redecl_context(raw);
+    if ast.decls.get(c).kind() == DeclKind::TranslationUnit {
+        return;
     }
-    let Some(mut ctx) = target else { return };
+    let mut ctx = ast.first(c);
     for _ in 0..CHAIN_LIMIT {
         out.entry(ctx).or_default().push(d);
         if ast.decls.get(ctx).kind() == DeclKind::Namespace

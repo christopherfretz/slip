@@ -1,0 +1,9 @@
+# pending
+# needs: kiln
+# WP-218 fix round 4, SF-1 (re-check d D25): ledger row 81. At the pin Kiln
+# leaves the value-dependent `new H2(N)` undeduced and picks `long` on both
+# sides, and row 81's guard refuses the TU. Remove `# pending` (and the
+# row's refusal) with the Kiln fix of batch item 31, which deduces it at the
+# definition.
+added pick(H2<int> *)
+changed use

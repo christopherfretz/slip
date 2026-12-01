@@ -282,6 +282,7 @@ fn check_every_memo_in(
                 ReadOnly::EVERY_FILE,
                 &[],
                 &[],
+                &[],
             )
             .unwrap();
             for n in existing_names {
@@ -674,6 +675,7 @@ fn deep_rewalk_keeps_class_rule_use() {
                         read_only: ReadOnly::NO_FILE,
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::All,
                         names: true,
                         rule_use: true,
@@ -707,6 +709,7 @@ fn deep_rewalk_keeps_class_rule_use() {
                     &input,
                     &RuleTable::empty(),
                     ReadOnly::EVERY_FILE,
+                    &[],
                     &[],
                     &[],
                 )
@@ -792,6 +795,7 @@ struct WrapAlias {
                     read_only: ReadOnly::NO_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::All,
                     names: false,
                     rule_use: false,
@@ -964,6 +968,7 @@ fn first_too_deep_cause(input: &Input<'_>, rules: &RuleTable) -> Option<Cause> {
         read_only: ReadOnly::NO_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::All,
         names: false,
         rule_use: false,
