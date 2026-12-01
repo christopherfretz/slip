@@ -1115,6 +1115,49 @@ fn s3_tools_module() {
     );
 }
 
+// §3 `tools-module`, fix round 4, N-D2 (re-check d's probe
+// `zz_213d_tools_module_aliased`, adopted; SF-C5's class): `tools`
+// redirected without a `mod tools` that names another file, by a raw
+// identifier or by renaming another module `tools`. Words that only hold
+// `as tools` (a string, `has tools`, `as toolset`) are not.
+#[test]
+fn s3_tools_module_aliased() {
+    for (tag, text, line) in [
+        ("raw", "#[path = \"weak.rs\"]\npub mod r#tools;\n", 2),
+        ("alias", "#[path = \"weak.rs\"]\npub mod helper;\npub use helper as tools;\n", 3),
+        ("raw-alias", "#[path = \"weak.rs\"]\nmod helper;\nuse helper as r#tools;\n", 3),
+        ("group", "#[path = \"weak.rs\"]\nmod helper;\nuse {helper as tools, std::fs};\n", 3),
+        ("extern", "extern crate weak as tools;\n", 1),
+    ] {
+        let f = Fixture::new(&format!("tools-aliased-{tag}"));
+        f.write("crates/slip_cdb/tests/common/mod.rs", text);
+        f.write(
+            "crates/slip_cdb/tests/common/weak.rs",
+            "pub fn require(_: &str, _: &str) -> bool {\n    false\n}\n",
+        );
+        let want = if tag == "raw" {
+            "crates/slip_cdb/tests/common/mod.rs:2: tools-module: `mod tools` is not \
+             `xtask/src/tools.rs`: declare it `#[path = \"../../../../xtask/src/tools.rs\"]` \
+             and nothing else names its path"
+                .to_owned()
+        } else {
+            format!(
+                "crates/slip_cdb/tests/common/mod.rs:{line}: tools-module: an item is renamed \
+                 `tools`: the only `tools` is `xtask/src/tools.rs`, by `mod tools`"
+            )
+        };
+        assert_eq!(lint(&f), [want], "{tag}");
+    }
+    let f = Fixture::new("tools-aliased-not");
+    f.write(
+        "crates/slip_cdb/tests/common/mod.rs",
+        "pub fn f(x: &str) -> bool {\n    x == \"as tools;\" // as tools;\n}\n\
+         pub fn has_tools(has: u8) -> u8 {\n    has as u8\n}\n\
+         use std::fs as toolset;\n",
+    );
+    assert_eq!(lint(&f), Vec::<String>::new());
+}
+
 // §3 `member-steps` (WP-213 fix round 2, SF-B2; re-check b's probe
 // `zz_213b_new_member_outside_every_test_step`, adopted): with
 // `default-members`, a member that is neither one of them nor in

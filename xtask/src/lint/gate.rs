@@ -284,7 +284,11 @@ fn string_literals(code: &str) -> Vec<String> {
 /// `#[path = "<../ to the root>xtask/src/tools.rs"]`, exactly, from the
 /// declaring file's directory; no other attribute above it names a path
 /// (`cfg_attr`), and it is not an inline `mod tools { … }`. A test that
-/// declared its own `tools` would skip by rules no gate file holds.
+/// declared its own `tools` would skip by rules no gate file holds. The
+/// raw `mod r#tools` is `mod tools`, and nothing is renamed `tools`
+/// (`use helper as tools;`, `extern crate x as tools;`; fix round 4,
+/// N-D2). Best-effort: it reads lines, so a declaration split across
+/// lines, or a macro that writes one, is a review item.
 pub fn tools_module(repo: &Repo) -> Vec<Violation> {
     const HELPER: &str = "xtask/src/tools.rs";
     let rust = |f: &&str| Path::new(f).extension().is_some_and(|e| e.eq_ignore_ascii_case("rs"));
@@ -301,7 +305,19 @@ pub fn tools_module(repo: &Repo) -> Vec<Violation> {
         let want = format!("#[path = \"{}{HELPER}\"]", "../".repeat(depth));
         let lines: Vec<&str> = text.lines().collect();
         for (i, line) in lines.iter().enumerate() {
-            let code = line.split("//").next().unwrap_or(line).trim();
+            let code = line.split("//").next().unwrap_or(line).trim().replace("r#tools", "tools");
+            let code = code.as_str();
+            if renames_to_tools(code) {
+                out.push(Violation::new(
+                    path,
+                    Some(i + 1),
+                    "tools-module",
+                    format!(
+                        "an item is renamed `tools`: the only `tools` is `{HELPER}`, by `mod tools`"
+                    ),
+                ));
+                continue;
+            }
             let Some(at) = code.find("mod tools") else { continue };
             let (vis, after) = (code[..at].trim(), code[at + "mod tools".len()..].trim_start());
             if !(vis.is_empty() || vis.starts_with("pub"))
@@ -333,6 +349,29 @@ pub fn tools_module(repo: &Repo) -> Vec<Violation> {
         }
     }
     out
+}
+
+/// Whether the line `code` (`r#tools` read as `tools`) renames something
+/// `tools`: `as tools` followed by `;`, `,`, `}` or the end of the line,
+/// outside a string.
+fn renames_to_tools(code: &str) -> bool {
+    let code = blank_strings(code);
+    let mut rest = code.as_str();
+    while let Some(at) = rest.find("as") {
+        let before = rest[..at].chars().next_back();
+        let after = &rest[at + 2..];
+        rest = &rest[at + 2..];
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let Some(name) = after.strip_prefix(char::is_whitespace) else { continue };
+        let Some(tail) = name.trim_start().strip_prefix("tools") else { continue };
+        let tail = tail.trim_start();
+        if tail.is_empty() || tail.starts_with([';', ',', '}']) {
+            return true;
+        }
+    }
+    false
 }
 
 /// `code` with the text inside each `"…"` string blanked (a backslash
