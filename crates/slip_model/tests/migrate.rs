@@ -2374,11 +2374,11 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     let mut bad_flags = one.clone();
     bad_flags[flags_at] = 16 | 4;
     assert_eq!(MembersFact::from_bytes(&bad_flags).unwrap_err().kind, ErrorKind::Malformed);
-    // Bit 3 set with no trailing unnamed list is also malformed.
-    let mut trunc_unnamed = one.clone();
-    trunc_unnamed[flags_at] = 8 | 4;
-    assert_eq!(MembersFact::from_bytes(&trunc_unnamed).unwrap_err().kind, ErrorKind::Truncated);
-    // Round-trip an opening with unnamed units (WP-232).
+    // Bit 3 set with empty unnamed list (reads `outside`'s 0 count) is malformed.
+    let mut empty_unnamed = one.clone();
+    empty_unnamed[flags_at] = 8 | 4;
+    assert_eq!(MembersFact::from_bytes(&empty_unnamed).unwrap_err().kind, ErrorKind::Malformed);
+    // Round-trip an opening with unnamed units (WP-232), and check truncation.
     let with_unnamed = MembersFact {
         outside: Vec::new(),
         openings: vec![NamespaceOpening {
@@ -2390,4 +2390,8 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     let u_bytes = with_unnamed.into_row().payload;
     assert_eq!(u_bytes[flags_at], 8 | 4);
     assert_eq!(MembersFact::from_bytes(&u_bytes).unwrap(), with_unnamed);
+    assert_eq!(
+        MembersFact::from_bytes(&u_bytes[..u_bytes.len() - 4]).unwrap_err().kind,
+        ErrorKind::Truncated
+    );
 }
