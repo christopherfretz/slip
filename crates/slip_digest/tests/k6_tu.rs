@@ -1,14 +1,13 @@
-//! WP-191 fix round 5 (ruling 1): the whole-TU refusal for Kiln K6 and
-//! K-e1 (`walk::refuse_k6_tu`) over the real standard headers. libc++ 19
-//! and libstdc++ give `std::pair` and `std::tuple` converting
-//! constructors with a value-dependent `explicit(expr)` (libc++ at every
-//! standard, libstdc++ from C++20; before it, libstdc++ constrains
-//! `explicit` by overloads and the site refuses nothing); that alone
-//! refuses nothing, so a TU
-//! that uses them by direct-initialization, `auto` or written arguments
-//! keeps every unit determinate. One copy-initialization with class
-//! template argument deduction (`std::pair z = {1, 2.0};`) refuses the
-//! TU whole: every unit carries the K6 cause.
+//! WP-218 (Kiln WP-3794, K6 and K-e1 fixed): the whole-TU refusal for
+//! Kiln K6 and K-e1 (`walk::refuse_k6_tu`, WP-191 fix round 5 ruling 1)
+//! is gone with the pin `76435783a`. libc++ 19 and libstdc++ give
+//! `std::pair` and `std::tuple` converting constructors with a
+//! value-dependent `explicit(expr)` (libc++ at every standard, libstdc++
+//! from C++20). One copy-initialization with class template argument
+//! deduction (`std::pair z = {1, 2.0};`) refused the TU whole until then;
+//! now Kiln deduces clang's type (the `static_assert` in `SITE`, which
+//! clang 19 accepts at both standards with both libraries) and no unit
+//! names a K6 cause.
 //!
 //! The parse is the production one (`parse_observer_with`), in a tree
 //! under the work root (`common::work_root()`). The libc++ cases run where
@@ -23,8 +22,9 @@ use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::keys::RuleTable;
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
 
-const K6_TU: slip_digest::Cause =
-    slip_digest::Cause::Unaccounted("TypeView/DeducedTemplateSpecialization.k6-tu");
+/// The copy-initialization CTAD site, with clang 19's answer.
+const SITE: &str = "std::pair z = {1, 2.0};\n\
+static_assert(std::is_same<decltype(z), std::pair<int, double>>::value);\n";
 
 const PLAIN: &str = "\
 #include <utility>
@@ -45,8 +45,7 @@ int use() { return p3.first + std::get<0>(t2) + v[0].second + o->first; }
 
 /// Digests `PLAIN` (with `extra` appended) under `std` and `stdlib`, and
 /// returns (the number of units, the number with any cause, the number
-/// with the K6 cause). A unit keeps its first cause, so a unit
-/// indeterminate before `walk::refuse_k6_tu` names its own.
+/// with a cause that names K6).
 fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize) {
     let dir = common::work_root().join("k6-tu").join(name);
     let _ = std::fs::remove_dir_all(&dir);
@@ -85,6 +84,7 @@ fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize
                             read_only: slip_digest::ReadOnly::NO_FILE,
                             existing: &[],
                             existing_local: &[],
+                            existing_openings: &[],
                             detail: Detail::All,
                             names: true,
                             rule_use: false,
@@ -103,8 +103,12 @@ fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize
     let out = out.expect("a parse happened");
     let units = out.digests.groups.iter().flat_map(|g| g.units.iter().flatten()).count();
     let keys = |k6: bool| {
-        let mut v: Vec<[u8; 32]> =
-            out.causes.iter().filter(|(_, c)| !k6 || *c == K6_TU).map(|(k, _)| k.0).collect();
+        let mut v: Vec<[u8; 32]> = out
+            .causes
+            .iter()
+            .filter(|(_, c)| !k6 || format!("{c:?}").contains("k6"))
+            .map(|(k, _)| k.0)
+            .collect();
         v.sort_unstable();
         v.dedup();
         v.len()
@@ -114,7 +118,7 @@ fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize
 }
 
 #[test]
-fn wp191_fr5_k6_tu_standard_headers() {
+fn wp218_k6_tu_standard_headers_not_refused() {
     let libcxx = std::path::Path::new("/usr/include/c++/v1/utility").is_file();
     if !libcxx {
         eprintln!("k6_tu: no libc++ headers at /usr/include/c++/v1; libc++ cases not run");
@@ -124,19 +128,15 @@ fn wp191_fr5_k6_tu_standard_headers() {
             continue;
         }
         let tag = format!("{std}-{}", if lib { "libcxx" } else { "libstdcxx" });
-        let (units, _, k6) = run(&format!("{tag}-plain"), std, lib, "");
+        let (units, plain_any, k6) = run(&format!("{tag}-plain"), std, lib, "");
         assert!(units > 1000, "{tag}: the standard headers were digested: {units}");
-        assert_eq!(k6, 0, "{tag}: no copy-initialization CTAD site, no refusal");
-        let (units, any, k6) = run(&format!("{tag}-site"), std, lib, "std::pair z = {1, 2.0};\n");
-        if std == "c++17" && !lib {
-            // libstdc++ before C++20 constrains `explicit` by overloads,
-            // with no explicit-specifier expression: no K6 site.
-            assert_eq!(k6, 0, "{tag}: no dependent explicit-specifier, no refusal");
-        } else {
-            assert_eq!(any, units, "{tag}: a copy-initialization CTAD site refuses every unit");
-            assert!(k6 > units / 2, "{tag}: {k6} of {units} units name the K6 cause");
-        }
-        eprintln!("k6_tu: {tag}: {units} units, {any} indeterminate, {k6} with the K6 cause");
+        assert_eq!(k6, 0, "{tag}: no K6 cause");
+        let (units, any, k6) = run(&format!("{tag}-site"), std, lib, SITE);
+        assert_eq!(k6, 0, "{tag}: a copy-initialization CTAD site names no K6 cause");
+        assert!(any < units, "{tag}: the site does not refuse the TU whole: {any} of {units}");
+        eprintln!(
+            "k6_tu: {tag}: {units} units, {any} indeterminate ({plain_any} without the site)"
+        );
     }
 }
 

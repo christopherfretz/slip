@@ -1,5 +1,8 @@
 # WP-156 fix round 3 (L3, L5).
+# WP-218: since Kiln WP-3784 the friend's late-parsed `noexcept` is held by
+# the friend declaration (`act_on_friend_exception_spec`), so the site-9
+# entry is the friend unit's, not the befriending class's.
 exact derived
 removed lib::make(lib::X)
-derived-changed FN::<operands>
+derived-changed FN::<friend ftn<int>(int)>::<operands>
 derived-added make<lib::X>(lib::X)

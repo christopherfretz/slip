@@ -177,6 +177,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         read_only: ReadOnly::files(&ro_files),
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
@@ -191,6 +192,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         read_only: ReadOnly::files(&ro_files),
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
@@ -205,6 +207,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         read_only: ReadOnly::EVERY_FILE,
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
@@ -366,7 +369,7 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
         let res = common::with_side(dir, Side::A, |input| -> Result<usize, String> {
             let empty = RuleTable::empty();
             let pre_recs =
-                slip_digest::records::records(input, &empty, ReadOnly::EVERY_FILE, &[], &[])?;
+                slip_digest::records::records(input, &empty, ReadOnly::EVERY_FILE, &[], &[], &[])?;
             // Walk the pre-image under empty rules with `owned_lists: true`
             // and `ReadOnly::NO_FILE` (every file owned) so every entity in a
             // namespace whose key was memoised in `Walk::keys` lands in
@@ -378,6 +381,7 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
                     read_only: ReadOnly::NO_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::All,
                     names: false,
                     rule_use: false,
@@ -558,6 +562,7 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
                             read_only: ReadOnly::NO_FILE,
                             existing,
                             existing_local: &[],
+                            existing_openings: &[],
                             detail: Detail::All,
                             names: true,
                             rule_use,
@@ -732,6 +737,7 @@ fn wp172_instantiated_hidden_friend_variants() {
                     read_only: ReadOnly::NO_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::All,
                     names: true,
                     rule_use: false,

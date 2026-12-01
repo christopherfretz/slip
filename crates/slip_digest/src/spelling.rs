@@ -45,7 +45,7 @@ use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges::{self, FileRange};
 use slip_kiln::written::{self, Role, WrittenRef};
 use slip_model::Digest;
-use slip_model::declared::ExistingLocal;
+use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::keys::{KeyKind, RuleTable};
 
 use crate::query::Keys;
@@ -123,6 +123,7 @@ pub enum Spelling {
 /// Runs on a thread of [`crate::STACK_SIZE`], as [`crate::digest`] does:
 /// it computes keys, and runs the walk once over the unit (to know which
 /// keys collide) when some obligation would hold.
+#[allow(clippy::too_many_arguments, reason = "mirrors verify walk inputs plus obligations")]
 pub fn check_spellings(
     unit: &Unit<'_>,
     input: &Input<'_>,
@@ -130,6 +131,7 @@ pub fn check_spellings(
     read_only: ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
     obligations: &[Obligation],
 ) -> Vec<Spelling> {
     let not_seen = || vec![Spelling::NotSeen; obligations.len()];
@@ -147,11 +149,19 @@ pub fn check_spellings(
     let mut check = Check {
         unit,
         input,
-        keys: Keys::with_rules(input, rules, read_only, existing, existing_local),
+        keys: Keys::with_rules(
+            input,
+            rules,
+            read_only,
+            existing,
+            existing_local,
+            existing_openings,
+        ),
         rules,
         read_only,
         existing,
         existing_local,
+        existing_openings,
         origins: HashMap::new(),
         walk: None,
     };
@@ -239,6 +249,7 @@ pub fn check_pre_string_claims(
         read_only: ReadOnly::EVERY_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         origins: HashMap::new(),
         walk: None,
     };
@@ -432,6 +443,7 @@ struct Check<'a, 'u> {
     read_only: ReadOnly<'a>,
     existing: &'a [Digest],
     existing_local: &'a [ExistingLocal],
+    existing_openings: &'a [ExistingOpening],
     /// The key of each origin asked for, memoised: `None` when it has
     /// none or its key is not one entity's.
     origins: HashMap<DeclId, Option<Digest>>,
@@ -685,10 +697,17 @@ impl Check<'_, '_> {
 
     /// The walk's collisions and names, made on first use.
     fn walk(&mut self) -> &Collisions {
-        let (input, rules, read_only, existing, existing_local) =
-            (self.input, self.rules, self.read_only, self.existing, self.existing_local);
-        self.walk
-            .get_or_insert_with(|| collisions(input, rules, read_only, existing, existing_local))
+        let (input, rules, read_only, existing, existing_local, existing_openings) = (
+            self.input,
+            self.rules,
+            self.read_only,
+            self.existing,
+            self.existing_local,
+            self.existing_openings,
+        );
+        self.walk.get_or_insert_with(|| {
+            collisions(input, rules, read_only, existing, existing_local, existing_openings)
+        })
     }
 
     /// The name of the entity found (`spec/verify.md` §6.1): the walk's
@@ -741,12 +760,14 @@ fn collisions(
     read_only: ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
 ) -> Collisions {
     let options = Options {
         rules,
         read_only,
         existing,
         existing_local,
+        existing_openings,
         detail: Detail::None,
         names: true,
         rule_use: false,
@@ -896,7 +917,7 @@ mod tests {
             let rename = keys.rename_rule(f, b"g").expect("a rule");
             let renamed = RuleTable::new(vec![rename]).expect("a table");
             for rules in [&none, &renamed] {
-                let mut keys = Keys::with_rules(&input, rules, ReadOnly::NO_FILE, &[], &[]);
+                let mut keys = Keys::with_rules(&input, rules, ReadOnly::NO_FILE, &[], &[], &[]);
                 let origins: HashSet<Digest> =
                     p.ast.decls.ids().filter_map(|d| keys.key_id(d).ok()).collect();
                 let options = Options {
@@ -904,6 +925,7 @@ mod tests {
                     read_only: ReadOnly::NO_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::None,
                     names: false,
                     rule_use: false,

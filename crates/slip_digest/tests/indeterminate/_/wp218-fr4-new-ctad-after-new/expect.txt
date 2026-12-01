@@ -1,0 +1,24 @@
+# WP-218 fix round 4, MF-1: ledger row 81 (every unit refused,
+# `kiln/new-ctad-undeduced`) though the bad `new` is not the first; see `t.cpp`.
+indeterminate <order>
+indeterminate H2
+indeterminate H2::H2<T>(type-parameter-0-0)
+indeterminate H2::t
+indeterminate H2<int>
+indeterminate H2<int>::<definition>
+indeterminate H2<int>::H2(int)
+indeterminate H2<int>::H2(int)::<definition>
+indeterminate H2<int>::t
+indeterminate S
+indeterminate f<int>(int)
+indeterminate f<int>(int)::<definition>
+indeterminate operator delete(void *, unsigned long)
+indeterminate operator delete(void *, unsigned long)::<exception_spec>
+indeterminate operator new(unsigned long)
+indeterminate operator new(unsigned long)::<exception_spec>
+indeterminate ph
+indeterminate pi
+indeterminate pick(const void *)
+indeterminate ps
+indeterminate template <class> auto f(type-parameter-0-0)
+indeterminate use

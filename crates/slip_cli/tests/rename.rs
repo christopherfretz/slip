@@ -2242,15 +2242,36 @@ fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
     );
     assert_eq!(t.snapshot(), before, "tree must not be written");
 
-    // `slip apply --write` on the stored result also names the cause on stderr.
+    // N-F4: `slip apply --write` (and `--patch`) on the stored result names
+    // `ownership pending 1` on stderr, matching `slip rename`.
     let result_id = out.id("result");
     let app = t.slip(&["apply", "--result", &result_id, "--write", "--store", "store"]);
     assert_eq!(app.code(), Some(1), "{app:?}");
     assert!(
-        app.stderr.contains("its state `not_verified` (ownership check) does not permit `--write`"),
+        app.stderr
+            .contains("its state `not_verified` (ownership pending 1) does not permit `--write`"),
         "{}",
         app.stderr
     );
+    let patch_path = t.path("out.patch");
+    let app_patch = t.slip(&[
+        "apply",
+        "--result",
+        &result_id,
+        "--patch",
+        patch_path.to_str().unwrap(),
+        "--store",
+        "store",
+    ]);
+    assert_eq!(app_patch.code(), Some(1), "{app_patch:?}");
+    assert!(
+        app_patch
+            .stderr
+            .contains("its state `not_verified` (ownership pending 1) does not permit `--patch`"),
+        "{}",
+        app_patch.stderr
+    );
+    assert!(!patch_path.exists(), "patch file must not be written");
     assert_eq!(t.snapshot(), before, "tree must still not be written");
 }
 

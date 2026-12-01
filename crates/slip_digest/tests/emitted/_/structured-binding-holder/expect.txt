@@ -1,0 +1,3 @@
+marked [x, y]
+marked [z]
+marked z (holding variable)

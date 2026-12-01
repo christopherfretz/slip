@@ -1,4 +1,9 @@
+# WP-218: Kiln WP-3799 drops a non-type template parameter's top-level cv
+# (`adjust_nttp_type`, [temp.param]/6, as clang does), so `decltype(K)` of
+# the `constexpr` K is stored as `int` and its sugar is gone: the walk of the
+# written type sees no `decltype` (site 1), and K is a site-9 entry instead,
+# still one on `N::X` and one on the friend.
 operands N::X
 operands N::S::<friend N::X>
-count digest.operands.site.1 2
+count digest.operands.site.9 2
 count digest.operands.site.4 2

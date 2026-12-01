@@ -471,6 +471,33 @@ fn wp180_limit_iii_cmdline_skipped_folds_deterministically_without_refusal() {
         .expect("agreement.cmdline_skipped");
     assert_eq!(cs.get("groups").and_then(json::Value::as_u64), Some(4));
     assert_eq!(cs.get("sites").and_then(json::Value::as_u64), Some(2));
+    assert_eq!(
+        fwd.cmdline_skipped_by_macro(),
+        vec![("DEP_A".to_owned(), 2), ("DEP_B".to_owned(), 1), ("DEP_Z".to_owned(), 1)]
+    );
+    let by_macro = cs.get("by_macro").and_then(json::Value::as_array).expect("by_macro");
+    assert_eq!(by_macro.len(), 3);
+    assert_eq!(
+        (
+            by_macro[0].get("macro").and_then(json::Value::as_str),
+            by_macro[0].get("groups").and_then(json::Value::as_u64),
+        ),
+        (Some("DEP_A"), Some(2))
+    );
+    assert_eq!(
+        (
+            by_macro[1].get("macro").and_then(json::Value::as_str),
+            by_macro[1].get("groups").and_then(json::Value::as_u64),
+        ),
+        (Some("DEP_B"), Some(1))
+    );
+    assert_eq!(
+        (
+            by_macro[2].get("macro").and_then(json::Value::as_str),
+            by_macro[2].get("groups").and_then(json::Value::as_u64),
+        ),
+        (Some("DEP_Z"), Some(1))
+    );
     let listed = cs.get("listed").and_then(json::Value::as_array).expect("listed");
     assert_eq!(listed.len(), 2);
     assert_eq!(
@@ -490,6 +517,7 @@ fn wp180_limit_iii_cmdline_skipped_folds_deterministically_without_refusal() {
         ),
         "{txt}"
     );
+    assert!(txt.contains("note: cmdline skipped by macro: DEP_A=2, DEP_B=1, DEP_Z=1\n"), "{txt}");
     assert!(
         txt.contains(
             "note: cmdline skipped group at /src/dep/dep.h:1:1 (DEP_A, DEP_B) in 2 observer(s) \
@@ -541,8 +569,9 @@ fn wp180_limit_iii_cmdline_skipped_refused_without_rules_and_absent_when_empty()
     assert!(!r2.to_text().contains("cmdline"));
 }
 
-// WP-180 limit (iii): truncation at TEXT_MAX (100) caps text and JSON listed
-// entries while keeping exact `sites` and `groups`.
+// WP-180 limit (iii) follow-up (SF-F2): text caps per-site lines at TEXT_MAX
+// (100) with `... more (see the report)`, while JSON writes EVERY site so the
+// text line never promises more than the JSON holds.
 #[test]
 fn wp180_limit_iii_cmdline_skipped_truncates_at_100() {
     use slip_model::ownership::CmdlineSkipped;
@@ -565,9 +594,205 @@ fn wp180_limit_iii_cmdline_skipped_truncates_at_100() {
     assert_eq!(r.verdict(), RunVerdict::Verified);
     assert_eq!(r.cmdline_skipped_groups(), 105);
     let txt = r.to_text();
+    assert_eq!(
+        txt.lines().filter(|l| l.starts_with("note: cmdline skipped group at ")).count(),
+        100,
+        "{txt}"
+    );
     assert!(txt.contains("note: cmdline skipped group: 5 more (see the report)\n"), "{txt}");
     let cs = r.to_json().get("agreement").and_then(|a| a.get("cmdline_skipped")).unwrap().clone();
     assert_eq!(cs.get("groups").and_then(json::Value::as_u64), Some(105));
     assert_eq!(cs.get("sites").and_then(json::Value::as_u64), Some(105));
-    assert_eq!(cs.get("listed").and_then(json::Value::as_array).unwrap().len(), 100);
+    assert_eq!(cs.get("listed").and_then(json::Value::as_array).unwrap().len(), 105);
+}
+
+// WP-180 limit (iii) follow-up (SF-F4, kills F-M6): two groups at one site in
+// one shard must fold to `groups == 2`, `sites == 1`, `listed[0].groups == 2`,
+// `listed[0].observers == 1`.
+#[test]
+fn wp180_limit_iii_fu_two_groups_one_site_one_shard_fm6() {
+    use slip_model::ownership::CmdlineSkipped;
+
+    let run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
+    let mut s = run.ok(0xc3, run.verdict(VerdictKind::Verified), &[], &[]);
+    s.cmdline_skipped = Some(vec![CmdlineSkipped {
+        file: b"/src/dep/twice.h".to_vec(),
+        line: 1,
+        column: 1,
+        count: 2,
+        macros: vec!["DEP_NO_Y".to_owned()],
+    }]);
+    let mut r = run.report();
+    r.add_at(0, &s.observer, b"/src/u0.cpp", Some(&s), common::MAP_OK);
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+    assert_eq!(r.cmdline_skipped_groups(), 2);
+    let cs = r.to_json().get("agreement").and_then(|a| a.get("cmdline_skipped")).unwrap().clone();
+    assert_eq!(cs.get("groups").and_then(json::Value::as_u64), Some(2));
+    assert_eq!(cs.get("sites").and_then(json::Value::as_u64), Some(1));
+    let listed = cs.get("listed").and_then(json::Value::as_array).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].get("groups").and_then(json::Value::as_u64), Some(2));
+    assert_eq!(listed[0].get("observers").and_then(json::Value::as_u64), Some(1));
+}
+
+// WP-180 limit (iii) Fix Round 1 (N-g1): top-20 root-macro breakdown in both
+// JSON (`agreement.cmdline_skipped.by_macro`) and text (`note: cmdline skipped
+// by macro (top 20 of N): ...`), sorted descending by group count with
+// deterministic ascending macro-name tie-break across the top-20 cutoff and
+// independent of observer arrival order.
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests >20 macros, tie-breaking, order independence, JSON and text"
+)]
+#[test]
+fn wp180_limit_iii_fr1_by_macro_top20_tiebreak_n_g1() {
+    use slip_model::ownership::CmdlineSkipped;
+
+    let run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
+    // 25 distinct root macros:
+    // - `_GNU_SOURCE`: 15_092 (split across two observers: 10_000 + 5_092)
+    // - `HI_01`..`HI_15`: 15 macros with counts 201..=215
+    // - 6 macros tied at count 50 spanning ranks 17..=22 (`TIE_F`, `TIE_B`,
+    //   `TIE_E`, `TIE_A`, `TIE_D`, `TIE_C`) -> `TIE_A`, `TIE_B`, `TIE_C`,
+    //   `TIE_D` make top 20 (ranks 17..=20); `TIE_E` and `TIE_F` are dropped!
+    // - 3 low-count macros (`LOW_1`, `LOW_2`, `LOW_3`) with counts 1..=3.
+    let mut e0 = vec![CmdlineSkipped {
+        file: b"/src/dep/gnu.h".to_vec(),
+        line: 1,
+        column: 1,
+        count: 10_000,
+        macros: vec!["_GNU_SOURCE".to_owned()],
+    }];
+    for i in 1..=15u64 {
+        e0.push(CmdlineSkipped {
+            file: b"/src/dep/hi.h".to_vec(),
+            line: i,
+            column: 1,
+            count: 200 + i,
+            macros: vec![format!("HI_{i:02}")],
+        });
+    }
+    let ties = ["TIE_F", "TIE_B", "TIE_E", "TIE_A", "TIE_D", "TIE_C"];
+    for (idx, name) in ties.iter().enumerate() {
+        e0.push(CmdlineSkipped {
+            file: b"/src/dep/tie.h".to_vec(),
+            line: idx as u64 + 1,
+            column: 1,
+            count: 50,
+            macros: vec![(*name).to_owned()],
+        });
+    }
+    e0.sort_by(|a, b| (&a.file, a.line, a.column).cmp(&(&b.file, b.line, b.column)));
+
+    let mut e1 = vec![
+        CmdlineSkipped {
+            file: b"/src/dep/gnu.h".to_vec(),
+            line: 1,
+            column: 1,
+            count: 5_092,
+            macros: vec!["_GNU_SOURCE".to_owned()],
+        },
+        // Multi-macro entry: count=3 attributes 3 to both `LOW_2` and `LOW_3`.
+        CmdlineSkipped {
+            file: b"/src/dep/low.h".to_vec(),
+            line: 1,
+            column: 1,
+            count: 3,
+            macros: vec!["LOW_2".to_owned(), "LOW_3".to_owned()],
+        },
+        CmdlineSkipped {
+            file: b"/src/dep/low.h".to_vec(),
+            line: 2,
+            column: 1,
+            count: 1,
+            macros: vec!["LOW_1".to_owned()],
+        },
+    ];
+    e1.sort_by(|a, b| (&a.file, a.line, a.column).cmp(&(&b.file, b.line, b.column)));
+
+    let mut s0 = run.ok(0xd0, run.verdict(VerdictKind::Verified), &[], &[]);
+    s0.cmdline_skipped = Some(e0);
+    let mut s1 = run.ok(0xd1, run.verdict(VerdictKind::Verified), &[], &[]);
+    s1.cmdline_skipped = Some(e1);
+
+    let build = |rev: bool| {
+        let mut r = run.report();
+        if rev {
+            r.add_at(1, &s1.observer, b"/src/u1.cpp", Some(&s1), common::MAP_OK);
+            r.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
+        } else {
+            r.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
+            r.add_at(1, &s1.observer, b"/src/u1.cpp", Some(&s1), common::MAP_OK);
+        }
+        r
+    };
+    let fwd = build(false);
+    let rev = build(true);
+    assert_eq!(fwd.to_json(), rev.to_json());
+    assert_eq!(fwd.to_text(), rev.to_text());
+
+    let mut expected: Vec<(String, u64)> = vec![("_GNU_SOURCE".to_owned(), 15_092)];
+    for i in (1..=15u64).rev() {
+        expected.push((format!("HI_{i:02}"), 200 + i));
+    }
+    expected.extend([
+        ("TIE_A".to_owned(), 50),
+        ("TIE_B".to_owned(), 50),
+        ("TIE_C".to_owned(), 50),
+        ("TIE_D".to_owned(), 50),
+    ]);
+    assert_eq!(expected.len(), 20);
+    assert_eq!(fwd.cmdline_skipped_by_macro(), expected);
+
+    let j = fwd.to_json();
+    let cs = j.get("agreement").and_then(|a| a.get("cmdline_skipped")).unwrap();
+    let by_macro = cs.get("by_macro").and_then(json::Value::as_array).expect("by_macro");
+    assert_eq!(by_macro.len(), 20);
+    let json_pairs: Vec<(String, u64)> = by_macro
+        .iter()
+        .map(|v| {
+            (
+                v.get("macro").and_then(json::Value::as_str).unwrap().to_owned(),
+                v.get("groups").and_then(json::Value::as_u64).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(json_pairs, expected);
+
+    let txt = fwd.to_text();
+    let want_parts: Vec<String> = expected.iter().map(|(m, c)| format!("{m}={c}")).collect();
+    let want_line =
+        format!("note: cmdline skipped by macro (top 20 of 25): {}\n", want_parts.join(", "));
+    assert!(txt.contains(&want_line), "missing top-20 line:\nwant: {want_line}\ngot:\n{txt}");
+    assert!(!txt.contains("TIE_E=50"), "TIE_E must be truncated out of top 20: {txt}");
+    assert!(!txt.contains("TIE_F=50"), "TIE_F must be truncated out of top 20: {txt}");
+}
+
+// Re-check h, N-h1 (design 180r §4, U5): the per-macro breakdown credits each
+// macro of a site's union with the site's whole count. h14 (`dep/x.h:1`
+// counted twice in one translation unit, once under `A` and once under `B`,
+// `rules::wp180_limit_iii_named_bounds_line_counter_balanced_shift`) is one
+// section 47 entry `count 2, [A, B]`, so `A` and `B` are each credited 2 and
+// the per-macro figures sum to 4, more than the total of 2.
+#[test]
+fn wp180_by_macro_credits_site_union() {
+    use slip_model::ownership::CmdlineSkipped;
+
+    let run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
+    let mut s = run.ok(0xd4, run.verdict(VerdictKind::Verified), &[], &[]);
+    s.cmdline_skipped = Some(vec![CmdlineSkipped {
+        file: b"/src/dep/x.h".to_vec(),
+        line: 1,
+        column: 1,
+        count: 2,
+        macros: vec!["A".to_owned(), "B".to_owned()],
+    }]);
+    let mut r = run.report();
+    r.add_at(0, &s.observer, b"/src/u0.cpp", Some(&s), common::MAP_OK);
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+    assert_eq!(r.cmdline_skipped_groups(), 2);
+    let by = r.cmdline_skipped_by_macro();
+    assert_eq!(by, vec![("A".to_owned(), 2), ("B".to_owned(), 2)]);
+    assert!(by.iter().map(|(_, n)| n).sum::<u64>() > r.cmdline_skipped_groups());
+    assert!(r.to_text().contains("note: cmdline skipped by macro: A=2, B=2\n"), "{}", r.to_text());
 }

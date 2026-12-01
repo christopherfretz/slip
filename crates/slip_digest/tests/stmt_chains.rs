@@ -70,6 +70,7 @@ fn digest(src: &str) -> (Output, Duration, u64) {
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,

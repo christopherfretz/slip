@@ -1,0 +1,1219 @@
+//! Map-side namespace block dispositions, renames, refusals and pin sets
+//! (`docs/design/09-namespace-migration.md` §5.1, §5.2, §5.5, §8, §9.1–§9.3,
+//! §11.3; `spec/migrate.md` §8; work package WP-193 / M4-M1a).
+//!
+//! Under a folded migration [`BasisRoot`], [`plan_blocks`] walks every owned
+//! root namespace opening under `rule.from`, queries the basis via
+//! [`BasisLookup`] (recording every positive and negative lookup), and emits:
+//! - **M1 / M3 rename half**: `replace` of the root's name token by
+//!   `identifier(to)` for `AllMovers` and `Mixed` openings; nested openings
+//!   inside a renamed block are untouched;
+//! - **M2**: `keep` vote at the name token for `AllStayers` openings (§3.4);
+//! - **M5 / M6**: out-of-line declarations at another scope and member
+//!   directives/usings/aliases receive no block claim;
+//! - **Tier 2 / refusals**: a root name token in an owned macro body votes
+//!   `replace` or `keep` at the body token (`tiers::T2`, `09` §9.3 row 1);
+//!   block-level basis refusals (`include_split`, `macro_body`), unrecorded
+//!   openings (`include_split`), multi-component `--to` on inline/attributed
+//!   openings (`nested_opening`, `pin none`), and read-only macro body /
+//!   crossing tokens emit `refuse(...)` carrying their pin set in shard
+//!   section 46 (`pins`).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use slip_digest::query::Keys;
+use slip_kiln::Unit;
+use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
+use slip_kiln::kiln::ast::decl_extents::DeclExtent;
+use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
+use slip_kiln::openings::{self, WrittenInline};
+use slip_kiln::ranges;
+use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
+use slip_model::edits::{
+    Claim, Edits, InsertClaim, MacroSite, Piece, PinEntry, PinSite, Place, Reason, Role, SCHEME,
+    Stance, Subject, tiers,
+};
+use slip_model::editset::InsertSite;
+use slip_model::migrate::{
+    BASIS_EXT_DESTINATION, BasisLookup, BasisPartLoader, BasisRoot, BlockDecision,
+    BlockDisposition, BlockRefusalKind, Consulted, DestinationExtension, MigrateRule, policy_name,
+};
+use slip_model::transform::Ownership;
+use slip_model::{Counter, Digest, FileRef};
+
+use super::{
+    FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
+    unit_key,
+};
+
+/// Result of planning one translation unit under a migration basis.
+#[derive(Clone, Debug)]
+pub struct MigratePlan {
+    /// Section 32 (`edits`) + optional section 38 (`insertions`).
+    pub edits: Edits,
+    /// Section 46 (`pins`), `Some` iff `edits` carries at least one `refuse` claim.
+    pub pins: Option<Vec<PinEntry>>,
+    /// Section 41 (`consulted`): every basis entry queried (positive and negative).
+    pub consulted: Consulted,
+    /// Deterministic `m4.*` shard counters, sorted by name.
+    pub counters: Vec<Counter>,
+}
+
+/// Site key in pre-indexed `FileId` space (remapped to sorted `edits.files`
+/// indices on [`MigrateClaimBuilder::finish`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum RawPinSite {
+    Range(FileId, u64, u64),
+    Insert(FileId, u64, slip_model::edits::Side, u32),
+}
+
+#[derive(Debug)]
+struct RawClaim {
+    file: FileId,
+    lo: u64,
+    hi: u64,
+    stance: Stance,
+    pieces: Vec<Piece>,
+    subjects: Vec<Digest>,
+    reason: Reason,
+    tiers: u64,
+    macro_site: Option<MacroSite>,
+    notes: Vec<Vec<u8>>,
+}
+
+#[derive(Debug)]
+struct RawInsertClaim {
+    file: FileId,
+    claim: InsertClaim,
+}
+
+/// Composable builder shared across M4 map-phase claim writers (M4-M1a,
+/// M4-M1b, M4-R1a, …): collects subjects, claims, insertions, pin sets and
+/// counters in `FileId` space, then indexes `files` in sorted path order and
+/// normalises into `(Edits, Option<Vec<PinEntry>>, Vec<Counter>)`.
+#[derive(Debug)]
+pub struct MigrateClaimBuilder {
+    files: BTreeMap<FileId, FileRef>,
+    subjects: BTreeMap<Digest, Subject>,
+    claims: Vec<RawClaim>,
+    insertions: Vec<RawInsertClaim>,
+    pins: BTreeMap<RawPinSite, (BTreeSet<Digest>, BTreeSet<Reason>)>,
+    counters: BTreeMap<String, u64>,
+}
+
+impl MigrateClaimBuilder {
+    /// Creates an empty builder.
+    pub fn new() -> Self {
+        MigrateClaimBuilder {
+            files: BTreeMap::new(),
+            subjects: BTreeMap::new(),
+            claims: Vec::new(),
+            insertions: Vec::new(),
+            pins: BTreeMap::new(),
+            counters: BTreeMap::new(),
+        }
+    }
+
+    /// Registers `file` using `lookup` and returns `Ok(())` if known.
+    fn ensure_file(
+        &mut self,
+        file: FileId,
+        lookup: &dyn Fn(FileId) -> Option<FileRef>,
+    ) -> Result<(), String> {
+        if let std::collections::btree_map::Entry::Vacant(e) = self.files.entry(file) {
+            let fref = lookup(file)
+                .ok_or_else(|| format!("claim references file {file:?} not in shard inputs"))?;
+            e.insert(fref);
+        }
+        Ok(())
+    }
+
+    /// Ensures mover/pin subject `id` is present in `edits.subjects` as a `Seed`.
+    pub fn ensure_subject(&mut self, id: Digest, display: String) {
+        self.subjects.entry(id).or_insert_with(|| Subject {
+            id,
+            rule: None,
+            role: Role::Seed,
+            of: Vec::new(),
+            flags: 0,
+            display,
+        });
+    }
+
+    /// Records a `replace` claim at `(file, lo, hi)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_replace(
+        &mut self,
+        file: FileId,
+        lo: u64,
+        hi: u64,
+        pieces: Vec<Piece>,
+        subjects: Vec<Digest>,
+        tiers: u64,
+        macro_site: Option<MacroSite>,
+        files: &dyn Fn(FileId) -> Option<FileRef>,
+    ) -> Result<(), String> {
+        self.ensure_file(file, files)?;
+        self.claims.push(RawClaim {
+            file,
+            lo,
+            hi,
+            stance: Stance::Replace,
+            pieces,
+            subjects,
+            reason: Reason::None,
+            tiers,
+            macro_site,
+            notes: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// Records a `keep` vote at `(file, lo, hi)`.
+    pub fn push_keep(
+        &mut self,
+        file: FileId,
+        lo: u64,
+        hi: u64,
+        tiers: u64,
+        macro_site: Option<MacroSite>,
+        files: &dyn Fn(FileId) -> Option<FileRef>,
+    ) -> Result<(), String> {
+        self.ensure_file(file, files)?;
+        self.claims.push(RawClaim {
+            file,
+            lo,
+            hi,
+            stance: Stance::Keep,
+            pieces: Vec::new(),
+            subjects: Vec::new(),
+            reason: Reason::None,
+            tiers,
+            macro_site,
+            notes: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// Records a `refuse` claim at `(file, lo, hi)` together with its pin set
+    /// (`pin_set` empty means `pin none`, `09` §11.3).
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_refuse(
+        &mut self,
+        file: FileId,
+        lo: u64,
+        hi: u64,
+        reason: Reason,
+        subjects: Vec<Digest>,
+        pin_set: Vec<Digest>,
+        tiers: u64,
+        macro_site: Option<MacroSite>,
+        files: &dyn Fn(FileId) -> Option<FileRef>,
+    ) -> Result<(), String> {
+        self.ensure_file(file, files)?;
+        self.claims.push(RawClaim {
+            file,
+            lo,
+            hi,
+            stance: Stance::Refuse,
+            pieces: Vec::new(),
+            subjects,
+            reason,
+            tiers,
+            macro_site,
+            notes: Vec::new(),
+        });
+        merge_pin_set(&mut self.pins, RawPinSite::Range(file, lo, hi), pin_set, [reason]);
+        Ok(())
+    }
+
+    /// Records an insertion claim (and its pin set if `stance == Refuse`).
+    pub fn push_insertion(
+        &mut self,
+        file: FileId,
+        claim: InsertClaim,
+        pin_set: Option<Vec<Digest>>,
+        files: &dyn Fn(FileId) -> Option<FileRef>,
+    ) -> Result<(), String> {
+        self.ensure_file(file, files)?;
+        if let Some(ps) = pin_set {
+            merge_pin_set(
+                &mut self.pins,
+                RawPinSite::Insert(file, claim.at, claim.side, claim.rank),
+                ps,
+                [claim.reason],
+            );
+        }
+        self.insertions.push(RawInsertClaim { file, claim });
+        Ok(())
+    }
+
+    /// Increments a shard counter by `delta`.
+    pub fn add_counter(&mut self, name: &str, delta: u64) {
+        *self.counters.entry(name.to_owned()).or_insert(0) += delta;
+    }
+
+    /// Finalises into canonical `(Edits, Option<Vec<PinEntry>>, Vec<Counter>)`.
+    pub fn finish(self, transform_id: Digest) -> (Edits, Option<Vec<PinEntry>>, Vec<Counter>) {
+        // Deduplicate files by canonical real path, sorted ascending.
+        let mut by_path: BTreeMap<Vec<u8>, FileRef> = BTreeMap::new();
+        for fref in self.files.values() {
+            by_path.entry(fref.path.clone()).or_insert_with(|| fref.clone());
+        }
+        let files: Vec<FileRef> = by_path.into_values().collect();
+        let file_idx = |fid: FileId| -> u64 {
+            let path = &self.files[&fid].path;
+            files
+                .binary_search_by(|f| f.path.as_slice().cmp(path.as_slice()))
+                .expect("registered file must be indexed") as u64
+        };
+
+        let claims: Vec<Claim> = self
+            .claims
+            .into_iter()
+            .map(|c| Claim {
+                file: file_idx(c.file),
+                lo: c.lo,
+                hi: c.hi,
+                stance: c.stance,
+                pieces: c.pieces,
+                subjects: c.subjects,
+                reason: c.reason,
+                tiers: c.tiers,
+                macro_site: c.macro_site,
+                votes: 1,
+                notes: c.notes,
+            })
+            .collect();
+
+        let insertions: Vec<InsertClaim> = self
+            .insertions
+            .into_iter()
+            .map(|mut ic| {
+                ic.claim.file = file_idx(ic.file);
+                ic.claim
+            })
+            .collect();
+
+        let subjects: Vec<Subject> = self.subjects.into_values().collect();
+
+        // Remap pin entries to indexed `files` before moving `files` into `Edits`,
+        // merging any duplicate FileIds that resolved to the same real path (with
+        // empty/`pin none` absorbing per `spec/migrate.md` §8.3), and sorting
+        // strictly ascending by `PinSite`.
+        let mut pin_map: BTreeMap<PinSite, (BTreeSet<Digest>, BTreeSet<Reason>)> = BTreeMap::new();
+        for (raw_site, (ks, rs)) in self.pins {
+            let site = match raw_site {
+                RawPinSite::Range(fid, lo, hi) => {
+                    PinSite::Range(Place { file: file_idx(fid), lo, hi })
+                }
+                RawPinSite::Insert(fid, at, side, rank) => {
+                    PinSite::Insert(InsertSite { file: file_idx(fid), at, side, rank })
+                }
+            };
+            merge_pin_set(&mut pin_map, site, ks, rs);
+        }
+        let pins = if pin_map.is_empty() {
+            None
+        } else {
+            Some(
+                pin_map
+                    .into_iter()
+                    .map(|(site, (ks, rs))| PinEntry {
+                        site,
+                        pins: ks.into_iter().collect(),
+                        reasons: rs.into_iter().collect(),
+                    })
+                    .collect(),
+            )
+        };
+
+        let mut edits = Edits {
+            scheme: SCHEME,
+            transform: transform_id,
+            failure: None,
+            files,
+            subjects,
+            links: Vec::new(),
+            claims,
+            groups: Vec::new(),
+            reports: Vec::new(),
+            changed: Vec::new(),
+            renamed: Vec::new(),
+            instances: Vec::new(),
+            insertions,
+            insert_groups: Vec::new(),
+        };
+        edits.normalise();
+
+        let counters: Vec<Counter> =
+            self.counters.into_iter().map(|(name, value)| Counter { name, value }).collect();
+
+        (edits, pins, counters)
+    }
+}
+
+impl Default for MigrateClaimBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Plans all M4-M1a namespace block-header claims (M1, M2, M3 rename half,
+/// M5/M6 untouched, owned macro-body votes, read-only/crossing refusals with
+/// pin sets) for `unit` under `basis`, appending to `builder`.
+///
+/// Every basis query (`block_decision` and `is_stay`, positive and negative)
+/// goes through `basis` so it is recorded in shard section 41 (`consulted`).
+///
+/// # Errors
+///
+/// Returns `Err` if the rule is invalid, `unit` lacks declaration extents,
+/// a basis part fails to load, or a claim references a file absent from `files`.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub fn plan_blocks<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    builder: &mut MigrateClaimBuilder,
+) -> Result<(), String> {
+    rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
+    let ast = unit.ast();
+    let sm = unit.sm();
+    if !ast.decl_extents.is_on() {
+        return Err("plan_blocks requires a unit parsed with ParseOptions::written".to_owned());
+    }
+    let main = unit.main_file().ok_or("unit has no main file")?;
+
+    let sites = Sites::new(unit, ownership);
+    let mut ns_cache = NsCache::new(rule);
+    let mut file_cache = FileCache::new(ownership, subject_path);
+    let ties = friend_ties(unit, keys, &mut ns_cache, &mut file_cache);
+
+    let old_ident = rule.from.last().ok_or("migrate rule `from` is empty")?.as_slice();
+    let new_tail = if rule.from.len() == 1 {
+        rule.to.as_slice()
+    } else {
+        let parent_len = rule.from.len() - 1;
+        if rule.to.len() < rule.from.len() || rule.to[..parent_len] != rule.from[..parent_len] {
+            return Err(
+                "plan_blocks: multi-component `--from` with a different parent prefix than `--to` is not supported"
+                    .to_owned(),
+            );
+        }
+        &rule.to[parent_len..]
+    };
+    // K1: a tail of more than one component is refused at the rule by the fold
+    // (`to_tail`, cause `kiln/opening-header`) until Kiln records each opening's
+    // header (ask K-F): whether `inline namespace a::b` or an attribute would make
+    // it ill-formed is not read from the text here.
+    if new_tail.len() != 1 {
+        return Err(format!(
+            "plan_blocks: `--to` writes {} components past the parent of `--from`; a \
+             multi-component tail is refused at the rule (kiln/opening-header)",
+            new_tail.len()
+        ));
+    }
+    let replacement_pieces = qualified_name_pieces(new_tail);
+
+    let mut openings_seen = 0u64;
+    let mut renamed = 0u64;
+    let mut kept = 0u64;
+    let mut macro_votes = 0u64;
+    let mut refused = 0u64;
+    // The destination root extension (kind 32), read at the first opening that
+    // needs rename so the lookup is recorded in `consulted` only when it matters.
+    let mut destination: Option<Option<DestinationExtension>> = None;
+    // SF-B2 (FR2): the root openings this unit renames, and the nested openings
+    // whose basis refusals are checked against them after the loop.
+    let mut renamed_roots: BTreeSet<DeclId> = BTreeSet::new();
+    let mut nested_openings: Vec<DeclId> = Vec::new();
+    let mut all_movers: BTreeMap<Digest, String> = BTreeMap::new();
+
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
+            continue;
+        }
+        // Fast O(1) filter: skip everything outside `rule.from`.
+        if !ns_cache.under_from(ast, d) {
+            continue;
+        }
+        // Only the root component (`path == rule.from`) is renamed (`09` §5.1 M1, §8):
+        // - `namespace legacy {` -> path `["legacy"]` == `from`
+        // - `namespace legacy::a::b {` -> `d` for `legacy` has path `["legacy"]` == `from`
+        //   and shares `open_offset` with the innermost decl (`kiln/spec/ast.md` §19.4)
+        // - nested `namespace sub {` / `namespace {` inside `legacy` -> path longer than `from` -> untouched!
+        if ns_cache.path_with_anon(ast, d) != rule.from {
+            // SF-B2 (FR2): a nested opening gets no claim of this package, so a basis
+            // refusal the fold recorded at it (one text nested two ways, an
+            // `include_split` of its members) is planned after the loop, once it is
+            // known whether its root is renamed.
+            nested_openings.push(d);
+            continue;
+        }
+        let Some(ext) = ast.decl_extents.get(d) else { continue };
+        let Some((open_file, open_offset)) = opening_start(sm, ext.full) else {
+            continue;
+        };
+        if !file_cache.is_owned(open_file) {
+            continue;
+        }
+        let Some(file_path) = file_cache.path(open_file).map(<[u8]>::to_vec) else {
+            continue;
+        };
+        let close_offset = opening_file_span(sm, ext.full).map(|(_, _, hi)| hi);
+
+        openings_seen += 1;
+
+        // Consult the basis for this block's disposition (records positive & negative lookups).
+        let decision = basis.block_decision(&file_path, open_offset)?;
+
+        // Collect all mover units in this opening's subtree, consulting `basis.is_stay`
+        // for EVERY unit (recording positive & negative lookups, and strictly excluding
+        // every stayer so no stayer ever enters `subjects` or a pin set).
+        let movers = collect_block_movers(
+            ast,
+            sm,
+            d,
+            keys,
+            &mut file_cache,
+            &mut ns_cache,
+            rule,
+            &ties,
+            basis,
+        )?;
+        for (&k, disp) in &movers {
+            builder.ensure_subject(k, disp.clone());
+        }
+        let mover_keys: Vec<Digest> = movers.keys().copied().collect();
+        for (k, disp) in &movers {
+            all_movers.entry(*k).or_insert_with(|| disp.clone());
+        }
+
+        // W3: an owned opening under `rule.from` with no basis decision (e.g. braces
+        // split across `#include` files) is NEVER skipped silently (`09` §5.3): refuse
+        // `include_split` pinning its subtree movers, or keep when no movers remain.
+        let Some(decision) = decision else {
+            if mover_keys.is_empty() {
+                if let Located::At { file: name_file, lo, hi, tier, macro_site } =
+                    sites.name_token(ext.name, old_ident)
+                {
+                    builder.push_keep(name_file, lo, hi, tier, macro_site, files)?;
+                    kept += 1;
+                }
+            } else {
+                let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
+                    opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
+                builder.push_refuse(
+                    anc_file,
+                    anc_lo,
+                    anc_hi,
+                    Reason::IncludeSplit,
+                    mover_keys.clone(),
+                    mover_keys,
+                    anc_tier,
+                    anc_macro,
+                    files,
+                )?;
+                refused += 1;
+            }
+            continue;
+        };
+
+        let needs_rename =
+            matches!(decision.disposition, BlockDisposition::AllMovers | BlockDisposition::Mixed);
+        let mut keep_only = false;
+
+        // SF-B2 (FR2): this package plans a basis refusal only at the root opening of a
+        // block that needs rename (`lo == open_offset`). A member-level refusal
+        // (`include_split` of an `#include` at member level, `macro_body` of a member)
+        // is WP-194's: until it consumes them, a root that is renamed with one in its
+        // block fails the run closed rather than drop the refusal (and a user's `stay`)
+        // — see `member_refusals` below. A refusal of a block that needs no rename
+        // (every unit stays) is not one this package can read: fail closed too.
+        if !needs_rename && let Some(rf) = decision.refusals.first() {
+            return Err(unplanned_refusal(sm, open_file, &file_path, rf));
+        }
+        let member_refusal = decision.refusals.iter().find(|r| r.lo != open_offset);
+
+        // W1, W2 and WB1: the refusals written at the opening's anchor when it needs
+        // rename. Every one that applies is written (N-B2: a site refused for two
+        // reasons says both), each with its own pin set.
+        if needs_rename {
+            let mut anchor_refusals: Vec<(Reason, Vec<Digest>)> = Vec::new();
+
+            // W1: honour every block-level refusal recorded in `decision.refusals`
+            // (`lo == open_offset`), with its basis pins.
+            let block_refusals: Vec<_> =
+                decision.refusals.iter().filter(|r| r.lo == open_offset).collect();
+            // SF-B3 (FR2): a block whose refusals all have empty pin sets would get no
+            // claim at all; the fold pins the root's movers instead (`09` §5.3, "a
+            // refusal pins something"), so this is a broken basis: fail closed.
+            if !block_refusals.is_empty() && block_refusals.iter().all(|r| r.pins.is_empty()) {
+                return Err(format!(
+                    "plan_blocks: every basis refusal of the opening at {} has an empty pin set; \
+                     a block refusal must pin something (`09` §5.3)",
+                    site_text(sm, open_file, &file_path, open_offset)
+                ));
+            }
+            for rf in block_refusals {
+                if rf.pins.is_empty() {
+                    continue;
+                }
+                let reason = block_refusal_reason(rf.kind);
+                for &k in &rf.pins {
+                    let disp = movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
+                    builder.ensure_subject(k, disp);
+                }
+                anchor_refusals.push((reason, rf.pins.clone()));
+            }
+
+            // W2 and WB1 refuse with the block's movers as the pin set, as `macro_body`
+            // does (`09` §11.3: staying them makes the opening need no edit); with no
+            // local mover the opening votes `keep` (the W4 rule). `pin none` is only
+            // for a refusal that no stay set cures. WB3 (FR2).
+            let mut mover_refusals: Vec<Reason> = Vec::new();
+
+            // K1 (WP-193 package K1, the design revisit of 2026-11-30): how each opening
+            // of the root is written comes from Kiln's records only
+            // (`slip_kiln::openings::written_inline`). A non-inline root's openings are
+            // all written plain, by theorem; an inline root's first declaration is
+            // written `inline`; any other opening of an inline root is `Unknown` until
+            // Kiln WP-3850 records the bit per opening. One `Unknown` declaration of the
+            // root in this unit (read-only, kept and dependency ones included: renaming
+            // this opening could leave it the first declaration) refuses the block
+            // `inline_unknown` (cause `kiln/written-inline`), pinning its movers: staying
+            // them leaves the opening with nothing to edit.
+            let root_inline =
+                ast.decls.namespace(ast.first(d)).is_some_and(NamespaceData::is_inline);
+            if ast.redecls_of(d).any(|r| {
+                (r == d || !is_synthetic_or_invalid(ast, r))
+                    && matches!(openings::written_inline(ast, r), WrittenInline::Unknown(_))
+            }) {
+                mover_refusals.push(Reason::InlineUnknown);
+            }
+
+            // WB1 (FR2): the destination's inline-ness at the root (`09` §5.3,
+            // `inline_mismatch`), a comparison of entity flags (K1). Some observer
+            // declares the namespace the renamed opening would reopen with a different
+            // inline-ness from the root's: forward, clang's "non-inline namespace cannot
+            // be reopened as inline"; reverse, an inline namespace reopened as
+            // non-inline, which changes lookup.
+            if destination.is_none() {
+                destination = Some(match basis.root_extension(BASIS_EXT_DESTINATION) {
+                    None => None,
+                    Some(bytes) => Some(
+                        DestinationExtension::from_bytes(bytes)
+                            .map_err(|e| format!("plan_blocks: destination root extension: {e}"))?,
+                    ),
+                });
+            }
+            if let Some(Some(dest)) = &destination
+                && inline_mismatch(dest, rule, root_inline)
+            {
+                mover_refusals.push(Reason::InlineMismatch);
+            }
+
+            if !mover_keys.is_empty() {
+                for reason in mover_refusals.drain(..) {
+                    anchor_refusals.push((reason, mover_keys.clone()));
+                }
+            }
+
+            let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
+                opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
+            if !anchor_refusals.is_empty() {
+                for (reason, pins) in anchor_refusals {
+                    builder.push_refuse(
+                        anc_file,
+                        anc_lo,
+                        anc_hi,
+                        reason,
+                        pins.clone(),
+                        pins,
+                        anc_tier,
+                        anc_macro.clone(),
+                        files,
+                    )?;
+                    refused += 1;
+                }
+                continue;
+            }
+            // WC3 (FR3): with no local mover the opening votes `keep` at its name
+            // token (or its owned macro body token), the site another observer's
+            // `replace` is at, so reduce contests the two (`09` §5.3).
+            keep_only = !mover_refusals.is_empty();
+        }
+
+        // Classify the root opening's name token (`ext.name`).
+        let located = sites.name_token(ext.name, old_ident);
+        match located {
+            // Tier 0 in an owned file: M1 / M3 rename, or M2 keep vote.
+            Located::At { file: name_file, lo, hi, tier: tiers::T0, macro_site: None } => {
+                if needs_rename && !keep_only {
+                    if let Some(rf) = member_refusal {
+                        return Err(unplanned_refusal(sm, open_file, &file_path, rf));
+                    }
+                    renamed_roots.insert(d);
+                    builder.push_replace(
+                        name_file,
+                        lo,
+                        hi,
+                        replacement_pieces.clone(),
+                        mover_keys,
+                        tiers::T0,
+                        None,
+                        files,
+                    )?;
+                    renamed += 1;
+                } else {
+                    builder.push_keep(name_file, lo, hi, tiers::T0, None, files)?;
+                    kept += 1;
+                }
+            }
+            // Tier 1 (macro argument, e.g. `#define OPEN(N) namespace N {`, `OPEN(legacy)`):
+            // Not tier 0 and not tier 2 -> refuse `crossing` when rename needed (`09` §5.1 M1),
+            // or write `keep` when local `mover_keys` is empty (W4).
+            Located::At { file: name_file, lo, hi, tier, macro_site } => {
+                if needs_rename {
+                    if mover_keys.is_empty() {
+                        builder.push_keep(name_file, lo, hi, tier, macro_site, files)?;
+                        kept += 1;
+                    } else {
+                        let (ref_file, ref_lo, ref_hi, ref_macro) = refusal_anchor(
+                            unit,
+                            ext.name.lo,
+                            Some((name_file, lo, hi)),
+                            macro_site,
+                            main,
+                        );
+                        builder.push_refuse(
+                            ref_file,
+                            ref_lo,
+                            ref_hi,
+                            Reason::Crossing,
+                            mover_keys.clone(),
+                            mover_keys,
+                            tier,
+                            ref_macro,
+                            files,
+                        )?;
+                        refused += 1;
+                    }
+                }
+            }
+            // Tier 2 (macro definition body): check owned vs read-only (`09` §9.3 rows 1 & 2).
+            // WP-193 K3 (I-b, design revisit §4; ledger row 49): an opening that needs
+            // rename takes the read-only path even when the body is owned. Renaming the
+            // body token edits every use of it, and no record lists those uses yet
+            // (`TWICE(M)`, a stringized copy): cause `kiln/token-uses`, until 193-G2 on
+            // Kiln WP-3876. An opening that needs no rename still votes `keep` at the
+            // owned body token, the site another observer's vote would be at.
+            Located::Refused { reason: SiteReason::MacroBody, tier, at, macro_site } => {
+                if !needs_rename
+                    && let Some((def_file, def_lo, def_hi)) =
+                        owned_macro_body_token(sm, ext.name, old_ident, &mut file_cache)
+                {
+                    // `macro_site` is set iff the invocation is in `def_file`.
+                    let body_macro = invocation_macro_site(unit, ext.name.lo, def_file);
+                    builder.push_keep(def_file, def_lo, def_hi, tiers::T2, body_macro, files)?;
+                    macro_votes += 1;
+                } else if needs_rename {
+                    // §9.3 row 2 (and row 1 until 193-G2): a macro body ->
+                    // refuse `macro_body` anchored at the outermost macro invocation in the
+                    // expanding file (`09` §11.2), pinning every mover in `B`, or write
+                    // `keep` when local `mover_keys` is empty (W4).
+                    let (ref_file, ref_lo, ref_hi, ref_macro) =
+                        refusal_anchor(unit, ext.name.lo, at, macro_site, main);
+                    if mover_keys.is_empty() {
+                        builder.push_keep(ref_file, ref_lo, ref_hi, tiers::T0, None, files)?;
+                        kept += 1;
+                    } else {
+                        builder.push_refuse(
+                            ref_file,
+                            ref_lo,
+                            ref_hi,
+                            Reason::MacroBody,
+                            mover_keys.clone(),
+                            mover_keys,
+                            tier,
+                            ref_macro,
+                            files,
+                        )?;
+                        refused += 1;
+                    }
+                }
+            }
+            // Any other refusal (`Crossing`, `Pasted`, `NotAFile`, `Directive`, `NotOwned`, ...).
+            Located::Refused { reason, tier, at, macro_site } => {
+                if needs_rename {
+                    let wire_reason = match reason {
+                        SiteReason::NotAFile => Reason::Crossing,
+                        other => other.wire(),
+                    };
+                    let (ref_file, ref_lo, ref_hi, ref_macro) =
+                        refusal_anchor(unit, ext.name.lo, at, macro_site, main);
+                    if mover_keys.is_empty() {
+                        builder.push_keep(ref_file, ref_lo, ref_hi, tiers::T0, None, files)?;
+                        kept += 1;
+                    } else {
+                        builder.push_refuse(
+                            ref_file,
+                            ref_lo,
+                            ref_hi,
+                            wire_reason,
+                            mover_keys.clone(),
+                            mover_keys,
+                            tier,
+                            ref_macro,
+                            files,
+                        )?;
+                        refused += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    // SF-B2 (FR2): a nested opening inside a root this unit renames moves with it, so a
+    // basis refusal recorded at it would be dropped. One at the opening itself (its
+    // views disagree, as a header read inside the root and elsewhere) is written here
+    // as the root writes its own (W1): `refuse` at the opening's anchor with the basis
+    // pins, the claim every observer that reads the opening as a root writes too. One
+    // inside it (member level) fails the run closed (`unplanned_refusal`). Inside a
+    // root that is refused or kept, nothing moves this round and the refusal waits.
+    for n in nested_openings {
+        let mut cur = ast.decls.get(n).ctx();
+        let mut root = None;
+        for _ in 0..256 {
+            let Some(x) = cur else { break };
+            if ast.decls.get(x).kind() == DeclKind::Namespace
+                && ns_cache.path_with_anon(ast, x) == rule.from
+            {
+                root = Some(x);
+                break;
+            }
+            cur = ast.decls.get(x).ctx();
+        }
+        if !root.is_some_and(|r| renamed_roots.contains(&r)) {
+            continue;
+        }
+        let Some((ext, n_file, n_offset, n_path, decision)) =
+            nested_opening_decision(ast, sm, n, &mut file_cache, basis)?
+        else {
+            continue;
+        };
+        if let Some(rf) = decision.refusals.iter().find(|r| r.lo != n_offset) {
+            return Err(unplanned_refusal(sm, n_file, &n_path, rf));
+        }
+        if decision.refusals.is_empty() {
+            continue;
+        }
+        if decision.refusals.iter().all(|r| r.pins.is_empty()) {
+            return Err(format!(
+                "plan_blocks: every basis refusal of the opening at {} has an empty pin set; \
+                 a block refusal must pin something (`09` §5.3)",
+                site_text(sm, n_file, &n_path, n_offset)
+            ));
+        }
+        let n_close = opening_file_span(sm, ext.full).map(|(_, _, hi)| hi);
+        let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
+            opening_anchor(unit, ext.full.lo, n_file, n_offset, n_close);
+        for rf in &decision.refusals {
+            if rf.pins.is_empty() {
+                continue;
+            }
+            for &k in &rf.pins {
+                let disp = all_movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
+                builder.ensure_subject(k, disp);
+            }
+            builder.push_refuse(
+                anc_file,
+                anc_lo,
+                anc_hi,
+                block_refusal_reason(rf.kind),
+                rf.pins.clone(),
+                rf.pins.clone(),
+                anc_tier,
+                anc_macro.clone(),
+                files,
+            )?;
+            refused += 1;
+        }
+    }
+
+    builder.add_counter("m4.m1a.openings", openings_seen);
+    builder.add_counter("m4.m1a.renamed", renamed);
+    builder.add_counter("m4.m1a.kept", kept);
+    builder.add_counter("m4.m1a.macro_votes", macro_votes);
+    builder.add_counter("m4.m1a.refused", refused);
+
+    Ok(())
+}
+
+/// Runs every migration claim writer on this branch over one parsed `Unit` under
+/// `basis_root`, returning its `edits`, optional section-46 `pins`, section-41
+/// `consulted`, and `m4.*` counters.
+///
+/// Later wave-2/3 packages (WP-194 wraps, WP-195 requalify, …) plug their claim
+/// writers into this function alongside [`plan_blocks`].
+///
+/// # Errors
+///
+/// Returns `Err` if planning fails (invalid rule, missing extents, basis load
+/// error, or missing file reference).
+#[allow(clippy::too_many_arguments)]
+pub fn plan_unit<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    transform_id: Digest,
+    basis_root: &BasisRoot,
+    part_loader: &L,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<MigratePlan, String> {
+    let input = slip_digest::Input {
+        ast: unit.ast(),
+        sm: unit.sm(),
+        subject_path,
+        inclusions: unit.inclusions(),
+    };
+    let mut keys = Keys::new(&input);
+    let mut basis = BasisLookup::new(basis_root, part_loader);
+    let mut builder = MigrateClaimBuilder::new();
+
+    plan_blocks(unit, rule, ownership, &mut keys, &mut basis, files, subject_path, &mut builder)?;
+
+    let (edits, pins, counters) = builder.finish(transform_id);
+    let consulted = basis.into_consulted();
+    Ok(MigratePlan { edits, pins, consulted, counters })
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+
+/// Whether an observer declares the destination `--to` (the namespace the renamed
+/// opening reopens) with the other inline-ness from the root's (WB1, `09` §5.3
+/// `inline_mismatch`, the root form; K1: a comparison of Kiln's entity flags). The
+/// tail is one component (K1), so the renamed opening writes only the last
+/// component, which is inline iff the root is.
+fn inline_mismatch(dest: &DestinationExtension, rule: &MigrateRule, root_inline: bool) -> bool {
+    dest.prefix(rule.to.len() as u64)
+        .is_some_and(|p| if root_inline { p.non_inline } else { p.inline })
+}
+
+/// `path:line:column` of byte `offset` of `file` (1-based, columns in bytes).
+fn site_text(sm: &SourceManager, file: FileId, path: &[u8], offset: u64) -> String {
+    let text = sm.text(file).as_bytes();
+    let end = usize::try_from(offset).unwrap_or(usize::MAX).min(text.len());
+    let mut line = 1u64;
+    let mut col = 1u64;
+    for &b in &text[..end] {
+        if b == b'\n' {
+            line += 1;
+            col = 1;
+        } else {
+            col += 1;
+        }
+    }
+    format!("{}:{line}:{col}", String::from_utf8_lossy(path))
+}
+
+/// The error of a basis refusal this package does not plan (SF-B2, FR2):
+/// `unplanned_refusal`, its site and its original reason. WP-194 consumes it.
+fn unplanned_refusal(
+    sm: &SourceManager,
+    file: FileId,
+    path: &[u8],
+    rf: &slip_model::migrate::BlockRefusal,
+) -> String {
+    format!(
+        "unplanned_refusal: {}: refuse({}) with {} pin(s) is a basis refusal WP-193 does not plan \
+         (a member-level or nested refusal, or one of a block that is not renamed: WP-194 consumes it)",
+        site_text(sm, file, path, rf.lo),
+        rf.kind.name(),
+        rf.pins.len()
+    )
+}
+
+/// SF-B2 (FR2): the basis decision recorded at the nested opening `d` (an owned
+/// opening under the rule root other than the root's), with its extents, file,
+/// offset and path. The inner components of a nested-form opening (`namespace
+/// legacy::a::b {`) share the root's opening and have none of their own. The
+/// lookup is recorded as consulted, positive or negative.
+#[allow(clippy::type_complexity)]
+fn nested_opening_decision<L: BasisPartLoader>(
+    ast: &Ast,
+    sm: &SourceManager,
+    d: DeclId,
+    file_cache: &mut FileCache<'_>,
+    basis: &mut BasisLookup<'_, L>,
+) -> Result<Option<(DeclExtent, FileId, u64, Vec<u8>, BlockDecision)>, String> {
+    let Some(ext) = ast.decl_extents.get(d) else { return Ok(None) };
+    let Some((file, offset)) = opening_start(sm, ext.full) else { return Ok(None) };
+    if let Some(parent) = ast.decls.get(d).ctx()
+        && ast.decls.get(parent).kind() == DeclKind::Namespace
+        && let Some(pext) = ast.decl_extents.get(parent)
+        && opening_start(sm, pext.full) == Some((file, offset))
+    {
+        return Ok(None);
+    }
+    if !file_cache.is_owned(file) {
+        return Ok(None);
+    }
+    let Some(path) = file_cache.path(file).map(<[u8]>::to_vec) else { return Ok(None) };
+    Ok(basis.block_decision(&path, offset)?.map(|dec| (*ext, file, offset, path, dec)))
+}
+
+/// The claim reason of a basis block refusal.
+fn block_refusal_reason(kind: BlockRefusalKind) -> Reason {
+    match kind {
+        BlockRefusalKind::IncludeSplit => Reason::IncludeSplit,
+        BlockRefusalKind::MacroBody => Reason::MacroBody,
+        BlockRefusalKind::UnkeyedUnit => Reason::UnkeyedUnit,
+        BlockRefusalKind::NestedOpening => Reason::NestedOpening,
+        BlockRefusalKind::ToAmbiguous => Reason::ToAmbiguous,
+    }
+}
+
+/// Merges `pins` into `map[site]` with empty (`pin none`, incurable) absorbing
+/// (`spec/migrate.md` §8.3).
+fn merge_pin_set<K: Ord>(
+    map: &mut BTreeMap<K, (BTreeSet<Digest>, BTreeSet<Reason>)>,
+    site: K,
+    pins: impl IntoIterator<Item = Digest>,
+    reasons: impl IntoIterator<Item = Reason>,
+) {
+    let incoming: BTreeSet<Digest> = pins.into_iter().collect();
+    match map.entry(site) {
+        std::collections::btree_map::Entry::Vacant(e) => {
+            e.insert((incoming, reasons.into_iter().collect()));
+        }
+        std::collections::btree_map::Entry::Occupied(mut e) => {
+            let (ps, rs) = e.get_mut();
+            if incoming.is_empty() || ps.is_empty() {
+                ps.clear();
+            } else {
+                ps.extend(incoming);
+            }
+            rs.extend(reasons);
+        }
+    }
+}
+
+/// Builds a qualified namespace tail as structured `Piece`s (`Identifier`,
+/// interleaved with `Literal("::")`), never string-joined code (WP-193 W2).
+fn qualified_name_pieces(components: &[Vec<u8>]) -> Vec<Piece> {
+    let mut pieces = Vec::with_capacity(components.len().saturating_mul(2).saturating_sub(1));
+    for (i, comp) in components.iter().enumerate() {
+        if i > 0 {
+            pieces.push(Piece::Literal(b"::".to_vec()));
+        }
+        pieces.push(Piece::Identifier { text: comp.clone(), key: None });
+    }
+    pieces
+}
+
+/// Start `(file, open_offset)` of a namespace opening's `ext.full`, independent
+/// of whether `ext.full.hi` resides in the same file (W3).
+pub(super) fn opening_start(sm: &SourceManager, span: Span) -> Option<(FileId, u64)> {
+    if !span.lo.is_valid() {
+        return None;
+    }
+    let lo_loc = if span.lo.is_macro() { sm.expansion_span(span.lo).lo } else { span.lo };
+    let (f, lo) = sm.offset_of(lo_loc)?;
+    Some((f, u64::from(lo)))
+}
+
+/// Refusal anchor `(file, lo, hi, tier, macro_site)` for a block-level refusal
+/// at opening `open_loc` (`09` §11.2): outermost macro invocation when expanded
+/// from a macro, otherwise the opening's first token in `open_file`.
+fn opening_anchor(
+    unit: &Unit<'_>,
+    open_loc: Loc,
+    open_file: FileId,
+    open_offset: u64,
+    close_offset: Option<u64>,
+) -> (FileId, u64, u64, u64, Option<MacroSite>) {
+    if let Some((inv_file, inv_lo, inv_hi)) = invocation_range(unit, open_loc) {
+        let ms = invocation_macro_site(unit, open_loc, inv_file);
+        return (inv_file, inv_lo, inv_hi, tiers::T2, ms);
+    }
+    if let Some(r) = ranges::file_range(unit, open_loc, open_loc)
+        && r.file == open_file
+    {
+        return (open_file, u64::from(r.lo), u64::from(r.hi), tiers::T0, None);
+    }
+    (open_file, open_offset, close_offset.unwrap_or(open_offset), tiers::T0, None)
+}
+
+/// File span `(file, open_offset, close_offset)` of a namespace opening's `ext.full`,
+/// matching `members.rs`'s `file_span_offsets`.
+fn opening_file_span(sm: &SourceManager, span: Span) -> Option<(FileId, u64, u64)> {
+    if !span.lo.is_valid() || !span.hi.is_valid() {
+        return None;
+    }
+    if let Some((f, lo, hi)) = sm.editable_file_range(span)
+        && lo < hi
+    {
+        return Some((f, u64::from(lo), u64::from(hi)));
+    }
+    let lo_loc = if span.lo.is_macro() { sm.expansion_span(span.lo).lo } else { span.lo };
+    let hi_loc = if span.hi.is_macro() { sm.expansion_span(span.hi).hi } else { span.hi };
+    let (f1, lo) = sm.offset_of(lo_loc)?;
+    let (f2, hi) = sm.offset_of(hi_loc)?;
+    (f1 == f2 && lo < hi).then_some((f1, u64::from(lo), u64::from(hi)))
+}
+
+/// If `name` is spelled as a plain token matching `old_ident` inside a clean,
+/// owned macro definition file, returns `Some((def_file, lo, hi))`.
+fn owned_macro_body_token(
+    sm: &SourceManager,
+    name: Span,
+    old_ident: &[u8],
+    file_cache: &mut FileCache<'_>,
+) -> Option<(FileId, u64, u64)> {
+    let (def_file, lo, hi) = ranges::spelled_range(sm, name)?;
+    if !file_cache.is_owned(def_file) || !sm.load_report(def_file).is_clean() {
+        return None;
+    }
+    let bytes = sm.text(def_file).as_bytes().get(lo as usize..hi as usize)?;
+    if bytes != old_ident {
+        return None;
+    }
+    Some((def_file, u64::from(lo), u64::from(hi)))
+}
+
+/// Range of the outermost macro invocation's name token for `loc`, when `loc` is
+/// a macro location expanding in a clean real file.
+fn invocation_range(unit: &Unit<'_>, loc: Loc) -> Option<(FileId, u64, u64)> {
+    if !loc.is_macro() {
+        return None;
+    }
+    let sm = unit.sm();
+    let exp = sm.expansion_loc(loc);
+    let r = ranges::file_range(unit, exp, exp)?;
+    if unit.real_path(r.file).is_none() || !sm.load_report(r.file).is_clean() {
+        return None;
+    }
+    Some((r.file, u64::from(r.lo), u64::from(r.hi)))
+}
+
+/// Builds a `MacroSite` for `loc`'s outermost invocation iff that invocation
+/// resides in `claim_file`.
+fn invocation_macro_site(unit: &Unit<'_>, loc: Loc, claim_file: FileId) -> Option<MacroSite> {
+    let (f, lo, hi) = invocation_range(unit, loc)?;
+    if f != claim_file {
+        return None;
+    }
+    let name = unit.sm().text(f).as_bytes().get(lo as usize..hi as usize)?;
+    Some(MacroSite { name_start: lo, name: name.to_vec() })
+}
+
+/// Computes the refusal anchor `(file, lo, hi, macro_site)` per `09` §11.2:
+/// for a site in a macro expansion, prefers the outermost macro invocation in
+/// the expanding file; otherwise uses `fallback_at`, falling back to `(main, 0, 0)`.
+fn refusal_anchor(
+    unit: &Unit<'_>,
+    name_lo: Loc,
+    fallback_at: Option<(FileId, u64, u64)>,
+    fallback_macro: Option<MacroSite>,
+    main: FileId,
+) -> (FileId, u64, u64, Option<MacroSite>) {
+    if let Some((inv_file, inv_lo, inv_hi)) = invocation_range(unit, name_lo) {
+        let ms = invocation_macro_site(unit, name_lo, inv_file);
+        return (inv_file, inv_lo, inv_hi, ms);
+    }
+    if let Some((f, lo, hi)) = fallback_at {
+        return (f, lo, hi, fallback_macro);
+    }
+    (main, 0, 0, None)
+}
+
+/// Recursively collects every **mover** unit inside namespace opening `ns_decl`
+/// (including nested namespaces, unnamed namespaces, and `extern "C"` linkage
+/// blocks), consulting `basis.is_stay(&k)` for every unit so both positive and
+/// negative lookups are recorded and no stayer is ever returned.
+#[allow(clippy::too_many_arguments)]
+fn collect_block_movers<L: BasisPartLoader>(
+    ast: &Ast,
+    sm: &SourceManager,
+    ns_decl: DeclId,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    ns_cache: &mut NsCache,
+    rule: &MigrateRule,
+    ties: &FriendTies,
+    basis: &mut BasisLookup<'_, L>,
+) -> Result<BTreeMap<Digest, String>, String> {
+    let mut movers: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut seen_units: BTreeSet<Digest> = BTreeSet::new();
+    let mut stack: Vec<DeclId> = vec![ns_decl];
+
+    while let Some(container) = stack.pop() {
+        for member in ast.decls.members(container) {
+            if is_synthetic_or_invalid(ast, member) {
+                continue;
+            }
+            match ast.decls.get(member).kind() {
+                DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export => {
+                    stack.push(member);
+                    continue;
+                }
+                // M6: directives, static_asserts, etc. are not units. SF-D1 (FR4): a
+                // using-declaration or a namespace alias with a unit key is one, as the
+                // members fact (§2.2 kind 3) and so the fold's pin sets have it: the movers
+                // here are the same set, or a block holding only one votes `keep` where the
+                // fold moves it (`unit_key` below drops the keyless ones).
+                DeclKind::UsingDirective
+                | DeclKind::UsingShadow
+                | DeclKind::StaticAssert
+                | DeclKind::AccessSpec
+                | DeclKind::Empty => continue,
+                _ => {}
+            }
+
+            let unit_ent = namespace_scope_unit(ast, keys, member);
+            let Some(k) = unit_key(ast, sm, keys, file_cache, unit_ent) else {
+                continue;
+            };
+            if seen_units.insert(k) && !basis.is_stay(&k)? {
+                let mut disp = slip_digest::display_name(ast, unit_ent);
+                if disp.is_empty() {
+                    disp = format!("{k}");
+                } else {
+                    // N-B1 (FR2): the subject displays by the name a `stay` names it by,
+                    // using structured `Designator` qualification when present (no double
+                    // prefix on `inline namespace legacy { namespace { ... } }`).
+                    if let Some(d) = keys.designator(unit_ent) {
+                        disp = slip_model::designator::qualify_display_with_designator(&disp, &d);
+                    } else {
+                        let ns = ns_cache
+                            .canonical_path(ast, unit_ent)
+                            .unwrap_or_else(|| ns_cache.path_with_anon(ast, unit_ent));
+                        let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+                        disp = policy_name(&disp, &ns);
+                    }
+                }
+                movers.insert(k, disp);
+            }
+            // Include any friend-first entity tied to `unit_ent` (WB4 / U4) if it moves.
+            if let Some(friends) = ties.by_class.get(&k) {
+                for &fk in friends {
+                    if seen_units.insert(fk) && !basis.is_stay(&fk)? {
+                        movers.entry(fk).or_insert_with(|| format!("{fk}"));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(movers)
+}

@@ -11,21 +11,27 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use slip_model::Digest;
+use slip_model::designator::{self, Designator, qualify_display_with_designator};
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition,
-    BlockRefusal, BlockRefusalKind, Consulted, DefinedFact, ExistingEntry, ExistingFact,
-    FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart,
-    LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, OwnershipFact, PinsPart,
-    Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart, StayEntry, StayReason,
-    StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
-    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
-    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
-    parse_namespace_path,
+    BASIS_EXT_DESTINATION, BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot,
+    BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
+    DestinationExtension, DestinationFact, DestinationKind, DestinationPrefix, ExistingEntry,
+    ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING,
+    FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES,
+    FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass,
+    HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact,
+    MigrateRule, NamespaceOpening, OpeningRole, OwnershipFact, PinsPart, Policy, PolicyEntry,
+    PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry,
+    StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UsedDeclaredOnlyFact,
+    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
+    consult_resident_local_key, consult_root_ext_key, consult_stay_key, is_wildcard_target,
+    local_unit_key, normalise_signature, parse_namespace_path,
 };
-use slip_model::{Phase, Shard, Status};
+use slip_model::transform::{FileClass, Ownership};
+use slip_model::unit_ref::{self, Resolution};
+use slip_model::{Counter, Phase, Shard, Status};
 
 use crate::Shards;
 
@@ -81,6 +87,8 @@ pub struct EntityInfo {
     pub kind: KeyKind,
     pub name: String,
     pub namespace_path: Vec<Vec<u8>>,
+    /// Structured policy designator built from Kiln records (`spec/migrate.md` §2.2, 224r §1.1).
+    pub designator: Option<Designator>,
     /// True if any observer/file saw this entity as a dependency entity (S1).
     pub ever_dependency: bool,
     /// True if any observer/file saw this entity as owned.
@@ -115,6 +123,9 @@ pub trait FoldRule {
     /// Fact kind IDs (`FactRow::kind`) this rule reads from each distinct blob.
     fn fact_kinds(&self) -> &[u64];
 
+    /// Resets any per-fold state before a new [`fold`] run begins.
+    fn reset(&mut self) {}
+
     /// Ingests one row of a declared fact kind from `file`.
     ///
     /// Called once per distinct `FactBlob` (in ascending content-digest order)
@@ -132,6 +143,12 @@ pub trait FoldRule {
     /// Returns `(entity_key, reason)` pairs to insert into the stay set. The
     /// engine repeats until a full round adds nothing.
     fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String>;
+
+    /// Optional report lines emitted into [`FoldOutput::notes`] once the stay set
+    /// has converged.
+    fn report_notes(&mut self, _ctx: &FoldContext<'_>) -> Vec<String> {
+        Vec::new()
+    }
 
     /// Optional per-file basis extension rows emitted into `FileBasisPart::extensions`
     /// once the stay set has converged.
@@ -165,6 +182,11 @@ pub struct FoldOptions {
     pub rules: Vec<Box<dyn FoldRule>>,
     /// Maximum fixed-point iterations before failing closed (`DEFAULT_MAX_FIXED_POINT_STEPS`).
     pub max_fixed_point_steps: u64,
+    /// The run's ownership (WP-193 K2; not optional from K3, review K finding 8):
+    /// every owned input of every shard must have a blob with a `ReadingFact`, or
+    /// the fold fails `MissingReading` (`spec/migrate.md` §4.3). A missing reading
+    /// would otherwise read as "did not read the file".
+    pub ownership: Ownership,
 }
 
 impl fmt::Debug for FoldOptions {
@@ -176,19 +198,22 @@ impl fmt::Debug for FoldOptions {
             .field("pins", &self.pins)
             .field("rules", &names)
             .field("max_fixed_point_steps", &self.max_fixed_point_steps)
+            .field("ownership", &self.ownership)
             .finish()
     }
 }
 
 impl FoldOptions {
-    /// Creates options with no policy, no pins and no extra rules.
-    pub fn new(rule: MigrateRule) -> Self {
+    /// Creates options for the run's `rule` and `ownership`, with no policy, no
+    /// pins and the default built-in rules ([`S4Adl`]).
+    pub fn new(rule: MigrateRule, ownership: Ownership) -> Self {
         FoldOptions {
             rule,
             policy: Policy::empty(),
             pins: Vec::new(),
-            rules: Vec::new(),
+            rules: vec![Box::new(S4Adl::new())],
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
+            ownership,
         }
     }
 }
@@ -203,6 +228,37 @@ pub struct ObserverError {
     pub errors: u64,
     /// First error diagnostic (`Outcome::message`).
     pub first_error: String,
+}
+
+/// One unit matched by an ambiguous policy entry (`spec/migrate.md` §4.2, WP-224).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyMatch {
+    /// Unit id of the matched unit (raw `KeyId` for program-wide, `local_unit_key` for TU-local).
+    pub key: Digest,
+    /// Observed display name of the matched unit.
+    pub name: String,
+}
+
+/// How a `stay` or `moves` policy entry bound to its units (`spec/migrate.md` §4.2, 224r §1.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PolicyTargetForm {
+    /// `@<hex>`: 16 to 64 digit prefix of a unit id.
+    Key,
+    /// `<namespace>::*`: namespace prefix wildcard.
+    Wildcard,
+    /// Name target: matched one or more entities by [`Designator`] rendering.
+    Name,
+    /// Label target (interim): matched one unit by normalised display name.
+    Label,
+}
+
+/// The unit ids bound by one `stay` or `moves` policy entry (`spec/migrate.md` §4.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyBinding {
+    pub entry: PolicyEntry,
+    pub form: PolicyTargetForm,
+    /// Distinct unit ids bound by this entry (after SF-I2 unit mapping), sorted ascending.
+    pub units: Vec<Digest>,
 }
 
 /// Errors returned by [`fold`].
@@ -220,8 +276,20 @@ pub enum FoldError {
     RuleMismatch { observer: Digest },
     /// A referenced fact blob is absent, corrupted, or fails hash/format checks.
     BadBlob { blob: Digest, detail: String },
+    /// A fact blob carried an ownership entry written before designator metadata existed
+    /// (neither `has_designator` nor `no_designator` set) while the policy contains a
+    /// non-`@`, non-wildcard target (`spec/migrate.md` §2.2, 224r §1.1).
+    BlobWithoutDesignators { file: Vec<u8> },
     /// A policy entry named no entity observed in any shard (`09` §3.1, `WP-175` decision 8).
-    PolicyNamesNothing { entry: PolicyEntry },
+    PolicyNamesNothing { entry: PolicyEntry, hint: Option<String> },
+    /// A single-unit policy entry (label target, `@<hex>` prefix, or a name target that also
+    /// hits a label outside its designator set) matched two or more distinct units
+    /// (`spec/migrate.md` §4.2, WP-224).
+    PolicyAmbiguous {
+        entry: PolicyEntry,
+        /// Every matching unit, in ascending unit-id order (length >= 2).
+        matches: Vec<PolicyMatch>,
+    },
     /// A pluggable [`FoldRule`] returned an error.
     RuleError { rule: &'static str, detail: String },
     /// The stay-set fixed-point loop exceeded `FoldOptions::max_fixed_point_steps`.
@@ -240,9 +308,71 @@ pub enum FoldError {
     /// (`friend_first_declaration`, `spec/migrate.md` §4.3). Unreachable by S7's iff; the
     /// fail-closed guard of a fold that would not hold it.
     FriendFirstDeclaration { dependent: Digest, primary: Digest },
+    /// After the fixed point, a `lookup_holds` row (fact kind 7) has no live route
+    /// (`adl_hold`, `spec/migrate.md` §4.3, F1-ADL §3.3). Fires if a fold runs without
+    /// [`S4Adl`] (e.g. a custom `FoldOptions::rules` omitting it), if `check_holds` is
+    /// called directly on a degenerate/unrepairable row (empty `routes`, empty `bringers`,
+    /// or missing `holder` on an ordinary route), or if any post-fixpoint bug leaves a
+    /// hold row without a live route.
+    AdlHold { file: Vec<u8>, site: u64, class: HoldClass },
+    /// WP-193 FR2 (`09` §4 S5): the destination path `--to`, or one of its prefixes,
+    /// names something other than a namespace in some observer (`struct acme {}`, a
+    /// typedef, a variable, a function, a namespace alias, a namespace reached through
+    /// an inline namespace): no opening of it can be written. Refused at the rule,
+    /// before any edit (`to_not_namespace`). The least such declaration by
+    /// `(prefix, file, offset, what)` is named.
+    ToNotNamespace { prefix: String, what: String, file: Vec<u8>, offset: u64 },
+    /// WP-193 FR3 (WC1, `09` §4 S5): a component of `--to` is an object-like macro
+    /// (a `#define` or `-D`) defined, in some observer, at an opening the plan
+    /// rewrites: the renamed opening would expand it. Refused at the rule, before
+    /// any edit (`to_is_macro`), as `rename`'s `name_taken`. The least such opening
+    /// by `(file, offset)` is named, with the least component defined there.
+    ToIsMacro { component: String, file: Vec<u8>, offset: u64 },
+    /// WP-193 package K1: `--to` writes more than one component past the parent
+    /// of `--from` (`legacy => acme::v2`). Whether an opening can take such a tail
+    /// (`inline namespace a::b` and `namespace [[attr]] a::b` are ill-formed) is a
+    /// question of the opening's header, which Kiln does not record yet (ask K-F):
+    /// refused at the rule, before any edit (`to_tail`, cause
+    /// `kiln/opening-header`).
+    ToTail { tail: String },
+    /// WP-193 K2 (`spec/migrate.md` §4.3): a reading the fold must account for has no
+    /// record. An owned input of `observer`'s shard has no blob with a `ReadingFact`
+    /// (`file`), the shard lists no inputs (`file` empty), or a blob of `file` records
+    /// a namespace opening and no `ReadingFact` (`observer` `None`). A missing row would
+    /// read as "did not read the file", so the fold fails closed.
+    MissingReading { observer: Option<Digest>, file: Vec<u8>, why: &'static str },
+}
+
+impl FoldError {
+    /// `FoldError::MissingReading`'s text.
+    fn missing_reading(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let FoldError::MissingReading { observer, file, why } = self else { return Ok(()) };
+        write!(f, "fold: missing_reading: {why}: {}", String::from_utf8_lossy(file))?;
+        if let Some(o) = observer {
+            write!(f, " (observer {o})")?;
+        }
+        Ok(())
+    }
+
+    /// `FoldError::PolicyAmbiguous`'s text.
+    fn policy_ambiguous(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let FoldError::PolicyAmbiguous { entry, matches } = self else { return Ok(()) };
+        writeln!(
+            f,
+            "policy: {} {} is ambiguous: matches {} units:",
+            entry.kind.directive(),
+            entry.target,
+            matches.len()
+        )?;
+        for m in matches {
+            writeln!(f, "  {} (@{})", m.name, m.key)?;
+        }
+        write!(f, "disambiguate with `{} @<key>`", entry.kind.directive())
+    }
 }
 
 impl fmt::Display for FoldError {
+    #[allow(clippy::too_many_lines, reason = "one display arm per FoldError variant")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             FoldError::InvalidOptions(s) => write!(f, "fold: invalid options: {s}"),
@@ -271,9 +401,21 @@ impl fmt::Display for FoldError {
             FoldError::BadBlob { blob, detail } => {
                 write!(f, "fold: bad fact blob {blob}: {detail}")
             }
-            FoldError::PolicyNamesNothing { entry } => {
-                write!(f, "policy: {} {} names no entity", entry.kind.directive(), entry.target)
+            FoldError::BlobWithoutDesignators { file } => write!(
+                f,
+                "fold: blob_without_designators: fact blob for {} carries ownership entries \
+                 without designator metadata (re-extract with a current map writer, or use \
+                 `@<key>` / `::*` targets)",
+                String::from_utf8_lossy(file)
+            ),
+            FoldError::PolicyNamesNothing { entry, hint } => {
+                write!(f, "policy: {} {} names no entity", entry.kind.directive(), entry.target)?;
+                if let Some(h) = hint {
+                    write!(f, "\n{h}")?;
+                }
+                Ok(())
             }
+            FoldError::PolicyAmbiguous { .. } => self.policy_ambiguous(f),
             FoldError::RuleError { rule, detail } => write!(f, "fold rule `{rule}`: {detail}"),
             FoldError::FixedPointLimit { limit } => {
                 write!(f, "fold: stay-set fixed-point loop exceeded {limit} iterations")
@@ -301,9 +443,38 @@ impl fmt::Display for FoldError {
             FoldError::FileRead { file, detail } => {
                 write!(f, "fold: reading {}: {detail}", String::from_utf8_lossy(file))
             }
+            FoldError::ToNotNamespace { prefix, what, file, offset } => {
+                let article =
+                    if what.starts_with(['a', 'e', 'i', 'o', 'u']) && !what.starts_with("using") {
+                        "an"
+                    } else {
+                        "a"
+                    };
+                write!(
+                    f,
+                    "fold: to_not_namespace: `{prefix}` is {article} {what} at {}@{offset}, not a namespace: no opening of the destination can be written",
+                    String::from_utf8_lossy(file)
+                )
+            }
+            FoldError::ToIsMacro { component, file, offset } => write!(
+                f,
+                "fold: to_is_macro: `{component}` is an object-like macro defined at the opening at {}@{offset}: the renamed opening would expand it",
+                String::from_utf8_lossy(file)
+            ),
+            FoldError::ToTail { tail } => write!(
+                f,
+                "fold: to_tail: `--to` writes `{tail}` past the parent of `--from`; a tail of more than one component is refused until Kiln records each opening's header (kiln/opening-header)"
+            ),
+            FoldError::MissingReading { .. } => self.missing_reading(f),
             FoldError::FriendFirstDeclaration { dependent, primary } => write!(
                 f,
                 "fold: friend_first_declaration: tie {dependent} -> {primary} (a friend-first or block-scope declaration, or an S7 link) has one end staying and one moving"
+            ),
+            FoldError::AdlHold { file, site, class } => write!(
+                f,
+                "fold: adl_hold: lookup hold ({}) at {}@{site} has no live route after the stay-set fixed point",
+                class.name(),
+                String::from_utf8_lossy(file),
             ),
         }
     }
@@ -332,14 +503,21 @@ pub struct FoldOutput {
     pub total_blob_refs: u64,
     /// Number of fixed-point iterations executed.
     pub fixed_point_steps: u64,
-    /// What the fold did that the plan should say, in policy order: a policy entry naming
-    /// an entity that is no unit of its own applies to its unit (SF-I2, WP-175 FR9); then,
-    /// in file and offset order, each root block kept under its old name for a unit with
-    /// no unit key (`refuse(unkeyed_unit)`, WP-175 FR10), one note per such unit.
+    /// What each `stay` / `moves` policy entry bound to, in policy order (`spec/migrate.md` §4.2).
+    pub bindings: Vec<PolicyBinding>,
+    /// What the fold did that the plan should say, in order: policy entries naming an
+    /// entity that is no unit of its own (SF-I2, WP-175 FR9); a name target binding two
+    /// or more units (`224r` §1.3); each root block kept under its old name for a unit
+    /// with no unit key (`refuse(unkeyed_unit)`, WP-175 FR10); and rule report lines
+    /// (including each `S4Adl` stayer with one witnessing site, WP-226).
     pub notes: Vec<String>,
     /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
     /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
     pub unkeyed_blocks: u64,
+    /// WP-193 K2: `m4.fold.unaccounted` (blocks some reading lexes and records no
+    /// opening at, or whose readings disagree on the name token) and
+    /// `m4.fold.opaque_reading` (blocks in a file with an opaque reading).
+    pub counters: Vec<Counter>,
 }
 
 // ---------------------------------------------------------------------------
@@ -353,15 +531,35 @@ struct BlockAcc {
     barriers: BTreeSet<MemberBarrier>,
     /// FR10: units with no unit key written at member level, across observers.
     unkeyed: BTreeSet<UnkeyedUnit>,
-    has_skipped_group: bool,
-    /// N3 (WP-175 FR9): every reading saw the opening's macro-written tokens spelled in
-    /// owned files (`NamespaceOpening::owned_macro`).
-    owned_macro: bool,
+    /// Some reading flags a skipped group at member level without its span (a
+    /// `skipped_group` barrier), so no other reading can be shown to have read it.
+    unspanned_skip: bool,
     /// Distinct `(namespace_path, in_included_root)` views observed across all blobs (WA2).
     views: BTreeSet<(Vec<Vec<u8>>, bool)>,
     /// SF-F1 (FR6): readings disagree on the bounds of the opening at this offset (a
     /// close brace at different places by configuration); the bounds are their union.
     bounds_conflict: bool,
+}
+
+impl BlockAcc {
+    /// A skipped group at member level that no reading read (§4.4; WP-193 FR4,
+    /// OPEN-2): one reading's `skipped_group` barrier within which no reading has a
+    /// member unit, keyed or not, or a group flagged without its span. A unit of
+    /// another reading inside the span means that reading took the group and read
+    /// its text (its own skipped groups inside are barriers of their own, checked
+    /// the same way), so no configuration the run does not see can hide a mover
+    /// there (`09` §5.2).
+    fn has_unread_skipped_group(&self) -> bool {
+        let read = |lo: u64, hi: u64| {
+            self.members.iter().any(|m| lo <= m.lo && m.hi <= hi)
+                || self.unkeyed.iter().any(|u| lo <= u.lo && u.hi <= hi)
+        };
+        self.unspanned_skip
+            || self
+                .barriers
+                .iter()
+                .any(|b| b.kind == BarrierKind::SkippedGroup && !read(b.lo, b.hi))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -375,6 +573,11 @@ struct Pass1Summary {
     blob_counts: BTreeMap<Digest, (u64, u32)>,
     /// Per-observer interned blob indices for per-observer `incomplete` scoping (SF2').
     observer_blobs: Vec<Vec<u32>>,
+    /// The observer of each `observer_blobs` entry (WP-193 K2: notes and completeness).
+    observer_ids: Vec<Digest>,
+    /// WP-193 K2: each observer's owned inputs (`FoldOptions::ownership`), in
+    /// `observer_blobs` order.
+    owned_inputs: Vec<Vec<Vec<u8>>>,
     total_blob_refs: u64,
 }
 
@@ -459,6 +662,8 @@ pub fn fold(
     let mut incomplete_observers: BTreeSet<Digest> = BTreeSet::new();
     let mut blob_counts: BTreeMap<Digest, (u64, u32)> = BTreeMap::new();
     let mut observer_blobs: Vec<Vec<u32>> = Vec::with_capacity(shards.len());
+    let mut observer_ids: Vec<Digest> = Vec::with_capacity(shards.len());
+    let mut owned_inputs: Vec<Vec<Vec<u8>>> = Vec::with_capacity(shards.len());
     let mut errored_observers: Vec<ObserverError> = Vec::new();
     let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
@@ -530,6 +735,8 @@ pub fn fold(
             total_blob_refs += 1;
         }
         observer_blobs.push(obs_ids);
+        observer_ids.push(expected_obs);
+        note_owned_inputs(options, shard.inputs.as_ref(), expected_obs, &mut owned_inputs)?;
         // `shard` drops here — memory stays O(distinct blobs + entities), not O(observers * sites).
     }
 
@@ -544,9 +751,37 @@ pub fn fold(
         incomplete_observers,
         blob_counts,
         observer_blobs,
+        observer_ids,
+        owned_inputs,
         total_blob_refs,
     };
     fold_from_summary(summary, blobs, files, options)
+}
+
+/// WP-193 K2: appends `observer`'s owned inputs (`FoldOptions::ownership`), the
+/// files whose readings the fold must see (`spec/migrate.md` §4.3).
+fn note_owned_inputs(
+    options: &FoldOptions,
+    inputs: Option<&Vec<slip_model::FileRef>>,
+    observer: Digest,
+    lists: &mut Vec<Vec<Vec<u8>>>,
+) -> Result<(), FoldError> {
+    let own = &options.ownership;
+    let Some(inputs) = inputs else {
+        return Err(FoldError::MissingReading {
+            observer: Some(observer),
+            file: Vec::new(),
+            why: "the shard lists no inputs",
+        });
+    };
+    lists.push(
+        inputs
+            .iter()
+            .filter(|inp| own.class(&inp.path) == FileClass::Owned)
+            .map(|inp| inp.path.clone())
+            .collect(),
+    );
+    Ok(())
 }
 
 fn validate_options(options: &FoldOptions) -> Result<(), FoldError> {
@@ -555,6 +790,13 @@ fn validate_options(options: &FoldOptions) -> Result<(), FoldError> {
     }
     if let Err((i, e)) = options.policy.validate() {
         return Err(FoldError::InvalidOptions(format!("policy[{i}]: {e}")));
+    }
+    // K1: the components `--to` writes past the parent of `--from` (`rule.validate`
+    // has checked that `--from` is not empty).
+    let tail = options.rule.to.len().saturating_sub(options.rule.from.len() - 1);
+    if tail > 1 {
+        let tail = MigrateRule::format_path(&options.rule.to[options.rule.from.len() - 1..]);
+        return Err(FoldError::ToTail { tail });
     }
     if options.max_fixed_point_steps == 0 {
         return Err(FoldError::InvalidOptions("max_fixed_point_steps must be >= 1".to_owned()));
@@ -577,13 +819,28 @@ fn fold_from_summary(
         incomplete_observers,
         blob_counts,
         observer_blobs,
+        observer_ids,
+        owned_inputs,
         total_blob_refs,
     } = summary;
+
+    // Reset per-fold state on every registered rule so reusing `FoldOptions` never leaks rows.
+    for rule in &mut options.rules {
+        rule.reset();
+    }
 
     // Pass 2: read each distinct blob once in ascending content-digest order.
     let mut entities: BTreeMap<Digest, EntityInfo> = BTreeMap::new();
     // MF-B: TU-local (internal-linkage / unnamed-namespace) entities keyed by `(raw_key, decl_file)`.
     let mut local_entities: BTreeMap<(Digest, Vec<u8>), EntityInfo> = BTreeMap::new();
+    // 224r §1.1: files whose blobs carried ownership entries written before designator metadata
+    // existed (neither `has_designator` nor `no_designator` set).
+    let mut blobs_without_designators: BTreeSet<Vec<u8>> = BTreeSet::new();
+    // Interim (ledger row 73): entity keys whose winning `name` came from a blob where the
+    // entity has `no_designator`, `is_unit == true`, and every prefix of its `namespace_path`
+    // is inline in THAT blob (from `OpeningRole::inline` or `Designator::scope` only; never
+    // across observers and never scanning printed text).
+    let mut inline_root_labels: HashSet<Digest> = HashSet::new();
     // Maps file-scoped `local_unit_key(raw_key, decl_file)` back to `(raw_key, decl_file)`.
     let mut scoped_to_local: BTreeMap<Digest, (Digest, Vec<u8>)> = BTreeMap::new();
     let mut all_defined: BTreeSet<Digest> = BTreeSet::new();
@@ -604,7 +861,23 @@ fn fold_from_summary(
     let mut dependent_to_primaries: BTreeMap<Digest, BTreeSet<Digest>> = BTreeMap::new();
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
+    let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
+    // WP-193 FR2: the destination's namespaces (depth -> (inline, non-inline)) and the
+    // least declaration at a prefix of `--to` that is not a namespace.
+    let mut dest_prefixes: BTreeMap<u64, (bool, bool)> = BTreeMap::new();
+    let mut dest_conflict: Option<(u64, Vec<u8>, u64, String)> = None;
+    // WP-193 FR4 (WD1): the least declaration that the new prefix of `--to` would be
+    // found together with, or would hide (`to_ambiguous`).
+    let mut dest_ambiguous: Option<(u64, Vec<u8>, u64, String)> = None;
+    // WP-193 FR3 (WC1, WC3): the openings of `--from` some observer records as
+    // forbidding a multi-component tail, and the least `--to` component that is an
+    // object-like macro there (`0`: none), by `(file, open offset)`.
+    let mut dest_openings: BTreeMap<(Vec<u8>, u64), (bool, u64)> = BTreeMap::new();
+    // WP-193 K2: each file's distinct readings (`ReadingFact`s), each with the first
+    // blob that carries it, and the file of every blob that carries one.
+    let mut file_readings: BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>> = BTreeMap::new();
+    let mut reading_blob_file: HashMap<u32, Vec<u8>> = HashMap::new();
 
     for (&blob_id, &(multiplicity, blob_idx)) in &blob_counts {
         let bytes = blobs
@@ -625,6 +898,50 @@ fn fold_from_summary(
         let blob = FactBlob::from_bytes(&bytes)
             .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
         touched_files.insert(blob.file.clone());
+        // WP-193 K2: a blob that records an opening carries the file's readings,
+        // decoded first so its openings can be checked against its role rows (K3).
+        let blob_reading = match blob.rows.iter().find(|r| r.kind == FACT_KIND_READING) {
+            Some(row) => Some(ReadingFact::from_bytes(&row.payload).map_err(|e| {
+                FoldError::BadBlob { blob: blob_id, detail: format!("reading row: {e}") }
+            })?),
+            None => None,
+        };
+        let has_reading = blob_reading.is_some();
+        if has_reading {
+            reading_blob_file.insert(blob_idx, blob.file.clone());
+        }
+        let mut blob_reading = blob_reading;
+        // WP-193 close (re-check l finding 4): the cross-check runs both ways. A
+        // complete role row with no block row in this blob is malformed too, so a
+        // blob with no kind 3 row may hold no complete role row.
+        let role_with_no_block = blob_reading.as_ref().and_then(|rf| {
+            if blob.rows.iter().any(|r| r.kind == FACT_KIND_MEMBERS) {
+                return None;
+            }
+            first_complete_role(rf, &[]).map(|r| r.open)
+        });
+        if let Some(open) = role_with_no_block {
+            return Err(FoldError::BadBlob {
+                blob: blob_id,
+                detail: format!(
+                    "reading row: the complete role row at {open} has no opening in the \
+                     members row"
+                ),
+            });
+        }
+
+        // Per-blob inline namespace paths (structured Kiln metadata only), used to decide
+        // whether a `no_designator` unit's `name` in THIS blob omitted its inline root.
+        let mut blob_inline_ns: HashSet<Vec<Vec<u8>>> = HashSet::new();
+        if let Some(rf) = &blob_reading {
+            for inst in &rf.instances {
+                for role in &inst.roles {
+                    if role.inline {
+                        blob_inline_ns.insert(rf.path_of(role).to_vec());
+                    }
+                }
+            }
+        }
 
         for row in &blob.rows {
             match row.kind {
@@ -632,7 +949,20 @@ fn fold_from_summary(
                     let fact = OwnershipFact::from_bytes(&row.payload).map_err(|e| {
                         FoldError::BadBlob { blob: blob_id, detail: format!("ownership row: {e}") }
                     })?;
+                    for ent in fact.entities.iter().chain(fact.local.iter()) {
+                        if let Some(d) = &ent.designator {
+                            note_inline_from_designator(d, &mut blob_inline_ns);
+                        }
+                    }
                     for ent in fact.entities {
+                        if !ent.designator_known {
+                            blobs_without_designators.insert(blob.file.clone());
+                        }
+                        let ent_inline_root = ent.designator.is_none()
+                            && ent.is_unit
+                            && !ent.namespace_path.is_empty()
+                            && (1..=ent.namespace_path.len())
+                                .all(|len| blob_inline_ns.contains(&ent.namespace_path[..len]));
                         entities
                             .entry(ent.key)
                             .and_modify(|cur| {
@@ -642,24 +972,53 @@ fn fold_from_summary(
                                 cur.units.extend(ent.unit);
                                 if ent.name < cur.name {
                                     cur.name.clone_from(&ent.name);
+                                    if ent_inline_root {
+                                        inline_root_labels.insert(ent.key);
+                                    } else {
+                                        inline_root_labels.remove(&ent.key);
+                                    }
+                                    if ent.designator.is_some() {
+                                        cur.designator.clone_from(&ent.designator);
+                                    }
+                                } else {
+                                    if ent.name == cur.name && ent_inline_root {
+                                        inline_root_labels.insert(ent.key);
+                                    }
+                                    if cur.designator.is_none() && ent.designator.is_some() {
+                                        cur.designator.clone_from(&ent.designator);
+                                    }
                                 }
                                 if ent.namespace_path < cur.namespace_path {
                                     cur.namespace_path.clone_from(&ent.namespace_path);
                                 }
                             })
-                            .or_insert_with(|| EntityInfo {
-                                key: ent.key,
-                                kind: ent.kind,
-                                name: ent.name,
-                                namespace_path: ent.namespace_path,
-                                ever_dependency: ent.dependency,
-                                ever_owned: !ent.dependency,
-                                ever_unit: ent.is_unit,
-                                units: ent.unit.into_iter().collect(),
+                            .or_insert_with(|| {
+                                if ent_inline_root {
+                                    inline_root_labels.insert(ent.key);
+                                }
+                                EntityInfo {
+                                    key: ent.key,
+                                    kind: ent.kind,
+                                    name: ent.name,
+                                    namespace_path: ent.namespace_path,
+                                    designator: ent.designator,
+                                    ever_dependency: ent.dependency,
+                                    ever_owned: !ent.dependency,
+                                    ever_unit: ent.is_unit,
+                                    units: ent.unit.into_iter().collect(),
+                                }
                             });
                     }
                     // MF-B: internal-linkage units are keyed by `(raw_key, blob.file)`.
                     for ent in fact.local {
+                        if !ent.designator_known {
+                            blobs_without_designators.insert(blob.file.clone());
+                        }
+                        let ent_inline_root = ent.designator.is_none()
+                            && ent.is_unit
+                            && !ent.namespace_path.is_empty()
+                            && (1..=ent.namespace_path.len())
+                                .all(|len| blob_inline_ns.contains(&ent.namespace_path[..len]));
                         let scoped = local_unit_key(&ent.key, &blob.file);
                         let local_key = (ent.key, blob.file.clone());
                         scoped_to_local.entry(scoped).or_insert_with(|| local_key.clone());
@@ -672,20 +1031,41 @@ fn fold_from_summary(
                                 cur.units.extend(ent.unit);
                                 if ent.name < cur.name {
                                     cur.name.clone_from(&ent.name);
+                                    if ent_inline_root {
+                                        inline_root_labels.insert(scoped);
+                                    } else {
+                                        inline_root_labels.remove(&scoped);
+                                    }
+                                    if ent.designator.is_some() {
+                                        cur.designator.clone_from(&ent.designator);
+                                    }
+                                } else {
+                                    if ent.name == cur.name && ent_inline_root {
+                                        inline_root_labels.insert(scoped);
+                                    }
+                                    if cur.designator.is_none() && ent.designator.is_some() {
+                                        cur.designator.clone_from(&ent.designator);
+                                    }
                                 }
                                 if ent.namespace_path < cur.namespace_path {
                                     cur.namespace_path.clone_from(&ent.namespace_path);
                                 }
                             })
-                            .or_insert_with(|| EntityInfo {
-                                key: ent.key,
-                                kind: ent.kind,
-                                name: ent.name,
-                                namespace_path: ent.namespace_path,
-                                ever_dependency: ent.dependency,
-                                ever_owned: !ent.dependency,
-                                ever_unit: ent.is_unit,
-                                units: ent.unit.into_iter().collect(),
+                            .or_insert_with(|| {
+                                if ent_inline_root {
+                                    inline_root_labels.insert(scoped);
+                                }
+                                EntityInfo {
+                                    key: ent.key,
+                                    kind: ent.kind,
+                                    name: ent.name,
+                                    namespace_path: ent.namespace_path,
+                                    designator: ent.designator,
+                                    ever_dependency: ent.dependency,
+                                    ever_owned: !ent.dependency,
+                                    ever_unit: ent.is_unit,
+                                    units: ent.unit.into_iter().collect(),
+                                }
                             });
                     }
                 }
@@ -729,6 +1109,41 @@ fn fold_from_summary(
                         FoldError::BadBlob { blob: blob_id, detail: format!("members row: {e}") }
                     })?;
                     all_member_units.extend(fact.outside.iter().copied());
+                    if !has_reading && !fact.openings.is_empty() {
+                        return Err(FoldError::MissingReading {
+                            observer: None,
+                            file: blob.file.clone(),
+                            why: "a blob records a namespace opening and no reading",
+                        });
+                    }
+                    // WP-193 K3 (design revisit §3.1): one writer writes both rows, so
+                    // every block row has a complete role row in the same blob with
+                    // its offset, name and path, unless its reading is opaque (which
+                    // the guard refuses anyway). Otherwise the blob is malformed.
+                    if let Some(rf) = &blob_reading
+                        && let Some(op) = fact.openings.iter().find(|op| !has_role_row(rf, op))
+                    {
+                        return Err(FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!(
+                                "members row: the opening at {} has no complete role row in \
+                                 the reading row",
+                                op.open_offset
+                            ),
+                        });
+                    }
+                    if let Some(rf) = &blob_reading
+                        && let Some(r) = first_complete_role(rf, &fact.openings)
+                    {
+                        return Err(FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!(
+                                "reading row: the complete role row at {} has no opening in \
+                                 the members row",
+                                r.open
+                            ),
+                        });
+                    }
                     let file_blocks = blocks_by_file.entry(blob.file.clone()).or_default();
                     for op in fact.openings {
                         let acc = file_blocks.entry(op.open_offset).or_insert_with(|| BlockAcc {
@@ -738,12 +1153,10 @@ fn fold_from_summary(
                             members: BTreeSet::new(),
                             barriers: BTreeSet::new(),
                             unkeyed: BTreeSet::new(),
-                            has_skipped_group: false,
-                            owned_macro: op.owned_macro,
+                            unspanned_skip: false,
                             views: BTreeSet::new(),
                             bounds_conflict: false,
                         });
-                        acc.owned_macro &= op.owned_macro;
                         // SF-F1: one opening whose bounds differ by reading is one text
                         // nested two ways: the union of its bounds, and a nesting split
                         // at its root (below), never a hard error.
@@ -759,12 +1172,21 @@ fn fold_from_summary(
                         for m in &op.members {
                             all_member_units.insert(m.key);
                         }
+                        // OPEN-2 (WP-193 FR4): a skipped group without its span.
+                        acc.unspanned_skip |= op.has_skipped_group
+                            && !op.barriers.iter().any(|b| b.kind == BarrierKind::SkippedGroup);
                         acc.members.extend(op.members);
                         acc.barriers.extend(op.barriers);
                         acc.unkeyed.extend(op.unkeyed);
-                        acc.has_skipped_group |= op.has_skipped_group;
                         // WA2: retain `(namespace_path, in_included_root)` per view.
                         acc.views.insert((op.namespace_path, op.in_included_root));
+                    }
+                }
+                FACT_KIND_READING => {
+                    let Some(fact) = blob_reading.take() else { continue };
+                    let seen = file_readings.entry(blob.file.clone()).or_default();
+                    if !seen.iter().any(|(f, _)| *f == fact) {
+                        seen.push((fact, blob_idx));
                     }
                 }
                 FACT_KIND_PRIMARIES => {
@@ -807,6 +1229,74 @@ fn fold_from_summary(
                             .or_insert(ent);
                     }
                 }
+                FACT_KIND_LOOKUP_HOLDS => {
+                    let fact = LookupHoldsFact::from_bytes(&row.payload).map_err(|e| {
+                        FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("lookup_holds row: {e}"),
+                        }
+                    })?;
+                    for hold_row in fact.rows {
+                        all_lookup_holds.push((blob.file.clone(), hold_row));
+                    }
+                }
+                FACT_KIND_DESTINATION => {
+                    let fact = DestinationFact::from_bytes(&row.payload).map_err(|e| {
+                        FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("destination row: {e}"),
+                        }
+                    })?;
+                    let to_len = options.rule.to.len() as u64;
+                    for decl in fact.decls {
+                        if decl.depth > to_len {
+                            return Err(FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!(
+                                    "destination row: depth {} exceeds `--to`'s {to_len} components",
+                                    decl.depth
+                                ),
+                            });
+                        }
+                        match decl.kind {
+                            DestinationKind::Namespace => {
+                                dest_prefixes.entry(decl.depth).or_default().1 = true;
+                            }
+                            DestinationKind::InlineNamespace => {
+                                dest_prefixes.entry(decl.depth).or_default().0 = true;
+                            }
+                            DestinationKind::NotNamespace => {
+                                let cand = (decl.depth, blob.file.clone(), decl.offset, decl.what);
+                                if dest_conflict.as_ref().is_none_or(|cur| cand < *cur) {
+                                    dest_conflict = Some(cand);
+                                }
+                            }
+                            DestinationKind::Ambiguous => {
+                                let cand = (decl.depth, blob.file.clone(), decl.offset, decl.what);
+                                if dest_ambiguous.as_ref().is_none_or(|cur| cand < *cur) {
+                                    dest_ambiguous = Some(cand);
+                                }
+                            }
+                        }
+                    }
+                    for op in fact.openings {
+                        if op.macro_depth > to_len {
+                            return Err(FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!(
+                                    "destination row: macro depth {} exceeds `--to`'s {to_len} components",
+                                    op.macro_depth
+                                ),
+                            });
+                        }
+                        // WD4 (FR4): keyed by the close, which every reading shares.
+                        let e = dest_openings.entry((blob.file.clone(), op.close)).or_default();
+                        e.0 |= op.forbids_tail;
+                        if op.macro_depth > 0 && (e.1 == 0 || op.macro_depth < e.1) {
+                            e.1 = op.macro_depth;
+                        }
+                    }
+                }
                 _ => {}
             }
 
@@ -833,13 +1323,86 @@ fn fold_from_summary(
             }
         }
     }
+    // WP-193 K2 (`spec/migrate.md` §4.3): every owned input of every shard has a blob
+    // with a `ReadingFact`, or a missing row would read as "did not read the file".
+    for ((obs, obs_blobs), owned) in observer_ids.iter().zip(&observer_blobs).zip(&owned_inputs) {
+        let read: HashSet<&[u8]> =
+            obs_blobs.iter().filter_map(|b| reading_blob_file.get(b).map(Vec::as_slice)).collect();
+        if let Some(p) = owned.iter().find(|p| !read.contains(p.as_slice())) {
+            return Err(FoldError::MissingReading {
+                observer: Some(*obs),
+                file: p.clone(),
+                why: "an owned input has no reading",
+            });
+        }
+    }
+    // WP-193 K2: an observer of each blob with a reading, for the guard's notes.
+    let mut reading_observer: HashMap<u32, Digest> = HashMap::new();
+    for (obs, obs_blobs) in observer_ids.iter().zip(&observer_blobs) {
+        for b in obs_blobs {
+            if reading_blob_file.contains_key(b) {
+                reading_observer.entry(*b).or_insert(*obs);
+            }
+        }
+    }
     drop(observer_blobs);
+    drop(reading_blob_file);
     drop(blob_doms);
     drop(incomplete_blob_ids);
 
+    // WP-193 FR2 (`09` §4 S5): the destination and each of its prefixes must name a
+    // namespace or nothing in every observer; refused at the rule, before any edit.
+    if let Some((depth, file, offset, what)) = dest_conflict {
+        let prefix = MigrateRule::format_path(&options.rule.to[..depth as usize]);
+        return Err(FoldError::ToNotNamespace { prefix, what, file, offset });
+    }
+
     // Pass 3: resolve policy entries against observed entities (program-wide and file-local).
-    let (policy_stay, policy_moves, mut notes) =
-        resolve_policy(&options.policy, &entities, &local_entities)?;
+    let (policy_stay, policy_moves, bindings, mut notes) = resolve_policy(
+        &options.policy,
+        &entities,
+        &local_entities,
+        &blobs_without_designators,
+        &inline_root_labels,
+    )?;
+    if let Some((depth, file, offset, what)) = &dest_ambiguous {
+        let depth = *depth as usize;
+        notes.push(format!(
+            "to_ambiguous: a new `{}` would be found together with, or hide, `{}` ({what}) at \
+             {}@{offset}: every opening of `{}` that would be renamed refuses",
+            MigrateRule::format_path(&options.rule.to[..depth]),
+            String::from_utf8_lossy(&options.rule.to[depth - 1]),
+            String::from_utf8_lossy(file),
+            MigrateRule::format_path(&options.rule.from),
+        ));
+    }
+
+    // Pre-fixpoint unit check on kind 7 `lookup_holds` (`spec/migrate.md` §4.3, WP-226 FR1 F1):
+    // every `UnitRef::Keyed(k)` in `holder`, `found`, `ord_udir.directive` and `adl_ns.bringers`
+    // must name a known fold unit (in `all_member_units` with `ever_unit != false`, or an
+    // all-observer dependency unit with `ever_unit == true`). Never map a non-unit member to its
+    // enclosing unit and never silently treat an unknown key as a mover.
+    if !all_lookup_holds.is_empty() {
+        sort_hold_rows(&mut all_lookup_holds);
+        let entity_info_of = |k: &Digest| {
+            entities.get(k).or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)))
+        };
+        let is_known_hold_unit = |k: &Digest| -> bool {
+            if let Some(info) = entity_info_of(k) {
+                if !info.ever_unit {
+                    return false;
+                }
+                if info.ever_dependency && !info.ever_owned {
+                    return true;
+                }
+                all_member_units.contains(k)
+            } else {
+                all_member_units.contains(k)
+            }
+        };
+        let name_of = |k: &Digest| entity_info_of(k).map(|i| i.name.clone());
+        check_hold_units(&all_lookup_holds, &is_known_hold_unit, &name_of)?;
+    }
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
     let mut stay_set: BTreeMap<Digest, BTreeSet<StayReason>> = BTreeMap::new();
@@ -987,6 +1550,12 @@ fn fold_from_summary(
     for key in joined {
         stay_set.entry(key).or_default().insert(StayReason::S7Primary);
     }
+
+    // Post-fixpoint `adl_hold` guard (`spec/migrate.md` §4.3, F1-ADL §3.3):
+    // every `lookup_holds` row must have at least one live route; fail closed otherwise.
+    if !all_lookup_holds.is_empty() {
+        check_holds(&all_lookup_holds, &|k: &Digest| stay_set.contains_key(k))?;
+    }
     // The units check below takes such an entity through its units.
     let units_known = |k: &Digest| {
         let info = entities
@@ -1092,6 +1661,9 @@ fn fold_from_summary(
     };
 
     let mut unkeyed_blocks: u64 = 0;
+    let mut unaccounted_blocks: u64 = 0;
+    let mut opaque_blocks: u64 = 0;
+    let mut macro_name_blocks: u64 = 0;
     for file in &touched_files {
         let mut block_decisions: Vec<BlockDecision> = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
@@ -1134,7 +1706,7 @@ fn fold_from_summary(
                 let (oi, ai) = ordered[i];
                 total_stayers[i] = direct_stayers[i].len();
                 total_movers[i] = direct_movers[i].len();
-                total_skipped[i] = ai.has_skipped_group;
+                total_skipped[i] = ai.has_unread_skipped_group();
                 subtree_movers[i].extend(direct_movers[i].iter().map(|m| m.key));
                 for j in (i + 1)..n {
                     let (oj, aj) = ordered[j];
@@ -1144,7 +1716,7 @@ fn fold_from_summary(
                     if ai.body_lo <= oj && aj.close_offset <= ai.body_hi {
                         total_stayers[i] += direct_stayers[j].len();
                         total_movers[i] += direct_movers[j].len();
-                        total_skipped[i] |= aj.has_skipped_group;
+                        total_skipped[i] |= aj.has_unread_skipped_group();
                         subtree_movers[i].extend(direct_movers[j].iter().map(|m| m.key));
                         nested_spans[i].push((oj, aj.close_offset));
                         // Since `ordered` is ascending by `open_offset`, later `i` is a tighter
@@ -1316,15 +1888,12 @@ fn fold_from_summary(
                     }
                 }
 
-                // N2 & WA2: an owned included file's Mixed block whose root opening is in the
-                // includer, OR any non-AllStayers block whose observers disagree on
-                // `(namespace_path, in_included_root)`, must refuse `include_split`, pinning
-                // the block's subtree movers across every view.
+                // N2: an owned included file's Mixed block whose root opening is in the
+                // includer must refuse `include_split`, pinning the block's subtree movers
+                // across every view. (WA2's "the views disagree" moved onto the reading
+                // guard below, WP-193 K3: agreement is read from the role rows only.)
                 let any_included_root = acc.views.iter().any(|(_, inc)| *inc);
-                let views_disagree = acc.views.len() > 1;
-                if (any_included_root && disposition == BlockDisposition::Mixed)
-                    || (views_disagree && disposition != BlockDisposition::AllStayers)
-                {
+                if any_included_root && disposition == BlockDisposition::Mixed {
                     refusal_maps[i]
                         .entry((open_offset, acc.close_offset, BlockRefusalKind::IncludeSplit))
                         .or_default()
@@ -1335,17 +1904,13 @@ fn fold_from_summary(
                 // N3 & MF-A: macro-written braces (`body_lo == open_offset` or
                 // `body_hi == close_offset`) on a Mixed block or a root AllMovers block must
                 // refuse `macro_body`, recorded on the root opening and pinning the root's
-                // subtree movers so the whole block stays intact (`09` §5.3). Not a root
-                // AllMovers block whose macro is owned in every reading (WP-175 FR9, from
-                // WP-193's review): it is renamed through the macro body's vote (`09` §9.3
-                // row 1). A Mixed one is still refused: a wrap there spells the chain the
-                // expansion opened, which the fold does not build.
-                let owned_movers = disposition == BlockDisposition::AllMovers && acc.owned_macro;
+                // subtree movers so the whole block stays intact (`09` §5.3). WP-193 K3
+                // (I-b, ledger row 49): also when the macro is owned in every reading.
+                // Renaming through the macro body needs every use of the body token, which
+                // no record gives yet (cause `kiln/token-uses`; 193-G2 lifts it).
                 if (acc.body_lo == open_offset || acc.body_hi == acc.close_offset)
                     && (disposition == BlockDisposition::Mixed
-                        || (disposition == BlockDisposition::AllMovers
-                            && enclosing[i].is_none()
-                            && !owned_movers))
+                        || (disposition == BlockDisposition::AllMovers && enclosing[i].is_none()))
                 {
                     let root = root_of[i];
                     let (root_open, root_acc) = ordered[root];
@@ -1374,6 +1939,178 @@ fn fold_from_summary(
                         .extend(subtree_movers[r].iter().copied());
                     for b in 0..n {
                         if root_of[b] == r {
+                            block_refused[b] = true;
+                        }
+                    }
+                }
+            }
+
+            // WP-193 K2/K3, the reading guard (WA-K1, WA-K3; `spec/migrate.md` §4.3):
+            // every reading of the file must account for each block the map may write
+            // inside, by skipping its extent (S) or by recording, at its offset, the same
+            // complete role list as every other reading that lexes it (A′, design revisit
+            // §3.2): the same components, absolute paths, name ranges, spelled bits and
+            // flags, each row written with the block row. A reading that lexes the extent
+            // and records nothing there, or another role, or an incomplete one, is not
+            // shown to read the bytes as this block: `refuse(include_split)` on the root
+            // opening, pinning the root's subtree movers (the empty-pin rule below keeps
+            // a root with none whole). An opaque reading (an import, an `#embed`, a
+            // record with a gap) refuses the same way, with cause
+            // `kiln/per-inclusion-reading`. When the lists agree but the row of `--from`
+            // has no name spelled in the file (a macro writes it, in every reading), the
+            // edit would be to a macro body token: `refuse(macro_body)`, cause
+            // `kiln/token-uses` (I-b).
+            let readings = file_readings.get(file).map_or(&[][..], Vec::as_slice);
+            let short = |d: &Digest| d.to_string().chars().take(12).collect::<String>();
+            let reader = |b: u32| reading_observer.get(&b).map_or_else(String::new, short);
+            for i in 0..n {
+                if dispositions[i] == BlockDisposition::AllStayers {
+                    continue;
+                }
+                let (open_offset, acc) = ordered[i];
+                let (lo, hi) = (open_offset, acc.close_offset);
+                let mut opaque: Option<String> = None;
+                let mut first: Option<(String, Vec<RoleKey<'_>>)> = None;
+                let mut fault: Option<String> = None;
+                for (rf, b) in readings {
+                    for (k, r) in rf.instances.iter().enumerate() {
+                        let who = format!("reading {k} of observer {}", reader(*b));
+                        if r.opaque {
+                            opaque.get_or_insert(who);
+                            continue;
+                        }
+                        if !r.lexes(lo, hi) {
+                            continue;
+                        }
+                        let list: Vec<RoleKey<'_>> =
+                            r.roles_at(lo).iter().map(|x| RoleKey::of(rf, x)).collect();
+                        if fault.is_some() {
+                            continue;
+                        }
+                        if list.is_empty() {
+                            fault = Some(format!(
+                                "{who} lexes the opening's text and records no opening there"
+                            ));
+                        } else if let Some(gap) = list.iter().find_map(|x| x.complete) {
+                            fault = Some(format!(
+                                "{who} records the opening with an incomplete role ({})",
+                                gap.name()
+                            ));
+                        } else if let Some((w0, l0)) = &first {
+                            if *l0 != list {
+                                fault = Some(format!(
+                                    "{who} and {w0} record different roles there ({})",
+                                    role_diff(l0, &list)
+                                ));
+                            }
+                        } else {
+                            first = Some((who, list));
+                        }
+                    }
+                }
+                let at = format!("block {}@{lo}..{hi}", String::from_utf8_lossy(file));
+                let unspelled = fault.is_none()
+                    && opaque.is_none()
+                    && first.as_ref().is_some_and(|(_, l)| {
+                        l.iter().any(|x| x.path == options.rule.from.as_slice() && !x.spelled)
+                    });
+                let kind = if unspelled {
+                    BlockRefusalKind::MacroBody
+                } else if opaque.is_some() || fault.is_some() {
+                    BlockRefusalKind::IncludeSplit
+                } else {
+                    continue;
+                };
+                let r = root_of[i];
+                let (root_open, root_acc) = ordered[r];
+                refusal_maps[r]
+                    .entry((root_open, root_acc.close_offset, kind))
+                    .or_default()
+                    .extend(subtree_movers[r].iter().copied());
+                for b in 0..n {
+                    if root_of[b] == r {
+                        block_refused[b] = true;
+                    }
+                }
+                let rec = first.map_or_else(|| "no reading".to_owned(), |(w, _)| w);
+                if let Some(who) = opaque {
+                    opaque_blocks += 1;
+                    notes.push(format!(
+                        "{at}: refuse(include_split): {who} is not recorded (cause \
+                         kiln/per-inclusion-reading); {rec} records the opening"
+                    ));
+                } else if let Some(why) = fault {
+                    unaccounted_blocks += 1;
+                    notes.push(format!("{at}: refuse(include_split): {why}; {rec} records it"));
+                } else {
+                    macro_name_blocks += 1;
+                    notes.push(format!(
+                        "{at}: refuse(macro_body): the name of `{}` is not spelled in the file \
+                         in any reading (cause kiln/token-uses)",
+                        MigrateRule::format_path(&options.rule.from)
+                    ));
+                }
+            }
+
+            // WP-193 FR3 (WC1): an opening the plan rewrites, at which some observer has
+            // an object-like macro named like a component of `--to`, refuses the rule.
+            // WC3: one that cannot take a multi-component `--to` tail (`inline`, an
+            // attribute) refuses `nested_opening` with its subtree's movers across every
+            // observer, as `macro_body` does, so an observer with no local mover there
+            // still writes the refusal (`09` §5.3); with no mover anywhere, the empty-pin
+            // rule below keeps the root whole.
+            for i in 0..n {
+                let (open_offset, acc) = ordered[i];
+                if dispositions[i] == BlockDisposition::AllStayers {
+                    continue;
+                }
+                let Some(&(forbids_tail, macro_depth)) =
+                    dest_openings.get(&(file.clone(), acc.close_offset))
+                else {
+                    continue;
+                };
+                if macro_depth > 0 {
+                    let component =
+                        String::from_utf8_lossy(&options.rule.to[(macro_depth - 1) as usize])
+                            .into_owned();
+                    return Err(FoldError::ToIsMacro {
+                        component,
+                        file: file.clone(),
+                        offset: open_offset,
+                    });
+                }
+                if forbids_tail {
+                    refusal_maps[i]
+                        .entry((open_offset, acc.close_offset, BlockRefusalKind::NestedOpening))
+                        .or_default()
+                        .extend(subtree_movers[i].iter().copied());
+                    for b in 0..n {
+                        if root_of[b] == root_of[i] {
+                            block_refused[b] = true;
+                        }
+                    }
+                }
+            }
+
+            // WP-193 FR4 (WD1): some observer declares the last component of a prefix of
+            // `--to` where the new namespace would also be found, or which it would hide
+            // (`to_ambiguous`). Any rename of the root declares the new name, so every
+            // opening of `--from` that would be renamed refuses, with its subtree's movers
+            // across every observer; with none, the empty-pin rule below keeps it whole.
+            if dest_ambiguous.is_some() {
+                for i in 0..n {
+                    let (open_offset, acc) = ordered[i];
+                    if dispositions[i] == BlockDisposition::AllStayers
+                        || !acc.views.iter().any(|(p, _)| *p == options.rule.from)
+                    {
+                        continue;
+                    }
+                    refusal_maps[i]
+                        .entry((open_offset, acc.close_offset, BlockRefusalKind::ToAmbiguous))
+                        .or_default()
+                        .extend(subtree_movers[i].iter().copied());
+                    for b in 0..n {
+                        if root_of[b] == root_of[i] {
                             block_refused[b] = true;
                         }
                     }
@@ -1552,6 +2289,21 @@ fn fold_from_summary(
 
     // Root-level basis extensions (SF4).
     let mut root_ext_map: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+    // WP-193 FR2: the built-in destination row (kind 32), before any pluggable rule's,
+    // so a rule that emits kind 32 is a duplicate.
+    if !dest_prefixes.is_empty() {
+        let ext = DestinationExtension {
+            prefixes: dest_prefixes
+                .iter()
+                .map(|(&depth, &(inline, non_inline))| DestinationPrefix {
+                    depth,
+                    inline,
+                    non_inline,
+                })
+                .collect(),
+        };
+        root_ext_map.insert(BASIS_EXT_DESTINATION, ext.to_bytes());
+    }
     for rule in &mut options.rules {
         let rows = rule
             .finish_root(&ctx)
@@ -1570,6 +2322,7 @@ fn fold_from_summary(
                 });
             }
         }
+        notes.extend(rule.report_notes(&ctx));
     }
     let root_extensions: Vec<FactRow> =
         root_ext_map.into_iter().map(|(kind, payload)| FactRow { kind, payload }).collect();
@@ -1598,68 +2351,336 @@ fn fold_from_summary(
         distinct_blobs: blob_counts.len() as u64,
         total_blob_refs,
         fixed_point_steps,
+        bindings,
         notes,
         unkeyed_blocks,
+        counters: vec![
+            Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
+            Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
+            Counter { name: "m4.fold.macro_name".to_owned(), value: macro_name_blocks },
+        ],
     })
 }
 
 // ---------------------------------------------------------------------------
 // Policy resolution (SF6: normalised signature spelling + O(1) name index)
 
-type Resolved = (BTreeSet<Digest>, BTreeSet<Digest>, Vec<String>);
+type Resolved = (BTreeSet<Digest>, BTreeSet<Digest>, Vec<PolicyBinding>, Vec<String>);
 
-#[allow(clippy::too_many_lines, reason = "one index, three directive kinds, the SF-I2 unit map")]
+/// WP-193 K3: one role row of a reading with its path resolved, the tuple (A′)
+/// compares across readings (`spec/migrate.md` §4.3). The offset is the key the
+/// rows were selected by and is left out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the role row's independent facts, compared whole"
+)]
+struct RoleKey<'a> {
+    component: (u64, u64),
+    path: &'a [Vec<u8>],
+    name: Option<(u64, u64)>,
+    spelled: bool,
+    inline: bool,
+    in_included_root: bool,
+    under_from: bool,
+    complete: Option<RoleGap>,
+}
+
+impl<'a> RoleKey<'a> {
+    fn of(rf: &'a ReadingFact, r: &OpeningRole) -> Self {
+        RoleKey {
+            component: r.component,
+            path: rf.path_of(r),
+            name: r.name,
+            spelled: r.spelled,
+            inline: r.inline,
+            in_included_root: r.in_included_root,
+            under_from: r.under_from,
+            complete: r.complete,
+        }
+    }
+}
+
+/// The first field two role lists differ in, for the refusal note.
+fn role_diff(a: &[RoleKey<'_>], b: &[RoleKey<'_>]) -> &'static str {
+    if a.len() != b.len() {
+        return "the number of components";
+    }
+    for (x, y) in a.iter().zip(b) {
+        let field = if x.component != y.component {
+            "component"
+        } else if x.path != y.path {
+            "path"
+        } else if x.name != y.name {
+            "name range"
+        } else if x.spelled != y.spelled {
+            "spelled"
+        } else if x.inline != y.inline {
+            "inline"
+        } else if x.in_included_root != y.in_included_root {
+            "in_included_root"
+        } else if x.under_from != y.under_from {
+            "under_from"
+        } else {
+            continue;
+        };
+        return field;
+    }
+    "role"
+}
+
+/// WP-193 K3 (design revisit §3.1): the blob's reading row has a complete role
+/// row for `op`, with its offset, name range and path. A reading with an opaque
+/// instance carries no roles there, and the guard refuses such a block anyway.
+fn has_role_row(rf: &ReadingFact, op: &NamespaceOpening) -> bool {
+    rf.instances.iter().any(|i| i.opaque)
+        || rf.instances.iter().any(|i| {
+            i.roles_at(op.open_offset).iter().any(|r| {
+                r.complete.is_none()
+                    && r.name == op.name
+                    && rf.path_of(r) == op.namespace_path.as_slice()
+            })
+        })
+}
+
+/// The first complete role row of `rf` that no opening of `openings` accounts
+/// for (WP-193 close, re-check l finding 4: the reverse of [`has_role_row`]). A
+/// complete row wrote its block row, so an opening has its `open`, `name` and
+/// path; an outer component of a nested-name definition (`index + 1 < count`)
+/// may instead be accounted for by an inner component's opening at its offset,
+/// whose path extends its own (the members writer keeps the innermost). Opaque
+/// instances hold no rows.
+fn first_complete_role<'a>(
+    rf: &'a ReadingFact,
+    openings: &[NamespaceOpening],
+) -> Option<&'a OpeningRole> {
+    rf.instances.iter().flat_map(|i| i.roles.iter()).filter(|r| r.complete.is_none()).find(|r| {
+        let path = rf.path_of(r);
+        let outer = r.component.0 + 1 < r.component.1;
+        !openings.iter().any(|op| {
+            op.open_offset == r.open
+                && ((op.name == r.name && op.namespace_path.as_slice() == path)
+                    || (outer
+                        && op.namespace_path.len() > path.len()
+                        && op.namespace_path.starts_with(path)))
+        })
+    })
+}
+
+/// Records every named inline-namespace prefix of `d.scope` into `out`
+/// (structured metadata only; never inspects printed names).
+fn note_inline_from_designator(d: &Designator, out: &mut HashSet<Vec<Vec<u8>>>) {
+    let mut path = Vec::with_capacity(d.scope.len());
+    for seg in &d.scope {
+        if seg.unnamed {
+            break;
+        }
+        path.push(seg.name.clone());
+        if seg.inline {
+            out.insert(path.clone());
+        }
+    }
+}
+
+/// Interim (ledger row 73; removed in P-c once Kiln KQ2 / WP-3872 lands): the
+/// normalised display label of `info` for label-target matching.
+///
+/// Reads ONLY structured [`Designator`] and per-blob inline-namespace metadata —
+/// never parses or scans printed text. When `info.designator` is present,
+/// delegates to [`qualify_display_with_designator`] (so leading elidable inline
+/// namespaces before an unnamed namespace prepend ONLY those inline segments,
+/// never `(anonymous)`). For a `no_designator` unit whose winning `name` came
+/// from a blob where every prefix of `namespace_path` was inline, prepends
+/// `namespace_path`.
+fn label_for_entity(
+    key: Digest,
+    info: &EntityInfo,
+    inline_root_labels: &HashSet<Digest>,
+) -> String {
+    if let Some(d) = &info.designator {
+        return normalise_signature(&qualify_display_with_designator(&info.name, d));
+    }
+    if inline_root_labels.contains(&key) && !info.namespace_path.is_empty() {
+        let mut qualified = String::new();
+        for seg in &info.namespace_path {
+            qualified.push_str(&String::from_utf8_lossy(seg));
+            qualified.push_str("::");
+        }
+        qualified.push_str(&info.name);
+        normalise_signature(&qualified)
+    } else {
+        normalise_signature(&info.name)
+    }
+}
+
+/// SF-I2 (WP-175 FR9, 224r §3): maps entity keys to the distinct unit ids they
+/// govern (mapping non-unit entities with known `units` to those units, leaving
+/// units and unmapped entities as themselves).
+fn map_to_units<'a>(
+    keys: &[Digest],
+    info_of: &impl Fn(&Digest) -> Option<&'a EntityInfo>,
+) -> BTreeSet<Digest> {
+    let mut out = BTreeSet::new();
+    for k in keys {
+        match info_of(k) {
+            Some(info) if !info.ever_unit && !info.units.is_empty() => {
+                out.extend(info.units.iter().copied());
+            }
+            _ => {
+                out.insert(*k);
+            }
+        }
+    }
+    out
+}
+
+/// Emits SF-I2 notes for non-unit entities mapped to their enclosing units.
+fn emit_sf_i2_notes<'a>(
+    entry: &PolicyEntry,
+    keys: &[Digest],
+    info_of: &impl Fn(&Digest) -> Option<&'a EntityInfo>,
+    notes: &mut Vec<String>,
+) {
+    if is_wildcard_target(&entry.target) {
+        return;
+    }
+    for k in keys {
+        if let Some(info) = info_of(k)
+            && !info.ever_unit
+            && !info.units.is_empty()
+        {
+            let units: Vec<String> = info
+                .units
+                .iter()
+                .map(|u| info_of(u).map_or_else(|| u.to_string(), |i| i.name.clone()))
+                .collect();
+            notes.push(format!(
+                "policy: {} {}: `{}` is a member of unit {}; the policy applies to the unit",
+                entry.kind.directive(),
+                entry.target,
+                info.name,
+                units.join(", ")
+            ));
+        }
+    }
+}
+
+/// Emits the `224r` §1.3 multi-unit binding note when a name target binds two or
+/// more distinct units, using `unit_ref::short_labels` (16 digits, or 64 on collision).
+fn emit_multi_unit_note<'a>(
+    entry: &PolicyEntry,
+    units: &[Digest],
+    info_of: &impl Fn(&Digest) -> Option<&'a EntityInfo>,
+    notes: &mut Vec<String>,
+) {
+    let labels = unit_ref::short_labels(units);
+    let items: Vec<String> = units
+        .iter()
+        .map(|u| {
+            let lbl = labels.get(u).map_or_else(|| u.to_string(), String::clone);
+            match info_of(u) {
+                Some(info) => format!("{} (@{lbl})", info.name),
+                None => format!("@{lbl}"),
+            }
+        })
+        .collect();
+    notes.push(format!(
+        "policy: {} {} binds {} units: {}",
+        entry.kind.directive(),
+        entry.target,
+        units.len(),
+        items.join(", ")
+    ));
+}
+
+fn make_ambiguous<'a>(
+    entry: &PolicyEntry,
+    unit_ids: BTreeSet<Digest>,
+    info_of: &impl Fn(&Digest) -> Option<&'a EntityInfo>,
+) -> FoldError {
+    let matches: Vec<PolicyMatch> = unit_ids
+        .into_iter()
+        .map(|key| PolicyMatch {
+            key,
+            name: info_of(&key).map_or_else(|| key.to_string(), |i| i.name.clone()),
+        })
+        .collect();
+    FoldError::PolicyAmbiguous { entry: entry.clone(), matches }
+}
+
+/// `224r` §2: when `@<hex>` matches no unit id, checks whether `hex` prefixes the
+/// raw `KeyId` of any TU-local unit(s) and formats a hint naming their unit ids and files.
+fn tu_local_raw_key_hint(
+    hex: &str,
+    local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
+) -> Option<String> {
+    let hits: Vec<(Digest, &[u8])> = local_entities
+        .keys()
+        .filter(|(raw_key, _)| unit_ref::matches_prefix(raw_key, hex))
+        .map(|(raw_key, file)| (local_unit_key(raw_key, file), file.as_slice()))
+        .collect();
+    if hits.is_empty() {
+        return None;
+    }
+    let mut lines = Vec::with_capacity(hits.len() + 1);
+    lines.push(
+        "hint: this prefix matches the raw KeyId of TU-local unit(s); use their unit id instead:"
+            .to_owned(),
+    );
+    for (unit_id, file) in hits {
+        lines.push(format!("  @{unit_id} ({})", String::from_utf8_lossy(file)));
+    }
+    Some(lines.join("\n"))
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "policy resolution over @<hex>, wildcards, designators and interim labels"
+)]
 fn resolve_policy(
     policy: &Policy,
     entities: &BTreeMap<Digest, EntityInfo>,
     local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
+    blobs_without_designators: &BTreeSet<Vec<u8>>,
+    inline_root_labels: &HashSet<Digest>,
 ) -> Result<Resolved, FoldError> {
     let mut stay = BTreeSet::new();
     let mut moves = BTreeSet::new();
+    let mut bindings = Vec::new();
     let mut notes = Vec::new();
     if policy.entries.is_empty() {
-        return Ok((stay, moves, notes));
+        return Ok((stay, moves, bindings, notes));
     }
 
-    let need_ns = policy.entries.iter().any(|e| {
-        e.kind == PolicyKind::Stay && !e.target.contains('(') && e.target.ends_with("::*")
-    });
+    // 224r §1.1: fail closed when any blob carried ownership entries without designator
+    // metadata and the policy contains a non-`@`, non-wildcard `stay` or `moves` target.
+    if let Some(old_file) = blobs_without_designators.first() {
+        let needs_designators = policy.entries.iter().any(|e| {
+            matches!(e.kind, PolicyKind::Stay | PolicyKind::Moves)
+                && e.target_key_prefix().is_none()
+                && !is_wildcard_target(&e.target)
+        });
+        if needs_designators {
+            return Err(FoldError::BlobWithoutDesignators { file: old_file.clone() });
+        }
+    }
 
-    // Index observed entities once by normalised full name and (for functions) base name before `(`.
-    let mut by_full: HashMap<String, Vec<Digest>> =
+    let need_ns =
+        policy.entries.iter().any(|e| e.kind == PolicyKind::Stay && is_wildcard_target(&e.target));
+
+    let mut designator_index = designator::Index::new();
+    let mut by_label: HashMap<String, Vec<Digest>> =
         HashMap::with_capacity(entities.len() + local_entities.len());
-    let mut by_base: HashMap<String, Vec<Digest>> = HashMap::new();
     let mut by_ns: HashMap<Vec<Vec<u8>>, Vec<Digest>> = HashMap::new();
+    let mut all_unit_ids: BTreeSet<Digest> = BTreeSet::new();
 
     let mut index_one = |key: Digest, info: &EntityInfo| {
-        let norm = normalise_signature(&info.name);
-        // SF-H3 (WP-175 FR8): an entity first declared at block scope (`extern int x;`,
-        // `int h();` in a function body) displays unqualified, as clang's qualified name
-        // does (`slip_digest::display_name`, which digests depend on, is unchanged), and the
-        // merged name is the least observed: index it under its enclosing-namespace-
-        // qualified name instead, so `stay legacy::x` names it. SF-I3 (WP-175 FR9): only
-        // that name: a bare `stay x` or `moves x` names nothing, even when no other entity
-        // is called `x` (`spec/migrate.md` §4.2).
-        let base = norm.find('(').map_or(norm.as_str(), |paren| &norm[..paren]);
-        let block_first = !base.contains("::") && !info.namespace_path.is_empty();
-        if block_first {
-            let mut qualified = String::new();
-            for seg in &info.namespace_path {
-                qualified.push_str(&String::from_utf8_lossy(seg));
-                qualified.push_str("::");
-            }
-            qualified.push_str(&norm);
-            let qualified = normalise_signature(&qualified);
-            if let Some(paren) = qualified.find('(') {
-                by_base.entry(qualified[..paren].to_owned()).or_default().push(key);
-            }
-            by_full.entry(qualified).or_default().push(key);
-        } else {
-            if let Some(paren) = norm.find('(') {
-                by_base.entry(norm[..paren].to_owned()).or_default().push(key);
-            }
-            by_full.entry(norm).or_default().push(key);
+        all_unit_ids.insert(key);
+        if let Some(d) = &info.designator {
+            designator_index.insert(key, d);
         }
+        let lbl = label_for_entity(key, info, inline_root_labels);
+        by_label.entry(lbl).or_default().push(key);
         if need_ns {
             for len in 1..=info.namespace_path.len() {
                 by_ns.entry(info.namespace_path[..len].to_vec()).or_default().push(key);
@@ -1676,94 +2697,113 @@ fn resolve_policy(
         index_one(scoped, info);
         local_by_key.insert(scoped, info);
     }
+    let all_unit_ids: Vec<Digest> = all_unit_ids.into_iter().collect();
     let info_of = |k: &Digest| entities.get(k).or_else(|| local_by_key.get(k).copied());
-    // SF-I2 (WP-175 FR9): a policy entry naming an entity that no observer saw as its own
-    // unit (an anonymous union's member, a member specialisation) applies to the units
-    // whose text writes it, and the plan says so. One no observer gave a unit for keeps
-    // its own key, which the stay set's unit check refuses (`spec/migrate.md` §4.2).
-    let mut to_units = |entry: &PolicyEntry, keys: &[Digest], out: &mut BTreeSet<Digest>| {
-        for k in keys {
-            match info_of(k) {
-                Some(info) if !info.ever_unit && !info.units.is_empty() => {
-                    out.extend(info.units.iter().copied());
-                    if !entry.target.ends_with("::*") {
-                        let units: Vec<String> = info
-                            .units
-                            .iter()
-                            .map(|u| info_of(u).map_or_else(|| u.to_string(), |i| i.name.clone()))
-                            .collect();
-                        notes.push(format!(
-                            "policy: {} {}: `{}` is a member of unit {}; the policy applies to the unit",
-                            entry.kind.directive(),
-                            entry.target,
-                            info.name,
-                            units.join(", ")
-                        ));
-                    }
-                }
-                _ => {
-                    out.insert(*k);
-                }
-            }
-        }
-    };
 
     for entry in &policy.entries {
-        match entry.kind {
-            PolicyKind::Stay => {
-                if !entry.target.contains('(')
-                    && let Some(ns_part) = entry.target.strip_suffix("::*")
-                {
-                    let prefix =
-                        parse_namespace_path(ns_part).map_err(FoldError::InvalidOptions)?;
-                    if let Some(keys) = by_ns.get(&prefix) {
-                        to_units(entry, keys, &mut stay);
-                    } else {
-                        return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
-                    }
-                    continue;
-                }
-                let norm = normalise_signature(&entry.target);
-                let mut matched = false;
-                if let Some(keys) = by_full.get(&norm) {
-                    to_units(entry, keys, &mut stay);
-                    matched = true;
-                }
-                if !norm.contains('(')
-                    && let Some(keys) = by_base.get(&norm)
-                {
-                    to_units(entry, keys, &mut stay);
-                    matched = true;
-                }
-                if !matched {
-                    return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
-                }
-            }
-            PolicyKind::Moves => {
-                let norm = normalise_signature(&entry.target);
-                let mut matched = false;
-                if let Some(keys) = by_full.get(&norm) {
-                    to_units(entry, keys, &mut moves);
-                    matched = true;
-                }
-                if !norm.contains('(')
-                    && let Some(keys) = by_base.get(&norm)
-                {
-                    to_units(entry, keys, &mut moves);
-                    matched = true;
-                }
-                if !matched {
-                    return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
-                }
-            }
+        let out = match entry.kind {
+            PolicyKind::Stay => &mut stay,
+            PolicyKind::Moves => &mut moves,
             PolicyKind::AdlHook => {
                 // ADL hook names are identifier hooks consulted by S4, not specific entities.
+                continue;
             }
+        };
+
+        // Step 1 (`224r` §1.3 & §2): `@<hex>` unit-id prefix (16..=64 lower-case hex digits).
+        if let Some(hex) = entry.target_key_prefix() {
+            match unit_ref::resolve(hex, &all_unit_ids) {
+                Resolution::One(key) => {
+                    let units = map_to_units(&[key], &info_of);
+                    emit_sf_i2_notes(entry, &[key], &info_of, &mut notes);
+                    let unit_vec: Vec<Digest> = units.iter().copied().collect();
+                    out.extend(units);
+                    bindings.push(PolicyBinding {
+                        entry: entry.clone(),
+                        form: PolicyTargetForm::Key,
+                        units: unit_vec,
+                    });
+                }
+                Resolution::Many(keys) => {
+                    let units: BTreeSet<Digest> = keys.into_iter().collect();
+                    return Err(make_ambiguous(entry, units, &info_of));
+                }
+                Resolution::None => {
+                    let hint = tu_local_raw_key_hint(hex, local_entities);
+                    return Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint });
+                }
+            }
+            continue;
+        }
+
+        // Step 2 (`224r` §1.3): `<path>::*` namespace wildcard (`stay` only).
+        if entry.kind == PolicyKind::Stay
+            && is_wildcard_target(&entry.target)
+            && let Some(ns_part) = entry.target.strip_suffix("::*")
+        {
+            let prefix = parse_namespace_path(ns_part).map_err(FoldError::InvalidOptions)?;
+            if let Some(keys) = by_ns.get(&prefix) {
+                let units = map_to_units(keys, &info_of);
+                let unit_vec: Vec<Digest> = units.iter().copied().collect();
+                out.extend(units);
+                bindings.push(PolicyBinding {
+                    entry: entry.clone(),
+                    form: PolicyTargetForm::Wildcard,
+                    units: unit_vec,
+                });
+            } else {
+                return Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint: None });
+            }
+            continue;
+        }
+
+        // Steps 3 & 4 (`224r` §1.3 & §3): name target via `designator::Index`, then interim
+        // label target via `by_label`. No parsing of printed names.
+        let name_hits = designator_index.lookup(entry.target.as_bytes());
+        let norm = normalise_signature(&entry.target);
+        let label_hits = by_label.get(&norm).map_or(&[][..], Vec::as_slice);
+
+        if !name_hits.is_empty() {
+            let name_units = map_to_units(name_hits, &info_of);
+            if !label_hits.is_empty() {
+                let label_units = map_to_units(label_hits, &info_of);
+                if !label_units.is_subset(&name_units) {
+                    let mut all = name_units;
+                    all.extend(label_units);
+                    return Err(make_ambiguous(entry, all, &info_of));
+                }
+            }
+            emit_sf_i2_notes(entry, name_hits, &info_of, &mut notes);
+            let unit_vec: Vec<Digest> = name_units.iter().copied().collect();
+            if unit_vec.len() >= 2 {
+                emit_multi_unit_note(entry, &unit_vec, &info_of, &mut notes);
+            }
+            out.extend(name_units);
+            bindings.push(PolicyBinding {
+                entry: entry.clone(),
+                form: PolicyTargetForm::Name,
+                units: unit_vec,
+            });
+        } else if !label_hits.is_empty() {
+            let label_units = map_to_units(label_hits, &info_of);
+            if label_hits.len() >= 2 && label_units.len() >= 2 {
+                return Err(make_ambiguous(entry, label_units, &info_of));
+            }
+            emit_sf_i2_notes(entry, label_hits, &info_of, &mut notes);
+            let unit_vec: Vec<Digest> = label_units.iter().copied().collect();
+            out.extend(label_units);
+            bindings.push(PolicyBinding {
+                entry: entry.clone(),
+                form: PolicyTargetForm::Label,
+                units: unit_vec,
+            });
+        } else {
+            return Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint: None });
         }
     }
 
     notes.dedup();
-    Ok((stay, moves, notes))
+    Ok((stay, moves, bindings, notes))
 }
 
 /// SF-E3: the `friend_first_declaration` guard (`09` §7 U4). Every primaries link (a
@@ -1782,6 +2822,344 @@ pub fn check_ties(
                     primary: *primary,
                 });
             }
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// S4Adl fold rule and `adl_hold` post-fixpoint guard (`spec/migrate.md` §4.3, F1-ADL §3.3)
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnitSide {
+    Stay,
+    Move,
+}
+
+fn unit_side(u: UnitRef, stays: &dyn Fn(&Digest) -> bool) -> UnitSide {
+    match u {
+        UnitRef::Keyed(k) => {
+            if stays(&k) {
+                UnitSide::Stay
+            } else {
+                UnitSide::Move
+            }
+        }
+        UnitRef::Pinned | UnitRef::Fixed => UnitSide::Stay,
+    }
+}
+
+/// Returns `true` iff `route` is alive under `stays` (`spec/migrate.md` §4.3, F1-ADL §3.3):
+/// - `adl_ns(B)`: `σ(found) ∈ σ(B)`
+/// - `ord_ns`: `σ(found) = σ(holder)`
+/// - `ord_udir(D)`: `σ(found) = σ(D) = σ(holder)`
+fn route_is_alive(
+    route: &HoldRoute,
+    holder: Option<UnitRef>,
+    stays: &dyn Fn(&Digest) -> bool,
+) -> bool {
+    let found_side = unit_side(route.found, stays);
+    match &route.kind {
+        RouteKind::AdlNs { bringers } => {
+            bringers.iter().any(|&b| unit_side(b, stays) == found_side)
+        }
+        RouteKind::OrdNs => holder.is_some_and(|h| unit_side(h, stays) == found_side),
+        RouteKind::OrdUdir { directive } => holder.is_some_and(|h| {
+            let d_side = unit_side(*directive, stays);
+            let h_side = unit_side(h, stays);
+            found_side == d_side && d_side == h_side
+        }),
+    }
+}
+
+fn row_is_alive(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> bool {
+    row.routes.iter().any(|r| route_is_alive(r, row.holder, stays))
+}
+
+/// Smallest set of moving keyed units to add to the stay set so `route` becomes alive,
+/// sorted strictly ascending (`spec/migrate.md` §4.3, F1-ADL §3.3).
+fn route_repair(
+    route: &HoldRoute,
+    holder: Option<UnitRef>,
+    stays: &dyn Fn(&Digest) -> bool,
+) -> Option<Vec<Digest>> {
+    match &route.kind {
+        RouteKind::AdlNs { bringers } => {
+            if bringers.is_empty() {
+                return None;
+            }
+            match unit_side(route.found, stays) {
+                UnitSide::Move => match route.found {
+                    UnitRef::Keyed(k) => Some(vec![k]),
+                    UnitRef::Pinned | UnitRef::Fixed => None,
+                },
+                UnitSide::Stay => bringers
+                    .iter()
+                    .filter_map(|&b| match b {
+                        UnitRef::Keyed(k) if !stays(&k) => Some(k),
+                        _ => None,
+                    })
+                    .min()
+                    .map(|k| vec![k]),
+            }
+        }
+        RouteKind::OrdNs => {
+            let h = holder?;
+            let mut movers = BTreeSet::new();
+            for u in [route.found, h] {
+                if let UnitRef::Keyed(k) = u
+                    && !stays(&k)
+                {
+                    movers.insert(k);
+                }
+            }
+            if movers.is_empty() { None } else { Some(movers.into_iter().collect()) }
+        }
+        RouteKind::OrdUdir { directive } => {
+            let h = holder?;
+            let mut movers = BTreeSet::new();
+            for u in [route.found, *directive, h] {
+                if let UnitRef::Keyed(k) = u
+                    && !stays(&k)
+                {
+                    movers.insert(k);
+                }
+            }
+            if movers.is_empty() { None } else { Some(movers.into_iter().collect()) }
+        }
+    }
+}
+
+fn route_kind_rank(kind: &RouteKind) -> u8 {
+    match kind {
+        RouteKind::AdlNs { .. } => 0,
+        RouteKind::OrdNs => 1,
+        RouteKind::OrdUdir { .. } => 2,
+    }
+}
+
+/// Chooses the repair for a violated `row`: fewest units, ties broken by route order
+/// (ADL first) then least key (`spec/migrate.md` §4.3, F1-ADL §3.3).
+fn choose_row_repair(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> Option<Vec<Digest>> {
+    let mut best: Option<(usize, u8, Vec<Digest>)> = None;
+    for route in &row.routes {
+        let Some(repair) = route_repair(route, row.holder, stays) else {
+            continue;
+        };
+        let rank = route_kind_rank(&route.kind);
+        let cand = (repair.len(), rank, repair);
+        let better = match &best {
+            None => true,
+            Some(cur) => (cand.0, cand.1, &cand.2) < (cur.0, cur.1, &cur.2),
+        };
+        if better {
+            best = Some(cand);
+        }
+    }
+    best.map(|(_, _, keys)| keys)
+}
+
+fn sort_hold_rows(rows: &mut Vec<(Vec<u8>, HoldRow)>) {
+    rows.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.site.cmp(&b.1.site))
+            .then_with(|| a.1.class.cmp(&b.1.class))
+            .then_with(|| a.1.routes.cmp(&b.1.routes))
+            .then_with(|| a.1.holder.cmp(&b.1.holder))
+    });
+    rows.dedup();
+}
+
+/// One witnessing site for a unit kept by [`S4Adl`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct S4AdlWitness {
+    pub file: Vec<u8>,
+    pub site: u64,
+    pub class: HoldClass,
+}
+
+/// Fold rule `S4Adl` (`spec/migrate.md` §4.3, F1-ADL §3.3).
+///
+/// Reads fact kind 7 (`lookup_holds`). A hold row is a disjunction over its routes:
+/// while any route is alive under the current stay set, no unit is added. For each
+/// violated row, picks the smallest repair (fewest units, ties broken by ADL-first
+/// route order then least key), adds the chosen units with [`StayReason::S4Adl`], and
+/// records one canonical witnessing site per stayer for the fold report.
+#[derive(Clone, Debug, Default)]
+pub struct S4Adl {
+    rows: Vec<(Vec<u8>, HoldRow)>,
+    sorted: bool,
+    witnesses: BTreeMap<Digest, S4AdlWitness>,
+}
+
+impl S4Adl {
+    /// Creates an empty `S4Adl` fold rule.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the first canonical witnessing site recorded for each unit added by `S4Adl`.
+    pub fn witnesses(&self) -> &BTreeMap<Digest, S4AdlWitness> {
+        &self.witnesses
+    }
+}
+
+impl FoldRule for S4Adl {
+    fn name(&self) -> &'static str {
+        "s4-adl"
+    }
+
+    fn fact_kinds(&self) -> &[u64] {
+        &[FACT_KIND_LOOKUP_HOLDS]
+    }
+
+    fn reset(&mut self) {
+        self.rows.clear();
+        self.sorted = false;
+        self.witnesses.clear();
+    }
+
+    fn ingest(
+        &mut self,
+        file: &[u8],
+        kind: u64,
+        payload: &[u8],
+        _multiplicity: u64,
+    ) -> Result<(), String> {
+        if kind != FACT_KIND_LOOKUP_HOLDS {
+            return Ok(());
+        }
+        let fact = LookupHoldsFact::from_bytes(payload).map_err(|e| e.to_string())?;
+        for row in fact.rows {
+            self.rows.push((file.to_vec(), row));
+        }
+        self.sorted = false;
+        Ok(())
+    }
+
+    fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String> {
+        if self.rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !self.sorted {
+            sort_hold_rows(&mut self.rows);
+            self.sorted = true;
+        }
+        let stays = |k: &Digest| ctx.stay_set.contains_key(k);
+        let mut to_add: BTreeSet<Digest> = BTreeSet::new();
+        for (file, row) in &self.rows {
+            if row_is_alive(row, &stays) {
+                continue;
+            }
+            if let Some(repair) = choose_row_repair(row, &stays) {
+                for key in repair {
+                    if !ctx.stay_set.contains_key(&key) {
+                        to_add.insert(key);
+                        self.witnesses.entry(key).or_insert_with(|| S4AdlWitness {
+                            file: file.clone(),
+                            site: row.site,
+                            class: row.class,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(to_add.into_iter().map(|k| (k, StayReason::S4Adl)).collect())
+    }
+
+    fn report_notes(&mut self, ctx: &FoldContext<'_>) -> Vec<String> {
+        if self.witnesses.is_empty() {
+            return Vec::new();
+        }
+        let local_names: HashMap<Digest, &str> = ctx
+            .local_entities
+            .iter()
+            .map(|((raw, file), info)| (local_unit_key(raw, file), info.name.as_str()))
+            .collect();
+        let mut out = Vec::new();
+        for (key, w) in &self.witnesses {
+            let Some(reasons) = ctx.stay_set.get(key) else {
+                continue;
+            };
+            if !reasons.contains(&StayReason::S4Adl) {
+                continue;
+            }
+            let file_s = String::from_utf8_lossy(&w.file);
+            let name = ctx
+                .entities
+                .get(key)
+                .map(|i| i.name.as_str())
+                .or_else(|| local_names.get(key).copied());
+            let line = match name {
+                Some(n) => {
+                    format!(
+                        "s4_adl: `{n}` ({key}) stays via {} at {file_s}@{}",
+                        w.class.name(),
+                        w.site
+                    )
+                }
+                None => {
+                    format!("s4_adl: {key} stays via {} at {file_s}@{}", w.class.name(), w.site)
+                }
+            };
+            out.push(line);
+        }
+        out
+    }
+}
+
+/// Pre-fixpoint unit check for kind 7 `lookup_holds` (`spec/migrate.md` §4.3, WP-226 FR1 F1).
+/// Every `UnitRef::Keyed(k)` in `holder`, `found`, `ord_udir.directive`, and `adl_ns.bringers`
+/// must satisfy `is_known_unit(&k)`; otherwise fails closed with [`FoldError::UnitUnknown`].
+fn check_hold_units(
+    rows: &[(Vec<u8>, HoldRow)],
+    is_known_unit: &dyn Fn(&Digest) -> bool,
+    name_of: &dyn Fn(&Digest) -> Option<String>,
+) -> Result<(), FoldError> {
+    let check_ref = |u: UnitRef| -> Result<(), FoldError> {
+        if let UnitRef::Keyed(k) = u
+            && !is_known_unit(&k)
+        {
+            return Err(FoldError::UnitUnknown { key: k, name: name_of(&k) });
+        }
+        Ok(())
+    };
+    for (_, row) in rows {
+        if let Some(h) = row.holder {
+            check_ref(h)?;
+        }
+        for route in &row.routes {
+            check_ref(route.found)?;
+            match &route.kind {
+                RouteKind::AdlNs { bringers } => {
+                    for &b in bringers {
+                        check_ref(b)?;
+                    }
+                }
+                RouteKind::OrdNs => {}
+                RouteKind::OrdUdir { directive } => {
+                    check_ref(*directive)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The `adl_hold` post-fixpoint guard (`spec/migrate.md` §4.3, F1-ADL §3.3).
+/// Every `lookup_holds` row must have at least one live route once the stay set is at
+/// its fixed point; fails closed with [`FoldError::AdlHold`] otherwise.
+pub fn check_holds(
+    rows: &[(Vec<u8>, HoldRow)],
+    stays: &dyn Fn(&Digest) -> bool,
+) -> Result<(), FoldError> {
+    for (file, row) in rows {
+        if !row_is_alive(row, stays) {
+            return Err(FoldError::AdlHold {
+                file: file.clone(),
+                site: row.site,
+                class: row.class,
+            });
         }
     }
     Ok(())
@@ -2104,6 +3482,8 @@ pub fn verify_basis_with_prior(
     let mut incomplete_observers: BTreeSet<Digest> = BTreeSet::new();
     let mut blob_counts: BTreeMap<Digest, (u64, u32)> = BTreeMap::new();
     let mut observer_blobs: Vec<Vec<u32>> = Vec::with_capacity(shards.len());
+    let mut observer_ids: Vec<Digest> = Vec::with_capacity(shards.len());
+    let mut owned_inputs: Vec<Vec<Vec<u8>>> = Vec::with_capacity(shards.len());
     let mut errored_observers: Vec<ObserverError> = Vec::new();
     let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
@@ -2215,6 +3595,8 @@ pub fn verify_basis_with_prior(
             total_blob_refs += 1;
         }
         observer_blobs.push(obs_ids);
+        observer_ids.push(obs);
+        note_owned_inputs(options, shard.inputs.as_ref(), obs, &mut owned_inputs)?;
     }
 
     if !errored_observers.is_empty() {
@@ -2258,6 +3640,8 @@ pub fn verify_basis_with_prior(
         incomplete_observers,
         blob_counts,
         observer_blobs,
+        observer_ids,
+        owned_inputs,
         total_blob_refs,
     };
     let folded = fold_from_summary(summary, blobs, files, options)?;

@@ -412,6 +412,14 @@ pub(crate) enum Tail {
     /// A `CXXUnresolvedConstructExpr`: `cast_written` is
     /// `cast_written-unresolved-construct`.
     UnresolvedConstruct,
+    /// A `CXXNewExpr`: `cast_written` is the type as written before a
+    /// placeholder or class template argument deduction, kept by Kiln
+    /// when it holds written expressions (Kiln WP-3784,
+    /// `new C<f(1L)> auto(0)`). Not written: the deduced `allocated_ty`
+    /// is, and the names of the written type are site-9 entries under
+    /// L4's trigger T4, as a placeholder variable's `written_decl_type`
+    /// (`spec/digest.md` §2.4; WP-218).
+    New,
     Other,
 }
 
@@ -796,7 +804,10 @@ fn dispatch(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, n: &Node, out: &mut Vec
         ExprKind::CompoundLiteralExpr => exec(init::compound_literal_expr),
         ExprKind::NoInitExpr => exec(init::no_init_expr),
         ExprKind::DesignatedInitUpdateExpr => exec(init::designated_init_update_expr),
-        ExprKind::CXXNewExpr => exec(init::cxx_new_expr),
+        ExprKind::CXXNewExpr => {
+            exec(init::cxx_new_expr);
+            return Tail::New;
+        }
         ExprKind::CXXDeleteExpr => exec(init::cxx_delete_expr),
         ExprKind::CXXPseudoDestructorExpr => exec(init::cxx_pseudo_destructor_expr),
         ExprKind::CXXThrowExpr => exec(init::cxx_throw_expr),
@@ -957,6 +968,7 @@ fn cold(w: &Walk<'_>, e: ExprId, n: &Node, tail: Tail, out: &mut Vec<Item>) {
     let (unresolved, cast) = match tail {
         Tail::UnresolvedConstruct => (written, None),
         Tail::ExplicitCast => (None, written),
+        Tail::New => (None, None),
         Tail::Member | Tail::Other => {
             if written.is_some() {
                 out.push(Item::Cause(Cause::Unaccounted("ColdExprData/cast_written-cast")));
@@ -1129,6 +1141,7 @@ mod tests {
                 read_only: crate::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: false,
                 rule_use: false,

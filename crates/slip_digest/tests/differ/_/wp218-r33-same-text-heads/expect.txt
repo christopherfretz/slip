@@ -1,0 +1,10 @@
+changed S
+added N::X
+added N::Y
+removed N::X
+removed N::Y
+added S::<friend N::X>
+added S::<friend N::Y>
+removed S::<friend N::X>
+removed S::<friend N::Y>
+added lib::ok(lib::A, int)

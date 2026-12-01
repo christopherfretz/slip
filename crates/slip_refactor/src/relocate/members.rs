@@ -17,9 +17,11 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::pp::{CondIx, CondOutcome, DefSource, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
+use slip_kiln::readings::Readings;
 use slip_model::Digest;
 use slip_model::migrate::{
-    BarrierKind, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, UnkeyedUnit,
+    BarrierKind, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, RoleGap,
+    UnkeyedUnit,
 };
 use slip_model::transform::FileClass;
 
@@ -28,8 +30,10 @@ use super::{
     unit_key_why,
 };
 
-/// One view of an opening in a file: `(open_offset, namespace_path, in_included_root)` (MF1).
-type ViewKey = (u64, Vec<Vec<u8>>, bool);
+/// One view of an opening in a file: `(open_offset, namespace_path, in_included_root,
+/// name)` (MF1; WP-193 K2: the name token's range, so two inclusions that put it at
+/// different places stay two entries).
+type ViewKey = (u64, Vec<Vec<u8>>, bool, Option<(u64, u64)>);
 
 /// One bucketed conditional directive record in a file.
 struct CondRecord {
@@ -71,6 +75,8 @@ struct OpeningCandidate {
     body_lo: u64,
     body_hi: u64,
     close_offset: u64,
+    /// WP-193 K2: `NamespaceOpening::name`.
+    name: Option<(u64, u64)>,
 }
 
 /// Per-opening accumulator shared between Pass 3a (`members(d)`) and Pass 3b (`decl_extents`, WA1).
@@ -88,9 +94,27 @@ struct OpeningState {
     /// FR10: `(lo, hi, unit entity)` of every unit with no key recorded here, for the
     /// keyed units tied to a keyless one (`FriendTies::by_keyless_unit`).
     keyless_ents: Vec<(u64, u64, DeclId)>,
+    /// WP-221: `(invocation, span)` for each member span recorded from a declaration
+    /// with an end written by a macro: `invocation` is the file range of the outermost
+    /// invocation holding that end (Kiln's `SourceManager::expansion_span`). The units
+    /// of one invocation share its text ([`merge_macro_shared_spans`]).
+    macro_rows: Vec<(Span, (u64, u64))>,
 }
 
 impl OpeningState {
+    /// WP-221: notes the member span `span` of a declaration whose extent is `full`
+    /// under the outermost invocation of each of its ends written by a macro.
+    fn note_macro_ends(&mut self, sm: &SourceManager, full: Span, span: (u64, u64)) {
+        for end in [full.lo, full.hi] {
+            if end.is_macro() {
+                let inv = sm.expansion_span(end);
+                if inv.lo.is_valid() && inv.hi.is_valid() {
+                    self.macro_rows.push((inv, span));
+                }
+            }
+        }
+    }
+
     /// FR10: records a unit under `--from` with no unit key at member span `[lo, hi)`:
     /// a barrier there (`unrecognised`, or `macro_expansion` for text a macro writes),
     /// so nothing treats its text as a unit's, and, when nothing can track the unit
@@ -124,11 +148,12 @@ impl OpeningState {
 pub(super) fn collect(
     unit: &Unit<'_>,
     _rule: &MigrateRule,
+    rd: &Readings<'_>,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
-) -> Result<BTreeMap<Vec<u8>, MembersFact>, String> {
+) -> Result<Collected, String> {
     let ast = unit.ast();
     let sm = unit.sm();
 
@@ -159,147 +184,63 @@ pub(super) fn collect(
         foreign.push((raw_d, ext.full));
     }
 
+    // WP-193 K3 (design revisit of 2026-12-01 §3.1): one role row per namespace
+    // declaration whose first token lies in an owned reading, written here with the
+    // candidate it becomes or the reason it does not (`RoleGap`). No other writer
+    // walks declarations for the reading rows.
+    let mut roles: Vec<RoleCand> = Vec::new();
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
             continue;
         }
-        let under_from = ns_cache.under_from(ast, d);
         let Some(ext) = ast.decl_extents.get(d) else { continue };
-        if under_from && (spans_inclusions(sm, ext.full) || spans_inclusions(sm, ext.body)) {
-            foreign.push((d, ext.full));
-            continue;
-        }
-        let Some((file, open_offset, close_offset)) = file_span_offsets(sm, ext.full) else {
-            continue;
+        let under_from = ns_cache.under_from(ast, d);
+        // The reading the opening's first token lies in (a macro-written one at its
+        // invocation). A declaration no instance holds gets no role row; it still
+        // becomes a candidate as before, and the fold's cross-check finds its block
+        // row without a role row (a malformed blob) unless its reading is opaque.
+        let placed = rd.instance_of(ext.full.lo).filter(|&(f, _, _)| file_cache.is_owned(f));
+        let (rfile, rinst, roff) = match placed {
+            Some(p) => p,
+            None => match loc_offset(sm, ext.full.lo) {
+                Some((f, o)) => (f, usize::MAX, o),
+                None => continue,
+            },
         };
-        // MF2 / MF-G2 (FR7): an opening not under `--from` in an owned file is a view of
-        // that text, whatever encloses it and wherever the encloser is written (an
-        // includer, `namespace other { #include "x.h" }`; this file under `#ifdef` or
-        // through a macro, `#ifdef O namespace other { #endif`; or a root `legacy`
-        // present in one reading only). The same text may be under `--from` in another
-        // reading, and an edit made for that reading would break this one; the fold
-        // sees the two readings disagree. A view records no members.
-        if !file_cache.is_owned(file) {
-            continue;
-        }
-        let ns_path = ns_cache.path_with_anon(ast, d);
-        if ns_path.is_empty() {
-            continue;
-        }
-        // SF-G1 (FR7): a namespace written inside a linkage specification or `export`
-        // block of this file under `--from` is no opening of its own: the block is one
-        // member of its enclosing opening, recorded with all its units at its span.
-        if under_from && in_linkage_block(ast, sm, ns_cache, d, file) {
-            continue;
-        }
-        // W2: a nested namespace opening written wholly by a single macro invocation
-        // (e.g. `DECL_IN_A(sfn)` expanding to `namespace a { void sfn(); }`) is NOT an
-        // independent opening; Pass 3 of its enclosing opening records all of its units
-        // at the invocation's file range as one macro-expanded member.
-        let whole_macro_invocation = ext.full.lo.is_macro()
-            && ext.full.hi.is_macro()
-            && sm.expansion_loc(ext.full.lo) == sm.expansion_loc(ext.full.hi);
-        let nested_in_same_file_ns = ast.decls.lexical_ctx(d).is_some_and(|p| {
-            ast.decls.get(p).kind() == DeclKind::Namespace
-                && ns_cache.under_from(ast, p)
-                && ast
-                    .decl_extents
-                    .get(p)
-                    .and_then(|pe| file_span_offsets(sm, pe.full))
-                    .is_some_and(|(pf, _, _)| pf == file)
-        });
-        if whole_macro_invocation && nested_in_same_file_ns {
-            continue;
-        }
-        let Some((body_file, brace_lo, brace_hi)) = file_span_offsets(sm, ext.body) else {
-            continue;
-        };
-        if body_file != file || brace_hi <= brace_lo {
-            continue;
-        }
-        let Some(file_path) = file_cache.path(file).map(<[u8]>::to_vec) else { continue };
-
-        let text = sm.text(file).as_bytes();
-        let body_lo = if (brace_lo as usize) < text.len() && text[brace_lo as usize] == b'{' {
-            brace_lo + 1
-        } else {
-            brace_lo
-        };
-        let body_hi = if brace_hi > 0
-            && (brace_hi as usize) <= text.len()
-            && text[brace_hi as usize - 1] == b'}'
-        {
-            brace_hi - 1
-        } else {
-            brace_hi
-        };
-        if !(open_offset <= body_lo && body_lo <= body_hi && body_hi <= close_offset) {
-            continue;
-        }
-
-        // N2: check whether any enclosing lexical namespace under `--from` lies in a
-        // different file (i.e. this file was `#include`d inside the root opening).
-        // A view outside `--from` (MF2) is context-dependent by construction. SF-H2 (FR8):
-        // the walk goes through linkage specifications and `export` blocks under `--from`,
-        // as `written_in_from` does (`extern "C++" {` around the `#include`).
-        let mut in_included_root = !under_from;
-        let mut lex = ast.decls.lexical_ctx(d);
-        for _ in 0..64 {
-            let Some(parent) = lex else { break };
-            let kind = ast.decls.get(parent).kind();
-            if !matches!(kind, DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export)
-                || !ns_cache.under_from(ast, parent)
-            {
-                break;
-            }
-            if let Some((pf, _)) = loc_offset(sm, ast.decls.get(parent).loc())
-                && pf != file
-            {
-                in_included_root = true;
-                break;
-            }
-            lex = ast.decls.lexical_ctx(parent);
-        }
-
-        let is_inline = ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
-        // N3 (FR9, `09` §9.3 row 1): the opening's macro-written tokens (its name, its
-        // braces) are all spelled in owned files, as an owned `#define BEGIN_NS namespace
-        // legacy {` writes them.
-        let mut macro_tokens = 0u32;
-        let mut owned_macro = true;
-        for l in [ast.decls.get(d).loc(), ext.full.lo, ext.body.lo, ext.body.hi] {
-            if !l.is_macro() {
-                continue;
-            }
-            macro_tokens += 1;
-            let sp = sm.spelling_loc(l);
-            let owned =
-                sp.is_valid() && sm.offset_of(sp).is_some_and(|(f, _)| file_cache.is_owned(f));
-            owned_macro &= owned;
-        }
-        let owned_macro = owned_macro && macro_tokens > 0;
-        let open_loc =
-            if ext.full.lo.is_macro() { sm.expansion_loc(ext.full.lo) } else { ext.full.lo };
-        let incl = sm.entry_bounds(open_loc).map_or(open_loc, |(lo, _)| lo);
-        if under_from {
-            opening_files.insert(file);
-            candidate_files.insert(d, file);
-        }
-        candidates.push(OpeningCandidate {
+        let mut role = RoleCand {
+            file: rfile,
+            inst: rinst,
             decl: d,
-            file,
-            incl,
+            open: roff,
+            path: ns_cache.path_with_anon(ast, d),
+            name: None,
+            spelled: false,
+            inline: ast.decls.namespace(d).is_some_and(NamespaceData::is_inline),
+            in_included_root: !under_from,
             under_from,
-            file_path,
-            ns_path,
-            is_inline,
-            owned_macro,
-            in_included_root,
-            open_offset,
-            body_lo,
-            body_hi,
-            close_offset,
-        });
+            complete: None,
+            component: (0, 1),
+        };
+        let outcome = opening_candidate(
+            ast,
+            sm,
+            ns_cache,
+            file_cache,
+            d,
+            under_from,
+            &mut role,
+            &mut foreign,
+        );
+        if let Some(cand) = outcome {
+            if cand.under_from {
+                opening_files.insert(cand.file);
+                candidate_files.insert(d, cand.file);
+            }
+            candidates.push(cand);
+        }
+        if placed.is_some() {
+            roles.push(role);
+        }
     }
 
     // N1: for C++17 nested form (`namespace legacy::a::b {`), multiple `Namespace` decls
@@ -307,15 +248,33 @@ pub(super) fn collect(
     // path). MF1: the key is the inclusion, not the file, so every inclusion of one header
     // in this TU keeps its own candidate (its own members and its own view).
     let mut deduped: BTreeMap<(Loc, u64), OpeningCandidate> = BTreeMap::new();
+    let mut dropped: Vec<(DeclId, (Loc, u64))> = Vec::new();
     for cand in candidates {
         let key = (cand.incl, cand.open_offset);
         match deduped.get(&key) {
-            Some(prev) if prev.ns_path.len() > cand.ns_path.len() => {}
+            Some(prev) if prev.ns_path.len() > cand.ns_path.len() => dropped.push((cand.decl, key)),
             _ => {
-                deduped.insert(key, cand);
+                if let Some(prev) = deduped.insert(key, cand) {
+                    dropped.push((prev.decl, key));
+                }
             }
         }
     }
+    // WP-193 K3: a candidate the dedup drops wrote no block row of its own. An
+    // outer component of the kept nested-name definition is accounted for by it
+    // (the rows share `full`); anything else at that offset is not.
+    if !dropped.is_empty() {
+        let row_of: HashMap<DeclId, usize> =
+            roles.iter().enumerate().map(|(i, r)| (r.decl, i)).collect();
+        for (dd, key) in dropped {
+            let kept = deduped.get(&key).map(|c| c.decl);
+            let outer = kept.is_some_and(|k| component_chain(ast, k).contains(&dd));
+            if !outer && let Some(&i) = row_of.get(&dd) {
+                roles[i].complete = Some(RoleGap::OffsetShared);
+            }
+        }
+    }
+    component_counts(ast, &mut roles);
     let candidates: Vec<OpeningCandidate> = deduped.into_values().collect();
     // Outside-opening units (MF3) per owned file path.
     let mut outside_by_file: BTreeMap<Vec<u8>, BTreeSet<Digest>> = BTreeMap::new();
@@ -461,6 +420,7 @@ pub(super) fn collect(
                         st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
                     }
                     let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
+                    st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
                     for (ent, why) in keyless {
                         st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
                     }
@@ -500,6 +460,7 @@ pub(super) fn collect(
                 let mut keyless = Vec::new();
                 collect_subtree_units(ast, sm, keys, file_cache, m, &mut sub_keys, &mut keyless);
                 let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
+                st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
                 for (ent, why) in keyless {
                     st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
                 }
@@ -546,6 +507,7 @@ pub(super) fn collect(
                 }
                 seen_3a_direct.insert(m);
                 st.member_spans.push((mlo, mhi));
+                st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
 
                 // MF1 / W4 / WA3 / MF-B: key each member by its enclosing namespace-scope unit.
                 let unit_ent = namespace_scope_unit(ast, keys, m);
@@ -714,8 +676,36 @@ pub(super) fn collect(
             if !already_covered {
                 let unit_ent = namespace_scope_unit(ast, keys, raw_d);
                 if ns_cache.under_from(ast, unit_ent) {
+                    // WP-221 (Kiln request KM1): a declaration written inside another
+                    // declaration (a member of a class, a local of a function) is no
+                    // member of the opening: its text is covered by the enclosing
+                    // declaration, a member of this opening. Reaching here, that
+                    // declaration is no member of this opening (Kiln lists it in another
+                    // opening of the namespace), so nothing here holds its text and a
+                    // wrap would land inside it: fail closed. An explicit instantiation of
+                    // a member (`template int C<int>::x;`) is written at namespace scope,
+                    // though Kiln's context for it is the class's.
+                    if !is_explicit_inst && let Some(p) = written_inside_declaration(ast, raw_d) {
+                        let cand = &candidates[cand_idx];
+                        let path: Vec<String> = cand
+                            .ns_path
+                            .iter()
+                            .map(|c| String::from_utf8_lossy(c).into_owned())
+                            .collect();
+                        return Err(format!(
+                            "unit_unknown: member_outside_its_declaration: in {} (namespace \
+                             {}), {} ({mlo}..{mhi}) is written inside {}, which is no member \
+                             of this opening: no wrap may land inside a declaration \
+                             (`spec/migrate.md` §2.2, kind 3; Kiln request KM1)",
+                            String::from_utf8_lossy(&cand.file_path),
+                            path.join("::"),
+                            slip_digest::display_name(ast, raw_d),
+                            slip_digest::display_name(ast, p),
+                        ));
+                    }
                     let st = &mut states[cand_idx];
                     st.member_spans.push((mlo, mhi));
+                    st.note_macro_ends(sm, ext.full, (mlo, mhi));
                     match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                         Ok(key) => {
                             st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
@@ -761,6 +751,13 @@ pub(super) fn collect(
                 }
             }
         }
+    }
+
+    // WP-221: the units whose text shares a macro invocation (`LLVM_DECLARE_ENUM_AS_BITMASK
+    // (E, L);` writes two specialisations, the second ending at the `;` after the
+    // invocation) are one text: each is recorded at the union of their spans.
+    for st in &mut states {
+        merge_macro_shared_spans(st);
     }
 
     // MF-I2 (FR9): a class first declared by an elaborated-type-specifier inside another
@@ -833,7 +830,7 @@ pub(super) fn collect(
         let body_hi = cand.body_hi;
         if !cand.under_from {
             // MF2: a view outside `--from` records only its path (no members, no barriers).
-            let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root);
+            let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root, cand.name);
             by_file.entry(cand.file_path).or_default().entry(key).or_insert(NamespaceOpening {
                 namespace_path: cand.ns_path,
                 is_inline: cand.is_inline,
@@ -842,6 +839,7 @@ pub(super) fn collect(
                 body_lo,
                 body_hi,
                 close_offset: cand.close_offset,
+                name: cand.name,
                 members: Vec::new(),
                 barriers: Vec::new(),
                 has_skipped_group: false,
@@ -1015,7 +1013,7 @@ pub(super) fn collect(
             }
         }
 
-        let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root);
+        let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root, cand.name);
         match by_file.entry(cand.file_path).or_default().entry(key) {
             std::collections::btree_map::Entry::Vacant(v) => {
                 v.insert(NamespaceOpening {
@@ -1026,6 +1024,7 @@ pub(super) fn collect(
                     body_lo,
                     body_hi,
                     close_offset: cand.close_offset,
+                    name: cand.name,
                     members: st.members_set.into_iter().collect(),
                     barriers: st.barriers_set.into_iter().collect(),
                     has_skipped_group,
@@ -1130,7 +1129,269 @@ pub(super) fn collect(
             out.insert(file, MembersFact { openings, outside });
         }
     }
-    Ok(out)
+    Ok((out, roles))
+}
+
+/// The nested-name definition `d` is a component of, outermost first: `d` and each
+/// lexical parent namespace with the same `full` extent (`kiln/spec/ast.md` §19.4:
+/// `namespace a::b::c {` gives each component a row with the same `full`).
+fn component_chain(ast: &Ast, d: DeclId) -> Vec<DeclId> {
+    let mut chain = vec![d];
+    let Some(full) = ast.decl_extents.get(d).map(|e| e.full) else { return chain };
+    let mut cur = ast.decls.lexical_ctx(d);
+    for _ in 0..256 {
+        let Some(p) = cur else { break };
+        if ast.decls.get(p).kind() != DeclKind::Namespace
+            || ast.decl_extents.get(p).map(|e| e.full) != Some(full)
+        {
+            break;
+        }
+        chain.push(p);
+        cur = ast.decls.lexical_ctx(p);
+    }
+    chain.reverse();
+    chain
+}
+
+/// Sets each role row's `component` `(index, count)`: its place in its
+/// nested-name definition's chain ([`component_chain`]) and the chain's length
+/// among the rows written.
+fn component_counts(ast: &Ast, roles: &mut [RoleCand]) {
+    let mut count: HashMap<DeclId, u64> = HashMap::new();
+    let mut place: Vec<(DeclId, u64)> = Vec::with_capacity(roles.len());
+    for r in roles.iter() {
+        let chain = component_chain(ast, r.decl);
+        let top = chain[0];
+        let index = chain.len() as u64 - 1;
+        let c = count.entry(top).or_insert(0);
+        *c = (*c).max(index + 1);
+        place.push((top, index));
+    }
+    for (r, (top, index)) in roles.iter_mut().zip(place) {
+        r.component = (index, count.get(&top).copied().unwrap_or(index + 1));
+    }
+}
+
+/// The members facts of the owned files, by path, and the role rows written
+/// for the readings writer.
+pub(super) type Collected = (BTreeMap<Vec<u8>, MembersFact>, Vec<RoleCand>);
+
+/// One role row before its path is interned (`OpeningRole`, WP-193 K3).
+#[allow(clippy::struct_excessive_bools, reason = "independent facts of one role row")]
+pub(super) struct RoleCand {
+    pub(super) file: FileId,
+    pub(super) inst: usize,
+    pub(super) decl: DeclId,
+    pub(super) open: u64,
+    pub(super) path: Vec<Vec<u8>>,
+    pub(super) name: Option<(u64, u64)>,
+    pub(super) spelled: bool,
+    pub(super) inline: bool,
+    pub(super) in_included_root: bool,
+    pub(super) under_from: bool,
+    pub(super) complete: Option<RoleGap>,
+    /// `(index, count)` ([`component_counts`]).
+    pub(super) component: (u64, u64),
+}
+
+/// The candidate namespace declaration `d` becomes, or `None` with the reason in
+/// `role.complete` (WP-193 K3: every way of declining an opening is a role row with
+/// a reason, never a silent `continue`). Fills `role`'s fields from the same reads
+/// the candidate is built from.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines, reason = "one opening's reads")]
+fn opening_candidate(
+    ast: &Ast,
+    sm: &SourceManager,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    d: DeclId,
+    under_from: bool,
+    role: &mut RoleCand,
+    foreign: &mut Vec<(DeclId, Span)>,
+) -> Option<OpeningCandidate> {
+    let ext = ast.decl_extents.get(d)?;
+    let placed = role.inst != usize::MAX;
+    // The name token's range in `file`'s reading, from Kiln's declaration extent (a
+    // token range; a macro-written name at its invocation). An unnamed namespace has
+    // none; a name in another file or inclusion is not in this reading.
+    let name_in = |role: &mut RoleCand, file: FileId| -> bool {
+        role.name = None;
+        role.spelled = false;
+        if !ext.name.lo.is_valid() {
+            return true;
+        }
+        match file_span_offsets(sm, ext.name)
+            .or_else(|| file_span_offsets_allow_empty(sm, ext.name))
+        {
+            Some((nf, lo, hi)) if nf == file && same_inclusion(sm, ext.name.lo, ext.full.lo) => {
+                role.name = Some((lo, hi));
+                role.spelled = !ext.name.lo.is_macro();
+                true
+            }
+            _ => false,
+        }
+    };
+    name_in(role, role.file);
+    let decline = |role: &mut RoleCand, gap: RoleGap| {
+        role.complete = Some(gap);
+        None
+    };
+    if under_from && (spans_inclusions(sm, ext.full) || spans_inclusions(sm, ext.body)) {
+        foreign.push((d, ext.full));
+        return decline(role, RoleGap::SpansInclusions);
+    }
+    let Some((file, open_offset, close_offset)) = file_span_offsets(sm, ext.full) else {
+        return decline(role, RoleGap::SpansInclusions);
+    };
+    if placed && file != role.file {
+        return decline(role, RoleGap::SpansInclusions);
+    }
+    role.open = open_offset;
+    let name_here = name_in(role, file);
+    // MF2 / MF-G2 (FR7): an opening not under `--from` in an owned file is a view of
+    // that text, whatever encloses it and wherever the encloser is written (an
+    // includer, `namespace other { #include "x.h" }`; this file under `#ifdef` or
+    // through a macro, `#ifdef O namespace other { #endif`; or a root `legacy`
+    // present in one reading only). The same text may be under `--from` in another
+    // reading, and an edit made for that reading would break this one; the fold
+    // sees the two readings disagree. A view records no members.
+    //
+    // A file that is not owned has no reading row: the declaration is placed in no
+    // owned instance (`placed` is false, and its role row is not written).
+    if !file_cache.is_owned(file) {
+        debug_assert!(!placed);
+        return None;
+    }
+    let ns_path = role.path.clone();
+    if ns_path.is_empty() {
+        return decline(role, RoleGap::NoPath);
+    }
+    // SF-G1 (FR7): a namespace written inside a linkage specification or `export`
+    // block of this file under `--from` is no opening of its own: the block is one
+    // member of its enclosing opening, recorded with all its units at its span.
+    if under_from && in_linkage_block(ast, sm, ns_cache, d, file) {
+        return decline(role, RoleGap::LinkageBlock);
+    }
+    // W2: a nested namespace opening written wholly by a single macro invocation
+    // (e.g. `DECL_IN_A(sfn)` expanding to `namespace a { void sfn(); }`) is NOT an
+    // independent opening; Pass 3 of its enclosing opening records all of its units
+    // at the invocation's file range as one macro-expanded member.
+    let whole_macro_invocation = ext.full.lo.is_macro()
+        && ext.full.hi.is_macro()
+        && sm.expansion_loc(ext.full.lo) == sm.expansion_loc(ext.full.hi);
+    let nested_in_same_file_ns = ast.decls.lexical_ctx(d).is_some_and(|p| {
+        ast.decls.get(p).kind() == DeclKind::Namespace
+            && ns_cache.under_from(ast, p)
+            && ast
+                .decl_extents
+                .get(p)
+                .and_then(|pe| file_span_offsets(sm, pe.full))
+                .is_some_and(|(pf, _, _)| pf == file)
+    });
+    if whole_macro_invocation && nested_in_same_file_ns {
+        return decline(role, RoleGap::WholeMacroNested);
+    }
+    let Some((body_file, brace_lo, brace_hi)) = file_span_offsets(sm, ext.body) else {
+        return decline(role, RoleGap::BraceElsewhere);
+    };
+    if body_file != file || brace_hi <= brace_lo {
+        return decline(role, RoleGap::BraceElsewhere);
+    }
+    let Some(file_path) = file_cache.path(file).map(<[u8]>::to_vec) else {
+        return decline(role, RoleGap::NoPath);
+    };
+
+    let text = sm.text(file).as_bytes();
+    let body_lo = if (brace_lo as usize) < text.len() && text[brace_lo as usize] == b'{' {
+        brace_lo + 1
+    } else {
+        brace_lo
+    };
+    let body_hi =
+        if brace_hi > 0 && (brace_hi as usize) <= text.len() && text[brace_hi as usize - 1] == b'}'
+        {
+            brace_hi - 1
+        } else {
+            brace_hi
+        };
+    if !(open_offset <= body_lo && body_lo <= body_hi && body_hi <= close_offset) {
+        return decline(role, RoleGap::Bounds);
+    }
+    // WP-193 K2: a name Kiln places in no single range of this reading is no
+    // opening this reading can account for, so it records none here.
+    if !name_here {
+        return decline(role, RoleGap::NameElsewhere);
+    }
+    let name = role.name;
+
+    // N2: check whether any enclosing lexical namespace under `--from` lies in a
+    // different file (i.e. this file was `#include`d inside the root opening).
+    // A view outside `--from` (MF2) is context-dependent by construction. SF-H2 (FR8):
+    // the walk goes through linkage specifications and `export` blocks under `--from`,
+    // as `written_in_from` does (`extern "C++" {` around the `#include`).
+    let mut in_included_root = !under_from;
+    let mut lex = ast.decls.lexical_ctx(d);
+    for _ in 0..64 {
+        let Some(parent) = lex else { break };
+        let kind = ast.decls.get(parent).kind();
+        if !matches!(kind, DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export)
+            || !ns_cache.under_from(ast, parent)
+        {
+            break;
+        }
+        if let Some((pf, _)) = loc_offset(sm, ast.decls.get(parent).loc())
+            && pf != file
+        {
+            in_included_root = true;
+            break;
+        }
+        lex = ast.decls.lexical_ctx(parent);
+    }
+    role.in_included_root = in_included_root;
+
+    let is_inline = role.inline;
+    // N3 (FR9, `09` §9.3 row 1): the opening's macro-written tokens (its name, its
+    // braces) are all spelled in owned files, as an owned `#define BEGIN_NS namespace
+    // legacy {` writes them.
+    let mut macro_tokens = 0u32;
+    let mut owned_macro = true;
+    for l in [ast.decls.get(d).loc(), ext.full.lo, ext.body.lo, ext.body.hi] {
+        if !l.is_macro() {
+            continue;
+        }
+        macro_tokens += 1;
+        let sp = sm.spelling_loc(l);
+        let owned = sp.is_valid() && sm.offset_of(sp).is_some_and(|(f, _)| file_cache.is_owned(f));
+        owned_macro &= owned;
+    }
+    let owned_macro = owned_macro && macro_tokens > 0;
+    let open_loc = if ext.full.lo.is_macro() { sm.expansion_loc(ext.full.lo) } else { ext.full.lo };
+    let incl = sm.entry_bounds(open_loc).map_or(open_loc, |(lo, _)| lo);
+    Some(OpeningCandidate {
+        decl: d,
+        file,
+        incl,
+        under_from,
+        file_path,
+        ns_path,
+        is_inline,
+        owned_macro,
+        in_included_root,
+        open_offset,
+        body_lo,
+        body_hi,
+        close_offset,
+        name,
+    })
+}
+
+/// Whether `name` lies in the same inclusion as `full` (the name of a definition
+/// whose keyword is in this reading): both map to one buffer range once out of
+/// macro expansions.
+fn same_inclusion(sm: &SourceManager, name: Loc, full: Loc) -> bool {
+    let a = sm.entry_bounds(sm.expansion_loc(name)).map(|(lo, _)| lo);
+    let b = sm.entry_bounds(sm.expansion_loc(full)).map(|(lo, _)| lo);
+    a == b
 }
 
 /// True iff `d` is written outside every namespace under `--from`: its lexical scope
@@ -1256,6 +1517,19 @@ fn in_linkage_block(
         cur = lexical_parent(ast, c);
     }
     false
+}
+
+/// The declaration `d` is written inside, when that is a class, an enumeration or a
+/// function (not a namespace, a linkage specification or an `export` block): Kiln's
+/// lexical context of `d`.
+fn written_inside_declaration(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let p = lexical_parent(ast, d)?;
+    let k = ast.decls.get(p).kind();
+    let scope = matches!(
+        k,
+        DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export
+    );
+    ((k.is_context() || k.is_function()) && !scope).then_some(p)
 }
 
 /// The parent of `d` in its lexical chain (its semantic parent when none is recorded).
@@ -1468,6 +1742,102 @@ fn merge_non_contained_spans(mut spans: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
         out.push((lo, hi));
     }
     out
+}
+
+/// The root of `i`'s group in the union-find `parent` ([`merge_macro_shared_spans`]).
+fn find(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
+}
+
+/// WP-221: the member spans of declarations that share the text of one macro invocation
+/// (an end of each is written by it, [`OpeningState::note_macro_ends`]) become their
+/// union, transitively: `#define D(E) template <> struct A<E> {}; template <> struct B<E>
+/// {}` then `D(X);` writes `A<X>` at the invocation's range and `B<X>` from it to the `;`
+/// after it, so the two spans overlap. They are one text that only moves or stays whole:
+/// every member, barrier, keyless unit and `unkeyed` entry at one of the spans is recorded
+/// at the union, where the fold refuses `macro_body` when its units disagree (W2). Every
+/// span with an end in an invocation contains the invocation's range, so the spans of one
+/// group overlap and the union adds no text no member of the group had. The classification
+/// reads only Kiln's records (`DeclExtent::full`, `SourceManager::expansion_span`); an
+/// overlap it does not explain still fails the extract closed ([`check_member_spans`]).
+fn merge_macro_shared_spans(st: &mut OpeningState) {
+    if st.macro_rows.is_empty() {
+        return;
+    }
+    let mut ix: HashMap<(u64, u64), usize> = HashMap::new();
+    let mut spans: Vec<(u64, u64)> = Vec::new();
+    let mut parent: Vec<usize> = Vec::new();
+    let mut by_inv: HashMap<Span, usize> = HashMap::new();
+    for &(inv, span) in &st.macro_rows {
+        let i = *ix.entry(span).or_insert_with(|| {
+            spans.push(span);
+            parent.push(parent.len());
+            parent.len() - 1
+        });
+        match by_inv.get(&inv) {
+            Some(&j) => {
+                let (a, b) = (find(&mut parent, i), find(&mut parent, j));
+                if a != b {
+                    parent[a] = b;
+                }
+            }
+            None => {
+                by_inv.insert(inv, i);
+            }
+        }
+    }
+    let mut union: HashMap<usize, (u64, u64)> = HashMap::new();
+    for (i, &(lo, hi)) in spans.iter().enumerate() {
+        let r = find(&mut parent, i);
+        let u = union.entry(r).or_insert((lo, hi));
+        *u = (u.0.min(lo), u.1.max(hi));
+    }
+    let mut remap: HashMap<(u64, u64), (u64, u64)> = HashMap::new();
+    for (i, &span) in spans.iter().enumerate() {
+        let u = union[&find(&mut parent, i)];
+        if u != span {
+            remap.insert(span, u);
+        }
+    }
+    st.macro_rows.clear();
+    if remap.is_empty() {
+        return;
+    }
+    let at = |lo: u64, hi: u64| remap.get(&(lo, hi)).copied().unwrap_or((lo, hi));
+    st.members_set = std::mem::take(&mut st.members_set)
+        .into_iter()
+        .map(|m| {
+            let (lo, hi) = at(m.lo, m.hi);
+            MemberUnit { lo, hi, key: m.key }
+        })
+        .collect();
+    st.barriers_set = std::mem::take(&mut st.barriers_set)
+        .into_iter()
+        .map(|b| {
+            let (lo, hi) = at(b.lo, b.hi);
+            MemberBarrier { lo, hi, kind: b.kind }
+        })
+        .collect();
+    st.unkeyed_set = std::mem::take(&mut st.unkeyed_set)
+        .into_iter()
+        .map(|u| {
+            let (lo, hi) = at(u.lo, u.hi);
+            UnkeyedUnit { lo, hi, ..u }
+        })
+        .collect();
+    for s in &mut st.member_spans {
+        *s = at(s.0, s.1);
+    }
+    for e in &mut st.elaborated {
+        (e.0, e.1) = at(e.0, e.1);
+    }
+    for e in &mut st.keyless_ents {
+        (e.0, e.1) = at(e.0, e.1);
+    }
 }
 
 /// SF-I1 (FR9): records every entity tied to a unit of `members` (`by_class`, WB4 and
@@ -1769,7 +2139,7 @@ fn directive_offsets(sm: &SourceManager, hash: Loc, end: Loc) -> Option<(FileId,
     (f1 == f2 && lo <= hi).then_some((f1, lo, hi))
 }
 
-fn file_span_offsets(sm: &SourceManager, span: Span) -> Option<(FileId, u64, u64)> {
+pub(super) fn file_span_offsets(sm: &SourceManager, span: Span) -> Option<(FileId, u64, u64)> {
     if !span.lo.is_valid() || !span.hi.is_valid() {
         return None;
     }
@@ -1798,13 +2168,107 @@ fn file_span_offsets_allow_empty(sm: &SourceManager, span: Span) -> Option<(File
 mod tests {
     use std::collections::BTreeSet;
 
+    use slip_kiln::kiln::ast::ids::DeclId;
     use slip_model::Digest;
-    use slip_model::migrate::{BarrierKind, MemberBarrier, MemberUnit};
+    use slip_model::migrate::{BarrierKind, MemberBarrier, MemberUnit, UnkeyedUnit};
 
-    use super::check_member_spans;
+    use super::{OpeningState, check_member_spans, merge_macro_shared_spans};
+    use slip_kiln::kiln::source::{Loc, Span};
 
     fn set(spans: &[(u64, u64, u8)]) -> BTreeSet<MemberUnit> {
         spans.iter().map(|&(lo, hi, k)| MemberUnit { lo, hi, key: Digest([k; 32]) }).collect()
+    }
+
+    /// WP-221: the spans that hold one invocation's text are one group, linked
+    /// transitively and in any order of the rows. Invocation `X` writes `s1` and the start
+    /// of `s3`, `Y` the end of `s3` and `s2`: all three are recorded at their union, with
+    /// their units, and a span no invocation holds is left alone.
+    #[test]
+    fn macro_shared_spans_group_transitively_in_any_order() {
+        let inv = |a: u32, b: u32| Span::new(Loc::from_raw(a), Loc::from_raw(b));
+        let (x, y) = (inv(1, 2), inv(3, 4));
+        let (s1, s2, s3) = ((0, 10), (20, 30), (5, 25));
+        let rows = [(x, s1), (x, s3), (y, s3), (y, s2)];
+        let mut orders: Vec<Vec<usize>> = vec![vec![]];
+        for _ in 0..rows.len() {
+            let mut next = Vec::new();
+            for o in &orders {
+                for i in (0..rows.len()).filter(|i| !o.contains(i)) {
+                    let mut n = o.clone();
+                    n.push(i);
+                    next.push(n);
+                }
+            }
+            orders = next;
+        }
+        assert_eq!(orders.len(), 24);
+        for order in orders {
+            let mut st = OpeningState {
+                members_set: set(&[(0, 10, 1), (20, 30, 2), (5, 25, 3), (40, 50, 4)]),
+                member_spans: vec![s1, s2, s3, (40, 50)],
+                ..OpeningState::default()
+            };
+            st.macro_rows = order.iter().map(|&i| rows[i]).collect();
+            merge_macro_shared_spans(&mut st);
+            assert_eq!(
+                st.members_set,
+                set(&[(0, 30, 1), (0, 30, 2), (0, 30, 3), (40, 50, 4)]),
+                "{order:?}"
+            );
+            assert_eq!(st.member_spans, vec![(0, 30), (0, 30), (0, 30), (40, 50)], "{order:?}");
+            assert!(st.macro_rows.is_empty());
+        }
+    }
+
+    /// WP-221 fix round 1 (its review's finding 1, mutant MR2): everything recorded at a
+    /// span of a group moves to the group's union, not only the members: the barriers
+    /// (`macro_expansion` for a keyless unit the macro writes, `unrecognised`), the
+    /// `unkeyed` entries, the keyless units and the elaborated declarations. Rows at a span
+    /// no invocation holds are left alone.
+    #[test]
+    fn macro_shared_spans_move_every_row_to_the_union() {
+        let inv = Span::new(Loc::from_raw(1), Loc::from_raw(2));
+        let (s1, s2, other) = ((0, 10), (0, 12), (20, 30));
+        let barrier = |(lo, hi): (u64, u64), kind| MemberBarrier { lo, hi, kind };
+        let unkeyed = |(lo, hi): (u64, u64), name: &str| UnkeyedUnit {
+            lo,
+            hi,
+            name: name.to_owned(),
+            cause: "indeterminate: x".to_owned(),
+        };
+        let (ka, kb) = (Digest([1; 32]), Digest([2; 32]));
+        let (d7, d8) = (DeclId::try_new(7).unwrap(), DeclId::try_new(8).unwrap());
+        let mut st = OpeningState {
+            members_set: set(&[(0, 10, 1), (0, 12, 2), (20, 30, 3)]),
+            barriers_set: [
+                barrier(s1, BarrierKind::MacroExpansion),
+                barrier(s2, BarrierKind::Unrecognised),
+                barrier(other, BarrierKind::Unrecognised),
+            ]
+            .into_iter()
+            .collect(),
+            unkeyed_set: [unkeyed(s1, "u1"), unkeyed(other, "u2")].into_iter().collect(),
+            keyless_ents: vec![(0, 10, d7), (20, 30, d8)],
+            elaborated: vec![(0, 12, ka), (20, 30, kb)],
+            member_spans: vec![s1, s2, other],
+            macro_rows: vec![(inv, s1), (inv, s2)],
+        };
+        merge_macro_shared_spans(&mut st);
+        let u = (0, 12);
+        assert_eq!(st.members_set, set(&[(0, 12, 1), (0, 12, 2), (20, 30, 3)]));
+        let want: BTreeSet<MemberBarrier> = [
+            barrier(u, BarrierKind::MacroExpansion),
+            barrier(u, BarrierKind::Unrecognised),
+            barrier(other, BarrierKind::Unrecognised),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(st.barriers_set, want, "a barrier at a grouped span sits at the union");
+        let want: BTreeSet<UnkeyedUnit> = [unkeyed(u, "u1"), unkeyed(other, "u2")].into();
+        assert_eq!(st.unkeyed_set, want);
+        assert_eq!(st.keyless_ents, vec![(0, 12, d7), (20, 30, d8)]);
+        assert_eq!(st.elaborated, vec![(0, 12, ka), (20, 30, kb)]);
+        assert_eq!(st.member_spans, vec![u, u, other]);
     }
 
     /// MF-I2 (FR9): the guard behind the elaborated-type-specifier fix. Equal spans (one

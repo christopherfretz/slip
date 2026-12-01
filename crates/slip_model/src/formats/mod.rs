@@ -54,6 +54,7 @@ mod overlay;
 mod owned_lists;
 mod ownership;
 mod ownership_pending;
+mod pins;
 mod plan;
 mod read_only_cuts;
 mod rebuilt_use;
@@ -419,7 +420,7 @@ macro_rules! format_impl {
 format_impl!(Plan, plan, b"PLAN", 1);
 format_impl!(Shard, shard, b"SHRD", 2);
 format_impl!(RunRecord, run, b"RUNR", 1);
-format_impl!(Declared, declared, b"DECL", 5);
+format_impl!(Declared, declared, b"DECL", 6);
 format_impl!(Transform, transform, b"TRFM", 3);
 format_impl!(EditSet, editset, b"EDTS", 4);
 format_impl!(Overlay, overlay, b"OVLY", 2);

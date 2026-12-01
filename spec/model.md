@@ -149,6 +149,39 @@ key-derivation modes and extended output are not needed. The implementation
 may be replaced by a faster one at any time; the function may not change
 within a format version.
 
+### 3.1 Unit ids
+
+Every namespace-scope unit has a 32-byte **unit id** (`Digest`) that identifies
+it across the fold, policies (`migrate.md` §4.2, §7) and `slip declare` /
+`slip units` (P-b; not yet implemented):
+
+- **Program-wide unit:** its `KeyId` (`digest.md` §3).
+- **TU-local unit declared in `file`:** `local_unit_key(KeyId, file) =
+  H("slip.migrate.local_unit.v1", encode(KeyId, file))`, where `file` is the
+  canonical byte path of its declaring file.
+
+**`@<hex>` prefix references (`slip_model::unit_ref`).** A key reference has the
+form `@` followed by **16 to 64 lower-case hexadecimal digits**, matching the
+leading hex digits of a unit id. One resolver (`unit_ref::resolve(hex, ids)`)
+decides every `@<hex>` reference in policies (and in `slip declare`, P-b; not
+yet implemented):
+
+- **One** unit id starts with `hex`: binds that unit.
+- **Two or more** unit ids start with `hex`: fails closed as ambiguous, listing
+  every matching unit's full 64-digit unit id.
+- **Zero** unit ids start with `hex`: fails closed as unknown (`PolicyNamesNothing`,
+  and `NoUnit` in `slip declare`, P-b; not yet implemented). If `hex` prefixes
+  the raw `KeyId` of one or more TU-local units, the diagnostic lists their unit
+  ids and declaring files as a hint; `@<raw KeyId>` never binds a TU-local unit.
+
+**Printing.** Every listing (`FoldOutput::notes`, `slip migrate survey`, and
+`slip units`, P-b; not yet implemented) prints the first 16 lower-case hex
+digits of each unit id (`unit_ref::short_labels`); whenever two unit ids in the
+same listing share their first 16 digits, both are printed in full (64 digits).
+Any diagnostic asking the user to disambiguate (`PolicyAmbiguous`, and
+`Ambiguous` in `slip declare`, P-b; not yet implemented) prints full 64-digit
+unit ids.
+
 ## 4. JSON
 
 `slip_model::json` is a small JSON reader and writer used for compilation
@@ -353,7 +386,7 @@ whole file. The order of checks is:
    (§8.2), then those of `verdict` (§8.3), then those of `binding`,
    `spellings`, `names`, `rule_use`, `rebuilt_use`, `existing_use`,
    `negatives`, `found`, `edits`, `ownership`, `token_use`, `watched_rows`,
-   `insertions`, `facts`, `consulted`, `relaxed` and `owned_lists` (§8). Within `digests` and
+   `insertions`, `facts`, `consulted`, `relaxed`, `owned_lists` and `pins` (§8). Within `digests` and
    `verdict` the rules are checked in the order of their tables, **each
    rule over the whole section, in field and element order, before the
    next rule**; `edits.md` §4.7 states its own order. The edit set's
@@ -442,8 +475,9 @@ impl End    { pub const ALL: [End; 5];    pub fn name(self) -> &'static str; }
   (§8.9), `token_use: Option<TokenUse>` (`slip_model::token_use`,
   `verify.md` §9.1), `watched_rows: Option<WatchedRows>`
   (`slip_model::watched`, §8.10), `facts: Option<Facts>` (`slip_model::migrate`,
-  `migrate.md` §3) and `consulted: Option<Consulted>` (`slip_model::migrate`,
-  `migrate.md` §6); an absent section is `None`.
+  `migrate.md` §3), `consulted: Option<Consulted>` (`slip_model::migrate`,
+  `migrate.md` §6) and `pins: Option<Vec<PinEntry>>` (`slip_model::edits`,
+  `migrate.md` §8); an absent section is `None`.
 - `Transform` (`slip_model::transform`, kind `TRFM`, `edits.md` §3),
   `EditSet` (`slip_model::editset`, `EDTS`, §6), `Overlay`
   (`slip_model::overlay`, `OVLY`, §7.1), `TransformResult`
@@ -496,7 +530,7 @@ The plan, kind `PLAN`, version 1. All sections are required.
 
 | Id | Section | Payload |
 |---|---|---|
-| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.3.0+fba458ceb`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
+| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.4.0+76435783a`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
 | 2 | configurations | `list<Configuration>` in the order given on the command line |
 | 3 | observers | `list<Observer>` in plan order (below) |
 | 4 | excluded | `list<Excluded>` sorted by (`configuration`, `entry`) |
@@ -609,7 +643,8 @@ the same bytes.
 | 43 | owned_lists | no | `OwnedLists` (§8.12): `files: digest` (the `Ownership` blob id) and `lists: list<digest>` (content ids of the observer's `OwnedList` blobs, strictly ascending; WP-172); phase `map`, status `ok` |
 | 44 | ownership_pending | no | `Pending` (`verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4): `causes: list<str>` (strictly ascending, not empty, each 1 to 4096 bytes), `file: bytes` (the first opener's subject path; empty if unknown), `line: uv`, `column: uv` (0 exactly when the other is 0): the skipped-group causes step 1's walk dropped in a translation unit none of whose keys a rule matches (`digest.md` §3.4); phase `verify`, status `ok` |
 | 45 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187; id 45 since WP-189 FR2); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
-| 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` or `-U` macro (and were not already refused by rule (2)); informational (the section does not refuse; each such group that holds a skipped inclusion directive is also a `kiln/skipped-include-rows` cause of `<order>`, WP-216); phase `verify`, status `ok` |
+| 46 | pins | no | `list<PinEntry>` (`migrate.md` §8): refusal pin sets keyed by `PinSite` (`Range` or `Insert`), strictly ascending (WP-193); phase `map`, status `ok`, present only with `edits` (32) when `failure` is absent and non-empty |
+| 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D`, a definition-ending `-U`, or a derived command-line macro (and were not refused by rule (2), never counted); informational (does not refuse; each such group that holds a skipped inclusion directive is also a `kiln/skipped-include-rows` cause of `<order>`, WP-216; the count's contract, its named over- and under-counts, is `verify.md` §2.1 limit (iii)); the per-macro breakdown credits each macro of a site's union with the site's whole count, so the per-macro figures can sum to more than the total (U5); phase `verify`, status `ok` |
 | 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
 
 ```
@@ -646,14 +681,14 @@ not assigned (WP-150 took section 35 for `ownership`; WP-154 took sections
 `insertions`; WP-175 took sections 40 and 41 for `facts` and `consulted`;
 WP-187 took section 42 for `relaxed`, moved to 45 by WP-189 FR2; WP-172
 took section 43 for `owned_lists`; WP-180 fix round 4 took section 44 for
-`ownership_pending`; WP-193 takes section 46 for `pins`; WP-180 limit (iii)
+`ownership_pending`; WP-193 took section 46 for `pins`; WP-180 limit (iii)
 took section 47 for `cmdline_skipped`; section 64 (ignorable,
 `>= FIRST_IGNORABLE`) is `read_only_cuts`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
 38 by WP-174, 40 and 41 by WP-175, 42 by WP-187 (45 since WP-189 FR2),
-43 by WP-172, 44 by WP-180 (fix round 4), and 47 by WP-180 (limit (iii)
+43 by WP-172, 44 by WP-180 (fix round 4), 46 by WP-193, and 47 by WP-180 (limit (iii)
 follow-up) as critical sections, and 64 by the read-only includer diagnostic
 (`read_only_cuts`) as an ignorable section (an older reader skips it without
 refusing the shard, while a reader that knows section 64 validates its
@@ -673,29 +708,29 @@ knows (WP-111: 25 to 29; WP-139: 17 to 32, when `Edits` gained
 cross-section presence semantics such as WP-112's required `names`), and
 `digests::SCHEME` stays 3 (no stream, key or table row changes; every
 shard of the old `digests` payload is already refused by retired id 19).
-An `edits`, `watched_rows`, `facts`, `consulted` or `owned_lists` section
+An `edits`, `watched_rows`, `facts`, `consulted`, `owned_lists` or `pins` section
 in a shard of phase `verify`, or a `surplus`, `binding`, `rule_use`, `spellings`,
-`rebuilt_use`, `existing_use`, `ownership`, `token_use` or `relaxed` section in a shard of phase
+`rebuilt_use`, `existing_use`, `ownership`, `token_use`, `relaxed`, `ownership_pending` or `cmdline_skipped` section in a shard of phase
 `map`, is `Malformed` at the first byte of the section's payload, JSON
 path `sections.<name>`.
 So are `edits`, `surplus`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use`,
-`ownership`, `token_use`, `watched_rows`, `consulted`, `relaxed` and `owned_lists` in a shard whose status is not `ok`,
+`ownership`, `token_use`, `watched_rows`, `consulted`, `relaxed`, `owned_lists`, `ownership_pending`, `pins` and `cmdline_skipped` in a shard whose status is not `ok`,
 `facts` in one whose status is neither `ok` nor `diagnosed`, and
 `binding` in one whose status is `failed` (only). The phase is checked
 before the status. Their own invariants are `edits.md` §4.7,
-`verify.md` §9.1 and §10.4, §8.9, §8.10, §8.11, §8.12, and `migrate.md` §3 and §6.2, checked after those of §8.1 to
+`verify.md` §9.1, §9.3 and §10.4, §8.9, §8.10, §8.11, §8.12, and `migrate.md` §3, §6.2 and §8.2, checked after those of §8.1 to
 §8.3: `surplus` (23), `binding`, `spellings`, `names`, `rule_use`, `rebuilt_use`,
 `existing_use`, `negatives` (§8.6), `found` (§8.8), `edits` (32),
 `ownership` (35, §8.9), `token_use` (36), `watched_rows` (37, §8.10),
 `insertions` (38, `edits.md` §4.7), `facts` (40, `migrate.md` §3),
-`consulted` (41, `migrate.md` §6.2), `relaxed` (45, §8.11), and
-`owned_lists` (43, §8.12), each section's phase and status first. An
-`insertions` section without `edits`, or empty, is `Malformed` at the first
-byte of its payload, JSON path `sections.insertions`.
+`consulted` (41, `migrate.md` §6.2), `relaxed` (45, §8.11),
+`owned_lists` (43, §8.12), `ownership_pending` (44, `verify.md` §9.3), `pins` (46, `migrate.md` §8.2), and `cmdline_skipped` (47, `verify.md` §9.3), each section's phase and status first. An
+`insertions` or `pins` section without `edits`, or empty, is `Malformed` at the first
+byte of its payload, JSON path `sections.insertions` or `sections.pins`.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 43, 44, 45 and 47 (the sections of `formats/shard.rs` above 26; retired 42 is not one), and a version-1 shard, which predates `names`, is
+have 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 43, 44, 45, 46 and 47 (the sections of `formats/shard.rs` above 26; retired 42 is not one), and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
 `names` and `rule_use` (29) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`
@@ -1733,7 +1768,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
 - `kind` is the four-letter kind; `version` the container's version
   (`PLAN`, `RUNR`, `RUNT`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
-  1 to 5; `EDTS`: 3 or 4; `RSLT`: 2, 3, or 4).
+  1 to 6; `EDTS`: 3 or 4; `RSLT`: 2, 3, or 4).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).
 - The shard's optional sections appear in ascending id order after

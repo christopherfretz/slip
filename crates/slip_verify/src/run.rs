@@ -587,6 +587,10 @@ impl CutFiles {
     }
 }
 
+/// Maximum number of root macros listed in the `cmdline_skipped` per-macro
+/// breakdown (`spec/verify.md` §9.4; WP-180 limit (iii) N-g1).
+pub const CMDLINE_BY_MACRO_MAX: usize = 20;
+
 /// The overlay of a run of the overlay form (§9.5 `Report::overlay`).
 #[derive(Clone, Debug)]
 struct OverlayRun {
@@ -808,6 +812,9 @@ pub struct Report {
     /// Total command-line-hidden read-only skipped groups summed across
     /// accepted `ok` shards (`verify.ownership.cmdline_skipped_groups`).
     cmdline_skipped_groups: u64,
+    /// Skipped group counts attributed to each root command-line macro name
+    /// across accepted `ok` shards (WP-180 limit (iii) N-g1).
+    cmdline_skipped_by_macro: BTreeMap<String, u64>,
     /// Informational high-water counters from the cross-observer ownership fold
     /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`),
     /// plus `verify.ownership.cmdline_skipped_groups` when non-zero.
@@ -898,6 +905,7 @@ impl Report {
             ownership_pending: BTreeMap::new(),
             cmdline_skipped: BTreeMap::new(),
             cmdline_skipped_groups: 0,
+            cmdline_skipped_by_macro: BTreeMap::new(),
             ownership_counters: BTreeMap::new(),
             files: declared.files().cloned(),
             read_only_cuts: BTreeMap::new(),
@@ -1217,6 +1225,17 @@ impl Report {
                 first: site.first.clone(),
             })
             .collect()
+    }
+
+    /// Top [`CMDLINE_BY_MACRO_MAX`] (20) root command-line macros by skipped
+    /// group count, sorted descending by group count with ascending macro-name
+    /// tie-break (`spec/verify.md` §9.4; WP-180 limit (iii) N-g1).
+    pub fn cmdline_skipped_by_macro(&self) -> Vec<(String, u64)> {
+        let mut out: Vec<(String, u64)> =
+            self.cmdline_skipped_by_macro.iter().map(|(m, &c)| (m.clone(), c)).collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        out.truncate(CMDLINE_BY_MACRO_MAX);
+        out
     }
 
     /// Attaches informational resource counters from the cross-observer
@@ -2591,10 +2610,11 @@ impl Report {
             members.push(("ownership_pending", Value::Array(pending)));
         }
         if !self.cmdline_skipped.is_empty() {
+            // SF-F2: write every site to JSON; only the text output is capped
+            // at TEXT_MAX (`see the report`).
             let listed = self
                 .cmdline_skipped
                 .iter()
-                .take(TEXT_MAX)
                 .map(|((file, line, col), site)| {
                     obj(vec![
                         ("file", bytes(file)),
@@ -2612,11 +2632,17 @@ impl Report {
                     ])
                 })
                 .collect();
+            let by_macro: Vec<Value> = self
+                .cmdline_skipped_by_macro()
+                .into_iter()
+                .map(|(m, groups)| obj(vec![("macro", Value::Str(m)), ("groups", uv(groups))]))
+                .collect();
             members.push((
                 "cmdline_skipped",
                 obj(vec![
                     ("groups", uv(self.cmdline_skipped_groups)),
                     ("sites", uv(self.cmdline_skipped.len() as u64)),
+                    ("by_macro", Value::Array(by_macro)),
                     ("listed", Value::Array(listed)),
                 ]),
             ));
@@ -3139,6 +3165,10 @@ impl Report {
         use std::collections::btree_map::Entry;
         for x in entries {
             self.cmdline_skipped_groups = self.cmdline_skipped_groups.saturating_add(x.count);
+            for m in &x.macros {
+                let c = self.cmdline_skipped_by_macro.entry(m.clone()).or_insert(0);
+                *c = c.saturating_add(x.count);
+            }
             let key = (x.file.clone(), x.line, x.column);
             match self.cmdline_skipped.entry(key) {
                 Entry::Vacant(e) => {
@@ -3186,6 +3216,21 @@ impl Report {
             self.cmdline_skipped_groups,
             self.cmdline_skipped.len(),
         );
+        let top = self.cmdline_skipped_by_macro();
+        if !top.is_empty() {
+            let total_macros = self.cmdline_skipped_by_macro.len();
+            let parts: Vec<String> = top.iter().map(|(m, c)| format!("{}={c}", text(m))).collect();
+            if total_macros > CMDLINE_BY_MACRO_MAX {
+                let _ = writeln!(
+                    out,
+                    "note: cmdline skipped by macro (top {} of {total_macros}): {}",
+                    top.len(),
+                    parts.join(", "),
+                );
+            } else {
+                let _ = writeln!(out, "note: cmdline skipped by macro: {}", parts.join(", "));
+            }
+        }
         for ((file, line, col), site) in self.cmdline_skipped.iter().take(TEXT_MAX) {
             let at =
                 if *line == 0 { path(file) } else { format!("{}:{}:{}", path(file), line, col) };

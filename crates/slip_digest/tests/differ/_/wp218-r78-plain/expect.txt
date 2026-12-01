@@ -1,0 +1,2 @@
+added lib::operator==(lib::A, lib::A)
+derived-changed <deduction guide for G2><int, lib::A>(int, lib::A)::<operands>

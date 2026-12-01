@@ -521,9 +521,17 @@ struct SkippedOpeners {
 }
 
 impl Walk<'_> {
-    /// Whether either `existing` list is non-empty.
-    pub(crate) fn has_existing(&self) -> bool {
+    /// Whether either entity-level `existing` list (`existing` or
+    /// `existing_local`) is non-empty. `existing_openings` is presence-only
+    /// for namespaces and never makes any non-namespace entity existing.
+    pub(crate) fn has_existing_entities(&self) -> bool {
         !self.existing.is_empty() || !self.existing_local.is_empty()
+    }
+
+    /// Whether any `existing` list (`existing`, `existing_local`, or
+    /// `existing_openings`) is non-empty.
+    pub(crate) fn has_existing(&self) -> bool {
+        self.has_existing_entities() || !self.existing_openings.is_empty()
     }
 
     /// The subject path of declaration `d`'s expansion location (`file(d)` of
@@ -771,6 +779,52 @@ impl Walk<'_> {
         (ans, cause)
     }
 
+    /// Whether namespace `d` has an owned opening in a file listed for its
+    /// probe key `U(n)` in `Declared.existing_openings` (`spec/verify.md` §2.1,
+    /// WP-223). Presence-only: sets `stays` and `holds[0]` for `n` in
+    /// `ns_table`, never sets `listed`, and never makes any entity existing.
+    /// `openings` holds every `Namespace` declaration belonging to entity `n`.
+    pub(crate) fn has_existing_opening_res(
+        &mut self,
+        d: DeclId,
+        openings: &[DeclId],
+    ) -> (bool, Option<Cause>) {
+        if self.existing_openings.is_empty() || self.rules.is_empty() {
+            return (false, None);
+        }
+        let n = self.entity(d);
+        if self.ast.decls.get(n).kind() != DeclKind::Namespace {
+            return (false, None);
+        }
+        if !openings.iter().any(|&decl| self.in_owned_file(decl)) {
+            return (false, None);
+        }
+        let aborts = self.aborts;
+        match self.probe_u(n) {
+            ProbeKey::Key(u) => {
+                let start = self.existing_openings.partition_point(|x| x.key < u);
+                if start == self.existing_openings.len() || self.existing_openings[start].key != u {
+                    return (false, None);
+                }
+                let end = start + self.existing_openings[start..].partition_point(|x| x.key == u);
+                let slice = &self.existing_openings[start..end];
+                for &decl in openings {
+                    if !self.in_owned_file(decl) {
+                        continue;
+                    }
+                    let Some(path) = self.decl_file(decl) else {
+                        continue;
+                    };
+                    if slice.binary_search_by(|x| x.file.as_slice().cmp(path.as_slice())).is_ok() {
+                        return (true, None);
+                    }
+                }
+                (false, None)
+            }
+            ProbeKey::Aborted(c) => self.resolve_probe_abort(n, c, aborts),
+        }
+    }
+
     /// `existing(e)` for an entity `e` every declaration of which was made
     /// by instantiation (an instantiated hidden friend), whose namespace is
     /// not listed: no list names it (WP-172), and it is existing iff the
@@ -808,7 +862,7 @@ impl Walk<'_> {
     /// is in `existing_local` for every declaration `d` of `e`. Returns
     /// `(is_existing, probe_abort_cause)`.
     pub(crate) fn existing_res(&mut self, d: DeclId) -> (bool, Option<Cause>) {
-        if !self.has_existing() || self.rules.is_empty() {
+        if !self.has_existing_entities() || self.rules.is_empty() {
             return (false, None);
         }
         let e = self.entity(d);
@@ -1191,11 +1245,11 @@ impl Walk<'_> {
         [expansion, spelling]
     }
 
-    /// `d`'s entity has C language linkage (`Walk::in_c_linkage`, gated
-    /// by the kind's `c_linkage`, as the key's parent is decided).
+    /// `d`'s entity is keyed under `c_linkage` (`Walk::keyed_c_linkage`,
+    /// as the key's parent is decided).
     fn c_linkage_entity(&self, d: DeclId) -> bool {
         let e = self.entity(d);
-        info(self.ast.decls.get(e).kind()).c_linkage && self.in_c_linkage(e)
+        self.keyed_c_linkage(e)
     }
 
     /// WP-118 R2.2: `d` declares an entity with C language linkage and
@@ -2067,7 +2121,7 @@ impl Walk<'_> {
     /// ([`is_file_buffer`]): not the scratch space, and not a buffer Kiln
     /// made in memory under a name of its own (`<built-in>`,
     /// `<command line>`, `<stdin>`), until Kiln records a buffer's kind
-    /// (`docs/requests/kiln-workarounds.md` rows 41 and 51, KR21).
+    /// (`docs/requests/kiln-workarounds.md` rows 41 and 83, KR21).
     pub(crate) fn buffer_of(&self, loc: Loc) -> Option<FileId> {
         if self.sm.is_written_in_scratch_space(loc) {
             return None;

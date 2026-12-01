@@ -260,6 +260,7 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
                         slip_digest::ReadOnly::NO_FILE,
                         &[],
                         &[],
+                        &[],
                     )
                 })
                 .expect("walk thread")
@@ -903,6 +904,7 @@ fn synthetic_shard_with(
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
     };

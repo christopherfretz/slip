@@ -1,0 +1,3 @@
+# WP-209 S2 (q1g): existing class body resolves moved name after relocation (pre returns 1, post returns 2).
+use 1 via 1 direct 0
+changed acme::C::f()

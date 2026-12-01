@@ -1077,8 +1077,9 @@ pub(crate) fn defining_decl(w: &Walk<'_>, e: DeclId) -> Option<DeclId> {
 
 /// Whether the variable declaration `d` is a definition ([basic.def]/2),
 /// as Kiln's `Sema::is_var_definition` decides it
-/// (`kiln_sema/src/decl.rs:7582`): not a non-inline static data member
-/// declared in its class, not a block-scope `extern`, not an explicit
+/// (`kiln_sema/src/decl.rs:7825`, crate-private; ledger row 56): not a
+/// non-inline static data member declared in its class, not a
+/// block-scope `extern`, not an explicit
 /// specialisation of a static data member without an initialiser
 /// ([temp.expl.spec]/14, `Ast::is_member_spec_declaration`), and either
 /// initialised or not `extern` (a braceless linkage specification makes
@@ -2184,6 +2185,7 @@ mod tests {
                     read_only: crate::ReadOnly::NO_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: crate::Detail::All,
                     names: true,
                     rule_use: false,
@@ -2323,6 +2325,7 @@ mod tests {
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,
@@ -2724,6 +2727,7 @@ CB<lib::X> cb;
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,
@@ -3091,6 +3095,7 @@ CB<lib::X> cb;
                                         read_only: crate::ReadOnly::NO_FILE,
                                         existing: &[],
                                         existing_local: &[],
+                                        existing_openings: &[],
                                         detail: crate::Detail::All,
                                         names: true,
                                         rule_use: false,

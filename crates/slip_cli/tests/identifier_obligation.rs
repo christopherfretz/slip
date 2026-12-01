@@ -197,6 +197,7 @@ fn edit_set(out: &RunOutput, path: &[u8], pre: &str) -> EditSet {
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
     };
     set.validate().unwrap_or_else(|e| panic!("the edit set is invalid: {e}"));
     set
@@ -218,7 +219,7 @@ fn check(post: &str, rules: &RuleTable, obligations: &[Obligation]) -> Vec<Spell
             subject_path: &|f| paths.get(f.index()).cloned().unwrap_or_default(),
             inclusions: Some(p.inclusions()),
         };
-        check_spellings(p.unit(), &input, rules, ReadOnly::NO_FILE, &[], &[], obligations)
+        check_spellings(p.unit(), &input, rules, ReadOnly::NO_FILE, &[], &[], &[], obligations)
     })
     .expect("the post-image parses")
 }
