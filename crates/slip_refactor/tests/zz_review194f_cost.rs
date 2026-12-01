@@ -226,10 +226,20 @@ fn migrate_map_cost_on_lib_support() {
         .unwrap();
         match res {
             Some(Ok(facts)) => {
+                if shard.outcome.errors != 0 {
+                    eprintln!("ZZSKIP|errors={}|{:?}", shard.outcome.errors, shard.outcome);
+                }
                 shard.facts = Some(publish_facts(&facts, &mut *store.lock().unwrap()).unwrap());
                 Some((shard.outcome.errors, shard.to_bytes()))
             }
-            _ => None,
+            Some(Err(e)) => {
+                eprintln!("ZZSKIP|err|{e:?}");
+                None
+            }
+            None => {
+                eprintln!("ZZSKIP|none|errors={}", shard.outcome.errors);
+                None
+            }
         }
     });
     let round0 = t0.elapsed();
