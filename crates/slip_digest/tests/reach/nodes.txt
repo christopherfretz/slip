@@ -994,6 +994,8 @@ read_elsewhere sema_resolved_lookup differ/_/operands-placeholder-constraint (B)
 read_elsewhere sema_resolved_lookup differ/_/operands-placeholder-constraint (B) main.cpp:13:27 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-placeholder-constraint (B) main.cpp:17:29 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-placeholder-constraint (B) main.cpp:22:16 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/operands-placeholder-constraint-generic-lambda-param (A) main.cpp:16:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/operands-placeholder-constraint-generic-lambda-param (B) main.cpp:16:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-placeholder-constraint-in-template-control (A) main.cpp:15:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-placeholder-constraint-in-template-control (B) main.cpp:15:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-redecl (A) main.cpp:11:21 UnresolvedLookupExpr
@@ -1975,6 +1977,8 @@ read_elsewhere sema_resolved_lookup indeterminate/_/k9-sfinae-overload (A) main.
 read_elsewhere sema_resolved_lookup indeterminate/_/k9-sfinae-overload (B) main.cpp:12:20 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/local-class-reflected (A) meta.h:33:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/local-class-reflected (B) meta.h:33:69 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/operands-placeholder-constraint-generic-lambda-deduced (A) main.cpp:16:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/operands-placeholder-constraint-generic-lambda-deduced (B) main.cpp:16:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-placeholder-constraint-lambda-local (A) main.cpp:16:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-placeholder-constraint-lambda-local (B) main.cpp:16:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-placeholder-constraint-local (A) main.cpp:16:9 UnresolvedLookupExpr

@@ -751,40 +751,48 @@ or class template, is in no trigger's range). It is counted under the trigger wh
 of one of its pattern entry's holders holds the pattern entry (fix
 round 5, the coordinator's ruling 2), else as `unjoined`.
 
-Kiln records no specialisation's row for a dependent type or template
-named in a placeholder's type-constraint (`C<typename T::X> auto v`, a
-deduced return type, a variable template, `T::template Z<int>`): such a
-name is `DEPENDENT` in T4's range of its holder and has no row. What it
-binds to in a specialisation is kept only in the declaration's type as
-written (`DeclArena::written_decl_type`, KT1 2.1), which a later package
-reads. Until then every declaration instantiated from such a holder, or
-from one of its contexts up to its class or namespace (the function
-of a local, a lambda's closure type), fails closed: its operand unit is
-indeterminate for `kiln/placeholder-constraint-spec-rows`
-(`tests/indeterminate/_/operands-placeholder-constraint-*`; pitfall
-R27).
+Kiln at `fba458ceb` records no specialisation's row for a dependent type or
+template named in a deduced placeholder's type-constraint (`C<typename T::X>
+auto v`, a deduced return type, a variable template, a generic lambda's
+deduced local or return type, `T::template Z<int>`; **Kiln WP-3920**,
+`docs/requests/kiln-workarounds.md` row 74): such a name is `DEPENDENT` in
+T4's range of its holder and has no row. Until Kiln WP-3920 lands at the
+pin, every declaration instantiated from such a holder, or from one of its
+contexts up to its class or namespace (the function of a local, a lambda's
+closure type), fails closed: its operand unit is indeterminate for
+`kiln/placeholder-constraint-spec-rows`
+(`tests/indeterminate/_/operands-placeholder-constraint-*`; pitfall R27;
+`tests/template_head_spec_rows.rs`).
 
 Kiln WP-3743 (pin `fba458ceb`) records per-specialisation `SpecRef` rows
-for dependent names in template-heads (a non-type parameter's type,
-including inside template-template parameter heads, and its
-placeholder's type-constraint: `template <class T, C<typename T::X> auto V>`,
-`template <class T, decltype(mk(T{})) *P>`) and in deduction-guide and
-constructor `explicit(expr)` specifiers (`explicit(sizeof(typename T::X) > 0)`),
-making `tests/differ/_/operands-template-head-{alias,guide-explicit,nttp-constraint,nttp-type}`,
-`operands-explicit-specialisation`, and pitfall R29 determinate. One
-remaining gap — a 2-level member function template's non-type parameter
-type (`M2<int>::g<n::S, 0>` in
-`tests/indeterminate/_/operands-template-head-member-enable-if`) — still
-produces no `SpecRef` row. Because `TEMPLATE_HEAD` in `operands/ledger.rs`
-is already gated on `!with_rows.contains(&id)`, it stays in place as a
-narrowed fail-closed guard for any holder with an unrowed `DEPENDENT`
-entry within one of its own template-heads (`<` through `>`) or, for a
-deduction guide, before its name: declarations instantiated from such a
-gap holder fail closed for `kiln/template-head-spec-rows` (an alias
-template in its own operand unit; cause test
-`tests/differ/_/operands-template-head-cause`, control
-`tests/differ/_/operands-template-head-not-dependent-control`). A unit
-that is a gap of both kinds takes the placeholder's cause.
+for dependent names in top-level template-heads (a non-type parameter's
+type, its placeholder's type-constraint, a template-template parameter
+head's non-type parameter type, and default template arguments of class,
+alias, and function templates) and in deduction-guide, constructor, and
+conversion-function `explicit(expr)` specifiers
+(`explicit(sizeof(typename T::X) > 0)`), making
+`tests/differ/_/operands-template-head-{alias,guide-explicit,nttp-constraint,nttp-type}`,
+`operands-explicit-specialisation`, and pitfall R29 determinate. For every
+top-level template and every deduction guide, zero rows in `specs_of(entry)`
+means nothing in this translation unit substituted that entry (unused, e.g.
+libstdc++'s `std::aligned_storage_t`), so it contributes nothing (WP-231
+Option B). One Kiln defect remains at `fba458ceb` (**Kiln WP-3919**,
+`docs/requests/kiln-workarounds.md` row 73): a member template enclosed at
+any depth by a templated class (including nested non-template classes,
+class-template partial specialisations, out-of-line member templates, and
+friend templates defined inside a class template) loses `SpecRef` rows for
+rebuilt `DependentName` / `DependentTemplateSpecialization` entries in its
+NTTP types and default template arguments (`PatternNode::Type` anchor-loc
+mismatch between `member.rs:714,754` and `args.rs:1206`). `TEMPLATE_HEAD`
+in `operands/ledger.rs` stays narrowed to holders with an unrowed
+`DEPENDENT` entry in `head_spans` whose enclosing context chain contains a
+templated class (`has_templated_enclosing_class`): instantiated
+specialisations (and instantiated member `TypeAliasTemplate`s) of such a
+member template fail closed for `kiln/template-head-spec-rows`
+(`tests/indeterminate/_/operands-template-head-member-enable-if`,
+`tests/template_head_spec_rows.rs`); unused member templates and all
+top-level templates never enter this guard. A unit that is a gap of both
+kinds takes the placeholder's cause.
 
 **Conservation.** Every entry that takes part is decided by its
 unit's end (or its part's). After the walk, an entry no unit decided

@@ -1,0 +1,2 @@
+# WP-231 (Kiln WP-3920): generic-lambda deduced placeholder return constraint fails closed (`unsupported kiln/placeholder-constraint-spec-rows`).
+indeterminate fl<n::S>()::<operands>

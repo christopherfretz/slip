@@ -136,24 +136,30 @@ pub(crate) const BIT_INT: Cause = Cause::Unsupported("kiln/bit-int-width");
 /// ([`dependent`]).
 pub(crate) const DEPENDENT_BODY: Cause = Cause::Unsupported("operands/dependent-body");
 
-/// A declaration instantiated from a pattern whose placeholder's
+/// A declaration instantiated from a pattern whose deduced placeholder's
 /// type-constraint names a dependent type or template (`C<typename T::X>
-/// auto v`; WP-156 fix round 5, WA-B): Kiln records no
-/// per-specialisation row for that name (`ledger::Ledger::gaps`), so
-/// what it binds to in the specialisation is not known. Kiln keeps it in
-/// the declaration's type as written (`DeclArena::written_decl_type`, KT1
-/// 2.1), which a later package reads.
+/// auto v`, deduced return types, variable templates, generic-lambda
+/// deduced locals/returns; WP-156 fix round 5, WA-B; **Kiln WP-3920**,
+/// `docs/requests/kiln-workarounds.md`): Kiln emits 0 per-specialisation
+/// rows for that name (`ledger::Ledger::gaps`), so what it binds to in the
+/// specialisation is not known. Removed at the pin move carrying Kiln
+/// WP-3920.
 pub(crate) const PLACEHOLDER_CONSTRAINT: Cause =
     Cause::Unsupported("kiln/placeholder-constraint-spec-rows");
 
-/// A declaration instantiated from a pattern with a dependent type or
-/// template in its template-head (a non-type parameter's type, its
-/// placeholder's type-constraint: `template <C<typename T::X> auto V>`,
-/// `template <decltype(mk(T{})) *P>`) or in a deduction guide's
-/// explicit-specifier (`explicit(sizeof(typename T::X) > 0)`; WP-156 fix
-/// round 7, WA-1): Kiln records no per-specialisation row for that name
-/// (`ledger::Ledger::gaps`), so what it binds to in the specialisation is
-/// not known. Kiln's K1 (rows for these entries) closes it.
+/// A declaration instantiated from a member template enclosed by a templated
+/// class (at any depth, including nested non-template classes, partial
+/// specialisations, out-of-line member templates, and friend templates
+/// defined inside a class template) whose template-head holds an unrowed
+/// `DEPENDENT` entry (WP-231 Option B; **Kiln WP-3919**,
+/// `docs/requests/kiln-workarounds.md`): Kiln `member.rs:714,754` rebuilds
+/// member-template NTTP types and default arguments at `n.loc()`, whereas
+/// inner substitution (`args.rs:1206` and default-arg substitution) looks up
+/// `PatternNode::Type` at `use_loc` and drops the row (`written_specs.rs:235`).
+/// Top-level templates (including unused alias templates such as
+/// `std::aligned_storage_t`) and deduction-guide/ctor `explicit(expr)` are
+/// answered by Kiln WP-3743 and never enter this guard. Removed at the pin
+/// move carrying Kiln WP-3919.
 pub(crate) const TEMPLATE_HEAD: Cause = Cause::Unsupported("kiln/template-head-spec-rows");
 
 /// One operand.

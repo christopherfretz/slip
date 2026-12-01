@@ -2933,3 +2933,205 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
         Some(4)
     );
 }
+
+/// WP-231: the WP-220 re-check d (N1) `<type_traits>` repro (`aligned_storage_t`
+/// is unused, so zero rows in `specs_of(entry)` contributes no gap) verifies
+/// cleanly end-to-end through `slip verify`.
+#[test]
+fn wp231_type_traits_repro_verifies() {
+    let f = Fixture::new("wp231-type-traits");
+    f.write(
+        "s/a.cpp",
+        "#include <cstdint>\n\
+         #include <type_traits>\n\
+         namespace legacy { int m() { return 2; } }\n\
+         int u() { return legacy::m(); }\n",
+    );
+    f.write(
+        "post/a.cpp",
+        "#include <cstdint>\n\
+         #include <type_traits>\n\
+         namespace acme { int m() { return 2; } }\n\
+         int u() { return acme::m(); }\n",
+    );
+    let dir = Fixture::text(&f.path("s"));
+    f.write(
+        "cdb.json",
+        &format!(
+            "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+             -std=c++20 -c a.cpp\"}}]\n"
+        ),
+    );
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s"]);
+    f.write("t.txt", "relocate legacy => :: acme\n");
+    let dec = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(dec.code(), Some(0), "{dec:?}");
+
+    let mut args = img.clone();
+    args.extend(["--declared", "d.decl"]);
+    let (out, rep) = f.verify_report(&plan, &args);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{rep:?}");
+    assert_eq!(
+        rep.get("findings").and_then(|x| x.get("total")).and_then(Value::as_u64),
+        Some(0),
+        "{rep:?}"
+    );
+}
+
+/// WP-231: an unused alias template with a dependent default argument verifies
+/// in both an owned header and a read-only header; when used with an owned
+/// type, a good relocation verifies and a wrong image whose default rebinds is
+/// rejected determinately (`derived_changed` on `Al::<operands>`).
+#[test]
+fn wp231_unused_and_used_alias_template_headers() {
+    let hdr = "\
+#pragma once
+template <unsigned long N> struct W {};
+template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
+";
+    // 1. Unused in owned and read-only headers: verified.
+    for (tag, ro) in [("owned", false), ("readonly", true)] {
+        let f = Fixture::new(&format!("wp231-unused-alias-{tag}"));
+        if ro {
+            f.both("dep/al.h", hdr);
+        } else {
+            f.both("al.h", hdr);
+        }
+        let inc = if ro { "dep/al.h" } else { "al.h" };
+        f.write(
+            "s/a.cpp",
+            &format!(
+                "#include \"{inc}\"\n\
+                 namespace legacy {{ int m() {{ return 2; }} }}\n\
+                 int u() {{ return legacy::m(); }}\n"
+            ),
+        );
+        f.write(
+            "post/a.cpp",
+            &format!(
+                "#include \"{inc}\"\n\
+                 namespace acme {{ int m() {{ return 2; }} }}\n\
+                 int u() {{ return acme::m(); }}\n"
+            ),
+        );
+        let dir = Fixture::text(&f.path("s"));
+        f.write(
+            "cdb.json",
+            &format!(
+                "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+                 -std=c++20 -c a.cpp\"}}]\n"
+            ),
+        );
+        let plan = f.parse();
+        let mut s = Vec::new();
+        let img = image(&f, &mut s);
+        let mut extra = img.clone();
+        extra.extend(["--owned", "s"]);
+        if ro {
+            extra.extend(["--readonly", "s/dep"]);
+        }
+        f.write("t.txt", "relocate legacy => :: acme\n");
+        let dec = declare(&f, &plan, "t.txt", &extra);
+        assert_eq!(dec.code(), Some(0), "{tag}: {dec:?}");
+
+        let mut args = img.clone();
+        args.extend(["--declared", "d.decl"]);
+        let (out, rep) = f.verify_report(&plan, &args);
+        assert_eq!(out.code(), Some(0), "{tag}: {out:?}");
+        assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{tag}: {rep:?}");
+    }
+
+    // 2. Used with an owned type moved: good verifies, wrong is rejected.
+    let used_hdr = "\
+#pragma once
+struct Base { struct X { int m; }; };
+template <unsigned long N> struct W {};
+template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
+";
+    // Good image
+    {
+        let f = Fixture::new("wp231-used-alias-good");
+        f.both("al.h", used_hdr);
+        f.write(
+            "s/a.cpp",
+            "#include \"al.h\"\n\
+             namespace legacy { struct S : Base { struct X { int m; }; }; }\n\
+             Al<legacy::S> a;\n",
+        );
+        f.write(
+            "post/a.cpp",
+            "#include \"al.h\"\n\
+             namespace acme { struct S : Base { struct X { int m; }; }; }\n\
+             Al<acme::S> a;\n",
+        );
+        let dir = Fixture::text(&f.path("s"));
+        f.write(
+            "cdb.json",
+            &format!(
+                "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+                 -std=c++20 -c a.cpp\"}}]\n"
+            ),
+        );
+        let plan = f.parse();
+        let mut s = Vec::new();
+        let img = image(&f, &mut s);
+        let mut extra = img.clone();
+        extra.extend(["--owned", "s"]);
+        f.write("t.txt", "relocate legacy => :: acme\n");
+        let dec = declare(&f, &plan, "t.txt", &extra);
+        assert_eq!(dec.code(), Some(0), "{dec:?}");
+        let mut args = img.clone();
+        args.extend(["--declared", "d.decl"]);
+        let (out, rep) = f.verify_report(&plan, &args);
+        assert_eq!(out.code(), Some(0), "{out:?}");
+        assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{rep:?}");
+    }
+    // Wrong image: `legacy::S::X` renamed to `h`, so `Al<legacy::S>` silently binds `Base::X`.
+    {
+        let f = Fixture::new("wp231-used-alias-wrong");
+        f.both("al.h", used_hdr);
+        f.write(
+            "s/a.cpp",
+            "#include \"al.h\"\n\
+             namespace legacy { struct S : Base { struct X { int m; }; }; }\n\
+             Al<legacy::S> a;\n",
+        );
+        f.write(
+            "post/a.cpp",
+            "#include \"al.h\"\n\
+             namespace legacy { struct S : Base { struct h { int m; }; }; }\n\
+             Al<legacy::S> a;\n",
+        );
+        let dir = Fixture::text(&f.path("s"));
+        f.write(
+            "cdb.json",
+            &format!(
+                "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+                 -std=c++20 -c a.cpp\"}}]\n"
+            ),
+        );
+        let plan = f.parse();
+        let mut s = Vec::new();
+        let img = image(&f, &mut s);
+        let mut extra = img.clone();
+        extra.extend(["--owned", "s"]);
+        f.write("t.txt", "relocate legacy::S::X => legacy::S :: h\n");
+        let dec = declare(&f, &plan, "t.txt", &extra);
+        assert_eq!(dec.code(), Some(0), "{dec:?}");
+        let mut args = img.clone();
+        args.extend(["--declared", "d.decl"]);
+        let (out, rep) = f.verify_report(&plan, &args);
+        assert_eq!(out.code(), Some(1), "wrong alias image must fail: {out:?}");
+        assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("not_verified"), "{rep:?}");
+        assert!(
+            out.stdout.contains("finding derived_changed") && out.stdout.contains("Al::<operands>"),
+            "expected derived_changed on Al::<operands>, got: {}",
+            out.stdout
+        );
+    }
+}

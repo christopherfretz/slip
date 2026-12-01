@@ -250,10 +250,11 @@ pub(crate) struct Ledger {
     /// entry's holder (WP-156 fix round 5, the coordinator's ruling 2).
     pub ranges: FastMap<DeclId, Range>,
     /// The units of the declarations instantiated from a gap holder of
-    /// [`holder_ranges`] (a pattern whose placeholder's type-constraint,
-    /// template-head or explicit-specifier names a dependent type or
-    /// template that has no per-specialisation row): each fails closed,
-    /// for the cause given.
+    /// [`holder_ranges`] (Kiln WP-3920: a pattern whose deduced placeholder's
+    /// type-constraint names a dependent type or template with no
+    /// per-specialisation row; Kiln WP-3919: a member template enclosed by a
+    /// templated class whose template-head holds an unrowed `DEPENDENT`
+    /// entry): each fails closed for the cause given.
     pub gaps: FastMap<DeclId, Cause>,
 }
 
@@ -545,16 +546,6 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
             }
         }
     }
-    // An alias template has no instances (its uses are substituted): its
-    // own unit, where the rows of its uses are written, fails closed.
-    for &h in &head_gap {
-        let alias = |d: DeclId| ast.decls.get(d).kind() == DeclKind::TypeAliasTemplate;
-        if (alias(h) || ast.described_template(h).is_some_and(alias))
-            && let Some(u) = unit_of(w, h)
-        {
-            gaps.entry(u).or_insert(super::TEMPLATE_HEAD);
-        }
-    }
     Ledger { rows, order_end, by_unit, ranges, gaps }
 }
 
@@ -812,25 +803,23 @@ fn friend_head_spans(sm: &SourceManager, ast: &Ast, r: DeclId) -> Vec<HeadSpan> 
 /// L4's ranges T2, T4 and T5 ([`super::Triggers`]) per holder, over every
 /// entry of the main table, with the per-holder index (its first entry,
 /// its last `Concept` entry, its first `Redecl` entry) built in one pass;
-/// and the gap holders: a holder whose type a placeholder deduced with,
-/// in its T4 range, an entry that is `DEPENDENT` and has no
-/// per-specialisation row. Kiln records none for a dependent type or
-/// template named in a placeholder's type-constraint (`C<typename T::X>
-/// auto v`, a deduced return type, a variable template, `T::template
-/// Z<int>`; WP-156 fix round 5, WA-B): what it binds to in a
-/// specialisation is kept only in the declaration's type as written
-/// (`DeclArena::written_decl_type`, KT1 2.1), which a later package
-/// reads. Until then the declarations instantiated from a gap holder
-/// fail closed ([`super::PLACEHOLDER_CONSTRAINT`]).
+/// and the two narrowed Kiln gap-holder sets:
 ///
-/// And the head-gap holders, deduced or not (WP-156 fix round 7, the
-/// coordinator's ruling on WA-1): a holder with an entry that is
-/// `DEPENDENT` and has no per-specialisation row in its own
-/// template-head (a non-type parameter's type, its placeholder's
-/// type-constraint: [`head_spans`]) or, for a deduction guide, in its
-/// explicit-specifier (before its name). Kiln records no row for those
-/// either; the declarations instantiated from such a holder fail closed
-/// ([`super::TEMPLATE_HEAD`]).
+/// - **Deduced placeholder constraints (Kiln WP-3920):** a holder whose type
+///   a placeholder deduced with, in its T4 range, an entry that is
+///   `DEPENDENT` and has no per-specialisation row (`C<typename T::X> auto v`,
+///   a deduced return type, a variable template, `T::template Z<int>`;
+///   WP-156 fix round 5, WA-B). Declarations instantiated from such a holder
+///   fail closed ([`super::PLACEHOLDER_CONSTRAINT`]).
+/// - **Member-template heads enclosed by a templated class (Kiln WP-3919):**
+///   a holder with an unrowed `DEPENDENT` entry in its own template-head
+///   ([`head_spans`]) that is enclosed at any depth by a templated class
+///   ([`has_templated_enclosing_class`]). Top-level templates (including
+///   unused alias templates such as `std::aligned_storage_t`) and
+///   deduction-guide/constructor `explicit(expr)` are answered by Kiln
+///   WP-3743: zero rows in `specs_of(entry)` there means unused and
+///   contributes nothing. Declarations instantiated from a member-template
+///   gap holder fail closed ([`super::TEMPLATE_HEAD`]).
 fn holder_ranges(
     ast: &Ast,
     with_rows: &[u64],
@@ -843,7 +832,7 @@ fn holder_ranges(
     let mut concepts: FastMap<DeclId, u32> = FastMap::default();
     let mut redecls: FastMap<DeclId, WrittenRefId> = FastMap::default();
     // A deduced holder's `DEPENDENT` entries with no per-specialisation
-    // row.
+    // row (Kiln WP-3920).
     let mut bare: FastMap<DeclId, Vec<u32>> = FastMap::default();
     let mut spans: FastMap<DeclId, Vec<(Loc, Loc)>> = FastMap::default();
     let mut head_gap: FastSet<DeclId> = FastSet::default();
@@ -865,16 +854,13 @@ fn holder_ranges(
             if unrowed && deduced_holder(ast, h) {
                 bare.entry(h).or_default().push(idx32);
             }
-            if unrowed && !head_gap.contains(&h) {
+            if unrowed && !head_gap.contains(&h) && has_templated_enclosing_class(ast, h) {
                 let lo = r.range.lo;
-                let guide = ast.decls.get(h).kind() == DeclKind::CXXDeductionGuide
-                    && lo < ast.decls.get(h).loc();
-                if guide
-                    || spans
-                        .entry(h)
-                        .or_insert_with(|| head_spans(ast, h))
-                        .iter()
-                        .any(|&(a, b)| a <= lo && lo <= b)
+                if spans
+                    .entry(h)
+                    .or_insert_with(|| head_spans(ast, h))
+                    .iter()
+                    .any(|&(a, b)| a <= lo && lo <= b)
                 {
                     head_gap.insert(h);
                 }
@@ -933,6 +919,46 @@ fn holder_ranges(
     (ranges, gap, head_gap)
 }
 
+/// Whether declaration `h` is enclosed (at any depth, walking both semantic
+/// `ctx` and lexical `lexical_ctx` — covering nested non-template classes,
+/// class-template partial specialisations, out-of-line member templates, and
+/// friend templates defined inside a class template) by a templated class
+/// (Kiln WP-3919: `member.rs:714,754` rebuilds member-template NTTP types
+/// and default arguments at `n.loc()`, whereas inner substitution looks up
+/// `PatternNode::Type` at `use_loc` and drops the row).
+fn has_templated_enclosing_class(ast: &Ast, h: DeclId) -> bool {
+    let is_templated_class = |c: DeclId| {
+        (ast.decls.record(c).is_some()
+            && (ast.described_template(c).is_some() || ast.partial_spec_info(c).is_some()))
+            || ast.decls.get(c).kind() == DeclKind::ClassTemplate
+    };
+    let mut stack = Vec::new();
+    let mut seen: FastSet<DeclId> = FastSet::default();
+    let push_parents = |d: DeclId, stack: &mut Vec<DeclId>, seen: &mut FastSet<DeclId>| {
+        for p in [ast.decls.get(d).ctx(), ast.decls.lexical_ctx(d)].into_iter().flatten() {
+            if seen.insert(p) {
+                stack.push(p);
+            }
+        }
+    };
+    push_parents(h, &mut stack, &mut seen);
+    if let Some(t) = ast.described_template(h) {
+        push_parents(t, &mut stack, &mut seen);
+    }
+    let mut steps = 0u32;
+    while let Some(c) = stack.pop() {
+        if steps >= crate::operands::MAX_DEPTH {
+            break;
+        }
+        steps += 1;
+        if is_templated_class(c) {
+            return true;
+        }
+        push_parents(c, &mut stack, &mut seen);
+    }
+    false
+}
+
 /// The spans, `<` through `>`, of the template-heads of declaration `h`:
 /// the head of the template it is the pattern of, of the template it is,
 /// or of the partial specialisation it is.
@@ -975,6 +1001,17 @@ fn expand_gap(ast: &Ast, gap: &FastSet<DeclId>) -> FastSet<DeclId> {
     let mut of: FastSet<DeclId> = FastSet::default();
     for &h in gap {
         of.insert(h);
+        // An instantiated member `TypeAliasTemplate` inside a class template
+        // specialisation has no `specs_of` of its own and links
+        // `instantiated_from` to the outer pattern's `TypeAliasTemplate` decl
+        // rather than to its underlying `TypeAlias` decl `h`. (Member
+        // function/class/variable templates have their own specialisations,
+        // which the `instantiated_from` walk on `h` already reaches.)
+        if let Some(t) = ast.described_template(h)
+            && ast.decls.get(t).kind() == DeclKind::TypeAliasTemplate
+        {
+            of.insert(t);
+        }
         let mut x = ast.decls.get(h).ctx();
         for _ in 0..crate::operands::MAX_DEPTH {
             let Some(c) = x else { break };

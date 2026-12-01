@@ -1,0 +1,2 @@
+# Generic lambda `C<typename T::X> auto p` parameter emits 1 SpecRef row at fba458ceb.
+derived-changed fl<n::S>()::<operands>
