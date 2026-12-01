@@ -48,16 +48,20 @@ pub struct Image<'a> {
     pub declared: &'a str,
     /// The stayers, by key: each becomes a line `kept @<key>` (WP-220 fix
     /// round 2: `slip declare` binds it to the pre-image unit of that key,
-    /// and no C++ name is read), appended to `declared`.
+    /// and no C++ name is read), appended to `declared`. A key that follows
+    /// an owner (a specialisation, a hidden friend, a member) is written as
+    /// its owner's key, C language linkage not at all (fix round 3, the
+    /// owner ruling; [`kept_lines`]).
     pub kept_keys: &'a [Digest],
     /// The targets of the policy's `stay` lines, as the user wrote them
     /// (WP-220 SF4: the `kept` lines must not come from the planner's own
     /// stay set alone). Each becomes a line `kept @<key>` per unit of the
     /// PRE-image whose display name, or display name before its parameter
-    /// list, is the target ([`kept_names`], ledgered as fix-up until Kiln's
-    /// designated-members query, `docs/requests/kiln-workarounds.md`). A
-    /// unit whose key a line already names is not named twice. A target no
-    /// pre-image unit is named by, or whose line `slip declare` cannot bind,
+    /// list, is the target ([`kept_lines`], ledgered as fix-up until Kiln's
+    /// designated-members query, `docs/requests/kiln-workarounds.md` row
+    /// 48). A unit whose key a line already names is not named twice. A
+    /// target no pre-image unit is named by, one that leaves a unit of its
+    /// simple name unbound (`partial`), or whose line `slip declare` cannot bind,
     /// is an `unbound` line of the signature, which only a pin naming it
     /// takes; the image is still verified with the other lines. Never
     /// dropped.
@@ -85,7 +89,8 @@ pub enum Outcome {
 ///
 /// ```text
 /// declare <error kind> <line as written>        slip declare refused a line; only `unbound` lines follow
-/// unbound <no_unit|ambiguous|uncheckable> <target>   a policy stay target (or `@<key16>`) with no kept line
+/// unbound <reason> <target>                    a policy stay target (or `@<key16>`) not kept: `no_unit`,
+///                                               `ambiguous`, `uncheckable`, `partial`, `unfit_stay_owner_moves`
 /// verdict <not_verified|incomplete>
 /// observers <state>=<n> …                       every state not 0, and indeterminate_only
 /// finding <kind> <observers> <name>             every group, indeterminate ones included
@@ -364,74 +369,237 @@ pub fn verify_image(work: &Path, img: &Image<'_>) -> Outcome {
     }
 }
 
-/// One unit of the pre-image as `slip units` prints it: `(key prefix,
-/// flags, name)` (`spec/exec.md` §8.9).
-type UnitLine = (String, String, String);
+/// One unit of the pre-image as `slip units --key-fields` prints it
+/// (`spec/exec.md` §8.9): the fields of the unit's `Key` are Kiln's parent
+/// and name records as the walk keys the unit, not a reading of the display
+/// name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unit {
+    /// The `KeyId`, 16 hexadecimal digits.
+    pub key: String,
+    /// `KeyKind`'s name (`namespace`, `class`, `function`, …).
+    pub kind: String,
+    /// `-`, `i`, `f` or `if`.
+    pub flags: String,
+    /// `root`, `c_linkage`, `builtin`, the parent's `KeyId` (16 digits), or
+    /// `-` for a fallback key.
+    pub parent: String,
+    /// The `Key`'s name (`spec/exec.md` §8.9), `-` for a fallback key.
+    pub simple: String,
+    /// The display name (`spec/verify.md` §6.1).
+    pub name: String,
+}
 
-fn units(bin: &Path, work: &Path, plan: &str, image: [&str; 4]) -> Result<Vec<UnitLine>, String> {
-    let mut args = vec!["units", "--plan", plan, "--store", "store"];
+impl Unit {
+    /// Reads a `--key-fields` line: `<key> <kind> <class> <flags> <parent>
+    /// <simple name> <name>`.
+    pub fn parse(line: &str) -> Option<Unit> {
+        let mut w = line.splitn(7, ' ');
+        let key = w.next()?.to_owned();
+        let kind = w.next()?.to_owned();
+        let _class = w.next()?;
+        let flags = w.next()?.to_owned();
+        let parent = w.next()?.to_owned();
+        let simple = w.next()?.to_owned();
+        let name = w.next()?.to_owned();
+        Some(Unit { key, kind, flags, parent, simple, name })
+    }
+}
+
+fn units(bin: &Path, work: &Path, plan: &str, image: [&str; 4]) -> Result<Vec<Unit>, String> {
+    let mut args = vec!["units", "--key-fields", "--plan", plan, "--store", "store"];
     args.extend(image);
     let out = run(bin, work, &args)?;
     if out.status.code() != Some(0) {
         return Err(format!("slip units: {}", out.stderr.trim()));
     }
-    // `<key, 16 hex> <kind> <class> <flags> <name>` (`spec/exec.md` §8.9).
-    Ok(out
-        .stdout
+    out.stdout
         .lines()
-        .filter_map(|l| {
-            let mut w = l.splitn(5, ' ');
-            let key = w.next()?.to_owned();
-            let _kind = w.next()?;
-            let _class = w.next()?;
-            let flags = w.next()?.to_owned();
-            let name = w.next()?.to_owned();
-            Some((key, flags, name))
-        })
-        .collect())
+        .map(|l| Unit::parse(l).ok_or_else(|| format!("slip units: a line `{l}`")))
+        .collect()
 }
 
 /// A line the harness adds to the declared text, and what it stands for:
 /// `@<key16>` for a stayer key, the target for a policy `stay` line.
-type KeptLine = (String, String);
+pub type KeptLine = (String, String);
 
-/// The `kept @<key>` lines (WP-220 fix round 2, design-220r §5): one per
-/// stayer key, then one per pre-image unit a policy `stay` target names
-/// (its display name, or its display name before the parameter list, is
-/// the target), each key once; and an `unbound no_unit <target>` line per
-/// target no pre-image unit is named by. Matching a display name against a
-/// policy's C++ name is fix-up (`docs/requests/kiln-workarounds.md`): it
-/// goes when Kiln answers the designated-members query (KQ), and it reads
-/// pre-image units only, never the post-image's.
-fn kept_names(img: &Image<'_>, pre_units: &[UnitLine]) -> (Vec<KeptLine>, Vec<String>) {
-    let mut lines: Vec<KeptLine> = Vec::new();
-    let mut keys: Vec<String> = Vec::new();
-    let named =
-        |keys: &[String], k: &str| keys.iter().any(|x| x.starts_with(k) || k.starts_with(x));
-    for k in img.kept_keys {
-        let hex = k.to_string();
-        if !named(&keys, &hex) {
-            lines.push((format!("kept @{hex}"), format!("@{}", &hex[..16])));
-            keys.push(hex);
-        }
-    }
-    let mut unbound = Vec::new();
-    for t in img.stays {
-        let t = t.strip_prefix("::").unwrap_or(t).trim();
-        let found: Vec<&UnitLine> = pre_units
-            .iter()
-            .filter(|u| u.2 == t || (!t.contains('(') && u.2.split('(').next() == Some(t)))
-            .collect();
-        if found.is_empty() {
-            let line = format!("unbound no_unit {t}");
-            if !unbound.contains(&line) {
-                unbound.push(line);
+/// Where a key the harness would keep stands (WP-220 fix round 3, the
+/// owner ruling, `spec/verify.md` §2.3): from the `Key`'s parent chain in
+/// `units`, never from a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Owner {
+    /// The key's parent is a namespace or the root: it is kept itself.
+    Fit,
+    /// C language linkage somewhere on the chain: its key holds no
+    /// namespace, nothing is written for it.
+    CLinkage,
+    /// Its parent is a class, function or template: the nearest owner on
+    /// the chain whose parent is a namespace or the root (16 digits).
+    Owned(String),
+    /// A link of the chain is not a unit of `units` (or is `builtin`, or a
+    /// fallback key): fail closed.
+    Unknown,
+}
+
+/// The [`Owner`] of the unit of key prefix `key` (16 digits).
+fn owner_of(key: &str, units: &[Unit]) -> Owner {
+    let find = |k: &str| units.iter().find(|u| u.key == k);
+    let Some(mut at) = find(key) else { return Owner::Unknown };
+    let mut owned = false;
+    // A chain is at most as long as there are units.
+    for _ in 0..=units.len() {
+        match at.parent.as_str() {
+            "root" => break,
+            "c_linkage" => return Owner::CLinkage,
+            "-" | "builtin" => return Owner::Unknown,
+            p => {
+                let Some(parent) = find(p) else { return Owner::Unknown };
+                if parent.kind == "namespace" {
+                    break;
+                }
+                owned = true;
+                at = parent;
             }
         }
+    }
+    if owned { Owner::Owned(at.key.clone()) } else { Owner::Fit }
+}
+
+/// Whether the policy `stay` target `t`, which binds the units `found` by display name
+/// (ledger row 48), binds them only in part (WP-220 fix round 3, re-check c MF1, the
+/// coordinator's ruling): a target with no parameter list is `partial` unless every unit
+/// of `units` whose simple name (the `Key`'s name, `slip units --key-fields`) is one a
+/// unit of `found` has, **whatever its parent**, is bound by some policy target
+/// (`bound`). Coarse on purpose: it reads no lookup (an inline namespace's members, a
+/// block-scope `extern` and an unrelated namespace's entity of the name all count), so
+/// it over-rejects and never accepts a set bound in part. KQ2 (Kiln WP-3872) or design
+/// 224r replaces it; it is one function so that it can be swapped whole.
+fn partial(t: &str, found: &[&Unit], bound: &[(&str, Vec<&Unit>)], units: &[Unit]) -> bool {
+    if t.contains('(') {
+        return false;
+    }
+    let names: Vec<&str> =
+        found.iter().filter(|u| u.simple != "-").map(|u| u.simple.as_str()).collect();
+    units
+        .iter()
+        .filter(|u| names.contains(&u.simple.as_str()))
+        .any(|u| !bound.iter().any(|(_, us)| us.iter().any(|b| b.key == u.key)))
+}
+
+/// The `kept @<key>` lines and the `unbound` lines of the signature (WP-220
+/// fix rounds 2 and 3, design 220r §5; `spec/verify.md` §2.3):
+///
+/// - Per stayer key of the plan: `kept @<key>` when its parent is a
+///   namespace or the root. A key that follows an owner (a specialisation,
+///   a hidden friend, a member) is written as its owner's key when the
+///   owner stays (a stayer key or a unit a `stay` target binds), else
+///   `unbound unfit_stay_owner_moves @<key16>`. C language linkage: nothing
+///   (its key holds no namespace; `nm` shows one symbol wherever it is
+///   declared). An owner not among `units`: `unbound uncheckable @<key16>`.
+/// - Per policy `stay` target: the pre-image units whose display name, or
+///   display name before the parameter list, is the target (fix-up, ledger
+///   row 48, until Kiln's designated-members query KQ2), mapped to owners
+///   as above, except that a C-linkage unit is written as it is (`slip
+///   declare` refuses it: `unbound uncheckable <target>`). No unit:
+///   `unbound no_unit <target>`. A target with no parameter list that leaves
+///   unbound a unit of a simple name it binds, in any scope, is `unbound
+///   partial <target>` ([`partial`]; MF1 of re-check c: fail closed by the
+///   `Key`'s fields, not by more name matching).
+///
+/// Each key is written once. Pure over `units` (`slip units --key-fields`).
+#[allow(clippy::too_many_lines, reason = "the two writers of one declared text, in order")]
+pub fn kept_lines(
+    kept_keys: &[Digest],
+    stays: &[&str],
+    units: &[Unit],
+) -> (Vec<KeptLine>, Vec<String>) {
+    let mut lines: Vec<KeptLine> = Vec::new();
+    let mut unbound: Vec<String> = Vec::new();
+    let named = |lines: &[KeptLine], k: &str| {
+        lines.iter().any(|(l, _)| {
+            l.strip_prefix("kept @").is_some_and(|x| x.starts_with(k) || k.starts_with(x))
+        })
+    };
+    let push = |v: &mut Vec<String>, l: String| {
+        if !v.contains(&l) {
+            v.push(l);
+        }
+    };
+    // The policy's targets, bound by name (row 48): `(target, units)`.
+    let bound: Vec<(&str, Vec<&Unit>)> = stays
+        .iter()
+        .map(|t| {
+            let t = t.strip_prefix("::").unwrap_or(t).trim();
+            let found = units
+                .iter()
+                .filter(|u| {
+                    u.name == t || (!t.contains('(') && u.name.split('(').next() == Some(t))
+                })
+                .collect();
+            (t, found)
+        })
+        .collect();
+    // The stayers: the plan's keys and the units the policy binds.
+    let stays_key = |k: &str| {
+        kept_keys.iter().any(|d| d.to_string().starts_with(k))
+            || bound.iter().any(|(_, us)| us.iter().any(|u| u.key == k))
+    };
+    // The key a stayer's line names: its own, or its owner's.
+    let full = |k: &str| -> String {
+        kept_keys
+            .iter()
+            .map(ToString::to_string)
+            .find(|d| d.starts_with(k))
+            .unwrap_or_else(|| k.to_owned())
+    };
+    for d in kept_keys {
+        let hex = d.to_string();
+        let k16 = &hex[..16];
+        match owner_of(k16, units) {
+            // A key no unit of the pre-image has: `slip declare` says why.
+            Owner::Fit | Owner::Unknown if !units.iter().any(|u| u.key == k16) => {
+                if !named(&lines, &hex) {
+                    lines.push((format!("kept @{hex}"), format!("@{k16}")));
+                }
+            }
+            Owner::Fit => {
+                if !named(&lines, &hex) {
+                    lines.push((format!("kept @{hex}"), format!("@{k16}")));
+                }
+            }
+            Owner::CLinkage => {}
+            Owner::Owned(o) if stays_key(&o) => {
+                if !named(&lines, &o) {
+                    lines.push((format!("kept @{}", full(&o)), format!("@{o}")));
+                }
+            }
+            Owner::Owned(_) => push(&mut unbound, format!("unbound unfit_stay_owner_moves @{k16}")),
+            Owner::Unknown => push(&mut unbound, format!("unbound uncheckable @{k16}")),
+        }
+    }
+    for (t, found) in &bound {
+        if found.is_empty() {
+            push(&mut unbound, format!("unbound no_unit {t}"));
+            continue;
+        }
+        if partial(t, found, &bound, units) {
+            push(&mut unbound, format!("unbound partial {t}"));
+        }
         for u in found {
-            if !named(&keys, &u.0) {
-                lines.push((format!("kept @{}", u.0), t.to_owned()));
-                keys.push(u.0.clone());
+            match owner_of(&u.key, units) {
+                Owner::Owned(o) if stays_key(&o) => {
+                    if !named(&lines, &o) {
+                        lines.push((format!("kept @{}", full(&o)), (*t).to_owned()));
+                    }
+                }
+                Owner::Owned(_) => {
+                    push(&mut unbound, format!("unbound unfit_stay_owner_moves {t}"))
+                }
+                Owner::Fit | Owner::CLinkage | Owner::Unknown => {
+                    if !named(&lines, &u.key) {
+                        lines.push((format!("kept @{}", u.key), (*t).to_owned()));
+                    }
+                }
             }
         }
     }
@@ -522,7 +690,7 @@ fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, Strin
     let mut unbound = Vec::new();
     if !img.kept_keys.is_empty() || !img.stays.is_empty() {
         let pre_units = units(bin, work, &plan, image)?;
-        let (kept, not_named) = kept_names(img, &pre_units);
+        let (kept, not_named) = kept_lines(img.kept_keys, img.stays, &pre_units);
         lines.extend(kept.into_iter().map(|(l, t)| (l, Some(t))));
         unbound = not_named;
     }

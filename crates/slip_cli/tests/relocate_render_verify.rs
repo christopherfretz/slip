@@ -474,3 +474,247 @@ fn policy_stay_is_kept_when_the_plan_drops_it() {
     assert!(r.lines.contains(&"unbound no_unit acme::s".to_owned()), "{}", r.text);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ----- WP-220 fix round 3 -----------------------------------------------------------------
+
+/// Verifies `pre` → `post` (one file `a.cpp`) under `legacy => acme` with the policy
+/// `stay` targets `stays`; the outcome and the declared text the harness wrote.
+fn stay_image(name: &str, pre: &str, post: &str, stays: &[&str]) -> (Outcome, String) {
+    let root = tree(name, pre, post);
+    let (p, q, work) = (root.join("pre"), root.join("post"), root.join("work"));
+    let o = verify_cli::verify_image(&work, &image(&p, &q, stays));
+    let declared = std::fs::read_to_string(work.join("declared.txt")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&root);
+    (o, declared)
+}
+
+/// Re-check c MF1 (`zz_review220c_stay_target_partly_bound`): `stay legacy::f` binds
+/// `legacy::f(int)` by its display name and not the template `legacy::f(T *)`
+/// (`template <class> int legacy::f(type-parameter-0-0)`). The image moves the template
+/// to `acme`; clang 19: a dependency's `legacy::f(&i)` no longer compiles ("cannot
+/// initialize a parameter of type 'int' with an rvalue of type 'int *'"). A target with
+/// no parameter list that binds some but not all of the units of its simple name, in any
+/// scope (`slip units --key-fields`, the `Key`'s records; coarse on purpose, the
+/// coordinator's ruling), is `unbound partial`.
+#[test]
+fn policy_stay_target_bound_in_part_is_unbound() {
+    let pre = "namespace legacy { int f(int) { return 0; } template <class T> int f(T *) { return 1; }\n\
+               int m() { return 2; } }\n\
+               int u() { int i = 0; return legacy::f(1) + legacy::f(&i) + legacy::m(); }\n";
+    let post = "namespace legacy { int f(int) { return 0; } }\n\
+                namespace acme { template <class T> int f(T *) { return 1; } int m() { return 2; } }\n\
+                int u() { int i = 0; return legacy::f(1) + acme::f(&i) + acme::m(); }\n";
+    let (o, declared) = stay_image("mf1-partial", pre, post, &["legacy::f"]);
+    let r = rejected(o);
+    assert_eq!(
+        r.lines,
+        ["observers verified=1", "unbound partial legacy::f"],
+        "{}\n{declared}",
+        r.text
+    );
+    // The image that keeps the whole set is still not accepted: the template is in no
+    // `kept` line (no display name binds it until KQ2, Kiln WP-3872), so it is `left`
+    // and the target `partial`. Fail closed, never accepted by a part.
+    let whole = "namespace legacy { int f(int) { return 0; } template <class T> int f(T *) { return 1; } }\n\
+                 namespace acme { int m() { return 2; } }\n\
+                 int u() { int i = 0; return legacy::f(1) + legacy::f(&i) + acme::m(); }\n";
+    let (o, declared) = stay_image("mf1-partial-whole", pre, whole, &["legacy::f"]);
+    let r = rejected(o);
+    assert!(r.lines.contains(&"unbound partial legacy::f".to_owned()), "{}\n{declared}", r.text);
+    // A target with a parameter list binds what it names, and is not `partial`.
+    let (o, declared) = stay_image("mf1-partial-exact", pre, whole, &["legacy::f(int)"]);
+    let r = rejected(o);
+    assert!(!r.lines.iter().any(|l| l.starts_with("unbound")), "{}\n{declared}", r.text);
+}
+
+/// Fix round 3, variants of MF1's class ("a declared line verify does not observe",
+/// through a `stay` target bound by display name), each checked with clang 19.
+#[test]
+fn policy_stay_partial_variants() {
+    // A class and a function template of the class's name (`struct T`, `int T(int)`,
+    // `template <class X> int T(X *)`): the class and `T(int)` bind by name, the
+    // template does not; it moves. One parent, one name: `partial`.
+    let pre = "namespace legacy { struct T { int v; }; int T(int) { return 0; }\n\
+               template <class X> int T(X *) { return 1; } int m() { return 2; } }\n\
+               int u() { int i = 0; struct legacy::T t{3}; return legacy::T(1) + legacy::T(&i) + t.v + legacy::m(); }\n";
+    let post = "namespace legacy { struct T { int v; }; int T(int) { return 0; } }\n\
+                namespace acme { template <class X> int T(X *) { return 1; } int m() { return 2; } }\n\
+                int u() { int i = 0; struct legacy::T t{3}; return legacy::T(1) + acme::T(&i) + t.v + acme::m(); }\n";
+    let (o, declared) = stay_image("fr3-class-fn", pre, post, &["legacy::T"]);
+    let r = rejected(o);
+    assert_eq!(
+        r.lines,
+        ["observers verified=1", "unbound partial legacy::T"],
+        "{}\n{declared}",
+        r.text
+    );
+    // The class and the function alone, both staying: every unit of the name is bound.
+    let pre = "namespace legacy { struct T { int v; }; int T(int) { return 0; } int m() { return 2; } }\n\
+               int u() { struct legacy::T t{3}; return legacy::T(1) + t.v + legacy::m(); }\n";
+    let post = "namespace legacy { struct T { int v; }; int T(int) { return 0; } }\n\
+                namespace acme { int m() { return 2; } }\n\
+                int u() { struct legacy::T t{3}; return legacy::T(1) + t.v + acme::m(); }\n";
+    let (o, declared) = stay_image("fr3-class-fn-right", pre, post, &["legacy::T"]);
+    assert_eq!(o, Outcome::Verified, "{declared}");
+    // An operator's overload set with a template: the template moves; `partial`.
+    let pre = "namespace legacy { struct A {}; int operator+(A, int) { return 0; }\n\
+               template <class X> int operator+(A, X *) { return 1; } int m() { return 2; } }\n\
+               int u() { int i = 0; legacy::A a; return (a + 1) + (a + &i) + legacy::m(); }\n";
+    let post = "namespace legacy { struct A {}; int operator+(A, int) { return 0; } }\n\
+                namespace acme { template <class X> int operator+(legacy::A, X *) { return 1; } int m() { return 2; } }\n\
+                int u() { int i = 0; legacy::A a; return (a + 1) + acme::operator+(a, &i) + acme::m(); }\n";
+    let (o, declared) = stay_image("fr3-operator", pre, post, &["legacy::operator+", "legacy::A"]);
+    let r = rejected(o);
+    assert!(
+        r.lines.contains(&"unbound partial legacy::operator+".to_owned()),
+        "{}\n{declared}",
+        r.text
+    );
+    // Two plain overloads of an operator, both staying: no `partial`.
+    let pre = "namespace legacy { struct A {}; int operator+(A, int) { return 0; }\n\
+               int operator+(A, double) { return 1; } int m() { return 2; } }\n\
+               int u() { legacy::A a; return (a + 1) + (a + 1.5) + legacy::m(); }\n";
+    let post = "namespace legacy { struct A {}; int operator+(A, int) { return 0; }\n\
+                int operator+(A, double) { return 1; } }\n\
+                namespace acme { int m() { return 2; } }\n\
+                int u() { legacy::A a; return (a + 1) + (a + 1.5) + acme::m(); }\n";
+    let (o, declared) =
+        stay_image("fr3-operator-right", pre, post, &["legacy::operator+", "legacy::A"]);
+    assert_eq!(o, Outcome::Verified, "{declared}");
+    // A block-scope `extern int f(double);` in `legacy::g`: Kiln keys it under `legacy`
+    // (its target scope), name `f`, display name `f(double)`, which no target binds:
+    // `stay legacy::f` is `partial` even on the image that moves nothing of it.
+    let pre = "namespace legacy { int f(int) { return 0; } inline int g() { extern int f(double); return 0; }\n\
+               int m() { return 2; } }\n\
+               int u() { return legacy::f(1) + legacy::g() + legacy::m(); }\n";
+    let post = "namespace legacy { int f(int) { return 0; } inline int g() { extern int f(double); return 0; } }\n\
+                namespace acme { int m() { return 2; } }\n\
+                int u() { return legacy::f(1) + legacy::g() + acme::m(); }\n";
+    let (o, declared) = stay_image("fr3-block-extern", pre, post, &["legacy::f", "legacy::g"]);
+    let r = rejected(o);
+    assert!(r.lines.contains(&"unbound partial legacy::f".to_owned()), "{}\n{declared}", r.text);
+}
+
+/// Fix round 3, MF1's variant in another scope: `stay legacy::f` with a member
+/// `f(double)` of the inline namespace `legacy::v1` ([namespace.def]/7: the qualified
+/// name `legacy::f` designates it too). The image moves it to `acme`; clang 19: a
+/// dependency's `legacy::f(1.5)` then calls `f(int)`. The `partial` check counts every
+/// unit of the simple name `f` whatever its parent (the coordinator's ruling: coarse,
+/// no lookup), so the target is `partial` and the image is not accepted. Binding the
+/// target to what it designates is KQ2 (Kiln WP-3872) / design 224r.
+#[test]
+fn policy_stay_inline_namespace_member_moved_is_rejected() {
+    let pre = "namespace legacy { int f(int) { return 0; } inline namespace v1 { int f(double) { return 1; } }\n\
+               int m() { return 2; } }\n\
+               int u() { return legacy::f(1) + legacy::f(1.5) + legacy::m(); }\n";
+    let post = "namespace legacy { int f(int) { return 0; } }\n\
+                namespace acme { inline namespace v1 { int f(double) { return 1; } } int m() { return 2; } }\n\
+                int u() { return legacy::f(1) + acme::f(1.5) + acme::m(); }\n";
+    let (o, declared) = stay_image("fr3-inline-ns", pre, post, &["legacy::f"]);
+    let r = rejected(o);
+    assert!(r.lines.contains(&"unbound partial legacy::f".to_owned()), "{}\n{declared}", r.text);
+    // A unit of the name in an unrelated namespace counts too: the harness over-rejects
+    // (until KQ2) rather than read a lookup.
+    let pre = "namespace other { int f(char) { return 3; } }\n\
+               namespace legacy { int f(int) { return 0; } int m() { return 2; } }\n\
+               int u() { return legacy::f(1) + other::f('c') + legacy::m(); }\n";
+    let post = "namespace other { int f(char) { return 3; } }\n\
+                namespace legacy { int f(int) { return 0; } }\n\
+                namespace acme { int m() { return 2; } }\n\
+                int u() { return legacy::f(1) + other::f('c') + acme::m(); }\n";
+    let (o, declared) = stay_image("fr3-other-ns", pre, post, &["legacy::f"]);
+    let r = rejected(o);
+    assert_eq!(
+        r.lines,
+        ["observers verified=1", "unbound partial legacy::f"],
+        "{}\n{declared}",
+        r.text
+    );
+    // Unless another policy line binds it.
+    let (o, declared) = stay_image("fr3-other-ns-bound", pre, post, &["legacy::f", "other::f"]);
+    assert_eq!(o, Outcome::Verified, "{declared}");
+}
+
+/// A unit of `slip units --key-fields` for [`kept_lines_owner_ruling`]: key `[k; 32]`.
+fn unit(k: u8, kind: &str, parent: &str, simple: &str, name: &str) -> verify_cli::Unit {
+    let key = slip_model::Digest([k; 32]).to_string()[..16].to_owned();
+    verify_cli::Unit {
+        key,
+        kind: kind.to_owned(),
+        flags: "-".to_owned(),
+        parent: parent.to_owned(),
+        simple: simple.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+/// WP-220 fix round 3, the owner ruling (re-check c Q4, addition 3), from hand-made kept
+/// lists, since no corpus case reaches `unfit_stay_owner_moves`: a kept key that follows
+/// an owner is written as the owner's key when the owner stays, is `unbound
+/// unfit_stay_owner_moves` when it does not, C language linkage writes nothing, a chain
+/// with no unit for a link is `uncheckable`; the same mapping on the policy `stay` path.
+#[test]
+fn kept_lines_owner_ruling() {
+    let d = |k: u8| slip_model::Digest([k; 32]);
+    let hex = |k: u8| d(k).to_string();
+    let h16 = |k: u8| hex(k)[..16].to_owned();
+    let units = [
+        unit(0x11, "namespace", "root", "legacy", "legacy"),
+        unit(0x22, "class_template", &h16(0x11), "T", "legacy::T"),
+        unit(0x33, "specialisation", &h16(0x22), "#x:01", "legacy::T<int>"),
+        unit(0x55, "function", &h16(0x33), "g", "legacy::T<int>::g()"),
+        unit(0x44, "function", "c_linkage", "w", "legacy::w()"),
+        unit(0x66, "function", "7777777777777777", "o", "legacy::o()"),
+        unit(0x88, "function", "builtin", "b", "__b()"),
+    ];
+    let run = |kept: &[slip_model::Digest], stays: &[&str]| {
+        let (lines, unbound) = verify_cli::kept_lines(kept, stays, &units);
+        (lines.into_iter().map(|(l, _)| l).collect::<Vec<_>>(), unbound)
+    };
+    let none: Vec<String> = Vec::new();
+    // The owner stays: its key, once, for the specialisation and its member.
+    assert_eq!(
+        run(&[d(0x22), d(0x33), d(0x55)], &[]),
+        (vec![format!("kept @{}", hex(0x22))], none.clone())
+    );
+    // The owner is not a stayer: the stay set contradicts itself.
+    assert_eq!(
+        run(&[d(0x33), d(0x55)], &[]),
+        (
+            none.clone(),
+            vec![
+                format!("unbound unfit_stay_owner_moves @{}", h16(0x33)),
+                format!("unbound unfit_stay_owner_moves @{}", h16(0x55))
+            ]
+        )
+    );
+    // C language linkage: nothing.
+    assert_eq!(run(&[d(0x44)], &[]), (none.clone(), none.clone()));
+    // A link with no unit, or a builtin parent: fail closed.
+    assert_eq!(
+        run(&[d(0x66)], &[]),
+        (none.clone(), vec![format!("unbound uncheckable @{}", h16(0x66))])
+    );
+    assert_eq!(
+        run(&[d(0x88)], &[]),
+        (none.clone(), vec![format!("unbound uncheckable @{}", h16(0x88))])
+    );
+    // A key no unit has is written: `slip declare` says why.
+    assert_eq!(run(&[d(0x99)], &[]), (vec![format!("kept @{}", hex(0x99))], none.clone()));
+    // The policy path: a target binding a specialisation is its owner's key when the
+    // owner stays (by the plan or by another target), else `unfit_stay_owner_moves`.
+    assert_eq!(
+        run(&[], &["legacy::T<int>"]),
+        (none.clone(), vec!["unbound unfit_stay_owner_moves legacy::T<int>".to_owned()])
+    );
+    assert_eq!(
+        run(&[d(0x22)], &["legacy::T<int>"]),
+        (vec![format!("kept @{}", hex(0x22))], none.clone())
+    );
+    assert_eq!(
+        run(&[], &["legacy::T<int>", "legacy::T"]),
+        (vec![format!("kept @{}", h16(0x22))], none.clone())
+    );
+    // A C-linkage target is written as it is (`slip declare` refuses it: uncheckable).
+    assert_eq!(run(&[], &["legacy::w"]), (vec![format!("kept @{}", h16(0x44))], none.clone()));
+}

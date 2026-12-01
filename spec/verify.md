@@ -1231,6 +1231,48 @@ with no rule. A key both `placed` and `created`, or both `kept` and
 `crates/slip_cli/tests/verify_wrong_images.rs`, the `wp220_kept_*`
 fixtures.)
 
+**Writers of `kept` lines** (C2; WP-220 fix round 3, the owner ruling).
+A writer that holds a stay set by key (the verify harness of
+`relocate_render_verify`, `crates/slip_refactor/tests/common/verify_cli.rs`
+`kept_lines`; `slip migrate` §12.1) reads each key's parent chain from the
+`Key` records (`slip units --key-fields`, `spec/exec.md` §8.9), never from
+a display name, and writes:
+
+- a key whose parent is a namespace or the root: `kept @<key>`;
+- a key that follows an owner (a specialisation or partial
+  specialisation keyed under its template, a hidden friend or a member
+  keyed under its class, an entity keyed under a function): the key of its
+  **owner**, the nearest unit of the chain whose parent is a namespace or
+  the root, when that owner stays (it is a key of the stay set, or a unit a
+  `stay` target binds). A specialisation cannot leave its primary's
+  namespace (clang 19: "function template specialization of 'f' not in a
+  namespace enclosing 'legacy'"), and a hidden friend or a member moves
+  with its class, so the owner's `kept` line, proved by verify, covers it.
+  When the owner does not stay, the stay set contradicts itself: `unbound
+  unfit_stay_owner_moves @<key16>` (the planner predicted a stayer that
+  cannot stay), a rejection;
+- a key of C language linkage (on the chain): nothing. Its key holds no
+  namespace (`nm`: one symbol `w` wherever `extern "C" int w()` is
+  declared), so where it is declared changes neither its key nor its
+  symbol;
+- a chain with a link that is no unit record: `unbound uncheckable
+  @<key16>` (fail closed).
+
+A policy `stay` target is bound by the interim name match (ledger row 48,
+until KQ2) and its units mapped to owners the same way (a C-linkage unit
+is written, and `slip declare` refuses it: `unbound uncheckable <target>`,
+permanent). A target with no parameter list is `unbound partial
+<target>` unless every unit whose `Key` name is one a unit it binds has,
+**whatever its parent**, is bound by a `stay` target of the policy
+(re-check c MF1; the coordinator's ruling of fix round 3). The units of
+one name are an overload set (`legacy::f(int)` binds by display name,
+`template <class> int legacy::f(type-parameter-0-0)` does not), and the
+set may reach other scopes (an inline namespace's members, a block-scope
+`extern`); binding a part of it would let a moved member verify. The check
+reads no lookup, so it also counts an unrelated namespace's entity of the
+name: a harness over-rejection, cured by KQ2 (Kiln WP-3872) or design
+224r, which replace the check whole.
+
 **The `existing` line** (WP-144). Names an owned entity or whole named
 namespace that was already in a target namespace before the edit (§2.1,
 "Entities that were already there"), resolved in the pre-images with no
