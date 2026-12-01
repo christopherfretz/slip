@@ -2220,6 +2220,7 @@ mod tests {
         let (dir, store) = test_store("dedup");
         let mut published = HashSet::new();
         let key = Digest([0x42; 32]);
+        let dummy_entity = slip_digest::DeclId::new(1);
         let made_entry = |rule, post, line| slip_digest::Made {
             key,
             rule,
@@ -2228,6 +2229,7 @@ mod tests {
             line,
             column: 1,
             name: "a".to_owned(),
+            entity: dummy_entity,
         };
         let fixed_entry = |as_, line, name: &str| slip_digest::Fixed {
             key,
@@ -2237,6 +2239,7 @@ mod tests {
             column: 1,
             name: name.to_owned(),
             through: Vec::new(),
+            entity: dummy_entity,
         };
         let made = vec![
             made_entry(0, None, 1),
@@ -2297,6 +2300,7 @@ mod tests {
             column: 1,
             name,
             through: Vec::new(),
+            entity: slip_digest::DeclId::new(1),
         };
 
         let exact_4096 = "a".repeat(MESSAGE_MAX);
@@ -2353,6 +2357,7 @@ mod tests {
             column: 1,
             name: "old::hook(int)".to_owned(),
             through: Vec::new(),
+            entity: slip_digest::DeclId::new(1),
         }];
         let mut published = HashSet::new();
         let err = publish_ownership_lists(&store, &[], &fixed, &mut published).unwrap_err();

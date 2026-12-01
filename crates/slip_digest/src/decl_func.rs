@@ -517,10 +517,11 @@ pub(crate) fn let_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 /// (§5.6 `ScopeData`): `enum LinkageLang?` of the innermost
 /// `LinkageSpec` around the first declaration `e`, through classes and
 /// functions. `aux-braceless` is `out`: what it changes, whether a
-/// variable's declaration is a definition, the unit holds already. The
-/// reading is the one the key's parent uses (`Walk::linkage_spec`).
+/// variable's declaration is a definition, the unit holds already. This
+/// is the written specification (`Walk::linkage_spec`); whether the
+/// entity has C language linkage is Kiln's answer (`Walk::in_c_linkage`).
 fn linkage(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
-    match w.linkage_spec(e, true) {
+    match w.linkage_spec(e) {
         Some((_, None)) => {
             s.uv(0).indeterminate(LANG_UNACCOUNTED);
         }

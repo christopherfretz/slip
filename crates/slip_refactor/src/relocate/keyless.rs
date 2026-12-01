@@ -196,7 +196,9 @@ fn enclosing_namespace(ast: &Ast, c: DeclId) -> Option<DeclId> {
 /// The outermost namespace reached from namespace `ns` by leaving inline namespaces:
 /// `ns` itself unless it is inline. Two namespaces with the same root are in each
 /// other's inline set ([basic.lookup.argdep]/3, last two sentences: an inline
-/// namespace brings its enclosing namespace, a namespace its inline namespaces).
+/// namespace brings its enclosing namespace, a namespace its inline namespaces). Slip's
+/// reading of Kiln's `AdlSet`, which does not say which entity brought a namespace
+/// (ledger row 42).
 fn inline_root(ast: &Ast, ns: DeclId) -> DeclId {
     let mut x = ns;
     for _ in 0..256 {

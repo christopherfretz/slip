@@ -27,7 +27,7 @@ use slip_digest::query::Keys;
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, VarStorage};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
@@ -113,6 +113,11 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// Pure function of `(unit, digest_out, rule, ownership)`: takes no stay set,
 /// policy, basis or other observer (`WP-175` decision 1).
 ///
+/// `digest_out` must be `slip_digest::digest`'s output for this same parse of `unit`:
+/// its `made` and `fixed` entries carry `DeclId`s of this unit's AST. Nothing checks
+/// this; `slip_digest::Output` carries no fingerprint of the parse it came from
+/// (review 222b N3).
+///
 /// # Errors
 ///
 /// Returns `Err` if `rule` is invalid, if the unit was not parsed with
@@ -122,7 +127,9 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// when a keyless unit is found by argument-dependent lookup whose recorded set does not
 /// say which classes it depends on (WP-217, `keyless.rs`), and `use_unplaced` when Kiln
 /// marks a declared-only member under `--from` odr-used, the S2 use scan found no use of
-/// it, and the unit has no main file to record the use in (WP-217, `defined.rs`).
+/// it, and the unit has no main file to record the use in (WP-217, `defined.rs`), and
+/// `ownership_unkeyed` when a `made` or `fixed` (`FixedAs::M`) entity carried by
+/// `digest_out` has no pre-image key (WP-222 FR1, `ownership.rs`).
 pub fn extract_facts_from_digest(
     unit: &Unit<'_>,
     digest_out: &slip_digest::Output,
@@ -149,7 +156,7 @@ pub fn extract_facts_from_digest(
     let mut file_cache = FileCache::new(ownership, subject_path);
 
     let mut own_rows =
-        ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache);
+        ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
     let defined::Collected {
         defined: def_rows,
         used: used_rows,
@@ -1008,17 +1015,9 @@ fn template_params(ast: &Ast) -> HashMap<DeclId, DeclId> {
 }
 
 /// True iff `d` is a block-scope `extern` variable or block-scope function declaration:
-/// Kiln's `local_extern` bit, or (as `slip_digest` reads it, the way Kiln's mangler does)
-/// a function, or a variable declared `extern`, whose semantic context is a function.
+/// Kiln's `Ast::is_block_scope_extern` (WP-219 T9).
 fn is_block_scope_namespace_member(ast: &Ast, d: DeclId) -> bool {
-    let n = ast.decls.get(d);
-    if n.misc().local_extern() {
-        return true;
-    }
-    let candidate = n.kind() == DeclKind::Function
-        || (n.kind() == DeclKind::Var
-            && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
-    candidate && n.ctx().is_some_and(|c| ast.decls.function(c).is_some())
+    ast.is_block_scope_extern(d)
 }
 
 // ---------------------------------------------------------------------------
