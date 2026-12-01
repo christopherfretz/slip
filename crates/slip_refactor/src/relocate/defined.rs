@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::QualType;
+use slip_kiln::kiln::ast::attr::AttrKind;
 use slip_kiln::kiln::ast::decl::{
     DeclFlags, DeclKind, Defaulted, FriendKind, TemplLinkKind, VarStorage,
 };
@@ -25,6 +25,7 @@ use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::{TypeNames, TypeView};
+use slip_kiln::kiln::ast::{AttrId, QualType};
 use slip_model::Digest;
 use slip_model::migrate::{DeclaredOnlyMember, DefinedFact, MigrateRule, UsedDeclaredOnlyFact};
 use slip_model::transform::{FileClass, is_file_path};
@@ -112,7 +113,12 @@ pub(super) fn collect(
                 | DeclKind::CXXConversion
         );
         let is_var = matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization);
-        if !is_func && !is_var {
+        // Kiln gives every class specialization `DeclKind::CXXRecord` (re-check d, N-1).
+        let is_class = kind == DeclKind::CXXRecord;
+        if !is_func && !is_var && !is_class {
+            continue;
+        }
+        if is_class && ast.first(d) != d {
             continue;
         }
         if !ns_cache.under_from(ast, d) {
@@ -129,6 +135,31 @@ pub(super) fn collect(
         let Some((file, class)) = file_cache.loc_file(sm, node.loc()) else { continue };
         if class == FileClass::ReadOnly {
             continue;
+        }
+
+        if is_class {
+            if let Some(rec) = class_emission_overpin(ast, keys, d)? {
+                let entry = per_file.entry(file).or_default();
+                match rec {
+                    ClassRecord::Defined(k) => {
+                        entry.defined.insert(k);
+                        defined_in_tu.insert(k);
+                    }
+                    ClassRecord::Member(m) => {
+                        entry.declared_only_members.entry(m.member).or_insert(m);
+                    }
+                }
+            }
+            continue;
+        }
+        if is_func && has_gnu_inline(ast, d) {
+            return Err(format!(
+                "unit_unknown: kiln/emission: gnu_inline: {} under --from is a GNU inline \
+                 function, whose definition this translation unit does not emit, and Kiln \
+                 does not yet say where its symbol comes from (`09` §4 S2; ledger row 43, \
+                 Kiln WP-3867)",
+                slip_digest::display_name(ast, d)
+            ));
         }
 
         let e = keys.entity(d);
@@ -555,6 +586,88 @@ fn class_destroys_subobjects(ast: &Ast, cls: DeclId) -> bool {
     };
     ast.decls.members(cls).any(|m| {
         ast.decls.get(m).kind() == DeclKind::CXXDestructor && ast.redecls_of(m).any(defines)
+    })
+}
+
+/// What [`class_emission_overpin`] records for a class.
+enum ClassRecord {
+    /// The class's key, in `defined`.
+    Defined(Digest),
+    /// The class as a virtual declared-only member of its primary template's unit.
+    Member(DeclaredOnlyMember),
+}
+
+/// WP-217-I (ledger row 43; design revisit 217r §3): the interim over-pin for a class's
+/// own symbols (its vtable group: vtable, VTT, construction vtables and, with RTTI,
+/// typeinfo), which no function or variable record carries (re-check c's WA-2: a
+/// dynamic class template under `extern template struct TM<int>;` whose vtable only the
+/// library with the explicit instantiation definition emits).
+///
+/// It reads ONLY the class's own explicit instantiation kind, Kiln's
+/// `Ast::spec_info` (a class template specialization) or `Ast::member_spec_info` (a
+/// member class of one), on first declaration `d`. Whether the class is dynamic, and
+/// where its vtable is emitted, is not derived here: that is Kiln's
+/// `vtable_emission` (WP-3867), which replaces this predicate. Until then:
+/// - an explicit instantiation declaration: the class is a declared-only member of its
+///   primary template's unit with `is_virtual: true`, so the template stays (S2) unless
+///   some plan translation unit records the class `defined`. A non-dynamic class is
+///   over-pinned (it has no vtable to miss);
+/// - an explicit instantiation definition: its key is `defined` (the translation unit
+///   emits the vtable group of a dynamic class);
+/// - anything else: no record (`None`).
+///
+/// A class under an explicit instantiation declaration that has no key, or whose unit
+/// has none, fails the extract rather than drop the record; a keyless class under an
+/// explicit instantiation definition records nothing (dropping a `defined` record can
+/// only hold more).
+fn class_emission_overpin(
+    ast: &Ast,
+    keys: &mut Keys<'_>,
+    d: DeclId,
+) -> Result<Option<ClassRecord>, String> {
+    let own = ast
+        .spec_info(d)
+        .map(|(_, s)| s.kind)
+        .or_else(|| ast.member_spec_info(d).map(|(_, m)| m.kind));
+    let declaration = match own {
+        Some(SpecKind::ExplicitInstantiationDeclaration) => true,
+        Some(SpecKind::ExplicitInstantiationDefinition) => false,
+        _ => return Ok(None),
+    };
+    let no_key = |what: &str| {
+        format!(
+            "unit_unknown: class_key: {} under --from is explicitly instantiated, and {what}, \
+             so whether its vtable is provided cannot be recorded (`09` §4 S2; ledger row 43)",
+            slip_digest::display_name(ast, d)
+        )
+    };
+    let e = keys.entity(d);
+    if !declaration {
+        // A `defined` record only cancels: without one the class's unit is held at
+        // most more, never less. A keyless class (a keyless template's explicit
+        // instantiation definition, whose unit the unkeyed-unit refusal keeps whole)
+        // records nothing.
+        return Ok(keys.key_id(e).ok().map(ClassRecord::Defined));
+    }
+    let key = keys.key_id(e).map_err(|_| no_key("it has no unit key"))?;
+    let unit = keys
+        .key_id(namespace_scope_unit(ast, keys, d))
+        .map_err(|_| no_key("its unit has no unit key"))?;
+    if unit == key {
+        return Err(no_key("it is its own unit"));
+    }
+    Ok(Some(ClassRecord::Member(DeclaredOnlyMember { member: key, unit, is_virtual: true })))
+}
+
+/// Function `d` carries GNU `gnu_inline` on any of its declarations (Kiln's
+/// `AttrKind::GNU_INLINE`; re-check c's WA-4). Its definition here is not externally
+/// visible, so a use needs the symbol from elsewhere; until Kiln's `fn_emission`
+/// (WP-3867) answers `Elsewhere(GnuInline)` the extract refuses.
+fn has_gnu_inline(ast: &Ast, d: DeclId) -> bool {
+    ast.redecls_of(d).any(|r| {
+        ast.lists
+            .iter::<AttrId>(ast.attrs.of_decl(r))
+            .any(|a| ast.attrs.get(a).kind == AttrKind::GNU_INLINE)
     })
 }
 
