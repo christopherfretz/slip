@@ -1,12 +1,13 @@
 //! The cases of `relocate_render.rs`, with `slip verify` run on every converged image
 //! (`docs/wp/WP-220.md`, part 2). A plan the fold converges on that verify does not
 //! accept fails its case, unless `relocate_render.p1` pins it with the shape of its
-//! rejection: class `I` (verify cannot decide), `P1` (verify rejects the prediction) or
-//! `H` (the harness or tooling). The gate runs this target and not `relocate_render`
+//! rejection: class `I` (verify cannot decide), `P1` (verify rejects the prediction),
+//! `H` (the harness or tooling) or `K` (a right image rejected through a Kiln defect). The gate runs this target and not `relocate_render`
 //! (`xtask/src/ci.rs`, `NOT_IN_GATE`): every case is here.
 //!
 //! Below the cases, the tests of the hook itself (`common/verify_cli.rs`): the findings
-//! of review-220 (MF2, SF1, SF4) as permanent tests.
+//! of review-220 (MF2, SF1, SF4) and of its re-check b (MF1, MF2, m9, Q4) as permanent
+//! tests.
 
 #[path = "relocate_render.rs"]
 mod cases;
@@ -14,7 +15,8 @@ mod cases;
 use std::path::{Path, PathBuf};
 
 use cases::common::{self, verify_cli};
-use verify_cli::{Class, Expect, Image, Outcome, Pin, Rejection};
+use slip_model::json;
+use verify_cli::{Class, Image, Outcome, Pin, Rejection};
 
 /// A tree `pre/a.cpp`, `post/a.cpp` under the work root.
 fn tree(name: &str, pre: &str, post: &str) -> PathBuf {
@@ -33,6 +35,41 @@ const PRE: &str = "namespace legacy { constexpr int f() { return 1; } }\n\
 const POST_WRONG: &str = "namespace acme { constexpr int f() { return 2; } }\n\
                           constexpr int g() { return acme::f(); }\n";
 
+/// Writes `files` under `<work root>/verify-hook/<name>/{pre,post}`.
+fn trees(name: &str, pre: &[(&str, &str)], post: &[(&str, &str)]) -> PathBuf {
+    let root = common::work_root().join("verify-hook").join(name);
+    let _ = std::fs::remove_dir_all(&root);
+    for (side, files) in [("pre", pre), ("post", post)] {
+        for (rel, text) in files {
+            let p = root.join(side).join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+    }
+    root
+}
+
+/// Verifies the trees of [`trees`] under `declared`.
+fn verify(root: &Path, obs: &[(&str, &[&str])], declared: &str) -> Outcome {
+    let img = Image {
+        pre: &root.join("pre"),
+        post: &root.join("post"),
+        observers: obs,
+        declared,
+        kept_keys: &[],
+        stays: &[],
+        std: "c++20",
+    };
+    verify_cli::verify_image(&root.join("work"), &img)
+}
+
+fn rejected(o: Outcome) -> Rejection {
+    match o {
+        Outcome::Rejected(r) => r,
+        o => panic!("not a rejection: {o:?}"),
+    }
+}
+
 fn image<'a>(root: &'a Path, post: &'a Path, stays: &'a [&'a str]) -> Image<'a> {
     Image {
         pre: root,
@@ -45,13 +82,20 @@ fn image<'a>(root: &'a Path, post: &'a Path, stays: &'a [&'a str]) -> Image<'a> 
     }
 }
 
-fn pin(class: Class, expect: &str) -> Pin {
+fn pin(class: Class, lines: &str) -> Pin {
     Pin {
         tag: "t".to_owned(),
         class,
         why: "a pin of the test",
-        expect: Pin::parse_expect(expect).unwrap(),
+        lines: Pin::parse_expect(lines).unwrap(),
     }
+}
+
+/// A rejection of these signature lines.
+fn sig(lines: &[&str]) -> Rejection {
+    let mut lines: Vec<String> = lines.iter().map(|&l| l.to_owned()).collect();
+    lines.sort();
+    Rejection { lines, text: String::new() }
 }
 
 /// The hook sees a plain mismatch.
@@ -63,13 +107,16 @@ fn hook_sees_a_mismatch() {
         &image(&root.join("pre"), &root.join("post"), &[]),
     );
     assert!(
-        matches!(&o, Outcome::Rejected(r) if r.groups.iter().any(|(k, n)| k == "changed" && n == "legacy::f()")),
+        matches!(&o, Outcome::Rejected(r) if r.lines.iter().any(|l| l == "finding changed 1 legacy::f()")),
         "{o:?}"
     );
 }
 
+/// The signature of [`POST_WRONG`].
+const WRONG: &str = "verdict not_verified | observers mismatch=1 | finding changed 1 legacy::f()";
+
 /// review-220 MF2 (`zz_r220_class_i_pin_does_not_hide_a_mismatch`): a case pinned as
-/// class I whose image has a plain mismatch fails: a pin states its shape, and any
+/// class I whose image has a plain mismatch fails: a pin states its signature, and any
 /// rejection no longer satisfies any pin.
 #[test]
 fn class_i_pin_does_not_hide_a_mismatch() {
@@ -80,8 +127,8 @@ fn class_i_pin_does_not_hide_a_mismatch() {
         verify_cli::assert_verifies("t", &work, &image(&pre, &post, &[]), &pins, &String::new);
     });
     assert!(r.is_err(), "a class-I pin passed an image whose rejection is a plain mismatch");
-    // The pin that names the finding takes it.
-    let pins = [pin(Class::P1, "finding changed legacy::f()")];
+    // The pin of the exact signature takes it.
+    let pins = [pin(Class::P1, WRONG)];
     verify_cli::assert_verifies("t", &work, &image(&pre, &post, &[]), &pins, &String::new);
 }
 
@@ -93,7 +140,7 @@ fn pin_does_not_hide_a_failed_run() {
     let (pre, missing, work) = (root.join("pre"), root.join("no-such-post"), root.join("work"));
     let o = verify_cli::verify_image(&work, &image(&pre, &missing, &[]));
     assert!(matches!(o, Outcome::Failed(_)), "{o:?}");
-    for p in [pin(Class::P1, "finding changed legacy::f()"), pin(Class::I, "")] {
+    for p in [pin(Class::P1, WRONG), pin(Class::I, "")] {
         let r = std::panic::catch_unwind(|| {
             verify_cli::assert_verifies(
                 "t",
@@ -107,123 +154,279 @@ fn pin_does_not_hide_a_failed_run() {
     }
 }
 
-fn rejection(
-    observers: &[(&str, u64)],
-    groups: &[(&str, &str)],
-    stale: &[(u64, u64)],
-) -> Rejection {
-    Rejection {
-        declare: None,
-        observers: observers.iter().map(|(k, n)| ((*k).to_owned(), *n)).collect(),
-        groups: groups.iter().map(|(k, n)| ((*k).to_owned(), (*n).to_owned())).collect(),
-        stale: stale.to_vec(),
-        pre_units: vec![
-            ("f".to_owned(), "legacy::rf()".to_owned()),
-            ("-".to_owned(), "legacy::g()".to_owned()),
-            // Two units of one name (two keys): the keyless one counts.
-            ("-".to_owned(), "legacy::ri()".to_owned()),
-            ("i".to_owned(), "legacy::ri()".to_owned()),
-        ],
-        unnamed: Vec::new(),
-        text: String::new(),
-    }
-}
-
-/// review-220 MF2 and SF2: the shapes a pin states. Class I: every observer in mismatch
-/// is indeterminate only, every group indeterminate, and a stale observer only by
-/// `direct`, at most once per keyless unit the pin names. P1 and H: the named group,
-/// every other indeterminate; the named `declare` line, and no other.
+/// Re-check b MF1, MF2 and m9 (fix round 2, design-220r §4): a pin matches iff the
+/// signatures are equal as sorted line sets, its class fits its lines (class I: only
+/// `verdict`, `observers`, indeterminate findings and keyless `stale … left -` lines;
+/// P1, H, K: at least one other line), and no observer is in a state that is not a
+/// comparison's.
 #[test]
 fn pin_shapes() {
-    let io = [("mismatch", 2), ("indeterminate_only", 2)];
-    let ind = [("indeterminate", "legacy::rf()")];
-    let i = pin(Class::I, "");
-    assert_eq!(i.matches(&rejection(&io, &ind, &[])), Ok(()));
-    // One observer whose findings are not all indeterminate.
-    let mixed = [("mismatch", 2), ("indeterminate_only", 1)];
-    assert!(i.matches(&rejection(&mixed, &ind, &[])).is_err());
-    assert!(i.matches(&rejection(&io, &[("changed", "legacy::g()")], &[])).is_err());
-    assert!(i.matches(&rejection(&[("not_parsed", 1)], &[], &[])).is_err());
-    // Stale: only with the keyless unit named, by `direct`, at most once per name.
-    assert!(i.matches(&rejection(&io, &ind, &[(1, 0)])).is_err());
-    let is = pin(Class::I, "stale legacy::rf()");
-    assert_eq!(is.matches(&rejection(&io, &ind, &[(1, 0), (1, 0)])), Ok(()));
-    assert!(is.matches(&rejection(&io, &ind, &[(2, 0)])).is_err());
-    assert!(is.matches(&rejection(&io, &ind, &[(0, 1)])).is_err());
-    // A moved kept unit (`kept_via`): P1 and H only, by name, at most once per name.
-    let kv = pin(Class::H, "kept_via legacy::g()");
-    assert_eq!(kv.matches(&rejection(&[], &[], &[(0, 1)])), Ok(()));
-    assert!(kv.matches(&rejection(&[], &[], &[(0, 2)])).is_err());
-    assert!(kv.matches(&rejection(&[], &[], &[(1, 1)])).is_err());
-    assert!(
-        pin(Class::H, "kept_via legacy::nope()").matches(&rejection(&[], &[], &[(0, 1)])).is_err()
-    );
-    assert!(
-        pin(Class::I, "kept_via legacy::g()").matches(&rejection(&io, &ind, &[(0, 1)])).is_err()
-    );
-    // A class I pin's stale unit is keyless; a P1 pin's need not be.
-    assert!(pin(Class::I, "stale legacy::g()").matches(&rejection(&io, &ind, &[(1, 0)])).is_err());
+    let io = "verdict not_verified | observers mismatch=1 indeterminate_only=1";
+    let ind = "finding indeterminate 1 legacy::rf()";
+    let keyless = "stale 0 m.cpp left - legacy::rf()";
+    let i = pin(Class::I, &format!("{io} | {ind} | {keyless}"));
+    let base = [
+        "verdict not_verified",
+        "observers mismatch=1 indeterminate_only=1",
+        "finding indeterminate 1 legacy::rf()",
+        "stale 0 m.cpp left - legacy::rf()",
+    ];
+    assert_eq!(i.check_class(), Ok(()));
+    assert_eq!(i.matches(&sig(&base)), Ok(()));
+    // Equal sets only: a line more, a line fewer, or a line twice is another rejection.
+    for extra in [
+        "finding indeterminate 1 legacy::other()",
+        "stale 0 m.cpp left - legacy::rf()",
+        "stale 0 m.cpp left 0123456789abcdef legacy::g()",
+        "ownership split legacy::hook(int)",
+    ] {
+        let mut more = base.to_vec();
+        more.push(extra);
+        let e = i.matches(&sig(&more)).unwrap_err();
+        assert!(e.contains(extra), "{extra}: {e}");
+    }
+    let e = i.matches(&sig(&base[..3])).unwrap_err();
+    assert!(e.contains(base[3]), "{e}");
+    // m9: a class I pin holding a definite line is refused, whatever it is matched with.
+    for definite in [
+        "finding changed 1 legacy::g()",
+        "finding derived_changed 1 legacy::g()",
+        "stale 0 m.cpp left 0123456789abcdef legacy::g()",
+        "stale 0 m.cpp moved 0123456789abcdef acme::g()",
+        "kept unheld 0123456789abcdef -",
+        "kept unfit 0123456789abcdef legacy::S::m()",
+        "ownership split legacy::hook(int)",
+        "ownership unkeyable function legacy::hook(int)",
+        "ownership pending u0.cpp key",
+        "declare refused kept @0123456789abcdef",
+        "unbound no_unit legacy::aa",
+        "names_changed legacy::n",
+        "unmarked_invalid observers=1 declarations=1",
+    ] {
+        let p = pin(Class::I, &format!("{io} | {definite}"));
+        let e = p.check_class().unwrap_err();
+        assert!(e.contains(definite), "{definite}: {e}");
+        let mut lines = base[..2].to_vec();
+        lines.push(definite);
+        assert!(p.matches(&sig(&lines)).is_err(), "{definite}");
+        // The same lines pinned P1, H or K match.
+        for class in [Class::P1, Class::H, Class::K] {
+            let p = pin(class, &format!("{io} | {definite}"));
+            assert_eq!(p.matches(&sig(&lines)), Ok(()), "{definite}");
+        }
+    }
+    // A P1, H or K pin names a definite line.
+    for class in [Class::P1, Class::H, Class::K] {
+        let p = pin(class, &format!("{io} | {ind} | {keyless}"));
+        assert!(p.check_class().is_err(), "{class:?}");
+        assert!(p.matches(&sig(&base)).is_err(), "{class:?}");
+    }
+    // An observer that was not compared satisfies no pin, even one stating it.
+    for state in ["not_parsed", "unverifiable", "never_parsed", "failed"] {
+        let lines = [&format!("observers {state}=1") as &str, "finding changed 1 legacy::g()"];
+        let p = pin(Class::P1, &lines.join(" | "));
+        assert!(p.matches(&sig(&lines)).is_err(), "{state}");
+    }
+    // The lines of a pin are read sorted; a word no signature has is refused.
     assert_eq!(
-        pin(Class::P1, "stale legacy::g()").matches(&rejection(&[], &[], &[(1, 0)])),
-        Ok(())
-    );
-    assert!(pin(Class::I, "stale legacy::h()").matches(&rejection(&io, &ind, &[(1, 0)])).is_err());
-    // An indeterminate unit (flag `i`) is keyless too; either must be indeterminate in the
-    // report, not merely keyless.
-    let ri = [("indeterminate", "legacy::ri()")];
-    let si = pin(Class::I, "stale legacy::ri()");
-    assert_eq!(si.matches(&rejection(&io, &ri, &[(1, 0)])), Ok(()));
-    assert!(si.matches(&rejection(&io, &ind, &[(1, 0)])).is_err());
-    let derived = [("derived_indeterminate", "legacy::rf()")];
-    assert!(is.matches(&rejection(&io, &derived, &[(1, 0)])).is_err());
-    // P1: the named group, every other indeterminate.
-    let mm = [("mismatch", 1)];
-    let p = pin(Class::P1, "finding changed legacy::L");
-    assert_eq!(p.matches(&rejection(&mm, &[("changed", "legacy::L")], &[])), Ok(()));
-    assert_eq!(
-        p.matches(&rejection(&mm, &[("changed", "legacy::L"), ("indeterminate", "x")], &[])),
-        Ok(())
-    );
-    assert!(p.matches(&rejection(&mm, &[("changed", "legacy::g()")], &[])).is_err());
-    assert!(
-        p.matches(&rejection(&mm, &[("changed", "legacy::L"), ("added", "acme::g()")], &[]))
-            .is_err()
-    );
-    assert!(pin(Class::P1, "").matches(&rejection(&mm, &[], &[])).is_err());
-    // H with a `declare` line: that refusal and no other.
-    let h = pin(Class::H, "declare kept [variable] x");
-    let refused = |l: &str| Rejection { declare: Some(l.to_owned()), ..Rejection::default() };
-    assert_eq!(h.matches(&refused("kept [variable] x")), Ok(()));
-    assert!(h.matches(&refused("kept [function] legacy::g()")).is_err());
-    assert!(h.matches(&rejection(&mm, &[("changed", "legacy::L")], &[])).is_err());
-    assert!(p.matches(&refused("kept [variable] x")).is_err());
-    // An unnamed stay target: named by the pin, no more and no fewer, whatever else.
-    let un = |t: &[&str], groups: &[(&str, &str)]| Rejection {
-        unnamed: t.iter().map(|&t| t.to_owned()).collect(),
-        ..rejection(&mm, groups, &[])
-    };
-    let hu = pin(Class::H, "unnamed legacy::aa");
-    assert_eq!(hu.matches(&un(&["legacy::aa"], &[])), Ok(()));
-    assert!(hu.matches(&un(&["legacy::aa", "legacy::bb"], &[])).is_err());
-    assert!(hu.matches(&un(&[], &[])).is_err());
-    assert!(hu.matches(&un(&["legacy::aa"], &[("changed", "legacy::g()")])).is_err());
-    assert!(p.matches(&un(&["legacy::aa"], &[("changed", "legacy::L")])).is_err());
-    assert_eq!(
-        pin(Class::P1, "finding changed legacy::L | unnamed legacy::aa")
-            .matches(&un(&["legacy::aa"], &[("changed", "legacy::L")])),
-        Ok(())
-    );
-    assert_eq!(
-        Pin::parse_expect(
-            "finding changed a b | declare kept x | stale legacy::rf() | unnamed legacy::aa"
-        ),
+        Pin::parse_expect("verdict incomplete | finding changed 1 a b | declare refused kept x"),
         Ok(vec![
-            Expect::Finding("changed".into(), "a b".into()),
-            Expect::Declare("kept x".into()),
-            Expect::Stale("legacy::rf()".into()),
-            Expect::Unnamed("legacy::aa".into()),
+            "declare refused kept x".to_owned(),
+            "finding changed 1 a b".to_owned(),
+            "verdict incomplete".to_owned(),
         ])
     );
+    assert!(Pin::parse_expect("stale? legacy::rf()").is_err());
+    assert!(Pin::parse_expect("kept_via legacy::g()").is_err());
+}
+
+/// The template of re-check b's Q2 shape: `rf` (a requires-clause holding a lambda, no
+/// key) stays in `legacy`; `g` moves.
+const RF: &str = "template <class T> requires ([] { return true; }()) int rf(T) { return 3; }\n";
+
+/// Re-check b Q2: the right image (`g` moves, `rf` stays, keyless), or the wrong one
+/// (`g`, keyed, is left in `legacy` too).
+fn kl(name: &str, g_moves: bool) -> Rejection {
+    let x = format!("namespace legacy {{\n{RF}inline int g() {{ return 1; }}\n}}\n");
+    let m =
+        "#include \"x.h\"\nint main() { return legacy::rf(0) == 3 && legacy::g() == 1 ? 0 : 1; }\n";
+    let (xp, mp) = if g_moves {
+        (
+            format!(
+                "namespace legacy {{\n{RF}}}\nnamespace acme {{\ninline int g() {{ return 1; }}\n}}\n"
+            ),
+            "#include \"x.h\"\nint main() { return legacy::rf(0) == 3 && acme::g() == 1 ? 0 : 1; }\n"
+                .to_owned(),
+        )
+    } else {
+        (x.clone(), m.to_owned())
+    };
+    let root = trees(name, &[("x.h", &x), ("m.cpp", m)], &[("x.h", &xp), ("m.cpp", &mp)]);
+    rejected(verify(&root, &[("m.cpp", &[])], "relocate legacy => :: acme\n"))
+}
+
+/// The class I pin of the right image of [`kl`] (as `fr10_kl_alone`'s).
+const KL_PIN: &str = "verdict not_verified | observers mismatch=1 indeterminate_only=1 | \
+                      finding derived_indeterminate 1 legacy::rf<int>(int) | \
+                      finding derived_indeterminate 1 legacy::rf<int>(int)::<definition> | \
+                      finding indeterminate 1 main() | \
+                      finding indeterminate 1 template <class> requires (...()) int legacy::rf(type-parameter-0-0) | \
+                      stale 0 m.cpp left - legacy::rf";
+
+/// Re-check b Q2 (`zz_r220b_q2_i_pin_takes_its_image`): the class I pin takes the right
+/// image it was written for.
+#[test]
+fn pin_takes_its_image() {
+    let r = kl("q2ir", true);
+    let p = pin(Class::I, KL_PIN);
+    assert_eq!(p.check_class(), Ok(()));
+    assert_eq!(p.matches(&r), Ok(()), "{}", r.text);
+}
+
+/// Re-check b MF1 (`zz_r220b_q2_i_pin_hides_a_keyed_unit_left_behind`): the wrong image
+/// also leaves the keyed `legacy::g()` in `legacy`. Its signature has the line `stale …
+/// left <key> legacy::g()`, which the pin does not hold: no count's slack hides it.
+#[test]
+fn pin_does_not_hide_a_keyed_unit_left_behind() {
+    let r = kl("q2iw", false);
+    let e = pin(Class::I, KL_PIN).matches(&r).unwrap_err();
+    let left = r
+        .lines
+        .iter()
+        .find(|l| l.starts_with("stale 0 m.cpp left ") && l.ends_with(" legacy::g()"))
+        .unwrap_or_else(|| panic!("no keyed `left legacy::g()` line: {}", r.text));
+    assert!(!left.contains(" left - "), "{left}");
+    assert!(e.contains(left.as_str()), "{e}");
+}
+
+/// Re-check b MF2 (`zz_r220b_q2_pin_hides_an_ownership_conflict`): an ownership split
+/// (WP-150: `legacy::hook(int)` declared in a read-only header, defined in an owned
+/// file the rule moves) is a line of the signature, which no pin that does not state it
+/// takes: neither a class I pin (no definite line) nor a pin of the rest.
+#[test]
+fn pin_does_not_hide_an_ownership_conflict() {
+    let d = "namespace legacy { int hook(int); }\n";
+    let u0 = "#include \"dep/d.h\"\nint r = legacy::hook(1);\n";
+    let root = trees(
+        "q2own",
+        &[
+            ("dep/d.h", d),
+            ("u1.cpp", "namespace legacy { int hook(int x) { return x; } }\n"),
+            ("u0.cpp", u0),
+        ],
+        &[
+            ("dep/d.h", d),
+            ("u1.cpp", "namespace acme { int hook(int x) { return x; } }\n"),
+            ("u0.cpp", u0),
+        ],
+    );
+    let r = rejected(verify(
+        &root,
+        &[("u0.cpp", &[]), ("u1.cpp", &[])],
+        "relocate legacy => :: acme\n",
+    ));
+    let own = r
+        .lines
+        .iter()
+        .find(|l| l.starts_with("ownership "))
+        .unwrap_or_else(|| panic!("no ownership line: {}", r.text));
+    let e = pin(Class::I, "").matches(&r).unwrap_err();
+    assert!(e.contains(own.as_str()), "{e}");
+    let rest: Vec<&str> =
+        r.lines.iter().filter(|l| !l.starts_with("ownership ")).map(String::as_str).collect();
+    let e = pin(Class::P1, &format!("{} | unbound no_unit x", rest.join(" | ")))
+        .matches(&r)
+        .unwrap_err();
+    assert!(e.contains(own.as_str()), "{e}");
+    assert_eq!(pin(Class::P1, &r.lines.join(" | ")).matches(&r), Ok(()));
+}
+
+/// A report of these members (`spec/verify.md` §7.1), every other one as a run that is
+/// not verified writes it.
+fn report(extra_top: &str, findings: &str, agreement: &str) -> json::Value {
+    let text = format!(
+        r#"{{"report":"slip.verify.v1","plan":"01","round":1,"declared":"02","rules":"03","image":[],"limit":64,"locate":16,"verdict":"not_verified","observers":{{"plan":1,"selected":1,"verified":0,"mismatch":1,"indeterminate_only":0}},"findings":{findings},"not_verified":[],"exemptions":[],"agreement":{agreement}{extra_top},"run":"/s/r"}}"#
+    );
+    json::parse(text.as_bytes()).unwrap()
+}
+
+const FINDINGS: &str = r#"{"total":1,"listed":1,"groups":[{"kind":"changed","key":"aa","name":"legacy::f()","observers":1,"first":"/r/a.cpp","file":"/r/a.cpp","pre":null,"post":null,"where":null}]}"#;
+const AGREEMENT: &str = r#"{"rules":1,"stale":[{"rule":0,"observer":"0b","main":"/r/a.cpp","direct":1,"kept_via":0,"entities":[{"how":"direct","key":"0123456789abcdef0123","keyed":true,"name":"legacy::g()"}],"entities_more":0}],"unused":[]}"#;
+
+/// Re-check b MF2's class (design-220r §4, "consumed, not sampled"; "exact or
+/// nothing"): the signature reads every member of the report. A member it does not
+/// read, at the top or inside `agreement`, a stale entry or a finding group, makes the
+/// outcome `Failed`, never a match; so does a list with a remainder (findings not all
+/// listed, a stale pair's `entities_more`, a stale pair listing fewer entities than its
+/// counts).
+#[test]
+fn signature_refuses_an_unknown_report_member() {
+    let ok = verify_cli::signature(&report("", FINDINGS, AGREEMENT), "/r").unwrap();
+    assert_eq!(
+        ok,
+        [
+            "finding changed 1 legacy::f()",
+            "observers mismatch=1",
+            "stale 0 a.cpp left 0123456789abcdef legacy::g()",
+            "verdict not_verified",
+        ]
+    );
+    let refused = |r: json::Value, why: &str| {
+        let e = verify_cli::signature(&r, "/r").unwrap_err();
+        assert!(e.contains(why), "{why}: {e}");
+    };
+    refused(report(r#","zz_new":{"n":1}"#, FINDINGS, AGREEMENT), "does not read: zz_new");
+    refused(
+        report("", FINDINGS, &AGREEMENT.replace(r#""unused":[]"#, r#""unused":[],"zz_new":[]"#)),
+        "does not read: agreement.zz_new",
+    );
+    refused(
+        report(
+            "",
+            FINDINGS,
+            &AGREEMENT.replace(r#""entities_more":0"#, r#""entities_more":0,"zz":1"#),
+        ),
+        "does not read: agreement.stale[].zz",
+    );
+    refused(
+        report("", &FINDINGS.replace(r#""where":null"#, r#""where":null,"zz":1"#), AGREEMENT),
+        "does not read: findings.groups[].zz",
+    );
+    refused(report("", &FINDINGS.replace(r#""total":1"#, r#""total":2"#), AGREEMENT), "not exact");
+    refused(
+        report("", FINDINGS, &AGREEMENT.replace(r#""entities_more":0"#, r#""entities_more":1"#)),
+        "not exact",
+    );
+    refused(
+        report("", FINDINGS, &AGREEMENT.replace(r#""direct":1"#, r#""direct":2"#)),
+        "lists 1 entities of 2",
+    );
+}
+
+/// Re-check b Q4 (`zz_r220b_q4_c1v_friend_spec_right_image_verifies`), the right image
+/// of `c1v_friend_spec_stay_a` (`A`, `MB` stay; `fs`, `Other` move). clang 19 and gcc:
+/// `struct MB` in `friend int ::acme::fs<>(struct MB *);` inside `legacy::A` is
+/// `legacy::MB`. Kiln declares a class `acme::MB` there, so verify finds the kept
+/// `legacy::MB` moved: a false rejection from a Kiln defect (class K).
+#[test]
+#[ignore = "Kiln: WP-3868 (a friend's elaborated type declared in the wrong scope)"]
+fn c1v_friend_spec_right_image_verifies() {
+    let pre_h = "namespace legacy {\ntemplate <class T> int fs(T *) { return 1; }\n\
+                 struct A { friend struct MB; friend int fs<>(struct MB *); };\n\
+                 struct MB { int v = 5; };\nstruct Other {};\n}\n";
+    let pre_c = "#include \"h.h\"\nlegacy::A ga;\nlegacy::Other go;\nlegacy::MB gm;\nint r = legacy::fs(&gm);\n";
+    let post_h = "namespace acme {\ntemplate <class T> int fs(T *) { return 1; }\n}\n\
+                  namespace legacy {\nstruct A { friend struct MB; friend int ::acme::fs<>(struct MB *); };\n\
+                  struct MB { int v = 5; };\n}\nnamespace acme {\nstruct Other {};\n}\n";
+    let post_c = "#include \"h.h\"\nlegacy::A ga;\nacme::Other go;\nlegacy::MB gm;\nint r = acme::fs(&gm);\n";
+    let root =
+        trees("q4", &[("h.h", pre_h), ("c.cpp", pre_c)], &[("h.h", post_h), ("c.cpp", post_c)]);
+    let o = verify(
+        &root,
+        &[("c.cpp", &[])],
+        "relocate legacy => :: acme\nkept [class] legacy::A\nkept [class] legacy::MB\n",
+    );
+    assert_eq!(o, Outcome::Verified);
 }
 
 /// review-220 SF1: no executable, or one older than the sources, is an error, not a
@@ -253,8 +456,8 @@ fn missing_or_stale_executable_fails() {
 
 /// review-220 SF4: the `kept` lines come from the policy's `stay` lines too, not from
 /// the planner's stay set alone. A stayer the policy names that the post-image moved,
-/// with no key from the planner, is stale (`slip declare` resolves the line in the
-/// pre-images, WP-220 ruling 6), not accepted.
+/// with no key from the planner, is stale (`slip declare` binds `kept @<key>` in the
+/// pre-images, WP-220 fix round 2), not accepted.
 #[test]
 fn policy_stay_is_kept_when_the_plan_drops_it() {
     let pre = "namespace legacy { inline int s() { return 0; } inline int m() { return 1; } }\n\
@@ -265,25 +468,29 @@ fn policy_stay_is_kept_when_the_plan_drops_it() {
     let (p, q, work) = (root.join("pre"), root.join("post"), root.join("work"));
     // Without the policy's line, verify's comparison alone accepts the moved stayer.
     assert_eq!(verify_cli::verify_image(&work, &image(&p, &q, &[])), Outcome::Verified);
-    let o = verify_cli::verify_image(&work, &image(&p, &q, &["legacy::s"]));
-    let Outcome::Rejected(r) = &o else { panic!("the moved stayer is accepted: {o:?}") };
-    assert_eq!(r.declare, None, "{o:?}");
-    assert!(r.stale.iter().any(|&(_, kept_via)| kept_via > 0), "{o:?}");
+    let r = rejected(verify_cli::verify_image(&work, &image(&p, &q, &["legacy::s"])));
     let declared = std::fs::read_to_string(work.join("declared.txt")).unwrap();
-    assert!(declared.contains("kept [function] legacy::s()"), "{declared}");
-    // A stay target no unit is named by is not written, and is a rejection of its own,
-    // with the rest of the image verified: never dropped.
-    let o = verify_cli::verify_image(&work, &image(&p, &q, &["legacy::nothing"]));
-    let Outcome::Rejected(r) = &o else { panic!("an unnamed stay target is accepted: {o:?}") };
-    assert_eq!((r.declare.as_deref(), &r.unnamed[..]), (None, &["legacy::nothing".to_owned()][..]));
-    assert!(r.groups.is_empty() && r.stale.is_empty(), "{o:?}");
+    let kept: Vec<&str> = declared.lines().filter_map(|l| l.strip_prefix("kept @")).collect();
+    assert_eq!(kept.len(), 1, "{declared}");
+    let key = kept[0];
+    assert_eq!(key.len(), 16, "{declared}");
+    assert!(r.lines.contains(&format!("stale 0 a.cpp moved {key} acme::s()")), "{}", r.text);
+    assert!(r.lines.contains(&format!("kept unheld {key} acme::s()")), "{}", r.text);
+    // A stay target no pre-image unit is named by is not written, and is a rejection of
+    // its own, with the rest of the image verified: never dropped.
+    let r = rejected(verify_cli::verify_image(&work, &image(&p, &q, &["legacy::nothing"])));
+    assert_eq!(r.lines, ["observers verified=1", "unbound no_unit legacy::nothing"], "{}", r.text);
     let declared = std::fs::read_to_string(work.join("declared.txt")).unwrap();
-    assert!(!declared.contains("nothing"), "{declared}");
-    // Only a pin that names the target takes it, and such a pin needs it there.
-    assert!(pin(Class::H, "").matches(r).is_err());
-    pin(Class::H, "unnamed legacy::nothing").matches(r).unwrap();
-    // A stay target naming a unit a key already names writes no second line.
-    let o = verify_cli::verify_image(&work, &image(&p, &q, &["legacy::s", "legacy::s"]));
-    assert!(matches!(&o, Outcome::Rejected(r) if r.declare.is_none()), "{o:?}");
+    assert!(!declared.contains("kept"), "{declared}");
+    // Only a pin that names the target takes it.
+    assert!(pin(Class::H, "observers verified=1").matches(&r).is_err());
+    pin(Class::H, "observers verified=1 | unbound no_unit legacy::nothing").matches(&r).unwrap();
+    // A stay target naming a unit a line already names writes no second line.
+    let r = rejected(verify_cli::verify_image(&work, &image(&p, &q, &["legacy::s", "legacy::s"])));
+    assert!(!r.lines.iter().any(|l| l.starts_with("declare ")), "{}", r.text);
+    // A stay target of a post-image unit only (`acme::s`): the pre-image has none; the
+    // harness does not read the post-image's units (design-220r §5).
+    let r = rejected(verify_cli::verify_image(&work, &image(&p, &q, &["acme::s"])));
+    assert!(r.lines.contains(&"unbound no_unit acme::s".to_owned()), "{}", r.text);
     let _ = std::fs::remove_dir_all(&root);
 }

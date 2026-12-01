@@ -650,9 +650,19 @@ fn known_p1() -> &'static [verify_cli::Pin] {
                 head.split_once(' ').expect("relocate_render.p1: `<tag> <class>[ | …]`");
             assert!(seen.insert(tag), "relocate_render.p1: {tag} twice");
             let (class, why) = p1_class(class.trim());
-            let expect = verify_cli::Pin::parse_expect(expect)
-                .unwrap_or_else(|e| panic!("relocate_render.p1: {tag}: {e}"));
-            known.push(verify_cli::Pin { tag: tag.to_owned(), class, why, expect });
+            // `SLIP_P1_LIST=1` surveys the cases to write this file again: a line of
+            // the old grammar is a pin of no lines there, not a panic of every case.
+            let list = std::env::var_os("SLIP_P1_LIST").is_some_and(|v| v == "1");
+            let lines = match verify_cli::Pin::parse_expect(expect) {
+                Ok(lines) => lines,
+                Err(_) if list => Vec::new(),
+                Err(e) => panic!("relocate_render.p1: {tag}: {e}"),
+            };
+            let pin = verify_cli::Pin { tag: tag.to_owned(), class, why, lines };
+            if !list {
+                pin.check_class().unwrap_or_else(|e| panic!("relocate_render.p1: {tag}: {e}"));
+            }
+            known.push(pin);
         }
         known
     })
@@ -662,7 +672,7 @@ fn known_p1() -> &'static [verify_cli::Pin] {
 /// decide (every finding is `indeterminate`); `P1`: verify rejects what the planner
 /// predicted; `H`: the harness or tooling, not a prediction (WP-220 SF3).
 fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
-    use verify_cli::Class::{H, I, P1};
+    use verify_cli::Class::{H, I, K, P1};
     match class {
         // `I`: the keyless cases (FR10 to FR12, NL3, MFI1, SFL1, C1) hold a template whose
         // requires-clause has a lambda (`requires ([] { return true; }())`), which has no
@@ -686,10 +696,21 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
             (P1, "P1: verify gap: namespace references under the rule (09 U1/U3)")
         }
         // `static union { … };` stays: the plan keeps the union and its members; verify
-        // counts `legacy::(object of (anonymous union …))`, in no `kept` list, as `direct`
-        // (stale, `spec/verify.md` §9.2). The planner and verify disagree.
+        // counts the union's unnamed object (`legacy::(unnamed)`, keyed), in no `kept`
+        // list, as `direct` (stale, `spec/verify.md` §9.2). The planner and verify
+        // disagree. WP-220 fix round 2: the signature names the key (`left <key16>`), a
+        // case to open, not a coverage gap.
         "anonymous_union_object" => {
             (P1, "P1: stale: the anonymous union's object is in no kept list")
+        }
+        // WP-220 fix round 2 (survey): `using namespace in;` inside `namespace legacy`
+        // (`fr11_wj2_udir`) is a keyed unit `legacy::(unnamed)` that stays when the
+        // keyless `rf` holds the block, in no `kept` list: verify counts it `direct`
+        // (stale by a keyed unit). Pinned `I_requires` before the signature named stale
+        // entities. The planner and verify disagree, as for the union's object: a case to
+        // open.
+        "using_directive_unkept" => {
+            (P1, "P1: stale: a using-directive that stays is in no kept list")
         }
         // `friend constexpr int fsp<>(FS);` written `::acme::fsp<>` (or `::legacy::fsp<>`):
         // the reference render's marks loop rewrites every mark, names the plan keeps too
@@ -701,22 +722,44 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // The reference render rewrites marks in every file, read-only ones too: it writes
         // `::legacy::fsp<>` in `dep/e.h` (`render_wp220_r1_readonly_header_unedited`).
         "render_edits_readonly" => (H, "H: the reference render edits a read-only header"),
-        // Two block-scope `extern int x;` (in `legacy::g` and `legacy::inner::g3`): both
-        // units are named `x`, of one kind, so no `kept` line (`spec/verify.md` §2.3)
-        // names one. A gap of unit naming or of the declared grammar; verify never ran.
-        "block_extern_name" => (H, "H: declare: two block-scope externs named `x`"),
-        // A stayer whose signature names a mover (`legacy::tuse(legacy::Box<legacy::F> *)`)
-        // has another key in the post-image without rules, and `slip units` shows no image
-        // under the rules: the harness writes no `kept` line for it by key; verify never ran.
-        "kept_name_under_rules" => (H, "H: a stayer naming a mover: no kept name by key"),
+        // WP-220 fix round 2 (survey): the plan's `kept` list holds a key whose parent is
+        // a class or template, not a namespace (a hidden friend, a specialisation, a
+        // partial specialisation, a member template's specialisation): `slip declare`
+        // refuses its `kept @<key>` line ("it follows its class or template: name that",
+        // `spec/verify.md` §2.3), and the harness reports it `unbound uncheckable`. Verify
+        // ran on the rest. Design 220r §7: "a fixture that only verifies with `kept` on an
+        // unfit entity is reported, not worked around". Whether the planner should write
+        // the owner's key instead, or nothing (the owner is kept too), is open.
+        "kept_key_follows_owner" => {
+            (H, "H: the plan's kept list holds a key that follows its class or template")
+        }
+        // A stayer of C language linkage (`extern "C" { int w(); }` inside `legacy`): its
+        // key holds no namespace, so staying cannot be checked; `declare` refuses it and
+        // the harness reports it `unbound uncheckable` (design 220r §5: permanent).
+        "c_linkage_kept" => (H, "H: a C-linkage stayer: staying cannot be checked"),
         // A policy `stay` target that no unit of either image is named by, as `slip units`
         // names units: a function template (`template <class> int legacy::ff(…)`), a
         // member of an inline namespace (`legacy::lts_1::In` for `legacy::In`), a
-        // block-scope declaration (`aa`, `hh()`). The harness writes no `kept` line for it
-        // (`Rejection::unnamed`), so that stayer is not checked; the rest of the image is.
-        // A gap of the declared grammar: a `kept` line names a unit by its display name,
-        // not by the C++ name a policy uses (WP-220 fix round 1).
+        // block-scope declaration (`aa`, `hh()`, `x` in `legacy::inner::g3`). The harness
+        // writes no `kept` line for it and reports `unbound no_unit <target>`, so that
+        // stayer is not checked; the rest of the image is. Matching a policy's C++ name
+        // against display names is fix-up (`docs/requests/kiln-workarounds.md`) until
+        // Kiln's designated-members query (KQ, Kiln WP-3872) binds the target. WP-220 fix
+        // round 2: 20 keyless cases pinned `I_*` before had such a target too (the old
+        // pins did not see it).
         "stay_target_unnamed" => (H, "H: a policy stay target no unit is named by"),
+        // WP-220 re-check b N1: a policy `stay` target that no unit of the pre-image
+        // stands for at all (a block-scope declaration inside a lambda, a stayer the fold
+        // removed): not a gap of naming, uncheckable until Kiln's designated-members
+        // query (KQ, Kiln WP-3872) says what the target designates.
+        "stay_target_no_unit" => (H, "H: a policy stay target no pre-image unit stands for"),
+        // WP-220 re-check b Q4: a right image rejected because Kiln declares the
+        // elaborated `struct MB` of `friend int ::acme::fs<>(struct MB *);` (inside
+        // `legacy::A`) in `acme`; clang and gcc find `legacy::MB`. Kiln WP-3868; the
+        // right outcome is `c1v_friend_spec_right_image_verifies`, ignored until it lands.
+        "kiln_friend_elaborated_scope" => {
+            (K, "K: Kiln WP-3868: a friend's elaborated type declared in the wrong scope")
+        }
         _ => panic!("relocate_render.p1: unknown class `{class}`"),
     }
 }
