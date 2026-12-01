@@ -251,21 +251,7 @@ pub fn extract_facts_from_digest(
 
     let (survey_fact_bytes, directive_table_passes) =
         collect_survey_rows(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut by_file);
-
-    let mut blobs: BTreeMap<Digest, (FactBlob, Vec<u8>)> = BTreeMap::new();
-    let mut blob_rows = 0u64;
-    for (file, mut rows) in by_file {
-        if rows.is_empty() || !is_file_path(&file) {
-            continue;
-        }
-        blob_rows = blob_rows.saturating_add(rows.len() as u64);
-        rows.sort_by_key(|r| r.kind);
-        let blob = FactBlob::new(file, rows);
-        blob.validate().map_err(|e| format!("internal invalid FactBlob: {e}"))?;
-        let bytes = blob.to_bytes();
-        let id = content_digest(&bytes);
-        blobs.insert(id, (blob, bytes));
-    }
+    let (blobs, blob_rows) = build_fact_blobs(by_file)?;
 
     let work = ExtractWork {
         key_steps: keys.work_steps(),
@@ -282,6 +268,28 @@ pub fn extract_facts_from_digest(
         used_attributed,
         work,
     })
+}
+
+type FactBlobMap = BTreeMap<Digest, (FactBlob, Vec<u8>)>;
+
+fn build_fact_blobs(
+    by_file: BTreeMap<Vec<u8>, Vec<FactRow>>,
+) -> Result<(FactBlobMap, u64), String> {
+    let mut blobs: FactBlobMap = BTreeMap::new();
+    let mut blob_rows = 0u64;
+    for (file, mut rows) in by_file {
+        if rows.is_empty() || !is_file_path(&file) {
+            continue;
+        }
+        blob_rows = blob_rows.saturating_add(rows.len() as u64);
+        rows.sort_by_key(|r| r.kind);
+        let blob = FactBlob::new(file, rows);
+        blob.validate().map_err(|e| format!("internal invalid FactBlob: {e}"))?;
+        let bytes = blob.to_bytes();
+        let id = content_digest(&bytes);
+        blobs.insert(id, (blob, bytes));
+    }
+    Ok((blobs, blob_rows))
 }
 
 /// Collects WP-192 survey raw facts (kinds `16..=28`) into `by_file`, sharing

@@ -282,7 +282,7 @@ mod tests {
 
         let other = Arc::clone(&shared);
         let done_c = Arc::clone(&waiter_done);
-        let publisher = std::thread::spawn(move || {
+        let writer = std::thread::spawn(move || {
             if park_rx.recv().is_err() {
                 return false;
             }
@@ -307,7 +307,7 @@ mod tests {
         drop(tx);
         waiter_done.store(true, Ordering::Release);
         let published = shared.0.lock().unwrap().published;
-        let parked = publisher.join().unwrap();
+        let parked = writer.join().unwrap();
         (parked, published)
     }
 

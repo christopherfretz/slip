@@ -755,6 +755,60 @@ fn process_cpu_ticks() -> Option<u64> {
     Some(utime.saturating_add(stime))
 }
 
+struct DriverTotals {
+    cpu_ticks: Option<u64>,
+    cases: u64,
+    parse_runs: u64,
+    extract_work: u64,
+    verify_basis: u64,
+    reduce_bytes: u64,
+    applied_files: u64,
+}
+
+/// Whole-driver load-independent cost guard (WP-229 FR1, MF-2):
+/// 1. Process-wide on-CPU time (`< 10s` = 1,000 ticks at 100 Hz; baseline
+///    ~0.04-0.15s CPU even under 48 spinners) covers the entire pipeline
+///    (parse + extract + fold + `verify_basis` + reduce + apply) while
+///    excluding host-load scheduler preemption.
+/// 2. Deterministic pipeline counters bound parse rounds, extract work,
+///    `verify_basis` invocations, reduced EDTS bytes, and applied overlay files.
+fn assert_driver_cost_budget(t: &DriverTotals) {
+    eprintln!(
+        "driver over M4-M1a cases: cpu_ticks={:?}, parse_runs={}, extract_work={}, \
+         verify_basis={}, reduce_edts_bytes={}, applied_files={}",
+        t.cpu_ticks, t.parse_runs, t.extract_work, t.verify_basis, t.reduce_bytes, t.applied_files
+    );
+    if let Some(ticks) = t.cpu_ticks {
+        assert!(
+            ticks < 1_000,
+            "driver over M4-M1a cases consumed {ticks} on-CPU ticks (~{}.{:02}s; CPU budget: < 10s)",
+            ticks / 100,
+            ticks % 100
+        );
+    }
+    assert!(
+        t.parse_runs > 0 && t.parse_runs <= t.cases * 4,
+        "driver over M4-M1a cases executed unexpected parse_runs={}",
+        t.parse_runs
+    );
+    assert!(
+        t.extract_work > 0 && t.extract_work <= 10_000,
+        "driver over M4-M1a cases exceeded deterministic extract_work budget: {}",
+        t.extract_work
+    );
+    assert_eq!(t.verify_basis, t.cases, "every assigned case must run verify_basis exactly once");
+    assert!(
+        t.reduce_bytes > 0 && t.reduce_bytes <= 65_536,
+        "driver over M4-M1a cases produced unexpected reduce_edts_bytes={}",
+        t.reduce_bytes
+    );
+    assert!(
+        t.applied_files > 0 && t.applied_files <= 64,
+        "driver over M4-M1a cases applied unexpected applied_files={}",
+        t.applied_files
+    );
+}
+
 #[test]
 fn driver_runs_assigned_cases() {
     let fixtures_dir = migrate_fixtures_dir();
@@ -800,47 +854,15 @@ fn driver_runs_assigned_cases() {
         }
     }
     let cpu_ticks = cpu_before.zip(process_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
-    // Whole-driver load-independent cost guard (WP-229 FR1, MF-2):
-    // 1. Process-wide on-CPU time (`< 10s` = 1,000 ticks at 100 Hz; baseline
-    //    ~0.04-0.15s CPU even under 48 spinners) covers the entire pipeline
-    //    (parse + extract + fold + verify_basis + reduce + apply) while
-    //    excluding host-load scheduler preemption.
-    // 2. Deterministic pipeline counters bound parse rounds, extract work,
-    //    verify_basis invocations, reduced EDTS bytes, and applied overlay files.
-    eprintln!(
-        "driver over M4-M1a cases: cpu_ticks={cpu_ticks:?}, parse_runs={total_parse_runs}, \
-         extract_work={total_extract_work}, verify_basis={total_verify_basis}, \
-         reduce_edts_bytes={total_reduce_bytes}, applied_files={total_applied_files}"
-    );
-    if let Some(ticks) = cpu_ticks {
-        assert!(
-            ticks < 1_000,
-            "driver over M4-M1a cases consumed {ticks} on-CPU ticks (~{}.{:02}s; CPU budget: < 10s)",
-            ticks / 100,
-            ticks % 100
-        );
-    }
-    assert!(
-        total_parse_runs > 0 && total_parse_runs <= (assigned.len() as u64) * 4,
-        "driver over M4-M1a cases executed unexpected parse_runs={total_parse_runs}"
-    );
-    assert!(
-        total_extract_work > 0 && total_extract_work <= 10_000,
-        "driver over M4-M1a cases exceeded deterministic extract_work budget: {total_extract_work}"
-    );
-    assert_eq!(
-        total_verify_basis,
-        assigned.len() as u64,
-        "every assigned case must run verify_basis exactly once"
-    );
-    assert!(
-        total_reduce_bytes > 0 && total_reduce_bytes <= 65_536,
-        "driver over M4-M1a cases produced unexpected reduce_edts_bytes={total_reduce_bytes}"
-    );
-    assert!(
-        total_applied_files > 0 && total_applied_files <= 64,
-        "driver over M4-M1a cases applied unexpected applied_files={total_applied_files}"
-    );
+    assert_driver_cost_budget(&DriverTotals {
+        cpu_ticks,
+        cases: assigned.len() as u64,
+        parse_runs: total_parse_runs,
+        extract_work: total_extract_work,
+        verify_basis: total_verify_basis,
+        reduce_bytes: total_reduce_bytes,
+        applied_files: total_applied_files,
+    });
     assert_eq!(
         passed_cases,
         vec![

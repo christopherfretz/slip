@@ -1919,7 +1919,7 @@ fn run_f1_race_case(tag: &str, mode: &str, sig: i32, trigger: &dyn Fn(&Path) -> 
         .spawn()
         .unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_mins(1);
     while !f1_find_entry(&scratch, trigger) {
         if let Some(st) = child.try_wait().unwrap() {
             panic!("{tag}: probe exited prematurely ({st}) before trigger");

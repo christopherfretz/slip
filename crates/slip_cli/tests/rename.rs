@@ -1181,6 +1181,43 @@ fn drain_fifo(path: &Path, bound: Duration) -> Vec<u8> {
 // concludes `incomplete`, never `verified`: nothing is written, and the
 // result cannot be applied. The signal path waits for the result to be
 // published (`PUBLISH_WAIT`): at 0 there is no result and this fails.
+/// Waits until `slip-cleanup` has been spawned (strictly AFTER
+/// `INTERRUPTED.store(SIGINT, SeqCst)` so `Scan` is guaranteed skipped) AND
+/// stays continuously parked in `wait_published` (`futex*`) with the store
+/// lock still held for 300 ms (well inside `PUBLISH_WAIT = 5s`). Under
+/// `PUBLISH_WAIT == 0` (M8), `wait_published` returns immediately without
+/// parking, `slip-cleanup` removes the store lock, and `slip` exits within
+/// milliseconds — failing this check 100% deterministically (WP-229 FR1, MF-1).
+fn wait_for_cleanup_publish_wait(child: &mut Child, pid: u32, lock_path: &Path) {
+    let sig_deadline = Instant::now() + Duration::from_secs(15);
+    let mut parked_since: Option<Instant> = None;
+    loop {
+        if let Some(st) = child.try_wait().unwrap() {
+            panic!(
+                "slip exited ({st}) before report fifo was drained \
+                 (signal cleanup did not wait for publication)"
+            );
+        }
+        let in_futex =
+            named_task_wchan(pid, "slip-cleanup").is_some_and(|w| w.starts_with("futex"));
+        if in_futex && lock_path.exists() {
+            let start = *parked_since.get_or_insert_with(Instant::now);
+            if start.elapsed() >= Duration::from_millis(300) {
+                break;
+            }
+        } else {
+            parked_since = None;
+        }
+        assert!(
+            Instant::now() < sig_deadline,
+            "slip-cleanup never stayed parked in wait_published; lock_exists={}, wchans={:?}",
+            lock_path.exists(),
+            task_wchans(pid)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn s10_6_rename_interrupted_after_its_verify_phase() {
     use std::os::unix::process::ExitStatusExt as _;
@@ -1236,55 +1273,18 @@ fn s10_6_rename_interrupted_after_its_verify_phase() {
         if let Some(st) = child.try_wait().unwrap() {
             panic!("slip exited prematurely ({st}) before blocking on report fifo");
         }
-        if Instant::now() >= deadline {
-            panic!(
-                "slip never blocked on report fifo after verify (expected \
-                 {COORDINATOR_FIFO_WCHANS:?}); verified={}, wchans={:?}",
-                verified(),
-                task_wchans(pid)
-            );
-        }
+        assert!(
+            Instant::now() < deadline,
+            "slip never blocked on report fifo after verify (expected \
+             {COORDINATOR_FIFO_WCHANS:?}); verified={}, wchans={:?}",
+            verified(),
+            task_wchans(pid)
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
     let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
-    // Wait until `slip-cleanup` has been spawned (strictly AFTER
-    // `INTERRUPTED.store(SIGINT, SeqCst)` so `Scan` is guaranteed skipped) AND
-    // stays continuously parked in `wait_published` (`futex*`) with the store
-    // lock still held for 300 ms (well inside `PUBLISH_WAIT = 5s`). Under
-    // `PUBLISH_WAIT == 0` (M8), `wait_published` returns immediately without
-    // parking, `slip-cleanup` removes the store lock, and `slip` exits within
-    // milliseconds — failing this check 100% deterministically (WP-229 FR1, MF-1).
-    let sig_deadline = Instant::now() + Duration::from_secs(15);
-    let lock_path = t.path("store").join("lock");
-    let mut parked_since: Option<Instant> = None;
-    loop {
-        if let Some(st) = child.try_wait().unwrap() {
-            panic!(
-                "slip exited ({st}) before report fifo was drained \
-                 (signal cleanup did not wait for publication)"
-            );
-        }
-        let in_futex =
-            named_task_wchan(pid, "slip-cleanup").is_some_and(|w| w.starts_with("futex"));
-        if in_futex && lock_path.exists() {
-            let start = *parked_since.get_or_insert_with(Instant::now);
-            if start.elapsed() >= Duration::from_millis(300) {
-                break;
-            }
-        } else {
-            parked_since = None;
-        }
-        if Instant::now() >= sig_deadline {
-            panic!(
-                "slip-cleanup never stayed parked in wait_published; \
-                 lock_exists={}, wchans={:?}",
-                lock_path.exists(),
-                task_wchans(pid)
-            );
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_for_cleanup_publish_wait(&mut child, pid, &t.path("store").join("lock"));
     let report = drain_fifo(&t.path(&tmp), Duration::from_secs(10));
     assert!(!report.is_empty());
     let status = wait_bounded(&mut child, Duration::from_mins(1));
