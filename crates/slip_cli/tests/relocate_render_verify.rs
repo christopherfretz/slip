@@ -518,7 +518,7 @@ fn moved(r: &Rejection, name: &str) -> bool {
 /// to `acme`; clang 19: a dependency's `legacy::f(&i)` no longer compiles ("cannot
 /// initialize a parameter of type 'int' with an rvalue of type 'int *'"). Since fix
 /// round 4 (design 220r2 §5) a target with no parameter list claims every unit of the
-/// `Key` name of a unit it binds, whatever its parent (ledger row 75), each as a
+/// `Key` name of a unit it binds, whatever its parent (ledger row 77), each as a
 /// `stayer` line: the template is claimed and verify finds it moved.
 #[test]
 fn policy_stay_target_bound_in_part_is_rejected() {
@@ -550,7 +550,7 @@ fn policy_stay_target_bound_in_part_is_rejected() {
 }
 
 /// Fix round 3's variants of MF1's class, each checked with clang 19, under fix round
-/// 4's binder (ledger row 75): a moved claim is named `moved`; a right image verifies.
+/// 4's binder (ledger row 77): a moved claim is named `moved`; a right image verifies.
 #[test]
 fn policy_stay_partial_variants() {
     // A class and a function template of the class's name (`struct T`, `int T(int)`,
@@ -611,7 +611,7 @@ fn policy_stay_partial_variants() {
 /// `f(double)` of the inline namespace `legacy::v1` ([namespace.def]/7: the qualified
 /// name `legacy::f` designates it too). The image moves it to `acme`; clang 19: a
 /// dependency's `legacy::f(1.5)` then calls `f(int)`. The binder claims every unit of
-/// the `Key` name `f` whatever its parent (ledger row 75; coarse on purpose, no lookup):
+/// the `Key` name `f` whatever its parent (ledger row 77; coarse on purpose, no lookup):
 /// `legacy::v1::f(double)` is claimed, and verify finds it moved. Binding the target to
 /// what it designates is KQ2 (Kiln WP-3872) / design 224r.
 #[test]
@@ -789,7 +789,7 @@ fn stayer_lines_are_verbatim() {
     // The unit list is not read for the planner's keys: none at all gives the same lines.
     let (lines, _) = verify_cli::stayer_lines(&[d(0x22), d(0x33), d(0x44), d(0x99)], &[], &[]);
     assert_eq!(lines.into_iter().map(|(l, _)| l).collect::<Vec<_>>(), want);
-    // The policy path: a target claims its units (ledger row 75), each a `stayer @<key16>`
+    // The policy path: a target claims its units (ledger row 77), each a `stayer @<key16>`
     // line, after the planner's and never twice; a C-linkage target is written as any.
     let (lines, unbound) =
         verify_cli::stayer_lines(&[d(0x22)], &["legacy::w", "legacy::T"], &units);
