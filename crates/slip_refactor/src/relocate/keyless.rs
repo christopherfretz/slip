@@ -159,16 +159,17 @@ fn at_namespace_scope(ast: &Ast, d: DeclId) -> bool {
 /// The namespace `d` is a member of, as Kiln's associated sets name namespaces (its
 /// primary context; the translation unit for the global namespace): `d`'s semantic
 /// context through enumerations (an unscoped enumerator) and transparent linkage
-/// blocks. `None` when that context is a class, a function or a template's scope.
+/// blocks (via Kiln's `Ast::redecl_context`). `None` when that context is a class, a
+/// function or a template's scope.
 fn member_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
     let mut c = ast.decls.get(d).ctx();
     for _ in 0..64 {
-        let x = c?;
+        let x = ast.redecl_context(c?);
         match ast.decls.get(x).kind() {
             DeclKind::Namespace | DeclKind::TranslationUnit => {
                 return Some(ast.primary_context(x));
             }
-            DeclKind::Enum | DeclKind::LinkageSpec | DeclKind::Export => {
+            DeclKind::Enum => {
                 c = ast.decls.get(x).ctx();
             }
             _ => return None,
@@ -178,11 +179,12 @@ fn member_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
 }
 
 /// The innermost namespace enclosing class or enumeration `c` (primary context; the
-/// translation unit for the global namespace), through enclosing classes and functions.
+/// translation unit for the global namespace), through enclosing classes, functions
+/// and transparent contexts (via Kiln's `Ast::redecl_context`).
 fn enclosing_namespace(ast: &Ast, c: DeclId) -> Option<DeclId> {
     let mut x = ast.decls.get(c).ctx();
     for _ in 0..256 {
-        let d = x?;
+        let d = ast.redecl_context(x?);
         match ast.decls.get(d).kind() {
             DeclKind::Namespace | DeclKind::TranslationUnit => {
                 return Some(ast.primary_context(d));
@@ -208,21 +210,12 @@ fn inline_root(ast: &Ast, ns: DeclId) -> DeclId {
     x
 }
 
-/// The namespace context `c` is or is in (through transparent linkage blocks), as a
-/// primary context.
+/// The namespace context `c` is or is in (through transparent linkage blocks via
+/// Kiln's `Ast::redecl_context`), as a primary context.
 fn member_namespace_of_ctx(ast: &Ast, c: DeclId) -> Option<DeclId> {
-    let mut x = Some(c);
-    for _ in 0..64 {
-        let d = x?;
-        match ast.decls.get(d).kind() {
-            DeclKind::Namespace | DeclKind::TranslationUnit => {
-                return Some(ast.primary_context(d));
-            }
-            DeclKind::LinkageSpec | DeclKind::Export => x = ast.decls.get(d).ctx(),
-            _ => return None,
-        }
-    }
-    None
+    let d = ast.redecl_context(c);
+    matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+        .then(|| ast.primary_context(d))
 }
 
 /// Why argument-dependent lookup's associated set does not say which associated
@@ -1111,5 +1104,29 @@ mod tests {
             "n::operator==",
         );
         assert!(got.contains(&Some(set_of(&["n"], &["n::V"]))), "{got:?}");
+    }
+
+    /// WP-230: `member_namespace_of_ctx`, `member_namespace` and
+    /// `enclosing_namespace` step through transparent linkage specifications
+    /// via Kiln's `Ast::redecl_context` and `Ast::primary_context`. With
+    /// `inline namespace v1` and `rf` inside `extern "C++"` inside `legacy`,
+    /// `inline_root` reaches `legacy` through `member_namespace_of_ctx` and
+    /// `member_namespace(rf)` reaches `legacy`, so `rf`'s partner is attributed
+    /// to `legacy::A`. Kills replacing `redecl_context` with bare `ctx()` in
+    /// `member_namespace_of_ctx` and `member_namespace`.
+    #[test]
+    fn wp230_keyless_enclosing_and_member_namespace_through_extern_c() {
+        let got = partners(
+            "wp230-keyless-extern-c",
+            "namespace legacy {\n\
+               inline namespace v1 {\n\
+                 extern \"C++\" { struct A { int x; }; }\n\
+               }\n\
+               extern \"C++\" { int rf(A) { return 1; } }\n\
+             }\n\
+             int u() { return rf(legacy::A{1}); }\n",
+            "legacy::rf",
+        );
+        assert_eq!(got, vec![(RefLookup::Adl, Ok(vec!["legacy::A".to_owned()]))]);
     }
 }

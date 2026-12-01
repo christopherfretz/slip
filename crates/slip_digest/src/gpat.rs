@@ -23,6 +23,7 @@ use slip_model::Digest;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 
 use crate::keys::{KeyRes, Role, info};
+use crate::ns_refs::enclosing_namespace;
 use crate::relax::CandidateKind;
 use crate::stream::Stream;
 use crate::walk::Walk;
@@ -657,7 +658,7 @@ impl RuleScope {
     /// longer than `REDECL_LIMIT` is split.
     fn c_linkage_split(w: &mut Walk<'_>, e: DeclId) -> bool {
         let ast = w.ast;
-        if !(info(ast.decls.get(e).kind()).c_linkage && w.in_c_linkage(e)) {
+        if !w.keyed_c_linkage(e) {
             return false;
         }
         let limit = w
@@ -1076,30 +1077,15 @@ fn is_inline_ns(ast: &Ast, ns: DeclId) -> bool {
 }
 
 /// Innermost enclosing semantic namespace of `d` (climbing through classes,
-/// enums, functions, linkage specs, etc.), or `None` for the global namespace.
+/// enums, functions, and transparent contexts via Kiln's `Ast::redecl_context`
+/// and `Ast::primary_context`), or `None` for the global namespace.
 fn semantic_enclosing_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
     let mut cur = ast.decls.get(d).ctx();
     for _ in 0..CHAIN_LIMIT {
-        let c = cur?;
+        let c = ast.redecl_context(cur?);
         let n = ast.decls.get(c);
         match n.kind() {
-            DeclKind::Namespace => return Some(ast.first(c)),
-            DeclKind::TranslationUnit => return None,
-            _ => cur = n.ctx(),
-        }
-    }
-    None
-}
-
-/// Immediate enclosing namespace of namespace `ns` (skipping `LinkageSpec` /
-/// `Export`), or `None` for the global namespace.
-fn enclosing_namespace(ast: &Ast, ns: DeclId) -> Option<DeclId> {
-    let mut cur = ast.decls.get(ast.first(ns)).ctx();
-    for _ in 0..CHAIN_LIMIT {
-        let c = cur?;
-        let n = ast.decls.get(c);
-        match n.kind() {
-            DeclKind::Namespace => return Some(ast.first(c)),
+            DeclKind::Namespace => return Some(ast.primary_context(c)),
             DeclKind::TranslationUnit => return None,
             _ => cur = n.ctx(),
         }

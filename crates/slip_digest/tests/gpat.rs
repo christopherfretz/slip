@@ -7818,3 +7818,48 @@ fn fr4_arrow_star_fold_with_an_empty_recorded_set_is_determinate() {
     assert_eq!(noset, 0, "an empty recorded set was refused");
     assert!(!ind);
 }
+
+/// WP-230: `gpat` asks `ns_refs::enclosing_namespace` (via Kiln's
+/// `Ast::redecl_context` and `Ast::primary_context`) for a namespace's parent.
+/// When a moved namespace `inner` sits inside `extern "C"` inside `legacy`
+/// (relocated to `acme`), `enclosing_namespace(inner)` must step through the
+/// `LinkageSpec` to `legacy`/`acme` so an unqualified candidate `f` gained in
+/// `acme::inner` at a main-file pattern site is classified as `SCOPED_RULE`
+/// rather than `SCOPED_UNRELATED`. Kills replacing `redecl_context` with bare
+/// `ctx()` in `ns_refs::enclosing_namespace` (for `gpat`'s caller).
+#[test]
+fn wp230_gpat_enclosing_namespace_through_extern_c() {
+    let pre = "namespace adl { struct Tag {}; int f(Tag) { return 2; } }\n\
+               namespace legacy {\n\
+                 extern \"C\" {\n\
+                   namespace inner {\n\
+                     extern \"C++\" {\n\
+                       template <class T> int call(T t) { return f(t); }\n\
+                       inline int f(int) { return 1; }\n\
+                     }\n\
+                   }\n\
+                 }\n\
+               }\n\
+               int use() { return legacy::inner::call(adl::Tag{}); }\n";
+    let post = "namespace adl { struct Tag {}; int f(Tag) { return 2; } }\n\
+                namespace acme {\n\
+                  extern \"C\" {\n\
+                    namespace inner {\n\
+                      extern \"C++\" {\n\
+                        inline int f(int) { return 1; }\n\
+                        template <class T> int call(T t) { return f(t); }\n\
+                      }\n\
+                    }\n\
+                  }\n\
+                }\n\
+                int use() { return acme::inner::call(adl::Tag{}); }\n";
+    let res = run_pair(&PairSpec {
+        pre_files: &[("main.cpp", pre)],
+        post_files: &[("main.cpp", post)],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    assert_eq!(res.post_errors, 0);
+    assert!(res.ns_used, "expected namespace rule to be used");
+    assert!(res.findings().is_empty(), "expected equal, got: {:?}", res.findings());
+}
