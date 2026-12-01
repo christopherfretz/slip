@@ -298,3 +298,20 @@ Kiln confirmed invariants A1, C1, C2, C3, C5 and C6. A member operator or a buil
 - **C4:** `ns` is exactly the namespace that declares `found`. For a shadow, that is the namespace of the using-declaration. A function in inline `v1` gets no second route through `legacy`.
 
 The §3.3 rule reads `adl_ns(B)` with `B` the bringers of that `ns`. Because the bringer set follows A2, it already holds every entity whose inline set reaches `ns`.
+
+## Amendment A3 (2026-12-01, WP-226 review F4): "outside the root" is not "always"
+
+The §2 table says that an ADL route into an associated namespace `N` outside the root, and an ordinary route that finds a declaration outside the root, are always alive and need no hold. clang 19 disproves both whenever the root is itself nested or inline:
+
+- **Inline root:**
+  ```cpp
+  namespace outer { inline namespace legacy { struct B{}; } TagF f(legacy::B); }
+  ```
+  Under the rule `outer::legacy => acme`, once `B` moves, `f(acme::B{})` no longer finds `outer::f`.
+- **Nested root:** `outer::f` is called from `outer::legacy::u`. Once `u` moves to `acme`, the call fails.
+
+Ruling:
+- Such rows are **not dropped**. The extract (package 4) writes them with the outside declaration as `UnitRef::fixed`.
+- The fold's σ(fixed) = S, together with the liveness of §3.3, then gives the right answer: the bringer or holder stays.
+- A `fixed` found does **not** count as on the side of every bringer.
+- Rows are dropped only where clang shows the route cannot change. Package 4 must prove any such drop with a clang case and a test.
