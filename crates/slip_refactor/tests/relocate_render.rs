@@ -6123,3 +6123,558 @@ fn render_nl3_owner_variants() {
         });
     }
 }
+
+// ===================================================================================
+// WP-221: declarations that share the text of one macro invocation.
+
+/// The member spans recorded for `rel`'s openings, with the keys at each.
+fn spans_of(r: &Done, rel: &str) -> BTreeMap<(u64, u64), BTreeSet<Digest>> {
+    let p = r.fx.path(rel);
+    let mut m: BTreeMap<(u64, u64), BTreeSet<Digest>> = BTreeMap::new();
+    for obs in &r.fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if blob.file != p {
+                continue;
+            }
+            if let Some(pl) = blob.row(FACT_KIND_MEMBERS) {
+                for op in MembersFact::from_bytes(pl).unwrap().openings {
+                    for u in op.members {
+                        m.entry((u.lo, u.hi)).or_default().insert(u.key);
+                    }
+                }
+            }
+        }
+    }
+    m
+}
+
+/// The byte range of the first occurrence of `needle` in `rel`'s pre image.
+fn range_of(r: &Done, rel: &str, needle: &str) -> (u64, u64) {
+    let src = &r.fx.sources.iter().find(|(f, _, _)| f == rel).expect("file").1;
+    let lo = src.find(needle).unwrap_or_else(|| panic!("no `{needle}` in {rel}")) as u64;
+    (lo, lo + needle.len() as u64)
+}
+
+/// `x.h` holding `x` in `namespace legacy`, observed by `m.cpp` returning `use ? 0 : 1`,
+/// folded under no policy and under `stay N` for each of `stays`; the pre and post
+/// images compile (clang 19, `-fsyntax-only`). `check` sees each result.
+fn wp221_case(tag: &str, x: &str, use_: &str, stays: &[&str], check: impl Fn(&str, &Done)) {
+    let xh = format!("namespace legacy {{\n{x}}}\n");
+    let m = format!("#include \"x.h\"\nint main() {{ return {use_} ? 0 : 1; }}\n");
+    let pols: Vec<(String, String)> = std::iter::once(("none".to_owned(), String::new()))
+        .chain(
+            stays.iter().map(|n| (format!("stay_{}", n.replace("::", "_")), format!("stay {n}\n"))),
+        )
+        .collect();
+    for (pn, pol) in pols {
+        let t = format!("wp221_{tag}_{pn}");
+        let r = run(&t, &[("x.h", &xh), ("m.cpp", &m)], &one("m.cpp"), &pol);
+        check(&pn, &r);
+    }
+}
+
+/// Asserts that `whole` (a needle in `x.h`) is one member span holding each of `units`,
+/// that no member span lies inside it or crosses it, and that the units have one
+/// disposition.
+fn one_text(pn: &str, r: &Done, whole: &str, units: &[&str]) {
+    let s = r.summary();
+    let (lo, hi) = range_of(r, "x.h", whole);
+    let spans = spans_of(r, "x.h");
+    let at = spans.get(&(lo, hi)).unwrap_or_else(|| {
+        panic!("{pn}: `{whole}` ({lo}..{hi}) is no member span: {:?}\n{s}", spans.keys())
+    });
+    for u in units {
+        assert!(at.contains(&key_either(r, u)), "{pn}: {u} is not at `{whole}`: {spans:?}\n{s}");
+    }
+    for &(a, b) in spans.keys() {
+        assert!(
+            (a, b) == (lo, hi) || b <= lo || hi <= a,
+            "{pn}: member span {a}..{b} overlaps `{whole}` ({lo}..{hi})\n{s}"
+        );
+    }
+    let first = stays_either(r, units[0]);
+    for u in &units[1..] {
+        assert_eq!(stays_either(r, u), first, "{pn}: {} and {u} split:\n{s}", units[0]);
+    }
+}
+
+/// WP-221, LLVM's `FloatingPointMode.h` (`LLVM_DECLARE_ENUM_AS_BITMASK(FPClassTest,
+/// fcPosInf);`): one invocation writes two explicit specialisations, the second ending
+/// at the `;` after it, so their spans (the invocation's range, and from it to the `;`)
+/// overlap: once `unit_unknown: overlapping_members` for every TU including the header
+/// (65 of 75 in LLVM `lib/IR`). They are one text, recorded at the union, with one
+/// disposition under every policy; the images compile.
+#[test]
+fn render_wp221_macro_writes_two_specialisations() {
+    let x = "template <class T> struct IsB { static const bool v = false; };\n\
+             template <class T> struct Big { static const int value = 0; };\n\
+             #define DECLARE_BITMASK(E, L) template <> struct IsB<E> { static const bool v = true; }; \\\n\
+             \x20 template <> struct Big<E> { static const int value = L; }\n\
+             enum class E : unsigned { a = 1, b = 2 };\nDECLARE_BITMASK($(E|legacy::E), 2);\nstruct K { int v; };\n";
+    let use_ = "$(legacy::IsB)<$(legacy::E)>::v && $(legacy::Big)<$(legacy::E)>::value == 2 \
+                && $(legacy::K){}.v == 0";
+    let stays = ["legacy::IsB", "legacy::Big", "legacy::E", "legacy::K"];
+    wp221_case("spec", x, use_, &stays, |pn, r| {
+        one_text(
+            pn,
+            r,
+            "DECLARE_BITMASK(E, 2);",
+            &["legacy::IsB<legacy::E>", "legacy::Big<legacy::E>"],
+        );
+    });
+}
+
+/// The `BitmaskEnum.h` model: `x.h`'s text with the using-declarations written by
+/// `ENABLE_BITMASK_OPERATORS();` (`by_macro`) or directly, and an observer using the
+/// operators by ADL on enumeration `F`. The reference `detail::any` is marked: in the
+/// macro body it is a tier 2 reference, edited at the definition (`09` §9.2).
+fn wp221_using_model(by_macro: bool) -> (String, &'static str) {
+    let x = "namespace detail {\n\
+             template <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n\
+             template <class E> constexpr E operator&(E a, E b) { return E(unsigned(a) & unsigned(b)); }\n\
+             template <class E> constexpr bool any(E e) { return unsigned(e) != 0; }\n}\n\
+             #define ENABLE_BITMASK_OPERATORS() using detail::operator|; using detail::operator&; \\\n\
+             \x20 using $(detail::any|legacy::detail::any)\n\
+             ENABLE_BITMASK_OPERATORS();\nenum class F : unsigned { x = 1, y = 2 };\nstruct K { int v; };\n";
+    let x = if by_macro {
+        x.to_owned()
+    } else {
+        x.replace(
+            "ENABLE_BITMASK_OPERATORS();",
+            "using detail::operator|; using detail::operator&; \
+             using $(detail::any|legacy::detail::any);",
+        )
+    };
+    (x, "any(($(legacy::F)::x | $(legacy::F)::y) & $(legacy::F)::y) && $(legacy::K){}.v == 0")
+}
+
+/// WP-221, LLVM's `BitmaskEnum.h` (`LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE();`): one
+/// invocation writes several using-declarations, the last ending at the `;` after it.
+/// No member span crosses the invocation's; the images compile (the observer uses the
+/// operators by ADL). `stay legacy::F` is
+/// [`render_wp221_adl_through_using_declaration_split`]'s.
+#[test]
+fn render_wp221_macro_writes_using_declarations() {
+    let (x, use_) = wp221_using_model(true);
+    let stays = ["legacy::K", "legacy::detail::any"];
+    wp221_case("using", &x, use_, &stays, |pn, r| {
+        let (lo, hi) = range_of(r, "x.h", "ENABLE_BITMASK_OPERATORS();");
+        let spans = spans_of(r, "x.h");
+        assert!(spans.contains_key(&(lo, hi)), "{pn}: {:?}\n{}", spans.keys(), r.summary());
+        for &(a, b) in spans.keys() {
+            assert!(
+                (a, b) == (lo, hi) || b <= lo || hi <= a,
+                "{pn}: member span {a}..{b} overlaps the invocation ({lo}..{hi})\n{}",
+                r.summary()
+            );
+        }
+    });
+}
+
+/// Found by WP-221 (not its doing; the same with no macro): under `stay legacy::F` the
+/// using-declarations through which ADL on `F` finds `detail::operator|` move to `acme`
+/// while `F` stays, so `x | y` in the observer finds no operator (a wrong image, which
+/// the compile check catches). Keyed units found by ADL through a using-declaration in an
+/// associated namespace are not tied to it. Kept as the finding's reproduction.
+#[test]
+#[ignore = "WP-221 finding: ADL through a using-declaration in an associated namespace is not kept (keyed units)"]
+fn render_wp221_adl_through_using_declaration_split() {
+    for by_macro in [false, true] {
+        let (x, use_) = wp221_using_model(by_macro);
+        let tag = if by_macro { "adl_using_macro" } else { "adl_using_direct" };
+        wp221_case(tag, &x, use_, &["legacy::F"], |_, _| {});
+    }
+}
+
+/// WP-221, LLVM 19.1.7's `ADT/BitmaskEnum.h` and `ADT/FloatingPointMode.h` (`llvm`
+/// written `legacy`; the macros verbatim but for `llvm::to_underlying` and
+/// `NextPowerOf2`, written here): every TU including `FloatingPointMode.h` failed
+/// `overlapping_members` at both invocations. Each invocation's units are one member
+/// span, nothing crosses it, and the images of an observer using the bitmask operators
+/// (`|`, `&=`, `~`, `any` by ADL) and `BitWidth` (on an enumeration whose enumerator list
+/// holds `LLVM_MARK_AS_BITMASK_ENUM(B)`) compile. The body references
+/// `::legacy::BitmaskEnumDetail` are tier 2 (`09` §9.2), marked.
+#[test]
+fn render_wp221_llvm_bitmask_model() {
+    wp221_llvm_bitmask("none", "");
+}
+
+/// [`render_wp221_adl_through_using_declaration_split`]'s finding in LLVM's own shape:
+/// under `stay legacy::FPClassTest` the using-declarations that
+/// `LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()` writes move to `acme` while `FPClassTest`
+/// stays, so ADL on `FPClassTest` no longer finds `any` or the operators (`fcNan | fcInf`
+/// becomes the built-in `|` on `unsigned`). WP-221 makes this TU extract (it refused
+/// `overlapping_members` before), so the finding now reaches LLVM.
+#[test]
+#[ignore = "WP-221 finding: ADL through a using-declaration in an associated namespace is not kept (keyed units)"]
+fn render_wp221_llvm_bitmask_stay_enum_adl_split() {
+    wp221_llvm_bitmask("stay_fpclasstest", "stay legacy::FPClassTest\n");
+}
+
+fn wp221_llvm_bitmask(pn: &str, pol: &str) {
+    let detail =
+        |op: &str| format!("$(::legacy::BitmaskEnumDetail|~bm.h:{op}:legacy::BitmaskEnumDetail)");
+    let mut enable = String::new();
+    for (n, needle) in [
+        ("operator~", "constexpr E operator~"),
+        ("operator|", "constexpr E operator|"),
+        ("operator&", "constexpr E operator&"),
+        ("operator^", "constexpr E operator^"),
+        ("operator|=", "E &operator|="),
+        ("operator&=", "E &operator&="),
+        ("operator^=", "E &operator^="),
+    ] {
+        let _ = writeln!(
+            enable,
+            "  using {}::{n};                                  \\",
+            detail(needle)
+        );
+    }
+    let bm = format!(
+        "#include <cstdint>\n#include <type_traits>\n\
+         #define LLVM_MARK_AS_BITMASK_ENUM(LargestValue)                                \\\n\
+         \x20 LLVM_BITMASK_LARGEST_ENUMERATOR = LargestValue\n\
+         #define LLVM_DECLARE_ENUM_AS_BITMASK(Enum, LargestValue)                       \\\n\
+         \x20 template <> struct is_bitmask_enum<Enum> : std::true_type {{}};                \\\n\
+         \x20 template <> struct largest_bitmask_enum_bit<Enum> {{                          \\\n\
+         \x20   static constexpr std::underlying_type_t<Enum> value = LargestValue;        \\\n\
+         \x20 }}\n\
+         #define LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()                               \\\n\
+         {enable}\
+         \x20 /* Force a semicolon at the end of this macro. */                            \\\n\
+         \x20 using {any}::any\n\
+         namespace legacy {{\n\
+         template <typename E, typename Enable = void>\n\
+         struct is_bitmask_enum : std::false_type {{}};\n\
+         template <typename E>\n\
+         struct is_bitmask_enum<\n    E, std::enable_if_t<sizeof(E::LLVM_BITMASK_LARGEST_ENUMERATOR) >= 0>>\n\
+         \x20   : std::true_type {{}};\n\
+         template <typename E, typename Enable = void> struct largest_bitmask_enum_bit;\n\
+         template <typename E>\n\
+         struct largest_bitmask_enum_bit<\n    E, std::enable_if_t<sizeof(E::LLVM_BITMASK_LARGEST_ENUMERATOR) >= 0>> {{\n\
+         \x20 using UnderlyingTy = std::underlying_type_t<E>;\n\
+         \x20 static constexpr UnderlyingTy value =\n\
+         \x20     static_cast<UnderlyingTy>(E::LLVM_BITMASK_LARGEST_ENUMERATOR);\n}};\n\
+         constexpr std::uint64_t NextPowerOf2(std::uint64_t A) {{\n\
+         \x20 A |= (A >> 1); A |= (A >> 2); A |= (A >> 4); A |= (A >> 8); A |= (A >> 16); A |= (A >> 32);\n\
+         \x20 return A + 1;\n}}\n\
+         namespace BitmaskEnumDetail {{\n\
+         template <typename E> constexpr std::underlying_type_t<E> Mask() {{\n\
+         \x20 return NextPowerOf2(largest_bitmask_enum_bit<E>::value) - 1;\n}}\n\
+         template <typename E> constexpr std::underlying_type_t<E> Underlying(E Val) {{\n\
+         \x20 return static_cast<std::underlying_type_t<E>>(Val);\n}}\n\
+         constexpr unsigned bitWidth(uint64_t Value) {{\n\
+         \x20 return Value ? 1 + bitWidth(Value >> 1) : 0;\n}}\n\
+         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         constexpr bool any(E Val) {{\n  return Val != static_cast<E>(0);\n}}\n\
+         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         constexpr E operator~(E Val) {{\n  return static_cast<E>(~Underlying(Val) & Mask<E>());\n}}\n\
+         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         constexpr E operator|(E LHS, E RHS) {{\n  return static_cast<E>(Underlying(LHS) | Underlying(RHS));\n}}\n\
+         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         constexpr E operator&(E LHS, E RHS) {{\n  return static_cast<E>(Underlying(LHS) & Underlying(RHS));\n}}\n\
+         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         constexpr E operator^(E LHS, E RHS) {{\n  return static_cast<E>(Underlying(LHS) ^ Underlying(RHS));\n}}\n\
+         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         E &operator|=(E &LHS, E RHS) {{\n  LHS = LHS | RHS;\n  return LHS;\n}}\n\
+         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         E &operator&=(E &LHS, E RHS) {{\n  LHS = LHS & RHS;\n  return LHS;\n}}\n\
+         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         E &operator^=(E &LHS, E RHS) {{\n  LHS = LHS ^ RHS;\n  return LHS;\n}}\n\
+         }} // namespace BitmaskEnumDetail\n\n\
+         LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE();\n\
+         template <typename E, typename = std::enable_if_t<is_bitmask_enum<E>::value>>\n\
+         constexpr unsigned BitWidth = BitmaskEnumDetail::bitWidth(\n\
+         \x20   uint64_t{{static_cast<std::underlying_type_t<E>>(E::LLVM_BITMASK_LARGEST_ENUMERATOR)}});\n\
+         }} // namespace llvm\n",
+        any = detail("constexpr bool any"),
+    );
+    let fp = "#include \"bm.h\"\nnamespace legacy {\nenum FPClassTest : unsigned {\n  fcNone = 0,\n\n\
+              \x20 fcSNan = 0x0001,\n  fcQNan = 0x0002,\n  fcNegInf = 0x0004,\n  fcNegNormal = 0x0008,\n\
+              \x20 fcNegSubnormal = 0x0010,\n  fcNegZero = 0x0020,\n  fcPosZero = 0x0040,\n\
+              \x20 fcPosSubnormal = 0x0080,\n  fcPosNormal = 0x0100,\n  fcPosInf = 0x0200,\n\n\
+              \x20 fcNan = fcSNan | fcQNan,\n  fcInf = fcPosInf | fcNegInf,\n\
+              \x20 fcNormal = fcPosNormal | fcNegNormal,\n  fcSubnormal = fcPosSubnormal | fcNegSubnormal,\n\
+              \x20 fcZero = fcPosZero | fcNegZero,\n  fcPosFinite = fcPosNormal | fcPosSubnormal | fcPosZero,\n\
+              \x20 fcNegFinite = fcNegNormal | fcNegSubnormal | fcNegZero,\n  fcFinite = fcPosFinite | fcNegFinite,\n\
+              \x20 fcPositive = fcPosFinite | fcPosInf,\n  fcNegative = fcNegFinite | fcNegInf,\n\n\
+              \x20 fcAllFlags = fcNan | fcInf | fcFinite,\n};\n\n\
+              LLVM_DECLARE_ENUM_AS_BITMASK($(FPClassTest|legacy::FPClassTest), /* LargestValue */ $(fcPosInf|~fp.h:fcPosInf =:legacy::fcPosInf));\n\n\
+              $(FPClassTest|legacy::FPClassTest) fneg($(FPClassTest|legacy::FPClassTest) Mask);\n$(FPClassTest|legacy::FPClassTest) inverse_fabs($(FPClassTest|legacy::FPClassTest) Mask);\n\
+              enum class Flags : unsigned { A = 1, B = 2, LLVM_MARK_AS_BITMASK_ENUM(B) };\n}\n";
+    let m = "#include \"fp.h\"\nint main() {\n\
+             \x20 auto t = $(legacy::fcNan|~fp.h:fcNan =:legacy::fcNan) | $(legacy::fcInf|~fp.h:fcInf =:legacy::fcInf);\n\
+             \x20 t &= ~$(legacy::fcSNan|~fp.h:fcSNan =:legacy::fcSNan);\n\
+             \x20 static_assert($(legacy::BitWidth)<$(legacy::Flags)> == 2);\n\
+             \x20 auto f = $(legacy::Flags)::A | $(legacy::Flags)::B;\n\
+             \x20 return any(t) && any(f) && $(legacy::fneg)(t) == t ? 0 : 1;\n}\n";
+    {
+        let tag = format!("wp221_llvm_bitmask_{pn}");
+        let r = run(&tag, &[("bm.h", &bm), ("fp.h", fp), ("m.cpp", m)], &one("m.cpp"), pol);
+        let s = r.summary();
+        for (rel, whole) in [
+            ("bm.h", "LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE();"),
+            ("fp.h", "LLVM_DECLARE_ENUM_AS_BITMASK(FPClassTest, /* LargestValue */ fcPosInf);"),
+        ] {
+            let (lo, hi) = range_of(&r, rel, whole);
+            let spans = spans_of(&r, rel);
+            assert!(spans.contains_key(&(lo, hi)), "{tag} {rel}: {:?}\n{s}", spans.keys());
+            for &(a, b) in spans.keys() {
+                assert!((a, b) == (lo, hi) || b <= lo || hi <= a, "{tag} {rel}: {a}..{b}\n{s}");
+            }
+        }
+        // `fneg` is declared only (S2): it stays under every policy.
+        assert!(stays_either(&r, "legacy::fneg"), "{tag}:\n{s}");
+        assert_eq!(stays_either(&r, "legacy::FPClassTest"), pn != "none", "{tag}:\n{s}");
+    }
+}
+
+/// WP-221, libc++ 19's `__memory/pointer_traits.h:43` (`_LIBCPP_CLASS_TRAITS_HAS_XXX(
+/// __has_pointer, pointer);`, the 194 re-check: every libc++ TU including it refused
+/// `overlapping_members` at 1614..1666 and 1614..1667): one invocation writes a class
+/// template and its own partial specialisation, the specialisation ending at the `;`
+/// after it; two invocations in a row. Each invocation is one member span holding its
+/// template; the images compile under every policy, with the namespace written plainly
+/// and by an owned macro (`_LIBCPP_BEGIN_NAMESPACE_STD`). The body's `false_type`,
+/// `true_type` and `void_t` are tier 2 references (`09` §9.2), marked.
+#[test]
+fn render_wp221_libcxx_class_traits_has_xxx() {
+    let body = "struct false_type { static const bool value = false; };\n\
+                struct true_type { static const bool value = true; };\n\
+                template <class...> using void_t = void;\n\
+                // clang-format off\n\
+                #define CLASS_TRAITS_HAS_XXX(NAME, PROPERTY) \\\n\
+                \x20 template <class _Tp, class = void> \\\n\
+                \x20 struct NAME : $(false_type|legacy::false_type) {}; \\\n\
+                \x20 template <class _Tp> \\\n\
+                \x20 struct NAME<_Tp, $(void_t|legacy::void_t)<typename _Tp::PROPERTY> > : $(true_type|legacy::true_type) {}\n\
+                // clang-format on\n\n\
+                CLASS_TRAITS_HAS_XXX(has_pointer, pointer);\n\
+                CLASS_TRAITS_HAS_XXX(has_element_type, element_type);\n\
+                struct P { using element_type = int; };\nstruct K { int v; };\n";
+    let use_ = "!$(legacy::has_pointer)<$(legacy::K)>::value && \
+                $(legacy::has_element_type)<$(legacy::P)>::value";
+    let stays = [
+        "legacy::has_pointer",
+        "legacy::has_element_type",
+        "legacy::false_type",
+        "legacy::void_t",
+        "legacy::K",
+    ];
+    let check = |pn: &str, r: &Done| {
+        one_text(pn, r, "CLASS_TRAITS_HAS_XXX(has_pointer, pointer);", &["legacy::has_pointer"]);
+        one_text(
+            pn,
+            r,
+            "CLASS_TRAITS_HAS_XXX(has_element_type, element_type);",
+            &["legacy::has_element_type"],
+        );
+    };
+    wp221_case("libcxx_has_xxx", body, use_, &stays, check);
+    // The namespace opened and closed by an owned macro: its name is renamed at the
+    // definition when the block moves (`09` §9.3 row 1), marked by `K`'s side.
+    let m = format!("#include \"x.h\"\nint main() {{ return {use_} ? 0 : 1; }}\n");
+    let xh = format!(
+        "#define BEGIN_NS namespace $(legacy|~x.h:struct K:legacy) {{\n#define END_NS }}\n\
+         BEGIN_NS\n{body}END_NS\n"
+    );
+    for (pn, pol) in [("none", ""), ("stay_k", "stay legacy::K\n")] {
+        let t = format!("wp221_libcxx_has_xxx_macro_ns_{pn}");
+        let r = run(&t, &[("x.h", &xh), ("m.cpp", &m)], &one("m.cpp"), pol);
+        check(pn, &r);
+    }
+}
+
+/// WP-221 variants (the brief's list): each relocates under no policy and under each
+/// `stay`, and the images compile. The shapes whose units share a macro invocation are
+/// recorded at one span with one disposition (`one_text`).
+#[test]
+fn render_wp221_variants() {
+    let k = "struct K { int v; };\n";
+    // An enumeration with a fixed underlying type and a macro in its enumerator list.
+    wp221_case(
+        "enum_macro_enumerator",
+        &format!(
+            "#define LAST(x) LARGEST = x\nenum class E : unsigned {{ a = 1, b = 2, LAST(b) }};\n{k}"
+        ),
+        "$(legacy::E)::LARGEST == $(legacy::E)::b && $(legacy::K){}.v == 0",
+        &["legacy::E", "legacy::K"],
+        |_, _| {},
+    );
+    // A class and a variable in one declaration, and a class whose `;` is on its own line.
+    wp221_case(
+        "struct_var",
+        &format!("struct S {{ int v; }} s;\n{k}"),
+        "$(legacy::s).v == 0 && $(legacy::S){}.v == 0 && $(legacy::K){}.v == 0",
+        &["legacy::S", "legacy::s", "legacy::K"],
+        |pn, r| assert_eq!(stays_either(r, "legacy::S"), stays_either(r, "legacy::s"), "{pn}"),
+    );
+    wp221_case(
+        "struct_semi_line",
+        &format!("struct S {{ int v; }}\n;\n{k}"),
+        "$(legacy::S){}.v == 0 && $(legacy::K){}.v == 0",
+        &["legacy::S", "legacy::K"],
+        |_, _| {},
+    );
+    // `typedef enum {...} E;`.
+    wp221_case(
+        "typedef_enum",
+        &format!("typedef enum {{ ea = 1 }} E;\n{k}"),
+        "$(legacy::E)(1) == 1 && $(legacy::K){}.v == 0",
+        &["legacy::E", "legacy::K"],
+        |_, _| {},
+    );
+    // Members written out of their class at namespace scope: definitions, explicit
+    // instantiations and an explicit specialisation (Kiln's context for an explicit
+    // instantiation of a member is its class: no `member_outside_its_declaration`).
+    wp221_case(
+        "out_of_line_members",
+        &format!(
+            "template <class T> struct R {{ static int h; static int get(); }};\n\
+             template <class T> int R<T>::h = 1;\n\
+             template <class T> int R<T>::get() {{ return h; }}\n\
+             template int R<int>::h;\ntemplate int R<int>::get();\n\
+             template <> int R<char>::h = 2;\n\
+             struct S {{ static int x; int f(); }};\nint S::x = 3;\ninline int S::f() {{ return x; }}\n{k}"
+        ),
+        "$(legacy::R)<int>::get() == 1 && $(legacy::R)<char>::h == 2 && $(legacy::S)::x == 3 \
+         && $(legacy::S){}.f() == 3 && $(legacy::K){}.v == 0",
+        &["legacy::R", "legacy::S", "legacy::K"],
+        |_, _| {},
+    );
+    // A declaration ended by a macro expanding to `;`.
+    wp221_case(
+        "macro_semi",
+        &format!("#define SEMI ;\ninline int a = 1 SEMI\n{k}"),
+        "$(legacy::a) == 1 && $(legacy::K){}.v == 0",
+        &["legacy::a", "legacy::K"],
+        |_, _| {},
+    );
+    // A declaration followed by a macro expanding to its `;` and another declaration,
+    // whose `;` follows the invocation: the two share the invocation's text.
+    wp221_case(
+        "macro_more",
+        &format!("#define MORE ; inline int b = 2\ninline int a = 1 MORE;\n{k}"),
+        "$(legacy::a) == 1 && $(legacy::b) == 2 && $(legacy::K){}.v == 0",
+        &["legacy::a", "legacy::b", "legacy::K"],
+        |pn, r| one_text(pn, r, "inline int a = 1 MORE;", &["legacy::a", "legacy::b"]),
+    );
+    // Two declarations on one line: a wrap may land between them.
+    wp221_case(
+        "two_on_line",
+        &format!("inline int a = 1; inline int b = 2;\n{k}"),
+        "$(legacy::a) == 1 && $(legacy::b) == 2 && $(legacy::K){}.v == 0",
+        &["legacy::a", "legacy::b", "legacy::K"],
+        |pn, r| {
+            if pn == "stay_legacy_a" {
+                assert!(!stays_either(r, "legacy::b"), "{pn}:\n{}", r.summary());
+            }
+        },
+    );
+    // Two invocations joined by one declaration (`S` opens in `OPEN` and closes in
+    // `CLOSE`): `a`, `S` and `b` are one text, transitively.
+    wp221_case(
+        "macro_chain",
+        &format!(
+            "#define OPEN inline int a = 1; struct S {{\n#define CLOSE }} ; inline int b = 2\n\
+             OPEN int v; CLOSE;\n{k}"
+        ),
+        "$(legacy::a) == 1 && $(legacy::b) == 2 && $(legacy::S){}.v == 0 && $(legacy::K){}.v == 0",
+        &["legacy::a", "legacy::S", "legacy::b", "legacy::K"],
+        |pn, r| {
+            one_text(pn, r, "OPEN int v; CLOSE;", &["legacy::a", "legacy::S", "legacy::b"]);
+        },
+    );
+    // A macro writing a whole declaration and the head of the next, which the file
+    // finishes.
+    wp221_case(
+        "macro_head",
+        &format!(
+            "#define HEAD inline int a = 1; template <class T>\nHEAD struct T1 {{ int v = 3; }};\n{k}"
+        ),
+        "$(legacy::a) == 1 && $(legacy::T1)<int>{}.v == 3 && $(legacy::K){}.v == 0",
+        &["legacy::a", "legacy::T1", "legacy::K"],
+        |pn, r| one_text(pn, r, "HEAD struct T1 { int v = 3; };", &["legacy::a", "legacy::T1"]),
+    );
+}
+
+/// The text of Kiln request KM1's shape: an explicit specialisation declared in one
+/// opening of `legacy` and defined, with a member function defined in its body, in a later
+/// one; `g` follows it.
+const KM1_FWD: &str =
+    "namespace legacy {\ntemplate <class T> struct C;\ntemplate <> struct C<char>;\n}\n";
+const KM1_DEF: &str = "namespace legacy {\ntemplate <> struct C<char> { static int f() { return 1; } };\ninline int g() { return 2; }\n}\n";
+const KM1_USE: &str = "#include \"x.h\"\nint main() { return $(legacy::g)() == 2 && $(legacy::C)<char>::f() == 1 ? 0 : 1; }\n";
+
+/// WP-221 finding (Kiln request KM1; libc++ `__string/char_traits.h`, every TU including
+/// `<string>`): once the explicit specialisation `C<char>`, declared in an earlier opening,
+/// is defined with a member function in its body, Kiln lists the specialisation and every
+/// later declaration of that opening (`g`) as members of the earlier opening, and none
+/// for this one. Nothing then held `f`'s text but `f` itself, recorded for `C<char>`, so
+/// `stay legacy::C` wrapped `f` inside the class body (a post image that does not
+/// compile). A declaration written inside another declaration is no member of an
+/// opening: the extract fails closed, in one file and across two, and in libc++'s shape
+/// (a class template after the specialisation, whose members once overlapped it).
+#[test]
+fn render_wp221_kiln_km1_fails_closed() {
+    let base = "template <class C_, class I_, I_ E_>\nstruct base_ {\n  using char_type = C_;\n  static I_ eof() { return E_; }\n};\n";
+    let libcxx_def = format!(
+        "namespace legacy {{\ntemplate <> struct C<char> {{ static int f() {{ return 1; }} }};\n{base}}}\n"
+    );
+    let cases: [(&str, Vec<(&str, String)>); 3] = [
+        ("one_file", vec![("x.h", format!("{KM1_FWD}{KM1_DEF}"))]),
+        (
+            "two_files",
+            vec![("fwd.h", KM1_FWD.to_owned()), ("x.h", format!("#include \"fwd.h\"\n{KM1_DEF}"))],
+        ),
+        (
+            "libcxx",
+            vec![
+                ("fwd.h", KM1_FWD.to_owned()),
+                ("x.h", format!("#include \"fwd.h\"\n{libcxx_def}")),
+            ],
+        ),
+    ];
+    for (t, files) in &cases {
+        let m = "#include \"x.h\"\nint main() { return 0; }\n";
+        let mut fs: Vec<(&str, &str)> = files.iter().map(|(a, b)| (*a, b.as_str())).collect();
+        fs.push(("m.cpp", m));
+        let Err(e) = Fixture::try_build(&format!("wp221_km1_{t}"), &fs, &one("m.cpp")) else {
+            panic!("{t}: the extract did not fail closed");
+        };
+        assert!(
+            e.starts_with("unit_unknown: member_outside_its_declaration: ")
+                && e.contains("legacy::C<char>::f()")
+                && e.contains(
+                    "is written inside legacy::C<char>, which is no member of this opening"
+                ),
+            "{t}: {e}"
+        );
+    }
+}
+
+/// The outcome Kiln request KM1 is for: with `C<char>` and `g` listed in the opening that
+/// writes them, every policy renders and compiles.
+#[test]
+#[ignore = "Kiln request KM1: a declaration after a specialisation's definition is listed in an earlier opening"]
+fn render_wp221_kiln_km1_renders() {
+    for (t, files) in [
+        ("one_file", vec![("x.h".to_owned(), format!("{KM1_FWD}{KM1_DEF}"))]),
+        (
+            "two_files",
+            vec![
+                ("fwd.h".to_owned(), KM1_FWD.to_owned()),
+                ("x.h".to_owned(), format!("#include \"fwd.h\"\n{KM1_DEF}")),
+            ],
+        ),
+    ] {
+        for (pn, pol) in
+            [("none", ""), ("stay_g", "stay legacy::g\n"), ("stay_c", "stay legacy::C\n")]
+        {
+            let mut fs: Vec<(&str, &str)> =
+                files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            fs.push(("m.cpp", KM1_USE));
+            let _ = run(&format!("wp221_km1r_{t}_{pn}"), &fs, &one("m.cpp"), pol);
+        }
+    }
+}

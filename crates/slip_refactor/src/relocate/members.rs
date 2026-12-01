@@ -88,9 +88,27 @@ struct OpeningState {
     /// FR10: `(lo, hi, unit entity)` of every unit with no key recorded here, for the
     /// keyed units tied to a keyless one (`FriendTies::by_keyless_unit`).
     keyless_ents: Vec<(u64, u64, DeclId)>,
+    /// WP-221: `(invocation, span)` for each member span recorded from a declaration
+    /// with an end written by a macro: `invocation` is the file range of the outermost
+    /// invocation holding that end (Kiln's `SourceManager::expansion_span`). The units
+    /// of one invocation share its text ([`merge_macro_shared_spans`]).
+    macro_rows: Vec<(Span, (u64, u64))>,
 }
 
 impl OpeningState {
+    /// WP-221: notes the member span `span` of a declaration whose extent is `full`
+    /// under the outermost invocation of each of its ends written by a macro.
+    fn note_macro_ends(&mut self, sm: &SourceManager, full: Span, span: (u64, u64)) {
+        for end in [full.lo, full.hi] {
+            if end.is_macro() {
+                let inv = sm.expansion_span(end);
+                if inv.lo.is_valid() && inv.hi.is_valid() {
+                    self.macro_rows.push((inv, span));
+                }
+            }
+        }
+    }
+
     /// FR10: records a unit under `--from` with no unit key at member span `[lo, hi)`:
     /// a barrier there (`unrecognised`, or `macro_expansion` for text a macro writes),
     /// so nothing treats its text as a unit's, and, when nothing can track the unit
@@ -461,6 +479,7 @@ pub(super) fn collect(
                         st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
                     }
                     let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
+                    st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
                     for (ent, why) in keyless {
                         st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
                     }
@@ -500,6 +519,7 @@ pub(super) fn collect(
                 let mut keyless = Vec::new();
                 collect_subtree_units(ast, sm, keys, file_cache, m, &mut sub_keys, &mut keyless);
                 let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
+                st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
                 for (ent, why) in keyless {
                     st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
                 }
@@ -546,6 +566,7 @@ pub(super) fn collect(
                 }
                 seen_3a_direct.insert(m);
                 st.member_spans.push((mlo, mhi));
+                st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
 
                 // MF1 / W4 / WA3 / MF-B: key each member by its enclosing namespace-scope unit.
                 let unit_ent = namespace_scope_unit(ast, keys, m);
@@ -714,8 +735,36 @@ pub(super) fn collect(
             if !already_covered {
                 let unit_ent = namespace_scope_unit(ast, keys, raw_d);
                 if ns_cache.under_from(ast, unit_ent) {
+                    // WP-221 (Kiln request KM1): a declaration written inside another
+                    // declaration (a member of a class, a local of a function) is no
+                    // member of the opening: its text is covered by the enclosing
+                    // declaration, a member of this opening. Reaching here, that
+                    // declaration is no member of this opening (Kiln lists it in another
+                    // opening of the namespace), so nothing here holds its text and a
+                    // wrap would land inside it: fail closed. An explicit instantiation of
+                    // a member (`template int C<int>::x;`) is written at namespace scope,
+                    // though Kiln's context for it is the class's.
+                    if !is_explicit_inst && let Some(p) = written_inside_declaration(ast, raw_d) {
+                        let cand = &candidates[cand_idx];
+                        let path: Vec<String> = cand
+                            .ns_path
+                            .iter()
+                            .map(|c| String::from_utf8_lossy(c).into_owned())
+                            .collect();
+                        return Err(format!(
+                            "unit_unknown: member_outside_its_declaration: in {} (namespace \
+                             {}), {} ({mlo}..{mhi}) is written inside {}, which is no member \
+                             of this opening: no wrap may land inside a declaration \
+                             (`spec/migrate.md` §2.2, kind 3; Kiln request KM1)",
+                            String::from_utf8_lossy(&cand.file_path),
+                            path.join("::"),
+                            slip_digest::display_name(ast, raw_d),
+                            slip_digest::display_name(ast, p),
+                        ));
+                    }
                     let st = &mut states[cand_idx];
                     st.member_spans.push((mlo, mhi));
+                    st.note_macro_ends(sm, ext.full, (mlo, mhi));
                     match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                         Ok(key) => {
                             st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
@@ -761,6 +810,13 @@ pub(super) fn collect(
                 }
             }
         }
+    }
+
+    // WP-221: the units whose text shares a macro invocation (`LLVM_DECLARE_ENUM_AS_BITMASK
+    // (E, L);` writes two specialisations, the second ending at the `;` after the
+    // invocation) are one text: each is recorded at the union of their spans.
+    for st in &mut states {
+        merge_macro_shared_spans(st);
     }
 
     // MF-I2 (FR9): a class first declared by an elaborated-type-specifier inside another
@@ -1258,6 +1314,19 @@ fn in_linkage_block(
     false
 }
 
+/// The declaration `d` is written inside, when that is a class, an enumeration or a
+/// function (not a namespace, a linkage specification or an `export` block): Kiln's
+/// lexical context of `d`.
+fn written_inside_declaration(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let p = lexical_parent(ast, d)?;
+    let k = ast.decls.get(p).kind();
+    let scope = matches!(
+        k,
+        DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export
+    );
+    ((k.is_context() || k.is_function()) && !scope).then_some(p)
+}
+
 /// The parent of `d` in its lexical chain (its semantic parent when none is recorded).
 fn lexical_parent(ast: &Ast, d: DeclId) -> Option<DeclId> {
     ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx())
@@ -1468,6 +1537,102 @@ fn merge_non_contained_spans(mut spans: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
         out.push((lo, hi));
     }
     out
+}
+
+/// The root of `i`'s group in the union-find `parent` ([`merge_macro_shared_spans`]).
+fn find(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
+}
+
+/// WP-221: the member spans of declarations that share the text of one macro invocation
+/// (an end of each is written by it, [`OpeningState::note_macro_ends`]) become their
+/// union, transitively: `#define D(E) template <> struct A<E> {}; template <> struct B<E>
+/// {}` then `D(X);` writes `A<X>` at the invocation's range and `B<X>` from it to the `;`
+/// after it, so the two spans overlap. They are one text that only moves or stays whole:
+/// every member, barrier, keyless unit and `unkeyed` entry at one of the spans is recorded
+/// at the union, where the fold refuses `macro_body` when its units disagree (W2). Every
+/// span with an end in an invocation contains the invocation's range, so the spans of one
+/// group overlap and the union adds no text no member of the group had. The classification
+/// reads only Kiln's records (`DeclExtent::full`, `SourceManager::expansion_span`); an
+/// overlap it does not explain still fails the extract closed ([`check_member_spans`]).
+fn merge_macro_shared_spans(st: &mut OpeningState) {
+    if st.macro_rows.is_empty() {
+        return;
+    }
+    let mut ix: HashMap<(u64, u64), usize> = HashMap::new();
+    let mut spans: Vec<(u64, u64)> = Vec::new();
+    let mut parent: Vec<usize> = Vec::new();
+    let mut by_inv: HashMap<Span, usize> = HashMap::new();
+    for &(inv, span) in &st.macro_rows {
+        let i = *ix.entry(span).or_insert_with(|| {
+            spans.push(span);
+            parent.push(parent.len());
+            parent.len() - 1
+        });
+        match by_inv.get(&inv) {
+            Some(&j) => {
+                let (a, b) = (find(&mut parent, i), find(&mut parent, j));
+                if a != b {
+                    parent[a] = b;
+                }
+            }
+            None => {
+                by_inv.insert(inv, i);
+            }
+        }
+    }
+    let mut union: HashMap<usize, (u64, u64)> = HashMap::new();
+    for (i, &(lo, hi)) in spans.iter().enumerate() {
+        let r = find(&mut parent, i);
+        let u = union.entry(r).or_insert((lo, hi));
+        *u = (u.0.min(lo), u.1.max(hi));
+    }
+    let mut remap: HashMap<(u64, u64), (u64, u64)> = HashMap::new();
+    for (i, &span) in spans.iter().enumerate() {
+        let u = union[&find(&mut parent, i)];
+        if u != span {
+            remap.insert(span, u);
+        }
+    }
+    st.macro_rows.clear();
+    if remap.is_empty() {
+        return;
+    }
+    let at = |lo: u64, hi: u64| remap.get(&(lo, hi)).copied().unwrap_or((lo, hi));
+    st.members_set = std::mem::take(&mut st.members_set)
+        .into_iter()
+        .map(|m| {
+            let (lo, hi) = at(m.lo, m.hi);
+            MemberUnit { lo, hi, key: m.key }
+        })
+        .collect();
+    st.barriers_set = std::mem::take(&mut st.barriers_set)
+        .into_iter()
+        .map(|b| {
+            let (lo, hi) = at(b.lo, b.hi);
+            MemberBarrier { lo, hi, kind: b.kind }
+        })
+        .collect();
+    st.unkeyed_set = std::mem::take(&mut st.unkeyed_set)
+        .into_iter()
+        .map(|u| {
+            let (lo, hi) = at(u.lo, u.hi);
+            UnkeyedUnit { lo, hi, ..u }
+        })
+        .collect();
+    for s in &mut st.member_spans {
+        *s = at(s.0, s.1);
+    }
+    for e in &mut st.elaborated {
+        (e.0, e.1) = at(e.0, e.1);
+    }
+    for e in &mut st.keyless_ents {
+        (e.0, e.1) = at(e.0, e.1);
+    }
 }
 
 /// SF-I1 (FR9): records every entity tied to a unit of `members` (`by_class`, WB4 and
@@ -1801,10 +1966,52 @@ mod tests {
     use slip_model::Digest;
     use slip_model::migrate::{BarrierKind, MemberBarrier, MemberUnit};
 
-    use super::check_member_spans;
+    use super::{OpeningState, check_member_spans, merge_macro_shared_spans};
+    use slip_kiln::kiln::source::{Loc, Span};
 
     fn set(spans: &[(u64, u64, u8)]) -> BTreeSet<MemberUnit> {
         spans.iter().map(|&(lo, hi, k)| MemberUnit { lo, hi, key: Digest([k; 32]) }).collect()
+    }
+
+    /// WP-221: the spans that hold one invocation's text are one group, linked
+    /// transitively and in any order of the rows. Invocation `X` writes `s1` and the start
+    /// of `s3`, `Y` the end of `s3` and `s2`: all three are recorded at their union, with
+    /// their units, and a span no invocation holds is left alone.
+    #[test]
+    fn macro_shared_spans_group_transitively_in_any_order() {
+        let inv = |a: u32, b: u32| Span::new(Loc::from_raw(a), Loc::from_raw(b));
+        let (x, y) = (inv(1, 2), inv(3, 4));
+        let (s1, s2, s3) = ((0, 10), (20, 30), (5, 25));
+        let rows = [(x, s1), (x, s3), (y, s3), (y, s2)];
+        let mut orders: Vec<Vec<usize>> = vec![vec![]];
+        for _ in 0..rows.len() {
+            let mut next = Vec::new();
+            for o in &orders {
+                for i in (0..rows.len()).filter(|i| !o.contains(i)) {
+                    let mut n = o.clone();
+                    n.push(i);
+                    next.push(n);
+                }
+            }
+            orders = next;
+        }
+        assert_eq!(orders.len(), 24);
+        for order in orders {
+            let mut st = OpeningState {
+                members_set: set(&[(0, 10, 1), (20, 30, 2), (5, 25, 3), (40, 50, 4)]),
+                member_spans: vec![s1, s2, s3, (40, 50)],
+                ..OpeningState::default()
+            };
+            st.macro_rows = order.iter().map(|&i| rows[i]).collect();
+            merge_macro_shared_spans(&mut st);
+            assert_eq!(
+                st.members_set,
+                set(&[(0, 30, 1), (0, 30, 2), (0, 30, 3), (40, 50, 4)]),
+                "{order:?}"
+            );
+            assert_eq!(st.member_spans, vec![(0, 30), (0, 30), (0, 30), (40, 50)], "{order:?}");
+            assert!(st.macro_rows.is_empty());
+        }
     }
 
     /// MF-I2 (FR9): the guard behind the elaborated-type-specifier fix. Equal spans (one

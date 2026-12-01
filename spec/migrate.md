@@ -274,7 +274,20 @@ declaration reaches the class through the friend; fix round 9, SF-I1). The
 extract then checks each opening's member spans: two that overlap without being
 equal fail it closed (`unit_unknown: overlapping_members: in {file} (namespace
 {path}), the member spans … overlap without being equal …`), since no wrap may
-land inside another declaration:
+land inside another declaration. Before that check, the units that share one
+macro invocation's text are one text (WP-221): a member span with an end
+written by a macro holds the file range of the outermost invocation holding
+that end (Kiln's expansion span), so the spans of declarations an invocation
+writes overlap (`LLVM_DECLARE_ENUM_AS_BITMASK(E, L);` writes two explicit
+specialisations, the second ending at the `;` after the invocation). Every span
+that holds one invocation's text, linked transitively, is recorded at the union
+of the group's spans, with every unit, barrier and keyless row of the group;
+an overlap no invocation explains still fails closed. A declaration written
+inside another declaration (a member of a class, a local of a function: its
+Kiln lexical context is that declaration) is never a member of an opening; one
+reached for an opening that does not hold the enclosing declaration fails the
+extract closed (`unit_unknown: member_outside_its_declaration: …`; Kiln request
+KM1, ledger row 94):
 
 ```
 MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (open_offset, namespace_path, in_included_root)
