@@ -72,6 +72,20 @@ pub const FACT_KIND_READING: u64 = 33;
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
 
+pub use crate::migrate_survey::{
+    AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, DIRECTIVE_BEFORE_SAMPLE_MAX,
+    DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, DirectiveEntry, DirectiveScope,
+    DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectivesFact,
+    FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
+    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS,
+    FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
+    FACT_KIND_UNCOVERED, GeneratedFact, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
+    MacroNamesFact, NamesFact, ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact,
+    RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact,
+    StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
+    UncoveredRange, WrittenIdent,
+};
+
 fn malformed(offset: usize, what: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, offset, what)
 }
@@ -816,13 +830,16 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_USED_DECLARED_ONLY => {
             UsedDeclaredOnlyFact::from_bytes(payload)?;
         }
+        FACT_KIND_SIGNATURES..=FACT_KIND_GENERATED => {
+            crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;
+        }
         FACT_KIND_DESTINATION => {
             DestinationFact::from_bytes(payload)?;
         }
         FACT_KIND_READING => {
             ReadingFact::from_bytes(payload)?;
         }
-        // Unknown future fact kinds (`kind >= 7`) are admitted without error
+        // Unknown future fact kinds (`7..=15`, `29..=31`, `34..`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }

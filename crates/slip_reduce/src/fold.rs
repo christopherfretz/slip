@@ -2324,7 +2324,7 @@ fn first_complete_role<'a>(
     })
 }
 
-/// Interim (ledger row 50; removed in P-c once Kiln KQ2 / WP-3872 lands): the
+/// Interim (ledger row 51; removed in P-c once Kiln KQ2 / WP-3872 lands): the
 /// normalised display label of `info` for label-target matching.
 ///
 /// Reads ONLY structured [`Designator`] fields — never parses or scans printed
