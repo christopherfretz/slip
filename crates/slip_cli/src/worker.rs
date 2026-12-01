@@ -72,7 +72,7 @@ pub struct MapTask {
     /// The last job's `Ownership` blob, kept while `job.files` is the same.
     kept_files: Option<(Digest, Ownership)>,
     /// When set, the map job runs the M4-S0 migration survey under this rule
-    /// (`spec/migrate.md` §8, WP-192): raw facts (`0..=5`, `16..=28`) are
+    /// (`spec/migrate.md` §10, WP-192): raw facts (`1..=6`, `16..=28`, `32`, `33`) are
     /// published as content-addressed `FactBlob`s and referenced by shard
     /// section 40 (`facts`).
     survey_rule: Option<MigrateRule>,
@@ -511,8 +511,8 @@ impl BlobSink for StoreBlobSink<'_> {
 
 /// Map job for `slip migrate survey` (round 0, WP-192): parses one observer
 /// with `lookups`, `written`, and `pp_record`, runs the semantic digest walk
-/// once under `rule` and `ownership`, extracts all raw facts (`0..=5`,
-/// `16..=28`) reusing that digest output, publishes content-addressed
+/// once under `rule` and `ownership`, extracts all raw facts (`1..=6`,
+/// `16..=28`, `32`, `33`) reusing that digest output, publishes content-addressed
 /// `FactBlob`s to `store`, and writes section 40 (`facts`), `digests`,
 /// `names`, and `m4.s0.*` counters on an `ok` shard.
 fn map_shard_survey(
@@ -1048,8 +1048,8 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
             .find(|c| c.name == "digest.cause.unaccounted.spelling.unreached")
             .map_or(0, |c| c.value);
         assert_eq!(
-            unreached, 1,
-            "expected exact 1 unit-scoped refusal, got {unreached}; counters={:?}",
+            unreached, 0,
+            "WP-3740 + Rule 13 account for P<T*>, expected 0 unreached refusals, got {unreached}; counters={:?}",
             shard.counters
         );
     }
@@ -1113,8 +1113,8 @@ int use() { return hdr_a() + hdr_b(); }
         assert_eq!(tu_wide, 0, "worker reach_net with #include+macro must not trigger TU-wide");
         assert_eq!(unowned, 0, "worker reach_net with #include+macro must have exact extents");
         assert_eq!(
-            unreached, 1,
-            "only P<T*> (not macro-expanded hdr_a/hdr_b) may be refused, got {unreached}"
+            unreached, 0,
+            "WP-3740 + Rule 13 account for P<T*> (and hdr_a/hdr_b stay clean), got {unreached}"
         );
     }
 

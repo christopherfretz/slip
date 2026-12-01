@@ -1,2 +1,0 @@
-indeterminate U
-indeterminate template <class, int> int g(type-parameter-0-0)

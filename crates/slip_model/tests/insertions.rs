@@ -117,7 +117,9 @@ fn shard_with(edits: Edits) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 
@@ -208,6 +210,7 @@ fn sample_set() -> EditSet {
                 first: vec![d(0xa0)],
             }],
         },
+        pins: Vec::new(),
     }
 }
 

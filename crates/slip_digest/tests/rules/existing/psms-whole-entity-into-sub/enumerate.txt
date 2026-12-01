@@ -1,0 +1,2 @@
+differs: produced-space-member-stays acme::sub is moved and in acme's produced scope while receiving single entity other::q(); hand-written existing.txt lists staying acme::sub::y()
+-wide acme::sub::y()

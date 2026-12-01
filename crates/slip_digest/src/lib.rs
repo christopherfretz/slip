@@ -111,8 +111,11 @@
 //! Every recursive step (a type, a key, an `Nns`, a template name, an
 //! argument list, a template head, a declaration stream) enters one level
 //! of `walk::DEPTH_LIMIT` (200); past it the stream is indeterminate with
-//! `Unaccounted("walk/depth")`. The memo of type digests and keys makes
-//! the depth reached that of one new nesting, not of the whole AST.
+//! `Unaccounted("walk/depth")`. Each memoised entry (keys, views, probes,
+//! types, content digests, constants) records its intrinsic nesting height
+//! and is hit only when `depth + height <= DEPTH_LIMIT` (WP-208), so the
+//! stack stays bounded by `DEPTH_LIMIT` while the `walk/depth` outcome
+//! never depends on walk order or memo warmth.
 //!
 //! Statements and expressions nest far deeper than 200 (LLVM has call and
 //! operator chains thousands of levels deep), so they have their own
@@ -238,6 +241,7 @@ mod own_lists;
 mod own_spelling;
 mod owned;
 mod owned_lists;
+mod pure;
 pub mod query;
 pub mod reach;
 pub mod records;
@@ -254,6 +258,8 @@ mod types;
 mod units;
 mod value;
 mod walk;
+#[cfg(test)]
+mod wp208_tests;
 
 #[cfg(test)]
 mod tests;
@@ -269,7 +275,7 @@ pub use relax::{
     StringSiteData, encode_marked_content, encode_sel,
 };
 pub use relax_str::{MarkableEdit, RelaxSide, markable_edits_from_overlay};
-pub use rule_use::{Declares, RebuiltOutput};
+pub use rule_use::{CutDetail, Declares, RebuiltOutput};
 pub use walk::STACK_SIZE;
 
 /// A finished translation unit (`spec/digest.md` §1 rule 4).

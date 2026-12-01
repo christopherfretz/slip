@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::QualType;
+use slip_kiln::kiln::ast::attr::AttrKind;
 use slip_kiln::kiln::ast::decl::{
     DeclFlags, DeclKind, Defaulted, FriendKind, TemplLinkKind, VarStorage,
 };
@@ -25,9 +25,10 @@ use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::{TypeNames, TypeView};
+use slip_kiln::kiln::ast::{AttrId, QualType};
 use slip_model::Digest;
 use slip_model::migrate::{DeclaredOnlyMember, DefinedFact, MigrateRule, UsedDeclaredOnlyFact};
-use slip_model::transform::FileClass;
+use slip_model::transform::{FileClass, is_file_path};
 
 use super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit};
 
@@ -55,7 +56,7 @@ pub(super) fn collect(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-) -> (BTreeMap<Vec<u8>, DefinedFact>, BTreeMap<Vec<u8>, UsedDeclaredOnlyFact>) {
+) -> Result<Collected, String> {
     let ast = unit.ast();
     let sm = unit.sm();
     let mut per_file: BTreeMap<Vec<u8>, PerFileDefined> = BTreeMap::new();
@@ -70,6 +71,11 @@ pub(super) fn collect(
     let mut name_to_member_keys: HashMap<String, Vec<Digest>> = HashMap::new();
     // Set of member keys defined in this TU (no need to emit as used-declared-only if defined here).
     let mut defined_in_tu: HashSet<Digest> = HashSet::new();
+    // WP-217 (ledger row 13): the declarations behind each watched member key, for the
+    // cross-check of the use scan against Kiln's odr-use bit (`DeclFlags::USED`), and
+    // the keys of virtual members (counted as used whatever the scan says, `09` §4 S2).
+    let mut watched_decls: BTreeMap<Digest, Vec<DeclId>> = BTreeMap::new();
+    let mut virtual_keys: HashSet<Digest> = HashSet::new();
     let mut any_invalid_owned_decl = false;
 
     for d in ast.decls.ids() {
@@ -107,7 +113,12 @@ pub(super) fn collect(
                 | DeclKind::CXXConversion
         );
         let is_var = matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization);
-        if !is_func && !is_var {
+        // Kiln gives every class specialization `DeclKind::CXXRecord` (re-check d, N-1).
+        let is_class = kind == DeclKind::CXXRecord;
+        if !is_func && !is_var && !is_class {
+            continue;
+        }
+        if is_class && ast.first(d) != d {
             continue;
         }
         if !ns_cache.under_from(ast, d) {
@@ -126,11 +137,36 @@ pub(super) fn collect(
             continue;
         }
 
+        if is_class {
+            if let Some(rec) = class_emission_overpin(ast, keys, d)? {
+                let entry = per_file.entry(file).or_default();
+                match rec {
+                    ClassRecord::Defined(k) => {
+                        entry.defined.insert(k);
+                        defined_in_tu.insert(k);
+                    }
+                    ClassRecord::Member(m) => {
+                        entry.declared_only_members.entry(m.member).or_insert(m);
+                    }
+                }
+            }
+            continue;
+        }
+        if is_func && has_gnu_inline(ast, d) {
+            return Err(format!(
+                "unit_unknown: kiln/emission: gnu_inline: {} under --from is a GNU inline \
+                 function, whose definition this translation unit does not emit, and Kiln \
+                 does not yet say where its symbol comes from (`09` §4 S2; ledger row 43, \
+                 Kiln WP-3867)",
+                slip_digest::display_name(ast, d)
+            ));
+        }
+
         let e = keys.entity(d);
         let Ok(key_id) = keys.key_id(e) else { continue };
 
         let is_def =
-            if is_func { is_func_defined_here(ast, d, e) } else { is_var_definition(ast, d) };
+            if is_func { is_func_defined_here(ast, d)? } else { is_var_definition(ast, d) };
 
         let entry = per_file.entry(file).or_default();
         if is_def {
@@ -173,6 +209,10 @@ pub(super) fn collect(
                 })
                 .or_insert(DeclaredOnlyMember { member: key_id, unit: unit_key, is_virtual });
             member_entity_to_key.insert(e, key_id);
+            watched_decls.entry(key_id).or_default().push(d);
+            if is_virtual {
+                virtual_keys.insert(key_id);
+            }
             if kind == DeclKind::CXXDestructor
                 && let Some(class_ctx) = ast.decls.get(e).ctx()
             {
@@ -190,6 +230,7 @@ pub(super) fn collect(
     // Remove members that were defined elsewhere in this same TU from the use-watch map.
     member_entity_to_key.retain(|_, k| !defined_in_tu.contains(k));
     class_to_dtor_key.retain(|_, k| !defined_in_tu.contains(k));
+    watched_decls.retain(|k, _| !defined_in_tu.contains(k));
 
     // Build `DefinedFact` per file (within one file, a definition dominates a forward declaration).
     let mut def_out = BTreeMap::new();
@@ -409,6 +450,15 @@ pub(super) fn collect(
         }
     }
 
+    let CrossCheck { unconfirmed: used_unconfirmed, attributed: used_attributed } =
+        cross_check_uses(
+            ast,
+            &watched_decls,
+            &virtual_keys,
+            main_file.as_deref(),
+            &mut used_by_file,
+        )?;
+
     let mut used_out = BTreeMap::new();
     for (file, acc) in used_by_file {
         if !acc.used.is_empty() || acc.incomplete {
@@ -422,7 +472,81 @@ pub(super) fn collect(
         }
     }
 
-    (def_out, used_out)
+    Ok(Collected { defined: def_out, used: used_out, used_unconfirmed, used_attributed })
+}
+
+/// What [`collect`] writes: the defined and used-declared-only facts per file, and the
+/// two counts of [`cross_check_uses`].
+pub(super) struct Collected {
+    pub(super) defined: BTreeMap<Vec<u8>, DefinedFact>,
+    pub(super) used: BTreeMap<Vec<u8>, UsedDeclaredOnlyFact>,
+    pub(super) used_unconfirmed: u64,
+    pub(super) used_attributed: u64,
+}
+
+/// The counts of [`cross_check_uses`].
+struct CrossCheck {
+    /// Members the scan found used that Kiln does not mark odr-used.
+    unconfirmed: u64,
+    /// Members Kiln marks odr-used that the scan placed nowhere, recorded as used in the
+    /// main file.
+    attributed: u64,
+}
+
+/// WP-217 (audit row 3, R4; ledger row 13): the use scan above is Slip's stand-in for
+/// a use-site record Kiln does not keep ([KR20](../../../../docs/requests/KR20-use-site-record.md)).
+/// Kiln records whether a declaration is odr-used ([basic.def.odr]), `DeclFlags::USED`
+/// on its first declaration (Kiln `Sema::mark_used`), and that bit is the cross-check:
+///
+/// - Kiln says used and the scan placed no use (an implicit use it does not emulate,
+///   such as `new M[2]`'s destructor): the member is recorded as used in the
+///   translation unit's main file, and counted (`attributed`). The fold reads `used`
+///   only as a union over every blob (`spec/migrate.md` §4.3 S2), so the file a use is
+///   recorded in does not change the stay set; WP-217 fix round 1 (review MF-1)
+///   replaced the refusal this was. With no main file to record it in, the extract
+///   fails closed (`use_unplaced`), naming the member. A virtual member is exempt (it
+///   counts as used whatever the scan says), and so is a translation unit whose use
+///   record is already incomplete (it counts every member it sees as used).
+/// - The scan found a use and Kiln says not used (an unevaluated operand, a dependent
+///   name matched by spelling): counted (`unconfirmed`), not refused; an over-pin.
+fn cross_check_uses(
+    ast: &Ast,
+    watched: &BTreeMap<Digest, Vec<DeclId>>,
+    virtual_keys: &HashSet<Digest>,
+    main_file: Option<&[u8]>,
+    used_by_file: &mut BTreeMap<Vec<u8>, PerFileUsed>,
+) -> Result<CrossCheck, String> {
+    let mut out = CrossCheck { unconfirmed: 0, attributed: 0 };
+    if watched.is_empty() {
+        return Ok(out);
+    }
+    let incomplete = used_by_file.values().any(|u| u.incomplete);
+    let scanned: HashSet<Digest> =
+        used_by_file.values().flat_map(|u| u.used.iter().copied()).collect();
+    let odr_used = |d: DeclId| {
+        ast.decls.get(d).has(DeclFlags::USED) || ast.decls.get(ast.first(d)).has(DeclFlags::USED)
+    };
+    for (key, decls) in watched {
+        let kiln = decls.iter().any(|&d| odr_used(d));
+        let scan = scanned.contains(key);
+        if kiln && !scan && !incomplete && !virtual_keys.contains(key) {
+            let Some(mf) = main_file.filter(|f| is_file_path(f)) else {
+                return Err(format!(
+                    "unit_unknown: use_unplaced: {} under --from is declared only, and Kiln \
+                     marks it odr-used in this translation unit while the use scan found no \
+                     use of it, and the translation unit has no main file to record the use \
+                     in (`09` §4 S2; ledger row 13)",
+                    slip_digest::display_name(ast, decls[0])
+                ));
+            };
+            used_by_file.entry(mf.to_vec()).or_default().used.insert(*key);
+            out.attributed += 1;
+        }
+        if scan && !kiln {
+            out.unconfirmed += 1;
+        }
+    }
+    Ok(out)
 }
 
 /// Unwraps array types (NOT references or pointers) to find an owned value record `DeclId`.
@@ -449,30 +573,181 @@ fn pointee_record(ast: &Ast, q: QualType) -> Option<DeclId> {
     }
 }
 
-/// True if `cls` has a defined destructor (user-provided body or defaulted) that
-/// will invoke subobject destructors.
+/// True if `cls` has a destructor defined in this translation unit (a body or
+/// defaulted, in the class or out of line) that will invoke subobject destructors.
+/// WP-217 fix round 1 (review MF-1): the destructor's definition is read through Kiln's
+/// redeclaration chain, so `H::~H() {}` or `H::~H() = default;` written after the class
+/// counts as the in-class forms do (the pimpl idiom).
 fn class_destroys_subobjects(ast: &Ast, cls: DeclId) -> bool {
-    for m in ast.decls.members(cls) {
-        if ast.decls.get(m).kind() == DeclKind::CXXDestructor
-            && let Some(f) = ast.decls.function(m)
-            && !f.spec.is_deleted()
-            && (f.body.is_some() || f.spec.defaulted() != Defaulted::No)
-        {
-            return true;
-        }
-    }
-    false
+    let defines = |d: DeclId| {
+        ast.decls.function(d).is_some_and(|f| {
+            !f.spec.is_deleted() && (f.body.is_some() || f.spec.defaulted() != Defaulted::No)
+        })
+    };
+    ast.decls.members(cls).any(|m| {
+        ast.decls.get(m).kind() == DeclKind::CXXDestructor && ast.redecls_of(m).any(defines)
+    })
 }
 
-fn is_func_defined_here(ast: &Ast, d: DeclId, e: DeclId) -> bool {
-    if ast.definition(e) == Some(d) {
-        return true;
+/// What [`class_emission_overpin`] records for a class.
+enum ClassRecord {
+    /// The class's key, in `defined`.
+    Defined(Digest),
+    /// The class as a virtual declared-only member of its primary template's unit.
+    Member(DeclaredOnlyMember),
+}
+
+/// WP-217-I (ledger row 43; design revisit 217r §3): the interim over-pin for a class's
+/// own symbols (its vtable group: vtable, VTT, construction vtables and, with RTTI,
+/// typeinfo), which no function or variable record carries (re-check c's WA-2: a
+/// dynamic class template under `extern template struct TM<int>;` whose vtable only the
+/// library with the explicit instantiation definition emits).
+///
+/// It reads ONLY the class's own explicit instantiation kind, Kiln's
+/// `Ast::spec_info` (a class template specialization) or `Ast::member_spec_info` (a
+/// member class of one), on first declaration `d`. Whether the class is dynamic, and
+/// where its vtable is emitted, is not derived here: that is Kiln's
+/// `vtable_emission` (WP-3867), which replaces this predicate. Until then:
+/// - an explicit instantiation declaration: the class is a declared-only member of its
+///   primary template's unit with `is_virtual: true`, so the template stays (S2) unless
+///   some plan translation unit records the class `defined`. A non-dynamic class is
+///   over-pinned (it has no vtable to miss);
+/// - an explicit instantiation definition: its key is `defined` (the translation unit
+///   emits the vtable group of a dynamic class);
+/// - anything else: no record (`None`).
+///
+/// A class under an explicit instantiation declaration that has no key, or whose unit
+/// has none, fails the extract rather than drop the record; a keyless class under an
+/// explicit instantiation definition records nothing (dropping a `defined` record can
+/// only hold more).
+fn class_emission_overpin(
+    ast: &Ast,
+    keys: &mut Keys<'_>,
+    d: DeclId,
+) -> Result<Option<ClassRecord>, String> {
+    let own = ast
+        .spec_info(d)
+        .map(|(_, s)| s.kind)
+        .or_else(|| ast.member_spec_info(d).map(|(_, m)| m.kind));
+    let declaration = match own {
+        Some(SpecKind::ExplicitInstantiationDeclaration) => true,
+        Some(SpecKind::ExplicitInstantiationDefinition) => false,
+        _ => return Ok(None),
+    };
+    let no_key = |what: &str| {
+        format!(
+            "unit_unknown: class_key: {} under --from is explicitly instantiated, and {what}, \
+             so whether its vtable is provided cannot be recorded (`09` §4 S2; ledger row 43)",
+            slip_digest::display_name(ast, d)
+        )
+    };
+    let e = keys.entity(d);
+    if !declaration {
+        // A `defined` record only cancels: without one the class's unit is held at
+        // most more, never less. A keyless class (a keyless template's explicit
+        // instantiation definition, whose unit the unkeyed-unit refusal keeps whole)
+        // records nothing.
+        return Ok(keys.key_id(e).ok().map(ClassRecord::Defined));
     }
-    let Some(f) = ast.decls.function(d) else { return false };
-    f.body.is_some()
-        || f.spec.is_deleted()
-        || f.spec.defaulted() != Defaulted::No
-        || f.spec.is_pure()
+    let key = keys.key_id(e).map_err(|_| no_key("it has no unit key"))?;
+    let unit = keys
+        .key_id(namespace_scope_unit(ast, keys, d))
+        .map_err(|_| no_key("its unit has no unit key"))?;
+    if unit == key {
+        return Err(no_key("it is its own unit"));
+    }
+    Ok(Some(ClassRecord::Member(DeclaredOnlyMember { member: key, unit, is_virtual: true })))
+}
+
+/// Function `d` carries GNU `gnu_inline` on any of its declarations (Kiln's
+/// `AttrKind::GNU_INLINE`; re-check c's WA-4). Its definition here is not externally
+/// visible, so a use needs the symbol from elsewhere; until Kiln's `fn_emission`
+/// (WP-3867) answers `Elsewhere(GnuInline)` the extract refuses.
+fn has_gnu_inline(ast: &Ast, d: DeclId) -> bool {
+    ast.redecls_of(d).any(|r| {
+        ast.lists
+            .iter::<AttrId>(ast.attrs.of_decl(r))
+            .any(|a| ast.attrs.get(a).kind == AttrKind::GNU_INLINE)
+    })
+}
+
+/// Function `d` defines its entity here, or needs no definition from elsewhere (S2's
+/// question, `09` §4 S2). WP-217 (audit row 17): the body case is Kiln's record,
+/// `Ast::definition` (set where a function's body is). The rest is S2 policy, not
+/// definition-ness, because Kiln's `Ast::definition` does not record them (WP-217
+/// found Kiln and [basic.def]/2 disagree on each on the fixtures): a deleted function
+/// and one defaulted on this declaration are definitions ([dcl.fct.def.delete],
+/// [dcl.fct.def.default]) that Kiln does not mark; a pure virtual function with no body
+/// is no definition ([class.abstract]/2) and needs none.
+///
+/// WP-217 fix round 2 (re-check b's WA-1): a body here is not a definition emitted
+/// here when an explicit instantiation declaration governs the function
+/// ([temp.explicit]/11: `extern template struct TM<int>;` or `extern template int
+/// TM<int>::h();` over a member defined in its class). Its definition is emitted by the
+/// translation unit with the explicit instantiation definition, a library this plan may
+/// not rebuild, so the function is declared only here, as an out-of-class member
+/// definition or a static data member already is. The governing kind is Kiln's record,
+/// [`governing_explicit_inst`]. A function not user-provided (defaulted on its first
+/// declaration) is emitted with every use whatever governs it (clang's
+/// `basicGVALinkageForFunction`), so it keeps the policy arm.
+fn is_func_defined_here(ast: &Ast, d: DeclId) -> Result<bool, String> {
+    let Some(f) = ast.decls.function(d) else { return Ok(ast.definition(d) == Some(d)) };
+    if f.spec.is_deleted() || f.spec.is_pure() {
+        return Ok(true);
+    }
+    let first = ast.first(d);
+    if ast.decls.function(first).is_some_and(|f| f.spec.defaulted() != Defaulted::No) {
+        return Ok(true);
+    }
+    let here = ast.definition(d) == Some(d) || f.spec.defaulted() != Defaulted::No;
+    if !here {
+        return Ok(false);
+    }
+    let governing = governing_explicit_inst(ast, d)?;
+    Ok(governing != Some(SpecKind::ExplicitInstantiationDeclaration))
+}
+
+/// The explicit instantiation kind that governs function `d`, from Kiln
+/// (`Ast::governing_explicit_inst_kind`: its own, else its innermost explicitly
+/// instantiated enclosing class's; `None` when implicit, an explicit specialization, a
+/// friend, or excluded by `exclude_from_explicit_instantiation`). The accessor reads
+/// `d`'s template link. A function Kiln records as instantiated from a pattern
+/// (`Ast::instantiated_from`) with no template link on its first declaration is a
+/// shape it does not answer for (it says "implicit" without looking at the enclosing
+/// classes), so the extract refuses (`kiln/explicit-inst`) rather than derive it.
+fn governing_explicit_inst(ast: &Ast, d: DeclId) -> Result<Option<SpecKind>, String> {
+    let first = ast.first(d);
+    let linked = matches!(
+        ast.templ_link(first).get(),
+        Some((TemplLinkKind::Specialization | TemplLinkKind::MemberOfSpecialization, _))
+    );
+    explicit_inst_answer(linked, ast.instantiated_from(first).is_some(), || {
+        ast.governing_explicit_inst_kind(d)
+    })
+    .map_err(|()| {
+        format!(
+            "unit_unknown: kiln/explicit-inst: {} under --from is defined here and \
+             instantiated from a pattern, and Kiln's record of the explicit instantiation \
+             that governs it does not answer for it (no template link), so whether this \
+             translation unit emits its definition is unknown (`09` §4 S2; WP-217 fix round 2)",
+            slip_digest::display_name(ast, d)
+        )
+    })
+}
+
+/// [`governing_explicit_inst`]'s decision: `linked` (`d`'s first declaration has a
+/// specialization or member-of-specialization link) and `instantiated` (Kiln records a
+/// pattern for it). Unlinked and instantiated is the shape the accessor does not
+/// answer for: `Err`.
+fn explicit_inst_answer(
+    linked: bool,
+    instantiated: bool,
+    kind: impl FnOnce() -> Option<SpecKind>,
+) -> Result<Option<SpecKind>, ()> {
+    if !linked && instantiated {
+        return Err(());
+    }
+    Ok(kind())
 }
 
 /// WP-175 FR9 item 8: `d` is the pattern of a namespace-scope function template or
@@ -530,9 +805,14 @@ fn hidden_friend_template_class(ast: &Ast, t: DeclId) -> Option<DeclId> {
     lexical_record(t).or_else(|| pattern.and_then(lexical_record))
 }
 
-/// Mirrors `slip_digest/src/units.rs` `is_var_definition` ([basic.def]/2),
-/// also treating `extern template` explicit instantiation declarations as
-/// non-defining declarations (WA3).
+/// Slip's copy of Kiln's `Sema::is_var_definition` ([basic.def]/2; `pub(crate)` in
+/// Kiln, so out of Slip's reach), also treating `extern template` explicit
+/// instantiation declarations as non-defining declarations (WA3). A stand-in (ledger
+/// row 43): Kiln's `Ast::definition` records no variable's definition (it is set at a
+/// function's body and a class's or enumeration's `{`), so it cannot replace this;
+/// WP-217 found the two disagree on every variable of the fixtures. Kiln's predicate
+/// also has [depr.static.constexpr] (an out-of-class redeclaration of an in-class
+/// `constexpr` static data member is no definition), which this copy lacks.
 pub(super) fn is_var_definition(ast: &Ast, d: DeclId) -> bool {
     if ast.governing_explicit_inst_kind(d) == Some(SpecKind::ExplicitInstantiationDeclaration) {
         return false;
@@ -548,4 +828,23 @@ pub(super) fn is_var_definition(ast: &Ast, d: DeclId) -> bool {
     let is_extern = (ast.decls.is_single_line_linkage(d) || v.spec.storage() == VarStorage::Extern)
         && !ast.has_own_selectany(d);
     v.init.is_some() || !is_extern
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WP-217 fix round 2: a function Kiln records as instantiated from a pattern with
+    /// no template link on its first declaration is a shape Kiln's
+    /// `governing_explicit_inst_kind` does not answer for, so the extract refuses
+    /// (`kiln/explicit-inst`) without asking it; a linked or non-instantiated function
+    /// takes Kiln's answer as it is.
+    #[test]
+    fn explicit_inst_refuses_where_kiln_does_not_answer() {
+        let eid = Some(SpecKind::ExplicitInstantiationDeclaration);
+        assert_eq!(explicit_inst_answer(false, true, || unreachable!("not asked")), Err(()));
+        assert_eq!(explicit_inst_answer(true, true, || eid), Ok(eid));
+        assert_eq!(explicit_inst_answer(true, false, || eid), Ok(eid));
+        assert_eq!(explicit_inst_answer(false, false, || None), Ok(None));
+    }
 }

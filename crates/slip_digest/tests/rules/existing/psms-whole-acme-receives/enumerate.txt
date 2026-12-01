@@ -1,0 +1,2 @@
+differs: produced-space-member-stays acme is moved and produced by relocate acme => :: modern, so enumerate lists none of its members; hand-written existing.txt lists staying acme::y() (whole acme is invalid under W3 because acme receives legacy)
+-wide acme::y()

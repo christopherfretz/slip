@@ -79,9 +79,11 @@ mod tests {
     /// macro derived from `Y_H`), parsed, for `f`.
     fn fixture(f: impl FnOnce(&Input<'_>, &ReadOnlyFiles)) {
         let files = [
+            ("dep/extra.h", ""),
             (
                 "dep/dep.h",
                 "#ifdef Y_H\n#define DEP_SKIP 1\n#endif\n#ifndef DEP_SKIP\n\
+                 #include \"dep/extra.h\"\n\
                  namespace depns { int off(); }\n#endif\nnamespace depns { void take(int); }\n",
             ),
             (

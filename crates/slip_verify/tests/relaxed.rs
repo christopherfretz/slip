@@ -51,8 +51,6 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         // The hider's declarations (WP-189 FR6): one that no set holds.
         hider_refs: if hider { vec![b"hider-decl".to_vec()] } else { Vec::new() },
         elems,
-        non_overloadable: false,
-        constraint_spine: false,
         main: false,
         marks: Vec::new(),
     }
@@ -68,8 +66,6 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         clear: false,
         hider_refs: Vec::new(),
         elems: Vec::new(),
-        non_overloadable: false,
-        constraint_spine: false,
         main: false,
         marks,
     }
@@ -1017,8 +1013,6 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         clear: false,
         hider_refs: Vec::new(),
         elems: vec![e_post.clone(), e_post],
-        non_overloadable: false,
-        constraint_spine: false,
         main: false,
         marks: Vec::new(),
     };
@@ -1419,7 +1413,9 @@ fn verify_shard_with_relaxed(
         relaxed,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     };
     shard.validate().expect("valid shard");
     (header, shard, pre_id)
@@ -1897,6 +1893,65 @@ fn wp189_sf4_pattern_accepted_notes_cap_text_and_keep_all_json() {
         txt.contains("note: pattern_accepted: 5 more (see the report)"),
         "overflow line missing:\n{txt}"
     );
+}
+
+/// PR #61 re-check c, SF-C1 (`spec/verify.md` §7.1, `spec/model.md` §8.11):
+/// a reader honours an `Accepted` record whose changed sites all lack
+/// `CHANGED_EXPOSED` (bit 0): it is folded and counted, but its key gets no
+/// `pattern_accepted` note, in the structured report, the JSON or the text.
+/// A key with one exposed site in the same run does get its note. No
+/// producer writes such a record since WP-189's interims were retired at
+/// Kiln pin `fba458ceb`; the rule is the reader's (mutant R4: `run.rs`
+/// ignoring bit 0 gives the unexposed key a note).
+#[test]
+fn sf_c1_changed_sites_without_the_exposed_bit_get_no_pattern_accepted_note() {
+    let decl = make_declared(vec![ns_rule()]);
+    let ns_use = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
+    let record = |tag: u8, name: &str, flags: u64| {
+        let mut key_bytes = [0u8; 32];
+        key_bytes[0] = 0x52;
+        key_bytes[31] = tag;
+        let mut pat_bytes = [0u8; 32];
+        pat_bytes[0] = 0x62;
+        pat_bytes[31] = tag;
+        Accepted {
+            class: GroupClass::Declared,
+            key: Digest(key_bytes),
+            file: b"/src/hdr.h".to_vec(),
+            name: name.to_owned(),
+            relaxed: Digest(pat_bytes),
+            pattern: Digest(pat_bytes),
+            changed: vec![
+                ChangedSite { index: 0, rows: 1, flags },
+                ChangedSite { index: 1, rows: 1, flags },
+            ],
+            strings: 0,
+        }
+    };
+    let accepted =
+        vec![record(1, "acme::unexposed", 0), record(2, "acme::exposed", CHANGED_EXPOSED)];
+    let (h, s, pre_id) = verify_shard_with_relaxed(&decl, ns_use, Some(accepted));
+    let mut rep = Report::new(h, &decl);
+    rep.add(
+        &s.observer,
+        b"/src/a.cpp",
+        Some(&s),
+        Some(MapShard::Read { status: Status::Ok, id: pre_id }),
+    );
+    assert_eq!(rep.verdict(), RunVerdict::Verified);
+    let p = rep.patterns();
+    assert_eq!(p.accepted, 2, "both records are folded: {p:?}");
+    assert_eq!(p.sites, 4, "{p:?}");
+    let notes: Vec<&str> = p.notes.iter().map(|n| n.name.as_str()).collect();
+    assert_eq!(notes, ["acme::exposed"], "no note for a key without bit 0: {p:?}");
+    let json = slip_model::json::write_pretty(&rep.to_json()).expect("json");
+    assert!(!json.contains("acme::unexposed"), "{json}");
+    let txt = rep.to_text();
+    assert!(
+        txt.contains("note: pattern_accepted: acme::exposed @ /src/hdr.h"),
+        "the exposed key's note:\n{txt}"
+    );
+    assert!(!txt.contains("acme::unexposed"), "no note for the unexposed key:\n{txt}");
 }
 
 #[test]

@@ -1,0 +1,5 @@
+# Every file owned: acme::e is unlisted owned -> cfun() counts as mapped (WP-144 limit 5).
+use 1 via 1 direct 0
+added acme::e
+changed legacy::d::cfun()
+removed acme::e

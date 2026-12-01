@@ -533,8 +533,6 @@ fn written_in_main(sm: &SourceManager, main: Option<FileId>, loc: Loc) -> bool {
 pub(crate) struct RelaxState<'a> {
     pub config: Relax<'a>,
     pub sites_sets: u64,
-    pub sites_non_overloadable: u64,
-    pub sites_constraint_spine: u64,
     pub sites_strings: u64,
     pub sites_not_admitted: u64,
     pub no_tables: u64,
@@ -556,8 +554,6 @@ impl<'a> RelaxState<'a> {
         RelaxState {
             config,
             sites_sets: 0,
-            sites_non_overloadable: 0,
-            sites_constraint_spine: 0,
             sites_strings: 0,
             sites_not_admitted: 0,
             no_tables: 0,
@@ -570,8 +566,6 @@ impl<'a> RelaxState<'a> {
     pub(crate) fn counters(&self, out: &mut Vec<slip_model::Counter>) {
         for (name, value) in [
             ("digest.relax.no_tables", self.no_tables),
-            ("digest.relax.sites.constraint_spine", self.sites_constraint_spine),
-            ("digest.relax.sites.non_overloadable", self.sites_non_overloadable),
             ("digest.relax.sites.not_admitted", self.sites_not_admitted),
             ("digest.relax.sites.sets", self.sites_sets),
             ("digest.relax.sites.strings", self.sites_strings),
@@ -886,7 +880,6 @@ impl Walk<'_> {
         decls: &[DeclId],
         s6_excluded: bool,
     ) -> SetJoin {
-        let on_constraint_spine = self.is_on_constraint_spine(expr);
         let Some(state) = &mut self.relax else {
             return SetJoin::NotAdmitted;
         };
@@ -902,14 +895,7 @@ impl Walk<'_> {
             state.sites_not_admitted += 1;
             return SetJoin::NotAdmitted;
         }
-        let join = crate::gpat::join_set_entries(
-            self.ast,
-            kind,
-            expr,
-            decls,
-            self.unit.current_decl,
-            on_constraint_spine,
-        );
+        let join = crate::gpat::join_set_entries(self.ast, kind, expr, decls);
         if matches!(join, SetJoin::NotAdmitted) {
             state.sites_not_admitted += 1;
         }
@@ -1053,9 +1039,7 @@ impl Walk<'_> {
                 SetJoin::NotSite | SetJoin::NotAdmitted => {
                     ur.pending_edits.push(PendingEdit::Strict { start, end });
                 }
-                join @ (SetJoin::Pattern { .. }
-                | SetJoin::NonOverloadable { .. }
-                | SetJoin::ConstraintSpine { .. }) => {
+                join @ SetJoin::Pattern { .. } => {
                     ur.has_pending_site = true;
                     ur.pending_edits.push(PendingEdit::Candidate {
                         start,
@@ -1085,8 +1069,6 @@ impl Walk<'_> {
                     clear: data.clear,
                     hider_refs: data.hider_refs,
                     elems,
-                    non_overloadable: false,
-                    constraint_spine: false,
                     main: false,
                     marks: Vec::new(),
                 });
@@ -1147,8 +1129,6 @@ impl Walk<'_> {
                             clear: false,
                             hider_refs: Vec::new(),
                             elems: Vec::new(),
-                            non_overloadable: false,
-                            constraint_spine: false,
                             main: false,
                             marks: data.marks,
                         },
@@ -1183,8 +1163,6 @@ impl Walk<'_> {
                     clear: false,
                     hider_refs: Vec::new(),
                     elems: Vec::new(),
-                    non_overloadable: false,
-                    constraint_spine: false,
                     main: false,
                     marks: data.marks,
                 });
@@ -1226,8 +1204,6 @@ impl Walk<'_> {
                     clear: data.clear,
                     hider_refs: data.hider_refs,
                     elems,
-                    non_overloadable: false,
-                    constraint_spine: false,
                     main: false,
                     marks: Vec::new(),
                 });
@@ -1420,12 +1396,6 @@ fn finalize_pending_unit(
                 {
                     if let Some(st) = &mut w.relax {
                         st.sites_sets += 1;
-                        if site.non_overloadable {
-                            st.sites_non_overloadable += 1;
-                        }
-                        if site.constraint_spine {
-                            st.sites_constraint_spine += 1;
-                        }
                     }
                     stream_prime.push(1);
                     sites.push(site);
@@ -1476,12 +1446,6 @@ fn finalize_pending_unit(
                 {
                     if let Some(st) = &mut w.relax {
                         st.sites_sets += 1;
-                        if site.non_overloadable {
-                            st.sites_non_overloadable += 1;
-                        }
-                        if site.constraint_spine {
-                            st.sites_constraint_spine += 1;
-                        }
                     }
                     sites.push(site);
                     set_sels.push(sel_rows);
@@ -1553,9 +1517,6 @@ fn finalize_set_site(
         SetJoin::Pattern { entries, .. } => {
             entries.first().and_then(|&(_, id)| w.ast.written_refs.get(id).enclosing)
         }
-        SetJoin::NonOverloadable { enclosing, .. } | SetJoin::ConstraintSpine { enclosing, .. } => {
-            *enclosing
-        }
         SetJoin::NotSite | SetJoin::NotAdmitted => None,
     };
     let ctx_moved = rule_scope.site_context_moved(w, site_enclosing);
@@ -1563,9 +1524,6 @@ fn finalize_set_site(
     let site_loc = match join {
         SetJoin::Pattern { entries, .. } => {
             entries.first().map(|&(_, id)| w.ast.written_refs.get(id).range.lo)
-        }
-        SetJoin::NonOverloadable { site_loc, .. } | SetJoin::ConstraintSpine { site_loc, .. } => {
-            Some(*site_loc)
         }
         SetJoin::NotSite | SetJoin::NotAdmitted => None,
     };
@@ -1616,56 +1574,10 @@ fn finalize_set_site(
                     clear,
                     hider_refs,
                     elems,
-                    non_overloadable: false,
-                    constraint_spine: false,
                     main,
                     marks: Vec::new(),
                 },
                 sel_rows,
-            ))
-        }
-        SetJoin::NonOverloadable { site_name, site_loc, enclosing } => {
-            let chain =
-                rule_scope.chain_at(w.ast, w.sm, w.rules, *enclosing, *site_loc, *site_name);
-            let (hider, clear, hider_refs) = site_chain(w, chain, *site_name);
-            Some((
-                RelaxedSite {
-                    kind: SiteKind::Set,
-                    payload,
-                    keep: false,
-                    rows: 1,
-                    hider,
-                    clear,
-                    hider_refs,
-                    elems,
-                    non_overloadable: true,
-                    constraint_spine: false,
-                    main,
-                    marks: Vec::new(),
-                },
-                Vec::new(),
-            ))
-        }
-        SetJoin::ConstraintSpine { site_name, site_loc, enclosing } => {
-            let chain =
-                rule_scope.chain_at(w.ast, w.sm, w.rules, *enclosing, *site_loc, *site_name);
-            let (hider, clear, hider_refs) = site_chain(w, chain, *site_name);
-            Some((
-                RelaxedSite {
-                    kind: SiteKind::Set,
-                    payload,
-                    keep: false,
-                    rows: 1,
-                    hider,
-                    clear,
-                    hider_refs,
-                    elems,
-                    non_overloadable: false,
-                    constraint_spine: true,
-                    main,
-                    marks: Vec::new(),
-                },
-                Vec::new(),
             ))
         }
         SetJoin::NotSite | SetJoin::NotAdmitted => None,
@@ -1715,8 +1627,6 @@ mod tests {
             clear: false,
             hider_refs: Vec::new(),
             elems: Vec::new(),
-            non_overloadable: false,
-            constraint_spine: false,
             main: false,
             marks: Vec::new(),
         }

@@ -1,0 +1,2 @@
+# clang 19: [temp.local]/9, A's X is Mb::X (Z), hiding the parameter X; B's V is the parameter (W).
+changed S::S<X>()

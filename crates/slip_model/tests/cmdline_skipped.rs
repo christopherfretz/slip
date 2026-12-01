@@ -37,9 +37,11 @@ fn verify_shard(cmdline_skipped: Option<Vec<CmdlineSkipped>>) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         facts: None,
         consulted: None,
         cmdline_skipped,
+        read_only_cuts: None,
     }
 }
 

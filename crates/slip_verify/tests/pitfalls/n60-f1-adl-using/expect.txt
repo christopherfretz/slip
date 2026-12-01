@@ -1,0 +1,8 @@
+# N60 (WP-221 fix round 1, F1): under stay legacy::F the using-declaration
+# through which ADL on F finds detail::operator| moved to acme (bad);
+# legacy::fx | legacy::fy becomes the built-in | and pick(unsigned) is chosen.
+# good-2 is the full move; good-3 is the plan the interim tie gives under
+# stay legacy::F (and stay legacy::K): the using-declaration stays with F.
+bad:    mismatch changed main() @ main.cpp:4
+good-2: verified
+good-3: verified

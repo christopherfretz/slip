@@ -244,6 +244,8 @@ fn cold_rows(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, chain: &[DeclId]) {
         // `unsupported` (§5.7, WP-126 / WP-156 read it; Kiln WP-3690,
         // WP-3721): not read here (parity with the old pin).
         decl_qualifier: _,
+        // `out` (§5.7, Kiln WP-3732): token locations of `FriendForm::specs`.
+        friend_spec_locs: _,
     } = &ast.decls.cold;
     let e = w.entity(d);
     // begin_loc: out.
@@ -478,9 +480,10 @@ fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         if written != semantic_scope(w, x) {
             let mut one = Stream::new();
             // WP-209 (`spec/digest.md` §3.4): when the lexical scope is a
-            // namespace, write it in the same view (mapped or unmapped) as
-            // the entity's semantic parent chain rather than the namespace's
-            // own view.
+            // namespace (outside probe writing and numbering mode), write it
+            // in the same view (mapped or unmapped) as the entity's semantic
+            // parent chain (or §3.4's C-linkage membership view) rather than
+            // the namespace's own view.
             match written {
                 Some(scope)
                     if ast.decls.get(scope).kind() == DeclKind::Namespace
@@ -491,7 +494,12 @@ fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
                     if let Some((view, cause)) = w.key_namespace_view(x) {
                         w.write_ns_in_view(&mut one, scope, view, cause);
                     } else {
+                        debug_assert!(
+                            false,
+                            "lexical_ctx: namespace scope {scope:?} has no key_namespace_view for {x:?}"
+                        );
                         w.write_ref(&mut one, scope);
+                        one.indeterminate(Cause::Unaccounted("lexical-ctx/no-view"));
                     }
                 }
                 _ => w.write_ref_opt(&mut one, written),

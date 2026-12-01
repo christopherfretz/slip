@@ -92,6 +92,9 @@ struct SurveyFixture {
     shards: BuiltShards,
     files_map: BTreeMap<Vec<u8>, Vec<u8>>,
     extracted: Vec<ObserverFacts>,
+    /// The ownership the map ran under, which the fold checks readings against
+    /// (`FoldOptions::ownership`, WP-193 K2).
+    ownership: Ownership,
 }
 
 impl SurveyFixture {
@@ -207,6 +210,7 @@ impl SurveyFixture {
             shards: BuiltShards { items: shard_items },
             files_map,
             extracted,
+            ownership,
         }
     }
 
@@ -518,7 +522,7 @@ fn raw_fact_invariance_all_13_survey_kinds() {
     // Fold with 3 genuinely different policies -> 3 distinct stay sets over identical raw facts.
     let fold_with = |fx: &SurveyFixture, pol: &str| {
         let h = SurveyHandle::new();
-        let mut opts = FoldOptions::new(rule());
+        let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
         opts.policy = Policy::parse(pol).unwrap();
         opts.rules.push(Box::new(SurveyCollector::new(h)));
         fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap().stay_set.entries
@@ -680,7 +684,7 @@ int g() {
     assert_eq!(census.max_directive_table_passes, 1);
 
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
     let snap = handle.take().unwrap();
@@ -1945,7 +1949,7 @@ fn survey_section_9_lists_unknown_operator_rows() {
 
         let census = collect_census(&fx.shards, None).unwrap();
         let handle = SurveyHandle::new();
-        let mut opts = FoldOptions::new(rule());
+        let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
         opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
         let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
         let snap = handle.take().unwrap();

@@ -114,7 +114,9 @@ fn ok_shard(job: &Job) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 

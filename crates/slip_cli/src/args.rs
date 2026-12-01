@@ -118,7 +118,7 @@ pub enum Invocation {
     Check(CheckArgs),
     /// `slip apply` (§8.14).
     Apply(ApplyArgs),
-    /// `slip migrate survey` (`09` §3.1, `spec/migrate.md` §8, WP-192).
+    /// `slip migrate survey` (`09` §3.1, `spec/migrate.md` §10, WP-192).
     MigrateSurvey(MigrateSurveyArgs),
     /// The hidden `slip __worker` (§8.4).
     Worker(WorkerArgs),
@@ -416,7 +416,7 @@ pub enum SurveyFormat {
     Json,
 }
 
-/// `slip migrate survey` (`09` §3.1, `spec/migrate.md` §8, WP-192).
+/// `slip migrate survey` (`09` §3.1, `spec/migrate.md` §10, WP-192).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrateSurveyArgs {
     pub source: PlanSource,

@@ -29,3 +29,4 @@ indeterminate template <class> C::operator type-parameter-0-0() const
 indeterminate template <class> bool old::operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)
 indeterminate vc
 indeterminate vc::<operands>
+indeterminate C::operator X<old::X>() const::<operands>

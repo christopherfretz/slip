@@ -1,4 +1,4 @@
-//! End-to-end CLI integration tests for `slip migrate survey` (`spec/migrate.md` §8, WP-192).
+//! End-to-end CLI integration tests for `slip migrate survey` (`spec/migrate.md` §10, WP-192).
 //!
 //! Verifies:
 //! - Round-0 execution writes `<store>/basis.0` (`BASI` v1) and `<store>/census.json` (`slip.census.v1`).

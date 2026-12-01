@@ -1,5 +1,5 @@
 //! Survey fold aggregator, census summary and report renderer
-//! (`docs/design/09-namespace-migration.md` §11.1, `spec/migrate.md` §8,
+//! (`docs/design/09-namespace-migration.md` §11.1, `spec/migrate.md` §10,
 //! work package WP-192).
 //!
 //! Pure over model types: no Kiln dependency. Plugs [`SurveyCollector`] into

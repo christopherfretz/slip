@@ -14,3 +14,4 @@ indeterminate template <class> M<int>::M(type-parameter-0-0)
 indeterminate template <class> bool operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)
 indeterminate vconvm
 indeterminate vconvm::<value>
+indeterminate M<int>::M<a::X>(a::X)::<operands>

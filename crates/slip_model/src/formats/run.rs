@@ -178,6 +178,7 @@ pub(super) fn render(r: &RunRecord, extras: &[Extra<'_>]) -> Value {
     render_container(
         RunRecord::KIND,
         RunRecord::VERSION,
+        &NAMES,
         vec![("run", run), ("jobs", Value::Array(jobs))],
         extras,
     )

@@ -151,7 +151,9 @@ fn sample_shard() -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 
@@ -188,7 +190,9 @@ fn failed_shard() -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 
@@ -506,7 +510,9 @@ fn small_shard() -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 
@@ -808,15 +814,17 @@ fn json_scalar_forms() {
 // the typed reader, rendered as "#<id>", and kept by dump → undump.
 #[test]
 fn unknown_ignorable_section() {
-    for (kind, mut sections, plain) in [
-        (*b"PLAN", raw_plan_sections(&sample_plan()), sample_plan().to_bytes()),
-        (*b"SHRD", raw_shard_sections(&sample_shard()), sample_shard().to_bytes()),
+    for (kind, mut sections, plain, unknown_id) in [
+        (*b"PLAN", raw_plan_sections(&sample_plan()), sample_plan().to_bytes(), 64u64),
+        // Section 64 is known (`read_only_cuts`) on `SHRD`; 65 is the first unknown ignorable id.
+        (*b"SHRD", raw_shard_sections(&sample_shard()), sample_shard().to_bytes(), 65u64),
     ] {
-        sections.push((64, b"\x00\xffhello".to_vec()));
+        sections.push((unknown_id, b"\x00\xffhello".to_vec()));
         sections.push((1000, Vec::new()));
         let bytes = sealed(kind, &sections);
         let text = dump(&bytes).unwrap();
-        assert!(text.contains("\"#64\": {\n      \"hex\": \"00ff68656c6c6f\"\n    }"), "{text}");
+        let needle = format!("\"#{unknown_id}\": {{\n      \"hex\": \"00ff68656c6c6f\"\n    }}");
+        assert!(text.contains(&needle), "{text}");
         assert!(text.contains("\"#1000\": {\n      \"hex\": \"\"\n    }"), "{text}");
         assert_eq!(undump(&parse(&text)).unwrap(), bytes);
         if kind == *b"PLAN" {

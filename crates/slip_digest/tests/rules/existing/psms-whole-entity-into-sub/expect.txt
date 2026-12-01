@@ -1,0 +1,6 @@
+# Moving single entity other::q() into acme::sub empties other and opens moved view legacy::sub.
+added legacy::sub (the moved part of acme::sub)
+removed other
+use 1 via 1 direct 0
+use 2 via 1 direct 1
+use 3 via 1 direct 0

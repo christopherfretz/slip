@@ -1,5 +1,5 @@
 //! Survey fold aggregator, census record and 12-section report tests
-//! (`docs/design/09-namespace-migration.md` §11.1, `spec/migrate.md` §8, WP-192).
+//! (`docs/design/09-namespace-migration.md` §11.1, `spec/migrate.md` §10, WP-192).
 //!
 //! Includes targeted mutation-killing tests for:
 //! - Mutation 1: read-only user of a mover reported (while read-only user of a stayer is not).
@@ -7,17 +7,18 @@
 //! - Mutation 3: uncovered range parsed by at least one observer is dropped by per-file intersection.
 //! - Mutation 6: any WP-192 fact blob stored under a digest other than `BLAKE3(bytes)` is rejected.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::digests::Digests;
 use slip_model::hash::content_digest;
 use slip_model::json;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    AdlUseEntry, AdlUseHow, AdlUsesFact, DefinedFact, FactBlob, FactRow, Facts, GeneratedFact,
-    MacroBodyToken, MacroExpansionObs, MacroNameEntry, MacroNamesFact, MemberUnit, MembersFact,
-    MigrateRule, NamespaceOpening, OwnershipEntry, OwnershipFact, Policy, ReadOnlyRefEntry,
-    ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry, StringsRttiEntry, StringsRttiFact,
+    AdlUseEntry, AdlUseHow, AdlUsesFact, DefinedFact, FACT_KIND_MEMBERS, FACT_KIND_READING,
+    FactBlob, FactRow, Facts, GeneratedFact, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
+    MacroNamesFact, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole,
+    OwnershipEntry, OwnershipFact, Policy, ReadInstance, ReadOnlyRefEntry, ReadOnlyRefsFact,
+    ReadingFact, RootEntitiesFact, RootEntityEntry, StringsRttiEntry, StringsRttiFact,
     StringsRttiKind, UncoveredCause, UncoveredFact, UncoveredRange,
 };
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -30,6 +31,16 @@ use slip_reduce::survey::{
 
 fn d(n: u8) -> Digest {
     Digest([n; 32])
+}
+
+/// The run's ownership for synthetic shards: nothing owned, so the fold asks for no
+/// `ReadingFact` (WP-193 K2; as `fold.rs`'s tests).
+fn no_owned() -> slip_model::transform::Ownership {
+    slip_model::transform::Ownership {
+        owned: Vec::new(),
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    }
 }
 
 fn rule() -> MigrateRule {
@@ -65,7 +76,7 @@ fn make_shard(observer: Digest, mut facts: Facts, counters: Vec<Counter>) -> Vec
         phase: Phase::Map,
         round: 0,
         outcome: Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() },
-        inputs: None,
+        inputs: Some(Vec::new()),
         counters,
         digests: Some(Digests {
             scheme: slip_model::digests::SCHEME,
@@ -92,12 +103,70 @@ fn make_shard(observer: Digest, mut facts: Facts, counters: Vec<Counter>) -> Vec
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
     .to_bytes()
 }
 
-fn put_blob(blobs: &mut BTreeMap<Digest, Vec<u8>>, file: &[u8], mut rows: Vec<FactRow>) -> Digest {
+/// WP-193 K2/K3: `rows` with a `ReadingFact` when they record namespace openings and
+/// have none, as the extract writes one for every owned file it reads (the fold refuses
+/// a blob with an opening and no reading): each opening gets a name range at its offset
+/// when it has none, and one instance holds one complete, spelled role row per opening
+/// (as `fold.rs`'s tests' `with_reading`, for these single-component openings).
+fn with_reading(rows: Vec<FactRow>) -> Vec<FactRow> {
+    if rows.iter().any(|r| r.kind == FACT_KIND_READING) {
+        return rows;
+    }
+    let Some(members) = rows.iter().find(|r| r.kind == FACT_KIND_MEMBERS) else {
+        return rows;
+    };
+    let mut fact = MembersFact::from_bytes(&members.payload).expect("members row");
+    if fact.openings.is_empty() {
+        return rows;
+    }
+    for op in &mut fact.openings {
+        op.name = op.name.or(Some((op.open_offset, op.open_offset + 1)));
+    }
+    let paths: Vec<Vec<Vec<u8>>> = fact
+        .openings
+        .iter()
+        .map(|op| op.namespace_path.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut roles: Vec<OpeningRole> = fact
+        .openings
+        .iter()
+        .map(|op| OpeningRole {
+            open: op.open_offset,
+            component: (0, 1),
+            path: paths.binary_search(&op.namespace_path).unwrap() as u64,
+            name: op.name,
+            spelled: true,
+            inline: op.is_inline,
+            in_included_root: op.in_included_root,
+            under_from: false,
+            complete: None,
+        })
+        .collect();
+    roles.sort_unstable();
+    roles.dedup();
+    let reading = ReadingFact {
+        paths,
+        probed_only: false,
+        instances: vec![ReadInstance { opaque: false, skipped: Vec::new(), roles }],
+    };
+    reading.validate().unwrap();
+    let mut out: Vec<FactRow> = rows.into_iter().filter(|r| r.kind != FACT_KIND_MEMBERS).collect();
+    out.push(fact.into_row());
+    out.push(reading.into_row());
+    out
+}
+
+fn put_blob(blobs: &mut BTreeMap<Digest, Vec<u8>>, file: &[u8], rows: Vec<FactRow>) -> Digest {
+    let mut rows = with_reading(rows);
     rows.sort_by_key(|r| r.kind);
     let blob = FactBlob::new(file.to_vec(), rows);
     let bytes = blob.to_bytes();
@@ -114,6 +183,7 @@ fn basic_opening(lo: u64, hi: u64, key: Digest) -> NamespaceOpening {
         body_lo: lo,
         body_hi: hi,
         close_offset: hi + 1,
+        name: None,
         members: vec![MemberUnit { lo, hi, key }],
         barriers: vec![],
         has_skipped_group: false,
@@ -214,7 +284,7 @@ fn closure_reports_readonly_user_of_mover_not_stayer() {
     files.insert(b"/proj/b.cpp".to_vec(), vec![b' '; 100]);
     let census = collect_census(&shards, Some(b"/proj")).unwrap();
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&shards, &blobs, &files, &mut opts).unwrap();
     let snap = handle.take().unwrap();
@@ -272,6 +342,7 @@ fn s2_defined_in_another_observer_is_not_listed() {
             body_lo: 10,
             body_hi: 80,
             close_offset: 81,
+            name: None,
             members: vec![
                 MemberUnit { lo: 12, hi: 35, key: k_defined_elsewhere },
                 MemberUnit { lo: 40, hi: 75, key: k_never_defined },
@@ -345,7 +416,7 @@ fn s2_defined_in_another_observer_is_not_listed() {
     files.insert(b"/proj/b.cpp".to_vec(), vec![b' '; 100]);
     let census = collect_census(&shards, Some(b"/proj")).unwrap();
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&shards, &blobs, &files, &mut opts).unwrap();
     let snap = handle.take().unwrap();
@@ -482,7 +553,7 @@ fn uncovered_range_parsed_by_one_observer_is_not_reported() {
     files.insert(b"/proj/b.cpp".to_vec(), vec![b' '; 100]);
     let census = collect_census(&shards, Some(b"/proj")).unwrap();
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&shards, &blobs, &files, &mut opts).unwrap();
     let snap = handle.take().unwrap();
@@ -537,7 +608,7 @@ fn survey_fact_blob_named_by_wrong_digest_is_rejected() {
     };
 
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.rules.push(Box::new(SurveyCollector::new(handle)));
     let err = fold(&shards, &blobs, &NoFiles, &mut opts).unwrap_err();
     match err {
@@ -632,6 +703,7 @@ fn full_12_section_report_text_and_json() {
                     body_lo: 10,
                     body_hi: 200,
                     close_offset: 201,
+                    name: None,
                     members: vec![
                         MemberUnit { lo: 12, hi: 30, key: k_enum },
                         MemberUnit { lo: 35, hi: 70, key: k_mover },
@@ -781,7 +853,7 @@ fn full_12_section_report_text_and_json() {
     let mut files = BTreeMap::new();
     files.insert(b"/proj/src/flags.h".to_vec(), vec![b' '; 256]);
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(rule(), no_owned());
     opts.policy = Policy::parse("stay legacy::pinned()\n").unwrap();
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&shards, &blobs, &files, &mut opts).unwrap();

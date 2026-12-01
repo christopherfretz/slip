@@ -5,16 +5,21 @@
 //! [`MigrateRule`] and [`Ownership`]. Nothing here reads a stay set, a policy,
 //! a basis, or another observer, and nothing here writes edit claims.
 
+pub mod blocks;
 mod defined;
+mod destination;
 mod existing;
 mod keyless;
 mod members;
 mod ownership;
 mod primaries;
+mod readings;
 mod survey_adl;
 mod survey_directives;
 mod survey_names;
 mod survey_pp;
+
+pub use blocks::{MigrateClaimBuilder, MigratePlan, plan_blocks, plan_unit};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -73,6 +78,14 @@ pub struct ObserverFacts {
     /// Number of token-table passes made to build the directive table for this
     /// translation unit (`m4.s0.directive_table_passes`, always 1).
     pub directive_table_passes: u64,
+    /// WP-217: declared-only members the S2 use scan found used that Kiln does not mark
+    /// odr-used (`DeclFlags::USED`): a counter, not a refusal (ledger row 13).
+    pub used_unconfirmed: u64,
+    /// WP-217 fix round 1: declared-only members Kiln marks odr-used (`DeclFlags::USED`)
+    /// that the S2 use scan placed in no file, recorded as used in the translation unit's
+    /// main file instead (ledger row 13). The stay decision is the same; a census reads
+    /// how often the scan misses.
+    pub used_attributed: u64,
 }
 
 /// Returns the [`slip_digest::Options`] that produce the `made` and `fixed`
@@ -104,7 +117,11 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// Returns `Err` if `rule` is invalid, if the unit was not parsed with
 /// declaration extents (`ParseOptions::written`), or (`unit_unknown`, MF-F1) if an
 /// owned unit is written in a namespace opened by one included file and closed by
-/// another, inside no opening of any file (`spec/migrate.md` §4.3).
+/// another, inside no opening of any file (`spec/migrate.md` §4.3). Also `unit_unknown`
+/// when a keyless unit is found by argument-dependent lookup whose recorded set does not
+/// say which classes it depends on (WP-217, `keyless.rs`), and `use_unplaced` when Kiln
+/// marks a declared-only member under `--from` odr-used, the S2 use scan found no use of
+/// it, and the unit has no main file to record the use in (WP-217, `defined.rs`).
 pub fn extract_facts_from_digest(
     unit: &Unit<'_>,
     digest_out: &slip_digest::Output,
@@ -132,14 +149,20 @@ pub fn extract_facts_from_digest(
 
     let mut own_rows =
         ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache);
-    let (def_rows, used_rows) =
-        defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
+    let defined::Collected {
+        defined: def_rows,
+        used: used_rows,
+        used_unconfirmed,
+        used_attributed,
+    } = defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache)?;
     let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
     block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    let mem_rows =
-        members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    keyless::adl_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
+    let rd = slip_kiln::readings::Readings::of(unit);
+    let (mem_rows, role_rows) =
+        members::collect(unit, rule, &rd, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     ownership::add_link_endpoints(
         unit,
@@ -151,6 +174,8 @@ pub fn extract_facts_from_digest(
         &mut own_rows,
     );
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
+    let dest_rows = destination::collect(unit, rule, &mut file_cache)?;
+    let read_rows = readings::collect(unit, &rd, role_rows, &mut file_cache);
 
     // Group rows by canonical file path.
     let mut by_file: BTreeMap<Vec<u8>, Vec<FactRow>> = BTreeMap::new();
@@ -170,6 +195,12 @@ pub fn extract_facts_from_digest(
         by_file.entry(file).or_default().push(fact.into_row());
     }
     for (file, fact) in used_rows {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
+    for (file, fact) in dest_rows {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
+    for (file, fact) in read_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
 
@@ -195,6 +226,8 @@ pub fn extract_facts_from_digest(
         blobs,
         survey_fact_bytes,
         directive_table_passes,
+        used_unconfirmed,
+        used_attributed,
     })
 }
 

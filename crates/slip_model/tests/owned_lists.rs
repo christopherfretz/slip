@@ -82,7 +82,9 @@ fn map_shard(owned_lists: Option<OwnedLists>) -> Shard {
         relaxed: None,
         owned_lists,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 

@@ -600,7 +600,9 @@ fn map_shard(edits: Edits) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 
@@ -672,7 +674,9 @@ fn small() -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 
@@ -1237,6 +1241,11 @@ fn edits_reason_values() {
         (Reason::Rebuilt, 13, "rebuilt"),
         (Reason::CapturedAtInstance, 14, "captured_at_instance"),
         (Reason::UnsupportedRole, 15, "unsupported_role"),
+        (Reason::IncludeSplit, 24, "include_split"),
+        (Reason::NestedOpening, 25, "nested_opening"),
+        (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
+        (Reason::InlineMismatch, 27, "inline_mismatch"),
+        (Reason::ToAmbiguous, 28, "to_ambiguous"),
     ];
     for (reason, n, name) in all {
         assert_eq!(reason as u64, n, "{name}");
@@ -1547,7 +1556,15 @@ fn edits_claim_subjects_and_notes() {
 fn edits_claim_tiers() {
     broken(|x| x.claims[0].tiers = 0, "sections.edits.claims[0].tiers");
     broken(|x| x.claims[3].tiers = 32, "sections.edits.claims[3].tiers");
-    for t in [tiers::T2, tiers::T3, tiers::X, tiers::T0 | tiers::X] {
+    // Tier 2 is allowed on `replace` and `keep` (09 §9.2–§9.3 owned macro-body votes),
+    // but still refused on `unresolved`; tiers 3 and X are refused on all non-refuse stances.
+    for idx in [1usize, 2] {
+        let mut x = sample();
+        x.claims[idx].tiers = tiers::T2;
+        map_shard(x).validate().unwrap();
+    }
+    broken(|x| x.claims[5].tiers = tiers::T2, "sections.edits.claims[5].tiers");
+    for t in [tiers::T3, tiers::X, tiers::T0 | tiers::X] {
         broken(|x| x.claims[1].tiers = t, "sections.edits.claims[1].tiers");
         broken(|x| x.claims[2].tiers = t, "sections.edits.claims[2].tiers");
         broken(|x| x.claims[5].tiers = t, "sections.edits.claims[5].tiers");
@@ -1566,7 +1583,7 @@ fn edits_claim_tiers() {
     }
     assert_eq!(
         broken(|x| x.claims[2].tiers = 16, "sections.edits.claims[2].tiers"),
-        "tiers has a bit of tier 2, 3 or X for a claim that is not a refuse"
+        "tiers has a bit not allowed for this claim stance"
     );
     assert_eq!(broken(|x| x.claims[0].tiers = 0, "sections.edits.claims[0].tiers"), "tiers is 0");
     // Every tier for a refuse; a macro with tier 1.

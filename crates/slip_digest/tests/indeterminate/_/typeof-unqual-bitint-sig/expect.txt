@@ -1,3 +1,0 @@
-indeterminate U
-indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(U<T>, int)))
-indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(U<T>, int)))::<operands>
