@@ -1,0 +1,2 @@
+# WP-209 S1 variant: owned extern "C" defined qualified in dependency-opened target namespace -> equal.
+use 1 via 1 direct 0
