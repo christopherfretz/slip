@@ -59,6 +59,7 @@ fn shard_with(phase: Phase, status: Status, token_use: Option<TokenUse>) -> Shar
         owned_lists: None,
         ownership_pending: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 

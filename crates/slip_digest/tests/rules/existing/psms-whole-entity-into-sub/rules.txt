@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+relocate acme => :: modern
+relocate other::q() => acme::sub :: q

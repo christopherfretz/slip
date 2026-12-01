@@ -1,0 +1,3 @@
+relocate old => :: mid_ns
+relocate mid_ns => :: acme
+relocate acme => :: modern

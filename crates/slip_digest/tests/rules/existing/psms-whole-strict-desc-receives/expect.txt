@@ -1,0 +1,6 @@
+# Empty pre-image acme::mid::sub receives other (becoming moved-only), opening moved view legacy::mid.
+added legacy::mid (the moved part of acme::mid)
+removed acme::mid::sub
+use 1 via 1 direct 0
+use 2 via 1 direct 1
+use 3 via 1 direct 0
