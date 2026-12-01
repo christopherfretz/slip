@@ -5458,7 +5458,7 @@ fn k3_a_linkage_block_around_the_include_never_writes_a_wrong_image() {
             panic!("k3-linkage: verify rejects: {why}")
         }
         common::verify_cli_part2::Outcome::Skipped(why) => {
-            eprintln!("k3-linkage: verify skipped: {why}")
+            eprintln!("k3-linkage: verify skipped: {why}");
         }
         common::verify_cli_part2::Outcome::Verified => {}
     }
@@ -5584,7 +5584,7 @@ fn wa_k2_verify_rejects_the_naive_images() {
         match verify_wa_k1(&format!("{tag}-naive"), &files, &naive, "") {
             common::verify_cli_part2::Outcome::Rejected(_) => {}
             common::verify_cli_part2::Outcome::Skipped(why) => {
-                eprintln!("{tag}: verify skipped: {why}")
+                eprintln!("{tag}: verify skipped: {why}");
             }
             common::verify_cli_part2::Outcome::Verified => {
                 panic!("{tag}: verify accepts the naive WA-K2 image")
@@ -5611,7 +5611,7 @@ fn known_false_mismatch_verify_into_an_owned_existing_destination() {
             }
         }
         common::verify_cli_part2::Outcome::Skipped(why) => {
-            eprintln!("finding 6: verify skipped: {why}")
+            eprintln!("finding 6: verify skipped: {why}");
         }
         common::verify_cli_part2::Outcome::Verified => {
             panic!("finding 6 is fixed: flip this test to assert `Verified`")
@@ -5769,7 +5769,7 @@ fn carried_to_wp_194_l7_d3_a_mixed_primary_moves_away_from_its_pinned_macro_spec
     match verify_wa_k1("l7-d3", &files, image, "") {
         common::verify_cli_part2::Outcome::Rejected(_) => {}
         common::verify_cli_part2::Outcome::Skipped(why) => {
-            eprintln!("l7-d3: verify skipped: {why}")
+            eprintln!("l7-d3: verify skipped: {why}");
         }
         common::verify_cli_part2::Outcome::Verified => {
             panic!("l7-d3: verify accepts the wrong image")
@@ -5829,7 +5829,7 @@ fn carried_to_wp_195_l3_an_explicit_instantiation_s_qualifier_is_not_requalified
     assert!(err.contains("use of undeclared identifier 'legacy'"), "{err}");
     match verify_wa_k1("l3-explicit-instantiation", &files, image, "") {
         common::verify_cli_part2::Outcome::Rejected(why) => {
-            assert!(why.contains("not_parsed"), "{why}")
+            assert!(why.contains("not_parsed"), "{why}");
         }
         common::verify_cli_part2::Outcome::Skipped(why) => eprintln!("l3: verify skipped: {why}"),
         common::verify_cli_part2::Outcome::Verified => panic!("l3: verify accepts the wrong image"),
@@ -6016,7 +6016,7 @@ fn assert_rejected(tag: &str, o: common::verify_cli_part2::Outcome) {
     match o {
         common::verify_cli_part2::Outcome::Rejected(_) => {}
         common::verify_cli_part2::Outcome::Skipped(why) => {
-            eprintln!("{tag}: verify skipped: {why}")
+            eprintln!("{tag}: verify skipped: {why}");
         }
         common::verify_cli_part2::Outcome::Verified => {
             panic!("{tag}: verify accepts the wrong image")
@@ -6028,7 +6028,7 @@ fn assert_verified(tag: &str, o: common::verify_cli_part2::Outcome) {
     match o {
         common::verify_cli_part2::Outcome::Verified => {}
         common::verify_cli_part2::Outcome::Skipped(why) => {
-            eprintln!("{tag}: verify skipped: {why}")
+            eprintln!("{tag}: verify skipped: {why}");
         }
         common::verify_cli_part2::Outcome::Rejected(why) => panic!("{tag}: verify rejects: {why}"),
     }
