@@ -840,7 +840,7 @@ impl Walk<'_> {
             // [namespace.udir]). Counted there, per declaration, in the
             // ownership of the declaration's file (or unmapped if the
             // namespace is listed whole, WP-144 limit 5).
-            if info(kind).c_linkage && self.in_c_linkage(e) {
+            if self.keyed_c_linkage(e) {
                 if let Some(n) = self.enclosing_namespace(d)
                     && info_of.contains_key(&n)
                 {

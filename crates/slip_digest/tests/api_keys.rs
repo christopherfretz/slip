@@ -1366,6 +1366,19 @@ fn answers_do_not_depend_on_order() {
 // `const volatile` and the `inline const` variable have C symbols (`f`,
 // `g`, `cv`, `ic`). The walk's old rule keyed both arrays `c_linkage/t`
 // (one key for two entities) and the four others under their namespaces.
+//
+// Fix round 1 (MF-1 of the review): Kiln follows a block-scope `extern`
+// through classes and lambdas, not only functions, as clang does. clang
+// 19 `nm` (and GCC 12) give `U bv`, `U lv3` and `U lcv`, unmangled, for
+// the declaration in a member function of a class inside `extern "C"`,
+// in a lambda there and in a local class's member function there; and
+// for the variants `U nv` (a nested class's member), `U sv` (a `static`
+// member function), `U cv2` (a constructor) and `U gv` (a generic
+// lambda, instantiated). Inside `extern "C++"` within `extern "C"` (a
+// class template's member, instantiated) it is `U _ZN2V63ctvE`, and
+// without `extern "C"` `U _ZN2V73cxvE`: each under its namespace. The
+// walk's old rule (through functions only) keyed the first seven under
+// their namespaces (mutant M5).
 #[test]
 #[allow(clippy::many_single_char_names, reason = "the namespaces and entities of the source")]
 fn wp219_t1_c_language_linkage_is_kilns() {
@@ -1376,7 +1389,21 @@ fn wp219_t1_c_language_linkage_is_kilns() {
                namespace { extern \"C\" void g() {} }\n\
                extern \"C\" { const volatile int cv = 1; inline const int ic = 2; }\n\
                extern \"C\" { namespace L { void h() { extern int le; } } }\n\
-               namespace P { void h2() { extern int le2; void lf(); } }\n";
+               namespace P { void h2() { extern int le2; void lf(); } }\n\
+               extern \"C\" { namespace M { struct S { void m() { extern int bv; bv = 1; } }; } }\n\
+               extern \"C\" { namespace LL { inline auto l = [] { extern int lv3; return lv3; }; } }\n\
+               extern \"C\" { namespace CO { void outer() {\n\
+                 struct L { void lm() { extern int lcv; lcv = 2; } }; L().lm(); } } }\n\
+               extern \"C\" { namespace V1 { struct O { int i;\n\
+                 struct I { int j; void m() { extern int nv; nv = 1; } }; }; } }\n\
+               extern \"C\" { namespace V2 { struct S { static void sm() { extern int sv; sv = 1; } }; } }\n\
+               extern \"C\" { namespace V4 { struct S { S() { extern int cv2; cv2 = 1; } }; inline S s4; } }\n\
+               extern \"C\" { namespace V5 {\n\
+                 inline auto g5 = [](auto x) { extern int gv; return gv + x; }; inline int u5 = g5(1); } }\n\
+               extern \"C\" { namespace V6 { extern \"C++\" {\n\
+                 template <class T> struct C { void m() { extern int ctv; ctv = 1; } }; }\n\
+                 inline void u6() { C<int>().m(); } } }\n\
+               namespace V7 { struct S { void m() { extern int cxv; cxv = 1; } }; }\n";
     let errs = snippet(src, |input| {
         let ast = input.ast;
         let mut k = Keys::new(input);
@@ -1401,10 +1428,40 @@ fn wp219_t1_c_language_linkage_is_kilns() {
             ("cv", DeclKind::Var),
             ("ic", DeclKind::Var),
             ("le", DeclKind::Var),
+            ("bv", DeclKind::Var),
+            ("lv3", DeclKind::Var),
+            ("lcv", DeclKind::Var),
+            ("nv", DeclKind::Var),
+            ("sv", DeclKind::Var),
+            ("cv2", DeclKind::Var),
+            ("gv", DeclKind::Var),
         ] {
-            let parent = k.key(one(ast, name, kind)).expect(name).parent;
-            if parent != Parent::CLinkage {
-                errs.push(format!("{name}: {parent:?}, not c_linkage"));
+            // Every declaration, an instantiation's copy (`gv`) included.
+            let all = decls(ast, name, kind);
+            assert!(!all.is_empty(), "{name}");
+            for d in all {
+                let parent = k.key(d).expect(name).parent;
+                if parent != Parent::CLinkage {
+                    errs.push(format!("{name} {d:?}: {parent:?}, not c_linkage"));
+                }
+            }
+        }
+        // An instantiation's copy of a block-scope `extern` is the same
+        // entity as the pattern's: one key.
+        for name in ["gv", "ctv"] {
+            let all = decls(ast, name, DeclKind::Var);
+            let ids: BTreeSet<_> = all.iter().map(|&d| k.key_id(d).ok()).collect();
+            if all.len() < 2 || ids.len() != 1 {
+                errs.push(format!("{name}: {} declarations, keys {ids:?}", all.len()));
+            }
+        }
+        for (name, ns) in [("ctv", "V6"), ("cxv", "V7")] {
+            let n = k.key_id(ast.first(decls(ast, ns, DeclKind::Namespace)[0])).expect(ns);
+            for d in decls(ast, name, DeclKind::Var) {
+                let parent = k.key(d).expect(name).parent;
+                if parent != Parent::Unit(n) {
+                    errs.push(format!("{name} {d:?}: {parent:?}, not {ns}"));
+                }
             }
         }
         // T9: a block-scope `extern` variable or function declaration
@@ -1422,6 +1479,74 @@ fn wp219_t1_c_language_linkage_is_kilns() {
         let names: BTreeSet<String> = names(&out).into_values().collect();
         if !(names.contains("A::t") && names.contains("B::t")) {
             errs.push(format!("the walk's names: {names:?}"));
+        }
+        errs
+    });
+    assert!(errs.is_empty(), "{errs:#?}");
+}
+
+// WP-219 fix round 1 (N1 of the review, the coordinator's ruling): a
+// structured-binding holder in an `extern "C"` context has C language
+// linkage by Kiln's `Ast::language_linkage` ([dcl.link]/5), but its name
+// is unique ([dcl.struct.bind]/1), and declarations with C language
+// linkage are one entity only when they have the same name
+// ([dcl.link]/7). So the holders in `A` and `B` are two entities, each
+// keyed under its namespace by its binding list, never under
+// `c_linkage`. GCC 12 emits `_ZN1ADC1p1qEE` and `_ZN1BDC1p1qEE`, and
+// Kiln agrees. clang 19 emits one `_ZDC1p1qE` for both, a clang
+// wrong-code bug (the program returns 6 where GCC and Kiln return 4).
+// Before this round the walk (on `main` too, before A3) keyed both holders
+// `c_linkage/[p, q]`: one key for two entities. The bindings `p` and `q`
+// are not variables and have no linkage of their own; each is keyed
+// under its own namespace, so `A::p` and `B::p` differ as well.
+#[test]
+fn wp219_c_linkage_binding_holders_are_two_entities() {
+    let src = "struct Pair { int p, q; };\n\
+               extern \"C\" { namespace A { auto [p, q] = Pair{1, 2}; }\n\
+                 namespace B { auto [p, q] = Pair{3, 4}; } }\n\
+               int use() { return A::p + B::q; }\n";
+    let errs = snippet(src, |input| {
+        let ast = input.ast;
+        let mut k = Keys::new(input);
+        let mut errs: Vec<String> = Vec::new();
+        let holders: Vec<DeclId> = of_kind(ast, DeclKind::Var)
+            .into_iter()
+            .filter(|&d| ast.decls.is_decomposition(d))
+            .collect();
+        assert_eq!(holders.len(), 2, "two holders: {holders:?}");
+        let ns = |k: &mut Keys<'_>, n: &str| {
+            Parent::Unit(k.key_id(ast.first(decls(ast, n, DeclKind::Namespace)[0])).expect(n))
+        };
+        let (a, b) = (ns(&mut k, "A"), ns(&mut k, "B"));
+        for (&h, want) in holders.iter().zip([a, b]) {
+            let parent = k.key(h).expect("a holder's key").parent;
+            if parent != want {
+                errs.push(format!("holder {h:?}: {parent:?}, not {want:?}"));
+            }
+        }
+        if k.key_id(holders[0]) == k.key_id(holders[1]) {
+            errs.push("the two holders share one key".into());
+        }
+        for name in ["p", "q"] {
+            let bs = written(ast, name, DeclKind::Binding);
+            assert_eq!(bs.len(), 2, "{name}: {bs:?}");
+            for (&d, want) in bs.iter().zip([a, b]) {
+                let parent = k.key(d).expect(name).parent;
+                if parent != want {
+                    errs.push(format!("binding {name}: {parent:?}, not {want:?}"));
+                }
+            }
+            if k.key_id(bs[0]) == k.key_id(bs[1]) {
+                errs.push(format!("A::{name} and B::{name} share one key"));
+            }
+        }
+        // The whole walk names them so, and finds no clash.
+        let out = digest(input, &RuleTable::empty());
+        let names: BTreeSet<String> = names(&out).into_values().collect();
+        for n in ["A::[p, q]", "B::[p, q]", "A::p", "B::p", "A::q", "B::q"] {
+            if !names.contains(n) {
+                errs.push(format!("the walk does not name {n}: {names:?}"));
+            }
         }
         errs
     });

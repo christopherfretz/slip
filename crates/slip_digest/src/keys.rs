@@ -1039,7 +1039,7 @@ impl Walk<'_> {
             return Scope::Unit(class);
         }
         let local_extern = self.is_local_extern(e);
-        if info(n.kind()).c_linkage && self.in_c_linkage(e) {
+        if self.keyed_c_linkage(e) {
             return Scope::CLinkage;
         }
         let mut c = n.ctx();
@@ -1250,6 +1250,26 @@ impl Walk<'_> {
     /// in clang). The walk decides none of it itself (WP-219 T1).
     pub(crate) fn in_c_linkage(&self, e: DeclId) -> bool {
         self.ast.language_linkage(e) == LanguageLinkage::C
+    }
+
+    /// Whether entity `e` is keyed under `Parent::c_linkage` (digest-kinds
+    /// §5.2): its kind may be (`KindInfo::c_linkage`: `Function` or
+    /// `Var`), it is not a structured-binding holder (Kiln's
+    /// `DeclArena::is_decomposition`), and Kiln gives it C language
+    /// linkage ([`Walk::in_c_linkage`]). A holder in an `extern "C"`
+    /// context has C language linkage ([dcl.link]/5), but its name is
+    /// unique ([dcl.struct.bind]/1), and declarations with C language
+    /// linkage are one entity only when they have the same name
+    /// ([dcl.link]/7): two holders are never one entity, so a holder is
+    /// keyed under its namespace like any other (GCC and Kiln emit
+    /// `_ZN1ADC1p1qEE` and `_ZN1BDC1p1qEE`; clang 19's single
+    /// `_ZDC1p1qE` is a clang wrong-code bug). The key's parent, the
+    /// namespace-membership count, ownership and the C-linkage split all
+    /// ask this, so they cannot disagree.
+    pub(crate) fn keyed_c_linkage(&self, e: DeclId) -> bool {
+        info(self.ast.decls.get(e).kind()).c_linkage
+            && !self.ast.decls.is_decomposition(e)
+            && self.in_c_linkage(e)
     }
 
     /// The innermost `LinkageSpec` that lexically encloses `d`, with its

@@ -132,8 +132,10 @@ xtask` uses the checkout it was built from) and reports every violation on
 standard output, one per line, as `<path>[:<line>]: <lint>: <message>`:
 lints in the order of the table below and, within a lint, by path then
 line. Nothing is printed when there is none. With any, standard error gets
-`xtask lint: <n> violation(s)` and the exit status is 1. An argument after
-`lint` is a usage error, exit status 2.
+`xtask lint: <n> violation(s)` and the exit status is 1. The one argument
+`--kiln-emulation-baseline` prints the `kiln-emulation` baseline the tree
+derives instead (§3.2) and exits 0; any other argument after `lint` is a
+usage error, exit status 2.
 
 | Lint | Rule |
 |---|---|
@@ -149,7 +151,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `api-tests` | Every directory under `crates/slip_script/tests/api/` with a `transform.cpp` has `t.cpp` and `expect.txt`, lies in no other, and its `// spec:` line names a heading of `spec/api.md`; no other file lies there (`spec/api.md` §11). |
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
-| `kiln-emulation` | Non-test code under `crates/*/src/` that cites a C++ rule Kiln implements (`[basic.lookup`, `[namespace.`, `[over.`, `[basic.link`, `[basic.def`, `[class.member.lookup`, `[temp.`) or says `Kiln has no` or ``mirrors `Sema::`` names a row of `docs/requests/kiln-workarounds.md` as `ledger row N`, or is within its file's count in `xtask/src/lint/kiln_emulation_baseline.txt` (WP-219). |
+| `kiln-emulation` | Non-test code under `crates/*/src/` that cites a C++ rule Kiln implements (`[basic.lookup`, `[namespace.`, `[over.`, `[basic.link`, `[basic.def`, `[class.member.lookup`, `[temp.`) or says `Kiln has no` or ``mirrors `Sema::`` names a row of `docs/requests/kiln-workarounds.md` as `ledger row N`, or is listed in `xtask/src/lint/kiln_emulation_baseline.txt` (WP-219), a ratchet. |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -275,25 +277,42 @@ in both places.
   on the call or tracked binding.
 
 - **`kiln-emulation`.** Every listed `.rs` file under `crates/<crate>/src/`
-  whose name does not end in `tests.rs` and that is not under a `tests/`
-  directory is read line by line, `#[cfg(test)]` items skipped as for
-  `real-path`. A line is a site when it contains one of `[basic.lookup`,
-  `[namespace.`, `[over.`, `[basic.link`, `[basic.def`,
+  that is not under a `tests/` directory and is not a test module is read
+  line by line, `#[cfg(test)]` items skipped as for `real-path`. A test
+  module is a file that a `#[cfg(test)] mod <name>;` declaration in a
+  checked file makes a module of (by its `#[path = "…"]` attribute,
+  relative to the declaring file's directory, else `<name>.rs` or
+  `<name>/mod.rs` in the declaring module's directory), and every file a
+  `mod <name>;` declaration in a test module makes a module of; a file's
+  name does not make it one. A line is a site when it contains one of
+  `[basic.lookup`, `[namespace.`, `[over.`, `[basic.link`, `[basic.def`,
   `[class.member.lookup`, `[temp.`, `Kiln has no` or ``mirrors `Sema::``
-  and none of these lines names a row of the ledger
-  `docs/requests/kiln-workarounds.md` (a `| N |` row of its table) as
-  `ledger row N` (or `ledger rows N, M and K`): the line itself; the
-  `//` comment block it is in, when it is a comment; the `//` comment
-  block directly above it. `xtask/src/lint/kiln_emulation_baseline.txt`
-  holds `<count> <path>` lines (`#` starts a comment): the sites on
-  `main` when the lint landed. A file with more sites than its count
-  (zero when absent) reports every site. Message: ``cites a C++ rule
-  Kiln implements, or says Kiln lacks or is mirrored, with no `ledger
-  row N` of docs/requests/kiln-workarounds.md on the line or in its
-  comment block (<n> such sites in the file, <m> in
-  xtask/src/lint/kiln_emulation_baseline.txt); ask Kiln, or ledger
-  it``. The baseline is never raised; when a site goes away its file's
-  count is lowered with it.
+  (in a comment, in code or in a string literal alike) and none of these
+  lines names a row of the ledger `docs/requests/kiln-workarounds.md` (a
+  `| N |` row of its table) as `ledger row N` (or `ledger rows N, M and
+  K`): the line itself; the `//` comment block it is in, when it is a
+  comment; the `//` comment block directly above it.
+  `xtask/src/lint/kiln_emulation_baseline.txt` lists the sites on `main`
+  when the lint landed, one `<path>: <the site's line, trimmed>` line
+  each (`#` starts a comment). The baseline is a ratchet, matched per
+  file as a multiset of lines, and these are violations:
+  - a site the baseline does not list, at the site's line: ``cites a C++
+    rule Kiln implements, or says Kiln lacks or is mirrored, with no
+    `ledger row N` of docs/requests/kiln-workarounds.md on the line or in
+    its comment block, and xtask/src/lint/kiln_emulation_baseline.txt does
+    not list it (<n> such sites in the file, <m> listed); ask Kiln, or
+    ledger it``. A site swapped for another in the same file is one;
+  - an entry that matches no site of its file, at the entry's line:
+    ``lists `<line>`, which is no longer a site of <file>; lower the
+    baseline for <file> to <n> (remove the line)``;
+  - an entry whose file the lint does not check, at the entry's line:
+    ``names <file>, which is not a file the lint checks (it no longer
+    exists, or is a test module or outside crates/*/src/); remove the
+    line``.
+
+  The baseline is never added to. `cargo xtask lint
+  --kiln-emulation-baseline` prints the baseline the tree derives (the
+  header comment and every current site), to lower it from.
 
 ## 4. Work packages
 

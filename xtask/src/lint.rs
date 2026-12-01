@@ -108,8 +108,25 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
 
 /// `cargo xtask lint`: prints every violation to stdout, one per line.
 pub fn main(root: &Path, args: &[String]) -> ExitCode {
+    if let [flag] = args
+        && flag == "--kiln-emulation-baseline"
+    {
+        return match Repo::open(root) {
+            Ok(repo) => {
+                print!("{}", kiln_emulation::derived_baseline(&repo));
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("xtask lint: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if let Some(arg) = args.first() {
-        eprintln!("xtask lint: unexpected argument `{arg}`\nusage: cargo xtask lint");
+        eprintln!(
+            "xtask lint: unexpected argument `{arg}`\nusage: cargo xtask lint \
+             [--kiln-emulation-baseline]"
+        );
         return ExitCode::from(2);
     }
     match run(root) {

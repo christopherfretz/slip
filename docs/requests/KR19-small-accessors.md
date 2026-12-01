@@ -85,4 +85,4 @@ Slip cannot tell, for a constructor of a class template pattern, whether Kiln's 
 
 ## What Slip does until then
 
-Each stand-in fails closed except item 9 (ledger row 37), which fails open, and item 7 (ledger row 39, branch only). Ledger rows 11, 12, 18, 19, 23, 24, 26, 35, 37 and 39.
+Each stand-in fails closed except item 9 (ledger row 37), which fails open, and item 7 (ledger row 39, branch only). Ledger rows 12, 18, 19, 23, 24, 26, 35, 37 and 39.

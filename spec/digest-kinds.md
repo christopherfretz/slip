@@ -2306,7 +2306,14 @@ Further rules:
   declared in an `extern "C"` context through the namespaces, classes
   and functions around it (a friend declared in a class there, a
   block-scope declaration in a function there, and, as clang, one in an
-  unnamed namespace there).
+  unnamed namespace there). A structured-binding holder (Kiln's
+  `DeclArena::is_decomposition`) is never under `c_linkage`, whatever
+  its language linkage: its name is unique ([dcl.struct.bind]/1) and
+  only declarations with the same name are one C-linkage entity
+  ([dcl.link]/7), so it is keyed under its namespace like any other
+  (WP-219 fix round 1; GCC emits `_ZN1ADC1p1qEE` and `_ZN1BDC1p1qEE`
+  for holders in `A` and `B` inside `extern "C"`, clang 19 wrongly one
+  `_ZDC1p1qE`).
 - An injected-class-name is not a unit and a `Ref` never names one.
 - An entity with an effective kind (§11.10) is a declared unit when that
   kind is an explicit instantiation (declaration or definition) or an
