@@ -6007,6 +6007,17 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             ("X3 after a dependent CTAD cast and a new in the same body", format!("{pk}template <class T> auto f(T t) {{ auto c = H2(t); (void)c; delete new int(1); return pick(new H2(t)); }}\nauto use = f(1);\n")),
             ("X4 in a second function template", format!("{pk}template <class T> auto f0(T) {{ return pick(new H2(1)); }}\ntemplate <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f0(1) + f(1);\n")),
             ("X5 after an instantiated new of a specialization", format!("template <class T> auto mk(T t) {{ return new H2<T>(t); }}\nauto *m = mk(1);\n{pk}template <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f(1);\n")),
+            // Fix round 4, SF-1 (re-check d D25, R3): an argument that is
+            // value-dependent only (`template <int N>`). clang 19 deduces at
+            // the definition (`.build/review-218/d/clang/d25b.cpp`); Kiln
+            // leaves `deduced` `None`. D25 (`pick(H2<int> *)` declared
+            // before the template) is a wrong answer; in R3 (declared after)
+            // Kiln is right. Batch item 31 asks Kiln to deduce both at the
+            // definition; then neither trips: move them to the controls
+            // (`differ/_/wp218-fr4-d25-value-dependent-new`,
+            // `-r3-value-dependent-new-after` hold the answers).
+            ("D25 value-dependent only, overload declared before", format!("{pk}template <int N> auto f() {{ return pick(new H2(N)); }}\nauto use = f<1>();\n")),
+            ("R3 value-dependent only, overload declared after (Kiln right)", "long pick(const void *);\ntemplate <int N> auto f() { return pick(new H2(N)); }\nint pick(H2<int> *);\nauto use = f<1>();\n".to_owned()),
             // Fix round 4, MF-2 (re-check d R2): `new (const H2)(t)`. Kiln
             // accepts it with `deduced` `None` and picks the other overload
             // (clang 19: `int`, Kiln `long` under `-DPROOF`). It flips with
