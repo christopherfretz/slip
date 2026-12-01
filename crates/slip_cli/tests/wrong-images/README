@@ -1,0 +1,16 @@
+Wrong images that `slip verify` must not accept (docs/wp/WP-220.md). The test is
+crates/slip_cli/tests/verify_wrong_images.rs, and its header gives the format.
+
+Units:
+- wp193, wp194, wp195: images the reviews of WP-193, WP-194 and WP-195 found. The
+  first letter of a wp193 probe's name is the re-check (a, then b to j), and so is the
+  `e-` prefix in wp194. Each probe's README names its finding.
+- revisit7: direct probes of revisit §7. Each is a namespace-scope static_assert,
+  using-directive, namespace alias or using-declaration whose text is the same before
+  and after but whose meaning changes, owned or in a read-only header. s0-control is
+  the same move with none of these, and it must be accepted.
+
+A `-values` probe is the probe beside it with each `static_assert(C);` turned into
+`constexpr bool zz_check_<n> = C;` on both sides. The as-is post-image is often
+rejected only because the front end evaluates the failing static_assert
+(`not_parsed`). The `-values` form shows that verify's comparison sees the change.

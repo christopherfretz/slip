@@ -1,0 +1,5 @@
+Wrong image from review-193/d WD3 (probe d3-attr-empty; cxx/attr_pre.cpp, attr_post.cpp)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:6:11: error: attributes cannot be specified on a nested namespace definition.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; added `acme`.

@@ -1,0 +1,7 @@
+REJECTED ONLY BY DECLARE: the post moves a stayer, so `slip declare` refuses the `kept` line (no unit). With that line left out, verify accepts the image: its comparison alone does not see a moved stayer (WP-220).
+
+Wrong image from review-194 F1 probe f1 (zz_review194.rs @84ac5333e; post from .build/review-194/run*.log); policy 'stay legacy::s()\n'
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped ['kept legacy::s()']; verify `verified`, observers ['verified'].

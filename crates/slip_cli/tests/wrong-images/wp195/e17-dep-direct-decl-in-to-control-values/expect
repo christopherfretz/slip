@@ -1,0 +1,4 @@
+declare ok
+states mismatch
+finding changed legacy::m()
+finding derived_changed zz_check_0::<value>

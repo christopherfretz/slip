@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+kept template <class> int legacy::call(type-parameter-0-0)
+kept legacy::helper(legacy::K)

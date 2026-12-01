@@ -1,0 +1,5 @@
+Wrong image from review-195 probe p17-relative-alias-moved (review-195c/crates/slip_refactor/tests/zz_review195c.rs); policy: 'stay legacy::sub::y'; clang post: a.cpp: a.cpp:8:15: error: static assertion failed due to requirement 'acme::f() == 6 + 70'
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:8:15: error: static assertion failed due to requirement 'acme::f() == 6 + 70'.
+slip (WP-220 run): declare dropped ['kept legacy::sub::y']; verify `not_verified`, observers ['not_parsed'].

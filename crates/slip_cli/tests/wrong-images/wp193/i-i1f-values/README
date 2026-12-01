@@ -1,0 +1,6 @@
+Wrong image from review-193/i WA-I1 (i1f_two_inclusions_first_is_a_class; cxx/i1f-pre, i1f-post)
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; changed `a::a::zz_check_0`, changed `other::S`, added `a::a::legacy`, derived_changed `a::a::zz_check_0::<value>`.

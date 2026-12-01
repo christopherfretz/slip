@@ -1,0 +1,5 @@
+Wrong image from review-193/f WF1 (f1g-adl-multi; cxx/adlm_pre.cpp, adlm_naive.cpp)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:4:45: error: unexpected namespace name 'v2': expected expression.
+slip (WP-220 run): declare dropped ['relocate legacy => acme :: v2']; verify `not_verified`, observers ['not_parsed'].

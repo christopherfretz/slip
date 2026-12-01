@@ -1,0 +1,5 @@
+Wrong image from review-194/e WA-E1 (i1g, stay a::f(); zz_review194e_i1.rs on review-194e @484806d6d; naive post: b.h:3 renamed)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:7:68: error: static assertion failed due to requirement 'g(0) == 2'.
+slip (WP-220 run): declare dropped ['relocate a::a::legacy => a::a :: acme', 'kept a::a::legacy::f()']; verify `not_verified`, observers ['not_parsed'].

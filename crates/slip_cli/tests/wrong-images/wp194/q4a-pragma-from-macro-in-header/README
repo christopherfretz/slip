@@ -1,0 +1,5 @@
+Wrong image from review-194/b WB5 probe q4a-pragma-from-macro-in-header (zz_review194b.rs in review-194b; post from .build/review-194/b/p*.log); policy 'stay legacy::s()\n'
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: ./a.h:14:15: error: static assertion failed due to requirement '2 == 1'.
+slip (WP-220 run): declare dropped ['kept legacy::s()']; verify `not_verified`, observers ['not_parsed'].

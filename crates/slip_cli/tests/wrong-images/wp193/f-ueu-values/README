@@ -1,0 +1,6 @@
+Wrong image from review-193/f WF2 (f1f-using-enum-nominated; cxx/ueu_pre.cpp, ueu_naive.cpp)
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:5:28: error: reference to 'acme' is ambiguous.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['not_parsed'].

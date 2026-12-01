@@ -1,0 +1,4 @@
+struct S { friend constexpr int acme(S) { return 1; } };
+namespace acme { constexpr int g() { return 2; } }
+constexpr int v() { return acme(S{}); }
+static_assert(v() == 1);
