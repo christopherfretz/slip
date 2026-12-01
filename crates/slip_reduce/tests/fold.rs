@@ -20,8 +20,8 @@ use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
     BasisCheckOutcome, BasisStale, FileSource, FoldContext, FoldError, FoldOptions, FoldOutput,
-    FoldRule, NoFiles, ObserverError, check_ties, fold, observers_to_remap, verify_basis,
-    verify_basis_with_prior,
+    FoldRule, NoFiles, ObserverError, PolicyMatch, check_ties, fold, observers_to_remap,
+    verify_basis, verify_basis_with_prior,
 };
 
 fn d(n: u8) -> Digest {
@@ -3841,4 +3841,422 @@ fn fold_fr10_unkeyed_unit_pins_its_root() {
         x_blob(&mut store2, vec![opening_at(&["legacy"], 0, 18, 110, &[(20, 28, k_a)], false)]);
     let out = fold(&shards_of(keyed_only), &store2, &files, &mut FoldOptions::new(rule())).unwrap();
     assert!(out.notes.is_empty() && out.unkeyed_blocks == 0, "{:?}", out.notes);
+}
+
+// ---------------------------------------------------------------------------
+// WP-224: ambiguous full-name policy entries refused; `@<key>` disambiguation
+
+/// WP-224: a full-name entry (parameter list or template arguments) matching >= 2 units
+/// fails with `PolicyAmbiguous`, naming every matching unit with its key and `@<key>` hint;
+/// `@<key>` binds exactly one unit (program-wide or TU-local); unknown `@<key>` fails with
+/// `PolicyNamesNothing`; base-name form still binds the whole overload set; unique full name
+/// still binds one.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers full-name, template-arg, TU-local, base-name, and @key cases"
+)]
+fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
+    let (k1, k2, k_uniq, k_s1, k_s2, k_loc_raw) = (d(1), d(2), d(3), d(4), d(5), d(6));
+    let loc_a = local_unit_key(&k_loc_raw, b"/src/a.cpp");
+    let loc_b = local_unit_key(&k_loc_raw, b"/src/b.cpp");
+
+    let mut store = BTreeMap::new();
+    let b_h = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        OwnershipEntry {
+                            key: k1,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            name: "legacy::use(TS<L>)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        OwnershipEntry {
+                            key: k2,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            name: "legacy::use(TS<L>)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        OwnershipEntry {
+                            key: k_uniq,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            name: "legacy::uniq(int)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        OwnershipEntry {
+                            key: k_s1,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            name: "legacy::TS<L>".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        OwnershipEntry {
+                            key: k_s2,
+                            kind: KeyKind::Class,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            name: "legacy::TS<L>".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k1, k2, k_uniq, k_s1, k_s2]),
+            ],
+        ),
+    );
+    let b_a = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/a.cpp".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: Vec::new(),
+                    local: vec![OwnershipEntry {
+                        key: k_loc_raw,
+                        kind: KeyKind::Function,
+                        dependency: false,
+                        is_unit: true,
+                        unit: None,
+                        name: "legacy::helper(int)".to_owned(),
+                        namespace_path: vec![b"legacy".to_vec()],
+                    }],
+                }
+                .into_row(),
+                members_row(&[loc_a]),
+            ],
+        ),
+    );
+    let b_b = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/b.cpp".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: Vec::new(),
+                    local: vec![OwnershipEntry {
+                        key: k_loc_raw,
+                        kind: KeyKind::Function,
+                        dependency: false,
+                        is_unit: true,
+                        unit: None,
+                        name: "legacy::helper(int)".to_owned(),
+                        namespace_path: vec![b"legacy".to_vec()],
+                    }],
+                }
+                .into_row(),
+                members_row(&[loc_b]),
+            ],
+        ),
+    );
+    let mut blobs = vec![b_h, b_a, b_b];
+    blobs.sort();
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, blobs)))] };
+    let mut files = BTreeMap::new();
+    files.insert(b"/src/h.h".to_vec(), vec![b' '; 2048]);
+    files.insert(b"/src/a.cpp".to_vec(), vec![b' '; 2048]);
+    files.insert(b"/src/b.cpp".to_vec(), vec![b' '; 2048]);
+
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &files, &mut opts)
+    };
+
+    // 1. Ambiguous full-name function signature -> refused with exact message.
+    let err = run("stay legacy::use(TS<L>)\n").unwrap_err();
+    assert_eq!(
+        err,
+        FoldError::PolicyAmbiguous {
+            entry: slip_model::migrate::PolicyEntry {
+                kind: slip_model::migrate::PolicyKind::Stay,
+                target: "legacy::use(TS<L>)".to_owned(),
+            },
+            matches: vec![
+                PolicyMatch { key: k1, name: "legacy::use(TS<L>)".to_owned() },
+                PolicyMatch { key: k2, name: "legacy::use(TS<L>)".to_owned() },
+            ],
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "policy: stay legacy::use(TS<L>) is ambiguous: matches 2 units:\n  legacy::use(TS<L>) (@{k1})\n  legacy::use(TS<L>) (@{k2})\ndisambiguate with `stay @<key>`"
+        )
+    );
+
+    // 2. `@<key>` disambiguation pins exactly the named unit, never both.
+    let out1 = run(&format!("stay @{k1}\n")).unwrap();
+    assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert!(!out1.stay_set.contains(&k2));
+
+    let out2 = run(&format!("stay @{k2}\n")).unwrap();
+    assert!(!out2.stay_set.contains(&k1));
+    assert_eq!(out2.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
+
+    let out_both = run(&format!("stay @{k1}\nstay @{k2}\n")).unwrap();
+    assert_eq!(out_both.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_both.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
+
+    // 3. Base-name form keeps its documented meaning (whole overload set).
+    let out_base = run("stay legacy::use\n").unwrap();
+    assert_eq!(out_base.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_base.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
+
+    // 4. Unique full name still binds one.
+    let out_uniq = run("stay legacy::uniq(int)\n").unwrap();
+    assert_eq!(out_uniq.stay_set.get(&k_uniq), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_uniq.stay_set.contains(&k1));
+
+    // 5. Full-name with template arguments and NO parameter list (`legacy::TS<L>`) -> refused.
+    let err_spec = run("stay legacy::TS<L>\n").unwrap_err();
+    assert_eq!(
+        err_spec.to_string(),
+        format!(
+            "policy: stay legacy::TS<L> is ambiguous: matches 2 units:\n  legacy::TS<L> (@{k_s1})\n  legacy::TS<L> (@{k_s2})\ndisambiguate with `stay @<key>`"
+        )
+    );
+    let out_spec1 = run(&format!("stay @{k_s1}\n")).unwrap();
+    assert_eq!(out_spec1.stay_set.get(&k_s1), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_spec1.stay_set.contains(&k_s2));
+
+    // 6. TU-local colliding full names across two files -> refused; `@<scoped-key>` pins one.
+    let err_loc = run("stay legacy::helper(int)\n").unwrap_err();
+    let (lo, hi) = if loc_a < loc_b { (loc_a, loc_b) } else { (loc_b, loc_a) };
+    assert_eq!(
+        err_loc.to_string(),
+        format!(
+            "policy: stay legacy::helper(int) is ambiguous: matches 2 units:\n  legacy::helper(int) (@{lo})\n  legacy::helper(int) (@{hi})\ndisambiguate with `stay @<key>`"
+        )
+    );
+    let out_loc_a = run(&format!("stay @{loc_a}\n")).unwrap();
+    assert_eq!(out_loc_a.stay_set.get(&loc_a), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_loc_a.stay_set.contains(&loc_b));
+
+    // 7. Unknown `@<key>` fails closed with `PolicyNamesNothing`.
+    let k_missing = d(0xee);
+    let err_miss_stay = run(&format!("stay @{k_missing}\n")).unwrap_err();
+    assert!(matches!(err_miss_stay, FoldError::PolicyNamesNothing { .. }));
+    assert_eq!(err_miss_stay.to_string(), format!("policy: stay @{k_missing} names no entity"));
+
+    let err_miss_moves = run(&format!("moves @{k_missing}\n")).unwrap_err();
+    assert!(matches!(err_miss_moves, FoldError::PolicyNamesNothing { .. }));
+    assert_eq!(err_miss_moves.to_string(), format!("policy: moves @{k_missing} names no entity"));
+}
+
+/// WP-224: `moves` has the same full-name ambiguity guard and `@<key>` disambiguation, and
+/// interacts cleanly with `stay @<key>` + `moves <base-name>` / `moves @<key>`.
+#[test]
+fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
+    let (k1, k2) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let b = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        OwnershipEntry {
+                            key: k1,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            name: "legacy::use(TS<L>)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                        OwnershipEntry {
+                            key: k2,
+                            kind: KeyKind::Function,
+                            dependency: false,
+                            is_unit: true,
+                            unit: None,
+                            name: "legacy::use(TS<L>)".to_owned(),
+                            namespace_path: vec![b"legacy".to_vec()],
+                        },
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                DefinedFact {
+                    defined: Vec::new(),
+                    declared_only: vec![k1, k2],
+                    declared_only_members: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k1, k2]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+    let mut files = BTreeMap::new();
+    files.insert(b"/src/h.h".to_vec(), vec![b' '; 2048]);
+
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &files, &mut opts)
+    };
+
+    // Baseline: both declared-only -> both held by S2.
+    let base = run("").unwrap();
+    assert_eq!(base.stay_set.get(&k1), Some(&[StayReason::S2DeclaredOnly][..]));
+    assert_eq!(base.stay_set.get(&k2), Some(&[StayReason::S2DeclaredOnly][..]));
+
+    // Ambiguous full-name `moves` -> refused, suggests `moves @<key>`.
+    let err = run("moves legacy::use(TS<L>)\n").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "policy: moves legacy::use(TS<L>) is ambiguous: matches 2 units:\n  legacy::use(TS<L>) (@{k1})\n  legacy::use(TS<L>) (@{k2})\ndisambiguate with `moves @<key>`"
+        )
+    );
+
+    // `moves @<k1>` releases only `k1`; `k2` remains S2.
+    let out1 = run(&format!("moves @{k1}\n")).unwrap();
+    assert!(!out1.stay_set.contains(&k1));
+    assert_eq!(out1.stay_set.get(&k2), Some(&[StayReason::S2DeclaredOnly][..]));
+
+    // `moves @<k2>` releases only `k2`; `k1` remains S2.
+    let out2 = run(&format!("moves @{k2}\n")).unwrap();
+    assert_eq!(out2.stay_set.get(&k1), Some(&[StayReason::S2DeclaredOnly][..]));
+    assert!(!out2.stay_set.contains(&k2));
+
+    // Base-name `moves legacy::use` releases both.
+    let out_base = run("moves legacy::use\n").unwrap();
+    assert!(!out_base.stay_set.contains(&k1));
+    assert!(!out_base.stay_set.contains(&k2));
+
+    // `moves legacy::use` + `stay @<k1>`: `k2` moves, `k1` stays via S3 (not S2).
+    let out_mix = run(&format!("moves legacy::use\nstay @{k1}\n")).unwrap();
+    assert_eq!(out_mix.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_mix.stay_set.contains(&k2));
+
+    // `moves @<k1>` + `stay @<k1>`: `moves` overrides S2 only; `stay` S3 still holds `k1`.
+    let out_same = run(&format!("moves @{k1}\nstay @{k1}\n")).unwrap();
+    assert_eq!(out_same.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_same.stay_set.get(&k2), Some(&[StayReason::S2DeclaredOnly][..]));
+}
+
+/// WP-224 edge cases: operator names (`operator<`, `operator()`, `operator<=>`) and
+/// `(anonymous namespace)::f` are NOT misclassified as template args or parameter lists
+/// when written in base-name form, and ARE refused when their full name is ambiguous.
+#[test]
+fn fold_wp224_operator_and_anon_namespace_base_vs_full() {
+    let keys: Vec<Digest> = (1u8..=14).map(d).collect();
+    let entries = vec![
+        (keys[0], "legacy::operator<(A, A)"),
+        (keys[1], "legacy::operator<(B, B)"),
+        (keys[2], "legacy::operator<(TS<L>, TS<L>)"),
+        (keys[3], "legacy::operator<(TS<L>, TS<L>)"),
+        (keys[4], "legacy::operator()(int)"),
+        (keys[5], "legacy::operator()(double)"),
+        (keys[6], "legacy::operator()(TS<L>)"),
+        (keys[7], "legacy::operator()(TS<L>)"),
+        (keys[8], "legacy::operator<=>(A, A)"),
+        (keys[9], "legacy::operator<=>(B, B)"),
+        (keys[10], "legacy::(anonymous namespace)::f(int)"),
+        (keys[11], "legacy::(anonymous namespace)::f(double)"),
+        (keys[12], "legacy::(anonymous namespace)::f(TS<L>)"),
+        (keys[13], "legacy::(anonymous namespace)::f(TS<L>)"),
+    ];
+    let own: Vec<OwnershipEntry> = entries
+        .iter()
+        .map(|&(key, name)| OwnershipEntry {
+            key,
+            kind: KeyKind::Function,
+            dependency: false,
+            is_unit: true,
+            unit: None,
+            name: name.to_owned(),
+            namespace_path: vec![b"legacy".to_vec()],
+        })
+        .collect();
+    let mut store = BTreeMap::new();
+    let b = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/h.h".to_vec(),
+            vec![OwnershipFact { entities: own, local: Vec::new() }.into_row(), members_row(&keys)],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+    let mut files = BTreeMap::new();
+    files.insert(b"/src/h.h".to_vec(), vec![b' '; 2048]);
+
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(pol).unwrap();
+        fold(&shards, &store, &files, &mut opts)
+    };
+
+    // Base names bind their entire overload sets.
+    let out_lt = run("stay legacy::operator<\n").unwrap();
+    for &k in &keys[0..4] {
+        assert_eq!(out_lt.stay_set.get(&k), Some(&[StayReason::S3Policy][..]));
+    }
+    assert!(!out_lt.stay_set.contains(&keys[4]));
+
+    let out_call = run("stay legacy::operator()\n").unwrap();
+    for &k in &keys[4..8] {
+        assert_eq!(out_call.stay_set.get(&k), Some(&[StayReason::S3Policy][..]));
+    }
+    assert!(!out_call.stay_set.contains(&keys[0]));
+
+    let out_sp = run("stay legacy::operator<=>\n").unwrap();
+    assert_eq!(out_sp.stay_set.get(&keys[8]), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_sp.stay_set.get(&keys[9]), Some(&[StayReason::S3Policy][..]));
+
+    let out_anon = run("stay legacy::(anonymous namespace)::f\n").unwrap();
+    for &k in &keys[10..14] {
+        assert_eq!(out_anon.stay_set.get(&k), Some(&[StayReason::S3Policy][..]));
+    }
+    assert!(!out_anon.stay_set.contains(&keys[0]));
+
+    // Unique full names bind exactly one.
+    let out_u1 = run("stay legacy::operator<(A, A)\n").unwrap();
+    assert_eq!(out_u1.stay_set.entries.len(), 1);
+    assert!(out_u1.stay_set.contains(&keys[0]));
+
+    let out_u2 = run("stay legacy::operator()(int)\n").unwrap();
+    assert_eq!(out_u2.stay_set.entries.len(), 1);
+    assert!(out_u2.stay_set.contains(&keys[4]));
+
+    let out_u3 = run("stay legacy::(anonymous namespace)::f(int)\n").unwrap();
+    assert_eq!(out_u3.stay_set.entries.len(), 1);
+    assert!(out_u3.stay_set.contains(&keys[10]));
+
+    // Colliding full names are refused as `PolicyAmbiguous`.
+    for (pol, want_k1, want_k2) in [
+        ("stay legacy::operator<(TS<L>, TS<L>)\n", keys[2], keys[3]),
+        ("stay legacy::operator()(TS<L>)\n", keys[6], keys[7]),
+        ("stay legacy::(anonymous namespace)::f(TS<L>)\n", keys[12], keys[13]),
+    ] {
+        let err = run(pol).unwrap_err();
+        match &err {
+            FoldError::PolicyAmbiguous { matches, .. } => {
+                let got: Vec<Digest> = matches.iter().map(|m| m.key).collect();
+                assert_eq!(got, vec![want_k1, want_k2], "{err}");
+            }
+            other => panic!("expected PolicyAmbiguous for `{pol}`, got {other:?}"),
+        }
+    }
 }

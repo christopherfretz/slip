@@ -241,8 +241,31 @@ impl PolicyKind {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PolicyEntry {
     pub kind: PolicyKind,
-    /// Canonical target spelling (leading `::` stripped, trimmed, non-empty).
+    /// Canonical target spelling (leading `::` stripped, trimmed, non-empty;
+    /// `@<64 lowercase hex digits>` for a key-disambiguated target).
     pub target: String,
+}
+
+impl PolicyEntry {
+    /// If this entry targets an entity by key (`@<64 lowercase hex digits>`),
+    /// returns that [`Digest`].
+    pub fn target_key(&self) -> Option<Digest> {
+        self.target.strip_prefix('@').and_then(Digest::from_hex)
+    }
+
+    /// True iff this entry is a `stay <namespace>::*` namespace wildcard.
+    pub fn is_namespace_wildcard(&self) -> bool {
+        self.kind == PolicyKind::Stay
+            && !self.target.starts_with('@')
+            && self.target.ends_with("::*")
+            && has_stray_wildcard(&normalise_signature(&self.target))
+    }
+}
+
+impl fmt::Display for PolicyEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.kind.directive(), self.target)
+    }
 }
 
 /// A parsed migration policy (`spec/migrate.md` §7).
@@ -250,6 +273,15 @@ pub struct PolicyEntry {
 pub struct Policy {
     /// Strictly ascending by `(kind, target)`.
     pub entries: Vec<PolicyEntry>,
+}
+
+impl fmt::Display for Policy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for entry in &self.entries {
+            writeln!(f, "{entry}")?;
+        }
+        Ok(())
+    }
 }
 
 /// Error parsing a policy file.
@@ -318,47 +350,7 @@ impl Policy {
                     });
                 }
             };
-            if rest.is_empty() {
-                return Err(PolicyParseError {
-                    line: line_no,
-                    text: None,
-                    message: format!("directive `{directive}` is missing a target"),
-                });
-            }
-            let target = rest.strip_prefix("::").unwrap_or(rest).trim();
-            if target.is_empty() {
-                return Err(PolicyParseError {
-                    line: line_no,
-                    text: None,
-                    message: format!("directive `{directive}` has an empty target"),
-                });
-            }
-            if target.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n') {
-                return Err(PolicyParseError {
-                    line: line_no,
-                    text: None,
-                    message: "policy target contains a control character".to_owned(),
-                });
-            }
-            let canonical_target = if kind == PolicyKind::Stay
-                && !target.contains('(')
-                && let Some(ns_part) = target.strip_suffix("::*")
-            {
-                let path = parse_namespace_path(ns_part).map_err(|e| PolicyParseError {
-                    line: line_no,
-                    text: None,
-                    message: e,
-                })?;
-                format!("{}::*", MigrateRule::format_path(&path))
-            } else if !target.contains('(') && target.contains('*') {
-                return Err(PolicyParseError {
-                    line: line_no,
-                    text: None,
-                    message: "wildcard `*` is only supported as `stay <namespace>::*`".to_owned(),
-                });
-            } else {
-                target.to_owned()
-            };
+            let canonical_target = parse_policy_target(kind, directive, rest, line_no)?;
             if !seen.insert((kind, canonical_target.clone())) {
                 return Err(PolicyParseError {
                     line: line_no,
@@ -388,15 +380,28 @@ impl Policy {
             {
                 return Err((i, "policy entry target is not canonical"));
             }
-            if !e.target.contains('(') && e.target.contains('*') {
-                if e.kind != PolicyKind::Stay {
-                    return Err((i, "wildcard `*` is only supported on `stay`"));
+            if let Some(hex) = e.target.strip_prefix('@') {
+                if e.kind == PolicyKind::AdlHook {
+                    return Err((i, "key target `@<key>` is only supported on `stay` and `moves`"));
                 }
-                let Some(ns_part) = e.target.strip_suffix("::*") else {
-                    return Err((i, "wildcard `*` is only supported as `stay <namespace>::*`"));
-                };
-                if parse_namespace_path(ns_part).is_err() {
-                    return Err((i, "stay wildcard namespace path is not valid"));
+                if Digest::from_hex(hex).is_none() {
+                    return Err((
+                        i,
+                        "key target `@<key>` must be 64 lower-case hexadecimal digits",
+                    ));
+                }
+            } else {
+                let norm = normalise_signature(&e.target);
+                if has_stray_wildcard(&norm) {
+                    if e.kind != PolicyKind::Stay {
+                        return Err((i, "wildcard `*` is only supported on `stay`"));
+                    }
+                    let Some(ns_part) = e.target.strip_suffix("::*") else {
+                        return Err((i, "wildcard `*` is only supported as `stay <namespace>::*`"));
+                    };
+                    if parse_namespace_path(ns_part).is_err() {
+                        return Err((i, "stay wildcard namespace path is not valid"));
+                    }
                 }
             }
             if i > 0 && self.entries[i - 1] >= *e {
@@ -427,6 +432,84 @@ impl Policy {
             entries.push(PolicyEntry { kind, target });
         }
         Ok(Policy { entries })
+    }
+}
+
+fn parse_policy_target(
+    kind: PolicyKind,
+    directive: &str,
+    rest: &str,
+    line_no: usize,
+) -> Result<String, PolicyParseError> {
+    if rest.is_empty() {
+        return Err(PolicyParseError {
+            line: line_no,
+            text: None,
+            message: format!("directive `{directive}` is missing a target"),
+        });
+    }
+    if let Some(hex) = rest.strip_prefix('@') {
+        if kind == PolicyKind::AdlHook {
+            return Err(PolicyParseError {
+                line: line_no,
+                text: None,
+                message: "key target `@<key>` is only supported on `stay` and `moves`".to_owned(),
+            });
+        }
+        if Digest::from_hex(hex).is_none() {
+            return Err(PolicyParseError {
+                line: line_no,
+                text: None,
+                message: format!(
+                    "invalid key target `{rest}`: expected `@` followed by 64 lower-case hexadecimal digits"
+                ),
+            });
+        }
+        return Ok(rest.to_owned());
+    }
+    let had_leading_colons = rest.starts_with("::");
+    let target = rest.strip_prefix("::").unwrap_or(rest).trim();
+    if target.is_empty() {
+        return Err(PolicyParseError {
+            line: line_no,
+            text: None,
+            message: format!("directive `{directive}` has an empty target"),
+        });
+    }
+    if had_leading_colons && target.starts_with('@') {
+        return Err(PolicyParseError {
+            line: line_no,
+            text: None,
+            message: "key target `@<key>` must not have a leading `::`".to_owned(),
+        });
+    }
+    if target.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n') {
+        return Err(PolicyParseError {
+            line: line_no,
+            text: None,
+            message: "policy target contains a control character".to_owned(),
+        });
+    }
+    let norm = normalise_signature(target);
+    if has_stray_wildcard(&norm) {
+        if kind == PolicyKind::Stay
+            && let Some(ns_part) = target.strip_suffix("::*")
+        {
+            let path = parse_namespace_path(ns_part).map_err(|e| PolicyParseError {
+                line: line_no,
+                text: None,
+                message: e,
+            })?;
+            Ok(format!("{}::*", MigrateRule::format_path(&path)))
+        } else {
+            Err(PolicyParseError {
+                line: line_no,
+                text: None,
+                message: "wildcard `*` is only supported as `stay <namespace>::*`".to_owned(),
+            })
+        }
+    } else {
+        Ok(target.to_owned())
     }
 }
 
@@ -500,6 +583,308 @@ pub fn normalise_signature(text: &str) -> String {
         prev_word = false;
     }
     out
+}
+
+/// Structural classification of a normalised C++ entity name or policy target
+/// (`spec/migrate.md` §4.2, WP-224).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NameParts {
+    /// Byte offset of the function parameter list `(` in the normalised string,
+    /// if present (excluding parenthesised scope components such as
+    /// `(anonymous namespace)` and the `()` of `operator()`).
+    pub param_list_start: Option<usize>,
+    /// True iff the name contains a template argument list `<...>` before any
+    /// parameter list (excluding angle-bracketed synthetic components such as
+    /// `<deduction guide for S>` and operator tokens such as `operator<`,
+    /// `operator<<`, `operator<=`, `operator<=>`, `operator->`).
+    pub has_template_args: bool,
+}
+
+impl NameParts {
+    /// True iff this is a full-name entry (has a parameter list or template
+    /// arguments), as opposed to a base-name entry (`spec/migrate.md` §4.2).
+    pub const fn is_full_name(self) -> bool {
+        self.param_list_start.is_some() || self.has_template_args
+    }
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn skip_parens(bytes: &[u8], start: usize) -> usize {
+    let mut i = start + 1;
+    let mut depth = 1usize;
+    while i < bytes.len() && depth > 0 {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    i
+}
+
+fn skip_angles(bytes: &[u8], start: usize) -> usize {
+    let mut i = start + 1;
+    let mut angle_depth = 1usize;
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    while i < bytes.len() && angle_depth > 0 {
+        match bytes[i] {
+            b'(' => paren_depth += 1,
+            b')' => paren_depth = paren_depth.saturating_sub(1),
+            b'[' => bracket_depth += 1,
+            b']' => bracket_depth = bracket_depth.saturating_sub(1),
+            b'<' if paren_depth == 0 && bracket_depth == 0 => angle_depth += 1,
+            b'>' if paren_depth == 0 && bracket_depth == 0 => angle_depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    i
+}
+
+enum OperatorSuffix {
+    /// Consumed `len` bytes after `"operator"`.
+    Consumed(usize),
+    /// Conversion operator (`operator <type>...`): caller scans the type tail.
+    Conversion,
+    /// Nothing recognised immediately after `"operator"`.
+    None,
+}
+
+fn parse_operator_suffix(rem: &[u8]) -> OperatorSuffix {
+    if rem.starts_with(b"\"\"") {
+        let mut n = 2;
+        if rem.get(n) == Some(&b' ') {
+            n += 1;
+        }
+        while n < rem.len() && is_ident_byte(rem[n]) {
+            n += 1;
+        }
+        return OperatorSuffix::Consumed(n);
+    }
+    if rem.starts_with(b"()") || rem.starts_with(b"[]") {
+        return OperatorSuffix::Consumed(2);
+    }
+    if rem.starts_with(b" new[]") {
+        return OperatorSuffix::Consumed(6);
+    }
+    if rem.starts_with(b" delete[]") {
+        return OperatorSuffix::Consumed(9);
+    }
+    if rem.starts_with(b" new") && !rem.get(4).is_some_and(|&b| is_ident_byte(b)) {
+        return OperatorSuffix::Consumed(4);
+    }
+    if rem.starts_with(b" delete") && !rem.get(7).is_some_and(|&b| is_ident_byte(b)) {
+        return OperatorSuffix::Consumed(7);
+    }
+    if rem.starts_with(b" co_await") && !rem.get(9).is_some_and(|&b| is_ident_byte(b)) {
+        return OperatorSuffix::Consumed(9);
+    }
+    if rem.starts_with(b"<=>")
+        || rem.starts_with(b"->*")
+        || rem.starts_with(b"<<=")
+        || rem.starts_with(b">>=")
+    {
+        return OperatorSuffix::Consumed(3);
+    }
+    if rem.starts_with(b"<<") {
+        // `operator< <T>` normalises to `operator<<T>`: when the byte after `<<`
+        // cannot follow an operator name (not EOF, `(`, `<`, or `:`), the first
+        // `<` is `operator<` and the second `<` opens template arguments.
+        if matches!(rem.get(2), None | Some(b'(' | b'<' | b':')) {
+            return OperatorSuffix::Consumed(2);
+        }
+        return OperatorSuffix::Consumed(1);
+    }
+    if rem.starts_with(b"<=")
+        || rem.starts_with(b">=")
+        || rem.starts_with(b">>")
+        || rem.starts_with(b"->")
+        || rem.starts_with(b"==")
+        || rem.starts_with(b"!=")
+        || rem.starts_with(b"&&")
+        || rem.starts_with(b"||")
+        || rem.starts_with(b"++")
+        || rem.starts_with(b"--")
+        || rem.starts_with(b"+=")
+        || rem.starts_with(b"-=")
+        || rem.starts_with(b"*=")
+        || rem.starts_with(b"/=")
+        || rem.starts_with(b"%=")
+        || rem.starts_with(b"&=")
+        || rem.starts_with(b"|=")
+        || rem.starts_with(b"^=")
+    {
+        return OperatorSuffix::Consumed(2);
+    }
+    if matches!(
+        rem.first(),
+        Some(
+            b'<' | b'>'
+                | b'+'
+                | b'-'
+                | b'*'
+                | b'/'
+                | b'%'
+                | b'^'
+                | b'&'
+                | b'|'
+                | b'~'
+                | b'!'
+                | b'='
+                | b','
+        )
+    ) {
+        return OperatorSuffix::Consumed(1);
+    }
+    if rem.starts_with(b" ") {
+        return OperatorSuffix::Conversion;
+    }
+    OperatorSuffix::None
+}
+
+fn starts_with_operator_keyword(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"operator") && !bytes.get(8).is_some_and(|&b| is_ident_byte(b))
+}
+
+fn scan_conversion_tail(bytes: &[u8], start: usize, mut has_template_args: bool) -> NameParts {
+    let mut i = start;
+    let mut last_paren = None;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'<' => {
+                has_template_args = true;
+                i = skip_angles(bytes, i);
+            }
+            b'(' => {
+                last_paren = Some(i);
+                i = skip_parens(bytes, i);
+            }
+            _ => i += 1,
+        }
+    }
+    NameParts { param_list_start: last_paren, has_template_args }
+}
+
+/// Classifies a normalised C++ entity name or policy target (as returned by
+/// [`normalise_signature`]) into its parameter-list start and whether it
+/// carries template arguments (`spec/migrate.md` §4.2, WP-224).
+pub fn classify_name(norm: &str) -> NameParts {
+    let bytes = norm.as_bytes();
+    let mut i = 0usize;
+    let mut at_component_start = true;
+    let mut has_template_args = false;
+
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"::") {
+            i += 2;
+            at_component_start = true;
+            continue;
+        }
+        if at_component_start {
+            if bytes[i] == b'(' {
+                i = skip_parens(bytes, i);
+                at_component_start = false;
+                continue;
+            }
+            if bytes[i] == b'<' {
+                i = skip_angles(bytes, i);
+                at_component_start = false;
+                continue;
+            }
+            if starts_with_operator_keyword(&bytes[i..]) {
+                i += 8;
+                at_component_start = false;
+                match parse_operator_suffix(&bytes[i..]) {
+                    OperatorSuffix::Consumed(n) => i += n,
+                    OperatorSuffix::Conversion => {
+                        return scan_conversion_tail(bytes, i + 1, has_template_args);
+                    }
+                    OperatorSuffix::None => {}
+                }
+                continue;
+            }
+        } else {
+            if bytes[i] == b'(' {
+                return NameParts { param_list_start: Some(i), has_template_args };
+            }
+            if bytes[i] == b'<' {
+                has_template_args = true;
+                i = skip_angles(bytes, i);
+                continue;
+            }
+        }
+        i += norm[i..].chars().next().map_or(1, char::len_utf8);
+        at_component_start = false;
+    }
+
+    NameParts { param_list_start: None, has_template_args }
+}
+
+/// True iff `norm` contains a `*` outside parameter lists `(...)`, template
+/// argument lists `<...>`, and C++ operator names (`operator*`, `operator*=`,
+/// `operator->*`, conversion operator types).
+fn has_stray_wildcard(norm: &str) -> bool {
+    let bytes = norm.as_bytes();
+    let mut i = 0usize;
+    let mut at_component_start = true;
+
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"::") {
+            i += 2;
+            at_component_start = true;
+            continue;
+        }
+        if at_component_start {
+            if bytes[i] == b'(' {
+                i = skip_parens(bytes, i);
+                at_component_start = false;
+                continue;
+            }
+            if bytes[i] == b'<' {
+                i = skip_angles(bytes, i);
+                at_component_start = false;
+                continue;
+            }
+            if starts_with_operator_keyword(&bytes[i..]) {
+                i += 8;
+                at_component_start = false;
+                match parse_operator_suffix(&bytes[i..]) {
+                    OperatorSuffix::Consumed(n) => i += n,
+                    OperatorSuffix::Conversion => {
+                        let tail = scan_conversion_tail(bytes, i + 1, false);
+                        if let Some(paren) = tail.param_list_start {
+                            let after = skip_parens(bytes, paren);
+                            return bytes[after..].contains(&b'*');
+                        }
+                        return false;
+                    }
+                    OperatorSuffix::None => {}
+                }
+                continue;
+            }
+        } else {
+            if bytes[i] == b'(' {
+                i = skip_parens(bytes, i);
+                continue;
+            }
+            if bytes[i] == b'<' {
+                i = skip_angles(bytes, i);
+                continue;
+            }
+        }
+        if bytes[i] == b'*' {
+            return true;
+        }
+        i += norm[i..].chars().next().map_or(1, char::len_utf8);
+        at_component_start = false;
+    }
+
+    false
 }
 
 // ---------------------------------------------------------------------------

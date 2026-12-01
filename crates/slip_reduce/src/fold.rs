@@ -20,7 +20,7 @@ use slip_model::migrate::{
     FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart,
     LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, OwnershipFact, PinsPart,
     Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart, StayEntry, StayReason,
-    StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
+    StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, classify_name, consult_block_key,
     consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
     consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
     parse_namespace_path,
@@ -205,6 +205,15 @@ pub struct ObserverError {
     pub first_error: String,
 }
 
+/// One unit matched by an ambiguous full-name policy entry (`spec/migrate.md` §4.2, WP-224).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyMatch {
+    /// Fold key of the matched unit (raw `KeyId` for program-wide, `local_unit_key` for TU-local).
+    pub key: Digest,
+    /// Observed display name of the matched unit.
+    pub name: String,
+}
+
 /// Errors returned by [`fold`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FoldError {
@@ -222,6 +231,13 @@ pub enum FoldError {
     BadBlob { blob: Digest, detail: String },
     /// A policy entry named no entity observed in any shard (`09` §3.1, `WP-175` decision 8).
     PolicyNamesNothing { entry: PolicyEntry },
+    /// A full-name policy entry (with a parameter list or template arguments) matched
+    /// two or more distinct units (`spec/migrate.md` §4.2, WP-224).
+    PolicyAmbiguous {
+        entry: PolicyEntry,
+        /// Every matching unit, in ascending key order (length >= 2).
+        matches: Vec<PolicyMatch>,
+    },
     /// A pluggable [`FoldRule`] returned an error.
     RuleError { rule: &'static str, detail: String },
     /// The stay-set fixed-point loop exceeded `FoldOptions::max_fixed_point_steps`.
@@ -273,6 +289,19 @@ impl fmt::Display for FoldError {
             }
             FoldError::PolicyNamesNothing { entry } => {
                 write!(f, "policy: {} {} names no entity", entry.kind.directive(), entry.target)
+            }
+            FoldError::PolicyAmbiguous { entry, matches } => {
+                writeln!(
+                    f,
+                    "policy: {} {} is ambiguous: matches {} units:",
+                    entry.kind.directive(),
+                    entry.target,
+                    matches.len()
+                )?;
+                for m in matches {
+                    writeln!(f, "  {} (@{})", m.name, m.key)?;
+                }
+                write!(f, "disambiguate with `{} @<key>`", entry.kind.directive())
             }
             FoldError::RuleError { rule, detail } => write!(f, "fold rule `{rule}`: {detail}"),
             FoldError::FixedPointLimit { limit } => {
@@ -1621,11 +1650,10 @@ fn resolve_policy(
         return Ok((stay, moves, notes));
     }
 
-    let need_ns = policy.entries.iter().any(|e| {
-        e.kind == PolicyKind::Stay && !e.target.contains('(') && e.target.ends_with("::*")
-    });
+    let need_ns = policy.entries.iter().any(PolicyEntry::is_namespace_wildcard);
 
-    // Index observed entities once by normalised full name and (for functions) base name before `(`.
+    // Index observed entities once by normalised full name and (for functions) base name before
+    // the parameter list.
     let mut by_full: HashMap<String, Vec<Digest>> =
         HashMap::with_capacity(entities.len() + local_entities.len());
     let mut by_base: HashMap<String, Vec<Digest>> = HashMap::new();
@@ -1640,7 +1668,8 @@ fn resolve_policy(
         // qualified name instead, so `stay legacy::x` names it. SF-I3 (WP-175 FR9): only
         // that name: a bare `stay x` or `moves x` names nothing, even when no other entity
         // is called `x` (`spec/migrate.md` §4.2).
-        let base = norm.find('(').map_or(norm.as_str(), |paren| &norm[..paren]);
+        let norm_parts = classify_name(&norm);
+        let base = norm_parts.param_list_start.map_or(norm.as_str(), |paren| &norm[..paren]);
         let block_first = !base.contains("::") && !info.namespace_path.is_empty();
         if block_first {
             let mut qualified = String::new();
@@ -1650,12 +1679,12 @@ fn resolve_policy(
             }
             qualified.push_str(&norm);
             let qualified = normalise_signature(&qualified);
-            if let Some(paren) = qualified.find('(') {
+            if let Some(paren) = classify_name(&qualified).param_list_start {
                 by_base.entry(qualified[..paren].to_owned()).or_default().push(key);
             }
             by_full.entry(qualified).or_default().push(key);
         } else {
-            if let Some(paren) = norm.find('(') {
+            if let Some(paren) = norm_parts.param_list_start {
                 by_base.entry(norm[..paren].to_owned()).or_default().push(key);
             }
             by_full.entry(norm).or_default().push(key);
@@ -1686,7 +1715,7 @@ fn resolve_policy(
             match info_of(k) {
                 Some(info) if !info.ever_unit && !info.units.is_empty() => {
                     out.extend(info.units.iter().copied());
-                    if !entry.target.ends_with("::*") {
+                    if !entry.is_namespace_wildcard() {
                         let units: Vec<String> = info
                             .units
                             .iter()
@@ -1709,9 +1738,9 @@ fn resolve_policy(
     };
 
     for entry in &policy.entries {
-        match entry.kind {
+        let out = match entry.kind {
             PolicyKind::Stay => {
-                if !entry.target.contains('(')
+                if entry.is_namespace_wildcard()
                     && let Some(ns_part) = entry.target.strip_suffix("::*")
                 {
                     let prefix =
@@ -1723,43 +1752,54 @@ fn resolve_policy(
                     }
                     continue;
                 }
-                let norm = normalise_signature(&entry.target);
-                let mut matched = false;
-                if let Some(keys) = by_full.get(&norm) {
-                    to_units(entry, keys, &mut stay);
-                    matched = true;
-                }
-                if !norm.contains('(')
-                    && let Some(keys) = by_base.get(&norm)
-                {
-                    to_units(entry, keys, &mut stay);
-                    matched = true;
-                }
-                if !matched {
-                    return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
-                }
+                &mut stay
             }
-            PolicyKind::Moves => {
-                let norm = normalise_signature(&entry.target);
-                let mut matched = false;
-                if let Some(keys) = by_full.get(&norm) {
-                    to_units(entry, keys, &mut moves);
-                    matched = true;
-                }
-                if !norm.contains('(')
-                    && let Some(keys) = by_base.get(&norm)
-                {
-                    to_units(entry, keys, &mut moves);
-                    matched = true;
-                }
-                if !matched {
-                    return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
-                }
-            }
+            PolicyKind::Moves => &mut moves,
             PolicyKind::AdlHook => {
                 // ADL hook names are identifier hooks consulted by S4, not specific entities.
+                continue;
             }
+        };
+
+        if let Some(key) = entry.target_key() {
+            if info_of(&key).is_some() {
+                to_units(entry, &[key], out);
+            } else {
+                return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
+            }
+            continue;
         }
+
+        let norm = normalise_signature(&entry.target);
+        let parts = classify_name(&norm);
+        let mut matched: BTreeSet<Digest> = BTreeSet::new();
+        if let Some(keys) = by_full.get(&norm) {
+            matched.extend(keys.iter().copied());
+        }
+        if parts.param_list_start.is_none()
+            && let Some(keys) = by_base.get(&norm)
+        {
+            matched.extend(keys.iter().copied());
+        }
+        if matched.is_empty() {
+            return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
+        }
+        // WP-224: a full-name entry (one with a parameter list or template arguments)
+        // must name a single unit. Matching two or more distinct units is refused rather
+        // than silently applying to all of them; base-name entries still cover the whole
+        // overload set.
+        if parts.is_full_name() && matched.len() >= 2 {
+            let ambiguous: Vec<PolicyMatch> = matched
+                .into_iter()
+                .map(|key| PolicyMatch {
+                    key,
+                    name: info_of(&key).map_or_else(|| key.to_string(), |i| i.name.clone()),
+                })
+                .collect();
+            return Err(FoldError::PolicyAmbiguous { entry: entry.clone(), matches: ambiguous });
+        }
+        let keys: Vec<Digest> = matched.into_iter().collect();
+        to_units(entry, &keys, out);
     }
 
     notes.dedup();

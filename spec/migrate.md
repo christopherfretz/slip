@@ -774,12 +774,41 @@ pluggable `FoldRule` implementations.
 Policy entries (`§7`) are resolved against an O(1)-indexed map of normalised
 entity names observed across all blobs (`normalise_signature` collapses
 whitespace around C++ punctuators so `const legacy::Mine&` equals
-`const legacy::Mine &`):
+`const legacy::Mine &`) and by fold key (`@<key>`):
 
-- `stay <target>` and `moves <target>` match entities whose normalised display
-  name equals `normalise_signature(<target>)`, or (when `<target>` contains no
-  `(`) function signatures whose normalised qualified name before `(` equals
-  `normalise_signature(<target>)`.
+- `stay @<key>` and `moves @<key>` match the single observed entity (program-wide
+  by raw `KeyId`, or TU-local by `local_unit_key(key, file)`) whose fold key is
+  `<key>` (64 lower-case hexadecimal digits, WP-224). An unknown `@<key>` fails
+  the fold with `PolicyNamesNothing`.
+- `stay <target>` and `moves <target>` (for a non-key, non-wildcard target)
+  match entities whose normalised display name equals
+  `normalise_signature(<target>)`, or — when `<target>` carries no function
+  parameter list — function signatures whose normalised qualified name before
+  their parameter list equals `normalise_signature(<target>)`.
+- **Full-name ambiguity guard (WP-224).** A non-key, non-wildcard target is
+  classified by `slip_model::migrate::classify_name` as a **full-name entry** if
+  it carries a function parameter list `(...)` or template arguments `<...>`
+  (excluding parenthesised scope components such as `(anonymous namespace)`,
+  angle-bracketed synthetic components such as `<deduction guide for S>`, and
+  C++ operator tokens such as `operator()`, `operator<`, `operator<=`,
+  `operator<<`, `operator<<=`, `operator<=>`, `operator>`, `operator>=`,
+  `operator>>`, `operator>>=`, `operator->`, `operator->*`); otherwise it is a
+  **base-name entry**.
+  - A **full-name entry** that matches two or more distinct units (for example,
+    two functions or template specialisations whose printed signatures collide
+    on local classes or closure types) is a fold error (`FoldError::PolicyAmbiguous`),
+    never applied silently to all matches. The diagnostic names the entry, lists
+    every matching unit with its fold key (`@<key>`) in ascending key order, and
+    directs the caller to disambiguate with `stay @<key>` or `moves @<key>`:
+    ```
+    policy: <directive> <target> is ambiguous: matches <n> units:
+      <name_1> (@<key_1>)
+      <name_2> (@<key_2>)
+    disambiguate with `<directive> @<key>`
+    ```
+  - A **base-name entry** (no parameter list and no template arguments, such as
+    `stay legacy::use` or `stay legacy::operator<`) keeps its documented
+    meaning and binds the whole matching overload set.
 - An entity whose display name has no qualifier before its parameter list
   (an entity first declared at block scope: `x`, `h()`, as clang's qualified
   name prints it; `slip_digest::display_name` is unchanged, digests depend on
@@ -795,8 +824,9 @@ whitespace around C++ punctuators so `const legacy::Mine&` equals
   ("policy: stay legacy::au: `legacy::au` is a member of unit …; the policy
   applies to the unit"; none for `<path>::*`). It never fails the fold (WP-175
   fix round 9, SF-I2).
-- Any `stay` (including `stay <path>::*`) or `moves` entry that matches no
-  entity in any observer fails the fold with `PolicyNamesNothing`:
+- Any `stay` (including `stay <path>::*` and `stay @<key>`) or `moves`
+  (including `moves @<key>`) entry that matches no entity in any observer fails
+  the fold with `PolicyNamesNothing`:
   `policy: <directive> <target> names no entity` (`09` §3.1).
 
 ### 4.3 Stay set fixed point (S1, S2, S3, S6, S7 + pluggable rules)
@@ -1184,14 +1214,23 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
   directive (including the withdrawn `stay-namespace` and `allow-overload`) is
   a parse error: `policy: <trimmed-line>: unknown entry`, where `<trimmed-line>`
   is the trimmed line text with any `#` comment stripped.
-- Leading `::` on `<target>` is stripped. `stay <namespace>::*` (`09` §3.1) is
+- Leading `::` on name targets is stripped. `stay <namespace>::*` (`09` §3.1) is
   accepted and canonicalised with plain C++ identifier validation on
-  `<namespace>`; any other `*` outside a function parameter list is a parse
-  error.
+  `<namespace>`; any other `*` outside a function parameter list, a template
+  argument list, or a C++ operator name (`operator*`, `operator*=`,
+  `operator->*`, conversion operator types) is a parse error.
+- Key targets (`@<key>`, WP-224) have the form `@` immediately followed by 64
+  lower-case hexadecimal digits (the canonical `Digest` text form printed by
+  `slip`), are accepted only on `stay` and `moves` (never `adl-hook`), and must
+  not carry a leading `::`. Malformed `@…` targets are parse errors and are
+  rejected by `Policy::validate` (and therefore by `BasisRoot` binary and JSON
+  decoders).
 - Duplicate `(directive, target)` entries, unknown directives and missing
   targets are parse errors naming the 1-based line number.
 - Parsed entries are sorted canonically by `(kind, target)`, so policy line
-  order does not affect the basis digest.
+  order does not affect the basis digest. `Display` on `Policy` renders each
+  entry as `<directive> <target>\n`, which round-trips identically through
+  `Policy::parse`.
 
 ## Tests
 

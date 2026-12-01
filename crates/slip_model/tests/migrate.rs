@@ -17,7 +17,7 @@ use slip_model::migrate::{
     MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OwnershipEntry,
     OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
     ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit,
-    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    UsedDeclaredOnlyFact, classify_name, consult_block_key, consult_file_ext_key, consult_pin_key,
     consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
     local_unit_key, normalise_signature,
 };
@@ -929,6 +929,193 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
         assert!(
             consulted.keys.binary_search(&expected).is_ok(),
             "missing consulted key {expected}"
+        );
+    }
+}
+
+#[test]
+fn policy_key_target_round_trip_and_guards() {
+    let k1 = d(0xab);
+    let k2 = d(0xcd);
+    let h1 = k1.to_string();
+    let h2 = k2.to_string();
+
+    let text = format!(
+        "# key-disambiguated policy\n\
+         stay @{h2}\n\
+         stay legacy::KeepMe\n\
+         stay legacy::TS<int *>\n\
+         stay legacy::operator*\n\
+         moves @{h1}  # inline comment\n\
+         adl-hook swap\n"
+    );
+    let p = Policy::parse(&text).unwrap();
+    p.validate().unwrap();
+    assert_eq!(p.entries[0].target_key(), Some(k2));
+    assert!(p.entries.iter().any(|e| e.kind == PolicyKind::Moves && e.target_key() == Some(k1)));
+    assert!(
+        p.entries.iter().any(|e| e.kind == PolicyKind::Stay && e.target == "legacy::TS<int *>")
+    );
+    assert!(
+        p.entries.iter().any(|e| e.kind == PolicyKind::Stay && e.target == "legacy::operator*")
+    );
+
+    // Display -> Policy::parse round-trips identically.
+    let rendered = p.to_string();
+    assert_eq!(Policy::parse(&rendered).unwrap(), p);
+
+    // Binary and JSON round-trip through BasisRoot.
+    let stay = StaySetPart { entries: Vec::new(), kept: Vec::new(), local_kept: Vec::new() };
+    let res = ResidentsPart { existing: Vec::new(), existing_local: Vec::new() };
+    let pins = PinsPart { pins: Vec::new() };
+    let root = BasisRoot {
+        rule: rule(),
+        policy: p.clone(),
+        observers: vec![d(1)],
+        stay_set: stay.content_id(),
+        residents: res.content_id(),
+        pins: pins.content_id(),
+        files: Vec::new(),
+        extensions: Vec::new(),
+    };
+    let wire = root.to_bytes();
+    assert_eq!(BasisRoot::from_bytes(&wire).unwrap(), root);
+    let json = root.to_json();
+    assert_eq!(BasisRoot::from_json(&json).unwrap(), root);
+
+    // Malformed `@<key>` targets and disallowed directives are rejected by `Policy::parse`.
+    for bad in [
+        "stay @\n".to_owned(),
+        "moves @\n".to_owned(),
+        "stay @deadbeef\n".to_owned(),
+        format!("stay @{}\n", &h1[..63]),
+        format!("stay @{h1}0\n"),
+        format!("stay @{}\n", h1.to_uppercase()),
+        format!("stay @{h1} extra\n"),
+        format!("stay @ {h1}\n"),
+        format!("stay ::@{h1}\n"),
+        format!("moves ::@{h1}\n"),
+        format!("adl-hook @{h1}\n"),
+        format!("stay @{h1}\nstay @{h1}\n"),
+        "stay legacy::f(int) *\n".to_owned(),
+        "stay legacy::a::*::b\n".to_owned(),
+    ] {
+        assert!(Policy::parse(&bad).is_err(), "expected parse error for `{bad}`");
+    }
+
+    // Valid operator/pointer forms remain accepted.
+    for good in [
+        "stay legacy::operator*(legacy::A, legacy::A)\n",
+        "stay legacy::operator->*\n",
+        "stay legacy::S::operator int*()\n",
+    ] {
+        let parsed =
+            Policy::parse(good).unwrap_or_else(|e| panic!("unexpected error on `{good}`: {e}"));
+        parsed.validate().unwrap();
+        assert_eq!(Policy::parse(&parsed.to_string()).unwrap(), parsed);
+    }
+
+    // `Policy::validate` and `BasisRoot` wire/JSON readers reject invalid `@<key>` entries.
+    for bad_entry in [
+        PolicyEntry { kind: PolicyKind::AdlHook, target: format!("@{h1}") },
+        PolicyEntry { kind: PolicyKind::Stay, target: "@not-hex".to_owned() },
+        PolicyEntry { kind: PolicyKind::Moves, target: format!("@{}", h1.to_uppercase()) },
+        PolicyEntry { kind: PolicyKind::Stay, target: "@".to_owned() },
+    ] {
+        let bad_policy = Policy { entries: vec![bad_entry] };
+        assert!(bad_policy.validate().is_err(), "expected validate error for {bad_policy:?}");
+        let mut bad_root = root.clone();
+        bad_root.policy = bad_policy;
+        let bad_json = bad_root.to_json();
+        assert!(BasisRoot::from_json(&bad_json).is_err(), "JSON reader must reject invalid @key");
+    }
+}
+
+#[test]
+fn classify_name_full_vs_base_and_operator_edges() {
+    // Base-name forms: no parameter list, no template arguments.
+    for base in [
+        "legacy::use",
+        "legacy::X",
+        "legacy::operator<",
+        "legacy::operator<=",
+        "legacy::operator<<",
+        "legacy::operator<<=",
+        "legacy::operator<=>",
+        "legacy::operator>",
+        "legacy::operator>=",
+        "legacy::operator>>",
+        "legacy::operator>>=",
+        "legacy::operator->",
+        "legacy::operator->*",
+        "legacy::operator()",
+        "legacy::operator[]",
+        "legacy::operator*",
+        "legacy::operator new",
+        "legacy::operator new[]",
+        "legacy::operator delete",
+        "legacy::operator delete[]",
+        "legacy::operator co_await",
+        "legacy::operator\"\"_km",
+        "legacy::(anonymous namespace)::f",
+        "legacy::<deduction guide for Box>",
+        "legacy::operator_foo",
+        "legacy::S::operator int",
+    ] {
+        let norm = normalise_signature(base);
+        let parts = classify_name(&norm);
+        assert!(
+            !parts.is_full_name() && parts.param_list_start.is_none() && !parts.has_template_args,
+            "expected base name for `{base}` (norm `{norm}`), got {parts:?}"
+        );
+    }
+
+    // Full-name forms with a parameter list (and their extracted base names).
+    for (sig, want_base, want_targs) in [
+        ("legacy::use(TS<L>)", "legacy::use", false),
+        ("legacy::use()", "legacy::use", false),
+        ("legacy::operator<(A, A)", "legacy::operator<", false),
+        ("legacy::operator<=(A, A)", "legacy::operator<=", false),
+        ("legacy::operator<<(A, A)", "legacy::operator<<", false),
+        ("legacy::operator<=>(A, A)", "legacy::operator<=>", false),
+        ("legacy::operator()(int)", "legacy::operator()", false),
+        ("legacy::operator()()", "legacy::operator()", false),
+        ("legacy::operator->*(A, A)", "legacy::operator->*", false),
+        ("legacy::operator*(A, A)", "legacy::operator*", false),
+        ("legacy::operator new(unsigned long)", "legacy::operator new", false),
+        ("legacy::operator\"\"_km(unsigned long long)", "legacy::operator\"\"_km", false),
+        ("legacy::(anonymous namespace)::f(int)", "legacy::(anonymous namespace)::f", false),
+        ("legacy::<deduction guide for Box>(int)", "legacy::<deduction guide for Box>", false),
+        ("legacy::S::operator int()", "legacy::S::operator int", false),
+        ("legacy::S::operator int(*)(int)()", "legacy::S::operator int(*)(int)", false),
+        ("legacy::ft<L>(L)", "legacy::ft<L>", true),
+        ("legacy::operator< <L>(A, A)", "legacy::operator<<L>", true),
+        ("legacy::operator<< <L>(A, A)", "legacy::operator<<<L>", true),
+        ("legacy::S::operator TS<int>()", "legacy::S::operator TS<int>", true),
+    ] {
+        let norm = normalise_signature(sig);
+        let parts = classify_name(&norm);
+        assert!(parts.is_full_name(), "expected full name for `{sig}` (norm `{norm}`): {parts:?}");
+        let paren = parts.param_list_start.expect("expected parameter list");
+        assert_eq!(&norm[..paren], want_base, "base mismatch for `{sig}`");
+        assert_eq!(parts.has_template_args, want_targs, "template-args mismatch for `{sig}`");
+    }
+
+    // Full-name forms with template arguments and NO parameter list.
+    for spec in [
+        "legacy::TS<L>",
+        "legacy::TS<int *>",
+        "legacy::TS<(1 > 0)>",
+        "legacy::TS<int>::m",
+        "legacy::operator_foo<int>",
+        "legacy::operator< <L>",
+        "legacy::S::operator TS<int>",
+    ] {
+        let norm = normalise_signature(spec);
+        let parts = classify_name(&norm);
+        assert!(
+            parts.is_full_name() && parts.param_list_start.is_none() && parts.has_template_args,
+            "expected template-arg full name for `{spec}` (norm `{norm}`), got {parts:?}"
         );
     }
 }

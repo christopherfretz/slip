@@ -224,6 +224,31 @@ impl Fixture {
         panic!("no entity named `{target}` in extracted ownership facts; seen: {seen:?}");
     }
 
+    /// Finds all distinct `(fold_key, display_name)` pairs whose display name equals
+    /// `target` or whose prefix before `(` equals `target`, sorted by `fold_key`.
+    fn keys_named(&self, target: &str) -> Vec<(Digest, String)> {
+        let mut found: BTreeMap<Digest, String> = BTreeMap::new();
+        for obs in &self.extracted {
+            for (blob, _) in obs.blobs.values() {
+                if let Some(payload) = blob.row(FACT_KIND_OWNERSHIP) {
+                    let fact = OwnershipFact::from_bytes(payload).unwrap();
+                    for ent in fact.entities {
+                        if ent.name == target || ent.name.split('(').next() == Some(target) {
+                            found.entry(ent.key).or_insert(ent.name);
+                        }
+                    }
+                    for ent in fact.local {
+                        if ent.name == target || ent.name.split('(').next() == Some(target) {
+                            let scoped = local_unit_key(&ent.key, &blob.file);
+                            found.entry(scoped).or_insert(ent.name);
+                        }
+                    }
+                }
+            }
+        }
+        found.into_iter().collect()
+    }
+
     /// Finds the file-scoped fold unit key of a TU-local entity declared in `rel_file`.
     fn local_key_in(&self, target: &str, rel_file: &str) -> (Digest, Digest) {
         let want = self.path(rel_file);
@@ -4490,5 +4515,505 @@ fn fold_fr3_wa2_mfb_sfa_multi_observer_shapes() {
                 other => panic!("expected ObserverErrors, got {other:?}"),
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WP-224: end-to-end C++ repro and variants for ambiguous full-name policy entries
+
+/// WP-224 repro (`mk1`/`mk2` local `struct L` -> `legacy::use(TS<L>)`):
+/// - full-name `stay` is refused with `PolicyAmbiguous` naming both units + keys;
+/// - `@<key>` pins one unit while the other moves, flips cleanly, or pins both;
+/// - base-name `stay legacy::use` still binds the whole overload set;
+/// - unique full name `stay legacy::use(int)` binds only that one;
+/// - declared-only `moves` has the same ambiguity guard and `@<key>` disambiguation.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers repro stay, @key, base-name, unique full-name, and moves"
+)]
+fn fold_wp224_repro_ambiguous_full_name_and_disambiguation() {
+    let fx = Fixture::build(
+        "wp224_repro_stay",
+        &[
+            (
+                "h.h",
+                "namespace legacy {\n\
+                 inline auto mk1() { struct L {}; return L{}; }\n\
+                 inline auto mk2() { struct L {}; return L{}; }\n\
+                 template <class T> struct TS {};\n\
+                 inline int use(TS<decltype(mk1())>) { return 1; }\n\
+                 inline int use(TS<decltype(mk2())>) { return 2; }\n\
+                 inline int use(int) { return 3; }\n\
+                 }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"h.h\"\n\
+                 int call() {\n\
+                   return legacy::use(legacy::TS<decltype(legacy::mk1())>{})\n\
+                        + legacy::use(legacy::TS<decltype(legacy::mk2())>{})\n\
+                        + legacy::use(0);\n\
+                 }\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+
+    let all_use = fx.keys_named("legacy::use");
+    assert_eq!(all_use.len(), 3, "expected 3 legacy::use overloads, got {all_use:?}");
+    let (k_int, _) = all_use
+        .iter()
+        .find(|(_, n)| n == "legacy::use(int)")
+        .expect("unique overload legacy::use(int)")
+        .clone();
+    let colliding: Vec<(Digest, String)> =
+        all_use.into_iter().filter(|(k, _)| *k != k_int).collect();
+    assert_eq!(colliding.len(), 2, "expected 2 colliding overloads, got {colliding:?}");
+    assert_eq!(colliding[0].1, colliding[1].1, "both overloads must print identically");
+    let full_name = &colliding[0].1;
+    let (k1, k2) = (colliding[0].0, colliding[1].0);
+    assert_ne!(k1, k2);
+
+    let run = |pol: &str| {
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(pol).unwrap();
+        fx.fold_with(&mut opts)
+    };
+
+    // 1. Full-name `stay` on colliding name -> refused with exact message.
+    let err = run(&format!("stay {full_name}\n")).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "policy: stay {full_name} is ambiguous: matches 2 units:\n  {full_name} (@{k1})\n  {full_name} (@{k2})\ndisambiguate with `stay @<key>`"
+        )
+    );
+
+    // 2. `@<key>` disambiguation: pin k1 only, pin k2 only, pin both.
+    let out1 = run(&format!("stay @{k1}\n")).unwrap();
+    assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert!(!out1.stay_set.contains(&k2));
+    assert!(!out1.stay_set.contains(&k_int));
+
+    let out2 = run(&format!("stay @{k2}\n")).unwrap();
+    assert!(!out2.stay_set.contains(&k1));
+    assert_eq!(out2.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
+    assert!(!out2.stay_set.contains(&k_int));
+
+    let out_both = run(&format!("stay @{k1}\nstay @{k2}\n")).unwrap();
+    assert_eq!(out_both.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_both.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_both.stay_set.contains(&k_int));
+
+    // 3. Base-name `stay legacy::use` still binds the whole overload set.
+    let out_base = run("stay legacy::use\n").unwrap();
+    assert_eq!(out_base.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_base.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out_base.stay_set.get(&k_int), Some(&[StayReason::S3Policy][..]));
+
+    // 4. Unique full name still binds one.
+    let out_uniq = run("stay legacy::use(int)\n").unwrap();
+    assert_eq!(out_uniq.stay_set.get(&k_int), Some(&[StayReason::S3Policy][..]));
+    assert!(!out_uniq.stay_set.contains(&k1));
+    assert!(!out_uniq.stay_set.contains(&k2));
+
+    // 5. Same ambiguity under `moves` (declared-only overloads held by S2).
+    let fx_mv = Fixture::build(
+        "wp224_repro_moves",
+        &[
+            (
+                "h.h",
+                "namespace legacy {\n\
+                 inline auto mk1() { struct L {}; return L{}; }\n\
+                 inline auto mk2() { struct L {}; return L{}; }\n\
+                 template <class T> struct TS {};\n\
+                 int use(TS<decltype(mk1())>);\n\
+                 int use(TS<decltype(mk2())>);\n\
+                 }\n",
+            ),
+            ("a.cpp", "#include \"h.h\"\n"),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let mv_use = fx_mv.keys_named("legacy::use");
+    assert_eq!(mv_use.len(), 2, "expected 2 declared-only overloads, got {mv_use:?}");
+    assert_eq!(mv_use[0].1, mv_use[1].1);
+    let mv_name = &mv_use[0].1;
+    let (mk1, mk2) = (mv_use[0].0, mv_use[1].0);
+
+    let run_mv = |pol: &str| {
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(pol).unwrap();
+        fx_mv.fold_with(&mut opts)
+    };
+
+    // Baseline: both held by S2.
+    let mv_base = run_mv("").unwrap();
+    assert_eq!(mv_base.stay_set.get(&mk1), Some(&[StayReason::S2DeclaredOnly][..]));
+    assert_eq!(mv_base.stay_set.get(&mk2), Some(&[StayReason::S2DeclaredOnly][..]));
+
+    // Ambiguous full-name `moves` -> refused, suggests `moves @<key>`.
+    let err_mv = run_mv(&format!("moves {mv_name}\n")).unwrap_err();
+    assert_eq!(
+        err_mv.to_string(),
+        format!(
+            "policy: moves {mv_name} is ambiguous: matches 2 units:\n  {mv_name} (@{mk1})\n  {mv_name} (@{mk2})\ndisambiguate with `moves @<key>`"
+        )
+    );
+
+    // `moves @<key>` releases only the named overload.
+    let mv1 = run_mv(&format!("moves @{mk1}\n")).unwrap();
+    assert!(!mv1.stay_set.contains(&mk1));
+    assert_eq!(mv1.stay_set.get(&mk2), Some(&[StayReason::S2DeclaredOnly][..]));
+
+    let mv2 = run_mv(&format!("moves @{mk2}\n")).unwrap();
+    assert_eq!(mv2.stay_set.get(&mk1), Some(&[StayReason::S2DeclaredOnly][..]));
+    assert!(!mv2.stay_set.contains(&mk2));
+
+    // Base-name `moves legacy::use` releases both; pairing with `stay @<mk1>` keeps only mk1.
+    let mv_all = run_mv("moves legacy::use\n").unwrap();
+    assert!(!mv_all.stay_set.contains(&mk1));
+    assert!(!mv_all.stay_set.contains(&mk2));
+
+    let mv_mix = run_mv(&format!("moves legacy::use\nstay @{mk1}\n")).unwrap();
+    assert_eq!(mv_mix.stay_set.get(&mk1), Some(&[StayReason::S3Policy][..]));
+    assert!(!mv_mix.stay_set.contains(&mk2));
+}
+
+/// WP-224 variants of the bug class, each verified end-to-end through Kiln + `extract_facts` + `fold`:
+/// - V1: two closure types (`decltype([]{})` in two inline functions);
+/// - V2: two local classes in overloads of one function (`ov(int)` / `ov(double)`);
+/// - V3a: two class template explicit specialisations (template args only, no parameter list);
+/// - V3b: two function template explicit specialisations;
+/// - V3c: two variable template explicit specialisations (template args only, no parameter list);
+/// - V4: `operator<` full-name collision vs base-name `stay legacy::operator<`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers all 6 end-to-end C++ variants of WP-224")]
+fn fold_wp224_variants_closures_overloads_specs_and_operators() {
+    // Variant 1: two closure types in two inline functions.
+    {
+        let fx = Fixture::build(
+            "wp224_v1_closures",
+            &[
+                (
+                    "h.h",
+                    "namespace legacy {\n\
+                     inline auto cl1() { return [] {}; }\n\
+                     inline auto cl2() { return [] {}; }\n\
+                     template <class T> struct TS {};\n\
+                     inline int use(TS<decltype(cl1())>) { return 1; }\n\
+                     inline int use(TS<decltype(cl2())>) { return 2; }\n\
+                     }\n",
+                ),
+                (
+                    "a.cpp",
+                    "#include \"h.h\"\n\
+                     int call() {\n\
+                       return legacy::use(legacy::TS<decltype(legacy::cl1())>{})\n\
+                            + legacy::use(legacy::TS<decltype(legacy::cl2())>{});\n\
+                     }\n",
+                ),
+            ],
+            &[("a.cpp", &[])],
+        );
+        let uses = fx.keys_named("legacy::use");
+        assert_eq!(uses.len(), 2, "V1 expected 2 distinct keys: {uses:?}");
+        assert_eq!(uses[0].1, uses[1].1, "V1 printed names must collide");
+        let (k1, k2, full) = (uses[0].0, uses[1].0, &uses[0].1);
+
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(&format!("stay {full}\n")).unwrap();
+        let err = fx.fold_with(&mut opts).unwrap_err();
+        assert!(
+            matches!(err, FoldError::PolicyAmbiguous { ref matches, .. } if matches.len() == 2),
+            "{err}"
+        );
+        assert!(err.to_string().contains(&format!("(@{k1})")), "{err}");
+        assert!(err.to_string().contains(&format!("(@{k2})")), "{err}");
+
+        let mut opts1 = FoldOptions::new(rule());
+        opts1.policy = Policy::parse(&format!("stay @{k1}\n")).unwrap();
+        let out1 = fx.fold_with(&mut opts1).unwrap();
+        assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+        assert!(!out1.stay_set.contains(&k2));
+
+        let mut opts_base = FoldOptions::new(rule());
+        opts_base.policy = Policy::parse("stay legacy::use\n").unwrap();
+        let out_base = fx.fold_with(&mut opts_base).unwrap();
+        assert!(out_base.stay_set.contains(&k1) && out_base.stay_set.contains(&k2));
+    }
+
+    // Variant 2: two local classes in overloads of one function.
+    {
+        let fx = Fixture::build(
+            "wp224_v2_local_in_overloads",
+            &[
+                (
+                    "h.h",
+                    "namespace legacy {\n\
+                     inline auto ov(int) { struct L {}; return L{}; }\n\
+                     inline auto ov(double) { struct L {}; return L{}; }\n\
+                     template <class T> struct TS {};\n\
+                     inline int use(TS<decltype(ov(0))>) { return 1; }\n\
+                     inline int use(TS<decltype(ov(0.0))>) { return 2; }\n\
+                     }\n",
+                ),
+                (
+                    "a.cpp",
+                    "#include \"h.h\"\n\
+                     int call() {\n\
+                       return legacy::use(legacy::TS<decltype(legacy::ov(0))>{})\n\
+                            + legacy::use(legacy::TS<decltype(legacy::ov(0.0))>{});\n\
+                     }\n",
+                ),
+            ],
+            &[("a.cpp", &[])],
+        );
+        let uses = fx.keys_named("legacy::use");
+        assert_eq!(uses.len(), 2, "V2 expected 2 distinct keys: {uses:?}");
+        assert_eq!(uses[0].1, uses[1].1, "V2 printed names must collide");
+        let (k1, k2, full) = (uses[0].0, uses[1].0, &uses[0].1);
+
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(&format!("stay {full}\n")).unwrap();
+        let err = fx.fold_with(&mut opts).unwrap_err();
+        assert!(
+            matches!(err, FoldError::PolicyAmbiguous { ref matches, .. } if matches.len() == 2),
+            "{err}"
+        );
+
+        let mut opts2 = FoldOptions::new(rule());
+        opts2.policy = Policy::parse(&format!("stay @{k2}\n")).unwrap();
+        let out2 = fx.fold_with(&mut opts2).unwrap();
+        assert!(!out2.stay_set.contains(&k1));
+        assert_eq!(out2.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
+    }
+
+    // Variant 3a: two class template explicit specialisations (template args only, no `(...)`).
+    {
+        let fx = Fixture::build(
+            "wp224_v3a_class_specs",
+            &[
+                (
+                    "h.h",
+                    "namespace legacy {\n\
+                     inline auto mk1() { struct L {}; return L{}; }\n\
+                     inline auto mk2() { struct L {}; return L{}; }\n\
+                     template <class T> struct TS { static int v() { return 0; } };\n\
+                     template <> struct TS<decltype(mk1())> { static int v() { return 1; } };\n\
+                     template <> struct TS<decltype(mk2())> { static int v() { return 2; } };\n\
+                     }\n",
+                ),
+                (
+                    "a.cpp",
+                    "#include \"h.h\"\n\
+                     int call() {\n\
+                       return legacy::TS<decltype(legacy::mk1())>::v()\n\
+                            + legacy::TS<decltype(legacy::mk2())>::v();\n\
+                     }\n",
+                ),
+            ],
+            &[("a.cpp", &[])],
+        );
+        let specs: Vec<(Digest, String)> = fx
+            .extracted
+            .iter()
+            .flat_map(|o| o.blobs.values())
+            .filter_map(|(b, _)| b.row(FACT_KIND_OWNERSHIP))
+            .flat_map(|p| OwnershipFact::from_bytes(p).unwrap().entities)
+            .filter(|e| e.name.starts_with("legacy::TS<"))
+            .map(|e| (e.key, e.name))
+            .collect::<BTreeMap<_, _>>()
+            .into_iter()
+            .collect();
+        assert_eq!(specs.len(), 2, "V3a expected 2 colliding TS specs: {specs:?}");
+        assert_eq!(specs[0].1, specs[1].1, "V3a printed names must collide");
+        let (k1, k2, full) = (specs[0].0, specs[1].0, &specs[0].1);
+        assert!(!full.contains('('), "V3a spec must have no parameter list: {full}");
+
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(&format!("stay {full}\n")).unwrap();
+        let err = fx.fold_with(&mut opts).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "policy: stay {full} is ambiguous: matches 2 units:\n  {full} (@{k1})\n  {full} (@{k2})\ndisambiguate with `stay @<key>`"
+            )
+        );
+
+        // Disambiguation pins k1 as S3Policy (S7 pulls primary + sibling k2 as S7Primary).
+        let mut opts1 = FoldOptions::new(rule());
+        opts1.policy = Policy::parse(&format!("stay @{k1}\n")).unwrap();
+        let out1 = fx.fold_with(&mut opts1).unwrap();
+        assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+        assert_eq!(out1.stay_set.get(&k2), Some(&[StayReason::S7Primary][..]));
+    }
+
+    // Variant 3b: two function template explicit specialisations whose template args print alike.
+    {
+        let fx = Fixture::build(
+            "wp224_v3b_fn_specs",
+            &[
+                (
+                    "h.h",
+                    "namespace legacy {\n\
+                     inline auto mk1() { struct L {}; return L{}; }\n\
+                     inline auto mk2() { struct L {}; return L{}; }\n\
+                     template <class T> int ft(T) { return 0; }\n\
+                     template <> inline int ft<decltype(mk1())>(decltype(mk1())) { return 1; }\n\
+                     template <> inline int ft<decltype(mk2())>(decltype(mk2())) { return 2; }\n\
+                     }\n",
+                ),
+                (
+                    "a.cpp",
+                    "#include \"h.h\"\n\
+                     int call() { return legacy::ft(legacy::mk1()) + legacy::ft(legacy::mk2()); }\n",
+                ),
+            ],
+            &[("a.cpp", &[])],
+        );
+        let specs: Vec<(Digest, String)> = fx
+            .extracted
+            .iter()
+            .flat_map(|o| o.blobs.values())
+            .filter_map(|(b, _)| b.row(FACT_KIND_OWNERSHIP))
+            .flat_map(|p| OwnershipFact::from_bytes(p).unwrap().entities)
+            .filter(|e| e.name.starts_with("legacy::ft<") || e.name.starts_with("legacy::ft("))
+            .map(|e| (e.key, e.name))
+            .collect::<BTreeMap<_, _>>()
+            .into_iter()
+            .collect();
+        assert_eq!(specs.len(), 2, "V3b expected 2 colliding ft specs: {specs:?}");
+        assert_eq!(specs[0].1, specs[1].1, "V3b printed names must collide");
+        let (k1, k2, full) = (specs[0].0, specs[1].0, &specs[0].1);
+
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(&format!("stay {full}\n")).unwrap();
+        let err = fx.fold_with(&mut opts).unwrap_err();
+        assert!(
+            matches!(err, FoldError::PolicyAmbiguous { ref matches, .. } if matches.len() == 2),
+            "{err}"
+        );
+
+        let mut opts1 = FoldOptions::new(rule());
+        opts1.policy = Policy::parse(&format!("stay @{k1}\n")).unwrap();
+        let out1 = fx.fold_with(&mut opts1).unwrap();
+        assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+        assert_eq!(out1.stay_set.get(&k2), Some(&[StayReason::S7Primary][..]));
+    }
+
+    // Variant 3c: two variable template explicit specialisations (template args only, no `(...)`).
+    {
+        let fx = Fixture::build(
+            "wp224_v3c_var_specs",
+            &[
+                (
+                    "h.h",
+                    "namespace legacy {\n\
+                     inline auto mk1() { struct L {}; return L{}; }\n\
+                     inline auto mk2() { struct L {}; return L{}; }\n\
+                     template <class T> inline int vt = 0;\n\
+                     template <> inline int vt<decltype(mk1())> = 1;\n\
+                     template <> inline int vt<decltype(mk2())> = 2;\n\
+                     }\n",
+                ),
+                (
+                    "a.cpp",
+                    "#include \"h.h\"\n\
+                     int call() {\n\
+                       return legacy::vt<decltype(legacy::mk1())>\n\
+                            + legacy::vt<decltype(legacy::mk2())>;\n\
+                     }\n",
+                ),
+            ],
+            &[("a.cpp", &[])],
+        );
+        let specs: Vec<(Digest, String)> = fx
+            .extracted
+            .iter()
+            .flat_map(|o| o.blobs.values())
+            .filter_map(|(b, _)| b.row(FACT_KIND_OWNERSHIP))
+            .flat_map(|p| OwnershipFact::from_bytes(p).unwrap().entities)
+            .filter(|e| e.name.starts_with("legacy::vt<"))
+            .map(|e| (e.key, e.name))
+            .collect::<BTreeMap<_, _>>()
+            .into_iter()
+            .collect();
+        assert_eq!(specs.len(), 2, "V3c expected 2 colliding vt specs: {specs:?}");
+        assert_eq!(specs[0].1, specs[1].1, "V3c printed names must collide");
+        let (k1, k2, full) = (specs[0].0, specs[1].0, &specs[0].1);
+        assert!(!full.contains('('), "V3c spec must have no parameter list: {full}");
+
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(&format!("stay {full}\n")).unwrap();
+        let err = fx.fold_with(&mut opts).unwrap_err();
+        assert!(
+            matches!(err, FoldError::PolicyAmbiguous { ref matches, .. } if matches.len() == 2),
+            "{err}"
+        );
+
+        let mut opts1 = FoldOptions::new(rule());
+        opts1.policy = Policy::parse(&format!("stay @{k1}\n")).unwrap();
+        let out1 = fx.fold_with(&mut opts1).unwrap();
+        assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+        assert_eq!(out1.stay_set.get(&k2), Some(&[StayReason::S7Primary][..]));
+    }
+
+    // Variant 4: `operator<` full-name collision refused, while base-name `stay legacy::operator<`
+    // binds the whole overload set (not misclassified as template arguments).
+    {
+        let fx = Fixture::build(
+            "wp224_v4_operator_lt",
+            &[
+                (
+                    "h.h",
+                    "namespace legacy {\n\
+                     inline auto mk1() { struct L {}; return L{}; }\n\
+                     inline auto mk2() { struct L {}; return L{}; }\n\
+                     template <class T> struct TS {};\n\
+                     inline bool operator<(TS<decltype(mk1())>, TS<decltype(mk1())>) { return true; }\n\
+                     inline bool operator<(TS<decltype(mk2())>, TS<decltype(mk2())>) { return false; }\n\
+                     }\n",
+                ),
+                (
+                    "a.cpp",
+                    "#include \"h.h\"\n\
+                     bool call() {\n\
+                       legacy::TS<decltype(legacy::mk1())> a;\n\
+                       legacy::TS<decltype(legacy::mk2())> b;\n\
+                       return (a < a) || (b < b);\n\
+                     }\n",
+                ),
+            ],
+            &[("a.cpp", &[])],
+        );
+        let ops = fx.keys_named("legacy::operator<");
+        assert_eq!(ops.len(), 2, "V4 expected 2 colliding operator< overloads: {ops:?}");
+        assert_eq!(ops[0].1, ops[1].1);
+        let (k1, k2, full) = (ops[0].0, ops[1].0, &ops[0].1);
+
+        // Full-name `operator<(...)` -> refused.
+        let mut opts = FoldOptions::new(rule());
+        opts.policy = Policy::parse(&format!("stay {full}\n")).unwrap();
+        let err = fx.fold_with(&mut opts).unwrap_err();
+        assert!(
+            matches!(err, FoldError::PolicyAmbiguous { ref matches, .. } if matches.len() == 2),
+            "{err}"
+        );
+
+        // Base-name `stay legacy::operator<` -> binds both!
+        let mut opts_base = FoldOptions::new(rule());
+        opts_base.policy = Policy::parse("stay legacy::operator<\n").unwrap();
+        let out_base = fx.fold_with(&mut opts_base).unwrap();
+        assert_eq!(out_base.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+        assert_eq!(out_base.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
+
+        // `@<k1>` pins only k1 while k2 moves.
+        let mut opts1 = FoldOptions::new(rule());
+        opts1.policy = Policy::parse(&format!("stay @{k1}\n")).unwrap();
+        let out1 = fx.fold_with(&mut opts1).unwrap();
+        assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+        assert!(!out1.stay_set.contains(&k2));
     }
 }
