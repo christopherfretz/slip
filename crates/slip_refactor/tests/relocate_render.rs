@@ -7085,10 +7085,10 @@ fn stay_set_holds_a_kept_using_declaration_and_its_shadows() {
     // At the using-declaration's span: `F` and `K` (WP-221's tie), the using-declaration
     // (its ownership name is `legacy::operator|`) and, from Part B, its using-shadow, a
     // member row with no ownership entity of its own.
-    let named: BTreeSet<Digest> =
+    let tied: BTreeSet<Digest> =
         ["legacy::F", "legacy::K", "legacy::operator|"].iter().map(|n| r.fx.key(n)).collect();
-    let shadows: Vec<&Digest> = at.iter().filter(|k| !named.contains(k)).collect();
-    assert!(named.is_subset(&at), "{at:?} {names:?}");
+    let shadows: Vec<&Digest> = at.iter().filter(|k| !tied.contains(k)).collect();
+    assert!(tied.is_subset(&at), "{at:?} {names:?}");
     assert_eq!(shadows.len(), 1, "the using-shadow's row: {at:?} {names:?}");
     assert!(!names.values().any(|k| k == shadows[0]), "{names:?}");
     for k in &at {
