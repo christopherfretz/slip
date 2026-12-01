@@ -96,6 +96,12 @@ fn pin(class: Class, lines: &str) -> Pin {
     }
 }
 
+/// Whether `SLIP_P1_LIST=1` (a survey, never the gate): `assert_verifies` then prints
+/// instead of panicking, so the tests that assert its panic do not apply (re-check c N1).
+fn list_mode() -> bool {
+    std::env::var_os("SLIP_P1_LIST").is_some_and(|v| v == "1")
+}
+
 /// A rejection of these signature lines.
 fn sig(lines: &[&str]) -> Rejection {
     let mut lines: Vec<String> = lines.iter().map(|&l| l.to_owned()).collect();
@@ -125,6 +131,9 @@ const WRONG: &str = "verdict not_verified | observers mismatch=1 | finding chang
 /// rejection no longer satisfies any pin.
 #[test]
 fn class_i_pin_does_not_hide_a_mismatch() {
+    if list_mode() {
+        return;
+    }
     let root = tree("pin", PRE, POST_WRONG);
     let (pre, post, work) = (root.join("pre"), root.join("post"), root.join("work"));
     let pins = [pin(Class::I, "")];
@@ -141,6 +150,9 @@ fn class_i_pin_does_not_hide_a_mismatch() {
 /// failed (the post-image tree is missing) fails.
 #[test]
 fn pin_does_not_hide_a_failed_run() {
+    if list_mode() {
+        return;
+    }
     let root = tree("pinfail", PRE, POST_WRONG);
     let (pre, missing, work) = (root.join("pre"), root.join("no-such-post"), root.join("work"));
     let o = verify_cli::verify_image(&work, &image(&pre, &missing, &[]));
@@ -717,4 +729,34 @@ fn kept_lines_owner_ruling() {
     );
     // A C-linkage target is written as it is (`slip declare` refuses it: uncheckable).
     assert_eq!(run(&[], &["legacy::w"]), (vec![format!("kept @{}", h16(0x44))], none.clone()));
+}
+
+/// WP-220 re-check c N2 (fix round 3), the property design 220r §6 (H1) states, tested
+/// rather than grepped: the hook runs Cargo's `slip` and nothing it finds on `PATH` or in
+/// `$SLIP_BIN`. This test runs its own binary again on `hook_sees_a_mismatch` with a
+/// `slip` that records being run first on `PATH` and named by `SLIP_BIN`: the case
+/// passes, and the decoy never ran.
+#[test]
+fn slip_is_never_taken_from_path() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = common::work_root().join("verify-hook").join("decoy");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let (decoy, marker) = (root.join("slip"), root.join("ran"));
+    std::fs::write(&decoy, format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display())).unwrap();
+    std::fs::set_permissions(&decoy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs = vec![root.clone()];
+    dirs.extend(std::env::split_paths(&path));
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "hook_sees_a_mismatch", "--test-threads", "1"])
+        .env("PATH", std::env::join_paths(dirs).unwrap())
+        .env("SLIP_BIN", &decoy)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(text.contains("1 passed"), "the case did not run: {text}");
+    assert!(!marker.exists(), "the hook ran the `slip` it found on PATH or in SLIP_BIN");
+    let _ = std::fs::remove_dir_all(&root);
 }
