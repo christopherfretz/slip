@@ -204,10 +204,23 @@ fn wait_published(
     changed: &std::sync::Condvar,
     wait: std::time::Duration,
 ) {
+    wait_published_with(progress, changed, wait, || {});
+}
+
+/// [`wait_published`] with a notification hook invoked under `progress`'s lock
+/// immediately before parking on `changed`, so tests can synchronize publication
+/// with the parked waiter without wall-clock assertions.
+fn wait_published_with(
+    progress: &std::sync::Mutex<Progress>,
+    changed: &std::sync::Condvar,
+    wait: std::time::Duration,
+    mut on_park: impl FnMut(),
+) {
     let deadline = Instant::now() + wait;
     let mut p = progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     while !p.published {
         if p.writing {
+            on_park();
             p = changed.wait(p).unwrap_or_else(std::sync::PoisonError::into_inner);
             continue;
         }
@@ -215,7 +228,11 @@ fn wait_published(
         if left.is_zero() {
             break;
         }
-        p = changed.wait_timeout(p, left).unwrap_or_else(std::sync::PoisonError::into_inner).0;
+        on_park();
+        p = changed
+            .wait_timeout(p, left)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
     }
 }
 
@@ -255,51 +272,85 @@ mod tests {
         assert!(p.writing);
     }
 
-    /// `wait_published` over a progress of `writing`, with a wait of 50
-    /// ms and publication 400 ms in: how long it waited.
-    fn waited(writing: bool) -> std::time::Duration {
-        use std::sync::{Arc, Condvar, Mutex};
+    /// Runs `wait_published_with` with a publisher synchronized on the waiter
+    /// actually entering its condvar wait (no wall-clock assertions or sleeps).
+    /// Returns `(parked, published_when_wait_returned)`.
+    fn wait_until_parked_then_publish(
+        writing: bool,
+        wait: std::time::Duration,
+    ) -> (bool, bool) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Condvar, Mutex, mpsc};
+
         let shared = Arc::new((Mutex::new(Progress { published: false, writing }), Condvar::new()));
+        let waiter_done = Arc::new(AtomicBool::new(false));
+        let (park_tx, park_rx) = mpsc::channel::<()>();
+
         let other = Arc::clone(&shared);
+        let done_c = Arc::clone(&waiter_done);
         let publisher = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(400));
-            other.0.lock().unwrap().published = true;
+            if park_rx.recv().is_err() {
+                return false;
+            }
+            // Cannot acquire `other.0` until `wait_published_with` atomically
+            // unlocks it inside `Condvar::wait` / `wait_timeout`.
+            let mut p = other.0.lock().unwrap();
+            assert!(
+                !done_c.load(Ordering::Acquire),
+                "wait_published returned before publication after signalling park"
+            );
+            p.published = true;
             other.1.notify_all();
+            true
         });
-        let start = Instant::now();
-        wait_published(&shared.0, &shared.1, std::time::Duration::from_millis(50));
-        let took = start.elapsed();
-        publisher.join().unwrap();
-        took
+
+        let mut tx = Some(park_tx);
+        wait_published_with(&shared.0, &shared.1, wait, || {
+            if let Some(t) = tx.take() {
+                let _ = t.send(());
+            }
+        });
+        drop(tx);
+        waiter_done.store(true, Ordering::Release);
+        let published = shared.0.lock().unwrap().published;
+        let parked = publisher.join().unwrap();
+        (parked, published)
     }
 
-    // WP-076 decision 6: before a write the signal path waits at most its
-    // limit; once a write has begun it waits until the run is published.
+    // WP-076 decision 6 & WP-229 FR1: before a write the signal path waits at
+    // most its limit (returning even while unpublished); once a write has begun
+    // it waits until the run is published even when `wait == Duration::ZERO`.
     #[test]
     fn the_signal_path_waits_out_a_write_in_progress() {
-        assert!(waited(false) < std::time::Duration::from_millis(400));
-        assert!(waited(true) >= std::time::Duration::from_millis(400));
+        use std::sync::{Condvar, Mutex};
+
+        // writing = false: stops at its limit even though nobody publishes.
+        let idle = (Mutex::new(Progress { published: false, writing: false }), Condvar::new());
+        wait_published(&idle.0, &idle.1, std::time::Duration::from_millis(5));
+        assert!(
+            !idle.0.lock().unwrap().published,
+            "non-writing wait_published should return at its limit without publication"
+        );
+
+        // writing = true: ignores a zero timeout and waits until published.
+        let (parked, published) = wait_until_parked_then_publish(true, std::time::Duration::ZERO);
+        assert!(
+            parked && published,
+            "writing=true wait_published must wait until published even with zero timeout \
+             (parked={parked}, published={published})"
+        );
     }
 
     // WP-229 FR1 (MF-1, kills M8 deterministically): `PUBLISH_WAIT` must be
-    // non-zero so `wait_published(..., PUBLISH_WAIT)` actually waits for a
-    // coordinator that finishes publishing shortly after the signal arrives.
+    // non-zero so `wait_published(..., PUBLISH_WAIT)` parks and waits for a
+    // coordinator that publishes after the signal arrives.
     #[test]
     fn publish_wait_waits_for_delayed_publication() {
-        use std::sync::{Arc, Condvar, Mutex};
-        let shared = Arc::new((Mutex::new(Progress::default()), Condvar::new()));
-        let other = Arc::clone(&shared);
-        let publisher = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(80));
-            other.0.lock().unwrap().published = true;
-            other.1.notify_all();
-        });
-        wait_published(&shared.0, &shared.1, PUBLISH_WAIT);
-        let published = shared.0.lock().unwrap().published;
-        publisher.join().unwrap();
+        let (parked, published) = wait_until_parked_then_publish(false, PUBLISH_WAIT);
         assert!(
-            published,
-            "wait_published with PUBLISH_WAIT={PUBLISH_WAIT:?} returned before publication"
+            parked && published,
+            "wait_published with PUBLISH_WAIT={PUBLISH_WAIT:?} returned before publication \
+             (parked={parked}, published={published})"
         );
     }
 }
