@@ -29,10 +29,12 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::{DeclId, NnsId, QualType, RawId};
+use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::{Nns, TypeView};
 use slip_kiln::kiln::ast::written_refs::{
-    AdlSet, QualLink, REF_BUILTIN, RefLookup, RefQualifier, RefRole, WrittenRefId, WrittenRefs,
+    AdlSet, QualLink, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, SPEC_BUILTIN,
+    WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::Loc;
 use slip_model::Digest;
@@ -265,6 +267,28 @@ impl AdlMiss {
     }
 }
 
+/// The associated classes and enumerations of `set` that bring namespace `ns`
+/// (same [`inline_root`], ledger row 42).
+///
+/// # Errors
+///
+/// [`AdlMiss::Unattributed`] when no recorded class or enumeration of `set` brings `ns`
+/// (a template template argument's namespace, which the set does not name).
+fn adl_bringers_of(ast: &Ast, set: &AdlSet, ns: DeclId) -> Result<Vec<DeclId>, AdlMiss> {
+    let root = inline_root(ast, ns);
+    let bringers: Vec<DeclId> = set
+        .classes()
+        .iter()
+        .chain(set.enums())
+        .copied()
+        .filter(|&c| enclosing_namespace(ast, c).is_some_and(|m| inline_root(ast, m) == root))
+        .collect();
+    if bringers.is_empty() {
+        return Err(AdlMiss::Unattributed);
+    }
+    Ok(bringers)
+}
+
 /// WP-217: the associated classes and enumerations whose moving would change where
 /// argument-dependent lookup looks for use `u` (`how` `Adl` or `Both`; none for any
 /// other lookup), read from
@@ -354,6 +378,7 @@ struct Use<'r> {
     how: RefLookup,
     adl: Option<&'r AdlSet>,
     udir: Option<DeclId>,
+    is_spec: bool,
 }
 
 /// Every resolved written reference, as relocate reads it: each main-table entry with
@@ -374,10 +399,14 @@ fn written_uses(refs: &WrittenRefs) -> impl Iterator<Item = Use<'_>> + '_ {
             how,
             adl: refs.adl_set(id),
             udir: refs.using_directive(id),
+            is_spec: false,
         })
     });
     let rows = refs.specs().filter_map(move |(_, row)| {
         let entity = row.entity?;
+        if row.flags & SPEC_BUILTIN != 0 {
+            return None;
+        }
         let e = refs.get(row.entry);
         let how = if row.how == RefLookup::None { row.default_how(e) } else { row.how };
         Some(Use {
@@ -387,6 +416,7 @@ fn written_uses(refs: &WrittenRefs) -> impl Iterator<Item = Use<'_>> + '_ {
             how,
             adl: refs.spec_adl_set(row),
             udir: row.udir,
+            is_spec: true,
         })
     });
     entries.chain(rows)
@@ -463,7 +493,18 @@ pub(super) fn use_ties(
                 RefLookup::Qualified
             };
             let found = (fd.found != fd.decl).then_some(fd.found);
-            uses.push((r, Use { entry: id, entity: fd.decl, found, how, adl: None, udir: None }));
+            uses.push((
+                r,
+                Use {
+                    entry: id,
+                    entity: fd.decl,
+                    found,
+                    how,
+                    adl: None,
+                    udir: None,
+                    is_spec: false,
+                },
+            ));
         }
     }
     using_decl_ties(ast, sm, keys, ns_cache, file_cache, out, &mut keyless_of);
@@ -695,33 +736,329 @@ fn using_decl_ties(
     }
 }
 
-/// F1 interim tie (WP-221 fix round 1, ledger row 45): every using-declaration under
-/// `--from` at namespace scope that brings a function or function template into
-/// namespace `N` is tied to the unit of every class and enumeration whose innermost
-/// enclosing namespace is `N` (or in `N`'s inline set: the same [`inline_root`]). Those
-/// are recorded at the using-declaration's spans (`by_class`), so under `stay legacy::F`
-/// the using-declaration stays with `F`, or the plan refuses and pins: argument-dependent
-/// lookup on a staying `F` finds the function through it from `legacy`
-/// (`using detail::operator|;` beside `enum F`, LLVM's
-/// `LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()` beside `FPClassTest`). Coarse on purpose:
-/// it reads only Kiln's using-declaration targets (their kinds) and declaration
-/// contexts, and computes no associated set or overload set, so it ties classes no use
-/// reaches. One class staying for any reason (S2 included) keeps the using-declaration
-/// and every class of `N`: on LLVM `lib/Support` with no policy, the classes of `llvm`
-/// and `llvm::detail` (`BitmaskEnum.h`'s using-declarations, `using std::declval;`).
-/// A using-declaration of a type or a variable ties nothing. Removed by the F1 Fable
-/// revisit on Kiln's `AdlSet::namespaces()`.
+/// The entity a using-declaration could name for `d` (WP-227, F1-ADL §6): `d` itself,
+/// or the template that `d` specialises (`Ast::spec_info` / `Ast::instantiated_from`),
+/// with any using-shadows stripped and normalised to its first declaration (`Ast::first`).
+fn origin(ast: &Ast, d: DeclId) -> DeclId {
+    let mut cur = d;
+    for _ in 0..64 {
+        if matches!(
+            ast.decls.get(cur).kind(),
+            DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow
+        ) {
+            let next = ast.strip_shadow(cur);
+            if next == cur {
+                break;
+            }
+            cur = next;
+        } else {
+            break;
+        }
+    }
+    let first = ast.first(cur);
+    if let Some((_, si)) = ast.spec_info(cur).or_else(|| ast.spec_info(first)) {
+        return ast.first(si.template);
+    }
+    if let Some(t) = ast.described_template(cur).or_else(|| ast.described_template(first)) {
+        return ast.first(t);
+    }
+    if let Some(pat) = ast.instantiated_from(cur).or_else(|| ast.instantiated_from(first)) {
+        let pat_first = ast.first(pat);
+        if let Some(t) = ast.described_template(pat).or_else(|| ast.described_template(pat_first)) {
+            return ast.first(t);
+        }
+        return pat_first;
+    }
+    first
+}
+
+/// The innermost namespace at or enclosing `d` (primary context; the translation unit
+/// for the global namespace).
+fn enclosing_namespace_or_self(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let mut x = Some(d);
+    for _ in 0..256 {
+        let cur = x?;
+        match ast.decls.get(cur).kind() {
+            DeclKind::Namespace | DeclKind::TranslationUnit => {
+                return Some(ast.primary_context(cur));
+            }
+            _ => x = ast.decls.get(cur).ctx(),
+        }
+    }
+    None
+}
+
+/// True iff ordinary unqualified lookup from namespace `holder_ns` searches namespace
+/// `ns`: `inline_root(ns)` equals `holder_ns` or an enclosing namespace of `holder_ns`
+/// (members of an inline namespace are visible to ordinary lookup in its enclosing
+/// namespace and any namespace enclosed by it).
+fn ns_encloses_for_unqual(ast: &Ast, ns: DeclId, holder_ns: DeclId) -> bool {
+    let target = inline_root(ast, ns);
+    let mut cur = Some(holder_ns);
+    for _ in 0..256 {
+        let Some(c) = cur else { return false };
+        match ast.decls.get(c).kind() {
+            DeclKind::Namespace => {
+                if ast.primary_context(c) == target {
+                    return true;
+                }
+            }
+            DeclKind::TranslationUnit => {
+                return ast.primary_context(c) == target;
+            }
+            _ => {}
+        }
+        cur = ast.decls.get(c).ctx();
+    }
+    false
+}
+
+/// I-c (WP-227, F1-ADL §6): true iff using-declaration `u` names `begin`, `end`, or
+/// `get` (range-`for` and structured-binding implicit lookups that carry no
+/// written-reference row yet; Kiln WP-3886 removes this case).
+fn is_implicit_adl_name(ast: &Ast, u: DeclId) -> bool {
+    matches!(
+        ast.names.view(ast.decls.get(u).name()),
+        DeclNameView::Identifier(sym) if matches!(ast.symbols().as_str(sym), "begin" | "end" | "get")
+    )
+}
+
+/// Ties a using-declaration unit `uu` under `--from` to partner unit `h` under `--from`
+/// (an ADL bringer for I-a, an ordinary-lookup holder for I-b, or a sibling class/enum
+/// for I-c).
+///
+/// When both are keyed and owned, `h` is recorded at `uu`'s spans (`by_class`), matching
+/// WP-221/WP-228 so macro invocations report a `MacroBody` pin set of bringers only. When
+/// either end is in a read-only file (`!keys.owned`), a bidirectional `PrimaryLink`
+/// (`ties.links` + `ties.endpoints`) is also emitted so a read-only `using` cannot be
+/// separated from an owned partner (and vice versa). A content-keyed partner (`Err(None)`,
+/// such as `static_assert` in I-b) carries `uu`'s key at its own spans (`by_keyless_unit`).
+fn tie_using_partner(
+    ast: &Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    out: &mut FriendTies,
+    uu: DeclId,
+    h: DeclId,
+) {
+    match (unit_key_why(ast, sm, keys, file_cache, uu), unit_key_why(ast, sm, keys, file_cache, h))
+    {
+        (Ok(uk), Ok(hk)) => {
+            if uk != hk {
+                out.by_class.entry(uk).or_default().insert(hk);
+                if (!keys.owned(uu) || !keys.owned(h))
+                    && let Some((file, _)) = file_cache
+                        .loc_file(sm, ast.decls.get(uu).loc())
+                        .or_else(|| file_cache.loc_file(sm, ast.decls.get(h).loc()))
+                {
+                    out.links.insert((hk, uk, file));
+                    out.endpoints.entry(uk).or_insert(uu);
+                    out.endpoints.entry(hk).or_insert(h);
+                }
+            }
+        }
+        (Ok(uk), Err(None)) => out.tie(h, uk),
+        (Err(None), Ok(hk)) => out.tie(uu, hk),
+        (Err(Some(cause)), Ok(hk)) => {
+            out.label(ast, uu, &cause);
+            out.tie(uu, hk);
+        }
+        (_, Err(Some(cause))) => {
+            out.label(ast, h, &cause);
+            tie_unit(ast, sm, keys, file_cache, out, h, uu);
+        }
+        (Err(Some(cause)), Err(None)) => {
+            out.label(ast, uu, &cause);
+            tie_unit(ast, sm, keys, file_cache, out, uu, h);
+        }
+        (Err(None), Err(None)) => {}
+    }
+}
+
+/// Pins owned using-declaration `uu` to stay (fail closed) when a use depends on it from
+/// a fixed partner outside `--from` (e.g. Amendment A3: `--from` is an inline namespace
+/// and an enclosing-namespace type or holder outside `--from` reaches `uu`).
+#[allow(clippy::too_many_arguments, reason = "the extract's shared caches")]
+fn pin_using_decl(
+    ast: &Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    out: &mut FriendTies,
+    uu: DeclId,
+    partner: DeclId,
+    reason: &str,
+) {
+    if !keys.owned(uu) {
+        return;
+    }
+    let name = slip_digest::display_name(ast, partner);
+    match unit_key_why(ast, sm, keys, file_cache, uu) {
+        Ok(uk) => {
+            out.unkeyed_by_class.entry(uk).or_default().insert((name, reason.to_owned()));
+        }
+        Err(_) => {
+            out.unkeyed_by_text.entry(uu).or_default().insert((name, reason.to_owned()));
+        }
+    }
+}
+
+/// Ties every holder of written-reference entry `entry_id` to each using-declaration
+/// `(uu, ns)` in `usings` whose namespace `ns` equals or encloses the holder's namespace
+/// (WP-227 I-b).
+#[allow(clippy::too_many_arguments, reason = "the extract's shared caches")]
+fn tie_ordinary_holders(
+    ast: &Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    done: &mut HashSet<(DeclId, DeclId)>,
+    out: &mut FriendTies,
+    entry_id: WrittenRefId,
+    usings: &[(DeclId, DeclId)],
+) -> Result<(), String> {
+    let refs = &ast.written_refs;
+    let e = refs.get(entry_id);
+    let group_holders: &[DeclId] =
+        if e.flags & REF_GROUP != 0 { refs.holders(entry_id) } else { &[] };
+    let enc_list: Vec<Option<DeclId>> = if group_holders.is_empty() {
+        vec![e.enclosing]
+    } else {
+        group_holders.iter().copied().map(Some).collect()
+    };
+    for enc in enc_list {
+        match holder_of(ast, keys, params, enc) {
+            Holder::Unit(h) => {
+                let Some(holder_ns) = enclosing_namespace_or_self(ast, h) else { continue };
+                for &(uu, ns) in usings {
+                    if !ns_encloses_for_unqual(ast, ns, holder_ns) {
+                        continue;
+                    }
+                    if ns_cache.under_from(ast, h) {
+                        if uu != h && done.insert((uu, h)) {
+                            tie_using_partner(ast, sm, keys, file_cache, out, uu, h);
+                        }
+                    } else {
+                        pin_using_decl(
+                            ast,
+                            sm,
+                            keys,
+                            file_cache,
+                            out,
+                            uu,
+                            h,
+                            "used by ordinary lookup from a holder outside --from",
+                        );
+                    }
+                }
+            }
+            Holder::Outside => {
+                let tu = ast.primary_context(ast.tu);
+                for &(uu, ns) in usings {
+                    if ns_encloses_for_unqual(ast, ns, tu) {
+                        pin_using_decl(
+                            ast,
+                            sm,
+                            keys,
+                            file_cache,
+                            out,
+                            uu,
+                            uu,
+                            "used by ordinary lookup from global scope",
+                        );
+                    }
+                }
+            }
+            Holder::Text => {
+                let Some(holder_ns) = enc.and_then(|d| enclosing_namespace_or_self(ast, d)) else {
+                    continue;
+                };
+                for &(uu, ns) in usings {
+                    if !ns_encloses_for_unqual(ast, ns, holder_ns) {
+                        continue;
+                    }
+                    if !e.range.lo.is_valid() {
+                        return Err(format!(
+                            "unit_unknown: a use of {} under --from via ordinary lookup is held \
+                             by no declaration and has no location, so it cannot be tied to the \
+                             unit whose text holds it (`spec/migrate.md` §4.4)",
+                            slip_digest::display_name(ast, uu)
+                        ));
+                    }
+                    pin_using_decl(
+                        ast,
+                        sm,
+                        keys,
+                        file_cache,
+                        out,
+                        uu,
+                        uu,
+                        "used by ordinary lookup from namespace-owned text",
+                    );
+                    out.unkeyed_at.push((
+                        e.range.lo,
+                        slip_digest::display_name(ast, uu),
+                        "uses a using-declaration under --from via ordinary lookup".to_owned(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// F1-ADL package 1 interim use-driven tie (WP-227, `f1-adl-lookup-holds.md` §6, ledger
+/// row 45): replaces WP-221's coarse tie with a use-driven tie over Kiln's existing
+/// written-reference rows (`written_refs`, `specs`, `found_rows`) and `AdlSet`.
+///
+/// For each namespace-scope using-declaration `u` under `--from` in namespace `N` naming
+/// functions or function templates `T(u)`, with `origin(e)` being `e` or the template `e`
+/// specialises (`spec_info` / `instantiated_from`):
+/// - **I-a (ADL route):** for each entry or specialisation row with `how ∈ {Adl, Both}`,
+///   `origin(entity) ∈ T(u)` and `N ∈ adl.namespaces()`, ties `u` to each associated
+///   class and enumeration of the set that brings `N` ([`adl_bringers_of`]). Refuses
+///   `unit_unknown` when no set is recorded or no class/enumeration brings `N`.
+/// - **I-b (ordinary route):** for each entry of role `Operator` or `UdSuffix`, each
+///   specialisation row, and each dependent found set with `how ∈ {Unqualified, Both}`,
+///   `origin(entity) ∈ T(u)` and `N` equal to or enclosing the holder's namespace
+///   ([`ns_encloses_for_unqual`]), ties the holder to `u`.
+/// - **I-c (implicit lookups with no row yet):** a using-declaration naming `begin`,
+///   `end`, or `get` keeps WP-221's coarse tie until Kiln WP-3886 records `Implicit` rows.
+///
+/// # Errors
+///
+/// `unit_unknown` when an I-a use has no recorded `AdlSet`, when `N` in `AdlSet` is
+/// unattributed (e.g. brought only by a template template argument), when a bringer is a
+/// closure type owned by no declaration, or when an I-b text-held use has no location.
 pub(super) fn adl_using_ties(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     out: &mut FriendTies,
-) {
-    let ast = unit.ast();
-    let sm = unit.sm();
-    // Inline root of `N` -> the using-declarations bringing a function into `N`.
-    let mut by_root: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
+) -> Result<(), String> {
+    adl_using_ties_ast(unit.ast(), unit.sm(), keys, ns_cache, file_cache, out)
+}
+
+#[allow(clippy::too_many_lines, reason = "covers I-a, I-b, and I-c in one pass")]
+fn adl_using_ties_ast(
+    ast: &Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    out: &mut FriendTies,
+) -> Result<(), String> {
+    let refs = &ast.written_refs;
+
+    // Canonical target function/template -> `(using_unit, member_namespace)` pairs.
+    let mut by_target: HashMap<DeclId, Vec<(DeclId, DeclId)>> = HashMap::new();
+    // I-c: inline root of `N` -> using-declarations naming `begin`, `end`, or `get`.
+    let mut coarse_by_root: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
+
     for u in ast.decls.ids() {
         if ast.decls.get(u).kind() != DeclKind::Using
             || is_synthetic_or_invalid(ast, u)
@@ -730,44 +1067,217 @@ pub(super) fn adl_using_ties(
             continue;
         }
         let Some(ns) = member_namespace(ast, u) else { continue };
-        let brings_function = ast.using_named(u).any(|n| {
-            let k = ast.decls.get(n.target).kind();
-            k.is_function() || k == DeclKind::FunctionTemplate
-        });
-        if brings_function {
-            let uu = namespace_scope_unit(ast, keys, u);
-            by_root.entry(inline_root(ast, ns)).or_default().push(uu);
+        let uu = namespace_scope_unit(ast, keys, u);
+        let mut brings_function = false;
+        for n in ast.using_named(u) {
+            let t = origin(ast, n.target);
+            let k = ast.decls.get(t).kind();
+            if k.is_function() || k == DeclKind::FunctionTemplate {
+                brings_function = true;
+                by_target.entry(t).or_default().push((uu, ns));
+            }
+        }
+        if brings_function && is_implicit_adl_name(ast, u) {
+            coarse_by_root.entry(inline_root(ast, ns)).or_default().push(uu);
         }
     }
-    if by_root.is_empty() {
-        return;
+    if by_target.is_empty() {
+        return Ok(());
     }
+    for list in by_target.values_mut() {
+        list.sort_unstable();
+        list.dedup();
+    }
+
     let mut params: Option<HashMap<DeclId, DeclId>> = None;
     let mut done: HashSet<(DeclId, DeclId)> = HashSet::new();
-    for c in ast.decls.ids() {
-        if !matches!(
-            ast.decls.get(c).kind(),
-            DeclKind::CXXRecord
-                | DeclKind::ClassTemplateSpecialization
-                | DeclKind::ClassTemplatePartialSpecialization
-                | DeclKind::Enum
-        ) || is_synthetic_or_invalid(ast, c)
+
+    // Pass 1 (I-a + I-b over main-table entries and specialisation rows).
+    for u in written_uses(refs) {
+        let orig = origin(ast, u.entity);
+        let Some(usings) = by_target.get(&orig) else { continue };
+
+        // I-a (ADL route): entry or specialisation row with `how ∈ {Adl, Both}`.
+        if matches!(u.how, RefLookup::Adl | RefLookup::Both) {
+            let Some(set) = u.adl else {
+                return Err(format!(
+                    "unit_unknown: {} is found by argument-dependent lookup with no recorded \
+                     associated set while named by a using-declaration under --from, so the \
+                     bringers that must stay with it are unknown (`spec/migrate.md` §4.4)",
+                    slip_digest::display_name(ast, orig)
+                ));
+            };
+            for &(uu, ns) in usings {
+                if !set.namespaces().contains(&ns) {
+                    continue;
+                }
+                let bringers = adl_bringers_of(ast, set, ns).map_err(|miss| {
+                    let why = match miss {
+                        AdlMiss::NoSet => "with no recorded associated set",
+                        AdlMiss::Unreached => "without reaching its namespace",
+                        AdlMiss::Unattributed => {
+                            "through a namespace that no recorded associated class or enumeration \
+                             brings"
+                        }
+                    };
+                    format!(
+                        "unit_unknown: {} under --from is reached by argument-dependent lookup \
+                         {why}, so the units that must stay with it are unknown \
+                         (`spec/migrate.md` §4.4)",
+                        slip_digest::display_name(ast, uu)
+                    )
+                })?;
+                for c in bringers {
+                    match unit_holding(ast, keys, &mut params, c) {
+                        Holder::Unit(h) => {
+                            if ns_cache.under_from(ast, h) {
+                                if uu != h && done.insert((uu, h)) {
+                                    tie_using_partner(ast, sm, keys, file_cache, out, uu, h);
+                                }
+                            } else {
+                                pin_using_decl(
+                                    ast,
+                                    sm,
+                                    keys,
+                                    file_cache,
+                                    out,
+                                    uu,
+                                    c,
+                                    "brought by an associated type outside --from",
+                                );
+                            }
+                        }
+                        Holder::Outside => {
+                            pin_using_decl(
+                                ast,
+                                sm,
+                                keys,
+                                file_cache,
+                                out,
+                                uu,
+                                c,
+                                "brought by a global associated type",
+                            );
+                        }
+                        Holder::Text => {
+                            return Err(format!(
+                                "unit_unknown: {} under --from is reached by argument-dependent \
+                                 lookup through a closure type owned by no declaration, so the \
+                                 unit that must stay with it is unknown (`spec/migrate.md` §4.4)",
+                                slip_digest::display_name(ast, uu)
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        // I-b (ordinary route): `Operator` or `UdSuffix` entry, or any specialisation row
+        // without a definition-context `FoundSet` (Pass 2 covers entries that carry one
+        // directly from Kiln's `FoundDecl::found` shadow record), with
+        // `how ∈ {Unqualified, Both}`.
+        let e = refs.get(u.entry);
+        let spec_without_found = u.is_spec && refs.found_at_definition(u.entry).is_none();
+        if matches!(u.how, RefLookup::Unqualified | RefLookup::Both)
+            && (spec_without_found
+                || (!u.is_spec && matches!(e.role, RefRole::Operator | RefRole::UdSuffix)))
         {
+            tie_ordinary_holders(
+                ast,
+                sm,
+                keys,
+                ns_cache,
+                file_cache,
+                &mut params,
+                &mut done,
+                out,
+                u.entry,
+                usings,
+            )?;
+        }
+    }
+
+    // Pass 2 (I-b over dependent found sets): definition-context ordinary lookup records
+    // `FoundDecl::found` as the exact `UsingShadow` lookup went through (else `fd.decl`),
+    // so only a found entry that actually traversed a `using`-declaration `u` under `--from`
+    // ties the holder to `u` (avoiding false ties when a nested namespace like
+    // `BitmaskEnumDetail` found its own operator directly before `using` was even declared).
+    for &(id, s) in refs.found_rows() {
+        let e = refs.get(id);
+        if e.flags & REF_BUILTIN != 0 {
             continue;
         }
-        let Some(m) = enclosing_namespace(ast, c) else { continue };
-        let Some(us) = by_root.get(&inline_root(ast, m)) else { continue };
-        // A closure type is no unit: the declaration owning its lambda is (WK1).
-        let Holder::Unit(h) = unit_holding(ast, keys, &mut params, c) else { continue };
-        if !ns_cache.under_from(ast, h) {
+        let set = refs.found_set(s);
+        let how = if set.how == RefLookup::None {
+            if e.qualifier == RefQualifier::NONE {
+                RefLookup::Unqualified
+            } else {
+                RefLookup::Qualified
+            }
+        } else {
+            set.how
+        };
+        if !matches!(how, RefLookup::Unqualified | RefLookup::Both) {
             continue;
         }
-        for &uu in us {
-            if uu != h && done.insert((uu, h)) {
-                tie_with_using(ast, sm, keys, file_cache, out, uu, h);
+        for fd in set.decls {
+            let Some(shadow_u) = ast.shadow_using(fd.found) else { continue };
+            if ast.decls.get(shadow_u).kind() != DeclKind::Using
+                || is_synthetic_or_invalid(ast, shadow_u)
+                || !ns_cache.under_from(ast, shadow_u)
+            {
+                continue;
+            }
+            let Some(ns) = member_namespace(ast, shadow_u) else { continue };
+            let orig = origin(ast, fd.decl);
+            if !by_target.contains_key(&orig) {
+                continue;
+            }
+            let uu = namespace_scope_unit(ast, keys, shadow_u);
+            tie_ordinary_holders(
+                ast,
+                sm,
+                keys,
+                ns_cache,
+                file_cache,
+                &mut params,
+                &mut done,
+                out,
+                id,
+                &[(uu, ns)],
+            )?;
+        }
+    }
+
+    // Pass 3 (I-c): using-declarations naming `begin`, `end`, or `get` keep WP-221's
+    // coarse tie until Kiln WP-3886 records `Implicit` rows.
+    if !coarse_by_root.is_empty() {
+        for c in ast.decls.ids() {
+            if !matches!(
+                ast.decls.get(c).kind(),
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplatePartialSpecialization
+                    | DeclKind::Enum
+            ) || is_synthetic_or_invalid(ast, c)
+            {
+                continue;
+            }
+            let Some(m) = enclosing_namespace(ast, c) else { continue };
+            let Some(us) = coarse_by_root.get(&inline_root(ast, m)) else { continue };
+            let Holder::Unit(h) = unit_holding(ast, keys, &mut params, c) else { continue };
+            if !ns_cache.under_from(ast, h) {
+                continue;
+            }
+            for &uu in us {
+                if uu != h && done.insert((uu, h)) {
+                    tie_using_partner(ast, sm, keys, file_cache, out, uu, h);
+                }
             }
         }
     }
+
+    Ok(())
 }
 
 /// WP-228: ties every owned macro-written `UsingDirective`, `NamespaceAlias`,
@@ -1453,7 +1963,7 @@ pub(super) type TextUse = (Loc, String, String);
 #[cfg(test)]
 mod tests {
     use slip_kiln::ParseOptions;
-    use slip_kiln::kiln::ast::written_refs::{RefRole, SPEC_BUILTIN};
+    use slip_kiln::kiln::ast::written_refs::RefRole;
     use slip_kiln::tree::Tree;
 
     use super::*;
@@ -1570,6 +2080,7 @@ mod tests {
                         how,
                         adl,
                         udir: None,
+                        is_spec: false,
                     };
                     adl_partners(ast, &v).map(|p| p.len())
                 };
@@ -1960,5 +2471,218 @@ mod tests {
                 && alias_err.contains("no written-reference row"),
             "missing alias_refs row: {alias_err}"
         );
+    }
+
+    /// WP-227: verifies `origin`, `adl_bringers_of`, `ns_encloses_for_unqual`, and Kiln's
+    /// `FoundDecl::found` shadow preservation for dependent calls and dependent operators.
+    #[test]
+    fn wp227_helpers_and_dependent_found_shadows() {
+        let src = "\
+            namespace detail {\n\
+              template <class T> int fn_t(T) { return 0; }\n\
+              template <class T> int operator|(T, T) { return 0; }\n\
+              int fn_plain(int) { return 0; }\n\
+            }\n\
+            namespace other { struct Z {}; }\n\
+            namespace legacy {\n\
+              using detail::fn_t;\n\
+              using detail::operator|;\n\
+              using detail::fn_plain;\n\
+              struct A {};\n\
+              inline namespace v1 { struct V {}; }\n\
+              namespace sub { struct S {}; }\n\
+              template <class T> int dep_call(T t) { return fn_t(t); }\n\
+              template <class T> int dep_op(T a, T b) { return a | b; }\n\
+              template <class T> int dep_plain(T t) { return fn_plain(t); }\n\
+            }\n\
+            namespace sib { struct B {}; }\n\
+            int run() {\n\
+              return legacy::dep_call(legacy::A{}) + legacy::dep_op(legacy::A{}, legacy::A{})\n\
+                   + legacy::dep_plain(1);\n\
+            }\n";
+        with_ast("wp227-helpers", src, |ast| {
+            let find = |name: &str| {
+                ast.decls
+                    .ids()
+                    .find(|&d| {
+                        let n = slip_digest::display_name(ast, d);
+                        n == name || n.starts_with(&format!("{name}("))
+                    })
+                    .unwrap_or_else(|| panic!("missing decl {name}"))
+            };
+            let legacy = ast.primary_context(find("legacy"));
+            let v1 = ast.primary_context(find("legacy::v1"));
+            let sub = ast.primary_context(find("legacy::sub"));
+            let sib = ast.primary_context(find("sib"));
+            let other = ast.primary_context(find("other"));
+            let a = find("legacy::A");
+            let v = find("legacy::V");
+            let z = find("other::Z");
+
+            // `ns_encloses_for_unqual`: self, child, inline sibling/parent vs non-enclosing.
+            assert!(ns_encloses_for_unqual(ast, legacy, legacy));
+            assert!(ns_encloses_for_unqual(ast, legacy, sub));
+            assert!(ns_encloses_for_unqual(ast, legacy, v1));
+            assert!(ns_encloses_for_unqual(ast, v1, legacy));
+            assert!(ns_encloses_for_unqual(ast, v1, sub));
+            assert!(!ns_encloses_for_unqual(ast, sub, legacy));
+            assert!(!ns_encloses_for_unqual(ast, legacy, sib));
+            assert!(!ns_encloses_for_unqual(ast, legacy, other));
+
+            // `adl_bringers_of`: only bringers of `N` (inline-equivalent), never other ns;
+            // empty bringers -> `AdlMiss::Unattributed`.
+            let set_both = AdlSet::new(&[legacy, other], &[a, v, z], &[]);
+            assert_eq!(adl_bringers_of(ast, &set_both, legacy), Ok(vec![a, v]));
+            assert_eq!(adl_bringers_of(ast, &set_both, other), Ok(vec![z]));
+            let set_unattr = AdlSet::new(&[legacy, other], &[z], &[]);
+            assert_eq!(adl_bringers_of(ast, &set_unattr, legacy), Err(AdlMiss::Unattributed));
+
+            // `origin()` maps function template specialisations to their `FunctionTemplate`.
+            let fn_t_tmpl = origin(ast, find("detail::fn_t"));
+            let op_tmpl = origin(ast, find("detail::operator|"));
+            assert_eq!(ast.decls.get(fn_t_tmpl).kind(), DeclKind::FunctionTemplate);
+            assert_eq!(ast.decls.get(op_tmpl).kind(), DeclKind::FunctionTemplate);
+            let mut saw_spec_fn = false;
+            let mut saw_spec_op = false;
+            for (_, row) in ast.written_refs.specs() {
+                let Some(ent) = row.entity else { continue };
+                let orig = origin(ast, ent);
+                if orig == fn_t_tmpl {
+                    assert_ne!(ast.first(ent), fn_t_tmpl, "expected specialisation");
+                    saw_spec_fn = true;
+                }
+                if orig == op_tmpl {
+                    assert_ne!(ast.first(ent), op_tmpl, "expected specialisation");
+                    saw_spec_op = true;
+                }
+            }
+            assert!(saw_spec_fn && saw_spec_op, "missing spec rows: {saw_spec_fn}, {saw_spec_op}");
+
+            // Dependent `found_rows()` MUST preserve `UsingShadow` in `fd.found` for both
+            // dependent calls and dependent operators.
+            let mut saw_found_fn_t = false;
+            let mut saw_found_op = false;
+            let mut saw_found_plain = false;
+            let fn_plain = ast.first(find("detail::fn_plain"));
+            for &(_, s) in ast.written_refs.found_rows() {
+                for fd in ast.written_refs.found_set(s).decls {
+                    let Some(u) = ast.shadow_using(fd.found) else { continue };
+                    assert_eq!(ast.decls.get(u).kind(), DeclKind::Using);
+                    let orig = origin(ast, fd.decl);
+                    if orig == fn_t_tmpl {
+                        saw_found_fn_t = true;
+                    } else if orig == op_tmpl {
+                        saw_found_op = true;
+                    } else if orig == fn_plain {
+                        saw_found_plain = true;
+                    }
+                }
+            }
+            assert!(
+                saw_found_fn_t && saw_found_op && saw_found_plain,
+                "FoundDecl::found missed UsingShadow: fn_t={saw_found_fn_t} op={saw_found_op} \
+                 plain={saw_found_plain}"
+            );
+        });
+    }
+
+    /// WP-227 I-a: a use with `how ∈ {Adl, Both}` whose `origin(entity) ∈ T(u)` for a
+    /// using-declaration `u` under `--from`, but with NO recorded `AdlSet` (`None`), must
+    /// fail closed with `unit_unknown:` rather than skipping silently.
+    #[test]
+    fn wp227_adl_using_no_set_fails_closed() {
+        use std::sync::Arc;
+
+        use slip_kiln::kiln::ast::builder::{AstBuilder, DeclHead};
+        use slip_kiln::kiln::ast::decl::{DeclFlags, DeclMisc, FnSpec, NewDecl, Payload};
+        use slip_kiln::kiln::ast::names::DeclName;
+        use slip_kiln::kiln::ast::types::TypeContext;
+        use slip_kiln::kiln::ast::written_refs::WrittenRef;
+        use slip_kiln::kiln::source::symbol::Interner;
+        use slip_kiln::kiln::source::{SourceManager, Span};
+        use slip_model::migrate::MigrateRule;
+        use slip_model::transform::Ownership;
+
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        for how in [RefLookup::Adl, RefLookup::Both] {
+            let interner = Arc::new(Interner::new());
+            let leg_sym = interner.intern("legacy");
+            let det_sym = interner.intern("detail");
+            let fn_sym = interner.intern("combine");
+            let mut ast = Ast::new(interner, TypeContext::default());
+            ast.written_refs.set_on(true);
+            let tu = ast.tu;
+            let legacy_ns = AstBuilder::new(&mut ast).namespace(
+                DeclHead::new(tu, DeclName::ident(leg_sym), Loc::INVALID),
+                false,
+                None,
+            );
+            let detail_ns = AstBuilder::new(&mut ast).namespace(
+                DeclHead::new(legacy_ns, DeclName::ident(det_sym), Loc::INVALID),
+                false,
+                None,
+            );
+            let fn_decl = AstBuilder::new(&mut ast).function(
+                DeclHead::new(detail_ns, DeclName::ident(fn_sym), Loc::INVALID),
+                DeclKind::Function,
+                QualType::VOID,
+                FnSpec::default(),
+                None,
+            );
+            let using_decl = ast.decls.push(
+                NewDecl {
+                    kind: DeclKind::Using,
+                    flags: DeclFlags::empty(),
+                    misc: DeclMisc::default(),
+                    name: DeclName::ident(fn_sym),
+                    ctx: Some(legacy_ns),
+                    loc: Loc::INVALID,
+                    ty: None,
+                },
+                Payload::None(0),
+            );
+            let shadow = ast.decls.push(
+                NewDecl {
+                    kind: DeclKind::UsingShadow,
+                    flags: DeclFlags::IMPLICIT,
+                    misc: DeclMisc::default(),
+                    name: DeclName::ident(fn_sym),
+                    ctx: Some(legacy_ns),
+                    loc: Loc::INVALID,
+                    ty: None,
+                },
+                Payload::None(fn_decl.raw()),
+            );
+            let list = ast.lists.push(&[shadow]);
+            ast.decls.set_using_shadows(using_decl, list, &[shadow]).unwrap();
+            // Written reference with `how = Adl / Both` and NO `AdlSet` recorded.
+            let _ = ast.written_refs.push(WrittenRef {
+                range: Span::new(Loc::INVALID, Loc::INVALID),
+                entity: Some(fn_decl),
+                found: Some(shadow),
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Expr,
+                flags: 0,
+                how,
+            });
+
+            let sm = SourceManager::new();
+            let sp = |_: slip_kiln::kiln::source::FileId| Vec::new();
+            let inp =
+                slip_digest::Input { ast: &ast, sm: &sm, subject_path: &sp, inclusions: None };
+            let mut keys = Keys::new(&inp);
+            let mut ns_cache = NsCache::new(&rule);
+            let own = Ownership { owned: Vec::new(), readonly: Vec::new(), rebuilt: Vec::new() };
+            let mut file_cache = FileCache::new(&own, &sp);
+            let mut out = FriendTies::default();
+            let err =
+                adl_using_ties_ast(&ast, &sm, &mut keys, &mut ns_cache, &mut file_cache, &mut out)
+                    .expect_err("missing AdlSet must fail closed");
+            assert!(
+                err.starts_with("unit_unknown:") && err.contains("no recorded associated set"),
+                "{how:?}: unexpected error: {err}"
+            );
+        }
     }
 }

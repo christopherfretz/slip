@@ -7820,12 +7820,13 @@ fn using_tied(pn: &str, r: &Done, needle: &str, name: &str) {
     );
 }
 
-/// WP-221 fix round 1, F1 (its review's Q4, the pitfalls row N60): ADL on a staying
-/// enumeration `F` finds `detail::operator|` through the using-declaration beside it in
-/// `legacy`. Before the tie, `stay legacy::F` moved the using-declaration to `acme`; the
-/// post image still compiled and `pick(fx | fy)` chose `pick(unsigned)` (exit 1). Now the
-/// using-declaration holds every class and enumeration of `legacy` at its span, so it
-/// stays with `F` (and pins `K`, coarse on purpose).
+/// WP-221 fix round 1, F1 (its review's Q4, the pitfalls row N60), narrowed by WP-227
+/// (F1-ADL package 1): ADL on a staying enumeration `F` finds `detail::operator|` through
+/// the using-declaration beside it in `legacy`. Before WP-221, `stay legacy::F` moved the
+/// using-declaration to `acme`; the post image still compiled and `pick(fx | fy)` chose
+/// `pick(unsigned)` (exit 1). Under WP-227's use-driven tie, `using detail::operator|;`
+/// ties to its bringer `F` (so it stays under `stay legacy::F`) and NOT to the unrelated
+/// class `K` (so under `stay legacy::K`, `F` and the using-declaration move together).
 #[test]
 fn render_wp221_f1_adl_using_silent() {
     let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
@@ -7836,12 +7837,16 @@ fn render_wp221_f1_adl_using_silent() {
     let pols = [("none", ""), ("stay_F", "stay legacy::F\n"), ("stay_K", "stay legacy::K\n")];
     f1_case("silent", x, m, &pols, |pn, r| {
         using_tied(pn, r, "using detail::operator|;", "legacy::F");
-        using_tied(pn, r, "using detail::operator|;", "legacy::K");
-        if pn == "none" {
-            assert!(!stays_either(r, "legacy::F"), "{pn}:\n{}", r.summary());
-        } else {
-            assert!(stays_either(r, "legacy::F"), "{pn}:\n{}", r.summary());
-        }
+        let (lo, _) = range_of(r, "x.h", "using detail::operator|;");
+        let k_key = key_either(r, "legacy::K");
+        assert!(
+            !spans_of(r, "x.h")
+                .iter()
+                .any(|(&(a, b), keys)| a <= lo && lo < b && keys.contains(&k_key)),
+            "{pn}: unrelated legacy::K must not be tied to using detail::operator|;\n{}",
+            r.summary()
+        );
+        assert_eq!(stays_either(r, "legacy::F"), pn == "stay_F", "{pn}:\n{}", r.summary());
     });
 }
 
@@ -7992,4 +7997,844 @@ fn render_wp221_kiln_km1_renders() {
             let _ = run(&format!("wp221_km1r_{t}_{pn}"), &fs, &one("m.cpp"), pol);
         }
     }
+}
+
+// ===================================================================================
+// WP-227 (F1-ADL package 1): interim use-driven ADL & ordinary using-declaration tie.
+
+/// Runs `slip_digest` verification comparing the rendered `zz_pre` and `zz_post` images
+/// for every observer `obs`, returning `Ok(())` iff pre and post digests match with zero
+/// causes (or `Err` describing any mismatch/cause).
+fn verify_rendered_images(
+    dir_pre: &Path,
+    dir_post: &Path,
+    obs: &[(&str, &[&str])],
+    kept: &[Digest],
+) -> Result<(), String> {
+    let parse_side = |dir: &Path,
+                      main: &str,
+                      extra_args: &[&str],
+                      rules: &slip_model::keys::RuleTable,
+                      kept_keys: &[Digest]|
+     -> Result<slip_digest::Output, String> {
+        let dir_owned = dir.to_path_buf();
+        let main_owned = main.to_owned();
+        let args_owned: Vec<String> = extra_args.iter().map(|&s| s.to_owned()).collect();
+        let rules_owned = rules.clone();
+        let kept_owned = kept_keys.to_vec();
+        std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let dir_str = dir_owned.to_string_lossy().into_owned();
+                let mut words: Vec<String> = vec!["kiln".into(), "-std=c++20".into()];
+                words.extend(args_owned);
+                words.extend([
+                    format!("-I{dir_str}"),
+                    format!("-I{dir_str}/dep"),
+                    "-c".into(),
+                    main_owned.clone(),
+                ]);
+                let command = slip_model::Command {
+                    directory: dir_str.clone().into_bytes(),
+                    argv: words.into_iter().map(String::into_bytes).collect(),
+                    env: Vec::new(),
+                };
+                let main_path = dir_owned.join(&main_owned);
+                let bytes = std::fs::read(&main_path).unwrap_or_default();
+                let main_ref = slip_model::FileRef {
+                    path: format!("{dir_str}/{main_owned}").into_bytes(),
+                    size: bytes.len() as u64,
+                    content: slip_model::hash::content_digest(&bytes),
+                };
+                let entry = slip_model::Observer {
+                    id: command.observer_id(),
+                    command,
+                    language: slip_model::Language::Cxx,
+                    cost_hint: main_ref.size,
+                    main: main_ref,
+                    origins: vec![slip_model::Origin { configuration: 0, entry: 0 }],
+                };
+                let mut opts = ParseOptions::default();
+                opts.pp_record = true;
+                opts.written = true;
+                let dir_prefix = format!("{}/", dir_owned.to_string_lossy());
+                let own = Ownership {
+                    owned: vec![b"/src".to_vec()],
+                    readonly: vec![b"/src/dep".to_vec()],
+                    rebuilt: Vec::new(),
+                };
+                let (_, out) = slip_kiln::parse_observer_with(
+                    &entry,
+                    slip_model::Phase::Verify,
+                    1,
+                    opts,
+                    |unit| {
+                        if unit.errors() > 0 {
+                            return Err(format!("parse errors: {}", unit.errors()));
+                        }
+                        let subject_path = |f: FileId| -> Vec<u8> {
+                            let Some(p) = unit.real_path(f) else { return Vec::new() };
+                            let s = String::from_utf8_lossy(p);
+                            if let Some(rel) = s.strip_prefix(&dir_prefix) {
+                                format!("/src/{rel}").into_bytes()
+                            } else {
+                                p.to_vec()
+                            }
+                        };
+                        let ro =
+                            slip_digest::ReadOnlyFiles::new(Some(&own), unit.sm(), &subject_path);
+                        let input = slip_digest::Input {
+                            ast: unit.ast(),
+                            sm: unit.sm(),
+                            subject_path: &subject_path,
+                            inclusions: unit.inclusions(),
+                        };
+                        let read_only = if rules_owned.is_empty() {
+                            slip_digest::ReadOnly::EVERY_FILE
+                        } else {
+                            slip_digest::ReadOnly::files(&ro)
+                        };
+                        let d_opts = slip_digest::Options {
+                            rules: &rules_owned,
+                            read_only,
+                            existing: &[],
+                            existing_local: &[],
+                            existing_openings: &[],
+                            detail: slip_digest::Detail::All,
+                            names: true,
+                            rule_use: !rules_owned.is_empty(),
+                            reach_net: false,
+                            owned_lists: false,
+                        };
+                        Ok(if kept_owned.is_empty() {
+                            slip_digest::digest(&input, &d_opts)
+                        } else {
+                            slip_digest::digest_kept(&input, &d_opts, &kept_owned)
+                        })
+                    },
+                )
+                .map_err(|e| format!("parse_observer_with: {e}"))?;
+                out.ok_or_else(|| "no unit produced".to_owned())?
+            })
+            .expect("spawn verify thread")
+            .join()
+            .expect("join verify thread")
+    };
+
+    let pre_rules = slip_model::keys::RuleTable::empty();
+    let rev_rule = MigrateRule::parse("acme", "legacy").unwrap().to_key_rule();
+    let post_rules =
+        slip_model::keys::RuleTable::new(vec![rev_rule]).map_err(|e| format!("rule table: {e}"))?;
+    for &(main, extra_args) in obs {
+        let pre = parse_side(dir_pre, main, extra_args, &pre_rules, &[])?;
+        let post = parse_side(dir_post, main, extra_args, &post_rules, kept)?;
+        if pre.causes != post.causes {
+            return Err(format!(
+                "{main}: causes mismatch (pre={:?} post={:?})",
+                pre.causes, post.causes
+            ));
+        }
+        if pre.digests != post.digests {
+            return Err(format!(
+                "{main}: digest mismatch (pre={:?} post={:?})",
+                pre.digests, post.digests
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Runs render + `clang++-19` compile + link + run (exit 0) + `slip_digest` verify.
+fn run_verified(
+    tag: &str,
+    files: &[(&str, &str)],
+    obs: &[(&str, &[&str])],
+    mains: &[&str],
+    policy: &str,
+) -> Done {
+    let r = run(tag, files, obs, policy);
+    link_run(tag, &r, mains);
+    let mut kept: Vec<Digest> = r.out.stay_set.kept.clone();
+    kept.sort_unstable();
+    let root = r.fx.tree.root();
+    verify_rendered_images(&root.join("zz_pre"), &root.join("zz_post"), obs, &kept)
+        .unwrap_or_else(|e| panic!("{tag}: slip verify failed: {e}\n{}", r.summary()));
+    r
+}
+
+/// Asserts that the member span of `needle` in `file` does NOT hold `name`'s key.
+fn using_not_tied_in(pn: &str, r: &Done, file: &str, needle: &str, name: &str) {
+    let (lo, _) = range_of(r, file, needle);
+    let spans = spans_of(r, file);
+    let k = key_either(r, name);
+    assert!(
+        !spans.iter().any(|(&(a, b), keys)| a <= lo && lo < b && keys.contains(&k)),
+        "{pn}: `{needle}` in {file} must NOT be tied to {name}: {spans:?}\n{}",
+        r.summary()
+    );
+}
+
+/// WP-227 §7 `f1`: F1 brief repro under `stay legacy::F`. `using detail::operator|;`
+/// stays with `F`, `K` moves, verified by `slip_digest` and `clang++-19` (exit 0); the
+/// old wrong image (where `using detail::operator|;` moves to `acme` while `F` stays in
+/// `legacy`) is rejected by BOTH `slip_digest` verify and `clang++-19` (exits 1).
+#[test]
+fn adl_hold_f1() {
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+             using $(detail|~x.h:constexpr E operator|:legacy::detail)::operator|;\n\
+             enum F : unsigned { fx = 1, fy = 2 };\nstruct K { int v; };\n}\n";
+    let m = "#include \"x.h\"\nint pick($(legacy::F) f) { return 0; }\nint pick(unsigned) { return 1; }\n\
+             int main() { return pick($(legacy::fx|~x.h:fx =:legacy::fx) | $(legacy::fy|~x.h:fy =:legacy::fy)) + $(legacy::K){}.v; }\n";
+    let r = run_verified(
+        "adl_hold_f1",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "stay legacy::F\n",
+    );
+    using_tied("stay_F", &r, "using detail::operator|;", "legacy::F");
+    using_not_tied_in("stay_F", &r, "x.h", "using detail::operator|;", "legacy::K");
+    assert!(stays_either(&r, "legacy::F"), "{}", r.summary());
+    assert!(!stays_either(&r, "legacy::K"), "K over-stays:\n{}", r.summary());
+
+    // Rejected verify fixture: the old wrong split image where `using detail::operator|;`
+    // moved into `acme` while `F` stayed in `legacy`.
+    let bad_dir = r.fx.tree.root().join("bad_post");
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    let bad_x = "namespace acme {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+                 using detail::operator|;\n}\n\
+                 namespace legacy {\nenum F : unsigned { fx = 1, fy = 2 };\n}\n\
+                 namespace acme {\nstruct K { int v; };\n}\n";
+    let bad_m = "#include \"x.h\"\nint pick(legacy::F f) { return 0; }\nint pick(unsigned) { return 1; }\n\
+                 int main() { return pick(legacy::fx | legacy::fy) + acme::K{}.v; }\n";
+    std::fs::write(bad_dir.join("x.h"), bad_x).unwrap();
+    std::fs::write(bad_dir.join("m.cpp"), bad_m).unwrap();
+    let kept = vec![key_either(&r, "legacy::F")];
+    let err =
+        verify_rendered_images(&r.fx.tree.root().join("zz_pre"), &bad_dir, &one("m.cpp"), &kept)
+            .expect_err("wrong split image must be rejected by slip verify");
+    assert!(err.contains("digest mismatch"), "unexpected verify err: {err}");
+    if let Some(cc) = compiler() {
+        let bin = bad_dir.join("bad.out");
+        let st = std::process::Command::new(&cc)
+            .args(["-std=c++20", "-I"])
+            .arg(&bad_dir)
+            .arg(bad_dir.join("m.cpp"))
+            .arg("-o")
+            .arg(&bin)
+            .status()
+            .expect("compile bad image");
+        assert!(st.success(), "wrong split image should still compile (silent miscompile)");
+        let run_st = std::process::Command::new(&bin).status().expect("run bad.out");
+        assert_eq!(
+            run_st.code(),
+            Some(1),
+            "wrong split image must select pick(unsigned) -> exit 1"
+        );
+    }
+}
+
+/// WP-227 §7 `f1_control`: same F1 shape under `stay legacy::K`. `F` and the
+/// using-declaration move together to `acme`; nothing is held besides `K`.
+#[test]
+fn adl_hold_f1_control() {
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+             using $(detail|~x.h:constexpr E operator|:legacy::detail)::operator|;\n\
+             enum F : unsigned { fx = 1, fy = 2 };\nstruct K { int v; };\n}\n";
+    let m = "#include \"x.h\"\nint pick($(legacy::F) f) { return 0; }\nint pick(unsigned) { return 1; }\n\
+             int main() { return pick($(legacy::fx|~x.h:fx =:legacy::fx) | $(legacy::fy|~x.h:fy =:legacy::fy)) + $(legacy::K){}.v; }\n";
+    let r = run_verified(
+        "adl_hold_f1_control",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "stay legacy::K\n",
+    );
+    assert!(stays_either(&r, "legacy::K"), "{}", r.summary());
+    assert!(!stays_either(&r, "legacy::F"), "F over-stays under stay K:\n{}", r.summary());
+    assert_eq!(r.out.stay_set.entries.len(), 1, "only K should stay:\n{}", r.summary());
+}
+
+/// WP-227 §7 `two_enums`: F1 plus `enum G` also using `|` alongside unrelated `struct K`.
+/// Under `stay legacy::F`, `G` is tied (stays with `F` and `using`), while `K` moves.
+#[test]
+fn adl_hold_two_enums() {
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+             using $(detail|~x.h:constexpr E operator|:legacy::detail)::operator|;\n\
+             enum F : unsigned { fx = 1, fy = 2 };\nenum G : unsigned { gx = 1, gy = 2 };\nstruct K { int v; };\n}\n";
+    let m = "#include \"x.h\"\nint pick($(legacy::F)) { return 0; }\nint pick($(legacy::G)) { return 0; }\nint pick(unsigned) { return 1; }\n\
+             int main() { return pick($(legacy::fx|~x.h:fx =:legacy::fx) | $(legacy::fy|~x.h:fy =:legacy::fy)) \
+             + pick($(legacy::gx|~x.h:gx =:legacy::gx) | $(legacy::gy|~x.h:gy =:legacy::gy)) + $(legacy::K){}.v; }\n";
+    let r = run_verified(
+        "adl_hold_two_enums",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "stay legacy::F\n",
+    );
+    using_tied("stay_F", &r, "using detail::operator|;", "legacy::F");
+    using_tied("stay_F", &r, "using detail::operator|;", "legacy::G");
+    using_not_tied_in("stay_F", &r, "x.h", "using detail::operator|;", "legacy::K");
+    assert!(stays_either(&r, "legacy::F"), "{}", r.summary());
+    assert!(stays_either(&r, "legacy::G"), "G must stay (tied):\n{}", r.summary());
+    assert!(!stays_either(&r, "legacy::K"), "K over-stays:\n{}", r.summary());
+}
+
+/// WP-227 §7 `named_adl_using`: `using detail::combine;` called by ADL as
+/// `combine(legacy::fx)`. Under `stay legacy::F`, `using` stays with `F` and `K` moves;
+/// under `stay legacy::K`, `F` and `using` move together.
+#[test]
+fn adl_hold_named_adl_using() {
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> int combine(E) { return 0; }\n}\n\
+             using $(detail|~x.h:int combine(E):legacy::detail)::combine;\n\
+             enum F : unsigned { fx = 1 };\nstruct K { int v; };\n}\n";
+    let m = "#include \"x.h\"\nint combine(unsigned) { return 1; }\n\
+             int main() { return combine($(legacy::fx|~x.h:fx =:legacy::fx)) + $(legacy::K){}.v; }\n";
+    for (pn, pol) in [("none", ""), ("stay_F", "stay legacy::F\n"), ("stay_K", "stay legacy::K\n")]
+    {
+        let r = run_verified(
+            &format!("adl_hold_named_{pn}"),
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        using_tied(pn, &r, "using detail::combine;", "legacy::F");
+        using_not_tied_in(pn, &r, "x.h", "using detail::combine;", "legacy::K");
+        assert_eq!(stays_either(&r, "legacy::F"), pn == "stay_F", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{pn}:\n{}", r.summary());
+    }
+}
+
+/// WP-227 §7 `using_from_outside`: `using ::ext::operator|;` in `legacy` (external target
+/// outside `--from`). Under `stay legacy::F`, `using` stays with `F` and `K` moves.
+#[test]
+fn adl_hold_using_from_outside() {
+    let x = "namespace ext {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+             namespace legacy {\nusing ::ext::operator|;\n\
+             enum F : unsigned { fx = 1, fy = 2 };\nstruct K { int v; };\n}\n";
+    let m = "#include \"x.h\"\nint pick($(legacy::F)) { return 0; }\nint pick(unsigned) { return 1; }\n\
+             int main() { return pick($(legacy::fx|~x.h:fx =:legacy::fx) | $(legacy::fy|~x.h:fy =:legacy::fy)) + $(legacy::K){}.v; }\n";
+    for (pn, pol) in [("none", ""), ("stay_F", "stay legacy::F\n"), ("stay_K", "stay legacy::K\n")]
+    {
+        let r = run_verified(
+            &format!("adl_hold_outside_{pn}"),
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        using_tied(pn, &r, "using ::ext::operator|;", "legacy::F");
+        using_not_tied_in(pn, &r, "x.h", "using ::ext::operator|;", "legacy::K");
+        assert_eq!(stays_either(&r, "legacy::F"), pn == "stay_F", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{pn}:\n{}", r.summary());
+    }
+}
+
+/// WP-227 §7 `using_type_no_tie`: using-declarations of a type and a variable tie nothing
+/// (mutant control).
+#[test]
+fn adl_hold_using_type_no_tie() {
+    let x = "namespace ext {\nstruct T { int t; };\ninline int ev = 0;\n}\n\
+             namespace legacy {\nusing ::ext::T;\nusing ::ext::ev;\nstruct A { int v; };\nstruct K { int k; };\n}\n";
+    let m = "#include \"x.h\"\nint main() { return $(legacy::A){}.v + $(legacy::K){}.k + ext::T{}.t + ext::ev; }\n";
+    for (pn, pol) in [("none", ""), ("stay_A", "stay legacy::A\n")] {
+        let r = run_verified(
+            &format!("adl_hold_type_no_tie_{pn}"),
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        using_not_tied_in(pn, &r, "x.h", "using ::ext::T;", "legacy::A");
+        using_not_tied_in(pn, &r, "x.h", "using ::ext::T;", "legacy::K");
+        using_not_tied_in(pn, &r, "x.h", "using ::ext::ev;", "legacy::A");
+        assert_eq!(stays_either(&r, "legacy::A"), pn == "stay_A", "{pn}:\n{}", r.summary());
+        assert!(!stays_either(&r, "legacy::K"), "{pn}: K over-stays\n{}", r.summary());
+    }
+}
+
+/// WP-227 §7 `directive_ignored`: `using namespace detail;` in place of `using detail::operator|;`.
+/// ADL ignores using-directives ([basic.lookup.argdep]/4.1), so pre-image selects the
+/// built-in `unsigned` operator; no ADL tie is created and every split verifies.
+#[test]
+fn adl_hold_directive_ignored() {
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+             using namespace detail;\n\
+             enum F : unsigned { fx = 1, fy = 2 };\nstruct K { int v; };\n}\n";
+    // Built-in `|` returns `unsigned`, so `pick(unsigned)` (returning 0 here) is selected.
+    let m = "#include \"x.h\"\nint pick($(legacy::F)) { return 1; }\nint pick(unsigned) { return 0; }\n\
+             int main() { return pick($(legacy::fx|~x.h:fx =:legacy::fx) | $(legacy::fy|~x.h:fy =:legacy::fy)) + $(legacy::K){}.v; }\n";
+    for (pn, pol) in [("none", ""), ("stay_F", "stay legacy::F\n"), ("stay_K", "stay legacy::K\n")]
+    {
+        let r = run_verified(
+            &format!("adl_hold_directive_ignored_{pn}"),
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        assert_eq!(stays_either(&r, "legacy::F"), pn == "stay_F", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{pn}:\n{}", r.summary());
+    }
+}
+
+/// WP-227 §7 `spec_row`: R7 (`template <class T> T merge(T a, T b) { return a | b; }`) in
+/// a read-only header `dep/merge.h`, instantiated with `legacy::F`. The only call to `|`
+/// is a specialisation row (`SpecRef`), whose `entity` is `detail::operator|<legacy::F>`;
+/// `origin()` maps it to `detail::operator|` so I-a ties `using` to `F` (and not `K`).
+/// Kills M1 and M4!
+#[test]
+fn adl_hold_spec_row() {
+    let ro = "#pragma once\ntemplate <class T> auto merge(T a, T b) { return a | b; }\n";
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+             using $(detail|~x.h:constexpr E operator|:legacy::detail)::operator|;\n\
+             enum F : unsigned { fx = 1, fy = 2 };\nstruct K { int v; };\n}\n";
+    let m = "#include \"dep/merge.h\"\n#include \"x.h\"\n\
+             int pick($(legacy::F)) { return 0; }\nint pick(unsigned) { return 1; }\n\
+             int main() { return pick(merge($(legacy::fx|~x.h:fx =:legacy::fx), $(legacy::fy|~x.h:fy =:legacy::fy))) + $(legacy::K){}.v; }\n";
+    for (pn, pol) in [("none", ""), ("stay_F", "stay legacy::F\n"), ("stay_K", "stay legacy::K\n")]
+    {
+        let r = run_verified(
+            &format!("adl_hold_spec_row_{pn}"),
+            &[("dep/merge.h", ro), ("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        using_tied(pn, &r, "using detail::operator|;", "legacy::F");
+        using_not_tied_in(pn, &r, "x.h", "using detail::operator|;", "legacy::K");
+        assert_eq!(stays_either(&r, "legacy::F"), pn == "stay_F", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{pn}:\n{}", r.summary());
+    }
+}
+
+/// WP-227 §7 `macro_using`: the `LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()` shape with two
+/// bitmask enums (`FPClassTest`, `Flags`) and two unrelated classes (`Unrelated`, `Other`).
+/// Under `stay legacy::FPClassTest`, the Round 1 `MacroBody` pin set must hold ONLY the
+/// bringers (`Flags`, besides already-staying `FPClassTest`) and the macro's own
+/// using-declarations — never `Unrelated`, never `Other`, never `BitmaskEnumDetail::*`.
+#[test]
+fn adl_hold_macro_using() {
+    let x = "#define ENABLE_BITMASK_IN_NS() \\\n\
+               using $(::legacy::detail|~x.h:constexpr E operator|:legacy::detail)::operator|; \\\n\
+               using $(::legacy::detail|~x.h:constexpr E operator&:legacy::detail)::operator&; \\\n\
+               using $(::legacy::detail|~x.h:constexpr bool any:legacy::detail)::any\n\
+             namespace legacy {\n\
+             namespace detail {\n\
+             template <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n\
+             template <class E> constexpr E operator&(E a, E b) { return E(unsigned(a) & unsigned(b)); }\n\
+             template <class E> constexpr bool any(E e) { return unsigned(e) != 0; }\n\
+             }\n\
+             ENABLE_BITMASK_IN_NS();\n\
+             enum FPClassTest : unsigned { fcNan = 1, fcInf = 2 };\n\
+             enum class Flags : unsigned { A = 1, B = 2 };\n\
+             struct Unrelated { int u; };\n\
+             struct Other { int o; };\n\
+             }\n";
+    let m = "#include \"x.h\"\n\
+             int pick($(legacy::FPClassTest)) { return 0; }\nint pick(unsigned) { return 1; }\n\
+             int main() {\n\
+               auto t = $(legacy::fcNan|~x.h:fcNan =:legacy::fcNan) | $(legacy::fcInf|~x.h:fcInf =:legacy::fcInf);\n\
+               auto f = $(legacy::Flags)::A | $(legacy::Flags)::B;\n\
+               return pick(t) == 0 && any(t) && any(f) && $(legacy::Unrelated){}.u == 0 && $(legacy::Other){}.o == 0 ? 0 : 1;\n\
+             }\n";
+    let r = run_verified(
+        "adl_hold_macro_using",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "stay legacy::FPClassTest\n",
+    );
+    let s = r.summary();
+    assert!(stays_either(&r, "legacy::FPClassTest"), "{s}");
+    assert!(stays_either(&r, "legacy::Flags"), "Flags bringer must stay:\n{s}");
+    assert!(!stays_either(&r, "legacy::Unrelated"), "Unrelated over-stays:\n{s}");
+    assert!(!stays_either(&r, "legacy::Other"), "Other over-stays:\n{s}");
+    // Verify the Round 1 MacroBody pin set contains ONLY bringers + macro's using-decls.
+    let mb_pins: BTreeSet<Digest> = r.rounds[0]
+        .iter()
+        .filter(|s| s.file == "x.h" && s.kind == BlockRefusalKind::MacroBody)
+        .flat_map(|s| s.pins.iter().copied())
+        .collect();
+    assert!(!mb_pins.is_empty(), "expected MacroBody refusal in round 1:\n{s}");
+    assert!(mb_pins.contains(&key_either(&r, "legacy::Flags")), "Flags missing from pins:\n{s}");
+    assert!(!mb_pins.contains(&key_either(&r, "legacy::Unrelated")), "Unrelated in pins:\n{s}");
+    assert!(!mb_pins.contains(&key_either(&r, "legacy::Other")), "Other in pins:\n{s}");
+    let (lo, hi) = range_of(&r, "x.h", "ENABLE_BITMASK_IN_NS();");
+    let span_keys = &spans_of(&r, "x.h")[&(lo, hi)];
+    assert!(span_keys.contains(&key_either(&r, "legacy::FPClassTest")), "{s}");
+    assert!(span_keys.contains(&key_either(&r, "legacy::Flags")), "{s}");
+    assert!(!span_keys.contains(&key_either(&r, "legacy::Unrelated")), "{s}");
+    assert!(!span_keys.contains(&key_either(&r, "legacy::Other")), "{s}");
+}
+
+/// WP-227 §7 `llvm_stay_fpclasstest` (local LLVM `BitmaskEnum.h` + `FloatingPointMode.h`
+/// model with unrelated sibling types):
+/// - under no policy: 0 extra stayers from `adl_using_ties` (only S2 `fneg`/`inverse_fabs`),
+///   0 refusals, 1 round;
+/// - under `stay legacy::FPClassTest`: only `FPClassTest`, `Flags`, and the macro's 8
+///   using-declarations stay (besides S2), while `UnrelatedA`, `UnrelatedB`, `BitWidth`,
+///   and all `BitmaskEnumDetail::*` templates move cleanly.
+#[test]
+fn adl_hold_llvm_stay_fpclasstest() {
+    let detail =
+        |op: &str| format!("$(::legacy::BitmaskEnumDetail|~bm.h:{op}:legacy::BitmaskEnumDetail)");
+    let mut enable = String::new();
+    for (n, needle) in [
+        ("operator~", "constexpr E operator~"),
+        ("operator|", "constexpr E operator|"),
+        ("operator&", "constexpr E operator&"),
+        ("operator^", "constexpr E operator^"),
+        ("operator|=", "E &operator|="),
+        ("operator&=", "E &operator&="),
+        ("operator^=", "E &operator^="),
+    ] {
+        let _ = writeln!(enable, "  using {}::{n}; \\", detail(needle));
+    }
+    let bm = format!(
+        "#include <cstdint>\n#include <type_traits>\n\
+         #define LLVM_MARK_AS_BITMASK_ENUM(LargestValue) LLVM_BITMASK_LARGEST_ENUMERATOR = LargestValue\n\
+         #define LLVM_DECLARE_ENUM_AS_BITMASK(Enum, LargestValue) \\\n\
+           template <> struct is_bitmask_enum<Enum> : std::true_type {{}}; \\\n\
+           template <> struct largest_bitmask_enum_bit<Enum> {{ static constexpr std::underlying_type_t<Enum> value = LargestValue; }}\n\
+         #define LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE() \\\n\
+         {enable}\
+           using {any}::any\n\
+         namespace legacy {{\n\
+         template <typename E, typename Enable = void> struct is_bitmask_enum : std::false_type {{}};\n\
+         template <typename E> struct is_bitmask_enum<E, std::enable_if_t<sizeof(E::LLVM_BITMASK_LARGEST_ENUMERATOR) >= 0>> : std::true_type {{}};\n\
+         template <typename E, typename Enable = void> struct largest_bitmask_enum_bit;\n\
+         template <typename E> struct largest_bitmask_enum_bit<E, std::enable_if_t<sizeof(E::LLVM_BITMASK_LARGEST_ENUMERATOR) >= 0>> {{\n\
+           static constexpr std::underlying_type_t<E> value = static_cast<std::underlying_type_t<E>>(E::LLVM_BITMASK_LARGEST_ENUMERATOR);\n\
+         }};\n\
+         constexpr std::uint64_t NextPowerOf2(std::uint64_t A) {{\n\
+           A |= (A >> 1); A |= (A >> 2); A |= (A >> 4); A |= (A >> 8); A |= (A >> 16); A |= (A >> 32); return A + 1;\n\
+         }}\n\
+         namespace BitmaskEnumDetail {{\n\
+         template <typename E> constexpr std::underlying_type_t<E> Mask() {{ return NextPowerOf2($(largest_bitmask_enum_bit|legacy::largest_bitmask_enum_bit)<E>::value) - 1; }}\n\
+         template <typename E> constexpr std::underlying_type_t<E> Underlying(E Val) {{ return static_cast<std::underlying_type_t<E>>(Val); }}\n\
+         constexpr unsigned bitWidth(uint64_t Value) {{ return Value ? 1 + bitWidth(Value >> 1) : 0; }}\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>> constexpr bool any(E Val) {{ return Val != static_cast<E>(0); }}\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>> constexpr E operator~(E Val) {{ return static_cast<E>(~Underlying(Val) & Mask<E>()); }}\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>> constexpr E operator|(E LHS, E RHS) {{ return static_cast<E>(Underlying(LHS) | Underlying(RHS)); }}\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>> constexpr E operator&(E LHS, E RHS) {{ return static_cast<E>(Underlying(LHS) & Underlying(RHS)); }}\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>> constexpr E operator^(E LHS, E RHS) {{ return static_cast<E>(Underlying(LHS) ^ Underlying(RHS)); }}\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>> E &operator|=(E &LHS, E RHS) {{ LHS = LHS | RHS; return LHS; }}\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>> E &operator&=(E &LHS, E RHS) {{ LHS = LHS & RHS; return LHS; }}\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>> E &operator^=(E &LHS, E RHS) {{ LHS = LHS ^ RHS; return LHS; }}\n\
+         }}\n\
+         LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE();\n\
+         template <typename E, typename = std::enable_if_t<$(is_bitmask_enum|legacy::is_bitmask_enum)<E>::value>>\n\
+         constexpr unsigned BitWidth = BitmaskEnumDetail::bitWidth(uint64_t{{static_cast<std::underlying_type_t<E>>(E::LLVM_BITMASK_LARGEST_ENUMERATOR)}});\n\
+         }}\n",
+        any = detail("constexpr bool any"),
+    );
+    let fp = "#include \"bm.h\"\nnamespace legacy {\n\
+              enum FPClassTest : unsigned { fcNone = 0, fcSNan = 1, fcQNan = 2, fcPosInf = 4, fcNan = fcSNan | fcQNan };\n\
+              LLVM_DECLARE_ENUM_AS_BITMASK($(FPClassTest|legacy::FPClassTest), $(fcPosInf|~fp.h:fcPosInf =:legacy::fcPosInf));\n\
+              $(FPClassTest|legacy::FPClassTest) fneg($(FPClassTest|legacy::FPClassTest) Mask);\n\
+              enum class Flags : unsigned { A = 1, B = 2, LLVM_MARK_AS_BITMASK_ENUM(B) };\n\
+              struct UnrelatedA { int a; };\n\
+              struct UnrelatedB { int b; };\n\
+              }\n";
+    let m = "#include \"fp.h\"\n\
+             int pick($(legacy::FPClassTest)) { return 0; }\nint pick(unsigned) { return 1; }\n\
+             int main() {\n\
+               auto t = $(legacy::fcNan|~fp.h:fcNan =:legacy::fcNan) | $(legacy::fcPosInf|~fp.h:fcPosInf =:legacy::fcPosInf);\n\
+               t &= ~$(legacy::fcSNan|~fp.h:fcSNan =:legacy::fcSNan);\n\
+               static_assert($(legacy::BitWidth)<$(legacy::Flags)> == 2);\n\
+               auto f = $(legacy::Flags)::A | $(legacy::Flags)::B;\n\
+               return pick(t) == 0 && any(t) && any(f) && $(legacy::UnrelatedA){}.a == 0 && $(legacy::UnrelatedB){}.b == 0 ? 0 : 1;\n\
+             }\n";
+    let files = [("bm.h", bm.as_str()), ("fp.h", fp), ("m.cpp", m)];
+    // No policy: 0 extra stayers from `adl_using_ties`, 1 round, 0 refusals.
+    let r_none = run_verified("adl_hold_llvm_none", &files, &one("m.cpp"), &["m.cpp"], "");
+    assert_eq!(r_none.rounds.len(), 1, "expected 1 round under no policy:\n{}", r_none.summary());
+    assert!(!stays_either(&r_none, "legacy::FPClassTest"), "{}", r_none.summary());
+    assert!(!stays_either(&r_none, "legacy::Flags"), "{}", r_none.summary());
+    assert!(!stays_either(&r_none, "legacy::UnrelatedA"), "{}", r_none.summary());
+    assert!(!stays_either(&r_none, "legacy::UnrelatedB"), "{}", r_none.summary());
+
+    // `stay legacy::FPClassTest`: only bringers + macro using-decls stay; unrelated types
+    // and BitmaskEnumDetail helpers move cleanly.
+    let r_stay = run_verified(
+        "adl_hold_llvm_stay_fp",
+        &files,
+        &one("m.cpp"),
+        &["m.cpp"],
+        "stay legacy::FPClassTest\n",
+    );
+    let s = r_stay.summary();
+    assert!(stays_either(&r_stay, "legacy::FPClassTest"), "{s}");
+    assert!(stays_either(&r_stay, "legacy::Flags"), "{s}");
+    assert!(!stays_either(&r_stay, "legacy::UnrelatedA"), "UnrelatedA over-stays:\n{s}");
+    assert!(!stays_either(&r_stay, "legacy::UnrelatedB"), "UnrelatedB over-stays:\n{s}");
+    assert!(!stays_either(&r_stay, "legacy::BitWidth"), "BitWidth over-stays:\n{s}");
+    assert!(
+        !stays_either(&r_stay, "legacy::BitmaskEnumDetail::operator|"),
+        "BitmaskEnumDetail::operator| over-stays:\n{s}"
+    );
+}
+
+/// WP-227 variant (kills M3): multi-namespace ADL call `combine(legacy::F{}, legacy::other::X{})`
+/// where `using detail::combine;` is ONLY in `legacy` (not in `legacy::other`). The tie
+/// must bind ONLY `legacy::F` (bringer of `legacy`), NOT `legacy::other::X` (bringer of
+/// `legacy::other`).
+#[test]
+fn adl_hold_variant_ia_multi_ns_bringers_only() {
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class A, class B> int combine(A, B) { return 0; }\n}\n\
+             using $(detail|~x.h:int combine(A, B):legacy::detail)::combine;\n\
+             struct F { int f; };\n\
+             namespace other { struct X { int x; }; }\n\
+             }\n";
+    let m = "#include \"x.h\"\nint combine(...) { return 1; }\n\
+             int main() { return combine($(legacy::F){}, $(legacy::other::X){}); }\n";
+    for (pn, pol) in
+        [("none", ""), ("stay_F", "stay legacy::F\n"), ("stay_X", "stay legacy::other::X\n")]
+    {
+        let r = run_verified(
+            &format!("adl_hold_multi_ns_{pn}"),
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        using_tied(pn, &r, "using detail::combine;", "legacy::F");
+        using_not_tied_in(pn, &r, "x.h", "using detail::combine;", "legacy::other::X");
+        assert_eq!(stays_either(&r, "legacy::F"), pn == "stay_F", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(&r, "legacy::other::X"), pn == "stay_X", "{pn}:\n{}", r.summary());
+    }
+}
+
+/// WP-227 variant: I-a with `how == Both` (called from inside `namespace legacy`), class
+/// template specialization `legacy::Box<int>` as bringer, and `using` inside an inline
+/// namespace `legacy::inline v1`.
+#[test]
+fn adl_hold_variant_ia_both_template_bringer_and_inline_ns() {
+    let x = "namespace ext {\ntemplate <class T> int tag(T) { return 0; }\n}\n\
+             namespace legacy {\ninline namespace v1 { using ::ext::tag; }\n\
+             template <class T> struct Box { T v; };\n\
+             inline int in_legacy() { return tag($(Box|legacy::Box)<int>{0}); }\n\
+             struct K { int k; };\n\
+             }\n";
+    let m = "#include \"x.h\"\nint tag(...) { return 1; }\n\
+             int main() { return tag($(legacy::Box)<int>{0}) + $(legacy::in_legacy)() + $(legacy::K){}.k; }\n";
+    for (pn, pol) in
+        [("none", ""), ("stay_Box", "stay legacy::Box\n"), ("stay_K", "stay legacy::K\n")]
+    {
+        let r = run_verified(
+            &format!("adl_hold_both_tmpl_inl_{pn}"),
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        using_tied(pn, &r, "using ::ext::tag;", "legacy::Box");
+        using_not_tied_in(pn, &r, "x.h", "using ::ext::tag;", "legacy::K");
+        assert_eq!(stays_either(&r, "legacy::Box"), pn == "stay_Box", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{pn}:\n{}", r.summary());
+    }
+}
+
+/// WP-227 variant: R3 (`Unattributed` associated namespace brought only by a template
+/// template argument `legacy::TT` — not in `AdlSet::classes()` or `AdlSet::enums()`)
+/// MUST fail closed with `unit_unknown:` rather than dropping the tie silently.
+#[test]
+fn adl_hold_variant_ia_unattributed_fails_closed() {
+    let x = "namespace m { template <template <class> class X> struct W {}; }\n\
+             namespace detail { template <template <class> class X> int g(m::W<X>) { return 0; } }\n\
+             namespace legacy {\nusing detail::g;\ntemplate <class> struct TT {};\n}\n";
+    let m = "#include \"x.h\"\nint main() { return g(m::W<legacy::TT>{}); }\n";
+    let Err(err) =
+        Fixture::try_build("adl_hold_unattr", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"))
+    else {
+        panic!("R3 Unattributed ADL set must fail closed");
+    };
+    assert!(
+        err.starts_with("unit_unknown:")
+            && err.contains("no recorded associated class or enumeration brings"),
+        "unexpected error: {err}"
+    );
+}
+
+/// WP-227 variant (kills M2): I-b ordinary route with `RefRole::Operator` (external
+/// operand type `::ext::P` so ADL does NOT search `legacy`!) and `RefRole::UdSuffix`
+/// (`42_k`). Under `stay legacy::use_op` or `stay legacy::use_lit`, the corresponding
+/// `using` stays with its holder while unrelated `legacy::K` moves.
+#[test]
+fn adl_hold_variant_ib_operator_and_ud_suffix() {
+    let x = "namespace ext {\nstruct P { int v; };\nconstexpr int operator+(P a, P b) { return a.v + b.v; }\n\
+             constexpr int operator\"\"_k(unsigned long long v) { return int(v) - 42; }\n}\n\
+             namespace legacy {\n\
+             using ::ext::operator+;\n\
+             using ::ext::operator\"\"_k;\n\
+             inline int use_op() { return ::ext::P{0} + ::ext::P{0}; }\n\
+             inline int use_lit() { return 42_k; }\n\
+             struct K { int k; };\n\
+             }\n";
+    let m = "#include \"x.h\"\nint main() { return $(legacy::use_op)() + $(legacy::use_lit)() + $(legacy::K){}.k; }\n";
+    for (pn, pol) in [
+        ("none", ""),
+        ("stay_op", "stay legacy::use_op()\n"),
+        ("stay_lit", "stay legacy::use_lit()\n"),
+        ("stay_K", "stay legacy::K\n"),
+    ] {
+        let r = run_verified(
+            &format!("adl_hold_ib_op_ud_{pn}"),
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        using_tied(pn, &r, "using ::ext::operator+;", "legacy::use_op");
+        using_not_tied_in(pn, &r, "x.h", "using ::ext::operator+;", "legacy::use_lit");
+        using_not_tied_in(pn, &r, "x.h", "using ::ext::operator+;", "legacy::K");
+        using_tied(pn, &r, "using ::ext::operator\"\"_k;", "legacy::use_lit");
+        using_not_tied_in(pn, &r, "x.h", "using ::ext::operator\"\"_k;", "legacy::use_op");
+        using_not_tied_in(pn, &r, "x.h", "using ::ext::operator\"\"_k;", "legacy::K");
+        assert_eq!(stays_either(&r, "legacy::use_op"), pn == "stay_op", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(&r, "legacy::use_lit"), pn == "stay_lit", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{pn}:\n{}", r.summary());
+    }
+}
+
+/// WP-227 variant (kills I-b enclosure mutant): I-b with a holder in a nested
+/// sub-namespace `legacy::sub` (enclosed by `legacy` -> tied!), a holder in a sibling
+/// namespace `legacy::sib` (NOT enclosed by `legacy::other` -> NOT tied!), and a
+/// dependent template in `legacy` (both uninstantiated `FoundSet` and instantiated
+/// `SpecRef`) calling a `using`-imported function and operator.
+#[test]
+fn adl_hold_variant_ib_nested_vs_sibling_and_dep_found() {
+    let x = "namespace ext {\nstruct P { int v; };\nconstexpr int operator+(P a, P b) { return a.v + b.v; }\n\
+             constexpr int dep_fn(P a) { return a.v; }\n}\n\
+             namespace legacy {\n\
+             using ::ext::operator+;\n\
+             using ::ext::dep_fn;\n\
+             namespace sub { inline int sub_op() { return ::ext::P{0} + ::ext::P{0}; } }\n\
+             template <class T> inline int dep_inst(T a, T b) { return (a + b) + dep_fn(a); }\n\
+             template <class T> inline int dep_uninst(T a, T b) { return (a + b) + dep_fn(a); }\n\
+             namespace other { using ::ext::operator+; /* other_op */ }\n\
+             namespace sib { inline int sib_op() { return ::ext::P{0} + ::ext::P{0}; } }\n\
+             struct K { int k; };\n\
+             }\n";
+    let m = "#include \"x.h\"\nint main() { return $(legacy::sub::sub_op)() + $(legacy::dep_inst)(::ext::P{0}, ::ext::P{0}) \
+             + $(legacy::sib::sib_op)() + $(legacy::K){}.k; }\n";
+    for (pn, pol) in [
+        ("none", ""),
+        ("stay_sub", "stay legacy::sub::sub_op()\n"),
+        ("stay_dep", "stay legacy::dep_inst\n"),
+        ("stay_K", "stay legacy::K\n"),
+    ] {
+        let r = run_verified(
+            &format!("adl_hold_ib_nest_dep_{pn}"),
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        // `legacy`'s `using ::ext::operator+;` ties to `sub_op`, `dep_inst`, `dep_uninst`, `sib_op` (all under `legacy`), NOT `K`.
+        using_tied(pn, &r, "using ::ext::operator+;", "legacy::sub::sub_op");
+        using_tied(pn, &r, "using ::ext::operator+;", "legacy::dep_inst");
+        using_tied(pn, &r, "using ::ext::operator+;", "legacy::dep_uninst");
+        using_tied(pn, &r, "using ::ext::dep_fn;", "legacy::dep_inst");
+        using_tied(pn, &r, "using ::ext::dep_fn;", "legacy::dep_uninst");
+        using_not_tied_in(pn, &r, "x.h", "using ::ext::operator+;", "legacy::K");
+        // `legacy::other`'s `using ::ext::operator+;` does NOT enclose `legacy::sib::sib_op`!
+        using_not_tied_in(
+            pn,
+            &r,
+            "x.h",
+            "using ::ext::operator+; /* other_op */",
+            "legacy::sib::sib_op",
+        );
+        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{pn}:\n{}", r.summary());
+    }
+}
+
+/// WP-227 variant (kills I-c mutant): using-declarations naming `begin`, `end`, and `get`
+/// keep WP-221's coarse tie until Kiln WP-3886 records `Implicit` rows, so range-`for`
+/// and structured bindings stay valid under `stay legacy::Range` / `stay legacy::Pair`.
+#[test]
+fn adl_hold_variant_ic_begin_end_get() {
+    let x = "#include <cstddef>\n#include <utility>\n\
+             namespace legacy {\n\
+             namespace detail {\n\
+               template <class R> int *begin(R &r) { return r.data; }\n\
+               template <class R> int *end(R &r) { return r.data + 2; }\n\
+               template <std::size_t I, class P> int get(const P &p) { return I == 0 ? p.a : p.b; }\n\
+             }\n\
+             using $(detail|~x.h:int *begin:legacy::detail)::begin;\n\
+             using $(detail|~x.h:int *end:legacy::detail)::end;\n\
+             using $(detail|~x.h:int get:legacy::detail)::get;\n\
+             struct Range { int data[2]; };\n\
+             struct Pair { int a; int b; };\n\
+             }\n\
+             namespace std {\n\
+               template <> struct tuple_size<$(legacy::Pair)> : integral_constant<size_t, 2> {};\n\
+               template <size_t I> struct tuple_element<I, $(legacy::Pair)> { using type = int; };\n\
+             }\n";
+    let m = "#include \"x.h\"\nint main() {\n\
+               $(legacy::Range) r{{1, -1}};\n\
+               int sum = 0;\n\
+               for (int v : r) sum += v;\n\
+               $(legacy::Pair) p{2, -2};\n\
+               auto [a, b] = p;\n\
+               return sum + a + b;\n\
+             }\n";
+    for (pn, pol) in
+        [("none", ""), ("stay_Range", "stay legacy::Range\n"), ("stay_Pair", "stay legacy::Pair\n")]
+    {
+        let r = run_verified(
+            &format!("adl_hold_ic_{pn}"),
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        using_tied(pn, &r, "using detail::begin;", "legacy::Range");
+        using_tied(pn, &r, "using detail::end;", "legacy::Range");
+        using_tied(pn, &r, "using detail::get;", "legacy::Pair");
+    }
+}
+
+/// WP-227 variant: an unused using-declaration (`using detail::operator|;` with no calls)
+/// creates ZERO ties — unrelated classes and enums in `legacy` stay untied.
+#[test]
+fn adl_hold_variant_unused_using_zero_ties() {
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+             using $(detail|~x.h:constexpr E operator|:legacy::detail)::operator|;\n\
+             enum F : unsigned { fx = 1, fy = 2 };\nstruct K { int v; };\n}\n";
+    let m = "#include \"x.h\"\nint main() { return int($(legacy::fx|~x.h:fx =:legacy::fx)) - 1 + $(legacy::K){}.v; }\n";
+    let r = run_verified(
+        "adl_hold_unused",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "stay legacy::F\n",
+    );
+    using_not_tied_in("stay_F", &r, "x.h", "using detail::operator|;", "legacy::F");
+    using_not_tied_in("stay_F", &r, "x.h", "using detail::operator|;", "legacy::K");
+    assert_eq!(r.out.stay_set.entries.len(), 1, "only F should stay:\n{}", r.summary());
+}
+
+/// WP-227 variant: a using-declaration in a READ-ONLY header (`dep/ro_using.h`) bringing
+/// `::ext::operator|` into `legacy` must keep an owned bringer `legacy::F` in `legacy`
+/// (via `PrimaryLink` / S7) even under no policy, while unrelated `legacy::K` still moves.
+#[test]
+fn adl_hold_variant_readonly_using_stays_bringer() {
+    let ro = "#pragma once\nnamespace ext {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+              namespace legacy {\nusing ::ext::operator|;\n}\n";
+    let x = "#include \"dep/ro_using.h\"\nnamespace legacy {\nenum F : unsigned { fx = 1, fy = 2 };\nstruct K { int k; };\n}\n";
+    let m = "#include \"x.h\"\nint pick($(legacy::F)) { return 0; }\nint pick(unsigned) { return 1; }\n\
+             int main() { return pick($(legacy::fx|~x.h:fx =:legacy::fx) | $(legacy::fy|~x.h:fy =:legacy::fy)) + $(legacy::K){}.k; }\n";
+    let r = run_verified(
+        "adl_hold_ro_using",
+        &[("dep/ro_using.h", ro), ("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert!(stays_either(&r, "legacy::F"), "F must stay with read-only using:\n{}", r.summary());
+    assert!(!stays_either(&r, "legacy::K"), "K over-stays:\n{}", r.summary());
 }

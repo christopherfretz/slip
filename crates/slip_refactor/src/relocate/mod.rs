@@ -167,7 +167,7 @@ pub fn extract_facts_from_digest(
     block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    keyless::adl_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
+    keyless::adl_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::macro_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let rd = slip_kiln::readings::Readings::of(unit);
     let (mem_rows, role_rows) =
