@@ -229,10 +229,7 @@ fn wait_published_with(
             break;
         }
         on_park();
-        p = changed
-            .wait_timeout(p, left)
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .0;
+        p = changed.wait_timeout(p, left).unwrap_or_else(std::sync::PoisonError::into_inner).0;
     }
 }
 
@@ -275,10 +272,7 @@ mod tests {
     /// Runs `wait_published_with` with a publisher synchronized on the waiter
     /// actually entering its condvar wait (no wall-clock assertions or sleeps).
     /// Returns `(parked, published_when_wait_returned)`.
-    fn wait_until_parked_then_publish(
-        writing: bool,
-        wait: std::time::Duration,
-    ) -> (bool, bool) {
+    fn wait_until_parked_then_publish(writing: bool, wait: std::time::Duration) -> (bool, bool) {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Condvar, Mutex, mpsc};
 

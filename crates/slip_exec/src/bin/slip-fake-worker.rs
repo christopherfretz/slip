@@ -180,6 +180,23 @@ impl Task for Fake {
     }
 }
 
+fn wait_for_gate(gate: &std::path::Path) -> Result<(), String> {
+    let initial_ppid = current_ppid();
+    let deadline = std::time::Instant::now() + Duration::from_mins(2);
+    while !gate.exists() {
+        if std::time::Instant::now() >= deadline {
+            return Err(format!("wait gate timed out after 120s: {}", gate.display()));
+        }
+        if let (Some(init), Some(now)) = (initial_ppid, current_ppid())
+            && now != init
+        {
+            return Err(format!("wait gate abandoned: parent exited (ppid {init} -> {now})"));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+
 fn behave(job: &Job) -> Result<Shard, String> {
     let argv = &job.observer.command.argv;
     let arg = |i: usize| argv.get(i).map(|a| String::from_utf8_lossy(a).into_owned());
@@ -231,22 +248,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
             Ok(ok_shard(job))
         }
         "wait" => {
-            let gate = std::path::Path::new(value);
-            let initial_ppid = current_ppid();
-            let deadline = std::time::Instant::now() + Duration::from_mins(2);
-            while !gate.exists() {
-                if std::time::Instant::now() >= deadline {
-                    return Err(format!("wait gate timed out after 120s: {}", gate.display()));
-                }
-                if let (Some(init), Some(now)) = (initial_ppid, current_ppid())
-                    && now != init
-                {
-                    return Err(format!(
-                        "wait gate abandoned: parent exited (ppid {init} -> {now})"
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            wait_for_gate(std::path::Path::new(value))?;
             Ok(ok_shard(job))
         }
         "garbage" => {
