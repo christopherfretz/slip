@@ -8181,18 +8181,19 @@ fn stay_of_a_using_declaration_keeps_its_shadow() {
 #[test]
 fn stay_set_holds_a_kept_using_enum_and_its_shadows() {
     let dep = "#pragma once\nnamespace dep_ns { enum class E { ea = 1, eb = 2 }; }\n";
-    let x = "#pragma once\n#include \"d.h\"\nnamespace legacy {\n\
+    let header = "#pragma once\n#include \"d.h\"\nnamespace legacy {\n\
              #define DECLS struct K { int v; }; using enum ::dep_ns::E;\nDECLS\n\
              inline int h() { return 1; }\n}\n";
-    let m = "#include \"x.h\"\nint main() { return $(legacy::K){}.v + $(legacy::h)() - 1; }\n";
+    let main_cpp =
+        "#include \"x.h\"\nint main() { return $(legacy::K){}.v + $(legacy::h)() - 1; }\n";
     let r = run(
         "e220_using_enum_macro",
-        &[("d.h", dep), ("x.h", x), ("m.cpp", m)],
+        &[("d.h", dep), ("x.h", header), ("m.cpp", main_cpp)],
         &one("m.cpp"),
         "stay legacy::K\n",
     );
     let names = r.fx.names();
-    let (k, h) = (r.fx.key("legacy::K"), r.fx.key("legacy::h()"));
+    let (key_k, key_h) = (r.fx.key("legacy::K"), r.fx.key("legacy::h()"));
     let (lo, _) = range_of(&r, "x.h", "DECLS\ninline");
     let at: BTreeSet<Digest> = spans_of(&r, "x.h")
         .into_iter()
@@ -8200,18 +8201,18 @@ fn stay_set_holds_a_kept_using_enum_and_its_shadows() {
         .flat_map(|(_, keys)| keys)
         .collect();
     // `K` and the two enumerators' using-shadows (no ownership entity of their own).
-    let shadows: Vec<&Digest> = at.iter().filter(|&&x| x != k).collect();
-    assert!(at.contains(&k), "{at:?} {names:?}");
+    let shadows: Vec<&Digest> = at.iter().filter(|&&s| s != key_k).collect();
+    assert!(at.contains(&key_k), "{at:?} {names:?}");
     assert_eq!(shadows.len(), 2, "the using-shadows' rows: {at:?} {names:?}");
     let kept = &r.out.stay_set.kept;
-    for x in &at {
+    for key in &at {
         assert!(
-            kept.contains(x),
-            "{x:?} (at the macro's span) is not kept: {kept:?}\n{}",
+            kept.contains(key),
+            "{key:?} (at the macro's span) is not kept: {kept:?}\n{}",
             r.summary()
         );
     }
-    assert!(!kept.contains(&h), "`h` moves: {kept:?}");
+    assert!(!kept.contains(&key_h), "`h` moves: {kept:?}");
 }
 
 /// WP-221 fix round 1, F1 variants. Each fails (does not compile, or exits 1) without
@@ -8379,13 +8380,14 @@ fn stay_set_using_enum_variants() {
     let dep = "#pragma once\nnamespace dep_ns { enum class E { ea = 1, eb = 2 }; \
                enum F { fa = 1, fb = 2 }; inline int g() { return 0; } }\n";
     let body = "inline int h() { return 1; }\n}\n";
-    let k = "struct K { int v; };";
-    let m = "#include \"x.h\"\nint main() { return $(legacy::K){}.v + $(legacy::h)() - 1; }\n";
+    let decl_k = "struct K { int v; };";
+    let main_cpp =
+        "#include \"x.h\"\nint main() { return $(legacy::K){}.v + $(legacy::h)() - 1; }\n";
     let cases: [(&str, String, usize, bool); 6] = [
         (
             "e220_ue_macro_unscoped",
             format!(
-                "namespace legacy {{\n#define DECLS {k} using enum ::dep_ns::F;\nDECLS\n{body}"
+                "namespace legacy {{\n#define DECLS {decl_k} using enum ::dep_ns::F;\nDECLS\n{body}"
             ),
             2,
             true,
@@ -8394,7 +8396,7 @@ fn stay_set_using_enum_variants() {
             "e220_ue_macro_other_ns",
             format!(
                 "namespace other {{ enum class G {{ g1 = 1 }}; }}\nnamespace legacy {{\n\
-                 #define DECLS {k} using enum ::other::G;\nDECLS\n{body}"
+                 #define DECLS {decl_k} using enum ::other::G;\nDECLS\n{body}"
             ),
             1,
             true,
@@ -8402,7 +8404,7 @@ fn stay_set_using_enum_variants() {
         (
             "e220_ue_foreign",
             format!(
-                "namespace legacy {{\n#include \"begin.h\"\n{k}\nusing enum ::dep_ns::E;\n\
+                "namespace legacy {{\n#include \"begin.h\"\n{decl_k}\nusing enum ::dep_ns::E;\n\
                  #include \"end.h\"\n{body}"
             ),
             2,
@@ -8411,7 +8413,7 @@ fn stay_set_using_enum_variants() {
         (
             "e220_ue_foreign_using_declaration",
             format!(
-                "namespace legacy {{\n#include \"begin.h\"\n{k}\nusing ::dep_ns::g;\n\
+                "namespace legacy {{\n#include \"begin.h\"\n{decl_k}\nusing ::dep_ns::g;\n\
                  #include \"end.h\"\n{body}"
             ),
             2,
@@ -8419,7 +8421,7 @@ fn stay_set_using_enum_variants() {
         ),
         (
             "e220_ue_plain",
-            format!("namespace legacy {{\n{k}\nusing enum ::dep_ns::E;\n{body}"),
+            format!("namespace legacy {{\n{decl_k}\nusing enum ::dep_ns::E;\n{body}"),
             0,
             true,
         ),
@@ -8433,30 +8435,33 @@ fn stay_set_using_enum_variants() {
             true,
         ),
     ];
-    for (tag, x, others, h_moves) in &cases {
-        let x = format!("#pragma once\n#include \"d.h\"\n{x}");
+    for (tag, text, others, h_moves) in &cases {
+        let header = format!("#pragma once\n#include \"d.h\"\n{text}");
         let files = [
             ("d.h", dep),
             ("begin.h", "extern \"C++\" {\n"),
             ("end.h", "}\n"),
-            ("x.h", x.as_str()),
-            ("m.cpp", m),
+            ("x.h", header.as_str()),
+            ("m.cpp", main_cpp),
         ];
         let r = run(tag, &files, &one("m.cpp"), "stay legacy::K\n");
         let names = r.fx.names();
-        let (kk, h) = (r.fx.key("legacy::K"), r.fx.key("legacy::h()"));
-        let at: BTreeSet<Digest> =
-            spans_of(&r, "x.h").into_values().filter(|keys| keys.contains(&kk)).flatten().collect();
-        assert!(at.contains(&kk), "{tag}: no row of K: {names:?}");
+        let (key_k, key_h) = (r.fx.key("legacy::K"), r.fx.key("legacy::h()"));
+        let at: BTreeSet<Digest> = spans_of(&r, "x.h")
+            .into_values()
+            .filter(|keys| keys.contains(&key_k))
+            .flatten()
+            .collect();
+        assert!(at.contains(&key_k), "{tag}: no row of K: {names:?}");
         assert_eq!(at.len() - 1, *others, "{tag}: the keys with K: {at:?} {names:?}");
         let kept = &r.out.stay_set.kept;
-        for x in &at {
+        for key in &at {
             assert!(
-                kept.contains(x),
-                "{tag}: {x:?} (with K) is not kept: {kept:?}\n{}",
+                kept.contains(key),
+                "{tag}: {key:?} (with K) is not kept: {kept:?}\n{}",
                 r.summary()
             );
         }
-        assert_eq!(!kept.contains(&h), *h_moves, "{tag}: `h` moves: {kept:?}");
+        assert_eq!(!kept.contains(&key_h), *h_moves, "{tag}: `h` moves: {kept:?}");
     }
 }

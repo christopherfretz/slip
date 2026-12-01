@@ -515,13 +515,13 @@ pub(super) fn collect(
                             }
                         };
                         // WP-220 fix round 4: its using-shadows, as below.
-                        if let Some(using) = writes_shadows(mk, unit_ent == m, using_key) {
+                        if writes_shadows(mk, unit_ent == m, using_key) {
                             let (mut sk, mut sless) = (Vec::new(), Vec::new());
                             shadow_units(
                                 (ast, sm, keys, file_cache),
                                 ties,
                                 &cand.file_path,
-                                (m, using),
+                                (m, using_key),
                                 &mut sk,
                                 &mut sless,
                             );
@@ -578,13 +578,13 @@ pub(super) fn collect(
                 // reaches `kept`. A shadow with a cause (no key the fold could keep) is
                 // unkeyed there: the block is pinned. Closing commit (review 220e N1): a
                 // `using enum`'s too, which has no key of its own (content-keyed).
-                if let Some(using) = writes_shadows(mk, unit_ent == m, using_key) {
+                if writes_shadows(mk, unit_ent == m, using_key) {
                     let (mut sk, mut sless) = (Vec::new(), Vec::new());
                     shadow_units(
                         (ast, sm, keys, file_cache),
                         ties,
                         &cand.file_path,
-                        (m, using),
+                        (m, using_key),
                         &mut sk,
                         &mut sless,
                     );
@@ -676,13 +676,13 @@ pub(super) fn collect(
                         };
                         // Closing commit (contract E1): its using-shadows at the same home
                         // span, as on the direct, W1 and subtree paths.
-                        if let Some(using) = writes_shadows(kind, unit_ent == raw_d, using_key) {
+                        if writes_shadows(kind, unit_ent == raw_d, using_key) {
                             let (mut sk, mut sless) = (Vec::new(), Vec::new());
                             shadow_units(
                                 (ast, sm, keys, file_cache),
                                 ties,
                                 &candidates[ci].file_path,
-                                (raw_d, using),
+                                (raw_d, using_key),
                                 &mut sk,
                                 &mut sless,
                             );
@@ -2218,12 +2218,12 @@ fn collect_subtree_units(
                     };
                     // WP-220 fix round 4: a using-declaration's shadows too (and, from
                     // the closing commit, a `using enum`'s).
-                    if let Some(using) = writes_shadows(kind, unit_ent == m, using_key) {
+                    if writes_shadows(kind, unit_ent == m, using_key) {
                         shadow_units(
                             (ast, sm, keys, file_cache),
                             ties,
                             path,
-                            (m, using),
+                            (m, using_key),
                             out,
                             keyless,
                         );
@@ -2234,15 +2234,15 @@ fn collect_subtree_units(
     }
 }
 
-/// Whether declaration `m` of kind `kind` writes using-shadows [`shadow_units`] records,
-/// and the key they are tied to: a using-declaration's own key (`Some(Some(key))`; one
-/// with no key writes none, as before), or none for a `using enum`, which is
-/// content-keyed (review 220e N1). `own` is whether `m` is its own namespace-scope unit.
-fn writes_shadows(kind: DeclKind, own: bool, key: Option<Digest>) -> Option<Option<Digest>> {
+/// Whether declaration `m` of kind `kind` writes using-shadows ([`shadow_units`]): a
+/// using-declaration with a key (`key`, its own; one with no key writes none, as before),
+/// or a `using enum`, which is content-keyed and has none (review 220e N1). `own` is
+/// whether `m` is its own namespace-scope unit.
+fn writes_shadows(kind: DeclKind, own: bool, key: Option<Digest>) -> bool {
     match kind {
-        DeclKind::Using if own => key.map(Some),
-        DeclKind::UsingEnum if own => Some(None),
-        _ => None,
+        DeclKind::Using => own && key.is_some(),
+        DeclKind::UsingEnum => own,
+        _ => false,
     }
 }
 

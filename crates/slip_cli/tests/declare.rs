@@ -1050,13 +1050,13 @@ fn stayer_uncovered_through_main_exits_2() {
     let id = |name: &str| {
         recs.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}: {recs:?}")).id
     };
-    let (c, g, h) = (id("n::C"), id("n::C::g()"), id("n::h()"));
+    let (cls, member, free) = (id("n::C"), id("n::C::g()"), id("n::h()"));
     let text = "relocate n => :: fresh\nstayer n::C::g()\nstayer n::h()\n";
     let lines = read(text).unwrap();
     let r = resolve(&lines, &recs, &[]).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(r.stayers, [g, h]);
+    assert_eq!(r.stayers, [member, free]);
     let (d, _) = finish_bound(&lines, r.clone(), &[]).unwrap();
-    let mut want = vec![c, h];
+    let mut want = vec![cls, free];
     want.sort_unstable();
     assert_eq!(d.kept(), want.as_slice(), "the covers: `C` for its member, `h` itself");
     // `main`'s container: every cover kept, nothing said, the write goes on.
@@ -1064,7 +1064,7 @@ fn stayer_uncovered_through_main_exits_2() {
     assert_eq!(check_covered(&r.stayers, d.kept(), &recs, &mut err), None);
     assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
     // The hostile container: `C` (the cover of `g`) taken out of `kept`.
-    for (gone, stayer) in [(c, g), (h, h)] {
+    for (gone, stayer) in [(cls, member), (free, free)] {
         let hostile: Vec<Digest> = d.kept().iter().copied().filter(|&k| k != gone).collect();
         let mut err = Vec::new();
         assert_eq!(check_covered(&r.stayers, &hostile, &recs, &mut err), Some(2));
