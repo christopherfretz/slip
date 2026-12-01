@@ -3915,9 +3915,14 @@ every `place` in `places` (the edit sites and every copy source inside a site):
   (an entity's side: entity; a definition side: definition); `Owner` when
   a flat side's owner is not its tree's; `Image` when a flat side is of
   another image than its tree (the post-image's flat side on the pre side,
-  or the reverse); `Definition` when a definition side is given on one
-  side only, holds a definition side of its own, or its flat side is not
-  its entity's `FlatSide::definition`.
+  or the reverse); `SameImage` when the pre and post sides are of the
+  same image (WP-185 closing commit, SF-G1: an edit changes bytes of its
+  own translation unit, so an honest pre and post image always differ);
+  `Definition` when a definition side is given on one side only, holds a
+  definition side of its own, or its flat side is not its entity's
+  `FlatSide::definition`. The checks run in that order (`Keys`, then
+  each side's `Kind`, `Owner` and `Image`, then `SameImage`, then
+  `Definition`).
 - **The definition (N-F5).** With definition sides (a site in the
   definition tree), the definition is decided as the entity is, holed and
   derived. Without them its unit is compared **flat**: present on both
@@ -3925,13 +3930,22 @@ every `place` in `places` (the edit sites and every copy source inside a site):
   `DerivedDiffers`. So an entity's verdict never leaves its definition
   out.
 - **The spine path.** A stored spine stands for the pre-image's tree. The
-  pre side's `FlatSide` comes from a flat walk of the pre-image (verify
-  re-parses the pre-image for each observer it checks); map stores no
-  `FlatSide`, so a caller that holds only a spine cannot call the verdict.
-  The spine holds its owner and kind (bound by `a_root`, §15.3) but no
-  image, since it is content-addressed across translation units: the
-  caller passes the pre-image's `image_id` with `t_root` and `a_root`
-  (`Image::Spine`), and a flat side of another image is refused.
+  pre side's `FlatSide` must come from a flat walk of the pre-image
+  (verify re-parses the pre-image for each observer it checks); map
+  stores no `FlatSide`. The spine holds its owner and kind (bound by
+  `a_root`, §15.3) but no image, since it is content-addressed across
+  translation units: the caller states the pre-image's `image_id` with
+  `t_root` and `a_root` (`Image::Spine`), and nothing binds that
+  statement. So a caller that holds only a spine and the post-image
+  **can** call the verdict, with the post-image's `FlatSide` and the
+  post-image's `image_id` stated on the spine (WP-185 re-check g,
+  SF-G1). That call is refused by `SameImage`: both sides are of the
+  post-image. A flat side of another image than the one stated is
+  refused by `Image`. What the image check cannot see is a pre side
+  taken from another translation unit's walk: that pairing is the
+  caller's to get right, and the first caller brings a design revisit of
+  how callers pair the verdict's inputs (WP-185, "Closing commit and
+  park").
 - **Indeterminate trees refused:** if `tree.cause.is_some()`, `locate_in_tree`,
   `holed`, `holed_at_places`, `spine`, and `copy_source_from_tree` all return
   `Err(TreeError::Indeterminate(cause))`. The root node also carries

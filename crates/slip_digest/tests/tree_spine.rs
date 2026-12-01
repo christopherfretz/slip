@@ -3990,11 +3990,15 @@ fn fr4_wa_d1_k9_tu_refuses_every_tree_and_a_former_k1_tu_does_not() {
             assert!(assert_all_trees_refused(&src, false, "k9-tu") >= 2, "{src}");
         }
         // Former K1 TUs: a definition tree (the variable template's
-        // definition), and the owned-list test's shape.
+        // definition), and the owned-list test's shape. The typeof is named
+        // through an alias: clang 19 does not take `__typeof_unqual__(…)`
+        // as a template argument's type-id ("expected expression"; re-check
+        // g, N-G1; Kiln WP-3934 is open on it), so the test pins only C++
+        // clang 19 accepts.
         let mut defs = 0;
         for k1 in [
             "template <class X> constexpr int v = 0;\nconstexpr int k = v<_Atomic int>;\n\
-             auto g() -> decltype(v<__typeof_unqual__(_Atomic int)>);\n",
+             using U = __typeof_unqual__(_Atomic int);\nauto g() -> decltype(v<U>);\n",
             "#define W _BitInt(8 + __is_same(__typeof_unqual__(_Atomic int), int))\n\
              namespace shared { W v; void f(W) {} }\n",
         ] {
@@ -4015,6 +4019,74 @@ fn fr4_wa_d1_k9_tu_refuses_every_tree_and_a_former_k1_tu_does_not() {
             defs += trees.iter().filter(|(_, _, d)| d.is_some()).count();
         }
         assert!(defs > 0, "expected a definition tree in a former K1 TU");
+    });
+}
+
+/// MF-G1 (re-check g of fix round 6): a TU that holds a class template
+/// argument deduction through a conditionally explicit constructor
+/// (`K6_TU`) refuses every tree, entity and definition, by the TU's cause,
+/// with no std header. The instantiated constructors have definition trees,
+/// and only the TU's cause makes those indeterminate (their keys and
+/// bodies are clean): mutant DEFTU, which drops the TU cause from the
+/// definition tree, fails here and not only in the corpus.
+#[test]
+fn mf_g1_k6_tu_refuses_every_definition_tree() {
+    on_walk_stack(|| {
+        let src = "template<class T> struct P { P(T, int) {} explicit(sizeof(T) > 8) P(T) {} };\n\
+                   P z = {1, 2};\nint h() { int x = 1; return x; }\n";
+        assert!(assert_all_trees_refused(src, false, "k6-tu") >= 3, "{src}");
+        let trees = all_trees(src, false);
+        // Only the instantiated members of `P<int>` have definition trees
+        // here (`h` is a plain function).
+        assert!(
+            trees.iter().any(|(_, _, d)| d.is_some()),
+            "an instantiated constructor of `P` has a definition tree:\n{src}"
+        );
+        // Without the deduction the same entities are determinate.
+        let plain = "template<class T> struct P { P(T, int) {} explicit(sizeof(T) > 8) P(T) {} };\n\
+                     P<int> z = {1, 2};\nint h() { int x = 1; return x; }\n";
+        let mut defs = 0;
+        for (name, t, d) in all_trees(plain, false) {
+            // The pattern's constructors refuse by their own cause.
+            let c = t.cause.map(|c| c.to_string()).unwrap_or_default();
+            assert!(c.is_empty() || c.ends_with("pattern-mem-initializers"), "`{name}`: {c}");
+            if let Some(d) = d {
+                defs += 1;
+                assert!(d.cause.is_none(), "definition of `{name}`: {:?}", d.cause);
+            }
+        }
+        assert!(defs > 0, "expected a definition tree in:\n{plain}");
+    });
+}
+
+/// MF-G2 (re-check g's `zz_g5`): a dependent range-for's definition-context
+/// operator candidates (`OperLookups::by_stmt`, Kiln WP-3706) are in the
+/// tree as in the flat walk. Adding `operator!=(n::It, int)` before the
+/// function template changes `f`'s tree, and both trees stay determinate;
+/// an unrelated declaration in its place does not. Mutant MBYSTMT, which
+/// drops the tree's `by_stmt` write, fails here and not only in the
+/// corpus attribution test.
+#[test]
+fn mf_g2_range_for_definition_context_operators_are_in_the_tree() {
+    on_walk_stack(|| {
+        let head = "namespace n { struct It { int* p; }; struct R { It begin(); It end(); }; \
+                    int operator*(It); void operator++(It&); }\n\
+                    bool operator!=(n::It, n::It);\n";
+        let f =
+            "template<class T> int f(T t) { int s = 0; for (auto x : t) { s += x; } return s; }\n";
+        let a = format!("{head}{f}");
+        let b = format!("{head}bool operator!=(n::It, int);\n{f}");
+        let c = format!("{head}void unrelated(n::It, int);\n{f}");
+        let (ta, tb, tc) = (
+            nth_tree(&a, "f", 0).unwrap(),
+            nth_tree(&b, "f", 0).unwrap(),
+            nth_tree(&c, "f", 0).unwrap(),
+        );
+        for t in [&ta, &tb, &tc] {
+            assert!(t.cause.is_none(), "{:?}", t.cause);
+        }
+        assert_ne!(ta.t_root, tb.t_root, "a definition-context `operator!=` candidate added");
+        assert_eq!(ta.t_root, tc.t_root, "an unrelated declaration added");
     });
 }
 
@@ -5074,10 +5146,16 @@ fn fr4_n_d4_spine_of_another_version_refused_by_name() {
 type FlatTrees = Vec<(String, EntityTree, Option<EntityTree>, FlatSide, Option<FlatSide>)>;
 
 fn flat_trees(src: &str) -> FlatTrees {
-    let files = [("main.cpp", src)];
-    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
-    parse_with_tables(&snippet, &Extra::default(), |p| {
-        assert_eq!(p.errors, 0, "parse errors:\n{}\nsource:\n{src}", p.diagnostics);
+    flat_trees_of(&[("main.cpp", src)], "main.cpp", &[])
+}
+
+/// [`flat_trees`] of the translation unit whose main file is `main` among
+/// `files`, with the command-line macros `defines` (`Extra::defines`).
+fn flat_trees_of(files: &[(&str, &str)], main: &str, defines: &[&str]) -> FlatTrees {
+    let snippet = Snippet { files, main, include: &[""], std: "c++20" };
+    let extra = Extra { defines, ..Extra::default() };
+    parse_with_tables(&snippet, &extra, |p| {
+        assert_eq!(p.errors, 0, "parse errors:\n{}\nfiles:\n{files:?}", p.diagnostics);
         let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
         let input =
             Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
@@ -5087,6 +5165,7 @@ fn flat_trees(src: &str) -> FlatTrees {
             read_only: slip_digest::ReadOnly::NO_FILE,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::All,
             names: false,
             rule_use: false,
@@ -5260,9 +5339,18 @@ fn fr5_we_e2_flat_derived_units_decide_with_the_tree() {
             if review_e6.contains(&case) {
                 assert!(tree_equal, "{case}: review e's shape is equal in the tree");
             }
-            // Each side against itself is aligned (the control).
-            assert_eq!(tree_verdict((&ta, &sa, &pa), (&ta, &sa, &pa)), Verdict::Aligned, "{case}");
-            assert_eq!(tree_verdict((&tb, &sb, &pb), (&tb, &sb, &pb)), Verdict::Aligned, "{case}");
+            // Each side against its own entity in another image that edits
+            // nothing in it is aligned (the control); against itself, one
+            // image on both sides, it is refused (SF-G1).
+            for (src, t, f, p) in [(&a_src, &ta, &sa, &pa), (&b_src, &tb, &sb, &pb)] {
+                let (_, t2, _, f2, _) = pick(&flat_trees(&other_image(src)));
+                assert_eq!(tree_verdict((t, f, p), (&t2, &f2, p)), Verdict::Aligned, "{case}");
+                assert_eq!(
+                    tree_verdict((t, f, p), (t, f, p)),
+                    Verdict::Refused(Refusal::Mispaired(Mispair::SameImage)),
+                    "{case}"
+                );
+            }
             // A site in the definition: its tree and flat side decide too.
             if in_def {
                 let (da, db) = (da.unwrap(), db.unwrap());
@@ -5321,10 +5409,14 @@ fn fr5_we_e2_verdict_refuses_an_indeterminate_flat_side_and_reads_spines() {
             flat: sb.definition().unwrap(),
             definition: None,
         };
+        // The control: A's entity in another image that edits nothing in it
+        // (one image on both sides is refused, SF-G1).
+        let (_, ta2, da2, sa2, _) = inst(&flat_trees(&other_image(&a_src))).unwrap();
+        let da2 = da2.unwrap();
         let same_d = Side {
-            image: Image::Tree(&da),
+            image: Image::Tree(&da2),
             places: &pa,
-            flat: sa.definition().unwrap(),
+            flat: sa2.definition().unwrap(),
             definition: None,
         };
         let pre =
@@ -5332,7 +5424,7 @@ fn fr5_we_e2_verdict_refuses_an_indeterminate_flat_side_and_reads_spines() {
         let post =
             Side { image: Image::Tree(&tb), places: &[], flat: &sb, definition: Some(&post_d) };
         let same =
-            Side { image: Image::Tree(&ta), places: &[], flat: &sa, definition: Some(&same_d) };
+            Side { image: Image::Tree(&ta2), places: &[], flat: &sa2, definition: Some(&same_d) };
         assert_eq!(edit_verdict(&pre, &post), Verdict::DerivedDiffers);
         assert_eq!(edit_verdict(&pre, &same), Verdict::Aligned);
         // The control: an edit inside the body (`0` to `1`) where nothing
@@ -5362,7 +5454,10 @@ fn fr5_we_e2_verdict_refuses_an_indeterminate_flat_side_and_reads_spines() {
             s.cause().is_some() || d.as_ref().is_some_and(|d| d.cause().is_some())
         });
         let (name, t, _, s, _) = refused.expect("an indeterminate flat side").clone();
-        let v = tree_verdict((&t, &s, &[]), (&t, &s, &[]));
+        let ft2 = flat_trees(&other_image(src));
+        let (_, t2, _, s2, _) =
+            ft2.iter().find(|(n, t2, ..)| *n == name && t2.ident == t.ident).unwrap();
+        let v = tree_verdict((&t, &s, &[]), (t2, s2, &[]));
         assert!(matches!(v, Verdict::Refused(Refusal::Flat(_))), "{name}: {v:?}");
     });
 }
@@ -6419,7 +6514,8 @@ fn fr5_we_e2_a_derived_unit_two_levels_under_the_entity_decides() {
         // The `default_argument` unit and its operand unit.
         assert_eq!((sa.derived_len(), sb.derived_len()), (2, 2));
         assert_eq!(tree_verdict((&ta, &sa, &[]), (&tb, &sb, &[])), Verdict::DerivedDiffers);
-        assert_eq!(tree_verdict((&ta, &sa, &[]), (&ta, &sa, &[])), Verdict::Aligned);
+        let (_, ta2, _, sa2, _) = inst(&flat_trees(&other_image(&a_src)));
+        assert_eq!(tree_verdict((&ta, &sa, &[]), (&ta2, &sa2, &[])), Verdict::Aligned);
         // The body does not hold it: the definition tree is equal, and the
         // verdict with the definition's sides decides by the entity's
         // derived units still.
@@ -6592,6 +6688,28 @@ fn sf_f1_the_verdict_refuses_mispaired_sides() {
         let post = Side { image: Image::Tree(&tb), places: &[], flat: &sb, definition: None };
         assert_eq!(edit_verdict(&pre(ta.image), &post), Verdict::DerivedDiffers);
         assert_eq!(edit_verdict(&pre(tb.image), &post), mis(Mispair::Image));
+        // Re-check g's `zz_g1` (SF-G1), each of which gave `Aligned`:
+        // (1) the whole post side, tree and flat side, given as both sides;
+        assert_eq!(edit_verdict(&post, &post), mis(Mispair::SameImage), "g1 call 1");
+        // (2) the pre spine with the post flat side, the post tree's image
+        // stated on the spine;
+        let on_spine = |flat, image| Side {
+            image: Image::Spine { spine: &sp, t_root: ta.t_root, a_root: ta.a_root, image },
+            places: &[],
+            flat,
+            definition: None,
+        };
+        assert_eq!(
+            edit_verdict(&on_spine(&sb, tb.image), &post),
+            mis(Mispair::SameImage),
+            "g1 call 2"
+        );
+        // (3) the same, the image read off the post flat side.
+        assert_eq!(
+            edit_verdict(&on_spine(&sb, sb.image()), &post),
+            mis(Mispair::SameImage),
+            "g1 call 3"
+        );
         // A spine whose identity is altered fails its `a_root` (the spine's
         // owner and kind are authenticated, `auth_root`).
         let mut forged = sp.clone();
@@ -6719,6 +6837,132 @@ fn sf_f1_the_verdict_refuses_mispaired_sides() {
             mis(Mispair::Definition),
             "a nested definition side"
         );
+    });
+}
+
+/// `src` with an edit outside every entity (a comment at the end): another
+/// image whose trees and flat units are `src`'s. A verdict's control (one
+/// side against itself) pairs `src` with this, since one image on both
+/// sides is refused (`Mispair::SameImage`, WP-185 closing commit).
+fn other_image(src: &str) -> String {
+    format!("{src}// an edit outside every entity\n")
+}
+
+/// The entity `f` of `v`, its tree and flat side.
+fn f_side(v: &FlatTrees) -> (EntityTree, FlatSide) {
+    let (_, t, _, f, _) = v.iter().find(|(n, ..)| n == "f").cloned().unwrap();
+    (t, f)
+}
+
+/// SF-G1's variants (WP-185 closing commit): every way the implementer
+/// found of giving the verdict one image on both sides is refused by
+/// `Mispair::SameImage`: the post-image walked twice (two parses of the
+/// same bytes, so two `FlatUnits` and two trees), a spine with the second
+/// walk's flat side and its own image stated, and the whole post side with
+/// its definition side given as both sides.
+#[test]
+fn sf_g1_variants_one_image_on_both_sides_is_refused() {
+    on_walk_stack(|| {
+        let mis = |m| Verdict::Refused(Refusal::Mispaired(m));
+        let side = |t, f| Side { image: Image::Tree(t), places: &[], flat: f, definition: None };
+        let a_src = "int make(long);\ndecltype(make(1)) f();\n";
+        let b_src = "int make(long);\nint make(int);\ndecltype(make(1)) f();\n";
+        let (ta, sa) = f_side(&flat_trees(a_src));
+        let (tb, sb) = f_side(&flat_trees(b_src));
+        let (tb2, sb2) = f_side(&flat_trees(b_src));
+        assert_eq!(edit_verdict(&side(&ta, &sa), &side(&tb, &sb)), Verdict::DerivedDiffers);
+        assert_eq!(tb2.image, tb.image, "one image, walked twice");
+        assert_eq!(
+            edit_verdict(&side(&tb2, &sb2), &side(&tb, &sb)),
+            mis(Mispair::SameImage),
+            "the post-image walked twice"
+        );
+        let sp = spine(&ta, &[]).unwrap();
+        let pre = Side {
+            image: Image::Spine {
+                spine: &sp,
+                t_root: ta.t_root,
+                a_root: ta.a_root,
+                image: sb2.image(),
+            },
+            places: &[],
+            flat: &sb2,
+            definition: None,
+        };
+        assert_eq!(
+            edit_verdict(&pre, &side(&tb, &sb)),
+            mis(Mispair::SameImage),
+            "a spine with the second walk's flat side and image"
+        );
+        // With definition sides: an instantiation's.
+        let body = "template<class U> int f(U) { decltype(make(1)) x = 0; return x; }\n\
+                    int u = f(1);\n";
+        let fb = flat_trees(&format!("int make(long);\nint make(int);\n{body}"));
+        let (_, tb, db, sb, _) =
+            fb.iter().find(|(n, _, d, ..)| n == "f" && d.is_some()).cloned().unwrap();
+        let db = db.unwrap();
+        let dpb = side(&db, sb.definition().unwrap());
+        let post = Side { image: Image::Tree(&tb), places: &[], flat: &sb, definition: Some(&dpb) };
+        assert_eq!(edit_verdict(&post, &post), mis(Mispair::SameImage), "with definition sides");
+    });
+}
+
+/// SF-G1's residual (WP-185 closing commit, parked): a pre side taken from
+/// another translation unit's walk. Each image differs from the post's, so
+/// `SameImage` does not fire, and the verdict gives `Aligned` where the
+/// honest pairing gives `DerivedDiffers`:
+/// - the post bytes under another command line (`-D UNUSED=1`: the
+///   `<built-in>` buffer differs);
+/// - another main file (`x.cpp`) that includes the same header and
+///   declares what the post-image declares;
+/// - the same, through a spine with that TU's flat side and image stated.
+///
+/// The verdict cannot bind a pre side to a post side by itself: a pre side
+/// with the post's main file and command line and another header's bytes
+/// is an honest header edit's pre-image as far as any image identity can
+/// tell. Binding them is the caller's, and the first caller brings the
+/// Fable revisit of how callers pair the verdict's inputs; this test is its
+/// input, and holds once that design lands.
+#[test]
+#[ignore = "needs: the revisit of how callers pair the verdict's inputs (WP-185 closing commit and park)"]
+fn sf_g1_residual_a_pre_side_of_another_tu_is_refused() {
+    on_walk_stack(|| {
+        let side = |t, f| Side { image: Image::Tree(t), places: &[], flat: f, definition: None };
+        let refused = |v: Verdict| matches!(v, Verdict::Refused(Refusal::Mispaired(_)));
+        let a_src = "int make(long);\ndecltype(make(1)) f();\n";
+        let b_src = "int make(long);\nint make(int);\ndecltype(make(1)) f();\n";
+        let (ta, sa) = f_side(&flat_trees(a_src));
+        let (tb, sb) = f_side(&flat_trees(b_src));
+        assert_eq!(edit_verdict(&side(&ta, &sa), &side(&tb, &sb)), Verdict::DerivedDiffers);
+        let (td, sd) = f_side(&flat_trees_of(&[("main.cpp", b_src)], "main.cpp", &["UNUSED=1"]));
+        assert_ne!(td.image, tb.image);
+        let v = edit_verdict(&side(&td, &sd), &side(&tb, &sb));
+        assert!(refused(v), "the post bytes under another command line as pre: {v:?}");
+
+        let h = "decltype(make(1)) f();\n";
+        let y_pre = "int make(long);\n#include \"h.h\"\n";
+        let y_post = "int make(long);\nint make(int);\n#include \"h.h\"\n";
+        let x = "int make(long);\nint make(int);\n#include \"h.h\"\nint other;\n";
+        let (tya, sya) = f_side(&flat_trees_of(&[("y.cpp", y_pre), ("h.h", h)], "y.cpp", &[]));
+        let (tyb, syb) = f_side(&flat_trees_of(&[("y.cpp", y_post), ("h.h", h)], "y.cpp", &[]));
+        let (tx, sx) = f_side(&flat_trees_of(&[("x.cpp", x), ("h.h", h)], "x.cpp", &[]));
+        assert_eq!(edit_verdict(&side(&tya, &sya), &side(&tyb, &syb)), Verdict::DerivedDiffers);
+        let v = edit_verdict(&side(&tx, &sx), &side(&tyb, &syb));
+        assert!(refused(v), "another TU of the header as pre: {v:?}");
+        let sp = spine(&tya, &[]).unwrap();
+        let pre = Side {
+            image: Image::Spine {
+                spine: &sp,
+                t_root: tya.t_root,
+                a_root: tya.a_root,
+                image: sx.image(),
+            },
+            places: &[],
+            flat: &sx,
+            definition: None,
+        };
+        let v = edit_verdict(&pre, &side(&tyb, &syb));
+        assert!(refused(v), "a spine with another TU's flat side: {v:?}");
     });
 }
 

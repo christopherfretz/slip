@@ -999,8 +999,22 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 children.push(BuildTask::Stmt(b));
             }
             let inits: Vec<CtorInit> = ast.ctor_inits(def).copied().collect();
+            // Unreachable (WP-185 re-check g, N-G2): a definition tree is
+            // built only for a `definition_class` entity (an instantiation,
+            // an implicit or first-defaulted member, or one that exists only
+            // through instantiations), whose definition Kiln made with no
+            // template head open, so it is never a constructor pattern
+            // whose mem-initializers Kiln keeps unresolved. A pattern
+            // constructor's mem-initializers are refused in its entity tree
+            // (`expand_decl_cold`). No shape reaches this: re-check g's 17,
+            // the closing commit's 12 (instantiations made inside a
+            // template's body, explicit instantiation, inherited
+            // constructors, member templates of instantiations), and every
+            // suite with this branch made a panic. Kept fail-closed should
+            // that change.
             if crate::decl_class::mem_inits_outside_ast(self.w, def) {
                 s.indeterminate(PATTERN_MEM_INITS);
+                debug_assert!(false, "a definition tree of a pattern constructor");
             }
             s.opt(!inits.is_empty());
             if !inits.is_empty() {
@@ -1880,7 +1894,10 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     let _ = (int_type, promotion_type);
                 }
                 // The enumerators (and their initialisers) are not children
-                // of this node (`NodeFlags::PARTIAL`, §15.5 rule b).
+                // of this node (`NodeFlags::PARTIAL`, §15.5 rule b). Mutant
+                // RBE (this line removed) is equivalent only while rule (d)
+                // stands; when D17/KR13 removes (d), rule (b) is live and RBE
+                // must be killed (WP-185 re-check g, N-G3).
                 self.omitted = true;
             }
             DeclKind::EnumConstant => {

@@ -25,7 +25,11 @@
 //! definition) and the [`image_id`] of the image walked; the verdict
 //! refuses, by a
 //! named [`Mispair`], every side whose flat identity is not its image's,
-//! and a pre and post side of different units. [`super::holed`],
+//! a pre and post side of different units, and a pre and post side of the
+//! same image (WP-185 closing commit, SF-G1: an edit always changes bytes
+//! of its translation unit, so an honest pre and post image differ; the
+//! spine path's image is the caller's word, so this is what stops the
+//! post side standing in for the pre side). [`super::holed`],
 //! [`super::holed_at_places`] and [`super::holed_from_spine`] compute the
 //! tree's half only and are no verdict.
 
@@ -302,15 +306,19 @@ impl FlatUnits {
 /// The image a side's holed digest is computed from: its tree, or (on the
 /// pre-image) a stored spine and the entity roots it is checked against.
 ///
-/// On the spine path the pre side's [`FlatSide`] comes from a flat walk of
-/// the pre-image ([`FlatUnits::walk`]); map stores no flat side yet, so a
-/// caller that holds only the spine cannot make one, and cannot call the
-/// verdict (`08` §9.2, `spec/digest.md` §15.6). A spine is
-/// content-addressed (one spine serves every translation unit that sees the
-/// entity), so it holds no image: the caller passes the pre-image's
-/// [`image_id`] as it passes the roots, from what it stored with the
-/// spine's key, and a flat side of another image (the post-image's) is
-/// refused. The spine's owner and kind are authenticated by `a_root`.
+/// On the spine path the pre side's [`FlatSide`] must come from a flat walk
+/// of the pre-image ([`FlatUnits::walk`]); map stores no flat side yet. A
+/// spine is content-addressed (one spine serves every translation unit
+/// that sees the entity), so it holds no image: the caller states the
+/// pre-image's [`image_id`] as it passes the roots, from what it stored
+/// with the spine's key, and nothing binds that statement to anything. A
+/// caller that holds only the spine and the post-image *can* call the
+/// verdict, with the post flat side and the post image stated on the
+/// spine (WP-185 re-check g, SF-G1). What refuses that call is
+/// [`Mispair::SameImage`]: the pre and post sides are of the same image.
+/// A flat side of another image than the one stated is refused
+/// ([`Mispair::Image`]). The spine's owner and kind are authenticated by
+/// `a_root`.
 #[derive(Clone, Copy, Debug)]
 pub enum Image<'a> {
     Tree(&'a EntityTree),
@@ -361,6 +369,12 @@ pub enum Mispair {
     /// A side's flat side is of another image than its tree ([`image_id`]):
     /// the post flat side on the pre side, or the reverse.
     Image,
+    /// The pre and post sides are of the same image (WP-185 closing commit,
+    /// SF-G1): the post side given as both, or a spine whose stated image
+    /// is the post-image's with the post flat side. An edit changes bytes
+    /// of its own translation unit, so an honest call never has one image
+    /// on both sides.
+    SameImage,
     /// One side gives a definition side and the other does not, or a
     /// definition side's flat side is not its entity's
     /// [`FlatSide::definition`].
@@ -430,6 +444,11 @@ fn pairing(pre: &Side<'_>, post: &Side<'_>) -> Result<(), Mispair> {
     }
     paired(pre, TreeKind::Entity)?;
     paired(post, TreeKind::Entity)?;
+    // Each side's flat image is its image's (`paired`), and a definition
+    // side's flat side is its entity's (below), so one test covers both.
+    if pre.flat.image == post.flat.image {
+        return Err(Mispair::SameImage);
+    }
     match (pre.definition, post.definition) {
         (None, None) => Ok(()),
         (Some(dp), Some(dq)) => {
@@ -465,8 +484,9 @@ fn tree_half(pre: &Side<'_>, post: &Side<'_>) -> Result<Option<Verdict>, Refusal
 /// site (in its tree, its definition tree, or both):
 /// - refused ([`Refusal::Mispaired`]) if the two sides' flat sides stand
 ///   for different units, or a side's flat side is not of its image's tree
-///   (another kind, entity or image), or the definition sides are given on
-///   one side only or are not the entity's;
+///   (another kind, entity or image), or both sides are of one image, or
+///   the definition sides are given on one side only or are not the
+///   entity's;
 /// - refused if either side's flat unit, a derived unit under it, or its
 ///   definition's, is indeterminate, or if a holed digest is refused;
 /// - [`Verdict::HoledDiffers`] if the entity's holed digests differ;
