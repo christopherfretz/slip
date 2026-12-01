@@ -1055,7 +1055,7 @@ pub(super) fn render(x: &TransformResult, extras: &[Extra<'_>]) -> Value {
         members.push(("unwitnessed_patterns", Value::Array(up)));
     }
     let result = super::common::object(members);
-    render_container(TransformResult::KIND, version, vec![("result", result)], extras)
+    render_container(TransformResult::KIND, version, &NAMES, vec![("result", result)], extras)
 }
 
 /// The result and the unknown ignorable sections of a JSON rendering.
