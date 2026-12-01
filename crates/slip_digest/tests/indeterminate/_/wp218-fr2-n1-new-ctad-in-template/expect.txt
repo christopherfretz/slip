@@ -1,6 +1,6 @@
 # WP-218 fix round 2, N-1: Kiln rejects valid code (`auto *p = new H2(t);`
 # in a function template's instantiation); the error fails closed. Since
-# fix round 3 the whole TU is also refused by ledger row 55
+# fix round 3 the whole TU is also refused by ledger row 77
 # (`kiln/new-ctad-undeduced`: the pattern's `new H2(t)` has an undeduced
 # allocated type, the same Kiln record, batch item 31). After the Kiln fix:
 # no error, no refusal, and this becomes an `equal` pair; see `t.cpp`.

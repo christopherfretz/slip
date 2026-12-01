@@ -349,7 +349,7 @@ fn sample_generated() -> GeneratedFact {
 #[test]
 fn all_survey_facts_round_trip_in_fact_blob_with_future_kinds_admitted() {
     let rows = vec![
-        FactRow { kind: 7, payload: b"reserved-7".to_vec() },
+        FactRow { kind: 8, payload: b"reserved-8".to_vec() },
         sample_signatures().into_row(),
         sample_adl_uses().into_row(),
         sample_names().into_row(),
@@ -420,7 +420,7 @@ fn all_survey_facts_round_trip_in_fact_blob_with_future_kinds_admitted() {
         GeneratedFact::from_bytes(back.row(FACT_KIND_GENERATED).unwrap()).unwrap(),
         sample_generated()
     );
-    assert_eq!(back.row(7), Some(b"reserved-7".as_slice()));
+    assert_eq!(back.row(8), Some(b"reserved-8".as_slice()));
     assert_eq!(back.row(29), Some(b"future-29".as_slice()));
 }
 

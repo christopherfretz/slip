@@ -648,7 +648,7 @@ from the friend's key-form head too — and member targets' defaults belong to
 their own declaration). In a class template's pattern an unqualified
 friend class template redeclares nothing Kiln records since Kiln WP-3781
 (it is linked only in a specialisation, as clang does): it is keyed in its
-class (`keys.rs` `friend_class`) and the pair fails closed (ledger row 51,
+class (`keys.rs` `friend_class`) and the pair fails closed (ledger row 73,
 WP-218). A qualified one (a resolved `Class` row of
 `Ast::friend_form` with a head of its own) leaves them to the befriending
 class, so an entry that class holds is the friend's when Kiln records it in
@@ -2934,7 +2934,7 @@ closes and keeps `scheme = 3`
   slip_kiln site lists are gone; the `k6-tu-*` pairs differ as clang
   reads them, except `k6-tu-static-member-template`, whose side A clang
   19 reads otherwise (Kiln types a reference to a variable template
-  specialization with the bare CTAD placeholder; ledger row 54, and the
+  specialization with the bare CTAD placeholder; ledger row 76, and the
   TU refused for it, `kiln/var-template-ctad-undeduced`, WP-218 fix round
   1), and a specialisation of a guide
   Kiln synthesized, a unit no `Ref` names, is `<order>`'s (§2.4, "A
@@ -2944,7 +2944,7 @@ closes and keeps `scheme = 3`
   written_operators wp218_kf1_*`), so ledger row 4 is retired; **in a
   class template it is not** (WP-218 review WA-1): the specialisation is a
   plain constructor with no explicit-specifier, a wrong answer no Kiln
-  record lets Slip refuse (ledger row 53; pending pairs
+  record lets Slip refuse (ledger row 75; pending pairs
   `differ/_/kf1-class-template-cwg727` and `-nondep`).
 - **K9 retired (Kiln WP-3800):** deduction from an address-space lvalue
   drops the address space, so `walk::refuse_k9_tu` and
@@ -2960,7 +2960,7 @@ closes and keeps `scheme = 3`
   pins are equal. Friend head references come from `Ast::friend_head_refs`
   (the determinism test's `KILN_FRIEND_HEAD` exemptions are gone), and the
   four `equal/_/wp126-*` pairs pending on `Substituter::friend_head` parse.
-  **New divergence, ledger row 51:** Kiln WP-3781 leaves an unqualified
+  **New divergence, ledger row 73:** Kiln WP-3781 leaves an unqualified
   friend class template of a class template unlinked at the pattern (as
   clang) and records no declaration it redeclares there; Slip keys it in
   its class (`keys.rs` `friend_class`) and fails closed: 28 pairs that
@@ -2979,30 +2979,30 @@ closes and keeps `scheme = 3`
   specialisation's `explicit(expr)` rows (K5) are reported
   `operator/unwalked-spec-row` (the walk has no instantiated specifier to
   check them against); `operator/explicit-spec-no-row` is gone (WP-218
-  fix round 1: it fired for no shape). **New gap, ledger row 52**: a
+  fix round 1: it fired for no shape). **New gap, ledger row 74**: a
   condition made non-dependent while Kiln synthesizes an alias template's
   guide has no row at all, so the walk has no entry (fails open; the walk is
   unconsumed outside `slip_kiln`). In the digest the shape is
   indeterminate only through the unrelated `kiln/template-head-spec-rows`
   on the alias guide's operands (WP-218 review SF-2,
-  `indeterminate/_/wp218-r91-alias`): retiring that cause opens row 52.
+  `indeterminate/_/wp218-r74-alias`): retiring that cause opens row 74.
 - **Non-type parameters (Kiln WP-3799):** a parameter's top-level cv is
   dropped (`[temp.param]/6`) with the sugar of a `const` type, so
   `decltype(K)` of a `constexpr` K writes K as a site-9 entry, not a site-1
   operand (`operands/_/wp218-nttp-decltype-const-site9`).
-- **Known Kiln-vs-clang divergences at `76435783a`:** ledger row 51 above
+- **Known Kiln-vs-clang divergences at `76435783a`:** ledger row 73 above
   (fails closed); the `->*` fold (WP-3842, fails closed); K-f1 in a class
-  template (ledger row 53, a wrong answer no record lets Slip refuse;
+  template (ledger row 75, a wrong answer no record lets Slip refuse;
   WP-218 fix round 1); a reference to a variable template specialization
-  typed with the bare CTAD placeholder (ledger row 54: the TU is
+  typed with the bare CTAD placeholder (ledger row 76: the TU is
   indeterminate, `kiln/var-template-ctad-undeduced`, `walk.rs`
   `refuse_var_ctad_tu`); a dependent class template argument deduction in
   a new-expression of a pattern (`new H2(t)`, `new H2{t}`) recorded with
   an undeduced, not a dependent, placeholder, so a call around it binds at
-  the definition (ledger row 55, WP-218 fix round 3: the TU is
+  the definition (ledger row 77, WP-218 fix round 3: the TU is
   indeterminate, `kiln/new-ctad-undeduced`, the same function; it also
   refuses `new TT(i)` through a template template parameter, which Kiln
-  binds right); and items 1, 2 and 4 of the `fba458ceb` list. Ledger row 52 is a gap in Kiln's record,
+  binds right); and items 1, 2 and 4 of the `fba458ceb` list. Ledger row 74 is a gap in Kiln's record,
   not a divergence.
 
 WP-214 reads `TemplateTables` `pattern_mem_inits` (Kiln WP-3026,

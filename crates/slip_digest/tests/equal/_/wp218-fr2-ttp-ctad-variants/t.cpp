@@ -8,7 +8,7 @@
 // Kiln agree on every type (`-DPROOF` fails on both). None is refused
 // `kiln/var-template-ctad-undeduced`. Same file on both sides: equal.
 // `new TT(i)` moved to `indeterminate/_/wp218-fr3-new-ttp-over-refused` in
-// fix round 3: ledger row 55 refuses it, though Kiln is right there.
+// fix round 3: ledger row 77 refuses it, though Kiln is right there.
 template <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };
 template <template <class> class TT> auto k(int i) -> decltype(TT(i)) requires (sizeof(decltype(TT(i))) > 0) { return TT(i); }
 auto kk = k<H2>(1);

@@ -1,6 +1,6 @@
 #include "side.h"
 // std: c++20
-// WP-218 re-check c, WA-1 (ledger row 55): side A of
+// WP-218 re-check c, WA-1 (ledger row 77): side A of
 // `differ/_/wp218-fr3-new-ctad-wa`. Kiln records the pattern's dependent
 // `new H2(t)` with an allocated type whose class template argument
 // deduction placeholder has `deduced` `None` (it should be dependent), so

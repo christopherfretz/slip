@@ -5864,7 +5864,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         });
     }
 
-    /// Ledger row 54 (WP-218 fix round 1, SF-1): the row's gate trips on
+    /// Ledger row 76 (WP-218 fix round 1, SF-1): the row's gate trips on
     /// Kiln's undeduced placeholder type for a reference to a variable
     /// template specialization (namespace scope and static member), and on
     /// none of the controls a correct record gives (a deduced CTAD variable,
@@ -5916,12 +5916,12 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         ));
     }
 
-    /// Ledger rows 54 and 55's gates over the shapes of WP-218 review b
+    /// Ledger rows 76 and 77's gates over the shapes of WP-218 review b
     /// (Q2), fix round 2's variants, re-check c's and fix round 3's. Kiln's
     /// record decides each: a name expression (`DeclRefExpr`, `MemberExpr`)
-    /// typed with an undeduced placeholder trips row 54's gate (the row-54
+    /// typed with an undeduced placeholder trips row 76's gate (the row-76
     /// defect, where clang 19 has the deduced type), and a new-expression
-    /// whose allocated type is one trips row 55's (re-check c WA-1: the call
+    /// whose allocated type is one trips row 77's (re-check c WA-1: the call
     /// around it binds at the definition). Nothing else trips either.
     /// Negative controls are valid code that clang 19 and Kiln type alike:
     /// the template template parameter shapes other than `new`
@@ -5936,7 +5936,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
     /// D*, R* and fix round 4's MF-1 and X1 to X6 are re-check d's and its
     /// fix round's (`.build/review-218/d/clang/d.cpp`, `zz_review218d_r.cpp`
     /// at `refs/archive/review-218d`; `.build/impl-218-fr4/`).
-    /// `new TT(i)` (L16, W5) trips row 55 though Kiln binds it right (it is
+    /// `new TT(i)` (L16, W5) trips row 77 though Kiln binds it right (it is
     /// type-dependent there): the guard's known over-refusal; so does R3.
     #[test]
     #[allow(clippy::too_many_lines, reason = "tables of 91 shapes, each a line of C++")]
@@ -5964,8 +5964,8 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             ("M16", "namespace n { template <class T> inline H2 vt2 = T{}; }\nauto *use = &n::vt2<int>;\n".to_owned()),
             ("V3 using-declaration in a class", "struct B { template <class T> static inline H2 v = T{}; };\nstruct D : B { using B::v; };\nauto *use = &D::v<int>;\n".to_owned()),
             ("V4 member access through ->", format!("{sm}SM *ps = nullptr;\nauto *use = &ps->v<int>;\n")),
-            ("V7 row 54 inside a TTP CTAD", format!("{vt}template <template <class> class TT> auto mix() {{ return TT(&vt2<int>); }}\nauto mm = mix<H2>();\n")),
-            // Re-check c (row 54): Kiln picks the other overload or
+            ("V7 row 76 inside a TTP CTAD", format!("{vt}template <template <class> class TT> auto mix() {{ return TT(&vt2<int>); }}\nauto mm = mix<H2>();\n")),
+            // Re-check c (row 76): Kiln picks the other overload or
             // constraint with no error, so a miss by the gate is silent.
             ("c-V7 requires-expression in a concept", format!("{hv}template <class T> concept C = requires {{ typename decltype(vt2v<T>)::value_type; }};\ntemplate <class T> requires C<T> int pick(T) {{ return 1; }}\nlong pick(...) {{ return 2; }}\nauto use = pick(1);\n")),
             ("c-V8 SFINAE in a return type", format!("{hv}template <class T> auto f(T) -> decltype(sizeof(vt2v<T>), 0) {{ return 0; }}\nlong f(...) {{ return 0; }}\nauto use = f(1);\n")),
@@ -5976,7 +5976,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             // so it is a known difference from clang 19, not a proven
             // accepts-invalid (batch item 33, for Kiln WP-3824's list).
             // Kiln accepts it with 0 errors and records the bare
-            // placeholder, no `Paren` sugar, so row 54 refuses it.
+            // placeholder, no `Paren` sugar, so row 76 refuses it.
             ("FR3-P0 parenthesized variable template declarator (clang 19 rejects, GCC 14 accepts)", "template <class T> inline H2 (vt2p) = T{};\nauto *use = &vt2p<int>;\n".to_owned()),
             ("FR3-P1 parenthesized static member declarator (clang 19 rejects, GCC 14 accepts)", "struct SM { template <class T> static inline H2 (v) = T{}; };\nauto *use = &SM::v<int>;\n".to_owned()),
             // Fix round 4, N-3 (re-check d R1; batch item 30, Kiln WP-3916):
@@ -5984,12 +5984,12 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             // deduction over a dependent range in a pattern is recorded with
             // `deduced` `None`, not `DEPENDENT`. Kiln binds `pick(&h)` at the
             // definition (and rejects valid code when `pick(H2<int> *)` is
-            // declared too); the `DeclRefExpr` `h` trips row 54. Side A here.
+            // declared too); the `DeclRefExpr` `h` trips row 76. Side A here.
             ("R1 range-for CTAD over a dependent range", "long pick(const void *);\ntemplate <class T> auto f(T t) { T a[1] = {t}; for (H2 h : a) return pick(&h); return decltype(pick(&*new H2<int>(1))){}; }\nauto use = f(1);\n".to_owned()),
         ];
-        // Row 55 (re-check c WA-1 and fix round 3's variants): a
+        // Row 77 (re-check c WA-1 and fix round 3's variants): a
         // new-expression's allocated type with `deduced` `None`.
-        let trips51: &[(&str, String)] = &[
+        let trips77: &[(&str, String)] = &[
             ("c-V20 call argument", format!("{pk}template <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f(1);\n")),
             ("c-V21 overload declared after the template", "long pick(const void *);\ntemplate <class T> auto f(T t) { return pick(new H2(t)); }\nint pick(H2<int> *);\nauto use = f(1);\n".to_owned()),
             ("c-V30 braces", format!("{pk}template <class T> auto f(T t) {{ return pick(new H2{{t}}); }}\nauto use = f(1);\n")),
@@ -6047,23 +6047,23 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             ("R2 new (const H2)(t) (flips with Kiln #1037)", "long pick(const void *);\nint pick(const H2<int> *);\ntemplate <class T> auto f(T t) { return pick(new (const H2)(t)); }\nauto use = f(1);\n".to_owned()),
             ("X6 second operand of the same call", "long pick(const void *, const void *);\nint pick(const void *, H2<int> *);\ntemplate <class T> auto f(T t) { return pick(new int(1), new H2(t)); }\nauto use = f(1);\n".to_owned()),
         ];
-        // Row 55 where Kiln also rejects the valid code (the same record;
+        // Row 77 where Kiln also rejects the valid code (the same record;
         // batch item 31): the error fails closed, and the gate trips too.
-        let trips51_rejected: &[(&str, String)] = &[
+        let trips77_rejected: &[(&str, String)] = &[
             ("c-V16 auto from new", "template <class T> auto f(T t) { auto p = new H2(t); return p; }\nauto use = f(1);\n".to_owned()),
             ("c-V17 overload from the auto variable", format!("{pk}template <class T> auto f(T t) {{ auto p = new H2(t); return pick(p); }}\nauto use = f(1);\n")),
             ("W12 requires-expression (Kiln rejects)", "void need(H2<int> *);\ntemplate <class T> concept C = requires(T t) { need(new H2(t)); };\nstatic_assert(C<int>);\n".to_owned()),
             ("W13 SFINAE return type (Kiln rejects)", "int need(H2<int> *);\ntemplate <class T> auto pk2(T t) -> decltype(need(new H2(t)), 0) { return 0; }\nauto use = pk2(1);\n".to_owned()),
             ("W21 functional cast to a class (Kiln rejects)", "struct P { H2<int> *p; P(H2<int> *q) : p(q) {} };\nlong operator+(P, int);\ntemplate <class T> auto f(T t) { return P(new H2(t)) + 1; }\nauto use = f(1);\n".to_owned()),
         ];
-        // Valid code Kiln rejects today with no row 55 record to read (fix
+        // Valid code Kiln rejects today with no row 77 record to read (fix
         // round 4, MF-2; batch item 32, Kiln WP-3917): CTAD in a
         // parenthesized new type-id, which clang 19 accepts in a pattern
         // and outside templates (W17; `.build/impl-218-fr3/v/newctad.cpp`
         // V=17, `w17n.cpp`). It is the shape most likely to carry `Paren`
         // sugar over the placeholder once Kiln accepts it, so it is the
         // `Paren` peel's future killer: when Kiln accepts one, this fails;
-        // move the pattern's to row 55's table (`trips51`) and the
+        // move the pattern's to row 77's table (`trips77`) and the
         // non-template one to the controls.
         let kiln_rejects: &[(&str, &str)] = &[
             (
@@ -6178,7 +6178,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                 "long pick(const void *);\nint pick(H2<int> *);\nauto use = pick(new H2(1));\n",
             ),
         ];
-        // (row 54's gate, row 55's gate) on each shape.
+        // (row 76's gate, row 77's gate) on each shape.
         let gates = |body: &str| {
             parse_and_tables(&format!("{head}{body}"), |input| {
                 (
@@ -6190,7 +6190,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         let missed50: Vec<&str> =
             trips.iter().filter(|(_, b)| !gates(b).0).map(|(n, _)| *n).collect();
         let missed51: Vec<&str> =
-            trips51.iter().filter(|(_, b)| !gates(b).1).map(|(n, _)| *n).collect();
+            trips77.iter().filter(|(_, b)| !gates(b).1).map(|(n, _)| *n).collect();
         let over: Vec<&str> = clean
             .iter()
             .filter(|(_, b)| {
@@ -6199,7 +6199,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             })
             .map(|(n, _)| *n)
             .collect();
-        let rejected_untripped: Vec<&str> = trips51_rejected
+        let rejected_untripped: Vec<&str> = trips77_rejected
             .iter()
             .filter(|(_, b)| {
                 let src = format!("{head}{b}");
@@ -6234,20 +6234,20 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         assert!(
             now_accepted.is_empty(),
             "Kiln now accepts {now_accepted:?} (batch item 32 fixed): move the pattern's shape to \
-             row 55's table (`trips51`) and the non-template one to the controls"
+             row 77's table (`trips77`) and the non-template one to the controls"
         );
         assert!(
             missed50.is_empty()
                 && missed51.is_empty()
                 && over.is_empty()
                 && rejected_untripped.is_empty(),
-            "row 54 missed {missed50:?}, row 55 missed {missed51:?}, over-refused {over:?}, \
-             rejected but not tripped (or no longer rejected: move to row 55's table) \
+            "row 76 missed {missed50:?}, row 77 missed {missed51:?}, over-refused {over:?}, \
+             rejected but not tripped (or no longer rejected: move to row 77's table) \
              {rejected_untripped:?}"
         );
     }
 
-    /// Ledger row 55's gate (WP-218 fix round 4, MF-1 variant): the bad
+    /// Ledger row 77's gate (WP-218 fix round 4, MF-1 variant): the bad
     /// `new H2(t)` is in a second header, after a first header whose
     /// new-expressions (non-template, deduced CTAD, an instantiation's) come
     /// first in Kiln's arena. The gate reads every `CXXNewExpr`, so it
@@ -6278,7 +6278,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         assert!(!gate("#include \"a.h\"\nauto *use = mk();\n"));
     }
 
-    /// Ledger row 53 (WP-218 fix round 1, WA-1; Kiln K-f1 in a class
+    /// Ledger row 75 (WP-218 fix round 1, WA-1; Kiln K-f1 in a class
     /// template, requested 2026-11-30): pins Kiln's record at the pin. The
     /// in-class (CWG727) explicit specialization of a constructor template
     /// has an `ExplicitSpecialization` record in a non-template class (Q6)
@@ -6326,7 +6326,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             assert_eq!(
                 explicit_spec_ctors(src),
                 0,
-                "{name}: Kiln now records the specialization (ledger row 53)"
+                "{name}: Kiln now records the specialization (ledger row 75)"
             );
         }
     }
