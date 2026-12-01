@@ -25,7 +25,9 @@ use slip_exec::store::{Access, Store};
 use slip_model::declared::{Declared, ExistingLocal, ExistingOpening};
 use slip_model::formats::content_id;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
+use slip_model::migrate::local_unit_key;
 use slip_model::transform::{Ownership, is_canonical};
+use slip_model::unit_ref::{self, Resolution};
 use slip_model::{Digest, Observer, Phase, Plan};
 
 use crate::args::{DeclareArgs, ImageArgs};
@@ -35,9 +37,9 @@ use crate::image::{Image, Side};
 use crate::status;
 
 /// An entity as a line names it: `[<kind>] <text>`, `<text>` or
-/// `@<hex>` (WP-220 fix round 2: the one `KeyId` of the line's image set
-/// that starts with the 16 to 64 lowercase hex digits; `kind` is then
-/// `None` and `text` is `@<hex>` as written).
+/// `@<hex>` (design 224r §2: the one unit id of the line's image set that
+/// starts with the 16 to 64 lowercase hex digits; `kind` is then `None` and
+/// `text` is `@<hex>` as written).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entity {
     pub kind: Option<KeyKind>,
@@ -439,7 +441,7 @@ fn resolve_all_in<'r>(
     set: &str,
 ) -> Result<Vec<&'r Record>, (ErrorKind, String)> {
     if let Some(hex) = e.key_prefix() {
-        return resolve_key_in(hex, index, set);
+        return resolve_unit_ref_in(hex, index, set);
     }
     let matching: Vec<&Record> = index
         .by_name
@@ -496,25 +498,79 @@ fn resolve_all_in<'r>(
     Ok(matching)
 }
 
-/// All records of the one `KeyId` of `index` that starts with `hex`
-/// (`@<hex>`, WP-220 fix round 2): none is `NoUnit`, two or more keys
-/// `Ambiguous`, a fallback key `Fallback`.
-fn resolve_key_in<'r>(
+/// The unit ids record `r` answers to (`spec/model.md` §3.1, design 224r
+/// §2), each with the file of a TU-local unit: its `KeyId` for a
+/// program-wide unit; `local_unit_key(KeyId, f)` for each file `f` of a
+/// TU-local one (none when it is in no file). `slip units` prints a line
+/// per id, and a line's `@<hex>` resolves among them.
+pub(crate) fn unit_ids(r: &Record) -> Vec<(Digest, Option<&[u8]>)> {
+    if !r.tu_local {
+        return vec![(r.id, None)];
+    }
+    r.files.iter().map(|f| (local_unit_key(&r.id, f), Some(f.as_slice()))).collect()
+}
+
+/// All records of the one unit id of `index` that starts with `hex`
+/// (`@<hex>`, design 224r §2, through `unit_ref::resolve`, the resolver of
+/// the fold's policy): none is `NoUnit` (with a hint when `hex` starts the
+/// raw `KeyId` of TU-local units: their unit ids and files; it never binds
+/// them), two or more unit ids `Ambiguous` (listed in full), a fallback key
+/// `Fallback`. The line then carries the records' `KeyId`.
+fn resolve_unit_ref_in<'r>(
     hex: &str,
     index: &Index<'r>,
     set: &str,
 ) -> Result<Vec<&'r Record>, (ErrorKind, String)> {
-    let matching: Vec<&Record> =
-        index.all.iter().filter(|r| r.id.to_string().starts_with(hex)).collect();
-    let ids: BTreeSet<Digest> = matching.iter().map(|r| r.id).collect();
-    match ids.len() {
-        0 => Err((ErrorKind::NoUnit, format!("no unit of the {set} has a key `@{hex}…`"))),
-        1 if matching.iter().any(|r| r.key.is_none()) => Err((
-            ErrorKind::Fallback,
-            format!("the unit `@{hex}` of the {set} has a fallback key: no key to name"),
-        )),
-        1 => Ok(matching),
-        n => Err((ErrorKind::Ambiguous, format!("{n} keys of the {set} start with `@{hex}`"))),
+    let mut by_id: BTreeMap<Digest, Vec<&'r Record>> = BTreeMap::new();
+    for r in index.all {
+        for (id, _) in unit_ids(r) {
+            by_id.entry(id).or_default().push(r);
+        }
+    }
+    match unit_ref::resolve(hex, by_id.keys()) {
+        Resolution::One(id) => {
+            let matching = by_id.remove(&id).unwrap_or_default();
+            if matching.iter().any(|r| r.key.is_none()) {
+                return Err((
+                    ErrorKind::Fallback,
+                    format!("the unit `@{hex}` of the {set} has a fallback key: no key to name"),
+                ));
+            }
+            Ok(matching)
+        }
+        Resolution::Many(ids) => {
+            let list: Vec<String> = ids.iter().map(|id| format!("@{id}")).collect();
+            Err((
+                ErrorKind::Ambiguous,
+                format!(
+                    "{} unit ids of the {set} start with `@{hex}`: {}",
+                    ids.len(),
+                    list.join(", ")
+                ),
+            ))
+        }
+        Resolution::None => {
+            let mut hint: BTreeSet<String> = BTreeSet::new();
+            for r in index.all.iter().filter(|r| r.tu_local && unit_ref::matches_prefix(&r.id, hex))
+            {
+                for (id, file) in unit_ids(r) {
+                    let file = String::from_utf8_lossy(file.unwrap_or_default());
+                    hint.insert(format!("@{id} ({file})"));
+                }
+            }
+            let detail = format!("no unit of the {set} has a unit id `@{hex}…`");
+            if hint.is_empty() {
+                return Err((ErrorKind::NoUnit, detail));
+            }
+            let list: Vec<String> = hint.into_iter().collect();
+            Err((
+                ErrorKind::NoUnit,
+                format!(
+                    "{detail}; it starts the KeyId of TU-local units, which a unit id names: {}",
+                    list.join(", ")
+                ),
+            ))
+        }
     }
 }
 

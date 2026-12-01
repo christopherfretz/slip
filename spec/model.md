@@ -153,33 +153,39 @@ within a format version.
 
 Every namespace-scope unit has a 32-byte **unit id** (`Digest`) that identifies
 it across the fold, policies (`migrate.md` §4.2, §7) and `slip declare` /
-`slip units` (P-b; not yet implemented):
+`slip units` (design 224r §2):
 
 - **Program-wide unit:** its `KeyId` (`digest.md` §3).
 - **TU-local unit declared in `file`:** `local_unit_key(KeyId, file) =
   H("slip.migrate.local_unit.v1", encode(KeyId, file))`, where `file` is the
-  canonical byte path of its declaring file.
+  canonical byte path of its declaring file. A unit is TU-local when its
+  entity has internal linkage or is inside an unnamed namespace (Kiln's
+  `Ast::linkage`, `Ast::in_anonymous_namespace`), one predicate,
+  `slip_digest::query::is_tu_local`, which the fold's unit keys and
+  `slip declare` / `slip units` (`records::Record::tu_local`) share. A
+  unit with no linkage that is neither (a using-declaration, a namespace
+  alias) is named by its `KeyId`.
 
 **`@<hex>` prefix references (`slip_model::unit_ref`).** A key reference has the
 form `@` followed by **16 to 64 lower-case hexadecimal digits**, matching the
 leading hex digits of a unit id. One resolver (`unit_ref::resolve(hex, ids)`)
-decides every `@<hex>` reference in policies (and in `slip declare`, P-b; not
-yet implemented):
+decides every `@<hex>` reference in policies and in `slip declare`
+(`spec/verify.md` §2.3):
 
 - **One** unit id starts with `hex`: binds that unit.
 - **Two or more** unit ids start with `hex`: fails closed as ambiguous, listing
   every matching unit's full 64-digit unit id.
 - **Zero** unit ids start with `hex`: fails closed as unknown (`PolicyNamesNothing`,
-  and `NoUnit` in `slip declare`, P-b; not yet implemented). If `hex` prefixes
+  and `NoUnit` in `slip declare`). If `hex` prefixes
   the raw `KeyId` of one or more TU-local units, the diagnostic lists their unit
   ids and declaring files as a hint; `@<raw KeyId>` never binds a TU-local unit.
 
 **Printing.** Every listing (`FoldOutput::notes`, `slip migrate survey`, and
-`slip units`, P-b; not yet implemented) prints the first 16 lower-case hex
+`slip units`, `spec/exec.md` §8.9) prints the first 16 lower-case hex
 digits of each unit id (`unit_ref::short_labels`); whenever two unit ids in the
 same listing share their first 16 digits, both are printed in full (64 digits).
 Any diagnostic asking the user to disambiguate (`PolicyAmbiguous`, and
-`Ambiguous` in `slip declare`, P-b; not yet implemented) prints full 64-digit
+`Ambiguous` in `slip declare`, and `slip units --fields`) prints full 64-digit
 unit ids.
 
 ## 4. JSON

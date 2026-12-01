@@ -1295,10 +1295,14 @@ says what the policy says (each `stay` target bound to pre-image keys in
 `kept`). C2 is `slip declare`'s and its writers', outside the trusted
 base; its refusals below are early, friendlier copies of checks the
 trusted base makes anyway. `slip declare` resolves no C++ names: a line
-binds a unit by byte equality with its display name, or by key
-(`@<hex>`). Binding a policy's C++ name to entities is a Kiln query (KQ,
-"designated members"); until it exists a writer that cannot bind a `stay`
-target reports it as a rejection, never drops it.
+binds a unit by byte equality with its display name, or by unit id
+(`@<hex>`, `spec/model.md` §3.1). A writer binds a policy's `stay` target
+to unit ids with `slip units --name` over the pre-images (`spec/exec.md`
+§8.9: the fold's designator index, `spec/migrate.md` §7), else to the
+units whose display name is byte-equal to the whole target; resolving
+the targets no designator binds is a Kiln query (KQ2, "designated
+members"). A writer that cannot bind a `stay` target reports it as a
+rejection, never drops it.
 
 **The text.** UTF-8; a byte order mark at its start is skipped. A line that is empty, or blank, or whose first
 character after blanks is `#`, is ignored. Every other line is one of
@@ -1324,11 +1328,21 @@ unlisted <entity>
   (`ns::f(int, char *)`); no splitting, no normalising, no "contains". The
   optional `[<kind>]` is the name of a key kind (`digest-kinds.md` §3.1:
   `[function]`, `[using_declaration]`), for a name that units of two kinds
-  share. `@<hex>` (WP-220 fix round 2) is 16 to 64 lowercase hex digits
-  and takes no kind: it names the one `KeyId` of the line's set of records
-  that starts with them (none: `NoUnit`; two or more: `Ambiguous`). It
-  names what display names cannot (two units of one name, one kind and two
-  keys) and spares a writer that holds keys the round trip through names.
+  share. `@<hex>` (WP-220 fix round 2; design 224r §2) is 16 to 64
+  lowercase hex digits and takes no kind: it names the one **unit id**
+  (`spec/model.md` §3.1) of the line's set of records that starts with
+  them, through `slip_model::unit_ref::resolve`. A program-wide record's
+  unit id is its `KeyId`; a TU-local record (internal linkage or in an
+  unnamed namespace; a local record of WP-144 that is neither, such as a
+  using-declaration, is named by its `KeyId`) answers to
+  `local_unit_key(KeyId, f)` for each file `f` of its files, and the line
+  then binds the record (its `KeyId`) as a name would. None: `NoUnit`, and
+  when the digits start the raw `KeyId` of TU-local records the message
+  lists their unit ids and files (a raw `KeyId` of a TU-local unit never
+  binds); two or more:
+  `Ambiguous`, listing the full 64-digit unit ids. It names what display
+  names cannot (two units of one name, one kind and two keys) and spares a
+  writer that holds keys the round trip through names.
 - For `relocate`, the rest is split at its first ` => `. The right side is
   split at its last `::`; what follows, trimmed, is `<name>`: an identifier
   (`[A-Za-z_][A-Za-z0-9_]*`), or `=` for "the name it has". What precedes,
