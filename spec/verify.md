@@ -1093,8 +1093,11 @@ moves a key away from the pre-image's (a finding):
   an entry `(U(n), F)` in `Declared.existing_openings` applies to an
   observer **only if that observer's own pre-image has an owned opening
   of `n` in `F`** (read from that observer's round-0 map shard section
-  43 `owned_lists` under matching `Ownership` and complete lists; when
-  absent, mismatched, or incomplete, no entry applies to that observer).
+  43 `owned_lists` under matching `Ownership` and complete lists, and
+  only from a space with `opened` set: a space listed for `F` only
+  because a candidate keyed under it, or a nested namespace, lies in `F`
+  is no opening; when absent, mismatched, or incomplete, no entry
+  applies to that observer).
   It never matches post-image openings alone. When an entry `(U(n), F)`
   is active for an observer and the post-image has an owned opening
   (`in_owned_file`) of `n` in `F`, `ns_table` Pass 1 sets `stays = true`

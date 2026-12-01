@@ -5792,3 +5792,123 @@ fn wp223_tampered_section_43_inert_or_err() {
         }
     }
 }
+
+/// WP-223 FR2 (re-check b MF3, mutant A3 "`Space::opened` ignored"): an
+/// observer's `OwnedList` for `F` can hold `n` with `opened == false`, and
+/// then an entry `(U(n), F)` does not apply to that observer. Bug class: a
+/// fail-closed check whose only tests reach it from one side (every test's
+/// list for `F` either lacked `n` or opened it).
+///
+/// Shape: `acme` is opened in `g.h` and closed in the shared `f.h`, which
+/// declares `acme::x` in between (the namespace's braces lie in two
+/// files: clang 19 accepts it). So `a.cpp`'s list for `f.h` holds `acme`
+/// with `opened == false` and the candidate `x`. `b.cpp` (`-DB_SIDE`)
+/// opens `acme` empty in `f.h` instead: `enumerate` records
+/// `(acme, f.h)` from it (and `(acme, g.h)` from `a.cpp`; `x` is listed),
+/// and the run verifies. The post adds an empty `namespace acme {}` to
+/// `a.cpp`'s side of `f.h`, a neutral edit.
+///
+/// With only the hand-built entry `(acme, f.h)` (no `enumerate`, so `x` is
+/// not listed), `b.cpp` takes the entry and verifies, while `a.cpp`, whose
+/// pre-image does not open `acme` in `f.h`, does not: `removed acme` is
+/// among its findings (with `x`'s, and `changed u()`, which reads `x`).
+/// Under A3 the entry applies to `a.cpp` too (its post opens `acme` in
+/// `f.h`), `acme` stays, and `removed acme` is gone.
+#[test]
+fn wp223_unopened_space_in_pre_list_does_not_activate() {
+    use slip_model::declared::ExistingOpening;
+
+    let fx = Fixture::new("wp223-fr2-mf3");
+    let g = "namespace acme {\n";
+    fx.write("pre/g.h", g);
+    fx.write("post/g.h", g);
+    fx.write("pre/f.h", "#ifdef B_SIDE\nnamespace acme {}\n#else\nint x = 1;\n}\n#endif\n");
+    fx.write(
+        "post/f.h",
+        "#ifdef B_SIDE\nnamespace acme {}\n#else\nint x = 1;\n}\nnamespace acme {}\n#endif\n",
+    );
+    fx.write(
+        "pre/a.cpp",
+        "#include \"g.h\"\n#include \"f.h\"\nnamespace legacy { inline int f() { return 1; } }\nint u() { return legacy::f() + acme::x; }\n",
+    );
+    fx.write(
+        "post/a.cpp",
+        "#include \"g.h\"\n#include \"f.h\"\nnamespace acme { inline int f() { return 1; } }\nint u() { return acme::f() + acme::x; }\n",
+    );
+    fx.write(
+        "pre/b.cpp",
+        "#include \"f.h\"\nnamespace legacy { inline int g() { return 2; } }\nint v() { return legacy::g(); }\n",
+    );
+    fx.write(
+        "post/b.cpp",
+        "#include \"f.h\"\nnamespace acme { inline int g() { return 2; } }\nint v() { return acme::g(); }\n",
+    );
+    let pre = fx.path("pre");
+    let post = fx.path("post");
+    for dir in [&pre, &post] {
+        assert_clang19_valid(dir, "a.cpp", &["-I."]);
+        assert_clang19_valid(dir, "b.cpp", &["-I.", "-DB_SIDE"]);
+    }
+    let db = fx.db(
+        "cdb.json",
+        &[
+            ("pre/a.cpp", "clang++ -std=c++20 -Ipre -c pre/a.cpp"),
+            ("pre/b.cpp", "clang++ -std=c++20 -Ipre -DB_SIDE -c pre/b.cpp"),
+        ],
+    );
+    let file = |rel: &str| pre.join(rel).to_str().unwrap().as_bytes().to_vec();
+
+    // The shape arises from `enumerate`: (acme, f.h) from b.cpp's empty opening.
+    let (v, decl_bytes, f) = wp223_run(
+        &fx,
+        "en",
+        &db,
+        &pre,
+        &post,
+        None,
+        "relocate legacy => :: acme\nenumerate\n",
+        true,
+    );
+    assert_code(&v, 0, "MF3: with enumerate (x listed) both observers verify");
+    assert!(f.is_empty(), "{f:?}");
+    let decl = Declared::from_bytes(&decl_bytes).unwrap();
+    let files: Vec<&[u8]> = decl.existing_openings().iter().map(|o| o.file.as_slice()).collect();
+    assert_eq!(files, vec![file("f.h").as_slice(), file("g.h").as_slice()]);
+
+    // Only (acme, f.h), `x` not listed: b.cpp verifies, a.cpp keeps `removed acme`.
+    let acme = Key {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+    }
+    .id();
+    let hand = vec![ExistingOpening { key: acme, file: file("f.h") }];
+    let none = |_: &Store, _: &Digest, _: &Plan| {};
+    let (v, f) = wp223_tampered_run(&fx, "hand", &db, &pre, &post, &hand, &none);
+    assert_code(&v, 1, "MF3: a.cpp does not verify");
+    let err = String::from_utf8_lossy(&v.stderr);
+    assert!(err.contains("pre/a.cpp: "), "{err}");
+    assert!(!err.contains("pre/b.cpp: "), "MF3: b.cpp takes the entry and verifies: {err}");
+    let got: BTreeSet<(String, String)> = f.into_iter().collect();
+    let want: BTreeSet<(String, String)> = [
+        ("changed", "<order>"),
+        ("changed", "u()"),
+        ("removed", "acme"),
+        ("removed", "acme::x"),
+        ("added", "acme::x"),
+    ]
+    .into_iter()
+    .map(|(k, n)| (k.to_owned(), n.to_owned()))
+    .collect();
+    assert_eq!(
+        got, want,
+        "MF3: the entry does not apply to a.cpp, whose f.h list does not open acme"
+    );
+
+    // Control: without the entry b.cpp loses its acme too.
+    let (v, _) = wp223_tampered_run(&fx, "stripped", &db, &pre, &post, &[], &none);
+    assert_code(&v, 1, "MF3 control");
+    let err = String::from_utf8_lossy(&v.stderr);
+    assert!(err.contains("pre/b.cpp: "), "MF3 control: b.cpp needs the entry: {err}");
+}
