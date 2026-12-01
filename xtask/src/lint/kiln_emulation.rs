@@ -240,8 +240,8 @@ fn declared_modules(
                     .find(|c| files.contains(c.as_str())),
                 };
                 if let Some(f) = found.filter(|f| files.contains(f.as_str())) {
-                    let test = tests.iter().any(|&(a, b)| (a..b).contains(&j));
-                    out.push(ModDecl { file: f, by_path: attr.is_some(), test });
+                    let in_test = tests.iter().any(|&(a, b)| (a..b).contains(&j));
+                    out.push(ModDecl { file: f, by_path: attr.is_some(), test: in_test });
                 }
             }
             _ => {}
@@ -262,7 +262,7 @@ fn test_module_files(texts: &BTreeMap<String, String>) -> BTreeSet<String> {
     let files: BTreeSet<&str> = texts.keys().map(String::as_str).collect();
     let mut seen: BTreeSet<(String, bool, bool)> = BTreeSet::new();
     let mut production: BTreeSet<String> = BTreeSet::new();
-    let mut test: BTreeSet<String> = BTreeSet::new();
+    let mut by_test: BTreeSet<String> = BTreeSet::new();
     // (file, owns its directory, reached by test code only)
     let mut todo: Vec<(String, bool, bool)> =
         texts.keys().filter(|f| crate_root(f)).map(|f| (f.clone(), true, false)).collect();
@@ -276,12 +276,12 @@ fn test_module_files(texts: &BTreeMap<String, String>) -> BTreeSet<String> {
             todo.push((d.file, d.by_path, is_test || d.test));
         }
         if is_test {
-            test.insert(f);
+            by_test.insert(f);
         } else {
             production.insert(f);
         }
     }
-    test.difference(&production).cloned().collect()
+    by_test.difference(&production).cloned().collect()
 }
 
 /// The row numbers of the ledger's table (`| N | ...`).
