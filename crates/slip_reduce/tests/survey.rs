@@ -196,6 +196,7 @@ fn basic_opening(lo: u64, hi: u64, key: Digest) -> NamespaceOpening {
 /// Mutation 1: a read-only user of a mover MUST be reported in section 1 (closure),
 /// while a read-only user of a stayer (dependency entity) is NOT reported.
 #[test]
+#[allow(clippy::too_many_lines, reason = "synthetic ownership + survey facts for closure test")]
 fn closure_reports_readonly_user_of_mover_not_stayer() {
     let mut blobs = BTreeMap::new();
     let k_mover = d(1);
