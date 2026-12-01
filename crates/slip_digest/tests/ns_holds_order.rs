@@ -351,6 +351,8 @@ fn wp223_m5_existing_opening_probe_abort_fail_closed() {
     std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
         .spawn(|| {
+            use std::fmt::Write as _;
+
             use slip_model::declared::ExistingOpening;
 
             let rules = RuleTable::new(vec![Rule {
@@ -367,7 +369,7 @@ fn wp223_m5_existing_opening_probe_abort_fail_closed() {
             // C++17 nested namespace syntax avoids deep parser recursion).
             let mut src = String::from("namespace acme");
             for i in 1..=205 {
-                src.push_str(&format!("::n{i}"));
+                let _ = write!(src, "::n{i}");
             }
             src.push_str(" {}\n");
 

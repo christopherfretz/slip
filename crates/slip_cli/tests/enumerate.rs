@@ -4864,9 +4864,9 @@ fn wp223_conditional_opening_other_observer() {
 
     let pre = fx.path("pre");
     let post = fx.path("post");
-    let post_bf = fx.path("post-bad-f");
-    let post_bi = fx.path("post-bad-inl");
-    for dir in [&pre, &post, &post_bf, &post_bi] {
+    let post_edited_f = fx.path("post-bad-f");
+    let post_inline = fx.path("post-bad-inl");
+    for dir in [&pre, &post, &post_edited_f, &post_inline] {
         assert_clang19_valid(dir, "a.cpp", &["-I.", "-DX"]);
         assert_clang19_valid(dir, "b.cpp", &["-I."]);
     }
@@ -4895,32 +4895,35 @@ fn wp223_conditional_opening_other_observer() {
     assert_eq!(decl.existing_openings()[0].file, pre.join("f.h").to_str().unwrap().as_bytes());
 
     // Negative control 1: moved `f()` body changes -> mismatch naming `legacy::f()`.
-    let (v_bf, _, f_bf) = wp223_run(
+    let (v_edited_f, _, findings_edited_f) = wp223_run(
         &fx,
         "wa1-bad-f",
         &db,
         &pre,
-        &post_bf,
+        &post_edited_f,
         None,
         "relocate legacy => :: acme\nenumerate\n",
         true,
     );
-    assert_code(&v_bf, 1, "WA1 negative control: changed f() must mismatch");
-    assert_eq!(f_bf, vec![("changed".to_owned(), "legacy::f()".to_owned())]);
+    assert_code(&v_edited_f, 1, "WA1 negative control: changed f() must mismatch");
+    assert_eq!(findings_edited_f, vec![("changed".to_owned(), "legacy::f()".to_owned())]);
 
     // Negative control 2: `namespace acme {}` becomes `inline namespace acme {}` -> mismatch in a.cpp.
-    let (v_bi, _, f_bi) = wp223_run(
+    let (v_inline, _, findings_inline) = wp223_run(
         &fx,
         "wa1-bad-inl",
         &db,
         &pre,
-        &post_bi,
+        &post_inline,
         None,
         "relocate legacy => :: acme\nenumerate\n",
         true,
     );
-    assert_code(&v_bi, 1, "WA1 negative control: inline change on acme must mismatch");
-    assert!(f_bi.iter().any(|(k, n)| k == "changed" && n == "acme"), "{f_bi:?}");
+    assert_code(&v_inline, 1, "WA1 negative control: inline change on acme must mismatch");
+    assert!(
+        findings_inline.iter().any(|(k, n)| k == "changed" && n == "acme"),
+        "{findings_inline:?}"
+    );
 }
 
 /// WP-223 FR1 WA1: all 4 required variants of conditional / per-observer openings,
