@@ -5520,3 +5520,275 @@ fn wp223_post_must_open_n_in_f() {
     assert_code(&vk, 0, "MF1 control: the post keeps acme opened in f.h");
     assert!(fk.is_empty(), "{fk:?}");
 }
+
+/// Runs `parse --owned` -> `declare` (no `enumerate`) -> hand-built
+/// `existing_openings` -> `tamper(store, plan id, plan)` -> `verify`, and
+/// returns `(verify output, findings)` (WP-223 FR2).
+fn wp223_tampered_run(
+    fx: &Fixture,
+    tag: &str,
+    db: &Path,
+    pre: &Path,
+    post: &Path,
+    hand: &[slip_model::declared::ExistingOpening],
+    tamper: &dyn Fn(&Store, &Digest, &Plan),
+) -> (Output, Vec<(String, String)>) {
+    let store = fx.path(&format!("store-{tag}"));
+    let parsed = fx.slip(&["parse", "--db", s(db), "--store", s(&store), "--owned", s(pre)]);
+    assert_code(&parsed, 0, &format!("{tag}: parse"));
+    let plan_id = parse_hex_line(&parsed.stdout, "plan ");
+    let plan_s = plan_id.to_string();
+    let txt = fx.write(&format!("decl-{tag}.txt"), "relocate legacy => :: acme\n");
+    let decl_path = fx.path(&format!("{tag}.decl"));
+    let declared = fx.slip(&[
+        "declare",
+        "--plan",
+        &plan_s,
+        "--from",
+        s(&txt),
+        "--out",
+        s(&decl_path),
+        "--owned",
+        s(pre),
+        "--root",
+        s(pre),
+        "--post",
+        s(post),
+        "--store",
+        s(&store),
+    ]);
+    assert_code(&declared, 0, &format!("{tag}: declare"));
+    let decl = Declared::from_bytes(&std::fs::read(&decl_path).unwrap()).unwrap();
+    let decl = decl.with_existing_openings(hand.to_vec()).unwrap();
+    std::fs::write(&decl_path, decl.to_bytes()).unwrap();
+    {
+        let st = Store::open(&store, Access::Shared).unwrap();
+        let plan = read_plan(&st, &plan_id);
+        tamper(&st, &plan_id, &plan);
+    }
+    let rep = fx.path(&format!("rep-{tag}.json"));
+    let verified = fx.slip(&[
+        "verify",
+        "--plan",
+        &plan_s,
+        "--declared",
+        s(&decl_path),
+        "--root",
+        s(pre),
+        "--post",
+        s(post),
+        "--store",
+        s(&store),
+        "--findings",
+        "100",
+        "--locate",
+        "100",
+        "--report",
+        s(&rep),
+    ]);
+    let findings = if std::fs::metadata(&rep).is_ok() { report_findings(&rep) } else { Vec::new() };
+    (verified, findings)
+}
+
+/// The observer of `plan` whose main file's path ends with `file`.
+fn wp223_observer<'p>(plan: &'p Plan, file: &str) -> &'p slip_model::Observer {
+    plan.observers
+        .iter()
+        .find(|o| String::from_utf8_lossy(&o.main.path).ends_with(file))
+        .unwrap_or_else(|| panic!("no observer for {file}"))
+}
+
+/// Rewrites `obs`'s round-0 map shard in `st` through `edit`.
+fn wp223_edit_map_shard(
+    st: &Store,
+    plan_id: &Digest,
+    obs: &slip_model::Observer,
+    edit: &dyn Fn(&mut Shard),
+) {
+    let bytes = st.read_shard(plan_id, Phase::Map, 0, &obs.id).unwrap().unwrap();
+    let mut shard = Shard::from_bytes(&bytes).unwrap();
+    edit(&mut shard);
+    st.publish_shard(plan_id, Phase::Map, 0, &obs.id, &shard.to_bytes()).unwrap();
+}
+
+/// `obs`'s round-0 map shard section 43 blob ids.
+fn wp223_list_ids(st: &Store, plan_id: &Digest, obs: &slip_model::Observer) -> Vec<Digest> {
+    let bytes = st.read_shard(plan_id, Phase::Map, 0, &obs.id).unwrap().unwrap();
+    Shard::from_bytes(&bytes).unwrap().owned_lists.unwrap().lists
+}
+
+/// WP-223 FR2 (re-check b MF2; lands probe `zz_q3`): every fail-closed
+/// check of `active_existing_openings` on the pre shard's section 43,
+/// reached from the side that tampers with it. Bug class: a fail-closed
+/// check whose only tests reach it from one side (only "no section 43" had
+/// a permanent test; mutants A1, no `Ownership` digest check, and A2, no
+/// incomplete-lists check, survived).
+///
+/// A hand-built entry `(acme, a.cpp)` makes `a.cpp` verify; the control
+/// without it gives `removed acme`. The store is then rewritten after
+/// `declare`, and each tamper must be inert (exit 1, `removed acme`) or a
+/// job failure (exit 4), never `verified`:
+/// - wrong `files` digest, each counter that marks the lists incomplete
+///   (`map.owned.incomplete`, `map.owned.unkeyed`, `map.owned.cause.*`),
+///   section 43 removed, its lists emptied, and `b.cpp`'s section 43
+///   grafted into `a.cpp`'s shard (its digest matches): 1;
+/// - a missing blob, a truncated blob (hash mismatch), an undecodable blob: 4.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one fixture, ten tamper cases with their exit codes")]
+fn wp223_tampered_section_43_inert_or_err() {
+    use slip_model::declared::ExistingOpening;
+
+    let fx = Fixture::new("wp223-fr2-mf2");
+    fx.write(
+        "pre/a.cpp",
+        "namespace acme {}\nnamespace legacy { inline int f() { return 1; } }\nint u() { return legacy::f(); }\n",
+    );
+    fx.write(
+        "post/a.cpp",
+        "namespace acme {}\nnamespace acme { inline int f() { return 1; } }\nint u() { return acme::f(); }\n",
+    );
+    fx.write(
+        "pre/b.cpp",
+        "namespace legacy { inline int g() { return 2; } }\nint v() { return legacy::g(); }\n",
+    );
+    fx.write(
+        "post/b.cpp",
+        "namespace acme { inline int g() { return 2; } }\nint v() { return acme::g(); }\n",
+    );
+    let pre = fx.path("pre");
+    let post = fx.path("post");
+    for dir in [&pre, &post] {
+        assert_clang19_valid(dir, "a.cpp", &[]);
+        assert_clang19_valid(dir, "b.cpp", &[]);
+    }
+    let db = fx.db(
+        "cdb.json",
+        &[
+            ("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp"),
+            ("pre/b.cpp", "clang++ -std=c++20 -c pre/b.cpp"),
+        ],
+    );
+    let acme = Key {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+    }
+    .id();
+    let hand = vec![ExistingOpening {
+        key: acme,
+        file: pre.join("a.cpp").to_str().unwrap().as_bytes().to_vec(),
+    }];
+    let removed_acme = vec![("removed".to_owned(), "acme".to_owned())];
+    let none = |_: &Store, _: &Digest, _: &Plan| {};
+
+    let (v, f) = wp223_tampered_run(&fx, "base", &db, &pre, &post, &hand, &none);
+    assert_code(&v, 0, "MF2 baseline: the hand-built entry makes a.cpp verify");
+    assert!(f.is_empty(), "{f:?}");
+    let (v, f) = wp223_tampered_run(&fx, "stripped", &db, &pre, &post, &[], &none);
+    assert_code(&v, 1, "MF2 control: without the entry acme is removed");
+    assert_eq!(f, removed_acme);
+
+    let counter = |name: &'static str| {
+        move |st: &Store, pid: &Digest, plan: &Plan| {
+            wp223_edit_map_shard(st, pid, wp223_observer(plan, "a.cpp"), &|sh| {
+                if let Some(c) = sh.counters.iter_mut().find(|c| c.name == name) {
+                    c.value = 1;
+                } else {
+                    sh.counters.push(slip_model::Counter { name: name.into(), value: 1 });
+                    sh.counters.sort_by(|a, b| a.name.cmp(&b.name));
+                }
+            });
+        }
+    };
+    type Tamper = Box<dyn Fn(&Store, &Digest, &Plan)>;
+    let cases: Vec<(&str, i32, Tamper)> = vec![
+        (
+            "wrong-digest",
+            1,
+            Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
+                wp223_edit_map_shard(st, pid, wp223_observer(plan, "a.cpp"), &|sh| {
+                    sh.owned_lists.as_mut().unwrap().files = Digest([7; 32]);
+                });
+            }),
+        ),
+        ("incomplete", 1, Box::new(counter("map.owned.incomplete"))),
+        ("unkeyed", 1, Box::new(counter("map.owned.unkeyed"))),
+        ("cause", 1, Box::new(counter("map.owned.cause.unaccounted.typeview.extqual_k9_tu"))),
+        (
+            "no-43",
+            1,
+            Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
+                wp223_edit_map_shard(st, pid, wp223_observer(plan, "a.cpp"), &|sh| {
+                    sh.owned_lists = None;
+                });
+            }),
+        ),
+        (
+            "empty-lists",
+            1,
+            Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
+                wp223_edit_map_shard(st, pid, wp223_observer(plan, "a.cpp"), &|sh| {
+                    sh.owned_lists.as_mut().unwrap().lists.clear();
+                });
+            }),
+        ),
+        (
+            "graft-b",
+            1,
+            Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
+                let ob = wp223_observer(plan, "b.cpp");
+                let bytes = st.read_shard(pid, Phase::Map, 0, &ob.id).unwrap().unwrap();
+                let lists = Shard::from_bytes(&bytes).unwrap().owned_lists;
+                wp223_edit_map_shard(st, pid, wp223_observer(plan, "a.cpp"), &|sh| {
+                    assert_eq!(
+                        sh.owned_lists.as_ref().unwrap().files,
+                        lists.as_ref().unwrap().files,
+                        "the grafted section 43 is formed under the same Ownership"
+                    );
+                    sh.owned_lists.clone_from(&lists);
+                });
+            }),
+        ),
+        (
+            "missing-blob",
+            4,
+            Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
+                for b in wp223_list_ids(st, pid, wp223_observer(plan, "a.cpp")) {
+                    std::fs::remove_file(st.blob_path(&b)).unwrap();
+                }
+            }),
+        ),
+        (
+            "truncated-blob",
+            4,
+            Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
+                for b in wp223_list_ids(st, pid, wp223_observer(plan, "a.cpp")) {
+                    let p = st.blob_path(&b);
+                    let bytes = std::fs::read(&p).unwrap();
+                    std::fs::write(&p, &bytes[..bytes.len() / 2]).unwrap();
+                }
+            }),
+        ),
+        (
+            "undecodable-blob",
+            4,
+            Box::new(|st: &Store, pid: &Digest, plan: &Plan| {
+                let g = st.publish_blob(b"garbage").unwrap();
+                wp223_edit_map_shard(st, pid, wp223_observer(plan, "a.cpp"), &|sh| {
+                    sh.owned_lists.as_mut().unwrap().lists = vec![g];
+                });
+            }),
+        ),
+    ];
+    for (tag, code, tamper) in &cases {
+        let (v, f) = wp223_tampered_run(&fx, tag, &db, &pre, &post, &hand, tamper.as_ref());
+        assert_code(&v, *code, &format!("MF2 {tag}"));
+        if *code == 1 {
+            assert_eq!(f, removed_acme, "MF2 {tag}: inert, the entry does not apply");
+        } else {
+            let err = String::from_utf8_lossy(&v.stderr);
+            assert!(err.contains("owned list"), "MF2 {tag}: the job failure names the list: {err}");
+        }
+    }
+}
