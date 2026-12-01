@@ -1466,7 +1466,13 @@ int run() { return score(legacy::p1, 0) + score(legacy::p2, 0) + score(legacy::p
 /// the entry is given that shape here.
 #[test]
 fn wp222_n2_made_post_none_past_depth_limit_resolves_by_entity() {
+    let opens_inc = "\
+namespace legacy {
+inline int opens_fn() { return 2; }
+}
+";
     let main_cpp = "\
+#include \"gen/opens.inc\"
 namespace legacy {
 template <class T> struct Q {
   template <class U> friend int f(const Q &, U) { return 0; }
@@ -1476,14 +1482,17 @@ inline Q<long> b;
 struct Plain {};
 }
 ";
-    let tree =
-        Tree::new(&common::work_root(), "wp222_n2_post_none", &[("t.cpp", main_cpp.as_bytes())])
-            .unwrap();
+    let tree = Tree::new(
+        &common::work_root(),
+        "wp222_n2_post_none",
+        &[("gen/opens.inc", opens_inc.as_bytes()), ("t.cpp", main_cpp.as_bytes())],
+    )
+    .unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let ownership = Ownership {
         owned: vec![root_str.as_bytes().to_vec()],
         readonly: vec![format!("{root_str}/dep").into_bytes()],
-        rebuilt: Vec::new(),
+        rebuilt: vec![format!("{root_str}/gen").into_bytes()],
     };
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let obs = tree.observer("t.cpp", "c++20", &[]);
@@ -1556,9 +1565,10 @@ struct Plain {};
     let (a, b) = (entries(&with_post), entries(&without_post));
     assert_eq!(a, b, "post: None must not change the ownership facts");
     for n in &made_names {
+        let expect_dep = n == "legacy::opens_fn()";
         assert!(
-            b.iter().any(|e| &e.name == n && !e.dependency),
-            "made entry {n} not recorded: {b:#?}"
+            b.iter().any(|e| &e.name == n && e.dependency == expect_dep),
+            "made entry {n} not recorded with dependency={expect_dep}: {b:#?}"
         );
     }
 }
