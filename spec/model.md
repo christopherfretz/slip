@@ -594,7 +594,7 @@ the same bytes.
 | 26 | spellings | no | `Spellings` (`verify.md` §10.4): the spelled-entity checks of this observer; phase `verify` |
 | 27 | names | with `digests` | `Names` (§8.7): the names digest of each key that has one, and the notes of a verify shard (`verify.md` §4.4); phases `map` and `verify` |
 | 28 | negatives | no | `list<Negative>` (§8.6): the places the map parse looked for a file and found none, sorted; phase `map` |
-| 29 | rule_use | no | `RuleUse` (`verify.md` §9.1), with `kept_via` and `kept` (WP-111); phase `verify` |
+| 29 | — | — | retired (WP-220 fix round 2): `rule_use` with `kept` as a list of indices; no writer writes it |
 | 31 | found | no | `Found` (§8.8): each place where the map parse found a file, with the input it led to, and the classes of `inputs` that were one file; phase `map` |
 | 32 | edits | no | `Edits` (`edits.md` §4): what a transform's run over this observer produced (claims, groups, reports, declarations, instances, or its failure); phase `map` |
 | 33 | rebuilt_use | no | `RebuiltUse` (`verify.md` §9.1): what the walk said of the run's rebuilt entries, and the files that cut an include chain (WP-118); phase `verify`, status `ok` |
@@ -610,6 +610,7 @@ the same bytes.
 | 44 | ownership_pending | no | `Pending` (`verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4): `causes: list<str>` (strictly ascending, not empty, each 1 to 4096 bytes), `file: bytes` (the first opener's subject path; empty if unknown), `line: uv`, `column: uv` (0 exactly when the other is 0): the skipped-group causes step 1's walk dropped in a translation unit none of whose keys a rule matches (`digest.md` §3.4); phase `verify`, status `ok` |
 | 45 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187; id 45 since WP-189 FR2); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
 | 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` or `-U` macro (and were not already refused by rule (2)); informational (does not refuse); phase `verify`, status `ok` |
+| 48 | rule_use | no | `RuleUse` (`verify.md` §9.1), with `kept_via` and `kept` as one `KeptUse` per key some entity has (WP-111; WP-220 fix round 2); phase `verify`, status `ok` |
 | 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
 
 ```
@@ -647,14 +648,15 @@ not assigned (WP-150 took section 35 for `ownership`; WP-154 took sections
 WP-187 took section 42 for `relaxed`, moved to 45 by WP-189 FR2; WP-172
 took section 43 for `owned_lists`; WP-180 fix round 4 took section 44 for
 `ownership_pending`; WP-193 takes section 46 for `pins`; WP-180 limit (iii)
-took section 47 for `cmdline_skipped`; section 64 (ignorable,
+took section 47 for `cmdline_skipped`; WP-220 fix round 2 took section 48
+for `rule_use` (29 retired); section 64 (ignorable,
 `>= FIRST_IGNORABLE`) is `read_only_cuts`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
 38 by WP-174, 40 and 41 by WP-175, 42 by WP-187 (45 since WP-189 FR2),
-43 by WP-172, 44 by WP-180 (fix round 4), and 47 by WP-180 (limit (iii)
-follow-up) as critical sections, and 64 by the read-only includer diagnostic
+43 by WP-172, 44 by WP-180 (fix round 4), 47 by WP-180 (limit (iii)
+follow-up) and 48 by WP-220 (fix round 2) as critical sections, and 64 by the read-only includer diagnostic
 (`read_only_cuts`) as an ignorable section (an older reader skips it without
 refusing the shard, while a reader that knows section 64 validates its
 invariants as for any known section), without a change of the
@@ -669,7 +671,8 @@ so that a reader never meets a payload it does not know under an id it
 knows (WP-111: 25 to 29; WP-139: 17 to 32, when `Edits` gained
 `instances`, `edits.md` §4.5; WP-143: 19 to 22, when `Digests` gained
 `alt`, `digest.md` §11; WP-189 FR2: 42 to 45, when `ChangedSite` gained
-`flags`). `Shard::VERSION` stays 2 (it moves only for
+`flags`; WP-220 fix round 2: 29 to 48, when `RuleUse.kept` became one
+`KeptUse` per key). `Shard::VERSION` stays 2 (it moves only for
 cross-section presence semantics such as WP-112's required `names`), and
 `digests::SCHEME` stays 3 (no stream, key or table row changes; every
 shard of the old `digests` payload is already refused by retired id 19).
@@ -695,9 +698,9 @@ byte of its payload, JSON path `sections.insertions`.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 43, 44, 45 and 47 (the sections of `formats/shard.rs` above 26; retired 42 is not one), and a version-1 shard, which predates `names`, is
+have 27, 28, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 43, 44, 45, 47 and 48 (the sections of `formats/shard.rs` above 26; retired 29 and 42 are not), and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
-`names` and `rule_use` (29) are independent: a verify shard may have
+`names` and `rule_use` (48) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`
 is: a shard with `digests` and without `names` is `Malformed` at the
 first byte of the `digests` payload, JSON path `sections.names` (a pre
@@ -1738,11 +1741,11 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   order).
 - The shard's optional sections appear in ascending id order after
   `"counters"`: `"verdict"` (21), `"digests"` (22), `"surplus"` (23),
-  `"binding"`, `"spellings"`, `"names"`, `"negatives"`, `"rule_use"`,
+  `"binding"`, `"spellings"`, `"names"`, `"negatives"`,
   `"found"`, `"edits"`, `"rebuilt_use"`, `"existing_use"`, `"ownership"`,
   `"token_use"`, `"watched_rows"`, `"insertions"`, `"facts"`, `"consulted"`,
   `"owned_lists"`, `"ownership_pending"`, `"relaxed"`, `"cmdline_skipped"`,
-  `"read_only_cuts"` (64, ignorable). Their members are
+  `"rule_use"` (48), `"read_only_cuts"` (64, ignorable). Their members are
   named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,
   `edits.md` §4, and §8.6–§8.11 (`Finding.where` is `"where"`), in field
   order, all required. A group's members are `"class"`, `"file"`,

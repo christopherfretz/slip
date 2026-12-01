@@ -3,7 +3,7 @@
 //! offsets and paths are `spec/landed/edits/WP-060.md` §5, the JSON form
 //! its §2.
 
-use crate::agreement::{Binding, RuleUse, Surplus, Use};
+use crate::agreement::{Binding, KeptUse, RuleUse, Surplus, Use};
 use crate::json::Value;
 use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Status};
@@ -18,10 +18,11 @@ use super::common::{
 /// Section 23, `surplus` (WP-143): informational per-rule surplus reference counts.
 pub(super) const SURPLUS: u64 = 23;
 pub(super) const BINDING: u64 = 24;
-/// `rule_use` with `kept_via` and `kept` (WP-111). Id 25, its payload
-/// before them, is retired: no writer writes it, and a shard with it is
-/// `UnknownSection`, as a reserved id is.
-pub(super) const RULE_USE: u64 = 29;
+/// `rule_use` with `kept` as one `KeptUse` per key (WP-220 fix round 2).
+/// Ids 25 (before `kept_via` and `kept`, WP-111) and 29 (`kept` as a list
+/// of indices) are retired: no writer writes them, and a shard with one
+/// is `UnknownSection`, as a reserved id is.
+pub(super) const RULE_USE: u64 = 48;
 
 /// Where an invariant is violated.
 #[derive(Clone, Copy, Debug)]
@@ -61,7 +62,8 @@ pub(super) fn binding_violation(phase: Phase, status: Status) -> Option<(Loc, &'
 /// `rule_use` (`spec/model.md` §8, `spec/verify.md` §9.1): phase `verify`,
 /// status `ok`; then `uses` strictly ascending by `rule` over the whole
 /// list, then no `Use` with all three counts 0, then `kept` strictly
-/// ascending (WP-111).
+/// ascending by index (WP-111), then no `KeptUse` with all three counts 0
+/// (WP-220 fix round 2).
 pub(super) fn rule_use_violation(
     r: &RuleUse,
     phase: Phase,
@@ -80,8 +82,11 @@ pub(super) fn rule_use_violation(
     if let Some(i) = uses.iter().position(|u| u.via == 0 && u.direct == 0 && u.kept_via == 0) {
         return Some((Loc::Use(i), "a use has via, direct and kept_via all 0"));
     }
-    if let Some(i) = (1..r.kept.len()).find(|&i| r.kept[i - 1] >= r.kept[i]) {
+    if let Some(i) = (1..r.kept.len()).find(|&i| r.kept[i - 1].index >= r.kept[i].index) {
         return Some((Loc::Kept(i), "kept is not strictly ascending"));
+    }
+    if let Some(i) = r.kept.iter().position(|k| k.held == 0 && k.via == 0 && k.unfit == 0) {
+        return Some((Loc::Kept(i), "a kept use has held, via and unfit all 0"));
     }
     None
 }
@@ -130,7 +135,7 @@ pub(super) fn encode_rule_use(e: &mut Encoder, r: &RuleUse) {
     }
     e.count(r.kept.len());
     for k in &r.kept {
-        e.uv(*k);
+        e.uv(k.index).uv(k.held).uv(k.via).uv(k.unfit);
     }
 }
 
@@ -197,7 +202,9 @@ pub(super) fn decode_rule_use(d: &mut Decoder<'_>) -> Result<(RuleUse, Offsets)>
     let uses = dec_list(d, Some(&mut o.uses), |d| {
         Ok(Use { rule: d.uv()?, via: d.uv()?, direct: d.uv()?, kept_via: d.uv()? })
     })?;
-    let kept = dec_list(d, Some(&mut o.kept), Decoder::uv)?;
+    let kept = dec_list(d, Some(&mut o.kept), |d| {
+        Ok(KeptUse { index: d.uv()?, held: d.uv()?, via: d.uv()?, unfit: d.uv()? })
+    })?;
     Ok((RuleUse { rules, uses, kept }, o))
 }
 
@@ -225,7 +232,18 @@ pub(super) fn render_rule_use(r: &RuleUse) -> Value {
             ])
         })
         .collect();
-    let kept = r.kept.iter().map(|&k| json_uv(k)).collect();
+    let kept = r
+        .kept
+        .iter()
+        .map(|k| {
+            object(vec![
+                ("index", json_uv(k.index)),
+                ("held", json_uv(k.held)),
+                ("via", json_uv(k.via)),
+                ("unfit", json_uv(k.unfit)),
+            ])
+        })
+        .collect();
     object(vec![
         ("rules", json_digest(&r.rules)),
         ("uses", Value::Array(uses)),
@@ -256,6 +274,14 @@ pub(super) fn read_rule_use(v: &Value, at: &At<'_>) -> JResult<RuleUse> {
                 kept_via: read_uv(kept_via, &at.key("kept_via"))?,
             })
         })?,
-        kept: read_list(kept, &at.key("kept"), read_uv)?,
+        kept: read_list(kept, &at.key("kept"), |v, at| {
+            let [index, held, via, unfit] = read_record(v, at, ["index", "held", "via", "unfit"])?;
+            Ok(KeptUse {
+                index: read_uv(index, &at.key("index"))?,
+                held: read_uv(held, &at.key("held"))?,
+                via: read_uv(via, &at.key("via"))?,
+                unfit: read_uv(unfit, &at.key("unfit"))?,
+            })
+        })?,
     })
 }

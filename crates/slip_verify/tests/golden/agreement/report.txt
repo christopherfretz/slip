@@ -19,6 +19,8 @@ stale rule 0 direct 0 kept_via 1 /m/a0.cc
 stale rule 1 direct 2 kept_via 0 /m/a0.cc
 stale rule 1 direct 1 kept_via 0 /m/a1.cc
 unused rule 2
+kept 1005000000000000 held 0 via 1 unfit 0
+kept 1006000000000000 held 0 via 0 unfit 0
 spelling obligations 3 passed 1 failed 2
 spelling denotes_other /s/a.h:5-9 1041000000000000 observers 2 other119
 spelling unseen /s/b.h:0-3 1042000000000000 observers 0

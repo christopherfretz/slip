@@ -1,0 +1,3 @@
+# WP-220 fix round 2: a kept key with C language linkage (keyed under no namespace, so no namespace
+# rule moves it or leaves it): `unfit`.
+relocate legacy => :: acme

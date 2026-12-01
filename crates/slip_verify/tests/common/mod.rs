@@ -5,7 +5,7 @@
 
 #![allow(dead_code, reason = "each test file uses a part")]
 
-use slip_model::agreement::{Binding, RuleUse, Use};
+use slip_model::agreement::{Binding, KeptUse, RuleUse, Use};
 use slip_model::declared::Declared;
 use slip_model::digests::{Digests, SCHEME, tu_digest};
 use slip_model::edits::{
@@ -354,6 +354,17 @@ impl Run {
 /// A use of rule `rule`.
 pub fn used(rule: u64, via: u64, direct: u64) -> Use {
     Use { rule, via, direct, kept_via: 0 }
+}
+
+/// Kept key `index` seen by one walk: its entities `held`, reached `via` a
+/// rule and `unfit` (§9.2, WP-220 fix round 2).
+pub fn kept_use(index: u64, held: u64, via: u64, unfit: u64) -> KeptUse {
+    KeptUse { index, held, via, unfit }
+}
+
+/// Kept key `index` held by one entity.
+pub fn held(index: u64) -> KeptUse {
+    kept_use(index, 1, 0, 0)
 }
 
 /// A use of namespace rule `rule` with its `kept_via` (§9.2).

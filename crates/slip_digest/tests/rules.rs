@@ -29,6 +29,13 @@
 //!   and says nothing of equality. The counts are the walk's
 //!   (`Output::rule_use`, WP-069, WP-111; `tests/rule_use.rs` has the
 //!   cases of §9.1 itself).
+//! - `kept held <h> via <v> unfit <u> <name>` (WP-220 fix round 2): the
+//!   walk's state of the `kept.txt` key `<name>` (`Output::kept`,
+//!   `spec/verify.md` §9.2 "Every kept key is proved"): `<h>` entities
+//!   held it, `<v>` reached it through a rule (`kept_via`), `<u>` are of a
+//!   kind a `kept` line cannot name. With one such line, the walk's list
+//!   is exactly the lines given (a key of `kept.txt` with no line has all
+//!   three 0, so it is not in the list).
 //! - `collisions <n>`: the post-image's counter `digest.collisions`
 //!   (`spec/digest.md` §12) is `n`. Without the line it must be 0.
 //! - `refused <text>`: the table cannot be made: the resolver or
@@ -316,6 +323,9 @@ struct Expected {
     openings: BTreeSet<String>,
     /// `surplus <rule_line> <count>` lines (WP-143 Item 5), optional.
     surplus: Vec<(usize, u64)>,
+    /// `kept held <h> via <v> unfit <u> <name>` lines (WP-220 fix round
+    /// 2), normalised as [`Post::kept`] writes them; `None` with no line.
+    kept: Option<BTreeSet<String>>,
 }
 
 fn expected(dir: &Path, file: &str) -> Result<Expected, String> {
@@ -404,6 +414,7 @@ fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
             || l.starts_with("alternate ")
             || l.starts_with("opening ")
             || l.starts_with("surplus ")
+            || l.starts_with("kept ")
     })?;
     let mut rebuilt = BTreeSet::new();
     let mut alternates = BTreeSet::new();
@@ -412,7 +423,26 @@ fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
     let mut uses = Vec::new();
     let (mut collisions, mut refused) = (0, None);
     let mut lists: Option<Vec<String>> = None;
+    let mut kept: Option<BTreeSet<String>> = None;
     for (n, l) in own {
+        if let Some(rest) = l.strip_prefix("kept ") {
+            let w: Vec<&str> = rest.split_whitespace().collect();
+            let ok = match w.as_slice() {
+                ["held", h, "via", v, "unfit", u, _, ..] => {
+                    [h, v, u].iter().all(|x| x.parse::<u64>().is_ok())
+                }
+                _ => false,
+            };
+            if !ok {
+                return Err(format!(
+                    "{file}:{n}: `{l}` is not `kept held <n> via <n> unfit <n> <name>`"
+                ));
+            }
+            if !kept.get_or_insert_with(BTreeSet::new).insert(w.join(" ")) {
+                return Err(format!("{file}:{n}: `{l}` is given twice"));
+            }
+            continue;
+        }
         if parse_wp143_line(&l, file, n, &mut alternates, &mut openings, &mut surplus)? {
             continue;
         }
@@ -475,6 +505,7 @@ fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
         alternates,
         openings,
         surplus,
+        kept,
     })
 }
 
@@ -620,6 +651,9 @@ struct Post {
     unruled: Option<Output>,
     /// The walk's `relied` and `declares` lines (WP-118).
     rebuilt: BTreeSet<String>,
+    /// The walk's kept keys (`Output::kept`), each as
+    /// `held <h> via <v> unfit <u> <name>`, `<name>` its `kept.txt` line.
+    kept: BTreeSet<String>,
 }
 
 /// The counts of the rule of line `n` in the walk's `rule_use` (0 for a
@@ -716,12 +750,15 @@ fn post_side(
         with_own(input, own, move |ro| -> Result<Post, String> {
             let recs = records(input, &t.table, ro, &existing, &existing_local)
                 .map_err(|e| format!("records under the table: {e}"))?;
-            let kept = kept_keys(&kept_names(dir), &recs)?;
+            let names = kept_names(dir);
+            let kept = kept_keys(&names, &recs)?;
             let first = digest_with(input, &t.table, ro, &existing, &existing_local, true, &kept);
             if digest_with(input, &t.table, ro, &existing, &existing_local, true, &kept) != first {
                 return Err("the post-image under its table: two walks differ".into());
             }
-            if first.kept != (0..kept.len() as u64).collect::<Vec<_>>() {
+            if first.kept.iter().map(|k| k.index).collect::<Vec<_>>()
+                != (0..kept.len() as u64).collect::<Vec<_>>()
+            {
                 return Err(format!("kept: {} keys, the walk saw {:?}", kept.len(), first.kept));
             }
             if std::env::var_os("SLIP_DIGEST_DUMP").is_some() {
@@ -786,7 +823,24 @@ fn post_side(
                 .map_err(|e| format!("key agreement (every file read-only): {e}"))?;
             }
             let rebuilt = rebuilt_lines(&t, own, &first.rebuilt)?;
-            Ok(Post { table: t, digested: common::digested(first), uses: got, unruled, rebuilt })
+            let mut kept_lines = BTreeSet::new();
+            for k in &first.kept {
+                let key = kept[usize::try_from(k.index).unwrap()];
+                for n in &names {
+                    if kept_keys(std::slice::from_ref(n), &recs)? == [key] {
+                        kept_lines
+                            .insert(format!("held {} via {} unfit {} {n}", k.held, k.via, k.unfit));
+                    }
+                }
+            }
+            Ok(Post {
+                table: t,
+                digested: common::digested(first),
+                uses: got,
+                unruled,
+                rebuilt,
+                kept: kept_lines,
+            })
         })
     })?
 }
@@ -1225,6 +1279,11 @@ fn one(
         problems.push(p);
     }
     check_openings_and_surplus(e, &post, &mut problems);
+    if let Some(want) = &e.kept
+        && *want != post.kept
+    {
+        problems.push(format!("kept: expected {want:?}, the walk gave {:?}", post.kept));
+    }
     // An equal case under rules that would be equal without them shows
     // nothing of the rules, unless `rules.txt` says so (`# vacuous`).
     let vacuous_ok = std::fs::read_to_string(dir.join("rules.txt"))

@@ -445,7 +445,8 @@ fn rejects_files_absent_with_rules_and_present_without() {
 
     let o = files();
     let (payload, at) = raw_payload_v2(&[], [&[], &[], &[]], &[], Some(&o));
-    let json = json_with("rules", Value::Array(vec![]));
+    let mut json = json_with("rules", Value::Array(vec![]));
+    set(&mut json, &["sections", "declared", "kept"], Value::Array(vec![]));
     rejected(&decl2(&payload), base(&payload) + at.files, &json, "sections.declared.files");
     assert_eq!(Declared::from_bytes(&decl2(&payload)).unwrap_err().what, "files without a rule");
     assert!(Declared::none().with_files(Some(o)).validate().is_err());
@@ -514,6 +515,24 @@ fn rejects_kept_also_removed() {
             .unwrap(),
     );
     round_trip(&ok);
+}
+
+// verify §2 (row 3a, WP-220 fix round 2): `kept` with no rule says nothing
+// the comparison does not, and is refused at `kept[0]`.
+#[test]
+fn rejects_kept_without_a_rule() {
+    let kept = [d(1), d(2)];
+    let (payload, at) = raw_payload_v2(&[], [&[], &[], &[]], &kept, None);
+    let mut json = json_with("kept", json_keys(&kept));
+    for list in ["changed", "created", "removed"] {
+        set(&mut json, &["sections", "declared", list], Value::Array(vec![]));
+    }
+    set(&mut json, &["sections", "declared", "rules"], Value::Array(vec![]));
+    set(&mut json, &["sections", "declared", "files"], Value::Null);
+    let offset = base(&payload) + at.kept_at[0];
+    rejected(&decl2(&payload), offset, &json, "sections.declared.kept[0]");
+    assert_eq!(Declared::from_bytes(&decl2(&payload)).unwrap_err().what, "kept without a rule");
+    assert!(Declared::none().with_kept(kept.to_vec()).unwrap().validate().is_err());
 }
 
 // verify §2 (row 3a, WP-220 fix round 2): a kept key that is the key a

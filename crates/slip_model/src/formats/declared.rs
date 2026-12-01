@@ -123,6 +123,7 @@ impl Loc {
 pub(super) const KEPT_UNSORTED: &str = "kept is not strictly ascending";
 pub(super) const KEPT_REMOVED: &str = "a kept key is also in removed";
 pub(super) const KEPT_PRODUCED: &str = "a kept key is the key a rule produces";
+pub(super) const KEPT_NO_RULE: &str = "kept without a rule";
 pub(super) const OWNED_EMPTY: &str = "owned is empty";
 pub(super) const NOT_CANONICAL: &str = "not a canonical absolute path";
 pub(super) const OWNED_UNSORTED: &str = "owned is not strictly ascending";
@@ -277,6 +278,13 @@ fn kept_contradiction(x: &Declared) -> Option<(Loc, &'static str)> {
         .collect();
     if let Some(i) = kept.iter().position(|k| produced.contains(k)) {
         return Some((Loc::KeptAt(i), KEPT_PRODUCED));
+    }
+    // With no rule nothing is mapped: every entity keeps its key, the
+    // comparison alone checks it, and the walk counts nothing (no
+    // `rule_use`). A second encoding of the empty claim is refused, as
+    // `existing without a namespace rule` is.
+    if x.rules().rules().is_empty() {
+        return Some((Loc::KeptAt(0), KEPT_NO_RULE));
     }
     None
 }

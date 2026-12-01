@@ -27,17 +27,38 @@ pub struct Use {
     pub kept_via: u64,
 }
 
-/// Section 25, `rule_use` (`spec/verify.md` §9.1).
+/// What one walk saw of one key of `Declared.kept` (`spec/verify.md`
+/// §9.2, WP-220 fix round 2): the entities whose mapped key it is, by the
+/// first state that holds of each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KeptUse {
+    /// The key's index in `Declared.kept`.
+    pub index: u64,
+    /// Entities that have the key as their own, unmapped key, of a kind
+    /// that can stay (`fit`: not a namespace, parent a namespace or the
+    /// root).
+    pub held: u64,
+    /// Fit entities a rule reached: their own key, or a level of their
+    /// namespace chain, was matched by a rule (they are counted in that
+    /// rule's `kept_via`).
+    pub via: u64,
+    /// Entities of a kind a `kept` line cannot name: a namespace, or one
+    /// whose key's parent is not a namespace or the root.
+    pub unfit: u64,
+}
+
+/// Section 48, `rule_use` (`spec/verify.md` §9.1).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RuleUse {
     /// The `rules_id` of the table the walk had.
     pub rules: Digest,
     /// Sorted by `rule`, no two equal; only rules with a count not 0.
     pub uses: Vec<Use>,
-    /// The keys of `Declared.kept` some entity of the walk has, as indices
-    /// into that list, strictly ascending (`spec/verify.md` §9.2: a kept
-    /// key no observer has is reported).
-    pub kept: Vec<u64>,
+    /// The keys of `Declared.kept` some entity of the walk has, strictly
+    /// ascending by `index`, none with all three counts 0
+    /// (`spec/verify.md` §9.2: every kept key is held by some observer,
+    /// never reached through a rule, never of an unfit kind).
+    pub kept: Vec<KeptUse>,
 }
 
 /// Section 24, `binding` (`spec/verify.md` §9.1): what a verify shard was

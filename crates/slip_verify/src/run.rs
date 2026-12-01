@@ -706,6 +706,16 @@ struct StrictMode {
     strings: bool,
 }
 
+/// One kept key's fold (§9.2, WP-220 fix round 2): the folded observers
+/// whose `rule_use` names it, and those with an entity of each state.
+#[derive(Clone, Copy, Debug, Default)]
+struct KeptSeen {
+    seen: u64,
+    held: u64,
+    via: u64,
+    unfit: u64,
+}
+
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
@@ -718,11 +728,11 @@ pub struct Report {
     /// How many observers' `rule_use` was folded: those `verified` or
     /// `mismatch` (§9.3; an `unverifiable` shard's is checked only).
     rule_use_folded: u64,
-    /// `Declared.kept`, and per key the observers whose read `rule_use`
-    /// says some entity has it (§9.2: a kept key no observer has is
-    /// reported like an exemption no observer needed).
+    /// `Declared.kept`, and per key the folded observers whose
+    /// `rule_use` says some entity has it, and those with an entity
+    /// `held`, `via` and `unfit` (§9.2, WP-220 fix round 2): in that order.
     kept: Vec<Digest>,
-    kept_seen: Vec<u64>,
+    kept_seen: Vec<KeptSeen>,
     /// The round of the pre shards (§9.5 `pre_round`).
     pre: u64,
     overlay: Option<Box<OverlayRun>>,
@@ -858,7 +868,7 @@ impl Report {
             used_rules: vec![false; rules],
             rule_use_folded: 0,
             kept: declared.kept().to_vec(),
-            kept_seen: vec![0; declared.kept().len()],
+            kept_seen: vec![KeptSeen::default(); declared.kept().len()],
             pre: 0,
             overlay: None,
             stale: BTreeMap::new(),
@@ -1326,9 +1336,10 @@ impl Report {
                         ));
                     }
                     let kept = self.kept.len() as u64;
-                    if let Some(i) = u.kept.iter().find(|&&i| i >= kept) {
+                    if let Some(k) = u.kept.iter().find(|k| k.index >= kept) {
                         return Err(format!(
-                            "the shard's rule_use names kept key {i}; the run has {kept}"
+                            "the shard's rule_use names kept key {}; the run has {kept}",
+                            k.index
                         ));
                     }
                 }
@@ -1845,10 +1856,15 @@ impl Report {
                     }
                 }
             }
-            for &k in &u.kept {
+            for k in &u.kept {
                 // Checked against the table by `ours` (A4).
-                if let Some(n) = usize::try_from(k).ok().and_then(|k| self.kept_seen.get_mut(k)) {
-                    *n += 1;
+                if let Some(n) =
+                    usize::try_from(k.index).ok().and_then(|i| self.kept_seen.get_mut(i))
+                {
+                    n.seen += 1;
+                    n.held += u64::from(k.held > 0);
+                    n.via += u64::from(k.via > 0);
+                    n.unfit += u64::from(k.unfit > 0);
                 }
             }
         }
@@ -2145,7 +2161,30 @@ impl Report {
         };
         let not_passed = self.spellings().iter().filter(|o| !o.passed()).count();
         let ownership = self.ownership.as_ref().map_or(0, OwnershipFoldResult::issue_count);
-        combine(states, self.stale_count, not_passed, ownership, self.ownership_pending.len())
+        let v =
+            combine(states, self.stale_count, not_passed, ownership, self.ownership_pending.len());
+        if self.kept_rejected().next().is_some() { RunVerdict::NotVerified } else { v }
+    }
+
+    /// Whether this run proves where a kept key is (§9.2, WP-220 fix
+    /// round 2): every observer of the plan selected, and each one's
+    /// `rule_use` folded (`verified` or `mismatch`). Under `--only`, or
+    /// with an observer whose rule use was not read, a key no folded
+    /// observer held is listed and changes no verdict: the run claims
+    /// less, or is not verified for another reason.
+    fn kept_complete(&self) -> bool {
+        self.selected == self.header.plan_observers && self.rule_use_folded == self.selected
+    }
+
+    /// The kept keys that make the run not verified (§9.2), with their
+    /// fold: one an entity of an unfit kind has in some folded observer,
+    /// or, when [`Report::kept_complete`], one no folded observer held.
+    fn kept_rejected(&self) -> impl Iterator<Item = (&Digest, &KeptSeen)> {
+        let complete = self.kept_complete();
+        self.kept
+            .iter()
+            .zip(&self.kept_seen)
+            .filter(move |(_, n)| n.unfit > 0 || (complete && n.held == 0))
     }
 
     /// Every stale pair (§9.2), sorted by `(rule, plan position)`.
@@ -2224,8 +2263,8 @@ impl Report {
                 });
             }
         }
-        for (k, &n) in self.kept.iter().zip(&self.kept_seen) {
-            out.push(ExemptionRow { list: "kept", key: *k, file: None, observers: n });
+        for (k, n) in self.kept.iter().zip(&self.kept_seen) {
+            out.push(ExemptionRow { list: "kept", key: *k, file: None, observers: n.seen });
         }
         for (k, &n) in self.existing.iter().zip(&self.existing_seen) {
             out.push(ExemptionRow { list: "existing", key: *k, file: None, observers: n });
@@ -2244,7 +2283,19 @@ impl Report {
     /// The keys of `Declared.kept` no read shard of this run has (§9.2),
     /// ascending: reported like an exemption no observer needed.
     pub fn unseen_kept(&self) -> Vec<Digest> {
-        self.kept.iter().zip(&self.kept_seen).filter(|(_, n)| **n == 0).map(|(k, _)| *k).collect()
+        self.kept
+            .iter()
+            .zip(&self.kept_seen)
+            .filter(|(_, n)| n.seen == 0)
+            .map(|(k, _)| *k)
+            .collect()
+    }
+
+    /// Per key of `Declared.kept`, in its order (§9.2, §9.4, WP-220 fix
+    /// round 2): the key and the folded observers that held it, reached it
+    /// through a rule, and found it of an unfit kind.
+    pub fn kept(&self) -> Vec<(Digest, u64, u64, u64)> {
+        self.kept.iter().zip(&self.kept_seen).map(|(k, n)| (*k, n.held, n.via, n.unfit)).collect()
     }
 
     /// The keys of `Declared.existing` no folded shard of this run matched
@@ -2554,6 +2605,23 @@ impl Report {
             ("stale", Value::Array(stale)),
             ("unused", Value::Array(self.unused().into_iter().map(uv).collect())),
         ];
+        if !self.kept.is_empty() {
+            let kept = self
+                .kept
+                .iter()
+                .zip(&self.kept_seen)
+                .map(|(k, n)| {
+                    obj(vec![
+                        ("key", digest(k)),
+                        ("name", Value::Null),
+                        ("held", uv(n.held)),
+                        ("via", uv(n.via)),
+                        ("unfit", uv(n.unfit)),
+                    ])
+                })
+                .collect();
+            members.push(("kept", Value::Array(kept)));
+        }
         if !self.surplus.is_empty() {
             let surplus = self
                 .surplus
@@ -3083,6 +3151,19 @@ impl Report {
             }
             for r in unused {
                 let _ = writeln!(out, "unused rule {r}");
+            }
+            for (k, n) in self.kept.iter().zip(&self.kept_seen) {
+                if n.held > 0 && n.via == 0 && n.unfit == 0 {
+                    continue;
+                }
+                let _ = writeln!(
+                    out,
+                    "kept {} held {} via {} unfit {}",
+                    short(k),
+                    n.held,
+                    n.via,
+                    n.unfit
+                );
             }
             self.ownership_pending_text(out);
             self.cmdline_skipped_text(out);
