@@ -172,6 +172,9 @@ pub struct PpDef {
     /// Whether this definition came from the command line (`-D` /
     /// `PpOptions::defines`, `DefSource::CommandLine`; WP-180 limit (iii)).
     pub cmdline: bool,
+    /// Whether this definition is a compiler predefine (the predefines text
+    /// of `<built-in>`, `DefSource::Predefined`; limit (iii), WP-216 round 3).
+    pub predefined: bool,
 }
 
 /// The translation unit's conditional directives and the `#define`,
@@ -197,6 +200,9 @@ pub struct PpStream {
     /// Whether any definition or undef in the stream came from the command
     /// line (`DefSource::CommandLine`; WP-180 limit (iii) fast path).
     pub has_cmdline: bool,
+    /// Whether any definition in the stream is a compiler predefine
+    /// (`DefSource::Predefined`; limit (iii), WP-216 round 3).
+    pub has_predefined: bool,
     /// Some instance holding a directive could not be placed in the order
     /// (its inclusion or import location was not found): its directives
     /// follow everything else, and the walk fails closed.
@@ -304,16 +310,8 @@ impl Inclusions {
             skipped_conds(record, sm, &mut rows, &def_origin);
 
         let stream = build_stream(record, sm, main_file, &rows, &names, name_strs, &def_origin);
-        let gaps = record.gaps();
-        // WP-180's `macro_walk` needs macro definitions, `#undef`s, push/pop
-        // events, and condition reads, which `PpRecordScope::Structure` omits
-        // (Kiln #976 / WP-3729): fail closed (`incomplete`) if a record was
-        // recorded in narrower scope, or if any skipped inclusion lacked an
-        // enclosing `CondIx`.
-        let incomplete = gaps.contains(RecordFlags::TRUNCATED)
-            || gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED)
-            || !record.scope().is_full()
-            || unplaced_skipped_inc;
+        let incomplete =
+            record_incomplete(record.gaps(), record.scope().is_full(), unplaced_skipped_inc);
         Inclusions {
             main_file,
             main_skipped_conds,
@@ -476,10 +474,26 @@ fn inclusion_rows(record: &PpRecord) -> Vec<InclusionRow> {
 /// nested conditional) contains a skipped inclusion directive, in O(N) total.
 /// Returns `(cond_has_skipped_inc, unplaced_skipped_inc)`.
 fn skipped_inc_cond_flags(record: &PpRecord) -> (Vec<bool>, bool) {
-    let mut flags = vec![false; record.conds().len()];
+    cond_flags_of(
+        record.conds().len(),
+        record.skipped_inclusions().iter().map(crate::kiln::pp::SkippedInclusion::cond),
+        |c| record.enclosing(c),
+    )
+}
+
+/// [`skipped_inc_cond_flags`] over `conds` conditionals, the innermost
+/// conditional of each skipped inclusion (`innermost`) and Kiln's
+/// `enclosing`: a test seam (WP-216 round 3, N-1), as Kiln leaves a skipped
+/// inclusion unplaced only on truncation, which no fixture reaches.
+fn cond_flags_of(
+    conds: usize,
+    innermost: impl IntoIterator<Item = Option<CondIx>>,
+    enclosing: impl Fn(CondIx) -> Option<CondIx>,
+) -> (Vec<bool>, bool) {
+    let mut flags = vec![false; conds];
     let mut unplaced = false;
-    for si in record.skipped_inclusions() {
-        let Some(mut cur) = si.cond() else {
+    for cond in innermost {
+        let Some(mut cur) = cond else {
             unplaced = true;
             continue;
         };
@@ -488,13 +502,26 @@ fn skipped_inc_cond_flags(record: &PpRecord) -> (Vec<bool>, bool) {
                 break;
             }
             *slot = true;
-            let Some(parent) = record.enclosing(cur) else {
+            let Some(parent) = enclosing(cur) else {
                 break;
             };
             cur = parent;
         }
     }
     (flags, unplaced)
+}
+
+/// Whether the record cannot be trusted whole (`Inclusions::incomplete`):
+/// truncated or out of location space (`gaps`), recorded in narrower
+/// scope than `Full` (WP-180's `macro_walk` needs macro definitions,
+/// `#undef`s, push/pop events and condition reads, which
+/// `PpRecordScope::Structure` omits: Kiln #976 / WP-3729), or holding a
+/// skipped inclusion placed in no conditional (`unplaced_skipped_inc`).
+fn record_incomplete(gaps: RecordFlags, full_scope: bool, unplaced_skipped_inc: bool) -> bool {
+    gaps.contains(RecordFlags::TRUNCATED)
+        || gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED)
+        || !full_scope
+        || unplaced_skipped_inc
 }
 
 /// Collects every skipped conditional directive (`NotTaken` / `NotEvaluated`)
@@ -613,6 +640,7 @@ fn compact_defs(
                 file: def_origin.get(i).copied().flatten().map(DefOrigin::file),
                 prev: None,
                 cmdline: def.source == DefSource::CommandLine,
+                predefined: def.source == DefSource::Predefined,
             });
         }
     }
@@ -852,6 +880,7 @@ fn build_stream(
     }
     let has_cmdline = defs.iter().any(|d| d.cmdline)
         || events.iter().any(|e| matches!(e.kind, PpEventKind::Undef { cmdline: true, .. }));
+    let has_predefined = defs.iter().any(|d| d.predefined);
     PpStream {
         events,
         reads,
@@ -860,6 +889,7 @@ fn build_stream(
         name_strs,
         conds: max_cond,
         has_cmdline,
+        has_predefined,
         unordered,
     }
 }
@@ -927,6 +957,33 @@ fn directive_in_invocation_with_cond(
 fn any_within(points: &[u32], lo: u32, hi: u32) -> bool {
     let i = points.partition_point(|&p| p < lo);
     points.get(i).is_some_and(|&p| p < hi)
+}
+
+#[cfg(test)]
+mod wp216_tests {
+    use super::{CondIx, RecordFlags, cond_flags_of, record_incomplete};
+
+    /// WP-216 round 3, N-1 (mutant M11): a skipped inclusion Kiln placed in
+    /// no conditional makes the record incomplete (the ownership walk then
+    /// taints `<order>` with `owned/incomplete-inclusions`), and a placed
+    /// one marks its conditional and every enclosing one.
+    #[test]
+    fn wp216_an_unplaced_skipped_inclusion_makes_the_record_incomplete() {
+        let c = CondIx::from_index;
+        // Conditional 2 is nested in 0; 1 stands alone.
+        let enclosing = |x: CondIx| (x == c(2)).then(|| c(0));
+        let (flags, unplaced) = cond_flags_of(3, [Some(c(2))], enclosing);
+        assert_eq!((flags, unplaced), (vec![true, false, true], false));
+        let (flags, unplaced) = cond_flags_of(3, [None, Some(c(1))], enclosing);
+        assert_eq!((flags, unplaced), (vec![false, true, false], true));
+
+        let clean = RecordFlags::empty();
+        assert!(!record_incomplete(clean, true, false));
+        assert!(record_incomplete(clean, true, true), "an unplaced skipped inclusion");
+        assert!(record_incomplete(clean, false, false), "a Structure-scope record");
+        assert!(record_incomplete(RecordFlags::TRUNCATED, true, false));
+        assert!(record_incomplete(RecordFlags::LOC_SPACE_EXHAUSTED, true, false));
+    }
 }
 
 #[cfg(test)]
