@@ -99,9 +99,13 @@ struct Program {
     at: Option<(OsString, FileId)>,
 }
 
-/// A file's identity: device, inode, size, and modification and change
-/// times (a rewrite changes the change time, which a process cannot set
-/// back); elsewhere than Unix, size and modification time.
+/// A file's identity: device, size, and modification and change times (a
+/// rewrite, or a rename onto the path, gives the file there a new change
+/// time, which a process cannot set back); elsewhere than Unix, size and
+/// modification time. Not the inode number: a FUSE mount (this host's
+/// virtiofs workspace) numbers a file when it is looked up and again after
+/// the kernel forgets it, so an unchanged file that sat unused through a
+/// long build came back with another number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FileId(Vec<i128>);
 
@@ -112,7 +116,6 @@ fn file_id(path: &Path) -> Option<FileId> {
         use std::os::unix::fs::MetadataExt as _;
         Some(FileId(vec![
             i128::from(meta.dev()),
-            i128::from(meta.ino()),
             i128::from(meta.size()),
             i128::from(meta.mtime()),
             i128::from(meta.mtime_nsec()),
@@ -786,4 +789,30 @@ fn gate_differences(before: &GateSnapshot, after: &GateSnapshot) -> Vec<String> 
         _ => out.push("the root's `.git` appeared or was removed".to_owned()),
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The identity leaves the inode number out (fix round 4's local gate:
+    /// the toolchain's `clippy-driver` and `cargo-clippy`, unchanged since
+    /// they were installed, "changed" during the `kiln` step's build on the
+    /// virtiofs workspace, whose inode numbers are given at lookup).
+    #[cfg(unix)]
+    #[test]
+    fn file_identity_is_not_the_inode_number() {
+        use std::os::unix::fs::MetadataExt as _;
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let meta = std::fs::metadata(&path).expect("xtask/Cargo.toml");
+        let want = FileId(vec![
+            i128::from(meta.dev()),
+            i128::from(meta.size()),
+            i128::from(meta.mtime()),
+            i128::from(meta.mtime_nsec()),
+            i128::from(meta.ctime()),
+            i128::from(meta.ctime_nsec()),
+        ]);
+        assert_eq!(file_id(&path), Some(want));
+    }
 }
