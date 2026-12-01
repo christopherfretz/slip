@@ -126,6 +126,7 @@ fn shard_with(observer: Digest, status: Status, counters: Vec<(&str, u64)>) -> S
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
     }
