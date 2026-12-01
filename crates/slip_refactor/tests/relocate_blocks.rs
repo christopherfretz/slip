@@ -801,9 +801,10 @@ fn driver_runs_assigned_cases() {
     }
     let cpu_ticks = cpu_before.zip(process_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
     // Whole-driver load-independent cost guard (WP-229 FR1, MF-2):
-    // 1. Process-wide on-CPU time (`< 60s` = 6,000 ticks at 100 Hz) covers the
-    //    entire pipeline (parse + extract + fold + verify_basis + reduce + apply)
-    //    while excluding host-load scheduler preemption.
+    // 1. Process-wide on-CPU time (`< 10s` = 1,000 ticks at 100 Hz; baseline
+    //    ~0.04-0.15s CPU even under 48 spinners) covers the entire pipeline
+    //    (parse + extract + fold + verify_basis + reduce + apply) while
+    //    excluding host-load scheduler preemption.
     // 2. Deterministic pipeline counters bound parse rounds, extract work,
     //    verify_basis invocations, reduced EDTS bytes, and applied overlay files.
     eprintln!(
@@ -813,8 +814,8 @@ fn driver_runs_assigned_cases() {
     );
     if let Some(ticks) = cpu_ticks {
         assert!(
-            ticks < 6_000,
-            "driver over M4-M1a cases consumed {ticks} on-CPU ticks (~{}.{:02}s; cost guide budget: < 60s CPU)",
+            ticks < 1_000,
+            "driver over M4-M1a cases consumed {ticks} on-CPU ticks (~{}.{:02}s; CPU budget: < 10s)",
             ticks / 100,
             ticks % 100
         );
