@@ -15,7 +15,8 @@
 //! - `g1_clang_probes`: the three probes of design 10 §3, one per error
 //!   case, on every variant (rc ≠ 0 without a module argument); and with
 //!   a built header unit the source compiles, the case G1 refuses. They
-//!   are G1's evidence. Skipped loudly when `clang++-19` is not installed.
+//!   are G1's evidence. Skipped loudly when `clang++-19` is not installed
+//!   (a failure under `SLIP_CI=1`: `xtask/src/tools.rs`).
 //! - `g1_insertions_alone`: an observer G1 names does not refuse a set of
 //!   replacements only.
 //! - Review o's probes (fix round 1): `g1_names_every_observer_in_plan_order`,
@@ -615,8 +616,7 @@ fn clang(dir: &Path, args: &[&str]) -> Output {
 /// G1 refuses. `clang++-19` absent: the test says so and passes.
 #[test]
 fn g1_clang_probes() {
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        eprintln!("SKIPPED g1_clang_probes: `{CLANG}` is not installed; G1's evidence was not run");
+    if !common::tools::require("g1_clang_probes", CLANG) {
         return;
     }
     let root = scratch("clang");
@@ -776,8 +776,7 @@ fn config_dirs_refused() {
         }
     }
     assert!(passed.is_empty(), "G1 lets pass: {passed:?}");
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        eprintln!("SKIPPED the clang half of config_dirs_refused: `{CLANG}` is not installed");
+    if !common::tools::require("config_dirs_refused (the clang half)", CLANG) {
         return;
     }
     let root = fs::canonicalize(scratch("cfg")).unwrap();
@@ -828,8 +827,7 @@ fn config_dirs_refused() {
 /// configuration files, the environment), which Kiln does not read.
 #[test]
 fn implicit_pch_is_not_g1_but_rejected() {
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        eprintln!("SKIPPED implicit_pch_is_not_g1_but_rejected: `{CLANG}` is not installed");
+    if !common::tools::require("implicit_pch_is_not_g1_but_rejected", CLANG) {
         return;
     }
     for suffix in ["pch", "gch"] {
