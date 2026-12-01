@@ -2947,7 +2947,7 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
 /// is listed (`--findings`). Skipped when the host has no libc++ 19
 /// headers.
 #[test]
-fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_row93() {
+fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
     const CAUSE: &str = "kiln/var-template-ctad-undeduced";
     if !Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists() {
         eprintln!("skipped: no libc++ 19 headers");
@@ -2983,7 +2983,7 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_row93() {
     );
     assert!(!refused, "<ranges> refused by row 54: {}", out.stdout);
     let (out, refused) = run(
-        "wp218-row93",
+        "wp218-var-ctad-gate",
         "template <class T> struct H2 { H2(T) {} };\n\
          template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n",
         "-std=c++20",

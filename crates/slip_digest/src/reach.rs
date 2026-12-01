@@ -5870,7 +5870,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
     /// none of the controls a correct record gives (a deduced CTAD variable,
     /// a template's dependent one, a CTAD expression).
     #[test]
-    fn wp218_fr1_row93_var_template_ctad_gate() {
+    fn wp218_fr1_var_template_ctad_gate() {
         let head = "template <class T> struct H2 { H2(T) {} };\n";
         let gate = |body: &str| {
             parse_and_tables(&format!("{head}{body}"), |input| {
@@ -5898,7 +5898,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         // that Kiln types with `deduced` `None` (not dependent); the gate
         // reads name expressions only, so none of these trips it. L5 (and
         // instantiated), L16 (braces and `new`; its `new TT(i)` trips row
-        // 51's gate since fix round 3, `wp218_fr2_row93_gate_shapes`), L15
+        // 51's gate since fix round 3, `wp218_fr2_ctad_gate_shapes`), L15
         // (libc++ 19 `ranges::to`'s `_Deducer`, which `<ranges>` holds in
         // C++23).
         assert!(!gate(
@@ -5937,7 +5937,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
     /// type-dependent there): the guard's known over-refusal.
     #[test]
     #[allow(clippy::too_many_lines, reason = "tables of 73 shapes, each a line of C++")]
-    fn wp218_fr2_row93_gate_shapes() {
+    fn wp218_fr2_ctad_gate_shapes() {
         let head = "template <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };\n\
                     template <class T> struct H2c { constexpr H2c(T) {} };\n";
         let vt = "template <class T> inline H2 vt2 = T{};\n";
@@ -6265,7 +6265,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
     /// it. When Kiln records it, this test fails: then drop `# pending`
     /// from `differ/_/kf1-class-template-cwg727` and `-nondep`.
     #[test]
-    fn wp218_fr1_row92_cwg727_class_template_has_no_spec_record() {
+    fn wp218_fr1_cwg727_class_template_has_no_spec_record() {
         use slip_kiln::kiln::ast::decl::DeclKind;
         use slip_kiln::kiln::ast::templates::SpecKind;
         let explicit_spec_ctors = |src: &str| {
