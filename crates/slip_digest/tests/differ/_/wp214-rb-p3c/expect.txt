@@ -1,0 +1,2 @@
+# clang 19: [temp.local]/7, A's U is the member typedef S::U (Z), hiding the out-of-line parameter U; B's V is the parameter (W).
+changed S::S<T>()

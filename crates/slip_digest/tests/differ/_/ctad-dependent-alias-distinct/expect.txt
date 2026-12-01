@@ -1,0 +1,5 @@
+added template <class> decltype(AP(t)) f(type-parameter-0-0)
+removed template <class> decltype(S(t)) f(type-parameter-0-0)
+changed template <class> void g(type-parameter-0-0)
+added template <class> decltype(AS(t)) k(type-parameter-0-0)
+removed template <class> decltype(S(t)) k(type-parameter-0-0)

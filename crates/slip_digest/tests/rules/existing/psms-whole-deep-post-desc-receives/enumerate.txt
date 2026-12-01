@@ -1,0 +1,3 @@
+differs: produced-space-member-stays acme::mid and acme::mid::sub are moved and in acme's produced scope while depth-3 post-image descendant acme::mid::sub::deep receives other; hand-written existing.txt lists staying acme::mid::x() and acme::mid::sub::y()
+-wide acme::mid::sub::y()
+-wide acme::mid::x()

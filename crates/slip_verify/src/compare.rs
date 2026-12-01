@@ -1032,16 +1032,10 @@ fn site_passes(
                 exemptions.created(),
             )?;
             let by_main = lost_by_main || gained_by_main;
-            // N-d: a site with no user-defined selection possible
-            // (`non_overloadable`, `constraint_spine`) carries no exposure.
-            let exposed = !(pre_s.non_overloadable
-                || post_s.non_overloadable
-                || pre_s.constraint_spine
-                || post_s.constraint_spine);
-            let mut flags = 0;
-            if exposed {
-                flags |= CHANGED_EXPOSED;
-            }
+            // N-d: every changed set site can select a user-defined
+            // function (WP-189's unexposed interims were retired at Kiln pin
+            // `fba458ceb`: Kiln records no set where none can be selected).
+            let mut flags = CHANGED_EXPOSED;
             if by_main {
                 flags |= CHANGED_MAIN_FILE;
             }

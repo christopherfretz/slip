@@ -1,0 +1,2 @@
+differs: whole-namespace-empty acme::sub is an empty named moved namespace inside produced acme with no pre-image candidates; hand-written existing.txt lists acme::sub whole
+-space acme::sub

@@ -1,4 +1,4 @@
-# The pattern is indeterminate; the instantiation S<int>::S() is determinate on both sides and the same, its definition differs.
+# WP-214: the pattern is determinate and changed; the instantiation S<int>::S() is determinate on both sides and the same, its definition differs.
 exact derived
-indeterminate S::S<T>() (unsupported kiln/pattern-mem-initializers)
+changed S::S<T>()
 derived-changed S<int>::S()::<definition>

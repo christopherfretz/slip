@@ -1,0 +1,2 @@
+# WP-214 fix round 1 (review): stayers in a pattern mem-initializer argument.
+relocate legacy => :: acme

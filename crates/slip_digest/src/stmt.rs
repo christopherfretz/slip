@@ -325,6 +325,19 @@ fn range_for(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) -> StmtId {
     expr::child_opt(w, s, cond);
     expr::child_opt(w, s, inc);
     crate::local::write_decl(w, s, loop_var);
+    // `OperLookups::by_stmt` (Kiln WP-3706): definition-context ordinary
+    // operator candidates (`!=`, `==`, `++`, `*`) of a dependent range-for,
+    // `ref*sorted?` (absent when non-dependent, empty when none were found).
+    let oper_decls: Option<Vec<DeclId>> = w
+        .ast
+        .templates
+        .oper_lookups
+        .set_of_stmt(st)
+        .map(|id| w.ast.templates.oper_lookups.candidates(id).iter().map(|c| c.decl).collect());
+    s.opt(oper_decls.is_some());
+    if let Some(decls) = oper_decls {
+        w.write_refs_sorted(s, &decls);
+    }
     body
 }
 

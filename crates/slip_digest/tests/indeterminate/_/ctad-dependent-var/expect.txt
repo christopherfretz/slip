@@ -1,1 +1,0 @@
-indeterminate template <class> void f(type-parameter-0-0)

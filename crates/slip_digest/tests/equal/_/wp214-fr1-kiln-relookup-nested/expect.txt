@@ -1,0 +1,1 @@
+# Clang 19 gives the same result on both sides (P=1). Kiln's instantiations are equal too.

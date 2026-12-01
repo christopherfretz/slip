@@ -1,0 +1,3 @@
+removed app::operator!=(lib::It, lib::It)
+changed template <class> void app::f(type-parameter-0-0 &)
+changed template <class> bool app::g(type-parameter-0-0, type-parameter-0-0)

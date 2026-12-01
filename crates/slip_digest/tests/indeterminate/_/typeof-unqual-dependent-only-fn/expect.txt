@@ -1,5 +1,0 @@
-indeterminate <order>
-indeterminate template <class> int k(type-parameter-0-0 &)
-indeterminate template <class> int k(type-parameter-0-0 &)::<operands>
-indeterminate v
-indeterminate x
