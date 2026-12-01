@@ -810,7 +810,7 @@ fn hidden_friend_template_class(ast: &Ast, t: DeclId) -> Option<DeclId> {
 /// Kiln, so out of Slip's reach), also treating `extern template` explicit
 /// instantiation declarations as non-defining declarations (WA3). It mirrors
 /// `slip_digest/src/units.rs` `is_var_definition`. A stand-in (ledger rows 43 and
-/// 50): Kiln's `Ast::definition` records no variable's definition (it is set at a
+/// 52): Kiln's `Ast::definition` records no variable's definition (it is set at a
 /// function's body and a class's or enumeration's `{`), so it cannot replace this;
 /// WP-217 found the two disagree on every variable of the fixtures. Kiln's predicate
 /// also has [depr.static.constexpr] (an out-of-class redeclaration of an in-class

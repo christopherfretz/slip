@@ -1077,7 +1077,7 @@ pub(crate) fn defining_decl(w: &Walk<'_>, e: DeclId) -> Option<DeclId> {
 
 /// Whether the variable declaration `d` is a definition ([basic.def]/2),
 /// as Kiln's `Sema::is_var_definition` decides it
-/// (`kiln_sema/src/decl.rs:7825`, crate-private; ledger row 50): not a
+/// (`kiln_sema/src/decl.rs:7825`, crate-private; ledger row 52): not a
 /// non-inline static data member declared in its class, not a
 /// block-scope `extern`, not an explicit
 /// specialisation of a static data member without an initialiser
