@@ -225,6 +225,7 @@ fn compile_with(
     let pairs: Vec<(&str, &[u8])> = post.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
     let tree = Tree::new(&common::work_root(), &format!("{tag}-cxx"), &pairs).unwrap();
     let root = tree.root();
+    common::migrate_driver::dirlinks(root, post);
     let tus: Vec<(String, Vec<String>)> = match obs {
         Some(o) => o
             .iter()
@@ -246,6 +247,7 @@ fn compile_with(
             .arg(format!("-I{}", root.display()))
             .args(&flags)
             .arg(root.join(&tu))
+            .current_dir(root)
             .output()
             .map_err(|e| format!("{tag}: clang++-19: {e}"))?;
         if !out.status.success() {
@@ -4878,6 +4880,7 @@ fn write_tree(
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, bytes).unwrap();
     }
+    common::migrate_driver::dirlinks(&d, image);
     d
 }
 
@@ -5949,4 +5952,282 @@ fn k3_a_keyword_or_name_from_another_file_fails_closed() {
         &[("k.h", k), ("c.cpp", c3), ("a.cpp", a3c)],
         None,
     );
+}
+
+/// `slip verify` on `post` against `files` under rule `r` (every `.cpp` file an
+/// observer, no `kept` line).
+fn verify_rule(
+    tag: &str,
+    r: &MigrateRule,
+    files: &[(&str, &str)],
+    post: &BTreeMap<String, Vec<u8>>,
+) -> common::verify_cli::Outcome {
+    let pre: BTreeMap<String, Vec<u8>> =
+        files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
+    let root = common::work_root().join(format!("{tag}-verify"));
+    let pre_dir = write_tree(&root, "pre", &pre);
+    let post_dir = write_tree(&root, "post", post);
+    let obs = cpp_observers(files);
+    let name = |p: &[Vec<u8>]| MigrateRule::format_path(p);
+    let declared = format!(
+        "relocate {} => {} :: {}\n",
+        name(&r.from),
+        name(&r.to[..r.to.len() - 1]),
+        String::from_utf8_lossy(&r.to[r.to.len() - 1])
+    );
+    let img = common::verify_cli::Image {
+        pre: &pre_dir,
+        post: &post_dir,
+        observers: &obs,
+        declared: &declared,
+        kept_keys: &[],
+        std: "c++20",
+    };
+    common::verify_cli::verify_image(&root.join("work"), &img)
+}
+
+/// `files` with `edits` (`(file, text)`) applied: a hand-written image.
+fn image_of(files: &[(&str, &str)], edits: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
+    let mut m: BTreeMap<String, Vec<u8>> =
+        files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
+    for (p, t) in edits {
+        m.insert((*p).to_owned(), t.as_bytes().to_vec());
+    }
+    m
+}
+
+fn assert_rejected(tag: &str, o: common::verify_cli::Outcome) {
+    match o {
+        common::verify_cli::Outcome::Rejected(_) => {}
+        common::verify_cli::Outcome::Skipped(why) => eprintln!("{tag}: verify skipped: {why}"),
+        common::verify_cli::Outcome::Verified => panic!("{tag}: verify accepts the wrong image"),
+    }
+}
+
+fn assert_verified(tag: &str, o: common::verify_cli::Outcome) {
+    match o {
+        common::verify_cli::Outcome::Verified => {}
+        common::verify_cli::Outcome::Skipped(why) => eprintln!("{tag}: verify skipped: {why}"),
+        common::verify_cli::Outcome::Rejected(why) => panic!("{tag}: verify rejects: {why}"),
+    }
+}
+
+/// The loop renamed in one round with no refusal and `slip verify` accepts the
+/// image (a control of re-check l's Q1 variants).
+fn assert_renamed_and_verified(tag: &str, r: &MigrateRule, files: &[(&str, &str)], obs: Obs<'_>) {
+    let lp = pin_loop(tag, r, "", files, obs);
+    assert_eq!(
+        (&lp.end, lp.rounds, &lp.refusals[0]),
+        (&End::Converged, 1, &BTreeSet::new()),
+        "{tag}"
+    );
+    let image = &lp.last.as_ref().unwrap().actual_post;
+    assert!(
+        files.iter().any(|(p, t)| image.get(*p).is_some_and(|v| v != t.as_bytes())),
+        "{tag}: nothing renamed"
+    );
+    image_compiles(tag, &lp, obs);
+    assert_verified(tag, verify_rule(tag, r, files, image));
+}
+
+/// Re-check l's Q1 v1 (CWG2061): `namespace legacy {` after `inline namespace v1
+/// { namespace legacy {} }` reopens `v1::legacy`, so the two observers' role
+/// lists at `b.h:1:1` are equal in offset, name and component and differ in
+/// path. The block refuses and converges with nothing edited; the naive rename
+/// compiles and `slip verify` rejects it. With one observer the rename is right.
+#[test]
+fn k3_q1_v1_cwg2061_a_reopening_through_the_inline_set_refuses() {
+    let b = "namespace legacy { inline int g() { return 2; } }\n";
+    let a = "#include \"b.h\"\nint x = legacy::g();\n";
+    let c = "inline namespace v1 { namespace legacy { inline int h() { return 1; } } }\n#include \"b.h\"\nint y = v1::legacy::g() + legacy::h();\n";
+    let c2 = "inline namespace v1 { namespace legacy { inline int h() { return 1; } } }\n#include \"b.h\"\nint y = legacy::g() + legacy::h();\n";
+    let refused = ["refuse(include_split) b.h:1:1 pin legacy::g()"];
+    for (tag, cc) in [("l1-v1-cwg2061", c), ("l1-v1b-cwg2061-plain", c2)] {
+        let files = [("b.h", b), ("a.cpp", a), ("c.cpp", cc)];
+        let lp = pin_loop(tag, &rule(), "", &files, None);
+        assert_refused_then_kept(tag, &lp, &refused, &files, None);
+    }
+    let files = [("b.h", b), ("a.cpp", a), ("c.cpp", c2)];
+    let naive = image_of(
+        &files,
+        &[
+            ("b.h", "namespace acme { inline int g() { return 2; } }\n"),
+            ("a.cpp", "#include \"b.h\"\nint x = acme::g();\n"),
+            (
+                "c.cpp",
+                "inline namespace v1 { namespace legacy { inline int h() { return 1; } } }\n#include \"b.h\"\nint y = acme::g() + legacy::h();\n",
+            ),
+        ],
+    );
+    compile_with("l1-v1b-naive", &naive, None, &[]).unwrap();
+    assert_rejected("l1-v1b-naive", verify_rule("l1-v1b-naive", &rule(), &files, &naive));
+    // One observer: `b.h` reopens `v1::legacy`, which is not `--from`, so
+    // nothing is edited and nothing refuses.
+    let files = [("b.h", b), ("c.cpp", c2)];
+    let lp = pin_loop("l1-v1c-cwg2061-one-obs", &rule(), "", &files, None);
+    assert_eq!((&lp.end, lp.rounds, &lp.refusals[0]), (&End::Converged, 1, &BTreeSet::new()));
+    for (f, text) in files {
+        assert_eq!(post(&lp, f), text, "l1-v1c: {f}");
+    }
+    image_compiles("l1-v1c", &lp, None);
+}
+
+/// Re-check l's Q1 v4: `namespace legacy::inner {` in one reading against
+/// `namespace legacy { namespace inner {` in the other (equal offsets, other
+/// components), and `legacy::inner` against `other::inner`: each refuses at
+/// `b.h:1:1` and converges. The nested-name control renames and verifies.
+#[test]
+fn k3_q1_v4_a_nested_name_against_nested_openings_refuses() {
+    let b = "namespace legacy\n#ifdef N\n::inner\n#else\n{ namespace inner\n#endif\n{ inline int g() { return 2; } }\n#ifndef N\n}\n#endif\n";
+    let a = "#include \"b.h\"\nint x = legacy::inner::g();\n";
+    let c = "#define N\n#include \"b.h\"\nint y = legacy::inner::g();\n";
+    let files = [("b.h", b), ("a.cpp", a), ("c.cpp", c)];
+    let refused = ["refuse(include_split) b.h:1:1 pin legacy::inner::g()"];
+    let lp = pin_loop("l1-v4-root", &rule(), "", &files, None);
+    assert_refused_then_kept("l1-v4-root", &lp, &refused, &files, None);
+    let inner = rr("legacy::inner", "legacy::acme");
+    let lp = pin_loop("l1-v4b-inner", &inner, "", &files, None);
+    assert_refused_then_kept("l1-v4b-inner", &lp, &refused, &files, None);
+    let b3 = "namespace\n#ifdef N\nother\n#else\nlegacy\n#endif\n::inner { inline int g() { return 2; } }\n";
+    let a3 = "namespace legacy {}\n#include \"b.h\"\nint x = legacy::inner::g();\n";
+    let c3 = "namespace other {}\n#define N\n#include \"b.h\"\nint y = other::inner::g();\n";
+    let files = [("b.h", b3), ("a.cpp", a3), ("c.cpp", c3)];
+    let lp = pin_loop("l1-v4d-first-component-differs", &inner, "", &files, None);
+    assert_refused_then_kept("l1-v4d", &lp, &refused, &files, None);
+    // Control: nested-name in both readings.
+    let b5 = "namespace legacy::inner { inline int g() { return 2; } }\n";
+    let files =
+        [("b.h", b5), ("a.cpp", "#include \"b.h\"\n"), ("c.cpp", "#define N\n#include \"b.h\"\n")];
+    assert_renamed_and_verified("l1-v4c-control", &inner, &files, None);
+}
+
+/// Re-check l's Q1 v5: `inline` written by a macro in one reading only. The
+/// readings disagree on the entity's inline flag: `include_split`, and
+/// `inline_unknown` where the keyword is a macro's, then convergence with
+/// nothing edited.
+#[test]
+fn k3_q1_v5_a_macro_written_inline_in_one_reading_refuses() {
+    // (tag, files, refusals of round 1)
+    type Case<'a> = (&'a str, Vec<(&'a str, &'a str)>, &'a [&'a str]);
+    let b = "OPEN legacy { inline int g() { return 2; } }\n";
+    let a = "#define OPEN inline namespace\n#include \"b.h\"\nint x = g();\n";
+    let c = "#define OPEN namespace\n#include \"b.h\"\nint y = legacy::g();\n";
+    let c2 = "inline namespace legacy {}\n#define OPEN namespace\n#include \"b.h\"\nint y = g();\n";
+    let b3 = "INL namespace legacy { inline int g() { return 2; } }\n";
+    let a3 = "#define INL inline\n#include \"b.h\"\nint x = g();\n";
+    let c3 = "inline namespace legacy {}\n#define INL\n#include \"b.h\"\nint y = g();\n";
+    let c4 = "#include <pre.h>\n#define INL\n#include \"b.h\"\nint y = g();\n";
+    let split = "refuse(include_split) b.h:1:1 pin legacy::g()";
+    let inl3 = [
+        split,
+        "refuse(include_split) b.h:1:5 pin legacy::g()",
+        "refuse(inline_unknown) b.h:1:5 pin legacy::g()",
+    ];
+    let cases: [Case<'_>; 4] = [
+        ("l1-v5-open-macro", vec![("b.h", b), ("a.cpp", a), ("c.cpp", c)], &[split]),
+        (
+            "l1-v5b-open-macro-inline-elsewhere",
+            vec![("b.h", b), ("a.cpp", a), ("c.cpp", c2)],
+            &["refuse(inline_unknown) b.h:1:1 pin legacy::g()"],
+        ),
+        ("l1-v5c-inl-inline-elsewhere", vec![("b.h", b3), ("a.cpp", a3), ("c.cpp", c3)], &inl3),
+        (
+            "l1-v5d-inline-in-dep",
+            vec![
+                ("b.h", b3),
+                ("dep/pre.h", "inline namespace legacy {}\n"),
+                ("a.cpp", a3),
+                ("c.cpp", c4),
+            ],
+            &inl3,
+        ),
+    ];
+    for (tag, files, refused) in cases {
+        let lp = pin_loop(tag, &rule(), "", &files, None);
+        // The pre-images reopen an inline namespace non-inline (a warning).
+        assert_eq!(
+            lp.refusals[0],
+            refused.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>(),
+            "{tag}"
+        );
+        assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "{tag}: {:?}", lp.refusals);
+        for (f, text) in &files {
+            if !f.starts_with("dep/") {
+                assert_eq!(post(&lp, f), *text, "{tag}: {f}");
+            }
+        }
+        compile_with(tag, &lp.last.as_ref().unwrap().actual_post, None, &["-Idep"]).unwrap();
+    }
+}
+
+/// Re-check l's Q1 v7: one header reached by two paths (a symbolic link to a
+/// directory, `..`). The paths resolve to one file, whose readings disagree
+/// (class in one, namespace in the other): `include_split` at `b.h:4:1`,
+/// convergence with nothing edited, in two observers, in one, and through a
+/// read-only dependency's link. The control (the link in one unit, the plain
+/// path in the other, one reading) renames and verifies.
+#[test]
+fn k3_q1_v7_one_header_reached_by_two_paths_refuses() {
+    let b = "#ifdef AS_CLASS\nstruct\n#else\nnamespace\n#endif\nlegacy { static constexpr int g() { return 2; } }\n";
+    let refused = ["refuse(include_split) b.h:4:1 pin legacy::g()"];
+    let a =
+        format!("struct Outer {{\n#define AS_CLASS\n#include \"inc/b.h\"\n;\n}};\n{WA_K1_TRAIT}");
+    let c = "#include \"b.h\"\nint y = legacy::g();\n";
+    let files = [("b.h", b), ("inc/@@dirlink", "."), ("a.cpp", a.as_str()), ("c.cpp", c)];
+    let lp = pin_loop("l1-v7-symlink-two-obs", &rule(), "", &files, None);
+    assert_refused_then_kept("l1-v7", &lp, &refused, &files, None);
+    let a3 = format!(
+        "struct Outer {{\n#define AS_CLASS\n#include \"inc/b.h\"\n;\n}};\n#undef AS_CLASS\n#include \"b.h\"\n{WA_K1_TRAIT}"
+    );
+    let files = [("b.h", b), ("inc/@@dirlink", "."), ("a.cpp", a3.as_str())];
+    let lp = pin_loop("l1-v7c-symlink-one-tu", &rule(), "", &files, None);
+    assert_refused_then_kept("l1-v7c", &lp, &refused, &files, None);
+    let a4 = format!("struct Outer {{\n#define AS_CLASS\n#include <b.h>\n;\n}};\n{WA_K1_TRAIT}");
+    let files = [("b.h", b), ("dep/@@dirlink", ".."), ("a.cpp", a4.as_str()), ("c.cpp", c)];
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-Idep"]), ("c.cpp", &[])];
+    let lp = pin_loop("l1-v7d-dep-link", &rule(), "", &files, Some(obs));
+    assert_refused_then_kept("l1-v7d", &lp, &refused, &files, Some(obs));
+    // Control.
+    let b2 = "namespace legacy { inline int g() { return 2; } }\n";
+    let files = [
+        ("b.h", b2),
+        ("inc/@@dirlink", "."),
+        ("a.cpp", "#include \"inc/b.h\"\n"),
+        ("c.cpp", "#include \"b.h\"\n"),
+    ];
+    assert_renamed_and_verified("l1-v7b-symlink-control", &rule(), &files, None);
+}
+
+/// Re-check l's Q1 v9 (N2's case end to end): the readings differ only in the
+/// role's path. One wraps the block in a same-file `namespace legacy {` (so
+/// `in_included_root` is false in both). Refuses at `b.h:2:1` pinning both
+/// units, in two observers and in two readings of one unit, and converges with
+/// nothing edited; the naive rename compiles and `slip verify` rejects it.
+#[test]
+fn k3_q1_v9_only_the_path_differs_refuses() {
+    let b = "#ifdef W\nnamespace legacy {\n#endif\nnamespace legacy { inline int g() { return 2; } }\n#ifdef W\n}\n#endif\n";
+    let refused = ["refuse(include_split) b.h:2:1 pin legacy::g(), legacy::legacy::g()"];
+    let a = "#include \"b.h\"\nint x = legacy::g();\n";
+    let c = "#define W\n#include \"b.h\"\nint y = legacy::legacy::g();\n";
+    let files = [("b.h", b), ("a.cpp", a), ("c.cpp", c)];
+    let lp = pin_loop("l1-v9-only-path", &rule(), "", &files, None);
+    assert_refused_then_kept("l1-v9", &lp, &refused, &files, None);
+    let naive = image_of(
+        &files,
+        &[
+            (
+                "b.h",
+                "#ifdef W\nnamespace acme {\n#endif\nnamespace acme { inline int g() { return 2; } }\n#ifdef W\n}\n#endif\n",
+            ),
+            ("a.cpp", "#include \"b.h\"\nint x = acme::g();\n"),
+            ("c.cpp", "#define W\n#include \"b.h\"\nint y = acme::acme::g();\n"),
+        ],
+    );
+    compile_with("l1-v9-naive", &naive, None, &[]).unwrap();
+    assert_rejected("l1-v9-naive", verify_rule("l1-v9-naive", &rule(), &files, &naive));
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DW"]), ("a.cpp", &[])];
+    let a2 = "#include \"b.h\"\n#ifdef W\nint y = legacy::legacy::g();\n#else\nint x = legacy::g();\n#endif\n";
+    let files = [("b.h", b), ("a.cpp", a2)];
+    let lp = pin_loop("l1-v9b-only-path-same-tu", &rule(), "", &files, Some(obs));
+    assert_refused_then_kept("l1-v9b", &lp, &refused, &files, Some(obs));
 }

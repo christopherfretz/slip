@@ -442,6 +442,7 @@ fn run_pipeline(
         pre_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
     let tree = Tree::new(&work_root(), &format!("drv-{case_name}"), &file_pairs)
         .map_err(|e| format!("create temp tree for {case_name}: {e}"))?;
+    dirlinks(tree.root(), pre_files);
     let root_str = tree.root().to_string_lossy().into_owned();
     let root_prefix = format!("{root_str}/");
 
@@ -1196,4 +1197,17 @@ fn build_observers(
         out.push((obs, tu));
     }
     Ok(out)
+}
+
+/// A file `<dir>/@@dirlink` whose content is `<target>` makes `<dir>` a
+/// symbolic link to `<target>` under `root`: one header reached by two paths
+/// (re-check l of WP-193, variant v7). Call it after writing `files` there.
+pub fn dirlinks(root: &Path, files: &BTreeMap<String, Vec<u8>>) {
+    for (rel, bytes) in files {
+        if let Some(dir) = rel.strip_suffix("/@@dirlink") {
+            let p = root.join(dir);
+            let _ = fs::remove_dir_all(&p);
+            std::os::unix::fs::symlink(String::from_utf8_lossy(bytes).as_ref(), &p).unwrap();
+        }
+    }
 }
