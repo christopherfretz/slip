@@ -1,0 +1,1 @@
+Re-check b of WP-220 fix round 1, C2 (mutant m7): as kindless-kept-beside-post-alias with `[class]` on the `kept` line: the moved class is stale (`kept_via`).

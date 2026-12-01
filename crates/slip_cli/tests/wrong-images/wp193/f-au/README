@@ -1,0 +1,5 @@
+Wrong image from review-193/f WF2 (fx-anon-union-global; cxx/au_pre.cpp, au_naive.cpp)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:2:11: error: redefinition of 'acme' as different kind of symbol.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['not_parsed'].

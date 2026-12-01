@@ -1,0 +1,5 @@
+Wrong image from review-194 F6 probe f6 (zz_review194.rs @84ac5333e; post from .build/review-194/run*.log); policy 'stay legacy::v1::s()\n'
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; added `legacy::v1`.

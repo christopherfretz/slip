@@ -1,0 +1,1 @@
+WP-220 fix round 2 re-check c (landed in fix round 3), class "a declared line verify does not observe": existing acme::y(long) and kept legacy::y(int); the image merges y(int) into acme. nm: acme::y(int) instead of legacy::y(int).

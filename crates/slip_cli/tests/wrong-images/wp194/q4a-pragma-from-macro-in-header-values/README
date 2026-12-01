@@ -1,0 +1,6 @@
+Wrong image from review-194/b WB5 probe q4a-pragma-from-macro-in-header (zz_review194b.rs in review-194b; post from .build/review-194/b/p*.log); policy 'stay legacy::s()\n'
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; changed `zz_check_0`, derived_changed `zz_check_0::<value>`.

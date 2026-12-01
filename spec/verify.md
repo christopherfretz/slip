@@ -35,7 +35,7 @@ Declared := rules:          list<Rule>            digest.md §3.4; sorted by (pa
             changed:        list<KeyId>           units whose digest may differ
             created:        list<KeyId>           units that may exist only in the post-image
             removed:        list<KeyId>           units that may exist only in the pre-image
-            kept:           list<KeyId>           version 2: owned entities that are, on purpose, members of a namespace a rule maps onto (§9.2)
+            kept:           list<KeyId>           version 2: pre-image entities that stay where they are, on purpose, under rules that move their neighbours; every one is proved (§9.2, WP-220 fix round 2)
             files:          opt<Ownership>        version 2: the run's files (`spec/edits.md` §2.1); required when `rules` is not empty. Version 3: with `rebuilt`
             existing:          list<KeyId>            version 4 (WP-144): owned program-wide entities and whole namespaces already in a rule's target (§2.1); strictly ascending
             existing_local:    list<ExistingLocal>    version 4 (WP-144): owned local entities already in a rule's target, by (key, file); strictly ascending
@@ -62,7 +62,8 @@ Each list is sorted and has no duplicate (rules by the bytes of their
 encoded `(parent, kind, name, disc)`, keys by their bytes, `existing_local`
 and `existing_openings` by `(key, file)`, `tokens` by `(file, lo)` with
 no shared byte); a key may be in more than one of the exemption lists and
-in `kept`. Every `KeyId` is in the key space of the pre-image: for an
+in `kept`, except that a kept key is in neither `removed` nor the keys a
+rule produces (row 3a). Every `KeyId` is in the key space of the pre-image: for an
 entity a rule renames, the key it had before. The container form is kind
 `DECL`, versions 1 to 6 (one required section `declared`, id 1, holding
 this record); its JSON rendering follows `spec/model.md` §10, with
@@ -124,6 +125,18 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
 2. `changed`, `created`, `removed`, in that order:
    `<list> is not strictly ascending`, at the later key.
 3. `kept is not strictly ascending`, at the later key.
+3a. (WP-220 fix round 2) A kept key says its pre-image entity stays,
+   keyed as it was (§9.2), so it contradicts two other declarations; at
+   the first kept key (`sections.declared.kept[i]`) that does:
+   `a kept key is also in removed` (the post-image may lack it), then
+   `a kept key is the key a rule produces` (`H("slip.key.v1", kind,
+   to_parent, to_name, disc)` of a rule: the entity the rule maps onto
+   it cannot also stay, as `kept legacy` beside `relocate legacy => acme`).
+   `kept` with `created` (what a `placed` line writes, §2.3) or `changed`
+   is legal. Then `kept without a rule`, at `kept[0]`: with no rule
+   nothing is mapped and no walk counts rule use (§9.1), so the list says
+   nothing the comparison does not, and a second encoding of the empty
+   claim is refused (as `existing without a namespace rule` is).
 4. `files`, as a transform request's ownership (`spec/edits.md` §2.1,
    `spec/landed/edits/WP-060.md` §3), with its messages and in its order:
    `owned is empty` (at `owned`); `not a canonical absolute path`,
@@ -1273,6 +1286,20 @@ names in the two images. It is outside the trusted base: what it produces
 is the data of §2, which the report prints, and a wrong rule cannot make
 two different programs compare equal (§2.1).
 
+**Two claims, kept apart** (WP-220 fix round 2). C1, verification: the
+post-image is the pre-image modulo `Declared`. It is the trusted base's
+(`slip_digest`, `slip_verify`, the `Declared` reader), and every entry of
+`Declared` is checked exactly, or the run is not verified: a `kept` key
+included (§9.2 "Every kept key is proved"). C2, conformance: `Declared`
+says what the policy says (each `stay` target bound to pre-image keys in
+`kept`). C2 is `slip declare`'s and its writers', outside the trusted
+base; its refusals below are early, friendlier copies of checks the
+trusted base makes anyway. `slip declare` resolves no C++ names: a line
+binds a unit by byte equality with its display name, or by key
+(`@<hex>`). Binding a policy's C++ name to entities is a Kiln query (KQ,
+"designated members"); until it exists a writer that cannot bind a `stay`
+target reports it as a rejection, never drops it.
+
 **The text.** UTF-8; a byte order mark at its start is skipped. A line that is empty, or blank, or whose first
 character after blanks is `#`, is ignored. Every other line is one of
 
@@ -1282,6 +1309,8 @@ changed  <entity>
 created  <entity>
 removed  <entity>
 kept     <entity>
+stayer   <entity>
+placed   <entity>
 existing <entity>
 enumerate
 members  <entity>
@@ -1290,11 +1319,16 @@ unlisted <entity>
 
 - The first word is the keyword; blanks (spaces and tabs) separate it from
   the rest, and the rest is trimmed of blanks at both ends.
-- `<entity>` is `[<kind>] <text>` or `<text>`. `<text>` is taken literally:
-  it is a unit's name as §6 `name` renders it (`ns::f(int, char *)`). The
+- `<entity>` is `[<kind>] <text>`, `<text>` or `@<hex>`. `<text>` is
+  taken literally: it is a unit's name as §6 `name` renders it
+  (`ns::f(int, char *)`); no splitting, no normalising, no "contains". The
   optional `[<kind>]` is the name of a key kind (`digest-kinds.md` §3.1:
   `[function]`, `[using_declaration]`), for a name that units of two kinds
-  share.
+  share. `@<hex>` (WP-220 fix round 2) is 16 to 64 lowercase hex digits
+  and takes no kind: it names the one `KeyId` of the line's set of records
+  that starts with them (none: `NoUnit`; two or more: `Ambiguous`). It
+  names what display names cannot (two units of one name, one kind and two
+  keys) and spares a writer that holds keys the round trip through names.
 - For `relocate`, the rest is split at its first ` => `. The right side is
   split at its last `::`; what follows, trimmed, is `<name>`: an identifier
   (`[A-Za-z_][A-Za-z0-9_]*`), or `=` for "the name it has". What precedes,
@@ -1315,8 +1349,108 @@ the one `KeyId` that every unit of that name (and kind, if given) has.
 |---|---|---|
 | `relocate`, its `<entity>` | the pre-images | none |
 | `relocate`, a non-empty `<parent>` | the post-images | none |
-| `changed`, `removed`, `existing`, `members`, `unlisted` | the pre-images | none |
-| `created`, `kept` | the post-images | the rules (and `existing` lists, after `enumerate`) this file gives |
+| `changed`, `removed`, `kept`, `stayer`, `existing`, `members`, `unlisted` | the pre-images | none |
+| `created`, `placed` | the post-images | the rules (and `existing` lists, after `enumerate`) this file gives |
+
+**`kept` and `placed`** (WP-220 fix round 2; design
+`spec/landed/verify/WP-220.md`). The two claims one keyword used to carry
+have a line each, and nothing falls through from one image to the other:
+
+- `kept K` names a **pre-image** entity that stays where it is: in every
+  observer no entity reaches `K` through a rule, and an entity that has
+  `K` has it as its own, unmapped key (it may live in a namespace a rule
+  says the owned members left: the `direct` exemption of §9.2). Resolved
+  in the pre-images with no rules, like `removed` (under the rules, a
+  chained rule would map a pre-image `acme::y` onto `legacy::y`). A stayer
+  the edit moved binds here, and verify finds it stale (`via`, §9.2): a
+  finding, not a refusal. A name no pre-image unit has is `NoUnit`; when a
+  post-image unit has it, the message says "write `placed` if the edit
+  adds it".
+- `placed K` names a **post-image** entity that lives, on purpose, in the
+  namespace a rule leaves (a compatibility declaration): resolved as
+  `created` is, its key written in `created` (it may be absent from a
+  pre-image) and in `kept` (verify proves it `held` somewhere, never
+  `via`). An entity created in the old namespace needs `placed`; `created`
+  is not a `direct` exemption.
+
+A stayer the edit only respells (a using-declaration whose qualifier is
+requalified, and its shadows) keeps its pre-image key under the rules and
+is `kept` or `stayer`, not `placed` (WP-220 fix round 4).
+
+Refused (`Refused` unless stated), each with its own message, at the
+line: a `kept` or `placed` unit **not fit** to be kept (a namespace: "a
+namespace is not kept: name its members"; a key whose parent is not a
+namespace or the root, such as a class member, an enumerator, a
+specialisation or friend keyed under its template or class: "it follows
+its class or template"; C language linkage or a builtin: "its key holds
+no namespace"; a parent with no record: fail closed); a key both `kept`
+(or `placed`) and `removed`; a key a rule of the file produces
+(`H(to_parent, kind, to_name, disc)`: the entity a `relocate` line moves,
+or the namespace a namespace rule leaves); `kept` or `placed` in a file
+with no rule. A key both `placed` and `created`, or both `kept` and
+`placed`, is `Duplicate`. The `Declared` reader refuses the same lists
+(§2 row 3a), so these are early copies of the trusted base's checks.
+(`crates/slip_cli/tests/declare.rs`, `wp220_kept_refusals`,
+`wp220_placed`, `wp220_entity_by_key_prefix`;
+`crates/slip_cli/tests/verify_wrong_images.rs`, the `wp220_kept_*`
+fixtures.)
+
+**`stayer`, and what covers a stayer** (WP-220 fix round 4; design
+220r2). `stayer K` names a pre-image unit a plan says stays. It is the
+line a writer that holds a stay set uses (the verify harness,
+`crates/slip_refactor/tests/common/verify_cli.rs` `stayer_lines`; `slip
+migrate` §12.1), and such a writer writes one per key of the set, as it
+is: it decides nothing about a key. `slip declare` resolves the line in
+the pre-images with no rules and writes the key's **cover** into
+`Declared.kept`:
+
+- a key whose parent is a namespace or the root: the key;
+- a key that follows an owner (a specialisation keyed under its template,
+  a member, an enumerator or a hidden friend keyed under its class, an
+  entity keyed under a function): the nearest unit of its parent chain
+  whose own parent is a namespace or the root. A unit keyed under an owner
+  cannot leave the owner's namespace (clang 19: "function template
+  specialization of 'f' not in a namespace enclosing 'legacy'"), and
+  removing it is a finding, so the owner's key, proved by §9.2, covers it;
+- any other key (a namespace, C language linkage or a builtin on the
+  chain, a chain with a link that has no record or that does not end
+  within the records' count): the key itself. §9.2 finds it `unfit` and
+  the run is not verified.
+
+So every stayer is proved by its own key, proved by its owner's, or the
+run is rejected; no stayer is without a key in `Declared.kept`. `slip
+declare` checks this before it writes the container: a stayer whose
+cover is not in `Declared.kept` is an error of the command (`slip:
+declare: stayer <key16> is covered by no kept key`, status 2, no
+container). A `stayer` line is refused only as `NoUnit`, `Ambiguous`,
+`Fallback`, `Duplicate` (its cover is also `placed`), or `Refused` where
+the reader would refuse the container (its cover is produced by a rule or
+is also `removed`; the file has no rule). It is not refused for its kind.
+Two stayers of one cover, or a stayer beside a `kept` of that key, are
+one entry. Standard output has, per line, `stayer <key16> [<kind>]
+<name> pre => <cover16> <own|owner|unfit>`. (`crates/slip_cli/tests/declare.rs`,
+`stayer_cover_*`, `stayer_refusals`, `stayer_uncovered_is_refused`;
+`crates/slip_cli/tests/verify_wrong_images.rs`, the `unobserved_owner_*`
+and `unobserved_c_linkage_stayer_*` fixtures.)
+
+**C language linkage.** A C-linkage entity is a member of every namespace
+one of its declarations is in ([dcl.link]), and qualified lookup finds it
+only there ([namespace.qual]); its key holds no namespace, so one key
+cannot say where its declarations are. A C-linkage stayer is therefore
+`unfit` and the run is not verified, until the walk counts its
+declarations one by one (§8).
+
+**Binding a policy `stay` target** is C2's and needs a Kiln query (KQ2,
+"designated members"). Until then the harness's binder is fix-up (ledger
+row 83): a target binds the pre-image units whose display name it is (or
+is, before the parameter list, when it has none), and a target with no
+parameter list then claims every pre-image unit whose `Key` name is that
+of a unit it binds, whatever its parent, each as a `stayer` line. That set
+contains whatever the target designates (overloads, an inline namespace's
+members, a block-scope `extern`, a hidden friend, a using-declaration and
+its shadows); a claimed unit the edit moved is stale (§9.2), and one that
+stays is held. A target that binds no unit is a rejection (`unbound
+no_unit`), never dropped.
 
 **The `existing` line** (WP-144). Names an owned entity or whole named
 namespace that was already in a target namespace before the edit (§2.1,
@@ -1357,7 +1491,7 @@ Line order between `existing` and `relocate` does not matter.
   `Declared.existing_local` from the plan's round-0 map shards
   (`spec/exec.md` §8.8, `slip_reduce::existing`) and unions them with any
   explicit `existing` lines in normal form (dropping entries covered by a
-  whole-namespace entry) **before** resolving `created` and `kept` in
+  whole-namespace entry) **before** resolving `created` and `placed` in
   post-images. A space whose own key a rule produces (`(to_parent, kind,
   to_name, disc)`), and every space and entity beneath it, is not listed by
   `enumerate` (chained and flattening namespace rules) — **except** a
@@ -1506,22 +1640,22 @@ declare.rs`, `loop_namespace_split_per_member`;
 
 **Errors**, each naming the line number. One error is reported: the
 first `Syntax` error in file order if the text has one; else the first
-error in file order among the `relocate`, `changed`, `removed` and
-`existing` lines; else the first among the `created` and `kept` lines,
-which are resolved last because they need the rules (and `existing`
-lists) the file gives:
+error in file order among the `relocate`, `changed`, `removed`, `kept`
+and `existing` lines; else the first among the `created` and `placed`
+lines, which are resolved last because they need the rules (and
+`existing` lists) the file gives:
 
 | Error | When |
 |---|---|
-| `Syntax` | an unknown keyword; a missing `<entity>`; a `relocate` without ` => `, without `::`, or with a `<name>` that is neither an identifier nor `=`; an unknown `[<kind>]` |
+| `Syntax` | an unknown keyword; a missing `<entity>`; a `relocate` without ` => `, without `::`, or with a `<name>` that is neither an identifier nor `=`; an unknown `[<kind>]`; an `@` entity that is not 16 to 64 lowercase hex digits, or has a kind |
 | `NoUnit` | the name resolves to no unit; the message lists up to eight unit names of the set that contain the text's last component |
 | `Ambiguous` | units of that name have more than one `KeyId`; the message lists their kinds |
 | `Fallback` | the unit has a fallback key: there is no `Key` to make a rule from, and no stable key to exempt |
 | `NotRenamable` | `relocate` with an identifier for an entity whose `Name` is not an identifier |
-| `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list (or two `existing` lines) give one key. Reported at the later line |
+| `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list (or two `existing` lines) give one key; a `placed` key also `created` or `kept` (a stayer's cover included; two stayers of one cover, or a stayer and a `kept` line of it, are not `Duplicate`). Reported at the later line |
 | `DependencyEntity` | `relocate` or `existing` whose entity is not a namespace and is a dependency entity (§2.1, rule 1) in some selected observer's pre-image under the run's files (a namespace is not refused: a `relocate` rule applies in the owned view, §2.1 rule 2, and a whole-namespace `existing` entry lists its owned part, §2.1) |
 | `Order` | `relocate` one of whose rules matches a probe of a line above it (**Order** above); the message names that line |
-| `Refused` | `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by or enclosing a `relocate` rule, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
+| `Refused` | `kept` or `placed` as **`kept` and `placed`** above says; `stayer` as **`stayer`, and what covers a stayer** says; `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by or enclosing a `relocate` rule, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
 
 A file with no line gives `Declared::none()`.
 
@@ -1532,7 +1666,7 @@ subject paths. A `relocate` line needs them: a text with one and no
 `--owned` is a usage error, with no default (knowing less never accepts
 more, and "the roots" by default would make a dependency's entity
 renamable by accident). The `created` lines are resolved in records
-walked with these files, and so are the `kept` lines. Whether an entity
+walked with these files, and so are the `placed` lines. Whether an entity
 is a dependency entity is decided on the pre-images, each file by the
 subject path of its real path, as the verify job decides it on the
 post-image; an entity that is one in any selected observer is one. An
@@ -3572,6 +3706,34 @@ empty message.
   the rule's consequence, not a finding (`digest.md` §3.4, "the same
   enclosing namespace entity"; `tests/rules/views/a3-f4-edit-b`).
 
+- **Which namespaces declare an entity with C language linkage** (WP-220
+  fix round 4, design 220r2 §1). A C-linkage entity is a member of every
+  namespace one of its declarations is in ([dcl.link]), and qualified
+  lookup finds it only there ([namespace.qual]); its key has no namespace
+  (`c_linkage`), so a run does not show where its declarations lie, in
+  either direction:
+  - a C-linkage entity the plan **keeps**, never accepted, in one of two
+    ways by the line that names it:
+    - a **`kept`** line: refused by `slip declare` (status 1, `Refused`:
+      "its key holds no namespace (C language linkage)", §2.3), so no
+      container is written and nothing is verified
+      (`unobserved_v19_c_linkage_kept`);
+    - a **`stayer`** line: taken by `slip declare`, which covers it with
+      its own key; §9.2 finds that key `unfit`, so the run is
+      `not_verified` (`kept unfit <key16> <name>`), the image right or
+      wrong (re-check d V1; `unobserved_c_linkage_stayer_*`, the hook test
+      `planner_c_linkage_stayer_is_rejected`);
+  - a C-linkage entity the plan **moves** and the image leaves behind in
+    the old namespace (or moves and the image declares elsewhere): not
+    shown. §9.2 does not count a C-linkage entity in `direct`, so the
+    image verifies (open item O1 of design 220r2).
+  Both close when §9.2 counts a C-linkage entity's declarations one by
+  one, each by the namespace chain of its own semantic context, and its
+  digest holds the set of namespaces that declare it (the C-linkage
+  package, design 220r2 §1). It depends on Kiln joining `extern "C"`
+  declarations of one function in two namespaces into one chain, each
+  keeping its own context (`slip_kiln` `tests/written.rs`,
+  `c_linkage_function_in_two_namespaces_is_one_chain`).
 - **Only analysed observers.** A configuration that is not in a database,
   a branch of `#if` no observer takes, and a template nothing instantiates
   are not verified. The coverage report says which
@@ -3901,8 +4063,32 @@ a rule of kind `namespace`
 ```
 RuleUse := rules: digest            rules_id
            uses:  list<Use>         sorted by `rule`; only rules with a count not 0
-           kept:  list<uv>          WP-111: indices into Declared.kept of the keys some entity has, ascending
+           kept:  list<KeptUse>     WP-220 fix round 2: one per key of Declared.kept some entity has, strictly ascending by index
+           named: list<Named>       WP-220 fix round 2: the entities the counts stand for; ascending (not strictly)
+           named_more: uv × 3       per how (`direct`, `kept_via`, `kept_unfit`), the entities not listed
 Use     := rule: uv, via: uv, direct: uv, kept_via: uv
+KeptUse := index: uv                index into Declared.kept
+           held:  uv                entities with the key as their own, unmapped key, of a fit kind (§9.2)
+           via:   uv                fit entities a rule reached (their own key, or a level of their namespace chain)
+           unfit: uv                entities of a kind a kept line cannot name (§9.2); not all three 0
+Named   := how:   How               direct | kept_via | kept_unfit
+           rule:  uv                the rule whose count it is in; for kept_unfit, the index into Declared.kept
+           key:   digest            the entity's mapped key (KeyId)
+           keyed: bool              false when its key carries a cause (`-` in the text)
+           name:  str               the entity's display name in the post-image (`digest.md` §11 names), at most 4096 bytes
+```
+
+`named` (WP-220 fix round 2) names the entities `direct`, `kept_via`
+and `unfit` count, so a report says which entity was left behind or
+moved, not only how many. One row per entity and count it is in (an
+entity in the `direct` of two rules has two rows; two entities of one
+key and name are two rows), ordered by `(how, rule, key, keyed, name)`;
+at most 64 rows of one how, the rest counted in `named_more` (not 0 only
+beside 64 rows of that how). The walk writes it beside the counts it
+names (`slip_digest::rule_use::finish`); the reader checks it agrees
+with them (§9.3).
+
+```
 
 Binding := overlay:  opt<digest>    content id of the OVLY container, for an image of the overlay form; absent for a tree
            declared: digest         content id of the DECL container the job was given
@@ -3953,7 +4139,7 @@ Section **34, `existing_use`** (WP-144), in an `ok` shard of phase
 `verify`, written only when not empty (`existing` or `local` non-empty).
 Records which entries of `Declared.existing` and `Declared.existing_local`
 matched some entity during the walk (`slip_digest::Output::existing_use`).
-`rule_use` (29) is not touched. An index out of range for the run's
+`rule_use` (48) is not touched. An index out of range for the run's
 `Declared` makes the shard not this run's (`failed`, `slip_verify::run`).
 Every `ok` shard's section is bounds-checked against `Declared`, and only
 `verified` and `mismatch` shards are folded (as `rule_use.kept` is);
@@ -3961,7 +4147,7 @@ entries no folded observer matched are listed in the report like a `kept`
 key with 0 observers and change no verdict (§9.2, §9.4).
 
 Sections of a shard of phase `verify` (`spec/model.md` §8): **23,
-`surplus`** (WP-143), **24, `binding`**, **29, `rule_use`**, **33,
+`surplus`** (WP-143), **24, `binding`**, **48, `rule_use`** (29 before WP-220 fix round 2), **33,
 `rebuilt_use`**, **34, `existing_use`**, **35, `ownership`** and **36,
 `token_use`**. (Id 22 is `digests`, §8.2; 26 is `spellings`, §10.4; 25 is
 retired, below; 30 is not assigned.)
@@ -4046,9 +4232,10 @@ overlay and which pre shards it was made with; M1's shards did not
 ### 9.2 Stale observers and unused rules
 
 **Stale.** An observer is **stale** for a rule `r` if its `direct(r)` or
-its `kept_via(r)` is not 0, whatever the rule's kind (`kept_via` is only
-ever counted for a namespace rule; one not 0 for another kind is stale
-too: fail closed). For a namespace rule both counts are the ones below.
+its `kept_via(r)` is not 0, whatever the rule's kind (`kept_via(r)` counts
+the kept entities `r` reached, through their own key or a level of their
+namespace chain, below, for any kind of rule; WP-220 fix round 2). For a
+namespace rule `direct` is the one below.
 A stale observer is one finding of the run, `stale`, with the rule, the
 observer and both counts.
 
@@ -4069,7 +4256,9 @@ For a rule `r` of kind `namespace` a walk counts instead:
   "a level no rule matched" are one condition.)
 - `kept_via(r)`: the entities whose namespace chain was mapped by `r`
   and whose key is in `Declared.kept`. These moved, and were declared to
-  stay.
+  stay. (So are, for any rule `r`, the kept entities whose own key `r`
+  matched; the reader refuses a kept key a rule produces, §2 row 3a, so
+  only a hand-made list has one.)
 
 An observer is stale for `r` if either count is not 0. `kept` lists the
 owned entities that are members of the old namespace **on purpose**: one
@@ -4119,8 +4308,34 @@ is stale, and neither count needs anything from another observer. A
 `kept` key that no observer has is reported like an exemption no
 observer needed (§2.2).
 
-`Use` gets the field `kept_via: uv` (0 for a rule that is not of kind
-`namespace`); a `Use` is present when any of its three counts is not 0.
+`Use` gets the field `kept_via: uv`; a `Use` is present when any of its
+three counts is not 0.
+
+**Every kept key is proved** (WP-220 fix round 2). A key of
+`Declared.kept` names a pre-image entity that stays: an entity whose key
+is its own, unmapped key, of a kind that can stay. The walk classifies
+each entity whose mapped key is a kept key `K`, first match wins:
+
+| State | Condition | Effect |
+|---|---|---|
+| `unfit` | the entity is a namespace (name its members), or its key's parent is not a namespace or the root: a class member, an enumerator, a specialisation or friend keyed under its template or class, a local entity, `c_linkage`, `builtin` (`Walk::key_namespace`, structural) | the run is `not_verified` |
+| `via` | its own key was matched by a rule (any kind), or a level of its namespace chain was | `kept_via(r)` for each such rule: the observer is stale |
+| `held` | otherwise: its own key `K`, nothing mapped; a dependency entity qualifies | none |
+
+and writes one `KeptUse` per kept key some entity has (`RuleUse.kept`).
+The run folds, per key, the folded observers with an entity of each
+state: a key with `unfit` in some folded observer makes the run
+`not_verified`; so does a key `held` in no folded observer, when every
+observer of the plan is selected and each one's `rule_use` is folded
+(`verified` or `mismatch`). Under `--only`, or with an observer whose
+rule use is not read (`unverifiable`, `failed`, `unchanged`), such a key
+is listed (`held 0`) and changes no verdict: the run claims less, or is
+not verified for another reason. Presence itself is the comparison's:
+where the pre-image has `K` and the post-image lacks it, that is
+`removed K`, which `kept` excludes (§2 row 3a). Why it is exact: where
+the pre-image has `K` the post-image has a unit of mapped key `K`
+(comparison), which is `held` or `via`, and `via` is stale; where the
+pre-image lacks `K`, a post-image `K` is `added` unless `created`.
 
 **What "inside" and "member" mean** (WP-111's decisions,
 `spec/landed/verify/WP-111.md`):
@@ -4176,11 +4391,13 @@ observer needed (§2.2).
   namespace's own key is not counted in `direct` (the merge of §2.1);
   a namespace a rule matched counts in `via`, as before.
 - *`Declared.kept`* is compared with the entity's mapped key, the key it
-  has under the rules, as the walk gives it. The walk records which
-  indices of `kept` some entity had (`RuleUse.kept`); a kept key that no
-  read shard of the run has is listed in the report as an exemption of
-  list `kept` with 0 observers (§7.1, after `removed`), and changes no
-  verdict.
+  has under the rules, as the walk gives it. The walk records, per index
+  of `kept` some entity had, its entities by state (`RuleUse.kept`, one
+  `KeptUse` each, above); the report lists every kept key in its
+  `exemptions` with the folded observers that had it (list `kept`, §7.1,
+  after `removed`) and in `agreement.kept` with its `held`, `via` and
+  `unfit` observer counts (§9.4). A key no folded observer held makes the
+  run not verified as said above.
 - *`Declared.existing` and `Declared.existing_local`* (WP-144): the walk
   records which indices some entity matched in section 34
   (`ExistingUse`), folded over this run's `verified` and `mismatch`
@@ -4397,7 +4614,10 @@ WP-150 stage 2). A shard
 that fails any of these is not this run's: the observer is `failed` (§7), as
 for any shard another run left. So is an `ok` shard with a `rule_use`
 under no rule or naming a rule past the table or a `kept` index past
-`Declared.kept`, an `ok` shard with an `ownership` section (section 35,
+`Declared.kept`, or whose `named` disagrees with its counts (WP-220 fix
+round 2: per how, the rows and `named_more` add up to the sum of the
+`direct`, `kept_via` or `unfit` counts; per rule, or kept index for
+`kept_unfit`, there are no more rows than its count), an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
 rules, one whose `relaxed` section (section 45, `model.md` §8.11, WP-187)
 contains an entry with both `changed` empty and `strings == 0`, is present when
@@ -4536,7 +4756,7 @@ run's verdict. *(LLVM `BitTest` note: on LLVM's `BitTest.cpp`, marking
 WP-3026 `kiln/pattern-mem-initializers`, tracked by WP-214.)*
 
 **Which `rule_use` is folded** (WP-114, as §10.6 does for `spellings`).
-Stale pairs, used rules and seen `kept` keys are read from the
+Stale pairs, used rules and the states of `kept` keys are read from the
 `rule_use` of this run's `verified` and `mismatch` shards only. That of
 an `unverifiable` shard is checked as above (present exactly when the
 run has rules, the run's `rules_id`, no index past the table or past
@@ -4576,8 +4796,11 @@ the M1 document. Members added, each present only when it applies:
 ```
 "overlay": <id of the OVLY container>                      for an image of the overlay form; "image" is then []
 "agreement": { "rules": <n>,                               when Declared.rules is not empty
-               "stale": [ { "rule": <index>, "observer": <id>, "main": <path>, "direct": <n>, "kept_via": <n> }, … ],
+               "stale": [ { "rule": <index>, "observer": <id>, "main": <path>, "direct": <n>, "kept_via": <n>,
+                            "entities": [ { "how": "direct"|"kept_via", "key": <id>, "keyed": <bool>, "name": <str> }, … ],
+                            "entities_more": <n> }, … ],  /* entities: WP-220 fix round 2, the observer's `named` rows of the rule; entities_more the rest of its two counts */
                "unused": [ <index>, … ],
+               "kept": [ { "key": <id>, "name": <str or null>, "held": <n>, "via": <n>, "unfit": <n> }, … ],  /* one per key of Declared.kept, in its order; omitted when empty; WP-220 fix round 2; name: the least name of a folded `kept_via` row whose key is the kept key or `kept_unfit` row of its index, null without one */
                "surplus": [ { "rule": <index>, "references": <n>, "observers": <n> }, … ],  /* omitted when empty; WP-143 */
                "ownership_pending": [ { "observer": <id>, "main": <path>, "causes": [ <cause>, … ],
                                         "file": <path>, "line": <n>, "column": <n> }, … ],  /* omitted when empty; WP-180 fix round 4 */
@@ -4621,7 +4844,11 @@ follow `kept` in `"exemptions"`):
 image overlay <overlay id>                       in place of the `image` lines of §7.1, for the overlay form
 agreement rules <n> stale <n> unused <n>         when there are rules; `stale <n>` counts pairs
 stale rule <index> direct <n> kept_via <n> <main file>    at most 100, then `stale: <n> more (see the report)`
+  left <key> <name>                              under a stale line, each `direct` entity listed (`-` for a key with a cause); at most 16, then `  left: <n> more` (WP-220 fix round 2)
+  moved <key> <name>                             under a stale line, each `kept_via` entity listed; at most 16, then `  moved: <n> more`
+  not listed: <n> (see the report)               under a stale line, the entities of its counts the shard did not list (`named_more`)
 unused rule <index>
+kept <key> held <n> via <n> unfit <n>[ <name>]   for each kept key not held by some folded observer with via 0 and unfit 0 (WP-220 fix round 2)
 ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`
 note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; not refused, limit (iii))    informational (WP-180 limit (iii) option (c)); omitted when 0
 note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur

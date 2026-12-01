@@ -1,0 +1,4 @@
+relocate legacy => :: acme
+kept legacy::det::sub2::y
+kept legacy::f()
+kept legacy::S

@@ -1,0 +1,5 @@
+Wrong image from review-195/b probe b01-arg-qualifier-body-name (review-195c/crates/slip_refactor/tests/zz_review195c.rs); policy: 'stay legacy::s()'; clang post: a.cpp: a.cpp:7:15: error: static assertion failed due to requirement 'g() == 3'
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:7:15: error: static assertion failed due to requirement 'g() == 3'.
+slip (WP-220 run): declare dropped ['kept legacy::s()']; verify `not_verified`, observers ['not_parsed'].

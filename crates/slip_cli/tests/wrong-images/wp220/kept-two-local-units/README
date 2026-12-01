@@ -1,0 +1,1 @@
+Re-check b of WP-220 fix round 1, probe q1_g: two TU-local units named `legacy::s()`, one per TU, share one key; both moved, both observers are stale (`kept_via`).

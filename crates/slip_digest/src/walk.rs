@@ -1755,7 +1755,7 @@ fn run_decided<R>(
         w.subject_path,
     );
     let existing_use = existing_use(&w, options);
-    let (rule_use, kept_use) = crate::rule_use::finish(counting);
+    let finished = crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e));
     // The decision: no route below maps a key (`Walk::note_match` asserts it).
     w.rule_decided.set(true);
     if w.rule_matched.get() && !w.owned_state.pending_applied && !w.owned_state.pending.is_empty() {
@@ -1765,7 +1765,7 @@ fn run_decided<R>(
         drop(w);
         return run_decided(input, options, kept, relax, record_reach, true, keep_ledger, f);
     }
-    let kept = kept_use;
+    let crate::rule_use::Finished { uses: rule_use, kept, named, named_more } = finished;
     // The causes the decision dropped (no rule matched a key of the unit):
     // outside the digests, for the run (WP-180 fix round 4, MF-D1).
     let ownership_pending = w.dropped_pending();
@@ -1781,6 +1781,8 @@ fn run_decided<R>(
         names,
         rule_use,
         kept,
+        named,
+        named_more,
         name_strings,
         namespace_parts,
         namespace_openings,

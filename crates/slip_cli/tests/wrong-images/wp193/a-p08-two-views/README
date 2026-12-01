@@ -1,0 +1,5 @@
+Wrong image from review-193 W1 (probe p08, zz_rev193.rs; post .build/review-193/post/p08)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: b.cpp: b.cpp:4:26: error: no member named 'legacy' in namespace 'other'.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['not_parsed', 'verified'].

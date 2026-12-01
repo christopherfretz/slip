@@ -390,7 +390,6 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (SPELLINGS, section(s.spellings.as_ref(), spellings::encode)),
         (NAMES, section(s.names.as_ref(), names::encode)),
         (NEGATIVES, section(s.negatives.as_ref(), |e, x| negatives::encode(e, x))),
-        (RULE_USE, section(s.rule_use.as_ref(), agreement::encode_rule_use)),
         (FOUND, section(s.found.as_ref(), found::encode)),
         (EDITS, section(s.edits.as_ref(), edits::encode)),
         (REBUILT_USE, section(s.rebuilt_use.as_ref(), rebuilt_use::encode)),
@@ -410,6 +409,9 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
             CMDLINE_SKIPPED,
             section(s.cmdline_skipped.as_ref(), |e, x| cmdline_skipped::encode(e, x)),
         ),
+        // `rule_use` is id 48 since WP-220 fix round 2 (29 retired), after
+        // `cmdline_skipped`.
+        (RULE_USE, section(s.rule_use.as_ref(), agreement::encode_rule_use)),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
     ];
     for (id, bytes) in &optional {
@@ -448,7 +450,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             SPELLINGS,
             NAMES,
             NEGATIVES,
-            RULE_USE,
             FOUND,
             EDITS,
             REBUILT_USE,
@@ -464,6 +465,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             RELAXED,
             PINS,
             CMDLINE_SKIPPED,
+            RULE_USE,
             READ_ONLY_CUTS,
         ],
     )?;
@@ -483,7 +485,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         spellings,
         names,
         negatives,
-        rule_use,
         found,
         edits,
         rebuilt_use,
@@ -499,6 +500,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         relaxed,
         pins_sec,
         cmdline_skipped,
+        rule_use,
         read_only_cuts,
     ] = opened.sections;
 
@@ -891,7 +893,6 @@ const SECTION_NAMES: [SectionName; 28] = [
     SectionName { id: SPELLINGS, name: "spellings", required: false },
     SectionName { id: NAMES, name: "names", required: false },
     SectionName { id: NEGATIVES, name: "negatives", required: false },
-    SectionName { id: RULE_USE, name: "rule_use", required: false },
     SectionName { id: FOUND, name: "found", required: false },
     SectionName { id: EDITS, name: "edits", required: false },
     SectionName { id: REBUILT_USE, name: "rebuilt_use", required: false },
@@ -907,6 +908,7 @@ const SECTION_NAMES: [SectionName; 28] = [
     SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: PINS, name: "pins", required: false },
     SectionName { id: CMDLINE_SKIPPED, name: "cmdline_skipped", required: false },
+    SectionName { id: RULE_USE, name: "rule_use", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
 ];
 
@@ -964,9 +966,6 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.negatives {
         sections.push(("negatives", negatives::render(x)));
     }
-    if let Some(r) = &s.rule_use {
-        sections.push(("rule_use", agreement::render_rule_use(r)));
-    }
     if let Some(x) = &s.found {
         sections.push(("found", found::render(x)));
     }
@@ -1014,6 +1013,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.cmdline_skipped {
         sections.push(("cmdline_skipped", cmdline_skipped::render(x)));
     }
+    if let Some(r) = &s.rule_use {
+        sections.push(("rule_use", agreement::render_rule_use(r)));
+    }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
     }
@@ -1039,7 +1041,6 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         spellings,
         names,
         negatives,
-        rule_use,
         found,
         edits,
         rebuilt_use,
@@ -1055,6 +1056,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         relaxed,
         pins_sec,
         cmdline_skipped,
+        rule_use,
         read_only_cuts,
     ] = s.known
     else {

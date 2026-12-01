@@ -1171,7 +1171,7 @@ slip verify --plan <id or file> [--round <n>] [--declared <file>]
 slip declare --plan <id or file> --from <file> --out <file>
            [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
            [--root <dir>]… [--post <dir>]… [--store <dir>] [--only <substring>]… [--limit <n>]
-slip units --plan <id or file> [--post-image] [--root <dir>]… [--post <dir>]…
+slip units --plan <id or file> [--post-image] [--key-fields] [--root <dir>]… [--post <dir>]…
            [--store <dir>] [--only <substring>]… [--limit <n>] [--match <substring>]…
 slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
            (--from <qualified name> --to <identifier> [--kind function|variable]
@@ -1756,18 +1756,25 @@ as a `DECL` container to `--out`.
     in plan order that names it) is an input error (status 3) and
     **nothing is written** (`--out`, `--existing-list`, and
     `<store>/existing/` are untouched).
-  - Enumeration runs before resolving `created`/`kept` lines in
+  - Enumeration runs before resolving `created`/`placed` lines in
     post-images. On success, `<store>/existing/<declared id>` is
     published with the latest map run id, `files` id, and counts.
 - For each selected observer, in plan order: the pre-image is parsed and
   its unit records taken (`slip_digest::records`), with no rules; if the
   text has a `relocate` with a parent, the post-image is parsed with no
   rules (a `created` line is resolved only in the records under the
-  rules, `spec/verify.md` §2.3); if it has a `created` or `kept` line, the
-  post-image is parsed again with the rules (and any `existing` lists) the
-  file gave and
+  rules, `spec/verify.md` §2.3); if it has a `created` or `placed` line,
+  the post-image is parsed again with the rules (and any `existing`
+  lists) the file gave and
   the run's files, each buffer decided by the subject path of its real
-  path as the verify job decides it (`spec/verify.md` §2.1). Every
+  path as the verify job decides it (`spec/verify.md` §2.1). A `kept`
+  line is resolved in the pre-images' records with no rules (WP-220 fix
+  round 2, `spec/verify.md` §2.3: a stayer the edit moved binds there and
+  is stale in verify, not refused here), and so is a `stayer` line (WP-220
+  fix round 4, its cover written into `kept`); only when a `kept` line names no unit of
+  them, and no post-image parse with no rules was made, are the
+  post-images parsed with no rules, for the message's `placed` hint.
+  Every
   post-image parse of `declare` and `units --post-image` with an image
   other than the identity is checked by the guards of the verify job
   that need only that parse, in its order: G1, L1, G4, G5 and G6
@@ -1823,7 +1830,12 @@ existing_local <n>     when either `existing` list is not empty (WP-144)
 existing_openings <n>  when `existing_openings` is not empty (WP-223; written by `slip declare` only from `enumerate`)
 enumerated <whole> <keys> <local> from <lists> lists of <observers> observers, <skipped> without an ok map shard   with `enumerate` (WP-172)
 members <key, 16 hex> <name> <entries>   one per space in a produced space's scope overridden by an explicit `members` line (0 entries when not moved, `unlisted`, or a moved overridden space whose members are all produced or `unlisted`, or empty), sorted by `(name, key)` (WP-172)
+<word> <key, 16 hex> [<kind>] <name> pre|post   one per `changed`, `removed`, `kept`, `created` and `placed` line, in file order: the unit it bound and the images it was bound in (WP-220 fix round 2)
+stayer <key, 16 hex> [<kind>] <name> pre => <cover, 16 hex> own|owner|unfit   one per `stayer` line, in file order with the lines above: the unit it bound and its cover (`spec/verify.md` §2.3; WP-220 fix round 4)
 ```
+
+`kept <n>` counts `Declared.kept`, the `placed` keys included, and
+`created <n>` counts `Declared.created`, the `placed` keys included.
 
 A `relocate` line that writes no rule (`spec/verify.md` §2.3: an entity
 with C language linkage moved without a new name) is said on standard
@@ -1834,7 +1846,13 @@ no key, and the line writes no rule`. It adds nothing to the count
 `rules`.
 
 An error of §2.3 is `slip: <text file>:<line>: <error>: <detail>` on
-standard error, status 1, and nothing is written. An unreadable text
+standard error, status 1, and nothing is written. Before the container is
+written, every `stayer` line's cover must be in its `kept` list
+(`spec/verify.md` §2.3, WP-220 fix round 4): a stayer whose cover is not
+is `slip: declare: stayer <key, 16 hex> is covered by no kept key` on
+standard error, one line per such stayer, status 2, and nothing is
+written. It is a check of the command against itself (a cover dropped
+between resolution and the container), not of the text. An unreadable text
 file, a text that is not UTF-8 and an unwritable `--out` are input
 errors.
 
@@ -1860,6 +1878,25 @@ several observers once:
 `<flags>` is `-`, or `i` for an indeterminate unit and `f` for a fallback
 key (both: `if`). Status 0; an observer that does not parse is the
 warning of §8.8.
+
+With `--key-fields` (WP-220 fix round 3), each line also gives two fields
+of the unit's `Key` (`spec/digest.md` §3), before the name:
+
+```
+<key, 16 hexadecimal digits> <kind> <declared|derived|tu> <flags> <parent> <simple name> <name>
+```
+
+- `<parent>`: `root`, `c_linkage`, `builtin`, or the first 16
+  hexadecimal digits of the parent unit's `KeyId`.
+- `<simple name>`: the `Key`'s name. An identifier is its spelling,
+  written as `<name>` is; any other form is `#<form>:<the name's
+  encoding, lower-case hexadecimal>` (`<form>` as `digest-kinds.md` §3.2
+  names it), so two fields are equal exactly when the names are.
+- Both are `-` for a fallback key (no `Key`).
+
+They are the records the walk keys the unit by, not a reading of
+`<name>`: a writer of declared lines (the verify harness of WP-220) uses
+them to tell which units share a parent and a name.
 
 ### 8.10 `resource`
 

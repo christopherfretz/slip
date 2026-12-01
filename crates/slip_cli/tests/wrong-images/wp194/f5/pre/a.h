@@ -1,0 +1,13 @@
+#pragma once
+#define X 1
+namespace legacy
+#pragma push_macro("X")
+#undef X
+#define X 2
+{
+inline int m() { return 0; }
+inline int s() { return 0; }
+inline int m2() { return 0; }
+}
+#pragma pop_macro("X")
+static_assert(X == 1);

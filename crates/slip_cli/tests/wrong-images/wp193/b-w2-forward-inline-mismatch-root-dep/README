@@ -1,0 +1,5 @@
+Wrong image from review-193/b WB1 (probe w2-forward-inline-mismatch-root-dep; post .build/review-193/b/post/w2-forward-inline-mismatch-root-dep-r1)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:2:18: error: non-inline namespace cannot be reopened as inline.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['not_parsed'].
