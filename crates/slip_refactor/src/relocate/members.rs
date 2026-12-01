@@ -515,7 +515,7 @@ pub(super) fn collect(
                             }
                         };
                         // WP-220 fix round 4: its using-shadows, as below.
-                        if writes_shadows(mk, unit_ent == m, using_key) {
+                        if let Some(using_key) = writes_shadows(mk, unit_ent == m, using_key) {
                             let (mut sk, mut sless) = (Vec::new(), Vec::new());
                             shadow_units(
                                 (ast, sm, keys, file_cache),
@@ -578,7 +578,7 @@ pub(super) fn collect(
                 // reaches `kept`. A shadow with a cause (no key the fold could keep) is
                 // unkeyed there: the block is pinned. Closing commit (review 220e N1): a
                 // `using enum`'s too, which has no key of its own (content-keyed).
-                if writes_shadows(mk, unit_ent == m, using_key) {
+                if let Some(using_key) = writes_shadows(mk, unit_ent == m, using_key) {
                     let (mut sk, mut sless) = (Vec::new(), Vec::new());
                     shadow_units(
                         (ast, sm, keys, file_cache),
@@ -676,7 +676,8 @@ pub(super) fn collect(
                         };
                         // Closing commit (contract E1): its using-shadows at the same home
                         // span, as on the direct, W1 and subtree paths.
-                        if writes_shadows(kind, unit_ent == raw_d, using_key) {
+                        if let Some(using_key) = writes_shadows(kind, unit_ent == raw_d, using_key)
+                        {
                             let (mut sk, mut sless) = (Vec::new(), Vec::new());
                             shadow_units(
                                 (ast, sm, keys, file_cache),
@@ -2218,7 +2219,7 @@ fn collect_subtree_units(
                     };
                     // WP-220 fix round 4: a using-declaration's shadows too (and, from
                     // the closing commit, a `using enum`'s).
-                    if writes_shadows(kind, unit_ent == m, using_key) {
+                    if let Some(using_key) = writes_shadows(kind, unit_ent == m, using_key) {
                         shadow_units(
                             (ast, sm, keys, file_cache),
                             ties,
@@ -2234,15 +2235,20 @@ fn collect_subtree_units(
     }
 }
 
-/// Whether declaration `m` of kind `kind` writes using-shadows ([`shadow_units`]): a
-/// using-declaration with a key (`key`, its own; one with no key writes none, as before),
-/// or a `using enum`, which is content-keyed and has none (review 220e N1). `own` is
-/// whether `m` is its own namespace-scope unit.
-fn writes_shadows(kind: DeclKind, own: bool, key: Option<Digest>) -> bool {
+/// The key a namespace-scope using-declaration `m` of kind `kind` ties its using-shadows
+/// to ([`shadow_units`]): its own key, when it has one and is its own unit (`own`).
+///
+/// Closing commit (review 220e N1): a `using enum`'s using-shadows (its enumerators in
+/// `legacy`) are NOT written. Writing them (tied to its first keyed shadow) kept them
+/// with a staying `using enum` (E1), but a block the fold refuses then renders a pin for
+/// each, `stay legacy::<enumerator>`, which the policy binder cannot bind ("names no
+/// entity": `relocate_refusals` `open1`, `open3`, `sf_d1` using-enum cases). Blocked on
+/// the binder (ledger row 73's designators, or a Kiln designator for a using-shadow);
+/// `stay_set_holds_a_kept_using_enum_and_its_shadows` is ignored until then.
+fn writes_shadows(kind: DeclKind, own: bool, key: Option<Digest>) -> Option<Digest> {
     match kind {
-        DeclKind::Using => own && key.is_some(),
-        DeclKind::UsingEnum => own,
-        _ => false,
+        DeclKind::Using if own => key,
+        _ => None,
     }
 }
 
@@ -2252,34 +2258,29 @@ fn writes_shadows(kind: DeclKind, own: bool, key: Option<Digest>) -> bool {
 /// (Kiln's `using_named`) are units of their own whose text is the using-declaration's:
 /// each keyed one goes to `out` (a row at the using-declaration's span), tied to the
 /// using-declaration by an S7 link (the fold's S7 is an "iff", so `stay` of either keeps
-/// both); one with an indeterminate key goes to `keyless` (the block is pinned).
-///
-/// Closing commit (review 220e N1, "E1 is unmet for a declaration kind"): a `using
-/// enum`'s shadows (the enumeration's enumerators) are written the same way. It has no
-/// key of its own (`using_key` is `None`), so its keyed shadows are linked to its first
-/// keyed shadow instead: one text, one disposition.
+/// both); one with an indeterminate key goes to `keyless` (the block is pinned). The
+/// closing commit calls it on the foreign-home path (3b, MF-F1) too, which wrote no
+/// shadow rows.
 ///
 /// Closing commit (review 220e MF2): no `by_class` tie in either direction. Every path
-/// that records the writer's row (direct, W1, subtree, foreign home) calls this at the
-/// same span in the same step, so a `by_class` entry (consumed only by this extract's
-/// `expand_ties` and its outside-of-every-opening fixed point) could add no row that is
-/// not already there: both directions were equivalent mutants, and are gone.
+/// that records the using-declaration's row (direct, W1, subtree, foreign home) calls
+/// this at the same span in the same step, so a `by_class` entry (consumed only by this
+/// extract's `expand_ties` and its outside-of-every-opening fixed point) could add no row
+/// that is not already there: both directions were equivalent mutants, and are gone.
 fn shadow_units(
     (ast, sm, keys, file_cache): (&Ast, &SourceManager, &mut Keys<'_>, &mut FileCache<'_>),
     ties: &mut FriendTies,
     path: &[u8],
-    (using, using_key): (DeclId, Option<Digest>),
+    (using, using_key): (DeclId, Digest),
     out: &mut Vec<Digest>,
     keyless: &mut Vec<(DeclId, Option<String>)>,
 ) {
-    let mut writer = using_key;
     for n in ast.using_named(using) {
         match unit_key_why(ast, sm, keys, file_cache, n.shadow) {
             Ok(sk) => {
                 out.push(sk);
-                let w = *writer.get_or_insert(sk);
-                if sk != w {
-                    ties.links.insert((sk, w, path.to_vec()));
+                if sk != using_key {
+                    ties.links.insert((sk, using_key, path.to_vec()));
                 }
             }
             Err(Some(why)) => keyless.push((n.shadow, Some(why))),
