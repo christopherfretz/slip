@@ -3,6 +3,8 @@
 
 #![allow(dead_code, reason = "each test file uses a part")]
 
+pub mod migrate_driver;
+
 #[path = "../../../slip_kiln/tests/common/work_root.rs"]
 pub mod work_root;
 
@@ -10,6 +12,8 @@ pub mod work_root;
 /// principle 3), one file with xtask's.
 #[path = "../../../../xtask/src/tools.rs"]
 pub mod tools;
+
+pub mod verify_cli;
 
 use std::path::PathBuf;
 

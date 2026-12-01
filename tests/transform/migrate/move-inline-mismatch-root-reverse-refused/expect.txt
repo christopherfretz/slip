@@ -1,0 +1,1 @@
+refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()

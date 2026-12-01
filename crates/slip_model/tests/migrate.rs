@@ -11,15 +11,17 @@ use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     BASIS_PART_FORMAT, BarrierKind, BasisFilePartRef, BasisLookup, BasisPartLoader, BasisRoot,
     BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DeclaredOnlyMember,
-    DefinedFact, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT, FACT_KIND_DEFINED,
-    FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES,
-    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart, LocalResident,
-    MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OwnershipEntry,
-    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
-    ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit,
-    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
-    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
-    local_unit_key, normalise_signature,
+    DefinedFact, DestinationDecl, DestinationExtension, DestinationFact, DestinationKind,
+    DestinationOpening, DestinationPrefix, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT,
+    FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY,
+    FactBlob, FactRow, Facts, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact,
+    MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact, PinsPart, Policy,
+    PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, ResidentsPart,
+    RoleGap, StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact,
+    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
+    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
+    normalise_signature, policy_name,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -60,6 +62,7 @@ fn base_map_shard() -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
     }
@@ -131,9 +134,30 @@ stay legacy::KeepMe
     assert_eq!(e.line, 2);
     assert!(e.message.contains("duplicate"), "{e}");
     // Unsupported wildcards give a precise error; pointers inside signatures stay allowed.
-    let e = Policy::parse("stay legacy::Foo*\n").unwrap_err();
+    // A `*` is a wildcard only as a trailing `::*` (WP-193 fix round 5, SF-K1): any
+    // other `*` is part of a name Slip displays, written back as a `stay`.
+    for target in [
+        "legacy::Foo*",
+        "legacy::operator*",
+        "legacy::operator*=",
+        "legacy::operator->*",
+        "legacy::P<type-parameter-0-0 *>",
+        "legacy::P<int legacy::Q::*>",
+        "legacy::V<const char *>",
+    ] {
+        let p = Policy::parse(&format!("stay {target}\nmoves ::{target}\n")).unwrap();
+        assert_eq!(
+            p.entries,
+            vec![
+                PolicyEntry { kind: PolicyKind::Stay, target: target.to_owned() },
+                PolicyEntry { kind: PolicyKind::Moves, target: target.to_owned() },
+            ],
+            "{target}"
+        );
+        assert!(p.validate().is_ok(), "{target}");
+    }
+    let e = Policy::parse("stay legacy::Foo<int>::*\n").unwrap_err();
     assert_eq!(e.line, 1);
-    assert!(e.message.contains("wildcard"), "{e}");
     let e = Policy::parse("moves legacy::compat::*\n").unwrap_err();
     assert_eq!(e.line, 1);
     assert!(e.message.contains("wildcard"), "{e}");
@@ -225,6 +249,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             body_lo: 18,
             body_hi: 60,
             close_offset: 61,
+            name: None,
             members: vec![
                 MemberUnit { lo: 20, hi: 35, key: d(1) },
                 MemberUnit { lo: 40, hi: 55, key: d(2) },
@@ -427,6 +452,7 @@ fn fact_blob_and_payload_reader_guards() {
             body_lo: 1,
             body_hi: 8,
             close_offset: 9,
+            name: None,
             members: vec![MemberUnit { lo: 2, hi: 7, key: d(1) }],
             barriers: Vec::new(),
             has_skipped_group: false,
@@ -702,7 +728,7 @@ fn basis_root_and_parts_round_trip_and_guards() {
         extensions: vec![FactRow { kind: 9, payload: b"ext".to_vec() }],
     };
     assert_eq!(FileBasisPart::from_bytes(&fp.to_bytes()).unwrap(), fp);
-    // FR10: `unkeyed_unit` (3) round-trips at the block's bounds; 4 is unlisted.
+    // FR10: `unkeyed_unit` (3) round-trips at the block's bounds.
     let mut fp_uk = fp.clone();
     fp_uk.blocks[1].refusals.insert(
         0,
@@ -711,7 +737,33 @@ fn basis_root_and_parts_round_trip_and_guards() {
     assert_eq!(FileBasisPart::from_bytes(&fp_uk.to_bytes()).unwrap(), fp_uk);
     assert_eq!(BlockRefusalKind::from_code(3), Some(BlockRefusalKind::UnkeyedUnit));
     assert_eq!(BlockRefusalKind::UnkeyedUnit.name(), "unkeyed_unit");
-    assert_eq!(BlockRefusalKind::from_code(4), None);
+    // WP-193 FR3 (WC3): `nested_opening` (4) round-trips at the block's bounds; 5 is unlisted.
+    let mut fp_no = fp.clone();
+    fp_no.blocks[1].refusals.insert(
+        0,
+        BlockRefusal { lo: 50, hi: 121, kind: BlockRefusalKind::NestedOpening, pins: vec![d(4)] },
+    );
+    assert_eq!(FileBasisPart::from_bytes(&fp_no.to_bytes()).unwrap(), fp_no);
+    assert_eq!(BlockRefusalKind::from_code(4), Some(BlockRefusalKind::NestedOpening));
+    assert_eq!(BlockRefusalKind::NestedOpening.name(), "nested_opening");
+    // WP-193 FR4 (WD1): `to_ambiguous` (5) round-trips at the block's bounds; 6 is
+    // unlisted, and a part carrying it is malformed: the path a fix round 3 reader,
+    // which lists 1..=4, takes on 5 (`from_code` is `None`), so it fails closed.
+    let mut fp_ta = fp.clone();
+    fp_ta.blocks[1].refusals.insert(
+        0,
+        BlockRefusal { lo: 50, hi: 121, kind: BlockRefusalKind::ToAmbiguous, pins: vec![d(4)] },
+    );
+    let bytes = fp_ta.to_bytes();
+    assert_eq!(FileBasisPart::from_bytes(&bytes).unwrap(), fp_ta);
+    assert_eq!(BlockRefusalKind::from_code(5), Some(BlockRefusalKind::ToAmbiguous));
+    assert_eq!(BlockRefusalKind::ToAmbiguous.code(), 5);
+    assert_eq!(BlockRefusalKind::ToAmbiguous.name(), "to_ambiguous");
+    assert_eq!(BlockRefusalKind::from_code(6), None);
+    let at = bytes.windows(3).position(|w| w == [50, 121, 5]).expect("the refusal's lo, hi, kind");
+    let mut unknown = bytes.clone();
+    unknown[at + 2] = 6;
+    assert_eq!(FileBasisPart::from_bytes(&unknown).unwrap_err().kind, ErrorKind::Malformed);
 
     let root = BasisRoot {
         rule: rule(),
@@ -931,4 +983,536 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
             "missing consulted key {expected}"
         );
     }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn destination_fact_and_extension_round_trip_and_guards() {
+    // WP-193 FR2: fact kind 32 and root extension 32 (`spec/migrate.md`).
+    let fact = DestinationFact {
+        decls: vec![
+            DestinationDecl {
+                depth: 1,
+                kind: DestinationKind::Namespace,
+                offset: 3,
+                what: "namespace".into(),
+            },
+            DestinationDecl {
+                depth: 2,
+                kind: DestinationKind::NotNamespace,
+                offset: 9,
+                what: "class".into(),
+            },
+        ],
+        openings: vec![
+            DestinationOpening { offset: 0, close: 30, forbids_tail: true, macro_depth: 0 },
+            DestinationOpening { offset: 40, close: 200, forbids_tail: false, macro_depth: 2 },
+        ],
+    };
+    fact.validate().unwrap();
+    assert_eq!(DestinationFact::from_bytes(&fact.to_bytes()).unwrap(), fact);
+    let row = fact.into_row();
+    assert_eq!(row.kind, FACT_KIND_DESTINATION);
+    // A blob carrying the row validates it as a built-in kind.
+    let blob = FactBlob::new(b"/src/a.h".to_vec(), vec![row]);
+    assert_eq!(FactBlob::from_bytes(&blob.to_bytes()).unwrap(), blob);
+    let mut bad = Encoder::new();
+    bad.count(1).uv(1).uv(9).uv(0).str("namespace").count(0);
+    let mut e = Encoder::new();
+    e.uv(1).bytes(b"/src/a.h").count(1).uv(FACT_KIND_DESTINATION).bytes(bad.as_bytes());
+    assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Fact guards: empty, depth 0, unknown kind, empty description, not ascending, trailing bytes.
+    let guard = |build: &dyn Fn(&mut Encoder)| {
+        let mut e = Encoder::new();
+        build(&mut e);
+        DestinationFact::from_bytes(e.as_bytes()).unwrap_err().kind
+    };
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(0).uv(1).uv(0).str("namespace").count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).uv(0).uv(0).str("namespace").count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).uv(5).uv(0).str("namespace").count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).uv(1).uv(0).str("").count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(2)
+                .uv(2)
+                .uv(1)
+                .uv(0)
+                .str("namespace")
+                .uv(1)
+                .uv(1)
+                .uv(0)
+                .str("namespace")
+                .count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(2)
+                .uv(1)
+                .uv(1)
+                .uv(0)
+                .str("namespace")
+                .uv(1)
+                .uv(1)
+                .uv(0)
+                .str("namespace")
+                .count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).uv(1).uv(0).str("namespace").count(0).u8(0);
+        }),
+        ErrorKind::Malformed
+    );
+    // WP-193 FR3: opening guards (records nothing, not ascending, a flag past 1).
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(1).uv(4).uv(30).u8(0).uv(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(2).uv(4).uv(30).u8(1).uv(0).uv(4).uv(30).u8(0).uv(1);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(1).uv(4).uv(30).u8(2).uv(0);
+        }),
+        ErrorKind::Malformed
+    );
+    // Openings alone are a fact.
+    let only = DestinationFact {
+        decls: vec![],
+        openings: vec![DestinationOpening {
+            offset: 4,
+            close: 6,
+            forbids_tail: false,
+            macro_depth: 1,
+        }],
+    };
+    assert_eq!(DestinationFact::from_bytes(&only.to_bytes()).unwrap(), only);
+    assert!(DestinationFact { decls: vec![], openings: vec![] }.validate().is_err());
+    assert!(
+        DestinationFact {
+            decls: vec![],
+            openings: vec![DestinationOpening {
+                offset: 4,
+                close: 30,
+                forbids_tail: false,
+                macro_depth: 0,
+            }],
+        }
+        .validate()
+        .is_err()
+    );
+    // FR4 (WD4): an opening closes at least two bytes after it opens (its `{` and `}`).
+    for close in [3, 5] {
+        assert!(
+            DestinationFact {
+                decls: vec![],
+                openings: vec![DestinationOpening {
+                    offset: 4,
+                    close,
+                    forbids_tail: true,
+                    macro_depth: 0,
+                }],
+            }
+            .validate()
+            .is_err()
+        );
+    }
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(1).uv(4).uv(5).u8(1).uv(0);
+        }),
+        ErrorKind::Malformed
+    );
+    // A fix round 3 blob (no `close`) is malformed here: its flag byte reads as `close`.
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(1).uv(4).u8(1).uv(0);
+        }),
+        ErrorKind::Malformed
+    );
+    // And a fix round 3 reader rejects this round's rows: the byte after `offset` (its
+    // `forbids_tail`) is `close`'s first byte, 2 or more, never 0 or 1.
+    for (offset, close) in [(0, 2), (0, 127), (4, 128), (100, 300), (1 << 20, (1 << 20) + 2)] {
+        let o = DestinationOpening { offset, close, forbids_tail: true, macro_depth: 0 };
+        let bytes = DestinationFact { decls: vec![], openings: vec![o] }.to_bytes();
+        let mut e = Encoder::new();
+        e.uv(offset);
+        let flag_at = 2 + e.as_bytes().len();
+        assert!(bytes[flag_at] >= 2, "{offset} {close}: {bytes:?}");
+    }
+    // WD1: `ambiguous` (4) is a kind; 5 is unlisted.
+    let amb = DestinationFact {
+        decls: vec![DestinationDecl {
+            depth: 1,
+            kind: DestinationKind::Ambiguous,
+            offset: 7,
+            what: "namespace".into(),
+        }],
+        openings: vec![],
+    };
+    assert_eq!(DestinationFact::from_bytes(&amb.to_bytes()).unwrap(), amb);
+    assert_eq!(DestinationKind::from_code(4), Some(DestinationKind::Ambiguous));
+    assert_eq!(DestinationKind::from_code(5), None);
+
+    // Extension: round trip, the three flag values, lookup by depth.
+    let ext = DestinationExtension {
+        prefixes: vec![
+            DestinationPrefix { depth: 1, inline: true, non_inline: false },
+            DestinationPrefix { depth: 2, inline: false, non_inline: true },
+            DestinationPrefix { depth: 3, inline: true, non_inline: true },
+        ],
+    };
+    ext.validate().unwrap();
+    assert_eq!(DestinationExtension::from_bytes(&ext.to_bytes()).unwrap(), ext);
+    assert_eq!(ext.prefix(2), Some(&ext.prefixes[1]));
+    assert_eq!(ext.prefix(4), None);
+    let guard = |build: &dyn Fn(&mut Encoder)| {
+        let mut e = Encoder::new();
+        build(&mut e);
+        DestinationExtension::from_bytes(e.as_bytes()).unwrap_err().kind
+    };
+    assert_eq!(
+        guard(&|e| {
+            e.count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(0).u8(1);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).u8(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).u8(4);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(2).uv(1).u8(1).uv(1).u8(2);
+        }),
+        ErrorKind::Malformed
+    );
+    assert!(DestinationExtension { prefixes: vec![] }.validate().is_err());
+    assert!(
+        DestinationExtension {
+            prefixes: vec![DestinationPrefix { depth: 1, inline: false, non_inline: false }]
+        }
+        .validate()
+        .is_err()
+    );
+}
+
+#[test]
+fn policy_name_qualifies_only_unqualified_displays() {
+    let ns = vec![b"legacy".to_vec()];
+    assert_eq!(policy_name("f()", &ns), "legacy::f()");
+    assert_eq!(policy_name("legacy::f()", &ns), "legacy::f()");
+    // A `::` inside the parameter list does not count as a qualifier.
+    assert_eq!(policy_name("f(std::string)", &ns), "legacy::f(std::string)");
+    assert_eq!(policy_name("S", &[b"legacy".to_vec(), b"v1".to_vec()]), "legacy::v1::S");
+    assert_eq!(policy_name("f()", &[]), "f()");
+    // Fix round 6 (N-F1): a `::` inside template arguments is no qualifier, nor is
+    // an operator's symbol a bracket.
+    let z = "Z<int type-parameter-0-0::*>";
+    assert_eq!(policy_name(z, &ns), "legacy::Z<int type-parameter-0-0::*>");
+    assert_eq!(policy_name("legacy::Z<int Q::*>", &ns), "legacy::Z<int Q::*>");
+    assert_eq!(policy_name("sub::Z<int Q::*>", &ns), "sub::Z<int Q::*>");
+    assert_eq!(policy_name("P<std::string>", &ns), "legacy::P<std::string>");
+    assert_eq!(policy_name("FP<int (*)(a::B)>", &ns), "legacy::FP<int (*)(a::B)>");
+    assert_eq!(policy_name("f<a::B>(c::D)", &ns), "legacy::f<a::B>(c::D)");
+    assert_eq!(policy_name("operator<(a::B, a::B)", &ns), "legacy::operator<(a::B, a::B)");
+    assert_eq!(policy_name("operator<<<a::B>(a::B)", &ns), "legacy::operator<<<a::B>(a::B)");
+    assert_eq!(policy_name("operator->*(a::B)", &ns), "legacy::operator->*(a::B)");
+    assert_eq!(policy_name("operator()(a::B)", &ns), "legacy::operator()(a::B)");
+    assert_eq!(policy_name("legacy::operator>(a::B)", &ns), "legacy::operator>(a::B)");
+}
+
+/// WP-193 packages K2 and K3: kind 33 (`ReadingFact`, role rows from K3) and the
+/// opening's name range (`spec/migrate.md` §2.2 kinds 3 and 33): round trips and
+/// reader guards, and the K2 payload rejected.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one guard per reader rule of kind 33, listed together")]
+fn reading_fact_and_opening_name_round_trip_and_guards() {
+    let role = |open: u64, component: (u64, u64), path: u64| OpeningRole {
+        open,
+        component,
+        path,
+        name: Some((open + 10, open + 16)),
+        spelled: true,
+        inline: false,
+        in_included_root: false,
+        under_from: false,
+        complete: None,
+    };
+    let rf = ReadingFact {
+        paths: vec![vec![b"legacy".to_vec()], vec![b"legacy".to_vec(), b"a".to_vec()]],
+        probed_only: false,
+        instances: vec![
+            ReadInstance {
+                opaque: false,
+                skipped: vec![(10, 20), (20, 25), (300, 4000)],
+                roles: vec![
+                    role(0, (0, 2), 0),
+                    role(0, (1, 2), 1),
+                    // Two rows of one offset and component are kept (an offset
+                    // two declarations share).
+                    OpeningRole {
+                        name: None,
+                        spelled: false,
+                        complete: Some(RoleGap::OffsetShared),
+                        ..role(26, (0, 1), 0)
+                    },
+                    OpeningRole {
+                        spelled: false,
+                        inline: true,
+                        in_included_root: true,
+                        under_from: true,
+                        ..role(26, (0, 1), 0)
+                    },
+                    role(5000, (0, 1), 1),
+                ],
+            },
+            ReadInstance { opaque: true, ..ReadInstance::default() },
+            ReadInstance::default(),
+        ],
+    };
+    rf.validate().unwrap();
+    let row = rf.into_row();
+    assert_eq!(row.kind, FACT_KIND_READING);
+    assert_eq!(ReadingFact::from_bytes(&row.payload).unwrap(), rf);
+    let blob = FactBlob::new(b"/src/a.h".to_vec(), vec![row]);
+    let back = FactBlob::from_bytes(&blob.to_bytes()).unwrap();
+    assert_eq!(ReadingFact::from_bytes(back.row(FACT_KIND_READING).unwrap()).unwrap(), rf);
+    // Every gap code round-trips.
+    for code in 1..=8u8 {
+        let gap = RoleGap::from_code(code).unwrap();
+        assert_eq!(gap.code(), code);
+        let one = ReadingFact {
+            paths: vec![vec![b"legacy".to_vec()]],
+            probed_only: false,
+            instances: vec![ReadInstance {
+                roles: vec![OpeningRole { complete: Some(gap), ..role(4, (0, 1), 0) }],
+                ..ReadInstance::default()
+            }],
+        };
+        assert_eq!(ReadingFact::from_bytes(&one.to_bytes()).unwrap(), one);
+    }
+    assert!(RoleGap::from_code(0).is_none() && RoleGap::from_code(9).is_none());
+    // A probed-only file has no instance.
+    let probed = ReadingFact { probed_only: true, ..ReadingFact::default() };
+    assert_eq!(ReadingFact::from_bytes(&probed.to_bytes()).unwrap(), probed);
+
+    // `lexes` and `roles_at`.
+    let r = &rf.instances[0];
+    assert!(!r.lexes(10, 20) && !r.lexes(12, 18) && !r.lexes(300, 4000));
+    assert!(r.lexes(10, 21) && r.lexes(15, 25) && r.lexes(0, 5) && r.lexes(4000, 4001));
+    assert!(rf.instances[1].lexes(10, 20), "an opaque reading lexes everything");
+    assert_eq!(r.roles_at(0).len(), 2);
+    assert_eq!(r.roles_at(26).len(), 2);
+    assert!(r.roles_at(1).is_empty() && r.roles_at(6000).is_empty());
+    assert_eq!(rf.path_of(&r.roles_at(5000)[0]), &[b"legacy".to_vec(), b"a".to_vec()][..]);
+
+    // Invariants of a value built in memory.
+    let paths = vec![vec![b"legacy".to_vec()]];
+    let bad = |r: ReadInstance| {
+        ReadingFact { paths: paths.clone(), probed_only: false, instances: vec![r] }
+            .validate()
+            .unwrap_err()
+    };
+    assert_eq!(
+        ReadingFact::default().validate().unwrap_err(),
+        "ReadingFact has no instance and is not probed only, or both"
+    );
+    assert_eq!(
+        ReadingFact { probed_only: true, ..rf.clone() }.validate().unwrap_err(),
+        "ReadingFact has no instance and is not probed only, or both"
+    );
+    assert_eq!(
+        ReadingFact { paths: vec![paths[0].clone(), paths[0].clone()], ..probed.clone() }
+            .validate()
+            .unwrap_err(),
+        "ReadingFact paths are not strictly ascending"
+    );
+    assert_eq!(
+        bad(ReadInstance {
+            opaque: true,
+            roles: vec![role(1, (0, 1), 0)],
+            ..ReadInstance::default()
+        }),
+        "ReadInstance is opaque and records something"
+    );
+    assert_eq!(
+        bad(ReadInstance { skipped: vec![(5, 5)], ..ReadInstance::default() }),
+        "ReadInstance skipped group is empty"
+    );
+    assert_eq!(
+        bad(ReadInstance { skipped: vec![(5, 10), (8, 12)], ..ReadInstance::default() }),
+        "ReadInstance skipped groups are not ascending and disjoint"
+    );
+    assert_eq!(
+        bad(ReadInstance {
+            roles: vec![role(4, (0, 1), 0), role(3, (0, 1), 0)],
+            ..ReadInstance::default()
+        }),
+        "ReadInstance roles are not ascending"
+    );
+    assert_eq!(
+        bad(ReadInstance { roles: vec![role(4, (1, 1), 0)], ..ReadInstance::default() }),
+        "OpeningRole component index is not below its count"
+    );
+    assert_eq!(
+        bad(ReadInstance { roles: vec![role(4, (0, 1), 1)], ..ReadInstance::default() }),
+        "OpeningRole path index is out of range"
+    );
+    assert_eq!(
+        bad(ReadInstance {
+            roles: vec![OpeningRole { name: Some((9, 8)), ..role(4, (0, 1), 0) }],
+            ..ReadInstance::default()
+        }),
+        "OpeningRole name range is reversed"
+    );
+    assert_eq!(
+        bad(ReadInstance {
+            roles: vec![OpeningRole { name: None, ..role(4, (0, 1), 0) }],
+            ..ReadInstance::default()
+        }),
+        "OpeningRole is spelled with no name"
+    );
+
+    // Reader guards. The K2 payload (a count of instances first, no version) is
+    // rejected, as is any other version.
+    let malformed = |e: &Encoder| ReadingFact::from_bytes(e.as_bytes()).unwrap_err().kind;
+    let mut k2 = Encoder::new();
+    k2.count(1).u8(0).count(0).count(1).uv(0).count(0);
+    assert_eq!(malformed(&k2), ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    e.u8(0).uv(1).count(0).bool(false).count(1).u8(0).count(0).count(0);
+    assert_eq!(malformed(&e), ErrorKind::Malformed);
+    // The version-2 header with a well-formed body decodes.
+    let ok = |f: &dyn Fn(&mut Encoder)| {
+        let mut e = Encoder::new();
+        e.u8(0).uv(2).count(1).count(1).bytes(b"legacy").bool(false).count(1).u8(0).count(0);
+        f(&mut e);
+        e
+    };
+    let good = ok(&|e| {
+        e.count(1).uv(4).uv(0).uv(1).uv(0).u8(1).uv(10).uv(6).u8(1).u8(0);
+    });
+    ReadingFact::from_bytes(good.as_bytes()).unwrap();
+    // An unknown name tag, unknown flag bits, an unknown gap code, a path index
+    // out of range, a spelled row with no name, trailing bytes.
+    for body in [
+        &(|e: &mut Encoder| {
+            e.count(1).uv(4).uv(0).uv(1).uv(0).u8(2).u8(1).u8(0);
+        }) as &dyn Fn(&mut Encoder),
+        &|e| {
+            e.count(1).uv(4).uv(0).uv(1).uv(0).u8(1).uv(10).uv(6).u8(0x10).u8(0);
+        },
+        &|e| {
+            e.count(1).uv(4).uv(0).uv(1).uv(0).u8(1).uv(10).uv(6).u8(1).u8(9);
+        },
+        &|e| {
+            e.count(1).uv(4).uv(0).uv(1).uv(1).u8(1).uv(10).uv(6).u8(1).u8(0);
+        },
+        &|e| {
+            e.count(1).uv(4).uv(0).uv(1).uv(0).u8(0).u8(1).u8(0);
+        },
+        &|e| {
+            e.count(1).uv(4).uv(0).uv(1).uv(0).u8(1).uv(10).uv(6).u8(1).u8(0).u8(9);
+        },
+    ] {
+        assert_eq!(malformed(&ok(body)), ErrorKind::Malformed);
+    }
+    // A bad boolean, an empty group, an opaque instance with a list.
+    let mut e = Encoder::new();
+    e.u8(0).uv(2).count(0).bool(false).count(1).u8(2).count(0).count(0);
+    assert_eq!(malformed(&e), ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    e.u8(0).uv(2).count(0).bool(false).count(1).u8(0).count(1).uv(4).uv(0).count(0);
+    assert_eq!(malformed(&e), ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    e.u8(0).uv(2).count(0).bool(false).count(1).u8(1).count(1).uv(4).uv(1).count(0);
+    assert_eq!(malformed(&e), ErrorKind::Malformed);
+
+    // The opening's name: flags bit 2 and two offsets after `close_offset`; two
+    // entries of one offset and view with different names are both kept.
+    let op = |name: Option<(u64, u64)>| NamespaceOpening {
+        namespace_path: vec![b"legacy".to_vec()],
+        is_inline: false,
+        owned_macro: false,
+        open_offset: 0,
+        body_lo: 18,
+        body_hi: 60,
+        close_offset: 61,
+        name,
+        members: vec![MemberUnit { lo: 20, hi: 35, key: d(1) }],
+        barriers: Vec::new(),
+        has_skipped_group: false,
+        in_included_root: false,
+        unkeyed: Vec::new(),
+    };
+    let mem = MembersFact {
+        outside: Vec::new(),
+        openings: vec![op(None), op(Some((10, 16))), op(Some((11, 17)))],
+    };
+    mem.validate().unwrap();
+    let bytes = mem.into_row().payload;
+    assert_eq!(MembersFact::from_bytes(&bytes).unwrap(), mem);
+    let reversed = MembersFact { outside: Vec::new(), openings: vec![op(Some((16, 10)))] };
+    assert!(reversed.validate().is_err());
+    // A flags byte with bit 3 set is malformed; bit 2 reads the name.
+    let one =
+        MembersFact { outside: Vec::new(), openings: vec![op(Some((10, 16)))] }.into_row().payload;
+    // count(openings)=1, count(path)=1, bytes("legacy") = 1 + 6, then the flags byte.
+    let flags_at = 1 + 1 + 1 + 6;
+    assert_eq!(one[flags_at], 4);
+    let mut bad_flags = one.clone();
+    bad_flags[flags_at] = 8 | 4;
+    assert_eq!(MembersFact::from_bytes(&bad_flags).unwrap_err().kind, ErrorKind::Malformed);
 }
