@@ -8305,3 +8305,34 @@ fn zz_review_228b_plain_directive_silent() {
         }
     }
 }
+
+/// X3: a namespace opened inside `extern "C++"` inside `inner`.
+#[test]
+fn zz_review_228b_linkage_between_namespaces() {
+    let x = "namespace inner { extern \"C++\" { namespace deep { struct D { int d; }; } } }\n\
+             #define M(n) using namespace inner; struct n { int v; }\nM(A);\nstruct K { int k; };\n";
+    zzb_case("linkbetween", x, "$(legacy::A){}.v == 0 && $(legacy::K){}.k == 0 && $(legacy::inner::deep::D){}.d == 0", &P4, &["legacy::A", "legacy::inner::deep::D"]);
+}
+
+/// N-1 join: the nominated name made by token pasting / an object-like macro.
+#[test]
+fn zz_review_228b_join_pasted_name() {
+    for (tag, def) in [
+        ("paste", "#define CAT(a, b) a##b\n#define M(n) using namespace CAT(in, ner); struct n { int v; }\n"),
+        ("objmac", "#define NS inner\n#define M(n) using namespace NS; struct n { int v; }\n"),
+    ] {
+        let x = format!("namespace inner {{ struct I {{ int i; }}; }}\n{def}M(A);\nstruct K {{ int k; }};\n");
+        let (xh, m) = zz_wrap(&x, "$(legacy::A){}.v == 0 && $(legacy::K){}.k == 0 && $(legacy::inner::I){}.i == 0");
+        for (pn, pol) in [("none", ""), ("stay_A", "stay legacy::A\n"), ("stay_I", "stay legacy::inner::I\n")] {
+            let t = format!("zz228b_join_{tag}_{pn}");
+            match Fixture::try_build(&t, &[("x.h", &xh), ("m.cpp", &m)], &one("m.cpp")) {
+                Err(e) => { eprintln!("== JOIN {t} refused: {e}"); continue; }
+                Ok(_) => {}
+            }
+            let r = run(&t, &[("x.h", &xh), ("m.cpp", &m)], &one("m.cpp"), pol);
+            link_run(&t, &r, &["m.cpp"]);
+            eprintln!("== JOIN {t} ok\n{}", r.summary());
+            one_text(pn, &r, "M(A);", &["legacy::A", "legacy::inner::I"]);
+        }
+    }
+}
