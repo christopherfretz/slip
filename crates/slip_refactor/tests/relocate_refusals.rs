@@ -5789,3 +5789,30 @@ fn k3_a_primary_alone_in_its_block_stays_with_its_pinned_macro_specialisation() 
     let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
     assert_refused_then_kept("l7-d2", &lp, &refused, &files, None);
 }
+
+/// `p.h` of re-check l's explicit instantiation probes.
+const L3_PRIMARY: &str = "#pragma once\nnamespace legacy { namespace yaml {\ntemplate <class T> struct Tr { static constexpr int v = 0; };\n} }\n";
+
+/// Re-check l finding 2 (P1, `l3-explicit-instantiation`), carried to WP-195
+/// (`docs/wp/WP-195.md` "Carried from WP-193's closing round"): an explicit
+/// instantiation at namespace scope names the primary through `legacy::`, a
+/// qualifier WP-193 does not requalify (R3). The block renames in one round,
+/// the image does not compile, and `slip verify` rejects it (`not_parsed`).
+/// WP-195 requalifies the qualifier and flips this test to a verified image.
+#[test]
+fn carried_to_wp_195_l3_an_explicit_instantiation_s_qualifier_is_not_requalified() {
+    let a = "#include \"p.h\"\ntemplate struct legacy::yaml::Tr<char>;\n";
+    let files = [("p.h", L3_PRIMARY), ("a.cpp", a)];
+    let lp = pin_loop("l3-explicit-instantiation", &rule(), "", &files, None);
+    assert_eq!((&lp.end, lp.rounds, &lp.refusals[0]), (&End::Converged, 1, &BTreeSet::new()));
+    assert_eq!(post(&lp, "p.h"), L3_PRIMARY.replace("namespace legacy {", "namespace acme {"));
+    assert_eq!(post(&lp, "a.cpp"), a, "the qualifier is WP-195's");
+    let image = &lp.last.as_ref().unwrap().actual_post;
+    let err = compile("l3-explicit-instantiation", image, None).unwrap_err();
+    assert!(err.contains("use of undeclared identifier 'legacy'"), "{err}");
+    match verify_wa_k1("l3-explicit-instantiation", &files, image, "") {
+        common::verify_cli::Outcome::Rejected(why) => assert!(why.contains("not_parsed"), "{why}"),
+        common::verify_cli::Outcome::Skipped(why) => eprintln!("l3: verify skipped: {why}"),
+        common::verify_cli::Outcome::Verified => panic!("l3: verify accepts the wrong image"),
+    }
+}
