@@ -34,11 +34,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, NamespaceData};
+use slip_kiln::kiln::ast::dump::AstNames;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_model::Digest;
-use slip_model::declared::ExistingLocal;
+use slip_model::declared::{ExistingLocal, ExistingOpening};
+use slip_model::designator::{Designator, DesignatorHow, ScopeSeg};
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind, Name, Rule, RuleTable};
 
@@ -98,6 +100,7 @@ pub struct Keys<'a> {
     read_only: crate::ReadOnly<'a>,
     existing: &'a [Digest],
     existing_local: &'a [ExistingLocal],
+    existing_openings: &'a [ExistingOpening],
     w: Walk<'a>,
     units: HashMap<DeclId, Option<DeclId>>,
     /// The edges [`Keys::derived`] follows, built on first use.
@@ -105,6 +108,9 @@ pub struct Keys<'a> {
     /// The units the walk writes, by entity, run on first use of
     /// [`Keys::derived`].
     written: Option<HashMap<DeclId, Vec<WalkUnit>>>,
+    /// Memoised [`ScopeSeg`] per canonical namespace entity `DeclId` for
+    /// [`Keys::designator`] (avoids O(openings^2) redecl walks).
+    ns_seg: HashMap<DeclId, Option<ScopeSeg>>,
 }
 
 impl std::fmt::Debug for Keys<'_> {
@@ -117,14 +123,14 @@ impl<'a> Keys<'a> {
     /// The keys of `input`, with no rules: the pre-image's key space.
     /// Runs nothing.
     pub fn new(input: &'a Input<'a>) -> Keys<'a> {
-        Keys::with_rules(input, &NO_RULES, crate::ReadOnly::EVERY_FILE, &[], &[])
+        Keys::with_rules(input, &NO_RULES, crate::ReadOnly::EVERY_FILE, &[], &[], &[])
     }
 
     /// The keys of `input` in the pre-image's key space (no rules), with
     /// `read_only` files supplied so [`Keys::owned`] can answer `spec/verify.md`
     /// §2.1 ownership queries directly. Runs nothing.
     pub fn with_read_only(input: &'a Input<'a>, read_only: crate::ReadOnly<'a>) -> Keys<'a> {
-        let mut keys = Keys::with_rules(input, &NO_RULES, read_only, &[], &[]);
+        let mut keys = Keys::with_rules(input, &NO_RULES, read_only, &[], &[], &[]);
         keys.w.owned_state.query = true;
         keys
     }
@@ -138,7 +144,8 @@ impl<'a> Keys<'a> {
     /// rule renames owned entities only, so these keys are the verify
     /// job's only when given the job's files. `ReadOnly::NO_FILE` maps as
     /// "every file owned"; `ReadOnly::EVERY_FILE` maps nothing.
-    /// `existing` and `existing_local` are `Declared`'s (WP-144).
+    /// `existing`, `existing_local`, and `existing_openings` are `Declared`'s
+    /// (WP-144, WP-223).
     ///
     /// A table that holds a rule §2.1 refuses (`RuleTable::refused`) is
     /// taken as the walk takes it: nothing is keyed under it. Every
@@ -150,21 +157,25 @@ impl<'a> Keys<'a> {
         read_only: crate::ReadOnly<'a>,
         existing: &'a [Digest],
         existing_local: &'a [ExistingLocal],
+        existing_openings: &'a [ExistingOpening],
     ) -> Keys<'a> {
         let mut w = Walk::new(input, rules);
         w.read_only = read_only;
         w.existing = existing;
         w.existing_local = existing_local;
+        w.existing_openings = existing_openings;
         Keys {
             input,
             rules,
             read_only,
             existing,
             existing_local,
+            existing_openings,
             w,
             units: HashMap::new(),
             origins: None,
             written: None,
+            ns_seg: HashMap::new(),
         }
     }
 
@@ -323,12 +334,20 @@ impl<'a> Keys<'a> {
                 }
             }
         }
-        let (input, rules, read_only, existing, existing_local) =
-            (self.input, self.rules, self.read_only, self.existing, self.existing_local);
+        let (input, rules, read_only, existing, existing_local, existing_openings) = (
+            self.input,
+            self.rules,
+            self.read_only,
+            self.existing,
+            self.existing_local,
+            self.existing_openings,
+        );
         let ast = self.w.ast;
         let written = self.written.get_or_insert_with(|| {
             let mut by: HashMap<DeclId, Vec<WalkUnit>> = HashMap::new();
-            for u in walk_units(input, rules, read_only, existing, existing_local) {
+            for u in
+                walk_units(input, rules, read_only, existing, existing_local, existing_openings)
+            {
                 by.entry(u.entity).or_default().push(u);
             }
             by
@@ -385,6 +404,232 @@ impl<'a> Keys<'a> {
             to_parent: k.parent,
             to_name: k.name,
         })
+    }
+
+    /// Follows explicit/partial specialisations and deduction guides to their
+    /// primary template entity for [`Keys::designator`].
+    fn designator_target(&self, e: DeclId) -> DeclId {
+        let ast = self.w.ast;
+        let mut cur = self.w.entity(e);
+        for _ in 0..64 {
+            let r = self.w.representative(cur);
+            if let Some((_, pi)) = ast.partial_spec_info(r) {
+                let next = self.w.entity(pi.template);
+                if next == cur {
+                    break;
+                }
+                cur = next;
+                continue;
+            }
+            if let Some((_, si)) = ast.spec_info(r) {
+                let next = self.w.entity(si.template);
+                if next == cur {
+                    break;
+                }
+                cur = next;
+                continue;
+            }
+            let guide = match ast.decls.get(r).kind() {
+                DeclKind::CXXDeductionGuide => Some(r),
+                DeclKind::FunctionTemplate => ast
+                    .template_info(r)
+                    .and_then(|ti| ti.pattern)
+                    .filter(|&p| ast.decls.get(p).kind() == DeclKind::CXXDeductionGuide),
+                _ => None,
+            };
+            if let Some(g) = guide
+                && let DeclNameView::DeductionGuide(t) = ast.names.view(ast.decls.get(g).name())
+            {
+                let next = self.w.entity(t);
+                if next == cur {
+                    break;
+                }
+                cur = next;
+                continue;
+            }
+            break;
+        }
+        cur
+    }
+
+    /// Builds the semantic enclosing namespace chain (outermost first) for
+    /// [`Keys::designator`], memoising each canonical namespace's [`ScopeSeg`].
+    fn designator_scope_chain(&mut self, innermost_ns: Option<DeclId>) -> Option<Vec<ScopeSeg>> {
+        let ast = self.w.ast;
+        let mut scope: Vec<ScopeSeg> = Vec::new();
+        let mut ns_cur = innermost_ns;
+        for _ in 0..4096 {
+            let Some(x) = ns_cur else { break };
+            let xn = ast.decls.get(x);
+            match info(xn.kind()).role {
+                Role::Root => break,
+                Role::Transparent => {
+                    ns_cur = xn.ctx();
+                }
+                Role::Entity(KeyKind::Namespace) => {
+                    let nx = self.w.entity(x);
+                    let seg = self
+                        .ns_seg
+                        .entry(nx)
+                        .or_insert_with(|| {
+                            let ns_redecls = self.w.redecls(nx);
+                            // Pending Kiln request: `Ast::is_inline_namespace(entity)` beside
+                            // `Ast::is_anonymous_namespace` (not public on `Ast` at pin `fba458ceb`;
+                            // only `AstBuilder::is_inline_namespace` is private). Replace this
+                            // redeclaration scan once Kiln exposes it.
+                            let inline = ns_redecls.iter().any(|&d| {
+                                ast.decls
+                                    .namespace(d)
+                                    .is_some_and(|nd| nd.flags & NamespaceData::INLINE != 0)
+                            });
+                            let unnamed = ast.decls.get(nx).name().is_empty()
+                                || ns_redecls.iter().any(|&d| {
+                                    ast.decls
+                                        .namespace(d)
+                                        .is_some_and(|nd| nd.flags & NamespaceData::ANONYMOUS != 0)
+                                });
+                            if unnamed {
+                                Some(ScopeSeg::unnamed(inline))
+                            } else if let DeclNameView::Identifier(sym) =
+                                ast.names.view(ast.decls.get(nx).name())
+                            {
+                                let bytes = ast.symbols().as_str(sym).as_bytes().to_vec();
+                                if bytes.is_empty() {
+                                    Some(ScopeSeg::unnamed(inline))
+                                } else {
+                                    Some(ScopeSeg::named(bytes, inline))
+                                }
+                            } else {
+                                None
+                            }
+                        })
+                        .clone()?;
+                    scope.push(seg);
+                    ns_cur = xn.ctx();
+                }
+                _ => return None,
+            }
+        }
+        scope.reverse();
+        Some(scope)
+    }
+
+    /// The structured [`Designator`] of entity `e` (`224r` §1.2), built purely
+    /// from Kiln AST records without inspecting or parsing any printed name.
+    ///
+    /// Returns `None` for entities without a namespace-scope designator (class
+    /// members, constructors, destructors, conversion functions, scoped
+    /// enumerators, closures, unnamed types with no typedef/declarator,
+    /// content-keyed units, using-declarations, shadows, decompositions,
+    /// bindings, and namespaces themselves).
+    pub fn designator(&mut self, e: DeclId) -> Option<Designator> {
+        let ast = self.w.ast;
+        let cur = self.designator_target(e);
+
+        let r = self.w.representative(cur);
+        let node = ast.decls.get(r);
+        let Role::Entity(kind) = info(node.kind()).role else {
+            return None;
+        };
+        if !matches!(
+            kind,
+            KeyKind::Function
+                | KeyKind::Variable
+                | KeyKind::Class
+                | KeyKind::Enumeration
+                | KeyKind::Enumerator
+                | KeyKind::Alias
+                | KeyKind::ClassTemplate
+                | KeyKind::FunctionTemplate
+                | KeyKind::VariableTemplate
+                | KeyKind::AliasTemplate
+                | KeyKind::Concept
+                | KeyKind::NamespaceAlias
+        ) {
+            return None;
+        }
+        if ast.decls.record(r).is_some_and(|rec| rec.lambda.is_some())
+            || crate::local::is_local_type(&self.w, cur)
+        {
+            return None;
+        }
+
+        let block_first = self.w.is_local_extern(r);
+        let redecls = self.w.redecls(cur);
+        let is_undeclared_friend = |x: DeclId| -> bool {
+            let f = ast.decls.get(x).misc().friend();
+            if f != FriendKind::None {
+                return f == FriendKind::Undeclared;
+            }
+            ast.template_info(x)
+                .and_then(|ti| ti.pattern)
+                .is_some_and(|p| ast.decls.get(p).misc().friend() == FriendKind::Undeclared)
+        };
+        let friend_first = !block_first
+            && (self.w.friend_class(cur).is_some()
+                || (!redecls.is_empty() && redecls.iter().all(|&x| is_undeclared_friend(x))));
+
+        // Semantic enclosing namespace (`None` = global namespace; early `return None`
+        // if the entity's scope is not a namespace).
+        let mut c = node.ctx();
+        if kind == KeyKind::Enumerator {
+            let enum_decl = c?;
+            if ast.decls.get(enum_decl).kind() != DeclKind::Enum || !ast.is_transparent(enum_decl) {
+                return None;
+            }
+            c = ast.decls.get(enum_decl).ctx();
+        }
+        let mut innermost_ns: Option<DeclId> = None;
+        for _ in 0..4096 {
+            let Some(x) = c else { break };
+            let xn = ast.decls.get(x);
+            match info(xn.kind()).role {
+                Role::Root => break,
+                Role::Entity(KeyKind::Namespace) => {
+                    innermost_ns = Some(self.w.entity(x));
+                    break;
+                }
+                Role::Transparent => c = xn.ctx(),
+                _ if block_first => c = xn.ctx(),
+                _ => return None,
+            }
+        }
+
+        let scope = self.designator_scope_chain(innermost_ns)?;
+
+        // Name and Kiln's simple-name spelling (no string operations on any printed name).
+        let (name_decl, name) = match self.w.plain_name(r).ok()? {
+            Some((n @ (Name::Identifier(_) | Name::Operator(_) | Name::LiteralOperator(_)), _)) => {
+                (r, n)
+            }
+            Some(_) => return None,
+            None => {
+                if !matches!(kind, KeyKind::Class | KeyKind::Enumeration) {
+                    return None;
+                }
+                let by = self.w.unnamed_tag_typedef_or_declarator(cur)?;
+                match self.w.plain_name(by).ok()? {
+                    Some((n @ Name::Identifier(_), _)) => (by, n),
+                    _ => return None,
+                }
+            }
+        };
+
+        let mut spelling = String::new();
+        AstNames::new(ast).write_name(name_decl, &mut spelling);
+        if spelling.is_empty() {
+            return None;
+        }
+        let how = if block_first {
+            DesignatorHow::BlockFirst
+        } else if friend_first {
+            DesignatorHow::FriendFirst
+        } else {
+            DesignatorHow::Declared
+        };
+        let des = Designator { scope, name, spelling: spelling.into_bytes(), how };
+        des.validate().ok()?;
+        Some(des)
     }
 }
 
@@ -484,12 +729,14 @@ pub fn walk_units(
     read_only: crate::ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
 ) -> Vec<WalkUnit> {
     let options = crate::Options {
         rules,
         read_only,
         existing,
         existing_local,
+        existing_openings,
         detail: crate::Detail::None,
         names: false,
         rule_use: false,

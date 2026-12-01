@@ -149,6 +149,39 @@ key-derivation modes and extended output are not needed. The implementation
 may be replaced by a faster one at any time; the function may not change
 within a format version.
 
+### 3.1 Unit ids
+
+Every namespace-scope unit has a 32-byte **unit id** (`Digest`) that identifies
+it across the fold, policies (`migrate.md` §4.2, §7) and `slip declare` /
+`slip units` (P-b; not yet implemented):
+
+- **Program-wide unit:** its `KeyId` (`digest.md` §3).
+- **TU-local unit declared in `file`:** `local_unit_key(KeyId, file) =
+  H("slip.migrate.local_unit.v1", encode(KeyId, file))`, where `file` is the
+  canonical byte path of its declaring file.
+
+**`@<hex>` prefix references (`slip_model::unit_ref`).** A key reference has the
+form `@` followed by **16 to 64 lower-case hexadecimal digits**, matching the
+leading hex digits of a unit id. One resolver (`unit_ref::resolve(hex, ids)`)
+decides every `@<hex>` reference in policies (and in `slip declare`, P-b; not
+yet implemented):
+
+- **One** unit id starts with `hex`: binds that unit.
+- **Two or more** unit ids start with `hex`: fails closed as ambiguous, listing
+  every matching unit's full 64-digit unit id.
+- **Zero** unit ids start with `hex`: fails closed as unknown (`PolicyNamesNothing`,
+  and `NoUnit` in `slip declare`, P-b; not yet implemented). If `hex` prefixes
+  the raw `KeyId` of one or more TU-local units, the diagnostic lists their unit
+  ids and declaring files as a hint; `@<raw KeyId>` never binds a TU-local unit.
+
+**Printing.** Every listing (`FoldOutput::notes`, `slip migrate survey`, and
+`slip units`, P-b; not yet implemented) prints the first 16 lower-case hex
+digits of each unit id (`unit_ref::short_labels`); whenever two unit ids in the
+same listing share their first 16 digits, both are printed in full (64 digits).
+Any diagnostic asking the user to disambiguate (`PolicyAmbiguous`, and
+`Ambiguous` in `slip declare`, P-b; not yet implemented) prints full 64-digit
+unit ids.
+
 ## 4. JSON
 
 `slip_model::json` is a small JSON reader and writer used for compilation
@@ -1735,7 +1768,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
 - `kind` is the four-letter kind; `version` the container's version
   (`PLAN`, `RUNR`, `RUNT`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
-  1 to 5; `EDTS`: 3 or 4; `RSLT`: 2, 3, or 4).
+  1 to 6; `EDTS`: 3 or 4; `RSLT`: 2, 3, or 4).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).
 - The shard's optional sections appear in ascending id order after
