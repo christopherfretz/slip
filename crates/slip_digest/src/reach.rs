@@ -5968,11 +5968,14 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             ("c-V8 SFINAE in a return type", format!("{hv}template <class T> auto f(T) -> decltype(sizeof(vt2v<T>), 0) {{ return 0; }}\nlong f(...) {{ return 0; }}\nauto use = f(1);\n")),
             ("c-V13 type-constraint", format!("{hv}template <class T> concept D = __is_same(typename decltype(vt2v<T>)::value_type, T);\ntemplate <D T> int pick(T) {{ return 1; }}\nlong pick(...) {{ return 2; }}\nauto use = pick(1);\n")),
             // Fix round 3: a parenthesized declarator with a deduced class
-            // type. clang 19 rejects it ([dcl.type.class.deduct]/2); Kiln
-            // accepts it with 0 errors (batch item 33) and records the bare
+            // type. clang 19 rejects it; GCC 14 accepts it, and the standard
+            // only requires the declared type to be cv `T` (re-check d N-1),
+            // so it is a known difference from clang 19, not a proven
+            // accepts-invalid (batch item 33, for Kiln WP-3824's list).
+            // Kiln accepts it with 0 errors and records the bare
             // placeholder, no `Paren` sugar, so row 54 refuses it.
-            ("FR3-P0 parenthesized variable template declarator (accepts-invalid)", "template <class T> inline H2 (vt2p) = T{};\nauto *use = &vt2p<int>;\n".to_owned()),
-            ("FR3-P1 parenthesized static member declarator (accepts-invalid)", "struct SM { template <class T> static inline H2 (v) = T{}; };\nauto *use = &SM::v<int>;\n".to_owned()),
+            ("FR3-P0 parenthesized variable template declarator (clang 19 rejects, GCC 14 accepts)", "template <class T> inline H2 (vt2p) = T{};\nauto *use = &vt2p<int>;\n".to_owned()),
+            ("FR3-P1 parenthesized static member declarator (clang 19 rejects, GCC 14 accepts)", "struct SM { template <class T> static inline H2 (v) = T{}; };\nauto *use = &SM::v<int>;\n".to_owned()),
         ];
         // Row 55 (re-check c WA-1 and fix round 3's variants): a
         // new-expression's allocated type with `deduced` `None`.
