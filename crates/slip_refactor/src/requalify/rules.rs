@@ -15,9 +15,11 @@ use std::collections::{BTreeMap, HashSet};
 
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::names::{DeclNameView, OverloadedOperator};
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::ast::written_refs::{
-    FOUND_ADL, QualLink, REF_MEMBER, RefQualifier, SPEC_BUILTIN, WrittenRefId,
+    FOUND_ADL, QualLink, REF_MEMBER, REF_REVERSED, REF_REWRITTEN, RefQualifier, SPEC_BUILTIN,
+    WrittenRefId,
 };
 use slip_kiln::kiln::source::Span;
 use slip_kiln::written::{Lookup, Role};
@@ -36,7 +38,7 @@ use super::tiers::{
 };
 use super::{
     AliasSource, CaptureSource, CaptureStatus, Decision, DependentRefInput, DirectiveDecision,
-    DirectiveSource, KeepSite, Refusal, Replacement, ResolvedRefInput,
+    DirectiveSource, KeepSite, Refusal, Replacement, ResolvedRefInput, cause,
 };
 
 /// A pin or subject: a unit key and its display name (`09` §11.2–§11.3).
@@ -51,12 +53,18 @@ enum Spelling {
     R3 { expected_path: Vec<Vec<u8>>, cinfo: CtxInfo, key: Option<Digest> },
     /// R4: from the root, by `full_path`.
     R4 { full_path: Vec<Vec<u8>>, key: Option<Digest> },
+    /// WA-C1: the written spelling from the root (`::` and the written
+    /// components `path`, then the name), for a captured target whose first
+    /// identifier names a child of the global namespace.
+    FromRoot { path: Vec<Vec<u8>>, key: Option<Digest> },
 }
 
 impl Spelling {
     fn key(&self) -> Option<Digest> {
         match self {
-            Spelling::R3 { key, .. } | Spelling::R4 { key, .. } => *key,
+            Spelling::R3 { key, .. }
+            | Spelling::R4 { key, .. }
+            | Spelling::FromRoot { key, .. } => *key,
         }
     }
 }
@@ -80,7 +88,7 @@ enum Verdict {
     /// No respelling here cures it. `pins` cure it, or are empty (`pin none`)
     /// when only the action `reason` names cures it; `subjects` are recorded
     /// when there are no pins.
-    Refuse { reason: Reason, pins: Vec<Pin>, subjects: Vec<Pin> },
+    Refuse { reason: Reason, pins: Vec<Pin>, subjects: Vec<Pin>, cause: Option<&'static str> },
 }
 
 /// One reading of a written name: what placement needs.
@@ -99,7 +107,18 @@ fn keep(vote: bool) -> Verdict {
 }
 
 fn refuse(reason: Reason, pins: Vec<Pin>, subjects: Vec<Pin>) -> Verdict {
-    Verdict::Refuse { reason, pins, subjects }
+    Verdict::Refuse { reason, pins, subjects, cause: None }
+}
+
+/// A refusal with a named cause (WP-195 fix round 3: where Slip cannot
+/// see, it refuses loudly, naming the Kiln query that would decide it).
+fn refuse_because(
+    reason: Reason,
+    pins: Vec<Pin>,
+    subjects: Vec<Pin>,
+    cause: &'static str,
+) -> Verdict {
+    Verdict::Refuse { reason, pins, subjects, cause: Some(cause) }
 }
 
 fn reading<L: BasisPartLoader>(
@@ -136,23 +155,76 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
         return Ok(Decision::Component);
     }
     let rd = reading(ctx, input.id, input.name);
+    // WA-C4 (v4d): a namespace alias or using-declaration named by this row
+    // whose own stay its block does not honour moves although the engine
+    // reads it as staying: refuse, pinning the block's movers. (Other units
+    // in a mixed block are WP-193's N-D2 residual, which WP-194's wraps
+    // remove; aliases and using-declarations are never wrapped, M6.)
+    if matches!(
+        ctx.ast().decls.get(input.referent).kind(),
+        DeclKind::NamespaceAlias | DeclKind::Using
+    ) && let Some(v) = stay_not_honoured(ctx, input.referent, &rd)?
+    {
+        return place(ctx, capture, directives, aliases, &rd, v);
+    }
     // R5 capture is a property of identifiers: an operator token or a
-    // ud-suffix has none to capture.
-    let first_captured = if rd.ro || matches!(input.role, Role::Operator | Role::UdSuffix) {
-        false
+    // ud-suffix has none to capture, and a local, member, injected or
+    // built-in lookup keeps without the test (R2(0), R2(d)).
+    let ns_target = matches!(input.role, Role::UsingDirective | Role::NamespaceAlias);
+    let no_capture_test = rd.ro
+        || matches!(input.role, Role::Operator | Role::UdSuffix)
+        || (!ns_target
+            && (input.found_in.is_local()
+                || matches!(input.how, Lookup::Member | Lookup::Injected | Lookup::Builtin)));
+    let known = if no_capture_test {
+        Some(false)
     } else {
         check_first_identifier(ctx, capture, &rd.qual, rd.name, rd.file_path.as_deref())?
     };
-    let verdict = match input.role {
-        Role::UsingDirective | Role::NamespaceAlias => {
-            verdict_ns_target(ctx, directives, aliases, input, &rd)?
-        }
-        Role::Operator | Role::UdSuffix => {
-            verdict_operator(ctx, directives, aliases, input, &rd, first_captured)?
-        }
-        _ => verdict_name(ctx, directives, aliases, input, &rd, first_captured)?,
+    let mut by_role =
+        |ctx: &mut UnitContext<'_, '_, '_, '_, L>, first_captured: bool| match input.role {
+            Role::UsingDirective | Role::NamespaceAlias => {
+                verdict_ns_target(ctx, directives, aliases, input, &rd, first_captured)
+            }
+            Role::Operator | Role::UdSuffix => {
+                verdict_operator(ctx, directives, aliases, input, &rd, first_captured)
+            }
+            _ => verdict_name(ctx, directives, aliases, input, &rd, first_captured),
+        };
+    let verdict = if let Some(first_captured) = known {
+        by_role(ctx, first_captured)?
+    } else {
+        // SF-C3: no identifier to ask about is never free.
+        let v_free = by_role(ctx, false)?;
+        let v_capt = by_role(ctx, true)?;
+        let ent = ctx.entity_info(input.referent)?;
+        unknown_capture_verdict(ctx, &rd, v_free, &v_capt, unit_singleton(&ent))
     };
     place(ctx, capture, directives, aliases, &rd, verdict)
+}
+
+/// The refusal of row `id` when it reached no decision (ruling 0, SF-C1):
+/// at the row's anchor, `pin none`, the context's unit as subject, cause
+/// [`cause::INTERNAL_DEFAULT_REACHED`].
+pub(crate) fn refuse_unreached<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    id: WrittenRefId,
+) -> Decision {
+    let e = *ctx.ast().written_refs.get(id);
+    let rd = reading(ctx, id, e.range);
+    let subjects = ctx.ctx_info(e.enclosing).map(|c| ctx_movers_or_unit(&c)).unwrap_or_default();
+    let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, rd.whole_span, tiers::T0);
+    Decision::Refuse(Refusal {
+        file,
+        lo,
+        hi,
+        reason: Reason::UnsupportedRole,
+        subjects,
+        pins: Vec::new(),
+        tier,
+        macro_site,
+        cause: Some(cause::INTERNAL_DEFAULT_REACHED),
+    })
 }
 
 /// Names of every role but operators, ud-suffixes, directives and aliases:
@@ -165,6 +237,15 @@ fn verdict_name<L: BasisPartLoader>(
     rd: &Reading,
     first_captured: bool,
 ) -> Result<Verdict, String> {
+    // WA-C4: a namespace-scope using-declaration is a unit; its stay must be
+    // honoured by its block, or refused.
+    if input.role == Role::UsingDecl
+        && let Some(u) = input.enclosing
+        && ctx.ast().decls.get(u).kind() == DeclKind::Using
+        && let Some(v) = stay_not_honoured(ctx, u, rd)?
+    {
+        return Ok(v);
+    }
     // R2(0): local scope first, no capture or side test (`09` §6.2 R2(0)).
     // R2(d): member, injected-class-name and builtin lookups.
     // SF7: a conversion-function name (`operator T`) spans its nested type
@@ -244,31 +325,8 @@ fn verdict_qualified<L: BasisPartLoader>(
         _ => None,
     };
     let scope = shadow_unit.as_ref().unwrap_or(ent);
-    let mut expected_path = visible_names(&scope.home_ns, Some(&written_inline));
-    let mut scope_under_from = scope.under_from;
-    // Kiln records no found shadow on a using-declaration's own row (`using
-    // ::__gnu_cxx::lldiv;` reaching `::lldiv` through `__gnu_cxx`'s own
-    // using-declaration). When the written qualifier names a namespace that
-    // is not `E`'s (and no directive explains it), the name was found
-    // there: that namespace is the scope R2(a) compares with (WB7). Other
-    // rows carry their shadow; one found in another namespace without one
-    // was found through a using-directive there, which R2(a) follows.
-    if input.role == Role::UsingDecl
-        && shadow_unit.is_none()
-        && input.using_directive.is_none()
-        && let Some(qn) = qualifier_namespace(ctx, &rd.qual)
-    {
-        let qsegs = ctx.namespace_segments(qn);
-        if canonical_visible_names(&qsegs) != canonical_visible_names(&ent.pre_ns) {
-            if super::context::segs_start_with(&qsegs, &ctx.rule.from) {
-                // Which block of a moving namespace holds that
-                // using-declaration is not known here.
-                return Ok(refuse(Reason::UnsupportedRole, Vec::new(), unit_singleton(ent)));
-            }
-            expected_path = visible_names(&qsegs, Some(&written_inline));
-            scope_under_from = false;
-        }
-    }
+    let expected_path = visible_names(&scope.home_ns, Some(&written_inline));
+    let scope_under_from = scope.under_from;
     // Ruling 5: a reference that touches nothing under `from` (its entity,
     // its scope, its context and every component of its qualifier stay
     // where they are) is never respelled, unless its first identifier is
@@ -283,6 +341,17 @@ fn verdict_qualified<L: BasisPartLoader>(
         && !qualifier_touches_from(ctx, &rd.qual)
     {
         return Ok(Verdict::Keep { vote: true, accept: None });
+    }
+    // MF-C2 (WP-195 fix round 3): the written qualifier names a namespace
+    // other than `E`'s and neither a recorded shadow nor a using-directive
+    // explains it, so `E` was reached through a using-declaration Kiln
+    // recorded no shadow for. Which scope R2(a) compares with is then not
+    // known: refused, never guessed (Kiln records the shadow, WP-3719).
+    if shadow_unit.is_none()
+        && input.using_directive.is_none()
+        && qualifier_names_other_namespace(ctx, &rd.qual, ent)
+    {
+        return Ok(missing_shadow_verdict(ctx, &rd.qual, ent, cinfo));
     }
     let accept = scope_under_from.then(|| Spelling::R3 {
         expected_path: expected_path.clone(),
@@ -328,6 +397,38 @@ fn verdict_qualified<L: BasisPartLoader>(
         spelling: Spelling::R3 { expected_path, cinfo: cinfo.clone(), key: ent.origin_key },
         pins,
     })
+}
+
+/// Whether the last component of `qual` names (pre-image) a namespace
+/// other than `E`'s (canonical paths: inline and unnamed namespaces are
+/// their parent's).
+fn qualifier_names_other_namespace<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    qual: &NsQualChain,
+    ent: &EntityInfo,
+) -> bool {
+    let Some(qn) = qualifier_namespace(ctx, qual) else { return false };
+    let qsegs = ctx.namespace_segments(qn);
+    canonical_visible_names(&qsegs) != canonical_visible_names(&ent.pre_ns)
+}
+
+/// The refusal of a qualified name found through a using-declaration Kiln
+/// recorded no shadow for (MF-C2): staying the context cures it when
+/// nothing else the name touches is under `from` (ruling 5 then keeps it);
+/// otherwise `pin none`, the cause naming Kiln.
+fn missing_shadow_verdict<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    qual: &NsQualChain,
+    ent: &EntityInfo,
+    cinfo: &CtxInfo,
+) -> Verdict {
+    let pins = if ent.under_from || qualifier_touches_from(ctx, qual) {
+        Vec::new()
+    } else {
+        ctx_movers(cinfo)
+    };
+    let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
+    refuse_because(Reason::UnsupportedRole, pins, subjects, cause::KILN_MISSING_SHADOW)
 }
 
 /// The namespace the last component of `qual` names pre-image (an alias
@@ -420,7 +521,12 @@ fn verdict_unqualified<L: BasisPartLoader>(
     first_captured: bool,
     respellable: bool,
 ) -> Result<Verdict, String> {
-    if !respellable && moved_ctx_lookup_gains(ctx, input.role, rd, cinfo, false) {
+    let ctx_gain = if respellable {
+        Gain::No
+    } else {
+        moved_ctx_lookup_gains(ctx, input.role, rd, cinfo, false)
+    };
+    if ctx_gain.any() {
         // An operator or ud-suffix has no capture test (R5 is about
         // identifiers): ordinary lookup from the moved context reaching a
         // namespace under `to` that already declares the operator could
@@ -428,7 +534,12 @@ fn verdict_unqualified<L: BasisPartLoader>(
         // if it moves, so that lookup still finds it) cures it.
         let pins = ordinary_pin_set(ent, cinfo, false);
         let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
-        return Ok(refuse(Reason::UnsupportedRole, pins, subjects));
+        return Ok(Verdict::Refuse {
+            reason: Reason::UnsupportedRole,
+            pins,
+            subjects,
+            cause: ctx_gain.cause(),
+        });
     }
     let accept = ent.under_from.then(|| Spelling::R4 {
         full_path: canonical_visible_names(&ent.home_ns),
@@ -443,16 +554,30 @@ fn verdict_unqualified<L: BasisPartLoader>(
         // does, the call keeps (ruling 9); qualifying it (R4) would suppress
         // ADL (R6a), so otherwise it refuses, the movers among `{E, ctx(p)}`
         // curing it (`pin none` when captured: no pin cures R5).
-        if !first_captured
-            && !moved_ctx_lookup_gains(ctx, input.role, rd, cinfo, false)
-            && let Some(reach) = adl_reach_of_row(ctx, input.id, ent, input.referent, false)?
-            && matches!(reach, AdlReach::Finds)
-        {
-            return Ok(Verdict::Keep { vote: respellable, accept: None });
+        let mut both_cause = None;
+        if !first_captured {
+            let g = moved_ctx_lookup_gains(ctx, input.role, rd, cinfo, false);
+            both_cause = g.cause();
+            if g == Gain::No {
+                match adl_reach_of_row(ctx, input.id, ent, input.referent, false)? {
+                    Some(AdlReach::Finds) => {
+                        return Ok(Verdict::Keep { vote: respellable, accept: None });
+                    }
+                    Some(AdlReach::Unanswerable(_)) => {
+                        both_cause = Some(cause::KILN_NAMESPACE_LOOKUP);
+                    }
+                    _ => {}
+                }
+            }
         }
         let pins = if first_captured { Vec::new() } else { pins };
         let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
-        return Ok(refuse(Reason::UnsupportedRole, pins, subjects));
+        return Ok(Verdict::Refuse {
+            reason: Reason::UnsupportedRole,
+            pins,
+            subjects,
+            cause: both_cause,
+        });
     }
     if !respellable {
         // Operator tokens and ud-suffixes have no qualified form.
@@ -506,6 +631,10 @@ enum AdlReach {
     /// Kiln's set does not show it (an associated namespace under `from`
     /// that no associated class or enumeration explains).
     Unknown,
+    /// A moving associated entity brings a namespace whose names the index
+    /// cannot give (WA-C3, `kiln/namespace-lookup`): staying these movers
+    /// cures it.
+    Unanswerable(Vec<Pin>),
 }
 
 /// Whether ADL post-image still reaches `s`, from Kiln's associated set
@@ -534,6 +663,7 @@ fn adl_reach<L: BasisPartLoader>(
     let mut explained: Vec<Vec<Vec<u8>>> = Vec::new();
     let mut movers: BTreeMap<Digest, String> = BTreeMap::new();
     let mut gaining: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut unanswerable: BTreeMap<Digest, String> = BTreeMap::new();
     let mut finds = false;
     for &c in classes_enums {
         let ci = ctx.entity_info(c)?;
@@ -548,10 +678,15 @@ fn adl_reach<L: BasisPartLoader>(
             if pre == s_pre {
                 movers.entry(k).or_insert(ci.unit_display.clone());
             }
-            let declared_there = !post.starts_with(&ctx.rule.from)
-                && ctx.namespace_declares(&post, s_name.as_bytes());
-            if captured || declared_there {
+            let declared_there = if post.starts_with(&ctx.rule.from) {
+                Some(false)
+            } else {
+                ctx.namespace_declares(&post, s_name.as_bytes())
+            };
+            if captured || declared_there == Some(true) {
                 gaining.entry(k).or_insert(ci.unit_display.clone());
+            } else if declared_there.is_none() {
+                unanswerable.entry(k).or_insert(ci.unit_display.clone());
             }
         }
         explained.push(pre);
@@ -563,6 +698,14 @@ fn adl_reach<L: BasisPartLoader>(
             gaining.entry(k).or_insert(s.unit_display.clone());
         }
         return Ok(AdlReach::Gains(gaining.into_iter().collect()));
+    }
+    if !unanswerable.is_empty() {
+        if s.moves
+            && let Some(k) = s.unit_key
+        {
+            unanswerable.entry(k).or_insert(s.unit_display.clone());
+        }
+        return Ok(AdlReach::Unanswerable(unanswerable.into_iter().collect()));
     }
     let mut unknown = false;
     for &n in namespaces {
@@ -624,19 +767,34 @@ fn verdict_adl_only<L: BasisPartLoader>(
     vote: bool,
     captured: bool,
 ) -> Result<Verdict, String> {
-    if moved_ctx_lookup_gains(ctx, input.role, rd, cinfo, captured) {
+    let g = moved_ctx_lookup_gains(ctx, input.role, rd, cinfo, captured);
+    if g.any() {
         // R6a: ordinary lookup from the moved context now finds a
         // declaration of the name (a non-function turns ADL off; a function
         // joins the set): staying the context cures it.
         let pins = ctx_movers(cinfo);
         let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
-        return Ok(refuse(Reason::UnsupportedRole, pins, subjects));
+        return Ok(Verdict::Refuse {
+            reason: Reason::UnsupportedRole,
+            pins,
+            subjects,
+            cause: g.cause(),
+        });
     }
     match adl_reach_of_row(ctx, input.id, ent, input.referent, captured)? {
         Some(AdlReach::Finds) => Ok(keep(vote)),
         Some(AdlReach::Misses(pins) | AdlReach::Gains(pins)) => {
             let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
             Ok(refuse(Reason::UnsupportedRole, pins, subjects))
+        }
+        Some(AdlReach::Unanswerable(pins)) => {
+            let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
+            Ok(refuse_because(
+                Reason::UnsupportedRole,
+                pins,
+                subjects,
+                cause::KILN_NAMESPACE_LOOKUP,
+            ))
         }
         Some(AdlReach::Unknown) | None => Ok(unknown_set_verdict(ent, cinfo, vote)),
     }
@@ -670,7 +828,7 @@ fn verdict_operator<L: BasisPartLoader>(
     }
     let ent = ctx.entity_info(input.referent)?;
     let cinfo = ctx.ctx_info(input.enclosing)?;
-    match input.how {
+    let verdict = match input.how {
         Lookup::Member => {
             // `=`, `[]`, `()`, `->` and a surrogate call have member
             // candidates only ([over.match.oper]/3.2): R2(d). Any other member
@@ -706,7 +864,118 @@ fn verdict_operator<L: BasisPartLoader>(
         // `Unqualified` and `Both`: ordinary lookup (R2(c), shadow, R2(b)),
         // then ADL for `Both`.
         _ => verdict_unqualified(ctx, directives, input, rd, &ent, &cinfo, first_captured, false),
+    }?;
+    // WA-C2 (interim, until Kiln gives the operator names searched, Q2): a
+    // comparison's candidate set holds rewritten and reversed candidates
+    // (`!=` also finds `operator==`, `<` also `operator<=>`) whose names the
+    // gain checks above do not ask about. Kept only when no gain check is
+    // consulted at all.
+    if input.role == Role::Operator && matches!(verdict, Verdict::Keep { .. }) {
+        let flags = ctx.ast().written_refs.get(input.id).flags;
+        if comparison_operator(ctx, Some(input.referent), flags) {
+            let assoc = ctx.ast().written_refs.adl_set(input.id).map(|a| {
+                let mut ce = a.classes().to_vec();
+                ce.extend_from_slice(a.enums());
+                ce
+            });
+            if let Some(mut pins) = operator_gain_consulted(ctx, &cinfo, assoc.as_deref())? {
+                pins.extend(ordinary_pin_set(&ent, &cinfo, false));
+                pins.sort();
+                pins.dedup();
+                let subjects = if pins.is_empty() { unit_singleton(&ent) } else { Vec::new() };
+                return Ok(refuse_because(
+                    Reason::UnsupportedRole,
+                    pins,
+                    subjects,
+                    cause::KILN_OPERATOR_CANDIDATES,
+                ));
+            }
+        }
     }
+    Ok(verdict)
+}
+
+/// Whether an operator row's written operator has rewritten or reversed
+/// candidates (`==`, `!=`, `<`, `>`, `<=`, `>=`, `<=>`), from Kiln's
+/// records: a rewritten or reversed row, or a selected operator function
+/// of one of those kinds. A conversion function or an unknown entity does
+/// not say which operator was written: counted (fail closed).
+fn comparison_operator<L: BasisPartLoader>(
+    ctx: &UnitContext<'_, '_, '_, '_, L>,
+    f: Option<DeclId>,
+    flags: u8,
+) -> bool {
+    if flags & (REF_REWRITTEN | REF_REVERSED) != 0 {
+        return true;
+    }
+    let Some(f) = f else { return true };
+    let ast = ctx.ast();
+    let node = ast.decls.get(f);
+    if node.kind() == DeclKind::CXXConversion {
+        return true;
+    }
+    match ast.names.view(node.name()) {
+        DeclNameView::Operator(op) => matches!(
+            op,
+            OverloadedOperator::EqualEqual
+                | OverloadedOperator::ExclaimEqual
+                | OverloadedOperator::Less
+                | OverloadedOperator::Greater
+                | OverloadedOperator::LessEqual
+                | OverloadedOperator::GreaterEqual
+                | OverloadedOperator::Spaceship
+        ),
+        DeclNameView::Conversion(_) => true,
+        _ => false,
+    }
+}
+
+/// WA-C2: whether a gain check of an operator row asks about a namespace
+/// that exists pre-image (something a dependency declares could join the
+/// candidate set): the context moves into a namespace under `to` that
+/// exists, or a moving associated class or enumeration (`assoc`) brings a
+/// namespace that exists; with no associated set recorded, whenever `to`
+/// exists. `Some` with the moving associated entities (pins) when it does.
+fn operator_gain_consulted<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    cinfo: &CtxInfo,
+    assoc: Option<&[DeclId]>,
+) -> Result<Option<Vec<Pin>>, String> {
+    let to = ctx.rule.to.clone();
+    let mut consulted = false;
+    if cinfo.moves {
+        let path = canonical_visible_names(&cinfo.post_ns);
+        if path.starts_with(&to) {
+            consulted = (to.len()..=path.len()).any(|n| ctx.namespace_path_exists(&path[..n]));
+        }
+    }
+    let mut pins: BTreeMap<Digest, String> = BTreeMap::new();
+    match assoc {
+        Some(list) => {
+            for &c in list {
+                let ci = ctx.entity_info(c)?;
+                if !ci.moves {
+                    continue;
+                }
+                if let Some(k) = ci.unit_key {
+                    pins.entry(k).or_insert(ci.unit_display.clone());
+                }
+                if ctx.namespace_path_exists(&canonical_visible_names(&ci.home_ns)) {
+                    consulted = true;
+                }
+            }
+        }
+        None => consulted = consulted || ctx.namespace_path_exists(&to),
+    }
+    if consulted {
+        if let Some(k) = cinfo.unit_key
+            && cinfo.moves
+        {
+            pins.entry(k).or_insert(cinfo.unit_display.clone());
+        }
+        return Ok(Some(pins.into_iter().collect()));
+    }
+    Ok(None)
 }
 
 /// Whether member operator `f` is one of `=`, `[]`, `()`, `->` or a
@@ -734,6 +1003,7 @@ fn verdict_ns_target<L: BasisPartLoader>(
     aliases: &mut dyn AliasSource,
     input: &ResolvedRefInput,
     rd: &Reading,
+    first_captured: bool,
 ) -> Result<Verdict, String> {
     let target = ctx.ast().resolve_alias(input.referent);
     if ctx.ast().decls.get(target).kind() != DeclKind::Namespace {
@@ -742,6 +1012,20 @@ fn verdict_ns_target<L: BasisPartLoader>(
     let segs = ctx.namespace_segments(target);
     let p = canonical_visible_names(&segs);
     let decl = holder_decl(ctx, input);
+    // WA-C4: a namespace-scope alias is a unit; its stay must be honoured
+    // by its block, or refused.
+    if let Some(d) = decl
+        && ctx.ast().decls.get(d).kind() == DeclKind::NamespaceAlias
+        && let Some(v) = stay_not_honoured(ctx, d, rd)?
+    {
+        return Ok(v);
+    }
+    // WA-C1: the target's first identifier is captured (an arrival on the
+    // unchanged chain, R11): neither the "nothing touched" keep nor the
+    // post-image resolution below sees it.
+    if first_captured {
+        return captured_target_verdict(ctx, input, rd, target, &p);
+    }
     let cinfo = match decl {
         Some(d) if ctx.ast().decls.get(d).kind() == DeclKind::NamespaceAlias => {
             using_alias_ctx(ctx, d)?
@@ -780,12 +1064,18 @@ fn verdict_ns_target<L: BasisPartLoader>(
     // unqualified name of this unit not found in the directive's own target
     // is spelled like one of them (b15); names found in the target are
     // judged by their own rows (R2(c)).
-    let merge_hazard = is_directive
-        && reaches_merge
-        && match &r_post {
+    let merge_hazard = if is_directive && reaches_merge {
+        match &r_post {
             Some(c) => merged_names_hazard(ctx, c, &p)?,
-            None => true,
-        };
+            None => Some(true),
+        }
+    } else {
+        Some(false)
+    };
+    // WA-C3: whether the merged namespace's names gain a hazard is not known.
+    let hazard_cause =
+        (merge_hazard.is_none() && !trusted && !unknown).then_some(cause::KILN_NAMESPACE_LOOKUP);
+    let merge_hazard = merge_hazard.unwrap_or(true);
     let changes = (is_directive && (merge_hazard || unknown)) || trusted;
     if !changes {
         // Every name found through it is judged by its own row (R2(c), R2(a))
@@ -797,8 +1087,7 @@ fn verdict_ns_target<L: BasisPartLoader>(
     if let Some(d) = decl
         && ctx.ast().decls.get(d).kind() == DeclKind::NamespaceAlias
     {
-        let ai = ctx.entity_info(d)?;
-        pins = ordinary_pin_set(&ai, &cinfo, true);
+        pins = alias_pins(ctx, d)?;
         if pins.is_empty() {
             pins = ctx_movers(&cinfo);
         }
@@ -816,6 +1105,11 @@ fn verdict_ns_target<L: BasisPartLoader>(
                 if let Some(k) = hi.unit_key {
                     cure.entry(k).or_insert(hi.unit_display);
                 }
+                // WA-C4: the alias stays only with its block (the block
+                // planner does not split a block around an alias).
+                if decl_at_namespace_scope(ctx, h) {
+                    cure.extend(ctx.block_mover_pins(h));
+                }
             } else {
                 cure.extend(ctx.block_mover_pins(h));
             }
@@ -828,7 +1122,113 @@ fn verdict_ns_target<L: BasisPartLoader>(
     } else {
         Vec::new()
     };
-    Ok(refuse(Reason::UnsupportedRole, pins, subjects))
+    Ok(Verdict::Refuse { reason: Reason::UnsupportedRole, pins, subjects, cause: hazard_cause })
+}
+
+/// The pins that stay alias `alias`: the alias if it moves and, for a
+/// namespace-scope alias, every moving unit of its block (WA-C4: the block
+/// planner does not split a block around an alias, so the alias stays only
+/// when its whole block does).
+fn alias_pins<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    alias: DeclId,
+) -> Result<Vec<Pin>, String> {
+    let ai = ctx.entity_info(alias)?;
+    let mut pins: BTreeMap<Digest, String> = BTreeMap::new();
+    if ai.moves
+        && let Some(k) = ai.unit_key
+    {
+        pins.insert(k, ai.unit_display);
+    }
+    if ai.moves && decl_at_namespace_scope(ctx, alias) {
+        pins.extend(ctx.block_mover_pins(alias));
+    }
+    Ok(pins.into_iter().collect())
+}
+
+/// WA-C4 (WP-195 fix round 3): namespace-scope alias or using-declaration
+/// `d` under `from` whose own disposition (stays or moves, from the policy) differs from its
+/// block's. The block planner renames a block
+/// with a moving unit whole (and does not wrap aliases or
+/// using-declarations, WP-194 M6), so such a stay would be dropped
+/// silently: refused, the block's movers pinned (staying them keeps the
+/// block, and `d`, where they are), or `d` itself when it moves out of a
+/// block that stays.
+fn stay_not_honoured<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    d: DeclId,
+    rd: &Reading,
+) -> Result<Option<Verdict>, String> {
+    if rd.ro || !decl_at_namespace_scope(ctx, d) {
+        return Ok(None);
+    }
+    let di = ctx.entity_info(d)?;
+    // An unkeyed unit never moves (WP-175 FR10) and a template parameter
+    // or other non-unit is not a stay: only a keyed unit's stay is judged.
+    if !di.under_from || di.unit_key.is_none() {
+        return Ok(None);
+    }
+    let Some(ns) = ctx.ast().decls.get(d).ctx() else { return Ok(None) };
+    if ctx.ast().decls.get(ns).kind() != DeclKind::Namespace {
+        return Ok(None);
+    }
+    let block_moves = ctx.block_moves(ns)?;
+    if block_moves == di.moves {
+        return Ok(None);
+    }
+    let pins = if block_moves { ctx.block_mover_pins(d) } else { unit_singleton(&di) };
+    let subjects = if pins.is_empty() { unit_singleton(&di) } else { Vec::new() };
+    Ok(Some(refuse_because(Reason::UnsupportedRole, pins, subjects, cause::STAY_NOT_HONOURED)))
+}
+
+/// WA-C1 (WP-195 fix round 3): a using-directive's or alias's target whose
+/// first identifier is captured. Respelled from the root (`::sub`,
+/// `::sub::in`) only when that is exactly what the row found: Kiln's
+/// declaration of the first identifier is a named namespace whose parent
+/// is the global namespace, and the target is not under `from` (it does
+/// not move). Otherwise refused (`captured_target`, `pin none`: no pin
+/// cures capture, `09` §11.3).
+fn captured_target_verdict<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    input: &ResolvedRefInput,
+    rd: &Reading,
+    target: DeclId,
+    p: &[Vec<u8>],
+) -> Result<Verdict, String> {
+    let first_decl = match rd.qual.components.first() {
+        Some(&q0) => ctx.ast().written_refs.get(q0).entity,
+        None => Some(input.referent),
+    };
+    let root_child = first_decl.is_some_and(|d| {
+        let ast = ctx.ast();
+        let node = ast.decls.get(d);
+        node.kind() == DeclKind::Namespace
+            && !node.name().is_empty()
+            && node.ctx().is_none_or(|c| ast.decls.get(c).kind() == DeclKind::TranslationUnit)
+    });
+    let ti = ctx.entity_info(target)?;
+    if root_child && !rd.qual.global && !p.starts_with(&ctx.rule.from) {
+        let mut path = Vec::with_capacity(rd.qual.components.len());
+        for &c in &rd.qual.components {
+            match ctx.ns_entry_name(&ctx.ast().written_refs, c) {
+                Some(n) => path.push(n),
+                None => path.clear(),
+            }
+        }
+        if path.len() == rd.qual.components.len() {
+            let key = ctx.entity_info(input.referent)?.origin_key;
+            return Ok(Verdict::Edit {
+                spelling: Spelling::FromRoot { path, key },
+                pins: Vec::new(),
+            });
+        }
+    }
+    Ok(refuse_because(
+        Reason::UnsupportedRole,
+        Vec::new(),
+        unit_singleton(&ti),
+        cause::CAPTURED_TARGET,
+    ))
 }
 
 /// Whether ordinary lookup of `rd`'s name from a moving context `cinfo`
@@ -840,8 +1240,35 @@ fn moved_ctx_lookup_gains<L: BasisPartLoader>(
     rd: &Reading,
     cinfo: &CtxInfo,
     captured: bool,
-) -> bool {
-    cinfo.moves && (captured || to_namespaces_declare(ctx, &cinfo.post_ns, role, rd))
+) -> Gain {
+    if !cinfo.moves {
+        Gain::No
+    } else if captured {
+        Gain::Yes
+    } else {
+        to_namespaces_declare(ctx, &cinfo.post_ns, role, rd)
+    }
+}
+
+/// What a gain check knows: no gain, a gain, or not known because the
+/// names index cannot answer for a namespace it must ask about (WA-C3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gain {
+    No,
+    Yes,
+    Unknown,
+}
+
+impl Gain {
+    /// Whether the check could gain (refuse).
+    fn any(self) -> bool {
+        self != Gain::No
+    }
+
+    /// The named cause of a refusal for this gain.
+    fn cause(self) -> Option<&'static str> {
+        (self == Gain::Unknown).then_some(cause::KILN_NAMESPACE_LOOKUP)
+    }
 }
 
 /// Whether a namespace that ordinary lookup from post-image segments
@@ -853,19 +1280,20 @@ fn to_namespaces_declare<L: BasisPartLoader>(
     post_ns: &[NsSegment],
     role: Role,
     rd: &Reading,
-) -> bool {
+) -> Gain {
     let path = canonical_visible_names(post_ns);
     let to = ctx.rule.to.clone();
     if !path.starts_with(&to) {
-        return false;
+        return Gain::No;
     }
     let token = written_unqual_bytes(ctx.sm(), rd.name);
+    let mut unknown = false;
     for n in to.len()..=path.len() {
         let prefix = &path[..n];
         if !ctx.namespace_path_exists(prefix) {
             continue;
         }
-        let Some(token) = &token else { return true };
+        let Some(token) = &token else { return Gain::Yes };
         let hit = match role {
             // Kiln names an operator function `operator` and its token.
             Role::Operator => {
@@ -875,11 +1303,13 @@ fn to_namespaces_declare<L: BasisPartLoader>(
             Role::UdSuffix => ctx.namespace_declares_any(prefix, |k| k.starts_with(b"operator\"")),
             _ => ctx.namespace_declares(prefix, token),
         };
-        if hit {
-            return true;
+        match hit {
+            Some(true) => return Gain::Yes,
+            Some(false) => {}
+            None => unknown = true,
         }
     }
-    false
+    if unknown { Gain::Unknown } else { Gain::No }
 }
 
 /// Whether a name declared in a merged namespace of `reached` (other than
@@ -890,38 +1320,44 @@ fn merged_names_hazard<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     reached: &[Vec<Vec<u8>>],
     p: &[Vec<u8>],
-) -> Result<bool, String> {
+) -> Result<Option<bool>, String> {
     let mut names: HashSet<Vec<u8>> = HashSet::new();
     for q in reached {
         if q.as_slice() != p && ctx.namespace_path_exists(q) {
-            names.extend(ctx.names_declared_in(q));
+            // WA-C3: a merged namespace whose names the index cannot give.
+            let Some(declared) = ctx.names_declared_in(q) else { return Ok(None) };
+            names.extend(declared);
         }
     }
     if names.is_empty() {
-        return Ok(false);
+        return Ok(Some(false));
     }
-    let rows: Vec<(Option<DeclId>, Vec<u8>)> = {
+    // A row with no spelled bytes (pasted) could be any name: it counts
+    // (SF-C2: fail closed, never dropped).
+    let rows: Vec<Option<DeclId>> = {
         let ast = ctx.ast();
         ast.written_refs
             .iter()
             .filter(|(_, r)| r.qualifier == RefQualifier::NONE && r.flags & REF_MEMBER == 0)
-            .filter_map(|(_, r)| {
-                let bytes = written_unqual_bytes(ctx.sm(), r.range)?;
-                names.contains(&bytes).then_some((r.entity, bytes))
+            .filter_map(|(_, r)| match written_unqual_bytes(ctx.sm(), r.range) {
+                Some(bytes) => names.contains(&bytes).then_some(r.entity),
+                None => Some(None),
             })
             .collect()
     };
-    for (entity, _) in rows {
-        let Some(e) = entity else { return Ok(true) };
+    for entity in rows {
+        // An entity-less (dependent or unresolved) row spelled like a merged
+        // name could find it: a hazard (SF-C2, mutant C1).
+        let Some(e) = entity else { return Ok(Some(true)) };
         if is_local_decl(ctx, e) {
             continue;
         }
         let ei = ctx.entity_info(e)?;
         if canonical_visible_names(&ei.pre_ns) != p {
-            return Ok(true);
+            return Ok(Some(true));
         }
     }
-    Ok(false)
+    Ok(Some(false))
 }
 
 /// The declaration a directive's or alias's target row belongs to: an
@@ -1014,12 +1450,22 @@ fn place<L: BasisPartLoader>(
             }
             Ok(Decision::Keep { vote: site, macro_keeps: mk })
         }
-        Verdict::Refuse { reason, pins, subjects } => {
+        Verdict::Refuse { reason, pins, subjects, cause } => {
             let reason =
                 if rd.ro && reason == Reason::NotPlain { Reason::NotOwned } else { reason };
             let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, rd.whole_span, tiers::T0);
             let subjects = if pins.is_empty() { subjects } else { pins.clone() };
-            Ok(Decision::Refuse(Refusal { file, lo, hi, reason, subjects, pins, tier, macro_site }))
+            Ok(Decision::Refuse(Refusal {
+                file,
+                lo,
+                hi,
+                reason,
+                subjects,
+                pins,
+                tier,
+                macro_site,
+                cause,
+            }))
         }
         Verdict::Edit { spelling, pins } => {
             let refusal =
@@ -1034,6 +1480,7 @@ fn place<L: BasisPartLoader>(
                         pins,
                         tier: t,
                         macro_site,
+                        cause: None,
                     })
                 };
             if rd.ro {
@@ -1101,6 +1548,7 @@ fn build_spelling<L: BasisPartLoader>(
         Spelling::R4 { full_path, .. } => {
             build_from_root_spelling(capture, full_path, false, unqual, rd.file_path.as_deref())
         }
+        Spelling::FromRoot { path, .. } => Ok(format_qualified(true, path, unqual)),
     }
 }
 
@@ -1119,11 +1567,31 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
     input: &DependentRefInput<'_>,
 ) -> Result<Decision, String> {
     let rd = reading(ctx, input.id, input.name);
-    let verdict = verdict_dependent(ctx, capture, directives, aliases, input, &rd)?;
+    let mut unknown = false;
+    let mut verdict =
+        verdict_dependent(ctx, capture, directives, aliases, input, &rd, None, &mut unknown)?;
+    if unknown {
+        // SF-C3: no identifier to ask about is never free: judged captured too.
+        let v_capt = verdict_dependent(
+            ctx,
+            capture,
+            directives,
+            aliases,
+            input,
+            &rd,
+            Some(true),
+            &mut unknown,
+        )?;
+        let subjects = ctx_movers_or_unit(&ctx.ctx_info(input.enclosing)?);
+        verdict = unknown_capture_verdict(ctx, &rd, verdict, &v_capt, subjects);
+    }
     place(ctx, capture, directives, aliases, &rd, verdict)
 }
 
-#[allow(clippy::too_many_lines)]
+/// `assume_captured` answers the capture test when it has no identifier
+/// to ask about (SF-C3); with `None` the name is judged free and
+/// `unknown` set, for the caller to judge it captured too.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn verdict_dependent<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     capture: &mut dyn CaptureSource,
@@ -1131,6 +1599,8 @@ fn verdict_dependent<L: BasisPartLoader>(
     aliases: &mut dyn AliasSource,
     input: &DependentRefInput<'_>,
     rd: &Reading,
+    assume_captured: Option<bool>,
+    unknown: &mut bool,
 ) -> Result<Verdict, String> {
     if input.builtin {
         // A built-in candidate (`REF_BUILTIN`): no entity and no name, nothing
@@ -1147,10 +1617,24 @@ fn verdict_dependent<L: BasisPartLoader>(
         return Ok(refuse(Reason::NotPlain, Vec::new(), Vec::new()));
     }
     let cinfo = ctx.ctx_info(input.enclosing)?;
-    let first_captured = if rd.ro || matches!(input.role, Role::Operator | Role::UdSuffix) {
+    // R5 capture: not for an operator token or ud-suffix, nor for a name
+    // class member lookup resolves at instantiation (kept below).
+    let no_capture_test = rd.ro
+        || matches!(input.role, Role::Operator | Role::UdSuffix)
+        || (input.found_at_def.is_none() && member_like(ctx, input));
+    let first_captured = if no_capture_test {
         false
-    } else {
+    } else if let Some(c) =
         check_first_identifier(ctx, capture, &rd.qual, rd.name, rd.file_path.as_deref())?
+    {
+        c
+    } else if let Some(c) = assume_captured {
+        c
+    } else {
+        // SF-C3: no identifier to ask about is never free (the caller
+        // judges it captured as well).
+        *unknown = true;
+        false
     };
     let qualified = !rd.qual.components.is_empty() || rd.qual.global;
     let is_operator = input.role == Role::Operator;
@@ -1175,6 +1659,11 @@ fn verdict_dependent<L: BasisPartLoader>(
 
     let written_inline = ctx.written_inline_ns(&rd.qual);
     let mut needs_edit = false;
+    // MF-C2: a member reached through a using-declaration Kiln recorded no
+    // shadow for; `uncurable` when no pin cures it (it touches `from`
+    // otherwise than through the context).
+    let mut missing_shadow = false;
+    let mut missing_shadow_uncurable = false;
     let mut found_movers: BTreeMap<Digest, String> = BTreeMap::new();
     let mut fallback_subjects: BTreeMap<Digest, String> = BTreeMap::new();
     let mut found_firsts: Vec<DeclId> = Vec::new();
@@ -1214,6 +1703,18 @@ fn verdict_dependent<L: BasisPartLoader>(
             continue;
         }
         let member_ok = if first_captured {
+            false
+        } else if qualified
+            && found_decl == decl
+            && udir.is_none()
+            && qualifier_names_other_namespace(ctx, &rd.qual, &ent)
+        {
+            // MF-C2: the qualifier names a namespace other than the
+            // member's, and neither a shadow nor a directive explains it.
+            missing_shadow = true;
+            if ent.under_from || qualifier_touches_from(ctx, &rd.qual) {
+                missing_shadow_uncurable = true;
+            }
             false
         } else if qualified {
             // WB7 in the dependent loop (c25): a member found through a
@@ -1265,6 +1766,8 @@ fn verdict_dependent<L: BasisPartLoader>(
     let adl_runs = !qualified && found_set.flags & FOUND_ADL != 0;
     let mut adl_pins: BTreeMap<Digest, String> = BTreeMap::new();
     let mut adl_refused = false;
+    // The named cause of an ADL or gain refusal (WA-C2, WA-C3).
+    let mut gain_cause: Option<&'static str> = None;
     if adl_runs {
         for spec in ctx.specs_of(input.id) {
             if spec.flags & SPEC_BUILTIN != 0 || !matches!(spec.how, Lookup::Adl | Lookup::Both) {
@@ -1299,6 +1802,11 @@ fn verdict_dependent<L: BasisPartLoader>(
                     adl_refused = true;
                     adl_pins.extend(p);
                 }
+                AdlReach::Unanswerable(p) => {
+                    adl_refused = true;
+                    adl_pins.extend(p);
+                    gain_cause = gain_cause.or(Some(cause::KILN_NAMESPACE_LOOKUP));
+                }
                 AdlReach::Unknown => {
                     if let Verdict::Refuse { pins, .. } = unknown_set_verdict(&si, &cinfo, vote) {
                         adl_refused = true;
@@ -1313,11 +1821,13 @@ fn verdict_dependent<L: BasisPartLoader>(
         // context adds is ordinary lookup reaching a declaration of the name
         // that a dependency already has under `to` (capture, or a
         // declaration this unit shows).
-        if found_set.decls.is_empty()
-            && moved_ctx_lookup_gains(ctx, input.role, rd, &cinfo, first_captured)
-        {
-            adl_refused = true;
-            adl_pins.extend(ctx_movers(&cinfo));
+        if found_set.decls.is_empty() {
+            let g = moved_ctx_lookup_gains(ctx, input.role, rd, &cinfo, first_captured);
+            if g.any() {
+                adl_refused = true;
+                adl_pins.extend(ctx_movers(&cinfo));
+                gain_cause = gain_cause.or(g.cause());
+            }
         }
     }
 
@@ -1328,11 +1838,45 @@ fn verdict_dependent<L: BasisPartLoader>(
     if !qualified
         && matches!(input.role, Role::Operator | Role::UdSuffix)
         && !found_set.decls.is_empty()
-        && moved_ctx_lookup_gains(ctx, input.role, rd, &cinfo, false)
     {
-        adl_refused = true;
-        adl_pins.extend(ctx_movers(&cinfo));
-        adl_pins.extend(found_movers.iter().map(|(k, v)| (*k, v.clone())));
+        let g = moved_ctx_lookup_gains(ctx, input.role, rd, &cinfo, false);
+        if g.any() {
+            adl_refused = true;
+            adl_pins.extend(ctx_movers(&cinfo));
+            adl_pins.extend(found_movers.iter().map(|(k, v)| (*k, v.clone())));
+            gain_cause = gain_cause.or(g.cause());
+        }
+    }
+
+    // WA-C2 (interim, Q2): a dependent comparison's rewritten and reversed
+    // candidates are not asked about by the gain checks above; kept only
+    // when no gain check is consulted at all.
+    if !needs_edit && !adl_refused && is_operator && dependent_comparison(ctx, input, &found_firsts)
+    {
+        // The associated classes and enumerations of every specialisation
+        // seen (none seen: none changes here, as for the ADL loop above);
+        // one with no set recorded is unknown (fail closed).
+        let mut assoc: Option<Vec<DeclId>> = Some(Vec::new());
+        for spec in ctx.specs_of(input.id) {
+            if spec.flags & SPEC_BUILTIN != 0 {
+                continue;
+            }
+            match ctx.ast().written_refs.spec_adl_set(&spec) {
+                Some(a) => {
+                    if let Some(v) = assoc.as_mut() {
+                        v.extend_from_slice(a.classes());
+                        v.extend_from_slice(a.enums());
+                    }
+                }
+                None => assoc = None,
+            }
+        }
+        if let Some(pins) = operator_gain_consulted(ctx, &cinfo, assoc.as_deref())? {
+            adl_refused = true;
+            adl_pins.extend(pins);
+            adl_pins.extend(found_movers.iter().map(|(k, v)| (*k, v.clone())));
+            gain_cause = Some(cause::KILN_OPERATOR_CANDIDATES);
+        }
     }
 
     if !needs_edit && !adl_refused {
@@ -1345,7 +1889,7 @@ fn verdict_dependent<L: BasisPartLoader>(
     // - Qualified: movers of the found set.
     // - Unqualified (interim `dependent`): movers of the found set AND `ctx(p)`
     //   if `ctx(p)` moves, and what ADL at instantiation needs (ruling 2).
-    let pins: Vec<Pin> = if first_captured && needs_edit {
+    let pins: Vec<Pin> = if (first_captured || missing_shadow_uncurable) && needs_edit {
         Vec::new()
     } else {
         let mut pin_map = if needs_edit { found_movers } else { BTreeMap::new() };
@@ -1370,7 +1914,48 @@ fn verdict_dependent<L: BasisPartLoader>(
     };
     // R1: in a read-only file the edit it needs is not ours to make.
     let reason = if rd.ro && needs_edit { Reason::NotOwned } else { Reason::Dependent };
-    Ok(refuse(reason, pins, subjects))
+    let cause = if missing_shadow { Some(cause::KILN_MISSING_SHADOW) } else { gain_cause };
+    Ok(Verdict::Refuse { reason, pins, subjects, cause })
+}
+
+/// Whether a dependent operator row is (or may be) a comparison: a
+/// rewritten or reversed row, a member of its definition-context set or a
+/// callee of a specialisation that is a comparison operator function, or
+/// no entity known at all (fail closed).
+fn dependent_comparison<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    input: &DependentRefInput<'_>,
+    found_firsts: &[DeclId],
+) -> bool {
+    let flags = ctx.ast().written_refs.get(input.id).flags;
+    if flags & (REF_REWRITTEN | REF_REVERSED) != 0 {
+        return true;
+    }
+    let mut known = false;
+    for &d in found_firsts {
+        known = true;
+        if comparison_operator(ctx, Some(d), flags) {
+            return true;
+        }
+    }
+    for spec in ctx.specs_of(input.id) {
+        if let Some(e) = spec.entity {
+            known = true;
+            if comparison_operator(ctx, Some(e), flags) {
+                return true;
+            }
+        }
+    }
+    !known
+}
+
+/// The context's unit when it moves, else the context's unit anyway (the
+/// subjects of a `pin none` refusal).
+fn ctx_movers_or_unit(cinfo: &CtxInfo) -> Vec<Pin> {
+    match cinfo.unit_key {
+        Some(k) => vec![(k, cinfo.unit_display.clone())],
+        None => Vec::new(),
+    }
 }
 
 /// A dependent name with no definition-context lookup that class member
@@ -1418,25 +2003,31 @@ fn r2b_keeps(ent: &EntityInfo, cinfo: &CtxInfo) -> bool {
 }
 
 /// Checks the first identifier of `W` against `capture(F)` (`09` §2, §6.2 R2, R5).
+///
+/// `None` when there is no identifier to ask about (SF-C3, WP-195 fix round
+/// 3): a name with no spelled bytes (pasted), a first component with no
+/// declaration name, or an owned name with no file. The caller refuses
+/// ([`cause::KILN_UNQUALIFIED_LOOKUP`]: Kiln's unqualified lookup at the
+/// written position answers it without bytes); it never counts as free.
 fn check_first_identifier<L: BasisPartLoader>(
     ctx: &UnitContext<'_, '_, '_, '_, L>,
     capture: &mut dyn CaptureSource,
     qual: &NsQualChain,
     name: Span,
     file_path: Option<&[u8]>,
-) -> Result<bool, String> {
+) -> Result<Option<bool>, String> {
     if qual.global {
         // Leading `::` has no first identifier (`09` §2).
-        return Ok(false);
+        return Ok(Some(false));
     }
     let Some(fp) = file_path else {
-        return Ok(false);
+        return Ok(None);
     };
     if let Some(&q0) = qual.components.first() {
         let ast = ctx.ast();
         let table = &ast.written_refs;
         let Some(ident) = ctx.ns_entry_name(table, q0) else {
-            return Ok(false);
+            return Ok(None);
         };
         let is_ns =
             table.get(q0).entity.is_some_and(|e| ast.decls.get(e).kind() == DeclKind::Namespace);
@@ -1446,14 +2037,50 @@ fn check_first_identifier<L: BasisPartLoader>(
             CaptureStatus::MergeOnly => !is_ns,
             CaptureStatus::Captured => true,
         };
-        Ok(captured)
+        Ok(Some(captured))
     } else {
         let Some(ident) = written_unqual_bytes(ctx.sm(), name) else {
-            return Ok(false);
+            return Ok(None);
         };
         let status = capture.capture_status(fp, &ident)?;
-        Ok(status != CaptureStatus::Free)
+        Ok(Some(status != CaptureStatus::Free))
     }
+}
+
+/// The verdict of a reading whose capture test has no identifier to ask
+/// about (SF-C3): judged both ways, free (`v_free`) and captured
+/// (`v_capt`). Where both keep, capture does not matter and the free keep
+/// stands; a refusal either way stands as refused. Otherwise the answer
+/// depends on what Slip cannot ask: refused, `pasted` when the name has no
+/// spelled bytes, else `not_plain`, cause [`cause::KILN_UNQUALIFIED_LOOKUP`],
+/// pinning what cures the free reading (`09` §11.3: `{ctx(p)}` and the
+/// moving referent); `pin none` with `subjects` named when the free
+/// reading keeps and only the captured one does not.
+fn unknown_capture_verdict<L: BasisPartLoader>(
+    ctx: &UnitContext<'_, '_, '_, '_, L>,
+    rd: &Reading,
+    v_free: Verdict,
+    v_capt: &Verdict,
+    subjects: Vec<Pin>,
+) -> Verdict {
+    let pins = match (&v_free, v_capt) {
+        (Verdict::Keep { .. }, Verdict::Keep { .. }) | (Verdict::Refuse { .. }, _) => {
+            return v_free;
+        }
+        (Verdict::Edit { pins, .. }, _)
+        | (Verdict::Keep { .. }, Verdict::Edit { pins, .. } | Verdict::Refuse { pins, .. }) => {
+            pins.clone()
+        }
+    };
+    let reason = if written_unqual_bytes(ctx.sm(), rd.name).is_none() {
+        Reason::Pasted
+    } else {
+        Reason::NotPlain
+    };
+    // Free keeps and captured does not: no stay decides capture (`09`
+    // §11.3), `pin none`, the unit named; Q4 (WP-3696) answers it.
+    let subjects = if pins.is_empty() { subjects } else { Vec::new() };
+    refuse_because(reason, pins, subjects, cause::KILN_UNQUALIFIED_LOOKUP)
 }
 
 /// Checks R2(a): whether every namespace component in `qual` resolves post-image

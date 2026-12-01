@@ -1319,9 +1319,11 @@ fn variant_v8_tier1_macro_argument_editable_and_stringised_pasted_refused() {
     .unwrap();
     assert!(res_str.passed, "{}", res_str.summary());
 
-    // Pasted name (`##`) that needs an edit: refused `pasted` with the pin
-    // that cures it, before any spelling is built (WP-195 FR2 ruling 4,
-    // WB6/b26). Before FR2 it was silently skipped (`Decision::Skip`).
+    // Pasted name (`##`) that needs an edit: refused `pasted` before any
+    // spelling is built (WP-195 FR2 ruling 4, WB6/b26; before FR2 it was
+    // silently skipped). Since fix round 3 (SF-C3) its capture test, which
+    // has no identifier to ask about, is judged both ways: the cause is
+    // `kiln/unqualified-lookup`, the pins those of the free reading.
     let pre_paste = "#define CAT(a, b) a##b\n\
                      namespace legacy { constexpr int helper() { return 1; } }\n\
                      constexpr int helper() { return 2; }\n\
@@ -3173,9 +3175,26 @@ fn cost_guide_real_distinct_refs_and_memory_and_votes() {
 // WP-195 fix round 2: the reviewer's round-2 findings, each a permanent test
 // (operator rule of 2026-11-30: every finding stays a test).
 
+/// A round-2 or round-3 probe by name.
+fn probe(name: &str) -> &'static Fr2Probe {
+    FR2_PROBES.iter().chain(FR3_PROBES).find(|p| p.name == name).expect("probe")
+}
+
+/// A round-2 or round-3 probe's expected state, refusals and post-image.
+fn expect_of(
+    name: &str,
+) -> &'static (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static [(&'static str, &'static str)],
+) {
+    FR2_EXPECT.iter().chain(FR3_EXPECT).find(|e| e.0 == name).expect("expect")
+}
+
 fn fr2_run(name: &str) -> CaseResult {
-    let p = FR2_PROBES.iter().find(|p| p.name == name).expect("probe");
-    let &(_, state, refusals, post) = FR2_EXPECT.iter().find(|e| e.0 == name).expect("expect");
+    let p = probe(name);
+    let &(_, state, refusals, post) = expect_of(name);
     let res = run_inline_case(name, rule(), p.policy, p.files, post, state, refusals, p.observers)
         .unwrap();
     assert!(res.passed, "{name}: {}", res.summary());
@@ -3220,7 +3239,7 @@ fn fr2_correct(name: &str) {
 /// is accepted (or has nothing to edit), with no refusal, and its
 /// post-image compiles and runs.
 fn fr2_cured(name: &str, pins: &str) {
-    let p = FR2_PROBES.iter().find(|p| p.name == name).expect("probe");
+    let p = probe(name);
     let policy = format!("{}\n{pins}", p.policy);
     let res = run_inline_case(
         &format!("{name}-cured"),
@@ -3307,11 +3326,28 @@ fn fr2_wb5_operators_and_ud_suffixes() {
 
 /// WB6 (ruling 4): R12 before R3/R4: a pasted name that needs an edit is
 /// refused `pasted` with its pins (b26 unqualified, b27 qualified), never
-/// skipped.
+/// skipped. Since fix round 3 (SF-C3) b26's capture test, which has no
+/// identifier, is judged free and captured: they differ, so it refuses
+/// with cause `kiln/unqualified-lookup` and the free reading's pins. With
+/// FR2's cure (`stay legacy::f()`) the free reading keeps but the captured
+/// one respells (ruling 5's R11 exception), so it is still refused, now
+/// `pin none`: whether `helper` is captured is Q4's (WP-3696) to answer.
 #[test]
 fn fr2_wb6_pasted_names_refused_before_spelling() {
     fr2_run("b26-pasted-name-needs-edit");
-    fr2_cured("b26-pasted-name-needs-edit", "stay legacy::f()");
+    let p = probe("b26-pasted-name-needs-edit");
+    let res = run_inline_case(
+        "b26-pasted-name-needs-edit-stay-f",
+        rule(),
+        &format!("{}\nstay legacy::f()", p.policy),
+        p.files,
+        &[],
+        "refused",
+        &["refuse(pasted) a.cpp:4:47 pin none"],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
     fr2_run("b27-pasted-qualified-needs-edit");
 }
 
@@ -3619,21 +3655,18 @@ fn fr2_qualified_names_found_through_directives() {
 }
 
 /// A name found through a namespace-scope using-declaration beside a
-/// template overload (`std::isalpha` with `<locale>`'s templates). Kiln
-/// records no using-shadow on such a row or found set (Kiln request 6), so
-/// R2(a) compares the qualifier with `home(E)`. c22 (kills R5b): untouched
-/// code `wrap::isal(1)` is kept by ruling 5 and never respelled; moved code
-/// is respelled by its referent (`::isal(2)`, the same function). c24 (kills
-/// R5d): the qualifier's namespace `legacy::wrap` moves while `::isal`
-/// stays; R3 respells it `::isal(1)` instead of refusing `pin none`. c23:
-/// the dependent form in a moving template is refused (the interim), pinning
-/// its context, which cures it (it was `pin none`); the untouched one keeps.
+/// template overload (`std::isalpha` with `<locale>`'s templates). Since
+/// Kiln WP-3719 (pin `fba458ceb`) the shadow is recorded, so R2(a) compares
+/// the qualifier with the using-declaration's scope (MF-C1, fix round 3):
+/// c22 keeps `wrap::isal(2)` in moved code; c24 respells the moving
+/// qualifier `acme::wrap::isal(1)`; c23's dependent form is kept. Each
+/// post-image compiles and runs. Where Kiln records no shadow, see
+/// `fr3_missing_shadow_refuses`.
 #[test]
 fn fr2_names_found_through_a_shadow_beside_an_overload() {
     fr2_correct("c22-shadow-beside-template-overload");
     fr2_correct("c24-shadow-scope-under-from-entity-stays");
-    fr2_run("c23-dependent-qualified-through-shadow");
-    fr2_cured("c23-dependent-qualified-through-shadow", "stay legacy::m");
+    fr2_correct("c23-dependent-qualified-through-shadow");
 }
 
 /// WB7 in the dependent loop (c25, kills R5g): `wrap::g(t)` in a moving
@@ -4831,7 +4864,7 @@ static_assert(acme::m(0) == 1);
             "a.cpp",
             r"constexpr int isal(int c) { return c + 1; }
 namespace acme { namespace wrap { using ::isal; template <class C> constexpr int isal(C, long) { return 0; } } }
-namespace stays { constexpr int h() { return ::isal(1); } }
+namespace stays { constexpr int h() { return acme::wrap::isal(1); } }
 static_assert(stays::h() == 2);
 ",
         )],
@@ -4844,7 +4877,7 @@ static_assert(stays::h() == 2);
             "a.cpp",
             r"constexpr int isal(int c) { return c + 1; }
 namespace wrap { using ::isal; template <class C> constexpr int isal(C, long) { return 0; } }
-namespace acme { constexpr int m() { return ::isal(2); } }
+namespace acme { constexpr int m() { return wrap::isal(2); } }
 namespace stays { constexpr int h() { return wrap::isal(1); } }
 static_assert(stays::h() == 2);
 static_assert(acme::m() == 3);
@@ -4853,9 +4886,18 @@ static_assert(acme::m() == 3);
     ),
     (
         "c23-dependent-qualified-through-shadow",
-        "refused",
-        &["refuse(dependent) a.cpp:3:69 pin legacy::m"],
+        "verified",
         &[],
+        &[(
+            "a.cpp",
+            r"namespace other { constexpr int g(int) { return 1; } }
+namespace wrap { using ::other::g; template <class T> constexpr int g(T, long) { return 0; } }
+namespace acme { template <class T> constexpr int m(T t) { return wrap::g(t); } }
+namespace stays { template <class T> constexpr int h(T t) { return wrap::g(t); } }
+static_assert(acme::m(0) == 1);
+static_assert(stays::h(0) == 1);
+",
+        )],
     ),
     (
         "c19-untouched-qualified-captured-identifier",
@@ -5464,3 +5506,1057 @@ fn fr2_adl_gains_a_dependency_candidate_refuses() {
         vec![(call, slip_model::edits::Reason::UnsupportedRole)]
     );
 }
+
+// ---------------------------------------------------------------------------
+// WP-195 fix round 3: re-check c's findings and this round's own variants,
+// each a permanent test (operator rule of 2026-11-30). Where Slip cannot see
+// (a Kiln query it does not have yet), the engine refuses with a named cause
+// (`slip_refactor::requalify::cause`), written as the claim's note and
+// counted in `m4.r1a.cause.*`.
+
+/// The `m4.r1a.cause.*` counters a probe's `a.cpp` gives, run through the
+/// engine with an empty capture source.
+fn fr3_causes(name: &str) -> BTreeMap<String, u64> {
+    let p = probe(name);
+    let counters = run_engine_on_tu(
+        &format!("fr3-cause-{name}"),
+        rule(),
+        p.policy,
+        p.files,
+        "a.cpp",
+        MapCapture::default(),
+        DirectiveDecision::Untouched,
+        None,
+    )
+    .3;
+    counters
+        .into_iter()
+        .filter(|c| c.name.starts_with("m4.r1a.cause.") && c.value > 0)
+        .map(|c| (c.name, c.value))
+        .collect()
+}
+
+fn assert_cause(name: &str, cause: &str) {
+    let got = fr3_causes(name);
+    let want = slip_refactor::requalify::cause::counter_name(cause);
+    assert!(got.contains_key(&want), "{name}: expected cause {cause}, got {got:?}");
+}
+
+/// WA-C2 (ruling 4, interim until Kiln Q2): a comparison operator (`==`
+/// `!=` `<` `>` `<=` `>=` `<=>`) has rewritten and reversed candidates the
+/// gain test does not ask about. When that test is consulted at all (an
+/// operand's associated namespace changes, or the context moves into an
+/// existing `to` namespace) the row refuses `kiln/operator-candidates`.
+/// e01 (`!=` rewritten to a moving `operator==`; the dependency declares
+/// `acme::operator!=`) and e02 (`<` rewritten to `<=>`; `acme::operator<`)
+/// were accepted with a changed value. Variants: v2d (`>=` through a global
+/// `<=>` from a moving context; `acme::operator>=`) and v2e (`!=` through a
+/// global `==`; `acme::operator!=`), v2g (a dependent `t != 1` in a moving
+/// template, rewritten to a global `operator==(G, long)`, where `acme`
+/// declares `operator==(G, int)`) and v2h (the same, not dependent): each
+/// gives a changed value after the move (`clang++-19`: the `static_assert`
+/// fails). v2g and v2h are refused by the guard (the moved-context test
+/// asks about the written `!=` only); v2d and v2e (the dependency declares
+/// the written operator) and e03 (reversed `==`) were already refused by
+/// FR2's gain tests. v2f (`+`, no rewritten form) is a control and stays
+/// accepted.
+#[test]
+fn fr3_wa_c2_comparison_operators_refuse() {
+    for n in [
+        "e01-rewritten-ne-dep-gain",
+        "e02-rewritten-lt-spaceship-dep-gain",
+        "v2g-dependent-ne-rewritten-moving-ctx",
+        "v2h-ne-rewritten-to-eq-moving-ctx",
+    ] {
+        fr2_run(n);
+        assert_cause(n, "kiln/operator-candidates");
+    }
+    fr2_run("e03-reversed-eq-dep-gain");
+    fr2_run("v2d-ge-rewritten-moving-ctx");
+    fr2_run("v2e-ne-rewritten-moving-ctx");
+    fr2_correct("v2f-plus-not-comparison-control");
+    fr2_cured("v2d-ge-rewritten-moving-ctx", "stay legacy::k()");
+}
+
+/// WA-C3 (ruling 5, interim until Kiln Q1): the declared-names index answers
+/// only for a namespace with no using-directive and no inline child (Kiln
+/// records both); a question about any other refuses
+/// `kiln/namespace-lookup`. e24 (a dependency's `namespace acme { using
+/// namespace other; }` nominating a better `operator==`) was accepted with
+/// a changed value. Variants, each accepted with a changed value without
+/// the guard: v3e (`+` through the same directive), v3g (a dependent `==`
+/// in a moving template), v3h (an ADL call reaching `acme`'s inline
+/// namespace through a moving class). The controls e25 (using-declaration),
+/// e26 (inline namespace) and e27 (direct declaration) stay refused; v3d
+/// (`acme` declares something else) stays accepted.
+#[test]
+fn fr3_wa_c3_names_index_refuses_what_it_cannot_answer() {
+    for n in [
+        "e24-op-dep-directive-in-to",
+        "v3e-plus-dep-directive-in-to",
+        "v3g-dependent-op-dep-directive-in-to",
+        "v3h-adl-call-dep-inline-in-to",
+    ] {
+        fr2_run(n);
+        assert_cause(n, "kiln/namespace-lookup");
+    }
+    for n in
+        ["e25-op-dep-using-decl-in-to", "e26-op-dep-inline-ns-in-to", "e27-op-dep-direct-control"]
+    {
+        fr2_run(n);
+    }
+    fr2_correct("v3d-plain-to-namespace-control");
+}
+
+/// WA-C4 (ruling 6): until WP-194's wraps, a `Mixed` block is renamed
+/// whole (WP-193 N-D2), and aliases and using-declarations are never
+/// wrapped (WP-194 M6), so a stay on an alias whose block also holds a
+/// mover is not honoured. Such a stay refuses `stay_not_honoured`, pinning
+/// the block's movers, and the cures converge. e08 (an alias that moves
+/// with its block) pins the alias and the block's mover; e08c (FR2's own
+/// cure, `stay legacy::A`) was accepted with a changed value and now
+/// refuses, pinning `legacy::m`, whose stay converges (NoEdit: every unit
+/// stays, N-C2); e08f (a stayed alias nothing uses) was silently dropped
+/// and is refused by the alias's own target row; variant v4d (a stayed
+/// alias used inside its block) is refused by the row that names it. e08d
+/// (the alias alone in its block) stays accepted. The other units' variants
+/// are carried: [`fr3_carried_nd2_stayers_in_a_mixed_block_today`].
+#[test]
+fn fr3_wa_c4_unhonoured_stays_refuse_and_cures_converge() {
+    fr2_run("e08-directive-through-moving-alias");
+    fr2_cured("e08-directive-through-moving-alias", "stay legacy::A\nstay legacy::m");
+    for n in [
+        "e08c-directive-through-moving-alias-cured",
+        "e08f-alias-mixed-block-no-use",
+        "v4d-alias-stay-used-unqualified-in-block",
+    ] {
+        fr2_run(n);
+        assert_cause(n, "stay_not_honoured");
+        fr2_cured(n, "stay legacy::m");
+    }
+    fr2_correct("e08d-alias-own-block-stay");
+}
+
+/// WA-C4's variants outside the ruling's scope, carried (the 193/194 note
+/// in `docs/wp/WP-195.md`): a stayed function (v4a), a stayed function
+/// beside a moving alias (v4b) and a stayed class (v4c) in a mixed block.
+/// The engine reads the stays as `09` §5's M3 honours them (the requalify
+/// index cases encode that world); WP-193 writes M3's rename half only, so
+/// the stayer is renamed with its block and the post does not compile
+/// (`clang++-19`: `no member named 'f' in namespace 'legacy'`) until
+/// WP-194's wraps. Asserted as today's behaviour: accepted, unrefused.
+#[test]
+fn fr3_carried_nd2_stayers_in_a_mixed_block_today() {
+    for n in [
+        "v4a-mixed-block-stayed-function",
+        "v4b-alias-moves-block-stays",
+        "v4c-mixed-block-stayed-class",
+    ] {
+        let p = probe(n);
+        let res =
+            run_inline_case(n, rule(), p.policy, p.files, &[], "verified", &[], None).unwrap();
+        let set = res.edit_set.as_ref().expect("edit set");
+        assert_eq!(set.state, SetState::Accepted, "{n}: {}", res.summary());
+        assert!(res.rendered_refusals.is_empty(), "{n}: {}", res.summary());
+        let post = String::from_utf8_lossy(&res.actual_post["a.cpp"]).into_owned();
+        assert!(post.contains("namespace acme {"), "{n}: renamed whole: {post}");
+        let tree =
+            Tree::new(&common::work_root(), &format!("nd2-{n}"), &[("a.cpp", post.as_bytes())])
+                .unwrap();
+        let out = Command::new("clang++-19")
+            .args(["-std=c++20", "-fsyntax-only"])
+            .arg(tree.root().join("a.cpp"))
+            .output()
+            .expect("clang++-19");
+        assert!(!out.status.success(), "{n}: N-D2 fixed? flip this test: {post}");
+    }
+}
+
+/// Applies the replace claims of `edits` to `src` (one file) and checks the
+/// result with `clang++-19 -std=c++20 -fsyntax-only` (its `static_assert`s
+/// are the probe's check).
+fn fr3_assert_post_compiles(tag: &str, src: &str, edits: &slip_model::edits::Edits) {
+    let mut reps: Vec<(usize, usize, String)> = edits
+        .claims
+        .iter()
+        .filter(|c| c.stance == slip_model::edits::Stance::Replace)
+        .map(|c| match &c.pieces[0] {
+            Piece::Spelled { text, .. } => (
+                usize::try_from(c.lo).unwrap(),
+                usize::try_from(c.hi).unwrap(),
+                String::from_utf8(text.clone()).unwrap(),
+            ),
+            other => panic!("{tag}: expected one spelled piece, got {other:?}"),
+        })
+        .collect();
+    reps.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut post = src.to_owned();
+    for (lo, hi, text) in reps {
+        post.replace_range(lo..hi, &text);
+    }
+    let tree =
+        Tree::new(&common::work_root(), &format!("clang-{tag}"), &[("a.cpp", post.as_bytes())])
+            .unwrap();
+    let out = Command::new("clang++-19")
+        .args(["-std=c++20", "-fsyntax-only"])
+        .arg(tree.root().join("a.cpp"))
+        .output()
+        .expect("clang++-19");
+    assert!(out.status.success(), "{tag}: {post}\n{}", String::from_utf8_lossy(&out.stderr));
+}
+
+const FR3_K1: &str = "namespace sub { constexpr int y = 1; }\n\
+namespace legacy { namespace sub { constexpr int y = 2; } }\n\
+namespace acme { constexpr int g() { using namespace sub; return y; } }\n\
+static_assert(acme::g() == 1);\n";
+
+const FR3_K2: &str = "namespace sub { constexpr int y = 1; }\n\
+namespace legacy { namespace sub { constexpr int y = 2; } }\n\
+namespace acme { constexpr int g() { namespace S = sub; return S::y; } }\n\
+static_assert(acme::g() == 1);\n";
+
+const FR3_K3: &str = "namespace sub { namespace in { constexpr int y = 1; } }\n\
+namespace legacy { namespace sub { namespace in { constexpr int y = 2; } } }\n\
+namespace acme { constexpr int g() { using namespace sub::in; return y; } }\n\
+static_assert(acme::g() == 1);\n";
+
+const FR3_K4: &str = "namespace sub { constexpr int y = 1; }\n\
+namespace legacy { namespace sub { constexpr int y = 2; } }\n\
+namespace acme { namespace S = sub; constexpr int g() { return S::y; } }\n\
+static_assert(acme::g() == 1);\n";
+
+const FR3_K5: &str = "namespace sub { constexpr int y = 1; }\n\
+namespace legacy { namespace sub { constexpr int y = 2; } }\n\
+namespace acme { using namespace sub; }\n\
+namespace acme { constexpr int g() { return y; } }\n\
+static_assert(acme::g() == 1);\n";
+
+const FR3_K10: &str = "namespace n { namespace sub { constexpr int y = 1; } }\n\
+using namespace n;\n\
+namespace legacy { namespace sub { constexpr int y = 2; } }\n\
+namespace acme { constexpr int g() { using namespace sub; return y; } }\n\
+static_assert(acme::g() == 1);\n";
+
+const FR3_K11: &str = "namespace sub { constexpr int y = 1; }\n\
+namespace legacy { namespace sub { constexpr int y = 2; } }\n\
+namespace acme { template <class T> constexpr int g(T) { using namespace sub; return y; } }\n\
+static_assert(acme::g(0) == 1);\n";
+
+const FR3_K12: &str = "namespace sub { constexpr int y = 1; }\n\
+namespace legacy { namespace sub { constexpr int y = 2; } }\n\
+namespace acme { constexpr int g() { using namespace ::sub; return y; } }\n\
+static_assert(acme::g() == 1);\n";
+
+/// WA-C1 (ruling 3): a using-directive's or alias's target whose first
+/// identifier is captured (`legacy::sub` arrives as `acme::sub` beside
+/// code in a resident `acme` naming `sub`). It was kept, a silent `1 -> 2`
+/// (K1-K5). Respelled from the root (`::sub`) when the found namespace is a
+/// child of the global namespace (K1-K5, K11 in a template; the post-images
+/// compile with their `static_assert`s); refused `captured_target` with
+/// `pin none` otherwise (K10: `sub` was found through `using namespace n;`,
+/// so `::sub` is not provably what the row found; no stay cures capture,
+/// `09` §11.3). K12 (`::sub` already) is kept.
+#[test]
+fn fr3_wa_c1_captured_namespace_targets() {
+    for (tag, src, want) in [
+        ("fr3-k1", FR3_K1, &["::sub"][..]),
+        ("fr3-k2", FR3_K2, &["::sub"][..]),
+        ("fr3-k3", FR3_K3, &["::sub::in"][..]),
+        ("fr3-k4", FR3_K4, &["::sub"][..]),
+        ("fr3-k5", FR3_K5, &["::sub"][..]),
+        ("fr3-k11", FR3_K11, &["::sub"][..]),
+        ("fr3-k12", FR3_K12, &[][..]),
+    ] {
+        let edits = r5_run(tag, &[("a.cpp", src)], b"sub");
+        assert_eq!(replaced_spelled_texts(&edits), want, "{tag}");
+        assert!(
+            edits.claims.iter().all(|c| c.stance != slip_model::edits::Stance::Refuse),
+            "{tag}: {:?}",
+            edits.claims
+        );
+        fr3_assert_post_compiles(tag, src, &edits);
+    }
+    let edits = r5_run("fr3-k10", &[("a.cpp", FR3_K10)], b"sub");
+    assert!(replaced_spelled_texts(&edits).is_empty());
+    let refused: Vec<_> = edits
+        .claims
+        .iter()
+        .filter(|c| c.stance == slip_model::edits::Stance::Refuse)
+        .map(|c| (c.reason, c.notes.clone()))
+        .collect();
+    assert_eq!(
+        refused,
+        [(slip_model::edits::Reason::UnsupportedRole, vec![b"captured_target".to_vec()])],
+        "K10"
+    );
+}
+
+/// SF-C3 (ruling 9): a name with no bytes to ask the capture source about is
+/// never `Free`: a pasted name refuses (`kiln/unqualified-lookup`, `pin
+/// none`) even untouched (b26; `fr2_wb6_pasted_names_refused_before_spelling`
+/// asserts the rendered refusal).
+#[test]
+fn fr3_sf_c3_a_name_with_no_bytes_is_never_free() {
+    assert_cause("b26-pasted-name-needs-edit", "kiln/unqualified-lookup");
+}
+
+/// SF-C2 (ruling 8, mutant C1): a directive whose target merges with a
+/// dependency's namespace is a hazard when an entity-less (dependent) row
+/// is spelled like a name the merged namespace declares: `w(t)` in a moving
+/// template beside `using namespace sub;`, where a resident
+/// `acme::sub` declares a `w` template (`clang++-19`: the moved `acme::k(0)`
+/// gives 2, not 1). It refuses; skipping the entity-less row kept it.
+/// Mutant C4: a pasted `+=` (`a +##= b`) in a moving context, where the
+/// dependency's `acme` declares a better `operator+=`: an operator with no
+/// bytes counts as declared there (refused); counting it as not declared
+/// kept it with a changed value.
+#[test]
+fn fr3_sf_c2_entity_less_and_pasted_rows_fail_closed() {
+    fr2_run("c1-merged-hazard-dependent-row");
+    fr2_run("c4-pasted-operator-moving-ctx");
+}
+
+/// Drives a `RequalifyEngine` over `a.cpp` (folded with no policy) and
+/// returns what `probe` reports: the MF-C2 tests fabricate rows Kiln no
+/// longer gives (a using-declaration with no shadow recorded).
+fn run_fabricated<F>(tag: &str, src: &'static str, probe: F) -> Vec<String>
+where
+    F: for<'x, 'u, 'k, 'b> FnOnce(
+            &mut RequalifyEngine<'x, 'u, 'k, 'b, TestStore>,
+            &slip_kiln::Unit<'u>,
+        ) -> Vec<String>
+        + Send
+        + 'static,
+{
+    let files = [("a.cpp", src.as_bytes())];
+    let tree = Tree::new(&common::work_root(), tag, &files).unwrap();
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let ownership = Ownership {
+        owned: vec![root_str.as_bytes().to_vec()],
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    };
+    let obs = tree.observer("a.cpp", "c++20", &[&format!("-I{root_str}")]);
+    let mut store = TestStore::default();
+    let (obs_c, own_c, r) = (obs.clone(), ownership.clone(), rule());
+    let (mut shard0, facts) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                extract_facts(unit, &r, &own_c, &sp)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    shard0.facts = Some(publish_facts(&facts.unwrap().unwrap(), &mut store).unwrap());
+    let mem_files = TestFiles(BTreeMap::from([(
+        format!("{root_str}/a.cpp").into_bytes(),
+        src.as_bytes().to_vec(),
+    )]));
+    let folded = fold(
+        &TestShards(vec![(obs.id, shard0.to_bytes())]),
+        &store,
+        &mem_files,
+        &mut FoldOptions::new(rule()),
+    )
+    .unwrap();
+    let parts = TestStore(folded.parts_bytes.clone());
+    let basis_root = folded.basis.clone();
+    let (obs_c, own_c, r) = (obs.clone(), ownership.clone(), rule());
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            let (_, out) = slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                let input = slip_digest::Input {
+                    ast: unit.ast(),
+                    sm: unit.sm(),
+                    subject_path: &sp,
+                    inclusions: unit.inclusions(),
+                };
+                let mut keys = Keys::new(&input);
+                let mut basis = BasisLookup::new(&basis_root, &parts);
+                let mut cap = TestEmptyCapture;
+                let mut dirs = UntouchedDirectives;
+                let mut als = UntouchedAliases;
+                let mut engine = RequalifyEngine::new(
+                    unit, &r, &own_c, &mut keys, &mut basis, &sp, &mut cap, &mut dirs, &mut als,
+                )
+                .unwrap();
+                probe(&mut engine, unit)
+            })
+            .unwrap();
+            out.unwrap()
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+fn fr3_decision_text(d: &Decision) -> String {
+    match d {
+        Decision::Component => "component".to_owned(),
+        Decision::Keep { .. } => "keep".to_owned(),
+        Decision::Replace(r) => match &r.piece {
+            Piece::Spelled { text, .. } => format!("replace {}", String::from_utf8_lossy(text)),
+            other => format!("replace {other:?}"),
+        },
+        Decision::Refuse(r) => {
+            let pins: Vec<&str> = r.pins.iter().map(|(_, n)| n.as_str()).collect();
+            format!("refuse {:?} pin [{}] cause {:?}", r.reason, pins.join(", "), r.cause)
+        }
+    }
+}
+
+const FR3_SHADOW_SRC: &str = "constexpr int isal(int c) { return c + 1; }\n\
+constexpr int isal(double) { return 0; }\n\
+namespace wrap { using ::isal; }\n\
+constexpr int g0() { return wrap::isal(1); }\n\
+namespace legacy { constexpr int f() { return wrap::isal(1); } }\n\
+template <class T> constexpr int g1(T t) { return wrap::isal(t); }\n\
+namespace legacy { template <class T> constexpr int h(T t) { return wrap::isal(t); } }\n";
+
+/// MF-C2 (ruling 2): Kiln records the using-shadow since WP-3719, so the
+/// no-shadow fallbacks are gone; a found declaration reached through a
+/// qualifier naming another namespace with no shadow recorded refuses
+/// `kiln/missing-shadow`. The rows are fabricated (the shadow stripped;
+/// `isal` is overloaded so that `wrap::isal(t)` is a dependent name with a
+/// definition-context found set):
+/// - F1 `wrap::isal(1)` in untouched code keeps (ruling 5; kills R5b);
+/// - F2 the same in moving `legacy::f` refuses, pinning `legacy::f()`
+///   (kills the guard's removal and R5d, the guard narrowed to
+///   using-declaration rows);
+/// - F3 the dependent `wrap::isal(t)` in an untouched template keeps
+///   (kills R5c);
+/// - F4 the same in moving `legacy::h` refuses `dependent`, pinning
+///   `legacy::h`, cause `kiln/missing-shadow` (kills R5h and the dependent
+///   guard's removal).
+///
+/// With the shadow Kiln records, every one keeps.
+#[test]
+fn fr3_missing_shadow_refuses() {
+    let src = FR3_SHADOW_SRC;
+    let mut offs: Vec<u32> = src
+        .match_indices("isal(1)")
+        .chain(src.match_indices("isal(t)"))
+        .map(|(i, _)| u32::try_from(i).unwrap())
+        .collect();
+    offs.sort_unstable();
+    let got = run_fabricated("fr3-missing-shadow", src, move |engine, unit| {
+        let ast = unit.ast();
+        let sm = unit.sm();
+        let off = |loc| sm.offset_of(loc).map(|(_, o)| o);
+        let mut out = Vec::new();
+        for r in written::all_written_refs(unit) {
+            let Some(o) = off(r.name.lo) else { continue };
+            if !offs.contains(&o) {
+                continue;
+            }
+            let real = slip_refactor::requalify::ResolvedRefInput {
+                id: r.id,
+                role: r.role,
+                name: r.name,
+                first: r.first,
+                referent: r.referent,
+                found: r.found,
+                enclosing: r.enclosing,
+                global: r.global,
+                how: r.how,
+                using_directive: r.using_directive,
+                found_in: r.found_in,
+                using_shadow: r.using_shadow,
+            };
+            let stripped = slip_refactor::requalify::ResolvedRefInput {
+                using_shadow: None,
+                found: Some(r.referent),
+                ..real
+            };
+            let a = fr3_decision_text(&engine.decide_resolved(&real).unwrap());
+            let b = fr3_decision_text(&engine.decide_resolved(&stripped).unwrap());
+            out.push(format!("{o} recorded {a}; stripped {b}"));
+        }
+        let table = &ast.written_refs;
+        for (id, e) in table.iter() {
+            let Some(o) = off(e.range.lo) else { continue };
+            if e.entity.is_some() || !offs.contains(&o) {
+                continue;
+            }
+            let Some(fs) = table.found_at_definition(id) else { continue };
+            let real = slip_refactor::requalify::DependentRefInput {
+                id,
+                role: e.role,
+                name: e.range,
+                enclosing: e.enclosing,
+                unresolved: false,
+                builtin: false,
+                found_at_def: Some(fs),
+            };
+            let fabricated: Vec<slip_kiln::kiln::ast::written_refs::FoundDecl> = fs
+                .decls
+                .iter()
+                .map(|d| slip_kiln::kiln::ast::written_refs::FoundDecl {
+                    decl: d.decl,
+                    found: d.decl,
+                })
+                .collect();
+            let stripped = slip_refactor::requalify::DependentRefInput {
+                found_at_def: Some(slip_kiln::kiln::ast::written_refs::FoundSet {
+                    decls: &fabricated,
+                    how: fs.how,
+                    flags: fs.flags,
+                }),
+                ..real
+            };
+            let a = fr3_decision_text(&engine.decide_dependent(&real).unwrap());
+            let b = fr3_decision_text(&engine.decide_dependent(&stripped).unwrap());
+            out.push(format!("{o} recorded {a}; stripped {b}"));
+        }
+        out.sort();
+        out
+    });
+    let at = |needle: &str, nth: usize| src.match_indices(needle).nth(nth).unwrap().0;
+    let ms = "cause Some(\"kiln/missing-shadow\")";
+    let mut want = vec![
+        format!("{} recorded keep; stripped keep", at("isal(1)", 0)),
+        format!(
+            "{} recorded keep; stripped refuse UnsupportedRole pin [legacy::f()] {ms}",
+            at("isal(1)", 1)
+        ),
+        format!("{} recorded keep; stripped keep", at("isal(t)", 0)),
+        format!(
+            "{} recorded keep; stripped refuse Dependent pin [legacy::h] {ms}",
+            at("isal(t)", 1)
+        ),
+    ];
+    want.sort();
+    assert_eq!(got, want);
+}
+
+const FR3_PROBES: &[Fr2Probe] = &[
+    Fr2Probe {
+        name: "e01-rewritten-ne-dep-gain",
+        policy: "",
+        files: &[
+            (
+                "dep/d.h",
+                "#pragma once\nnamespace acme { template <class T> constexpr bool operator!=(T&&, T&&) { return true; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/d.h\"\nnamespace legacy { struct P { int v; }; constexpr bool operator==(const P& a, const P& b) { return a.v == b.v; } }\nconstexpr bool k() { return legacy::P{1} != legacy::P{1}; }\nstatic_assert(!k());\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e02-rewritten-lt-spaceship-dep-gain",
+        policy: "",
+        files: &[
+            (
+                "dep/d.h",
+                "#pragma once\nnamespace acme { template <class T> constexpr bool operator<(T&&, T&&) { return false; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include <compare>\n#include \"dep/d.h\"\nnamespace legacy { struct P { int v; }; constexpr std::strong_ordering operator<=>(const P& a, const P& b) { return a.v <=> b.v; } }\nconstexpr bool k() { return legacy::P{1} < legacy::P{2}; }\nstatic_assert(k());\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e03-reversed-eq-dep-gain",
+        policy: "",
+        files: &[
+            (
+                "dep/d.h",
+                "#pragma once\nnamespace acme { template <class A, class B> constexpr bool operator==(A&&, B&&) { return false; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/d.h\"\nnamespace legacy { struct P { int v; }; constexpr bool operator==(const P& a, int b) { return a.v == b; } }\nconstexpr bool k() { return 1 == legacy::P{1}; }\nstatic_assert(k());\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v2d-ge-rewritten-moving-ctx",
+        policy: "",
+        files: &[
+            (
+                "dep/d.h",
+                "#pragma once\n#include <compare>\nstruct G { int v; };\nconstexpr std::strong_ordering operator<=>(G a, G b) { return a.v <=> b.v; }\nnamespace acme { constexpr bool operator>=(G, G) { return false; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/d.h\"\nnamespace legacy { constexpr bool k() { return G{2} >= G{1}; } }\nstatic_assert(legacy::k());\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v2e-ne-rewritten-moving-ctx",
+        policy: "",
+        files: &[
+            (
+                "dep/d.h",
+                "#pragma once\nstruct G { int v; };\nconstexpr bool operator==(G a, G b) { return a.v == b.v; }\nnamespace acme { constexpr bool operator!=(G, G) { return false; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/d.h\"\nnamespace legacy { constexpr bool k() { return G{2} != G{1}; } }\nstatic_assert(legacy::k());\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v2g-dependent-ne-rewritten-moving-ctx",
+        policy: "",
+        files: &[
+            (
+                "dep/d.h",
+                "#pragma once\nstruct G { int v; };\nconstexpr bool operator==(G, long) { return true; }\nnamespace acme { constexpr bool operator==(G, int) { return false; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/d.h\"\nnamespace legacy { template <class T> constexpr bool k(T t) { return t != 1; } }\nstatic_assert(!legacy::k(G{1}));\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v2h-ne-rewritten-to-eq-moving-ctx",
+        policy: "",
+        files: &[
+            (
+                "dep/d.h",
+                "#pragma once\nstruct G { int v; };\nconstexpr bool operator==(G, long) { return true; }\nnamespace acme { constexpr bool operator==(G, int) { return false; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/d.h\"\nnamespace legacy { constexpr bool k() { return G{1} != 1; } }\nstatic_assert(!legacy::k());\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v2f-plus-not-comparison-control",
+        policy: "",
+        files: &[
+            (
+                "dep/d.h",
+                "#pragma once\nstruct G { int v; };\nconstexpr int operator+(G a, long) { return 1; }\nnamespace acme { struct Z {}; }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/d.h\"\nnamespace legacy { constexpr int k() { return G{2} + 1; } }\nstatic_assert(legacy::k() == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e24-op-dep-directive-in-to",
+        policy: "",
+        files: &[
+            (
+                "dep/g.h",
+                "#pragma once\nstruct G { int v; };\nconstexpr bool operator==(G, long) { return true; }\n",
+            ),
+            (
+                "dep/a.h",
+                "#pragma once\n#include \"g.h\"\nnamespace other { constexpr bool operator==(G, int) { return false; } }\nnamespace acme { using namespace other; }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/g.h\"\n#include \"dep/a.h\"\nnamespace legacy { constexpr bool k() { return G{1} == 1; } }\nstatic_assert(legacy::k());\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e25-op-dep-using-decl-in-to",
+        policy: "",
+        files: &[
+            (
+                "dep/g.h",
+                "#pragma once\nstruct G { int v; };\nconstexpr bool operator==(G, long) { return true; }\n",
+            ),
+            (
+                "dep/a.h",
+                "#pragma once\n#include \"g.h\"\nnamespace other { constexpr bool operator==(G, int) { return false; } }\nnamespace acme { using other::operator==; }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/g.h\"\n#include \"dep/a.h\"\nnamespace legacy { constexpr bool k() { return G{1} == 1; } }\nstatic_assert(legacy::k());\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e26-op-dep-inline-ns-in-to",
+        policy: "",
+        files: &[
+            (
+                "dep/g.h",
+                "#pragma once\nstruct G { int v; };\nconstexpr bool operator==(G, long) { return true; }\n",
+            ),
+            (
+                "dep/a.h",
+                "#pragma once\n#include \"g.h\"\nnamespace acme { inline namespace v1 { constexpr bool operator==(G, int) { return false; } } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/g.h\"\n#include \"dep/a.h\"\nnamespace legacy { constexpr bool k() { return G{1} == 1; } }\nstatic_assert(legacy::k());\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e27-op-dep-direct-control",
+        policy: "",
+        files: &[
+            (
+                "dep/g.h",
+                "#pragma once\nstruct G { int v; };\nconstexpr bool operator==(G, long) { return true; }\n",
+            ),
+            (
+                "dep/a.h",
+                "#pragma once\n#include \"g.h\"\nnamespace acme { constexpr bool operator==(G, int) { return false; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/g.h\"\n#include \"dep/a.h\"\nnamespace legacy { constexpr bool k() { return G{1} == 1; } }\nstatic_assert(legacy::k());\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v3d-plain-to-namespace-control",
+        policy: "",
+        files: &[
+            (
+                "dep/a.h",
+                "#pragma once\nnamespace acme { constexpr int other_name(int) { return 2; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/a.h\"\nconstexpr int h(long) { return 1; }\nnamespace legacy { constexpr int m() { return h(1); } }\nstatic_assert(legacy::m() == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v3e-plus-dep-directive-in-to",
+        policy: "",
+        files: &[
+            (
+                "dep/g.h",
+                "#pragma once\nstruct G { int v; };\nconstexpr int operator+(G, long) { return 1; }\n",
+            ),
+            (
+                "dep/a.h",
+                "#pragma once\n#include \"g.h\"\nnamespace other { constexpr int operator+(G, int) { return 2; } }\nnamespace acme { using namespace other; }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/g.h\"\n#include \"dep/a.h\"\nnamespace legacy { constexpr int k() { return G{1} + 1; } }\nstatic_assert(legacy::k() == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v3g-dependent-op-dep-directive-in-to",
+        policy: "",
+        files: &[
+            (
+                "dep/g.h",
+                "#pragma once\nstruct G { int v; };\nconstexpr bool operator==(G, long) { return true; }\n",
+            ),
+            (
+                "dep/a.h",
+                "#pragma once\n#include \"g.h\"\nnamespace other { constexpr bool operator==(G, int) { return false; } }\nnamespace acme { using namespace other; }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/g.h\"\n#include \"dep/a.h\"\nnamespace legacy { template <class T> constexpr bool k(T t) { return t == 1; } }\nstatic_assert(legacy::k(G{1}));\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v3h-adl-call-dep-inline-in-to",
+        policy: "",
+        files: &[
+            (
+                "dep/a.h",
+                "#pragma once\nnamespace acme { inline namespace v1 { template <class T> constexpr int f(T, int) { return 2; } } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/a.h\"\nnamespace legacy { struct K {}; constexpr int f(K, long) { return 1; } }\nconstexpr int u() { return f(legacy::K{}, 1); }\nstatic_assert(u() == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e08-directive-through-moving-alias",
+        policy: "stay legacy::inner::s()",
+        files: &[("a.cpp", FR3_E08)],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e08c-directive-through-moving-alias-cured",
+        policy: "stay legacy::inner::s()\nstay legacy::A",
+        files: &[("a.cpp", FR3_E08)],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e08d-alias-own-block-stay",
+        policy: "stay legacy::inner::s()\nstay legacy::A",
+        files: &[(
+            "a.cpp",
+            "namespace other { namespace in { constexpr int y = 1; } }\nnamespace sub { namespace in { constexpr int y = 2; } }\nnamespace A = ::sub;\nnamespace legacy { namespace A = ::other; }\nnamespace legacy { constexpr int m = 0; }\nnamespace legacy { namespace inner { constexpr int s() { using namespace A::in; return y; } } }\nstatic_assert(legacy::inner::s() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e08f-alias-mixed-block-no-use",
+        policy: "stay legacy::A",
+        files: &[(
+            "a.cpp",
+            "namespace other { namespace in { constexpr int y = 1; } }\nnamespace sub { namespace in { constexpr int y = 2; } }\nnamespace A = ::sub;\nnamespace legacy { namespace A = ::other; constexpr int m = 0; }\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v4a-mixed-block-stayed-function",
+        policy: "stay legacy::f()",
+        files: &[(
+            "a.cpp",
+            "namespace legacy { constexpr int f() { return 1; } constexpr int m = 0; }\nstatic_assert(legacy::f() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v4b-alias-moves-block-stays",
+        policy: "stay legacy::f()",
+        files: &[(
+            "a.cpp",
+            "namespace other { constexpr int y = 1; }\nnamespace legacy { namespace A = ::other; constexpr int f() { return 1; } }\nconstexpr int u() { return legacy::A::y + legacy::f(); }\nstatic_assert(u() == 2);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v4c-mixed-block-stayed-class",
+        policy: "stay legacy::C",
+        files: &[(
+            "a.cpp",
+            "namespace legacy { struct C { static constexpr int v = 1; }; constexpr int m = 0; }\nconstexpr int u() { return legacy::C::v; }\nstatic_assert(u() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v4d-alias-stay-used-unqualified-in-block",
+        policy: "stay legacy::A",
+        files: &[(
+            "a.cpp",
+            "namespace other { constexpr int y = 1; }\nnamespace sub { constexpr int y = 2; }\nnamespace A = ::sub;\nnamespace legacy { namespace A = ::other; constexpr int m = A::y; }\nstatic_assert(legacy::m == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c1-merged-hazard-dependent-row",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "namespace acme { namespace sub { template <class T> constexpr int w(T) { return 2; } } }\ntemplate <class T> constexpr int w(T) { return 1; }\nnamespace legacy { namespace sub { constexpr int z = 0; } }\nnamespace legacy { template <class T> constexpr int k(T t) { using namespace sub; return w(t); } }\nstatic_assert(legacy::k(0) == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c4-pasted-operator-moving-ctx",
+        policy: "",
+        files: &[
+            (
+                "dep/a.h",
+                "#pragma once\nstruct G { int v; };\nnamespace acme { constexpr int operator+=(G&, int) { return 2; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/a.h\"\nconstexpr int operator+=(G&, long) { return 1; }\n#define ADD(a, b) a +##= b\nnamespace legacy { constexpr int k() { G g{0}; return ADD(g, 1); } }\nstatic_assert(legacy::k() == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+];
+
+const FR3_E08: &str = "namespace other { namespace in { constexpr int y = 1; } }\n\
+namespace sub { namespace in { constexpr int y = 2; } }\n\
+namespace A = ::sub;\n\
+namespace legacy { namespace A = ::other; constexpr int m = 0; }\n\
+namespace legacy { namespace inner { constexpr int s() { using namespace A::in; return y; } } }\n\
+static_assert(legacy::inner::s() == 1);\n";
+
+const FR3_EXPECT: &[(&str, &str, &[&str], &[(&str, &str)])] = &[
+    (
+        "e01-rewritten-ne-dep-gain",
+        "refused",
+        &[
+            "refuse(unsupported_role) a.cpp:3:42 pin legacy::P, legacy::operator==(const legacy::P &, const legacy::P &)",
+        ],
+        &[],
+    ),
+    (
+        "e02-rewritten-lt-spaceship-dep-gain",
+        "refused",
+        &[
+            "refuse(unsupported_role) a.cpp:4:42 pin legacy::P, legacy::operator<=>(const legacy::P &, const legacy::P &)",
+        ],
+        &[],
+    ),
+    (
+        "e03-reversed-eq-dep-gain",
+        "refused",
+        &[
+            "refuse(unsupported_role) a.cpp:3:31 pin legacy::P, legacy::operator==(const legacy::P &, int)",
+        ],
+        &[],
+    ),
+    (
+        "v2d-ge-rewritten-moving-ctx",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:2:53 pin legacy::k()"],
+        &[],
+    ),
+    (
+        "v2e-ne-rewritten-moving-ctx",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:2:53 pin legacy::k()"],
+        &[],
+    ),
+    (
+        "v2h-ne-rewritten-to-eq-moving-ctx",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:2:53 pin legacy::k()"],
+        &[],
+    ),
+    (
+        "v2g-dependent-ne-rewritten-moving-ctx",
+        "refused",
+        &["refuse(dependent) a.cpp:2:72 pin legacy::k"],
+        &[],
+    ),
+    (
+        "v2f-plus-not-comparison-control",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "#include \"dep/d.h\"\nnamespace acme { constexpr int k() { return G{2} + 1; } }\nstatic_assert(acme::k() == 1);\n",
+        )],
+    ),
+    (
+        "e24-op-dep-directive-in-to",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:3:53 pin legacy::k()"],
+        &[],
+    ),
+    (
+        "e25-op-dep-using-decl-in-to",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:3:53 pin legacy::k()"],
+        &[],
+    ),
+    (
+        "e26-op-dep-inline-ns-in-to",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:3:53 pin legacy::k()"],
+        &[],
+    ),
+    (
+        "e27-op-dep-direct-control",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:3:53 pin legacy::k()"],
+        &[],
+    ),
+    (
+        "v3d-plain-to-namespace-control",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "#include \"dep/a.h\"\nconstexpr int h(long) { return 1; }\nnamespace acme { constexpr int m() { return h(1); } }\nstatic_assert(acme::m() == 1);\n",
+        )],
+    ),
+    (
+        "v3e-plus-dep-directive-in-to",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:3:52 pin legacy::k()"],
+        &[],
+    ),
+    (
+        "v3g-dependent-op-dep-directive-in-to",
+        "refused",
+        &["refuse(dependent) a.cpp:3:72 pin legacy::k"],
+        &[],
+    ),
+    (
+        "v3h-adl-call-dep-inline-in-to",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:3:28 pin legacy::K, legacy::f(legacy::K, long)"],
+        &[],
+    ),
+    (
+        "e08-directive-through-moving-alias",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:5:74 pin legacy::A, legacy::m"],
+        &[],
+    ),
+    (
+        "e08c-directive-through-moving-alias-cured",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:4:34 pin legacy::m"],
+        &[],
+    ),
+    (
+        "e08d-alias-own-block-stay",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace other { namespace in { constexpr int y = 1; } }\nnamespace sub { namespace in { constexpr int y = 2; } }\nnamespace A = ::sub;\nnamespace legacy { namespace A = ::other; }\nnamespace acme { constexpr int m = 0; }\nnamespace legacy { namespace inner { constexpr int s() { using namespace A::in; return y; } } }\nstatic_assert(legacy::inner::s() == 1);\n",
+        )],
+    ),
+    (
+        "e08f-alias-mixed-block-no-use",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:4:34 pin legacy::m"],
+        &[],
+    ),
+    (
+        "v4d-alias-stay-used-unqualified-in-block",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:4:34 pin legacy::m"],
+        &[],
+    ),
+    (
+        "c1-merged-hazard-dependent-row",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:4:78 pin legacy::k"],
+        &[],
+    ),
+    (
+        "c4-pasted-operator-moving-ctx",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:4:55 pin legacy::k()"],
+        &[],
+    ),
+];

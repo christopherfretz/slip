@@ -2136,8 +2136,16 @@ fn wd4_readings_of_one_opening_share_its_close_brace_and_its_pins() {
 ///
 /// WP-195 FR2 (ruling 9) judges `Lookup::Adl` from Kiln's associated set, and
 /// every refusal it gives pins the movers that cure it: FR1's interim `pin none`
-/// entries are gone and the table is empty.
-const UNCURABLE: &[(&str, &str, &str)] = &[];
+/// entries are gone.
+///
+/// WP-195 FR3 (SF-C3): a name Kiln gives no bytes for has no identifier for the
+/// capture test; where the free reading keeps and the captured one does not, no
+/// stay decides it (Q4, WP-3696, answers it).
+const UNCURABLE: &[(&str, &str, &str)] = &[(
+    "friend-first-declaration-refused",
+    "refuse(pasted) box.h:5:24 pin none",
+    "SF-C3: the friend declarator's name has no bytes; capture is Q4's (WP-3696)",
+)];
 
 #[test]
 fn wd4_every_empty_pin_set_names_why_no_stay_cures_it() {
@@ -2300,16 +2308,29 @@ fn sf_d1_an_alias_holder_in_another_header_converges() {
     let a = "#pragma once\n#include \"x.h\"\nnamespace legacy {\nnamespace L = ::legacy;\nstruct P { int v = 1; };\n}\n";
     let c = "#include \"a.h\"\nnamespace legacy {\nint caller() { return L::rf(0); }\nint other() { return P{}.v; }\n}\n";
     let files = [("x.h", x.as_str()), ("a.h", a), ("c.cpp", c)];
-    // The run converges once both stay; their blocks are mixed and renamed whole
-    // ({MIXED}, N-D2), so the image is checked by compiling it.
+    // Once both stay, their blocks are mixed and renamed whole ({MIXED}, N-D2): the
+    // stay on the alias `L` would be dropped (`acme::L`), so WP-195 FR3 (WA-C4)
+    // refuses its target row pinning the block's mover `P`; the run converges
+    // once `P` stays too. `a.h`'s block then keeps `legacy::L`, but `c.cpp`'s
+    // block is still mixed and renamed whole, so the stayed `caller()` lands in
+    // `acme` where `L` is not found: the image compiles only once WP-194's wraps
+    // honour `caller()`'s stay (N-D2; before FR3 it compiled because both stays
+    // were dropped together).
     let lp = pin_loop("sf-d1-alias-other-header", &rule(), "", &files, None);
     assert_eq!(
         lp.refusals[0],
         BTreeSet::from(["refuse(unkeyed_unit) x.h:2:1 pin legacy::L, legacy::caller()".to_owned()])
     );
-    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "{MIXED}: {:?}", lp.refusals);
-    assert_eq!(lp.policy, "stay legacy::L\nstay legacy::caller()\n");
-    image_compiles("sf-d1-alias-other-header", &lp, None);
+    assert_eq!(
+        lp.refusals[1],
+        BTreeSet::from(["refuse(unsupported_role) a.h:4:15 pin legacy::P".to_owned()])
+    );
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 3), "{MIXED}: {:?}", lp.refusals);
+    assert_eq!(lp.policy, "stay legacy::L\nstay legacy::caller()\nstay legacy::P\n");
+    let image = &lp.last.as_ref().unwrap().actual_post;
+    let err = compile_with("sf-d1-alias-other-header", image, None, &[]).unwrap_err();
+    assert!(err.contains("use of undeclared identifier 'L'"), "{MIXED}: {err}");
+    assert!(String::from_utf8_lossy(&image["c.cpp"]).contains("namespace acme {"), "{MIXED}");
 }
 
 #[test]

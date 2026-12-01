@@ -1,7 +1,8 @@
 //! Map-phase claim writer connecting [`super::RequalifyEngine`] to
 //! [`crate::relocate::MigrateClaimBuilder`] (`WP-195.md` deliverable 7).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use slip_digest::query::Keys;
@@ -17,7 +18,7 @@ use crate::relocate::MigrateClaimBuilder;
 
 use super::{
     AliasSource, CaptureSource, Decision, DependentRefInput, DirectiveSource, RequalifyEngine,
-    ResolvedRefInput,
+    ResolvedRefInput, cause,
 };
 
 /// Deterministic `m4.r1a.*` counters emitted by [`plan_requalify`].
@@ -31,8 +32,47 @@ pub struct RequalifyCounters {
     /// Rows of the unit's written-reference table that reached no decision
     /// (WP-195 fix round 2, ruling 0): a row neither decided, nor a duplicate
     /// of a decided row, nor a namespace component of a decided row's
-    /// qualifier. Always 0; a non-zero value is a defect.
+    /// qualifier. Always 0; a non-zero value is a defect, and each such row
+    /// is refused (SF-C1, cause `internal/default-reached`).
     pub defaults_reached: u64,
+}
+
+/// The key two rows of the written-reference table are duplicates by
+/// (ruling 0; SF-C2): role, range, entity and every flag. A row that
+/// differs from a decided row in any of them is decided itself, or refused.
+type RowKey = (written::Role, u32, u32, Option<u32>, u8);
+
+fn row_key(e: &slip_kiln::kiln::ast::written_refs::WrittenRef) -> RowKey {
+    dedup_key(
+        e.role,
+        e.range.lo.to_raw(),
+        e.range.hi.to_raw(),
+        e.entity.map(slip_kiln::kiln::ast::ids::DeclId::index),
+        e.flags,
+    )
+}
+
+fn dedup_key(role: written::Role, lo: u32, hi: u32, entity: Option<u32>, flags: u8) -> RowKey {
+    (role, lo, hi, entity, flags)
+}
+
+/// Ruling 0's accounting (SF-C1): `refuse(i)` for every row `i` that is
+/// neither decided nor a component of a decided row (`state[i] == 0`) and
+/// whose key no decided row has; returns how many there were.
+fn refuse_unaccounted<K: Eq + Hash>(
+    state: &[u8],
+    keys: &[K],
+    decided: &HashSet<K>,
+    mut refuse: impl FnMut(usize) -> Result<(), String>,
+) -> Result<u64, String> {
+    let mut n = 0;
+    for (i, k) in keys.iter().enumerate() {
+        if state[i] == 0 && !decided.contains(k) {
+            n += 1;
+            refuse(i)?;
+        }
+    }
+    Ok(n)
 }
 
 /// Process-wide sum of [`RequalifyCounters::defaults_reached`] over every
@@ -91,18 +131,12 @@ pub fn plan_requalify<L: BasisPartLoader>(
     // Accounting (ruling 0): 0 = not reached, 1 = decided, 2 = covered as a
     // namespace component of a decided row.
     let mut state: Vec<u8> = vec![0; table.len()];
-    // `(role, lo, hi, entity)` of every decided row: Kiln repeats a row for
-    // one written name in a few forms (`all_written_refs` keeps the first).
-    let mut decided_keys: HashSet<(written::Role, u32, u32, Option<u32>)> = HashSet::new();
-    let key_of = |id: slip_kiln::kiln::ast::written_refs::WrittenRefId| {
-        let e = table.get(id);
-        (
-            e.role,
-            e.range.lo.to_raw(),
-            e.range.hi.to_raw(),
-            e.entity.map(slip_kiln::kiln::ast::ids::DeclId::index),
-        )
-    };
+    // The key of every decided row: Kiln repeats a row for one written
+    // name in a few forms (`all_written_refs` keeps the first); a repeat
+    // that differs in any flag is not excused by it (SF-C2).
+    let mut decided_keys: HashSet<RowKey> = HashSet::new();
+    let key_of = |id: slip_kiln::kiln::ast::written_refs::WrittenRefId| row_key(table.get(id));
+    let mut causes: BTreeMap<&'static str, u64> = BTreeMap::new();
 
     // 1. Resolved written references (every role; WP-176's `all_written_refs`).
     for r in written::all_written_refs(unit) {
@@ -131,7 +165,7 @@ pub fn plan_requalify<L: BasisPartLoader>(
                 }
             }
         }
-        emit_decision(decision, builder, files, &mut counters)?;
+        emit_decision(decision, builder, files, &mut counters, &mut causes)?;
     }
 
     // 2. Dependent written names (with definition-context found sets, Kiln
@@ -145,7 +179,8 @@ pub fn plan_requalify<L: BasisPartLoader>(
             continue;
         }
         let unresolved = !builtin && (is_unresolved || (e.flags & REF_DEPENDENT == 0));
-        if !seen_dep.insert((e.role, e.range.lo.to_raw(), e.range.hi.to_raw(), unresolved)) {
+        // SF-C2 (mutant C5): the dedup key holds every flag.
+        if !seen_dep.insert(row_key(e)) {
             continue;
         }
         let input = DependentRefInput {
@@ -169,15 +204,17 @@ pub fn plan_requalify<L: BasisPartLoader>(
                 state[q.index()] = 2;
             }
         }
-        emit_decision(decision, builder, files, &mut counters)?;
+        emit_decision(decision, builder, files, &mut counters, &mut causes)?;
     }
 
-    // 3. Ruling 0: every row is accounted for.
-    for (id, _) in table.iter() {
-        if state[id.index()] == 0 && !decided_keys.contains(&key_of(id)) {
-            counters.defaults_reached += 1;
-        }
-    }
+    // 3. Ruling 0: every row is accounted for; one that is not is refused
+    //    (SF-C1: a default never passes silently).
+    let ids: Vec<_> = table.iter().map(|(id, _)| id).collect();
+    let keys: Vec<RowKey> = ids.iter().map(|&id| key_of(id)).collect();
+    counters.defaults_reached = refuse_unaccounted(&state, &keys, &decided_keys, |i| {
+        let decision = engine.refuse_unreached(ids[i]);
+        emit_decision(decision, builder, files, &mut counters, &mut causes)
+    })?;
     DEFAULTS_REACHED.fetch_add(counters.defaults_reached, Ordering::Relaxed);
 
     builder.add_counter("m4.r1a.references_examined", counters.references_examined);
@@ -186,6 +223,9 @@ pub fn plan_requalify<L: BasisPartLoader>(
     builder.add_counter("m4.r1a.edits_written", counters.edits_written);
     builder.add_counter("m4.r1a.refusals_written", counters.refusals_written);
     builder.add_counter("m4.r1a.defaults_reached", counters.defaults_reached);
+    for c in cause::ALL {
+        builder.add_counter(&cause::counter_name(c), causes.get(c).copied().unwrap_or(0));
+    }
 
     Ok(counters)
 }
@@ -195,6 +235,7 @@ fn emit_decision(
     builder: &mut MigrateClaimBuilder,
     files: &dyn Fn(FileId) -> Option<FileRef>,
     counters: &mut RequalifyCounters,
+    causes: &mut BTreeMap<&'static str, u64>,
 ) -> Result<(), String> {
     match decision {
         Decision::Component => {}
@@ -255,7 +296,9 @@ fn emit_decision(
             subj_keys.dedup();
             pin_keys.sort();
             pin_keys.dedup();
-            builder.push_refuse(
+            // A named cause (WP-195 fix round 3) is the claim's note.
+            let notes = refuse.cause.map(|c| c.as_bytes().to_vec()).into_iter().collect();
+            builder.push_refuse_noted(
                 refuse.file,
                 refuse.lo,
                 refuse.hi,
@@ -264,10 +307,51 @@ fn emit_decision(
                 pin_keys,
                 refuse.tier,
                 refuse.macro_site,
+                notes,
                 files,
             )?;
+            if let Some(c) = refuse.cause {
+                *causes.entry(c).or_insert(0) += 1;
+            }
             counters.refusals_written += 1;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::refuse_unaccounted;
+
+    /// SF-C1: every unaccounted row is refused, and only those: a decided
+    /// row (1), a component (2) and a row whose key a decided row has are
+    /// accounted for.
+    #[test]
+    fn every_unaccounted_row_is_refused() {
+        let state = [1, 0, 2, 0, 0];
+        let keys = ["a", "b", "c", "a", "e"];
+        let decided: HashSet<&str> = ["a"].into_iter().collect();
+        let mut refused = Vec::new();
+        let n = refuse_unaccounted(&state, &keys, &decided, |i| {
+            refused.push(i);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(refused, [1, 4]);
+    }
+
+    /// SF-C2 (mutant C5): rows that differ only in a flag are not
+    /// duplicates; the second is decided (or refused), never excused.
+    #[test]
+    fn rows_differing_in_a_flag_are_not_duplicates() {
+        use slip_kiln::kiln::ast::written_refs::{REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED};
+        use slip_kiln::written::Role;
+        let key = |flags| super::dedup_key(Role::Expr, 3, 7, None, flags);
+        assert_ne!(key(REF_DEPENDENT), key(REF_DEPENDENT | REF_UNRESOLVED));
+        assert_ne!(key(REF_DEPENDENT), key(REF_DEPENDENT | REF_MEMBER));
+        assert_eq!(key(REF_DEPENDENT), key(REF_DEPENDENT));
+    }
 }

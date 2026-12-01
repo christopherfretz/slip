@@ -910,6 +910,8 @@ const SECTION_NAMES: [SectionName; 28] = [
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
 ];
 
+// One row per section: `pins` (WP-193) and `read_only_cuts` (WP-215) together pass 100 lines.
+#[allow(clippy::too_many_lines)]
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     let mut sections = vec![
         (

@@ -222,6 +222,64 @@ pub struct Refusal {
     pub pins: Vec<(Digest, String)>,
     pub tier: u64,
     pub macro_site: Option<MacroSite>,
+    /// The named cause (WP-195 fix round 3): where Slip cannot see, it
+    /// refuses loudly, naming what is missing ([`cause`]). Written as the
+    /// claim's note and counted in `m4.r1a.cause.*`; `None` for a refusal
+    /// whose reason says it all.
+    pub cause: Option<&'static str>,
+}
+
+/// Named causes of a refusal (WP-195 fix round 3). A `kiln/` cause names
+/// the Kiln query whose answer would let the engine decide; when Kiln
+/// lands it, a follow-up replaces the refusal with the query
+/// (`docs/requests/kiln-workarounds.md`).
+pub mod cause {
+    /// A found declaration was reached through a using-declaration that
+    /// Kiln recorded no using-shadow for (the written qualifier names a
+    /// namespace other than the declaration's, and no using-directive
+    /// explains it).
+    pub const KILN_MISSING_SHADOW: &str = "kiln/missing-shadow";
+    /// An operator with rewritten or reversed candidates (`==`, `!=`, `<`,
+    /// `>`, `<=`, `>=`, `<=>`) whose candidate set could gain a declaration:
+    /// Kiln does not give the operator names searched (Q2).
+    pub const KILN_OPERATOR_CANDIDATES: &str = "kiln/operator-candidates";
+    /// The names index was asked about a namespace whose lookup it cannot
+    /// answer (a using-directive in it, or an inline child): Kiln's
+    /// qualified lookup into a namespace answers it (Q1).
+    pub const KILN_NAMESPACE_LOOKUP: &str = "kiln/namespace-lookup";
+    /// The capture test has no identifier to ask about (a pasted name, a
+    /// qualifier component with no declaration name, a name with no file):
+    /// Kiln's unqualified lookup at the written position answers it (Q4,
+    /// WP-3696).
+    pub const KILN_UNQUALIFIED_LOOKUP: &str = "kiln/unqualified-lookup";
+    /// A using-directive's or namespace alias's target whose first
+    /// identifier is captured (`09` §6.2 R5, R11), not respellable from the
+    /// root to what it found.
+    pub const CAPTURED_TARGET: &str = "captured_target";
+    /// A `stay` on a namespace-scope alias or using-declaration whose block
+    /// moves (or a moving one whose block stays): the block planner renames
+    /// a mixed block whole and cannot honour it (WA-C4; WP-193 N-D2,
+    /// WP-194's wraps remove it).
+    pub const STAY_NOT_HONOURED: &str = "stay_not_honoured";
+    /// A row of the written-reference table that reached no decision
+    /// (ruling 0, SF-C1): never silently skipped.
+    pub const INTERNAL_DEFAULT_REACHED: &str = "internal/default-reached";
+    /// Every cause, for the `m4.r1a.cause.*` counters.
+    pub const ALL: [&str; 7] = [
+        KILN_MISSING_SHADOW,
+        KILN_OPERATOR_CANDIDATES,
+        KILN_NAMESPACE_LOOKUP,
+        KILN_UNQUALIFIED_LOOKUP,
+        CAPTURED_TARGET,
+        STAY_NOT_HONOURED,
+        INTERNAL_DEFAULT_REACHED,
+    ];
+    /// The counter that counts refusals of cause `c`: `m4.r1a.cause.` and
+    /// `c` with `/` as `.` and `-` as `_`.
+    #[must_use]
+    pub fn counter_name(c: &str) -> String {
+        format!("m4.r1a.cause.{}", c.replace('/', ".").replace('-', "_"))
+    }
 }
 
 /// Outcome of deciding one written reference or dependent name.
@@ -311,6 +369,15 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> RequalifyEngine<'a, 'u, 'k, 'b, L> {
     /// Returns `Err` on a basis load failure.
     pub fn decide_dependent(&mut self, input: &DependentRefInput<'_>) -> Result<Decision, String> {
         rules::eval_dependent(&mut self.ctx, self.capture, self.directives, self.aliases, input)
+    }
+
+    /// The refusal for row `id` of the unit's table when it reached no
+    /// decision (ruling 0, SF-C1): `pin none`, cause
+    /// [`cause::INTERNAL_DEFAULT_REACHED`]. The writer gives it to every
+    /// row it could not account for, so a default refuses the unit.
+    #[must_use]
+    pub fn refuse_unreached(&mut self, id: WrittenRefId) -> Decision {
+        rules::refuse_unreached(&mut self.ctx, id)
     }
 
     /// The namespace (or namespace-alias) components of entry `id`'s

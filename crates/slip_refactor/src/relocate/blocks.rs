@@ -245,7 +245,39 @@ impl MigrateClaimBuilder {
         macro_site: Option<MacroSite>,
         files: &dyn Fn(FileId) -> Option<FileRef>,
     ) -> Result<(), String> {
+        self.push_refuse_noted(
+            file,
+            lo,
+            hi,
+            reason,
+            subjects,
+            pin_set,
+            tiers,
+            macro_site,
+            Vec::new(),
+            files,
+        )
+    }
+
+    /// [`Self::push_refuse`] with notes shown beside the claim in reports
+    /// (a requalification refusal's named cause, WP-195 fix round 3).
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_refuse_noted(
+        &mut self,
+        file: FileId,
+        lo: u64,
+        hi: u64,
+        reason: Reason,
+        subjects: Vec<Digest>,
+        pin_set: Vec<Digest>,
+        tiers: u64,
+        macro_site: Option<MacroSite>,
+        mut notes: Vec<Vec<u8>>,
+        files: &dyn Fn(FileId) -> Option<FileRef>,
+    ) -> Result<(), String> {
         self.ensure_file(file, files)?;
+        notes.sort();
+        notes.dedup();
         self.claims.push(RawClaim {
             file,
             lo,
@@ -256,7 +288,7 @@ impl MigrateClaimBuilder {
             reason,
             tiers,
             macro_site,
-            notes: Vec::new(),
+            notes,
         });
         merge_pin_set(&mut self.pins, RawPinSite::Range(file, lo, hi), pin_set, [reason]);
         Ok(())

@@ -78,7 +78,14 @@ pub(crate) struct CtxInfo {
 }
 
 /// Names declared directly in each pre-image namespace path.
-type NsNameIndex = HashMap<Vec<Vec<u8>>, HashSet<Vec<u8>>>;
+/// Names declared directly in each pre-image namespace path, and the paths
+/// whose lookup the index cannot answer (WA-C3: a written using-directive
+/// in the namespace, or an inline child namespace).
+#[derive(Default)]
+struct NsNameIndex {
+    names: HashMap<Vec<Vec<u8>>, HashSet<Vec<u8>>>,
+    unanswerable: HashSet<Vec<Vec<u8>>>,
+}
 
 /// Extracted target metadata of a `UsingDirective`, `NamespaceAlias`, or
 /// `Using` declaration for WA3 / SF6 reliability checks.
@@ -130,7 +137,9 @@ pub(crate) struct UnitContext<'a, 'u, 'k, 'b, L: BasisPartLoader> {
     udir_refs_by_hi: Option<HashMap<u32, Vec<WrittenRefId>>>,
     /// The reverse: `UsingDirective` declarations by the raw loc their
     /// `ext.name` ends at (same Kiln gap; `docs/requests/kiln-workarounds.md`).
-    udir_decl_by_hi: Option<HashMap<u32, DeclId>>,
+    /// `None` for a name end two directives share (N-C3: ambiguous, the
+    /// row's directive is not known).
+    udir_decl_by_hi: Option<HashMap<u32, Option<DeclId>>>,
     /// Lazily-built map of template parameter -> owning template declaration.
     template_params: Option<HashMap<DeclId, DeclId>>,
     /// Lazily-built set of the canonical visible paths of every namespace
@@ -1018,19 +1027,19 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
     pub(crate) fn directive_of_row(&mut self, id: WrittenRefId) -> Option<DeclId> {
         let ast = self.unit.ast();
         let map = self.udir_decl_by_hi.get_or_insert_with(|| {
-            let mut m: HashMap<u32, DeclId> = HashMap::new();
+            let mut m: HashMap<u32, Option<DeclId>> = HashMap::new();
             for d in ast.decls.ids() {
                 if ast.decls.get(d).kind() == DeclKind::UsingDirective
                     && let Some(ext) = ast.decl_extents.get(d)
                     && ext.name.hi.is_valid()
                 {
-                    m.insert(ext.name.hi.to_raw(), d);
+                    insert_unique(&mut m, ext.name.hi.to_raw(), d);
                 }
             }
             m
         });
         let hi = ast.written_refs.get(id).range.hi;
-        map.get(&hi.to_raw()).copied()
+        map.get(&hi.to_raw()).copied().flatten()
     }
 
     /// Whether some namespace this unit declares has canonical visible path
@@ -1056,27 +1065,49 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
     }
 
     /// Names declared directly in the pre-image namespaces with canonical
-    /// visible path `path` (empty if none).
-    pub(crate) fn names_declared_in(&mut self, path: &[Vec<u8>]) -> HashSet<Vec<u8>> {
-        self.ns_names_index().get(path).cloned().unwrap_or_default()
+    /// visible path `path` (empty if none); `None` when the index cannot
+    /// answer for `path` (WA-C3: Kiln's qualified lookup into a namespace,
+    /// Q1, would).
+    pub(crate) fn names_declared_in(&mut self, path: &[Vec<u8>]) -> Option<HashSet<Vec<u8>>> {
+        let index = self.ns_names_index();
+        if index.unanswerable.contains(path) {
+            return None;
+        }
+        Some(index.names.get(path).cloned().unwrap_or_default())
     }
 
     /// Whether the pre-image namespace with canonical visible path `path`
-    /// declares `name` directly.
-    pub(crate) fn namespace_declares(&mut self, path: &[Vec<u8>], name: &[u8]) -> bool {
-        self.ns_names_index().get(path).is_some_and(|s| s.contains(name))
+    /// declares `name` directly; `None` when the index cannot answer for
+    /// `path` (WA-C3).
+    pub(crate) fn namespace_declares(&mut self, path: &[Vec<u8>], name: &[u8]) -> Option<bool> {
+        let index = self.ns_names_index();
+        if index.unanswerable.contains(path) {
+            return None;
+        }
+        Some(index.names.get(path).is_some_and(|s| s.contains(name)))
     }
 
     /// Whether the pre-image namespace with canonical visible path `path`
-    /// declares a name `pred` accepts.
+    /// declares a name `pred` accepts; `None` when the index cannot answer
+    /// for `path` (WA-C3).
     pub(crate) fn namespace_declares_any(
         &mut self,
         path: &[Vec<u8>],
         pred: impl Fn(&[u8]) -> bool,
-    ) -> bool {
-        self.ns_names_index().get(path).is_some_and(|s| s.iter().any(|k| pred(k)))
+    ) -> Option<bool> {
+        let index = self.ns_names_index();
+        if index.unanswerable.contains(path) {
+            return None;
+        }
+        Some(index.names.get(path).is_some_and(|s| s.iter().any(|k| pred(k))))
     }
 
+    /// The names index (a stand-in for Kiln's qualified lookup into a
+    /// namespace, Q1; ledger row 63). It may answer only for a namespace
+    /// whose lookup is its own declarations (WA-C3): a path holding a
+    /// written using-directive (qualified lookup follows it into the
+    /// nominated namespace) or an inline child namespace is unanswerable.
+    /// Both are read from Kiln's declarations; no byte is read.
     fn ns_names_index(&mut self) -> &NsNameIndex {
         if self.ns_member_names.is_none() {
             let ast = self.unit.ast();
@@ -1088,20 +1119,32 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
                     (ast.decls.get(c).kind() == DeclKind::Namespace).then_some((d, c))
                 })
                 .collect();
-            let mut map: HashMap<Vec<Vec<u8>>, HashSet<Vec<u8>>> = HashMap::new();
+            let mut index = NsNameIndex::default();
             for (d, c) in pairs {
                 let segs = self.namespace_segments(c);
+                let path = canonical_visible_names(&segs);
+                let ast = self.unit.ast();
+                let unanswerable = match ast.decls.get(d).kind() {
+                    DeclKind::UsingDirective => !is_synthetic_or_invalid(ast, d),
+                    DeclKind::Namespace => ast
+                        .decls
+                        .namespace(d)
+                        .or_else(|| ast.decls.namespace(ast.primary_context(d)))
+                        .is_some_and(NamespaceData::is_inline),
+                    _ => false,
+                };
+                if unanswerable {
+                    index.unanswerable.insert(path.clone());
+                }
                 let mut name = String::new();
-                self.unit.ast().write_decl_name(d, false, &mut name);
+                ast.write_decl_name(d, false, &mut name);
                 if !name.is_empty() {
-                    map.entry(canonical_visible_names(&segs))
-                        .or_default()
-                        .insert(name.into_bytes());
+                    index.names.entry(path).or_default().insert(name.into_bytes());
                 }
             }
-            self.ns_member_names = Some(map);
+            self.ns_member_names = Some(index);
         }
-        self.ns_member_names.get_or_insert_with(HashMap::new)
+        self.ns_member_names.get_or_insert_with(NsNameIndex::default)
     }
 
     /// Kiln's per-specialisation rows of dependent entry `id`, from a
@@ -1131,6 +1174,26 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         let mut s = String::new();
         ast.write_decl_name(ent, false, &mut s);
         (!s.is_empty()).then(|| s.into_bytes())
+    }
+}
+
+/// Inserts `v` at `k`, or marks `k` ambiguous (`None`) when another value
+/// is already there (N-C3: a position join that finds two declarations
+/// knows neither).
+pub(crate) fn insert_unique<K: std::hash::Hash + Eq, V: PartialEq>(
+    map: &mut HashMap<K, Option<V>>,
+    k: K,
+    v: V,
+) {
+    match map.entry(k) {
+        std::collections::hash_map::Entry::Occupied(mut o) => {
+            if o.get().as_ref() != Some(&v) {
+                o.insert(None);
+            }
+        }
+        std::collections::hash_map::Entry::Vacant(e) => {
+            e.insert(Some(v));
+        }
     }
 }
 
@@ -1182,4 +1245,28 @@ fn build_template_params(ast: &Ast) -> HashMap<DeclId, DeclId> {
         }
     }
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::insert_unique;
+
+    /// N-C3: two directives whose names end at one position make the join
+    /// ambiguous: neither is the row's directive (`None`, so the target is
+    /// trusted and refuses), whatever the order; one alone is found.
+    #[test]
+    fn a_shared_name_end_is_ambiguous() {
+        let mut m = HashMap::new();
+        insert_unique(&mut m, 7u32, 1u32);
+        insert_unique(&mut m, 8, 2);
+        insert_unique(&mut m, 7, 3);
+        assert_eq!(m[&7], None);
+        assert_eq!(m[&8], Some(2));
+        insert_unique(&mut m, 7, 1);
+        assert_eq!(m[&7], None);
+        insert_unique(&mut m, 8, 2);
+        assert_eq!(m[&8], Some(2));
+    }
 }
