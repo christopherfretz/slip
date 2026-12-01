@@ -149,6 +149,39 @@ key-derivation modes and extended output are not needed. The implementation
 may be replaced by a faster one at any time; the function may not change
 within a format version.
 
+### 3.1 Unit ids
+
+Every namespace-scope unit has a 32-byte **unit id** (`Digest`) that identifies
+it across the fold, policies (`migrate.md` §4.2, §7) and `slip declare` /
+`slip units` (P-b; not yet implemented):
+
+- **Program-wide unit:** its `KeyId` (`digest.md` §3).
+- **TU-local unit declared in `file`:** `local_unit_key(KeyId, file) =
+  H("slip.migrate.local_unit.v1", encode(KeyId, file))`, where `file` is the
+  canonical byte path of its declaring file.
+
+**`@<hex>` prefix references (`slip_model::unit_ref`).** A key reference has the
+form `@` followed by **16 to 64 lower-case hexadecimal digits**, matching the
+leading hex digits of a unit id. One resolver (`unit_ref::resolve(hex, ids)`)
+decides every `@<hex>` reference in policies (and in `slip declare`, P-b; not
+yet implemented):
+
+- **One** unit id starts with `hex`: binds that unit.
+- **Two or more** unit ids start with `hex`: fails closed as ambiguous, listing
+  every matching unit's full 64-digit unit id.
+- **Zero** unit ids start with `hex`: fails closed as unknown (`PolicyNamesNothing`,
+  and `NoUnit` in `slip declare`, P-b; not yet implemented). If `hex` prefixes
+  the raw `KeyId` of one or more TU-local units, the diagnostic lists their unit
+  ids and declaring files as a hint; `@<raw KeyId>` never binds a TU-local unit.
+
+**Printing.** Every listing (`FoldOutput::notes`, `slip migrate survey`, and
+`slip units`, P-b; not yet implemented) prints the first 16 lower-case hex
+digits of each unit id (`unit_ref::short_labels`); whenever two unit ids in the
+same listing share their first 16 digits, both are printed in full (64 digits).
+Any diagnostic asking the user to disambiguate (`PolicyAmbiguous`, and
+`Ambiguous` in `slip declare`, P-b; not yet implemented) prints full 64-digit
+unit ids.
+
 ## 4. JSON
 
 `slip_model::json` is a small JSON reader and writer used for compilation
@@ -497,7 +530,7 @@ The plan, kind `PLAN`, version 1. All sections are required.
 
 | Id | Section | Payload |
 |---|---|---|
-| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.3.0+fba458ceb`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
+| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.4.0+76435783a`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
 | 2 | configurations | `list<Configuration>` in the order given on the command line |
 | 3 | observers | `list<Observer>` in plan order (below) |
 | 4 | excluded | `list<Excluded>` sorted by (`configuration`, `entry`) |
@@ -611,7 +644,7 @@ the same bytes.
 | 44 | ownership_pending | no | `Pending` (`verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4): `causes: list<str>` (strictly ascending, not empty, each 1 to 4096 bytes), `file: bytes` (the first opener's subject path; empty if unknown), `line: uv`, `column: uv` (0 exactly when the other is 0): the skipped-group causes step 1's walk dropped in a translation unit none of whose keys a rule matches (`digest.md` §3.4); phase `verify`, status `ok` |
 | 45 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187; id 45 since WP-189 FR2); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
 | 46 | pins | no | `list<PinEntry>` (`migrate.md` §8): refusal pin sets keyed by `PinSite` (`Range` or `Insert`), strictly ascending (WP-193); phase `map`, status `ok`, present only with `edits` (32) when `failure` is absent and non-empty |
-| 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D`, a definition-ending `-U`, or a derived command-line macro (and were not already refused by rule (2)); informational (does not refuse); phase `verify`, status `ok` |
+| 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D`, a definition-ending `-U`, or a derived command-line macro (and were not refused by rule (2), never counted); informational (does not refuse; the count's contract, its named over- and under-counts, is `verify.md` §2.1 limit (iii)); the per-macro breakdown credits each macro of a site's union with the site's whole count, so the per-macro figures can sum to more than the total (U5); phase `verify`, status `ok` |
 | 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
 
 ```
@@ -1735,7 +1768,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
 - `kind` is the four-letter kind; `version` the container's version
   (`PLAN`, `RUNR`, `RUNT`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
-  1 to 5; `EDTS`: 3 or 4; `RSLT`: 2, 3, or 4).
+  1 to 6; `EDTS`: 3 or 4; `RSLT`: 2, 3, or 4).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).
 - The shard's optional sections appear in ascending id order after

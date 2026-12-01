@@ -4225,6 +4225,7 @@ pub(crate) mod cold_expr_data {
         ("union_field", Decision::In),
         ("cast_written-unresolved-construct", Decision::In),
         ("cast_written-cast", Decision::In),
+        ("dtor_written_type", Decision::Out),
         ("compound_literal_written", Decision::Out),
         ("offsetof_pattern-type", Decision::In),
         ("offsetof_pattern-components", Decision::In),
@@ -4828,6 +4829,7 @@ pub(crate) mod template_tables {
         ("specs", Decision::Out),
         ("member_specs", Decision::Out),
         ("explicit_inst_qualifiers", Decision::Unsupported),
+        ("explicit_inst_types", Decision::Unsupported),
         ("spec_written_args", Decision::Unsupported),
         ("explicit_member_insts", Decision::Out),
         ("end_of_tu_defs", Decision::Demand),
@@ -5928,6 +5930,7 @@ pub(crate) mod ast {
         ("inst", Decision::Out),
         ("decl_extents", Decision::Out),
         ("clause_extents", Decision::Out),
+        ("eval_rejected", Decision::Out),
         ("split_greaters", Decision::Out),
     ];
 }
@@ -6211,6 +6214,16 @@ pub(crate) mod span {
     ];
 }
 
+/// `kiln_ast::ast::EvalRejected`.
+pub(crate) mod eval_rejected {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("decls", Decision::Out),
+        ("exprs", Decision::Out),
+    ];
+}
+
 /// `kiln_ast::ast::InstantiationMeter`.
 pub(crate) mod instantiation_meter {
     use super::Decision;
@@ -6463,9 +6476,9 @@ pin!(kiln::ast::expr::ArrayTraitExtra, 0xe03b_651d_742e_8ada);
 pin!(kiln::ast::expr::SrcLocRole, 0xa177_b0c9_ef6c_de38);
 pin!(kiln::ast::expr::StringMaker, 0xf35e_ebfd_45c9_39ec);
 pin!(kiln::ast::expr::UseImmediate, 0x09a1_7e71_61c2_3487);
-pin!(kiln::ast::expr::ColdExprData, 0x58c3_b3d3_85f4_6587);
+pin!(kiln::ast::expr::ColdExprData, 0xd8f4_0a9f_bbf1_65d6);
 pin!(kiln::ast::expr::OverloadedMember, 0xa94f_e1b6_63fc_3207);
-pin!(kiln::ast::expr::ExprArena, 0x62a9_c6d6_7a9b_6ca2);
+pin!(kiln::ast::expr::ExprArena, 0xf6f3_3ff8_445c_6da4);
 pin!(kiln::ast::consts::ValueKind, 0x2233_5045_68a4_f599);
 pin!(kiln::ast::consts::FloatKind, 0x80a3_def2_2ff1_8578);
 pin!(kiln::ast::consts::NullKind, 0x4647_d412_c4c3_0e95);
@@ -6498,7 +6511,7 @@ pin!(kiln::ast::templates::PatternMemInits, 0x9109_4dbc_66d4_1ea1);
 pin!(kiln::ast::templates::PatternMemInit, 0x1b61_211b_67b0_801a);
 pin!(kiln::ast::templates::PatternMemInitId, 0xbd56_399c_f331_030a);
 pin!(kiln::ast::templates::PatternMemInitArgs, 0x11bb_4c01_2680_8138);
-pin!(kiln::ast::templates::TemplateTables, 0x73ed_e640_6ab3_3530);
+pin!(kiln::ast::templates::TemplateTables, 0xd3c3_60fe_dba8_12c2);
 pin!(kiln::ast::oper_lookup::OperLookups, 0x7b56_8e97_8da4_f6a5);
 pin!(kiln::ast::oper_lookup::OperCandidate, 0xcfff_4640_d5ab_9f00);
 pin!(kiln::ast::oper_lookup::OperSetId, 0xc73f_728a_3838_2b76);
@@ -6547,7 +6560,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0x4eb1_1960_069d_dca9);
+pin!(kiln::ast::ast::Ast, 0xc23a_9f2f_bb32_5a8a);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x9d55_6258_ac68_9006);
 pin!(kiln::ast::decl_extents::DeclExtent, 0xcb1f_faf8_1d30_8082);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);
@@ -6568,6 +6581,7 @@ pin!(kiln::ast::decl_extents::ModuleDeclKind, 0x7fad_1304_a005_79ab);
 pin!(kiln::ast::decl_extents::WrittenAttr, 0x3b99_540b_c48a_d9da);
 pin!(kiln::ast::decl_extents::DeclEnd, 0xd3f2_e57d_aab9_884e);
 pin!(kiln::source::Span, 0x3474_f055_95cd_f75d);
+pin!(kiln::ast::ast::EvalRejected, 0xf9b9_ed8c_e0ef_835b);
 pin!(kiln::ast::ast::InstantiationMeter, 0x79aa_0dfb_af94_4859);
 pin!(kiln::ast::lists::IdLists, 0x9e85_ad5f_6628_d67b);
 pin!(kiln::source::symbol::Interner, 0x413b_1751_5ad0_413e);

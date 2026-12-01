@@ -1,0 +1,12 @@
+# WP-218: side B writes the misreading Kiln had before the pin `76435783a`;
+# see `t.cpp` (clang 19 checked with `-DPROOF` on both sides).
+changed s
+derived-changed s::<operands>
+derived-added S<__attribute__((address_space(1))) int>
+derived-added S<__attribute__((address_space(1))) int>::<definition>
+derived-added S<__attribute__((address_space(1))) int>::S()
+derived-added S<__attribute__((address_space(1))) int>::S()::<exception_spec>
+derived-removed S<int>
+derived-removed S<int>::<definition>
+derived-removed S<int>::S()
+derived-removed S<int>::S()::<exception_spec>

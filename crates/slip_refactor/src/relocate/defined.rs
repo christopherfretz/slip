@@ -678,7 +678,8 @@ fn has_gnu_inline(ast: &Ast, d: DeclId) -> bool {
 /// found Kiln and [basic.def]/2 disagree on each on the fixtures): a deleted function
 /// and one defaulted on this declaration are definitions ([dcl.fct.def.delete],
 /// [dcl.fct.def.default]) that Kiln does not mark; a pure virtual function with no body
-/// is no definition ([class.abstract]/2) and needs none.
+/// is no definition ([class.abstract]/2) and needs none. That arm is a stand-in
+/// (ledger row 43), removed by Kiln's emission query (WP-3867).
 ///
 /// WP-217 fix round 2 (re-check b's WA-1): a body here is not a definition emitted
 /// here when an explicit instantiation declaration governs the function
@@ -807,13 +808,14 @@ fn hidden_friend_template_class(ast: &Ast, t: DeclId) -> Option<DeclId> {
 
 /// Slip's copy of Kiln's `Sema::is_var_definition` ([basic.def]/2; `pub(crate)` in
 /// Kiln, so out of Slip's reach), also treating `extern template` explicit
-/// instantiation declarations as non-defining declarations (WA3). A stand-in (ledger
-/// row 43): Kiln's `Ast::definition` records no variable's definition (it is set at a
+/// instantiation declarations as non-defining declarations (WA3). It mirrors
+/// `slip_digest/src/units.rs` `is_var_definition`. A stand-in (ledger rows 43 and
+/// 56): Kiln's `Ast::definition` records no variable's definition (it is set at a
 /// function's body and a class's or enumeration's `{`), so it cannot replace this;
 /// WP-217 found the two disagree on every variable of the fixtures. Kiln's predicate
 /// also has [depr.static.constexpr] (an out-of-class redeclaration of an in-class
 /// `constexpr` static data member is no definition), which this copy lacks.
-fn is_var_definition(ast: &Ast, d: DeclId) -> bool {
+pub(super) fn is_var_definition(ast: &Ast, d: DeclId) -> bool {
     if ast.governing_explicit_inst_kind(d) == Some(SpecKind::ExplicitInstantiationDeclaration) {
         return false;
     }

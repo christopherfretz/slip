@@ -290,6 +290,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                     read_only: ReadOnly::EVERY_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::All,
                     names: true,
                     rule_use: false,
@@ -319,6 +320,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 read_only,
                 existing: &existing_keys,
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: !spec.rules.is_empty(),
@@ -417,6 +419,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             read_only,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::All,
             names: true,
             rule_use: false,
@@ -2201,8 +2204,9 @@ struct NTask { struct promise_type {
 }; };
 ";
 
-/// The cause of a pattern's `co_await` / `co_yield` without a set
-/// (`spec/digest.md` §8.1; `docs/requests/kiln-workarounds.md` row 1).
+/// The cause a pattern's `co_await` / `co_yield` without a set had while
+/// ledger row 1's gate stood (removed by WP-218 fix round 1); no output
+/// may name it.
 const COAWAIT_NO_SET: slip_digest::Cause =
     slip_digest::Cause::Unsupported("kiln/coawait-no-oper-set");
 
@@ -2225,21 +2229,22 @@ fn wc1_order_pair(body: &str, arg: &str) -> PairResult {
 }
 
 /// PR #61 re-check c, WC1 (`docs/requests/kiln-workarounds.md` row 1).
-/// Kiln WP-3717 records no `operator co_await` set for a pattern's
-/// `co_await e` or `co_yield e` whose operand cannot overload, but the
-/// operator's argument is `promise.await_transform(e)` or
+/// At `fba458ceb` Kiln WP-3717 recorded no `operator co_await` set for a
+/// pattern's `co_await e` or `co_yield e` whose operand cannot overload,
+/// but the operator's argument is `promise.await_transform(e)` or
 /// `promise.yield_value(e)`, here an `Aw`. clang++-19 compiles each pre to
 /// a program selecting `::operator co_await(const Aw&)` and each post to one
 /// selecting `lib::operator co_await(Aw&&)` (`docs/requests/repros/coawait-poi.cpp`
-/// is the standalone Kiln repro). Without the set, the pattern's digest is
-/// the same on both sides and Kiln's instantiation looks the operator up
-/// again at the point of instantiation, so both sides were "equal". Slip
-/// makes such a pattern indeterminate (`kiln/coawait-no-oper-set`): each of
-/// the five shapes has an `Indeterminate` finding on the pattern, never no
-/// finding. The controls, whose operand is `T`, keep their set and stay
-/// `Changed`.
+/// is the standalone Kiln repro). Slip made such a pattern indeterminate
+/// (`kiln/coawait-no-oper-set`). From the Kiln pin `76435783a` (WP-218),
+/// Kiln WP-3805 records the definition-context set for non-overloadable
+/// operands, so each of the five shapes is `Changed` (its set differs by
+/// declaration order, as clang's selection does) and neither side names
+/// the cause; WP-218 fix round 1 removed the gate and row 1 (the twelve
+/// shapes of `equal/_/wp218-row1-coawait-shapes` are equal without it). The
+/// controls, whose operand is `T`, keep their set and stay `Changed`.
 #[test]
-fn wc1_coawait_and_coyield_without_a_set_are_indeterminate() {
+fn wc1_coawait_and_coyield_have_a_set_and_change() {
     let shapes: [(&str, &str, &str); 5] = [
         (
             "await-ptr-dependent-promise",
@@ -2272,16 +2277,19 @@ fn wc1_coawait_and_coyield_without_a_set_are_indeterminate() {
         let keys = keys_named(&res, "lib::aw(");
         assert!(!keys.is_empty(), "{tag}: no pattern key");
         assert!(
-            res.findings().iter().any(|f| f.kind == FindingKind::Indeterminate
-                && f.key.is_some_and(|k| keys.contains(&k))),
-            "{tag}: the pattern MUST be indeterminate (Kiln records no `operator co_await` set), \
-             never equal: {:?}",
+            changed_named(&res, "lib::aw("),
+            "{tag}: Kiln records the set (WP-3805): the pattern MUST be Changed: {:?}",
+            res.findings()
+        );
+        assert!(
+            !res.has_finding(FindingKind::Indeterminate),
+            "{tag}: a pattern with a set MUST NOT be refused: {:?}",
             res.findings()
         );
         for (side, out) in [("pre", &res.pre_out), ("post", &res.post_out)] {
             assert!(
-                out.causes.iter().any(|(k, c)| keys.contains(k) && *c == COAWAIT_NO_SET),
-                "{tag}: {side}'s pattern MUST name `kiln/coawait-no-oper-set`: {:?}",
+                !out.causes.iter().any(|(_, c)| *c == COAWAIT_NO_SET),
+                "{tag}: {side} names no `kiln/coawait-no-oper-set`: {:?}",
                 out.causes
             );
         }
@@ -3709,6 +3717,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             read_only: ReadOnly::NO_FILE,
                             existing: &[],
                             existing_local: &[],
+                            existing_openings: &[],
                             detail: Detail::All,
                             names: false,
                             rule_use: true,
@@ -3729,6 +3738,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             read_only: ReadOnly::NO_FILE,
                             existing: &[],
                             existing_local: &[],
+                            existing_openings: &[],
                             detail: Detail::All,
                             names: false,
                             rule_use: false,

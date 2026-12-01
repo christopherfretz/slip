@@ -1,0 +1,6 @@
+# pending
+# needs: kiln
+# WP-218 fix round 3 (re-check c WA-1): Kiln records the pattern's
+# dependent `new A(t)` with an undeduced, not a dependent, CTAD placeholder,
+# so every unit is refused (ledger row 81, `kiln/new-ctad-undeduced`). Drop
+# this file with the Kiln fix (batch item 31).

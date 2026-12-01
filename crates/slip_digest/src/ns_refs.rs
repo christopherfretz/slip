@@ -210,7 +210,8 @@ struct Table {
 }
 
 impl Table {
-    /// `ns` and its inline namespace set, transitively ([namespace.def]).
+    /// `ns` and its inline namespace set, transitively ([namespace.def];
+    /// ledger row 57).
     fn inline_set(&self, ns: DeclId) -> Vec<DeclId> {
         let mut out = vec![ns];
         let mut i = 0;
@@ -230,7 +231,8 @@ impl Table {
     /// Whether qualified lookup in `t` follows using-directives to
     /// namespace `c` ([namespace.qual]/2): `c` is in the inline set of `t`
     /// or of a namespace nominated, transitively, by the directives of
-    /// one visited. `None`: the bound was reached.
+    /// one visited. `None`: the bound was reached. The route is Slip's, not
+    /// the one Kiln's lookup took (ledger row 57).
     fn reaches(&self, t: DeclId, c: DeclId) -> Option<bool> {
         let mut seen: Vec<DeclId> = Vec::new();
         let mut stack = vec![t];
@@ -746,7 +748,13 @@ impl Walk<'_> {
         let mut dirs: HashMap<DeclId, Vec<(DeclId, bool, Option<Cause>)>> = HashMap::new();
         let mut seen: HashSet<DeclId> = HashSet::new();
         let ids: Vec<DeclId> = ast.decls.ids().collect();
-        // Pass 1: namespaces (`owned`, `listed`, from chains alone).
+        let mut openings_of: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
+        for &d in &ids {
+            if ast.decls.get(d).kind() == DeclKind::Namespace {
+                openings_of.entry(self.entity(d)).or_default().push(d);
+            }
+        }
+        // Pass 1: namespaces (`owned`, `listed`, `existing_openings`, from chains alone).
         for &d in &ids {
             if ast.decls.get(d).kind() != DeclKind::Namespace {
                 continue;
@@ -757,6 +765,14 @@ impl Walk<'_> {
             }
             let owned = self.owned(e);
             let (listed, listed_cause) = self.listed_res(e);
+            let (has_opening, opening_cause) = if listed {
+                (false, None)
+            } else {
+                let ops = openings_of.get(&e).map_or(&[][..], Vec::as_slice);
+                self.has_existing_opening_res(e, ops)
+            };
+            let stays = listed || has_opening;
+            let stays_cause = if stays { None } else { listed_cause.or(opening_cause) };
             let chain = self.chain(e);
             let mut inline = false;
             if chain.len() <= REDECL_LIMIT {
@@ -769,22 +785,24 @@ impl Walk<'_> {
             let parent = self.directive_scope(e).and_then(NsScope::ns);
             // WP-144 amendment 4: a listed namespace holds in the
             // dependency view even when empty, as a read-only opening does.
+            // WP-223: an owned opening listed in `Declared.existing_openings`
+            // sets `stays` and `member[0]` (presence-only) without setting `listed`.
             info_of.insert(
                 e,
                 NsInfo {
                     owned,
                     listed,
                     listed_cause,
-                    stays: listed,
-                    stays_cause: if listed { None } else { listed_cause },
+                    stays,
+                    stays_cause,
                     inline,
                     parent,
-                    member: [listed, false],
+                    member: [stays, false],
                     clean_member_mapped: false,
                     holds: [false; 2],
                     owned_opening: false,
                     clean_holds_mapped: false,
-                    holds0_cause: if listed { None } else { listed_cause },
+                    holds0_cause: stays_cause,
                     holds1_cause: None,
                     probe_cause: None,
                 },
@@ -855,7 +873,7 @@ impl Walk<'_> {
             // [namespace.udir]). Counted there, per declaration, in the
             // ownership of the declaration's file (or unmapped if the
             // namespace is listed whole, WP-144 limit 5).
-            if info(kind).c_linkage && self.in_c_linkage(e) {
+            if self.keyed_c_linkage(e) {
                 if let Some(n) = self.enclosing_namespace(d)
                     && info_of.contains_key(&n)
                 {

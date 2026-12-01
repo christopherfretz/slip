@@ -1,3 +1,10 @@
+# WP-218: from the pin `76435783a` Kiln binds the qualified friend to the
+# entity clang-19 binds (K-b fixed by Kiln WP-3799/WP-3806/WP-3825; ledger
+# row 7's guard retired): side B befriends the inline namespace's entity,
+# side A the direct one, so each befriended function changes and the friend
+# units are keyed by their real targets.
 changed N::S
-added N::S::<friend template <class> int N::peek(const type-parameter-0-0 &)>
+changed template <class> int N::I1::I2::peek(const type-parameter-0-0 &)
+changed template <class> int N::peek(const type-parameter-0-0 &)
+added N::S::<friend template <class> int N::I1::I2::peek(const type-parameter-0-0 &)>
 removed N::S::<friend template <class> int N::peek(const type-parameter-0-0 &)>

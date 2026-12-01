@@ -10,7 +10,8 @@ use std::path::Path;
 use slip_model::Digest;
 use slip_model::container::{HEADER_LEN, TRAILER_LEN, Writer};
 use slip_model::declared::{
-    Declared, DeclaredError, ExistingLocal, RULES_V2_TAG, RULES_V3_TAG, RULES_V4_TAG,
+    Declared, DeclaredError, ExistingLocal, ExistingOpening, RULES_V2_TAG, RULES_V3_TAG,
+    RULES_V4_TAG, RULES_V5_TAG,
 };
 use slip_model::formats::{JsonFormError, content_id, dump, undump};
 use slip_model::hash::tagged_digest;
@@ -793,12 +794,13 @@ fn rejects_wrong_kind() {
 }
 
 // model §5.3: a wrong version is UnsupportedVersion at byte 12. Version 4
-// is read since WP-144 (`declared_v4_*`) and version 5 since WP-154
-// (`declared_v5_*`); 6 is the first unknown one.
+// is read since WP-144 (`declared_v4_*`), version 5 since WP-154
+// (`declared_v5_*`), and version 6 since WP-223 (`declared_v6_*`); 7 is the
+// first unknown one.
 #[test]
 fn rejects_wrong_version() {
     let payload = raw_payload(&[], [&[], &[], &[]]);
-    for version in [0u32, 6] {
+    for version in [0u32, 7] {
         let mut bytes = file(*b"DECL", 1, &[(1, &payload)]);
         bytes[12..16].copy_from_slice(&version.to_le_bytes());
         let e = Declared::from_bytes(&bytes).unwrap_err();
@@ -1548,4 +1550,254 @@ fn declared_v5_rejects_each_token_check() {
     let mut json4 = Declared::none().with_tokens(vec![tok(b"/a", 0, 1, b"f", b"h")]).to_json();
     set(&mut json4, &["version"], Value::Int(4));
     assert!(Declared::from_json(&json4).is_err());
+}
+
+fn opening(k: u8, path: &str) -> ExistingOpening {
+    ExistingOpening { key: d(k), file: path.as_bytes().to_vec() }
+}
+
+fn opening_json(o: &ExistingOpening) -> Value {
+    Value::Object(vec![
+        ("key".into(), Value::Str(o.key.to_string())),
+        ("file".into(), Value::Str(String::from_utf8(o.file.clone()).unwrap())),
+    ])
+}
+
+#[allow(clippy::too_many_arguments, reason = "mirrors Declared v6 fields")]
+fn raw_payload_v6(
+    rules: &[Rule],
+    lists: [&[Digest]; 3],
+    kept: &[Digest],
+    files: Option<&Ownership>,
+    existing: &[Digest],
+    existing_local: &[ExistingLocal],
+    tokens: &[slip_model::declared::Token],
+    existing_openings: &[ExistingOpening],
+) -> (Vec<u8>, usize, Vec<usize>, Vec<usize>) {
+    let (mut bytes, _, _) =
+        raw_payload_v5(rules, lists, kept, files, existing, existing_local, tokens);
+    let mut e = Encoder::new();
+    let openings_at = bytes.len();
+    e.count(existing_openings.len());
+    let mut entry_at = Vec::with_capacity(existing_openings.len());
+    let mut file_at = Vec::with_capacity(existing_openings.len());
+    for entry in existing_openings {
+        entry_at.push(bytes.len() + e.as_bytes().len());
+        e.digest(&entry.key);
+        file_at.push(bytes.len() + e.as_bytes().len());
+        e.bytes(&entry.file);
+    }
+    bytes.extend_from_slice(e.as_bytes());
+    (bytes, openings_at, entry_at, file_at)
+}
+
+fn decl6(payload: &[u8]) -> Vec<u8> {
+    file(*b"DECL", 6, &[(1, payload)])
+}
+
+fn ns_rule_acme() -> Rule {
+    rule(Parent::Root, KeyKind::Namespace, id("acme"), None, (Parent::Root, id("legacy")))
+}
+
+// WP-223: DECL version 6 (`existing_openings`), v5 backward compatibility, and
+// `rules_id` v5 (`slip.rules.v5`).
+#[test]
+fn declared_v6_roundtrip_v5_compat_and_rules_id_v5() {
+    let base_v2 = Declared::new(vec![ns_rule_acme()], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(files()));
+    let openings = vec![opening(1, "/src/a.cpp"), opening(2, "/src/b.h")];
+
+    // 1. v6 with `existing_openings` and empty `existing`, `existing_local`, `tokens`.
+    let d_v6 = base_v2.clone().with_existing_openings(openings.clone()).unwrap();
+    d_v6.validate().unwrap();
+    let bytes = d_v6.to_bytes();
+    assert_eq!(&bytes[12..16], &6u32.to_le_bytes());
+    assert_eq!(Declared::from_bytes(&bytes).unwrap(), d_v6);
+    let json = d_v6.to_json();
+    assert_eq!(Declared::from_json(&json).unwrap(), d_v6);
+    assert_eq!(undump(&parse(&dump(&bytes).unwrap())).unwrap(), bytes);
+
+    // 2. v6 with `existing`, `existing_local`, `tokens`, and `existing_openings` all populated.
+    let tokens = vec![tok(b"/src/a.cpp", 0, 3, b"old", b"bar")];
+    let d_full = base_v2
+        .clone()
+        .with_existing(vec![d(7)], vec![local(8, "/src/c.cpp")])
+        .unwrap()
+        .with_tokens(tokens.clone())
+        .with_existing_openings(openings.clone())
+        .unwrap();
+    d_full.validate().unwrap();
+    let bytes_full = d_full.to_bytes();
+    assert_eq!(&bytes_full[12..16], &6u32.to_le_bytes());
+    assert_eq!(Declared::from_bytes(&bytes_full).unwrap(), d_full);
+    assert_eq!(undump(&parse(&dump(&bytes_full).unwrap())).unwrap(), bytes_full);
+
+    // 3. v5 file reads unchanged with empty `existing_openings`.
+    let d_v5 = base_v2.clone().with_tokens(tokens);
+    let bytes_v5 = d_v5.to_bytes();
+    assert_eq!(&bytes_v5[12..16], &5u32.to_le_bytes());
+    let read_v5 = Declared::from_bytes(&bytes_v5).unwrap();
+    assert_eq!(read_v5, d_v5);
+    assert!(read_v5.existing_openings().is_empty());
+    let read_v5_json = Declared::from_json(&d_v5.to_json()).unwrap();
+    assert_eq!(read_v5_json, d_v5);
+    assert!(read_v5_json.existing_openings().is_empty());
+
+    // 4. `rules_id` v5 (`slip.rules.v5`) covers `existing_openings` and differs from v4/v2.
+    let mut e = Encoder::new();
+    e.count(1);
+    ns_rule_acme().encode(&mut e);
+    let f = files();
+    for list in [&f.owned, &f.readonly, &f.rebuilt] {
+        e.count(list.len());
+        for p in list {
+            e.bytes(p);
+        }
+    }
+    e.count(0); // existing
+    e.count(0); // existing_local
+    e.count(openings.len());
+    for entry in &openings {
+        e.digest(&entry.key).bytes(&entry.file);
+    }
+    assert_eq!(d_v6.rules_id(), tagged_digest(RULES_V5_TAG, e.as_bytes()));
+    assert_ne!(RULES_V5_TAG, RULES_V4_TAG);
+    assert_ne!(d_v6.rules_id(), base_v2.rules_id());
+    // Changing `tokens` does not change `rules_id`, changing `existing_openings` does.
+    let d_v6_tok = d_v6.clone().with_tokens(vec![tok(b"/src/a.cpp", 0, 3, b"old", b"bar")]);
+    assert_eq!(d_v6_tok.rules_id(), d_v6.rules_id());
+    let d_v6_other = base_v2.with_existing_openings(vec![opening(1, "/src/z.cpp")]).unwrap();
+    assert_ne!(d_v6_other.rules_id(), d_v6.rules_id());
+}
+
+// WP-223 row 10: every `existing_openings` reader check at exact byte offset and JSON path.
+#[test]
+#[allow(clippy::too_many_lines, reason = "every row-10 existing_openings check in one table")]
+fn declared_v6_rejects_each_existing_openings_check() {
+    let rules = vec![ns_rule_acme()];
+    let f = files();
+    let valid_v6 = Declared::new(rules.clone(), vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(f.clone()))
+        .with_existing_openings(vec![opening(1, "/src/a.cpp")])
+        .unwrap();
+
+    // Unsorted / duplicate `existing_openings`.
+    for (bad, idx) in [
+        (vec![opening(2, "/src/a.cpp"), opening(1, "/src/a.cpp")], 1usize),
+        (vec![opening(1, "/src/b.cpp"), opening(1, "/src/a.cpp")], 1usize),
+        (vec![opening(1, "/src/a.cpp"), opening(1, "/src/a.cpp")], 1usize),
+    ] {
+        let (payload, _, entry_at, _) =
+            raw_payload_v6(&rules, [&[], &[], &[]], &[], Some(&f), &[], &[], &[], &bad);
+        let bytes = decl6(&payload);
+        let mut json = valid_v6.to_json();
+        set(
+            &mut json,
+            &["sections", "declared", "existing_openings"],
+            Value::Array(bad.iter().map(opening_json).collect()),
+        );
+        let path = format!("sections.declared.existing_openings[{idx}]");
+        rejected(&bytes, base(&payload) + entry_at[idx], &json, &path);
+        assert_eq!(
+            Declared::from_bytes(&bytes).unwrap_err().what,
+            "existing_openings is not strictly ascending"
+        );
+        assert_eq!(
+            Declared::from_json(&json).unwrap_err().message,
+            "existing_openings is not strictly ascending"
+        );
+        assert_eq!(
+            Declared::new(rules.clone(), vec![], vec![], vec![])
+                .unwrap()
+                .with_existing_openings(bad),
+            Err(DeclaredError::NotAscending { list: "existing_openings", index: idx })
+        );
+    }
+
+    // Non-canonical file path (including `/` which is not a file path).
+    for bad_path in ["relative.cpp", "/src/", "/src/../a.cpp", "/"] {
+        let bad = vec![opening(1, bad_path)];
+        let (payload, _, _, file_at) =
+            raw_payload_v6(&rules, [&[], &[], &[]], &[], Some(&f), &[], &[], &[], &bad);
+        let bytes = decl6(&payload);
+        let mut json = valid_v6.to_json();
+        set(
+            &mut json,
+            &["sections", "declared", "existing_openings"],
+            Value::Array(bad.iter().map(opening_json).collect()),
+        );
+        let path = "sections.declared.existing_openings[0].file";
+        rejected(&bytes, base(&payload) + file_at[0], &json, path);
+        assert_eq!(Declared::from_bytes(&bytes).unwrap_err().what, "not a canonical absolute path");
+        assert_eq!(
+            Declared::from_json(&json).unwrap_err().message,
+            "not a canonical absolute path"
+        );
+        let err = Declared::new(rules.clone(), vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(f.clone()))
+            .with_existing_openings(bad)
+            .unwrap()
+            .validate()
+            .unwrap_err();
+        assert!(err.contains(path) && err.contains("not a canonical absolute path"), "{err}");
+    }
+
+    // Version 6 with empty `existing_openings`.
+    let (payload, openings_at, _, _) =
+        raw_payload_v6(&rules, [&[], &[], &[]], &[], Some(&f), &[], &[], &[], &[]);
+    let bytes = decl6(&payload);
+    let mut json = valid_v6.to_json();
+    set(&mut json, &["sections", "declared", "existing_openings"], Value::Array(vec![]));
+    rejected(&bytes, base(&payload) + openings_at, &json, "sections.declared.existing_openings");
+    assert_eq!(
+        Declared::from_bytes(&bytes).unwrap_err().what,
+        "a version 6 container has no existing_openings entry"
+    );
+    assert_eq!(
+        Declared::from_json(&json).unwrap_err().message,
+        "a version 6 container has no existing_openings entry"
+    );
+
+    // `existing_openings` without a namespace rule.
+    let fn_rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Function,
+        name: Name::Identifier(b"g".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"f".to_vec()),
+    };
+    let bad_openings = vec![opening(1, "/src/a.cpp")];
+    let (payload, openings_at, _, _) = raw_payload_v6(
+        std::slice::from_ref(&fn_rule),
+        [&[], &[], &[]],
+        &[],
+        Some(&f),
+        &[],
+        &[],
+        &[],
+        &bad_openings,
+    );
+    let bytes = decl6(&payload);
+    let mut json = Declared::new(vec![fn_rule.clone()], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(f.clone()))
+        .with_existing_openings(bad_openings.clone())
+        .unwrap()
+        .to_json();
+    rejected(&bytes, base(&payload) + openings_at, &json, "sections.declared.existing_openings");
+    assert_eq!(
+        Declared::from_bytes(&bytes).unwrap_err().what,
+        "existing_openings without a namespace rule"
+    );
+    assert_eq!(
+        Declared::from_json(&json).unwrap_err().message,
+        "existing_openings without a namespace rule"
+    );
+    // Version 5 JSON with an `existing_openings` member is rejected.
+    set(&mut json, &["version"], Value::Int(5));
+    assert!(Declared::from_json(&json).is_err());
 }

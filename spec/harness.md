@@ -449,12 +449,12 @@ and lines starting with `#` are skipped:
 |---|---|---|
 | `spec` | the section covered, as `edits §9.3`; may repeat | required |
 | `run` | the transform command and its own options: `rename --from a::f --to g` | required, once |
-| `state` | the expected `State` of the result (`spec/edits.md` §8.5), or `usage` or `input` for a run that must end with status 2 or 3 | required |
-| `exit` | the expected exit status | 0 for `verified`, 2 for `usage`, 3 for `input`, 4 for `incomplete`, else 1 |
+| `state` | the expected `State` of the result (`spec/edits.md` §8.5), or `usage`, `input`, or `survey` (for `migrate survey`, exit 0, no `--write`) | required |
+| `exit` | the expected exit status | 0 for `verified` and `survey`, 2 for `usage`, 3 for `input`, 4 for `incomplete`, else 1 |
 | `std` | the language standard | `c++20` |
 | `args` | arguments added to every default command | none |
 | `tu` | the main files, relative to the tree | every `*.cpp` not under `dep/`, in byte order of paths |
-| `owned`, `readonly` | paths relative to the tree; may repeat | `owned: .`, and `readonly: dep` if `pre/dep` exists |
+| `owned`, `readonly`, `rebuilt` | paths relative to the tree; may repeat | `owned: .`, and `readonly: dep` if `pre/dep` exists |
 | `allow` | `residue`, `unparsed`, `partial` or `errors`: the run is given `--allow-<value>`; may repeat | none |
 | `oracle` | `no-<oracle> <reason>` turns one oracle of §6.4 off for this test (`no-clang` is forbidden in area `migrate`) | all on |
 | `require` | `case-insensitive`: a host or volume capability the test needs (may repeat; no duplicates); if unavailable, the test is `SKIP` (or `ERROR` under `SLIP_REQUIRE_ALL=1`) | none |
@@ -1179,6 +1179,7 @@ cargo xtask corpus fetch <name>
 cargo xtask corpus configure <name>
 cargo xtask corpus status <name>
 cargo xtask corpus path <name> [--db]
+cargo xtask corpus survey <name> [--rung <n>] [--from <ns>] [--to <ns>] [--owned <path>]… [--format text|json] [-j <n>] [--slip <path>]
 ```
 
 ### 8.1 `bench/corpora.toml`
@@ -1407,10 +1408,13 @@ counts):
   (`docs/requests/KD2-oven-minmax-paren.md`). Kiln's `main` fixed both
   (`83566cc47`, WP-044). With Kiln at `913a490bb` (WP-101) none is
   `failed`: 4059 `ok` and the 2 `diagnosed` above.
-- Slip's Kiln pin is `fd3b10ed0` since WP-191 (PCH format 193, module
-  image format 106; `040bc36bf` from WP-173, `60fb5ab9d` from WP-163,
-  `4a83f6e3c` from WP-066). Since WP-173 fix round 1, `tool_kiln` embeds the
-  9-hex submodule pin (`1.3.0+fd3b10ed0`), so plans produced at different
+- Slip's Kiln pin is `49015a109` (Kiln `release/1.4` RC#3; the `v1.4.0`
+  tag differs from it in docs only) since WP-218 merge round 2 (PCH
+  format 213, module image format 116; `76435783a` from WP-218, PCH 212;
+  `fba458ceb` from PR #61,
+  PCH 205 and image 113; `fd3b10ed0` from WP-191; `040bc36bf` from WP-173,
+  `60fb5ab9d` from WP-163, `4a83f6e3c` from WP-066). Since WP-173 fix round
+  1, `tool_kiln` embeds the 9-hex submodule pin (`1.4.0+49015a109`), so plans produced at different
   Kiln pins have distinct plan ids and Slip refuses plans and map runs from
   another pin (naming both Kiln identities).
   The numbers of this section are as of `913a490bb`: no corpus run has

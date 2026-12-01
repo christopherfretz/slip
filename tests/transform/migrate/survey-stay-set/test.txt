@@ -1,0 +1,7 @@
+spec: migrate §10
+spec: namespace-migration §11.1
+run: migrate survey --from legacy --to acme
+state: survey
+owned: src
+readonly: dep
+policy: policy.txt

@@ -44,6 +44,10 @@ pub mod cmdline {
             a.push("--readonly".into());
             a.push(ctx.tree_path(p).into());
         }
+        for p in &ctx.test.rebuilt {
+            a.push("--rebuilt".into());
+            a.push(ctx.tree_path(p).into());
+        }
         if let Some(policy) = &ctx.test.policy {
             let p = ctx.test.dir.join(policy);
             let p = std::path::absolute(&p).unwrap_or(p);
@@ -54,11 +58,15 @@ pub mod cmdline {
         a.push(store.into());
         a.push("--relative-to".into());
         a.push(ctx.tree.clone().into());
-        a.push("--write".into());
+        if !ctx.test.is_migrate_survey() {
+            a.push("--write".into());
+        }
         a.push("-j".into());
         a.push(jobs.to_string().into());
-        for allow in &ctx.test.allow {
-            a.push(format!("--allow-{}", allow.name()).into());
+        if !ctx.test.is_migrate_survey() {
+            for allow in &ctx.test.allow {
+                a.push(format!("--allow-{}", allow.name()).into());
+            }
         }
         a
     }
@@ -1006,8 +1014,10 @@ fn judge(
     let got = ctx.read_tree().map_err(Outcome::Error)?;
 
     // The output's structure, before anything is compared or blessed.
-    check_output(&ran.stdout, test.state.is_state())
-        .map_err(|e| Outcome::Fail(format!("output: {e}")))?;
+    if !test.is_migrate_survey() {
+        check_output(&ran.stdout, test.state.is_state())
+            .map_err(|e| Outcome::Fail(format!("output: {e}")))?;
+    }
     // The run's records.
     // (A run with no result line is the state's difference already.)
     let record = if test.state.is_state() && ran.lines.result.is_some() {

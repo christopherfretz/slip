@@ -1,0 +1,6 @@
+spec: migrate §4.2
+spec: migrate §10
+run: migrate survey --from legacy --to acme
+state: survey
+owned: src
+policy: policy.txt
