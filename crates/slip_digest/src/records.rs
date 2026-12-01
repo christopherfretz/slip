@@ -7,8 +7,10 @@
 //! read after the walk has produced its `Output` (`walk::run_with`), and
 //! the one function called after it that computes anything is
 //! `Walk::compute_key`, whose discriminator streams are its own and are
-//! hashed into no unit. A `Key` computed again is checked against the
-//! unit's `KeyId`: a record is never guessed.
+//! hashed into no unit, and `Keys::designator`'s (`224r` §5), which reads
+//! Kiln's records of the entity and its namespaces and hashes nothing. A
+//! `Key` computed again is checked against the unit's `KeyId`: a record is
+//! never guessed.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -16,6 +18,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_model::Digest;
 use slip_model::declared::{ExistingLocal, ExistingOpening};
+use slip_model::designator::Designator;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind, Name, Parent, RuleTable};
 
@@ -45,6 +48,20 @@ pub struct Record {
     /// Empty when not local, or when a declaration is in no file (or has an
     /// empty subject path).
     pub files: Vec<Vec<u8>>,
+    /// Whether the unit is **TU-local** for its unit id (`spec/model.md`
+    /// §3.1, design 224r §2): a local unit, not a part unit, whose entity
+    /// [`crate::query::is_tu_local`] (internal linkage or in an unnamed
+    /// namespace, the fold's criterion). Its unit id in each file `f` of
+    /// `files` is `local_unit_key(id, f)`; every other unit's is `id`. A
+    /// local unit that is not TU-local (a using-declaration, a namespace
+    /// alias, a part unit) is named by its `KeyId`, as the fold names it.
+    pub tu_local: bool,
+    /// The unit's entity's designator (`224r` §1.1, §5), from
+    /// `Keys::designator`, the function the fold's `OwnershipEntry` takes
+    /// it from: what a policy name target and `slip units --name` bind by.
+    /// `None` for a unit with none (§1.2: a class member, a closure, a
+    /// content-keyed unit, a namespace, …).
+    pub designator: Option<Designator>,
 }
 
 /// One record per unit that `digest(input, …)` has under `rules`, sorted by
@@ -468,8 +485,34 @@ fn fresh_with_override<'a>(
     w
 }
 
+/// A written unit's designator and whether it is TU-local (`Record::designator`,
+/// `Record::tu_local`). A part unit (a resolved, `default_argument` or operand
+/// unit, `demand::part_key`) is no entity of its entity's name, and a derived
+/// unit (`spec/digest.md` §2.2: an implicit instantiation, an implicit special
+/// member, a builtin; no declaration written in source) is no declaration of it:
+/// neither has a designator (`224r` §1.2), as the fold has no ownership entry for
+/// either, so that `slip units --name` lists exactly what the fold binds (§5); and
+/// a part unit is never TU-local, as its unit id is its key's.
+fn designation(
+    w: &mut Walk<'_>,
+    ns_segs: &mut crate::query::NsSegs,
+    u: &Written,
+    local: bool,
+) -> (Option<Designator>, bool) {
+    let part = u.default_argument().is_some() || u.resolved().is_some() || u.operands.is_some();
+    let designator = match u.entity {
+        Some(e) if !part && u.class != GroupClass::Derived => {
+            crate::query::Keys::designator_in(w, ns_segs, e)
+        }
+        _ => None,
+    };
+    let tu_local = local && !part && u.entity.is_some_and(|e| crate::query::is_tu_local(w.ast, e));
+    (designator, tu_local)
+}
+
 fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec<Record>, String> {
     let mut out = Vec::with_capacity(written.len());
+    let mut ns_segs = crate::query::NsSegs::new();
     for u in written {
         let name = name_of(w, u, output)?;
         let key = match u.entity {
@@ -528,6 +571,7 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
             }
             _ => (false, Vec::new()),
         };
+        let (designator, tu_local) = designation(w, &mut ns_segs, u, local);
         out.push(Record {
             id: u.key,
             key,
@@ -537,19 +581,35 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
             indeterminate: u.cause().is_some(),
             local,
             files,
+            tu_local,
+            designator,
         });
     }
     out.sort_by(|a, b| {
-        (a.id, &a.name, a.class, a.kind, a.indeterminate, a.local, &a.files, &a.key).cmp(&(
-            b.id,
-            &b.name,
-            b.class,
-            b.kind,
-            b.indeterminate,
-            b.local,
-            &b.files,
-            &b.key,
-        ))
+        (
+            a.id,
+            &a.name,
+            a.class,
+            a.kind,
+            a.indeterminate,
+            a.local,
+            &a.files,
+            a.tu_local,
+            &a.key,
+            &a.designator,
+        )
+            .cmp(&(
+                b.id,
+                &b.name,
+                b.class,
+                b.kind,
+                b.indeterminate,
+                b.local,
+                &b.files,
+                b.tu_local,
+                &b.key,
+                &b.designator,
+            ))
     });
     out.dedup();
     Ok(out)

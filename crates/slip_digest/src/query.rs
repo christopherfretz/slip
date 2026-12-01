@@ -110,8 +110,12 @@ pub struct Keys<'a> {
     written: Option<HashMap<DeclId, Vec<WalkUnit>>>,
     /// Memoised [`ScopeSeg`] per canonical namespace entity `DeclId` for
     /// [`Keys::designator`] (avoids O(openings^2) redecl walks).
-    ns_seg: HashMap<DeclId, Option<ScopeSeg>>,
+    ns_seg: NsSegs,
 }
+
+/// The memo of [`Keys::designator`]: the [`ScopeSeg`] of each canonical
+/// namespace entity (`None`: a namespace with no designator segment).
+pub(crate) type NsSegs = HashMap<DeclId, Option<ScopeSeg>>;
 
 impl std::fmt::Debug for Keys<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -408,13 +412,13 @@ impl<'a> Keys<'a> {
 
     /// Follows explicit/partial specialisations and deduction guides to their
     /// primary template entity for [`Keys::designator`].
-    fn designator_target(&self, e: DeclId) -> DeclId {
-        let ast = self.w.ast;
-        let mut cur = self.w.entity(e);
+    fn designator_target(w: &Walk<'_>, e: DeclId) -> DeclId {
+        let ast = w.ast;
+        let mut cur = w.entity(e);
         for _ in 0..64 {
-            let r = self.w.representative(cur);
+            let r = w.representative(cur);
             if let Some((_, pi)) = ast.partial_spec_info(r) {
-                let next = self.w.entity(pi.template);
+                let next = w.entity(pi.template);
                 if next == cur {
                     break;
                 }
@@ -422,7 +426,7 @@ impl<'a> Keys<'a> {
                 continue;
             }
             if let Some((_, si)) = ast.spec_info(r) {
-                let next = self.w.entity(si.template);
+                let next = w.entity(si.template);
                 if next == cur {
                     break;
                 }
@@ -440,7 +444,7 @@ impl<'a> Keys<'a> {
             if let Some(g) = guide
                 && let DeclNameView::DeductionGuide(t) = ast.names.view(ast.decls.get(g).name())
             {
-                let next = self.w.entity(t);
+                let next = w.entity(t);
                 if next == cur {
                     break;
                 }
@@ -454,8 +458,12 @@ impl<'a> Keys<'a> {
 
     /// Builds the semantic enclosing namespace chain (outermost first) for
     /// [`Keys::designator`], memoising each canonical namespace's [`ScopeSeg`].
-    fn designator_scope_chain(&mut self, innermost_ns: Option<DeclId>) -> Option<Vec<ScopeSeg>> {
-        let ast = self.w.ast;
+    fn designator_scope_chain(
+        w: &mut Walk<'_>,
+        ns_seg: &mut NsSegs,
+        innermost_ns: Option<DeclId>,
+    ) -> Option<Vec<ScopeSeg>> {
+        let ast = w.ast;
         let mut scope: Vec<ScopeSeg> = Vec::new();
         let mut ns_cur = innermost_ns;
         for _ in 0..4096 {
@@ -465,11 +473,10 @@ impl<'a> Keys<'a> {
                 DeclKind::TranslationUnit => break,
                 DeclKind::Namespace => {
                     let nx = ast.primary_context(x);
-                    let seg = self
-                        .ns_seg
+                    let seg = ns_seg
                         .entry(nx)
                         .or_insert_with(|| {
-                            let ns_redecls = self.w.redecls(nx);
+                            let ns_redecls = w.redecls(nx);
                             // Pending Kiln request: `Ast::is_inline_namespace(entity)` beside
                             // `Ast::is_anonymous_namespace` (not public on `Ast` at pin `fba458ceb`;
                             // only `AstBuilder::is_inline_namespace` is private). Replace this
@@ -520,10 +527,22 @@ impl<'a> Keys<'a> {
     /// content-keyed units, using-declarations, shadows, decompositions,
     /// bindings, and namespaces themselves).
     pub fn designator(&mut self, e: DeclId) -> Option<Designator> {
-        let ast = self.w.ast;
-        let cur = self.designator_target(e);
+        Keys::designator_in(&mut self.w, &mut self.ns_seg, e)
+    }
 
-        let r = self.w.representative(cur);
+    /// [`Keys::designator`] on a walk of the caller's (`224r` §5: the one
+    /// function behind `OwnershipEntry::designator` and
+    /// `slip_digest::records::Record::designator`), with the caller's memo
+    /// of namespace segments.
+    pub(crate) fn designator_in(
+        w: &mut Walk<'_>,
+        ns_seg: &mut NsSegs,
+        e: DeclId,
+    ) -> Option<Designator> {
+        let ast = w.ast;
+        let cur = Keys::designator_target(w, e);
+
+        let r = w.representative(cur);
         let node = ast.decls.get(r);
         let Role::Entity(kind) = info(node.kind()).role else {
             return None;
@@ -546,13 +565,13 @@ impl<'a> Keys<'a> {
             return None;
         }
         if ast.decls.record(r).is_some_and(|rec| rec.lambda.is_some())
-            || crate::local::is_local_type(&self.w, cur)
+            || crate::local::is_local_type(w, cur)
         {
             return None;
         }
 
-        let block_first = self.w.is_local_extern(r);
-        let redecls = self.w.redecls(cur);
+        let block_first = w.is_local_extern(r);
+        let redecls = w.redecls(cur);
         let is_undeclared_friend = |x: DeclId| -> bool {
             let f = ast.decls.get(x).misc().friend();
             if f != FriendKind::None {
@@ -563,7 +582,7 @@ impl<'a> Keys<'a> {
                 .is_some_and(|p| ast.decls.get(p).misc().friend() == FriendKind::Undeclared)
         };
         let friend_first = !block_first
-            && (self.w.friend_class(cur).is_some()
+            && (w.friend_class(cur).is_some()
                 || (!redecls.is_empty() && redecls.iter().all(|&x| is_undeclared_friend(x))));
 
         // Semantic enclosing namespace (`None` = global namespace; early `return None`
@@ -573,10 +592,10 @@ impl<'a> Keys<'a> {
             DesignatorNs::In(ns) => Some(ns),
         };
 
-        let scope = self.designator_scope_chain(innermost_ns)?;
+        let scope = Keys::designator_scope_chain(w, ns_seg, innermost_ns)?;
 
         // Name and Kiln's simple-name spelling (no string operations on any printed name).
-        let (name_decl, name) = match self.w.plain_name(r).ok()? {
+        let (name_decl, name) = match w.plain_name(r).ok()? {
             Some((n @ (Name::Identifier(_) | Name::Operator(_) | Name::LiteralOperator(_)), _)) => {
                 (r, n)
             }
@@ -585,8 +604,8 @@ impl<'a> Keys<'a> {
                 if !matches!(kind, KeyKind::Class | KeyKind::Enumeration) {
                     return None;
                 }
-                let by = self.w.unnamed_tag_typedef_or_declarator(cur)?;
-                match self.w.plain_name(by).ok()? {
+                let by = w.unnamed_tag_typedef_or_declarator(cur)?;
+                match w.plain_name(by).ok()? {
                     Some((n @ Name::Identifier(_), _)) => (by, n),
                     _ => return None,
                 }
@@ -744,6 +763,19 @@ pub struct WalkUnit {
     /// its key (`KeyRes::Key { cause }`), read from the walk's own memo
     /// once it has written every unit.
     pub key_cause: Option<Cause>,
+}
+
+/// Whether `e` is a TU-local unit's entity for its **unit id**
+/// (`spec/model.md` §3.1): internal linkage, or inside an unnamed
+/// namespace (Kiln's `Ast::linkage`, `Ast::in_anonymous_namespace`). Such a
+/// unit's id is `local_unit_key(KeyId, file)`; any other unit's is its
+/// `KeyId`. The one criterion: the fold's unit keys (`slip_refactor`'s
+/// `relocate::is_internal_linkage`) and `slip declare` / `slip units`
+/// (`records::Record::tu_local`) both ask it.
+#[must_use]
+pub fn is_tu_local(ast: &slip_kiln::kiln::ast::Ast, e: DeclId) -> bool {
+    ast.in_anonymous_namespace(e)
+        || ast.linkage(e) == slip_kiln::kiln::ast::linkage::Linkage::Internal
 }
 
 /// Every unit of the walk of `input` under `rules` but the order unit,

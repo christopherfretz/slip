@@ -29,7 +29,6 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeNames;
@@ -1043,8 +1042,10 @@ fn canonical_unit_entity(ast: &Ast, keys: &Keys<'_>, cur: DeclId) -> DeclId {
 
 /// True iff `e` is a TU-local entity (internal linkage or inside an unnamed
 /// namespace) whose identity must be scoped by `(key, declaring_file)` (MF-B).
+/// The criterion of a unit id (`spec/model.md` §3.1), shared with `slip
+/// declare` and `slip units`: [`slip_digest::query::is_tu_local`].
 pub(super) fn is_internal_linkage(ast: &Ast, e: DeclId) -> bool {
-    ast.in_anonymous_namespace(e) || ast.linkage(e) == Linkage::Internal
+    slip_digest::query::is_tu_local(ast, e)
 }
 
 /// Returns the fold unit key for namespace-scope entity `unit_ent`: its raw
