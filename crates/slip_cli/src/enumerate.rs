@@ -101,6 +101,9 @@ impl EnumeratedRun {
                 ReviewLine::Members { entries, .. } => {
                     let _ = writeln!(out, "members {k16} {name} {entries}");
                 }
+                ReviewLine::Opening { file, .. } => {
+                    let _ = writeln!(out, "opening {k16} {name} @ {}", escape(file));
+                }
             }
         }
         out

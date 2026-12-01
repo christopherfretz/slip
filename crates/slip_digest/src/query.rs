@@ -39,7 +39,7 @@ use slip_kiln::kiln::ast::dump::AstNames;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_model::Digest;
-use slip_model::declared::ExistingLocal;
+use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::designator::{Designator, DesignatorHow, ScopeSeg};
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind, Name, Rule, RuleTable};
@@ -100,6 +100,7 @@ pub struct Keys<'a> {
     read_only: crate::ReadOnly<'a>,
     existing: &'a [Digest],
     existing_local: &'a [ExistingLocal],
+    existing_openings: &'a [ExistingOpening],
     w: Walk<'a>,
     units: HashMap<DeclId, Option<DeclId>>,
     /// The edges [`Keys::derived`] follows, built on first use.
@@ -122,14 +123,14 @@ impl<'a> Keys<'a> {
     /// The keys of `input`, with no rules: the pre-image's key space.
     /// Runs nothing.
     pub fn new(input: &'a Input<'a>) -> Keys<'a> {
-        Keys::with_rules(input, &NO_RULES, crate::ReadOnly::EVERY_FILE, &[], &[])
+        Keys::with_rules(input, &NO_RULES, crate::ReadOnly::EVERY_FILE, &[], &[], &[])
     }
 
     /// The keys of `input` in the pre-image's key space (no rules), with
     /// `read_only` files supplied so [`Keys::owned`] can answer `spec/verify.md`
     /// §2.1 ownership queries directly. Runs nothing.
     pub fn with_read_only(input: &'a Input<'a>, read_only: crate::ReadOnly<'a>) -> Keys<'a> {
-        let mut keys = Keys::with_rules(input, &NO_RULES, read_only, &[], &[]);
+        let mut keys = Keys::with_rules(input, &NO_RULES, read_only, &[], &[], &[]);
         keys.w.owned_state.query = true;
         keys
     }
@@ -143,7 +144,8 @@ impl<'a> Keys<'a> {
     /// rule renames owned entities only, so these keys are the verify
     /// job's only when given the job's files. `ReadOnly::NO_FILE` maps as
     /// "every file owned"; `ReadOnly::EVERY_FILE` maps nothing.
-    /// `existing` and `existing_local` are `Declared`'s (WP-144).
+    /// `existing`, `existing_local`, and `existing_openings` are `Declared`'s
+    /// (WP-144, WP-223).
     ///
     /// A table that holds a rule §2.1 refuses (`RuleTable::refused`) is
     /// taken as the walk takes it: nothing is keyed under it. Every
@@ -155,17 +157,20 @@ impl<'a> Keys<'a> {
         read_only: crate::ReadOnly<'a>,
         existing: &'a [Digest],
         existing_local: &'a [ExistingLocal],
+        existing_openings: &'a [ExistingOpening],
     ) -> Keys<'a> {
         let mut w = Walk::new(input, rules);
         w.read_only = read_only;
         w.existing = existing;
         w.existing_local = existing_local;
+        w.existing_openings = existing_openings;
         Keys {
             input,
             rules,
             read_only,
             existing,
             existing_local,
+            existing_openings,
             w,
             units: HashMap::new(),
             origins: None,
@@ -329,12 +334,20 @@ impl<'a> Keys<'a> {
                 }
             }
         }
-        let (input, rules, read_only, existing, existing_local) =
-            (self.input, self.rules, self.read_only, self.existing, self.existing_local);
+        let (input, rules, read_only, existing, existing_local, existing_openings) = (
+            self.input,
+            self.rules,
+            self.read_only,
+            self.existing,
+            self.existing_local,
+            self.existing_openings,
+        );
         let ast = self.w.ast;
         let written = self.written.get_or_insert_with(|| {
             let mut by: HashMap<DeclId, Vec<WalkUnit>> = HashMap::new();
-            for u in walk_units(input, rules, read_only, existing, existing_local) {
+            for u in
+                walk_units(input, rules, read_only, existing, existing_local, existing_openings)
+            {
                 by.entry(u.entity).or_default().push(u);
             }
             by
@@ -716,12 +729,14 @@ pub fn walk_units(
     read_only: crate::ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
 ) -> Vec<WalkUnit> {
     let options = crate::Options {
         rules,
         read_only,
         existing,
         existing_local,
+        existing_openings,
         detail: crate::Detail::None,
         names: false,
         rule_use: false,

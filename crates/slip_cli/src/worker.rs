@@ -388,6 +388,7 @@ fn map_shard_with_reach_net(
         read_only: slip_digest::ReadOnly::EVERY_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::None,
         names: false,
         rule_use: false,
