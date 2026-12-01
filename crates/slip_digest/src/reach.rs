@@ -5926,6 +5926,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
     /// `.build/review-218/b/clang/q2.cpp` V=1, V=2). Variants V1 to V7 are
     /// `.build/impl-218-fr2/v/ttp.cpp`.
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one table of 43 shapes, each a line of C++")]
     fn wp218_fr2_row93_gate_shapes() {
         let head = "template <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };\n\
                     template <class T> struct H2c { constexpr H2c(T) {} };\n";
