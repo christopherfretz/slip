@@ -439,14 +439,14 @@ is a **dependency entity** if
   of the name; a read-only `#undef`
   does not clear it, and a test of an undefined name is a hit exactly
   when it is set (`skipped-s01*`, `skipped-s02*`, `skipped-v09*`,
-  `skipped-v10*`); (d) **the walk holds no model of the macro stack.**
+  `skipped-v10*`, `wp180r3_clean_define_resets_cleared`); (d) **the walk holds no model of the macro stack.**
   A name is *evented* when the translation unit has any `push_macro` or
   `pop_macro` of it, in any file, by `#pragma` or `_Pragma`, matched or
   not. Every read of an evented name by a condition (tested, expanded or
   left) is a hit, and is not exempt for the condition's own file
   (`wp180r3_evented_name_read_refused`,
   `…_tested_left_or_chained_refused`,
-  `…_influences_its_taken_group`); (e) an owned
+  `…_influences_its_taken_group`, `…_not_exempt_for_own_file`); (e) an owned
   conditional is absent from the dependency's build, so directives under
   an owned taken group are not influenced, as an unconditional owned
   `#include` of a read-only header is not (`skipped-v08`, `skipped-v13`;
