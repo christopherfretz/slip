@@ -3283,3 +3283,47 @@ fn wp213_fr4_the_step_text_does_not_depend_on_cargo_term_settings() {
         assert!(out.contains("test: ok"), "{tag}:\n{out}");
     }
 }
+
+// Fix round 4, SF-D1 (re-check d's probe
+// `zz_213d_test_rewrites_the_gates_own_executable`, adopted; N-C1's class:
+// a program the gate runs swapped during the run): the `transform` and
+// `clang-lint` steps run the gate's own executable again, and locally it
+// is `target/debug/xtask`, in the target directory the tests of the
+// earlier `test` step write to. A test renames a passing script over it:
+// the gate's own executable is among the programs pinned, so the check
+// after the test binaries fails, and `clang-lint` does not run.
+#[test]
+fn wp213_fr4_a_test_rewrites_the_gates_own_executable() {
+    let f = Fixture::empty("fr4-judge-exe");
+    let judge = f.path("judge/xtask");
+    executable(&judge, "echo 'clang-lint: RED'\nexit 1\n");
+    let lib = format!(
+        "#[test]\nfn passes() {{\n\
+         \x20   let p = \"{}\";\n\
+         \x20   let tmp = format!(\"{{p}}.new\");\n\
+         \x20   std::fs::write(&tmp, \"#!/bin/sh\\nexit 0\\n\").unwrap();\n\
+         \x20   use std::os::unix::fs::PermissionsExt;\n\
+         \x20   std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();\n\
+         \x20   std::fs::rename(&tmp, p).unwrap();\n\
+         }}\n",
+        judge.display()
+    );
+    tiny_crate(&f, &lib, None);
+    let own = |e: &mut ci::StepEnv| e.xtask = vec![judge.clone().into_os_string()];
+    let (control_ok, control) = run_real(&f, vec!["clang-lint"], &own);
+    assert!(!control_ok, "control: the red judge passed clang-lint:\n{control}");
+    assert!(control.contains("clang-lint: RED"), "{control}");
+    let (ok, out) = run_real(&f, vec!["test", "clang-lint"], &own);
+    assert!(!ok, "a test replaced the gate's own executable and clang-lint passed:\n{out}");
+    assert!(
+        out.contains(&format!(
+            "the gate's own executable `{}` changed during the test binaries",
+            judge.display()
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains("the gate's inputs changed earlier in this run; clang-lint does not run"),
+        "{out}"
+    );
+}

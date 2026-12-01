@@ -128,8 +128,8 @@ fn file_id(path: &Path) -> Option<FileId> {
 
 /// The programs the gate runs, resolved now: `cargo` on this process's
 /// `PATH` (it spawns cargo with that `PATH`), rustc as `rustc -vV` finds it
-/// (`RUSTC`, else `rustc`, on the runner environment's `PATH`), and the
-/// runner's program as resolved.
+/// (`RUSTC`, else `rustc`, on the runner environment's `PATH`), the
+/// runner's program as resolved, and the gate's own executable.
 fn programs(
     root: &Path,
     cargo: &OsStr,
@@ -154,6 +154,16 @@ fn programs(
     ];
     if let Some(first) = runner.and_then(|r| r.first()) {
         out.push(Program { role: "the runner", at: at(Some(first.clone())) });
+    }
+    // The gate's own executable ([`StepEnv::xtask`]), which the `transform`
+    // and `clang-lint` steps run again: locally it is `target/debug/xtask`,
+    // in the target directory the tests of an earlier step write to (fix
+    // round 4, SF-D1).
+    if let Some(own) = env.xtask.first() {
+        out.push(Program {
+            role: "the gate's own executable",
+            at: at(test_runner::resolve_executable(own, root, process_path.as_deref())),
+        });
     }
     out
 }
