@@ -2984,17 +2984,14 @@ fn wp231_type_traits_repro_verifies() {
 }
 
 /// WP-231: an unused alias template with a dependent default argument verifies
-/// in both an owned header and a read-only header; when used with an owned
-/// type, a good relocation verifies and a wrong image whose default rebinds is
-/// rejected determinately (`derived_changed` on `Al::<operands>`).
+/// in both an owned header and a read-only header.
 #[test]
-fn wp231_unused_and_used_alias_template_headers() {
+fn wp231_unused_alias_template_headers() {
     let hdr = "\
 #pragma once
 template <unsigned long N> struct W {};
 template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
 ";
-    // 1. Unused in owned and read-only headers: verified.
     for (tag, ro) in [("owned", false), ("readonly", true)] {
         let f = Fixture::new(&format!("wp231-unused-alias-{tag}"));
         if ro {
@@ -3045,8 +3042,13 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
         assert_eq!(out.code(), Some(0), "{tag}: {out:?}");
         assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{tag}: {rep:?}");
     }
+}
 
-    // 2. Used with an owned type moved: good verifies, wrong is rejected.
+/// WP-231: an alias template with a dependent default argument used with an
+/// owned type verifies on a good relocation and is rejected determinately
+/// (`derived_changed` on `Al::<operands>`) on a wrong image.
+#[test]
+fn wp231_used_alias_template_good_and_wrong() {
     let used_hdr = "\
 #pragma once
 struct Base { struct X { int m; }; };
