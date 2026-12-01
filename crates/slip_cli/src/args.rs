@@ -5,8 +5,8 @@
 //! (`--store=x`) and directly for `-j` (`-j4`). An option given twice is a
 //! usage error unless it may repeat (`--db`, `--only`, `--root`, `--post`,
 //! `--match`). `--` ends the options. Paths and `--only` values are byte
-//! strings. `--post-image`, `--strict-names`, and `--strict-strings` are the
-//! options without a value.
+//! strings. `--post-image`, `--key-fields`, `--strict-names`,
+//! `--strict-strings` and `--members-only` are the options without a value.
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -32,7 +32,7 @@ usage: slip plan  --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j 
                   [--owned <path>]... [--readonly <path>]... [--rebuilt <path>]...
                   [--existing-list <file>] [--members-only] [-j <n>]
                   [--root <dir>]... [--post <dir>]... [--store <dir>] [--only <substring>]... [--limit <n>]
-       slip units --plan <id or file> [--post-image] [--root <dir>]... [--post <dir>]...
+       slip units --plan <id or file> [--post-image] [--key-fields] [--root <dir>]... [--post <dir>]...
                   [--store <dir>] [--only <substring>]... [--limit <n>] [--match <substring>]...
        slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   (--from <qualified name> --to <identifier> [--kind function|variable]
@@ -241,6 +241,9 @@ pub struct UnitsArgs {
     pub plan: OsString,
     /// `--post-image`: the post-image's records instead of the pre-image's.
     pub post_image: bool,
+    /// `--key-fields`: each line also gives the parent and the name of the
+    /// unit's `Key` (§8.9).
+    pub key_fields: bool,
     pub image: ImageArgs,
     pub store: PathBuf,
     pub only: Vec<Vec<u8>>,
@@ -489,7 +492,8 @@ pub fn parse(args: &[OsString]) -> Result<Invocation, UsageError> {
 // ----- the scanner ------------------------------------------------------------
 
 /// The options of §8 that take no value.
-const FLAGS: &[&str] = &["--post-image", "--strict-names", "--strict-strings", "--members-only"];
+const FLAGS: &[&str] =
+    &["--post-image", "--key-fields", "--strict-names", "--strict-strings", "--members-only"];
 
 /// The options of the commands of a transform that take no value (§8):
 /// `--write` is one here, where `resource --write` takes a directory.
@@ -896,12 +900,23 @@ fn parse_declare(args: &[OsString]) -> Result<Invocation, UsageError> {
 fn parse_units(args: &[OsString]) -> Result<Invocation, UsageError> {
     let values = options_only(
         args,
-        &["--plan", "--post-image", "--root", "--post", "--store", "--only", "--limit", "--match"],
+        &[
+            "--plan",
+            "--post-image",
+            "--key-fields",
+            "--root",
+            "--post",
+            "--store",
+            "--only",
+            "--limit",
+            "--match",
+        ],
         &["--only", "--root", "--post", "--match"],
     )?;
     Ok(Invocation::Units(UnitsArgs {
         plan: values.plan("units")?,
         post_image: values.one("--post-image").is_some(),
+        key_fields: values.one("--key-fields").is_some(),
         image: values.image()?,
         store: values.store(),
         only: values.bytes("--only"),

@@ -1171,7 +1171,7 @@ slip verify --plan <id or file> [--round <n>] [--declared <file>]
 slip declare --plan <id or file> --from <file> --out <file>
            [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
            [--root <dir>]… [--post <dir>]… [--store <dir>] [--only <substring>]… [--limit <n>]
-slip units --plan <id or file> [--post-image] [--root <dir>]… [--post <dir>]…
+slip units --plan <id or file> [--post-image] [--key-fields] [--root <dir>]… [--post <dir>]…
            [--store <dir>] [--only <substring>]… [--limit <n>] [--match <substring>]…
 slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
            (--from <qualified name> --to <identifier> [--kind function|variable]
@@ -1866,6 +1866,25 @@ several observers once:
 `<flags>` is `-`, or `i` for an indeterminate unit and `f` for a fallback
 key (both: `if`). Status 0; an observer that does not parse is the
 warning of §8.8.
+
+With `--key-fields` (WP-220 fix round 3), each line also gives two fields
+of the unit's `Key` (`spec/digest.md` §3), before the name:
+
+```
+<key, 16 hexadecimal digits> <kind> <declared|derived|tu> <flags> <parent> <simple name> <name>
+```
+
+- `<parent>`: `root`, `c_linkage`, `builtin`, or the first 16
+  hexadecimal digits of the parent unit's `KeyId`.
+- `<simple name>`: the `Key`'s name. An identifier is its spelling,
+  written as `<name>` is; any other form is `#<form>:<the name's
+  encoding, lower-case hexadecimal>` (`<form>` as `digest-kinds.md` §3.2
+  names it), so two fields are equal exactly when the names are.
+- Both are `-` for a fallback key (no `Key`).
+
+They are the records the walk keys the unit by, not a reading of
+`<name>`: a writer of declared lines (the verify harness of WP-220) uses
+them to tell which units share a parent and a name.
 
 ### 8.10 `resource`
 
