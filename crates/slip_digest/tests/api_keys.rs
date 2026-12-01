@@ -1628,7 +1628,7 @@ fn wp219_t6_excluded_member_stays_implicit() {
                int use = X<int>().hidden() + X<int>::M().inner();\n";
     snippet(src, |input| {
         let ast = input.ast;
-        let units = walk_units(input, &RuleTable::empty(), ReadOnly::NO_FILE, &[], &[]);
+        let units = walk_units(input, &RuleTable::empty(), ReadOnly::NO_FILE, &[], &[], &[]);
         let derived = |name: &str| -> bool {
             let inst: Vec<DeclId> = decls(ast, name, DeclKind::CXXMethod)
                 .into_iter()
