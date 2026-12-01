@@ -1,0 +1,3 @@
+# Equal: a holder is keyed under its namespace, so R2.2 does not make it read-only.
+relied gen.h
+declares gen.h rule 1 mapped 4 left 0

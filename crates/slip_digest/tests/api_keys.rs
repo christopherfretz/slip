@@ -1553,6 +1553,60 @@ fn wp219_c_linkage_binding_holders_are_two_entities() {
     assert!(errs.is_empty(), "{errs:#?}");
 }
 
+// WP-219 fix round 2 (MF-1 of re-check b, the reviewer's Q2): the
+// ownership facts (`owned.rs` `c_linkage_entity`) agree with the key
+// (`Walk::keyed_c_linkage`). A structured-binding holder in `extern "C"`
+// in a rebuilt file is keyed under its namespace, so it is a namespace
+// member of a rebuilt file, like the struct `Mine` beside it, and never
+// an R2.2 C-linkage declaration; the plain `extern "C"` variable `cv` is.
+// The mutant X2 (the old rule `c_linkage && in_c_linkage` back in
+// `owned.rs`) puts the holder in `c_linkage_rebuilt`.
+#[test]
+fn wp219_owned_agrees_with_the_key_on_a_c_block_holder() {
+    use slip_digest::ReadOnlyFiles;
+    use slip_model::transform::Ownership;
+    let files = [
+        ("main.cpp", "#include \"h.h\"\nint use() { return A::p + A::cv; }\n"),
+        (
+            "h.h",
+            "struct Pair { int p, q; };\n\
+             extern \"C\" { namespace A { auto [p, q] = Pair{1, 2}; int cv = 3; \
+             struct Mine { int v; }; } }\n",
+        ),
+    ];
+    let (r, errors) = with_input(&files, "c++20", &[], &[], None, |input| {
+        let o = Ownership {
+            owned: vec![b"/case".to_vec()],
+            readonly: vec![],
+            rebuilt: vec![b"/case/h.h".to_vec()],
+        };
+        let subject = |f| {
+            let p = (input.subject_path)(f);
+            if p.is_empty() { p } else { [b"/case/".as_slice(), &p].concat() }
+        };
+        let ro = ReadOnlyFiles::new(Some(&o), input.sm, &subject);
+        let facts = slip_digest::records::facts(input, ReadOnly::files(&ro));
+        let ast = input.ast;
+        let mut k = Keys::new(input);
+        let holders: Vec<DeclId> = of_kind(ast, DeclKind::Var)
+            .into_iter()
+            .filter(|&d| ast.decls.is_decomposition(d))
+            .collect();
+        assert_eq!(holders.len(), 1, "{holders:?}");
+        let hk = k.key_id(holders[0]).expect("holder key");
+        let ck = k.key_id(decls(ast, "cv", DeclKind::Var)[0]).expect("cv key");
+        let mk = k.key_id(decls(ast, "Mine", DeclKind::CXXRecord)[0]).expect("Mine key");
+        let at = |key| (facts.dependency.contains(&key), facts.c_linkage_rebuilt.contains(&key));
+        (at(hk), at(ck), at(mk))
+    })
+    .expect("parses");
+    assert_eq!(errors, 0);
+    let (holder, cv, mine) = r;
+    assert_eq!(cv, (true, true), "the C-linkage variable is the R2.2 case");
+    assert_eq!(mine, (true, false), "the struct beside it is a rebuilt file's member");
+    assert_eq!(holder, mine, "the holder is what `Mine` is, not R2.2");
+}
+
 // WP-219 T6: which explicit instantiation governs a member is Kiln's
 // `Ast::governing_explicit_inst_kind`, which leaves out a member declared
 // `exclude_from_explicit_instantiation` (libc++'s `_LIBCPP_HIDE_FROM_ABI`):

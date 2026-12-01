@@ -678,7 +678,8 @@ fn has_gnu_inline(ast: &Ast, d: DeclId) -> bool {
 /// found Kiln and [basic.def]/2 disagree on each on the fixtures): a deleted function
 /// and one defaulted on this declaration are definitions ([dcl.fct.def.delete],
 /// [dcl.fct.def.default]) that Kiln does not mark; a pure virtual function with no body
-/// is no definition ([class.abstract]/2) and needs none.
+/// is no definition ([class.abstract]/2) and needs none. That arm is a stand-in
+/// (ledger row 43), removed by Kiln's emission query (WP-3867).
 ///
 /// WP-217 fix round 2 (re-check b's WA-1): a body here is not a definition emitted
 /// here when an explicit instantiation declaration governs the function
