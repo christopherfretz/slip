@@ -1,0 +1,4 @@
+# Every file owned: acme::e is unlisted owned -> moves to legacy::e; cfun() stays equal.
+use 1 via 1 direct 0
+added acme::e
+removed acme::e

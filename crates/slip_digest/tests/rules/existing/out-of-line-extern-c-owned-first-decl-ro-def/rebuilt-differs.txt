@@ -1,0 +1,3 @@
+# C language linkage in rebuilt dep.h is read-only (WP-118 R2.2): cfun() stays equal while unlisted rebuilt acme::e gains a mapped unit.
+use 1 via 1 direct 0
+added acme::e
