@@ -19,17 +19,13 @@
 # WP-3721); not read here (WP-191).
 # TemplateTables/explicit_inst_qualifiers: unsupported for WP-156 (Kiln
 # WP-3721); not read here (WP-191).
-# AddrSpace/0, CastKind/AddressSpaceConversion, TypeView/ExtQual{,.base,.word},
-# TypeView/DependentAddrSpace{,.pointee,.space}: a TU that holds an address space
-# is refused whole for Kiln K9 (WP-106 fix round 5, MF-1), so no pair can differ
-# in these rows; their pairs are kept as indeterminate/_/k9-row-*. Restore them
-# when a Kiln fix for K9 is at the pin.
+# TemplateTables/explicit_inst_types: unsupported for WP-156 (Kiln WP-3784),
+# as explicit_inst_qualifiers; not read here (WP-218).
 # FriendForm/specs, FriendDeclSpecBits/0: function-friend decl-specifiers
 # follow from the target declaration (Kiln WP-3732); no valid pair changes
 # the form's copy alone.
 # TemplateTables/spec_written_args: unsupported for WP-156 / written-spelling
 # packages (Kiln WP-3766); not read here.
-AddrSpace/0
 ArgView/Null
 ArgView/TemplateExpansion.num_expansions
 Ast/contract_sites
@@ -48,7 +44,6 @@ CallConv/AapcsVfp
 CallConv/C
 CallConv/SysV
 CaptureKind/VlaBound
-CastKind/AddressSpaceConversion
 CastKind/ToUnion
 ColdDeclData/conversion_spec_target
 ColdDeclData/decl_qualifier
@@ -105,6 +100,7 @@ TemplateName/Splice
 TemplateName/Splice.expr
 TemplateName/Splice.profile
 TemplateTables/explicit_inst_qualifiers
+TemplateTables/explicit_inst_types
 TemplateTables/pack_index_written
 TemplateTables/spec_written_args
 Thunk/method
@@ -126,12 +122,6 @@ TypeTrait/IsReferenceable
 TypeTrait/IsSameAs
 TypeTrait/TypesCompatible
 TypeView/Auto.pack
-TypeView/DependentAddrSpace
-TypeView/DependentAddrSpace.pointee
-TypeView/DependentAddrSpace.space
-TypeView/ExtQual
-TypeView/ExtQual.base
-TypeView/ExtQual.word
 TypeView/Invalid
 TypeView/PackExpansion.num_expansions
 TypeView/Splice.designated

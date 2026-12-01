@@ -278,7 +278,8 @@ member).
 
 Kiln's account of what in the AST exists only because the translation unit
 used it (Kiln `62afe3289`), and where each goes. At the pinned
-`fd3b10ed0` (WP-191; `040bc36bf` from WP-173, `60fb5ab9d` from WP-163,
+`49015a109` (WP-218; `76435783a` before its merge round 2, `fba458ceb` from PR #61, `fd3b10ed0` from WP-191,
+`040bc36bf` from WP-173, `60fb5ab9d` from WP-163,
 `4a83f6e3c` from WP-066) it still holds: what Kiln added since (the
 definition-context operator sets, the names of an overloaded member access,
 the shadows of a using-declaration, the owner of a closure, the checked mark
@@ -577,7 +578,9 @@ return type, have no written type but the placeholder's
 type-constraint, `Same<decltype(make(x))> auto`: its initialiser or
 body is in its own stream; the type-constraint is read where Kiln keeps
 it, a template parameter's or an undeduced placeholder's; where it
-does not, its names are site-9 entries and trigger T4's, below). An instantiation-dependent alias
+does not, or keeps it apart from the deduced type (a placeholder
+variable's `written_decl_type`, a `new`'s `cast_written` since Kiln
+WP-3784, WP-218), its names are site-9 entries and trigger T4's, below). An instantiation-dependent alias
 specialisation's list is not written, but an operand in it that is not
 instantiation-dependent is, as is one in a dependent name's qualifier
 or arguments: no pattern's spelling holds it. A holder met inside an operand gives
@@ -642,15 +645,17 @@ friend class template on the friend's unit (never scanning defaults, since a
 friend template's outer parameter list cannot carry default template arguments
 — nested template-template parameter defaults are legal in C++ and are omitted
 from the friend's key-form head too — and member targets' defaults belong to
-their own declaration). A qualified one (a resolved `Class` row of
+their own declaration). In a class template's pattern an unqualified
+friend class template redeclares nothing Kiln records since Kiln WP-3781
+(it is linked only in a specialisation, as clang does): it is keyed in its
+class (`keys.rs` `friend_class`) and the pair fails closed (ledger row 77,
+WP-218). A qualified one (a resolved `Class` row of
 `Ast::friend_form` with a head of its own) leaves them to the befriending
-class, so an entry that class holds is the friend's when its preprocessed
-translation-unit position (`operands::ledger::tu_path`, climbing macro
-expansions and `#include` sites from outermost to innermost) lies in
-exactly one such friend's span, from its first head's `template` through
-its name (covering several friends in one macro invocation and an
-`#include` in the middle of a head; any overlapping span still fails
-closed to `None`). The friend's key-form head
+class, so an entry that class holds is the friend's when Kiln records it in
+that friend's own template-heads (`Ast::friend_head_refs`, Kiln WP-3782;
+`operands::ledger::FriendHeads`). Until WP-218 Slip matched the entry's
+preprocessed translation-unit position against each friend's span, a
+second reading of the source that the record replaces (ledger row 33). The friend's key-form head
 (`own_spelling::write_friend_heads_key`) meets the names its expressions
 write in its own stream, concept-ids included, not those of a key or a
 type's digest it computes (`type_nesting == 0`): a non-dependent name in a
@@ -693,7 +698,13 @@ argument's substitution) is a site-9 entry of the unit that holds it:
 an alias template, a default template argument and a constraint are
 keyed by the template, concept or declaration itself, so their rows
 are entries of its unit (`tests/differ/_/operands-spec-*`; pitfall
-N53).
+N53). A row keyed by a specialisation of a deduction guide Kiln
+synthesized (an implicit `CXXDeductionGuide`: Kiln WP-3794 records the
+names its explicit-specifier met for the deduced arguments) belongs to
+no unit, since that guide is an on-demand unit nothing names: it is
+`<order>`'s, claimed and written at site 9 like any row no unit holds,
+so a rebinding there is a difference of `<order>`'s operand unit (WP-218;
+`differ/_/k6-tu-*`).
 
 - **Met**: the entry's name expression (role `Expr`, `Member`,
   `Operator`, `UdSuffix`, `Concept`, and `Template` for a class
@@ -804,8 +815,7 @@ the digest's tests (§13 item 9).
 `operands/unclaimed-name`; `kiln/friend-form-not-carried` (a friend
 read from a module image); `kiln/bit-int-width` (a pattern's
 `_BitInt(e)`, whose width Kiln keeps as a profile);
-`kiln/coawait-no-oper-set` (a pattern's `co_await` or `co_yield` with
-no `operator co_await` set, §8.1); `kiln/fold-arrow-star-no-oper-set`
+`kiln/fold-arrow-star-no-oper-set`
 (a pattern's fold over `->*` with no `operator->*` set, §8.1);
 `operands/splice`;
 `operands/dependent-body`; `operands/limit`; `operands/unwalked-local`
@@ -1950,26 +1960,17 @@ no `RelaxedUnit` is emitted.
   `constraint_spine`) were retired at that pin (`docs/wp/WP-189.md`, "Retired
   at pin fba458ceb"): a candidate with no `PatternNode::Oper` is refused
   (`not_admitted`).
-  - **Except `co_await` and `co_yield` (PR #61 fix round 2, WC1).** Kiln's
-    gate asks whether the written operand can overload, but the argument
-    of `operator co_await` is `promise.await_transform(e)` or
-    `promise.yield_value(e)` (`[expr.await]/3.2-3.3`), which can be a
-    class whatever `e` is: Kiln at `fba458ceb` drops a set that decides
-    the instantiation, and its instantiation then looks the operator up
-    at the point of instantiation. So a pattern's `DependentCoawaitExpr`,
-    and a pattern's `CoyieldExpr` (Kiln's form holding the operand alone),
-    with no `oper_lookups` entry is **indeterminate**,
-    `kiln/coawait-no-oper-set`, never equal in the strict digest. This is
-    a workaround while Kiln is frozen (`docs/requests/kiln-workarounds.md`
-    row 1): once Kiln records the set for every pattern `co_await` and
-    `co_yield`, it is removed and such pairs differ (`Changed`) through
-    their sets.
-    The cost: a coroutine template whose `co_await` or `co_yield` operand
-    cannot overload (a pointer, a scalar) never verifies, even between
-    identical trees, until Kiln WP-3842 lands. LLVM 19.1.7's
-    `llvm/lib/Support` and the libc++ headers have no `co_await` or
-    `co_yield` (`llvm/lib` and `llvm/include` name them only in comments
-    and in the demangler's strings), so the corpus does not pay it.
+  - **`co_await` and `co_yield` (PR #61 fix round 2, WC1; gate removed by
+    WP-218 fix round 1).** The argument of `operator co_await` is
+    `promise.await_transform(e)` or `promise.yield_value(e)`
+    (`[expr.await]/3.2-3.3`), a class whatever `e` is. Kiln at
+    `fba458ceb` dropped the set when the written operand could not
+    overload, and Slip made such a pattern indeterminate
+    (`kiln/coawait-no-oper-set`, ledger row 1). Since Kiln WP-3805 (the pin
+    `76435783a`) the set is recorded for every pattern `co_await` and
+    `co_yield`, so they are read like any other set
+    (`tests/gpat.rs` `wc1_coawait_and_coyield_have_a_set_and_change`,
+    `equal/_/wp218-row1-coawait-shapes`), and the cause is gone.
   - **Except a fold over `->*` (PR #61 fix round 3, WD1).** Kiln's gate
     asks whether a fold's written operands (the pattern, the init) can
     overload, but a fold's later `->*` takes an intermediate result as an
@@ -1977,7 +1978,8 @@ no `RelaxedUnit` is emitted.
     can be a class or an enumeration whatever the written operands are
     (`(p ->* ... ->* m)` with `T* p` and `X T::*... m`, where `p->*m1` is
     a class `D` and the next `->*` calls a user `operator->*(D&, int C::*)`).
-    Kiln at `fba458ceb` drops that set, and its instantiation then looks
+    Kiln at `fba458ceb` drops that set (and still does at `76435783a`:
+    Kiln WP-3842, WP-218), and its instantiation then looks
     the operator up at the point of instantiation. So a pattern's
     `CXXFoldExpr` whose operator is `->*`, with no `oper_lookups` entry, is
     **indeterminate**, `kiln/fold-arrow-star-no-oper-set`, in the full
@@ -2923,6 +2925,101 @@ retires interims closed at the pin while keeping `scheme = 3`:
      definition-context overload (matching GCC 14) whereas clang 19 selects the
      ADL template (conservative in Slip: safe false-differ direction; reported
      to `kiln-helper`).
+
+The Kiln pin move `fba458ceb` → `76435783a` (WP-218; the Kiln 1.4.0
+release candidate, Kiln PRs #995–#1016, PCH `FORMAT_VERSION` 212, BMI
+`IMAGE_VERSION` 116; then, in WP-218 merge round 2, `49015a109`, Kiln
+`release/1.4` RC#3, which adds PRs #1017–#1019, #1025 and #1026 and PCH
+213; the `v1.4.0` tag differs from it in docs only) updates schema tables, retires the workarounds the pin
+closes and keeps `scheme = 3`
+(`docs/wp/WP-218.md`; ledger `docs/requests/kiln-workarounds.md`):
+- **Schema (Kiln WP-3784):** `TypeView::BitInt.width_expr` and
+  `TypeView::Vector.size_expr` (the written width or count of a
+  non-dependent type, sugar) are bound operands beside the folded value,
+  which keeps L4's trigger T3 (§2.4); `ColdExprData::dtor_written_type` and
+  `TemplateTables::explicit_inst_types` get census rows; a `new`'s
+  `cast_written` (the type as written before a placeholder's deduction) is
+  accounted and not written, its names site-9 entries under T4 (§2.4). A
+  late-parsed `noexcept` of a member function now holds its own written
+  references (`claim_written_refs`), so a destructor's `noexcept` names are
+  no longer a site-9 duplicate on its class (`operands/_/operands-deferred-names`),
+  and a friend's is the friend's unit's (`differ/_/operands-unread-a2-c14`).
+- **K6 and K-e1 retired (Kiln WP-3794):** `explicit(bool)` rows of
+  synthesized guides and explicit specialisations are recorded and the
+  explicit-specifier evaluated, so `walk::refuse_k6_tu`, `holds_k6` and the
+  slip_kiln site lists are gone; the `k6-tu-*` pairs differ as clang
+  reads them, except `k6-tu-static-member-template`, whose side A clang
+  19 reads otherwise (Kiln types a reference to a variable template
+  specialization with the bare CTAD placeholder; ledger row 80, and the
+  TU refused for it, `kiln/var-template-ctad-undeduced`, WP-218 fix round
+  1), and a specialisation of a guide
+  Kiln synthesized, a unit no `Ref` names, is `<order>`'s (§2.4, "A
+  specialisation's own rows"). K-f1 (an in-class explicit specialisation,
+  CWG727) is fixed by the same Kiln change in a non-template class and in
+  the out-of-class `template <> template <>` form (`slip_kiln --test
+  written_operators wp218_kf1_*`), so ledger row 4 is retired; **in a
+  class template it is not** (WP-218 review WA-1): the specialisation is a
+  plain constructor with no explicit-specifier, a wrong answer no Kiln
+  record lets Slip refuse (ledger row 79; pending pairs
+  `differ/_/kf1-class-template-cwg727` and `-nondep`).
+- **K9 retired (Kiln WP-3800):** deduction from an address-space lvalue
+  drops the address space, so `walk::refuse_k9_tu` and
+  `arena_holds_addr_space` are gone and the K9-moved fixtures are restored
+  to `differ` (with pairs whose side B writes the old misreading).
+- **Friends (Kiln WP-3781, WP-3782, WP-3799, WP-3806, WP-3825):** a
+  qualified friend into a namespace with an inline namespace binds the
+  first-declared entity, as clang (K-b), and a qualified friend no longer
+  searches namespaces a using-directive nominates (K-d: the qualified side
+  of WP-211's pair is now an error, so the pair is the indeterminate test
+  `indeterminate/_/wp211-q4-using-directive-ill-formed`): ledger
+  rows 7 (`resolved_friend_has_inline_ns`) and 33 are retired, and two WB1
+  pins are equal. Friend head references come from `Ast::friend_head_refs`
+  (the determinism test's `KILN_FRIEND_HEAD` exemptions are gone), and the
+  four `equal/_/wp126-*` pairs pending on `Substituter::friend_head` parse.
+  **New divergence, ledger row 77:** Kiln WP-3781 leaves an unqualified
+  friend class template of a class template unlinked at the pattern (as
+  clang) and records no declaration it redeclares there; Slip keys it in
+  its class (`keys.rs` `friend_class`) and fails closed: 28 pairs that
+  were equal now differ, as do the class-template parts of two operands
+  tests (split out as `differ/_/wp126-fr3-friend-head-names-met-tmpl` and
+  `differ/_/wp211-d4-head-dependent-decltype-unqualified`) and the rules
+  case `kinds/class_template-first-declared-as-friend-in-class-template`
+  (KR18 item 2).
+- **Operators (Kiln WP-3789, WP-3790, WP-3791, WP-3805):** the ADL sets of
+  operator rows are of the unconverted operands, member-operator and
+  `co_await` rows carry theirs, and a pattern's `co_await` / `co_yield` of
+  a non-overloadable operand has its definition-context set (ledger row 1
+  and its gate removed by WP-218 fix round 1, §8.1). The `->*` fold's set is still dropped
+  (Kiln WP-3842, ledger row 2). In `slip_kiln`'s operator walk the sets of
+  WP-191 K1, K2 and K3 are now `Known` where the walk agrees, a
+  specialisation's `explicit(expr)` rows (K5) are reported
+  `operator/unwalked-spec-row` (the walk has no instantiated specifier to
+  check them against); `operator/explicit-spec-no-row` is gone (WP-218
+  fix round 1: it fired for no shape). **New gap, ledger row 78**: a
+  condition made non-dependent while Kiln synthesizes an alias template's
+  guide has no row at all, so the walk has no entry (fails open; the walk is
+  unconsumed outside `slip_kiln`). In the digest the shape is
+  indeterminate only through the unrelated `kiln/template-head-spec-rows`
+  on the alias guide's operands (WP-218 review SF-2,
+  `indeterminate/_/wp218-r78-alias`): retiring that cause opens row 78.
+- **Non-type parameters (Kiln WP-3799):** a parameter's top-level cv is
+  dropped (`[temp.param]/6`) with the sugar of a `const` type, so
+  `decltype(K)` of a `constexpr` K writes K as a site-9 entry, not a site-1
+  operand (`operands/_/wp218-nttp-decltype-const-site9`).
+- **Known Kiln-vs-clang divergences at `76435783a`:** ledger row 77 above
+  (fails closed); the `->*` fold (WP-3842, fails closed); K-f1 in a class
+  template (ledger row 79, a wrong answer no record lets Slip refuse;
+  WP-218 fix round 1); a reference to a variable template specialization
+  typed with the bare CTAD placeholder (ledger row 80: the TU is
+  indeterminate, `kiln/var-template-ctad-undeduced`, `walk.rs`
+  `refuse_var_ctad_tu`); a dependent class template argument deduction in
+  a new-expression of a pattern (`new H2(t)`, `new H2{t}`) recorded with
+  an undeduced, not a dependent, placeholder, so a call around it binds at
+  the definition (ledger row 81, WP-218 fix round 3: the TU is
+  indeterminate, `kiln/new-ctad-undeduced`, the same function; it also
+  refuses `new TT(i)` through a template template parameter, which Kiln
+  binds right); and items 1, 2 and 4 of the `fba458ceb` list. Ledger row 78 is a gap in Kiln's record,
+  not a divergence.
 
 WP-214 reads `TemplateTables` `pattern_mem_inits` (Kiln WP-3026,
 WP-3200): every constructor's stream writes, after `ColdDeclData`

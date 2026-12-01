@@ -1,0 +1,6 @@
+# WP-218: side B writes the misreading Kiln had before the pin `76435783a`;
+# see `t.cpp` (clang 19 checked with `-DPROOF` on both sides).
+changed S2::S2<a::X>(a::X)
+changed template <class> S2::S2(type-parameter-0-0)
+changed vc2
+derived-changed vc2::<value>

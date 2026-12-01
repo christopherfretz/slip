@@ -105,7 +105,7 @@ pub fn kiln_pin() -> &'static str {
 }
 
 /// The identity of the Kiln front end this build of Slip links:
-/// `MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>` (e.g. `1.3.0+fba458ceb`).
+/// `MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>` (e.g. `1.4.0+76435783a`).
 ///
 /// Including the pinned commit ensures that moving the `kiln` submodule
 /// changes the plan's identity (`Plan.tool_kiln`) and lets Slip refuse plans

@@ -415,8 +415,11 @@ impl Walk<'_> {
                     s.indeterminate(Cause::Unsupported("BuiltinType"));
                 }
             }
-            TypeView::BitInt { signed, width } => {
+            TypeView::BitInt { signed, width, width_expr } => {
                 s.tag(type_view::BIT_INT).bool(signed).uv(u64::from(width));
+                if width_expr.is_some() {
+                    s.indeterminate(sugar("BitInt/width_expr"));
+                }
             }
             TypeView::DependentBitInt { signed, width } => {
                 s.tag(type_view::DEPENDENT_BIT_INT).bool(signed);
@@ -488,10 +491,13 @@ impl Walk<'_> {
                 s.tag(type_view::ATOMIC);
                 self.write_type(s, x);
             }
-            TypeView::Vector { elem, count, kind } => {
+            TypeView::Vector { elem, count, kind, size_expr } => {
                 s.tag(type_view::VECTOR);
                 self.write_type(s, elem);
                 s.uv(u64::from(count)).tag(vector_kind::row(&kind));
+                if size_expr.is_some() {
+                    s.indeterminate(sugar("Vector/size_expr"));
+                }
             }
             TypeView::DependentVector { elem, size, kind } => {
                 s.tag(type_view::DEPENDENT_VECTOR);
@@ -1066,41 +1072,6 @@ pub(crate) const ALIGNMENT_BY_DECLARATION: Cause =
 /// The bound of [`aligned_typedefs`]'s walk: more sugar than any source
 /// writes.
 const SUGAR_LIMIT: usize = 1 << 12;
-
-/// Whether the type arena of `ast` holds an address-space type: an
-/// `ExtQual` (in Kiln it carries only an address space) or a
-/// `DependentAddrSpace`. Kiln K9: deducing a type from an lvalue whose
-/// type has an address space, Kiln keeps the address space and clang
-/// drops it (`auto g1 = g;` with `AS1 int g;` is `int` to clang), so a
-/// deduced type, a constant that reads one, or an overload choice may
-/// differ. The arena interns every type written or instantiated, so a
-/// TU that can meet K9 holds one here; when it does, every unit of the
-/// TU is refused (`walk::refuse_k9_tu`, WP-106 fix round 5, MF-1). Address
-/// spaces occur in no TU of the corpus's compile database.
-pub(crate) fn arena_holds_addr_space(ast: &slip_kiln::kiln::ast::Ast) -> bool {
-    use slip_kiln::kiln::ast::RawId;
-    use slip_kiln::kiln::ast::ids::TypeId;
-    use slip_kiln::kiln::ast::types::TypeKind;
-
-    let types = &ast.types;
-    let last = u32::try_from(types.len()).unwrap_or(u32::MAX);
-    (1..=last)
-        .filter_map(TypeId::from_raw)
-        .any(|id| matches!(types.kind(id), TypeKind::ExtQual | TypeKind::DependentAddrSpace))
-}
-
-impl Walk<'_> {
-    /// [`arena_holds_addr_space`], once per walk.
-    pub(crate) fn holds_addr_space(&self) -> bool {
-        *self.addr_space.get_or_init(|| arena_holds_addr_space(self.ast))
-    }
-
-    /// `slip_kiln::written::k6_tu_refused` (Kiln K6 and K-e1; WP-191 fix
-    /// round 5), once per walk: the gate of `walk::refuse_k6_tu`.
-    pub(crate) fn holds_k6(&self) -> bool {
-        *self.k6.get_or_init(|| slip_kiln::written::k6_tu_refused(self.ast))
-    }
-}
 
 /// The typedefs carrying an alignment that Kiln's layout meets in `q`
 /// (digest-kinds §4.2 rule 9), in the order of its walk; `None` past

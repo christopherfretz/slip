@@ -1,0 +1,4 @@
+# WP-218: the qualified friend is ill-formed and Kiln says so (K-d fixed by Kiln
+# WP-3799/WP-3806); its unit is indeterminate. This line holds only while Kiln
+# diagnoses it.
+indeterminate N::S::friend template <class> int N::peek(const type-parameter-1-0 &)

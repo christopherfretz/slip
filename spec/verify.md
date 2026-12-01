@@ -1430,7 +1430,7 @@ declarations one by one (§8).
 
 **Binding a policy `stay` target** is C2's and needs a Kiln query (KQ2,
 "designated members"). Until then the harness's binder is fix-up (ledger
-row 77): a target binds the pre-image units whose display name it is (or
+row 82): a target binds the pre-image units whose display name it is (or
 is, before the parameter list, when it has none), and a target with no
 parameter list then claims every pre-image unit whose `Key` name is that
 of a unit it binds, whatever its parent, each as a `stayer` line. That set

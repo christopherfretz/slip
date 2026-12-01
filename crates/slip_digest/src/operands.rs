@@ -1804,8 +1804,10 @@ fn holder_rows(w: &mut Walk<'_>, e: ExprId, ef: u8, sink: &mut Vec<Op>, depth: u
         K::ArrayTypeTraitExpr => scan(w, x.array_trait_type(e), sink, depth),
         K::CXXNewExpr => {
             // A `new` of a constrained placeholder (`new C<…> auto(1)`)
-            // has the deduced type: Kiln keeps no mark of it (L4's trigger
-            // T4, [`decide`]).
+            // has the deduced type; the type as written Kiln keeps only
+            // when it holds expressions (`cast_written`, Kiln WP-3784),
+            // which is not read, as a variable's `written_decl_type`: its
+            // names are L4's trigger T4's ([`decide`]; WP-218).
             w.unit.operands.news = true;
             scan(w, x.new_extra(e).allocated_ty, sink, depth);
         }

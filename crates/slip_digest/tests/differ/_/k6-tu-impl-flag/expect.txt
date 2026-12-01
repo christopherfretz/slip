@@ -1,0 +1,7 @@
+# WP-218: was indeterminate (every unit refused for Kiln K6 or K-e1,
+# `walk::refuse_k6_tu`); Kiln WP-3794 fixed both. See `t.cpp`.
+changed flag
+changed v4
+derived-changed flag::<value>
+derived-added H<X>
+derived-removed H<W<X>>

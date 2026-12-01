@@ -59,7 +59,7 @@ pub struct Image<'a> {
     /// (WP-220 SF4: the stayers must not come from the planner's own stay
     /// set alone). Each claims pre-image units ([`claims`], ledgered as
     /// fix-up until Kiln's designated-members query,
-    /// `docs/requests/kiln-workarounds.md` row 77), one `stayer @<key16>`
+    /// `docs/requests/kiln-workarounds.md` row 82), one `stayer @<key16>`
     /// line per unit no line names yet (WP-220 fix round 4, design 220r2
     /// §5). A target that binds no pre-image unit is `unbound no_unit
     /// <target>` in the signature, which only a pin naming it takes; the
@@ -421,7 +421,7 @@ fn units(bin: &Path, work: &Path, plan: &str, image: [&str; 4]) -> Result<Vec<Un
 /// `@<key16>` for a stayer key, the target for a policy `stay` line.
 pub type KeptLine = (String, String);
 
-/// The policy `stay` target `t`'s claims (ledger row 77, fix-up until Kiln's
+/// The policy `stay` target `t`'s claims (ledger row 82, fix-up until Kiln's
 /// designated-members query KQ2, WP-3872; design 220r2 §5): `found(t)`, the
 /// pre-image units whose display name is `t` (or is `t` before the parameter
 /// list, when `t` has none). Empty: the target binds nothing. With a

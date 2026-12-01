@@ -806,14 +806,14 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // query (KQ, Kiln WP-3872) says what the target designates.
         "stay_target_no_unit" => (H, "H: a policy stay target no pre-image unit stands for"),
         // WP-228's `stay legacy::inner::*` (a policy wildcard): the harness's binder
-        // (ledger row 77) binds names, not wildcards, so it is `unbound no_unit`.
+        // (ledger row 82) binds names, not wildcards, so it is `unbound no_unit`.
         "stay_target_wildcard" => (H, "H: the harness binds no policy wildcard target"),
         // WP-228's `wp228_n1_only_using_stay_X`: `stay legacy::other::X` claims every unit
-        // of the `Key` name `X` (ledger row 77, coarse on purpose), so the using-declaration
+        // of the `Key` name `X` (ledger row 82, coarse on purpose), so the using-declaration
         // `legacy::inner::X` and its shadow, which the plan moves, are `stayer` lines too:
         // `kept unheld`. A harness over-rejection, cured by KQ2.
         "stay_target_claims_moved" => {
-            (H, "H: the harness's claims take a moved unit of the same Key name (row 77)")
+            (H, "H: the harness's claims take a moved unit of the same Key name (row 82)")
         }
         // WP-220 fix round 4 (design 220r2 §1): the plan keeps a key of C language
         // linkage. `slip declare` covers it with itself and verify finds it `unfit` (`kept

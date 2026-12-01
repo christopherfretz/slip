@@ -1,1 +1,3 @@
 
+# Fix round 3, X8: a template whose first declaration is a friend declaration, so that its representative (the namespace-scope definition) is not its first declaration; W<int> takes the name of W's key computed from the representative.
+# WP-218: the befriending class is no template. Since Kiln WP-3781 an unqualified friend class template of a class template is left unlinked at the pattern (as clang), so it is no first declaration there; that case is `class_template-first-declared-as-friend-in-class-template` (ledger row 77).

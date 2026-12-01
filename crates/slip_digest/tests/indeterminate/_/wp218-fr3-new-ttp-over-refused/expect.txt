@@ -1,0 +1,19 @@
+# WP-218 fix round 3: ledger row 81 over-refuses `new TT(i)` (every unit
+# refused, `kiln/new-ctad-undeduced`); see `t.cpp`.
+indeterminate <order>
+indeterminate H2
+indeterminate H2::H2<T>(type-parameter-0-0)
+indeterminate H2::t
+indeterminate H2<int>
+indeterminate H2<int>::<definition>
+indeterminate H2<int>::H2(int)
+indeterminate H2<int>::H2(int)::<definition>
+indeterminate H2<int>::t
+indeterminate g<H2>(int)
+indeterminate g<H2>(int)::<definition>
+indeterminate operator delete(void *, unsigned long)
+indeterminate operator delete(void *, unsigned long)::<exception_spec>
+indeterminate operator new(unsigned long)
+indeterminate operator new(unsigned long)::<exception_spec>
+indeterminate template <template <class> class> void g(int)
+indeterminate u()
