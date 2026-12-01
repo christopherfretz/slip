@@ -212,6 +212,8 @@ use slip_model::digests::{GroupClass, GroupSum};
 pub(crate) mod tables;
 
 mod attrs;
+#[cfg(test)]
+mod zz_review218e;
 mod decl;
 mod decl_class;
 mod decl_func;

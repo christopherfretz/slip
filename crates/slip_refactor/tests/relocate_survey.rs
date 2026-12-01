@@ -2465,3 +2465,4 @@ int main_use() { return legacy::frag_fn() + req_fn() + legacy::opened_fn(); }
     let opens = fx.generated(0, "gen/opens.h");
     assert!(opens.opens_root);
 }
+include!("zz_review218e_k6.inc.rs");
