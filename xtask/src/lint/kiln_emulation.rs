@@ -13,6 +13,10 @@
 //! site (the site went away: lower the baseline) or names a file the lint
 //! does not check. `cargo xtask lint --kiln-emulation-baseline` prints the
 //! baseline the tree derives.
+//!
+//! Which files are test modules is rustc's answer (WP-219 fix round 3):
+//! [`test_module_files`] is a fast path, and the gate's `release` step
+//! checks it against rustc's dep-info ([`super::rustc_test_files`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -44,22 +48,21 @@ pub const PATTERNS: &[&str] = &[
     "mirrors `Sema::",
 ];
 
-/// Whether `path` is a `.rs` file under `crates/<crate>/src/` that is not
-/// under a `tests/` directory. A file only `#[cfg(test)]` code makes a
-/// module of is left out as well ([`test_module_files`]), whatever its
-/// name.
-fn checked_file(path: &str) -> bool {
+/// Whether `path` is a `.rs` file under `crates/<crate>/src/`. A file only
+/// `#[cfg(test)]` code makes a module of is left out ([`test_module_files`]),
+/// whatever its name or directory: a file under a `tests/` directory that
+/// production code reaches is production code (WP-219 fix round 3, ruling
+/// (f)).
+pub(super) fn checked_file(path: &str) -> bool {
     let Some(rest) = path.strip_prefix("crates/") else { return false };
     let Some((_, inside)) = rest.split_once('/') else { return false };
-    let Some(src) = inside.strip_prefix("src/") else { return false };
-    std::path::Path::new(path).extension().is_some_and(|e| e == "rs")
-        && !src.split('/').any(|c| c == "tests")
+    inside.starts_with("src/") && std::path::Path::new(path).extension().is_some_and(|e| e == "rs")
 }
 
 /// Whether `path` is a crate root Cargo finds by itself: `src/lib.rs`,
 /// `src/main.rs`, `src/bin/<name>.rs` or `src/bin/<name>/main.rs` of a
 /// crate under `crates/`.
-fn crate_root(path: &str) -> bool {
+pub(super) fn crate_root(path: &str) -> bool {
     let Some(rest) = path.strip_prefix("crates/") else { return false };
     let Some((_, inside)) = rest.split_once('/') else { return false };
     match inside.strip_prefix("src/") {
@@ -72,8 +75,46 @@ fn crate_root(path: &str) -> bool {
     }
 }
 
-/// The token ranges `#[cfg(test)]` items cover in `toks`.
+/// Whether the inner attributes `toks` starts with hold `#![cfg(test)]`:
+/// the whole file is then test code (rustc reads the file in every build,
+/// so its dep-info lists it, but compiles nothing of it outside `--test`).
+fn inner_cfg_test(toks: &[Token<'_>]) -> bool {
+    const ATTR: [&str; 8] = ["#", "!", "[", "cfg", "(", "test", ")", "]"];
+    let mut i = 0;
+    while toks.get(i).is_some_and(|t| t.text == "#")
+        && toks.get(i + 1).is_some_and(|t| t.text == "!")
+        && toks.get(i + 2).is_some_and(|t| t.text == "[")
+    {
+        if toks.get(i..i + ATTR.len()).is_some_and(|s| s.iter().zip(ATTR).all(|(t, w)| t.text == w))
+        {
+            return true;
+        }
+        let mut depth = 0usize;
+        let mut k = i + 2;
+        while let Some(t) = toks.get(k) {
+            k += 1;
+            match t.text {
+                "[" => depth += 1,
+                "]" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        i = k;
+    }
+    false
+}
+
+/// The token ranges `#[cfg(test)]` items cover in `toks` (all of them under
+/// an inner `#![cfg(test)]`).
 fn cfg_test_ranges(toks: &[Token<'_>]) -> Vec<(usize, usize)> {
+    if inner_cfg_test(toks) {
+        return vec![(0, toks.len())];
+    }
     let mut out = Vec::new();
     let mut i = 0;
     while i < toks.len() {
@@ -341,9 +382,12 @@ fn context<'a>(lines: &[&'a str], i: usize) -> Vec<&'a str> {
 }
 
 /// The 1-based lines outside `#[cfg(test)]` items of `text` that hold a
-/// pattern and name no row of `rows`.
+/// pattern and name no row of `rows` (none under an inner `#![cfg(test)]`).
 pub fn sites(text: &str, rows: &BTreeSet<u32>) -> Vec<usize> {
     let toks = tokens(text);
+    if inner_cfg_test(&toks) {
+        return Vec::new();
+    }
     let test_lines: Vec<(usize, usize)> = cfg_test_ranges(&toks)
         .into_iter()
         .map(|(a, end)| {
@@ -390,13 +434,24 @@ fn baseline(text: &str) -> Vec<Entry> {
         .collect()
 }
 
-/// The checked files of `repo` with their text, test modules left out.
-fn checked_texts(repo: &Repo) -> BTreeMap<String, String> {
-    let mut texts: BTreeMap<String, String> = repo
-        .files()
+/// The `.rs` files under `crates/*/src/` of `repo`, with their text.
+fn crate_texts(repo: &Repo) -> BTreeMap<String, String> {
+    repo.files()
         .filter(|f| checked_file(f))
         .filter_map(|f| Some((f.to_owned(), repo.read(f)?)))
-        .collect();
+        .collect()
+}
+
+/// The files of `repo` the lint leaves out as test modules: its fast path,
+/// which the gate checks against rustc's dep-info
+/// ([`super::rustc_test_files`]).
+pub(super) fn lint_test_files(repo: &Repo) -> BTreeSet<String> {
+    test_module_files(&crate_texts(repo))
+}
+
+/// The checked files of `repo` with their text, test modules left out.
+fn checked_texts(repo: &Repo) -> BTreeMap<String, String> {
+    let mut texts = crate_texts(repo);
     for f in test_module_files(&texts) {
         texts.remove(&f);
     }
@@ -563,11 +618,32 @@ mod tests {
         let text = "#[cfg(test)]\nmod tests {\n    // [over.match]\n}\n// [over.match]\n";
         assert_eq!(sites(text, &rows()), [5]);
         assert!(!checked_file("crates/slip_digest/tests/a.rs"));
-        assert!(!checked_file("crates/slip_digest/src/tests/a.rs"));
         assert!(checked_file("crates/slip_digest/src/keys.rs"));
+        // WP-219 FR3, ruling (f): directory names never decide; a file
+        // under `src/tests/` is a test module only when only test code
+        // reaches it.
+        assert!(checked_file("crates/slip_digest/src/tests/a.rs"));
         // WP-219 FR1 (N2): a file is a test module by its declaration, not
         // its name, so a production file named `*tests.rs` is checked.
         assert!(checked_file("crates/slip_digest/src/expr_profile_tests.rs"));
+    }
+
+    // WP-219 FR3 (re-check c, OC-1): a file whose inner attributes hold
+    // `#![cfg(test)]` is test code throughout: its lines are not sites, and
+    // the modules it declares are test modules. Another inner attribute
+    // before it does not hide it; `#![cfg(not(test))]` is not it.
+    #[test]
+    fn an_inner_cfg_test_makes_the_file_test_code() {
+        let text = "#![allow(dead_code)]\n#![cfg(test)]\nmod deep;\n// [over.match]\n";
+        assert!(sites(text, &rows()).is_empty());
+        let text = "#![cfg(not(test))]\n// [over.match]\n";
+        assert_eq!(sites(text, &rows()), [2]);
+        let t = texts(&[
+            ("crates/c/src/lib.rs", "mod helpers;\n"),
+            ("crates/c/src/helpers.rs", "#![allow(dead_code)]\n#![cfg(test)]\nmod deep;\n"),
+            ("crates/c/src/helpers/deep.rs", "// [over.match]\n"),
+        ]);
+        assert_eq!(test_modules(&t), ["crates/c/src/helpers/deep.rs"]);
     }
 
     /// The texts of `files`, as a crate's sources.

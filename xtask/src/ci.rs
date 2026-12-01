@@ -309,13 +309,50 @@ fn run_step(
         "clang-lint" => {
             StepOutcome::plain(cargo_ok(cargo, root, &["xtask", "transform", "--clang-lint"], out))
         }
-        "release" => StepOutcome::plain(cargo_ok(
-            cargo,
-            root,
-            &["check", "--workspace", "--release", "--all-targets"],
-            out,
-        )),
+        "release" => StepOutcome::plain(release_step(root, cargo, out)),
         _ => unreachable!("parse_args admits only the steps of STEPS, not `{name}`"),
+    }
+}
+
+/// The cargo arguments of the `release` step's build.
+pub const RELEASE_CHECK: &[&str] = &[
+    "check",
+    "--workspace",
+    "--release",
+    "--all-targets",
+    "--message-format=json-render-diagnostics",
+];
+
+/// The `release` step: `cargo check --workspace --release --all-targets`,
+/// then the `kiln-emulation` lint's test modules checked against the
+/// dep-info rustc wrote for that build (spec/harness.md §3.2): every file
+/// the two disagree on is a violation.
+fn release_step(root: &Path, cargo: &OsStr, out: &mut dyn Write) -> bool {
+    let Some(stream) = cargo_stdout(cargo, root, RELEASE_CHECK, out) else { return false };
+    let start = Instant::now();
+    let checked = crate::repo::Repo::open(root)
+        .and_then(|repo| lint::rustc_test_files::cross_check(&repo, &stream));
+    let secs = start.elapsed().as_secs_f64();
+    match checked {
+        Ok(c) => {
+            for v in &c.violations {
+                let _ = writeln!(out, "{v}");
+            }
+            let verdict = if c.violations.is_empty() { "agree with" } else { "DISAGREE with" };
+            let _ = writeln!(
+                out,
+                "release: kiln-emulation's test modules {verdict} rustc's dep-info ({} units, \
+                 {} test files by rustc, {} by the lint; {secs:.2}s)",
+                c.units,
+                c.rustc.len(),
+                c.lint.len()
+            );
+            c.violations.is_empty()
+        }
+        Err(e) => {
+            let _ = writeln!(out, "release: kiln-emulation cross-check: {e}");
+            false
+        }
     }
 }
 

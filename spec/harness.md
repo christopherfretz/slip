@@ -57,7 +57,7 @@ Steps, in order. A failing step stops the gate unless `--keep-going`.
 | `kiln` | the same clippy and test over the crates that link Kiln | no |
 | `transform` | transform tests (§6) | no |
 | `clang-lint` | `cargo xtask transform --clang-lint` over `migrate` fixtures (§6.4) | no |
-| `release` | `cargo check --workspace --release --all-targets` | no |
+| `release` | `cargo check --workspace --release --all-targets`, then the `kiln-emulation` test modules against its dep-info (§3.2) | no |
 
 The *selected crates* are the workspace's default members (the crates that
 do not link Kiln). `--quick` is the implementer's bar before handback for
@@ -84,9 +84,15 @@ exit status 2, nothing runs.
   over the `migrate` fixtures and fails if clang is absent, no `migrate`
   fixture is found, or any fixture's `pre/` or expected `post/` is
   rejected or uncompiled.
-- `release` runs `cargo check --workspace --release --all-targets` so
+- `release` runs `cargo check --workspace --release --all-targets
+  --message-format=json-render-diagnostics` so
   `#[cfg(debug_assertions)]` / release-only compilation breaks across the
-  workspace (including tests and benchmarks) fail the gate.
+  workspace (including tests and benchmarks) fail the gate. It then checks
+  the `kiln-emulation` lint's test modules against the dep-info rustc
+  wrote for that build (§3.2): every violation it finds is printed, then
+  `release: kiln-emulation's test modules agree with rustc's dep-info
+  (<n> units, <r> test files by rustc, <l> by the lint; <seconds>s)` (or
+  `DISAGREE with`), and any violation fails the step.
 
 Cargo is `$CARGO` if set and non-empty, else `cargo` on `PATH`, run in the
 repository root with the inherited environment and output. A cargo that
@@ -277,9 +283,13 @@ in both places.
   on the call or tracked binding.
 
 - **`kiln-emulation`.** Every listed `.rs` file under `crates/<crate>/src/`
-  that is not under a `tests/` directory and is not a test module is read
-  line by line, `#[cfg(test)]` items skipped as for `real-path`. Test
-  modules are found from the crate roots Cargo finds by itself
+  that is not a test module is read line by line, `#[cfg(test)]` items
+  skipped as for `real-path` (the whole file when its inner attributes hold
+  `#![cfg(test)]`). A directory's name never makes a file a test module: a
+  file under a `tests/` directory that production code reaches is checked
+  (WP-219 fix round 3). Which files are test modules is rustc's answer
+  (below, *The authority*); the lint finds them by a fast walk from the
+  crate roots Cargo finds by itself
   (`src/lib.rs`, `src/main.rs`, `src/bin/<name>.rs`,
   `src/bin/<name>/main.rs`), following `mod <name>;` declarations as
   rustc resolves them: by a `#[path = "…"]` attribute (relative to the
@@ -294,7 +304,47 @@ in both places.
   declaration reaches it as production code. A test module is a file
   test code reaches and production code does not, so a file that both a
   production and a test declaration name is checked, and so is a file
-  nothing reaches. A file's name does not make it one. A line is a site
+  nothing reaches. A file's name does not make it one. A file whose inner
+  attributes hold `#![cfg(test)]` reaches its declarations as test code.
+
+  *The authority (WP-219 fix round 3).* A file is test code when rustc
+  compiles it only under `--test`: some unit compiled with `--test` lists
+  it in its dep-info (`--emit=dep-info`) and no other unit does (a
+  library, binary, example, build script or proc-macro; a file an example
+  or a build script loads is not test code). The walk above is a fast
+  path, which does not follow every shape rustc does (a `mod` in a block,
+  `cfg_attr` paths, `include!`, raw identifiers, a `mod` a macro expands
+  to, build scripts, examples, `[lib]`/`[[bin]] path` roots). The gate
+  checks it: the `release` step (§2) reads the dep-info file of every unit
+  its `cargo check` reports (`<dir>/<crate>-<hash>.d` beside the
+  artifact; a build script's `build_script_build-<hash>.d` in its
+  `<package>-<hash>` directory), takes the prerequisites of its first
+  rule as paths relative to the workspace root (absolute ones with the
+  root stripped, `..` resolved), and compares the files under
+  `crates/*/src/` the repository lists. These are violations, at the
+  file:
+  - a file the lint leaves out that is not test code by rustc: ``the lint
+    leaves this file out as a test module, but by rustc's dep-info it is
+    not test code (it is compiled into <units>): a production file treated
+    as test code. …`` (or ``(no unit compiles it)``);
+  - a file that is test code by rustc and that the lint checks: ``by
+    rustc's dep-info this file is test code (only <units> compile it), but
+    the lint checks it as production code: a test file treated as
+    production code. …``;
+  - a crate root the walk starts from that no unit lists: ``the lint
+    walks the modules from this crate root, but no unit cargo compiled
+    lists it in its dep-info, so rustc gives no answer for its files``.
+
+  A unit whose dep-info file is not found, a malformed cargo message or
+  no unit at all fails the step (`release: kiln-emulation cross-check:
+  <error>`). The remedy for a violation is to declare the module in a
+  shape the walk follows, not to grow the walk: Slip does not
+  re-implement rustc's module resolution (the rule of "no second
+  reader"). On the tree at WP-219 fix round 3 (231 units, 8 test
+  files) the cross-check adds about 0.6 s to the gate's wall time; the
+  build is the one the step already runs.
+
+  A line is a site
   when it contains one of
   `[basic.lookup`, `[namespace.`, `[over.`, `[basic.link`, `[basic.def`,
   `[class.member.lookup`, `[temp.`, `Kiln has no` or ``mirrors `Sema::``

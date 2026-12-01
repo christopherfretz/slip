@@ -14,6 +14,7 @@ mod local_paths;
 pub(crate) mod manifest;
 mod real_path;
 mod rust_tokens;
+pub mod rustc_test_files;
 mod specs;
 mod swallowed_result;
 mod wp_files;
