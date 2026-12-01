@@ -25,7 +25,16 @@
 //! - `states <state>…`: the report's observer states, other than `plan`
 //!   and `selected`;
 //! - `finding <kind> <name>`: a finding group of the report;
+//! - `stale kept_via` or `stale direct`: an observer the report finds stale
+//!   (`agreement.stale`, `spec/verify.md` §9.2) by that count;
 //! - `accept`: a control, whose image is right and must be accepted.
+//!
+//! A wrong image whose rule asks for a namespace no pre-image has (a
+//! `created` line), or whose only finding is a namespace's, has a control
+//! `<probe>-right` beside it: the right image under the same rule, which
+//! must be accepted. Without it a finding the rule alone causes (`added
+//! acme` with no `created acme`) passes for the wrong image's (review-220
+//! V4/V5).
 //!
 //! An empty `expect` asserts only that the image is not accepted. That is
 //! the case for the ignored ones, which verify accepts today because Kiln
@@ -147,6 +156,8 @@ struct Run {
     states: Vec<String>,
     /// The report's finding groups, `(kind, name)`.
     findings: Vec<(String, String)>,
+    /// The report's stale entries, `(direct, kept_via)`.
+    stale: Vec<(u64, u64)>,
 }
 
 impl Run {
@@ -190,9 +201,15 @@ fn no_unit_line(stderr: &str) -> Option<usize> {
 
 /// Runs the fixture `rel` under `work`.
 fn run(rel: &str, work: &Path) -> Run {
+    run_with_post(rel, work, &fixtures().join(rel).join("post"))
+}
+
+/// [`run`] with `post` as the post-image.
+#[allow(clippy::too_many_lines, reason = "the commands of one fixture, in order")]
+fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
     let dir = fixtures().join(rel);
     let pre = std::fs::canonicalize(dir.join("pre")).expect("pre/");
-    let post = std::fs::canonicalize(dir.join("post")).expect("post/");
+    let post = std::fs::canonicalize(post).expect("post/");
     let std_ = std::fs::read_to_string(dir.join("std"))
         .map_or("c++20".to_owned(), |s| s.trim().to_owned());
     std::fs::create_dir_all(work).expect("the work directory");
@@ -290,7 +307,18 @@ fn run(rel: &str, work: &Path) -> Run {
             (s("kind"), s("name"))
         })
         .collect();
-    Run { refused, verdict, states, findings }
+    let stale = report
+        .get("agreement")
+        .and_then(|a| a.get("stale"))
+        .and_then(Value::as_array)
+        .unwrap_or(&[])
+        .iter()
+        .map(|s| {
+            let n = |k: &str| s.get(k).and_then(Value::as_u64).expect("a count");
+            (n("direct"), n("kept_via"))
+        })
+        .collect();
+    Run { refused, verdict, states, findings, stale }
 }
 
 /// The test of the fixture `rel`.
@@ -313,6 +341,13 @@ fn check(rel: &str) {
             } else if let Some(s) = l.strip_prefix("states ") {
                 let want: Vec<&str> = s.split_whitespace().collect();
                 assert_eq!(r.states, want, "{rel}: the observer states: {r:?}");
+            } else if let Some(c) = l.strip_prefix("stale ") {
+                let by = |e: &(u64, u64)| match c {
+                    "kept_via" => e.1 > 0,
+                    "direct" => e.0 > 0,
+                    _ => panic!("{rel}: expect: {l}"),
+                };
+                assert!(r.stale.iter().any(by), "{rel}: no observer stale by {c}: {r:?}");
             } else if let Some(f) = l.strip_prefix("finding ") {
                 let (kind, name) =
                     f.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
@@ -328,6 +363,37 @@ fn check(rel: &str) {
             assert_eq!(r.refused, d, "{rel}: the lines declare refused: {r:?}");
         }
     }
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+/// Copies the tree `from` to `to`.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("a directory");
+    for e in std::fs::read_dir(from).expect("a tree") {
+        let e = e.expect("an entry");
+        let t = to.join(e.file_name());
+        if e.file_type().expect("a type").is_dir() {
+            copy_tree(&e.path(), &t);
+        } else {
+            std::fs::copy(e.path(), t).expect("a copy");
+        }
+    }
+}
+
+/// review-220 MF1 (`zz_r220_q3a_fixture_refusal_is_not_about_the_move`): q3a's
+/// observers are the review's (`a.cpp -DA` and `b.cpp`), so on the identity image
+/// (post = pre) `slip declare` takes every `kept` line: `legacy::s()` exists in the
+/// `b.cpp` view. With `a.cpp -DA` alone it was refused there too, and the fixture's
+/// refusal said nothing about the move.
+#[test]
+fn wp194_q3a_identity_image_takes_every_kept_line() {
+    let rel = "wp194/q3a-keep-whole-in-one-view-rename-in-other";
+    let work = common::work_root().join("verify-wrong-images").join("q3a-identity");
+    let _ = std::fs::remove_dir_all(&work);
+    let identity = work.join("identity-post");
+    copy_tree(&fixtures().join(rel).join("pre"), &identity);
+    let r = run_with_post(rel, &work.join("run"), &identity);
+    assert_eq!(r.refused, Vec::<String>::new(), "{r:?}");
     let _ = std::fs::remove_dir_all(&work);
 }
 
@@ -373,6 +439,7 @@ fn every_fixture_has_a_test() {
 
 wrong_images! {
     wp193_a_p04b_inline_multi_to => "wp193/a-p04b-inline-multi-to";
+    wp193_a_p04b_inline_multi_to_right => "wp193/a-p04b-inline-multi-to-right";
     wp193_a_p06c_define_name_qualifier => "wp193/a-p06c-define-name-qualifier";
     wp193_a_p08_two_views => "wp193/a-p08-two-views";
     wp193_b_w2_forward_inline_mismatch_root_dep => "wp193/b-w2-forward-inline-mismatch-root-dep";
@@ -386,11 +453,15 @@ wrong_images! {
     wp193_c_wc1_macro_acme_empty => "wp193/c-wc1-macro-acme-empty";
     #[ignore = "Kiln accepts-invalid: void g() { extern int acme; } namespace acme {} (WP-220 V1)"]
     wp193_c_wc2_block_extern => "wp193/c-wc2-block-extern";
+    #[ignore = "Kiln accepts-invalid: #define ATTR [[deprecated]] namespace ATTR acme::v2 {} (WP-220 V4)"]
     wp193_c_wc3_attr_one_view => "wp193/c-wc3-attr-one-view";
+    wp193_c_wc3_attr_one_view_right => "wp193/c-wc3-attr-one-view-right";
     #[ignore = "Kiln accepts-invalid: namespace acme { int g(); } inline namespace outer { namespace acme {} } int u() { return acme::g(); } (WP-220 V2)"]
     wp193_d_wd1_inline_parent_sibling => "wp193/d-wd1-inline-parent-sibling";
     wp193_d_wd2_inline_renamed_away => "wp193/d-wd2-inline-renamed-away";
+    #[ignore = "Kiln accepts-invalid: #define ATTR [[]] namespace ATTR acme::v2 {} (WP-220 V5)"]
     wp193_d_wd3_attr_macro_empty => "wp193/d-wd3-attr-macro-empty";
+    wp193_d_wd3_attr_macro_empty_right => "wp193/d-wd3-attr-macro-empty-right";
     wp193_e_we1_root_dep_directive => "wp193/e-we1-root-dep-directive";
     wp193_e_we1_root_dep_directive_values => "wp193/e-we1-root-dep-directive-values";
     wp193_e_we2_multi_parent_directive_silent => "wp193/e-we2-multi-parent-directive-silent";
@@ -447,15 +518,18 @@ wrong_images! {
     wp194_e_i1h => "wp194/e-i1h";
     wp194_e_i1h_values => "wp194/e-i1h-values";
     wp194_f1 => "wp194/f1";
+    wp194_f1_kept_typo => "wp194/f1-kept-typo";
     wp194_f2 => "wp194/f2";
     wp194_f4 => "wp194/f4";
     wp194_f5 => "wp194/f5";
     wp194_f5_values => "wp194/f5-values";
     wp194_f6 => "wp194/f6";
+    wp194_f6_right => "wp194/f6-right";
     wp194_p19_alias_inside => "wp194/p19-alias-inside";
     wp194_q2b_ro_begin_uses_owned_begin_two_blocks => "wp194/q2b-ro-begin-uses-owned-begin-two-blocks";
     wp194_q3a_keep_whole_in_one_view_rename_in_other => "wp194/q3a-keep-whole-in-one-view-rename-in-other";
     wp194_q3g_f6_empty_inline_first_opening_stays => "wp194/q3g-f6-empty-inline-first-opening-stays";
+    wp194_q3g_f6_empty_inline_first_opening_stays_right => "wp194/q3g-f6-empty-inline-first-opening-stays-right";
     wp194_q4a_pragma_from_macro_in_header => "wp194/q4a-pragma-from-macro-in-header";
     wp194_q4a_pragma_from_macro_in_header_values => "wp194/q4a-pragma-from-macro-in-header-values";
     wp194_q4c_header_macro_redefined_in_body => "wp194/q4c-header-macro-redefined-in-body";

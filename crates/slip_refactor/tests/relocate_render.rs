@@ -14,7 +14,7 @@
 
 #![allow(clippy::too_many_lines, reason = "each test lists its variants together")]
 
-mod common;
+pub(crate) mod common;
 
 use common::verify_cli;
 
@@ -480,7 +480,7 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
 /// post images with clang when one is on `PATH`.
 fn run(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str) -> Done {
     let done = converge(tag, files, obs, policy);
-    check_images(tag, &done, obs);
+    check_images(tag, &done, obs, policy);
     done
 }
 
@@ -558,7 +558,7 @@ fn converge(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: 
     Done { fx, out, rounds }
 }
 
-fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])]) {
+fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str) {
     let root = done.fx.tree.root();
     let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
     let mut posts = Vec::new();
@@ -589,24 +589,39 @@ fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])]) {
     if !verify_target() {
         return;
     }
-    // WP-220 part 2: the converged image must verify (else class P1).
+    // WP-220 part 2: the converged image must verify (else a pinned class).
     // The rule, and a `kept` line per key of the plan's `kept` lists (`09` §4: the stay
-    // set less the entities that are a dependency's in every observer).
+    // set less the entities that are a dependency's in every observer), and per `stay`
+    // line of the case's policy as the user wrote it (WP-220 SF4: not from the planner
+    // alone, so a stayer the planner moved is stale in verify).
     let st = &done.out.stay_set;
     let kept: Vec<Digest> =
         st.kept.iter().copied().chain(st.local_kept.iter().map(|l| l.key)).collect();
+    let stays = policy_stays(policy);
     let img = verify_cli::Image {
         pre: &pre_dir,
         post: &post_dir,
         observers: obs,
         declared: "relocate legacy => :: acme\n",
         kept_keys: &kept,
+        stays: &stays,
         std: "c++20",
     };
     let work = root.join("zz_verify");
     verify_cli::assert_verifies(tag, &work, &img, known_p1(), &|| {
         format!("{}\n{}", posts.join("\n"), done.summary())
     });
+}
+
+/// The targets of the `stay` lines of `policy` (`spec/migrate.md` §7), as written.
+fn policy_stays(policy: &str) -> Vec<&str> {
+    policy
+        .lines()
+        .map(|l| l.split('#').next().unwrap_or_default().trim())
+        .filter_map(|l| l.strip_prefix("stay"))
+        .filter(|t| t.starts_with(char::is_whitespace))
+        .map(str::trim)
+        .collect()
 }
 
 /// Whether this build runs `slip verify` on the images: `relocate_render_verify.rs`
@@ -616,11 +631,12 @@ fn verify_target() -> bool {
     module_path!() != "relocate_render"
 }
 
-/// The converged images `slip verify` does not accept (class P1, `docs/wp/WP-220.md`
-/// part 2): `relocate_render.p1`, one `<case tag> <class>` per line, `#` comments. Each
-/// stays rejected or its case fails; a case not listed fails on a rejection.
-fn known_p1() -> &'static [verify_cli::KnownP1] {
-    static KNOWN: std::sync::OnceLock<Vec<verify_cli::KnownP1>> = std::sync::OnceLock::new();
+/// The converged images `slip verify` does not accept (`docs/wp/WP-220.md` part 2):
+/// `relocate_render.p1`, one `<case tag> <class>[ | <expect>]…` per line, `#` comments.
+/// Each stays rejected with the shape its expects state (`verify_cli::Pin::matches`), or
+/// its case fails; a case not listed fails on a rejection.
+fn known_p1() -> &'static [verify_cli::Pin] {
+    static KNOWN: std::sync::OnceLock<Vec<verify_cli::Pin>> = std::sync::OnceLock::new();
     KNOWN.get_or_init(|| {
         let mut seen = BTreeSet::new();
         let mut known = Vec::new();
@@ -629,28 +645,37 @@ fn known_p1() -> &'static [verify_cli::KnownP1] {
             if l.is_empty() || l.starts_with('#') {
                 continue;
             }
-            let (tag, class) = l.split_once(' ').expect("relocate_render.p1: `<tag> <class>`");
+            let (head, expect) = l.split_once(" | ").unwrap_or((l, ""));
+            let (tag, class) =
+                head.split_once(' ').expect("relocate_render.p1: `<tag> <class>[ | …]`");
             assert!(seen.insert(tag), "relocate_render.p1: {tag} twice");
-            known.push((tag, p1_class(class.trim())));
+            let (class, why) = p1_class(class.trim());
+            let expect = verify_cli::Pin::parse_expect(expect)
+                .unwrap_or_else(|e| panic!("relocate_render.p1: {tag}: {e}"));
+            known.push(verify_cli::Pin { tag: tag.to_owned(), class, why, expect });
         }
         known
     })
 }
 
-/// The cause of each class of `relocate_render.p1`. `I`: verify cannot decide (every
-/// finding is `indeterminate`); `P1`: verify rejects the image.
-fn p1_class(class: &str) -> &'static str {
+/// The class and cause of each class name of `relocate_render.p1`. `I`: verify cannot
+/// decide (every finding is `indeterminate`); `P1`: verify rejects what the planner
+/// predicted; `H`: the harness or tooling, not a prediction (WP-220 SF3).
+fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
+    use verify_cli::Class::{H, I, P1};
     match class {
         // `I`: the keyless cases (FR10 to FR12, NL3, MFI1, SFL1, C1) hold a template whose
         // requires-clause has a lambda (`requires ([] { return true; }())`), which has no
         // unit key; the units that reach it are "unaccounted key/cycle". Verify neither
         // confirms nor refutes the plan: its coverage debt (WP-214). By the indeterminate
-        // units the report names:
-        "I_requires" => "I: indeterminate: a template with a lambda in its requires-clause",
-        "I_lambda" => "I: indeterminate: a specialisation on a lambda's closure type",
-        "I_operands" => "I: indeterminate: `<operands>` reaching a keyless unit",
-        "I_friend" => "I: indeterminate: a friend of a keyless class template",
-        "I_class" => "I: indeterminate: a keyless class template and its members",
+        // units the report names. Most also leave the keyless unit itself in `legacy`, in no
+        // `kept` list (no `kept` line can name a fallback key): `stale` by `direct`, which
+        // the pin allows only for the keyless units it names (WP-220 SF2).
+        "I_requires" => (I, "I: indeterminate: a template with a lambda in its requires-clause"),
+        "I_lambda" => (I, "I: indeterminate: a specialisation on a lambda's closure type"),
+        "I_operands" => (I, "I: indeterminate: `<operands>` reaching a keyless unit"),
+        "I_friend" => (I, "I: indeterminate: a friend of a keyless class template"),
+        "I_class" => (I, "I: indeterminate: a keyless class template and its members"),
         // `namespace L = ::legacy;` (`changed legacy::L`) and `using namespace legacy;`
         // (`<using_directive legacy>` removed, `… (the part the rule moves)` added) are
         // what `09` U3 and U1 ask for (an alias whose referents are mixed keeps the
@@ -658,27 +683,40 @@ fn p1_class(class: &str) -> &'static str {
         // to a namespace by the namespace, not by its rule image, and does not sanction
         // the paired directive.
         "namespace_reference_under_rule" => {
-            "P1: verify gap: namespace references under the rule (09 U1/U3)"
+            (P1, "P1: verify gap: namespace references under the rule (09 U1/U3)")
         }
-        // `friend constexpr int fsp<>(FS);` written `::acme::fsp<>` (or `::legacy::fsp<>`):
-        // verify finds the class changed, its friend removed and added, though the friend
-        // names the same specialisation. A possible false rejection.
-        "friend_requalified" => "P1: a requalified friend specialisation compares changed",
-        // The reference render rewrites marks in every file, read-only ones too: it writes
-        // `::legacy::fsp<>` in `dep/e.h` (`render_wp220_r1_readonly_header_unedited`).
-        "render_edits_readonly" => "P1: the reference render edits a read-only header",
         // `static union { … };` stays: the plan keeps the union and its members; verify
         // counts `legacy::(object of (anonymous union …))`, in no `kept` list, as `direct`
         // (stale, `spec/verify.md` §9.2). The planner and verify disagree.
-        "anonymous_union_object" => "P1: stale: the anonymous union's object is in no kept list",
+        "anonymous_union_object" => {
+            (P1, "P1: stale: the anonymous union's object is in no kept list")
+        }
+        // `friend constexpr int fsp<>(FS);` written `::acme::fsp<>` (or `::legacy::fsp<>`):
+        // the reference render's marks loop rewrites every mark, names the plan keeps too
+        // (09 R2: "keep"), so the planner never predicted this image (review-220 SF3).
+        // Whether verify should accept a requalified friend is a separate question.
+        "friend_requalified" => {
+            (H, "H: the reference render requalifies a friend the plan keeps (09 R2)")
+        }
+        // The reference render rewrites marks in every file, read-only ones too: it writes
+        // `::legacy::fsp<>` in `dep/e.h` (`render_wp220_r1_readonly_header_unedited`).
+        "render_edits_readonly" => (H, "H: the reference render edits a read-only header"),
         // Two block-scope `extern int x;` (in `legacy::g` and `legacy::inner::g3`): both
         // units are named `x`, of one kind, so no `kept` line (`spec/verify.md` §2.3)
-        // names one. A gap of unit naming or of the declared grammar.
-        "block_extern_name" => "P1: declare: two block-scope externs named `x`, ambiguous",
+        // names one. A gap of unit naming or of the declared grammar; verify never ran.
+        "block_extern_name" => (H, "H: declare: two block-scope externs named `x`"),
         // A stayer whose signature names a mover (`legacy::tuse(legacy::Box<legacy::F> *)`)
         // has another key in the post-image without rules, and `slip units` shows no image
-        // under the rules: the harness writes no `kept` line for it by key (tooling).
-        "kept_name_under_rules" => "P1: a stayer naming a mover: no kept name by key",
+        // under the rules: the harness writes no `kept` line for it by key; verify never ran.
+        "kept_name_under_rules" => (H, "H: a stayer naming a mover: no kept name by key"),
+        // A policy `stay` target that no unit of either image is named by, as `slip units`
+        // names units: a function template (`template <class> int legacy::ff(…)`), a
+        // member of an inline namespace (`legacy::lts_1::In` for `legacy::In`), a
+        // block-scope declaration (`aa`, `hh()`). The harness writes no `kept` line for it
+        // (`Rejection::unnamed`), so that stayer is not checked; the rest of the image is.
+        // A gap of the declared grammar: a `kept` line names a unit by its display name,
+        // not by the C++ name a policy uses (WP-220 fix round 1).
+        "stay_target_unnamed" => (H, "H: a policy stay target no unit is named by"),
         _ => panic!("relocate_render.p1: unknown class `{class}`"),
     }
 }

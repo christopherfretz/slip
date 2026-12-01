@@ -1406,17 +1406,58 @@ fn resolve_with_meta(
 /// `existing` lists), in any order.
 ///
 /// The `created` and `kept` lines, in file order, resolved in
-/// `post_mapped`, and the `Declared` of the file.
+/// `post_mapped`, and the `Declared` of the file. [`finish_with`] with no
+/// pre-image records: a `kept` line no post-image unit is named by is
+/// `NoUnit`.
 pub fn finish(
     lines: &[(u64, Line)],
     resolved: Resolved,
     post_mapped: &[Record],
 ) -> Result<Declared, LineError> {
+    finish_with(lines, resolved, post_mapped, &[])
+}
+
+/// Whether some `kept` line names no unit of `post_mapped` (by name and
+/// kind): the command then walks the pre-images under the rules for
+/// [`finish_with`] (`spec/verify.md` §2.3, WP-220).
+pub fn kept_needs_pre(lines: &[(u64, Line)], post_mapped: &[Record]) -> bool {
     let index = Index::new(post_mapped);
+    lines.iter().any(|(_, l)| match l {
+        Line::Kept(e) => !named(e, &index),
+        _ => false,
+    })
+}
+
+/// Whether some unit of `index` has `e`'s name (and kind, if given).
+fn named(e: &Entity, index: &Index<'_>) -> bool {
+    index
+        .by_name
+        .get(e.text.as_str())
+        .is_some_and(|rs| rs.iter().any(|r| e.kind.is_none_or(|k| r.kind == k)))
+}
+
+/// [`finish`], with `pre_mapped`, the pre-images' records under the same
+/// rules (and `existing` lists). A `kept` line whose name no unit of
+/// `post_mapped` has is resolved in `pre_mapped` instead (WP-220): a stayer
+/// the edit moved has no post-image unit of its old name, and its key under
+/// the rules is the one the moved unit has, so verify counts it in
+/// `kept_via` and the observer is stale (§9.2). Only when the name is in
+/// neither is the line `NoUnit`, with the post-images' message.
+pub fn finish_with(
+    lines: &[(u64, Line)],
+    resolved: Resolved,
+    post_mapped: &[Record],
+    pre_mapped: &[Record],
+) -> Result<Declared, LineError> {
+    let index = Index::new(post_mapped);
+    let pre_index = Index::new(pre_mapped);
     let (mut created, mut kept) = (BTreeSet::new(), BTreeSet::new());
     for (n, l) in lines {
         match l {
             Line::Created(e) => exemption(*n, e, &index, "post-images", &mut created, "created")?,
+            Line::Kept(e) if !named(e, &index) && named(e, &pre_index) => {
+                exemption(*n, e, &pre_index, "pre-images", &mut kept, "kept")?;
+            }
             Line::Kept(e) => exemption(*n, e, &index, "post-images", &mut kept, "kept")?,
             _ => {}
         }
@@ -1787,7 +1828,27 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
             }
         }
     }
-    let declared = match finish(&lines, resolved, &mapped.records) {
+    // WP-220: a `kept` line no post-image unit is named by is resolved in
+    // the pre-images under the same rules (`spec/verify.md` §2.3): a stayer
+    // the edit moved keeps its key there, and verify finds it stale.
+    let mut pre_mapped = Merged::default();
+    if kept_needs_pre(&lines, &mapped.records) {
+        for o in &run.observers {
+            if let Some(r) = run.records(
+                "declare",
+                o,
+                Side::Pre,
+                &resolved.rules,
+                files.as_ref(),
+                &resolved.existing,
+                &resolved.existing_local,
+                err,
+            )? {
+                pre_mapped.add(r);
+            }
+        }
+    }
+    let declared = match finish_with(&lines, resolved, &mapped.records, &pre_mapped.records) {
         Ok(d) => d,
         Err(e) => return Ok(line_error(&e, err)),
     };

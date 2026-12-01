@@ -1119,6 +1119,25 @@ the one `KeyId` that every unit of that name (and kind, if given) has.
 | `relocate`, a non-empty `<parent>` | the post-images | none |
 | `changed`, `removed`, `existing`, `members`, `unlisted` | the pre-images | none |
 | `created`, `kept` | the post-images | the rules (and `existing` lists, after `enumerate`) this file gives |
+| `kept`, a name no post-image unit has (WP-220) | the pre-images | the same |
+
+**A `kept` line resolved in the pre-images** (WP-220). A stayer the edit
+moved has no post-image unit of its old name, so resolved in the
+post-images alone its `kept` line was `NoUnit`, which reads like a typo:
+the natural reaction, dropping the line, made verify accept the moved
+stayer (its comparison alone does not see a member that moved under a
+namespace rule). So when no post-image unit has the line's name (and
+kind), the name is resolved in the pre-images walked under the same rules
+and `existing` lists, and that unit's key is listed in `kept`. Under the
+rules the moved unit has that key too, so the observers that moved it
+count it in `kept_via` and are stale (§9.2): the moved stayer is a
+finding, not a refusal. A name no unit of either image has is `NoUnit`
+with the post-images' message, as before. Nothing is guessed: the
+pre-images are consulted only for a name the post-images lack, and the
+resolution is §2.3's (one `KeyId`, no fallback key). A name the
+post-images have resolves there, as before
+(`crates/slip_cli/tests/verify_wrong_images.rs`, WP-194 `f1`, `f2`,
+`q2b`, `q3a` and `kept_typo`).
 
 **The `existing` line** (WP-144). Names an owned entity or whole named
 namespace that was already in a target namespace before the edit (§2.1,

@@ -1,2 +1,3 @@
-declare refuses kept legacy::s()
+declare ok
 states verified
+stale kept_via

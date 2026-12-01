@@ -14,3 +14,9 @@ A `-values` probe is the probe beside it with each `static_assert(C);` turned in
 `constexpr bool zz_check_<n> = C;` on both sides. The as-is post-image is often
 rejected only because the front end evaluates the failing static_assert
 (`not_parsed`). The `-values` form shows that verify's comparison sees the change.
+
+A `-right` probe is a control: the right image for the rule of the probe beside it,
+which verify must accept (`expect`: `accept`). Each wrong image whose rule asks for a
+namespace no pre-image has, or whose only finding is a namespace's, has one, so that
+its expected finding is about the image and not about the rule (review-220 V4/V5: a
+rule without `created acme` rejected the right image too, with the same finding).

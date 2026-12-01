@@ -1764,7 +1764,11 @@ as a `DECL` container to `--out`.
   post-image is parsed again with the rules (and any `existing` lists) the
   file gave and
   the run's files, each buffer decided by the subject path of its real
-  path as the verify job decides it (`spec/verify.md` §2.1). Every
+  path as the verify job decides it (`spec/verify.md` §2.1). If a `kept`
+  line names no unit of those records, every pre-image is parsed again
+  with the same rules, lists and files, and the line is resolved there
+  (WP-220, `spec/verify.md` §2.3: a stayer the edit moved is then stale
+  in verify, not refused here). Every
   post-image parse of `declare` and `units --post-image` with an image
   other than the identity is checked by the guards of the verify job
   that need only that parse, in its order: G1, L1, G4, G5 and G6

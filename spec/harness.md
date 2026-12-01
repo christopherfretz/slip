@@ -76,6 +76,13 @@ exit status 2, nothing runs.
 - `kiln` runs the same clippy and test with
   `-p slip_kiln -p slip_digest -p slip_script -p slip_refactor -p slip_cli`,
   the test only if clippy passed.
+- The `test` and `kiln` steps build every test target and do not run those
+  of `NOT_IN_GATE` (`xtask/src/ci.rs`), each covered whole by another
+  target the gate runs; the step prints `<step>: note: not run in the gate
+  (NOT_IN_GATE): <package>/<target>…`, and they stay runnable by hand
+  (`cargo test -p <package> --test <target>`). Today:
+  `slip_refactor/relocate_render`, whose every case
+  `relocate_render_verify` runs with `slip verify` added (WP-220).
 - `transform` runs `cargo xtask transform` (§6.3) over every transform
   test and fails if any outcome is `FAIL`, `XPASS`, `ERROR` or `KILLED`.
   Until the runner exists it prints

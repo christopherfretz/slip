@@ -1,7 +1,9 @@
-REJECTED ONLY BY DECLARE: the post moves a stayer, so `slip declare` refuses the `kept` line (no unit). With that line left out, verify accepts the image: its comparison alone does not see a moved stayer (WP-220).
+REJECTED AS STALE (WP-220 fix round 1, ruling 6): the post moves a stayer. `slip declare` no longer refuses its `kept` line (no post-image unit has the name): it resolves the name in the pre-images under the rules, so verify counts the moved stayer in `kept_via` and the observer is stale (`spec/verify.md` §9.2). Every observer's comparison alone still says `verified`; the stale count is what rejects the image. Before the round, `declare` refused the line with `no unit`, which reads like a typo.
 
 Wrong image from review-194/b WB2 probe q3a-keep-whole-in-one-view-rename-in-other (zz_review194b.rs in review-194b; post from .build/review-194/b/p*.log); policy 'stay legacy::s()\nstay legacy::t()\n'
 
 clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
 On the post-image: compiles.
 slip (WP-220 run): declare dropped ['kept legacy::s()']; verify `verified`, observers ['verified'].
+
+Observers: `a.cpp -DA` and `b.cpp`, as in the review's probe (review-220 MF1: with `a.cpp -DA` alone `legacy::s()` exists in no view, and the refusal was not about the move).

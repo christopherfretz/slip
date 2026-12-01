@@ -1,81 +1,89 @@
 # The converged images of `relocate_render.rs` that `slip verify` does not accept, in
-# the target `relocate_render_verify` (docs/wp/WP-220.md, part 2): `<case tag> <class>`.
-# A class `I_*` is class I (verify cannot decide: every finding is indeterminate); any
-# other is class P1 (verify rejects the image, a prediction miss). The causes are
-# `p1_class` in relocate_render.rs. A listed case must stay rejected (its case fails
-# once verify accepts it: take the line out); a case not listed fails on a rejection.
-# `SLIP_P1_LIST=1` lists every rejection instead of failing, to regenerate this file.
-c1v_friend_spec_stay_a I_class
+# the target `relocate_render_verify` (docs/wp/WP-220.md, part 2), one per line:
+#   <case tag> <class>[ | <expect>]...
+# The class names and their class (I, P1 or H) and cause are `p1_class` in
+# relocate_render.rs. Each <expect> is one part of the shape the rejection must have
+# (`Pin::matches`, tests/common/verify_cli.rs): `finding <kind> <name>` (a finding
+# group; every group not named must be indeterminate), `declare <line>` (the line
+# `slip declare` refuses), `stale <name>` (a pre-image unit an observer may be stale
+# for by `direct`; for class I a keyless unit the report finds indeterminate),
+# `kept_via <name>` (a kept unit an observer moved; not for class I) and
+# `unnamed <target>` (a policy `stay` target no unit is named by). A listed case must
+# stay rejected with that shape (its case fails once verify accepts it: take the line
+# out); a case not listed fails on a rejection. `SLIP_P1_LIST=1` (with `--nocapture`)
+# prints every rejection's shape instead of failing, to regenerate this file.
+c1v_friend_spec_stay_a friend_requalified | kept_via legacy::MB
 c1v_local_class_none I_class
 c1v_local_class_stay_a I_class
-c2v_friend_spec_owned_none friend_requalified
-c2v_friend_spec_owned_stay_class friend_requalified
-c2v_friend_spec_readonly render_edits_readonly
-fr10_kl_alone I_requires
-fr10_kl_direct_none I_requires
-fr10_kl_direct_stay_k I_requires
-fr10_kl_foreign_none I_requires
-fr10_kl_foreign_stay_k I_requires
-fr10_kl_friend_keyless_none I_requires
-fr10_kl_friend_keyless_stay_k I_requires
-fr10_kl_friend_keyless_unused_none I_requires
-fr10_kl_friend_keyless_unused_stay_k I_requires
-fr10_kl_friend_none I_friend
-fr10_kl_friend_nsdecl_none I_friend
-fr10_kl_friend_nsdecl_stay_k I_friend
-fr10_kl_friend_stay_f I_friend
-fr10_kl_friend_stay_k I_friend
-fr10_kl_include_nested_none I_requires
-fr10_kl_include_nested_stay_k I_requires
-fr10_kl_include_none I_requires
-fr10_kl_include_sib_none I_requires
-fr10_kl_include_sib_stay_k I_requires
-fr10_kl_include_stay_k I_requires
-fr10_kl_inst_direct_none I_class
-fr10_kl_inst_direct_stay_k I_class
-fr10_kl_inst_include_none I_class
-fr10_kl_inst_include_stay_k I_class
-fr10_kl_linkage_none I_requires
-fr10_kl_linkage_stay_k I_requires
-fr10_kl_macro_mixed_none I_requires
-fr10_kl_macro_mixed_stay_k I_requires
-fr10_kl_macro_none I_requires
-fr10_kl_macro_stay_k I_requires
-fr10_kl_member_inst_direct_none I_operands
-fr10_kl_member_inst_direct_stay_k I_operands
-fr10_kl_member_inst_include_none I_operands
-fr10_kl_member_inst_include_stay_k I_operands
-fr10_kl_nested_none I_requires
-fr10_kl_nested_stay_k I_requires
-fr10_kl_outside_none I_class
-fr10_kl_outside_stay_k I_class
-fr10_kl_skipped_stay_k I_requires
-fr10_kl_twice_none_f I_requires
-fr10_kl_twice_none_r I_requires
-fr10_kl_twice_stay_k_f I_requires
-fr10_kl_twice_stay_k_r I_requires
+c2v_friend_fn_template_owned_stay_friend stay_target_unnamed | unnamed legacy::fget
+c2v_friend_spec_owned_none friend_requalified | finding changed legacy::FS | finding removed legacy::FS::<friend int (legacy::FS<type-parameter-0-0>)> | finding added acme::FS::<friend int (acme::FS<type-parameter-0-0>)>
+c2v_friend_spec_owned_stay_class friend_requalified | finding changed legacy::FS | finding removed legacy::FS::<friend int (legacy::FS<type-parameter-0-0>)> | finding added legacy::FS::<friend int (legacy::FS<type-parameter-0-0>)> | finding derived_changed acme::<operands>
+c2v_friend_spec_readonly render_edits_readonly | finding changed legacy::FS | finding removed legacy::FS::<friend int (legacy::FS<type-parameter-0-0>)> | finding added legacy::FS::<friend int (legacy::FS<type-parameter-0-0>)>
+fr10_kl_alone I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_direct_none I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_direct_stay_k I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_foreign_none I_requires | stale main() | stale template <class> requires (...()) int legacy::v2::rf(type-parameter-0-0)
+fr10_kl_foreign_stay_k I_requires | stale main() | stale template <class> requires (...()) int legacy::v2::rf(type-parameter-0-0)
+fr10_kl_friend_keyless_none I_requires | stale legacy::H | stale legacy::H::<friend template <class> requires (...()) int legacy::ff(type-parameter-0-0)> | stale main() | stale template <class> requires (...()) int legacy::ff(type-parameter-0-0)
+fr10_kl_friend_keyless_stay_k I_requires | stale legacy::H | stale legacy::H::<friend template <class> requires (...()) int legacy::ff(type-parameter-0-0)> | stale main() | stale template <class> requires (...()) int legacy::ff(type-parameter-0-0)
+fr10_kl_friend_keyless_unused_none I_requires | stale legacy::H | stale legacy::H::<friend template <class> requires (...()) int legacy::ff(type-parameter-0-0)> | stale template <class> requires (...()) int legacy::ff(type-parameter-0-0)
+fr10_kl_friend_keyless_unused_stay_k I_requires | stale legacy::H | stale legacy::H::<friend template <class> requires (...()) int legacy::ff(type-parameter-0-0)> | stale template <class> requires (...()) int legacy::ff(type-parameter-0-0)
+fr10_kl_friend_none I_friend | stale legacy::C | stale legacy::C::<friend legacy::F> | stale legacy::C::m() | stale main()
+fr10_kl_friend_nsdecl_none I_friend | stale legacy::C | stale legacy::C::<friend legacy::F> | stale legacy::C::p | stale legacy::F::get()
+fr10_kl_friend_nsdecl_stay_k I_friend | stale legacy::C | stale legacy::C::<friend legacy::F> | stale legacy::C::p | stale legacy::F::get()
+fr10_kl_friend_stay_f I_friend | stale legacy::C | stale legacy::C::<friend legacy::F> | stale legacy::C::m() | stale main()
+fr10_kl_friend_stay_k I_friend | stale legacy::C | stale legacy::C::<friend legacy::F> | stale legacy::C::m() | stale main()
+fr10_kl_include_nested_none I_requires | stale main() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr10_kl_include_nested_stay_k I_requires | stale main() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr10_kl_include_none I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_include_sib_none I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_include_sib_stay_k I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_include_stay_k I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_inst_direct_none I_class | stale legacy::C | stale legacy::C::m() | stale legacy::C<int> | stale legacy::C<int>::m() | stale main()
+fr10_kl_inst_direct_stay_k I_class | stale legacy::C | stale legacy::C::m() | stale legacy::C<int> | stale legacy::C<int>::m() | stale main()
+fr10_kl_inst_include_none I_class | stale legacy::C | stale legacy::C::m() | stale legacy::C<int> | stale legacy::C<int>::m() | stale main()
+fr10_kl_inst_include_stay_k I_class | stale legacy::C | stale legacy::C::m() | stale legacy::C<int> | stale legacy::C<int>::m() | stale main()
+fr10_kl_linkage_none I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_linkage_stay_k I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_macro_mixed_none I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_macro_mixed_stay_k I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_macro_none I_requires | stale main() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr10_kl_macro_stay_k I_requires | stale main() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr10_kl_member_inst_direct_none I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::C<int>::m() | stale main()
+fr10_kl_member_inst_direct_stay_k I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::C<int>::m() | stale main()
+fr10_kl_member_inst_include_none I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::C<int>::m() | stale main()
+fr10_kl_member_inst_include_stay_k I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::C<int>::m() | stale main()
+fr10_kl_nested_none I_requires | stale main() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr10_kl_nested_stay_k I_requires | stale main() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr10_kl_outside_none I_class | stale legacy::C | stale legacy::C::m() | stale legacy::C<long> | stale legacy::C<long>::m() | stale main()
+fr10_kl_outside_stay_k I_class | stale legacy::C | stale legacy::C::m() | stale legacy::C<long> | stale legacy::C<long>::m() | stale main()
+fr10_kl_skipped_stay_k I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_twice_none_f I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_twice_none_r I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_twice_stay_k_f I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr10_kl_twice_stay_k_r I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
 fr10_kl_unsupported_class_none_f I_requires
 fr10_kl_unsupported_class_stay_k_f I_requires
 fr10_kl_unsupported_var_none_f I_requires
 fr10_kl_unsupported_var_stay_k_f I_requires
-fr11_wj1_dguide_none_f I_requires
-fr11_wj1_dguide_none_r I_requires
-fr11_wj1_dguide_stay_k_f I_requires
-fr11_wj1_dguide_stay_k_r I_requires
-fr11_wj1_dguide_stay_w_f I_requires
-fr11_wj1_dguide_stay_w_r I_requires
+fr11_wj1_dguide_none_f I_requires | stale template <class> requires (...()) legacy::W<type-parameter-0-0 *> legacy::<deduction guide for W>(type-parameter-0-0 *)
+fr11_wj1_dguide_none_r I_requires | stale template <class> requires (...()) legacy::W<type-parameter-0-0 *> legacy::<deduction guide for W>(type-parameter-0-0 *)
+fr11_wj1_dguide_stay_k_f I_requires | stale template <class> requires (...()) legacy::W<type-parameter-0-0 *> legacy::<deduction guide for W>(type-parameter-0-0 *)
+fr11_wj1_dguide_stay_k_r I_requires | stale template <class> requires (...()) legacy::W<type-parameter-0-0 *> legacy::<deduction guide for W>(type-parameter-0-0 *)
+fr11_wj1_dguide_stay_w_f I_requires | stale template <class> requires (...()) legacy::W<type-parameter-0-0 *> legacy::<deduction guide for W>(type-parameter-0-0 *)
+fr11_wj1_dguide_stay_w_r I_requires | stale template <class> requires (...()) legacy::W<type-parameter-0-0 *> legacy::<deduction guide for W>(type-parameter-0-0 *)
 fr11_wj1_fspec_none_f I_lambda
 fr11_wj1_fspec_none_r I_lambda
 fr11_wj1_fspec_outside_none_f I_lambda
 fr11_wj1_fspec_outside_none_r I_lambda
 fr11_wj1_fspec_outside_stay_k_f I_lambda
 fr11_wj1_fspec_outside_stay_k_r I_lambda
-fr11_wj1_fspec_outside_stay_sp_f I_lambda
-fr11_wj1_fspec_outside_stay_sp_r I_lambda
+fr11_wj1_fspec_outside_stay_sp_f I_lambda | unnamed legacy::sp
+fr11_wj1_fspec_outside_stay_sp_r I_lambda | unnamed legacy::sp
 fr11_wj1_fspec_stay_k_f I_lambda
 fr11_wj1_fspec_stay_k_r I_lambda
-fr11_wj1_fspec_stay_sp_f I_lambda
-fr11_wj1_fspec_stay_sp_r I_lambda
+fr11_wj1_fspec_stay_sp_f I_lambda | unnamed legacy::sp
+fr11_wj1_fspec_stay_sp_r I_lambda | unnamed legacy::sp
 fr11_wj1_partial_cpp_none_f I_requires
 fr11_wj1_partial_cpp_none_r I_requires
 fr11_wj1_partial_cpp_stay_c2_f I_requires
@@ -104,145 +112,167 @@ fr11_wj1_vpartial_stay_k_f I_requires
 fr11_wj1_vpartial_stay_k_r I_requires
 fr11_wj1_vpartial_stay_vt_f I_requires
 fr11_wj1_vpartial_stay_vt_r I_requires
-fr11_wj2_absolute_none_f I_requires
-fr11_wj2_absolute_none_r I_requires
-fr11_wj2_absolute_stay_k_f I_requires
-fr11_wj2_absolute_stay_k_r I_requires
-fr11_wj2_adl_direct_none_f I_requires
-fr11_wj2_adl_direct_none_r I_requires
-fr11_wj2_adl_targ_none_f I_requires
-fr11_wj2_adl_targ_none_r I_requires
-fr11_wj2_dependent_none_f I_requires
-fr11_wj2_dependent_none_r I_requires
-fr11_wj2_dependent_stay_k_f I_requires
-fr11_wj2_dependent_stay_k_r I_requires
-fr11_wj2_fr_before_none_f I_friend
-fr11_wj2_fr_before_none_r I_friend
-fr11_wj2_fr_before_stay_f_f I_friend
-fr11_wj2_fr_before_stay_f_r I_friend
-fr11_wj2_fr_before_stay_k_f I_friend
-fr11_wj2_fr_before_stay_k_r I_friend
-fr11_wj2_fr_fntmpl_none_f I_friend
-fr11_wj2_fr_fntmpl_none_r I_friend
-fr11_wj2_fr_fntmpl_stay_ff_f I_friend
-fr11_wj2_fr_fntmpl_stay_ff_r I_friend
-fr11_wj2_fr_fntmpl_stay_k_f I_friend
-fr11_wj2_fr_fntmpl_stay_k_r I_friend
-fr11_wj2_fr_tmpl_none_f I_friend
-fr11_wj2_fr_tmpl_none_r I_friend
-fr11_wj2_fr_tmpl_stay_ft_f I_friend
-fr11_wj2_fr_tmpl_stay_ft_r I_friend
-fr11_wj2_fr_tmpl_stay_k_f I_friend
-fr11_wj2_fr_tmpl_stay_k_r I_friend
-fr11_wj2_inst_arg_none_f I_operands
-fr11_wj2_inst_arg_none_r I_operands
-fr11_wj2_inst_arg_stay_k_f I_operands
-fr11_wj2_inst_arg_stay_k_r I_operands
-fr11_wj2_inst_arg_stay_sp_f I_operands
-fr11_wj2_inst_arg_stay_sp_r I_operands
-fr11_wj2_inst_deduced_none_f I_operands
-fr11_wj2_inst_deduced_none_r I_operands
-fr11_wj2_inst_deduced_stay_k_f I_operands
-fr11_wj2_inst_deduced_stay_k_r I_operands
-fr11_wj2_inst_deduced_stay_q_f I_operands
-fr11_wj2_inst_deduced_stay_q_r I_operands
-fr11_wj2_outside_def_none_f I_requires
-fr11_wj2_outside_def_none_r I_requires
-fr11_wj2_outside_def_stay_k_f I_requires
-fr11_wj2_outside_def_stay_k_r I_requires
-fr11_wj2_relative_none_f I_requires
-fr11_wj2_relative_none_r I_requires
-fr11_wj2_relative_stay_k_f I_requires
-fr11_wj2_relative_stay_k_r I_requires
-fr11_wj2_static_assert_none_f I_requires
-fr11_wj2_static_assert_stay_k_f I_requires
-fr11_wj2_static_assert_stay_q_f I_requires
-fr11_wj2_udir_none_f I_requires
-fr11_wj2_udir_none_r I_requires
-fr11_wj2_udir_stay_k_f I_requires
-fr11_wj2_udir_stay_k_r I_requires
-fr11_wj2_udir_stay_q_f I_requires
-fr11_wj2_udir_stay_q_r I_requires
-fr11_wj2_unq_none_f I_requires
-fr11_wj2_unq_none_r I_requires
-fr11_wj2_unq_stay_k_f I_requires
-fr11_wj2_unq_stay_k_r I_requires
-fr11_wj2_using_decl_none_f I_requires
-fr11_wj2_using_decl_none_r I_requires
-fr11_wj2_using_decl_only_none_f I_requires
-fr11_wj2_using_decl_only_none_r I_requires
-fr11_wj2_using_decl_only_stay_k_f I_requires
-fr11_wj2_using_decl_only_stay_k_r I_requires
-fr11_wj2_using_decl_only_stay_o_f I_requires
-fr11_wj2_using_decl_only_stay_o_r I_requires
-fr11_wj2_using_decl_stay_k_f I_requires
-fr11_wj2_using_decl_stay_k_r I_requires
-fr11_wj2_using_decl_stay_o_f I_requires
-fr11_wj2_using_decl_stay_o_r I_requires
-fr11_wj3_keyless_fn_none_f I_friend
-fr11_wj3_keyless_fn_none_r I_friend
-fr11_wj3_keyless_fn_stay_fz_f I_friend
-fr11_wj3_keyless_fn_stay_fz_r I_friend
-fr11_wj3_keyless_fn_stay_k_f I_friend
-fr11_wj3_keyless_fn_stay_k_r I_friend
-fr11_wj3_keyless_fntmpl_none_f I_friend
-fr11_wj3_keyless_fntmpl_none_r I_friend
-fr11_wj3_keyless_fntmpl_stay_ff_f I_friend
-fr11_wj3_keyless_fntmpl_stay_ff_r I_friend
-fr11_wj3_keyless_fntmpl_stay_k_f I_friend
-fr11_wj3_keyless_fntmpl_stay_k_r I_friend
-fr11_wj3_keyless_nested_fn_none_f I_friend
-fr11_wj3_keyless_nested_fn_none_r I_friend
-fr11_wj3_keyless_nested_fn_stay_fz_f I_friend
-fr11_wj3_keyless_nested_fn_stay_fz_r I_friend
-fr11_wj3_keyless_nested_fn_stay_k_f I_friend
-fr11_wj3_keyless_nested_fn_stay_k_r I_friend
-fr12_km1_both_none_f I_requires
-fr12_km1_both_none_r I_requires
-fr12_km1_both_stay_k_f I_requires
-fr12_km1_both_stay_k_r I_requires
-fr12_km1_both_stay_o_f I_requires
-fr12_km1_both_stay_o_r I_requires
-fr12_km3_lambda_var_none_f I_requires
-fr12_km3_lambda_var_none_r I_requires
-fr12_km3_lambda_var_stay_g_f I_requires
-fr12_km3_lambda_var_stay_g_r I_requires
-fr12_km3_lambda_var_stay_k_f I_requires
-fr12_km3_lambda_var_stay_k_r I_requires
-fr12_km4_two_phase_none_f I_requires
-fr12_km4_two_phase_stay_call_f I_requires
-fr12_km5_uninstantiated_none_f I_requires
-fr12_km5_uninstantiated_none_r I_requires
-fr12_km5_uninstantiated_stay_g_f I_requires
-fr12_km5_uninstantiated_stay_g_r I_requires
-fr12_km5_uninstantiated_stay_k_f I_requires
-fr12_km5_uninstantiated_stay_k_r I_requires
-fr12_wk1_alias_none_f I_requires
-fr12_wk1_alias_none_r I_requires
-fr12_wk1_alias_stay_k_f I_requires
-fr12_wk1_alias_stay_k_r I_requires
-fr12_wk1_var_none_f I_requires
-fr12_wk1_var_none_r I_requires
-fr12_wk1_var_stay_k_f I_requires
-fr12_wk1_var_stay_k_r I_requires
-fr12_wk2_inner_component_none_f namespace_reference_under_rule
-fr12_wk2_inner_component_none_r namespace_reference_under_rule
-fr12_wk2_nested_none_f I_requires
-fr12_wk2_nested_none_r I_requires
-fr12_wk2_other_header_none_f namespace_reference_under_rule
-fr12_wk2_other_header_none_r namespace_reference_under_rule
-fr12_wk2_other_header_stay_k_f namespace_reference_under_rule
-fr12_wk2_other_header_stay_k_r namespace_reference_under_rule
-fr12_wk2_other_header_stay_p_f namespace_reference_under_rule
-fr12_wk2_other_header_stay_p_r namespace_reference_under_rule
-fr12_wk2_outer_component_none_f namespace_reference_under_rule
-fr12_wk2_outer_component_none_r namespace_reference_under_rule
-fr12_wk2_outer_component_stay_p_f namespace_reference_under_rule
-fr12_wk2_outer_component_stay_p_r namespace_reference_under_rule
-fr12_wk2_own_opening_none_f namespace_reference_under_rule
-fr12_wk2_own_opening_none_r namespace_reference_under_rule
-fr12_wk2_same_opening_none_f namespace_reference_under_rule
-fr12_wk2_same_opening_none_r namespace_reference_under_rule
+fr11_wj2_absolute_none_f I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_absolute_none_r I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_absolute_stay_k_f I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_absolute_stay_k_r I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_adl_direct_none_f I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_adl_direct_none_r I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_adl_targ_none_f I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_adl_targ_none_r I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_dependent_none_f I_requires | stale template <class> int legacy::caller(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_dependent_none_r I_requires | stale template <class> int legacy::caller(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_dependent_stay_k_f I_requires | stale template <class> int legacy::caller(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_dependent_stay_k_r I_requires | stale template <class> int legacy::caller(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_fr_before_none_f I_friend | stale legacy::C | stale legacy::C::<friend legacy::F> | stale legacy::C::p | stale legacy::F::get()
+fr11_wj2_fr_before_none_r I_friend | stale legacy::C | stale legacy::C::<friend legacy::F> | stale legacy::C::p | stale legacy::F::get()
+fr11_wj2_fr_before_stay_f_f I_friend | stale legacy::C | stale legacy::C::<friend legacy::F> | stale legacy::C::p | stale legacy::F::get()
+fr11_wj2_fr_before_stay_f_r I_friend | stale legacy::C | stale legacy::C::<friend legacy::F> | stale legacy::C::p | stale legacy::F::get()
+fr11_wj2_fr_before_stay_k_f I_friend | stale legacy::C | stale legacy::C::<friend legacy::F> | stale legacy::C::p | stale legacy::F::get()
+fr11_wj2_fr_before_stay_k_r I_friend | stale legacy::C | stale legacy::C::<friend legacy::F> | stale legacy::C::p | stale legacy::F::get()
+fr11_wj2_fr_fntmpl_none_f I_friend | stale legacy::C | stale legacy::C::<friend template <class> int legacy::ff(type-parameter-1-0)> | stale legacy::C::friend template <class> int legacy::ff(type-parameter-1-0) | stale legacy::C::p | stale template <class> int legacy::ff(type-parameter-0-0)
+fr11_wj2_fr_fntmpl_none_r I_friend | stale legacy::C | stale legacy::C::<friend template <class> int legacy::ff(type-parameter-1-0)> | stale legacy::C::friend template <class> int legacy::ff(type-parameter-1-0) | stale legacy::C::p | stale template <class> int legacy::ff(type-parameter-0-0)
+fr11_wj2_fr_fntmpl_stay_ff_f I_friend | unnamed legacy::ff | stale legacy::C | stale legacy::C::<friend template <class> int legacy::ff(type-parameter-1-0)> | stale legacy::C::friend template <class> int legacy::ff(type-parameter-1-0) | stale legacy::C::p | stale template <class> int legacy::ff(type-parameter-0-0)
+fr11_wj2_fr_fntmpl_stay_ff_r I_friend | unnamed legacy::ff | stale legacy::C | stale legacy::C::<friend template <class> int legacy::ff(type-parameter-1-0)> | stale legacy::C::friend template <class> int legacy::ff(type-parameter-1-0) | stale legacy::C::p | stale template <class> int legacy::ff(type-parameter-0-0)
+fr11_wj2_fr_fntmpl_stay_k_f I_friend | stale legacy::C | stale legacy::C::<friend template <class> int legacy::ff(type-parameter-1-0)> | stale legacy::C::friend template <class> int legacy::ff(type-parameter-1-0) | stale legacy::C::p | stale template <class> int legacy::ff(type-parameter-0-0)
+fr11_wj2_fr_fntmpl_stay_k_r I_friend | stale legacy::C | stale legacy::C::<friend template <class> int legacy::ff(type-parameter-1-0)> | stale legacy::C::friend template <class> int legacy::ff(type-parameter-1-0) | stale legacy::C::p | stale template <class> int legacy::ff(type-parameter-0-0)
+fr11_wj2_fr_tmpl_none_f I_friend | stale legacy::C | stale legacy::C::<friend legacy::FT> | stale legacy::C::p | stale legacy::FT::get()
+fr11_wj2_fr_tmpl_none_r I_friend | stale legacy::C | stale legacy::C::<friend legacy::FT> | stale legacy::C::p | stale legacy::FT::get()
+fr11_wj2_fr_tmpl_stay_ft_f I_friend | stale legacy::C | stale legacy::C::<friend legacy::FT> | stale legacy::C::p | stale legacy::FT::get()
+fr11_wj2_fr_tmpl_stay_ft_r I_friend | stale legacy::C | stale legacy::C::<friend legacy::FT> | stale legacy::C::p | stale legacy::FT::get()
+fr11_wj2_fr_tmpl_stay_k_f I_friend | stale legacy::C | stale legacy::C::<friend legacy::FT> | stale legacy::C::p | stale legacy::FT::get()
+fr11_wj2_fr_tmpl_stay_k_r I_friend | stale legacy::C | stale legacy::C::<friend legacy::FT> | stale legacy::C::p | stale legacy::FT::get()
+fr11_wj2_inst_arg_none_f I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale main()
+fr11_wj2_inst_arg_none_r I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale main()
+fr11_wj2_inst_arg_stay_k_f I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale main()
+fr11_wj2_inst_arg_stay_k_r I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale main()
+fr11_wj2_inst_arg_stay_sp_f I_operands | unnamed legacy::sp | stale legacy::C | stale legacy::C::m() | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale main()
+fr11_wj2_inst_arg_stay_sp_r I_operands | unnamed legacy::sp | stale legacy::C | stale legacy::C::m() | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale main()
+fr11_wj2_inst_deduced_none_f I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale main()
+fr11_wj2_inst_deduced_none_r I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale main()
+fr11_wj2_inst_deduced_stay_k_f I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale main()
+fr11_wj2_inst_deduced_stay_k_r I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale main()
+fr11_wj2_inst_deduced_stay_q_f I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale main()
+fr11_wj2_inst_deduced_stay_q_r I_operands | stale legacy::C | stale legacy::C::m() | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale legacy::sp<legacy::C<int>>(legacy::C<int>) | stale main()
+fr11_wj2_outside_def_none_f I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_outside_def_none_r I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_outside_def_stay_k_f I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_outside_def_stay_k_r I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_relative_none_f I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_relative_none_r I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_relative_stay_k_f I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_relative_stay_k_r I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_static_assert_none_f I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_static_assert_stay_k_f I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_static_assert_stay_q_f I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_udir_none_f I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_udir_none_r I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_udir_stay_k_f I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_udir_stay_k_r I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_udir_stay_q_f I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_udir_stay_q_r I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr11_wj2_unq_none_f I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_unq_none_r I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_unq_stay_k_f I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_unq_stay_k_r I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_using_decl_none_f I_requires | stale legacy::in::<shadow template <class> requires (...()) int legacy::rf(type-parameter-0-0)> | stale legacy::in::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_using_decl_none_r I_requires | stale legacy::in::<shadow template <class> requires (...()) int legacy::rf(type-parameter-0-0)> | stale legacy::in::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_using_decl_only_none_f I_requires | stale legacy::<shadow template <class> requires (...()) int legacy::d::rf(type-parameter-0-0)> | stale legacy::caller() | stale template <class> requires (...()) int legacy::d::rf(type-parameter-0-0)
+fr11_wj2_using_decl_only_none_r I_requires | stale legacy::<shadow template <class> requires (...()) int legacy::d::rf(type-parameter-0-0)> | stale legacy::caller() | stale template <class> requires (...()) int legacy::d::rf(type-parameter-0-0)
+fr11_wj2_using_decl_only_stay_k_f I_requires | stale legacy::<shadow template <class> requires (...()) int legacy::d::rf(type-parameter-0-0)> | stale legacy::caller() | stale template <class> requires (...()) int legacy::d::rf(type-parameter-0-0)
+fr11_wj2_using_decl_only_stay_k_r I_requires | stale legacy::<shadow template <class> requires (...()) int legacy::d::rf(type-parameter-0-0)> | stale legacy::caller() | stale template <class> requires (...()) int legacy::d::rf(type-parameter-0-0)
+fr11_wj2_using_decl_only_stay_o_f I_requires | stale legacy::<shadow template <class> requires (...()) int legacy::d::rf(type-parameter-0-0)> | stale legacy::caller() | stale template <class> requires (...()) int legacy::d::rf(type-parameter-0-0)
+fr11_wj2_using_decl_only_stay_o_r I_requires | stale legacy::<shadow template <class> requires (...()) int legacy::d::rf(type-parameter-0-0)> | stale legacy::caller() | stale template <class> requires (...()) int legacy::d::rf(type-parameter-0-0)
+fr11_wj2_using_decl_stay_k_f I_requires | stale legacy::in::<shadow template <class> requires (...()) int legacy::rf(type-parameter-0-0)> | stale legacy::in::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_using_decl_stay_k_r I_requires | stale legacy::in::<shadow template <class> requires (...()) int legacy::rf(type-parameter-0-0)> | stale legacy::in::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_using_decl_stay_o_f I_requires | stale legacy::in::<shadow template <class> requires (...()) int legacy::rf(type-parameter-0-0)> | stale legacy::in::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj2_using_decl_stay_o_r I_requires | stale legacy::in::<shadow template <class> requires (...()) int legacy::rf(type-parameter-0-0)> | stale legacy::in::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr11_wj3_keyed_fntmpl_stay_ff_f stay_target_unnamed | unnamed legacy::ff
+fr11_wj3_keyed_fntmpl_stay_ff_r stay_target_unnamed | unnamed legacy::ff
+fr11_wj3_keyless_fn_none_f I_friend | stale legacy::C | stale legacy::C::<friend legacy::fz()> | stale legacy::C::friend legacy::fz() | stale legacy::C::p | stale legacy::fz()
+fr11_wj3_keyless_fn_none_r I_friend | stale legacy::C | stale legacy::C::<friend legacy::fz()> | stale legacy::C::friend legacy::fz() | stale legacy::C::p | stale legacy::fz()
+fr11_wj3_keyless_fn_stay_fz_f I_friend | stale legacy::C | stale legacy::C::<friend legacy::fz()> | stale legacy::C::friend legacy::fz() | stale legacy::C::p | stale legacy::fz()
+fr11_wj3_keyless_fn_stay_fz_r I_friend | stale legacy::C | stale legacy::C::<friend legacy::fz()> | stale legacy::C::friend legacy::fz() | stale legacy::C::p | stale legacy::fz()
+fr11_wj3_keyless_fn_stay_k_f I_friend | stale legacy::C | stale legacy::C::<friend legacy::fz()> | stale legacy::C::friend legacy::fz() | stale legacy::C::p | stale legacy::fz()
+fr11_wj3_keyless_fn_stay_k_r I_friend | stale legacy::C | stale legacy::C::<friend legacy::fz()> | stale legacy::C::friend legacy::fz() | stale legacy::C::p | stale legacy::fz()
+fr11_wj3_keyless_fntmpl_none_f I_friend | stale legacy::C | stale legacy::C::<friend template <class> int legacy::ff(type-parameter-1-0)> | stale legacy::C::friend template <class> int legacy::ff(type-parameter-1-0) | stale legacy::C::p | stale template <class> int legacy::ff(type-parameter-0-0)
+fr11_wj3_keyless_fntmpl_none_r I_friend | stale legacy::C | stale legacy::C::<friend template <class> int legacy::ff(type-parameter-1-0)> | stale legacy::C::friend template <class> int legacy::ff(type-parameter-1-0) | stale legacy::C::p | stale template <class> int legacy::ff(type-parameter-0-0)
+fr11_wj3_keyless_fntmpl_stay_ff_f I_friend | unnamed legacy::ff | stale legacy::C | stale legacy::C::<friend template <class> int legacy::ff(type-parameter-1-0)> | stale legacy::C::friend template <class> int legacy::ff(type-parameter-1-0) | stale legacy::C::p | stale template <class> int legacy::ff(type-parameter-0-0)
+fr11_wj3_keyless_fntmpl_stay_ff_r I_friend | unnamed legacy::ff | stale legacy::C | stale legacy::C::<friend template <class> int legacy::ff(type-parameter-1-0)> | stale legacy::C::friend template <class> int legacy::ff(type-parameter-1-0) | stale legacy::C::p | stale template <class> int legacy::ff(type-parameter-0-0)
+fr11_wj3_keyless_fntmpl_stay_k_f I_friend | stale legacy::C | stale legacy::C::<friend template <class> int legacy::ff(type-parameter-1-0)> | stale legacy::C::friend template <class> int legacy::ff(type-parameter-1-0) | stale legacy::C::p | stale template <class> int legacy::ff(type-parameter-0-0)
+fr11_wj3_keyless_fntmpl_stay_k_r I_friend | stale legacy::C | stale legacy::C::<friend template <class> int legacy::ff(type-parameter-1-0)> | stale legacy::C::friend template <class> int legacy::ff(type-parameter-1-0) | stale legacy::C::p | stale template <class> int legacy::ff(type-parameter-0-0)
+fr11_wj3_keyless_nested_fn_none_f I_friend | stale legacy::C | stale legacy::C::N | stale legacy::C::N::<friend legacy::fz()> | stale legacy::C::N::friend legacy::fz() | stale legacy::C::N::p | stale legacy::fz()
+fr11_wj3_keyless_nested_fn_none_r I_friend | stale legacy::C | stale legacy::C::N | stale legacy::C::N::<friend legacy::fz()> | stale legacy::C::N::friend legacy::fz() | stale legacy::C::N::p | stale legacy::fz()
+fr11_wj3_keyless_nested_fn_stay_fz_f I_friend | stale legacy::C | stale legacy::C::N | stale legacy::C::N::<friend legacy::fz()> | stale legacy::C::N::friend legacy::fz() | stale legacy::C::N::p | stale legacy::fz()
+fr11_wj3_keyless_nested_fn_stay_fz_r I_friend | stale legacy::C | stale legacy::C::N | stale legacy::C::N::<friend legacy::fz()> | stale legacy::C::N::friend legacy::fz() | stale legacy::C::N::p | stale legacy::fz()
+fr11_wj3_keyless_nested_fn_stay_k_f I_friend | stale legacy::C | stale legacy::C::N | stale legacy::C::N::<friend legacy::fz()> | stale legacy::C::N::friend legacy::fz() | stale legacy::C::N::p | stale legacy::fz()
+fr11_wj3_keyless_nested_fn_stay_k_r I_friend | stale legacy::C | stale legacy::C::N | stale legacy::C::N::<friend legacy::fz()> | stale legacy::C::N::friend legacy::fz() | stale legacy::C::N::p | stale legacy::fz()
+fr11_wj3_plain_fntmpl_stay_ff_f stay_target_unnamed | unnamed legacy::ff
+fr11_wj3_plain_fntmpl_stay_ff_r stay_target_unnamed | unnamed legacy::ff
+fr12_km1_both_none_f I_requires | stale legacy::dcall() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km1_both_none_r I_requires | stale legacy::dcall() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km1_both_stay_k_f I_requires | stale legacy::dcall() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km1_both_stay_k_r I_requires | stale legacy::dcall() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km1_both_stay_o_f I_requires | stale legacy::dcall() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km1_both_stay_o_r I_requires | stale legacy::dcall() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km3_lambda_var_none_f I_requires | stale legacy::v | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km3_lambda_var_none_r I_requires | stale legacy::v | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km3_lambda_var_stay_g_f I_requires | stale legacy::v | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km3_lambda_var_stay_g_r I_requires | stale legacy::v | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km3_lambda_var_stay_k_f I_requires | stale legacy::v | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km3_lambda_var_stay_k_r I_requires | stale legacy::v | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km4_two_phase_none_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km4_two_phase_stay_call_f I_requires | unnamed legacy::call | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km5_uninstantiated_none_f I_requires | stale template <class> int legacy::tcall(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km5_uninstantiated_none_r I_requires | stale template <class> int legacy::tcall(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km5_uninstantiated_stay_g_f I_requires | stale template <class> int legacy::tcall(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km5_uninstantiated_stay_g_r I_requires | stale template <class> int legacy::tcall(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km5_uninstantiated_stay_k_f I_requires | stale template <class> int legacy::tcall(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_km5_uninstantiated_stay_k_r I_requires | stale template <class> int legacy::tcall(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk1_alias_none_f I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk1_alias_none_r I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk1_alias_stay_k_f I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk1_alias_stay_k_r I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk1_var_none_f I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk1_var_none_r I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk1_var_stay_k_f I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk1_var_stay_k_r I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk2_inner_component_none_f namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk2_inner_component_none_r namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk2_nested_none_f I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr12_wk2_nested_none_r I_requires | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr12_wk2_other_header_none_f namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk2_other_header_none_r namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk2_other_header_stay_k_f namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk2_other_header_stay_k_r namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk2_other_header_stay_p_f namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk2_other_header_stay_p_r namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk2_outer_component_none_f namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr12_wk2_outer_component_none_r namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr12_wk2_outer_component_stay_p_f namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr12_wk2_outer_component_stay_p_r namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::in::rf(type-parameter-0-0)
+fr12_wk2_own_opening_none_f namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk2_own_opening_none_r namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk2_same_opening_none_f namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+fr12_wk2_same_opening_none_r namespace_reference_under_rule | finding changed legacy::L | stale legacy::caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+mf3_fn_spec_stay stay_target_unnamed | unnamed legacy::fs
+mff1_inline_inside_policy_one_tu stay_target_unnamed | unnamed legacy::In
+mff1_inline_inside_policy_two_tus stay_target_unnamed | unnamed legacy::In
+mfh1_fn_block_same_stay_aa stay_target_unnamed | unnamed legacy::aa
+mfh1_fn_header_other_stay_aa stay_target_unnamed | unnamed legacy::aa
+mfh1_fn_header_same_stay_aa stay_target_unnamed | unnamed legacy::aa
+mfh1_fn_lambda_same_stay_aa stay_target_unnamed | unnamed legacy::aa
+mfh1_fn_macro_same_stay_aa stay_target_unnamed | unnamed legacy::aa
+mfh1_fn_template_other_stay_user stay_target_unnamed | unnamed legacy::u
+mfh1_fn_template_same_stay_user stay_target_unnamed | unnamed legacy::u
+mfh1_var_block_same_stay_aa stay_target_unnamed | unnamed legacy::aa
+mfh1_var_header_other_stay_aa stay_target_unnamed | unnamed legacy::aa
+mfh1_var_header_same_stay_aa stay_target_unnamed | unnamed legacy::aa
+mfh1_var_lambda_same_stay_aa stay_target_unnamed | unnamed legacy::aa
+mfh1_var_macro_same_stay_aa stay_target_unnamed | unnamed legacy::aa
+mfh1_var_template_other_stay_user stay_target_unnamed | unnamed legacy::u
+mfh1_var_template_same_stay_user stay_target_unnamed | unnamed legacy::u
+mfh1_writer_defarg_stay_aa stay_target_unnamed | unnamed legacy::aa
 mfi1_alias_blockonly_none I_operands
 mfi1_alias_blockonly_stay_owner I_operands
 mfi1_alias_blockonly_stay_target I_operands
@@ -250,31 +280,31 @@ mfi1_alias_nsdecl_none I_operands
 mfi1_alias_nsdecl_stay_owner I_operands
 mfi1_alias_nsdecl_stay_target I_operands
 mfi1_nttp_blockonly_none I_operands
-mfi1_nttp_blockonly_stay_owner I_operands
+mfi1_nttp_blockonly_stay_owner I_operands | unnamed legacy::f
 mfi1_nttp_blockonly_stay_target I_operands
 mfi1_nttp_nsdecl_none I_operands
-mfi1_nttp_nsdecl_stay_owner I_operands
+mfi1_nttp_nsdecl_stay_owner I_operands | unnamed legacy::f
 mfi1_nttp_nsdecl_stay_target I_operands
 mfi1_tmpl_tmpl_blockonly_none I_operands
-mfi1_tmpl_tmpl_blockonly_stay_owner I_operands
+mfi1_tmpl_tmpl_blockonly_stay_owner I_operands | unnamed legacy::f
 mfi1_tmpl_tmpl_blockonly_stay_target I_operands
 mfi1_tmpl_tmpl_nsdecl_none I_operands
-mfi1_tmpl_tmpl_nsdecl_stay_owner I_operands
+mfi1_tmpl_tmpl_nsdecl_stay_owner I_operands | unnamed legacy::f
 mfi1_tmpl_tmpl_nsdecl_stay_target I_operands
 mfi1_tparm_vt_none I_operands
 mfi1_tparm_vt_stay_owner I_operands
 mfi1_tparm_vt_stay_target I_operands
 mfi1_tparmdecl_after_none I_lambda
-mfi1_tparmdecl_after_stay_owner I_lambda
+mfi1_tparmdecl_after_stay_owner I_lambda | unnamed legacy::f
 mfi1_tparmdecl_after_stay_target I_lambda
 mfi1_tparmdecl_cls_none I_lambda
 mfi1_tparmdecl_cls_stay_owner I_lambda
 mfi1_tparmdecl_cls_stay_target I_lambda
 mfi1_tparmdecl_fn_none I_lambda
-mfi1_tparmdecl_fn_stay_owner I_lambda
+mfi1_tparmdecl_fn_stay_owner I_lambda | unnamed legacy::f
 mfi1_tparmdecl_fn_stay_target I_lambda
 mfi1_tparmdecl_var_none I_lambda
-mfi1_tparmdecl_var_stay_owner I_lambda
+mfi1_tparmdecl_var_stay_owner I_lambda | unnamed legacy::f
 mfi1_tparmdecl_var_stay_target I_lambda
 mfi1_ttp_cls_blockonly_none I_lambda
 mfi1_ttp_cls_blockonly_stay_owner I_lambda
@@ -283,10 +313,10 @@ mfi1_ttp_cls_nsdecl_none I_lambda
 mfi1_ttp_cls_nsdecl_stay_owner I_lambda
 mfi1_ttp_cls_nsdecl_stay_target I_lambda
 mfi1_ttp_fn_blockonly_none I_lambda
-mfi1_ttp_fn_blockonly_stay_owner I_lambda
+mfi1_ttp_fn_blockonly_stay_owner I_lambda | unnamed legacy::f
 mfi1_ttp_fn_blockonly_stay_target I_lambda
 mfi1_ttp_fn_nsdecl_none I_lambda
-mfi1_ttp_fn_nsdecl_stay_owner I_lambda
+mfi1_ttp_fn_nsdecl_stay_owner I_lambda | unnamed legacy::f
 mfi1_ttp_fn_nsdecl_stay_target I_lambda
 mfi1_vartmpl_blockonly_none I_class
 mfi1_vartmpl_blockonly_stay_owner I_class
@@ -297,161 +327,162 @@ mfi1_vartmpl_ttp_blockonly_stay_target I_operands
 mfi1_vartmpl_ttp_nsdecl_none I_operands
 mfi1_vartmpl_ttp_nsdecl_stay_owner I_operands
 mfi1_vartmpl_ttp_nsdecl_stay_target I_operands
-mfi2_targ_other_stay_f kept_name_under_rules
-mfi2_targ_other_stay_outer kept_name_under_rules
-mfi2_targ_same_stay_f kept_name_under_rules
-mfi2_targ_same_stay_outer kept_name_under_rules
+mfi2_targ_other_stay_outer kept_name_under_rules | declare kept [function] legacy::tuse(acme::Box<legacy::F> *)
+mfi2_targ_same_stay_outer kept_name_under_rules | declare kept [function] legacy::tuse(acme::Box<legacy::F> *)
 nl3_block_scope_nested_none_f I_operands
 nl3_block_scope_nested_stay_cb_f I_operands
 nl3_block_scope_nested_stay_k_f I_operands
-nl3_concept_lambda_call_none_f I_requires
-nl3_concept_lambda_call_none_r I_requires
-nl3_concept_lambda_call_stay_g_f I_requires
-nl3_concept_lambda_call_stay_g_r I_requires
-nl3_concept_lambda_call_stay_k_f I_requires
-nl3_concept_lambda_call_stay_k_r I_requires
-nl3_concept_lambda_none_f I_requires
-nl3_concept_lambda_none_r I_requires
-nl3_concept_lambda_stay_g_f I_requires
-nl3_concept_lambda_stay_g_r I_requires
-nl3_concept_lambda_stay_k_f I_requires
-nl3_concept_lambda_stay_k_r I_requires
-nl3_concept_nested_none_f I_requires
-nl3_concept_nested_none_r I_requires
-nl3_concept_nested_stay_g_f I_requires
-nl3_concept_nested_stay_g_r I_requires
-nl3_concept_nested_stay_k_f I_requires
-nl3_concept_nested_stay_k_r I_requires
-nl3_concept_plain_none_f I_requires
-nl3_concept_plain_none_r I_requires
-nl3_concept_plain_stay_g_f I_requires
-nl3_concept_plain_stay_g_r I_requires
-nl3_concept_plain_stay_k_f I_requires
-nl3_concept_plain_stay_k_r I_requires
-nl3_fn_requires_clause_none_f I_requires
-nl3_fn_requires_clause_none_r I_requires
-nl3_fn_requires_clause_stay_g_f I_requires
-nl3_fn_requires_clause_stay_g_r I_requires
-nl3_fn_requires_clause_stay_k_f I_requires
-nl3_fn_requires_clause_stay_k_r I_requires
-nl3_lambda_default_in_req_none_f I_requires
-nl3_lambda_default_in_req_none_r I_requires
-nl3_lambda_default_in_req_stay_g_f I_requires
-nl3_lambda_default_in_req_stay_g_r I_requires
-nl3_lambda_default_in_req_stay_k_f I_requires
-nl3_lambda_default_in_req_stay_k_r I_requires
-nl3_nested_in_lambda_none_f I_requires
-nl3_nested_in_lambda_none_r I_requires
-nl3_nested_in_lambda_stay_g_f I_requires
-nl3_nested_in_lambda_stay_g_r I_requires
-nl3_nested_in_lambda_stay_k_f I_requires
-nl3_nested_in_lambda_stay_k_r I_requires
-nl3v_ct_nsdmi_none_f I_requires
-nl3v_ct_nsdmi_none_r I_requires
-nl3v_ct_nsdmi_stay_g_f I_requires
-nl3v_ct_nsdmi_stay_g_r I_requires
-nl3v_ct_nsdmi_stay_k_f I_requires
-nl3v_ct_nsdmi_stay_k_r I_requires
-nl3v_ct_reqexpr_none_f I_requires
-nl3v_ct_reqexpr_none_r I_requires
-nl3v_ct_reqexpr_stay_g_f I_requires
-nl3v_ct_reqexpr_stay_g_r I_requires
-nl3v_ct_reqexpr_stay_k_f I_requires
-nl3v_ct_reqexpr_stay_k_r I_requires
-nl3v_dguide_clause_none_f I_requires
-nl3v_dguide_clause_none_r I_requires
-nl3v_dguide_clause_stay_g_f I_requires
-nl3v_dguide_clause_stay_g_r I_requires
-nl3v_dguide_clause_stay_k_f I_requires
-nl3v_dguide_clause_stay_k_r I_requires
-nl3v_dguide_reqexpr_none_f I_requires
-nl3v_dguide_reqexpr_none_r I_requires
-nl3v_dguide_reqexpr_stay_g_f I_requires
-nl3v_dguide_reqexpr_stay_g_r I_requires
-nl3v_dguide_reqexpr_stay_k_f I_requires
-nl3v_dguide_reqexpr_stay_k_r I_requires
-nl3v_dta_none_f I_requires
-nl3v_dta_none_r I_requires
-nl3v_dta_reqexpr_none_f I_requires
-nl3v_dta_reqexpr_none_r I_requires
-nl3v_dta_reqexpr_stay_g_f I_requires
-nl3v_dta_reqexpr_stay_g_r I_requires
-nl3v_dta_reqexpr_stay_k_f I_requires
-nl3v_dta_reqexpr_stay_k_r I_requires
-nl3v_dta_stay_g_f I_requires
-nl3v_dta_stay_g_r I_requires
-nl3v_dta_stay_k_f I_requires
-nl3v_dta_stay_k_r I_requires
-nl3v_explicit_none_f I_requires
-nl3v_explicit_none_r I_requires
-nl3v_explicit_stay_g_f I_requires
-nl3v_explicit_stay_g_r I_requires
-nl3v_explicit_stay_k_f I_requires
-nl3v_explicit_stay_k_r I_requires
-nl3v_noexcept_none_f I_requires
-nl3v_noexcept_none_r I_requires
-nl3v_noexcept_reqexpr_none_f I_requires
-nl3v_noexcept_reqexpr_none_r I_requires
-nl3v_noexcept_reqexpr_stay_g_f I_requires
-nl3v_noexcept_reqexpr_stay_g_r I_requires
-nl3v_noexcept_reqexpr_stay_k_f I_requires
-nl3v_noexcept_reqexpr_stay_k_r I_requires
-nl3v_noexcept_stay_g_f I_requires
-nl3v_noexcept_stay_g_r I_requires
-nl3v_noexcept_stay_k_f I_requires
-nl3v_noexcept_stay_k_r I_requires
-nl3v_sa_reqexpr_none_f I_requires
-nl3v_sa_reqexpr_none_r I_requires
-nl3v_sa_reqexpr_stay_g_f I_requires
-nl3v_sa_reqexpr_stay_g_r I_requires
-nl3v_sa_reqexpr_stay_k_f I_requires
-nl3v_sa_reqexpr_stay_k_r I_requires
-nl3v_static_assert_none_f I_requires
-nl3v_static_assert_none_r I_requires
-nl3v_static_assert_stay_g_f I_requires
-nl3v_static_assert_stay_g_r I_requires
-nl3v_static_assert_stay_k_f I_requires
-nl3v_static_assert_stay_k_r I_requires
-nl3v_trailing_decltype_none_f I_requires
-nl3v_trailing_decltype_none_r I_requires
-nl3v_trailing_decltype_stay_g_f I_requires
-nl3v_trailing_decltype_stay_g_r I_requires
-nl3v_trailing_decltype_stay_k_f I_requires
-nl3v_trailing_decltype_stay_k_r I_requires
-nl3v_var_reqexpr_none_f I_requires
-nl3v_var_reqexpr_none_r I_requires
-nl3v_var_reqexpr_stay_g_f I_requires
-nl3v_var_reqexpr_stay_g_r I_requires
-nl3v_var_reqexpr_stay_k_f I_requires
-nl3v_var_reqexpr_stay_k_r I_requires
-nl3v_var_template_none_f I_requires
-nl3v_var_template_none_r I_requires
-nl3v_var_template_stay_g_f I_requires
-nl3v_var_template_stay_g_r I_requires
-nl3v_var_template_stay_k_f I_requires
-nl3v_var_template_stay_k_r I_requires
-sfi2_au anonymous_union_object
-sfi2_na anonymous_union_object
-sfi4_inner_moves block_extern_name
-sfi4_inner_stay block_extern_name
-sfl1_f3_none_f I_requires
-sfl1_f3_none_r I_requires
-sfl1_f3_stay_g_f I_requires
-sfl1_f3_stay_g_r I_requires
-sfl1_f3_stay_k_f I_requires
-sfl1_f3_stay_k_r I_requires
-sfl1_f4_none_f I_requires
-sfl1_f4_none_r I_requires
-sfl1_f4_stay_g_f I_requires
-sfl1_f4_stay_g_r I_requires
-sfl1_f4_stay_k_f I_requires
-sfl1_f4_stay_k_r I_requires
-sfl2_both_closure_dep_none_f namespace_reference_under_rule
-sfl2_both_closure_dep_none_r namespace_reference_under_rule
-sfl2_both_closure_dep_stay_k_f I_requires
-sfl2_both_closure_dep_stay_k_r I_requires
-sfl2_both_closure_none_f namespace_reference_under_rule
-sfl2_both_closure_none_r namespace_reference_under_rule
-sfl2_both_closure_stay_k_f I_requires
-sfl2_both_closure_stay_k_r I_requires
-wp220_r1 render_edits_readonly
+nl3_concept_lambda_call_none_f I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_lambda_call_none_r I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_lambda_call_stay_g_f I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_lambda_call_stay_g_r I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_lambda_call_stay_k_f I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_lambda_call_stay_k_r I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_lambda_none_f I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_lambda_none_r I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_lambda_stay_g_f I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_lambda_stay_g_r I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_lambda_stay_k_f I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_lambda_stay_k_r I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_nested_none_f I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_nested_none_r I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_nested_stay_g_f I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_nested_stay_g_r I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_nested_stay_k_f I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_nested_stay_k_r I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_plain_none_f I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_plain_none_r I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_plain_stay_g_f I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_plain_stay_g_r I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_plain_stay_k_f I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_concept_plain_stay_k_r I_requires | stale legacy::Cn | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_fn_requires_clause_none_f I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires requires { ...; } int legacy::ft(type-parameter-0-0)
+nl3_fn_requires_clause_none_r I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires requires { ...; } int legacy::ft(type-parameter-0-0)
+nl3_fn_requires_clause_stay_g_f I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires requires { ...; } int legacy::ft(type-parameter-0-0)
+nl3_fn_requires_clause_stay_g_r I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires requires { ...; } int legacy::ft(type-parameter-0-0)
+nl3_fn_requires_clause_stay_k_f I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires requires { ...; } int legacy::ft(type-parameter-0-0)
+nl3_fn_requires_clause_stay_k_r I_requires | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires requires { ...; } int legacy::ft(type-parameter-0-0)
+nl3_lambda_default_in_req_none_f I_requires | stale legacy::C2 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_lambda_default_in_req_none_r I_requires | stale legacy::C2 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_lambda_default_in_req_stay_g_f I_requires | stale legacy::C2 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_lambda_default_in_req_stay_g_r I_requires | stale legacy::C2 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_lambda_default_in_req_stay_k_f I_requires | stale legacy::C2 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_lambda_default_in_req_stay_k_r I_requires | stale legacy::C2 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_nested_in_lambda_none_f I_requires | stale legacy::C1 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_nested_in_lambda_none_r I_requires | stale legacy::C1 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_nested_in_lambda_stay_g_f I_requires | stale legacy::C1 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_nested_in_lambda_stay_g_r I_requires | stale legacy::C1 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_nested_in_lambda_stay_k_f I_requires | stale legacy::C1 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3_nested_in_lambda_stay_k_r I_requires | stale legacy::C1 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_ct_nsdmi_none_f I_requires | stale legacy::Ns::v | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_ct_nsdmi_none_r I_requires | stale legacy::Ns::v | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_ct_nsdmi_stay_g_f I_requires | stale legacy::Ns::v | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_ct_nsdmi_stay_g_r I_requires | stale legacy::Ns::v | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_ct_nsdmi_stay_k_f I_requires | stale legacy::Ns::v | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_ct_nsdmi_stay_k_r I_requires | stale legacy::Ns::v | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_ct_reqexpr_none_f I_requires | stale legacy::Cr | stale legacy::Cr::v | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_ct_reqexpr_none_r I_requires | stale legacy::Cr | stale legacy::Cr::v | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_ct_reqexpr_stay_g_f I_requires | stale legacy::Cr | stale legacy::Cr::v | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_ct_reqexpr_stay_g_r I_requires | stale legacy::Cr | stale legacy::Cr::v | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_ct_reqexpr_stay_k_f I_requires | stale legacy::Cr | stale legacy::Cr::v | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_ct_reqexpr_stay_k_r I_requires | stale legacy::Cr | stale legacy::Cr::v | stale main() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_dguide_clause_none_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires (...()) legacy::Dg<type-parameter-0-0> legacy::<deduction guide for Dg>(type-parameter-0-0)
+nl3v_dguide_clause_none_r I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires (...()) legacy::Dg<type-parameter-0-0> legacy::<deduction guide for Dg>(type-parameter-0-0)
+nl3v_dguide_clause_stay_g_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires (...()) legacy::Dg<type-parameter-0-0> legacy::<deduction guide for Dg>(type-parameter-0-0)
+nl3v_dguide_clause_stay_g_r I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires (...()) legacy::Dg<type-parameter-0-0> legacy::<deduction guide for Dg>(type-parameter-0-0)
+nl3v_dguide_clause_stay_k_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires (...()) legacy::Dg<type-parameter-0-0> legacy::<deduction guide for Dg>(type-parameter-0-0)
+nl3v_dguide_clause_stay_k_r I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires (...()) legacy::Dg<type-parameter-0-0> legacy::<deduction guide for Dg>(type-parameter-0-0)
+nl3v_dguide_reqexpr_none_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires requires { ...; } legacy::Dg<type-parameter-0-0> legacy::<deduction guide for Dg>(type-parameter-0-0)
+nl3v_dguide_reqexpr_none_r I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires requires { ...; } legacy::Dg<type-parameter-0-0> legacy::<deduction guide for Dg>(type-parameter-0-0)
+nl3v_dguide_reqexpr_stay_g_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires requires { ...; } legacy::Dg<type-parameter-0-0> legacy::<deduction guide for Dg>(type-parameter-0-0)
+nl3v_dguide_reqexpr_stay_g_r I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires requires { ...; } legacy::Dg<type-parameter-0-0> legacy::<deduction guide for Dg>(type-parameter-0-0)
+nl3v_dguide_reqexpr_stay_k_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires requires { ...; } legacy::Dg<type-parameter-0-0> legacy::<deduction guide for Dg>(type-parameter-0-0)
+nl3v_dguide_reqexpr_stay_k_r I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0) | stale template <class> requires requires { ...; } legacy::Dg<type-parameter-0-0> legacy::<deduction guide for Dg>(type-parameter-0-0)
+nl3v_dta_none_f I_requires | stale template <class, int> int legacy::dta(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_dta_none_r I_requires | stale template <class, int> int legacy::dta(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_dta_reqexpr_none_f I_requires | stale template <class, bool> int legacy::db(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_dta_reqexpr_none_r I_requires | stale template <class, bool> int legacy::db(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_dta_reqexpr_stay_g_f I_requires | stale template <class, bool> int legacy::db(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_dta_reqexpr_stay_g_r I_requires | stale template <class, bool> int legacy::db(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_dta_reqexpr_stay_k_f I_requires | stale template <class, bool> int legacy::db(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_dta_reqexpr_stay_k_r I_requires | stale template <class, bool> int legacy::db(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_dta_stay_g_f I_requires | stale template <class, int> int legacy::dta(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_dta_stay_g_r I_requires | stale template <class, int> int legacy::dta(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_dta_stay_k_f I_requires | stale template <class, int> int legacy::dta(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_dta_stay_k_r I_requires | stale template <class, int> int legacy::dta(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_explicit_none_f I_requires | stale legacy::Ex::Ex(int) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_explicit_none_r I_requires | stale legacy::Ex::Ex(int) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_explicit_stay_g_f I_requires | stale legacy::Ex::Ex(int) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_explicit_stay_g_r I_requires | stale legacy::Ex::Ex(int) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_explicit_stay_k_f I_requires | stale legacy::Ex::Ex(int) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_explicit_stay_k_r I_requires | stale legacy::Ex::Ex(int) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_noexcept_none_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_noexcept_none_r I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_noexcept_reqexpr_none_f I_requires | stale template <class> int legacy::nr(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_noexcept_reqexpr_none_r I_requires | stale template <class> int legacy::nr(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_noexcept_reqexpr_stay_g_f I_requires | stale template <class> int legacy::nr(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_noexcept_reqexpr_stay_g_r I_requires | stale template <class> int legacy::nr(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_noexcept_reqexpr_stay_k_f I_requires | stale template <class> int legacy::nr(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_noexcept_reqexpr_stay_k_r I_requires | stale template <class> int legacy::nr(type-parameter-0-0) | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_noexcept_stay_g_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_noexcept_stay_g_r I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_noexcept_stay_k_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_noexcept_stay_k_r I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_sa_reqexpr_none_f I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_sa_reqexpr_none_r I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_sa_reqexpr_stay_g_f I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_sa_reqexpr_stay_g_r I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_sa_reqexpr_stay_k_f I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_sa_reqexpr_stay_k_r I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_static_assert_none_f I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_static_assert_none_r I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_static_assert_stay_g_f I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_static_assert_stay_g_r I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_static_assert_stay_k_f I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_static_assert_stay_k_r I_requires | stale legacy::<static_assert> | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_trailing_decltype_none_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_trailing_decltype_none_r I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_trailing_decltype_stay_g_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_trailing_decltype_stay_g_r I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_trailing_decltype_stay_k_f I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_trailing_decltype_stay_k_r I_requires | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_var_reqexpr_none_f I_requires | stale legacy::vr | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_var_reqexpr_none_r I_requires | stale legacy::vr | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_var_reqexpr_stay_g_f I_requires | stale legacy::vr | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_var_reqexpr_stay_g_r I_requires | stale legacy::vr | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_var_reqexpr_stay_k_f I_requires | stale legacy::vr | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_var_reqexpr_stay_k_r I_requires | stale legacy::vr | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_var_template_none_f I_requires | stale legacy::vt | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_var_template_none_r I_requires | stale legacy::vt | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_var_template_stay_g_f I_requires | stale legacy::vt | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_var_template_stay_g_r I_requires | stale legacy::vt | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_var_template_stay_k_f I_requires | stale legacy::vt | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+nl3v_var_template_stay_k_r I_requires | stale legacy::vt | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfh3_a4_g_only_stay_h stay_target_unnamed | unnamed legacy::h()
+sfh3_a4_g_only_stay_x stay_target_unnamed | unnamed legacy::x
+sfh3_blockfn_stay_hh stay_target_unnamed | unnamed legacy::hh
+sfi2_au anonymous_union_object | stale legacy::(object of (anonymous union for au))
+sfi2_na anonymous_union_object | stale legacy::(object of (anonymous union for na))
+sfi4_inner_moves block_extern_name | declare kept [variable] x
+sfi4_inner_stay block_extern_name | declare kept [variable] x | unnamed legacy::inner::x
+sfl1_f3_none_f I_requires | stale legacy::f3 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl1_f3_none_r I_requires | stale legacy::f3 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl1_f3_stay_g_f I_requires | stale legacy::f3 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl1_f3_stay_g_r I_requires | stale legacy::f3 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl1_f3_stay_k_f I_requires | stale legacy::f3 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl1_f3_stay_k_r I_requires | stale legacy::f3 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl1_f4_none_f I_requires | stale legacy::f4 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl1_f4_none_r I_requires | stale legacy::f4 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl1_f4_stay_g_f I_requires | stale legacy::f4 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl1_f4_stay_g_r I_requires | stale legacy::f4 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl1_f4_stay_k_f I_requires | stale legacy::f4 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl1_f4_stay_k_r I_requires | stale legacy::f4 | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl2_both_closure_dep_none_f namespace_reference_under_rule | finding removed <using_directive legacy> | finding added <using_directive legacy (the part the rule moves)> | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl2_both_closure_dep_none_r namespace_reference_under_rule | finding removed <using_directive legacy> | finding added <using_directive legacy (the part the rule moves)> | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl2_both_closure_dep_stay_k_f I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl2_both_closure_dep_stay_k_r I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl2_both_closure_none_f namespace_reference_under_rule | finding removed <using_directive legacy> | finding added <using_directive legacy (the part the rule moves)> | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl2_both_closure_none_r namespace_reference_under_rule | finding removed <using_directive legacy> | finding added <using_directive legacy (the part the rule moves)> | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl2_both_closure_stay_k_f I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+sfl2_both_closure_stay_k_r I_requires | stale caller() | stale template <class> requires (...()) int legacy::rf(type-parameter-0-0)
+wp220_r1 render_edits_readonly | finding changed legacy::FS | finding removed legacy::FS::<friend int (legacy::FS<type-parameter-0-0>)> | finding added legacy::FS::<friend int (legacy::FS<type-parameter-0-0>)>

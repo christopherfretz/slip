@@ -43,6 +43,44 @@ use std::time::{Duration, Instant};
 /// the `kiln-boundary` lint enforces).
 pub const KILN_CRATES: &[&str] = lint::KILN_LINKING;
 
+/// Test targets the gate builds and does not run, `(package, target)`: each
+/// is covered whole by another target the gate runs, and stays runnable by
+/// hand (`cargo test -p <package> --test <target>`).
+///
+/// - `slip_refactor/relocate_render`: `relocate_render_verify` mounts its
+///   file as a module and runs every case of it, with `slip verify` on each
+///   converged image (WP-220 ruling 7); running both cost the `kiln` step
+///   about 250 s.
+pub const NOT_IN_GATE: &[(&str, &str)] = &[("slip_refactor", "relocate_render")];
+
+/// Removes the targets of [`NOT_IN_GATE`] from `specs` and `expected`,
+/// after the cross-check of the built targets against `cargo metadata` (so
+/// a target that is no longer built still fails it); returns the removed
+/// ones as `<package>/<target>`.
+pub fn drop_not_in_gate(
+    specs: &mut Vec<test_runner::BinarySpec>,
+    expected: &mut std::collections::BTreeSet<test_runner::TargetKey>,
+    meta: &WorkspaceMeta,
+) -> Vec<String> {
+    let skipped = |k: &test_runner::TargetKey| {
+        let pkg = meta.packages.get(&k.package_id).map_or("", |p| p.name.as_str());
+        NOT_IN_GATE.iter().any(|(p, t)| *p == pkg && *t == k.name)
+    };
+    let mut dropped: Vec<String> = specs
+        .iter()
+        .filter_map(|s| s.target_key.as_ref())
+        .filter(|k| skipped(k))
+        .map(|k| {
+            let pkg = meta.packages.get(&k.package_id).map_or("", |p| p.name.as_str());
+            format!("{pkg}/{}", k.name)
+        })
+        .collect();
+    dropped.sort();
+    specs.retain(|s| !s.target_key.as_ref().is_some_and(skipped));
+    expected.retain(|k| !skipped(k));
+    dropped
+}
+
 /// One step of the gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Step {
@@ -367,7 +405,7 @@ fn run_test_step(
     let prev_times = test_runner::load_times(&times_path);
     test_runner::order_longest_first(&mut specs, &prev_times);
 
-    let expected_targets =
+    let mut expected_targets =
         match test_runner::verify_specs_match_metadata(&specs, &meta, selected_packages) {
             Ok(exp) => exp,
             Err(e) => {
@@ -376,6 +414,16 @@ fn run_test_step(
                 return StepOutcome::failed();
             }
         };
+
+    let dropped = drop_not_in_gate(&mut specs, &mut expected_targets.expected, &meta);
+    if !dropped.is_empty() {
+        let _ = writeln!(
+            out,
+            "{step_name}: note: not run in the gate (NOT_IN_GATE): {}",
+            dropped.join(", ")
+        );
+        let _ = out.flush();
+    }
 
     if let Some(note) =
         test_runner::format_skipped_features_note(step_name, &expected_targets.skipped_by_features)

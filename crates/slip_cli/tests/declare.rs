@@ -13,7 +13,8 @@
 //! `Fallback`, and a rule is what verification then checks.
 
 use slip_cli::declare::{
-    Entity, ErrorKind, Line, LineError, Needs, Resolved, finish, needs, read, resolve, resolve_with,
+    Entity, ErrorKind, Line, LineError, Needs, Resolved, finish, finish_with, kept_needs_pre,
+    needs, read, resolve, resolve_with,
 };
 use slip_digest::records::{Facts, Record, facts, records};
 use slip_digest::{Detail, Input, Options, Output};
@@ -597,6 +598,44 @@ fn s2_3_kept_resolves_in_the_mapped_post_image() {
     let e = finish(&read("kept fresh::stay\n\nkept fresh::stay").unwrap(), r, &mapped).unwrap_err();
     assert_eq!((e.line, e.kind), (3, ErrorKind::Duplicate), "{e}");
     assert_eq!(e.detail, "a second `kept` line for `fresh::stay`");
+}
+
+// WP-220 ruling 6 (review-220 SF4, the declare-only gap): a `kept` line
+// whose name no post-image unit has (the stayer was moved) resolves in the
+// pre-images under the rules, so its key is listed and verify finds the
+// moved stayer stale; a name the post-images have resolves there first; a
+// name in neither is `NoUnit` with the post-images' message (a typo still
+// refuses); one ambiguous in the pre-images is `Ambiguous`.
+#[test]
+fn wp220_kept_of_a_moved_stayer_resolves_in_the_pre_images() {
+    let p = pre();
+    let lines = read("relocate n => :: fresh\nkept n::stay\n").unwrap();
+    let r = resolve(&lines, &p.recs, &[]).unwrap();
+    let var = |name: &str| key(KeyKind::Variable, Parent::Unit(p.n.id()), ident(name), None);
+    let stay = var("stay");
+    // The post-image moved `stay`: under the rules it is `fresh::stay`.
+    let post = sorted(vec![rec(&stay, "fresh::stay")]);
+    let pre_mapped = sorted(vec![rec(&stay, "n::stay")]);
+    assert!(kept_needs_pre(&lines, &post));
+    let e = finish(&lines, r.clone(), &post).unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::NoUnit), "{e}");
+    let d = finish_with(&lines, r.clone(), &post, &pre_mapped).unwrap();
+    assert_eq!(d.kept(), [stay.id()]);
+    // A name the post-images have resolves there, not in the pre-images.
+    let other = var("other");
+    let post2 = sorted(vec![rec(&stay, "n::stay")]);
+    assert!(!kept_needs_pre(&lines, &post2));
+    let d = finish_with(&lines, r.clone(), &post2, &sorted(vec![rec(&other, "n::stay")])).unwrap();
+    assert_eq!(d.kept(), [stay.id()]);
+    // A typo: in neither image; the post-images' message.
+    let typo = read("relocate n => :: fresh\nkept n::stya\n").unwrap();
+    let e = finish_with(&typo, r.clone(), &post, &pre_mapped).unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::NoUnit), "{e}");
+    assert!(e.detail.contains("no unit of the post-images is named `n::stya`"), "{e}");
+    // Ambiguous in the pre-images: nothing is chosen.
+    let two = sorted(vec![rec(&stay, "n::stay"), rec(&other, "n::stay")]);
+    let e = finish_with(&lines, r, &post, &two).unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::Ambiguous), "{e}");
 }
 
 // WP-111 item 4, spec/verify.md §2.1 rule 1: a `relocate` line whose entity
