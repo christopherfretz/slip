@@ -881,6 +881,25 @@ fn s3_non_ascii_paths() {
     assert!(found[1].starts_with("xta\u{17f}k/src/zz.rs: case-collisions: "), "{found:?}");
 }
 
+// §3 `ascii-paths`, fix round 4, N-D3 (re-check d's mutant D2, which
+// leaves gitlinks out): a submodule whose path is not ASCII is refused
+// like a file's.
+#[test]
+fn s3_non_ascii_gitlink() {
+    let g = Fixture::new("unicode-gitlink");
+    git(g.root(), &["init", "-q"]);
+    g.write("xtask/src/zz.rs", "x\n");
+    git(g.root(), &["add", "-A"]);
+    let object = "0123456789abcdef0123456789abcdef01234567";
+    git(g.root(), &["update-index", "--add", "--cacheinfo", &format!("160000,{object},k\u{e9}ln")]);
+    let found: Vec<String> = lint(&g).into_iter().filter(|l| l.contains("ascii-paths")).collect();
+    assert_eq!(
+        found,
+        ["k\u{e9}ln: ascii-paths: `k\\u{e9}ln` is not ASCII; a case-insensitive file system may \
+          fold it into another path"],
+    );
+}
+
 // §3 `test-targets`, the forms it does not read (WP-213 fix round 2, SF-B1;
 // re-check b's three probes, adopted): an inline table, a dotted key and an
 // inline array of tables take a target out of `cargo test` as the plain
