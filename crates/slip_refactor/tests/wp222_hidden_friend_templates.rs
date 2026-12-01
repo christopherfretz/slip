@@ -1466,22 +1466,8 @@ int run() { return score(legacy::p1, 0) + score(legacy::p2, 0) + score(legacy::p
 /// the entry is given that shape here.
 #[test]
 fn wp222_n2_made_post_none_past_depth_limit_resolves_by_entity() {
-    let opens_inc = "\
-namespace legacy {
-inline int opens_fn() { return 2; }
-}
-";
-    let main_cpp = "\
-#include \"gen/opens.inc\"
-namespace legacy {
-template <class T> struct Q {
-  template <class U> friend int f(const Q &, U) { return 0; }
-};
-inline Q<int> a;
-inline Q<long> b;
-struct Plain {};
-}
-";
+    let opens_inc = "namespace legacy {\ninline int opens_fn() { return 2; }\n}\n";
+    let main_cpp = "#include \"gen/opens.inc\"\nnamespace legacy {\ntemplate <class T> struct Q {\n  template <class U> friend int f(const Q &, U) { return 0; }\n};\ninline Q<int> a;\ninline Q<long> b;\nstruct Plain {};\n}\n";
     let tree = Tree::new(
         &common::work_root(),
         "wp222_n2_post_none",
