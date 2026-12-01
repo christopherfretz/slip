@@ -1386,6 +1386,33 @@ fn lookup_holds_from_rows_dedup_precedence() {
     );
 }
 
+/// WP-226 closing MF-2a (repro `zz_r226_class_is_not_in_dedup_key`): two rows differing only
+/// by `HoldClass` (`h_op` vs `h_named`, identical `(routes, holder)`) are a duplicate on the
+/// wire and MUST fail both `LookupHoldsFact::validate` and `LookupHoldsFact::from_bytes`.
+#[test]
+fn lookup_holds_class_is_not_in_dedup_key() {
+    let k = d(1);
+    let mk = |class| HoldRow {
+        class,
+        site: 1,
+        holder: None,
+        routes: vec![HoldRoute {
+            found: UnitRef::Keyed(k),
+            kind: RouteKind::AdlNs { bringers: vec![UnitRef::Pinned] },
+        }],
+    };
+    let dup = LookupHoldsFact { rows: vec![mk(HoldClass::HOp), mk(HoldClass::HNamed)] };
+    assert!(dup.validate().is_err(), "duplicate (routes, holder) differing only in class");
+
+    // Same duplicate encoded directly on the wire must fail `from_bytes` with `Malformed`.
+    let mut enc = Encoder::new();
+    enc.count(2);
+    for cls in [HoldClass::HOp, HoldClass::HNamed] {
+        enc.uv(cls.code()).uv(1).u8(0).count(1).uv(1).digest(&k).uv(1).count(1).uv(2);
+    }
+    assert_eq!(LookupHoldsFact::from_bytes(enc.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn destination_fact_and_extension_round_trip_and_guards() {

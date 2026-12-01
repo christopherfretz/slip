@@ -5198,6 +5198,52 @@ fn adl_hold_unknown_unit_fails_closed() {
         .unwrap_err();
         assert_eq!(err_loc, FoldError::UnitUnknown { key: bad_loc, name: None });
     }
+
+    // Variant F1-i (MF-1, kills MQ3): TU-local DEPENDENCY unit (e.g. a `static` operator in
+    // a read-only header `/dep/d.h` under the root) with NO `MembersFact` is a valid fold unit:
+    // the local key stays via `S1Dependency` and holds its moving partner via `S4Adl`.
+    let raw_dep_loc = d(0x41);
+    let scoped_dep_loc = local_unit_key(&raw_dep_loc, b"/dep/d.h");
+    let dep_blob = FactBlob::new(
+        b"/dep/d.h".to_vec(),
+        vec![
+            OwnershipFact {
+                entities: Vec::new(),
+                local: vec![owned(raw_dep_loc, KeyKind::Function, "legacy::(anon)::op", true)],
+            }
+            .into_row(),
+        ],
+    );
+    let user_blob = FactBlob::new(
+        b"/src/b.cpp".to_vec(),
+        vec![
+            OwnershipFact {
+                entities: vec![owned(k_b, KeyKind::Class, "legacy::B", false)],
+                local: Vec::new(),
+            }
+            .into_row(),
+            members_row(&[k_b]),
+            holds_row(vec![HoldRow {
+                class: HoldClass::HOp,
+                site: 5,
+                holder: None,
+                routes: vec![adl_route(UnitRef::Keyed(scoped_dep_loc), vec![UnitRef::Keyed(k_b)])],
+            }]),
+        ],
+    );
+    let mut dep_store = BTreeMap::new();
+    let b_dep = put_blob(&mut dep_store, &dep_blob);
+    let b_usr = put_blob(&mut dep_store, &user_blob);
+    let dep_shards =
+        VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_dep, b_usr])))] };
+    let out_dep_loc =
+        fold(&dep_shards, &dep_store, &NoFiles, &mut FoldOptions::new(rule(), no_owned())).unwrap();
+    assert_eq!(out_dep_loc.stay_set.get(&scoped_dep_loc), Some(&[StayReason::S1Dependency][..]));
+    assert_eq!(out_dep_loc.stay_set.get(&k_b), Some(&[StayReason::S4Adl][..]));
+    assert!(
+        out_dep_loc.stay_set.local_kept.is_empty(),
+        "all-observer dep excluded from local_kept"
+    );
 }
 
 /// WP-226 FR1 F2 (M9 killer): equal `(len, rank)` repairs where the canonically first route
@@ -5246,6 +5292,67 @@ fn adl_hold_inline_root_fixed_found_holds_bringer() {
     };
     let out_nested = fold_holds(b"/src/a3.h", &[(k_u, "legacy::u")], vec![], vec![r_nested], "");
     assert_eq!(out_nested.stay_set.get(&k_u), Some(&[StayReason::S4Adl][..]));
+}
+
+/// WP-226 closing MF-2b (repro `zz_r226_batched_over_add`): §4.3 specifies batched per-step
+/// evaluation against the step's immutable `ctx.stay_set` snapshot, independent of row order.
+/// R1 needs `Z` alone; R2 (`bringers: [B, Z]` with `B < Z`) picks `B` in the same step
+/// although `Z` (added by R1) would satisfy both.
+#[test]
+fn adl_hold_batched_over_add() {
+    let (k_f, k_g, k_b, k_z) = (d(1), d(2), d(3), d(9));
+    let units = [(k_f, "legacy::F"), (k_g, "legacy::G"), (k_b, "legacy::B"), (k_z, "legacy::Z")];
+    let r1 = HoldRow {
+        class: HoldClass::HOp,
+        site: 1,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_f), vec![UnitRef::Keyed(k_z)])],
+    };
+    let r2 = HoldRow {
+        class: HoldClass::HOp,
+        site: 2,
+        holder: None,
+        routes: vec![adl_route(
+            UnitRef::Keyed(k_g),
+            vec![UnitRef::Keyed(k_b), UnitRef::Keyed(k_z)],
+        )],
+    };
+    let out = fold_holds(
+        b"/src/batch.h",
+        &units,
+        vec![],
+        vec![r1, r2],
+        "stay legacy::F\nstay legacy::G\n",
+    );
+    assert_eq!(out.stay_set.get(&k_z), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(
+        out.stay_set.get(&k_b),
+        Some(&[StayReason::S4Adl][..]),
+        "batched per-step semantics (over-add) as specified in §4.3"
+    );
+}
+
+/// WP-226 closing MF-2c (repro `zz_r226_udir_fixed_found_over_holds`): `ord_udir` with a
+/// `Fixed` `found` (`using namespace ::ext;` inside `--from`) conservatively holds both the
+/// moving directive `D` and the moving holder `u` because `σ(Fixed) = S` (sound over-hold).
+#[test]
+fn adl_hold_udir_fixed_found_over_holds() {
+    let (k_dir, k_holder) = (d(1), d(2));
+    let r = HoldRow {
+        class: HoldClass::HOp,
+        site: 3,
+        holder: Some(UnitRef::Keyed(k_holder)),
+        routes: vec![ord_udir_route(UnitRef::Fixed, UnitRef::Keyed(k_dir))],
+    };
+    let out = fold_holds(
+        b"/src/udir_fix.h",
+        &[(k_dir, "legacy::D"), (k_holder, "legacy::u")],
+        vec![],
+        vec![r],
+        "",
+    );
+    assert_eq!(out.stay_set.get(&k_dir), Some(&[StayReason::S4Adl][..]));
+    assert_eq!(out.stay_set.get(&k_holder), Some(&[StayReason::S4Adl][..]));
 }
 
 // ---------------------------------------------------------------------------
