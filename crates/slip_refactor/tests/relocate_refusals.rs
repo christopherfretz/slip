@@ -1024,14 +1024,23 @@ fn probe_stay_on_a_macro_made_declaration() {
 fn probe_stay_on_a_friend_and_on_an_enumerator() {
     // `g(C{})` inside moving `k()` is `Lookup::Both` failing R2(b) (`g` and
     // its befriending class `C` stay, `k()` moves). WP-195 FR2 ruling 9: ADL on
-    // the staying `C` still finds the staying `g`, so the call keeps (FR1
-    // refused it), `C{}` is respelled `legacy::C{}`, and round 1 converges.
-    // The block is mixed: until WP-194's wraps the stayers are renamed with
-    // it, so the image is not compiled here (MIXED).
+    // the staying `C` still finds the staying `g`, so the call keeps. But the
+    // block is mixed: until WP-194's wraps the stayers are renamed with it, so
+    // since WP-195 FR4 (N-D2 guard) the rows naming or written in them refuse
+    // `stay_not_honoured`, pinning the block's mover `k()`; round 2 converges
+    // with the block kept as written.
     let a = "namespace legacy {\nstruct C { friend int g(C); };\ninline int g(C) { return 1; }\ninline int k() { return g(C{}); }\n}\n";
     let lp = pin_loop("p-friend", &rule(), "stay legacy::g(legacy::C)\n", &[("a.cpp", a)], None);
-    assert_renamed_mixed("p-friend", &lp, "a.cpp", "inline int k() { return g(legacy::C{}); }");
-    assert_eq!(lp.refusals[0], BTreeSet::new());
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from([
+            "refuse(unsupported_role) a.cpp:2:25 pin legacy::k()".to_owned(),
+            "refuse(unsupported_role) a.cpp:3:14 pin legacy::k()".to_owned(),
+            "refuse(unsupported_role) a.cpp:4:27 pin legacy::k()".to_owned(),
+        ])
+    );
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "{:?}", lp.refusals);
+    assert_eq!(post(&lp, "a.cpp"), a);
     // An enumerator is not a unit; its enumeration is.
     let a = "namespace legacy {\nenum E { e0, e1 };\ninline int k() { return 2; }\n}\n";
     let lp = probe("p-enum", &rule(), "stay legacy::E\n", &[("a.cpp", a)], None);
@@ -2142,11 +2151,28 @@ fn wd4_readings_of_one_opening_share_its_close_brace_and_its_pins() {
 /// outside the main file: Kiln gives no `editable_file_range`, FR2's request 4)
 /// has no identifier for the capture test; where the free reading keeps and the
 /// captured one does not, no stay decides it (Q4, WP-3696, answers it).
-const UNCURABLE: &[(&str, &str, &str)] = &[(
-    "friend-first-declaration-refused",
-    "refuse(crossing) box.h:5:24 pin none",
-    "SF-C3: the friend declarator-id in a header has no spelled range; capture is Q4's",
-)];
+///
+/// WP-195 FR4 (N-D2 guard): an all-stayer block with a skipped conditional
+/// group is `Mixed` (`09` §5.2) and renamed whole until WP-194's wraps have a
+/// CLI caller; it has no mover to pin, and staying everything leaves it
+/// mixed. Removed with the guard (ledger row 96).
+const UNCURABLE: &[(&str, &str, &str)] = &[
+    (
+        "friend-first-declaration-refused",
+        "refuse(crossing) box.h:5:24 pin none",
+        "SF-C3: the friend declarator-id in a header has no spelled range; capture is Q4's",
+    ),
+    (
+        "move-all-stayers-with-skipped-group-before",
+        "refuse(unsupported_role) a.cpp:7:15 pin none",
+        "N-D2: a skipped group makes the all-stayer block mixed; renamed until WP-194's wraps",
+    ),
+    (
+        "move-all-stayers-with-skipped-group-after",
+        "refuse(unsupported_role) a.cpp:7:15 pin none",
+        "N-D2: a skipped group makes the all-stayer block mixed; renamed until WP-194's wraps",
+    ),
+];
 
 #[test]
 fn wd4_every_empty_pin_set_names_why_no_stay_cures_it() {
@@ -2246,7 +2272,10 @@ fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
                 // once the alias moves, so it is refused too, by the same pin.
                 let target = format!("refuse(unsupported_role) a.cpp:3:16 pin {p}");
                 let mut want = vec![refused.as_str()];
-                if shape == "inline" && *t == "namespace-alias-self" {
+                // Fix round 4 (M4-R4 guard): under `--to acme` too, the
+                // alias's `::legacy` names nothing once the block moves
+                // (`dangling_target`), by the same pin.
+                if *t == "namespace-alias-self" {
                     want.push(target.as_str());
                 }
                 assert_refused_then_kept(&name, &lp, &want, &files, None);
@@ -2309,29 +2338,36 @@ fn sf_d1_an_alias_holder_in_another_header_converges() {
     let a = "#pragma once\n#include \"x.h\"\nnamespace legacy {\nnamespace L = ::legacy;\nstruct P { int v = 1; };\n}\n";
     let c = "#include \"a.h\"\nnamespace legacy {\nint caller() { return L::rf(0); }\nint other() { return P{}.v; }\n}\n";
     let files = [("x.h", x.as_str()), ("a.h", a), ("c.cpp", c)];
-    // Once both stay, their blocks are mixed and renamed whole ({MIXED}, N-D2): the
-    // stay on the alias `L` would be dropped (`acme::L`), so WP-195 FR3 (WA-C4)
-    // refuses its target row pinning the block's mover `P`; the run converges
-    // once `P` stays too. `a.h`'s block then keeps `legacy::L`, but `c.cpp`'s
-    // block is still mixed and renamed whole, so the stayed `caller()` lands in
-    // `acme` where `L` is not found: the image compiles only once WP-194's wraps
-    // honour `caller()`'s stay (N-D2; before FR3 it compiled because both stays
-    // were dropped together).
+    // Once both stay, their blocks are mixed (N-D2). WP-195 FR4: round 1 also
+    // refuses the alias's target `::legacy`, which would name nothing once its
+    // block moves (M4-R4 guard, `dangling_target`), pinning `L` and the block's
+    // mover `P`. Round 2: `c.cpp`'s block is still mixed, and the stayed
+    // `caller()` would be renamed with it (`acme`, where `L` is not found)
+    // until WP-194's wraps, so its row refuses `stay_not_honoured` (N-D2 guard)
+    // pinning `other()`. Round 3 converges with every unit staying: nothing
+    // is renamed, and the image compiles (before FR4 the converged image did
+    // not: `use of undeclared identifier 'L'`).
     let lp = pin_loop("sf-d1-alias-other-header", &rule(), "", &files, None);
     assert_eq!(
         lp.refusals[0],
-        BTreeSet::from(["refuse(unkeyed_unit) x.h:2:1 pin legacy::L, legacy::caller()".to_owned()])
+        BTreeSet::from([
+            "refuse(unkeyed_unit) x.h:2:1 pin legacy::L, legacy::caller()".to_owned(),
+            "refuse(unsupported_role) a.h:4:15 pin legacy::L, legacy::P".to_owned(),
+        ])
     );
     assert_eq!(
         lp.refusals[1],
-        BTreeSet::from(["refuse(unsupported_role) a.h:4:15 pin legacy::P".to_owned()])
+        BTreeSet::from(["refuse(unsupported_role) c.cpp:3:23 pin legacy::other()".to_owned()])
     );
-    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 3), "{MIXED}: {:?}", lp.refusals);
-    assert_eq!(lp.policy, "stay legacy::L\nstay legacy::caller()\nstay legacy::P\n");
-    let image = &lp.last.as_ref().unwrap().actual_post;
-    let err = compile_with("sf-d1-alias-other-header", image, None, &[]).unwrap_err();
-    assert!(err.contains("use of undeclared identifier 'L'"), "{MIXED}: {err}");
-    assert!(String::from_utf8_lossy(&image["c.cpp"]).contains("namespace acme {"), "{MIXED}");
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 3), "{:?}", lp.refusals);
+    assert_eq!(
+        lp.policy,
+        "stay legacy::L\nstay legacy::P\nstay legacy::caller()\nstay legacy::other()\n"
+    );
+    for (f, text) in files {
+        assert_eq!(post(&lp, f), text, "{f}");
+    }
+    image_compiles("sf-d1-alias-other-header", &lp, None);
 }
 
 #[test]
@@ -2511,7 +2547,14 @@ fn open1_every_contested_pin_parses_back_as_a_stay_the_resolver_accepts() {
         let lp = pin_loop(&name, &rule(), "", &files, Some(&o[0]));
         if let Some(p) = pins {
             let refused = format!("refuse(contested) a.cpp:5:11 pin {p}");
-            assert_refused_then_kept(&name, &lp, &[refused.as_str()], &files, Some(&o[0]));
+            // Fix round 4 (M4-R4 guard): the alias's `::legacy` names
+            // nothing once the block moves (`dangling_target`), same pin.
+            let target = format!("refuse(unsupported_role) a.cpp:7:16 pin {p}");
+            let mut want = vec![refused.as_str()];
+            if *t == "namespace-alias-self" {
+                want.push(target.as_str());
+            }
+            assert_refused_then_kept(&name, &lp, &want, &files, Some(&o[0]));
         } else if *t == "using-enum" {
             // OPEN-3: listed in `UNCURABLE_HERE`; nothing is edited.
             let none = BTreeSet::from(["refuse(contested) a.cpp:5:11 pin none".to_owned()]);

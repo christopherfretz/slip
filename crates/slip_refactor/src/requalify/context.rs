@@ -146,6 +146,12 @@ pub(crate) struct UnitContext<'a, 'u, 'k, 'b, L: BasisPartLoader> {
     /// this unit declares (pre-image): whether a post-image path names a
     /// namespace something else already declares (a merge, WP-195 FR2 WB3).
     ns_paths: Option<HashSet<Vec<Vec<u8>>>>,
+    /// Every namespace opening of this unit by canonical visible path
+    /// (M4-R4 guard, fix round 4).
+    ns_openings: Option<HashMap<Vec<Vec<u8>>, Vec<DeclId>>>,
+    /// The moving units of each block, by root opening (fix round 4: the
+    /// N-D2 guard asks once per row naming a stayer).
+    block_movers: HashMap<DeclId, Vec<(Digest, String)>>,
     /// Lazily-built names declared directly in each pre-image namespace
     /// path (directives that reach a merged namespace, WB3).
     ns_member_names: Option<NsNameIndex>,
@@ -194,6 +200,8 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             udir_decl_by_hi: None,
             template_params: None,
             ns_paths: None,
+            ns_openings: None,
+            block_movers: HashMap::new(),
             ns_member_names: None,
             specs_by_entry: None,
             to_segs,
@@ -569,7 +577,10 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
     }
 
     /// The root opening (`path_with_anon == rule.from`) of the namespace
-    /// block that holds `ns_decl`, if it is under `from`.
+    /// block that holds `ns_decl`, if it is under `from`. Climbed through
+    /// Kiln's lexical contexts (P1-2, WP-195 fix round 4): a reopening's
+    /// semantic `ctx()` is the namespace's first opening, which can be in
+    /// another file, not the opening that holds it.
     fn root_opening(&mut self, ns_decl: DeclId) -> Option<DeclId> {
         let ast = self.unit.ast();
         let mut cur = Some(ns_decl);
@@ -582,9 +593,34 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             {
                 return Some(x);
             }
-            cur = node.ctx();
+            cur = ast.decls.lexical_ctx(x);
         }
         None
+    }
+
+    /// The namespace opening that lexically holds `decl` (Kiln's
+    /// `lexical_ctx`, through a linkage specification or `export` block),
+    /// when that is a namespace: the block `decl` is written in (P1-2).
+    pub(crate) fn lexical_namespace(&self, decl: DeclId) -> Option<DeclId> {
+        let ast = self.unit.ast();
+        let mut cur = ast.decls.lexical_ctx(decl);
+        for _ in 0..64 {
+            let c = cur?;
+            match ast.decls.get(c).kind() {
+                DeclKind::Namespace => return Some(c),
+                DeclKind::LinkageSpec | DeclKind::Export => cur = ast.decls.lexical_ctx(c),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// The namespace-scope unit declaration that `referent` belongs to (as
+    /// [`Self::entity_info`] finds it).
+    pub(crate) fn unit_decl(&self, referent: DeclId) -> DeclId {
+        let ast = self.unit.ast();
+        let target = ast.described_template(referent).unwrap_or(referent);
+        namespace_scope_unit(ast, self.keys, target)
     }
 
     /// The moving units declared at namespace scope inside the block whose
@@ -593,15 +629,31 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
     /// keeps the block, and the directive, where it was.
     pub(crate) fn block_mover_pins(&mut self, decl: DeclId) -> Vec<(Digest, String)> {
         let ast = self.unit.ast();
-        let Some(root) = ast.decls.get(decl).ctx().and_then(|ns| self.root_opening(ns)) else {
+        match ast.decls.lexical_ctx(decl) {
+            Some(ns) => self.block_mover_pins_of_opening(ns),
+            None => Vec::new(),
+        }
+    }
+
+    /// The moving units declared at namespace scope inside the block whose
+    /// root opening holds namespace opening `ns`.
+    pub(crate) fn block_mover_pins_of_opening(&mut self, ns: DeclId) -> Vec<(Digest, String)> {
+        let Some(root) = self.root_opening(ns) else {
             return Vec::new();
         };
+        if let Some(p) = self.block_movers.get(&root) {
+            return p.clone();
+        }
+        let ast = self.unit.ast();
         let members: Vec<(DeclId, DeclId)> = ast
             .decls
             .ids()
             .filter_map(|d| {
-                let c = ast.decls.get(d).ctx()?;
+                let c = ast.decls.lexical_ctx(d)?;
+                // An implicit declaration (a using-declaration's shadow) is
+                // not a unit: its own key is no stay a user can write.
                 (ast.decls.get(d).kind() != DeclKind::Namespace
+                    && !is_synthetic_or_invalid(ast, d)
                     && ast.decls.get(c).kind() == DeclKind::Namespace)
                     .then_some((d, c))
             })
@@ -628,7 +680,9 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
                 pins.entry(k).or_insert(ei.unit_display);
             }
         }
-        pins.into_iter().collect()
+        let pins: Vec<(Digest, String)> = pins.into_iter().collect();
+        self.block_movers.insert(root, pins.clone());
+        pins
     }
 
     /// The using-directives and namespace aliases through which `decl`'s
@@ -1062,6 +1116,50 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             self.ns_paths = Some(set);
         }
         self.ns_paths.as_ref().is_some_and(|s| s.contains(path))
+    }
+
+    /// Whether some opening of the namespace with canonical visible path
+    /// `path` that this unit shows stays post-image (its block does not
+    /// move: a read-only opening, or a block of stayers), and whether some
+    /// opening moves: the block planner's dispositions, read from the basis
+    /// (M4-R4 guard, WP-195 fix round 4).
+    pub(crate) fn namespace_openings_fate(
+        &mut self,
+        path: &[Vec<u8>],
+    ) -> Result<(bool, bool), String> {
+        let openings = self.namespace_openings(path);
+        let (mut stays, mut moves) = (false, false);
+        for o in openings {
+            if self.block_moves(o)? {
+                moves = true;
+            } else {
+                stays = true;
+            }
+        }
+        Ok((stays, moves))
+    }
+
+    /// The openings of the namespace with canonical visible path `path`
+    /// that this unit shows, in declaration order.
+    pub(crate) fn namespace_openings(&mut self, path: &[Vec<u8>]) -> Vec<DeclId> {
+        if self.ns_openings.is_none() {
+            let ast = self.unit.ast();
+            let ids: Vec<DeclId> = ast
+                .decls
+                .ids()
+                .filter(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Namespace
+                        && !is_synthetic_or_invalid(ast, d)
+                })
+                .collect();
+            let mut map: HashMap<Vec<Vec<u8>>, Vec<DeclId>> = HashMap::new();
+            for d in ids {
+                let segs = self.namespace_segments(d);
+                map.entry(canonical_visible_names(&segs)).or_default().push(d);
+            }
+            self.ns_openings = Some(map);
+        }
+        self.ns_openings.as_ref().and_then(|m| m.get(path)).cloned().unwrap_or_default()
     }
 
     /// Names declared directly in the pre-image namespaces with canonical

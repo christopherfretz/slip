@@ -261,17 +261,24 @@ pub mod cause {
     /// a mixed block whole and cannot honour it (WA-C4; WP-193 N-D2,
     /// WP-194's wraps remove it).
     pub const STAY_NOT_HONOURED: &str = "stay_not_honoured";
+    /// A using-directive's or namespace alias's target that would name no
+    /// namespace post-image (the M4-R4 guard, WP-195 fix round 4, until
+    /// M4-R4 retargets it): every part of the target under `from` moves
+    /// away, or the spelling, written relative to a moving holder, reaches
+    /// no namespace that exists.
+    pub const DANGLING_TARGET: &str = "dangling_target";
     /// A row of the written-reference table that reached no decision
     /// (ruling 0, SF-C1): never silently skipped.
     pub const INTERNAL_DEFAULT_REACHED: &str = "internal/default-reached";
     /// Every cause, for the `m4.r1a.cause.*` counters.
-    pub const ALL: [&str; 7] = [
+    pub const ALL: [&str; 8] = [
         KILN_MISSING_SHADOW,
         KILN_OPERATOR_CANDIDATES,
         KILN_NAMESPACE_LOOKUP,
         KILN_UNQUALIFIED_LOOKUP,
         CAPTURED_TARGET,
         STAY_NOT_HONOURED,
+        DANGLING_TARGET,
         INTERNAL_DEFAULT_REACHED,
     ];
     /// The counter that counts refusals of cause `c`: `m4.r1a.cause.` and

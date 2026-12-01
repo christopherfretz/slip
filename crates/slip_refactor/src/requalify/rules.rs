@@ -155,6 +155,13 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
         return Ok(Decision::Component);
     }
     let rd = reading(ctx, input.id, input.name);
+    // N-D2 guard (fix round 4): a stayer whose block moves is renamed with
+    // it until WP-194's wraps have a CLI caller.
+    let mut held = vec![input.referent];
+    held.extend(unit_holder(ctx, input.enclosing));
+    if let Some(v) = stay_in_moving_block(ctx, &held)? {
+        return place(ctx, capture, directives, aliases, &rd, v);
+    }
     // R5 capture is a property of identifiers: an operator token or a
     // ud-suffix has none to capture, and a local, member, injected or
     // built-in lookup keeps without the test (R2(0), R2(d)).
@@ -811,22 +818,27 @@ fn verdict_operator<L: BasisPartLoader>(
     rd: &Reading,
     first_captured: bool,
 ) -> Result<Verdict, String> {
-    if input.found_in.is_local() || matches!(input.how, Lookup::Builtin | Lookup::Injected) {
+    // P1-1 (WP-195 fix round 4): Kiln records a member operator as found in
+    // its class (`found_in` local), so the local keep must not take it: a
+    // member operator also had non-member candidates (K3).
+    if (input.found_in.is_local() && input.how != Lookup::Member)
+        || matches!(input.how, Lookup::Builtin | Lookup::Injected)
+    {
         return Ok(keep(false));
     }
     let ent = ctx.entity_info(input.referent)?;
     let cinfo = ctx.ctx_info(input.enclosing)?;
+    // A member operator other than `=`, `[]`, `()`, `->` or a surrogate
+    // call: its non-member candidates are not recorded (K3), so it is kept
+    // only where no gain check is consulted (WA-C2 below, for every
+    // operator kind).
+    let mut member_candidates_unknown = false;
     let verdict = match input.how {
         Lookup::Member => {
             // `=`, `[]`, `()`, `->` and a surrogate call have member
-            // candidates only ([over.match.oper]/3.2): R2(d). Any other member
-            // operator also had non-member candidates whose set Kiln does
-            // not record (K3).
-            if member_only_operator(ctx, input.referent) {
-                Ok(keep(false))
-            } else {
-                Ok(unknown_set_verdict(&ent, &cinfo, false))
-            }
+            // candidates only ([over.match.oper]/3.2): R2(d).
+            member_candidates_unknown = !member_only_operator(ctx, input.referent);
+            Ok(keep(false))
         }
         Lookup::Adl => verdict_adl_only(ctx, input, rd, &ent, &cinfo, false, first_captured),
         Lookup::Qualified => {
@@ -860,23 +872,26 @@ fn verdict_operator<L: BasisPartLoader>(
     // consulted at all.
     if input.role == Role::Operator && matches!(verdict, Verdict::Keep { .. }) {
         let flags = ctx.ast().written_refs.get(input.id).flags;
-        if comparison_operator(ctx, Some(input.referent), flags) {
+        if member_candidates_unknown || comparison_operator(ctx, Some(input.referent), flags) {
             let assoc = ctx.ast().written_refs.adl_set(input.id).map(|a| {
                 let mut ce = a.classes().to_vec();
                 ce.extend_from_slice(a.enums());
                 ce
             });
-            if let Some(mut pins) = operator_gain_consulted(ctx, &cinfo, assoc.as_deref())? {
-                pins.extend(ordinary_pin_set(&ent, &cinfo, false));
+            if let Some((mut pins, why)) = operator_gain_consulted(ctx, &cinfo, assoc.as_deref())? {
+                // No associated set from Kiln (a member operator's row has
+                // none): the check is consulted whatever stays, so no pin
+                // cures it (`pin none`, `09` §11.3).
+                let to = ctx.rule.to.clone();
+                if assoc.is_none() && (to.len() > 1 || ctx.namespace_path_exists(&to)) {
+                    pins.clear();
+                } else {
+                    pins.extend(ordinary_pin_set(&ent, &cinfo, false));
+                }
                 pins.sort();
                 pins.dedup();
                 let subjects = if pins.is_empty() { unit_singleton(&ent) } else { Vec::new() };
-                return Ok(refuse_because(
-                    Reason::UnsupportedRole,
-                    pins,
-                    subjects,
-                    cause::KILN_OPERATOR_CANDIDATES,
-                ));
+                return Ok(refuse_because(Reason::UnsupportedRole, pins, subjects, why));
             }
         }
     }
@@ -923,45 +938,61 @@ fn comparison_operator<L: BasisPartLoader>(
 /// candidate set): the context moves into a namespace under `to` that
 /// exists, or a moving associated class or enumeration (`assoc`) brings a
 /// namespace that exists; with no associated set recorded, whenever `to`
-/// exists. `Some` with the moving associated entities (pins) when it does.
+/// exists. `Some` with the moving associated entities (pins) and the cause
+/// when it does: [`cause::KILN_OPERATOR_CANDIDATES`], or
+/// [`cause::KILN_NAMESPACE_LOOKUP`] when `to` has more than one component
+/// and the check asks about anything at all (P1-3, fix round 4: it never
+/// looks above `to`, at a new enclosing namespace such as `outer` in
+/// `legacy => outer::acme`).
 fn operator_gain_consulted<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     cinfo: &CtxInfo,
     assoc: Option<&[DeclId]>,
-) -> Result<Option<Vec<Pin>>, String> {
+) -> Result<Option<(Vec<Pin>, &'static str)>, String> {
     let to = ctx.rule.to.clone();
+    let multi_part_to = to.len() > 1;
     let mut consulted = false;
+    // P1-3: whether the check asks about any namespace at all.
+    let mut asks = false;
     if cinfo.moves {
         let path = canonical_visible_names(&cinfo.post_ns);
         if path.starts_with(&to) {
+            asks = true;
             consulted = (to.len()..=path.len()).any(|n| ctx.namespace_path_exists(&path[..n]));
         }
     }
     let mut pins: BTreeMap<Digest, String> = BTreeMap::new();
-    match assoc {
-        Some(list) => {
-            for &c in list {
-                let ci = ctx.entity_info(c)?;
-                if !ci.moves {
-                    continue;
-                }
-                if let Some(k) = ci.unit_key {
-                    pins.entry(k).or_insert(ci.unit_display.clone());
-                }
-                if ctx.namespace_path_exists(&canonical_visible_names(&ci.home_ns)) {
-                    consulted = true;
-                }
+    if let Some(list) = assoc {
+        for &c in list {
+            let ci = ctx.entity_info(c)?;
+            if !ci.moves {
+                continue;
+            }
+            if let Some(k) = ci.unit_key {
+                pins.entry(k).or_insert(ci.unit_display.clone());
+            }
+            asks = true;
+            if ctx.namespace_path_exists(&canonical_visible_names(&ci.home_ns)) {
+                consulted = true;
             }
         }
-        None => consulted = consulted || ctx.namespace_path_exists(&to),
+    } else {
+        asks = true;
+        consulted = consulted || ctx.namespace_path_exists(&to);
     }
+    let why = if multi_part_to && asks {
+        consulted = true;
+        cause::KILN_NAMESPACE_LOOKUP
+    } else {
+        cause::KILN_OPERATOR_CANDIDATES
+    };
     if consulted {
         if let Some(k) = cinfo.unit_key
             && cinfo.moves
         {
             pins.entry(k).or_insert(cinfo.unit_display.clone());
         }
-        return Ok(Some(pins.into_iter().collect()));
+        return Ok(Some((pins.into_iter().collect(), why)));
     }
     Ok(None)
 }
@@ -1028,6 +1059,12 @@ fn verdict_ns_target<L: BasisPartLoader>(
         && !c.is_empty()
         && c.iter().all(|q| q.as_slice() == p)
     {
+        // M4-R4 guard (fix round 4, until M4-R4 retargets): the spelling
+        // still names `p`, but every part of `p` under `from` moves away,
+        // so the directive or alias would dangle.
+        if p.starts_with(&ctx.rule.from) && !ctx.namespace_openings_fate(&p)?.0 {
+            return dangling_target(ctx, decl, &cinfo, Some(&p));
+        }
         return Ok(keep(true));
     }
     let is_directive = input.role == Role::UsingDirective;
@@ -1066,6 +1103,9 @@ fn verdict_ns_target<L: BasisPartLoader>(
     let merge_hazard = merge_hazard.unwrap_or(true);
     let changes = (is_directive && (merge_hazard || unknown)) || trusted;
     if !changes {
+        if relative_target_dangles(ctx, &p, r_post.as_deref())? {
+            return dangling_target(ctx, decl, &cinfo, None);
+        }
         // Every name found through it is judged by its own row (R2(c), R2(a))
         // against the directive's or alias's unreliable target, and it reaches
         // no namespace anything else declares.
@@ -1113,6 +1153,111 @@ fn verdict_ns_target<L: BasisPartLoader>(
     Ok(Verdict::Refuse { reason: Reason::UnsupportedRole, pins, subjects, cause: hazard_cause })
 }
 
+/// Whether a namespace of canonical visible path `path` exists post-image,
+/// from the block planner's dispositions (M4-R4 guard, fix round 4): one
+/// under `from` iff an opening of it stays; one under `to` iff it exists
+/// pre-image (a dependency's) or an opening of its `from` counterpart
+/// moves; any other iff it exists pre-image.
+fn post_namespace_exists<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    path: &[Vec<u8>],
+) -> Result<bool, String> {
+    let from = ctx.rule.from.clone();
+    let to = ctx.rule.to.clone();
+    if path.starts_with(&from) {
+        return Ok(ctx.namespace_openings_fate(path)?.0);
+    }
+    if ctx.namespace_path_exists(path) {
+        return Ok(true);
+    }
+    if path.starts_with(&to) {
+        let mut src = from;
+        src.extend_from_slice(&path[to.len()..]);
+        return Ok(ctx.namespace_openings_fate(&src)?.1);
+    }
+    Ok(false)
+}
+
+/// M4-R4 guard (fix round 4): the spelling of a directive's or alias's
+/// target `p` (under `from`) now names another namespace (written relative
+/// to a holder that moves: `namespace A = x;` in a moving block while
+/// `legacy::x` stays), and none it could name (`r_post`) exists post-image:
+/// the directive or alias would dangle. Staying the holder keeps the
+/// spelling's meaning.
+fn relative_target_dangles<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    p: &[Vec<u8>],
+    r_post: Option<&[Vec<Vec<u8>>]>,
+) -> Result<bool, String> {
+    let Some(c) = r_post else { return Ok(false) };
+    if c.is_empty() || !p.starts_with(&ctx.rule.from) {
+        return Ok(false);
+    }
+    for q in c {
+        if post_namespace_exists(ctx, q)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The M4-R4 guard's refusal (fix round 4): a using-directive's or alias's
+/// target that would dangle post-image.
+/// - `moved_away = Some(p)`: every part of `p` moves. Pinned: the movers of
+///   the block holding one opening of `p` (the smallest such set); staying
+///   them keeps that opening, so `p` still exists. `pin none` when `p` has
+///   no opening this unit shows in a block (only M4-R4's retargeting cures
+///   it).
+/// - `None`: the spelling names another namespace only because the holder
+///   moves; the holder's movers are pinned (staying it keeps the spelling's
+///   meaning).
+fn dangling_target<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    decl: Option<DeclId>,
+    cinfo: &CtxInfo,
+    moved_away: Option<&[Vec<u8>]>,
+) -> Result<Verdict, String> {
+    let mut pins: Vec<Pin> = Vec::new();
+    if let Some(p) = moved_away {
+        for o in ctx.namespace_openings(p) {
+            let cure = ctx.block_mover_pins_of_opening(o);
+            if !cure.is_empty() && (pins.is_empty() || cure.len() < pins.len()) {
+                pins = cure;
+            }
+        }
+    } else {
+        pins = ctx_movers(cinfo);
+        if let Some(d) = decl
+            && ctx.ast().decls.get(d).kind() == DeclKind::NamespaceAlias
+        {
+            let ap = alias_pins(ctx, d)?;
+            if !ap.is_empty() {
+                pins = ap;
+            }
+        }
+        // A holder at namespace scope has no unit context: staying the
+        // movers of its own block keeps the block, and the spelling's
+        // meaning, where it is (b24).
+        if pins.is_empty()
+            && let Some(d) = decl
+        {
+            pins = ctx.block_mover_pins(d);
+        }
+    }
+    let subjects = if pins.is_empty() {
+        match decl {
+            Some(d) if ctx.ast().decls.get(d).kind() == DeclKind::NamespaceAlias => {
+                let ai = ctx.entity_info(d)?;
+                if ai.unit_key.is_some() { unit_singleton(&ai) } else { ctx_movers_or_unit(cinfo) }
+            }
+            _ => ctx_movers_or_unit(cinfo),
+        }
+    } else {
+        Vec::new()
+    };
+    Ok(refuse_because(Reason::UnsupportedRole, pins, subjects, cause::DANGLING_TARGET))
+}
+
 /// The pin that stays alias `alias`: the alias, if it moves. (When its block
 /// holds other movers the stay is not honoured, and the alias's own target
 /// row then refuses `stay_not_honoured`, pinning them: WA-C4.)
@@ -1151,16 +1296,79 @@ fn stay_not_honoured<L: BasisPartLoader>(
     if !di.under_from {
         return Ok(None);
     }
-    let Some(ns) = ctx.ast().decls.get(d).ctx() else { return Ok(None) };
-    if ctx.ast().decls.get(ns).kind() != DeclKind::Namespace {
-        return Ok(None);
-    }
+    // P1-2: the block `d` is written in (Kiln's lexical context), not its
+    // namespace's first opening.
+    let Some(ns) = ctx.lexical_namespace(d) else { return Ok(None) };
     let block_moves = ctx.block_moves(ns)?;
     if block_moves == di.moves {
         return Ok(None);
     }
     let pins = if block_moves { ctx.block_mover_pins(d) } else { unit_singleton(&di) };
     let subjects = if pins.is_empty() { unit_singleton(&di) } else { Vec::new() };
+    Ok(Some(refuse_because(Reason::UnsupportedRole, pins, subjects, cause::STAY_NOT_HONOURED)))
+}
+
+/// The row's enclosing declaration when it can be (inside) a unit: not a
+/// namespace, a linkage specification, an export or the translation unit.
+fn unit_holder<L: BasisPartLoader>(
+    ctx: &UnitContext<'_, '_, '_, '_, L>,
+    enclosing: Option<DeclId>,
+) -> Option<DeclId> {
+    let e = enclosing?;
+    let kind = ctx.ast().decls.get(e).kind();
+    (!matches!(
+        kind,
+        DeclKind::Namespace
+            | DeclKind::NamespaceAlias
+            | DeclKind::UsingDirective
+            | DeclKind::LinkageSpec
+            | DeclKind::Export
+            | DeclKind::TranslationUnit
+    ))
+    .then_some(e)
+}
+
+/// N-D2 guard (WP-195 fix round 4, interim until WP-194's wraps are wired
+/// to the CLI; ledger row 96). While no CLI caller wraps a stayer, the block
+/// planner renames a block that holds a mover whole (WP-193 N-D2), so a
+/// `stay` on a unit written in such a block is never honoured: the unit is
+/// renamed with it and a use that the engine judges against the stay
+/// silently changes (s3: a dependency's `legacy::f(long)` is chosen over
+/// the stayed `legacy::f(int)`). A row naming a keyed stayer under `from`,
+/// or written inside one (any of `decls`: the referent or found set, and
+/// the row's enclosing declaration), whose own block (Kiln's lexical
+/// context, P1-2) moves refuses `stay_not_honoured`, pinning the block's
+/// movers (staying them keeps the block, and the stayer, where it is).
+fn stay_in_moving_block<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    decls: &[DeclId],
+) -> Result<Option<Verdict>, String> {
+    let mut hit = false;
+    let mut pins: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut subjects: BTreeMap<Digest, String> = BTreeMap::new();
+    for &d in decls {
+        let ei = ctx.entity_info(d)?;
+        if !ei.under_from || ei.moves {
+            continue;
+        }
+        let Some(k) = ei.unit_key else { continue };
+        let first = ctx.ast().first(d);
+        for x in [d, first] {
+            let u = ctx.unit_decl(x);
+            let Some(ns) = ctx.lexical_namespace(u) else { continue };
+            if !ctx.block_moves(ns)? {
+                continue;
+            }
+            hit = true;
+            subjects.entry(k).or_insert(ei.unit_display.clone());
+            pins.extend(ctx.block_mover_pins(u));
+        }
+    }
+    if !hit {
+        return Ok(None);
+    }
+    let pins: Vec<Pin> = pins.into_iter().collect();
+    let subjects = if pins.is_empty() { subjects.into_iter().collect() } else { Vec::new() };
     Ok(Some(refuse_because(Reason::UnsupportedRole, pins, subjects, cause::STAY_NOT_HONOURED)))
 }
 
@@ -1268,6 +1476,13 @@ fn to_namespaces_declare<L: BasisPartLoader>(
     let to = ctx.rule.to.clone();
     if !path.starts_with(&to) {
         return Gain::No;
+    }
+    // P1-3 (WP-195 fix round 4): with a `to` of more than one component,
+    // lookup from the moved context also searches the new enclosing
+    // namespaces (`outer` in `legacy => outer::acme`), which this check
+    // never looks at: not known (refused `kiln/namespace-lookup`).
+    if to.len() > 1 {
+        return Gain::Unknown;
     }
     let token = written_unqual_bytes(ctx.sm(), rd.name);
     let mut unknown = false;
@@ -1550,6 +1765,14 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
     input: &DependentRefInput<'_>,
 ) -> Result<Decision, String> {
     let rd = reading(ctx, input.id, input.name);
+    // N-D2 guard (fix round 4): a found member that stays in a moving block.
+    let mut held: Vec<DeclId> = unit_holder(ctx, input.enclosing).into_iter().collect();
+    if let Some(found) = input.found_at_def {
+        held.extend(found.decls.iter().map(|fd| fd.decl));
+    }
+    if let Some(v) = stay_in_moving_block(ctx, &held)? {
+        return place(ctx, capture, directives, aliases, &rd, v);
+    }
     let mut unknown = false;
     let mut verdict =
         verdict_dependent(ctx, capture, directives, aliases, input, &rd, None, &mut unknown)?;
@@ -1854,11 +2077,11 @@ fn verdict_dependent<L: BasisPartLoader>(
                 None => assoc = None,
             }
         }
-        if let Some(pins) = operator_gain_consulted(ctx, &cinfo, assoc.as_deref())? {
+        if let Some((pins, why)) = operator_gain_consulted(ctx, &cinfo, assoc.as_deref())? {
             adl_refused = true;
             adl_pins.extend(pins);
             adl_pins.extend(found_movers.iter().map(|(k, v)| (*k, v.clone())));
-            gain_cause = Some(cause::KILN_OPERATOR_CANDIDATES);
+            gain_cause = Some(why);
         }
     }
 
