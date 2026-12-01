@@ -2855,8 +2855,8 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
     let entries = [
         ("u0.cpp", ""),
         ("u1.cpp", "-DDEP_NO_A=1"),
-        ("u2.cpp", "-DDEP_NO_A=1 -UDEP_WANT_B"),
-        ("u3.cpp", "-UDEP_WANT_B"),
+        ("u2.cpp", "-DDEP_NO_A=1 -DDEP_WANT_B=1 -UDEP_WANT_B"),
+        ("u3.cpp", "-DDEP_WANT_B=1 -UDEP_WANT_B"),
     ];
     let cdb: Vec<String> = entries
         .iter()
