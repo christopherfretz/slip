@@ -1736,10 +1736,38 @@ impl Walk<'_> {
                 }
             }
         }
+        if opener.is_none() {
+            opener = self.inclusion_hit(&mut walk, inc, row_sites, tainted);
+        }
         if let Some(loc) = opener {
             self.owned_state.pending.push(SKIPPED_GROUP_READS_OWNED_MACRO);
             self.record_skipped_group_opener(loc);
         }
+    }
+
+    /// Rule (2)(g) and (h) (design 180r3 G3, G4): the `#` of the first
+    /// inclusion directive in a read-only context whose operand was
+    /// computed (or is malformed), else of the first guard skip of a
+    /// read-only file there whose guard macro is disturbed. Either refuses
+    /// the translation unit with rule (2)'s cause and deferral, whatever
+    /// it judges. Runs the walk ([`crate::macro_walk`]) when a row could
+    /// be one, ordered or not (neither reads a position).
+    fn inclusion_hit(
+        &mut self,
+        walk: &mut Option<crate::macro_walk::WalkResult>,
+        inc: &slip_kiln::inclusions::Inclusions,
+        row_sites: &[SiteChain],
+        tainted: &HashMap<FileId, Option<FileId>>,
+    ) -> Option<Loc> {
+        if !inc.stream.incs.iter().any(|x| x.computed || x.skipped_guard) {
+            return None;
+        }
+        let res = match walk {
+            Some(r) => r,
+            None => walk.insert(self.run_macro_walk(inc, row_sites, tainted)),
+        };
+        let row = res.computed_include.or(res.disturbed_guard)?;
+        inc.rows.get(row as usize).map(|r| r.hash)
     }
 
     /// Records a read-only skipped conditional group that was not refused by
