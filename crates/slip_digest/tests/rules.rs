@@ -8368,9 +8368,9 @@ fn wp180_rule2_ro_pop_after_owned_stack_shift_refused() {
     // h06d: an owned macro expands to `_Pragma("push_macro")` in read-only
     // code: interim (A) makes the push influenced. clang: here 0, dep
     // (OWN_PROLOGUE empty) 1.
-    let h06d = format!("#define M 1\n{p}#define M 0\n{p}OWN_PROLOGUE\n{q}{q}#if M\n");
+    let prologue = format!("#define M 1\n{p}#define M 0\n{p}OWN_PROLOGUE\n{q}{q}#if M\n");
     let hooks = "#define OWN_PROLOGUE _Pragma(\"push_macro(\\\"M\\\")\")\n";
-    let r = r180_case("h06d", &h06d, &[("own/hooks.h", hooks)], Some(R180_HOOKS_MAIN), &[]);
+    let r = r180_case("h06d", &prologue, &[("own/hooks.h", hooks)], Some(R180_HOOKS_MAIN), &[]);
     assert!(r.refused, "h06d: {:?}", r.sites);
 }
 
@@ -8400,12 +8400,12 @@ fn wp180r_rule2_influenced_pair_and_mixed_bracket_refused() {
     let r = r180_case("r01b", &r01b, &[("own/hooks.h", hooks)], main, &[]);
     assert!(r.refused, "r01b");
     // r04a. clang: here 0, dep (-DOWN_X=1) 1.
-    let r04a = format!(
+    let ro_bracket = format!(
         "#define M 1\n#ifdef OWNED_HDR\n{p}#endif\n#if OWN_X\n#undef M\n#define M 0\n#endif\n\
          #ifdef OWNED_HDR\n{q}#endif\n#if !M\n"
     );
     let hooks = "#define OWNED_HDR\n#define OWN_X 1\n";
-    let r = r180_case("r04a", &r04a, &[("own/hooks.h", hooks)], main, &[]);
+    let r = r180_case("r04a", &ro_bracket, &[("own/hooks.h", hooks)], main, &[]);
     assert!(r.refused, "r04a");
     // r04b. clang: here 0, dep (-DOWN_X=1) 1.
     let r04b = "#define M 1\n#include \"../own/push.h\"\n#if OWN_X\n#undef M\n#define M 0\n#endif\n\
@@ -8625,10 +8625,10 @@ fn wp180_limit_iii_pragma_operator_shift_from_cmdline_macro() {
 fn wp180r_limit_iii_stack_provenance_by_matched_push() {
     let (p, q) = (r180_push("M"), r180_pop("M"));
     // h01. clang: -DA 0, none 1.
-    let a = format!("#define M 1\n{p}#define M 0\n{p}#ifdef A\n{p}#endif\n");
-    let b = format!("{q}{q}");
+    let a_h = format!("#define M 1\n{p}#define M 0\n{p}#ifdef A\n{p}#endif\n");
+    let b_h = format!("{q}{q}");
     let h01 = "#include \"a.h\"\n#include \"b.h\"\n#if M\n";
-    let r = r180_case("h01", h01, &[("dep/a.h", &a), ("dep/b.h", &b)], None, &[b"-DA"]);
+    let r = r180_case("h01", h01, &[("dep/a.h", &a_h), ("dep/b.h", &b_h)], None, &[b"-DA"]);
     assert!(!r.refused);
     assert_eq!(r.sites, r180_site(h01, &["A"]), "h01");
     // h02. clang: -DA 0, none 1.
@@ -8647,9 +8647,9 @@ fn wp180r_limit_iii_stack_provenance_by_matched_push() {
     let r = r180_case("g06a", &g06a, &[], None, &[b"-DA"]);
     assert_eq!(r.sites, r180_site(&g06a, &["A"]), "g06a");
     // g06c: a pop under -DA between. clang: -DA 0, none 1.
-    let g06c = format!("#define M 0\n{p}#define M 1\n{p}#ifdef A\n{q}#endif\n{q}#if M\n");
-    let r = r180_case("g06c", &g06c, &[], None, &[b"-DA"]);
-    assert_eq!(r.sites, r180_site(&g06c, &["A"]), "g06c");
+    let pop_between = format!("#define M 0\n{p}#define M 1\n{p}#ifdef A\n{q}#endif\n{q}#if M\n");
+    let r = r180_case("g06c", &pop_between, &[], None, &[b"-DA"]);
+    assert_eq!(r.sites, r180_site(&pop_between, &["A"]), "g06c");
     // m1 (V14). clang: -DA 0, none 1.
     let m1 = format!("#define M 0\n{p}#define M 1\n#ifdef A\n{q}#endif\n#if M\n");
     let r = r180_case("m1", &m1, &[], None, &[b"-DA"]);

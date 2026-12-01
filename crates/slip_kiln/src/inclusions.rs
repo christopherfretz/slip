@@ -332,16 +332,8 @@ impl Inclusions {
         let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
             skipped_conds(record, sm, &mut rows, &def_origin);
 
-        let stream = build_stream(
-            record,
-            sm,
-            main_file,
-            &rows,
-            &names,
-            name_strs,
-            &def_origin,
-            counter.as_ref(),
-        );
+        let tracked = Tracked { names: &names, name_strs, counter: counter.as_ref() };
+        let stream = build_stream(record, sm, main_file, &rows, tracked, &def_origin);
         let gaps = record.gaps();
         // WP-180's `macro_walk` needs macro definitions, `#undef`s, push/pop
         // events, and condition reads, which `PpRecordScope::Structure` omits
@@ -492,6 +484,9 @@ fn collect_def_origins(
     def_origin
 }
 
+/// A placed item: its location, its sequence number and the item.
+type Placed = (u32, u32, Item);
+
 /// A directive of the record, before it is placed in the order.
 #[derive(Clone, Copy, Debug)]
 enum Item {
@@ -554,6 +549,15 @@ impl Slots {
             s if s < 2 + self.rows => PpCtx::Row((s - 2) as u32),
             s if s < 2 + self.rows + self.images => PpCtx::Image((s - 2 - self.rows) as u32),
             _ => PpCtx::Unknown,
+        }
+    }
+
+    /// The slot an item enters: an inclusion row's or an image's.
+    fn child(&self, item: Item) -> Option<usize> {
+        match item {
+            Item::Row(i) => Some(2 + i as usize),
+            Item::Image(j) => Some(2 + self.rows + j as usize),
+            _ => None,
         }
     }
 }
@@ -863,6 +867,51 @@ fn operand_macro(per: &[Vec<(u32, u32, Item)>], n: usize, record: &PpRecord) -> 
     out
 }
 
+/// The names [`build_stream`] tracks, and the `__COUNTER__` expansions
+/// it orders.
+struct Tracked<'a> {
+    names: &'a HashMap<Symbol, u32>,
+    name_strs: Vec<Box<str>>,
+    counter: Option<&'a CounterInfo>,
+}
+
+/// The `__COUNTER__` expansions' definition chains, compacted: the
+/// concatenated chains and the start of each (one past the last at the
+/// end).
+fn counter_chains(
+    counter: Option<&CounterInfo>,
+    compact: impl Fn(Option<DefIx>) -> Option<u32>,
+) -> (Vec<u32>, Vec<u32>) {
+    let mut defs: Vec<u32> = Vec::new();
+    let mut lo: Vec<u32> = Vec::new();
+    for (_, chain) in counter.map_or(&[][..], |k| k.exps.as_slice()) {
+        lo.push(defs.len() as u32);
+        defs.extend(chain.iter().filter_map(|&d| compact(Some(d))));
+    }
+    lo.push(defs.len() as u32);
+    (defs, lo)
+}
+
+/// The items of each slot (see [`place_items`]), and detector (B) by
+/// `stack_events()` index; the items placed only for detector (B) are
+/// removed, as no directive of the stream.
+fn place_stream_items(
+    record: &PpRecord,
+    sm: &SourceManager,
+    rows: &[InclusionRow],
+    names: &HashMap<Symbol, u32>,
+    def_map: &[u32],
+    slots: Slots,
+    counter: Option<&CounterInfo>,
+) -> (Vec<Vec<Placed>>, Vec<bool>) {
+    let mut per = place_items(record, sm, rows, names, def_map, slots, counter);
+    let operand_macro = operand_macro(&per, record.stack_events().len(), record);
+    for v in &mut per {
+        v.retain(|&(_, _, i)| !matches!(i, Item::StackMark | Item::DirExp));
+    }
+    (per, operand_macro)
+}
+
 /// What [`event_kind`] reads besides the record.
 struct EventCtx<'a> {
     names: &'a HashMap<Symbol, u32>,
@@ -939,12 +988,11 @@ fn build_stream(
     sm: &SourceManager,
     main_file: Option<FileId>,
     rows: &[InclusionRow],
-    names: &HashMap<Symbol, u32>,
-    name_strs: Vec<Box<str>>,
+    tracked: Tracked<'_>,
     def_origin: &[Option<DefOrigin>],
-    counter: Option<&CounterInfo>,
 ) -> PpStream {
     const NONE: u32 = NO_DEF;
+    let Tracked { names, name_strs, counter } = tracked;
     let (def_map, defs) = compact_defs(record, names, def_origin);
     let compact = |d: Option<DefIx>| -> Option<u32> {
         d.and_then(|d| def_map.get(d.index()).copied()).filter(|&x| x != NONE)
@@ -952,21 +1000,11 @@ fn build_stream(
 
     let (reads, read_lo) = compact_reads(record, names, &compact, counter);
 
-    let mut counter_defs: Vec<u32> = Vec::new();
-    let mut counter_lo: Vec<u32> = Vec::new();
-    for (_, chain) in counter.map_or(&[][..], |k| k.exps.as_slice()) {
-        counter_lo.push(counter_defs.len() as u32);
-        counter_defs.extend(chain.iter().filter_map(|&d| compact(Some(d))));
-    }
-    counter_lo.push(counter_defs.len() as u32);
+    let (counter_defs, counter_lo) = counter_chains(counter, compact);
 
     let slots = Slots { rows: rows.len(), images: record.images().len() };
-    let mut per = place_items(record, sm, rows, names, &def_map, slots, counter);
-    let operand_macro = operand_macro(&per, record.stack_events().len(), record);
-    // The items placed only for detector (B) are no directive of the stream.
-    for v in &mut per {
-        v.retain(|&(_, _, i)| !matches!(i, Item::StackMark | Item::DirExp));
-    }
+    let (per, operand_macro) =
+        place_stream_items(record, sm, rows, names, &def_map, slots, counter);
     let cx = EventCtx {
         names,
         def_map: &def_map,
@@ -1023,12 +1061,7 @@ fn build_stream(
                 continue;
             };
             top.1 += 1;
-            let child = match item {
-                Item::Row(i) => Some(2 + i as usize),
-                Item::Image(j) => Some(2 + slots.rows + j as usize),
-                _ => None,
-            };
-            match child {
+            match slots.child(item) {
                 Some(ch) if !visited[ch] && !per[ch].is_empty() => {
                     visited[ch] = true;
                     events.push(PpEvent {
@@ -1054,10 +1087,7 @@ fn build_stream(
             walk(&mut events, slot, &mut visited);
         }
     }
-    let has_cmdline = defs.iter().any(|d| d.cmdline)
-        || events
-            .iter()
-            .any(|e| matches!(e.kind, PpEventKind::Undef { cmdline: true, ended: Some(_), .. }));
+    let has_cmdline = has_cmdline(&defs, &events);
     PpStream {
         events,
         reads,
@@ -1069,6 +1099,15 @@ fn build_stream(
         has_cmdline,
         unordered,
     }
+}
+
+/// Whether a command-line `-D` is among `defs`, or a `-U` ended a
+/// definition (WP-180 limit (iii), `f11`).
+fn has_cmdline(defs: &[PpDef], events: &[PpEvent]) -> bool {
+    defs.iter().any(|d| d.cmdline)
+        || events
+            .iter()
+            .any(|e| matches!(e.kind, PpEventKind::Undef { cmdline: true, ended: Some(_), .. }))
 }
 
 /// Whether the directives of slot `slot`, not reached by the walk of the
