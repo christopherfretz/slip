@@ -1,7 +1,5 @@
 relocate legacy => :: acme
 kept legacy::F
-kept legacy::fx
-kept legacy::fy
 kept legacy::K
-kept legacy::<using ::acme::detail::operator|>
-kept legacy::<shadow template <class> type-parameter-0-0 acme::detail::operator|(type-parameter-0-0, type-parameter-0-0)>
+placed legacy::<using ::acme::detail::operator|>
+placed legacy::<shadow template <class> type-parameter-0-0 acme::detail::operator|(type-parameter-0-0, type-parameter-0-0)>
