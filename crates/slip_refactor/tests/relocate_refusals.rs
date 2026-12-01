@@ -60,21 +60,22 @@ struct Loop {
     policy: String,
     /// Each round's rendered refusals.
     refusals: Vec<BTreeSet<String>>,
+    /// Each round's pins per rendered refusal (`CaseResult::refusal_pins`).
+    pins: Vec<BTreeMap<String, Vec<String>>>,
     last: Option<CaseResult>,
 }
 
-/// The names a round's rendered refusals pin, and whether one is `pin none`.
-fn pins_of(lines: &BTreeSet<String>) -> (bool, Vec<String>) {
+/// The names a round's refusals pin, and whether one is `pin none`. Read
+/// from the driver's lists, not by splitting the rendered line (whose
+/// `", "` join a signature also holds).
+fn pins_of(lists: &BTreeMap<String, Vec<String>>) -> (bool, Vec<String>) {
     let mut none = false;
     let mut names = Vec::new();
-    for l in lines {
-        let Some(idx) = l.find(" pin ") else { continue };
-        let tail = &l[idx + 5..];
-        if tail == "none" {
+    for pins in lists.values() {
+        if pins.is_empty() {
             none = true;
-            continue;
         }
-        names.extend(tail.split(", ").map(str::to_owned));
+        names.extend(pins.iter().cloned());
     }
     (none, names)
 }
@@ -90,6 +91,7 @@ fn pin_loop(
     let mut policy = base_policy.to_owned();
     let mut stays: BTreeSet<String> = BTreeSet::new();
     let mut refusals = Vec::new();
+    let mut pins = Vec::new();
     for round in 1..=6 {
         let tag = format!("{name}-r{round}");
         let res = match run_inline_case(&tag, r.clone(), &policy, files, &[], "verified", &[], obs)
@@ -101,16 +103,18 @@ fn pin_loop(
                     rounds: round,
                     policy,
                     refusals,
+                    pins,
                     last: None,
                 };
             }
         };
         if let Some(e) = &res.fold_error {
             let end = End::FoldError(e.clone());
-            return Loop { end, rounds: round, policy, refusals, last: Some(res) };
+            return Loop { end, rounds: round, policy, refusals, pins, last: Some(res) };
         }
         refusals.push(res.rendered_refusals.clone());
-        let (none, names) = pins_of(&res.rendered_refusals);
+        pins.push(res.refusal_pins.clone());
+        let (none, names) = pins_of(&res.refusal_pins);
         if none {
             assert_pin_none_uncurable(name, r, &policy, files, obs, &res.rendered_refusals);
         }
@@ -125,7 +129,7 @@ fn pin_loop(
             None
         };
         if let Some(end) = end {
-            return Loop { end, rounds: round, policy, refusals, last: Some(res) };
+            return Loop { end, rounds: round, policy, refusals, pins, last: Some(res) };
         }
         for n in new {
             policy.push_str("stay ");
@@ -470,7 +474,7 @@ fn sf_b1_three_views_of_one_header_converge_in_two_rounds() {
     let lp = pin_loop("sf-b1-three-views", &rule(), "", &files, None);
     assert_converged("sf-b1-three-views", &lp, None);
     assert_eq!(lp.rounds, 2, "{:?}", lp.refusals);
-    let (none, pins) = pins_of(&lp.refusals[0]);
+    let (none, pins) = pins_of(&lp.pins[0]);
     assert!(!none);
     assert!(pins.contains(&"legacy::f()".to_owned()), "{pins:?}");
     assert!(pins.contains(&"legacy::legacy::f()".to_owned()), "{pins:?}");

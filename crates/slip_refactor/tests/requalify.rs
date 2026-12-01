@@ -3296,7 +3296,13 @@ fn cost_guide_real_distinct_refs_and_memory_and_votes() {
 
 /// A round-2 or round-3 probe by name.
 fn probe(name: &str) -> &'static Fr2Probe {
-    FR2_PROBES.iter().chain(FR3_PROBES).chain(FR4_PROBES).find(|p| p.name == name).expect("probe")
+    FR2_PROBES
+        .iter()
+        .chain(FR3_PROBES)
+        .chain(FR4_PROBES)
+        .chain(S1_PROBES)
+        .find(|p| p.name == name)
+        .expect("probe")
 }
 
 /// A round-2 or round-3 probe's expected state, refusals and post-image.
@@ -3308,14 +3314,23 @@ fn expect_of(
     &'static [&'static str],
     &'static [(&'static str, &'static str)],
 ) {
-    FR2_EXPECT.iter().chain(FR3_EXPECT).chain(FR4_EXPECT).find(|e| e.0 == name).expect("expect")
+    FR2_EXPECT
+        .iter()
+        .chain(FR3_EXPECT)
+        .chain(FR4_EXPECT)
+        .chain(S1_EXPECT)
+        .find(|e| e.0 == name)
+        .expect("expect")
 }
 
 /// The rule a probe runs under: `legacy => outer::acme` for an `mt-` probe
-/// (a multi-component `to`, fix round 4), else [`rule`].
+/// (a multi-component `to`, fix round 4), `legacy => outer::mid::acme` for
+/// an `m3` probe (three components, re-check e), else [`rule`].
 fn rule_of(name: &str) -> MigrateRule {
     if name.starts_with("mt-") {
         MigrateRule::parse("legacy", "outer::acme").unwrap()
+    } else if name.starts_with("m3") {
+        MigrateRule::parse("legacy", "outer::mid::acme").unwrap()
     } else {
         rule()
     }
@@ -5899,14 +5914,12 @@ fn m4r4_world_retargeted_aliases() {
     }
 }
 
-/// The `stay` lines that cure `res`'s rendered refusals (their pins).
+/// The `stay` lines that cure `res`'s rendered refusals (their pins, from
+/// the driver's lists).
 fn nd2_cure(res: &CaseResult) -> String {
     let mut stays = BTreeSet::new();
-    for line in &res.rendered_refusals {
-        let (_, pins) = line.split_once(" pin ").expect("a pin clause");
-        if pins != "none" {
-            stays.extend(pins.split(", ").map(|p| format!("stay {p}")));
-        }
+    for pins in res.refusal_pins.values() {
+        stays.extend(pins.iter().map(|p| format!("stay {p}")));
     }
     stays.into_iter().collect::<Vec<_>>().join("\n")
 }
@@ -6998,25 +7011,23 @@ const FR3_EXPECT: &[(&str, &str, &[&str], &[(&str, &str)])] = &[
 // round 4"). No emulator answers more than it did: where one would be
 // consulted for a shape it cannot answer, the row refuses.
 
-/// The stays that cure `name`'s expected refusals: its pins, and then the
-/// pins each further round renders (a stayed holder whose block still moves
-/// refuses in turn), up to four rounds. The cure is then checked by
-/// [`fr2_cured`] (accepted, no refusal, the image compiles and runs).
-fn fr4_cure(name: &str) -> String {
+/// The stays that cure `name`'s refusals (`res`, its run): its pins, and
+/// then the pins each further round renders (a stayed holder whose block
+/// still moves refuses in turn), up to four rounds. The cure is then checked
+/// by [`fr2_cured`] (accepted, no refusal, the image compiles and runs). The
+/// pins are read from the driver's lists (`CaseResult::refusal_pins`), never
+/// by splitting a rendered line: its `", "` join is also inside a signature.
+fn fr4_cure(name: &str, res: &CaseResult) -> String {
     let p = probe(name);
     let mut stays: BTreeSet<String> = BTreeSet::new();
-    let add = |lines: &mut dyn Iterator<Item = &String>, stays: &mut BTreeSet<String>| {
+    let add = |res: &CaseResult, stays: &mut BTreeSet<String>| {
         let before = stays.len();
-        for line in lines {
-            let (_, pins) = line.split_once(" pin ").expect("a pin clause");
-            if pins != "none" {
-                stays.extend(pins.split(", ").map(|p| format!("stay {p}")));
-            }
+        for pins in res.refusal_pins.values() {
+            stays.extend(pins.iter().map(|p| format!("stay {p}")));
         }
         stays.len() > before
     };
-    let first: Vec<String> = expect_of(name).2.iter().map(|s| (*s).to_owned()).collect();
-    assert!(add(&mut first.iter(), &mut stays), "{name}: no pin cures it");
+    assert!(add(res, &mut stays), "{name}: no pin cures it");
     for round in 0..4 {
         let extra = stays.iter().cloned().collect::<Vec<_>>().join("\n");
         let policy = format!("{}\n{extra}", p.policy);
@@ -7031,7 +7042,7 @@ fn fr4_cure(name: &str) -> String {
             p.observers,
         )
         .unwrap();
-        if res.rendered_refusals.is_empty() || !add(&mut res.rendered_refusals.iter(), &mut stays) {
+        if res.rendered_refusals.is_empty() || !add(&res, &mut stays) {
             break;
         }
     }
@@ -7089,8 +7100,9 @@ fn fr4_p1_1_member_operators_refuse() {
 /// refuse it. When `P` moves into a namespace that declares a better
 /// `operator+` template, ADL finds it post-image (`clang++-19`: `2 == 1`).
 /// Asserted as today's behaviour (accepted, the image fails its
-/// `static_assert`) until Kiln's operator rows (WP-3849) record the
-/// expression with its associated set.
+/// `static_assert`, and `slip verify` rejects it: re-check e, N) until
+/// Kiln's operator rows (WP-3849) record the expression with its associated
+/// set. Design `195r` §5 row "e1d, f1c"; flipped by S6 (WP-3849 at the pin).
 #[test]
 fn fr4_carried_builtin_operator_has_no_row_today() {
     let n = "f1c-conversion-then-builtin-plus-dep-template";
@@ -7109,6 +7121,7 @@ fn fr4_carried_builtin_operator_has_no_row_today() {
         .output()
         .expect("clang++-19");
     assert!(!out.status.success(), "f1c: WP-3849 landed? flip this test");
+    s1_verify_rejects(&res, "static assertion failed due to requirement 'k() == 1'");
 }
 
 /// P1-3 (class: the gain checks never look above `to`). Under `legacy =>
@@ -7129,9 +7142,9 @@ fn fr4_p1_3_multi_part_to_refuses_namespace_lookup() {
         "mt-v2c-unary-minus-parent-of-to-hides-global",
         "mt-v2d-plus-no-outer-decl-control",
     ] {
-        fr2_run(n);
+        let res = fr2_run(n);
         assert_cause(n, "kiln/namespace-lookup");
-        fr4_cure(n);
+        fr4_cure(n, &res);
     }
     fr2_run("mt-v2b-dependent-lt-parent-of-to-hides-global");
     assert_cause("mt-v2b-dependent-lt-parent-of-to-hides-global", "kiln/namespace-lookup");
@@ -7163,9 +7176,9 @@ fn fr4_p1_2_block_identity_is_lexical() {
         "w14-alias-stay-in-mixed-second-opening-first-all-stay",
         "w16-using-stay-nested-third-opening-mixed",
     ] {
-        fr2_run(n);
+        let res = fr2_run(n);
         assert_cause(n, "stay_not_honoured");
-        fr4_cure(n);
+        fr4_cure(n, &res);
     }
 }
 
@@ -7187,23 +7200,25 @@ fn fr4_nd2_stays_in_a_moving_block_refuse() {
         "s4-stayed-class-member-in-mixed-block",
         "s5-stayed-function-dependent-use-in-mixed-block",
     ] {
-        fr2_run(n);
+        let res = fr2_run(n);
         assert_cause(n, "stay_not_honoured");
-        assert_eq!(fr4_cure(n), "stay legacy::m", "{n}");
+        assert_eq!(fr4_cure(n, &res), "stay legacy::m", "{n}");
     }
 }
 
 /// Carried (the round's variant s6): a stayer no row names or is written in
 /// has no row to refuse, so the N-D2 guard cannot see it; the block is
 /// renamed and the stay silently dropped (`acme::y`). Verify rejects the
-/// image (its declared `kept` line names `legacy::y`). Asserted as today's
-/// behaviour until WP-194's wraps are wired to the CLI (or the block
-/// planner refuses a mixed block with a keyed stayer).
+/// image (its declared `kept` line names `legacy::y`; asserted since
+/// re-check e, N). Asserted as today's behaviour until S2 (H at the fold: a
+/// block refusal whose cure converges; design `195r` §5 row "P1-a (w-e1,
+/// w-e4, n-e9, n-e10), s6, w-e5").
 #[test]
 fn fr4_carried_nd2_unreferenced_stayer_today() {
     let res = fr2_run("s6-stayed-var-unreferenced-in-mixed-block");
     let post = String::from_utf8_lossy(&res.actual_post["a.cpp"]).into_owned();
     assert!(post.starts_with("namespace acme { constexpr int y = 1;"), "{post}");
+    s1_verify_rejects(&res, "no unit of the post-images is named `[variable] legacy::y`");
 }
 
 /// M4-R4 narrow guard: a directive's or alias's target `p` under `from`
@@ -7232,9 +7247,9 @@ fn fr4_m4r4_dangling_targets_refuse() {
         "v4t-moving-alias-global-target-moves",
         "v4u-untouched-directive-to-moving-root",
     ] {
-        fr2_run(n);
+        let res = fr2_run(n);
         assert_cause(n, "dangling_target");
-        fr4_cure(n);
+        fr4_cure(n, &res);
     }
     for n in [
         "v4v-untouched-alias-to-two-view-ns-control",
@@ -8177,6 +8192,861 @@ static_assert(acme::k() == 1);
 namespace acme { namespace A = x; constexpr int m = acme::x::y; }
 static_assert(acme::m == 1);
 ",
+        )],
+    ),
+];
+
+// ---------------------------------------------------------------------------
+// WP-195 S1 (re-check e, the design revisit's interim): every re-check e
+// finding as a carried test (`docs/wp/WP-195.md`, "Re-check e and the design
+// revisit"; design `docs/design/notes/195r-requalify-on-kiln.md`, §1 and §5).
+// Each pins today's output and, for an accepted image, what `slip verify`
+// says of it (`tests/common/verify_cli.rs`). Nothing here changes the engine:
+// the package named in each test's comment flips it. Standing rule: no round
+// extends a function of the design's §1 emulation lists.
+
+/// What `slip verify` says of `res`'s image: the pre- and post-image trees,
+/// every main file outside `dep/` an observer, the declared text the rule's
+/// `relocate` line plus a `kept` line per stayer of the fold
+/// (`CaseResult::kept_keys`).
+fn s1_verify(res: &CaseResult) -> (common::verify_cli::Outcome, std::path::PathBuf) {
+    let rule = rule_of(&res.case);
+    let pre_refs: Vec<(&str, &[u8])> =
+        res.pre_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+    let post_refs: Vec<(&str, &[u8])> =
+        res.actual_post.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+    let root = common::work_root();
+    let pre_tree = Tree::new(&root, &format!("s1v-pre-{}", res.case), &pre_refs).unwrap();
+    let post_tree = Tree::new(&root, &format!("s1v-post-{}", res.case), &post_refs).unwrap();
+    let mains: Vec<&str> = res
+        .pre_files
+        .keys()
+        .filter(|k| {
+            Path::new(k).extension().is_some_and(|e| e.eq_ignore_ascii_case("cpp"))
+                && !k.starts_with("dep/")
+        })
+        .map(String::as_str)
+        .collect();
+    let observers: Vec<(&str, &[&str])> = mains.iter().map(|m| (*m, &[][..])).collect();
+    let to = &rule.to;
+    let parent = MigrateRule::format_path(&to[..to.len() - 1]);
+    let name = String::from_utf8_lossy(&to[to.len() - 1]).into_owned();
+    let declared = format!(
+        "relocate {} => {}:: {name}\n",
+        MigrateRule::format_path(&rule.from),
+        if parent.is_empty() { String::new() } else { format!("{parent} ") }
+    );
+    let img = common::verify_cli::Image {
+        pre: pre_tree.root(),
+        post: post_tree.root(),
+        observers: &observers,
+        declared: &declared,
+        kept_keys: &res.kept_keys,
+        std: "c++20",
+    };
+    let work = root.join(format!("s1v-work-{}-{}", res.case, std::process::id()));
+    (common::verify_cli::verify_image(&work, &img), work)
+}
+
+/// `slip verify` rejects `res`'s image, saying `why` (a P1 the planner
+/// accepted, or an I case: verify rejects a correct image). Skipped, with
+/// one line, when there is no `slip` executable (an error under
+/// `SLIP_REQUIRE_ALL=1`).
+fn s1_verify_rejects(res: &CaseResult, why: &str) {
+    match s1_verify(res) {
+        (common::verify_cli::Outcome::Rejected(got), work) => {
+            assert!(got.contains(why), "{}: verify rejects, but not for `{why}`: {got}", res.case);
+            let _ = std::fs::remove_dir_all(work);
+        }
+        (common::verify_cli::Outcome::Verified, _) => {
+            panic!("{}: slip verify now accepts this carried image: flip the test", res.case)
+        }
+        (common::verify_cli::Outcome::Skipped(r), _) => {
+            eprintln!("{}: verify skipped: {r}", res.case);
+        }
+    }
+}
+
+/// A carried P1 or I case: `name` is accepted with today's post-image
+/// (pinned in `S1_EXPECT`), and verify rejects it saying `why`.
+fn s1_carried(name: &str, why: &str) -> CaseResult {
+    let res = fr2_run(name);
+    let set = res.edit_set.as_ref().expect("edit set");
+    assert_eq!(set.state, SetState::Accepted, "{}", res.summary());
+    s1_verify_rejects(&res, why);
+    res
+}
+
+/// e1l, the control of e1f and of this section's verify check: the same
+/// member `+` from a template with a fresh `acme` (no dependency) is
+/// accepted, compiles, and `slip verify` accepts it, so a rejection above
+/// is the image's, not the check's.
+#[test]
+fn s1_e1l_member_op_dependent_to_fresh_control() {
+    let res = fr2_run("e1l-member-op-dependent-to-fresh-control");
+    assert_clang_runs_post(&res);
+    match s1_verify(&res) {
+        (common::verify_cli::Outcome::Rejected(got), _) => panic!("e1l: verify rejects: {got}"),
+        (common::verify_cli::Outcome::Skipped(r), _) => eprintln!("e1l: verify skipped: {r}"),
+        (common::verify_cli::Outcome::Verified, _) => {}
+    }
+}
+
+/// The pin join (re-check e, N): a rendered refusal joins its pins with
+/// `", "`, which a signature also holds, so e01's two pins split into three
+/// (`legacy::operator==(const legacy::P &` and `const legacy::P &)`), and a
+/// cure loop staying them named no unit (e1m's loop broke on it). The
+/// driver gives each line's pins as a list (`CaseResult::refusal_pins`);
+/// `fr4_cure`, `nd2_cure` and `relocate_refusals`' pin loop read it.
+#[test]
+fn s1_pin_lists_are_not_split_at_a_signature_comma() {
+    let n = "e01-rewritten-ne-dep-gain";
+    let res = fr2_run(n);
+    let lists: Vec<&Vec<String>> = res.refusal_pins.values().collect();
+    assert_eq!(
+        lists,
+        [&vec![
+            "legacy::P".to_owned(),
+            "legacy::operator==(const legacy::P &, const legacy::P &)".to_owned()
+        ]],
+        "{n}"
+    );
+    assert_eq!(res.refusal_pins.len(), res.rendered_refusals.len());
+}
+
+/// w-e1. Class P1-a (P1-2 block identity, narrowed, not closed): the N-D2
+/// guard checks the blocks of `d` and `first(d)` only, never a stayer's
+/// other declarations. `stay legacy::S`; `S::f`'s out-of-line definition
+/// sits in a block with the mover `m` and is renamed (`clang++-19`:
+/// undeclared identifier `S`). Design §5 row "P1-a (w-e1, w-e4, n-e9,
+/// n-e10), s6, w-e5". Flipped by S2 (H at the fold: a block refusal whose
+/// cure converges).
+#[test]
+fn s1_w_e1_ool_member_def_in_mixed_block_class_stays() {
+    s1_carried(
+        "w-e1-ool-member-def-in-mixed-block-class-stays",
+        "no unit of the post-images is named `[class] legacy::S`",
+    );
+}
+
+/// w-e4. Class P1-a (P1-2, narrowed): `stay legacy::g(int)`, `g` first
+/// declared as a friend in `S`, its definition in a block with the mover
+/// `m`; the definition is renamed (`clang++-19`: no member named `g` in
+/// `legacy`). Design §5 row "P1-a (w-e1, w-e4, n-e9, n-e10), s6, w-e5".
+/// Flipped by S2.
+#[test]
+fn s1_w_e4_friend_first_in_class_def_in_mixed_block() {
+    s1_carried(
+        "w-e4-friend-first-in-class-def-in-mixed-block",
+        "no unit of the post-images is named `[function] legacy::g(int)`",
+    );
+}
+
+/// w-e5. Class s6 (carried N-D2: a stayer's declaration no row names):
+/// `stay legacy::g(int)`, `g`'s friend declaration in the moving class `S`;
+/// the stay is not honoured where `S` moves. Design §5 row "P1-a (w-e1,
+/// w-e4, n-e9, n-e10), s6, w-e5". Flipped by S2.
+#[test]
+fn s1_w_e5_friend_first_in_moving_class_def_alone() {
+    s1_carried(
+        "w-e5-friend-first-in-moving-class-def-alone",
+        "no unit of the post-images is named `[class] legacy::S`",
+    );
+}
+
+/// n-e9. Class P1-a (N-D2 guard, narrowed): `stay legacy::g(int)`, declared
+/// alone, defined in a block with the mover `m`; the definition is renamed
+/// and `legacy::g` is never defined (`clang++-19`: the `static_assert`
+/// fails). Design §5 row "P1-a (w-e1, w-e4, n-e9, n-e10), s6, w-e5".
+/// Flipped by S2.
+#[test]
+fn s1_n_e9_fn_decl_alone_def_in_mixed_block_call_after_both() {
+    s1_carried(
+        "n-e9-fn-decl-alone-def-in-mixed-block-call-after-both",
+        "no unit of the post-images is named `[function] legacy::g(int)`",
+    );
+}
+
+/// n-e10. Class P1-a (N-D2 guard, narrowed), the common shape: `g` declared
+/// in a header, defined in a mixed block of the `.cpp`. The image compiles
+/// and fails at link time (`legacy::g(int)` undefined); verify reports a
+/// mismatch with `legacy::g(int)` indeterminate. Design §5 row "P1-a (w-e1,
+/// w-e4, n-e9, n-e10), s6, w-e5". Flipped by S2.
+#[test]
+fn s1_n_e10_fn_decl_in_header_alone_def_in_mixed_block_no_use_after() {
+    s1_carried(
+        "n-e10-fn-decl-in-header-alone-def-in-mixed-block-no-use-after",
+        "indeterminate legacy::g(int)",
+    );
+}
+
+/// d-e1. Class P1-b (M4-R4, narrowed): `namespace B = legacy::A;` where
+/// `legacy::A` aliases `x` and everything moves; `resolve_qualifier_post`
+/// has no answer, so `relative_target_dangles` keeps the alias
+/// (`clang++-19`: undeclared identifier `legacy`). Design §5 row "P1-b
+/// (d-e1, d-e15)". Flipped by S2b (a refusal), then S5 (the edit, on
+/// KQ-A).
+#[test]
+fn s1_d_e1_alias_of_alias_all_move() {
+    s1_carried("d-e1-alias-of-alias-all-move", "use of undeclared identifier 'legacy'");
+}
+
+/// d-e15. Class P1-b (M4-R4, narrowed): d-e1's alias inside a function
+/// body. Design §5 row "P1-b (d-e1, d-e15)". Flipped by S2b, then S5.
+#[test]
+fn s1_d_e15_alias_to_alias_all_move_fn_scope() {
+    s1_carried("d-e15-alias-to-alias-all-move-fn-scope", "use of undeclared identifier 'legacy'");
+}
+
+/// d-e12. Class P1-c (M4-R4, narrowed): `namespace_openings_fate` and
+/// `post_namespace_exists` answer per translation unit, not per point:
+/// `namespace A = legacy::x;` comes after `m.h` (whose `x::y` moves) and
+/// before `s.h` (whose `x::z` stays), so no opening of `legacy::x` exists
+/// where the alias is (`clang++-19`: undeclared identifier `legacy`).
+/// Design §5 row "P1-c (d-e12, d-e13)". Flipped by S5 (KQ-A at the pin).
+#[test]
+fn s1_d_e12_alias_before_late_staying_opening() {
+    s1_carried(
+        "d-e12-alias-before-late-staying-opening",
+        "no unit of the post-images is named `[variable] legacy::x::z`",
+    );
+}
+
+/// d-e13. Class P1-c (M4-R4, narrowed): d-e12 with a using-directive.
+/// Design §5 row "P1-c (d-e12, d-e13)". Flipped by S5.
+#[test]
+fn s1_d_e13_directive_before_late_staying_opening() {
+    s1_carried(
+        "d-e13-directive-before-late-staying-opening",
+        "no unit of the post-images is named `[variable] legacy::x::z`",
+    );
+}
+
+/// e1f. Class P1-d (P1-1 member operators, narrowed): a member `+` reached
+/// from a template (`k<legacy::P>()`, a dependent row) does not take P1-1's
+/// refusal; after the move a dependency's `acme::operator+` template wins
+/// (`clang++-19`: 2, not 1). Control e1l (no dependency) is verified.
+/// Design §5 row "P1-d (e1f)". Flipped by S2b (a refusal), then S6 (KQ-B).
+#[test]
+fn s1_e1f_member_op_in_template_dependent_dep_template() {
+    s1_carried(
+        "e1f-member-op-in-template-dependent-dep-template",
+        "static assertion failed due to requirement 'k<acme::P>() == 1'",
+    );
+}
+
+/// e1h. Class P1-e (no stop-scope model): the stayer
+/// `legacy::operator+(other::Q, const char *)` hid the global
+/// `::operator+(Q, int)` from `legacy::k()`; once `k` moves to `acme` the
+/// global is found again and beats the member `Q::operator+(long)`
+/// (`clang++-19`: 2, not 1). Design §5 row "P1-e (e1h, e1i)". Flipped by S6
+/// (with WP-3886's H3 and KQ-B).
+#[test]
+fn s1_e1h_member_selected_staying_legacy_op_unhides_global() {
+    s1_carried(
+        "e1h-member-selected-staying-legacy-op-unhides-global",
+        "no unit of the post-images is named `[function] legacy::operator+(other::Q, const char *)`",
+    );
+}
+
+/// e1i. Class P1-e: e1h with the selected operator found by ADL in
+/// `other`. Design §5 row "P1-e (e1h, e1i)". Flipped by S6.
+#[test]
+fn s1_e1i_adl_selected_staying_legacy_op_unhides_global() {
+    s1_carried(
+        "e1i-adl-selected-staying-legacy-op-unhides-global",
+        "no unit of the post-images is named `[function] legacy::operator+(other::Q, const char *)`",
+    );
+}
+
+/// e1j. Class N-C1 (carried; e1h's identifier twin): the stayer
+/// `legacy::g(other::Q, const char *)` hid `::g(Q, int)`; after the move
+/// `g(other::Q{}, 1)` finds it (`clang++-19`: 2, not 1). Design §5 row
+/// "e1j, m3c, k1–k5, k10, c3d, mt-c3f (N-C1)". Flipped by S7 (KQ-C).
+#[test]
+fn s1_e1j_ident_adl_selected_staying_legacy_fn_unhides_global() {
+    s1_carried(
+        "e1j-ident-adl-selected-staying-legacy-fn-unhides-global",
+        "no unit of the post-images is named `[function] legacy::g(other::Q, const char *)`",
+    );
+}
+
+/// m3c. Class N-C1 (carried), under `legacy => outer::mid::acme`: the moved
+/// `k()` finds `outer::g(long)` above `to`, which hides `::g(int)`
+/// (`clang++-19`: 2, not 1). The image is diagnosed, so declare finds no
+/// unit for the rule's parent. Design §5 row "e1j, m3c, k1–k5, k10, c3d,
+/// mt-c3f (N-C1)". Flipped by S7.
+#[test]
+fn s1_m3c_ident_call_outer_hides_global() {
+    s1_carried(
+        "m3c-ident-call-outer-hides-global",
+        "no unit of the post-images is named `outer::mid`",
+    );
+}
+
+/// e1d. Class f1c (carried: no row for a builtin-selected operator): a
+/// conversion to `int` then the builtin `==`; the dependency's
+/// `acme::operator==(const T&, int)` template wins after the move
+/// (`clang++-19`: the `static_assert` fails). Design §5 row "e1d, f1c".
+/// Flipped by S6 (on WP-3849's rows at the pin).
+#[test]
+fn s1_e1d_conversion_op_in_comparison_dep_template() {
+    s1_carried(
+        "e1d-conversion-op-in-comparison-dep-template",
+        "static assertion failed due to requirement 'k()'",
+    );
+}
+
+/// n-e13. Class P2-1 (a stay no pin can cure): a block whose parsed members
+/// all stay is `Mixed` only because of an unread skipped group
+/// (`#ifdef NEVER_DEFINED`), so `plan_blocks` renames it and the N-D2 guard
+/// refuses `stay_not_honoured` with no mover to pin. Design §1 row "P2-1
+/// (n-e13, n-e14)"; §5: not a P1 row (P2-1 does not block the merge).
+/// Flipped by S2 (D-skip: the block is `AllStayers`, accepted and
+/// verified).
+#[test]
+fn s1_n_e13_all_stay_block_with_skipped_group() {
+    let n = "n-e13-all-stay-block-with-skipped-group";
+    fr2_run(n);
+    assert_cause(n, "stay_not_honoured");
+}
+
+/// n-e14. Class P2-1: n-e13 with a mover in a separate block; refused the
+/// same way, `pin none`. Design §1 row "P2-1 (n-e13, n-e14)". Flipped by S2.
+#[test]
+fn s1_n_e14_stay_plus_mover_elsewhere_skipped_group() {
+    let n = "n-e14-stay-plus-mover-elsewhere-skipped-group";
+    fr2_run(n);
+    assert_cause(n, "stay_not_honoured");
+}
+
+/// n-e8. Class P2-2 (a second population): `block_mover_pins_of_opening`
+/// counts only members whose lexical context is a namespace, so the mover
+/// `m`, written inside `extern "C++" {}`, is not pinned: refused
+/// `stay_not_honoured`, `pin none`, although `stay legacy::m` cures it (shown
+/// here). Design §1 row "P2-2 (n-e8)". Flipped by S2 (pins from the members
+/// fact: a block refusal pinning `legacy::m`).
+#[test]
+fn s1_n_e8_movers_only_in_extern_cpp_block() {
+    let n = "n-e8-movers-only-in-extern-cpp-block";
+    fr2_run(n);
+    assert_cause(n, "stay_not_honoured");
+    fr2_cured(n, "stay legacy::m");
+}
+
+/// n-e15. The killer of mutant E3 (`lexical_namespace` stops at a linkage
+/// specification), class A (the wrong model, design §0 item 1): the stayer
+/// `y` is written inside `extern "C++" {}` in a block with the mover `m`.
+/// Today the guard sees the block through the linkage specification and
+/// refuses `stay_not_honoured`, pinning `legacy::m`, which cures; under E3
+/// the plan was accepted and the stay dropped (`acme::y`). Design §5: not a
+/// P1 row. Changed by S2 (a block refusal, pinned from the members fact).
+#[test]
+fn s1_n_e15_stayer_in_extern_cpp_in_moving_block() {
+    let n = "n-e15-stayer-in-extern-cpp-in-moving-block";
+    let res = fr2_run(n);
+    assert_cause(n, "stay_not_honoured");
+    assert_eq!(fr4_cure(n, &res), "stay legacy::m", "{n}");
+}
+
+/// e1k. Class P3-1 (over-refusal): `other::Q{} + 1` at global scope, where
+/// nothing moves, refuses `kiln/operator-candidates`, `pin none`, because a
+/// dependency declares `acme` and `operator_gain_consulted` asks whenever a
+/// member operator row has no associated set. Design §1 row "P3-1 (e1k,
+/// mt-e2d)". Flipped by S6 (KQ-B: kept).
+#[test]
+fn s1_e1k_member_op_untouched_ctx_to_exists() {
+    let n = "e1k-member-op-untouched-ctx-to-exists";
+    fr2_run(n);
+    assert_cause(n, "kiln/operator-candidates");
+}
+
+/// mt-e2d. Class P3-1 (over-refusal): e1k under `legacy => outer::acme`,
+/// refused `kiln/namespace-lookup`, `pin none`. Design §1 row "P3-1 (e1k,
+/// mt-e2d)". Flipped by S6.
+#[test]
+fn s1_mt_e2d_member_op_untouched_ctx() {
+    let n = "mt-e2d-member-op-untouched-ctx";
+    fr2_run(n);
+    assert_cause(n, "kiln/namespace-lookup");
+}
+
+/// d-e7. Class I (verify rejects a correct image): the alias target
+/// `legacy::x`'s only staying part (`z`) is in another header; the image
+/// compiles and keeps every value, and verify reports `changed A`. Design
+/// §1 row "I (d-e7, d-e8)". Flipped by verify-U (the image then verifies).
+#[test]
+fn s1_d_e7_alias_target_staying_part_other_header() {
+    let res = s1_carried("d-e7-alias-target-staying-part-other-header", "changed A");
+    assert_clang_runs_post(&res);
+}
+
+/// d-e8. Class I: d-e7 with a using-directive; verify reports the
+/// directive removed and added. Design §1 row "I (d-e7, d-e8)". Flipped by
+/// verify-U.
+#[test]
+fn s1_d_e8_directive_target_staying_part_other_header() {
+    let res = s1_carried(
+        "d-e8-directive-target-staying-part-other-header",
+        "removed <using_directive legacy::x>",
+    );
+    assert_clang_runs_post(&res);
+}
+
+const S1_DEP_PLUS: &str = "#pragma once\nnamespace acme { template <class T> constexpr int operator+(T&, T&) { return 2; } }\n";
+
+const S1_PROBES: &[Fr2Probe] = &[
+    Fr2Probe {
+        name: "e1l-member-op-dependent-to-fresh-control",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "namespace legacy { struct P { constexpr int operator+(const P&) const { return 1; } }; }\ntemplate <class T> constexpr int k() { T a{}, b{}; return a + b; }\nstatic_assert(k<legacy::P>() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "w-e1-ool-member-def-in-mixed-block-class-stays",
+        policy: "stay legacy::S\n",
+        files: &[(
+            "a.cpp",
+            "namespace legacy { struct S { constexpr int f() const; }; }\nnamespace legacy { constexpr int S::f() const { return 1; } constexpr int m = 0; }\nconstexpr int u() { return legacy::S{}.f() + legacy::m; }\nstatic_assert(u() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "w-e4-friend-first-in-class-def-in-mixed-block",
+        policy: "stay legacy::g(int)\n",
+        files: &[(
+            "a.cpp",
+            "namespace legacy { struct S { friend constexpr int g(int); }; }\nnamespace legacy { constexpr int g(int x) { return x; } constexpr int m = 0; }\nconstexpr int u() { return legacy::g(1) + legacy::m; }\nstatic_assert(u() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "w-e5-friend-first-in-moving-class-def-alone",
+        policy: "stay legacy::g(int)\n",
+        files: &[(
+            "a.cpp",
+            "namespace legacy { struct S { friend constexpr int g(int); }; constexpr int m = 0; }\nnamespace legacy { constexpr int g(int x) { return x; } }\nconstexpr int u() { return legacy::g(1) + legacy::m; }\nstatic_assert(u() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "n-e9-fn-decl-alone-def-in-mixed-block-call-after-both",
+        policy: "stay legacy::g(int)\n",
+        files: &[(
+            "a.cpp",
+            "namespace legacy { constexpr int g(int); }\nnamespace legacy { constexpr int g(int x) { return x; } constexpr int m = 0; }\nconstexpr int u() { return legacy::g(1) + legacy::m; }\nstatic_assert(u() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "n-e10-fn-decl-in-header-alone-def-in-mixed-block-no-use-after",
+        policy: "stay legacy::g(int)\n",
+        files: &[
+            ("h.h", "#pragma once\nnamespace legacy { int g(int); }\n"),
+            (
+                "a.cpp",
+                "#include \"h.h\"\nint u() { return legacy::g(1); }\nnamespace legacy { int g(int x) { return x; } int m = 0; }\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "n-e8-movers-only-in-extern-cpp-block",
+        policy: "stay legacy::y\n",
+        files: &[(
+            "a.cpp",
+            "namespace legacy { constexpr int y = 1; extern \"C++\" { constexpr int m = 0; } }\nconstexpr int u() { return legacy::y + legacy::m; }\nstatic_assert(u() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "n-e13-all-stay-block-with-skipped-group",
+        policy: "stay legacy::y\n",
+        files: &[
+            (
+                "h.h",
+                "#pragma once\nnamespace legacy {\nconstexpr int y = 1;\n#ifdef NEVER_DEFINED\nint z;\n#endif\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"h.h\"\nconstexpr int u() { return legacy::y; }\nstatic_assert(u() == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "n-e14-stay-plus-mover-elsewhere-skipped-group",
+        policy: "stay legacy::y\n",
+        files: &[
+            (
+                "h.h",
+                "#pragma once\nnamespace legacy {\nconstexpr int y = 1;\n#ifdef NEVER_DEFINED\nint z;\n#endif\n}\nnamespace legacy { constexpr int m = 2; }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"h.h\"\nconstexpr int u() { return legacy::y + legacy::m; }\nstatic_assert(u() == 3);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "n-e15-stayer-in-extern-cpp-in-moving-block",
+        policy: "stay legacy::y\n",
+        files: &[(
+            "a.cpp",
+            "namespace legacy { extern \"C++\" { constexpr int y = 1; } constexpr int m = 0; }\nconstexpr int u() { return legacy::y + legacy::m; }\nstatic_assert(u() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "d-e1-alias-of-alias-all-move",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "namespace legacy { namespace x { constexpr int y = 1; } namespace A = x; }\nnamespace B = legacy::A;\nconstexpr int u() { return B::y; }\nstatic_assert(u() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "d-e15-alias-to-alias-all-move-fn-scope",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "namespace legacy { namespace x { constexpr int y = 1; } namespace A = x; }\nconstexpr int u() { namespace B = legacy::A; return B::y; }\nstatic_assert(u() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "d-e12-alias-before-late-staying-opening",
+        policy: "stay legacy::x::z\n",
+        files: &[
+            ("m.h", "#pragma once\nnamespace legacy { namespace x { constexpr int y = 1; } }\n"),
+            ("s.h", "#pragma once\nnamespace legacy { namespace x { constexpr int z = 2; } }\n"),
+            (
+                "a.cpp",
+                "#include \"m.h\"\nnamespace A = legacy::x;\n#include \"s.h\"\nconstexpr int u() { return A::z; }\nstatic_assert(u() == 2);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "d-e13-directive-before-late-staying-opening",
+        policy: "stay legacy::x::z\n",
+        files: &[
+            ("m.h", "#pragma once\nnamespace legacy { namespace x { constexpr int y = 1; } }\n"),
+            ("s.h", "#pragma once\nnamespace legacy { namespace x { constexpr int z = 2; } }\n"),
+            (
+                "a.cpp",
+                "#include \"m.h\"\nusing namespace legacy::x;\n#include \"s.h\"\nconstexpr int u() { return z; }\nstatic_assert(u() == 2);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "d-e7-alias-target-staying-part-other-header",
+        policy: "stay legacy::x::z\n",
+        files: &[
+            ("h.h", "#pragma once\nnamespace legacy { namespace x { constexpr int z = 2; } }\n"),
+            (
+                "a.cpp",
+                "#include \"h.h\"\nnamespace legacy { namespace x { constexpr int y = 1; } }\nnamespace A = legacy::x;\nconstexpr int u() { return A::y + A::z; }\nstatic_assert(u() == 3);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "d-e8-directive-target-staying-part-other-header",
+        policy: "stay legacy::x::z\n",
+        files: &[
+            ("h.h", "#pragma once\nnamespace legacy { namespace x { constexpr int z = 2; } }\n"),
+            (
+                "a.cpp",
+                "#include \"h.h\"\nnamespace legacy { namespace x { constexpr int y = 1; } }\nusing namespace legacy::x;\nconstexpr int u() { return y + z; }\nstatic_assert(u() == 3);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e1d-conversion-op-in-comparison-dep-template",
+        policy: "",
+        files: &[
+            (
+                "dep/d.h",
+                "#pragma once\nnamespace acme { template <class T> constexpr bool operator==(const T&, int) { return false; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/d.h\"\nnamespace legacy { struct P { constexpr operator int() const { return 0; } }; }\nconstexpr bool k() { return legacy::P{} == 0; }\nstatic_assert(k());\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e1f-member-op-in-template-dependent-dep-template",
+        policy: "",
+        files: &[
+            ("dep/d.h", S1_DEP_PLUS),
+            (
+                "a.cpp",
+                "#include \"dep/d.h\"\nnamespace legacy { struct P { constexpr int operator+(const P&) const { return 1; } }; }\ntemplate <class T> constexpr int k() { T a{}, b{}; return a + b; }\nstatic_assert(k<legacy::P>() == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e1h-member-selected-staying-legacy-op-unhides-global",
+        policy: "stay legacy::operator+(other::Q, const char *)\n",
+        files: &[(
+            "a.cpp",
+            "namespace other { struct Q { constexpr int operator+(long) const { return 1; } }; }\nconstexpr int operator+(other::Q, int) { return 2; }\nnamespace legacy { constexpr int operator+(other::Q, const char*) { return 3; } }\nnamespace legacy { constexpr int k() { return other::Q{} + 1; } }\nstatic_assert(legacy::k() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e1i-adl-selected-staying-legacy-op-unhides-global",
+        policy: "stay legacy::operator+(other::Q, const char *)\n",
+        files: &[(
+            "a.cpp",
+            "namespace other { struct Q {}; constexpr int operator+(Q, long) { return 1; } }\nconstexpr int operator+(other::Q, int) { return 2; }\nnamespace legacy { constexpr int operator+(other::Q, const char*) { return 3; } }\nnamespace legacy { constexpr int k() { return other::Q{} + 1; } }\nstatic_assert(legacy::k() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e1j-ident-adl-selected-staying-legacy-fn-unhides-global",
+        policy: "stay legacy::g(other::Q, const char *)\n",
+        files: &[(
+            "a.cpp",
+            "namespace other { struct Q {}; constexpr int g(Q, long) { return 1; } }\nconstexpr int g(other::Q, int) { return 2; }\nnamespace legacy { constexpr int g(other::Q, const char*) { return 3; } }\nnamespace legacy { constexpr int k() { return g(other::Q{}, 1); } }\nstatic_assert(legacy::k() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "e1k-member-op-untouched-ctx-to-exists",
+        policy: "",
+        files: &[
+            ("dep/d.h", "#pragma once\nnamespace acme { constexpr int unrelated = 0; }\n"),
+            (
+                "a.cpp",
+                "#include \"dep/d.h\"\nnamespace other { struct Q { constexpr int operator+(int) const { return 1; } }; }\nconstexpr int u() { return other::Q{} + 1; }\nnamespace legacy { constexpr int m = 0; }\nstatic_assert(u() == 1 + legacy::m);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "mt-e2d-member-op-untouched-ctx",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "namespace other { struct Q { constexpr int operator+(int) const { return 1; } }; }\nconstexpr int u() { return other::Q{} + 1; }\nnamespace legacy { constexpr int m = 0; }\nstatic_assert(u() == 1 + legacy::m);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "m3c-ident-call-outer-hides-global",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "namespace outer { constexpr int g(long) { return 2; } }\nconstexpr int g(int) { return 1; }\nnamespace legacy { constexpr int k() { return g(0); } }\nstatic_assert(legacy::k() == 1);\n",
+        )],
+        observers: None,
+    },
+];
+
+#[allow(clippy::type_complexity)]
+const S1_EXPECT: &[(&str, &str, &[&str], &[(&str, &str)])] = &[
+    (
+        "e1l-member-op-dependent-to-fresh-control",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace acme { struct P { constexpr int operator+(const P&) const { return 1; } }; }\ntemplate <class T> constexpr int k() { T a{}, b{}; return a + b; }\nstatic_assert(k<acme::P>() == 1);\n",
+        )],
+    ),
+    (
+        "w-e1-ool-member-def-in-mixed-block-class-stays",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace legacy { struct S { constexpr int f() const; }; }\nnamespace acme { constexpr int S::f() const { return 1; } constexpr int m = 0; }\nconstexpr int u() { return legacy::S{}.f() + acme::m; }\nstatic_assert(u() == 1);\n",
+        )],
+    ),
+    (
+        "w-e4-friend-first-in-class-def-in-mixed-block",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace legacy { struct S { friend constexpr int g(int); }; }\nnamespace acme { constexpr int g(int x) { return x; } constexpr int m = 0; }\nconstexpr int u() { return legacy::g(1) + acme::m; }\nstatic_assert(u() == 1);\n",
+        )],
+    ),
+    (
+        "w-e5-friend-first-in-moving-class-def-alone",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace acme { struct S { friend constexpr int g(int); }; constexpr int m = 0; }\nnamespace legacy { constexpr int g(int x) { return x; } }\nconstexpr int u() { return legacy::g(1) + acme::m; }\nstatic_assert(u() == 1);\n",
+        )],
+    ),
+    (
+        "n-e9-fn-decl-alone-def-in-mixed-block-call-after-both",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace legacy { constexpr int g(int); }\nnamespace acme { constexpr int g(int x) { return x; } constexpr int m = 0; }\nconstexpr int u() { return legacy::g(1) + acme::m; }\nstatic_assert(u() == 1);\n",
+        )],
+    ),
+    (
+        "n-e10-fn-decl-in-header-alone-def-in-mixed-block-no-use-after",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "#include \"h.h\"\nint u() { return legacy::g(1); }\nnamespace acme { int g(int x) { return x; } int m = 0; }\n",
+        )],
+    ),
+    (
+        "n-e8-movers-only-in-extern-cpp-block",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:2:28 pin none"],
+        &[],
+    ),
+    (
+        "n-e13-all-stay-block-with-skipped-group",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:2:28 pin none"],
+        &[],
+    ),
+    (
+        "n-e14-stay-plus-mover-elsewhere-skipped-group",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:2:28 pin none"],
+        &[],
+    ),
+    (
+        "n-e15-stayer-in-extern-cpp-in-moving-block",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:2:28 pin legacy::m"],
+        &[],
+    ),
+    (
+        "d-e1-alias-of-alias-all-move",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace acme { namespace x { constexpr int y = 1; } namespace A = x; }\nnamespace B = legacy::A;\nconstexpr int u() { return acme::x::y; }\nstatic_assert(u() == 1);\n",
+        )],
+    ),
+    (
+        "d-e15-alias-to-alias-all-move-fn-scope",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace acme { namespace x { constexpr int y = 1; } namespace A = x; }\nconstexpr int u() { namespace B = legacy::A; return acme::x::y; }\nstatic_assert(u() == 1);\n",
+        )],
+    ),
+    (
+        "d-e12-alias-before-late-staying-opening",
+        "verified",
+        &[],
+        &[("m.h", "#pragma once\nnamespace acme { namespace x { constexpr int y = 1; } }\n")],
+    ),
+    (
+        "d-e13-directive-before-late-staying-opening",
+        "verified",
+        &[],
+        &[("m.h", "#pragma once\nnamespace acme { namespace x { constexpr int y = 1; } }\n")],
+    ),
+    (
+        "d-e7-alias-target-staying-part-other-header",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "#include \"h.h\"\nnamespace acme { namespace x { constexpr int y = 1; } }\nnamespace A = legacy::x;\nconstexpr int u() { return acme::x::y + A::z; }\nstatic_assert(u() == 3);\n",
+        )],
+    ),
+    (
+        "d-e8-directive-target-staying-part-other-header",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "#include \"h.h\"\nnamespace acme { namespace x { constexpr int y = 1; } }\nusing namespace legacy::x;\nconstexpr int u() { return acme::x::y + z; }\nstatic_assert(u() == 3);\n",
+        )],
+    ),
+    (
+        "e1d-conversion-op-in-comparison-dep-template",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "#include \"dep/d.h\"\nnamespace acme { struct P { constexpr operator int() const { return 0; } }; }\nconstexpr bool k() { return acme::P{} == 0; }\nstatic_assert(k());\n",
+        )],
+    ),
+    (
+        "e1f-member-op-in-template-dependent-dep-template",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "#include \"dep/d.h\"\nnamespace acme { struct P { constexpr int operator+(const P&) const { return 1; } }; }\ntemplate <class T> constexpr int k() { T a{}, b{}; return a + b; }\nstatic_assert(k<acme::P>() == 1);\n",
+        )],
+    ),
+    (
+        "e1h-member-selected-staying-legacy-op-unhides-global",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace other { struct Q { constexpr int operator+(long) const { return 1; } }; }\nconstexpr int operator+(other::Q, int) { return 2; }\nnamespace legacy { constexpr int operator+(other::Q, const char*) { return 3; } }\nnamespace acme { constexpr int k() { return other::Q{} + 1; } }\nstatic_assert(acme::k() == 1);\n",
+        )],
+    ),
+    (
+        "e1i-adl-selected-staying-legacy-op-unhides-global",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace other { struct Q {}; constexpr int operator+(Q, long) { return 1; } }\nconstexpr int operator+(other::Q, int) { return 2; }\nnamespace legacy { constexpr int operator+(other::Q, const char*) { return 3; } }\nnamespace acme { constexpr int k() { return other::Q{} + 1; } }\nstatic_assert(acme::k() == 1);\n",
+        )],
+    ),
+    (
+        "e1j-ident-adl-selected-staying-legacy-fn-unhides-global",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace other { struct Q {}; constexpr int g(Q, long) { return 1; } }\nconstexpr int g(other::Q, int) { return 2; }\nnamespace legacy { constexpr int g(other::Q, const char*) { return 3; } }\nnamespace acme { constexpr int k() { return g(other::Q{}, 1); } }\nstatic_assert(acme::k() == 1);\n",
+        )],
+    ),
+    (
+        "e1k-member-op-untouched-ctx-to-exists",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:3:39 pin none"],
+        &[],
+    ),
+    (
+        "mt-e2d-member-op-untouched-ctx",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:2:39 pin none"],
+        &[],
+    ),
+    (
+        "m3c-ident-call-outer-hides-global",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace outer { constexpr int g(long) { return 2; } }\nconstexpr int g(int) { return 1; }\nnamespace outer::mid::acme { constexpr int k() { return g(0); } }\nstatic_assert(outer::mid::acme::k() == 1);\n",
         )],
     ),
 ];

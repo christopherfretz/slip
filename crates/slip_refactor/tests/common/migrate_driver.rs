@@ -183,6 +183,15 @@ pub struct CaseResult {
     pub file_diffs: Vec<FileDiff>,
     pub rendered_refusals: BTreeSet<String>,
     pub expected_refusals: BTreeSet<String>,
+    /// The pins of each rendered refusal, as a list (empty for `pin none`),
+    /// keyed by its line in `rendered_refusals`. A loop that stays the pins
+    /// reads them here, never by splitting the line: the line joins them
+    /// with `", "`, which a signature holds (`f(int, char *)`).
+    pub refusal_pins: BTreeMap<String, Vec<String>>,
+    /// The fold's stayers by key (`kept`, then `local_kept`): what a
+    /// `kept` line of verify's declared text names (empty when the fold
+    /// did not run).
+    pub kept_keys: Vec<Digest>,
     pub elapsed: Duration,
 }
 
@@ -262,6 +271,8 @@ fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, S
                 file_diffs: Vec::new(),
                 rendered_refusals: BTreeSet::new(),
                 expected_refusals: BTreeSet::new(),
+                refusal_pins: BTreeMap::new(),
+                kept_keys: Vec::new(),
                 elapsed: t0.elapsed(),
             });
         }
@@ -552,6 +563,8 @@ fn run_pipeline(
                     file_diffs: Vec::new(),
                     rendered_refusals: BTreeSet::new(),
                     expected_refusals: expected_refusals.clone(),
+                    refusal_pins: BTreeMap::new(),
+                    kept_keys: Vec::new(),
                     elapsed: t0.elapsed(),
                 });
             }
@@ -619,6 +632,8 @@ fn run_pipeline(
                 file_diffs: Vec::new(),
                 rendered_refusals: BTreeSet::new(),
                 expected_refusals: expected_refusals.clone(),
+                refusal_pins: BTreeMap::new(),
+                kept_keys: Vec::new(),
                 elapsed: t0.elapsed(),
             });
         }
@@ -773,7 +788,7 @@ fn run_pipeline(
     }
 
     // Render refusals per 09 §11.2.
-    let rendered_refusals =
+    let (rendered_refusals, refusal_pins) =
         render_refusals(&edit_set, &root_prefix, pre_files, &entity_display, &entity_first_decl);
 
     // Apply edits if accepted.
@@ -803,6 +818,10 @@ fn run_pipeline(
         }
     }
 
+    let st = &fold_out.stay_set;
+    let kept_keys: Vec<Digest> =
+        st.kept.iter().copied().chain(st.local_kept.iter().map(|l| l.key)).collect();
+
     let refusals_match = rendered_refusals == *expected_refusals;
     let passed = if cfg.state == "refused" {
         edit_set.state == SetState::Refused && refusals_match && file_diffs.is_empty()
@@ -829,6 +848,8 @@ fn run_pipeline(
         file_diffs,
         rendered_refusals,
         expected_refusals: expected_refusals.clone(),
+        refusal_pins,
+        kept_keys,
         elapsed: t0.elapsed(),
     })
 }
@@ -839,14 +860,17 @@ fn render_refusals(
     pre_files: &BTreeMap<String, Vec<u8>>,
     entity_display: &BTreeMap<Digest, String>,
     entity_first_decl: &BTreeMap<Digest, (String, u64)>,
-) -> BTreeSet<String> {
+) -> (BTreeSet<String>, BTreeMap<String, Vec<String>>) {
     let mut out = BTreeSet::new();
-    let format_pins = |site: PinSite| -> String {
+    let mut lists: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // The pins of a site in render order, and the line's pin clause: the
+    // names joined with `", "` (only ever compared whole), or `none`.
+    let format_pins = |site: PinSite| -> (String, Vec<String>) {
         let Some(keys) = edit_set.pins_of(site) else {
-            return "none".to_owned();
+            return ("none".to_owned(), Vec::new());
         };
         if keys.is_empty() {
-            return "none".to_owned();
+            return ("none".to_owned(), Vec::new());
         }
         let mut items: Vec<(Option<&(String, u64)>, String)> = keys
             .iter()
@@ -861,7 +885,12 @@ fn render_refusals(
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (None, None) => a.1.cmp(&b.1),
         });
-        items.into_iter().map(|(_, n)| n).collect::<Vec<_>>().join(", ")
+        let names: Vec<String> = items.into_iter().map(|(_, n)| n).collect();
+        (names.join(", "), names)
+    };
+    let mut emit = |line: String, pins: &[String]| {
+        lists.insert(line.clone(), pins.to_vec());
+        out.insert(line);
     };
 
     for r in &edit_set.refusals {
@@ -873,14 +902,15 @@ fn render_refusals(
         let reason_name =
             if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
         let site = PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi });
-        let pin_str = format_pins(site);
-        out.insert(format!("refuse({reason_name}) {rel}:{line}:{col} pin {pin_str}"));
+        let (pin_str, pins) = format_pins(site);
+        emit(format!("refuse({reason_name}) {rel}:{line}:{col} pin {pin_str}"), &pins);
         // N-B2 (WP-193 FR2): a site refused for several reasons renders each.
         if r.cause == Cause::SiteRefused
             && let Some(reasons) = edit_set.pin_reasons_of(site)
         {
             for reason in reasons {
-                out.insert(format!("refuse({}) {rel}:{line}:{col} pin {pin_str}", reason.name()));
+                let line = format!("refuse({}) {rel}:{line}:{col} pin {pin_str}", reason.name());
+                emit(line, &pins);
             }
         }
     }
@@ -895,17 +925,18 @@ fn render_refusals(
             if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
         let site =
             PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
-        let pin_str = format_pins(site);
-        out.insert(format!("refuse({reason_name}) {rel}:{line}:{col} pin {pin_str}"));
+        let (pin_str, pins) = format_pins(site);
+        emit(format!("refuse({reason_name}) {rel}:{line}:{col} pin {pin_str}"), &pins);
         if r.cause == Cause::SiteRefused
             && let Some(reasons) = edit_set.pin_reasons_of(site)
         {
             for reason in reasons {
-                out.insert(format!("refuse({}) {rel}:{line}:{col} pin {pin_str}", reason.name()));
+                let line = format!("refuse({}) {rel}:{line}:{col} pin {pin_str}", reason.name());
+                emit(line, &pins);
             }
         }
     }
-    out
+    (out, lists)
 }
 
 fn byte_offset_to_line_col(bytes: &[u8], offset: u64) -> (usize, usize) {
