@@ -147,7 +147,8 @@ before the field has no `unit`; a policy naming such an entry still fails
 #### Kind 2 — `defined` (`FACT_KIND_DEFINED`)
 
 Records functions and variables with external linkage under `from` (excluding
-builtins and template patterns) declared in owned (non-read-only) files (S2).
+builtins and template patterns), and explicitly instantiated classes (below),
+declared in owned (non-read-only) files (S2).
 The pattern of a namespace-scope function template or variable template (not a
 member's, not a hidden friend's) is recorded, keyed by its template: a template
 declared only (`template <class T> int tf(T *);`, `template <class T> extern int
@@ -166,6 +167,26 @@ WP-217 fix round 2). A function defaulted on its first declaration is not
 user-provided and is emitted with every use, so it counts as defined whatever
 governs it. Where Kiln's record does not answer (a function instantiated from a
 pattern with no template link), the extract refuses (`kiln/explicit-inst`).
+A class's own symbols (its vtable group: vtable, VTT, construction vtables and
+typeinfo) are recorded through the class (WP-217-I, ledger row 43): a class
+template specialisation or a member class of one whose own explicit instantiation
+kind (Kiln's `Ast::spec_info`, `Ast::member_spec_info`, on its first declaration)
+is a definition (`template struct TM<int>;`) has its key in `defined`; one whose
+own kind is a declaration (`extern template struct TM<int>;`) is a
+`DeclaredOnlyMember` of its primary template's unit (or enclosing class's unit)
+with `is_virtual` set, so that unit stays unless some observer records the class
+`defined`. Whether the class is dynamic is not read, so a class with no vtable is
+over-pinned; Kiln's emission query (`vtable_emission`, Kiln WP-3867) replaces the
+predicate. A class under an explicit instantiation declaration that has no key,
+or whose unit has none, fails the extract (`unit_unknown: class_key`); one under a
+definition with no key records nothing (a missing `defined` record can only hold
+more). A function with external linkage
+under `from`, declared in an owned file with `gnu_inline` on any declaration,
+fails the extract (`unit_unknown: kiln/emission: gnu_inline: <name>`): its
+definition is not emitted here. Open (ledger row 43): a pure function counts as
+defined even when its body is in a library the plan does not rebuild (WA-3), and
+an implicit instantiation's definition counts as providing the symbol to every
+observer, though observers are not one link unit (W-5).
 Class members, implicit/explicit
 instantiations of class, function and variable templates, and declared-only
 hidden friends (`FriendKind::Undeclared` on every redeclaration, with a class
@@ -179,9 +200,9 @@ DefinedFact        := defined:               list<digest>              strictly 
                       declared_only:         list<digest>              strictly ascending; disjoint from `defined`
                       declared_only_members: list<DeclaredOnlyMember>  strictly ascending by `member`; disjoint from `defined` and `declared_only`
 
-DeclaredOnlyMember := member:     digest                               pre-image KeyId of the class member (`member != unit`)
+DeclaredOnlyMember := member:     digest                               pre-image KeyId of the class member, or of an explicitly instantiated class (`member != unit`)
                       unit:       digest                               pre-image KeyId of its enclosing namespace-scope class unit
-                      is_virtual: bool                                 1 iff virtual (written or overriding)
+                      is_virtual: bool                                 1 iff virtual (written or overriding), or a class (its vtable group)
 ```
 
 At least one of `defined`, `declared_only` or `declared_only_members` must be non-empty.
