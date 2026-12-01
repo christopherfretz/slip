@@ -1,2 +1,3 @@
 use 2 via 1 direct 0 kept_via 1
 kept held 0 via 1 unfit 0 acme::g(legacy::D)
+named kept_via 2 keyed acme::g(legacy::D)

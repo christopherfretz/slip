@@ -3,16 +3,27 @@
 //! offsets and paths are `spec/landed/edits/WP-060.md` §5, the JSON form
 //! its §2.
 
-use crate::agreement::{Binding, KeptUse, RuleUse, Surplus, Use};
+use crate::agreement::{Binding, How, KeptUse, Named, RuleUse, Surplus, Use};
 use crate::json::Value;
 use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Status};
 
 use super::At;
 use super::common::{
-    JResult, Result, dec_list, dec_opt, json_digest, json_opt, json_uv, object, read_digest,
-    read_list, read_opt, read_record, read_uv,
+    Enumeration, JResult, Result, dec_enum, dec_list, dec_opt, enc_enum, json_digest, json_enum,
+    json_opt, json_uv, object, read_bool, read_digest, read_enum, read_list, read_opt, read_record,
+    read_str, read_uv,
 };
+
+impl Enumeration for How {
+    const TABLE: &'static [(Self, u64, &'static str)] = &[
+        (How::Direct, 0, "direct"),
+        (How::KeptVia, 1, "kept_via"),
+        (How::KeptUnfit, 2, "kept_unfit"),
+    ];
+    const UNLISTED: &'static str = "unlisted How value";
+    const EXPECTED: &'static str = "expected one of \"direct\", \"kept_via\", \"kept_unfit\"";
+}
 
 /// The section ids (`spec/model.md` §8).
 /// Section 23, `surplus` (WP-143): informational per-rule surplus reference counts.
@@ -31,6 +42,7 @@ pub(super) enum Loc {
     RuleUse,
     Use(usize),
     Kept(usize),
+    Named(usize),
     Surplus,
     SurplusEntry(usize),
 }
@@ -42,6 +54,7 @@ impl Loc {
             Loc::RuleUse => "sections.rule_use".to_owned(),
             Loc::Use(i) => format!("sections.rule_use.uses[{i}]"),
             Loc::Kept(i) => format!("sections.rule_use.kept[{i}]"),
+            Loc::Named(i) => format!("sections.rule_use.named[{i}]"),
             Loc::Surplus => "sections.surplus".to_owned(),
             Loc::SurplusEntry(i) => format!("sections.surplus[{i}]"),
         }
@@ -87,6 +100,35 @@ pub(super) fn rule_use_violation(
     }
     if let Some(i) = r.kept.iter().position(|k| k.held == 0 && k.via == 0 && k.unfit == 0) {
         return Some((Loc::Kept(i), "a kept use has held, via and unfit all 0"));
+    }
+    named_violation(r)
+}
+
+/// `rule_use.named` (WP-220 fix round 2): ascending by `(how, rule, key,
+/// keyed, name)` (two entities of one key and name are two rows); at most `NAMED_MAX` of one how; a name of at most
+/// `NAME_MAX` bytes; `named_more` not 0 only beside `NAMED_MAX` of its how.
+/// Whether the counts agree with `uses` and `kept` is the fold's
+/// (`spec/verify.md` §9.3).
+fn named_violation(r: &RuleUse) -> Option<(Loc, &'static str)> {
+    let n = &r.named;
+    if let Some(i) = (1..n.len()).find(|&i| n[i - 1] > n[i]) {
+        return Some((Loc::Named(i), "named is not ascending"));
+    }
+    if let Some(i) = n.iter().position(|x| x.name.len() > RuleUse::NAME_MAX) {
+        return Some((Loc::Named(i), "a named entity's name is longer than 4096 bytes"));
+    }
+    for how in How::ALL {
+        let listed = r.named_of(how).count();
+        if listed > RuleUse::NAMED_MAX {
+            let i = n.iter().enumerate().filter(|(_, x)| x.how == how).nth(RuleUse::NAMED_MAX);
+            return Some((
+                Loc::Named(i.map_or(0, |(i, _)| i)),
+                "more than 64 named entities of one how",
+            ));
+        }
+        if r.named_more[how.index()] > 0 && listed < RuleUse::NAMED_MAX {
+            return Some((Loc::RuleUse, "named_more is not 0 beside fewer than 64 named entities"));
+        }
     }
     None
 }
@@ -137,6 +179,14 @@ pub(super) fn encode_rule_use(e: &mut Encoder, r: &RuleUse) {
     for k in &r.kept {
         e.uv(k.index).uv(k.held).uv(k.via).uv(k.unfit);
     }
+    e.count(r.named.len());
+    for n in &r.named {
+        enc_enum(e, n.how);
+        e.uv(n.rule).digest(&n.key).bool(n.keyed).str(&n.name);
+    }
+    for m in r.named_more {
+        e.uv(m);
+    }
 }
 
 /// The payload and the offset of its first byte.
@@ -152,6 +202,7 @@ pub(super) struct Offsets {
     section: usize,
     uses: Vec<usize>,
     kept: Vec<usize>,
+    named: Vec<usize>,
 }
 
 impl Offsets {
@@ -160,6 +211,7 @@ impl Offsets {
             Loc::Binding | Loc::RuleUse | Loc::Surplus => self.section,
             Loc::Use(i) | Loc::SurplusEntry(i) => self.uses[i],
             Loc::Kept(i) => self.kept[i],
+            Loc::Named(i) => self.named[i],
         }
     }
 }
@@ -205,7 +257,17 @@ pub(super) fn decode_rule_use(d: &mut Decoder<'_>) -> Result<(RuleUse, Offsets)>
     let kept = dec_list(d, Some(&mut o.kept), |d| {
         Ok(KeptUse { index: d.uv()?, held: d.uv()?, via: d.uv()?, unfit: d.uv()? })
     })?;
-    Ok((RuleUse { rules, uses, kept }, o))
+    let named = dec_list(d, Some(&mut o.named), |d| {
+        Ok(Named {
+            how: dec_enum(d)?,
+            rule: d.uv()?,
+            key: d.digest()?,
+            keyed: d.bool()?,
+            name: d.str()?.to_owned(),
+        })
+    })?;
+    let named_more = [d.uv()?, d.uv()?, d.uv()?];
+    Ok((RuleUse { rules, uses, kept, named, named_more }, o))
 }
 
 // ---------------------------------------------------------------------------
@@ -244,10 +306,26 @@ pub(super) fn render_rule_use(r: &RuleUse) -> Value {
             ])
         })
         .collect();
+    let named = r
+        .named
+        .iter()
+        .map(|n| {
+            object(vec![
+                ("how", json_enum(n.how)),
+                ("rule", json_uv(n.rule)),
+                ("key", json_digest(&n.key)),
+                ("keyed", Value::Bool(n.keyed)),
+                ("name", Value::Str(n.name.clone())),
+            ])
+        })
+        .collect();
+    let more = How::ALL.iter().map(|h| (h.word(), json_uv(r.named_more[h.index()]))).collect();
     object(vec![
         ("rules", json_digest(&r.rules)),
         ("uses", Value::Array(uses)),
         ("kept", Value::Array(kept)),
+        ("named", Value::Array(named)),
+        ("named_more", object(more)),
     ])
 }
 
@@ -261,7 +339,11 @@ pub(super) fn read_binding(v: &Value, at: &At<'_>) -> JResult<Binding> {
 }
 
 pub(super) fn read_rule_use(v: &Value, at: &At<'_>) -> JResult<RuleUse> {
-    let [rules, uses, kept] = read_record(v, at, ["rules", "uses", "kept"])?;
+    let [rules, uses, kept, named, named_more] =
+        read_record(v, at, ["rules", "uses", "kept", "named", "named_more"])?;
+    let more_at = at.key("named_more");
+    let [direct, kept_via, kept_unfit] =
+        read_record(named_more, &more_at, ["direct", "kept_via", "kept_unfit"])?;
     Ok(RuleUse {
         rules: read_digest(rules, &at.key("rules"))?,
         uses: read_list(uses, &at.key("uses"), |v, at| {
@@ -283,5 +365,21 @@ pub(super) fn read_rule_use(v: &Value, at: &At<'_>) -> JResult<RuleUse> {
                 unfit: read_uv(unfit, &at.key("unfit"))?,
             })
         })?,
+        named: read_list(named, &at.key("named"), |v, at| {
+            let [how, rule, key, keyed, name] =
+                read_record(v, at, ["how", "rule", "key", "keyed", "name"])?;
+            Ok(Named {
+                how: read_enum(how, &at.key("how"))?,
+                rule: read_uv(rule, &at.key("rule"))?,
+                key: read_digest(key, &at.key("key"))?,
+                keyed: read_bool(keyed, &at.key("keyed"))?,
+                name: read_str(name, &at.key("name"))?.to_owned(),
+            })
+        })?,
+        named_more: [
+            read_uv(direct, &more_at.key("direct"))?,
+            read_uv(kept_via, &more_at.key("kept_via"))?,
+            read_uv(kept_unfit, &more_at.key("kept_unfit"))?,
+        ],
     })
 }

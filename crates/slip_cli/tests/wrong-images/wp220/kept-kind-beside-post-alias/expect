@@ -1,2 +1,5 @@
 declare ok
 stale kept_via
+stale moved acme::T
+stale left legacy::T
+kept name acme::T

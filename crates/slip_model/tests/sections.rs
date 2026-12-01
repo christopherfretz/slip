@@ -7,7 +7,9 @@
 use std::fs;
 use std::path::Path;
 
-use slip_model::agreement::{Binding, Declares, KeptUse, RebuiltUse, RuleUse, Surplus, Use};
+use slip_model::agreement::{
+    Binding, Declares, How, KeptUse, Named, RebuiltUse, RuleUse, Surplus, Use,
+};
 use slip_model::container::{TRAILER_LEN, Writer};
 use slip_model::digests::{
     AltDigests, AltGroupSum, Alternate, Digests, GROUP_TAG, Group, GroupClass, SCHEME, TU_TAG,
@@ -325,6 +327,19 @@ fn raw_rule_use(r: &RuleUse) -> (Vec<u8>, Vec<usize>, Vec<usize>) {
     for k in &r.kept {
         kept.push(e.as_bytes().len());
         e.uv(k.index).uv(k.held).uv(k.via).uv(k.unfit);
+    }
+    // WP-220 fix round 2: `named` (how as its code), then `named_more`.
+    e.count(r.named.len());
+    for n in &r.named {
+        let how = match n.how {
+            How::Direct => 0,
+            How::KeptVia => 1,
+            How::KeptUnfit => 2,
+        };
+        e.uv(how).uv(n.rule).digest(&n.key).bool(n.keyed).str(&n.name);
+    }
+    for m in r.named_more {
+        e.uv(m);
     }
     (e.into_bytes(), at, kept)
 }
@@ -1778,7 +1793,20 @@ fn rule_use() -> RuleUse {
             KeptUse { index: 2, held: 0, via: 3, unfit: 1 },
             KeptUse { index: 1 << 33, held: 1 << 40, via: 0, unfit: 0 },
         ],
+        named: vec![
+            named(How::Direct, 1, 0x90, true, "legacy::g()"),
+            named(How::Direct, 300, 0x91, false, "rf"),
+            named(How::Direct, 300, 0x91, false, "rf"),
+            named(How::KeptVia, 7, 0x92, true, "acme::s()"),
+            named(How::KeptUnfit, 2, 0x93, true, "acme::S::m()"),
+        ],
+        named_more: [0, 0, 0],
     }
+}
+
+/// A `rule_use.named` row (WP-220 fix round 2).
+fn named(how: How, rule: u64, key: u8, keyed: bool, name: &str) -> Named {
+    Named { how, rule, key: d(key), keyed, name: name.to_owned() }
 }
 
 fn spellings() -> Spellings {
@@ -1865,11 +1893,18 @@ fn m2_sections_round_trip() {
         ]
     );
     assert_eq!(names(sections.get("binding").unwrap()), ["overlay", "declared", "pre"]);
-    assert_eq!(names(sections.get("rule_use").unwrap()), ["rules", "uses", "kept"]);
+    assert_eq!(
+        names(sections.get("rule_use").unwrap()),
+        ["rules", "uses", "kept", "named", "named_more"]
+    );
     let u = &sections.get("rule_use").unwrap().get("uses").unwrap().as_array().unwrap()[3];
     assert_eq!(names(u), ["rule", "via", "direct", "kept_via"]);
     let k = &sections.get("rule_use").unwrap().get("kept").unwrap().as_array().unwrap()[1];
     assert_eq!(names(k), ["index", "held", "via", "unfit"]);
+    let row0 = &sections.get("rule_use").unwrap().get("named").unwrap().as_array().unwrap()[0];
+    assert_eq!(names(row0), ["how", "rule", "key", "keyed", "name"]);
+    let more = sections.get("rule_use").unwrap().get("named_more").unwrap();
+    assert_eq!(names(more), ["direct", "kept_via", "kept_unfit"]);
     assert_eq!(u.get("via").unwrap().as_str(), Some("1152921504606846976"));
     let sp = sections.get("spellings").unwrap();
     assert_eq!(names(sp), ["seen", "held", "failed"]);
@@ -2030,6 +2065,31 @@ fn rule_use_invariants() {
     let s = with(vec![u(0, 0, 0), u(2, 1, 0), u(1, 1, 0)]);
     let rel = raw_rule_use(s.rule_use.as_ref().unwrap()).1[2];
     rejected_at(&s, "sections.rule_use.uses[2]", 48, rel);
+    // WP-220 fix round 2, `named`: ascending (two rows of one entity name
+    // are two entities, kept); a name of at most 4096 bytes; at most 64
+    // rows of one how; `named_more` only beside 64 rows of its how.
+    let with_named = |named: Vec<Named>, named_more: [u64; 3]| Shard {
+        rule_use: Some(RuleUse { named, named_more, ..rule_use() }),
+        ..m2_shard()
+    };
+    let reject = |s: &Shard, path: &str, has: &str| {
+        rejected(s, path);
+        let got = s.validate().unwrap_err();
+        assert!(got.contains(has), "{path}: {got}");
+    };
+    let mut unsorted = rule_use().named;
+    unsorted.swap(0, 3);
+    reject(&with_named(unsorted, [0; 3]), "sections.rule_use.named[1]", "named is not ascending");
+    let long = vec![named(How::Direct, 0, 1, true, &"x".repeat(4097))];
+    reject(&with_named(long, [0; 3]), "sections.rule_use.named[0]", "longer than 4096 bytes");
+    let at_cap = |n: usize| -> Vec<Named> {
+        (0..n).map(|i| named(How::KeptVia, 0, u8::try_from(i).unwrap(), true, "a")).collect()
+    };
+    let s = with_named(at_cap(64), [0, 5, 0]);
+    assert_eq!(Shard::from_bytes(&s.to_bytes()).unwrap(), s);
+    reject(&with_named(at_cap(65), [0; 3]), "sections.rule_use.named[64]", "more than 64");
+    reject(&with_named(at_cap(63), [0, 1, 0]), "sections.rule_use", "named_more is not 0");
+    reject(&with_named(at_cap(64), [1, 0, 0]), "sections.rule_use", "named_more is not 0");
 }
 
 // spec/verify.md §10.4: no span of count 0 or running past 2^64 - 1;

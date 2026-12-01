@@ -128,8 +128,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
-use slip_model::agreement::KeptUse;
-use slip_model::agreement::Use;
+use slip_model::agreement::{How, KeptUse, Named, RuleUse, Use};
 use slip_model::keys::{Key, KeyKind, Parent};
 
 use crate::walk::Walk;
@@ -150,6 +149,10 @@ enum Trace {
 /// rank's (the module's doc). An entry with nothing in it ([`Entry::is_empty`])
 /// stands for a "no trace" of its rank, and is read as no entry.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one entity's key, each read on its own"
+)]
 struct Entry {
     trace: Option<Trace>,
     /// The index in `kept` of its mapped key.
@@ -566,7 +569,8 @@ fn finish_ref(c: &Counting) -> (Vec<Use>, Vec<KeptUse>) {
         through: c.through.clone(),
         ns_refs: c.ns_refs.clone(),
     };
-    finish(Some(copy))
+    let f = finish(Some(copy), &|e| format!("{e:?}"));
+    (f.uses, f.kept)
 }
 
 /// The rule that made owned entity `e`'s key (WP-146 stage 1,
@@ -878,35 +882,95 @@ fn counted(c: &Counting) -> impl Iterator<Item = (DeclId, &Entry)> {
     entries.chain(viewed)
 }
 
+/// What [`finish`] gives `Output`.
+#[derive(Default)]
+pub(crate) struct Finished {
+    /// `Output::rule_use`.
+    pub(crate) uses: Vec<Use>,
+    /// `Output::kept`.
+    pub(crate) kept: Vec<KeptUse>,
+    /// `Output::named`.
+    pub(crate) named: Vec<Named>,
+    /// `Output::named_more`.
+    pub(crate) named_more: [u64; 3],
+}
+
 /// `Output::rule_use`: one `Use` per rule with a count that is not 0,
-/// sorted by rule; and one `KeptUse` per key of `kept` some entity has,
-/// ascending by index, counting its entities by [`KeptState`].
-pub(crate) fn finish(c: Option<Counting>) -> (Vec<Use>, Vec<KeptUse>) {
-    let Some(c) = c else { return (Vec::new(), Vec::new()) };
+/// sorted by rule; one `KeptUse` per key of `kept` some entity has,
+/// ascending by index, counting its entities by [`KeptState`]; and the
+/// entities each `direct`, `kept_via` and `unfit` count stands for (WP-220
+/// fix round 2, `spec/verify.md` §9.1): per [`How`], the first
+/// `RuleUse::NAMED_MAX` by `(how, rule, key, name)` (`name` gives an
+/// entity's name), and how many more.
+pub(crate) fn finish(c: Option<Counting>, name: &dyn Fn(DeclId) -> String) -> Finished {
+    let Some(c) = c else { return Finished::default() };
     let mut by_rule: BTreeMap<usize, Use> = BTreeMap::new();
     let mut kept: BTreeMap<usize, KeptUse> = BTreeMap::new();
+    let mut named: Vec<(How, u64, Digest, bool, DeclId)> = Vec::new();
     for (e, entry) in counted(&c) {
         // Each rule counts once per entity and count.
         let n = counts(&c, e, entry);
+        let key = entry.key.unwrap_or(Digest([0; 32]));
+        let keyed = entry.key.is_some() && entry.keyed;
         for r in n.via {
             at(&mut by_rule, r).via += 1;
         }
         for r in n.direct {
             at(&mut by_rule, r).direct += 1;
+            named.push((How::Direct, r as u64, key, keyed, e));
         }
         for r in n.kept_via {
             at(&mut by_rule, r).kept_via += 1;
+            named.push((How::KeptVia, r as u64, key, keyed, e));
         }
         if let Some((k, state)) = n.kept {
             let u = kept.entry(k).or_insert(KeptUse { index: k as u64, held: 0, via: 0, unfit: 0 });
             match state {
-                KeptState::Unfit => u.unfit += 1,
+                KeptState::Unfit => {
+                    u.unfit += 1;
+                    named.push((How::KeptUnfit, k as u64, key, keyed, e));
+                }
                 KeptState::Via => u.via += 1,
                 KeptState::Held => u.held += 1,
             }
         }
     }
-    (by_rule.into_values().collect(), kept.into_values().collect())
+    let mut named: Vec<Named> = named
+        .into_iter()
+        .map(|(how, rule, key, keyed, e)| Named { how, rule, key, keyed, name: clip(name(e)) })
+        .collect();
+    // Two entities of one key and name each count, and each is listed.
+    named.sort();
+    let mut named_more = [0u64; 3];
+    let mut listed = [0usize; 3];
+    let mut out = Vec::with_capacity(named.len().min(3 * RuleUse::NAMED_MAX));
+    for n in named {
+        let i = n.how.index();
+        if listed[i] < RuleUse::NAMED_MAX {
+            listed[i] += 1;
+            out.push(n);
+        } else {
+            named_more[i] += 1;
+        }
+    }
+    Finished {
+        uses: by_rule.into_values().collect(),
+        kept: kept.into_values().collect(),
+        named: out,
+        named_more,
+    }
+}
+
+/// `s` clipped to `RuleUse::NAME_MAX` bytes at a character boundary.
+fn clip(mut s: String) -> String {
+    if s.len() > RuleUse::NAME_MAX {
+        let mut end = RuleUse::NAME_MAX;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+    s
 }
 
 /// The `Use` of rule `r`, made with every count 0 if it has none.
@@ -966,7 +1030,7 @@ mod tests {
     // trace wins, is the order of writes again).
     #[test]
     fn the_least_rank_wins_in_any_order() {
-        let finish = |c: Option<Counting>| finish(c).0;
+        let finish = |c: Option<Counting>| finish(c, &|e| format!("{e:?}")).uses;
         let (e, other) = (DeclId::new(1), DeclId::new(2));
         let writes = [
             (e, 3, Some(Trace::Via(0))),
@@ -1051,7 +1115,7 @@ mod tests {
                 c.record(e, rank(true, 0), Some(Trace::Via(0)));
             }
             assert_eq!(
-                finish(Some(c)).0,
+                finish(Some(c), &|e| format!("{e:?}")).uses,
                 [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }],
                 "clean first: {clean_first}"
             );
@@ -1074,23 +1138,26 @@ mod tests {
         assert_eq!(c.level(ns), None);
         c.forget(ns, Some(false), 0);
         assert_eq!(c.level(ns), None);
-        assert_eq!(finish(Some(c)).0, []);
+        assert_eq!(finish(Some(c), &|e| format!("{e:?}")).uses, []);
         // Forgetting the dependency view clears `dep_direct` (WP-144).
         let mut c = Counting::default();
         c.dep_direct.insert(ns, (1, Some(2)));
         c.dep_parents.insert(member, ns);
         c.set(member, 0, Entry { member: true, dep_chain: true, ..Entry::default() });
-        assert_eq!(finish(Some(c)).0, [Use { rule: 2, via: 0, direct: 1, kept_via: 0 }]);
+        assert_eq!(
+            finish(Some(c), &|e| format!("{e:?}")).uses,
+            [Use { rule: 2, via: 0, direct: 1, kept_via: 0 }]
+        );
         let mut c = Counting::default();
         c.dep_direct.insert(ns, (1, Some(2)));
         c.dep_parents.insert(member, ns);
         c.set(member, 0, Entry { member: true, dep_chain: true, ..Entry::default() });
         c.forget(ns, Some(false), 0);
-        assert_eq!(finish(Some(c)).0, []);
+        assert_eq!(finish(Some(c), &|e| format!("{e:?}")).uses, []);
         let mut c = Counting::default();
         c.set(member, 1, Entry { trace: Some(Trace::Via(1)), member: true, ..Entry::default() });
         c.forget(member, None, 0);
-        assert_eq!(finish(Some(c)).0, []);
+        assert_eq!(finish(Some(c), &|e| format!("{e:?}")).uses, []);
         // Forgotten at a greater rank, the level and the entry stay.
         let mut c = Counting::default();
         c.set(ns, 0, Entry { trace: Some(Trace::Direct(3)), namespace: true, ..Entry::default() });

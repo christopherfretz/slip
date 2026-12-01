@@ -3758,11 +3758,31 @@ a rule of kind `namespace`
 RuleUse := rules: digest            rules_id
            uses:  list<Use>         sorted by `rule`; only rules with a count not 0
            kept:  list<KeptUse>     WP-220 fix round 2: one per key of Declared.kept some entity has, strictly ascending by index
+           named: list<Named>       WP-220 fix round 2: the entities the counts stand for; ascending (not strictly)
+           named_more: uv × 3       per how (`direct`, `kept_via`, `kept_unfit`), the entities not listed
 Use     := rule: uv, via: uv, direct: uv, kept_via: uv
 KeptUse := index: uv                index into Declared.kept
            held:  uv                entities with the key as their own, unmapped key, of a fit kind (§9.2)
            via:   uv                fit entities a rule reached (their own key, or a level of their namespace chain)
            unfit: uv                entities of a kind a kept line cannot name (§9.2); not all three 0
+Named   := how:   How               direct | kept_via | kept_unfit
+           rule:  uv                the rule whose count it is in; for kept_unfit, the index into Declared.kept
+           key:   digest            the entity's mapped key (KeyId)
+           keyed: bool              false when its key carries a cause (`-` in the text)
+           name:  str               the entity's display name in the post-image (`digest.md` §11 names), at most 4096 bytes
+```
+
+`named` (WP-220 fix round 2) names the entities `direct`, `kept_via`
+and `unfit` count, so a report says which entity was left behind or
+moved, not only how many. One row per entity and count it is in (an
+entity in the `direct` of two rules has two rows; two entities of one
+key and name are two rows), ordered by `(how, rule, key, keyed, name)`;
+at most 64 rows of one how, the rest counted in `named_more` (not 0 only
+beside 64 rows of that how). The walk writes it beside the counts it
+names (`slip_digest::rule_use::finish`); the reader checks it agrees
+with them (§9.3).
+
+```
 
 Binding := overlay:  opt<digest>    content id of the OVLY container, for an image of the overlay form; absent for a tree
            declared: digest         content id of the DECL container the job was given
@@ -3813,7 +3833,7 @@ Section **34, `existing_use`** (WP-144), in an `ok` shard of phase
 `verify`, written only when not empty (`existing` or `local` non-empty).
 Records which entries of `Declared.existing` and `Declared.existing_local`
 matched some entity during the walk (`slip_digest::Output::existing_use`).
-`rule_use` (29) is not touched. An index out of range for the run's
+`rule_use` (48) is not touched. An index out of range for the run's
 `Declared` makes the shard not this run's (`failed`, `slip_verify::run`).
 Every `ok` shard's section is bounds-checked against `Declared`, and only
 `verified` and `mismatch` shards are folded (as `rule_use.kept` is);
@@ -3821,7 +3841,7 @@ entries no folded observer matched are listed in the report like a `kept`
 key with 0 observers and change no verdict (§9.2, §9.4).
 
 Sections of a shard of phase `verify` (`spec/model.md` §8): **23,
-`surplus`** (WP-143), **24, `binding`**, **29, `rule_use`**, **33,
+`surplus`** (WP-143), **24, `binding`**, **48, `rule_use`** (29 before WP-220 fix round 2), **33,
 `rebuilt_use`**, **34, `existing_use`**, **35, `ownership`** and **36,
 `token_use`**. (Id 22 is `digests`, §8.2; 26 is `spellings`, §10.4; 25 is
 retired, below; 30 is not assigned.)
@@ -4248,7 +4268,10 @@ WP-150 stage 2). A shard
 that fails any of these is not this run's: the observer is `failed` (§7), as
 for any shard another run left. So is an `ok` shard with a `rule_use`
 under no rule or naming a rule past the table or a `kept` index past
-`Declared.kept`, an `ok` shard with an `ownership` section (section 35,
+`Declared.kept`, or whose `named` disagrees with its counts (WP-220 fix
+round 2: per how, the rows and `named_more` add up to the sum of the
+`direct`, `kept_via` or `unfit` counts; per rule, or kept index for
+`kept_unfit`, there are no more rows than its count), an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
 rules, one whose `relaxed` section (section 45, `model.md` §8.11, WP-187)
 contains an entry with both `changed` empty and `strings == 0`, is present when
@@ -4426,9 +4449,11 @@ the M1 document. Members added, each present only when it applies:
 ```
 "overlay": <id of the OVLY container>                      for an image of the overlay form; "image" is then []
 "agreement": { "rules": <n>,                               when Declared.rules is not empty
-               "stale": [ { "rule": <index>, "observer": <id>, "main": <path>, "direct": <n>, "kept_via": <n> }, … ],
+               "stale": [ { "rule": <index>, "observer": <id>, "main": <path>, "direct": <n>, "kept_via": <n>,
+                            "entities": [ { "how": "direct"|"kept_via", "key": <id>, "keyed": <bool>, "name": <str> }, … ],
+                            "entities_more": <n> }, … ],  /* entities: WP-220 fix round 2, the observer's `named` rows of the rule; entities_more the rest of its two counts */
                "unused": [ <index>, … ],
-               "kept": [ { "key": <id>, "name": <str or null>, "held": <n>, "via": <n>, "unfit": <n> }, … ],  /* one per key of Declared.kept, in its order; omitted when empty; WP-220 fix round 2 */
+               "kept": [ { "key": <id>, "name": <str or null>, "held": <n>, "via": <n>, "unfit": <n> }, … ],  /* one per key of Declared.kept, in its order; omitted when empty; WP-220 fix round 2; name: the least name of a folded `kept_via` row whose key is the kept key or `kept_unfit` row of its index, null without one */
                "surplus": [ { "rule": <index>, "references": <n>, "observers": <n> }, … ],  /* omitted when empty; WP-143 */
                "ownership_pending": [ { "observer": <id>, "main": <path>, "causes": [ <cause>, … ],
                                         "file": <path>, "line": <n>, "column": <n> }, … ],  /* omitted when empty; WP-180 fix round 4 */
@@ -4471,6 +4496,9 @@ follow `kept` in `"exemptions"`):
 image overlay <overlay id>                       in place of the `image` lines of §7.1, for the overlay form
 agreement rules <n> stale <n> unused <n>         when there are rules; `stale <n>` counts pairs
 stale rule <index> direct <n> kept_via <n> <main file>    at most 100, then `stale: <n> more (see the report)`
+  left <key> <name>                              under a stale line, each `direct` entity listed (`-` for a key with a cause); at most 16, then `  left: <n> more` (WP-220 fix round 2)
+  moved <key> <name>                             under a stale line, each `kept_via` entity listed; at most 16, then `  moved: <n> more`
+  not listed: <n> (see the report)               under a stale line, the entities of its counts the shard did not list (`named_more`)
 unused rule <index>
 kept <key> held <n> via <n> unfit <n>[ <name>]   for each kept key not held by some folded observer with via 0 and unfit 0 (WP-220 fix round 2)
 ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`

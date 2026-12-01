@@ -1049,6 +1049,8 @@ impl Post {
                 rules: rules_id,
                 uses: output.rule_use,
                 kept: output.kept,
+                named: output.named,
+                named_more: output.named_more,
             }),
             digests: output.digests,
             differing: 0,

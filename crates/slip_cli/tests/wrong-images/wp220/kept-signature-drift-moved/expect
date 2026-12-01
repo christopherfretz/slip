@@ -1,2 +1,4 @@
 declare ok
 stale kept_via
+stale moved acme::tuse(acme::Box *)
+kept name acme::tuse(acme::Box *)

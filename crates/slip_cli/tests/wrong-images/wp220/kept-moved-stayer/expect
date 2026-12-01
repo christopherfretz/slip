@@ -1,3 +1,5 @@
 declare ok
 states verified
 stale kept_via
+stale moved acme::s()
+kept name acme::s()

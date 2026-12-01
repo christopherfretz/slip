@@ -694,37 +694,38 @@ fn wp220_kept_refusals() {
 // a kind or a malformed key is `Syntax`.
 #[test]
 fn wp220_entity_by_key_prefix() {
-    let p = pre();
+    let fx = pre();
     let hex = |k: &Key, n: usize| k.id().to_string()[..n].to_owned();
     let r = resolve(
-        &read(&format!("relocate n => :: fresh\nkept @{}", hex(&p.c, 16))).unwrap(),
-        &p.recs,
+        &read(&format!("relocate n => :: fresh\nkept @{}", hex(&fx.c, 16))).unwrap(),
+        &fx.recs,
         &[],
     )
     .unwrap();
-    assert_eq!(r.kept, [p.c.id()]);
-    let r = resolve(&read(&format!("changed @{}", hex(&p.c, 64))).unwrap(), &p.recs, &[]).unwrap();
-    assert_eq!(r.changed, [p.c.id()]);
+    assert_eq!(r.kept, [fx.c.id()]);
+    let r =
+        resolve(&read(&format!("changed @{}", hex(&fx.c, 64))).unwrap(), &fx.recs, &[]).unwrap();
+    assert_eq!(r.changed, [fx.c.id()]);
     // Two records whose keys share 16 hex digits.
-    let mut a = rec(&key(KeyKind::Variable, Parent::Root, ident("a"), None), "a");
-    let mut b = rec(&key(KeyKind::Variable, Parent::Root, ident("b"), None), "b");
-    a.id = Digest([0xab; 32]);
+    let mut rec_a = rec(&key(KeyKind::Variable, Parent::Root, ident("a"), None), "a");
+    let mut rec_b = rec(&key(KeyKind::Variable, Parent::Root, ident("b"), None), "b");
+    rec_a.id = Digest([0xab; 32]);
     let mut bid = [0xab; 32];
     bid[31] = 0xcd;
-    b.id = Digest(bid);
-    let mut recs = p.recs.clone();
-    recs.extend([a, b]);
+    rec_b.id = Digest(bid);
+    let mut recs = fx.recs.clone();
+    recs.extend([rec_a, rec_b]);
     let recs = sorted(recs);
-    let e = err("changed @abababababababab", &recs, &[]);
-    assert_eq!((e.line, e.kind), (1, ErrorKind::Ambiguous), "{e}");
+    let got = err("changed @abababababababab", &recs, &[]);
+    assert_eq!((got.line, got.kind), (1, ErrorKind::Ambiguous), "{got}");
     let r = resolve(&read(&format!("changed @{}", "ab".repeat(32))).unwrap(), &recs, &[]).unwrap();
     assert_eq!(r.changed, [Digest([0xab; 32])]);
     let none = (0u8..=255)
         .map(|x| format!("{x:02x}").repeat(8))
         .find(|h| !recs.iter().any(|r| r.id.to_string().starts_with(h)))
         .unwrap();
-    let e = err(&format!("changed @{none}"), &recs, &[]);
-    assert_eq!((e.line, e.kind), (1, ErrorKind::NoUnit), "{e}");
+    let got = err(&format!("changed @{none}"), &recs, &[]);
+    assert_eq!((got.line, got.kind), (1, ErrorKind::NoUnit), "{got}");
     for bad in [
         "kept @abc",
         "kept [class] @abababababababab",

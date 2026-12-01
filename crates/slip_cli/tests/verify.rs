@@ -2197,10 +2197,16 @@ fn s9_2_rename_declared_with_a_stale_observer() {
         let stale = get(&report, "agreement.stale").as_array().unwrap();
         assert_eq!(stale.len(), 1, "{out:?}");
         let o1 = f.observers(&plan).into_iter().find(|(_, m)| m.ends_with("u1.cpp")).unwrap().0;
-        assert_eq!(
-            json::write_compact(&stale[0]).unwrap(),
-            format!(r#"{{"rule":0,"observer":"{o1}","main":"{u1}","direct":1,"kept_via":0}}"#)
+        // WP-220 fix round 2: the pair names the entity its `direct` count
+        // stands for, `S` left under its old name, keyed.
+        let pair = json::write_compact(&stale[0]).unwrap();
+        let head = format!(
+            r#"{{"rule":0,"observer":"{o1}","main":"{u1}","direct":1,"kept_via":0,"entities":[{{"how":"direct","key":""#
         );
+        assert!(pair.starts_with(&head), "{pair}");
+        assert!(pair.ends_with(r#"","keyed":true,"name":"S"}],"entities_more":0}"#), "{pair}");
+        let key = &pair[head.len()..head.len() + 16];
+        assert!(out.stdout.contains(&format!("\n  left {key} S\n")), "{out:?}");
         assert_eq!(json::write_compact(get(&report, "agreement.unused")).unwrap(), "[]");
     }
 }

@@ -381,6 +381,13 @@ pub struct Output {
     /// that are of a kind a `kept` line cannot name (`unfit`)
     /// (`spec/verify.md` §9.2); empty when `rule_use` is.
     pub kept: Vec<slip_model::agreement::KeptUse>,
+    /// The entities the `direct`, `kept_via` and `unfit` counts of
+    /// `rule_use` and `kept` stand for (`spec/verify.md` §9.1, WP-220 fix
+    /// round 2): per how, the first `RuleUse::NAMED_MAX` by `(how, rule,
+    /// key, name)`; empty when `rule_use` is.
+    pub named: Vec<slip_model::agreement::Named>,
+    /// Per how (`How::index`), how many more than `named` lists.
+    pub named_more: [u64; 3],
     /// The names digests (`spec/digest.md` §9 "The names digest", WP-112):
     /// one per key whose units hold a name-derived string written
     /// symbolically, sorted by key; empty when the translation unit holds

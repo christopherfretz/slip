@@ -36,6 +36,13 @@
 //!   kind a `kept` line cannot name. With one such line, the walk's list
 //!   is exactly the lines given (a key of `kept.txt` with no line has all
 //!   three 0, so it is not in the list).
+//! - `named <how> <n> <keyed|-> <name>` (WP-220 fix round 2): an entity
+//!   the walk names for a count (`Output::named`, `spec/verify.md` §9.1):
+//!   `<how>` `direct` or `kept_via` of the rule of line `<n>` of
+//!   `rules.txt`, or `kept_unfit` of the `kept.txt` key of line `<n>`
+//!   (from 1); `-` for a key with a cause; `<name>` the entity's display
+//!   name. With one such line, the walk's list is exactly the lines given,
+//!   and no count is left unnamed (`named_more` all 0).
 //! - `collisions <n>`: the post-image's counter `digest.collisions`
 //!   (`spec/digest.md` §12) is `n`. Without the line it must be 0.
 //! - `refused <text>`: the table cannot be made: the resolver or
@@ -135,6 +142,7 @@ use common::rules::{Line, Table, read, table};
 use common::{Digested, Expect, Side};
 use slip_digest::records::{Record, records};
 use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, ReadOnlyFiles, RebuiltOutput};
+use slip_model::agreement::How;
 use slip_model::digests::GroupClass;
 use slip_model::keys::RuleTable;
 use slip_model::transform::Ownership;
@@ -326,6 +334,9 @@ struct Expected {
     /// `kept held <h> via <v> unfit <u> <name>` lines (WP-220 fix round
     /// 2), normalised as [`Post::kept`] writes them; `None` with no line.
     kept: Option<BTreeSet<String>>,
+    /// `named <how> <n> <keyed|-> <name>` lines (WP-220 fix round 2), as
+    /// [`Post::named`] writes them; `None` with no line.
+    named: Option<BTreeSet<String>>,
 }
 
 fn expected(dir: &Path, file: &str) -> Result<Expected, String> {
@@ -401,6 +412,7 @@ fn parse_rebuilt_line(
     Ok(true)
 }
 
+#[allow(clippy::too_many_lines, reason = "one arm per directive of the head of this file")]
 fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
     let (lines, exact, own) = common::expect_text(text, |l| {
         l.starts_with("use ")
@@ -415,6 +427,7 @@ fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
             || l.starts_with("opening ")
             || l.starts_with("surplus ")
             || l.starts_with("kept ")
+            || l.starts_with("named ")
     })?;
     let mut rebuilt = BTreeSet::new();
     let mut alternates = BTreeSet::new();
@@ -424,7 +437,15 @@ fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
     let (mut collisions, mut refused) = (0, None);
     let mut lists: Option<Vec<String>> = None;
     let mut kept: Option<BTreeSet<String>> = None;
+    let mut named: Option<BTreeSet<String>> = None;
     for (n, l) in own {
+        if let Some(rest) = l.strip_prefix("named ") {
+            let Some(line) = named_line(rest) else {
+                return Err(format!("{file}:{n}: `{l}` is not `named <how> <n> <keyed|-> <name>`"));
+            };
+            named.get_or_insert_with(BTreeSet::new).insert(line);
+            continue;
+        }
         if let Some(rest) = l.strip_prefix("kept ") {
             let w: Vec<&str> = rest.split_whitespace().collect();
             let ok = match w.as_slice() {
@@ -506,6 +527,7 @@ fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
         openings,
         surplus,
         kept,
+        named,
     })
 }
 
@@ -654,6 +676,9 @@ struct Post {
     /// The walk's kept keys (`Output::kept`), each as
     /// `held <h> via <v> unfit <u> <name>`, `<name>` its `kept.txt` line.
     kept: BTreeSet<String>,
+    /// The walk's named entities (`Output::named`), as `named` lines
+    /// write them, and its `named_more`.
+    named: (BTreeSet<String>, [u64; 3]),
 }
 
 /// The counts of the rule of line `n` in the walk's `rule_use` (0 for a
@@ -732,9 +757,51 @@ fn refused_side(dir: &Path, pre: &[Record], text: &str) -> Result<(), String> {
     })?
 }
 
+/// The walk's named entities (`Output::named`) as `named` lines write
+/// them: the line of `rules.txt` of the rule, or of `kept.txt` for
+/// `kept_unfit`.
+fn named_lines(
+    t: &Table,
+    rows: &[slip_model::agreement::Named],
+) -> Result<BTreeSet<String>, String> {
+    let mut named = BTreeSet::new();
+    for x in rows {
+        let line = match x.how {
+            How::KeptUnfit => x.rule + 1,
+            How::Direct | How::KeptVia => {
+                let rule = &t.table.rules()[usize::try_from(x.rule).unwrap()];
+                let Some((l, _)) = t.rules.iter().find(|(_, r)| r == rule) else {
+                    return Err(format!("named: rule {} has no line", x.rule));
+                };
+                *l as u64
+            }
+        };
+        let keyed = if x.keyed { "keyed" } else { "-" };
+        named.insert(format!("{} {line} {keyed} {}", x.how.word(), x.name));
+    }
+    Ok(named)
+}
+
+/// A `named <how> <n> <keyed|-> <name>` line's words after `named`, or
+/// `None` when it is not one.
+fn named_line(rest: &str) -> Option<String> {
+    let w: Vec<&str> = rest.split_whitespace().collect();
+    match w.as_slice() {
+        [how, line, keyed, _, ..]
+            if ["direct", "kept_via", "kept_unfit"].contains(how)
+                && line.parse::<u64>().is_ok()
+                && ["keyed", "-"].contains(keyed) =>
+        {
+            Some(w.join(" "))
+        }
+        _ => None,
+    }
+}
+
 /// The post-image under the case's table with the files of `own`
 /// read-only; and, once per case (`properties`), the two properties of
 /// the head of this file.
+#[allow(clippy::too_many_lines, reason = "the walks of one side, and their checks, in order")]
 fn post_side(
     dir: &Path,
     pre: &[Record],
@@ -778,6 +845,8 @@ fn post_side(
             let cleared = Output {
                 rule_use: Vec::new(),
                 kept: Vec::new(),
+                named: Vec::new(),
+                named_more: [0; 3],
                 made: Vec::new(),
                 fixed: Vec::new(),
                 rebuilt: RebuiltOutput::default(),
@@ -833,6 +902,8 @@ fn post_side(
                     }
                 }
             }
+            let entities = named_lines(&t, &first.named)?;
+            let named_more = first.named_more;
             Ok(Post {
                 table: t,
                 digested: common::digested(first),
@@ -840,6 +911,7 @@ fn post_side(
                 unruled,
                 rebuilt,
                 kept: kept_lines,
+                named: (entities, named_more),
             })
         })
     })?
@@ -1279,6 +1351,11 @@ fn one(
         problems.push(p);
     }
     check_openings_and_surplus(e, &post, &mut problems);
+    if let Some(want) = &e.named
+        && (*want != post.named.0 || post.named.1 != [0; 3])
+    {
+        problems.push(format!("named: expected {want:?}, the walk gave {:?}", post.named));
+    }
     if let Some(want) = &e.kept
         && *want != post.kept
     {

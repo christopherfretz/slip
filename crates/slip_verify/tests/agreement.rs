@@ -20,7 +20,7 @@ use common::{
     DECLARED, OVERLAY, ROUND, Run, d, file, golden, held, kept_use, key, overlay, post_input, rule,
     section, used, used_kept,
 };
-use slip_model::agreement::Binding;
+use slip_model::agreement::{Binding, How, Named, RuleUse};
 use slip_model::json;
 use slip_model::keys::KeyKind;
 use slip_model::overlay::{Content, Obligation, OverlayFile};
@@ -28,6 +28,7 @@ use slip_model::verdict::VerdictKind;
 use slip_model::{FileRef, Overlay, Status};
 use slip_verify::guards::{OverlayGuard, overlay_inputs};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use slip_verify::run::{Report, RunVerdict, Stale, State, combine};
 
@@ -49,7 +50,7 @@ fn stale(rule: u64, obs: u8, direct: u64) -> Stale {
 fn add(r: &mut Report, s: &slip_model::Shard) {
     let obs = s.observer;
     let main = format!("/m/{:02x}.cc", obs.0[0]);
-    r.add(&obs, main.as_bytes(), Some(s), common::MAP_OK);
+    r.add(&obs, main.as_bytes(), Some(&common::with_named(s)), common::MAP_OK);
 }
 
 // ---------------------------------------------------------------------------
@@ -115,7 +116,7 @@ fn s9_2_namespace_rule_stale_by_either_count() {
                 let line = format!("stale rule 0 direct {direct} kept_via {kept_via} /m/a1.cc\n");
                 assert!(text.contains(&line), "{text}");
                 let json = json::write_compact(&r.to_json()).unwrap();
-                let member = format!(r#""direct":{direct},"kept_via":{kept_via}}}"#);
+                let member = format!(r#""direct":{direct},"kept_via":{kept_via},"entities":["#);
                 assert!(json.contains(&member), "{json}");
             }
         }
@@ -1077,10 +1078,12 @@ fn s9_4_m1_run_report_unchanged() {
 fn s9_3_rule_use_without_rules_even_empty() {
     let run = Run::new(vec![], None);
     let mut s = run.verified(0xa0);
-    s.rule_use = Some(slip_model::agreement::RuleUse {
+    s.rule_use = Some(RuleUse {
         rules: run.declared.rules().id(),
         uses: vec![],
         kept: vec![],
+        named: Vec::new(),
+        named_more: [0; 3],
     });
     s.validate().unwrap();
     assert_eq!(state_of(&run, &s), State::Failed);
@@ -1143,8 +1146,13 @@ fn s9_3_refused_shard_says_why() {
     cases.push((&rules, s, "the shard has no rule_use"));
     let none = Run::new(vec![], None);
     let mut s = verified(&none);
-    s.rule_use =
-        Some(slip_model::agreement::RuleUse { rules: d(0x33), uses: vec![], kept: vec![] });
+    s.rule_use = Some(RuleUse {
+        rules: d(0x33),
+        uses: vec![],
+        kept: vec![],
+        named: Vec::new(),
+        named_more: [0; 3],
+    });
     cases.push((&none, s, "the shard has a rule_use and the run has no rule"));
     let mut s = verified(&rules);
     s.rule_use.as_mut().unwrap().rules = d(0x33);
@@ -1559,4 +1567,135 @@ fn wp220_s9_2_every_kept_key_is_proved() {
         json.contains(r#""kept":[{"key":"1050000000000000000000000000000000000000000000000000000000000000","name":null,"held":0,"via":1,"unfit":0}]"#),
         "{json}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// §9.3 and §9.4 (WP-220 fix round 2): the entities a count stands for
+
+/// `add` without regenerating `rule_use.named` (`common::with_named`).
+fn add_raw(r: &mut Report, s: &slip_model::Shard) {
+    let obs = s.observer;
+    let main = format!("/m/{:02x}.cc", obs.0[0]);
+    r.add(&obs, main.as_bytes(), Some(s), common::MAP_OK);
+}
+
+/// A change made to an agreeing `rule_use`.
+type Mutation = fn(&mut RuleUse);
+
+/// One `Named` row.
+fn row(how: How, rule: u64, i: u64, keyed: bool, name: &str) -> Named {
+    Named { how, rule, key: common::named_key(how, rule, i), keyed, name: name.to_owned() }
+}
+
+// §9.3: `rule_use.named` must agree with the counts. Per how, the rows and
+// `named_more` add up to the counts; per rule (or kept index) no more rows
+// than its count. A shard whose rows disagree is not this run's: its
+// observer is `failed`, and its stale count is not read. Each mutation
+// alone of an agreeing shard.
+#[test]
+fn s9_3_named_must_agree_with_the_counts() {
+    let mut run = two_rules();
+    run.declared = run.declared.clone().with_kept(vec![key(0x50)]).unwrap();
+    let v = run.verdict(VerdictKind::Verified);
+    let base = common::with_named(&run.ok(0xa0, v, &[], &[used_kept(0, 0, 2, 1), used(1, 1, 0)]));
+    {
+        let ru = base.rule_use.as_ref().unwrap();
+        assert_eq!(ru.named.len(), 3, "{ru:?}");
+    }
+    let mut ok = base.clone();
+    ok.rule_use.as_mut().unwrap().kept = vec![kept_use(0, 0, 0, 1)];
+    let ok = common::with_named(&ok);
+    let mut r = run.report();
+    add_raw(&mut r, &ok);
+    assert_eq!(count(&r, State::Verified), 1, "{}", r.to_text());
+    let cases: [(&str, Mutation); 7] = [
+        ("a direct row dropped, named_more 0", |u| {
+            let i = u.named.iter().position(|n| n.how == How::Direct).unwrap();
+            u.named.remove(i);
+        }),
+        ("a kept_via row dropped, named_more 0", |u| {
+            let i = u.named.iter().position(|n| n.how == How::KeptVia).unwrap();
+            u.named.remove(i);
+        }),
+        ("a kept_unfit row dropped, named_more 0", |u| {
+            let i = u.named.iter().position(|n| n.how == How::KeptUnfit).unwrap();
+            u.named.remove(i);
+        }),
+        ("named_more says one more direct", |u| u.named_more[How::Direct.index()] = 1),
+        ("a direct row of rule 0 moved to rule 1 (totals agree)", |u| {
+            let i = u.named.iter().position(|n| n.how == How::Direct).unwrap();
+            u.named[i].rule = 1;
+            u.named.sort();
+        }),
+        ("a kept_unfit row of a kept index past the counts (totals agree)", |u| {
+            let i = u.named.iter().position(|n| n.how == How::KeptUnfit).unwrap();
+            u.named[i].rule = 7;
+            u.named.sort();
+        }),
+        ("a direct row counted as kept_via (one of each count off)", |u| {
+            let i = u.named.iter().position(|n| n.how == How::Direct).unwrap();
+            u.named[i].how = How::KeptVia;
+            u.named.sort();
+        }),
+    ];
+    for (what, mutate) in cases {
+        let mut s = ok.clone();
+        mutate(s.rule_use.as_mut().unwrap());
+        let mut r = run.report();
+        add_raw(&mut r, &s);
+        assert_eq!(count(&r, State::Failed), 1, "{what}: {}", r.to_text());
+        assert!(r.stale().is_empty(), "{what}");
+        assert_ne!(r.verdict(), RunVerdict::Verified, "{what}");
+    }
+}
+
+// §9.4: under each `stale` line, the entities its counts stand for: `left`
+// (`direct`) with its key, or `-` for a key with a cause, and `moved`
+// (`kept_via`), at most 16 of each, then `left: N more`; the rows the shard
+// did not list (`named_more`, only beside 64 rows of one how), as `not
+// listed: N`. The JSON lists every row and `entities_more`. A kept key that
+// an entity has through a rule is named on its `kept` line.
+#[test]
+fn s9_4_stale_lines_name_their_entities() {
+    let mut run = two_rules();
+    let moved = common::named_key(How::KeptVia, 0, 0);
+    run.declared = run.declared.clone().with_kept(vec![moved]).unwrap();
+    let v = run.verdict(VerdictKind::Verified);
+    let mut s = run.ok(0xa0, v, &[], &[used_kept(0, 0, 66, 1)]);
+    let ru = s.rule_use.as_mut().unwrap();
+    ru.kept = vec![kept_use(0, 0, 1, 0)];
+    let mut named: Vec<Named> =
+        (0..64).map(|i| row(How::Direct, 0, i, i != 3, &format!("legacy::f{i:02}()"))).collect();
+    named.push(row(How::KeptVia, 0, 0, true, "acme::s()"));
+    named.sort();
+    ru.named = named;
+    ru.named_more = [2, 0, 0];
+    let mut r = run.report();
+    add_raw(&mut r, &s);
+    let t = r.to_text();
+    assert_eq!(r.stale(), [Stale { rule: 0, observer: d(0xa0), direct: 66, kept_via: 1 }], "{t}");
+    let k = |how: How, i: u64| {
+        let mut hex = common::named_key(how, 0, i).to_string();
+        hex.truncate(16);
+        hex
+    };
+    // The rows are in `Named` order (how, rule, key), which `named_key`
+    // makes the order of `i`.
+    let mut want = String::from("stale rule 0 direct 66 kept_via 1 /m/a0.cc\n");
+    for i in 0..16 {
+        let key = if i == 3 { "-".to_owned() } else { k(How::Direct, i) };
+        let _ = writeln!(want, "  left {key} legacy::f{i:02}()");
+    }
+    want.push_str("  left: 48 more\n");
+    let _ = writeln!(want, "  moved {} acme::s()", k(How::KeptVia, 0));
+    want.push_str("  not listed: 2 (see the report)\n");
+    assert!(t.contains(&want), "want:\n{want}\ngot:\n{t}");
+    let kept = format!("kept {} held 0 via 1 unfit 0 acme::s()\n", k(How::KeptVia, 0));
+    assert!(t.contains(&kept), "{t}");
+    let json = json::write_compact(&r.to_json()).unwrap();
+    assert!(json.contains(r#""entities_more":2"#), "{json}");
+    assert_eq!(json.matches(r#""how":"direct""#).count(), 64, "{json}");
+    assert!(json.contains(r#""keyed":false,"name":"legacy::f03()""#), "{json}");
+    assert!(json.contains(r#""name":"acme::s()"}],"entities_more""#), "{json}");
+    assert!(json.contains(r#""name":"acme::s()","held":0,"via":1,"unfit":0"#), "{json}");
 }

@@ -1,3 +1,5 @@
 declare ok
 stale kept_via
 stale observers 2
+stale moved acme::s()
+kept name acme::s()

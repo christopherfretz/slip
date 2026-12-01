@@ -34,9 +34,15 @@
 //! - `stale kept_via` or `stale direct`: an observer the report finds stale
 //!   (`agreement.stale`, `spec/verify.md` §9.2) by that count;
 //! - `stale observers <n>`: the report has exactly `n` stale entries;
+//! - `stale left <name>` or `stale moved <name>` (WP-220 fix round 2): a
+//!   stale entry names the entity `<name>` (its display name in the
+//!   post-image) as one its `direct` (`left`) or `kept_via` (`moved`) count
+//!   stands for (`agreement.stale[].entities`, §9.4);
 //! - `kept unheld`, `kept via` or `kept unfit` (WP-220 fix round 2): a key
 //!   of `agreement.kept` that no observer held, that a unit has through a
 //!   rule, or that an entity of an unfit kind has (§9.2);
+//! - `kept name <name>` (WP-220 fix round 2): a key of `agreement.kept`
+//!   named `<name>` (an entity that has it through a rule, §9.4);
 //! - `accept`: a control, whose image is right and must be accepted.
 //!
 //! A wrong image whose rule asks for a namespace no pre-image has (a
@@ -171,8 +177,12 @@ struct Run {
     findings: Vec<(String, String)>,
     /// The report's stale entries, `(direct, kept_via)`.
     stale: Vec<(u64, u64)>,
+    /// The entities the stale entries name, `(how, name)`.
+    entities: Vec<(String, String)>,
     /// The report's `agreement.kept` entries, `(held, via, unfit)`.
     kept: Vec<(u64, u64, u64)>,
+    /// The names of the `agreement.kept` entries that have one.
+    kept_names: Vec<String>,
 }
 
 impl Run {
@@ -304,9 +314,26 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
             _ => match declare_error(&out.stderr) {
                 Some((n, kind)) if out.code() == Some(1) && n >= 1 && n <= lines.len() => {
                     let declare_error = Some(format!("{kind}: {}", lines[n - 1].trim()));
-                    let (verdict, states, findings, stale, kept) =
-                        (String::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-                    return Run { refused, declare_error, verdict, states, findings, stale, kept };
+                    let (verdict, states, findings, stale, entities, kept, kept_names) = (
+                        String::new(),
+                        Vec::new(),
+                        Vec::new(),
+                        Vec::new(),
+                        Vec::new(),
+                        Vec::new(),
+                        Vec::new(),
+                    );
+                    return Run {
+                        refused,
+                        declare_error,
+                        verdict,
+                        states,
+                        findings,
+                        stale,
+                        entities,
+                        kept,
+                        kept_names,
+                    };
                 }
                 _ => panic!("{rel}: slip declare refuses the rule: {}", out.stderr),
             },
@@ -361,18 +388,44 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
             (n("direct"), n("kept_via"))
         })
         .collect();
-    let kept = report
+    let str_of =
+        |v: &Value, k: &str| v.get(k).and_then(Value::as_str).expect("a string").to_owned();
+    let entities = report
+        .get("agreement")
+        .and_then(|a| a.get("stale"))
+        .and_then(Value::as_array)
+        .unwrap_or(&[])
+        .iter()
+        .flat_map(|s| s.get("entities").and_then(Value::as_array).expect("entities"))
+        .map(|e| (str_of(e, "how"), str_of(e, "name")))
+        .collect();
+    let kept_json = report
         .get("agreement")
         .and_then(|a| a.get("kept"))
         .and_then(Value::as_array)
-        .unwrap_or(&[])
+        .map_or(&[][..], |v| v);
+    let kept = kept_json
         .iter()
         .map(|k| {
             let n = |m: &str| k.get(m).and_then(Value::as_u64).expect("a count");
             (n("held"), n("via"), n("unfit"))
         })
         .collect();
-    Run { refused, declare_error: None, verdict, states, findings, stale, kept }
+    let kept_names = kept_json
+        .iter()
+        .filter_map(|k| k.get("name").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    Run {
+        refused,
+        declare_error: None,
+        verdict,
+        states,
+        findings,
+        stale,
+        entities,
+        kept,
+        kept_names,
+    }
 }
 
 /// The test of the fixture `rel`.
@@ -403,6 +456,20 @@ fn check(rel: &str) {
             } else if let Some(n) = l.strip_prefix("stale observers ") {
                 let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
                 assert_eq!(r.stale.len(), n, "{rel}: the stale entries: {r:?}");
+            } else if let Some(name) = l.strip_prefix("kept name ") {
+                assert!(
+                    r.kept_names.iter().any(|n| n == name),
+                    "{rel}: no kept key named {name}: {r:?}"
+                );
+            } else if let Some((how, name)) = l
+                .strip_prefix("stale left ")
+                .map(|n| ("direct", n))
+                .or_else(|| l.strip_prefix("stale moved ").map(|n| ("kept_via", n)))
+            {
+                assert!(
+                    r.entities.iter().any(|(h, n)| h == how && n == name),
+                    "{rel}: no stale entry names {how} {name}: {r:?}"
+                );
             } else if let Some(c) = l.strip_prefix("kept ") {
                 let by = |k: &(u64, u64, u64)| match c {
                     "unheld" => k.0 == 0,
