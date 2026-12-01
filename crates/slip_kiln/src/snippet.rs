@@ -724,8 +724,9 @@ impl Language {
     /// Sema's target (`SyntaxJob::target`).
     fn sema_target(&self) -> Result<Target, String> {
         let a = &self.args;
-        let mut target = Target::from_triple(self.target.triple)
-            .map_err(|_| format!("Kiln has no target {}", self.target.triple))?;
+        let mut target = Target::from_triple(self.target.triple).map_err(|_| {
+            format!("unsupported target {} (Kiln's `Target::from_triple`)", self.target.triple)
+        })?;
         target.types.char_signed = a.predef.char_signed.unwrap_or(target.types.char_signed);
         target.default_new_align = a.predef.new_alignment.unwrap_or(target.default_new_align);
         if kiln_driver::features::resolve(a, &self.target).0.x86_cx16() {

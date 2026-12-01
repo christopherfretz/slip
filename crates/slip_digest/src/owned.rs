@@ -1162,11 +1162,11 @@ impl Walk<'_> {
         [expansion, spelling]
     }
 
-    /// `d`'s entity has C language linkage (`Walk::in_c_linkage`, gated
-    /// by the kind's `c_linkage`, as the key's parent is decided).
+    /// `d`'s entity is keyed under `c_linkage` (`Walk::keyed_c_linkage`,
+    /// as the key's parent is decided).
     fn c_linkage_entity(&self, d: DeclId) -> bool {
         let e = self.entity(d);
-        info(self.ast.decls.get(e).kind()).c_linkage && self.in_c_linkage(e)
+        self.keyed_c_linkage(e)
     }
 
     /// WP-118 R2.2: `d` declares an entity with C language linkage and
