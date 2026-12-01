@@ -1163,12 +1163,17 @@ when its class stays (existing or dependency), whatever `Declared.existing`
 holds, while any real lexical change (moving to file scope, to another
 namespace's opening, or into an unmoved namespace) still differs.
 
-**A namespace's unit in each view** (WP-140, WP-144). A namespace is
+**A namespace's unit in each view** (WP-140, WP-144, WP-223). A namespace is
 owned iff none of its openings lies in a read-only file (`verify.md`
 §2.1); any named namespace (owned or not) is **listed** iff its probe key
-is in `Declared.existing` or its enclosing namespace is listed; it
-**stays** iff it is listed, holds an existing member, or holds a nested
-namespace that stays. Its **own view**
+is in `Declared.existing` or its enclosing namespace is listed; it has a
+**pre-existing owned opening** iff some owned opening (`in_owned_file`)
+of it lies in a file `F` such that `(U(ns), F)` is in this observer's
+active `existing_openings` (the subset of `Declared.existing_openings`
+present as an owned opening in this observer's own pre-image; presence-only:
+never sets `listed` and never makes any member existing); it
+**stays** iff it is listed, has a pre-existing owned opening, holds an
+existing member, or holds a nested namespace that stays. Its **own view**
 is the mapped view iff it is owned and does not stay (`owned && !stays`);
 otherwise its own unit is keyed in the unmapped (dependency) view. It has
 a unit in the **other** view too when that view exists. **A view of a
@@ -1183,12 +1188,16 @@ namespace is not listed whole), (b) a written content-keyed declaration
 (using-directive, namespace alias, using-declaration, `static_assert`),
 or (c) a nested namespace, named, inline or unnamed, one of whose views
 of that view exists. A read-only opening (decided per inclusion,
-`in_owned_file`, WP-144) or a namespace listed whole in
-`Declared.existing` holds in the unmapped view even when it is empty
-(Addendum A4, WP-144: what a dependency opens or what was already there,
-lookup finds); an empty owned opening is nothing (what a transform leaves
-behind); a declaration the compiler makes that is no entity (the
-using-directive an unnamed namespace implies) is nothing. The predicate
+`in_owned_file`, WP-144), a namespace listed whole in `Declared.existing`,
+or a namespace matching an entry of this observer's active subset of
+`Declared.existing_openings` (`verify.md` §2.1: the entries whose
+opening this observer's own pre-image has) holds in the unmapped view
+even when it is empty (Addendum A4, WP-144, WP-223: what a dependency
+opens or what was already there, lookup finds); an empty owned opening
+is nothing (what a transform leaves behind) unless it matches an entry
+of this observer's active subset; a declaration the compiler makes
+that is no entity (the using-directive an unnamed namespace implies) is
+nothing. The predicate
 is decided from the declarations of the image, never from what the walk
 keyed (`Walk::ns_holds`, one function for this unit and for `E(k)` below;
 WP-141). The **mapped** view applies the rules along the chain; the
@@ -2789,11 +2798,16 @@ WP-144 (`Declared.existing` and `Declared.existing_local`, §3.4) adds
 `Options` (passed by every caller that walks under a non-empty rule
 table: the verify job, `records`, `query.rs`, `spelling.rs`) and
 `existing_use: slip_model::ExistingUse` to `Output` (section 34 of the
-verify shard when non-empty). `scheme` stays unchanged (at 3): the
-`existing` lists are covered by `rules_id` (`slip.rules.v4`) and the
-`DECL`'s content id in the shard's `binding`, the pre shard is walked
-under no rule, and with both lists empty no byte changes. The separate
-`ns_refs.rs` per-inclusion alignment (`:563` and `:580`) only moves a
+verify shard when non-empty). WP-223 (`Declared.existing_openings`, DECL
+v6) adds `existing_openings: &'a [ExistingOpening]` to `Options` (and to
+`records`, `query.rs`, `spelling.rs`), filtered per observer to entries
+present as owned openings in that observer's own pre-image map shard
+(FR1 WA1), covered by `rules_id` (`slip.rules.v5`) and `Binding.declared`.
+`scheme` stays unchanged (at 3): the `existing` lists and
+`existing_openings` are covered by `rules_id` (`slip.rules.v4` /
+`slip.rules.v5`) and the `DECL`'s content id in the shard's `binding`,
+the pre shard is walked under no rule, and when empty no byte changes.
+The separate `ns_refs.rs` per-inclusion alignment (`:563` and `:580`) only moves a
 whole reading toward a part or routes through the dependency view (zero
 existing fixtures changed from a difference to equal).
 

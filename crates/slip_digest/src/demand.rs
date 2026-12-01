@@ -1439,6 +1439,7 @@ mod tests {
                     read_only: crate::ReadOnly::NO_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: crate::Detail::All,
                     names: true,
                     rule_use: false,

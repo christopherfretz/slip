@@ -15,7 +15,7 @@ use std::collections::{BTreeSet, HashSet};
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_model::Digest;
-use slip_model::declared::ExistingLocal;
+use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind, Name, Parent, RuleTable};
 
@@ -65,12 +65,14 @@ pub fn records(
     read_only: crate::ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
 ) -> Result<Vec<Record>, String> {
     let options = Options {
         rules,
         read_only,
         existing,
         existing_local,
+        existing_openings,
         detail: Detail::None,
         names: true,
         rule_use: false,
@@ -121,6 +123,7 @@ pub fn facts(input: &Input<'_>, read_only: crate::ReadOnly<'_>) -> Facts {
         read_only,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::None,
         names: false,
         rule_use: false,
@@ -184,18 +187,24 @@ fn defines(w: &Walk<'_>, e: DeclId) -> bool {
 ///    buffer that is no file: read-only under every ownership) is not
 ///    checked in the owned view. Under a table that holds a refused rule
 ///    only part 1 runs.
+#[allow(
+    clippy::too_many_lines,
+    reason = "oracle walk, reverse replay, counterfactuals, and view checks"
+)]
 pub fn key_agreement(
     input: &Input<'_>,
     rules: &RuleTable,
     read_only: crate::ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
 ) -> Result<usize, String> {
     let options = Options {
         rules,
         read_only,
         existing,
         existing_local,
+        existing_openings,
         detail: Detail::None,
         names: false,
         rule_use: false,
@@ -236,7 +245,7 @@ pub fn key_agreement(
         (memo, all_keys, views)
     });
     let name = |e: DeclId| crate::names::entity_name(input.ast, e, KeyKind::Class);
-    let mut w = fresh(input, read_only, rules, existing, existing_local);
+    let mut w = fresh(input, read_only, rules, existing, existing_local, existing_openings);
     for &(e, r) in memo.iter().rev() {
         let again = w.key(e);
         if again != r {
@@ -252,11 +261,21 @@ pub fn key_agreement(
         return Ok(memo.len());
     }
     let empty = RuleTable::empty();
-    let mut all = fresh(input, crate::ReadOnly::NO_FILE, rules, &[], &[]);
-    let mut none = fresh(input, crate::ReadOnly::EVERY_FILE, &empty, &[], &[]);
-    let has_existing = !rules.is_empty() && (!existing.is_empty() || !existing_local.is_empty());
+    let mut all = fresh(input, crate::ReadOnly::NO_FILE, rules, &[], &[], &[]);
+    let mut none = fresh(input, crate::ReadOnly::EVERY_FILE, &empty, &[], &[], &[]);
+    let has_existing = !rules.is_empty()
+        && (!existing.is_empty() || !existing_local.is_empty() || !existing_openings.is_empty());
     let has_aborts = if has_existing {
-        check_counterfactuals(input, rules, read_only, existing, existing_local, &all_keys, &views)?
+        check_counterfactuals(
+            input,
+            rules,
+            read_only,
+            existing,
+            existing_local,
+            existing_openings,
+            &all_keys,
+            &views,
+        )?
     } else {
         false
     };
@@ -307,6 +326,7 @@ fn check_counterfactuals(
     read_only: crate::ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
     memo: &[(DeclId, KeyRes)],
     views: &[(DeclId, bool, bool, KeyRes)],
 ) -> Result<bool, String> {
@@ -318,6 +338,7 @@ fn check_counterfactuals(
             rules,
             existing,
             existing_local,
+            existing_openings,
             (default, flipped),
         );
         let keys: Vec<KeyRes> = memo.iter().map(|&(e, _)| cf.key(e)).collect();
@@ -411,11 +432,13 @@ fn fresh<'a>(
     table: &'a RuleTable,
     existing: &'a [Digest],
     existing_local: &'a [ExistingLocal],
+    existing_openings: &'a [ExistingOpening],
 ) -> Walk<'a> {
     let mut w = Walk::new(input, table);
     w.read_only = ro;
     w.existing = existing;
     w.existing_local = existing_local;
+    w.existing_openings = existing_openings;
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
     w.ensure_ns_table();
@@ -430,12 +453,14 @@ fn fresh_with_override<'a>(
     table: &'a RuleTable,
     existing: &'a [Digest],
     existing_local: &'a [ExistingLocal],
+    existing_openings: &'a [ExistingOpening],
     probe_override: (bool, HashSet<DeclId>),
 ) -> Walk<'a> {
     let mut w = Walk::new(input, table);
     w.read_only = ro;
     w.existing = existing;
     w.existing_local = existing_local;
+    w.existing_openings = existing_openings;
     w.existing_state.probe_override = Some(probe_override);
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
@@ -830,13 +855,19 @@ mod tests {
                 subject_path: &path,
                 inclusions: Some(p.inclusions()),
             };
-            let plain =
-                super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
-                    .unwrap();
+            let plain = super::records(
+                &input,
+                &RuleTable::empty(),
+                crate::ReadOnly::EVERY_FILE,
+                &[],
+                &[],
+                &[],
+            )
+            .unwrap();
             let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
             let existing = [other_y];
             // Normal walk passes `key_agreement` (including counterfactuals).
-            super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
+            super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[], &[])
                 .expect("real walk passes counterfactual oracle");
 
             // Collect `memo` and `views`, strip the cause from `acme`'s key,
@@ -846,6 +877,7 @@ mod tests {
                 read_only: crate::ReadOnly::NO_FILE,
                 existing: &existing,
                 existing_local: &[],
+                existing_openings: &[],
                 detail: crate::Detail::None,
                 names: false,
                 rule_use: false,
@@ -867,6 +899,7 @@ mod tests {
                 crate::ReadOnly::NO_FILE,
                 &existing,
                 &[],
+                &[],
                 &memo,
                 &views,
             )
@@ -884,6 +917,7 @@ mod tests {
                 &rules,
                 crate::ReadOnly::NO_FILE,
                 &existing,
+                &[],
                 &[],
                 &memo,
                 &views,
@@ -930,9 +964,15 @@ mod tests {
                 subject_path: &path,
                 inclusions: Some(p.inclusions()),
             };
-            let plain =
-                super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
-                    .unwrap();
+            let plain = super::records(
+                &input,
+                &RuleTable::empty(),
+                crate::ReadOnly::EVERY_FILE,
+                &[],
+                &[],
+                &[],
+            )
+            .unwrap();
             let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
             let existing = [other_y];
             for default in [false, true] {
@@ -964,6 +1004,7 @@ mod tests {
     // `resolve_probe_abort` (closure class's parent is `f`), passes
     // `key_agreement`, and catches a stripped cause on `acme`.
     #[test]
+    #[allow(clippy::too_many_lines, reason = "sets up real key cycle and verifies oracle checks")]
     fn counterfactual_oracle_real_key_cycle() {
         use slip_model::keys::Rule;
 
@@ -999,12 +1040,18 @@ mod tests {
                 subject_path: &path,
                 inclusions: Some(p.inclusions()),
             };
-            let plain =
-                super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
-                    .unwrap();
+            let plain = super::records(
+                &input,
+                &RuleTable::empty(),
+                crate::ReadOnly::EVERY_FILE,
+                &[],
+                &[],
+                &[],
+            )
+            .unwrap();
             let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
             let existing = [other_y];
-            super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
+            super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[], &[])
                 .expect("real KEY_CYCLE walk passes key_agreement");
 
             let opts = crate::Options {
@@ -1012,6 +1059,7 @@ mod tests {
                 read_only: crate::ReadOnly::NO_FILE,
                 existing: &existing,
                 existing_local: &[],
+                existing_openings: &[],
                 detail: crate::Detail::None,
                 names: false,
                 rule_use: false,
@@ -1039,6 +1087,7 @@ mod tests {
                     crate::ReadOnly::NO_FILE,
                     &existing,
                     &[],
+                    &[],
                     &memo,
                     &views,
                 )
@@ -1056,6 +1105,7 @@ mod tests {
                 &rules,
                 crate::ReadOnly::NO_FILE,
                 &existing,
+                &[],
                 &[],
                 &memo,
                 &views,
@@ -1099,6 +1149,7 @@ mod tests {
             read_only: crate::ReadOnly::NO_FILE,
             existing,
             existing_local,
+            existing_openings: &[],
             detail: crate::Detail::None,
             names: false,
             rule_use: false,
@@ -1186,6 +1237,7 @@ mod tests {
                     crate::ReadOnly::EVERY_FILE,
                     &[],
                     &[],
+                    &[],
                 )
                 .unwrap();
                 let other_keep =
@@ -1200,6 +1252,7 @@ mod tests {
                     crate::ReadOnly::NO_FILE,
                     &rules,
                     &existing,
+                    &[],
                     &[],
                     (false, HashSet::new()),
                 );
@@ -1222,18 +1275,20 @@ mod tests {
                         crate::ReadOnly::NO_FILE,
                         &existing,
                         &[],
+                        &[],
                         &memo,
                         &views,
                     )
                     .expect("real walk passes")
                 );
-                super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
+                super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[], &[])
                     .expect("full key_agreement passes");
                 let err = super::check_counterfactuals(
                     &input,
                     &rules,
                     crate::ReadOnly::NO_FILE,
                     &existing,
+                    &[],
                     &[],
                     &strip_cause(&memo, t18),
                     &views,
@@ -1398,13 +1453,14 @@ mod tests {
                     crate::ReadOnly::EVERY_FILE,
                     &[],
                     &[],
+                    &[],
                 )
                 .unwrap();
                 let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
                 let existing = [other_y];
 
                 // Full `key_agreement` (forward vs reverse + counterfactual oracle) passes.
-                super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
+                super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[], &[])
                     .expect("deep nesting passes key_agreement");
 
                 // Collect every namespace entity in AST order.
@@ -1420,7 +1476,7 @@ mod tests {
 
                 let eval_order = |order: &[DeclId]| -> Vec<(DeclId, KeyRes, KeyRes, KeyRes)> {
                     let mut w =
-                        super::fresh(&input, crate::ReadOnly::NO_FILE, &rules, &existing, &[]);
+                        super::fresh(&input, crate::ReadOnly::NO_FILE, &rules, &existing, &[], &[]);
                     let mut out: Vec<_> = order
                         .iter()
                         .map(|&n| (n, w.key(n), w.view_key(n, false), w.view_key(n, true)))
@@ -1913,6 +1969,7 @@ mod tests {
                         crate::ReadOnly::NO_FILE,
                         &existing,
                         &dummy_local,
+                        &[],
                         &memo,
                         v,
                     )
@@ -1945,13 +2002,27 @@ mod tests {
                     .ids()
                     .filter(|&d| input.ast.decls.get(d).kind() == DeclKind::Namespace)
                     .collect();
-                let mut warm = super::fresh(&input, crate::ReadOnly::NO_FILE, &rules, &existing, &dummy_local);
+                let mut warm = super::fresh(
+                    &input,
+                    crate::ReadOnly::NO_FILE,
+                    &rules,
+                    &existing,
+                    &dummy_local,
+                    &[],
+                );
                 let mut differ = 0;
                 let mut first = String::new();
                 let mut kinds = (0, 0);
                 for &n in &ns {
                     let w = warm.view_key(n, false);
-                    let mut c = super::fresh(&input, crate::ReadOnly::NO_FILE, &rules, &existing, &dummy_local);
+                    let mut c = super::fresh(
+                        &input,
+                        crate::ReadOnly::NO_FILE,
+                        &rules,
+                        &existing,
+                        &dummy_local,
+                        &[],
+                    );
                     let cold = c.view_key(n, false);
                     if matches!(cold, KeyRes::None(_)) { kinds.0 += 1; } else { kinds.1 += 1; }
                     if format!("{w:?}") != format!("{cold:?}") {

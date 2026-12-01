@@ -1292,6 +1292,7 @@ mod tests {
                             rule_use: false,
                             existing: &[],
                             existing_local: &[],
+                            existing_openings: &[],
                             owned_lists: false,
                             reach_net: false,
                         };

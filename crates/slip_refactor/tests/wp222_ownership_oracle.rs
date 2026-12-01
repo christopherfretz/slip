@@ -238,6 +238,7 @@ fn digest(tree: &Tree, main: &str, rules: &RuleTable) -> slip_digest::Output {
                             read_only: ReadOnly::files(&ro),
                             existing: &[],
                             existing_local: &[],
+                            existing_openings: &[],
                             detail: Detail::None,
                             names: false,
                             rule_use: !rules.is_empty(),

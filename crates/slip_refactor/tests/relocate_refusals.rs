@@ -553,6 +553,11 @@ fn wb2_names_that_are_not_members_of_the_destination_s_parent_do_not_refuse() {
         }
         assert_converged(&name, &lp, None);
         assert!(post(&lp, "a.cpp").contains("namespace acme {\ninline int f()"), "{name}");
+        // WP-223 Part 2: empty owned pre-existing destination verifies through `slip verify` (`DECL` v6).
+        assert_verified(
+            &name,
+            verify_wa_k1(&name, &files, &lp.last.as_ref().unwrap().actual_post, ""),
+        );
     }
 }
 
@@ -1989,14 +1994,15 @@ fn wd1_variants_collisions_directives_and_hiding() {
     assert_refused_then_kept("wd1-function-of-another-namespace", &lp, &refused, &files, None);
     // The destination already declared there: the rename extends it.
     let hd = "#pragma once\ninline namespace outer {\nnamespace acme { inline int k() { return 3; } }\nnamespace legacy {\ninline int f() { return 2; }\n}\n}\n";
-    let lp = pin_loop(
-        "wd1-ok-declared",
-        &r,
-        "",
-        &[("dep/x.h", "#pragma once\n"), ("h.h", hd), ("a.cpp", a)],
-        None,
-    );
+    let wd1_files = [("dep/x.h", "#pragma once\n"), ("h.h", hd), ("a.cpp", a)];
+    let lp = pin_loop("wd1-ok-declared", &r, "", &wd1_files, None);
     assert_converged("wd1-ok-declared", &lp, None);
+    // WP-223 Part 2: populated owned pre-existing destination inside `inline namespace outer`
+    // verifies through `slip verify` (`--owned` + `enumerate`).
+    assert_verified(
+        "wd1-ok-declared",
+        verify_rule("wd1-ok-declared", &r, &wd1_files, &lp.last.as_ref().unwrap().actual_post),
+    );
     // `using namespace outer;` at file scope exposes `outer::acme` to the global
     // scope, in the owned header or in a dependency included after it.
     let dep = "#pragma once\nnamespace acme { inline int g() { return 1; } }\n";
@@ -5593,28 +5599,19 @@ fn wa_k2_verify_rejects_the_naive_images() {
     }
 }
 
-/// Review K finding 6 (not 193's; a verify package owns the fix): relocating
-/// into an owned namespace that already exists is reported as a mismatch
-/// (`removed acme`, `removed acme::d()`, `added acme::d()`, `changed u()`)
-/// although the image is right. Pinned as the KNOWN FALSE MISMATCH: the fix
-/// flips this test to `Verified`.
+/// Review K finding 6 (WP-223): relocating into an owned namespace that already
+/// exists verifies cleanly once `verify_cli` passes `--owned` to `slip parse`
+/// and `enumerate` to `slip declare` (flipped from WP-193's K3 pin).
 #[test]
-fn known_false_mismatch_verify_into_an_owned_existing_destination() {
+fn verify_into_an_owned_existing_destination() {
     let pre = "namespace acme { inline int d() { return 3; } }\nnamespace legacy { inline int f() { return 1; } }\nint u() { return legacy::f() + acme::d(); }\n";
     let post = "namespace acme { inline int d() { return 3; } }\nnamespace acme { inline int f() { return 1; } }\nint u() { return acme::f() + acme::d(); }\n";
     let files = [("a.cpp", pre)];
     let image = BTreeMap::from([("a.cpp".to_owned(), post.as_bytes().to_vec())]);
-    match verify_wa_k1("k3-f6-owned-destination", &files, &image, "") {
-        common::verify_cli::Outcome::Rejected(why) => {
-            for want in ["removed acme", "acme::d()", "u()"] {
-                assert!(why.contains(want), "known false mismatch changed: {why}");
-            }
-        }
-        common::verify_cli::Outcome::Skipped(why) => eprintln!("finding 6: verify skipped: {why}"),
-        common::verify_cli::Outcome::Verified => {
-            panic!("finding 6 is fixed: flip this test to assert `Verified`")
-        }
-    }
+    assert_verified(
+        "k3-f6-owned-destination",
+        verify_wa_k1("k3-f6-owned-destination", &files, &image, ""),
+    );
 }
 
 /// I-b at the map (design revisit §4): with the basis's refusal removed (a

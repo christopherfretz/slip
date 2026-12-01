@@ -96,6 +96,7 @@ pub fn map_unit_owned(
                 read_only: ReadOnly::files(&ro),
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::None,
                 names: false,
                 rule_use: false,

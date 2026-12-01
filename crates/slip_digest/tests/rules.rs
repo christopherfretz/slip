@@ -600,6 +600,7 @@ fn digest_with(
             read_only,
             existing,
             existing_local,
+            existing_openings: &[],
             detail: Detail::All,
             names: true,
             rule_use,
@@ -647,7 +648,7 @@ fn rule_use(out: &Output, t: &Table, n: usize) -> Result<Count, String> {
 fn refused_side(dir: &Path, pre: &[Record], text: &str) -> Result<(), String> {
     let lines = lines_of(dir)?;
     common::with_side(dir, Side::B, |input| -> Result<(), String> {
-        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])?;
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])?;
         match table(&lines, pre, &plain) {
             Ok(t) => return Err(format!("the table is not refused: {:#?}", t.table.rules())),
             Err(e) if e.contains(text) => {}
@@ -710,11 +711,11 @@ fn post_side(
 ) -> Result<Post, String> {
     let lines = lines_of(dir)?;
     common::with_side(dir, Side::B, |input| -> Result<Post, String> {
-        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])?;
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])?;
         let t = table(&lines, pre, &plain)?;
         let (existing, existing_local) = existing_of(dir, pre, &plain)?;
         with_own(input, own, move |ro| -> Result<Post, String> {
-            let recs = records(input, &t.table, ro, &existing, &existing_local)
+            let recs = records(input, &t.table, ro, &existing, &existing_local, &[])
                 .map_err(|e| format!("records under the table: {e}"))?;
             let kept = kept_keys(&kept_names(dir), &recs)?;
             let first = digest_with(input, &t.table, ro, &existing, &existing_local, true, &kept);
@@ -759,8 +760,15 @@ fn post_side(
             {
                 return Err("the post-image under its table: rule_use on and off differ".into());
             }
-            slip_digest::records::key_agreement(input, &t.table, ro, &existing, &existing_local)
-                .map_err(|e| format!("key agreement ({own:?}): {e}"))?;
+            slip_digest::records::key_agreement(
+                input,
+                &t.table,
+                ro,
+                &existing,
+                &existing_local,
+                &[],
+            )
+            .map_err(|e| format!("key agreement ({own:?}): {e}"))?;
             let mut got = Vec::new();
             for c in uses {
                 got.push(rule_use(&first, &t, c.line)?);
@@ -782,6 +790,7 @@ fn post_side(
                     ReadOnly::EVERY_FILE,
                     &existing,
                     &existing_local,
+                    &[],
                 )
                 .map_err(|e| format!("key agreement (every file read-only): {e}"))?;
             }
@@ -1039,7 +1048,7 @@ fn judge(e: &Expected, a: &Digested, b: &Digested) -> Result<(), String> {
 /// owned by `expect.txt`).
 fn case(dir: &Path) -> Result<(), String> {
     let (pre, a) = common::with_side(dir, Side::A, |input| {
-        let recs = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]);
+        let recs = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[]);
         (recs, digest_under(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]))
     })?;
     let pre = pre.map_err(|x| format!("records of the pre-image: {x}"))?;
@@ -1329,7 +1338,7 @@ fn rules() {
 /// owned): the observer the case stands for.
 fn observer(dir: &Path) -> Output {
     let pre = common::with_side(dir, Side::A, |input| {
-        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])
     })
     .unwrap()
     .unwrap();
@@ -1356,7 +1365,7 @@ fn wp118_a7_one_key() {
     let key = |case: &str, undeclared: bool| -> slip_model::Digest {
         let dir = observers_dir(case);
         let pre = common::with_side(&dir, Side::A, |input| {
-            records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+            records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])
         })
         .unwrap()
         .unwrap();
@@ -1485,6 +1494,7 @@ fn fixed_through_entries(
                         read_only: ReadOnly::files(&ro),
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::All,
                         names: false,
                         rule_use: true,
@@ -1631,7 +1641,7 @@ fn wp150_stage2_fixed_through_chains() {
 fn wp144_shared_detail_view_name_and_existing_use() {
     let dir = common::manifest().join("tests/rules/existing/shared-detail");
     let pre = common::with_side(&dir, Side::A, |input| {
-        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])
     })
     .unwrap()
     .unwrap();
@@ -1666,12 +1676,12 @@ fn wp172_instantiated_friend_entries_unused() {
     let dir = common::manifest()
         .join("tests/rules/existing/hidden-friend-of-existing-template-instances-listed");
     let pre = common::with_side(&dir, Side::A, |input| {
-        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])
     })
     .unwrap()
     .unwrap();
     let plain = common::with_side(&dir, Side::B, |input| {
-        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])
     })
     .unwrap()
     .unwrap();
@@ -1694,7 +1704,7 @@ fn wp172_instantiated_friend_entries_unused() {
 fn wp144_dep_opened_listed_namespace_stays_and_existing_use() {
     let dir = common::manifest().join("tests/rules/existing/whole-namespace-dep-opened-dep-only");
     let pre = common::with_side(&dir, Side::A, |input| {
-        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])
     })
     .unwrap()
     .unwrap();
@@ -1784,9 +1794,15 @@ fn wp144_probe_abort_on_using_directive() {
                             subject_path: &path,
                             inclusions: Some(p.inclusions()),
                         };
-                        let plain =
-                            records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
-                                .unwrap();
+                        let plain = records(
+                            &input,
+                            &RuleTable::empty(),
+                            ReadOnly::EVERY_FILE,
+                            &[],
+                            &[],
+                            &[],
+                        )
+                        .unwrap();
                         let key = plain
                             .iter()
                             .find(|r| r.name == existing_local_name)
@@ -1968,7 +1984,7 @@ fn wp144_probe_abort_clean_and_aborted_directives() {
                         inclusions: Some(p.inclusions()),
                     };
                     let plain =
-                        records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+                        records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])
                             .unwrap();
                     let key =
                         plain.iter().find(|r| r.name == "acme::s()").expect("missing acme::s()").id;
@@ -2176,7 +2192,7 @@ fn wp144_probe_abort_deep_namespace_listed() {
                         inclusions: Some(p.inclusions()),
                     };
                     let plain =
-                        records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+                        records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])
                             .unwrap();
                     let key = plain
                         .iter()
@@ -2307,19 +2323,25 @@ fn wp144_s1_route_direct_member_key_is_indeterminate() {
             })
             .expect("o in pre-image");
         assert!(keys.key_id(o).is_ok(), "o's key in pre-image must be clean");
-        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])
     })
     .unwrap()
     .unwrap();
     let lines = lines_of(&dir).unwrap();
     common::with_side(&dir, Side::B, |input| {
-        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[]).unwrap();
         let t = table(&lines, &pre, &plain).unwrap();
         let (existing, existing_local) = existing_of(&dir, &pre, &plain).unwrap();
         let ro_list = readonly_of(&dir).unwrap().expect("readonly.txt");
         with_own(input, &Own::Listed(ro_list), |ro| {
-            let mut keys =
-                slip_digest::query::Keys::with_rules(input, &t.table, ro, &existing, &existing_local);
+            let mut keys = slip_digest::query::Keys::with_rules(
+                input,
+                &t.table,
+                ro,
+                &existing,
+                &existing_local,
+                &[],
+            );
             let o = input
                 .ast
                 .decls
@@ -2361,13 +2383,14 @@ const ENTRIES: &[&str] = &[
 fn wp146_made_without_post() {
     let dir = common::manifest().join("tests/own_lists/deep-no-post");
     let pre = common::with_side(&dir, Side::A, |input| {
-        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])
     })
     .unwrap()
     .unwrap();
     let lines = lines_of(&dir).unwrap();
     let out = common::with_side(&dir, Side::B, |input| {
-        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
+        let plain =
+            records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[]).unwrap();
         let t = table(&lines, &pre, &plain).unwrap();
         digest_with(input, &t.table, ReadOnly::NO_FILE, &[], &[], true, &[])
     })
@@ -2394,13 +2417,14 @@ fn wp146_made_without_post() {
 fn wp150_fixed_unkeyable() {
     let dir = common::manifest().join("tests/own_lists/deep-no-post");
     let pre = common::with_side(&dir, Side::A, |input| {
-        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])
     })
     .unwrap()
     .unwrap();
     let lines = lines_of(&dir).unwrap();
     let out = common::with_side(&dir, Side::B, |input| {
-        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
+        let plain =
+            records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[]).unwrap();
         let t = table(&lines, &pre, &plain).unwrap();
         digest_with(input, &t.table, ReadOnly::EVERY_FILE, &[], &[], true, &[])
     })
@@ -2691,6 +2715,7 @@ fn skipped_unmatched_indeterminate() {
                 read_only: ReadOnly::EVERY_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
@@ -2742,6 +2767,7 @@ fn skipped_unmatched_indeterminate() {
                         read_only: ro,
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::All,
                         names: true,
                         rule_use: true,
@@ -2896,6 +2922,7 @@ fn skipped_unmatched_indeterminate() {
                     read_only: ReadOnly::files(&tr_ro),
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::All,
                     names: true,
                     rule_use: true,
@@ -3036,6 +3063,7 @@ fn wp180_symlink_and_path_spelling_match() {
                 read_only: ReadOnly::files(&ro),
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: true,
@@ -3115,6 +3143,7 @@ fn wp180_w1_skipped_group_in_tainted_file_cause_and_opener() {
                     read_only: ReadOnly::files(&ro),
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::All,
                     names: true,
                     rule_use: true,
@@ -3210,6 +3239,7 @@ fn wp180_m1_zz_p13_xmacro_both_orders() {
                         read_only: ReadOnly::files(&ro),
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::All,
                         names: true,
                         rule_use: true,
@@ -3349,6 +3379,7 @@ fn wp180_snippet_digest(files: &[(&str, &str)], readonly: &[&str]) -> (Output, s
                     read_only: ReadOnly::files(&ro),
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::All,
                     names: true,
                     rule_use: true,
@@ -3607,6 +3638,7 @@ fn wp180_disk_digest(
             read_only: ReadOnly::files(&ro),
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::All,
             names: true,
             rule_use: true,
@@ -3760,6 +3792,7 @@ fn wp180_fr2_mf2_imported_context_skipped_conds() {
                         read_only: ReadOnly::files(&ro),
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::All,
                         names: true,
                         rule_use: true,
@@ -4828,6 +4861,7 @@ fn wp180_sweep_axis6_mf2_tainted_import_site() {
                     read_only: ReadOnly::files(&ro),
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::All,
                     names: true,
                     rule_use: true,
@@ -6156,6 +6190,7 @@ fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::ti
             read_only: ReadOnly::files(&ro),
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::All,
             names: true,
             rule_use: true,
@@ -6475,7 +6510,7 @@ fn wp172_item9_enumerate_existing_fixtures() {
             let (pre_recs, pre_digested, pre_lists) =
                 common::with_side(dir, Side::A, |input| -> Result<_, String> {
                     let empty = RuleTable::empty();
-                    let pre_recs = records(input, &empty, ReadOnly::EVERY_FILE, &[], &[])?;
+                    let pre_recs = records(input, &empty, ReadOnly::EVERY_FILE, &[], &[], &[])?;
                     let pre_dig = common::digested(digest_under(
                         input,
                         &empty,
@@ -6491,6 +6526,7 @@ fn wp172_item9_enumerate_existing_fixtures() {
                                 read_only: ro,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: Detail::All,
                                 names: false,
                                 rule_use: false,
@@ -6504,7 +6540,8 @@ fn wp172_item9_enumerate_existing_fixtures() {
 
             // Side B: resolve table & `existing.txt`, enumerate, compare, and re-run if `same`.
             common::with_side(dir, Side::B, |input| -> Result<(), String> {
-                let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])?;
+                let plain =
+                    records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])?;
                 let t = table(&lines, &pre_recs, &plain)?;
                 let (hand_ex, hand_loc) = existing_of(dir, &pre_recs, &plain)?;
 
@@ -6579,28 +6616,41 @@ fn wp172_item9_enumerate_existing_fixtures() {
                     // Re-run Side B with `gen_def` in place of `existing.txt`, and
                     // also with `gen_mem` whenever no empty-opened whole space was
                     // omitted by `--members-only` (W6).
-                    let mut modes: Vec<(
-                        &str,
-                        &[slip_model::Digest],
-                        &[slip_model::declared::ExistingLocal],
-                    )> = vec![(
+                    let mut modes = vec![(
                         "default",
                         gen_def.existing.as_slice(),
                         gen_def.existing_local.as_slice(),
+                        gen_def.existing_openings.as_slice(),
                     )];
                     if def_vs_mem.is_empty() {
                         modes.push((
                             "members-only",
                             gen_mem.existing.as_slice(),
                             gen_mem.existing_local.as_slice(),
+                            gen_mem.existing_openings.as_slice(),
                         ));
                     }
-                    for (mode, ex, ex_loc) in modes {
+                    for (mode, ex, ex_loc, ex_open) in modes {
                         with_own(input, &own, |ro| -> Result<(), String> {
-                            let recs = records(input, &t.table, ro, ex, ex_loc)
+                            let recs = records(input, &t.table, ro, ex, ex_loc, ex_open)
                                 .map_err(|e| format!("{mode}: records: {e}"))?;
                             let kept = kept_keys(&kept_names(dir), &recs)?;
-                            let out = digest_with(input, &t.table, ro, ex, ex_loc, true, &kept);
+                            let out = slip_digest::digest_kept(
+                                input,
+                                &Options {
+                                    rules: &t.table,
+                                    read_only: ro,
+                                    existing: ex,
+                                    existing_local: ex_loc,
+                                    existing_openings: ex_open,
+                                    detail: Detail::All,
+                                    names: true,
+                                    rule_use: true,
+                                    reach_net: false,
+                                    owned_lists: false,
+                                },
+                                &kept,
+                            );
                             let post_dig = common::digested(out);
                             judge(&exp, &pre_digested, &post_dig)
                                 .map_err(|e| format!("{mode}: expect.txt mismatch:\n{e}"))?;
@@ -7540,7 +7590,7 @@ fn item9_fixture_coverage(dir: &Path) -> Result<(Vec<CoverageDiff>, Item9Spaces)
     let lines = lines_of(dir)?;
     let (pre_recs, pre_lists) = common::with_side(dir, Side::A, |input| -> Result<_, String> {
         let empty = RuleTable::empty();
-        let pre_recs = records(input, &empty, ReadOnly::EVERY_FILE, &[], &[])?;
+        let pre_recs = records(input, &empty, ReadOnly::EVERY_FILE, &[], &[], &[])?;
         let pre_out = with_own(input, &own, |ro| {
             slip_digest::digest(
                 input,
@@ -7549,6 +7599,7 @@ fn item9_fixture_coverage(dir: &Path) -> Result<(Vec<CoverageDiff>, Item9Spaces)
                     read_only: ro,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::All,
                     names: false,
                     rule_use: false,
@@ -7560,7 +7611,7 @@ fn item9_fixture_coverage(dir: &Path) -> Result<(Vec<CoverageDiff>, Item9Spaces)
         Ok((pre_recs, pre_out.owned_lists))
     })??;
     common::with_side(dir, Side::B, |input| -> Result<_, String> {
-        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])?;
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[], &[])?;
         let t = table(&lines, &pre_recs, &plain)?;
         let (hand_ex, hand_loc) = existing_of(dir, &pre_recs, &plain)?;
         let gen_def = enumerate_pre_lists(&pre_lists, &t.table, false);

@@ -663,6 +663,7 @@ mod tests {
                     read_only: ReadOnly::files(&ro),
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: crate::Detail::None,
                     names: false,
                     rule_use: false,
