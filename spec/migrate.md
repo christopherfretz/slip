@@ -147,7 +147,8 @@ before the field has no `unit`; a policy naming such an entry still fails
 #### Kind 2 — `defined` (`FACT_KIND_DEFINED`)
 
 Records functions and variables with external linkage under `from` (excluding
-builtins and template patterns) declared in owned (non-read-only) files (S2).
+builtins and template patterns), and explicitly instantiated classes (below),
+declared in owned (non-read-only) files (S2).
 The pattern of a namespace-scope function template or variable template (not a
 member's, not a hidden friend's) is recorded, keyed by its template: a template
 declared only (`template <class T> int tf(T *);`, `template <class T> extern int
@@ -157,7 +158,40 @@ pattern has a body (or initialiser) is `defined` (WP-175 fix round 9, from
 WP-197; before, only its used instantiations recorded it, so S2 held it in the
 runs that used it only).
 Deleted, defaulted and pure-virtual functions count as defined; `extern template`
-explicit instantiation declarations do not. Class members, implicit/explicit
+explicit instantiation declarations do not. A function with a body in this
+translation unit that an explicit instantiation declaration governs (Kiln's
+`Ast::governing_explicit_inst_kind`: its own, or its innermost explicitly
+instantiated enclosing class's, honouring `exclude_from_explicit_instantiation`)
+is declared only: this translation unit does not emit it ([temp.explicit]/11;
+WP-217 fix round 2). A function defaulted on its first declaration is not
+user-provided and is emitted with every use, so it counts as defined whatever
+governs it. Where Kiln's record does not answer (a function instantiated from a
+pattern with no template link), the extract refuses (`kiln/explicit-inst`).
+A class's own symbols (its vtable group: vtable, VTT, construction vtables and
+typeinfo) are recorded through the class (WP-217-I, ledger row 43): a class
+template specialisation or a member class of one whose own explicit instantiation
+kind (Kiln's `Ast::spec_info`, `Ast::member_spec_info`, on its first declaration)
+is a definition (`template struct TM<int>;`) has its key in `defined`; one whose
+own kind is a declaration (`extern template struct TM<int>;`) is a
+`DeclaredOnlyMember` of its primary template's unit (or enclosing class's unit)
+with `is_virtual` set, so that unit stays unless some observer records the class
+`defined`. Whether the class is dynamic is not read, so a class with no vtable is
+over-pinned; Kiln's emission query (`vtable_emission`, Kiln WP-3867) replaces the
+predicate. A class under an explicit instantiation declaration that has no key,
+or whose unit has none, fails the extract (`unit_unknown: class_key`); one under a
+definition with no key records nothing (a missing `defined` record can only hold
+more). A function with external linkage
+under `from`, declared in an owned file with `gnu_inline` on any declaration,
+fails the extract (`unit_unknown: kiln/emission: gnu_inline: <name>`): its
+definition is not emitted here. Open (ledger row 43): a pure function counts as
+defined even when its body is in a library the plan does not rebuild (WA-3), and
+an implicit instantiation's definition counts as providing the symbol to every
+observer, though observers are not one link unit (W-5).
+Open (ledger row 44, G-1): no record ties a unit to the symbols whose mangled
+names mention it, so a unit named in the signature of a function or static data
+member defined in no plan translation unit (`int g(legacy::X);` with `g`'s body in
+a library) moves, inside `from` or outside it, and the post-image does not link.
+Class members, implicit/explicit
 instantiations of class, function and variable templates, and declared-only
 hidden friends (`FriendKind::Undeclared` on every redeclaration, with a class
 lexical context; `09` §4 S4) are not units (`09` §4 S2): they are recorded
@@ -170,9 +204,9 @@ DefinedFact        := defined:               list<digest>              strictly 
                       declared_only:         list<digest>              strictly ascending; disjoint from `defined`
                       declared_only_members: list<DeclaredOnlyMember>  strictly ascending by `member`; disjoint from `defined` and `declared_only`
 
-DeclaredOnlyMember := member:     digest                               pre-image KeyId of the class member (`member != unit`)
+DeclaredOnlyMember := member:     digest                               pre-image KeyId of the class member, or of an explicitly instantiated class (`member != unit`)
                       unit:       digest                               pre-image KeyId of its enclosing namespace-scope class unit
-                      is_virtual: bool                                 1 iff virtual (written or overriding)
+                      is_virtual: bool                                 1 iff virtual (written or overriding), or a class (its vtable group)
 ```
 
 At least one of `defined`, `declared_only` or `declared_only_members` must be non-empty.
@@ -422,9 +456,19 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   outermost component (unresolved, a namespace strictly inside `from`, or a
   namespace alias declared under `from`; a leading `::`, a class or the
   `from` root itself finds the same entity from anywhere). Also: for
-  argument-dependent lookup, the unit holding each associated class or
-  enumeration under `from` in the keyless unit's namespace (or an enclosing
-  one), where a closure type, which is no unit, is held by the declaration
+  argument-dependent lookup (`how` `Adl` or `Both`), the unit holding each
+  associated class or enumeration under `from` that brings a **reached**
+  namespace, read from Kiln's associated set (`AdlSet`: its namespaces,
+  classes and enumerations; WP-217). A namespace is reached when the set's
+  namespaces hold the namespace of the declaration lookup found (a
+  using-declaration in an associated namespace) or that of the entity. A
+  class or enumeration brings every namespace with the same inline root as
+  its innermost enclosing namespace ([basic.lookup.argdep]/3: an inline
+  namespace brings its enclosing namespace, and a namespace its inline
+  namespaces), so a class in `legacy::v1` brings `legacy` and a class in an
+  enclosing namespace brings only its own. Kiln's set does not say which
+  entity brought each namespace; that attribution is Slip's (ledger row
+  42). A closure type, which is no unit, is held by the declaration
   owning its lambda (`inline auto mk = [] {...};`, `using L =
   decltype([] {...});`: fix round 12, WK1), through closure owners as for a
   reference's holder (past a requires-expression's body at namespace scope,
@@ -489,11 +533,18 @@ would a file-scope `namespace GL = legacy::in;` used as `GL::rf(0)` and
 only use of `rf` and `L::P{}` is `L`'s own.
 
 The extract fails closed (`unit_unknown`) when such a tie cannot be
-recorded: argument-dependent lookup found the keyless unit through no
-recorded associated class or enumeration in its namespace (or an enclosing
-one; one in an inline namespace nested inside it, which
-[basic.lookup.argdep]/2 also makes associated, is not counted: a known
-over-refusal, fix round 12's SF-K3), or through a
+recorded: argument-dependent lookup (`Adl` or `Both`) found the keyless unit
+and Kiln recorded no associated set for the use; or the set reaches no
+namespace (it holds neither the namespace of the declaration lookup found
+nor that of the entity), **which is an error for `Both` as for `Adl`**: a
+`Both` use whose set does not reach it is not a silent non-tie (WP-217);
+or no recorded associated class or enumeration brings a reached namespace
+(a template template argument's namespace, which the set does not
+attribute). A known over-refusal: a use that ordinary lookup finds through
+a using-directive of the keyless unit's namespace while ADL finds it
+through a using-declaration in an associated namespace is `Unreached`
+(WP-217 fix round 1, N-3). Also when argument-dependent lookup found it
+through a
 closure type (or a qualifying namespace alias) that no declaration holds (a
 lambda owned by a namespace's own text or by a parameter of no function);
 a keyed partner
@@ -603,8 +654,9 @@ At least one of `program_wide` or `local` must be non-empty.
 
 Records pre-image keys of declared-only class members used in `file` (explicit
 reference, call, address-of, or implicit call such as copy/move constructor,
-conversion operator, destructor, `new`/`delete`, or static data member use) and
-whether this file's use record is incomplete (`09` §4 S2):
+conversion operator, destructor, `new`/`delete`, or static data member use;
+in the main file's blob, also the uses that Kiln records and the scan cannot
+place, below) and whether this file's use record is incomplete (`09` §4 S2):
 
 ```
 UsedDeclaredOnlyFact := incomplete: bool          1 iff this file's use record is incomplete (per-observer: counts as using only declared-only members seen by observers that reference this blob)
@@ -612,6 +664,31 @@ UsedDeclaredOnlyFact := incomplete: bool          1 iff this file's use record i
 ```
 
 At least one of `used` must be non-empty or `incomplete == true`.
+
+The uses are found by a scan of the translation unit's expressions and
+declarations (implicit destructor calls included), because Kiln records
+whether a declaration is odr-used and not where (ledger row 13,
+`docs/requests/KR20-use-site-record.md`). The scan is **cross-checked**
+against Kiln's odr-use bit (`DeclFlags::USED`, on the member's first
+declaration), per translation unit (WP-217; fix round 1):
+
+- **Kiln marks a member used and the scan placed no use** (an implicit use
+  the scan does not emulate, such as the destructor that `new M[2]`
+  odr-uses): the member is recorded as used in the translation unit's
+  **main file**, and counted in the extract's `used_attributed`. The fold
+  reads `used` only as a union over every blob (§4.3, S2), and a raw fact
+  is a function of one translation unit (§2), so the file it is recorded in
+  does not change the stay set. With no main file to record it in, the
+  extract fails closed (`unit_unknown: use_unplaced`), naming the member. A
+  virtual member is exempt (it holds its class anyway), and so is a
+  translation unit whose use record is already incomplete.
+- **The scan found a use and Kiln does not mark it** (an unevaluated
+  operand, a template never instantiated, a dependent name matched by
+  spelling, a constant-expression read of a static data member, an overload
+  not selected): counted in `used_unconfirmed`, not refused. The use is
+  still recorded; it can only keep a class that could have moved.
+
+Both counts are in `ObserverFacts`, for a census.
 
 ## 3. Shard section 40 (`facts`)
 

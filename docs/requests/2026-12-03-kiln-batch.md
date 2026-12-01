@@ -30,9 +30,9 @@ Everything Slip asks of Kiln when it thaws, in priority order, with the migratio
 | 9 | [KR15](KR15-skipped-inclusions.md): after WP-3728, resolving a skipped header name (a design question), skipped header-unit imports, and a sequence stamp across `PpRecord` tables. | M | Decides limit (iii) on the operator's code. Not on LLVM. | 14, 15, 16 |
 | 10 | [KR18](KR18-friends-at-the-pattern.md): friends resolved at the pattern, `[namespace.memdef]/3` targets, `instantiated_from` for friends; confirm WP-3782's coverage. | M | No (two `llvm::` friends). libc++ friends over-refused. | 10, 32, 34 (7 and 33 by pin move) |
 | 11 | [KR16](KR16-operator-rows.md), second part: `ExprId`, kind and extent on operator rows. | M | No (unconsumed today); deletes 863 lines of a second ADL set. | 30 |
-| 12 | **A use-site record** of odr-uses and implicit destructor calls. Not yet a request file. Slip first cross-checks `DeclFlags::USED` (exists). **Question for the coordinator:** write it as KR20, or leave it until the cross-check shows misses? | M | Yes on the operator's code: Slip's scan fails open. | 13 |
+| 12 | [KR20](KR20-use-site-record.md): `DeclFlags::USED` as a stated contract (which odr-uses set it, implicit ones included), so Slip can drop its use scan. A per-file use-site record is optional: S2 needs only the per-TU bit, since the fold takes the union. Slip cross-checks `USED` since WP-217, and a use the scan misses is attributed to the main file (fix round 1). | S | Yes on the operator's code: until then, the scan's over-reads keep classes under the old root needlessly. | 13 |
 | 13 | [KR17](KR17-punctuation-locs.md): `Loc`s of brackets, separators, the mem-initializer `:` and statement `;`. | M | No; blocks API-D1b and the script's `arguments_as_written`. | 25, 40 |
-| 14 | [KR19](KR19-small-accessors.md) items 1 to 8, 10 and 11: name token span, evaluation context, `local_extern` (WP-2080), parameter to template, operator lookup name, `#embed` rows, `macro_live_at`, members by name, KG1 string pieces, and the mem-initializer decision (lowest). | S each (2, 7, 8: S or M) | No | 12, 18, 19, 23, 24, 26, 35, 39 (row 11 deleted by WP-219: Slip calls `Ast::is_block_scope_extern`) |
+| 14 | [KR19](KR19-small-accessors.md) items 1 to 8 and 10 to 12: name token span, evaluation context, `local_extern` (WP-2080), parameter to template, operator lookup name, `#embed` rows, `macro_live_at`, members by name, KG1 string pieces, the mem-initializer decision (lowest), and definition-ness for every declaration kind. | S each (2, 7, 8: S or M) | No | 12, 18, 19, 23, 24, 26, 35, 39, 43 (row 11 deleted by WP-219: Slip calls `Ast::is_block_scope_extern`) |
 | 15 | **214 defect 2**: Kiln accepts an ambiguous mem-initializer-id that clang rejects. Reproduction below. | Defect (accepts-invalid) | No | none |
 | 16 | **PR #61 N-g, "K-1 family"**: a friend head with a requires-expression in a constrained parameter gives a false "type constraint differs in template redeclaration". Reproduction below; variants m1 to m6, `aliasI`, `bad`, `fcast` and `inlq` are with the coordinator (review of PR #61, round b). | Defect (rejects-valid) | No (Slip fails closed) | none |
 | 17 | **185 question**: does every `RecoveryExpr` carry `ExprDeps::ERROR`? `kiln_ast::is_erroneous_operand` describes a `RecoveryExpr` over error-free operands, which suggests not. Slip needs the invariant stated, or a flag. | Question | No | none |
@@ -42,8 +42,9 @@ Everything Slip asks of Kiln when it thaws, in priority order, with the migratio
 | 21 | **Kiln WP-3824**, the list of shapes where Kiln and clang knowingly differ: accepted, in Kiln's queue. Slip reads it when it lands. | — | No | none |
 | 22 | [KR21](KR21-buffer-kind.md): the kind of a buffer (a file, the predefines buffer, `<stdin>`, the scratch space, a module's copy of a file), set when Kiln makes it. Low priority. | S | No | 41 |
 | 23 | **PR #61 fix round 3, two clang/Kiln differences** (low; Slip is conservative on both, no wrong equal). (a) **Range-for `!=`:** clang 19 selects `::operator!=` on both sides of the pair; Kiln's `by_stmt` follows the definition context, so Slip says `Changed`. (b) **`co_await` with a non-dependent promise** (shapes `ndp_await`, `glam_ndp`, `ndp_nondep_operand`): clang looks the operator up again in `getCurScope()` in its `TransformCoawaitExpr` (a clang FIXME); Kiln follows the definition context, and Slip refuses. **Question:** which does Kiln intend to match? | Question | No | none |
+| 24 | **G-1: `Ast::symbol_mentions(d) -> &[DeclId]`**, the class, enumeration and template entities that appear in `d`'s mangled name. Class: a moving unit named in the mangled name of a symbol defined outside the plan. S2's kind 2 never ties a moving unit to the symbols that mention it, inside `--from` and outside it. Slip also needs WP-3867's `Elsewhere` answer and `USED`, and a symbol key for entities outside `--from` (Kiln's mangled-name digest would do). Reproduction below. | S to M | Yes: fails open (a link error naming the symbol); about 0 on LLVM `lib/Support`, more on plans that leave out the libraries that define declared functions. | 44 |
 
-### Reproductions for items 7, 15 and 16
+### Reproductions for items 7, 15, 16 and 24
 
 214 defect 1. clang 19 prints `P=1 Q=0`; Kiln's `S<T1>::S()` initializes `Q`:
 
@@ -81,6 +82,21 @@ O::S<char> inst;
 ```
 
 The one-requirement form with a non-dependent parameter (`requires(int i) { i; }`) fails the same way.
+
+G-1 (item 24; re-check d of WP-217-I). A library outside the plan, built against the old header and not rebuilt, defines `g`. clang++-19 with only `X` renamed to `acme`: the post-image object has `U legacy::g(acme::X)` and the link fails. Slip keeps `legacy::g` (it is declared only) and moves `legacy::X`:
+
+```cpp
+// h.h
+namespace legacy { struct X { int v; }; int g(X); }
+// u.cpp (the plan)
+#include "h.h"
+int main() { return legacy::g(legacy::X{1}); }
+// lib.cpp (outside the plan)
+#include "h.h"
+int legacy::g(X x) { return x.v - 1; }
+```
+
+Wanted: `symbol_mentions(g) == [legacy::X]`. Outside `--from` the same holds for `void g(legacy::X)` (`U g(acme::X)`), `struct O { static int take(const legacy::X &); }`, and the members of `extern template struct V<legacy::X>`. A non-template function's return type and an `extern "C"` function's signature are not mangled, so `legacy::X *mk();` mentions nothing.
 
 ## Withdrawn
 
