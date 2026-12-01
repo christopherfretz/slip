@@ -3209,7 +3209,9 @@ context is a namespace under namespace rules, outside probe writing and
 numbering mode, it is written in the same
 view — mapped or unmapped — as the entity's semantic parent chain uses
 for its enclosing namespaces, or §3.4's C-linkage membership view for
-an entity with C language linkage, `digest.md` §3.4, WP-209). With a
+an entity with C language linkage, failing closed with
+`Unaccounted("lexical-ctx/no-view")` if no anchor exists — unreachable
+for valid C++ — `digest.md` §3.4, WP-209). With a
 definition the one declaration counted is the one the walk reads (§2.3),
 so the row holds at most one `Ref`; without one, every declaration of the
 entity counts, except a class declaration that a friend declaration made

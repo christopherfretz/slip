@@ -494,7 +494,12 @@ fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
                     if let Some((view, cause)) = w.key_namespace_view(x) {
                         w.write_ns_in_view(&mut one, scope, view, cause);
                     } else {
+                        debug_assert!(
+                            false,
+                            "lexical_ctx: namespace scope {scope:?} has no key_namespace_view for {x:?}"
+                        );
                         w.write_ref(&mut one, scope);
+                        one.indeterminate(Cause::Unaccounted("lexical-ctx/no-view"));
                     }
                 }
                 _ => w.write_ref_opt(&mut one, written),

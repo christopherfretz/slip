@@ -2070,6 +2070,8 @@ read_elsewhere sema_resolved_lookup rules/enclosing/type-defined-after-hidden-de
 read_elsewhere sema_resolved_lookup rules/enclosing/type-defined-after-hidden-declaration (A) main.cpp:5:15 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/enclosing/type-defined-after-hidden-declaration (B) main.cpp:3:22 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/enclosing/type-defined-after-hidden-declaration (B) main.cpp:5:15 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/existing/dependent-member-ns-qualifier-class-first (A) main.cpp:2:193 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/existing/dependent-member-ns-qualifier-class-first (B) main.cpp:2:191 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/existing/directive-existing-routes-unmapped (A) main.cpp:7:44 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/existing/directive-existing-routes-unmapped (B) main.cpp:6:44 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/existing/directive-untouched-no-dependency (A) main.cpp:4:18 UnresolvedLookupExpr
@@ -2370,6 +2372,12 @@ read_elsewhere sema_resolved_lookup rules/views/n2-nested-directive-both (A) mai
 read_elsewhere sema_resolved_lookup rules/views/n2-nested-directive-both (B) main.cpp:4:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/n3-inline-directive-redirected (A) main.cpp:4:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/n3-inline-directive-redirected (B) main.cpp:4:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/out-of-line-extern-c-two-namespaces-def-via-listed (A) main.cpp:3:41 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/out-of-line-extern-c-two-namespaces-def-via-listed (B) main.cpp:3:41 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/out-of-line-extern-c-two-namespaces-def-via-moved (A) main.cpp:3:43 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/out-of-line-extern-c-two-namespaces-def-via-moved (B) main.cpp:3:41 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/out-of-line-extern-c-var-two-namespaces-def-via-moved (A) main.cpp:3:34 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/out-of-line-extern-c-var-two-namespaces-def-via-moved (B) main.cpp:3:32 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/parent-friend-first-in-class (A) main.cpp:3:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/parent-friend-first-in-class (B) main.cpp:3:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/t4-whole-directive-later-in-file (A) main.cpp:5:18 UnresolvedLookupExpr

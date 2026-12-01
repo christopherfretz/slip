@@ -1026,15 +1026,7 @@ impl Walk<'_> {
                 }
                 Scope::CLinkage => {
                     let n = self.enclosing_namespace(d)?;
-                    let in_owned = self.in_owned_file(d);
-                    let (n_listed, n_cause) =
-                        if in_owned { self.listed_res(n) } else { (false, None) };
-                    let n_cause = if n_listed {
-                        None
-                    } else {
-                        n_cause.or_else(|| self.existing_state.probe_causes.get(&n).copied())
-                    };
-                    return Some((in_owned && !n_listed, n_cause));
+                    return Some(self.c_linkage_ns_view(d, n));
                 }
                 Scope::Unit(p) => {
                     let next = self.entity(p);

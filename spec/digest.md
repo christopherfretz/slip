@@ -1143,8 +1143,9 @@ for its enclosing namespaces (`Walk::key_namespace_view`; for an entity
 with C language linkage, whose key's parent is `c_linkage`, §3.4's
 C-linkage membership view for that declaration — mapped iff the
 declaration lies in an owned file and its semantic enclosing namespace
-is not listed whole — and failing closed via `write_ref` if no anchor
-exists), rather than
+is not listed whole — and if no anchor exists, which is unreachable for
+valid C++, asserting in debug builds and marking the unit indeterminate
+with `Unaccounted("lexical-ctx/no-view")`), rather than
 in the namespace's own view: an out-of-line member defined inside a
 namespace opening (`namespace acme { int C::f() {…} }`) writes the
 opening in the mapped view when its class moves and in the unmapped view

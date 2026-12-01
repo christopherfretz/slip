@@ -548,6 +548,23 @@ impl Walk<'_> {
         None
     }
 
+    /// §3.4 C-linkage membership view for declaration `d` in its semantic
+    /// enclosing namespace `n`: mapped iff `d` lies in an owned file and `n`
+    /// is not listed whole, with any probe-abort cause from `listed_res(n)`
+    /// (merging `probe_causes` when not listed).
+    pub(crate) fn c_linkage_ns_view(&mut self, d: DeclId, n: DeclId) -> (bool, Option<Cause>) {
+        if !self.in_owned_file(d) {
+            return (false, None);
+        }
+        let (n_listed, n_cause) = self.listed_res(n);
+        if n_listed {
+            (false, None)
+        } else {
+            let cause = n_cause.or_else(|| self.existing_state.probe_causes.get(&n).copied());
+            (true, cause)
+        }
+    }
+
     /// R2: namespace `target` named whole by `d` (a using-directive at
     /// namespace scope, or a namespace alias) (`spec/digest.md` §3.4).
     pub(crate) fn write_ns_whole(&mut self, s: &mut Stream, d: DeclId, target: DeclId) {
@@ -842,10 +859,7 @@ impl Walk<'_> {
                 if let Some(n) = self.enclosing_namespace(d)
                     && info_of.contains_key(&n)
                 {
-                    let in_owned = self.in_owned_file(d);
-                    let (n_listed, n_cause) =
-                        if in_owned { self.listed_res(n) } else { (false, None) };
-                    let b = in_owned && !n_listed;
+                    let (b, n_cause) = self.c_linkage_ns_view(d, n);
                     if let Some(i) = info_of.get_mut(&n) {
                         i.member[usize::from(b)] = true;
                         if b {

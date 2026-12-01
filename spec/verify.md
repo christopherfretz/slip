@@ -1002,8 +1002,9 @@ moves a key away from the pre-image's (a finding):
   with C language linkage, §3.4's C-linkage membership view for that
   declaration: mapped iff the declaration is in an owned file and its
   semantic enclosing namespace is not listed whole), rather than in the
-  namespace's own view (falling back fail-closed to `write_ref` only if
-  no anchor exists, which is unreachable for valid C++). When a moved
+  namespace's own view (if no anchor exists — unreachable for valid C++
+  — debug builds assert and the row marks the unit indeterminate with
+  `Unaccounted("lexical-ctx/no-view")`, failing closed). When a moved
   class defines a member inside an
   opening of a staying namespace (`acme` holding an existing entity),
   `lexical_ctx` writes the mapped view (`legacy`), matching the
