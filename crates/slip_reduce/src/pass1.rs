@@ -5,7 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use slip_model::edits::{Edits, GroupMember, InsertStance, Piece, Place, Stance};
+use slip_model::edits::{
+    Edits, GroupMember, InsertStance, Piece, PinEntry, PinSite, Place, Stance,
+};
+use slip_model::editset::InsertSite;
 use slip_model::keys::Rule;
 use slip_model::transform::{Transform, is_file_path};
 use slip_model::{Digest, Phase, Shard, Status};
@@ -14,8 +17,8 @@ use crate::Shards;
 use crate::groups::Ties;
 use crate::meter::{Held, Meter};
 use crate::records::{
-    ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, NOTES_MAX, RefusalK, Sample, Site, Val,
-    identity, insert_identity, insert_variant, variant,
+    ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, NOTES_MAX, PinVal, RefusalK, Sample,
+    Site, Val, identity, insert_identity, insert_variant, variant,
 };
 use crate::runs::BasisEntry;
 use crate::subjects::SubjectJoin;
@@ -245,6 +248,15 @@ fn put(records: &mut BTreeMap<Key, Val>, key: Key, val: Val) -> Result<(), Strin
     }
 }
 
+/// Looks up a pin set in a shard's sorted section 46 (`pins`).
+fn lookup_pins(pins: Option<&[PinEntry]>, site: PinSite) -> Option<PinVal> {
+    let entries = pins?;
+    entries
+        .binary_search_by_key(&site, |e| e.site)
+        .ok()
+        .map(|i| (entries[i].pins.clone(), entries[i].reasons.clone()))
+}
+
 /// Folds an `ok` shard, checked by [`read`], into a run.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn fold(
@@ -255,6 +267,10 @@ pub(crate) fn fold(
     joined: &mut Joined,
 ) -> Result<(), String> {
     let Some(edits) = &shard.edits else { return Ok(()) };
+    let shard_pins = shard.pins.as_deref();
+    // WP-193 FR4 (OPEN-1): a namespace migration's shard (section 41) carries a
+    // pin vocabulary: its subjects are unit keys a `stay` names.
+    let vocab = shard.consulted.is_some();
     joined.stats.ok += 1;
     for c in &shard.counters {
         add_counter(&mut joined.counters, &c.name, c.value);
@@ -309,6 +325,11 @@ pub(crate) fn fold(
             }
             let key =
                 Key::Claim { site: site.clone(), entry: Entry::Claim { stance: c.stance, pieces } };
+            let pins = if c.stance == Stance::Refuse {
+                lookup_pins(shard_pins, PinSite::Range(Place { file: c.file, lo: c.lo, hi: c.hi }))
+            } else {
+                None
+            };
             let val = Val::Claim(ClaimVal {
                 subjects: c.subjects.clone(),
                 tiers: c.tiers,
@@ -318,6 +339,8 @@ pub(crate) fn fold(
                 votes: c.votes,
                 sample: Sample::one(index),
                 single: if alone { Sample::one(index) } else { Sample::default() },
+                pins,
+                vocab,
             });
             put(records, key, val)?;
         }
@@ -361,6 +384,19 @@ pub(crate) fn fold(
                 site: site.clone(),
                 entry: IEntry::Claim { stance: c.stance, token: c.token, pieces },
             };
+            let pins = if c.stance == InsertStance::Refuse {
+                lookup_pins(
+                    shard_pins,
+                    PinSite::Insert(InsertSite {
+                        file: c.file,
+                        at: c.at,
+                        side: c.side,
+                        rank: c.rank,
+                    }),
+                )
+            } else {
+                None
+            };
             let val = Val::Claim(ClaimVal {
                 subjects: c.subjects.clone(),
                 tiers: c.tiers,
@@ -370,6 +406,8 @@ pub(crate) fn fold(
                 votes: c.votes,
                 sample: Sample::one(index),
                 single: if alone { Sample::one(index) } else { Sample::default() },
+                pins,
+                vocab,
             });
             put(records, key, val)?;
         }

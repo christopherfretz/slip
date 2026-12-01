@@ -1,0 +1,79 @@
+//! Unit tests for `cargo xtask corpus survey` (`spec/harness.md` §8, `docs/wp/WP-192.md`).
+
+use std::path::{Path, PathBuf};
+use xtask::corpus::Layout;
+use xtask::corpus::survey::{
+    Format, LLVM_DEFAULT_FROM, LLVM_DEFAULT_TO, LLVM_RUNG1_OWNED, Options, build_slip_args,
+    parse_args, resolve_defaults,
+};
+
+fn strs(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+#[test]
+fn llvm_rung1_defaults_exclude_unittests_objcopy() {
+    let (corpus, opts) = parse_args(&strs(&["llvm"])).unwrap();
+    assert_eq!(corpus, "llvm");
+    assert_eq!(opts.rung, 1);
+    assert_eq!(opts.format, Format::Text);
+
+    let (from, to, owned) = resolve_defaults(&corpus, &opts).unwrap();
+    assert_eq!(from, LLVM_DEFAULT_FROM);
+    assert_eq!(to, LLVM_DEFAULT_TO);
+    let owned_strs: Vec<String> = owned.iter().map(|p| p.display().to_string()).collect();
+    assert_eq!(owned_strs, LLVM_RUNG1_OWNED);
+    assert!(
+        !owned_strs.iter().any(|p| p.contains("unittests/ObjCopy")),
+        "unittests/ObjCopy must be excluded from rung 1 until M4-V3: {owned_strs:?}"
+    );
+}
+
+#[test]
+fn parse_args_and_build_slip_args() {
+    let (corpus, opts) = parse_args(&strs(&[
+        "llvm",
+        "--rung",
+        "1",
+        "--format",
+        "json",
+        "--policy",
+        "policy.txt",
+        "--only",
+        "ObjCopy",
+        "--limit",
+        "4",
+        "-j",
+        "2",
+    ]))
+    .unwrap();
+    assert_eq!(corpus, "llvm");
+    assert_eq!(opts.format, Format::Json);
+    assert_eq!(opts.policy, Some(PathBuf::from("policy.txt")));
+    assert_eq!(opts.only, vec!["ObjCopy"]);
+    assert_eq!(opts.limit, Some(4));
+    assert_eq!(opts.jobs, Some(2));
+
+    let layout = Layout::new(Path::new("/corpus-root"), "llvm");
+    let args = build_slip_args(&corpus, &layout, &opts).unwrap();
+    let shown: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(&shown[..2], ["migrate", "survey"]);
+    assert!(shown.windows(2).any(|w| w == ["--from", "llvm"]));
+    assert!(shown.windows(2).any(|w| w == ["--to", "mason"]));
+    assert!(shown.windows(2).any(|w| w == ["--format", "json"]));
+    assert!(shown.windows(2).any(|w| w == ["--owned", "/corpus-root/llvm/src/llvm/lib/ObjCopy"]));
+    assert!(!shown.iter().any(|s| s.contains("unittests/ObjCopy")));
+}
+
+#[test]
+fn parse_args_rejects_bad_usage() {
+    assert!(parse_args(&[]).is_err());
+    assert!(parse_args(&strs(&["--rung", "1"])).is_err());
+    assert!(parse_args(&strs(&["llvm", "--rung", "0"])).is_err());
+    assert!(parse_args(&strs(&["llvm", "--format", "xml"])).is_err());
+    assert!(parse_args(&strs(&["llvm", "-j", "0"])).is_err());
+    assert!(parse_args(&strs(&["llvm", "--unknown"])).is_err());
+    let (_, opts) = parse_args(&strs(&["llvm", "--rung", "2"])).unwrap();
+    assert!(resolve_defaults("llvm", &opts).is_err());
+    assert!(resolve_defaults("other", &Options::default()).is_err());
+}

@@ -1,0 +1,7 @@
+## 9. operator bridges
+bridges: 1 enums
+  enum legacy::Mask: operator|
+suggested bridge:
+  namespace acme {
+  using legacy::operator|;
+  }

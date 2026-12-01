@@ -210,7 +210,8 @@ struct Table {
 }
 
 impl Table {
-    /// `ns` and its inline namespace set, transitively ([namespace.def]).
+    /// `ns` and its inline namespace set, transitively ([namespace.def];
+    /// ledger row 57).
     fn inline_set(&self, ns: DeclId) -> Vec<DeclId> {
         let mut out = vec![ns];
         let mut i = 0;
@@ -230,7 +231,8 @@ impl Table {
     /// Whether qualified lookup in `t` follows using-directives to
     /// namespace `c` ([namespace.qual]/2): `c` is in the inline set of `t`
     /// or of a namespace nominated, transitively, by the directives of
-    /// one visited. `None`: the bound was reached.
+    /// one visited. `None`: the bound was reached. The route is Slip's, not
+    /// the one Kiln's lookup took (ledger row 57).
     fn reaches(&self, t: DeclId, c: DeclId) -> Option<bool> {
         let mut seen: Vec<DeclId> = Vec::new();
         let mut stack = vec![t];
@@ -528,7 +530,7 @@ impl Walk<'_> {
     /// The namespace entity `d` is a member of, through transparent
     /// contexts (a linkage specification, an export); `None` for the
     /// global namespace or any other scope.
-    fn enclosing_namespace(&self, d: DeclId) -> Option<DeclId> {
+    pub(crate) fn enclosing_namespace(&self, d: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         let mut c = ast.decls.get(d).ctx();
         for _ in 0..ROUTE_LIMIT {
@@ -546,6 +548,23 @@ impl Walk<'_> {
             }
         }
         None
+    }
+
+    /// §3.4 C-linkage membership view for declaration `d` in its semantic
+    /// enclosing namespace `n`: mapped iff `d` lies in an owned file and `n`
+    /// is not listed whole, with any probe-abort cause from `listed_res(n)`
+    /// (merging `probe_causes` when not listed).
+    pub(crate) fn c_linkage_ns_view(&mut self, d: DeclId, n: DeclId) -> (bool, Option<Cause>) {
+        if !self.in_owned_file(d) {
+            return (false, None);
+        }
+        let (n_listed, n_cause) = self.listed_res(n);
+        if n_listed {
+            (false, None)
+        } else {
+            let cause = n_cause.or_else(|| self.existing_state.probe_causes.get(&n).copied());
+            (true, cause)
+        }
     }
 
     /// R2: namespace `target` named whole by `d` (a using-directive at
@@ -838,14 +857,11 @@ impl Walk<'_> {
             // [namespace.udir]). Counted there, per declaration, in the
             // ownership of the declaration's file (or unmapped if the
             // namespace is listed whole, WP-144 limit 5).
-            if info(kind).c_linkage && self.in_c_linkage(e) {
+            if self.keyed_c_linkage(e) {
                 if let Some(n) = self.enclosing_namespace(d)
                     && info_of.contains_key(&n)
                 {
-                    let in_owned = self.in_owned_file(d);
-                    let (n_listed, n_cause) =
-                        if in_owned { self.listed_res(n) } else { (false, None) };
-                    let b = in_owned && !n_listed;
+                    let (b, n_cause) = self.c_linkage_ns_view(d, n);
                     if let Some(i) = info_of.get_mut(&n) {
                         i.member[usize::from(b)] = true;
                         if b {

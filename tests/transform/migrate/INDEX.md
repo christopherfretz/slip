@@ -26,6 +26,8 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `move-extern-c-inside` | §5.1 M1; §8 (`extern "C"` inside the root) | `M4-M1a` |
 | `move-two-observers-agree` | §5.2 (why observers agree); §5.1 M3 | `M4-M1b` |
 | `move-braces-from-macro-refused` | §5.1 M1; §5.3 (`macro_body`); §9.3 | `M4-M1a` |
+| `move-inline-mismatch-root-forward-refused` | §5.3 (`inline_mismatch`, root form: inline root, non-inline destination in a read-only dependency) | `M4-M1a` |
+| `move-inline-mismatch-root-reverse-refused` | §5.3 (`inline_mismatch`, root form: non-inline root, inline destination in a read-only dependency) | `M4-M1a` |
 | `move-stayer-middle` | §5.1 M3; §5.4 (indentation) | `M4-M1b` |
 | `move-stayer-first-no-empty-block` | §5.1 M4 | `M4-M1b` |
 | `move-stayer-last` | §5.1 M4 | `M4-M1b` |
@@ -84,6 +86,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `requalify-r12-macro-no-edit` | §6.2 R12 (crossing expansion needing no edit is silent) | `M4-R1a` |
 | `requalify-r12-crossing-readonly-refused` | §6.2 R12, R1 (`not_owned` in read-only file) | `M4-R1a` |
 | `requalify-keep-vote-two-configurations` | §3.4 (`keep` vote); §11.3 (`contested`); §6.2 R2(0), R4; `edits.md` §5.4 | `M4-R1a` |
+| `move-define-name-qualifier-contested` | §3.4 (`keep` vote); §9.3; §6.2 R3 (`contested`, WP-193 W5) | `M4-R1a` |
 | `two-view` | §2 (two views); §5.1 M1; §6.2 R2–R4; §17.4 pipeline | `M4-R1a` |
 | `dependency-keeps-old-root` | §2; §5.1 M1; §6.2 R2–R4; §17.4 pipeline | `M4-R1a` |
 | `new-root-already-used` | §2 (resident); §4 S5; §5.1 M4; §6.2 R5, R11; §17.4 pipeline | `M4-M1b`, `M4-R1b` |
@@ -205,6 +208,26 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `planted-to-string-template` | §1.3 O5; §6.2 R6a (iii) (`adl_captured`) | `M4-R2` |
 | `planted-hash-value-template` | §1.3 O5; §6.2 R6a (iii) (`adl_captured`) | `M4-R2` |
 | `planted-cpo` | §1.3 O5; §6.2 R6a (ii), R4 | `M4-R2` |
+| `survey-closure` | §11.1 section 1 (closure: read-only mover users & owned files entered only via read-only) | `M4-S0` (active) |
+| `survey-stay-set` | §11.1 section 2 (stay set counts & lists: S1, S2, S3, S7; S4/S5 pending) | `M4-S0` (active) |
+| `survey-declared-never-defined` | §11.1 section 3 (S2 across two observers; unimplemented classes) | `M4-S0` (active) |
+| `survey-collisions` | §11.1 section 4 (collisions: `pending M4-R1b`) | `M4-S0` (active) |
+| `survey-macro-audit` | §11.1 section 5 (owned, crossing, and read-only macros) | `M4-S0` (active) |
+| `survey-generated` | §11.1 section 6 (`--rebuilt`: fragment, requalify, opens_root) | `M4-S0` (active) |
+| `survey-uncovered` | §11.1 section 7 (two-observer intersection & per-directory totals) | `M4-S0` (active) |
+| `survey-strings-rtti-symbols` | §11.1 section 8 (string literals, `typeid().name()`, `__PRETTY_FUNCTION__`, `dlsym`) | `M4-S0` (active) |
+| `survey-operator-bridges` | §11.1 section 9 (moving enum + staying dependency operator bridge) | `M4-S0` (active) |
+| `survey-adl-watch-list` | §11.1 section 10 (ADL watch list: `pending WP-196`) | `M4-S0` (active) |
+| `survey-census` | §11.1 section 11 (WP-166 census summary) | `M4-S0` (active) |
+| `survey-estimate` | §11.1 section 12 (per-directory and total movers/stayers/edits/refusals) | `M4-S0` (active) |
+| `survey-policy-entry-names-nothing` | §3.1 (`slip: policy: <entry> names no entity`, exit status 3) | `M4-S0` (active) |
+| `survey-policy-unknown-entry` | §3.1 (`slip: policy: <line>: unknown entry`, exit status 3) | `M4-S0` (active) |
+| `survey-closure-readonly-user` | §11.1 section 1 (read-only user of mover reported) | `M4-S0` (active) |
+| `survey-uncovered-affected-identifiers` | §9.4, §11.1 section 7 (raw-token affected moving identifiers) | `M4-S0` (active) |
+| `survey-file-no-observer-reads` | §11.1 section 7 (owned file on disk read by no observer) | `M4-S0` (active) |
+| `survey-typeid-name-listed` | §11.1 section 8 (`typeid(...).name()` listed) | `M4-S0` (active) |
+| `survey-bitmask-enum-bridge-printed` | §11.1 section 9 (bitmask enum `operator|` suggested bridge) | `M4-S0` (active) |
+| `survey-directive-table-one-pass` | §3.3, §7 U1 (multi-directive TU; `m4.s0.directive_table_passes == 1`) | `M4-S0` (active) |
 
 ## Refusal anchors and pin entries
 
