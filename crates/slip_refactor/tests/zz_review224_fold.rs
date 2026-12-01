@@ -472,3 +472,54 @@ fn zz_review224_p6_targs_only_via_by_base() {
     let r = run(&fx, "stay legacy::ft<L>\n");
     assert!(matches!(&r, Err(FoldError::PolicyAmbiguous { matches, .. }) if matches.len() == 2), "{r:?}");
 }
+
+/// Q1: an explicit specialisation on a TU's own unnamed-namespace class, in two
+/// TUs. clang gives each internal linkage (two entities); does the fold see one
+/// unit or two, and does the full-name pin refuse?
+#[test]
+fn zz_review224_p7_internal_spec_two_tus() {
+    let h = "#pragma once\nnamespace legacy { template <class T> int f(T) { return 0; } }\n";
+    let body = |n: i32| {
+        format!(
+            "#include \"h.h\"\nnamespace {{ struct X {{}}; }}\n\
+             template <> int legacy::f<X>(X) {{ return {n}; }}\n\
+             int use{n}() {{ return legacy::f(X{{}}); }}\n"
+        )
+    };
+    let fx = Fixture::build(
+        "zz224_p7",
+        &[("h.h", h), ("a.cpp", &body(1)), ("b.cpp", &body(2))],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let names = all_names(&fx);
+    let specs: Vec<_> = names.iter().filter(|(_, _, n, _, _)| n.starts_with("legacy::f<")).collect();
+    eprintln!("specs: {specs:?}");
+    let r = run(&fx, "stay legacy::f<(anonymous namespace)::X>((anonymous namespace)::X)\n");
+    eprintln!("{r:?}");
+    assert_eq!(specs.len(), 2, "two internal-linkage specialisations folded into {} unit(s)", specs.len());
+}
+
+/// P7 with the specialisations written inside `namespace legacy` blocks.
+#[test]
+fn zz_review224_p7b_internal_spec_two_tus_in_blocks() {
+    let h = "#pragma once\nnamespace legacy { template <class T> int f(T) { return 0; } }\n";
+    let body = |n: i32| {
+        format!(
+            "#include \"h.h\"\nnamespace {{ struct X {{}}; }}\n\
+             namespace legacy {{ template <> int f<X>(X) {{ return {n}; }} }}\n\
+             int use{n}() {{ return legacy::f(X{{}}); }}\n"
+        )
+    };
+    let fx = Fixture::build(
+        "zz224_p7b",
+        &[("h.h", h), ("a.cpp", &body(1)), ("b.cpp", &body(2))],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let names = all_names(&fx);
+    let specs: Vec<_> = names.iter().filter(|(_, _, n, _, _)| n.starts_with("legacy::f<")).collect();
+    let out = fx.fold_default();
+    let files: Vec<String> = out.basis.files.iter().map(|p| String::from_utf8_lossy(&p.file).rsplit('/').next().unwrap().to_owned()).collect();
+    eprintln!("specs={} files={files:?}", specs.len());
+    for (f, part) in &out.file_parts { eprintln!("{} {:?}", String::from_utf8_lossy(f).rsplit('/').next().unwrap(), part.blocks.iter().map(|b| (&b.disposition, &b.refusals)).collect::<Vec<_>>()); }
+    assert_eq!(specs.len(), 2, "two internal-linkage specialisations folded into {} unit(s)", specs.len());
+}
