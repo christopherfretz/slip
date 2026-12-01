@@ -6007,6 +6007,12 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             ("X3 after a dependent CTAD cast and a new in the same body", format!("{pk}template <class T> auto f(T t) {{ auto c = H2(t); (void)c; delete new int(1); return pick(new H2(t)); }}\nauto use = f(1);\n")),
             ("X4 in a second function template", format!("{pk}template <class T> auto f0(T) {{ return pick(new H2(1)); }}\ntemplate <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f0(1) + f(1);\n")),
             ("X5 after an instantiated new of a specialization", format!("template <class T> auto mk(T t) {{ return new H2<T>(t); }}\nauto *m = mk(1);\n{pk}template <class T> auto f(T t) {{ return pick(new H2(t)); }}\nauto use = f(1);\n")),
+            // Fix round 4, MF-2 (re-check d R2): `new (const H2)(t)`. Kiln
+            // accepts it with `deduced` `None` and picks the other overload
+            // (clang 19: `int`, Kiln `long` under `-DPROOF`). It flips with
+            // Kiln #1037 (WP-3880(a)), which kiln-helper says gets it right:
+            // then it no longer trips; move it to the controls.
+            ("R2 new (const H2)(t) (flips with Kiln #1037)", "long pick(const void *);\nint pick(const H2<int> *);\ntemplate <class T> auto f(T t) { return pick(new (const H2)(t)); }\nauto use = f(1);\n".to_owned()),
             ("X6 second operand of the same call", "long pick(const void *, const void *);\nint pick(const void *, H2<int> *);\ntemplate <class T> auto f(T t) { return pick(new int(1), new H2(t)); }\nauto use = f(1);\n".to_owned()),
         ];
         // Row 55 where Kiln also rejects the valid code (the same record;
@@ -6017,6 +6023,22 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             ("W12 requires-expression (Kiln rejects)", "void need(H2<int> *);\ntemplate <class T> concept C = requires(T t) { need(new H2(t)); };\nstatic_assert(C<int>);\n".to_owned()),
             ("W13 SFINAE return type (Kiln rejects)", "int need(H2<int> *);\ntemplate <class T> auto pk2(T t) -> decltype(need(new H2(t)), 0) { return 0; }\nauto use = pk2(1);\n".to_owned()),
             ("W21 functional cast to a class (Kiln rejects)", "struct P { H2<int> *p; P(H2<int> *q) : p(q) {} };\nlong operator+(P, int);\ntemplate <class T> auto f(T t) { return P(new H2(t)) + 1; }\nauto use = f(1);\n".to_owned()),
+        ];
+        // Valid code Kiln rejects today with no row 55 record to read (fix
+        // round 4, MF-2; batch item 32, Kiln WP-3917): CTAD in a
+        // parenthesized new type-id, which clang 19 accepts in a pattern
+        // and outside templates (W17; `.build/impl-218-fr3/v/newctad.cpp`
+        // V=17, `w17n.cpp`). It is the shape most likely to carry `Paren`
+        // sugar over the placeholder once Kiln accepts it, so it is the
+        // `Paren` peel's future killer: when Kiln accepts one, this fails;
+        // move the pattern's to row 55's table (`trips51`) and the
+        // non-template one to the controls.
+        let kiln_rejects: &[(&str, &str)] = &[
+            (
+                "W17 new (H2)(t) in a pattern",
+                "long pick(const void *);\nint pick(H2<int> *);\ntemplate <class T> auto f(T t) { return pick(new (H2)(t)); }\nauto use = f(1);\n",
+            ),
+            ("W17 new (H2)(1) outside templates", "auto *p = new (H2)(1);\nH2<int> *q = p;\n"),
         ];
         let clean: &[(&str, &str)] = &[
             ("L1", "auto l = [](auto x) { return x; };\nint i = l(1);\n"),
@@ -6157,6 +6179,25 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             })
             .map(|(n, _)| *n)
             .collect();
+        let now_accepted: Vec<&str> = kiln_rejects
+            .iter()
+            .filter(|(_, b)| {
+                let src = format!("{head}{b}");
+                let snippet = slip_kiln::snippet::Snippet {
+                    files: &[("main.cpp", &src)],
+                    main: "main.cpp",
+                    include: &[""],
+                    std: "c++20",
+                };
+                slip_kiln::snippet::parse(&snippet, |p| p.errors).expect("snippet parses") == 0
+            })
+            .map(|(n, _)| *n)
+            .collect();
+        assert!(
+            now_accepted.is_empty(),
+            "Kiln now accepts {now_accepted:?} (batch item 32 fixed): move the pattern's shape to \
+             row 55's table (`trips51`) and the non-template one to the controls"
+        );
         assert!(
             missed50.is_empty()
                 && missed51.is_empty()
