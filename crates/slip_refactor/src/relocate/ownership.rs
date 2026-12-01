@@ -23,7 +23,7 @@ use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{MigrateRule, OwnershipEntry, OwnershipFact};
-use slip_model::transform::is_file_path;
+use slip_model::transform::{FileClass, is_file_path};
 
 use super::{
     FileCache, FriendTies, NsCache, deduction_guide_template, is_internal_linkage,
@@ -37,10 +37,38 @@ struct EntityMeta {
     pre_key: Digest,
     kind: KeyKind,
     namespace_path: Vec<Vec<u8>>,
+    /// `true` iff this declaration's lexical chain has an enclosing `--from`
+    /// namespace opening in a `FileClass::Owned` file (e.g. a rebuilt fragment
+    /// `#include`d inside an owned namespace block).
+    in_owned_opening: bool,
     /// SF-G2 (FR7): the entity is its own namespace-scope unit.
     is_unit: bool,
     /// SF-I2 (FR9): the fold key of its unit when it is no unit of its own.
     unit: Option<Digest>,
+}
+
+fn in_owned_from_opening(
+    ast: &Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    d: DeclId,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> bool {
+    let mut cur = ast.decls.lexical_ctx(d);
+    for _ in 0..64 {
+        let Some(p) = cur else { break };
+        if ast.decls.get(p).kind() == DeclKind::Namespace && ns_cache.under_from(ast, p) {
+            let loc = ast.decls.get(p).loc();
+            let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+            if let Some((_, class)) = file_cache.loc_file(sm, exp)
+                && class == FileClass::Owned
+            {
+                return true;
+            }
+        }
+        cur = ast.decls.lexical_ctx(p);
+    }
+    false
 }
 
 #[derive(Default)]
@@ -125,8 +153,25 @@ pub(super) fn collect(
         let e = keys.entity(d);
         let is_internal_unit =
             is_internal_linkage(ast, e) && namespace_scope_unit(ast, keys, d) == e;
+        // SF-D1 (WP-193 FR4): an owned namespace-scope unit the digest lists in neither
+        // `made` nor `fixed` (a namespace alias, a using-declaration, a function of C
+        // language linkage, whose keys no rule changes) can still be a mover a pin names:
+        // record it under its name, so the policy resolver finds `stay <pin>`. Only an
+        // owned one: a dependency's is never a pinned mover, and recording it would add
+        // an S1 stay no rule asked for.
+        let is_plain_unit = d == e
+            && !is_spec
+            && !is_guide
+            && !is_internal_unit
+            && keys.owned(e)
+            && namespace_scope_unit(ast, keys, d) == e;
 
-        if meta.len() >= needed_keys.len() && !is_spec && !is_guide && !is_internal_unit {
+        if meta.len() >= needed_keys.len()
+            && !is_spec
+            && !is_guide
+            && !is_internal_unit
+            && !is_plain_unit
+        {
             continue;
         }
         let Some((id, key_kind)) =
@@ -135,20 +180,24 @@ pub(super) fn collect(
             continue;
         };
         if needed_keys.contains(&id) {
-            if let std::collections::hash_map::Entry::Vacant(slot) = meta.entry(id) {
-                let ns = ns_cache
-                    .canonical_path(ast, e)
-                    .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
-                let ns = if ns.is_empty() { rule.from.clone() } else { ns };
-                let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
-                slot.insert(EntityMeta {
-                    pre_key: id,
-                    kind: key_kind,
-                    namespace_path: ns,
-                    is_unit,
-                    unit: unit_of,
-                });
-            }
+            let owned_opening = in_owned_from_opening(ast, sm, d, ns_cache, file_cache);
+            meta.entry(id).and_modify(|em| em.in_owned_opening |= owned_opening).or_insert_with(
+                || {
+                    let ns = ns_cache
+                        .canonical_path(ast, e)
+                        .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
+                    let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+                    let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
+                    EntityMeta {
+                        pre_key: id,
+                        kind: key_kind,
+                        namespace_path: ns,
+                        in_owned_opening: owned_opening,
+                        is_unit,
+                        unit: unit_of,
+                    }
+                },
+            );
         } else if !is_internal_unit && meta.len() < needed_keys.len() {
             under_from_decls.push((d, e, id, key_kind));
         }
@@ -156,7 +205,9 @@ pub(super) fn collect(
         // (classified by `Keys::owned` of the template they guide), and internal-linkage
         // namespace-scope units. Internal-linkage units are filed under `e`'s first declaring
         // file in `OwnershipFact::local` so unrelated TUs with the same local name stay disjoint.
-        if (is_spec || is_guide || (is_internal_unit && !needed_keys.contains(&id)))
+        if (is_spec
+            || is_guide
+            || ((is_internal_unit || is_plain_unit) && !needed_keys.contains(&id)))
             && seen_extra.insert(e)
         {
             let loc =
@@ -259,6 +310,7 @@ pub(super) fn collect(
                     .canonical_path(ast, e)
                     .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
                 let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+                let owned_opening = in_owned_from_opening(ast, sm, d, ns_cache, file_cache);
                 let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
                 meta.insert(
                     list_key,
@@ -266,6 +318,7 @@ pub(super) fn collect(
                         pre_key: pre_id,
                         kind: key_kind,
                         namespace_path: ns,
+                        in_owned_opening: owned_opening,
                         is_unit,
                         unit: unit_of,
                     },
@@ -288,15 +341,31 @@ pub(super) fn collect(
         } else {
             continue;
         };
-        let (pre_key, kind, namespace_path, is_unit, unit_of) = meta.get(&list_key).map_or_else(
-            || (list_key, KeyKind::Class, rule.from.clone(), true, None),
-            |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.is_unit, em.unit),
-        );
+        let (pre_key, kind, namespace_path, in_owned_opening, is_unit, unit_of) =
+            meta.get(&list_key).map_or_else(
+                || (list_key, KeyKind::Class, rule.from.clone(), false, true, None),
+                |em| {
+                    (
+                        em.pre_key,
+                        em.kind,
+                        em.namespace_path.clone(),
+                        em.in_owned_opening,
+                        em.is_unit,
+                        em.unit,
+                    )
+                },
+            );
+        // A rebuilt file that opens `--from` itself (`opens_root`, `09` §10)
+        // cannot be edited by Slip and has no owned `MembersFact` opening;
+        // mark its entities non-owned (`dependency: true`) unless they sit
+        // inside an owned namespace opening (a `fragment` rebuilt file).
+        let rebuilt_outside_owned =
+            file_cache.ownership.class(&file) == FileClass::Rebuilt && !in_owned_opening;
         let name = if m.name.is_empty() { format!("{pre_key}") } else { m.name.clone() };
         by_file.entry(file).or_default().entities.entry(pre_key).or_insert(OwnershipEntry {
             key: pre_key,
             kind,
-            dependency: false,
+            dependency: rebuilt_outside_owned,
             is_unit,
             unit: unit_of,
             name,

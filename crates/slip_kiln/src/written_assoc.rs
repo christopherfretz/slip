@@ -107,7 +107,7 @@ impl AssocSet {
 
     /// True when `self` and `other` hold the exact same sets of associated
     /// namespaces, classes, and enumerations, regardless of discovery order.
-    pub(crate) fn same_elements(&self, other: &AssocSet) -> bool {
+    pub fn same_elements(&self, other: &AssocSet) -> bool {
         fn same_slice(a: &[DeclId], b: &[DeclId]) -> bool {
             let sa: FxHashSet<DeclId> = a.iter().copied().collect();
             let sb: FxHashSet<DeclId> = b.iter().copied().collect();
@@ -289,6 +289,17 @@ pub(crate) fn associated_set_of_types_cached(
         AssocSet::default()
     };
     AssocSetResult::Known(out)
+}
+
+/// Collects the operand types of `exprs` for ADL associated-set computation,
+/// handling overload-set arguments (`f`, `&f`) as `[basic.lookup.argdep]/3`
+/// and [`operator_exprs`](crate::written::operator_exprs) do.
+pub fn collect_operand_types(ast: &Ast, exprs: &[ExprId]) -> Result<Vec<QualType>, AssocUnknown> {
+    let mut types = Vec::with_capacity(exprs.len());
+    for &e in exprs {
+        collect_expr_types(ast, e, &mut types)?;
+    }
+    Ok(types)
 }
 
 /// Computes the associated set of operand expressions `exprs`, handling
