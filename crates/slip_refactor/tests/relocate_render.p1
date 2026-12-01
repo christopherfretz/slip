@@ -1,5 +1,5 @@
 # The converged images of `relocate_render.rs` that `slip verify` does not accept, in
-# the target `relocate_render_verify` (docs/wp/WP-220.md, part 2), one per line:
+# `slip_cli`'s target `relocate_render_verify` (docs/wp/WP-220.md, part 2), one per line:
 #   <case tag> <class> | <line> | <line>...
 # The class names, their class (I, P1, H or K) and cause are `p1_class` in
 # relocate_render.rs. The lines are the rejection's signature (`signature`,

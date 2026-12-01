@@ -81,7 +81,7 @@ exit status 2, nothing runs.
   target the gate runs; the step prints `<step>: note: not run in the gate
   (NOT_IN_GATE): <package>/<target>…`, and they stay runnable by hand
   (`cargo test -p <package> --test <target>`). Today:
-  `slip_refactor/relocate_render`, whose every case
+  `slip_refactor/relocate_render`, whose every case `slip_cli`'s
   `relocate_render_verify` runs with `slip verify` added (WP-220).
 - `transform` runs `cargo xtask transform` (§6.3) over every transform
   test and fails if any outcome is `FAIL`, `XPASS`, `ERROR` or `KILLED`.

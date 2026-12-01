@@ -1,15 +1,20 @@
-//! The cases of `relocate_render.rs`, with `slip verify` run on every converged image
-//! (`docs/wp/WP-220.md`, part 2). A plan the fold converges on that verify does not
-//! accept fails its case, unless `relocate_render.p1` pins it with the shape of its
-//! rejection: class `I` (verify cannot decide), `P1` (verify rejects the prediction),
-//! `H` (the harness or tooling) or `K` (a right image rejected through a Kiln defect). The gate runs this target and not `relocate_render`
-//! (`xtask/src/ci.rs`, `NOT_IN_GATE`): every case is here.
+//! The cases of `slip_refactor`'s `relocate_render.rs`, with `slip verify` run on every
+//! converged image (`docs/wp/WP-220.md`, part 2). A plan the fold converges on that
+//! verify does not accept fails its case, unless `relocate_render.p1` pins it with the
+//! signature of its rejection: class `I` (verify cannot decide), `P1` (verify rejects
+//! the prediction), `H` (the harness or tooling) or `K` (a right image rejected through
+//! a Kiln defect). The gate runs this target and not `slip_refactor`'s
+//! `relocate_render` (`xtask/src/ci.rs`, `NOT_IN_GATE`): every case is here.
+//!
+//! The target lives in `slip_cli` (WP-220 fix round 2, design 220r §6) so that the
+//! `slip` it runs is `CARGO_BIN_EXE_slip`: Cargo builds it for this package's
+//! integration tests under its own fingerprints, so a stale executable cannot be run.
 //!
 //! Below the cases, the tests of the hook itself (`common/verify_cli.rs`): the findings
-//! of review-220 (MF2, SF1, SF4) and of its re-check b (MF1, MF2, m9, Q4) as permanent
+//! of review-220 (MF2, SF1, SF4) and of its re-checks (MF1, MF2, m9, Q4) as permanent
 //! tests.
 
-#[path = "relocate_render.rs"]
+#[path = "../../slip_refactor/tests/relocate_render.rs"]
 mod cases;
 
 use std::path::{Path, PathBuf};
@@ -427,31 +432,6 @@ fn c1v_friend_spec_right_image_verifies() {
         "relocate legacy => :: acme\nkept [class] legacy::A\nkept [class] legacy::MB\n",
     );
     assert_eq!(o, Outcome::Verified);
-}
-
-/// review-220 SF1: no executable, or one older than the sources, is an error, not a
-/// skip.
-#[test]
-fn missing_or_stale_executable_fails() {
-    let dir = common::work_root().join("verify-hook").join("bin");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let missing = dir.join("no-such-slip");
-    let e = verify_cli::locate_bin(Some(missing.clone().into_os_string())).unwrap_err();
-    assert!(e.contains("no slip executable"), "{e}");
-    let old = dir.join("slip");
-    std::fs::write(&old, b"").unwrap();
-    std::fs::File::options()
-        .write(true)
-        .open(&old)
-        .unwrap()
-        .set_modified(std::time::SystemTime::UNIX_EPOCH)
-        .unwrap();
-    let e = verify_cli::locate_bin(Some(old.into_os_string())).unwrap_err();
-    assert!(e.contains("is older than"), "{e}");
-    // The executable this target runs is there and fresh.
-    verify_cli::slip_bin();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// review-220 SF4: the `kept` lines come from the policy's `stay` lines too, not from

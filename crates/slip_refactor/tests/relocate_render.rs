@@ -624,9 +624,10 @@ fn policy_stays(policy: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Whether this build runs `slip verify` on the images: `relocate_render_verify.rs`
-/// mounts this file as its module `cases`, and that target alone does (WP-220 part 2;
-/// this target keeps its cost without verify).
+/// Whether this build runs `slip verify` on the images: `slip_cli`'s
+/// `relocate_render_verify.rs` mounts this file as its module `cases`, and that target
+/// alone does (WP-220 part 2; this target keeps its cost without verify, and has no
+/// `slip` executable: WP-220 fix round 2, design 220r §6).
 fn verify_target() -> bool {
     module_path!() != "relocate_render"
 }

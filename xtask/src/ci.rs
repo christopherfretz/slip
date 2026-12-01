@@ -47,10 +47,11 @@ pub const KILN_CRATES: &[&str] = lint::KILN_LINKING;
 /// is covered whole by another target the gate runs, and stays runnable by
 /// hand (`cargo test -p <package> --test <target>`).
 ///
-/// - `slip_refactor/relocate_render`: `relocate_render_verify` mounts its
-///   file as a module and runs every case of it, with `slip verify` on each
-///   converged image (WP-220 ruling 7); running both cost the `kiln` step
-///   about 250 s.
+/// - `slip_refactor/relocate_render`: `slip_cli`'s `relocate_render_verify`
+///   mounts its file as a module and runs every case of it, with `slip
+///   verify` on each converged image (WP-220 ruling 7); running both cost the
+///   `kiln` step about 250 s. The verifying target is `slip_cli`'s so that
+///   the `slip` it runs is `CARGO_BIN_EXE_slip` (WP-220 fix round 2).
 pub const NOT_IN_GATE: &[(&str, &str)] = &[("slip_refactor", "relocate_render")];
 
 /// Removes the targets of [`NOT_IN_GATE`] from `specs` and `expected`,

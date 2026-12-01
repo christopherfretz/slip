@@ -862,8 +862,8 @@ fn wp206_mfa_step_env_and_sfb_required_features_note() {
 fn _assert_types_imported(_: &Path, _: OsString) {}
 
 /// WP-220 ruling 7: the gate does not run `slip_refactor/relocate_render`, whose cases
-/// `relocate_render_verify` runs whole; it still checks the target was built, and keeps
-/// every other target (of that package too).
+/// `slip_cli`'s `relocate_render_verify` runs whole; it still checks the target was
+/// built, and keeps every other target (of that package too).
 #[test]
 fn wp220_not_in_gate_drops_relocate_render_only() {
     use std::collections::BTreeSet;
@@ -885,7 +885,7 @@ fn wp220_not_in_gate_drops_relocate_render_only() {
         env_remove: Vec::new(),
     };
     let mut meta = test_runner::WorkspaceMeta::default();
-    for pkg in ["slip_refactor", "other"] {
+    for pkg in ["slip_refactor", "slip_cli", "other"] {
         let id = format!("path+file:///{pkg}#0.0.0");
         meta.packages.insert(
             id.clone(),
@@ -894,7 +894,8 @@ fn wp220_not_in_gate_drops_relocate_render_only() {
     }
     let all = [
         key("slip_refactor", "relocate_render"),
-        key("slip_refactor", "relocate_render_verify"),
+        key("slip_refactor", "relocate_fold"),
+        key("slip_cli", "relocate_render_verify"),
         key("other", "relocate_render"),
     ];
     let mut specs: Vec<_> = all.iter().cloned().map(spec).collect();
@@ -905,4 +906,62 @@ fn wp220_not_in_gate_drops_relocate_render_only() {
     assert_eq!(left, all[1..]);
     assert_eq!(expected, all[1..].iter().cloned().collect());
     assert_eq!(ci::NOT_IN_GATE, [("slip_refactor", "relocate_render")]);
+}
+
+/// WP-220 fix round 2 (design 220r §6, H1): the `slip` an integration test runs is
+/// `CARGO_BIN_EXE_slip`, which Cargo builds under the test's own fingerprints, never
+/// an executable looked up beside the test binary or named by the environment (a stale
+/// one passed a case). No file under `crates/*/tests` names `SLIP_BIN` or builds a path
+/// to `slip` from `current_exe()`; the verifying target is `slip_cli`'s and mounts
+/// `slip_refactor`'s `relocate_render.rs`, and `slip_refactor` has no such target.
+#[test]
+fn wp220_slip_executable_is_cargos() {
+    fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let ws = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut found = Vec::new();
+    for c in std::fs::read_dir(ws.join("crates")).unwrap().flatten() {
+        let tests = c.path().join("tests");
+        if tests.is_dir() {
+            files(&tests, &mut found);
+        }
+    }
+    assert!(found.len() > 50, "too few test sources under crates/*/tests: {}", found.len());
+    let mut bad = Vec::new();
+    for f in &found {
+        let text = std::fs::read_to_string(f).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        for (n, l) in lines.iter().enumerate() {
+            let names_var = l.contains("\"SLIP_BIN\"") || l.contains("$SLIP_BIN");
+            // `current_exe()` and, in its statement (this line or the next three), a
+            // join of `slip`.
+            let from_exe = l.contains("current_exe()")
+                && lines[n..lines.len().min(n + 4)].iter().any(|m| m.contains("join(\"slip\")"));
+            if names_var || from_exe {
+                bad.push(format!("{}:{}: {l}", f.display(), n + 1));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "a test locates `slip` itself:\n{}", bad.join("\n"));
+    let moved = std::fs::read_to_string(ws.join("crates/slip_cli/tests/relocate_render_verify.rs"))
+        .unwrap();
+    assert!(
+        moved.contains("#[path = \"../../slip_refactor/tests/relocate_render.rs\"]\nmod cases;"),
+        "slip_cli's relocate_render_verify does not mount relocate_render.rs"
+    );
+    assert!(!ws.join("crates/slip_refactor/tests/relocate_render_verify.rs").exists());
+    let hook = std::fs::read_to_string(ws.join("crates/slip_refactor/tests/common/verify_cli.rs"))
+        .unwrap();
+    assert!(
+        hook.contains("option_env!(\"CARGO_BIN_EXE_slip\")"),
+        "verify_cli.rs: no CARGO_BIN_EXE_slip"
+    );
 }

@@ -11,23 +11,22 @@
 //! --post <post>`, then the report (`spec/verify.md` §7.1), read whole into
 //! a [`Rejection`]'s signature (WP-220 fix round 2, design-220r §4).
 //!
-//! The executable is `$SLIP_BIN` when that is set. Otherwise it is `slip` in
-//! the directory above the test binary's `deps/`, which is where the gate's
-//! `kiln` step builds it, since it builds `slip_cli`'s tests in the same
-//! invocation. There is no skip (WP-220 SF1): no executable, or one older
-//! than a source file of the workspace's crates, fails the case with the
-//! command that builds it ([`slip_bin`]).
+//! The executable is `CARGO_BIN_EXE_slip` (WP-220 fix round 2, design 220r
+//! §6): the target that runs these images, `slip_cli`'s
+//! `relocate_render_verify`, is built by Cargo with `slip` under the same
+//! fingerprints, so the executable it runs is never older than its sources.
+//! A target of another package has no such executable ([`slip_bin`] fails
+//! the case; `slip_refactor`'s `relocate_render` never verifies).
 //!
-//! The 193/194/195 branches' `migrate_driver.rs` can adopt this as it is:
-//! write the pre and post trees, then call [`assert_verifies`] with the
+//! The 193/194/195 branches' `migrate_driver.rs` can adopt this from a
+//! `slip_cli` test target: write the pre and post trees, then call [`assert_verifies`] with the
 //! rule's `relocate` line, the stayers' keys and the policy's `stay` lines.
 
 use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::OnceLock;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use slip_model::Digest;
 use slip_model::json::{self, Value};
@@ -271,102 +270,16 @@ impl Pin {
     }
 }
 
-fn newest(dir: &Path, best: &mut Option<(SystemTime, PathBuf)>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for e in entries.flatten() {
-        let Ok(t) = e.file_type() else { continue };
-        if t.is_dir() {
-            newest(&e.path(), best);
-        } else if let Ok(m) = e.metadata().and_then(|m| m.modified())
-            && best.as_ref().is_none_or(|(b, _)| m > *b)
-        {
-            *best = Some((m, e.path()));
-        }
-    }
-}
-
-/// The newest source the `slip` executable is built from: a file under
-/// `crates/*/src`, a `crates/*/Cargo.toml` or `build.rs`, `resource/`
-/// (embedded), `Cargo.lock`, and the same of each Kiln crate `Cargo.lock`
-/// names (`kiln/crates/<name>`: every one is in the executable's graph,
-/// through `slip_kiln`).
-fn newest_source() -> Option<(SystemTime, PathBuf)> {
-    let ws = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut best = None;
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(ws.join("crates"))
-        .map(|rd| rd.flatten().map(|c| c.path()).collect())
-        .unwrap_or_default();
-    let lock = std::fs::read_to_string(ws.join("Cargo.lock")).unwrap_or_default();
-    for l in lock.lines() {
-        if let Some(name) = l.strip_prefix("name = \"kiln_").and_then(|r| r.strip_suffix('"')) {
-            dirs.push(ws.join("kiln/crates").join(format!("kiln_{name}")));
-        }
-    }
-    {
-        for c in &dirs {
-            newest(&c.join("src"), &mut best);
-            for f in ["Cargo.toml", "build.rs"] {
-                if let Ok(m) = std::fs::metadata(c.join(f)).and_then(|m| m.modified())
-                    && best.as_ref().is_none_or(|(b, _)| m > *b)
-                {
-                    best = Some((m, c.join(f)));
-                }
-            }
-        }
-    }
-    newest(&ws.join("resource"), &mut best);
-    if let Ok(m) = std::fs::metadata(ws.join("Cargo.lock")).and_then(|m| m.modified())
-        && best.as_ref().is_none_or(|(b, _)| m > *b)
-    {
-        best = Some((m, ws.join("Cargo.lock")));
-    }
-    best
-}
-
-/// Whether `bin` is at least as new as every source it is built from
-/// ([`newest_source`]): `Err` names the newer source.
-pub fn check_fresh(bin: &Path) -> Result<(), String> {
-    let built = std::fs::metadata(bin)
-        .and_then(|m| m.modified())
-        .map_err(|e| format!("{}: {e}", bin.display()))?;
-    match newest_source() {
-        Some((t, src)) if t > built => Err(format!(
-            "{} is older than {}: rebuild it (cargo build -p slip_cli --bin slip)",
-            bin.display(),
-            src.display()
-        )),
-        _ => Ok(()),
-    }
-}
-
-/// The `slip` executable: `slip_bin_var` (`$SLIP_BIN`) when given, else
-/// `slip` beside the test binary's `deps/`. `Err` when there is none or it
-/// is stale ([`check_fresh`]).
-pub fn locate_bin(slip_bin_var: Option<std::ffi::OsString>) -> Result<PathBuf, String> {
-    let p = if let Some(p) = slip_bin_var {
-        PathBuf::from(p)
-    } else {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        exe.parent().and_then(Path::parent).ok_or("no target directory")?.join("slip")
-    };
-    if !p.is_file() {
-        return Err(format!(
-            "no slip executable at {} (set SLIP_BIN, or cargo build -p slip_cli --bin slip)",
-            p.display()
-        ));
-    }
-    check_fresh(&p)?;
-    Ok(p)
-}
-
-/// [`locate_bin`] of `$SLIP_BIN`, once per process; a failure fails the
-/// case (WP-220 SF1: a missing or stale executable must not pass a case,
-/// and there is no skip).
+/// The `slip` executable Cargo built for this package's integration tests
+/// (`CARGO_BIN_EXE_slip`, design 220r §6). PANICS in a package with no
+/// `slip` binary: there is no skip (WP-220 SF1), and no executable is
+/// looked for anywhere else.
 pub fn slip_bin() -> PathBuf {
-    static BIN: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-    match BIN.get_or_init(|| locate_bin(std::env::var_os("SLIP_BIN"))) {
-        Ok(p) => p.clone(),
-        Err(e) => panic!("WP-220: {e}"),
+    match option_env!("CARGO_BIN_EXE_slip") {
+        Some(p) => PathBuf::from(p),
+        None => panic!(
+            "WP-220: this target has no `slip` executable (run `slip_cli`'s relocate_render_verify)"
+        ),
     }
 }
 
