@@ -743,6 +743,11 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // (stale by a keyed unit). Pinned `I_requires` before the signature named stale
         // entities. The planner and verify disagree, as for the union's object: a case to
         // open.
+        // WP-228's cases (main's, joining this target in the closing commit's merge of
+        // c303a76b0; main has no verify target): a macro-written using-directive that
+        // stays with the class its macro writes (`#define M(n) using namespace inner;
+        // struct n {…}`, `stay legacy::A`, and the WP-221 cases it un-ignored) is
+        // `legacy::(unnamed)` too, in no `kept` list: 56 pins, a case to open (E1).
         "using_directive_unkept" => {
             (P1, "P1: stale: a using-directive that stays is in no kept list")
         }
@@ -753,6 +758,15 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // kept (the fix); the planner and verify disagree on the `using enum` itself, as
         // on a using-directive: the same open class, a case to open.
         "using_enum_unkept" => (P1, "P1: stale: a `using enum` that stays is in no kept list"),
+        // WP-228 N-2 (main's `render_wp228_global_using_overload_split`, joining this
+        // target in the closing commit's merge): `using ::legacy::inner::f;` whose
+        // overloads split across the rule (`stay f(int)` or `stay f(long)`): the image
+        // keeps one using-declaration, spelled for one side, and loses the other side's
+        // using-shadow (`removed legacy::<shadow legacy::inner::f(int)>`). Noted for
+        // WP-227's U2 in `docs/wp/WP-228.md`; verify sees it, the planner does not.
+        "using_overload_split" => {
+            (P1, "P1: a using-declaration whose overloads split loses a shadow (WP-227 U2)")
+        }
         // (`using_declaration_unkept`, fix round 3's class of a using-declaration that the
         // WP-221 F1 tie keeps and whose using-shadow was in no `kept` list, is retired by
         // fix round 4's Part B: the extract keeps each shadow with its using-declaration,
@@ -790,6 +804,16 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // removed): not a gap of naming, uncheckable until Kiln's designated-members
         // query (KQ, Kiln WP-3872) says what the target designates.
         "stay_target_no_unit" => (H, "H: a policy stay target no pre-image unit stands for"),
+        // WP-228's `stay legacy::inner::*` (a policy wildcard): the harness's binder
+        // (ledger row 77) binds names, not wildcards, so it is `unbound no_unit`.
+        "stay_target_wildcard" => (H, "H: the harness binds no policy wildcard target"),
+        // WP-228's `wp228_n1_only_using_stay_X`: `stay legacy::other::X` claims every unit
+        // of the `Key` name `X` (ledger row 77, coarse on purpose), so the using-declaration
+        // `legacy::inner::X` and its shadow, which the plan moves, are `stayer` lines too:
+        // `kept unheld`. A harness over-rejection, cured by KQ2.
+        "stay_target_claims_moved" => {
+            (H, "H: the harness's claims take a moved unit of the same Key name (row 77)")
+        }
         // WP-220 fix round 4 (design 220r2 §1): the plan keeps a key of C language
         // linkage. `slip declare` covers it with itself and verify finds it `unfit` (`kept
         // unfit <key16> <name>`): a C-linkage entity is a member of every namespace one of
