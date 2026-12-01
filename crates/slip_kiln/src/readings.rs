@@ -223,9 +223,12 @@ impl<'u> Readings<'u> {
         &self.unattributed
     }
 
-    /// The files the record names only in a query row (`__has_include`,
-    /// `__has_embed`: [`PpRecord::queries`] with `file` set) and in no
-    /// instance: probed for existence, no byte lexed. Ascending. Empty when
+    /// The files the record names only in a query row ([`PpRecord::queries`]
+    /// with `file` set) and in no instance: probed for existence, no byte
+    /// lexed. Kiln sets `file` for `__has_include` and not for `__has_embed`,
+    /// so a file only `__has_embed` probes is not here (WP-193 re-check l
+    /// finding 3; a Kiln request): its caller reads it as unrecorded, which
+    /// over-refuses. Ascending. Empty when
     /// there is no record. The caller decides what a probe accounts for
     /// (with an unattributed row, a probed file may still have been embedded).
     pub fn probed(&self) -> Vec<FileId> {

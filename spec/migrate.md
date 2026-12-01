@@ -875,7 +875,11 @@ OpeningRole  := open:      uv                    the offset blocks are keyed by
   5`, `bounds = 6`, `no_path = 7`, `offset_shared = 8` (another declaration at
   the offset, not a component of it, wrote the block row).
 - `probed_only`: the record names the file in a query row only, and the unit
-  has no unattributed (`Embedded`) row. No reading lexes it.
+  has no unattributed (`Embedded`) row. No reading lexes it. Kiln names the
+  file in a `__has_include` query row and in no `__has_embed` one, so a file
+  only `__has_embed` probes is not `probed_only`: its reading is opaque and
+  its blocks refuse `include_split` (an over-refusal; WP-193 re-check l
+  finding 3, a Kiln request for `Query.file` on `__has_embed`).
 - **Opaque** (fail closed): an `Imported` or `Embedded` reading; any reading
   of a unit whose record has a gap (`RESTORED`, `IMPORTED`, a truncated or
   structure-only record) or a skipped group it cannot place; an instance whose

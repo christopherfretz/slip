@@ -16,9 +16,11 @@
 //!   file gets an opaque reading too (ledger row 47, until Kiln gives the row
 //!   its `FileId`);
 //! - an owned input with no instance at all gets one opaque reading, unless the
-//!   record says it was only probed (a `__has_include` or `__has_embed` query
-//!   row names it) and has no unattributed row: then it is `probed_only`, read
-//!   by no reading (review K finding 4).
+//!   record says it was only probed (a `__has_include` query row names it) and
+//!   has no unattributed row: then it is `probed_only`, read by no reading
+//!   (review K finding 4). Kiln names no file in a `__has_embed` query row, so a
+//!   file only `__has_embed` probes reads opaque and over-refuses until Kiln
+//!   fills `Query.file` there too (re-check l finding 3; a Kiln request).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 

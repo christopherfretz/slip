@@ -5816,3 +5816,24 @@ fn carried_to_wp_195_l3_an_explicit_instantiation_s_qualifier_is_not_requalified
         common::verify_cli::Outcome::Verified => panic!("l3: verify accepts the wrong image"),
     }
 }
+
+/// Re-check l finding 3 (P3, `l5-has-embed-only`): an owned header another
+/// unit only probes with `__has_embed` over-refuses `include_split` at
+/// `b.h:1:1` and converges with nothing edited. Kiln fills `Query.file` for
+/// `__has_include` only, so the probing unit has an owned input with no
+/// instance and no query row naming it, and its reading is opaque.
+///
+/// Kiln request (sent by the coordinator): fill `Query.file` for `__has_embed`
+/// as for `__has_include` (KN2's territory). Then this probe is `probed_only`
+/// and the run renames `b.h` in one round, as
+/// `k2_a_has_include_probe_of_an_owned_header_does_not_refuse` does.
+#[test]
+fn k2_a_has_embed_probe_of_an_owned_header_refuses_until_kiln_names_its_file() {
+    let b = "namespace legacy { inline int g() { return 2; } }\n";
+    let a = "#include \"b.h\"\nint x = legacy::g();\n";
+    let c = "#if __has_embed(\"b.h\")\nint y;\n#endif\n";
+    let files = [("b.h", b), ("a.cpp", a), ("c.cpp", c)];
+    let lp = pin_loop("l5-has-embed-only", &rule(), "", &files, None);
+    let refused = ["refuse(include_split) b.h:1:1 pin legacy::g()"];
+    assert_refused_then_kept("l5-has-embed-only", &lp, &refused, &files, None);
+}

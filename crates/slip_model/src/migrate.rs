@@ -2286,8 +2286,9 @@ impl ReadInstance {
 pub struct ReadingFact {
     /// The namespace paths [`OpeningRole::path`] indexes, strictly ascending.
     pub paths: Vec<Vec<Vec<u8>>>,
-    /// The file was only probed (`__has_include`, `__has_embed`): no reading
-    /// lexed a byte of it. Then `instances` is empty; otherwise it is not.
+    /// The file was only probed (`__has_include`; not yet `__has_embed`, whose
+    /// query row Kiln writes with no file): no reading lexed a byte of it. Then
+    /// `instances` is empty; otherwise it is not.
     pub probed_only: bool,
     /// In entry order.
     pub instances: Vec<ReadInstance>,
