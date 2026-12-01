@@ -13,15 +13,15 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use slip_digest::FixedAs;
 use slip_digest::query::Keys;
+use slip_digest::{FixedAs, Input, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::Digest;
-use slip_model::keys::KeyKind;
+use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::migrate::{MigrateRule, OwnershipEntry, OwnershipFact};
 use slip_model::transform::is_file_path;
 
@@ -29,8 +29,6 @@ use super::{
     FileCache, FriendTies, NsCache, deduction_guide_template, is_internal_linkage,
     is_synthetic_or_invalid, namespace_scope_unit, unit_key,
 };
-
-type LocKey = (Vec<u8>, u64, u64);
 
 struct EntityMeta {
     /// True pre-image `KeyId` (computed with no migration rules, matching `members.rs`/`defined.rs`).
@@ -51,10 +49,13 @@ struct PerFileOwnership {
 
 #[allow(
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     reason = "merges made/fixed lists, lazy metadata lookup, and template specialisations"
 )]
 pub(super) fn collect(
     unit: &Unit<'_>,
+    input: &Input<'_>,
+    ro_files: &ReadOnlyFiles,
     digest_out: &slip_digest::Output,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
@@ -64,29 +65,45 @@ pub(super) fn collect(
     let ast = unit.ast();
     let sm = unit.sm();
 
-    // Collect the exact set of pre-image keys that need (KeyKind, namespace_path) metadata.
-    let mut needed_keys: HashSet<Digest> = HashSet::new();
+    // Collect the exact set of ruled keys from `made` (`m.key`, for entries with `post`) and
+    // `fixed` (`FixedAs::M`, `f.key`) that need `(pre_key, KeyKind, namespace_path, unit)`
+    // metadata. `made_by_post` indexes unique `m.post -> m.key` pairs for the O(1) fast path
+    // when an entity's discriminator references no type mapped by `rule`.
+    let mut made_needed: HashSet<Digest> = HashSet::new();
+    let mut made_by_post: HashMap<Digest, Option<Digest>> = HashMap::new();
     for m in &digest_out.made {
-        if let Some(pre_key) = m.post {
-            needed_keys.insert(pre_key);
+        if let Some(post) = m.post {
+            made_needed.insert(m.key);
+            made_by_post
+                .entry(post)
+                .and_modify(|slot| {
+                    if *slot != Some(m.key) {
+                        *slot = None;
+                    }
+                })
+                .or_insert(Some(m.key));
         }
     }
+    let mut fixed_needed: HashSet<Digest> = HashSet::new();
     for f in &digest_out.fixed {
         if f.as_ == FixedAs::M {
-            needed_keys.insert(f.key);
+            fixed_needed.insert(f.key);
         }
     }
 
     // Single fast pass over AST declarations filtered in O(1) by `ns_cache.under_from`:
     // - Skip `Namespace` and non-entity decl kinds (MF2': avoids O(openings^2) re-keying).
     // - Memoise `(Digest, KeyKind)` per entity `DeclId` (MF2').
-    // - Resolve metadata ONLY for keys in `needed_keys`, and remember unmatched entities
-    //   under `--from` so any `made.post` / `fixed.key` whose discriminator referenced a
-    //   mapped `--from` type (e.g. `void hash_value(const Mine &)`) still resolves to its
-    //   true unmapped pre-image `KeyId`.
+    // - Resolve metadata in O(1) for `made`/`fixed` entries whose unmapped key matches
+    //   `m.post`/`f.key`, and remember unmatched program-wide entities under `--from` so any
+    //   entry whose discriminator referenced a mapped `--from` type (e.g.
+    //   `void hash_value(const Mine &)` or instantiated hidden friend templates
+    //   `template <class U> friend int f(const Q &, U)` sharing one source location and
+    //   display name, WP-222) resolves exactly via its ruled `KeyId` (`m.key` / `f.key`).
     // - Collect explicit/partial specialisations (SF1), written deduction guides (S1),
     //   and internal-linkage namespace-scope entities (W3 & MF-B).
-    let mut meta: HashMap<Digest, EntityMeta> = HashMap::with_capacity(needed_keys.len());
+    let mut made_meta: HashMap<Digest, EntityMeta> = HashMap::with_capacity(made_needed.len());
+    let mut fixed_meta: HashMap<Digest, EntityMeta> = HashMap::with_capacity(fixed_needed.len());
     let mut keyed: HashMap<DeclId, Option<(Digest, KeyKind)>> = HashMap::new();
     let mut under_from_decls: Vec<(DeclId, DeclId, Digest, KeyKind)> = Vec::new();
     let mut extra_public: Vec<(Vec<u8>, OwnershipEntry)> = Vec::new();
@@ -125,8 +142,10 @@ pub(super) fn collect(
         let e = keys.entity(d);
         let is_internal_unit =
             is_internal_linkage(ast, e) && namespace_scope_unit(ast, keys, d) == e;
+        let all_resolved =
+            made_meta.len() >= made_needed.len() && fixed_meta.len() >= fixed_needed.len();
 
-        if meta.len() >= needed_keys.len() && !is_spec && !is_guide && !is_internal_unit {
+        if all_resolved && !is_spec && !is_guide && !is_internal_unit {
             continue;
         }
         let Some((id, key_kind)) =
@@ -134,29 +153,68 @@ pub(super) fn collect(
         else {
             continue;
         };
-        if needed_keys.contains(&id) {
-            if let std::collections::hash_map::Entry::Vacant(slot) = meta.entry(id) {
+        if !all_resolved
+            && !is_internal_linkage(ast, e)
+            && !ast.decls.get(e).has(DeclFlags::DEPENDENT_CTX)
+            && keys.is_program_wide(e, key_kind)
+        {
+            let mut matched = false;
+            if made_meta.len() < made_needed.len()
+                && let Some(&Some(m_key)) = made_by_post.get(&id)
+                && !made_meta.contains_key(&m_key)
+                && keys.owned(e)
+            {
                 let ns = ns_cache
                     .canonical_path(ast, e)
                     .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
                 let ns = if ns.is_empty() { rule.from.clone() } else { ns };
                 let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
-                slot.insert(EntityMeta {
-                    pre_key: id,
-                    kind: key_kind,
-                    namespace_path: ns,
-                    is_unit,
-                    unit: unit_of,
-                });
+                made_meta.insert(
+                    m_key,
+                    EntityMeta {
+                        pre_key: id,
+                        kind: key_kind,
+                        namespace_path: ns,
+                        is_unit,
+                        unit: unit_of,
+                    },
+                );
+                matched = true;
+            } else if fixed_meta.len() < fixed_needed.len()
+                && fixed_needed.contains(&id)
+                && !fixed_meta.contains_key(&id)
+                && !keys.owned(e)
+            {
+                let ns = ns_cache
+                    .canonical_path(ast, e)
+                    .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
+                let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+                let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
+                fixed_meta.insert(
+                    id,
+                    EntityMeta {
+                        pre_key: id,
+                        kind: key_kind,
+                        namespace_path: ns,
+                        is_unit,
+                        unit: unit_of,
+                    },
+                );
+                matched = true;
             }
-        } else if !is_internal_unit && meta.len() < needed_keys.len() {
-            under_from_decls.push((d, e, id, key_kind));
+            if !matched {
+                under_from_decls.push((d, e, id, key_kind));
+            }
         }
         // SF1 / S1 / W3 / MF-B: record written specialisations, written deduction guides
         // (classified by `Keys::owned` of the template they guide), and internal-linkage
         // namespace-scope units. Internal-linkage units are filed under `e`'s first declaring
         // file in `OwnershipFact::local` so unrelated TUs with the same local name stay disjoint.
-        if (is_spec || is_guide || (is_internal_unit && !needed_keys.contains(&id)))
+        if (is_spec
+            || is_guide
+            || (is_internal_unit
+                && !made_by_post.contains_key(&id)
+                && !fixed_needed.contains(&id)))
             && seen_extra.insert(e)
         {
             let loc =
@@ -192,84 +250,48 @@ pub(super) fn collect(
 
     // Slow path (only runs when some `made.post` or `fixed.key` differed from its unmapped
     // pre-image `KeyId` because its discriminator referenced a type mapped by `rule`, such as
-    // `void hash_value(const Mine &)`): resolve those keys to their true pre-image `KeyId` via
-    // `(file, line, col)` and display name.
-    if meta.len() < needed_keys.len() && !under_from_decls.is_empty() {
-        let mut unmatched_by_loc: HashMap<LocKey, Vec<(Digest, &str)>> = HashMap::new();
-        let mut unmatched_by_name: HashMap<&str, Vec<Digest>> = HashMap::new();
-        for m in &digest_out.made {
-            if let Some(k) = m.post
-                && !meta.contains_key(&k)
-            {
-                if is_file_path(&m.file) {
-                    unmatched_by_loc
-                        .entry((m.file.clone(), m.line, m.column))
-                        .or_default()
-                        .push((k, m.name.as_str()));
-                }
-                if !m.name.is_empty() {
-                    unmatched_by_name.entry(m.name.as_str()).or_default().push(k);
-                }
-            }
-        }
-        for f in &digest_out.fixed {
-            if f.as_ == FixedAs::M && !meta.contains_key(&f.key) {
-                if is_file_path(&f.file) {
-                    unmatched_by_loc
-                        .entry((f.file.clone(), f.line, f.column))
-                        .or_default()
-                        .push((f.key, f.name.as_str()));
-                }
-                if !f.name.is_empty() {
-                    unmatched_by_name.entry(f.name.as_str()).or_default().push(f.key);
-                }
-            }
-        }
+    // `void hash_value(const Mine &)` or hidden friend templates of an instantiated class
+    // template, WP-222): resolve each remaining entry by matching its exact ruled `KeyId`
+    // (`m.key` / `f.key`) via `Keys::with_rules` rather than source location or display name.
+    if (made_meta.len() < made_needed.len() || fixed_meta.len() < fixed_needed.len())
+        && !under_from_decls.is_empty()
+    {
+        let rules = RuleTable::new(vec![rule.to_key_rule()]).expect("migrate rule is validated");
+        let mut ruled_keys =
+            Keys::with_rules(input, &rules, ReadOnly::files(ro_files), &[], &[]);
+        let mut seen_slow: HashSet<DeclId> = HashSet::new();
         for (d, e, pre_id, key_kind) in under_from_decls {
-            if meta.len() >= needed_keys.len() {
+            if made_meta.len() >= made_needed.len() && fixed_meta.len() >= fixed_needed.len() {
                 break;
             }
-            let loc = ast.decls.get(d).loc();
-            let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
-            let mut matched_list_key: Option<Digest> = None;
-            let mut cached_name: Option<String> = None;
-            if let Some((file, _)) = file_cache.loc_file(sm, exp)
-                && let Some(lc) = sm.line_col(exp)
-                && let Some(cands) =
-                    unmatched_by_loc.get(&(file, u64::from(lc.line), u64::from(lc.col)))
-            {
-                if cands.len() == 1 {
-                    matched_list_key = Some(cands[0].0);
-                } else {
-                    let dn = cached_name.get_or_insert_with(|| slip_digest::display_name(ast, e));
-                    matched_list_key =
-                        cands.iter().find(|(_, n)| *n == dn.as_str()).map(|&(k, _)| k);
-                }
+            if !seen_slow.insert(e) {
+                continue;
             }
-            if matched_list_key.is_none() && !unmatched_by_name.is_empty() {
-                let dn = cached_name.get_or_insert_with(|| slip_digest::display_name(ast, e));
-                if let Some(ks) = unmatched_by_name.get(dn.as_str()) {
-                    matched_list_key = ks.iter().copied().find(|k| !meta.contains_key(k));
-                }
+            let Ok(ruled_id) = ruled_keys.key_id(e) else { continue };
+            let want_made =
+                made_needed.contains(&ruled_id) && !made_meta.contains_key(&ruled_id);
+            let want_fixed = !want_made
+                && fixed_needed.contains(&ruled_id)
+                && !fixed_meta.contains_key(&ruled_id);
+            if !want_made && !want_fixed {
+                continue;
             }
-            if let Some(list_key) = matched_list_key
-                && !meta.contains_key(&list_key)
-            {
-                let ns = ns_cache
-                    .canonical_path(ast, e)
-                    .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
-                let ns = if ns.is_empty() { rule.from.clone() } else { ns };
-                let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
-                meta.insert(
-                    list_key,
-                    EntityMeta {
-                        pre_key: pre_id,
-                        kind: key_kind,
-                        namespace_path: ns,
-                        is_unit,
-                        unit: unit_of,
-                    },
-                );
+            let ns = ns_cache
+                .canonical_path(ast, e)
+                .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
+            let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+            let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
+            let em = EntityMeta {
+                pre_key: pre_id,
+                kind: key_kind,
+                namespace_path: ns,
+                is_unit,
+                unit: unit_of,
+            };
+            if want_made {
+                made_meta.insert(ruled_id, em);
+            } else {
+                fixed_meta.insert(ruled_id, em);
             }
         }
     }
@@ -280,7 +302,7 @@ pub(super) fn collect(
     let mut by_file: BTreeMap<Vec<u8>, PerFileOwnership> = BTreeMap::new();
 
     for m in &digest_out.made {
-        let Some(list_key) = m.post else { continue };
+        let Some(post) = m.post else { continue };
         let file = if is_file_path(&m.file) {
             m.file.clone()
         } else if let Some(fb) = &fallback_file {
@@ -288,8 +310,8 @@ pub(super) fn collect(
         } else {
             continue;
         };
-        let (pre_key, kind, namespace_path, is_unit, unit_of) = meta.get(&list_key).map_or_else(
-            || (list_key, KeyKind::Class, rule.from.clone(), true, None),
+        let (pre_key, kind, namespace_path, is_unit, unit_of) = made_meta.get(&m.key).map_or_else(
+            || (post, KeyKind::Class, rule.from.clone(), true, None),
             |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.is_unit, em.unit),
         );
         let name = if m.name.is_empty() { format!("{pre_key}") } else { m.name.clone() };
@@ -316,10 +338,11 @@ pub(super) fn collect(
         } else {
             continue;
         };
-        let (pre_key, kind, namespace_path, is_unit, unit_of) = meta.get(&list_key).map_or_else(
-            || (list_key, KeyKind::Class, rule.from.clone(), true, None),
-            |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.is_unit, em.unit),
-        );
+        let (pre_key, kind, namespace_path, is_unit, unit_of) =
+            fixed_meta.get(&list_key).map_or_else(
+                || (list_key, KeyKind::Class, rule.from.clone(), true, None),
+                |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.is_unit, em.unit),
+            );
         let name = if f.name.is_empty() { format!("{pre_key}") } else { f.name.clone() };
         by_file
             .entry(file)
