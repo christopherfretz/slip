@@ -480,6 +480,7 @@ fn map_shard() -> Shard {
         ownership_pending: None,
         pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 
@@ -599,6 +600,7 @@ fn verify_shard() -> Shard {
         ownership_pending: None,
         pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 
@@ -860,6 +862,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         ownership_pending: None,
         pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 

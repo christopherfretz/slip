@@ -148,6 +148,7 @@ fn sample_shard() -> Shard {
         ownership_pending: None,
         pins: Some(pins),
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 
@@ -749,6 +750,7 @@ fn verify_shard_with(relaxed: Vec<slip_model::relaxed::Accepted>) -> Shard {
             count: 1,
             macros: vec!["A".to_owned()],
         }]),
+        read_only_cuts: None,
     }
 }
 

@@ -16,8 +16,8 @@ use super::common::{
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, cmdline_skipped, consulted,
     digests, edits, existing_use, facts, found, insertions, names, negatives, open, owned_lists,
-    ownership, ownership_pending, pins, read_container, rebuilt_use, relaxed, render_container,
-    seal, spellings, token_use, verdict, watched,
+    ownership, ownership_pending, pins, read_container, read_only_cuts, rebuilt_use, relaxed,
+    render_container, seal, spellings, token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -47,6 +47,7 @@ const OWNED_LISTS: u64 = owned_lists::ID;
 const OWNERSHIP_PENDING: u64 = ownership_pending::ID;
 const PINS: u64 = pins::SHARD_ID;
 const CMDLINE_SKIPPED: u64 = cmdline_skipped::ID;
+const READ_ONLY_CUTS: u64 = read_only_cuts::ID;
 
 use super::MESSAGE_MAX;
 
@@ -86,6 +87,7 @@ enum Loc {
     /// and no `pins` section: at the `edits` payload.
     NoPins,
     CmdlineSkipped(cmdline_skipped::Loc),
+    ReadOnlyCuts(read_only_cuts::Loc),
 }
 
 impl Loc {
@@ -119,6 +121,7 @@ impl Loc {
             Loc::Pins(l) => l.path(),
             Loc::NoPins => "sections.pins".to_owned(),
             Loc::CmdlineSkipped(l) => l.path(),
+            Loc::ReadOnlyCuts(l) => l.path(),
         }
     }
 }
@@ -318,11 +321,17 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
             }
         }
     }
-    // `cmdline_skipped`, id 47 (WP-180 limit (iii)): last.
+    // `cmdline_skipped`, id 47 (WP-180 limit (iii)).
     if let Some(c) = &s.cmdline_skipped
         && let Some((l, what)) = cmdline_skipped::violation(c, phase, status)
     {
         return Some((Loc::CmdlineSkipped(l), what));
+    }
+    // `read_only_cuts`, id 64 (ignorable): last.
+    if let Some(c) = &s.read_only_cuts
+        && let Some((l, what)) = read_only_cuts::violation(c, phase, status)
+    {
+        return Some((Loc::ReadOnlyCuts(l), what));
     }
     None
 }
@@ -401,6 +410,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
             CMDLINE_SKIPPED,
             section(s.cmdline_skipped.as_ref(), |e, x| cmdline_skipped::encode(e, x)),
         ),
+        (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -454,6 +464,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             RELAXED,
             PINS,
             CMDLINE_SKIPPED,
+            READ_ONLY_CUTS,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -488,6 +499,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         relaxed,
         pins_sec,
         cmdline_skipped,
+        read_only_cuts,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -718,6 +730,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (read_only_cuts, read_only_cuts_at) = match read_only_cuts {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = read_only_cuts::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -748,6 +768,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         ownership_pending,
         pins,
         cmdline_skipped,
+        read_only_cuts,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -845,6 +866,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("a cmdline_skipped violation without cmdline_skipped"),
                 |o| o.of(l),
             ),
+            Loc::ReadOnlyCuts(l) => read_only_cuts_at.as_ref().map_or_else(
+                || unreachable!("a read_only_cuts violation without read_only_cuts"),
+                |o| o.of(l),
+            ),
         };
         return Err(malformed(at, what));
     }
@@ -854,7 +879,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 27] = [
+const SECTION_NAMES: [SectionName; 28] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -882,6 +907,7 @@ const SECTION_NAMES: [SectionName; 27] = [
     SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: PINS, name: "pins", required: false },
     SectionName { id: CMDLINE_SKIPPED, name: "cmdline_skipped", required: false },
+    SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
 ];
 
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
@@ -984,7 +1010,10 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.cmdline_skipped {
         sections.push(("cmdline_skipped", cmdline_skipped::render(x)));
     }
-    render_container(Shard::KIND, Shard::VERSION, sections, extras)
+    if let Some(x) = &s.read_only_cuts {
+        sections.push(("read_only_cuts", read_only_cuts::render(x)));
+    }
+    render_container(Shard::KIND, Shard::VERSION, &SECTION_NAMES, sections, extras)
 }
 
 /// The shard and the unknown ignorable sections of a JSON rendering.
@@ -1022,6 +1051,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         relaxed,
         pins_sec,
         cmdline_skipped,
+        read_only_cuts,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -1105,6 +1135,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let cmdline_skipped = cmdline_skipped
         .map(|v| cmdline_skipped::read(v, &sections.key("cmdline_skipped")))
         .transpose()?;
+    let read_only_cuts = read_only_cuts
+        .map(|v| read_only_cuts::read(v, &sections.key("read_only_cuts")))
+        .transpose()?;
 
     let shard = Shard {
         observer,
@@ -1135,6 +1168,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         ownership_pending,
         pins,
         cmdline_skipped,
+        read_only_cuts,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
