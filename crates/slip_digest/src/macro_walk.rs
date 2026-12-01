@@ -1,68 +1,75 @@
 //! The influence of owned macros through read-only directives
 //! (`spec/verify.md` §2.1 rule (2), WP-180 fix round 3, WA-C1 and WA-C2;
-//! design 180r) and command-line macro reads of skipped read-only groups
-//! (WP-180 limit (iii)).
+//! designs 180r and 180r3) and command-line macro reads of skipped
+//! read-only groups (WP-180 limit (iii)).
 //!
-//! One pass over [`PpStream`] (the translation unit's conditionals, the
-//! macro events of every name a condition reads and, when a condition
-//! expands it, every `__COUNTER__` expansion, in preprocessing order) with
-//! one conditional stack. Inclusions nest inside groups, so one stack
-//! covers the include chain.
+//! **The walk holds no model of the macro stack or of the counter**
+//! (design 180r3, P1c). Against the class *an event only the dependency's
+//! build runs, which changes a judged decision in read-only text*, it
+//! refuses on the presence of an ingredient, never on a reconstruction of
+//! what that build does: it keeps no stack contents, pairing, depth or
+//! order of `push_macro`/`pop_macro`, and no count of `__COUNTER__`.
+//! - (d) G1: a name is **evented** when the translation unit has any
+//!   `push_macro` or `pop_macro` of it (any file, `#pragma` or `_Pragma`,
+//!   matched or not; one pre-pass over [`PpEventKind::Stack`]). Every read
+//!   of an evented name by a condition (tested, expanded or left) is a
+//!   hit, never exempt for the condition's own file.
+//! - (f) G2: a condition's read of Kiln's builtin `__COUNTER__`, `__LINE__`
+//!   or `__INCLUDE_LEVEL__` ([`slip_kiln::inclusions::PpRead::state`]) is a
+//!   hit.
+//! - (g) G3: an inclusion directive (not `#embed`) in a read-only context
+//!   whose operand was macro-expanded or which is malformed:
+//!   [`WalkResult::computed_include`]. The operand is not judged.
+//! - (h) G4: an inclusion of a read-only file, in a read-only context,
+//!   skipped by its guard, whose guard macro is **disturbed** (`ever`:
+//!   evented, or ever defined or undefined by an owned or influenced
+//!   directive; never cleared): [`WalkResult::disturbed_guard`].
+//!
+//! A hit of (d) or (f) is a hit of rule (2) like any other: it refuses a
+//! judged skipped group and makes a taken group in a read-only context
+//! influenced. (g) and (h) are decided without positions.
+//!
+//! One pass over [`PpStream`] (the translation unit's conditionals and the
+//! `#define`s, `#undef`s and stack events of every name a condition reads
+//! or a guard skip names, in preprocessing order) with one conditional
+//! stack. Inclusions nest inside groups, so one stack covers the include
+//! chain.
 //!
 //! - Every directive has a **class** (design 180r §1): **owned** (its file
 //!   is not read-only by path), **influenced** (not owned, and made while
 //!   an open taken group whose conditional lies in a read-only context
-//!   read an owned or influenced definition, or read an undefined name
-//!   that is a hit; every directive inside an inclusion entered under such
-//!   a group is influenced), or **clean**. A clean directive also has
-//!   `cmd`, the command-line provenance of the open groups. Until Kiln
-//!   records the reads of `push_macro`/`pop_macro` (WP-3894), one run by
-//!   `_Pragma` (interim (A)) or whose `#pragma` operand was
-//!   macro-expanded (interim (B)) in a read-only context is influenced.
+//!   read an owned or influenced definition, or read anything that is a
+//!   hit; every directive inside an inclusion entered under such a group
+//!   is influenced), or **clean**. A clean directive also has `cmd`, the
+//!   command-line provenance of the open groups.
 //! - Per name, `cleared` (the ruling's `cleared_by_owned`) is set when an
 //!   owned or influenced `#undef` ends a read-only, command-line or
 //!   predefined definition (or one in the chain of redefinitions it
-//!   ended), or when a `pop_macro` is unfaithful, and cleared only when a
-//!   clean `#define` re-establishes the name or a faithful `pop_macro`
-//!   restores a state where it was clear. A read-only `#undef` does not
-//!   clear it. A test of an undefined name is a hit iff it is set.
-//! - Rule (d′) for a `pop_macro` `p` and the `push_macro` `q` Kiln says it
-//!   undid ([`PpEventKind::Pop::push`]; the walk never pairs them itself):
-//!   (1) an *owned bracket* (`q` and `p` owned, and every directive of the
-//!   name between them owned) restores what `q` saved; (2) a *clean pair*
-//!   (`q` and `p` clean, and no unfaithful `pop_macro` of the name after
-//!   `q`) restores it, joined with the command-line provenance of `q`, `p`
-//!   and every clean stack event of the name between them; (3) anything
-//!   else is unfaithful: the dependency's build may have matched another
-//!   push, so the binding is `tainted` (a read of it is a hit), `cleared`
-//!   is set, and the pop is the name's latest unfaithful pop. A
-//!   `pop_macro` with nothing pushed, not owned, after an unfaithful pop
-//!   of the name is unfaithful too.
-//! - A `__COUNTER__` read by a condition is a hit when an earlier
-//!   `__COUNTER__` expansion was owned or influenced (one produced by an
-//!   owned or influenced definition included), and takes the command-line
-//!   provenance of every earlier one (design 180r §1).
+//!   ended), and cleared only when a clean `#define` re-establishes the
+//!   name. A read-only `#undef` does not clear it. A test of an undefined
+//!   name is a hit iff it is set.
 //! - For WP-180 limit (iii) option (c), the same pass also tracks whether
 //!   a skipped conditional (or an earlier branch of the same conditional)
 //!   read a command-line `-D` definition (`PpDef::cmdline`), a name left
 //!   undefined by a command-line `-U` that ended a definition (N-F1), or a
-//!   derived `#define`/`#undef`/`push_macro`/`pop_macro` made inside an
-//!   open taken group in a read-only context whose `acc_cmdline` is
-//!   non-empty (SF-F1; propagating like `infl`, including through entered
-//!   inclusions; and through rule (d′)'s joins for the stack), recording
-//!   the distinct root command-line macro name indices in
-//!   [`WalkResult::cmdline_macros`].
+//!   derived `#define`/`#undef` made inside an open taken group in a
+//!   read-only context whose `acc_cmdline` is non-empty (SF-F1;
+//!   propagating like `infl`, including through entered inclusions),
+//!   recording the distinct root command-line macro name indices in
+//!   [`WalkResult::cmdline_macros`]. A group that reads an evented name or
+//!   a state builtin is a hit, so it is refused before it is counted.
 //!
 //! The result is, for every skipped conditional (`NotTaken`,
 //! `NotEvaluated`), whether it or an earlier branch of its conditional
 //! read an owned or influenced macro: once over every read, and once
 //! with the definitions of the conditional's own file exempt (WP-180
 //! fix round 2's `reads_earlier_self` exemption), plus [`CMDLINE`] when
-//! it or an earlier branch read a command-line `-D` or `-U` macro.
+//! it or an earlier branch read a command-line `-D` or `-U` macro; and
+//! the first inclusion row of (g) and of (h).
 
 use std::collections::HashMap;
 
-use slip_kiln::inclusions::{PpCtx, PpEventKind, PpStream, StackVia};
+use slip_kiln::inclusions::{PpCtx, PpEventKind, PpStream};
 use slip_kiln::kiln::pp::{CondKind, CondOutcome};
 use slip_kiln::kiln::source::FileId;
 
@@ -78,10 +85,19 @@ pub(crate) const CMDLINE: u8 = 8;
 
 /// The result of [`run`]: per-conditional bit flags plus, for skipped
 /// conditionals with [`CMDLINE`] set, the sorted distinct name indices in
-/// [`PpStream::name_strs`] of the command-line macros read.
+/// [`PpStream::name_strs`] of the command-line macros read; and the
+/// inclusion rows that refuse the translation unit whatever it judges
+/// (design 180r3 G3, G4).
 pub(crate) struct WalkResult {
     pub bits: Vec<u8>,
     pub cmdline_macros: HashMap<u32, Vec<u32>>,
+    /// Rule (2)(g), G3: the first inclusion row ([`PpStream::incs`]) in a
+    /// read-only context whose operand was computed (or is malformed).
+    pub computed_include: Option<u32>,
+    /// Rule (2)(h), G4: the first inclusion row of a read-only file in a
+    /// read-only context skipped by its guard, whose guard macro is
+    /// disturbed or not known.
+    pub disturbed_guard: Option<u32>,
 }
 
 /// What the walk is told of the translation unit's files and instances.
@@ -122,55 +138,20 @@ enum Frame {
     },
 }
 
-/// The class of a directive (design 180r §1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Class {
-    /// Its file is not read-only by path.
-    Owned,
-    /// Not owned, and made under an influenced group (or, for a stack
-    /// event in a read-only context, run by `_Pragma` or with a
-    /// macro-expanded operand: interims (A) and (B)).
-    Influenced,
-    /// Neither: present in the dependency's build as it is here.
-    Clean,
-}
-
-/// What a `push_macro` saved, keyed by its index in Kiln's
-/// `stack_events()`.
-struct Saved {
-    class: Class,
-    /// Its stream position.
-    seq: u32,
-    cleared: bool,
-    tainted: bool,
-    cmdline_undef: Vec<u32>,
-    cmdline_tainted: Vec<u32>,
-    /// Its command-line provenance (`cmd(q)`; clean pushes only).
-    cmd: Vec<u32>,
-}
-
 /// Per-name state.
 #[derive(Clone, Default)]
 struct Name {
+    /// The name has a `push_macro` or `pop_macro` in the translation unit
+    /// (G1; from the pre-pass, before the walk).
+    evented: bool,
     cleared: bool,
-    tainted: bool,
+    /// G4's `ever`: evented, or some `#define` or `#undef` of it was owned
+    /// or influenced. Never cleared.
+    ever: bool,
     /// Root command-line macro names that caused this name to be undefined
-    /// here (from `-U` ending a definition, or `#undef`/`pop_macro` under
-    /// command-line provenance; sorted distinct).
+    /// here (from `-U` ending a definition, or `#undef` under command-line
+    /// provenance; sorted distinct).
     cmdline_undef: Vec<u32>,
-    /// Root command-line macro names that caused this name's current binding
-    /// to depend on command-line flags via `push_macro`/`pop_macro` under
-    /// command-line provenance (sorted distinct).
-    cmdline_tainted: Vec<u32>,
-    /// The stream position of the latest directive of the name that is not
-    /// owned (0: none).
-    last_not_owned: u32,
-    /// `L(N)`: the `stack_events()` index of the latest unfaithful
-    /// `pop_macro` of the name.
-    unfaithful: Option<u32>,
-    /// `marks(N)`: the `stack_events()` index and command-line provenance
-    /// of every clean stack event of the name made under some.
-    marks: Vec<(u32, Vec<u32>)>,
 }
 
 /// Inserts every element of `src` into sorted, deduplicated `dst`.
@@ -190,12 +171,15 @@ fn cur_cmd(stack: &[Frame]) -> &[u32] {
     }
 }
 
-/// The `__COUNTER__` state: whether an owned or influenced expansion came
-/// before, and the command-line provenance of the clean ones.
-#[derive(Default)]
-struct Counter {
-    hit: bool,
-    cmd: Vec<u32>,
+/// Whether a directive in instance `ctx`, in file `file` (not read-only by
+/// path: `file_nonro`), lies in a read-only context.
+fn ro_ctx(classes: &Classes<'_>, ctx: PpCtx, file_nonro: bool) -> bool {
+    match ctx {
+        PpCtx::Main => classes.main_ro,
+        PpCtx::Row(i) => classes.row_ro.get(i as usize).copied().unwrap_or(true),
+        PpCtx::Image(_) => !file_nonro,
+        PpCtx::Builtin | PpCtx::Unknown => false,
+    }
 }
 
 /// Runs the walk; the answer for skipped conditional `c` is
@@ -214,41 +198,27 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
     // restored) is read-only: its chain holds a read-only definition.
     let mut chain_ro: Vec<bool> = vec![true; stream.defs.len()];
     let mut names: Vec<Name> = vec![Name::default(); stream.names as usize];
-    let mut saved: HashMap<u32, Saved> = HashMap::new();
-    let mut counter = Counter::default();
+    // G1's pre-pass: the evented names. Only the name of a stack event is
+    // read; never its kind, pairing, order or depth.
+    for ev in &stream.events {
+        if let PpEventKind::Stack { name } = ev.kind
+            && let Some(n) = names.get_mut(name as usize)
+        {
+            n.evented = true;
+            n.ever = true;
+        }
+    }
     let mut stack: Vec<Frame> = Vec::new();
     let infl = |stack: &[Frame]| match stack.last() {
         Some(Frame::Inst { infl, .. } | Frame::Group { infl, .. }) => *infl,
         None => false,
     };
 
-    for (seq, ev) in stream.events.iter().enumerate() {
-        let seq = seq as u32 + 1;
+    for ev in &stream.events {
         let file_nonro = ev.file.is_some_and(|f| (classes.file_nonro)(f));
         let here = infl(&stack);
         let nonro = file_nonro || here;
-        let ro_ctx = match ev.ctx {
-            PpCtx::Main => classes.main_ro,
-            PpCtx::Row(i) => classes.row_ro.get(i as usize).copied().unwrap_or(true),
-            PpCtx::Image(_) => !file_nonro,
-            PpCtx::Builtin | PpCtx::Unknown => false,
-        };
-        let class = if file_nonro {
-            Class::Owned
-        } else if here {
-            Class::Influenced
-        } else {
-            Class::Clean
-        };
-        // Interims (A) and (B) of design 180r §4: the reads of a stack
-        // event are not recorded yet (Kiln WP-3894).
-        let stack_class = |via: StackVia| {
-            if class == Class::Clean && ro_ctx && (via.pragma || via.operand_macro) {
-                Class::Influenced
-            } else {
-                class
-            }
-        };
+        let ro_ctx = ro_ctx(classes, ev.ctx, file_nonro);
         match ev.kind {
             PpEventKind::Enter => {
                 let cmd = cur_cmd(&stack).to_vec();
@@ -267,7 +237,6 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                     &names,
                     &def_nonro,
                     &def_cmdline,
-                    &counter,
                     reads_lo..reads_hi,
                     ev.file,
                 );
@@ -313,27 +282,24 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                     *x = !nonro || prev_ro;
                 }
                 if let Some(n) = names.get_mut(pd.name as usize) {
-                    n.tainted = false;
-                    n.cmdline_tainted.clear();
                     n.cmdline_undef.clear();
-                    if class == Class::Clean {
+                    if nonro {
+                        n.ever = true;
+                    } else {
                         n.cleared = false;
-                    }
-                    if class != Class::Owned {
-                        n.last_not_owned = seq;
                     }
                 }
             }
             PpEventKind::Undef { name, ended, cmdline } => {
                 let Some(n) = names.get_mut(name as usize) else { continue };
-                if nonro
-                    && let Some(e) = ended
-                    && (chain_ro.get(e as usize).copied().unwrap_or(true) || n.tainted)
-                {
-                    n.cleared = true;
+                if nonro {
+                    n.ever = true;
+                    if let Some(e) = ended
+                        && chain_ro.get(e as usize).copied().unwrap_or(true)
+                    {
+                        n.cleared = true;
+                    }
                 }
-                n.tainted = false;
-                n.cmdline_tainted.clear();
                 let here_cmd = cur_cmd(&stack);
                 if cmdline {
                     // N-F1 (f11): `-U` sets cmdline_undef only when it ended a
@@ -353,92 +319,67 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                 } else {
                     n.cmdline_undef.clear();
                 }
-                if class != Class::Owned {
-                    n.last_not_owned = seq;
-                }
             }
-            PpEventKind::Push { name, ix, via } => {
-                let Some(n) = names.get_mut(name as usize) else { continue };
-                let class = stack_class(via);
-                let cmd = if class == Class::Clean { cur_cmd(&stack).to_vec() } else { Vec::new() };
-                if !cmd.is_empty() {
-                    n.marks.push((ix, cmd.clone()));
-                }
-                saved.insert(
-                    ix,
-                    Saved {
-                        class,
-                        seq,
-                        cleared: n.cleared,
-                        tainted: n.tainted,
-                        cmdline_undef: n.cmdline_undef.clone(),
-                        cmdline_tainted: n.cmdline_tainted.clone(),
-                        cmd,
-                    },
-                );
-                if class != Class::Owned {
-                    n.last_not_owned = seq;
-                }
-            }
-            PpEventKind::Pop { name, ix, restored, push, via } => {
-                let Some(n) = names.get_mut(name as usize) else { continue };
-                let class = stack_class(via);
-                let cmd = if class == Class::Clean { cur_cmd(&stack) } else { &[] };
-                let q = push.and_then(|q| saved.remove(&q).map(|s| (q, s)));
-                n.pop(class, ix, q, restored.is_some(), cmd);
-                if !cmd.is_empty() {
-                    n.marks.push((ix, cmd.to_vec()));
-                }
-                if class != Class::Owned {
-                    n.last_not_owned = seq;
-                }
-            }
-            PpEventKind::PopUnmatched { name, ix, via } => {
-                let Some(n) = names.get_mut(name as usize) else { continue };
-                let class = stack_class(via);
-                if class == Class::Owned {
-                    // Absent from the dependency's build, and nothing here.
-                    continue;
-                }
-                let cmd = if class == Class::Clean { cur_cmd(&stack) } else { &[] };
-                n.pop_unmatched(ix, cmd);
-                if !cmd.is_empty() {
-                    n.marks.push((ix, cmd.to_vec()));
-                }
-                n.last_not_owned = seq;
-            }
-            PpEventKind::Counter { defs_lo, defs_hi } => {
-                let made =
-                    stream.counter_defs.get(defs_lo as usize..defs_hi as usize).unwrap_or(&[]);
-                let by_owned =
-                    made.iter().any(|&d| def_nonro.get(d as usize).copied().unwrap_or(false));
-                if class != Class::Clean || by_owned {
-                    counter.hit = true;
-                } else {
-                    merge_sorted(&mut counter.cmd, cur_cmd(&stack));
-                    for &d in made {
-                        if let Some(dc) = def_cmdline.get(d as usize) {
-                            merge_sorted(&mut counter.cmd, dc);
-                        }
-                    }
-                }
-            }
+            // G1: no model of the stack; the pre-pass read the name.
+            PpEventKind::Stack { .. } => {}
         }
     }
-    WalkResult { bits, cmdline_macros }
+    let (computed_include, disturbed_guard) = inclusion_hits(stream, classes, &names);
+    WalkResult { bits, cmdline_macros, computed_include, disturbed_guard }
+}
+
+/// Rule (2)(g) and (h), G3 and G4 of design 180r3: the first inclusion row
+/// in a read-only context whose operand was computed or which is
+/// malformed, and the first in a read-only context that the guard of a
+/// read-only file skipped while its guard macro is disturbed (`ever`, or
+/// not a name the walk knows). Neither reads a position. A row whose
+/// directive lies where the record saw nothing entered counts as in a
+/// read-only context. When the stream could not be ordered, influence is
+/// not known, so every guard counts as disturbed.
+fn inclusion_hits(
+    stream: &PpStream,
+    classes: &mut Classes<'_>,
+    names: &[Name],
+) -> (Option<u32>, Option<u32>) {
+    let mut computed = None;
+    let mut guard = None;
+    for (i, inc) in stream.incs.iter().enumerate() {
+        if computed.is_some() && guard.is_some() {
+            break;
+        }
+        if !inc.computed && !inc.skipped_guard {
+            continue;
+        }
+        let at_nonro = inc.at.is_some_and(|f| (classes.file_nonro)(f));
+        let ro = inc.ctx == PpCtx::Unknown || ro_ctx(classes, inc.ctx, at_nonro);
+        if !ro {
+            continue;
+        }
+        if inc.computed && computed.is_none() {
+            computed = Some(i as u32);
+        }
+        if inc.skipped_guard
+            && guard.is_none()
+            && !inc.file.is_some_and(|f| (classes.file_nonro)(f))
+            && (stream.unordered
+                || inc.guard.is_none_or(|g| names.get(g as usize).is_none_or(|n| n.ever)))
+        {
+            guard = Some(i as u32);
+        }
+    }
+    (computed, guard)
 }
 
 /// Whether the reads `range` of a conditional in `file` hit: once over
 /// every read, once with the definitions of `file` exempt, and the sorted
 /// distinct root command-line macro name indices read (empty when none).
-/// A `__COUNTER__` read hits iff `counter` says an earlier expansion was
-/// owned or influenced, and takes its command-line provenance.
+/// A read of an evented name (G1) or of a state builtin (G2) is a hit, and
+/// never exempt.
 fn read_hits(
     stream: &PpStream,
     names: &[Name],
     def_nonro: &[bool],
     def_cmdline: &[Vec<u32>],
-    counter: &Counter,
     range: std::ops::Range<u32>,
     file: Option<FileId>,
 ) -> (bool, bool, Vec<u32>) {
@@ -447,12 +388,11 @@ fn read_hits(
     let mut cmdline = Vec::new();
     let reads = stream.reads.get(range.start as usize..range.end as usize).unwrap_or(&[]);
     for r in reads {
-        if r.counter {
-            own |= counter.hit;
-            own_exempt |= counter.hit;
-            merge_sorted(&mut cmdline, &counter.cmd);
-        }
         let Some(n) = names.get(r.name as usize) else { continue };
+        if n.evented || r.state {
+            own = true;
+            own_exempt = true;
+        }
         let (hit, exempt_hit) = if let Some(d) = r.def {
             let d = d as usize;
             let owned_def = def_nonro.get(d).copied().unwrap_or(true);
@@ -461,10 +401,7 @@ fn read_hits(
             if let Some(dc) = def_cmdline.get(d) {
                 merge_sorted(&mut cmdline, dc);
             }
-            if !n.cmdline_tainted.is_empty() {
-                merge_sorted(&mut cmdline, &n.cmdline_tainted);
-            }
-            (owned_def || n.tainted, n.tainted || (owned_def && !own_file))
+            (owned_def, owned_def && !own_file)
         } else {
             if !n.cmdline_undef.is_empty() {
                 merge_sorted(&mut cmdline, &n.cmdline_undef);
@@ -539,89 +476,5 @@ fn step_group(
         (*acc, *acc_exempt, acc_cmdline.clone())
     } else {
         (own, own_exempt, cmdline)
-    }
-}
-
-impl Name {
-    /// Rule (d′) of design 180r §1 for the `pop_macro` `ix` of class
-    /// `class` (`restored`: it restored a definition; `cmd`: its own
-    /// command-line provenance), whose `push_macro` per Kiln is `q` (its
-    /// index and what it saved; `None`: pushed before recording).
-    fn pop(&mut self, class: Class, ix: u32, q: Option<(u32, Saved)>, restored: bool, cmd: &[u32]) {
-        match q {
-            // (1) An owned bracket: the dependency's build has none of it.
-            Some((_, s))
-                if s.class == Class::Owned
-                    && class == Class::Owned
-                    && self.last_not_owned < s.seq =>
-            {
-                self.cleared = s.cleared;
-                self.tainted = s.tainted;
-                self.cmdline_undef = s.cmdline_undef;
-                self.cmdline_tainted = s.cmdline_tainted;
-            }
-            // (2) A clean pair with no unfaithful pop inside.
-            Some((qix, s))
-                if s.class == Class::Clean
-                    && class == Class::Clean
-                    && self.unfaithful.is_none_or(|l| l < qix) =>
-            {
-                let mut join = s.cmd;
-                merge_sorted(&mut join, cmd);
-                for (mix, mcmd) in &self.marks {
-                    if qix < *mix && *mix < ix {
-                        merge_sorted(&mut join, mcmd);
-                    }
-                }
-                self.cleared = s.cleared;
-                self.tainted = s.tainted;
-                if join.is_empty() {
-                    self.cmdline_undef = s.cmdline_undef;
-                    self.cmdline_tainted = s.cmdline_tainted;
-                } else if restored {
-                    self.cmdline_undef.clear();
-                    self.cmdline_tainted = s.cmdline_tainted;
-                    merge_sorted(&mut self.cmdline_tainted, &join);
-                } else {
-                    self.cmdline_tainted.clear();
-                    self.cmdline_undef = s.cmdline_undef;
-                    merge_sorted(&mut self.cmdline_undef, &join);
-                }
-            }
-            // (3) Unfaithful: the dependency's build may have matched
-            // another push.
-            _ => self.mark_unfaithful(restored, ix),
-        }
-    }
-
-    /// A `pop_macro` `ix` with nothing pushed, not owned, under
-    /// command-line provenance `cmd`. Nothing changed here; after an
-    /// unfaithful pop of the name, the dependency's build may still hold
-    /// a push it pops, so it is unfaithful, and the binding kept here (if
-    /// any) is tainted. Otherwise a stack shifted under command-line
-    /// provenance may hold one in another build: the provenance of every
-    /// such event joins the name's.
-    fn pop_unmatched(&mut self, ix: u32, cmd: &[u32]) {
-        if self.unfaithful.is_some() {
-            self.mark_unfaithful(true, ix);
-        } else if !self.marks.is_empty() {
-            let mut join = cmd.to_vec();
-            for (_, mcmd) in &self.marks {
-                merge_sorted(&mut join, mcmd);
-            }
-            merge_sorted(&mut self.cmdline_tainted, &join);
-            merge_sorted(&mut self.cmdline_undef, &join);
-        }
-    }
-
-    /// Rule (d′) 3: a read of the binding (`tainted`, when one is current)
-    /// or a test of the undefined name (`cleared`) is a hit, and `ix` is
-    /// the name's latest unfaithful pop.
-    fn mark_unfaithful(&mut self, tainted: bool, ix: u32) {
-        self.cleared = true;
-        self.tainted = tainted;
-        self.cmdline_undef.clear();
-        self.cmdline_tainted.clear();
-        self.unfaithful = Some(ix);
     }
 }
