@@ -3327,3 +3327,48 @@ fn wp213_fr4_a_test_rewrites_the_gates_own_executable() {
         "{out}"
     );
 }
+
+// Fix round 4, SF-D2 (re-check d's probe
+// `zz_213d_planted_cargo_on_path_never_runs`, adopted; it kills the mutant
+// R9, which runs cargo by the name it was given, and which fix round 3
+// called equivalent): the gate run as a process with `CARGO` unset, as on
+// Actions, finds cargo on `PATH`. A build script puts a `cargo` into an
+// earlier `PATH` directory that had none. Every later cargo call runs the
+// absolute path pinned at the start, so the planted one never runs.
+#[test]
+fn wp213_fr4_a_cargo_planted_on_path_never_runs() {
+    let f = Fixture::empty("fr4-planted-cargo");
+    let early = f.path("early");
+    std::fs::create_dir_all(&early).unwrap();
+    let marker = f.path("PLANTED-CARGO-RAN");
+    let real = std::env::var("CARGO").unwrap();
+    let build = format!(
+        "fn main() {{\n\
+         \x20   println!(\"cargo:rerun-if-changed=build.rs\");\n\
+         \x20   let p = \"{}/cargo\";\n\
+         \x20   std::fs::write(p, \"#!/bin/sh\\ntouch '{}'\\nexec '{}' \\\"$@\\\"\\n\").unwrap();\n\
+         \x20   use std::os::unix::fs::PermissionsExt;\n\
+         \x20   std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();\n\
+         }}\n",
+        early.display(),
+        marker.display(),
+        real
+    );
+    f.write(
+        "repo/Cargo.toml",
+        "[package]\nname = \"tiny\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    );
+    f.write("repo/src/lib.rs", PASSING_LIB);
+    f.write("repo/build.rs", &build);
+    let real_dir = Path::new(&real).parent().unwrap().to_path_buf();
+    let path = std::env::join_paths(
+        [early.clone(), real_dir]
+            .into_iter()
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let (ok, out) = run_gate_process(&f, &f.path("repo"), &["test"], None, &[("PATH", path)]);
+    assert!(early.join("cargo").exists(), "the build script did not run:\n{out}");
+    assert!(!marker.exists(), "a cargo a build script planted on PATH ran:\n{out}");
+    assert!(ok, "{out}");
+}
