@@ -13,8 +13,8 @@
 //! the directory above the test binary's `deps/`, which is where the gate's
 //! `kiln` step builds it, since it builds `slip_cli`'s tests in the same
 //! invocation. When neither exists, the check is skipped with one line that
-//! says so; under `SLIP_REQUIRE_ALL=1` that is an error
-//! (`spec/harness.md` §1).
+//! says so; under `SLIP_REQUIRE_ALL=1` or `SLIP_CI=1` that is an error
+//! (`spec/harness.md` §1, `tools::required`).
 //!
 //! The 193/194/195 branches' `migrate_driver.rs` can adopt this as it is:
 //! write the pre and post trees, then call [`assert_verifies`] with the
@@ -145,10 +145,9 @@ fn utf8(p: &Path) -> Result<&str, String> {
 pub fn verify_image(work: &Path, img: &Image<'_>) -> Outcome {
     let Some(bin) = slip_bin() else {
         let why = "no slip executable (set SLIP_BIN, or build slip_cli)".to_owned();
-        assert!(
-            std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-            "{why} (SLIP_REQUIRE_ALL=1)"
-        );
+        if let Some(var) = super::tools::required() {
+            panic!("{why} ({var}=1)");
+        }
         return Outcome::Skipped(why);
     };
     match try_verify(&bin, work, img) {
