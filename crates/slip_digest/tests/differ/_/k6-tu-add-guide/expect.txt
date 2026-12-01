@@ -1,0 +1,10 @@
+# WP-218: was indeterminate (every unit refused for Kiln K6 or K-e1,
+# `walk::refuse_k6_tu`); Kiln WP-3794 fixed both. See `t.cpp`.
+changed v1
+changed v2
+removed template <class> G<long> <deduction guide for G>(type-parameter-0-0)
+removed template <class> G<long> <deduction guide for GA>(type-parameter-0-0)
+derived-added G<X>
+derived-removed <deduction guide for G><X>(X)
+derived-removed <deduction guide for GA><X>(X)
+derived-removed G<long>

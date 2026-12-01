@@ -1094,8 +1094,11 @@ ADL-only calls and non-member operator uses in an owned file with their
 associated sets (`09` §3.3, §4 S4(b), §11.1 operator bridges). For operator uses,
 the associated set is computed from the expression's **operand types** per use
 (`09` §6.2 R6b; WA1), memoised by the operand-type tuple, walking only rows whose
-callee or associated set touches `from`; a K6 `Unknown` entry sets
-`assoc_unknown = 1`.
+callee or associated set touches `from`; an operator use whose set is not
+known (the walk's `Unknown`, no Kiln set, or Kiln and the walk disagree) sets
+`assoc_unknown = 1`. The K6 entries (a TU `k6_tu_refused` held, its sites and the
+operators over them) went with WP-218's pin move: Kiln WP-3794 decides a
+guide's `explicit(expr)`.
 
 A use in a template is recorded per specialisation (WB1, WP-192 fix round 2):
 each specialisation's row carries the associated set of that

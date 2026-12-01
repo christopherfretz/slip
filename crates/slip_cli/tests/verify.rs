@@ -2933,3 +2933,60 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
         Some(4)
     );
 }
+
+/// WP-218 fix round 2, MF-1: ledger row 80's guard (`kiln/var-template-ctad-
+/// undeduced`) no longer refuses a C++23 translation unit that includes
+/// libc++'s `<ranges>`. libc++ 19's `ranges::to` (`__ranges/to.h`,
+/// `_Deducer`) does class template argument deduction through a template
+/// template parameter, which Kiln types with an undeduced placeholder in
+/// the pattern; before the round every unit of such a translation unit was
+/// refused (review b: 22779 of 22779). The guard now reads name
+/// expressions only. Control: a translation unit with the row-80 defect
+/// (a reference to a variable template specialization whose type is a
+/// placeholder) is still refused, in the same report form. Every finding
+/// is listed (`--findings`). Skipped when the host has no libc++ 19
+/// headers.
+#[test]
+fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
+    const CAUSE: &str = "kiln/var-template-ctad-undeduced";
+    if !Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists() {
+        eprintln!("skipped: no libc++ 19 headers");
+        return;
+    }
+    let run = |name: &str, src: &str, flags: &str| {
+        let f = Fixture::new(name);
+        f.both("t.cpp", src);
+        let dir = Fixture::text(&f.path("s"));
+        f.write(
+            "cdb.json",
+            &format!(
+                "[{{\"directory\": \"{dir}\", \"file\": \"t.cpp\", \"command\": \"clang++ \
+                 {flags} -c t.cpp\"}}]\n"
+            ),
+        );
+        let plan = f.parse();
+        let mut s = Vec::new();
+        let mut args = image(&f, &mut s);
+        args.extend(["--findings", "1000000"]);
+        let (out, report) = f.verify_report(&plan, &args);
+        let states = states(&report);
+        assert_eq!(states[3..], [0, 0, 0, 0], "parsed: {out:?}");
+        assert_eq!(u64_at(&report, "findings.listed"), u64_at(&report, "findings.total"));
+        let text = std::fs::read_to_string(f.path("report.json")).unwrap();
+        let refused = text.contains(CAUSE) || out.stdout.contains(CAUSE);
+        (out, refused)
+    };
+    let (out, refused) = run(
+        "wp218-ranges",
+        "#include <ranges>\nint main() { return 0; }\n",
+        "-std=c++23 -stdlib=libc++",
+    );
+    assert!(!refused, "<ranges> refused by row 80: {}", out.stdout);
+    let (out, refused) = run(
+        "wp218-var-ctad-gate",
+        "template <class T> struct H2 { H2(T) {} };\n\
+         template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n",
+        "-std=c++20",
+    );
+    assert!(refused, "the row-80 shape is refused: {}", out.stdout);
+}

@@ -1124,14 +1124,22 @@ impl Walk<'_> {
     ///   (`kiln_sema/src/decl.rs:5465`): that class
     ///   (`spec/landed/digest/WP-032.md`).
     ///
-    /// `None` for any other declaration, which keeps its namespace. Both
-    /// rules are Kiln's, read here by hand (ledger row 58).
+    /// Likewise a friend class template every declaration of which is in
+    /// a templated class: from Kiln 1.4.0 (WP-3781, as clang's
+    /// `CheckClassTemplate`) the pattern's unqualified friend class
+    /// template is left unlinked and out of its namespace's lookup until
+    /// an instantiation redeclares it, and Kiln records no prior
+    /// declaration for it at the pattern (KR18 item 2; ledger row 77).
+    ///
+    /// `None` for any other declaration, which keeps its namespace. The
+    /// first two rules are Kiln's, read here by hand (ledger row 58).
     pub(crate) fn friend_class(&self, e: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         let n = ast.decls.get(e);
         let kind = n.kind();
         let function = info(kind).function;
-        if !(function || kind == DeclKind::FunctionTemplate) {
+        let class_template = kind == DeclKind::ClassTemplate;
+        if !(function || kind == DeclKind::FunctionTemplate || class_template) {
             return None;
         }
         if n.misc().friend() == FriendKind::None {
@@ -1142,6 +1150,9 @@ impl Walk<'_> {
             return None;
         }
         if crate::units::instantiated_outside_class(self, e) {
+            if class_template {
+                return None;
+            }
             if let Some(&class) = ast.templates.member_like_friend.get(e) {
                 return Some(class);
             }

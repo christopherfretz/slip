@@ -1,24 +1,6 @@
-# WP-191 fix round 5 (ruling 1): `views/k9-tu-directive-refused` with the
-# Kiln K9 site replaced by a K6 one (`H z = 1;`, copy-initialization with
-# class template argument deduction through a constructor template whose
-# explicit-specifier is value-dependent), refused whole by
-# `walk::refuse_k6_tu`. No unit is indeterminate before the refusal, so
-# the refusal before the alternates is what keeps them off: moved after
-# `ns_refs::alternates`, `groups::build`'s debug assertion fires.
-indeterminate <order>
-indeterminate <using_directive acme>
-indeterminate <using_directive legacy>
-indeterminate H
-indeterminate H::H<T>(type-parameter-0-0)
-indeterminate H<int>
-indeterminate H<int>::<definition>
-indeterminate H<int>::H(int)
-indeterminate acme
-indeterminate acme::Dep
-indeterminate acme::g(int)
-indeterminate legacy
-indeterminate legacy::g(int)
-indeterminate template <class> H::H<T>(type-parameter-1-0 *)
-indeterminate template <class> H<int>::H(type-parameter-0-0 *)
-indeterminate u()
-indeterminate z
+# Kiln WP-3794 (WP-218) fixed K6: every file owned, determinate.
+added acme::Dep
+removed <using_directive acme>
+removed acme
+removed acme::Dep
+use 1 via 1 direct 0

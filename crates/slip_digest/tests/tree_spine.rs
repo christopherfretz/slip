@@ -3965,11 +3965,19 @@ fn assert_all_trees_refused(src: &str, errors: bool, suffix: &str) -> usize {
     n
 }
 
-/// WA-d1: the flat walk refuses a whole TU that holds an address space
-/// (`K9_TU`); so does every tree of it, entity and definition, by the same
-/// predicate, before any other cause. Shapes of re-check d's `zz_d4`: the
-/// address space reaches `g1` by deduction, reaches a body only through
-/// `sizeof(g1)`, or reaches nothing the entity names.
+/// WA-d1: where the flat walk refuses a whole TU, so does every tree of it,
+/// entity and definition, by the same predicate, before any other cause.
+/// At the Kiln pin `49015a109` (WP-218) the whole-TU refusals are
+/// `walk::refuse_var_ctad_tu`'s (ledger rows 80 and 81): a reference to a
+/// variable template specialization typed with the bare CTAD placeholder,
+/// and a pattern's dependent CTAD in a new-expression recorded undeduced.
+///
+/// A TU that holds an address space (the former `K9_TU`; re-check d's
+/// `zz_d4` shapes: the address space reaches `g1` by deduction, reaches a
+/// body only through `sizeof(g1)`, or reaches nothing the entity names) is
+/// no longer refused: Kiln fixed K9 (WP-3800) and WP-218 deleted
+/// `walk::refuse_k9_tu` and the trees' `walk::k9_tu` with it (the WP-185
+/// closing commit's merge of WP-218). Its trees are built and determinate.
 ///
 /// A TU that holds an unqualified typeof of `_Atomic` (the former `K1_TU`)
 /// is no longer refused: Kiln WP-3735 cured K1, so the flat walk dropped
@@ -3977,8 +3985,28 @@ fn assert_all_trees_refused(src: &str, errors: bool, suffix: &str) -> usize {
 /// `slip_cli`'s `wp106_fr4_k1_tu_owned_lists_are_complete_at_wp3735`
 /// asserts for the owned lists). Its trees are built and determinate.
 #[test]
-fn fr4_wa_d1_k9_tu_refuses_every_tree_and_a_former_k1_tu_does_not() {
+fn fr4_wa_d1_a_refused_tu_refuses_every_tree_and_former_k1_and_k9_tus_do_not() {
     on_walk_stack(|| {
+        let h2 = "template <class T> struct H2 { H2(T) {} };\n";
+        for (src, cause) in [
+            (
+                format!(
+                    "{h2}template <class T> inline H2 vt2 = T{{}};\nauto *use = &vt2<int>;\n\
+                     int h() {{ int x = 1; return x; }}\n"
+                ),
+                "var-template-ctad-undeduced",
+            ),
+            (
+                format!(
+                    "{h2}template <class T> void mk(T t) {{ delete new H2(t); }}\n\
+                     int h() {{ mk(1); return 0; }}\n"
+                ),
+                "new-ctad-undeduced",
+            ),
+        ] {
+            assert!(assert_all_trees_refused(&src, false, cause) >= 3, "{src}");
+        }
+        // Former K9 TUs: every tree built and determinate.
         let as1 = "#define AS1 __attribute__((address_space(1)))\nAS1 int g;\n";
         for body in [
             "auto g1 = g;\n",
@@ -3987,7 +4015,12 @@ fn fr4_wa_d1_k9_tu_refuses_every_tree_and_a_former_k1_tu_does_not() {
             "int use() { int x = 1; return x; }\n",
         ] {
             let src = format!("{as1}{body}");
-            assert!(assert_all_trees_refused(&src, false, "k9-tu") >= 2, "{src}");
+            let trees = all_trees(&src, false);
+            assert!(trees.len() >= 2, "{src}");
+            for (name, t, d) in &trees {
+                assert!(t.cause.is_none(), "`{name}`: {:?} in:\n{src}", t.cause);
+                assert!(d.as_ref().is_none_or(|d| d.cause.is_none()), "`{name}` in:\n{src}");
+            }
         }
         // Former K1 TUs: a definition tree (the variable template's
         // definition), and the owned-list test's shape. The typeof is named
@@ -4022,29 +4055,34 @@ fn fr4_wa_d1_k9_tu_refuses_every_tree_and_a_former_k1_tu_does_not() {
     });
 }
 
-/// MF-G1 (re-check g of fix round 6): a TU that holds a class template
-/// argument deduction through a conditionally explicit constructor
-/// (`K6_TU`) refuses every tree, entity and definition, by the TU's cause,
-/// with no std header. The instantiated constructors have definition trees,
-/// and only the TU's cause makes those indeterminate (their keys and
-/// bodies are clean): mutant DEFTU, which drops the TU cause from the
-/// definition tree, fails here and not only in the corpus.
+/// MF-G1 (re-check g of fix round 6): a TU the flat walk refuses whole
+/// refuses every tree, entity and definition, by the TU's cause, with no
+/// std header, and holds a definition tree (the variable template
+/// specialization `vt2<int>`'s, an instantiation), which only the TU's
+/// cause makes indeterminate: mutant DEFTU, which drops the TU cause from
+/// the definition tree, fails here and not only in the corpus.
+///
+/// Re-check g's shape was a K6 TU (`P z = {1, 2};` with a conditionally
+/// explicit constructor). At the Kiln pin `49015a109` Kiln fixed K6
+/// (WP-3794) and WP-218 deleted `walk::refuse_k6_tu`, so that TU is no
+/// longer refused and its trees are determinate (asserted below); the TU
+/// refused here is ledger row 80's (`walk::refuse_var_ctad_tu`).
 #[test]
-fn mf_g1_k6_tu_refuses_every_definition_tree() {
+fn mf_g1_a_refused_tu_refuses_every_definition_tree() {
     on_walk_stack(|| {
-        let src = "template<class T> struct P { P(T, int) {} explicit(sizeof(T) > 8) P(T) {} };\n\
-                   P z = {1, 2};\nint h() { int x = 1; return x; }\n";
-        assert!(assert_all_trees_refused(src, false, "k6-tu") >= 3, "{src}");
-        let trees = all_trees(src, false);
-        // Only the instantiated members of `P<int>` have definition trees
-        // here (`h` is a plain function).
+        let src = "template <class T> struct H2 { H2(T) {} };\n\
+                   template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n\
+                   int h() { int x = 1; return x; }\n";
+        assert!(assert_all_trees_refused(src, false, "var-template-ctad-undeduced") >= 3, "{src}");
         assert!(
-            trees.iter().any(|(_, _, d)| d.is_some()),
-            "an instantiated constructor of `P` has a definition tree:\n{src}"
+            all_trees(src, false).iter().any(|(_, _, d)| d.is_some()),
+            "a definition tree (`vt2<int>`'s):\n{src}"
         );
-        // Without the deduction the same entities are determinate.
-        let plain = "template<class T> struct P { P(T, int) {} explicit(sizeof(T) > 8) P(T) {} };\n\
-                     P<int> z = {1, 2};\nint h() { int x = 1; return x; }\n";
+        // The same specialization typed through its own type: no refusal,
+        // and its definition tree is determinate.
+        let plain = "template <class T> struct H2 { H2(T) {} };\n\
+                     template <class T> inline H2<T> vt2 = T{};\nauto *use = &vt2<int>;\n\
+                     int h() { int x = 1; return x; }\n";
         let mut defs = 0;
         for (name, t, d) in all_trees(plain, false) {
             // The pattern's constructors refuse by their own cause.
@@ -4056,6 +4094,19 @@ fn mf_g1_k6_tu_refuses_every_definition_tree() {
             }
         }
         assert!(defs > 0, "expected a definition tree in:\n{plain}");
+        // Re-check g's former K6 TU: built and determinate at the pin.
+        let k6 = "template<class T> struct P { P(T, int) {} explicit(sizeof(T) > 8) P(T) {} };\n\
+                  P z = {1, 2};\nint h() { int x = 1; return x; }\n";
+        let mut k6_defs = 0;
+        for (name, t, d) in all_trees(k6, false) {
+            let c = t.cause.map(|c| c.to_string()).unwrap_or_default();
+            assert!(c.is_empty() || c.ends_with("pattern-mem-initializers"), "`{name}`: {c}");
+            if let Some(d) = d {
+                k6_defs += 1;
+                assert!(d.cause.is_none(), "definition of `{name}`: {:?}", d.cause);
+            }
+        }
+        assert!(k6_defs > 0, "expected a definition tree in:\n{k6}");
     });
 }
 

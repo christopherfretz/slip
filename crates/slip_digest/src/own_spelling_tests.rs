@@ -1223,8 +1223,18 @@ fn q4_matrix_src(setup: &str, ns: &str, inst: &str, kind: &str, side_b: bool) ->
 
 /// WP-211 follow-up (WB1 + SF-B1): pins all 72 cells of the Q4 friend-function-template
 /// matrix `{direct, inline, both, udir, udecl, bothrev} x {N, N::K, inline N::J} x
-/// {inst, noinst} x {tmpl, plain}`. Only the 4 `direct x N` cells are `equal`; the
-/// remaining 68 cells differ (closing WB1 on `both x N x {inst, noinst} x plain`).
+/// {inst, noinst} x {tmpl, plain}`. The 4 `direct x N` cells and, from the Kiln pin
+/// `76435783a` (WP-218), the 2 `bothrev x N x plain` cells are `equal`; the remaining
+/// 66 cells differ (closing WB1 on `both x N x {inst, noinst} x plain`). In `bothrev`
+/// the direct `N::peek` is declared before the inline namespace's: Kiln WP-3799/3806
+/// bind the qualified friend `N::peek` to the first declared, as clang 19 does, and
+/// the unqualified friend binds the same function (clang 19, compiled and run:
+/// `.build/impl-pin140/clang/q4/bothrev_{A,B}_direct.cpp` and `bothrev_tmpl_*`; the
+/// `_inl` probes fail on access, so `N::I::peek` is befriended on neither side). In a
+/// class template (`tmpl`) the qualified friend is dependent and Kiln records no
+/// target at the pattern; Slip's match (`resolved_friend_fn_template`) accepts only a
+/// namespace whose every other entry is a direct visible function template, so the
+/// `bothrev x N x tmpl` cells still fail closed (KR18 item 1).
 #[test]
 fn wp211_q4_72_cell_matrix() {
     let parse_units = |src: &str| -> (u32, BTreeMap<String, U>) {
@@ -1263,7 +1273,8 @@ fn wp211_q4_72_cell_matrix() {
                     let (eb, ub) = parse_units(&q4_matrix_src(setup, ns, inst, kind, true));
                     let cell = format!("{setup}/{ns}/{inst}/{kind}");
                     let is_equal = ea == 0 && eb == 0 && ua == ub;
-                    let want_equal = setup == "direct" && ns == "N";
+                    let want_equal =
+                        ns == "N" && (setup == "direct" || (setup == "bothrev" && kind == "plain"));
                     assert_eq!(
                         is_equal, want_equal,
                         "cell {cell}: equal={is_equal} (ea={ea}, eb={eb}), want={want_equal}"
@@ -1283,6 +1294,8 @@ fn wp211_q4_72_cell_matrix() {
             "direct/N/inst/plain",
             "direct/N/noinst/tmpl",
             "direct/N/noinst/plain",
+            "bothrev/N/inst/plain",
+            "bothrev/N/noinst/plain",
         ]
     );
 }

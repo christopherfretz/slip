@@ -329,9 +329,10 @@ const PATTERN_MEM_INITS: Cause = Cause::Unsupported("tree/pattern-mem-initialize
 
 /// The cause every entity and definition tree of the TU takes, before any
 /// other (WP-185 fix round 4, WA-d1 and N-d1): the flat walk's whole-TU
-/// refusals, [`crate::walk::K9_TU`] and then [`crate::walk::K6_TU`]
-/// (WP-191 fix round 5), by the predicates `walk::refuse_k9_tu` and
-/// `walk::refuse_k6_tu` read;
+/// refusal, the first of [`crate::walk::var_ctad_tu_causes`]
+/// (`VAR_CTAD_UNDEDUCED`, then `NEW_CTAD_UNDEDUCED`; ledger rows 80 and
+/// 81, WP-218), the predicate `walk::refuse_var_ctad_tu` reads (the K9 and
+/// K6 refusals went with Kiln's fixes at the 1.4.0 RC#3 pin);
 /// then
 /// [`Cause::Error`] in an error TU: the AST holds a declaration Kiln found
 /// invalid without a substitution-failure mark (`digest.invalid.unmarked`, a
@@ -342,7 +343,7 @@ const PATTERN_MEM_INITS: Cause = Cause::Unsupported("tree/pattern-mem-initialize
 /// is `error`, and a tree each; the tree of the valid one would otherwise be
 /// determinate.
 fn tu_cause(w: &Walk<'_>) -> Option<Cause> {
-    crate::walk::k9_tu(w).or_else(|| crate::walk::k6_tu(w)).or_else(|| {
+    crate::walk::var_ctad_tu_causes(w).next().or_else(|| {
         (crate::units::unmarked_invalid(w.ast) > 0 || crate::units::holds_error_expr(w.ast))
             .then_some(Cause::Error)
     })

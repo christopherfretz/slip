@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
 
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget, VarPlaceholder};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendTarget, VarPlaceholder};
 use slip_kiln::kiln::ast::expr::ExprKind as K;
 use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormFlags, FriendFormKind};
 use slip_kiln::kiln::ast::types::{TemplateName, TypeView};
@@ -17,8 +17,8 @@ use slip_kiln::kiln::ast::written_refs::{
     REF_DEPENDENT, REF_UNRESOLVED, RefRole, SPEC_BUILTIN, SpecRef, SpecRefId, WrittenRef,
     WrittenRefId,
 };
-use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, QualType, RawId, TemplateParamListId};
-use slip_kiln::kiln::source::{Loc, SourceManager};
+use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, QualType, RawId};
+use slip_kiln::kiln::source::Loc;
 
 use crate::Cause;
 use crate::walk::{NodeHasher, Walk};
@@ -453,6 +453,15 @@ fn first_of_each(rows: &mut Vec<Row>) {
     rows.dedup_by_key(|r| (r.unit, r.entry, r.spec));
 }
 
+/// Whether `d` is a deduction guide Kiln synthesized (from a constructor
+/// or the copy deduction candidate) or a specialisation of one: an
+/// implicit `CXXDeductionGuide`, an on-demand unit (`units::unit_class`)
+/// that no `Ref` names, so no unit of it is written (WP-218).
+fn synthesized_guide(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    n.kind() == DeclKind::CXXDeductionGuide && n.has(DeclFlags::IMPLICIT)
+}
+
 pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     let ast = w.ast;
     let refs = &ast.written_refs;
@@ -491,7 +500,7 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
             continue;
         }
         for &d in holders {
-            let u = match friends.friend_of(w.sm, ast, d, refs.name_lo(id)) {
+            let u = match friends.friend_of(ast, d, id) {
                 Some(f) => unit_of(w, f),
                 None => unit_of(w, d),
             };
@@ -517,7 +526,13 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
             |unit, holder| Row { unit, entry: s.entry, spec: Some(sid), holder, entity, state };
         let mut members = refs.holders(s.entry).iter().filter_map(|&h| spec_holder(ast, s.spec, h));
         let Some(first) = members.next() else {
-            rows.push(row(unit_of(w, s.spec), None));
+            // A specialisation of a guide Kiln synthesized from a
+            // constructor (WP-3794 records the names its `explicit`
+            // specifier met for the deduced arguments, Kiln §18.9.2) is an
+            // on-demand unit that nothing refers to: its rows are
+            // `<order>`'s (T1), as a row no unit holds (WP-218).
+            let u = unit_of(w, s.spec).filter(|&u| !synthesized_guide(ast, u));
+            rows.push(row(u, None));
             continue;
         };
         for m in std::iter::once(first).chain(members) {
@@ -617,39 +632,31 @@ fn index_units(rows: &[Row]) -> (u32, FastMap<DeclId, UnitSlice>) {
 /// template of a class (`friend struct In;`, `friend struct O::In;`) is
 /// left to its class: Kiln keeps no head of the unqualified form (its
 /// K4) and the class holds the names of both forms.
-/// A friend class template's head span in preprocessed translation-unit order
-/// (`[lo, hi]`) together with its `Friend` declaration.
-type HeadSpan = (Vec<Loc>, Vec<Loc>, DeclId);
-
 #[derive(Debug, Default)]
 struct FriendHeads {
     /// Dense fast-path cache per `DeclId` (WP-210): `0` = unknown, `1` = no
-    /// redeclaring friend and no friend head spans (99.9% of holders),
-    /// `2` = check `redecl` / `spans`.
+    /// redeclaring friend and no friend head entries (99.9% of holders),
+    /// `2` = check `redecl` / `heads`.
     state: Vec<u8>,
     /// A holder that is a friend's own class template redeclaration, or
     /// its pattern: the friend.
     redecl: FastMap<DeclId, DeclId>,
-    /// A class: the heads of its resolved friend class templates of
-    /// namespace scope written with a row (the first head's `template`
-    /// through the befriended name, in preprocessed translation-unit order:
-    /// [`tu_path`]), and the friend.
-    spans: FastMap<DeclId, Vec<HeadSpan>>,
+    /// A class: the entries of the own template-heads of its resolved
+    /// friend class templates of namespace scope written with a row, each
+    /// with its friend (Kiln `Ast::friend_head_refs`, WP-3782).
+    heads: FastMap<DeclId, FastMap<WrittenRefId, DeclId>>,
 }
 
 impl FriendHeads {
     fn new(decl_count: usize) -> Self {
-        Self { state: vec![0; decl_count], redecl: FastMap::default(), spans: FastMap::default() }
+        Self { state: vec![0; decl_count], redecl: FastMap::default(), heads: FastMap::default() }
     }
 
-    /// The friend whose unit takes an entry at `lo` held by `d`, if any:
-    /// the one friend whose head's preprocessed-stream span holds `lo`.
-    /// Entries whose span is ambiguous (overlapping spans: one macro
-    /// invocation that writes two such friends) stay with `d` (D1: fail
-    /// closed; written where no stream meets it, never met by the wrong
-    /// friend's stream: a mark is a location and an entity).
+    /// The friend whose unit takes entry `id` held by `d`, if any: the
+    /// friend whose own template-head Kiln recorded `id` in
+    /// (`Ast::friend_head_refs`), or the friend `d` is the redeclaration of.
     #[inline]
-    fn friend_of(&mut self, sm: &SourceManager, ast: &Ast, d: DeclId, lo: Loc) -> Option<DeclId> {
+    fn friend_of(&mut self, ast: &Ast, d: DeclId, id: WrittenRefId) -> Option<DeclId> {
         let idx = (d.raw() as usize).saturating_sub(1);
         let st = self.state.get(idx).copied().unwrap_or(0);
         if st == 1 {
@@ -657,7 +664,7 @@ impl FriendHeads {
             // no friend either (WP-210 fix round 2).
             debug_assert!(
                 redeclaring_friend(ast, d).is_none()
-                    && (ast.decls.record(d).is_none() || friend_head_spans(sm, ast, d).is_empty()),
+                    && (ast.decls.record(d).is_none() || friend_head_entries(ast, d).is_empty()),
                 "operands/friend-heads: {d:?} cached as holding no friend's head"
             );
             return None;
@@ -674,13 +681,14 @@ impl FriendHeads {
                 return Some(f);
             }
             if ast.decls.record(d).is_some() {
-                let sp = friend_head_spans(sm, ast, d);
-                if !sp.is_empty() {
-                    self.spans.insert(d, sp);
+                let heads = friend_head_entries(ast, d);
+                if !heads.is_empty() {
+                    let f = heads.get(&id).copied();
+                    self.heads.insert(d, heads);
                     if let Some(slot) = self.state.get_mut(idx) {
                         *slot = 2;
                     }
-                    return self.match_span(sm, d, lo);
+                    return f;
                 }
             }
             if let Some(slot) = self.state.get_mut(idx) {
@@ -691,65 +699,8 @@ impl FriendHeads {
         if let Some(&f) = self.redecl.get(&d) {
             return Some(f);
         }
-        self.match_span(sm, d, lo)
+        self.heads.get(&d).and_then(|h| h.get(&id).copied())
     }
-
-    /// [`FriendHeads::friend_of`] for a class `d` with spans: the unique
-    /// span holding `lo`'s position in translation-unit order.
-    fn match_span(&self, sm: &SourceManager, d: DeclId, lo: Loc) -> Option<DeclId> {
-        let spans = self.spans.get(&d)?;
-        let at = tu_path(sm, lo)?;
-        pick_unique_span(spans, &at)
-    }
-}
-
-/// The unique friend whose span `[lo, hi]` holds `at`, or `None` when none or
-/// more than one span matches (D1: fail closed on overlap).
-fn pick_unique_span(spans: &[HeadSpan], at: &[Loc]) -> Option<DeclId> {
-    let mut found = spans.iter().filter(|(a, b, _)| a.as_slice() <= at && at <= b.as_slice());
-    match (found.next(), found.next()) {
-        (Some(&(_, _, f)), None) => Some(f),
-        _ => None,
-    }
-}
-
-/// The position of `loc` in preprocessed translation-unit order, from the
-/// outermost file inclusion down to the innermost macro expansion (WP-211,
-/// MF-C and mid-head `#include`).
-///
-/// Two valid locations compare in the order the parser read their tokens:
-/// an `#include` in the middle of a friend head lands between the enclosing
-/// file's `template` and name, and several friends in one macro invocation
-/// occupy disjoint intervals within that expansion entry.
-fn tu_path(sm: &SourceManager, mut loc: Loc) -> Option<Vec<Loc>> {
-    if !loc.is_valid() {
-        return None;
-    }
-    let mut path = Vec::new();
-    for _ in 0..crate::operands::MAX_DEPTH {
-        if !loc.is_macro() {
-            break;
-        }
-        let info = sm.expansion_info(loc)?;
-        path.push(loc);
-        loc = info.expansion.lo;
-        if !loc.is_valid() {
-            return None;
-        }
-    }
-    if loc.is_macro() {
-        return None;
-    }
-    for _ in 0..crate::operands::MAX_DEPTH {
-        path.push(loc);
-        let inc = sm.include_loc(loc);
-        if !inc.is_valid() {
-            path.reverse();
-            return Some(path);
-        }
-        loc = inc;
-    }
-    None
 }
 
 /// [`FriendHeads`]: the `Friend` whose target is `d` (a class template,
@@ -776,10 +727,11 @@ pub(crate) fn redeclaring_friend(ast: &Ast, d: DeclId) -> Option<DeclId> {
 
 /// [`FriendHeads`]: the friends of class `r` written with a row of kind
 /// `Class`, resolved (not `DEPENDENT`), with a head of their own, whose
-/// target is a class template whose semantic context is no class; each
-/// with its span, from its first head's `template` through its name.
-fn friend_head_spans(sm: &SourceManager, ast: &Ast, r: DeclId) -> Vec<HeadSpan> {
-    let mut out = Vec::new();
+/// target is a class template whose semantic context is no class; the
+/// entries of their own template-heads, each with its friend, as Kiln
+/// records them (`Ast::friend_head_refs`, Kiln WP-3782), never by location.
+fn friend_head_entries(ast: &Ast, r: DeclId) -> FastMap<WrittenRefId, DeclId> {
+    let mut out = FastMap::default();
     for m in ast.members(r) {
         if ast.decls.get(m).kind() != DeclKind::Friend {
             continue;
@@ -792,19 +744,15 @@ fn friend_head_spans(sm: &SourceManager, ast: &Ast, r: DeclId) -> Vec<HeadSpan> 
         }
         let FriendFormAnswer::Row(v) = ast.friend_form(m) else { continue };
         let form = v.form();
-        if form.kind != FriendFormKind::Class || form.flags.contains(FriendFormFlags::DEPENDENT) {
+        if form.kind != FriendFormKind::Class
+            || form.flags.contains(FriendFormFlags::DEPENDENT)
+            || ast.lists.is_empty(form.heads)
+        {
             continue;
         }
-        let Some(first) = ast.lists.iter::<TemplateParamListId>(form.heads).next() else {
-            continue;
-        };
-        let Some(lo) = tu_path(sm, ast.templates.param_list(first).template_loc) else {
-            continue;
-        };
-        let Some(hi) = tu_path(sm, form.name_loc) else {
-            continue;
-        };
-        out.push((lo, hi, m));
+        for (id, _) in ast.friend_head_refs(m).iter() {
+            out.insert(id, m);
+        }
     }
     out
 }
@@ -1320,29 +1268,5 @@ mod tests {
             },
         )
         .expect("parses");
-    }
-
-    /// WP-211 (D1): `pick_unique_span` returns the matching friend only when
-    /// exactly one span contains `at`; overlapping spans fail closed (`None`)
-    /// so an ambiguous head name is never given to the wrong friend.
-    #[test]
-    fn pick_unique_span_rejects_overlap() {
-        use slip_kiln::kiln::ast::DeclId;
-        use slip_kiln::kiln::source::Loc;
-
-        let f1 = DeclId::new(1);
-        let f2 = DeclId::new(2);
-        let loc = |n: u32| Loc::from_raw(n);
-        let disjoint = vec![(vec![loc(10)], vec![loc(20)], f1), (vec![loc(30)], vec![loc(40)], f2)];
-        assert_eq!(super::pick_unique_span(&disjoint, &[loc(5)]), None);
-        assert_eq!(super::pick_unique_span(&disjoint, &[loc(15)]), Some(f1));
-        assert_eq!(super::pick_unique_span(&disjoint, &[loc(35)]), Some(f2));
-        assert_eq!(super::pick_unique_span(&disjoint, &[loc(25)]), None);
-
-        let overlapping =
-            vec![(vec![loc(10)], vec![loc(30)], f1), (vec![loc(20)], vec![loc(40)], f2)];
-        assert_eq!(super::pick_unique_span(&overlapping, &[loc(15)]), Some(f1));
-        assert_eq!(super::pick_unique_span(&overlapping, &[loc(25)]), None);
-        assert_eq!(super::pick_unique_span(&overlapping, &[loc(35)]), Some(f2));
     }
 }
