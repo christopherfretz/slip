@@ -5606,6 +5606,19 @@ fn fr3_wa_c3_names_index_refuses_what_it_cannot_answer() {
         fr2_run(n);
     }
     fr2_correct("v3d-plain-to-namespace-control");
+    // The merged-names hazard (mutant G17): a moving `using namespace sub;`
+    // whose `sub` merges with a dependency's `acme::sub` that holds a
+    // using-directive (v3i) or an inline child (v3j) bringing a better `w`
+    // (`clang++-19`: the moved `acme::k()` gives 2, not 1). v3k: `acme::sub`
+    // plain, accepted.
+    for n in [
+        "v3i-directive-merges-to-ns-with-directive",
+        "v3j-directive-merges-to-ns-with-inline-child",
+    ] {
+        fr2_run(n);
+        assert_cause(n, "kiln/namespace-lookup");
+    }
+    fr2_correct("v3k-directive-merges-plain-to-ns-control");
 }
 
 /// WA-C4 (ruling 6): until WP-194's wraps, a `Mixed` block is renamed
@@ -5615,10 +5628,10 @@ fn fr3_wa_c3_names_index_refuses_what_it_cannot_answer() {
 /// the block's movers, and the cures converge. e08 (an alias that moves
 /// with its block) pins the alias and the block's mover; e08c (FR2's own
 /// cure, `stay legacy::A`) was accepted with a changed value and now
-/// refuses, pinning `legacy::m`, whose stay converges (NoEdit: every unit
+/// refuses, pinning `legacy::m`, whose stay converges (`NoEdit`: every unit
 /// stays, N-C2); e08f (a stayed alias nothing uses) was silently dropped
 /// and is refused by the alias's own target row; variant v4d (a stayed
-/// alias used inside its block) is refused by the row that names it. e08d
+/// alias used inside its block) is refused at that row too. e08d
 /// (the alias alone in its block) stays accepted. The other units' variants
 /// are carried: [`fr3_carried_nd2_stayers_in_a_mixed_block_today`].
 #[test]
@@ -5635,6 +5648,26 @@ fn fr3_wa_c4_unhonoured_stays_refuse_and_cures_converge() {
         fr2_cured(n, "stay legacy::m");
     }
     fr2_correct("e08d-alias-own-block-stay");
+    // Using-declarations (mutant G07): a stayed `using ::other::g;` in a
+    // block that also holds a mover is renamed with it (WP-194 M6 never
+    // wraps it); v4e (`legacy::g()` kept: `clang++-19`, no member named
+    // `g` in `legacy`), v4f (no use) and v4g (used in its block) refuse at
+    // the using-declaration's own row, pinning the block's units; staying
+    // `legacy::m` converges. v4h (its own block) is honoured.
+    for n in [
+        "v4e-using-decl-stay-mixed-block-qualified-use",
+        "v4f-using-decl-stay-mixed-block-no-use",
+        "v4g-using-decl-stay-mixed-block-used-in-block",
+    ] {
+        fr2_run(n);
+        assert_cause(n, "stay_not_honoured");
+        fr2_cured(n, "stay legacy::m");
+    }
+    fr2_correct("v4h-using-decl-stay-own-block");
+    // An alias or using-declaration in an unnamed namespace of a moving
+    // block moves with it (mutant G10's unkeyed-unit gate): accepted.
+    fr2_correct("v4i-alias-in-unnamed-ns-moving-block");
+    fr2_correct("v4j-using-in-unnamed-ns-moving-block");
 }
 
 /// WA-C4's variants outside the ruling's scope, carried (the 193/194 note
@@ -5689,7 +5722,7 @@ fn fr3_assert_post_compiles(tag: &str, src: &str, edits: &slip_model::edits::Edi
             other => panic!("{tag}: expected one spelled piece, got {other:?}"),
         })
         .collect();
-    reps.sort_by(|a, b| b.0.cmp(&a.0));
+    reps.sort_by_key(|r| std::cmp::Reverse(r.0));
     let mut post = src.to_owned();
     for (lo, hi, text) in reps {
         post.replace_range(lo..hi, &text);
@@ -5795,9 +5828,15 @@ fn fr3_wa_c1_captured_namespace_targets() {
 /// never `Free`: a pasted name refuses (`kiln/unqualified-lookup`, `pin
 /// none`) even untouched (b26; `fr2_wb6_pasted_names_refused_before_spelling`
 /// asserts the rendered refusal).
+///
+/// The dependent path likewise (mutant G25): v8d's pasted dependent call
+/// `P(w, x)(t)` in a moving template is judged both ways and refused
+/// `pin none`; judged free only, it was kept.
 #[test]
 fn fr3_sf_c3_a_name_with_no_bytes_is_never_free() {
     assert_cause("b26-pasted-name-needs-edit", "kiln/unqualified-lookup");
+    fr2_run("v8d-pasted-dependent-call-moving-template");
+    assert_cause("v8d-pasted-dependent-call-moving-template", "kiln/unqualified-lookup");
 }
 
 /// SF-C2 (ruling 8, mutant C1): a directive whose target merges with a
@@ -5810,10 +5849,17 @@ fn fr3_sf_c3_a_name_with_no_bytes_is_never_free() {
 /// dependency's `acme` declares a better `operator+=`: an operator with no
 /// bytes counts as declared there (refused); counting it as not declared
 /// kept it with a changed value.
+/// Mutant G18: a row with no bytes anywhere in the unit counts as spelling
+/// a merged name (it could be any name). v3n's pasted `P(l, x)` names a
+/// local, which no directive can hide, so this refusal is the fail-closed
+/// side (an over-refusal), asserted so that dropping such rows is seen; a
+/// pasted name that does need a decision is refused at its own row as well
+/// (SF-C3).
 #[test]
 fn fr3_sf_c2_entity_less_and_pasted_rows_fail_closed() {
     fr2_run("c1-merged-hazard-dependent-row");
     fr2_run("c4-pasted-operator-moving-ctx");
+    fr2_run("v3n-directive-merges-pasted-local-use");
 }
 
 /// Drives a `RequalifyEngine` over `a.cpp` (folded with no policy) and
@@ -6396,6 +6442,105 @@ const FR3_PROBES: &[Fr2Probe] = &[
         ],
         observers: None,
     },
+    Fr2Probe {
+        name: "v3i-directive-merges-to-ns-with-directive",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "namespace acme { namespace sub { namespace in2 { constexpr int w(int) { return 2; } } using namespace in2; } }\nconstexpr int w(long) { return 1; }\nnamespace legacy { namespace sub { constexpr int z = 0; } }\nnamespace legacy { constexpr int k() { using namespace sub; return w(0); } }\nstatic_assert(legacy::k() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v3j-directive-merges-to-ns-with-inline-child",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "namespace acme { namespace sub { inline namespace in2 { constexpr int w(int) { return 2; } } } }\nconstexpr int w(long) { return 1; }\nnamespace legacy { namespace sub { constexpr int z = 0; } }\nnamespace legacy { constexpr int k() { using namespace sub; return w(0); } }\nstatic_assert(legacy::k() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v3k-directive-merges-plain-to-ns-control",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "namespace acme { namespace sub { constexpr int q = 3; } }\nconstexpr int w(long) { return 1; }\nnamespace legacy { namespace sub { constexpr int z = 0; } }\nnamespace legacy { constexpr int k() { using namespace sub; return w(0); } }\nstatic_assert(legacy::k() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v3n-directive-merges-pasted-local-use",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "#define P(a, b) a##b\nnamespace acme { namespace sub { constexpr int q = 3; } }\nnamespace legacy { namespace sub { constexpr int z = 0; } }\nnamespace legacy { constexpr int k() { using namespace sub; int lx = 1; return P(l, x) + z; } }\nstatic_assert(legacy::k() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v4e-using-decl-stay-mixed-block-qualified-use",
+        policy: "stay legacy::g",
+        files: &[(
+            "a.cpp",
+            "namespace other { constexpr int g() { return 1; } }\nnamespace legacy { using ::other::g; constexpr int m = 0; }\nconstexpr int u() { return legacy::g(); }\nstatic_assert(u() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v4f-using-decl-stay-mixed-block-no-use",
+        policy: "stay legacy::g",
+        files: &[(
+            "a.cpp",
+            "namespace other { constexpr int g() { return 1; } }\nnamespace legacy { using ::other::g; constexpr int m = 0; }\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v4g-using-decl-stay-mixed-block-used-in-block",
+        policy: "stay legacy::g",
+        files: &[(
+            "a.cpp",
+            "namespace other { constexpr int g() { return 1; } }\nnamespace legacy { using ::other::g; constexpr int m = g(); }\nstatic_assert(legacy::m == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v4h-using-decl-stay-own-block",
+        policy: "stay legacy::g",
+        files: &[(
+            "a.cpp",
+            "namespace other { constexpr int g() { return 1; } }\nnamespace legacy { using ::other::g; }\nnamespace legacy { constexpr int m = 0; }\nconstexpr int u() { return legacy::g() + legacy::m; }\nstatic_assert(u() == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v4i-alias-in-unnamed-ns-moving-block",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "namespace other { constexpr int y = 1; }\nnamespace legacy { namespace { namespace A = ::other; } constexpr int m = A::y; }\nstatic_assert(legacy::m == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v4j-using-in-unnamed-ns-moving-block",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "namespace other { constexpr int g() { return 1; } }\nnamespace legacy { namespace { using ::other::g; } constexpr int m = g(); }\nstatic_assert(legacy::m == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "v8d-pasted-dependent-call-moving-template",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "#define P(a, b) a##b\ntemplate <class T> constexpr int wx(T) { return 1; }\nnamespace legacy { template <class T> constexpr int k(T t) { return P(w, x)(t); } }\nstatic_assert(legacy::k(0) == 1);\n",
+        )],
+        observers: None,
+    },
 ];
 
 const FR3_E08: &str = "namespace other { namespace in { constexpr int y = 1; } }\n\
@@ -6405,6 +6550,8 @@ namespace legacy { namespace A = ::other; constexpr int m = 0; }\n\
 namespace legacy { namespace inner { constexpr int s() { using namespace A::in; return y; } } }\n\
 static_assert(legacy::inner::s() == 1);\n";
 
+/// What each fix-round-3 probe gives, as [`FR2_EXPECT`].
+#[allow(clippy::type_complexity)]
 const FR3_EXPECT: &[(&str, &str, &[&str], &[(&str, &str)])] = &[
     (
         "e01-rewritten-ne-dep-gain",
@@ -6557,6 +6704,84 @@ const FR3_EXPECT: &[(&str, &str, &[&str], &[(&str, &str)])] = &[
         "c4-pasted-operator-moving-ctx",
         "refused",
         &["refuse(unsupported_role) a.cpp:4:55 pin legacy::k()"],
+        &[],
+    ),
+    (
+        "v3i-directive-merges-to-ns-with-directive",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:4:56 pin legacy::k()"],
+        &[],
+    ),
+    (
+        "v3j-directive-merges-to-ns-with-inline-child",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:4:56 pin legacy::k()"],
+        &[],
+    ),
+    (
+        "v3k-directive-merges-plain-to-ns-control",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace acme { namespace sub { constexpr int q = 3; } }\nconstexpr int w(long) { return 1; }\nnamespace acme { namespace sub { constexpr int z = 0; } }\nnamespace acme { constexpr int k() { using namespace sub; return w(0); } }\nstatic_assert(acme::k() == 1);\n",
+        )],
+    ),
+    (
+        "v3n-directive-merges-pasted-local-use",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:4:56 pin legacy::k()"],
+        &[],
+    ),
+    (
+        "v4e-using-decl-stay-mixed-block-qualified-use",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:2:26 pin legacy::g, legacy::m"],
+        &[],
+    ),
+    (
+        "v4f-using-decl-stay-mixed-block-no-use",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:2:26 pin legacy::g, legacy::m"],
+        &[],
+    ),
+    (
+        "v4g-using-decl-stay-mixed-block-used-in-block",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:2:26 pin legacy::g, legacy::m"],
+        &[],
+    ),
+    (
+        "v4h-using-decl-stay-own-block",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace other { constexpr int g() { return 1; } }\nnamespace legacy { using ::other::g; }\nnamespace acme { constexpr int m = 0; }\nconstexpr int u() { return legacy::g() + acme::m; }\nstatic_assert(u() == 1);\n",
+        )],
+    ),
+    (
+        "v4i-alias-in-unnamed-ns-moving-block",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace other { constexpr int y = 1; }\nnamespace acme { namespace { namespace A = ::other; } constexpr int m = A::y; }\nstatic_assert(acme::m == 1);\n",
+        )],
+    ),
+    (
+        "v4j-using-in-unnamed-ns-moving-block",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            "namespace other { constexpr int g() { return 1; } }\nnamespace acme { namespace { using ::other::g; } constexpr int m = g(); }\nstatic_assert(acme::m == 1);\n",
+        )],
+    ),
+    (
+        "v8d-pasted-dependent-call-moving-template",
+        "refused",
+        &["refuse(pasted) a.cpp:3:69 pin none"],
         &[],
     ),
 ];

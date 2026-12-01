@@ -343,13 +343,26 @@ mod tests {
         assert_eq!(refused, [1, 4]);
     }
 
-    /// SF-C2 (mutant C5): rows that differ only in a flag are not
-    /// duplicates; the second is decided (or refused), never excused.
+    /// SF-C2 (mutant C5): rows of Kiln's table that differ only in a flag
+    /// are not duplicates; the second is decided (or refused), never excused.
+    /// Built from real `WrittenRef` rows, so it reaches `row_key` itself.
     #[test]
     fn rows_differing_in_a_flag_are_not_duplicates() {
-        use slip_kiln::kiln::ast::written_refs::{REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED};
-        use slip_kiln::written::Role;
-        let key = |flags| super::dedup_key(Role::Expr, 3, 7, None, flags);
+        use slip_kiln::kiln::ast::written_refs::{
+            REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RefLookup, RefQualifier, RefRole, WrittenRef,
+        };
+        use slip_kiln::kiln::source::{Loc, Span};
+        let row = |flags| WrittenRef {
+            range: Span::new(Loc::from_raw(3), Loc::from_raw(7)),
+            entity: None,
+            found: None,
+            enclosing: None,
+            qualifier: RefQualifier::NONE,
+            role: RefRole::Expr,
+            flags,
+            how: RefLookup::None,
+        };
+        let key = |flags| super::row_key(&row(flags));
         assert_ne!(key(REF_DEPENDENT), key(REF_DEPENDENT | REF_UNRESOLVED));
         assert_ne!(key(REF_DEPENDENT), key(REF_DEPENDENT | REF_MEMBER));
         assert_eq!(key(REF_DEPENDENT), key(REF_DEPENDENT));

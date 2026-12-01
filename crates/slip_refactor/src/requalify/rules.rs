@@ -155,18 +155,6 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
         return Ok(Decision::Component);
     }
     let rd = reading(ctx, input.id, input.name);
-    // WA-C4 (v4d): a namespace alias or using-declaration named by this row
-    // whose own stay its block does not honour moves although the engine
-    // reads it as staying: refuse, pinning the block's movers. (Other units
-    // in a mixed block are WP-193's N-D2 residual, which WP-194's wraps
-    // remove; aliases and using-declarations are never wrapped, M6.)
-    if matches!(
-        ctx.ast().decls.get(input.referent).kind(),
-        DeclKind::NamespaceAlias | DeclKind::Using
-    ) && let Some(v) = stay_not_honoured(ctx, input.referent, &rd)?
-    {
-        return place(ctx, capture, directives, aliases, &rd, v);
-    }
     // R5 capture is a property of identifiers: an operator token or a
     // ud-suffix has none to capture, and a local, member, injected or
     // built-in lookup keeps without the test (R2(0), R2(d)).
@@ -1125,25 +1113,18 @@ fn verdict_ns_target<L: BasisPartLoader>(
     Ok(Verdict::Refuse { reason: Reason::UnsupportedRole, pins, subjects, cause: hazard_cause })
 }
 
-/// The pins that stay alias `alias`: the alias if it moves and, for a
-/// namespace-scope alias, every moving unit of its block (WA-C4: the block
-/// planner does not split a block around an alias, so the alias stays only
-/// when its whole block does).
+/// The pin that stays alias `alias`: the alias, if it moves. (When its block
+/// holds other movers the stay is not honoured, and the alias's own target
+/// row then refuses `stay_not_honoured`, pinning them: WA-C4.)
 fn alias_pins<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     alias: DeclId,
 ) -> Result<Vec<Pin>, String> {
     let ai = ctx.entity_info(alias)?;
-    let mut pins: BTreeMap<Digest, String> = BTreeMap::new();
-    if ai.moves
-        && let Some(k) = ai.unit_key
-    {
-        pins.insert(k, ai.unit_display);
-    }
-    if ai.moves && decl_at_namespace_scope(ctx, alias) {
-        pins.extend(ctx.block_mover_pins(alias));
-    }
-    Ok(pins.into_iter().collect())
+    Ok(match ai.unit_key {
+        Some(k) if ai.moves => vec![(k, ai.unit_display)],
+        _ => Vec::new(),
+    })
 }
 
 /// WA-C4 (WP-195 fix round 3): namespace-scope alias or using-declaration
@@ -1163,9 +1144,11 @@ fn stay_not_honoured<L: BasisPartLoader>(
         return Ok(None);
     }
     let di = ctx.entity_info(d)?;
-    // An unkeyed unit never moves (WP-175 FR10) and a template parameter
-    // or other non-unit is not a stay: only a keyed unit's stay is judged.
-    if !di.under_from || di.unit_key.is_none() {
+    // Only a unit under `from` has a stay. An alias or using-declaration
+    // with no unit key (none is known to arise) is read as staying while
+    // its text goes with its block (WP-175 FR10): judged like any other,
+    // so a moving block refuses it.
+    if !di.under_from {
         return Ok(None);
     }
     let Some(ns) = ctx.ast().decls.get(d).ctx() else { return Ok(None) };
