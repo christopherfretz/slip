@@ -1625,19 +1625,29 @@ fn fold_wp217_fr2_deleting_dtor_shapes() {
     }
 }
 
-/// Re-check b's N-1 (mutant Y4throw): `throw legacy::M();` in a header odr-uses
-/// `~M()` (the exception object is destroyed, [except.throw]/4). The scan's `throw` arm
-/// records the use in the header's blob; without it Kiln's mark would be attributed to
-/// the main file instead, with the same stay set.
+/// Re-check b's N-1 (mutant Y4throw): a `throw` in a header odr-uses `~M()` (the
+/// exception object is destroyed, [except.throw]/4; clang++-19 passes
+/// `legacy::M::~M()` to `__cxa_throw`). The use must be recorded in the header's blob,
+/// with nothing attributed; without the scan's `throw` arm Kiln's mark would be
+/// attributed to the main file instead (same stay set). `throw m;` (an lvalue, copied
+/// into the exception object) is placed by the `throw` arm alone; `throw legacy::M();`
+/// is also placed through the temporary's `CXXBindTemporaryExpr`.
 #[test]
 fn fold_wp217_fr2_throw_use_in_header_blob() {
-    let t = "#include \"h.h\"\ninline void thrower() { throw legacy::M(); }\n";
-    let u = "#include \"t.h\"\nvoid f() { thrower(); }\n";
-    let files = [("h.h", M_DTOR_DECLARED), ("t.h", t), ("u.cpp", u)];
-    let f = try_extract("wp217_fr2_throw", &files, "u.cpp").expect("extract");
-    assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0));
-    assert_eq!(used_rows(&f), [("t.h".to_owned(), 1, false)]);
-    assert!(m_stays("wp217_fr2_throw_fold", &files, &[("u.cpp", &[])]));
+    for (tag, t) in [
+        ("lvalue", "#include \"h.h\"\ninline void thrower(const legacy::M &m) { throw m; }\n"),
+        ("temporary", "#include \"h.h\"\ninline void thrower() { throw legacy::M(); }\n"),
+    ] {
+        let u = "#include \"t.h\"\n";
+        let files = [("h.h", M_DTOR_DECLARED), ("t.h", t), ("u.cpp", u)];
+        let f = try_extract(&format!("wp217_fr2_throw_{tag}"), &files, "u.cpp").expect(tag);
+        assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
+        assert_eq!(used_rows(&f), [("t.h".to_owned(), 1, false)], "{tag}");
+        assert!(
+            m_stays(&format!("wp217_fr2_throw_{tag}_fold"), &files, &[("u.cpp", &[])]),
+            "{tag}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
