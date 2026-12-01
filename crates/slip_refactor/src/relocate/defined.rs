@@ -134,7 +134,8 @@ pub(super) fn collect(
         let e = keys.entity(d);
         let Ok(key_id) = keys.key_id(e) else { continue };
 
-        let is_def = if is_func { is_func_defined_here(ast, d) } else { is_var_definition(ast, d) };
+        let is_def =
+            if is_func { is_func_defined_here(ast, d)? } else { is_var_definition(ast, d) };
 
         let entry = per_file.entry(file).or_default();
         if is_def {
@@ -565,13 +566,75 @@ fn class_destroys_subobjects(ast: &Ast, cls: DeclId) -> bool {
 /// and one defaulted on this declaration are definitions ([dcl.fct.def.delete],
 /// [dcl.fct.def.default]) that Kiln does not mark; a pure virtual function with no body
 /// is no definition ([class.abstract]/2) and needs none.
-fn is_func_defined_here(ast: &Ast, d: DeclId) -> bool {
-    if ast.definition(d) == Some(d) {
-        return true;
+///
+/// WP-217 fix round 2 (re-check b's WA-1): a body here is not a definition emitted
+/// here when an explicit instantiation declaration governs the function
+/// ([temp.explicit]/11: `extern template struct TM<int>;` or `extern template int
+/// TM<int>::h();` over a member defined in its class). Its definition is emitted by the
+/// translation unit with the explicit instantiation definition, a library this plan may
+/// not rebuild, so the function is declared only here, as an out-of-class member
+/// definition or a static data member already is. The governing kind is Kiln's record,
+/// [`governing_explicit_inst`]. A function not user-provided (defaulted on its first
+/// declaration) is emitted with every use whatever governs it (clang's
+/// `basicGVALinkageForFunction`), so it keeps the policy arm.
+fn is_func_defined_here(ast: &Ast, d: DeclId) -> Result<bool, String> {
+    let Some(f) = ast.decls.function(d) else { return Ok(ast.definition(d) == Some(d)) };
+    if f.spec.is_deleted() || f.spec.is_pure() {
+        return Ok(true);
     }
-    ast.decls.function(d).is_some_and(|f| {
-        f.spec.is_deleted() || f.spec.defaulted() != Defaulted::No || f.spec.is_pure()
+    let first = ast.first(d);
+    if ast.decls.function(first).is_some_and(|f| f.spec.defaulted() != Defaulted::No) {
+        return Ok(true);
+    }
+    let here = ast.definition(d) == Some(d) || f.spec.defaulted() != Defaulted::No;
+    if !here {
+        return Ok(false);
+    }
+    let governing = governing_explicit_inst(ast, d)?;
+    Ok(governing != Some(SpecKind::ExplicitInstantiationDeclaration))
+}
+
+/// The explicit instantiation kind that governs function `d`, from Kiln
+/// (`Ast::governing_explicit_inst_kind`: its own, else its innermost explicitly
+/// instantiated enclosing class's; `None` when implicit, an explicit specialization, a
+/// friend, or excluded by `exclude_from_explicit_instantiation`). The accessor reads
+/// `d`'s template link. A function Kiln records as instantiated from a pattern
+/// (`Ast::instantiated_from`) with no template link on its first declaration is a
+/// shape it does not answer for (it says "implicit" without looking at the enclosing
+/// classes), so the extract refuses (`kiln/explicit-inst`) rather than derive it.
+fn governing_explicit_inst(ast: &Ast, d: DeclId) -> Result<Option<SpecKind>, String> {
+    let first = ast.first(d);
+    let linked = matches!(
+        ast.templ_link(first).get(),
+        Some((TemplLinkKind::Specialization | TemplLinkKind::MemberOfSpecialization, _))
+    );
+    explicit_inst_answer(linked, ast.instantiated_from(first).is_some(), || {
+        ast.governing_explicit_inst_kind(d)
     })
+    .map_err(|()| {
+        format!(
+            "unit_unknown: kiln/explicit-inst: {} under --from is defined here and \
+             instantiated from a pattern, and Kiln's record of the explicit instantiation \
+             that governs it does not answer for it (no template link), so whether this \
+             translation unit emits its definition is unknown (`09` §4 S2; WP-217 fix round 2)",
+            slip_digest::display_name(ast, d)
+        )
+    })
+}
+
+/// [`governing_explicit_inst`]'s decision: `linked` (`d`'s first declaration has a
+/// specialization or member-of-specialization link) and `instantiated` (Kiln records a
+/// pattern for it). Unlinked and instantiated is the shape the accessor does not
+/// answer for: `Err`.
+fn explicit_inst_answer(
+    linked: bool,
+    instantiated: bool,
+    kind: impl FnOnce() -> Option<SpecKind>,
+) -> Result<Option<SpecKind>, ()> {
+    if !linked && instantiated {
+        return Err(());
+    }
+    Ok(kind())
 }
 
 /// WP-175 FR9 item 8: `d` is the pattern of a namespace-scope function template or
@@ -652,4 +715,23 @@ fn is_var_definition(ast: &Ast, d: DeclId) -> bool {
     let is_extern = (ast.decls.is_single_line_linkage(d) || v.spec.storage() == VarStorage::Extern)
         && !ast.has_own_selectany(d);
     v.init.is_some() || !is_extern
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WP-217 fix round 2: a function Kiln records as instantiated from a pattern with
+    /// no template link on its first declaration is a shape Kiln's
+    /// `governing_explicit_inst_kind` does not answer for, so the extract refuses
+    /// (`kiln/explicit-inst`) without asking it; a linked or non-instantiated function
+    /// takes Kiln's answer as it is.
+    #[test]
+    fn explicit_inst_refuses_where_kiln_does_not_answer() {
+        let eid = Some(SpecKind::ExplicitInstantiationDeclaration);
+        assert_eq!(explicit_inst_answer(false, true, || unreachable!("not asked")), Err(()));
+        assert_eq!(explicit_inst_answer(true, true, || eid), Ok(eid));
+        assert_eq!(explicit_inst_answer(true, false, || eid), Ok(eid));
+        assert_eq!(explicit_inst_answer(false, false, || None), Ok(None));
+    }
 }

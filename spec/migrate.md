@@ -157,7 +157,16 @@ pattern has a body (or initialiser) is `defined` (WP-175 fix round 9, from
 WP-197; before, only its used instantiations recorded it, so S2 held it in the
 runs that used it only).
 Deleted, defaulted and pure-virtual functions count as defined; `extern template`
-explicit instantiation declarations do not. Class members, implicit/explicit
+explicit instantiation declarations do not. A function with a body in this
+translation unit that an explicit instantiation declaration governs (Kiln's
+`Ast::governing_explicit_inst_kind`: its own, or its innermost explicitly
+instantiated enclosing class's, honouring `exclude_from_explicit_instantiation`)
+is declared only: this translation unit does not emit it ([temp.explicit]/11;
+WP-217 fix round 2). A function defaulted on its first declaration is not
+user-provided and is emitted with every use, so it counts as defined whatever
+governs it. Where Kiln's record does not answer (a function instantiated from a
+pattern with no template link), the extract refuses (`kiln/explicit-inst`).
+Class members, implicit/explicit
 instantiations of class, function and variable templates, and declared-only
 hidden friends (`FriendKind::Undeclared` on every redeclaration, with a class
 lexical context; `09` §4 S4) are not units (`09` §4 S2): they are recorded
