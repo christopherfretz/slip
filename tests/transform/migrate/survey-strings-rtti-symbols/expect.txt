@@ -1,0 +1,6 @@
+## 8. strings, RTTI, symbols
+hits: 4
+  a.cpp:10:21 string_literal legacy::Widget
+  a.cpp:11:22 pretty_function __PRETTY_FUNCTION__
+  a.cpp:12:49 typeid_name typeid(...).name()
+  a.cpp:13:20 symbol_lookup dlsym("legacy_widget")
