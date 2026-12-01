@@ -111,12 +111,12 @@ fn zz_q3_pass1_residual() {
     for v in Q3 {
         let res = std::panic::catch_unwind(|| run_variant(v));
         match res {
-            Ok(rounds) => eprintln!(
-                "ZZQ3|{}|runs={}|{}",
-                v.name,
-                rounds.len(),
-                rounds_summary(&rounds)
-            ),
+            Ok(rounds) => {
+                eprintln!("ZZQ3|{}|runs={}|{}", v.name, rounds.len(), rounds_summary(&rounds));
+                for (i, r) in rounds.iter().enumerate() {
+                    eprintln!("ZZQ3NOTES|{}|r{i}|{:?}", v.name, r.claim_notes);
+                }
+            }
             Err(_) => eprintln!("ZZQ3|{}|PANIC", v.name),
         }
     }
@@ -233,6 +233,21 @@ const Q2: &[Q2Probe] = &[
         check: "#include \"a.cpp\"\n",
         edited: "b.h",
     },
+    // `#embed` in one TU of a header another TU includes: no unit reads it twice.
+    Q2Probe {
+        name: "q2g-embed-other-tu",
+        files: &[
+            ("b.h", "#pragma once\nnamespace legacy { inline int m() { return 1; } }\n"),
+            (
+                "a.cpp",
+                "constexpr unsigned char data[] = {\n#embed \"b.h\"\n};\nstatic_assert(sizeof(data) == 63);\n",
+            ),
+            ("c.cpp", "#include \"b.h\"\nint use() { return legacy::m(); }\n"),
+        ],
+        views: None,
+        check: "#include \"a.cpp\"\n",
+        edited: "b.h",
+    },
 ];
 
 #[test]
@@ -273,6 +288,61 @@ fn zz_q2_multi_read() {
                     p.name, one.rendered_refusals, one.fold_error
                 );
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Q8: plan_blocks' N3 relabel (`macro_body` -> `not_plain` when the opening's
+// writer is the file): braces a macro writes.
+
+const Q8: &[Variant] = &[
+    Variant {
+        class: "Q8",
+        name: "q8a-macro-braces-file-header",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define LB {\n#define RB }\nnamespace legacy LB\ninline int m() { return 0; }\ninline int s() { return 0; }\nRB\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[common::wraps_driver::f("legacy::s()", "s"), common::wraps_driver::f("legacy::m()", "m")],
+        first: &[],
+        pre_ill_formed: false,
+    },
+    Variant {
+        class: "Q8",
+        name: "q8b-macro-close-brace-only",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define RB }\nnamespace legacy {\ninline int m() { return 0; }\ninline int s() { return 0; }\nRB\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[common::wraps_driver::f("legacy::s()", "s"), common::wraps_driver::f("legacy::m()", "m")],
+        first: &[],
+        pre_ill_formed: false,
+    },
+];
+
+#[test]
+fn zz_q8_macro_braces() {
+    for v in Q8 {
+        let res = std::panic::catch_unwind(|| run_variant(v));
+        match res {
+            Ok(rounds) => {
+                eprintln!("ZZQ8|{}|runs={}|{}", v.name, rounds.len(), rounds_summary(&rounds));
+                eprintln!("ZZQ8NOTES|{}|{:?}", v.name, rounds[0].claim_notes);
+            }
+            Err(_) => eprintln!("ZZQ8|{}|PANIC", v.name),
         }
     }
 }
