@@ -27,7 +27,7 @@ use slip_digest::query::Keys;
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, VarStorage};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
@@ -1007,17 +1007,9 @@ fn template_params(ast: &Ast) -> HashMap<DeclId, DeclId> {
 }
 
 /// True iff `d` is a block-scope `extern` variable or block-scope function declaration:
-/// Kiln's `local_extern` bit, or (as `slip_digest` reads it, the way Kiln's mangler does)
-/// a function, or a variable declared `extern`, whose semantic context is a function.
+/// Kiln's `Ast::is_block_scope_extern` (WP-219 T9).
 fn is_block_scope_namespace_member(ast: &Ast, d: DeclId) -> bool {
-    let n = ast.decls.get(d);
-    if n.misc().local_extern() {
-        return true;
-    }
-    let candidate = n.kind() == DeclKind::Function
-        || (n.kind() == DeclKind::Var
-            && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
-    candidate && n.ctx().is_some_and(|c| ast.decls.function(c).is_some())
+    ast.is_block_scope_extern(d)
 }
 
 // ---------------------------------------------------------------------------

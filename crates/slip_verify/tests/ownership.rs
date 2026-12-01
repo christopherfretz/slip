@@ -766,3 +766,32 @@ fn wp180_limit_iii_fr1_by_macro_top20_tiebreak_n_g1() {
     assert!(!txt.contains("TIE_E=50"), "TIE_E must be truncated out of top 20: {txt}");
     assert!(!txt.contains("TIE_F=50"), "TIE_F must be truncated out of top 20: {txt}");
 }
+
+// Re-check h, N-h1 (design 180r §4, U5): the per-macro breakdown credits each
+// macro of a site's union with the site's whole count. h14 (`dep/x.h:1`
+// counted twice in one translation unit, once under `A` and once under `B`,
+// `rules::wp180_limit_iii_named_bounds_line_counter_balanced_shift`) is one
+// section 47 entry `count 2, [A, B]`, so `A` and `B` are each credited 2 and
+// the per-macro figures sum to 4, more than the total of 2.
+#[test]
+fn wp180_by_macro_credits_site_union() {
+    use slip_model::ownership::CmdlineSkipped;
+
+    let run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
+    let mut s = run.ok(0xd4, run.verdict(VerdictKind::Verified), &[], &[]);
+    s.cmdline_skipped = Some(vec![CmdlineSkipped {
+        file: b"/src/dep/x.h".to_vec(),
+        line: 1,
+        column: 1,
+        count: 2,
+        macros: vec!["A".to_owned(), "B".to_owned()],
+    }]);
+    let mut r = run.report();
+    r.add_at(0, &s.observer, b"/src/u0.cpp", Some(&s), common::MAP_OK);
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+    assert_eq!(r.cmdline_skipped_groups(), 2);
+    let by = r.cmdline_skipped_by_macro();
+    assert_eq!(by, vec![("A".to_owned(), 2), ("B".to_owned(), 2)]);
+    assert!(by.iter().map(|(_, n)| n).sum::<u64>() > r.cmdline_skipped_groups());
+    assert!(r.to_text().contains("note: cmdline skipped by macro: A=2, B=2\n"), "{}", r.to_text());
+}

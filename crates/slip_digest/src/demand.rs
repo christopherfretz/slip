@@ -568,36 +568,19 @@ const PLACEHOLDER_LIMIT: usize = 256;
 /// Contexts deeper than this are not climbed by [`effective_kind`].
 const KIND_LIMIT: usize = 256;
 
-/// The rank of a kind in the order of decision 1 of
-/// `docs/wp/WP-045.md`: `ImplicitInstantiation` <
-/// `ExplicitInstantiationDeclaration` < `ExplicitInstantiationDefinition`,
-/// with `Undeclared` and no kind least. `ExplicitSpecialization` is never
-/// compared (it decides before any comparison).
-fn rank(k: Option<SpecKind>) -> u8 {
-    match k {
-        None | Some(SpecKind::Undeclared) => 0,
-        Some(SpecKind::ImplicitInstantiation) => 1,
-        Some(SpecKind::ExplicitInstantiationDeclaration) => 2,
-        Some(SpecKind::ExplicitInstantiationDefinition | SpecKind::ExplicitSpecialization) => 3,
-    }
-}
-
 /// The *effective kind* of entity `e` (`spec/digest-kinds.md` §11.10):
 /// the one specialisation kind the digest reads for it, from facts no use
 /// moves.
 ///
+/// Which entities have one is read off Kiln's records, innermost first:
+///
 /// - An entity with its own `SpecInfo` (a specialisation of a template)
-///   has that kind.
+///   has one; so has a member (`MemberSpecInfo`) of a class or
+///   enumeration that has the kind of an instantiation.
 /// - A member whose `MemberSpecInfo` kind is `ExplicitSpecialization` has
 ///   that kind, and so has a member template of an implicit instantiation
 ///   that `template <> template <...>` specialises (Kiln gives it no
 ///   `SpecInfo`: `units::specialised_member_template`).
-/// - Any other member of a class or enumeration that has an effective
-///   kind of an instantiation has the greater of its own `MemberSpecInfo`
-///   kind (none counts as least) and that of its class: Kiln leaves a
-///   member class defined before an explicit instantiation of its class
-///   `ImplicitInstantiation` (`kiln_sema/src/templ/spec.rs:1366-1398`), a
-///   member function too, and gives a field none.
 /// - A member of an explicit specialisation, or of a class that is not
 ///   made by instantiation, has none: it is written in source.
 /// - A declaration that is no member (a friend an instantiation
@@ -607,6 +590,16 @@ fn rank(k: Option<SpecKind>) -> u8 {
 /// - A local entity has none: anything declared in a function body is
 ///   written in full, in the stream of what holds the body.
 ///
+/// For an entity made by instantiation, which kind it has is Kiln's
+/// answer, not the walk's (WP-219 T6): `Ast::governing_explicit_inst_kind`
+/// of the innermost declaration on the way out with a `SpecInfo` or a
+/// `MemberSpecInfo` (a field, which has neither, takes its class's),
+/// `ImplicitInstantiation` when it gives none. Kiln propagates an explicit
+/// instantiation of a class to its members and
+/// leaves out a member declared `exclude_from_explicit_instantiation`
+/// (libc++'s `_LIBCPP_HIDE_FROM_ABI`), which stays an implicit
+/// instantiation.
+///
 /// `MemberSpecInfo` and `SpecInfo` are keyed by the entity's first
 /// declaration.
 pub(crate) fn effective_kind(w: &Walk<'_>, e: DeclId) -> Option<SpecKind> {
@@ -615,27 +608,37 @@ pub(crate) fn effective_kind(w: &Walk<'_>, e: DeclId) -> Option<SpecKind> {
     if w.is_local(e) {
         return None;
     }
-    // The members' own kinds, innermost first, up to the context that
-    // decides.
-    let mut owns: Vec<Option<SpecKind>> = Vec::new();
+    // The innermost member with Kiln's record: the declaration Kiln
+    // answers the governing kind of.
+    let mut subject = None;
     let mut x = e;
-    let mut base = None;
     for _ in 0..KIND_LIMIT {
         if let Some((_, i)) = ast.spec_info(x) {
-            base = Some(i.kind);
-            break;
+            return match i.kind {
+                SpecKind::ImplicitInstantiation
+                | SpecKind::ExplicitInstantiationDeclaration
+                | SpecKind::ExplicitInstantiationDefinition => Some(
+                    ast.governing_explicit_inst_kind(subject.unwrap_or(x))
+                        .unwrap_or(SpecKind::ImplicitInstantiation),
+                ),
+                // A member of an explicit specialisation is written in
+                // source.
+                k @ (SpecKind::ExplicitSpecialization | SpecKind::Undeclared) => {
+                    (x == e).then_some(k)
+                }
+            };
         }
         // A member template of an implicit instantiation that
         // `template <> template <...>` specialises is written in source,
         // and Kiln gives it no `SpecInfo` (`units::specialised_member_template`).
-        if crate::units::specialised_member_template(w, x) {
-            base = Some(SpecKind::ExplicitSpecialization);
-            break;
-        }
         let own = ast.member_spec_info(x).map(|(_, i)| i.kind);
-        if own == Some(SpecKind::ExplicitSpecialization) {
-            base = own;
-            break;
+        if crate::units::specialised_member_template(w, x)
+            || own == Some(SpecKind::ExplicitSpecialization)
+        {
+            return (x == e).then_some(SpecKind::ExplicitSpecialization);
+        }
+        if own.is_some() && subject.is_none() {
+            subject = Some(x);
         }
         let class = ast
             .decls
@@ -643,33 +646,13 @@ pub(crate) fn effective_kind(w: &Walk<'_>, e: DeclId) -> Option<SpecKind> {
             .ctx()
             .filter(|&c| ast.decls.record(c).is_some() || ast.decls.enumeration(c).is_some());
         match class {
-            Some(c) => {
-                owns.push(own);
-                x = w.entity(c);
-            }
+            Some(c) => x = w.entity(c),
             // No member (a friend an instantiation declared): its kind
             // is not the entity's, which `units::outside_only` decides.
-            None => break,
+            None => return None,
         }
     }
-    let mut kind = base;
-    for own in owns.into_iter().rev() {
-        kind = match kind {
-            Some(
-                c @ (SpecKind::ImplicitInstantiation
-                | SpecKind::ExplicitInstantiationDeclaration
-                | SpecKind::ExplicitInstantiationDefinition),
-            ) => {
-                if rank(own) > rank(Some(c)) {
-                    own
-                } else {
-                    Some(c)
-                }
-            }
-            Some(SpecKind::ExplicitSpecialization | SpecKind::Undeclared) | None => None,
-        };
-    }
-    kind
+    None
 }
 
 /// Whether entity `e` is of the *definition class* (§11.9): Kiln makes

@@ -836,7 +836,7 @@ fn fold_from_summary(
     // 224r §1.1: files whose blobs carried ownership entries written before designator metadata
     // existed (neither `has_designator` nor `no_designator` set).
     let mut blobs_without_designators: BTreeSet<Vec<u8>> = BTreeSet::new();
-    // Interim (ledger row 51): entity keys whose winning `name` came from a blob where the
+    // Interim (ledger row 73): entity keys whose winning `name` came from a blob where the
     // entity has `no_designator`, `is_unit == true`, and every prefix of its `namespace_path`
     // is inline in THAT blob (from `OpeningRole::inline` or `Designator::scope` only; never
     // across observers and never scanning printed text).
@@ -2482,7 +2482,7 @@ fn note_inline_from_designator(d: &Designator, out: &mut HashSet<Vec<Vec<u8>>>) 
     }
 }
 
-/// Interim (ledger row 51; removed in P-c once Kiln KQ2 / WP-3872 lands): the
+/// Interim (ledger row 73; removed in P-c once Kiln KQ2 / WP-3872 lands): the
 /// normalised display label of `info` for label-target matching.
 ///
 /// Reads ONLY structured [`Designator`] and inline-namespace metadata — never

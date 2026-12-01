@@ -1414,7 +1414,7 @@ by S4, not resolved to entities):
    - Whenever `units(N)` contains two or more distinct units, the fold appends a
      note to `FoldOutput::notes` listing them with their `unit_ref::short_labels`
      unit ids (`policy: <directive> <target> binds <n> units: …`).
-5. **Label target (interim, ledger row 51; replaced by Kiln KQ2 / WP-3872).**
+5. **Label target (interim, ledger row 73; replaced by Kiln KQ2 / WP-3872).**
    Consulted for binding only when `N` is empty. `L` is the set of observed
    entities whose normalised label equals `normalise_signature(<target>)`. An
    entity's label is computed from its display `name` and structured Kiln
