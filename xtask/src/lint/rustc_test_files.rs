@@ -282,7 +282,7 @@ mod tests {
             relative(root, None, "./crates/x/src/a.rs").as_deref(),
             Some("crates/x/src/a.rs")
         );
-        assert_eq!(relative(root, None, "/home/.cargo/registry/x.rs"), None);
+        assert_eq!(relative(root, None, "/elsewhere/registry/x.rs"), None);
         // WP-219 FR3 (variants V4 and V6): `#[path = "../…"]` files.
         assert_eq!(
             relative(root, None, "crates/x/examples/../src/e.rs").as_deref(),
