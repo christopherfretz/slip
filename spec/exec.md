@@ -1815,6 +1815,20 @@ as a `DECL` container to `--out`.
   `spec/verify.md` §2.3. Records of one `KeyId` from several observers
   are one record (except that local units retain the files their
   declarations lie in, merged across all matching records of that key).
+- An `@<hex>` entity (design 224r §2) is a prefix of a **unit id**
+  (`spec/model.md` §3.1), resolved by `slip_model::unit_ref::resolve`
+  over the unit ids of the line's set of records: `local_unit_key(KeyId,
+  f)` for each file `f` of a TU-local record (`Record::tu_local`: internal
+  linkage or in an unnamed namespace, the fold's criterion; one record
+  answers to several ids, one per file, and the line binds the record),
+  and any other record's `KeyId` (a using-declaration or a namespace
+  alias, local in the sense of WP-144 but not TU-local, included). One id: the records it is the id of. Two or
+  more: `Ambiguous`, ``<n> unit ids of the <set> start with `@<hex>`:
+  @<id>, …``, each id in full (64 digits), ascending. None: `NoUnit`,
+  ``no unit of the <set> has a unit id `@<hex>…` ``; when the digits start the
+  raw `KeyId` of TU-local records, it adds `; it starts the KeyId of
+  TU-local units, which a unit id names: @<id> (<file>), …`. A raw
+  `KeyId` of a TU-local unit never binds.
 
 Standard output:
 
@@ -1865,19 +1879,50 @@ declared file or reading a report.
   with the same bound on the selection and the same in-process parses.
 - Without `--post-image` the pre-image's records are printed; with it,
   the post-image's (no rules).
+- `--name <target>` (repeats; design 224r §5) keeps the records the
+  fold's name step binds `stay <target>` to (`spec/migrate.md` §7 step
+  4): the target is trimmed of blanks and loses one leading `::`, and a
+  record is kept when its designator (`slip_model::designator`, from
+  `Keys::designator`, the fold's own) has a rendering byte-equal to it,
+  through the fold's `designator::Index`. A record with no designator
+  (a class member, a using-declaration, a part unit) is never kept, and
+  no label, wildcard or `@` form is read: what the fold would bind by its
+  label step is not listed. Repeated, the union. It answers "what will
+  `stay <target>` bind"; a policy writer and the verify harness read the
+  pre-image's (`spec/verify.md` §2.3).
 - `--match` keeps the records whose name contains the substring (any of
-  them, if repeated).
+  them, if repeated), after `--name`.
 
-One line per record, sorted by `(name, key)`, records of one `KeyId` from
-several observers once:
+One line per **unit id** (`spec/model.md` §3.1), sorted by `(name, unit
+id)`, records of one `KeyId` from several observers once: a TU-local record (§8.8) is one line per file
+of its files, each with that file's unit id, and a TU-local record of no
+file is one line whose id is `-`; any other record is one line, its id
+its `KeyId`:
 
 ```
-<key, 16 hexadecimal digits> <kind> <declared|derived|tu> <flags> <name>
+<unit id, 16 hexadecimal digits> <kind> <declared|derived|tu> <flags> <name>
 ```
 
-`<flags>` is `-`, or `i` for an indeterminate unit and `f` for a fallback
-key (both: `if`). Status 0; an observer that does not parse is the
-warning of §8.8.
+The unit id is printed by its first 16 digits; when two ids of the
+listing share them, each such id is printed in full (64 digits,
+`unit_ref::short_labels`). `<flags>` is `-`, or `i` for an indeterminate
+unit and `f` for a fallback key (both: `if`). `<name>` and the fields
+below are written as `spec/verify.md` §7.1 writes a path (a byte below
+0x20, 0x7f, a backslash, a C1 control or a byte that is not UTF-8 is
+`\xNN`). Status 0; an observer that does not parse is the warning of
+§8.8.
+
+With `--fields` (design 224r §2), each line is tab-separated, for a
+program to read:
+
+```
+<unit id, 64 hex> \t <KeyId, 64 hex> \t <kind> \t <declared|derived|tu> \t <flags> \t <designator> \t <file> \t <name>
+```
+
+- `<designator>`: the designator's full rendering (every inline segment
+  written, an unnamed one as `(anonymous namespace)`), or `-` for none.
+- `<file>`: for a TU-local unit, the file its unit id is of; `-` otherwise.
+- `--fields` and `--key-fields` together are a usage error.
 
 With `--key-fields` (WP-220 fix round 3), each line also gives two fields
 of the unit's `Key` (`spec/digest.md` §3), before the name:
@@ -1895,8 +1940,9 @@ of the unit's `Key` (`spec/digest.md` §3), before the name:
 - Both are `-` for a fallback key (no `Key`).
 
 They are the records the walk keys the unit by, not a reading of
-`<name>`: a writer of declared lines (the verify harness of WP-220) uses
-them to tell which units share a parent and a name.
+`<name>`: they tell which units share a parent and a name. (The verify
+harness of WP-220 used them to bind a `stay` target until design 224r
+§5, which binds by `--name`.)
 
 ### 8.10 `resource`
 

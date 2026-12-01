@@ -4,8 +4,8 @@
 //! An option's value is the next argument, or follows `=` for a long option
 //! (`--store=x`) and directly for `-j` (`-j4`). An option given twice is a
 //! usage error unless it may repeat (`--db`, `--only`, `--root`, `--post`,
-//! `--match`). `--` ends the options. Paths and `--only` values are byte
-//! strings. `--post-image`, `--key-fields`, `--strict-names`,
+//! `--match`, `--name`). `--` ends the options. Paths and `--only` values are
+//! byte strings. `--post-image`, `--key-fields`, `--fields`, `--strict-names`,
 //! `--strict-strings` and `--members-only` are the options without a value.
 
 use std::ffi::{OsStr, OsString};
@@ -32,8 +32,9 @@ usage: slip plan  --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j 
                   [--owned <path>]... [--readonly <path>]... [--rebuilt <path>]...
                   [--existing-list <file>] [--members-only] [-j <n>]
                   [--root <dir>]... [--post <dir>]... [--store <dir>] [--only <substring>]... [--limit <n>]
-       slip units --plan <id or file> [--post-image] [--key-fields] [--root <dir>]... [--post <dir>]...
+       slip units --plan <id or file> [--post-image] [--key-fields | --fields] [--root <dir>]... [--post <dir>]...
                   [--store <dir>] [--only <substring>]... [--limit <n>] [--match <substring>]...
+                  [--name <target>]...
        slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   (--from <qualified name> --to <identifier> [--kind function|variable]
                    [--dependent offer|refuse|leave]
@@ -257,6 +258,11 @@ pub struct UnitsArgs {
     pub limit: Option<u64>,
     /// `--match`, in the order given (byte strings).
     pub matches: Vec<Vec<u8>>,
+    /// `--fields` (`224r` §2): each line the tab-separated fields of §8.9.
+    pub fields: bool,
+    /// `--name`, in the order given (byte strings): only the units a policy
+    /// name target of that text binds (`224r` §1.3 step 3, §5).
+    pub names: Vec<Vec<u8>>,
 }
 
 /// `slip reduce` (§8.12, `spec/edits.md` §10.2).
@@ -526,8 +532,14 @@ pub fn parse(args: &[OsString]) -> Result<Invocation, UsageError> {
 // ----- the scanner ------------------------------------------------------------
 
 /// The options of §8 that take no value.
-const FLAGS: &[&str] =
-    &["--post-image", "--key-fields", "--strict-names", "--strict-strings", "--members-only"];
+const FLAGS: &[&str] = &[
+    "--post-image",
+    "--key-fields",
+    "--fields",
+    "--strict-names",
+    "--strict-strings",
+    "--members-only",
+];
 
 /// The options of the commands of a transform that take no value (§8):
 /// `--write` is one here, where `resource --write` takes a directory.
@@ -938,15 +950,20 @@ fn parse_units(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--plan",
             "--post-image",
             "--key-fields",
+            "--fields",
             "--root",
             "--post",
             "--store",
             "--only",
             "--limit",
             "--match",
+            "--name",
         ],
-        &["--only", "--root", "--post", "--match"],
+        &["--only", "--root", "--post", "--match", "--name"],
     )?;
+    if values.flag("--key-fields") && values.flag("--fields") {
+        return usage("`units` takes `--key-fields` or `--fields`, not both");
+    }
     Ok(Invocation::Units(UnitsArgs {
         plan: values.plan("units")?,
         post_image: values.one("--post-image").is_some(),
@@ -956,6 +973,8 @@ fn parse_units(args: &[OsString]) -> Result<Invocation, UsageError> {
         only: values.bytes("--only"),
         limit: values.number("--limit", 0)?,
         matches: values.bytes("--match"),
+        fields: values.flag("--fields"),
+        names: values.bytes("--name"),
     }))
 }
 
