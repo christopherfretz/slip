@@ -836,11 +836,11 @@ fn fold_from_summary(
     // 224r §1.1: files whose blobs carried ownership entries written before designator metadata
     // existed (neither `has_designator` nor `no_designator` set).
     let mut blobs_without_designators: BTreeSet<Vec<u8>> = BTreeSet::new();
-    // Interim (ledger row 51): namespace paths observed as inline (from structured Kiln
-    // metadata only: `OpeningRole::inline`, `NamespaceOpening::is_inline`, `Designator::scope`),
-    // so `no_designator` units (`using`-declarations, deduction guides) inside an inline root
-    // qualify their interim label without scanning printed text.
-    let mut inline_namespaces: HashSet<Vec<Vec<u8>>> = HashSet::new();
+    // Interim (ledger row 51): entity keys whose winning `name` came from a blob where the
+    // entity has `no_designator`, `is_unit == true`, and every prefix of its `namespace_path`
+    // is inline in THAT blob (from `OpeningRole::inline` or `Designator::scope` only; never
+    // across observers and never scanning printed text).
+    let mut inline_root_labels: HashSet<Digest> = HashSet::new();
     // Maps file-scoped `local_unit_key(raw_key, decl_file)` back to `(raw_key, decl_file)`.
     let mut scoped_to_local: BTreeMap<Digest, (Digest, Vec<u8>)> = BTreeMap::new();
     let mut all_defined: BTreeSet<Digest> = BTreeSet::new();
@@ -930,19 +930,39 @@ fn fold_from_summary(
             });
         }
 
+        // Per-blob inline namespace paths (structured Kiln metadata only), used to decide
+        // whether a `no_designator` unit's `name` in THIS blob omitted its inline root.
+        let mut blob_inline_ns: HashSet<Vec<Vec<u8>>> = HashSet::new();
+        if let Some(rf) = &blob_reading {
+            for inst in &rf.instances {
+                for role in &inst.roles {
+                    if role.inline {
+                        blob_inline_ns.insert(rf.path_of(role).to_vec());
+                    }
+                }
+            }
+        }
+
         for row in &blob.rows {
             match row.kind {
                 FACT_KIND_OWNERSHIP => {
                     let fact = OwnershipFact::from_bytes(&row.payload).map_err(|e| {
                         FoldError::BadBlob { blob: blob_id, detail: format!("ownership row: {e}") }
                     })?;
+                    for ent in fact.entities.iter().chain(fact.local.iter()) {
+                        if let Some(d) = &ent.designator {
+                            note_inline_from_designator(d, &mut blob_inline_ns);
+                        }
+                    }
                     for ent in fact.entities {
                         if !ent.designator_known {
                             blobs_without_designators.insert(blob.file.clone());
                         }
-                        if let Some(d) = &ent.designator {
-                            note_inline_from_designator(d, &mut inline_namespaces);
-                        }
+                        let ent_inline_root = ent.designator.is_none()
+                            && ent.is_unit
+                            && !ent.namespace_path.is_empty()
+                            && (1..=ent.namespace_path.len())
+                                .all(|len| blob_inline_ns.contains(&ent.namespace_path[..len]));
                         entities
                             .entry(ent.key)
                             .and_modify(|cur| {
@@ -952,26 +972,41 @@ fn fold_from_summary(
                                 cur.units.extend(ent.unit);
                                 if ent.name < cur.name {
                                     cur.name.clone_from(&ent.name);
+                                    if ent_inline_root {
+                                        inline_root_labels.insert(ent.key);
+                                    } else {
+                                        inline_root_labels.remove(&ent.key);
+                                    }
                                     if ent.designator.is_some() {
                                         cur.designator.clone_from(&ent.designator);
                                     }
-                                } else if cur.designator.is_none() && ent.designator.is_some() {
-                                    cur.designator.clone_from(&ent.designator);
+                                } else {
+                                    if ent.name == cur.name && ent_inline_root {
+                                        inline_root_labels.insert(ent.key);
+                                    }
+                                    if cur.designator.is_none() && ent.designator.is_some() {
+                                        cur.designator.clone_from(&ent.designator);
+                                    }
                                 }
                                 if ent.namespace_path < cur.namespace_path {
                                     cur.namespace_path.clone_from(&ent.namespace_path);
                                 }
                             })
-                            .or_insert_with(|| EntityInfo {
-                                key: ent.key,
-                                kind: ent.kind,
-                                name: ent.name,
-                                namespace_path: ent.namespace_path,
-                                designator: ent.designator,
-                                ever_dependency: ent.dependency,
-                                ever_owned: !ent.dependency,
-                                ever_unit: ent.is_unit,
-                                units: ent.unit.into_iter().collect(),
+                            .or_insert_with(|| {
+                                if ent_inline_root {
+                                    inline_root_labels.insert(ent.key);
+                                }
+                                EntityInfo {
+                                    key: ent.key,
+                                    kind: ent.kind,
+                                    name: ent.name,
+                                    namespace_path: ent.namespace_path,
+                                    designator: ent.designator,
+                                    ever_dependency: ent.dependency,
+                                    ever_owned: !ent.dependency,
+                                    ever_unit: ent.is_unit,
+                                    units: ent.unit.into_iter().collect(),
+                                }
                             });
                     }
                     // MF-B: internal-linkage units are keyed by `(raw_key, blob.file)`.
@@ -979,9 +1014,11 @@ fn fold_from_summary(
                         if !ent.designator_known {
                             blobs_without_designators.insert(blob.file.clone());
                         }
-                        if let Some(d) = &ent.designator {
-                            note_inline_from_designator(d, &mut inline_namespaces);
-                        }
+                        let ent_inline_root = ent.designator.is_none()
+                            && ent.is_unit
+                            && !ent.namespace_path.is_empty()
+                            && (1..=ent.namespace_path.len())
+                                .all(|len| blob_inline_ns.contains(&ent.namespace_path[..len]));
                         let scoped = local_unit_key(&ent.key, &blob.file);
                         let local_key = (ent.key, blob.file.clone());
                         scoped_to_local.entry(scoped).or_insert_with(|| local_key.clone());
@@ -994,26 +1031,41 @@ fn fold_from_summary(
                                 cur.units.extend(ent.unit);
                                 if ent.name < cur.name {
                                     cur.name.clone_from(&ent.name);
+                                    if ent_inline_root {
+                                        inline_root_labels.insert(scoped);
+                                    } else {
+                                        inline_root_labels.remove(&scoped);
+                                    }
                                     if ent.designator.is_some() {
                                         cur.designator.clone_from(&ent.designator);
                                     }
-                                } else if cur.designator.is_none() && ent.designator.is_some() {
-                                    cur.designator.clone_from(&ent.designator);
+                                } else {
+                                    if ent.name == cur.name && ent_inline_root {
+                                        inline_root_labels.insert(scoped);
+                                    }
+                                    if cur.designator.is_none() && ent.designator.is_some() {
+                                        cur.designator.clone_from(&ent.designator);
+                                    }
                                 }
                                 if ent.namespace_path < cur.namespace_path {
                                     cur.namespace_path.clone_from(&ent.namespace_path);
                                 }
                             })
-                            .or_insert_with(|| EntityInfo {
-                                key: ent.key,
-                                kind: ent.kind,
-                                name: ent.name,
-                                namespace_path: ent.namespace_path,
-                                designator: ent.designator,
-                                ever_dependency: ent.dependency,
-                                ever_owned: !ent.dependency,
-                                ever_unit: ent.is_unit,
-                                units: ent.unit.into_iter().collect(),
+                            .or_insert_with(|| {
+                                if ent_inline_root {
+                                    inline_root_labels.insert(scoped);
+                                }
+                                EntityInfo {
+                                    key: ent.key,
+                                    kind: ent.kind,
+                                    name: ent.name,
+                                    namespace_path: ent.namespace_path,
+                                    designator: ent.designator,
+                                    ever_dependency: ent.dependency,
+                                    ever_owned: !ent.dependency,
+                                    ever_unit: ent.is_unit,
+                                    units: ent.unit.into_iter().collect(),
+                                }
                             });
                     }
                 }
@@ -1127,21 +1179,11 @@ fn fold_from_summary(
                         acc.barriers.extend(op.barriers);
                         acc.unkeyed.extend(op.unkeyed);
                         // WA2: retain `(namespace_path, in_included_root)` per view.
-                        if op.is_inline {
-                            inline_namespaces.insert(op.namespace_path.clone());
-                        }
                         acc.views.insert((op.namespace_path, op.in_included_root));
                     }
                 }
                 FACT_KIND_READING => {
                     let Some(fact) = blob_reading.take() else { continue };
-                    for inst in &fact.instances {
-                        for role in &inst.roles {
-                            if role.inline {
-                                inline_namespaces.insert(fact.path_of(role).to_vec());
-                            }
-                        }
-                    }
                     let seen = file_readings.entry(blob.file.clone()).or_default();
                     if !seen.iter().any(|(f, _)| *f == fact) {
                         seen.push((fact, blob_idx));
@@ -1321,7 +1363,7 @@ fn fold_from_summary(
         &entities,
         &local_entities,
         &blobs_without_designators,
-        &inline_namespaces,
+        &inline_root_labels,
     )?;
     if let Some((depth, file, offset, what)) = &dest_ambiguous {
         let depth = *depth as usize;
@@ -2450,7 +2492,11 @@ fn note_inline_from_designator(d: &Designator, out: &mut HashSet<Vec<Vec<u8>>>) 
 /// or deduction guide, every prefix of `namespace_path` was observed as inline),
 /// Kiln's display name omits the enclosing namespace prefix, so we qualify it with
 /// `info.namespace_path` before normalising.
-fn label_for_entity(info: &EntityInfo, inline_namespaces: &HashSet<Vec<Vec<u8>>>) -> String {
+fn label_for_entity(
+    key: Digest,
+    info: &EntityInfo,
+    inline_root_labels: &HashSet<Digest>,
+) -> String {
     let qualify = match &info.designator {
         Some(d) => {
             d.how == DesignatorHow::BlockFirst
@@ -2458,12 +2504,7 @@ fn label_for_entity(info: &EntityInfo, inline_namespaces: &HashSet<Vec<Vec<u8>>>
                 || (d.scope.first().is_some_and(ScopeSeg::is_elidable)
                     && d.scope.iter().find(|s| !s.is_elidable()).is_some_and(|s| s.unnamed))
         }
-        None => {
-            info.ever_unit
-                && !info.namespace_path.is_empty()
-                && (1..=info.namespace_path.len())
-                    .all(|len| inline_namespaces.contains(&info.namespace_path[..len]))
-        }
+        None => inline_root_labels.contains(&key),
     };
     if qualify && !info.namespace_path.is_empty() {
         let mut qualified = String::new();
@@ -2607,7 +2648,7 @@ fn resolve_policy(
     entities: &BTreeMap<Digest, EntityInfo>,
     local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
     blobs_without_designators: &BTreeSet<Vec<u8>>,
-    inline_namespaces: &HashSet<Vec<Vec<u8>>>,
+    inline_root_labels: &HashSet<Digest>,
 ) -> Result<Resolved, FoldError> {
     let mut stay = BTreeSet::new();
     let mut moves = BTreeSet::new();
@@ -2644,7 +2685,7 @@ fn resolve_policy(
         if let Some(d) = &info.designator {
             designator_index.insert(key, d);
         }
-        let lbl = label_for_entity(info, inline_namespaces);
+        let lbl = label_for_entity(key, info, inline_root_labels);
         by_label.entry(lbl).or_default().push(key);
         if need_ns {
             for len in 1..=info.namespace_path.len() {

@@ -1424,7 +1424,7 @@ by S4, not resolved to entities):
    an elidable inline namespace whose first non-elidable segment is unnamed, or
    the entity has no designator (`no_designator`), is its own unit (`ever_unit`),
    and every prefix of its `namespace_path` was observed as an inline namespace
-   (via `OpeningRole::inline`, `NamespaceOpening::is_inline`, or
+   in the blob supplying `name` (via `OpeningRole::inline` or
    `Designator::scope`), `name` is prefixed with `namespace_path` before
    normalising; otherwise `name` is normalised as is.
    - Entities in `L` are mapped to distinct unit ids via SF-I2 (`units(L)`)
