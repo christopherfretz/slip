@@ -1646,16 +1646,16 @@ fn wp219_t6_excluded_member_stays_implicit() {
     });
 }
 
-// WP-219, ledger row 51 (a Kiln defect, pinned): a member declared by an
+// WP-219, ledger row 54 (a Kiln defect, pinned): a member declared by an
 // explicit instantiation declaration (`extern template`) and then by an
 // explicit instantiation definition of its class is defined there (clang
 // 19 emits `_ZN1XIiE1fEv` as well as `_ZN1XIiE1gEv`), but Kiln's
 // `governing_explicit_inst_kind` stays `ExplicitInstantiationDeclaration`
 // for it. The digest takes Kiln's answer (T6). When Kiln is fixed this
 // test fails: assert `ExplicitInstantiationDefinition` for both and
-// delete ledger row 51.
+// delete ledger row 54.
 #[test]
-fn wp219_row51_extern_member_then_class_definition_is_kilns_declaration() {
+fn wp219_row54_extern_member_then_class_definition_is_kilns_declaration() {
     let src = "template <class T> struct X { int f() { return 1; } int g() { return 2; } };\n\
                extern template int X<int>::f();\n\
                template struct X<int>;\n";
@@ -1677,7 +1677,7 @@ fn wp219_row51_extern_member_then_class_definition_is_kilns_declaration() {
     });
 }
 
-// WP-219 T2 (ledger row 47): the digest's visibility row reads only the
+// WP-219 T2 (ledger row 50): the digest's visibility row reads only the
 // namespaces around a declaration (`enclosing.rs` `namespace_visibility`),
 // not the visibility clang merges from template arguments. Moving `T` out
 // of a hidden namespace changes the symbol of `S<T>::f` (clang 19,

@@ -151,6 +151,7 @@ fn sample_shard() -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
     }
@@ -189,6 +190,7 @@ fn failed_shard() -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
     }
@@ -508,6 +510,7 @@ fn small_shard() -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
     }
