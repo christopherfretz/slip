@@ -917,7 +917,13 @@ construct the reason names:
 - for a declaration or a block (§5.3, a friend's first declaration),
   the declaration's or the opening's first token;
 - for a site in a macro expansion, the outermost invocation in the
-  expanding file, as §4.2 places it.
+  expanding file, as §4.2 places it;
+- for a block refusal the fold records (`include_split`, `macro_body`,
+  `unkeyed_unit`; `spec/migrate.md` §4.4), the root opening's first token,
+  or the outermost invocation when a macro writes that token, whatever
+  token the reason is about: `namespace NSNAME {` with `#define NSNAME
+  legacy` refuses `macro_body` at `namespace` (`:3:1`), not at `NSNAME`
+  (`:3:11`) (WP-193 package K3).
 
 **Pin entries** are qualified names. A function is written with its
 parameter types (`legacy::helper(legacy::Mine)`); any other entity is

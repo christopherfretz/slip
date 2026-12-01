@@ -844,7 +844,11 @@ An `after` insertion bound to a
   votes per `09` §9.2–§9.3); `unresolved` claims have tiers 0 and 1 only;
   their range is a token's file range (§2.3).
 - A `refuse` claim's range is where a person must look: for `macro_body`
-  the token's bytes in the macro definition; for `not_owned`,
+  the token's bytes in the macro definition (but a block refusal of
+  `migrate`, which the fold records on the block's root opening, is at the
+  opening's first token, or at the outermost invocation when a macro writes
+  that token: `namespace NSNAME {` with `#define NSNAME legacy` refuses at
+  `namespace`; `spec/migrate.md` §4.4, `09` §11.2); for `not_owned`,
   `rebuilt` and `not_plain` the range Kiln gave for the name (§2.2), in whatever file
   it is; for every other reason the name token of the outermost
   invocation, or `[0, 0)` of the main file if there is none. It is also
