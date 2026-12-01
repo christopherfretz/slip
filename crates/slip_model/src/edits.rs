@@ -173,6 +173,13 @@ pub enum Reason {
     /// to the new namespace (`spec/migrate.md` §4.6, `to_ambiguous`). Added by
     /// WP-193 fix round 4.
     ToAmbiguous = 28,
+    /// No Kiln record tells whether an opening of the namespace being renamed
+    /// is written `inline` (an opening of an inline namespace that is not its
+    /// first declaration), so renaming the opening could change the inline-ness
+    /// of the destination (`spec/migrate.md` §9, cause `kiln/written-inline`,
+    /// until Kiln WP-3850 records the bit per opening). Added by WP-193
+    /// package K1.
+    InlineUnknown = 29,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

@@ -657,117 +657,53 @@ DestinationOpening := offset:       uv  the opening's `open_offset` (the block's
   reader, which reads `close`'s first byte as `forbids_tail`, see a byte `>= 2`
   and reject the row as malformed rather than misread it: an older reader
   fails closed.
-- `openings` (fix round 3): one entry per owned opening of `rule.from`
-  (`path_with_anon == rule.from`) at which this translation unit sees either
-  - `forbids_tail`: the tail `--to` writes there has more than one component
-    and the opening cannot take one (it is `inline`, carries a written
-    attribute, or (fix round 4, WD3) has any token between `namespace` (or
-    `inline`) and its `{` other than the components of its name and `::`, or
-    any macro expansion there; the WB3 rule of §9, now the fold's, §4.6 WC3);
-    or
-  - `macro_depth`: the least 1-based component of `rule.to`, among those the
-    renamed opening spells (past a shared parent prefix of a multi-component
-    `--from`), that is the name of an object-like macro (`#define` or `-D`)
-    in effect at the opening's name token: defined before it in translation
-    order and not ended before it by `#undef`, `-U`, a redefinition or
-    `pop_macro` (`push_macro` interruptions are not modelled: a macro pushed
-    and popped around the opening counts as in effect, conservatively). A
-    function-like macro does not expand before `{` and is not one. The
-    extractor requires the preprocessing record and fails without it.
+- `openings` (fix round 3): an owned opening of `rule.from` at which this
+  translation unit saw `forbids_tail` (a multi-component tail the opening
+  cannot take) or `macro_depth` (a `--to` component that is an object-like
+  macro in effect at the opening). **From WP-193 package K1 the extractor
+  writes no `openings`**: a tail of more than one component is refused at the
+  rule (`to_tail`, §4.6), and a `--to` component that is the name of any
+  macro definition is an `ambiguous` row. The format keeps the list (and the
+  fold its checks) for a reader of older blobs.
 
-- `namespace` / `inline_namespace`: an opening of the namespace whose path is
-  the prefix, written as a member of the prefix's parent (`rule.to[..depth-1]`,
-  inline and unnamed namespaces spelled); the kind is the inline-ness of the
-  namespace's **first** declaration in this translation unit.
-- `not_namespace`: anything else that the prefix's last component names as a
-  member of the parent's scope as qualified lookup sees it (inline and unnamed
-  namespaces transparent): a class or class template, a typedef or alias
-  declaration, a variable, a function or function template, an enumeration, an
-  unscoped enumerator of an enumeration in that scope, a concept, a
-  using-declaration, a namespace alias; and a namespace of that name reached
-  only through an inline or unnamed namespace (an opening in the parent would
-  declare a second namespace of that name beside it, which lookup then finds
-  ambiguous, not the destination). A block-scope function declaration or
-  `extern` variable (in a function, member function or lambda body) enters its
-  innermost enclosing namespace, as `rename`'s `name_taken` has it
-  (`spec/edits.md` §9.5: "A block-scope `extern` declaration enters its
-  innermost enclosing namespace"), and is recorded there, its `what` prefixed
-  `block-scope` (fix round 3, WC2). A class member, a local class, an ordinary
-  or `static` local variable, a block-scope using-declaration, a scoped
-  enumerator, a member of another namespace, or a specialisation declares no
-  name there and is not recorded. Fix round 6 (WF2): two kinds of declaration
-  enter names that are not their own. Each enumerator a namespace-scope
-  `using enum` brings ([enum.udecl]/2) is recorded in the scope of the
-  `using enum` (its `what` is `enumerator a `using enum` brings`), and each
-  member of a namespace-scope anonymous union, at any depth of nested
-  anonymous structs and unions ([class.union.anon]/1), in the scope the union
-  is declared in (`member of an anonymous union`). A `using enum` or an
-  anonymous union in a class or a block enters nothing there.
+From WP-193 package K1 (the design revisit of 2026-11-30, §3) the rows are
+two predicates, each read from Kiln's records; neither runs lookup in an
+imagined program, reads macro state at a location or reads bytes:
 
-- `ambiguous` (fix round 4, WD1): a declaration, of any kind (a namespace, a
-  class, a function, a variable, a typedef, an alias, an enumerator, a
-  concept, a using-declaration), named `rule.to[depth-1]` where the new
-  namespace `rule.to[..depth]` would also be found once the rename declares
-  it, or which it would hide. Recorded, for the first two cases below, only
-  when this translation unit does not already declare `rule.to[..depth]`
-  **before its first owned opening of `rule.from`** in translation order (then
-  the rename declares no new name; fix round 5: a declaration that comes only
-  after a renamed opening leaves every use between the two to find the new
-  name, `we-order-*`), and when the declaration is
-  - a member of `rule.to[..m]` for some `m < depth`, as qualified lookup there
-    sees it (inline and unnamed namespaces transparent): through an inline
-    parent the new name is found there together with it (`inline namespace
-    outer { namespace acme` beside a global `acme`, where `acme::g()` becomes
-    ambiguous), and from inside `rule.to[..depth-1]` the new name hides it
-    (conservative: this refuses a global `acme` under a non-inline `outer` too,
-    a case where a use of `acme::g()` inside `outer` would change meaning); or
-  - anywhere a using-directive brings the new name: a directive (at file
-    scope, or in a dependency, before or after the opening) nominating
-    `rule.to[..depth-1]`, a namespace that holds it through inline namespaces
-    only, or one that nominates such a namespace in turn; or
-  - (fix round 5, WE1 and WE2) a member of a namespace that any
-    using-directive of this translation unit nominates, or of one nested in
-    such a namespace through inline and unnamed namespaces only, wherever the
-    directive is written (at file scope, in a prefix scope of `rule.to`, in an
-    unrelated namespace, at block scope; in owned or dependency code; before
-    or after the opening; through a namespace alias). Every directive counts,
-    so a chain of directives (`using namespace a;` with `namespace a { using
-    namespace b; }`) is covered without a walk. This is the conservative form
-    of "as qualified lookup there sees it": qualified lookup in `rule.to[..m]`
-    (`m < depth`) or in the global namespace follows the directives there
-    ([namespace.qual]), and unqualified lookup from any scope a directive
-    applies to meets both names; the exact rule would depend on every use
-    site (a use from inside a user namespace holding the directive). No
-    exemption applies: the row is recorded even when the translation unit
-    declares `rule.to[..depth]` first. Its `what` ends `, which a
-    using-directive reaches` when only this case applies; or
-  - (fix round 6, WF1) a function or function template named
-    `rule.to[depth-1]`, anywhere: a member of any namespace, a friend (a hidden
-    friend, a friend declared only, a friend function template; in a class or a
-    class template, instantiated or not), or a block-scope function declaration.
-    Argument-dependent lookup may find it from a call such as `acme(s)` or
-    `acme<int>(s)` whose unqualified name ordinary lookup then finds to be the
-    new namespace, which turns argument-dependent lookup off
-    ([basic.lookup.argdep]/3: clang then rejects the call, "unexpected namespace
-    name"). The conservative form: no use site is consulted, and no exemption
-    applies. A member function or member function template, static or not, is
-    not found so and is not recorded (LLVM's `simple_ilist::sort` under
-    `llvm => sort`); a friend's scope is its innermost enclosing namespace. Its
-    `what` ends `, which argument-dependent lookup may find` when only this case
-    applies, and names the declaration's namespace.
-  The names that fix round 6 records (WF2, under `not_namespace`) are judged by
-  every case above as any other declaration: a `using enum` in a namespace a
-  directive nominates, or in a prefix scope, or an anonymous union so placed.
+- **(a) `namespace` / `inline_namespace` / `not_namespace`: each prefix
+  `rule.to[..depth]` resolves to exactly that namespace or to nothing**, in
+  Kiln's namespace tables, walked from the translation unit one component at
+  a time (`lookup_local` in the parent). When the table holds one namespace
+  declared in the parent itself and nothing else, every declaration of it is a
+  `namespace` row, or `inline_namespace` when the entity is inline (Kiln's
+  entity flag). Any other entry is a `not_namespace` row (the fold refuses the
+  rule, `to_not_namespace`), its `what` naming it: a class, typedef, function,
+  variable, enumerator, namespace alias or using-declaration (`what` from its
+  kind; a hidden friend's is prefixed `friend`), a `second namespace`, or a
+  `namespace reached through an inline namespace`. The walk stops at the first
+  prefix that resolves to nothing or is refused.
+- **(b) `ambiguous`: anything else bearing a component the rename writes.**
+  The components the rename writes are `rule.to[k-1]` for `k` past the parent
+  of `rule.from` (the shared parent prefix is not written). A row is recorded
+  at `depth = k` for every declaration of any kind and in any scope (a class
+  member, a local, a friend, a block-scope name, an enumerator, an anonymous
+  union's member included) named `rule.to[k-1]`, except a declaration of the
+  namespace `rule.to[..k]` itself as (a) resolved it; for every dependent name
+  Kiln's AST records with that name (an unresolved lookup such as `acme(t)`
+  or `acme<int>(t)`, a member of a dependent object, a name in a dependent
+  scope; `what` is `dependent name`); and for every macro definition of that
+  name in the preprocessing record, by membership, with no liveness window
+  (`what` is `macro`, at its `#`). A record that cannot list every definition
+  (a restored or imported record, a record whose scope is not full) gives one
+  row at the start of the main file whose `what` names cause
+  `kiln/macro-state`.
 
-  The directive itself is read by the extractor, not looked up in the basis:
-  its effect reaches the map as the fold's `to_ambiguous` refusal in the block
-  decisions of §4.6, which the map consults for every opening, refused or not
-  (§6.2, negative lookups included), so a basis that gains or loses the
-  refusal remaps every observer that planned the opening.
-
-  `what` names the declaration as for `not_namespace`. A scoped enumerator, a
-  member of an unrelated namespace and a block-scope name that stays in its
-  block are not recorded.
+The cost is over-refusal when a written `--to` component's name is used for
+anything else in a translation unit, which for a fresh root name is nothing.
+The fix-round-2-to-6 rows (lookup modelled over string paths: inline and
+unnamed namespaces, using-directives, argument-dependent lookup, block-scope
+declarations, translation-unit order and macros live at an opening) are
+replaced; their tests are kept, re-blessed to these predicates' refusals.
 
 The fold (§4.6) reads every observer's rows; the map reads the folded root
 extension 32 (§5.1).
@@ -1123,6 +1059,21 @@ pub trait FoldRule {
 
 Over every observer's kind-32 rows (a row whose `depth` or `macro_depth`
 exceeds `rule.to.len()` fails the fold with `FoldError::BadBlob`):
+
+- **`to_tail` (WP-193 package K1):** before reading any row, a rule whose
+  `--to` writes more than one component past the parent of `--from`
+  (`legacy => acme::v2`; not `a::legacy => a::acme`) fails the fold with
+  `FoldError::ToTail`, an input error:
+
+  ```
+  fold: to_tail: `--to` writes `<tail>` past the parent of `--from`; a tail of more than one component is refused until Kiln records each opening's header (kiln/opening-header)
+  ```
+
+  Whether an opening can take such a tail (`inline namespace a::b` and
+  `namespace [[attr]] a::b` are ill-formed) is a fact of the opening's header,
+  which Kiln does not record (ask K-F); Slip does not read the header's
+  bytes. WC1 and WC3 below are therefore not produced from package K1 (the
+  extractor writes no `openings`, §2.2); they stay for older blobs.
 
 - **S5, the destination path (`09` §4 S5):** if any row is `not_namespace`, the
   fold fails before resolving the policy with `FoldError::ToNotNamespace`,
@@ -1545,7 +1496,9 @@ lookup into shard section 41 (`consulted`):
   pin set, the basis is broken (§4.4: a refusal pins something) and the map
   fails (WP-193 fix round 2, SF-B3).
 - **Multi-component `--to` openings (`Reason::NestedOpening = 25`, WB3, WC3)**:
-  when the replaced tail has more than one component (`--to acme::v2`),
+  from WP-193 package K1 such a rule is refused before any edit (`to_tail`,
+  §4.6) and `nested_opening` is no longer produced; what follows is the rule
+  of fix rounds 2 to 9, kept for older blobs. When the replaced tail has more than one component (`--to acme::v2`),
   `inline` openings and openings carrying written attributes (`[[...]]`, empty
   `[[]]`, GNU `__attribute__`; excluding out-of-header `#pragma` attributes)
   cannot be renamed. Until fix round 4 the text said macro-expanded attributes
@@ -1575,44 +1528,31 @@ lookup into shard section 41 (`consulted`):
   two (fix round 3, WC3; until then the keep was at the anchor, where nothing
   contested it).
   - **`inline_mismatch` at the root (`Reason::InlineMismatch = 27`, WB1,
-    SF-C1)**: the renamed opening writes the components of `rule.to` past the
-    parent of `rule.from`; the last is inline iff the opening is written
-    `inline` and the tail has one component, the others never are. The root's
-    inline-ness is read from every declaration of it in this translation unit
-    (fix round 3, SF-C1): it is inline iff one of them is written `inline`
-    (the keyword at the opening's start or before its name, in the file or a
-    macro body), read-only, kept and dependency declarations included.
-    - When root extension 32 (§4.6) records some observer seeing one of those
-      prefixes with the other inline-ness than the root's, in either direction
-      and in any file (a read-only dependency included), the opening is refused
-      `inline_mismatch`.
-    - When the tail has one component, the root is inline and the opening is
-      not written `inline` (SF-C1), the opening is refused `inline_mismatch`:
-      renaming it would move its members out of an inline namespace. The map
-      does not render the opening inline instead.
-    - The inverse (fix round 4, WD2): when the tail has one component, the
-      opening is written `inline`, and some other declaration of the root in
-      this translation unit is not (an owned reopening, or one in a
-      dependency), the opening is refused `inline_mismatch` with its movers as
-      the pins. That other declaration stays (SF-C1 refuses it, or it is
-      read-only), and renaming the opening that supplies the root's
-      inline-ness would leave it the first declaration, non-inline: its
-      members leave the inline namespace, or a later `inline` reopening stops
-      compiling. Both routes reach a fixed point that compiles: with a `stay`
-      of the other opening's member, this opening's movers are pinned; with
-      none (deviation 4), both openings are refused and both stay.
-    - Unclear text (WP-193 fix round 6, audit A1): when some declaration of
-      the root in this translation unit has an opening whose text does not
-      tell whether it is written `inline`, the opening is refused
-      `inline_mismatch` with its movers as the pins. The text from the
-      opening's first token to its name is unclear when an `inline` word in
-      it is followed by anything but blanks and a name (a comment, a line
-      splice), when it holds a line splice (which can split the keyword), or
-      when no run of text joins the first token and the name (a function-like
-      macro's body and argument spelled in different files). Kiln records no
-      `inline` keyword location or written-inline bit of a declaration's own
-      (the AST flag is inherited from the original), so the text is the
-      source, and a reading the text cannot settle refuses.
+    SF-C1)**: from WP-193 package K1 a comparison of entity flags. The
+    renamed opening writes the one component of `rule.to` past the parent of
+    `rule.from` (a longer tail is refused at the rule, `to_tail`, §4.6). The
+    root is inline iff Kiln's entity flag says so, and the renamed opening
+    declares `rule.to` with that inline-ness. When root extension 32 (§4.6)
+    records some observer seeing `rule.to` itself with the other inline-ness,
+    in either direction and in any file (a read-only dependency included), the
+    opening is refused `inline_mismatch` with its movers as the pins. (The
+    parent prefixes are not written by the opening.)
+  - **`inline_unknown` (`Reason::InlineUnknown = 29`, WP-193 package K1,
+    cause `kiln/written-inline`)**: whether an opening is written `inline` is
+    known only where Kiln's records settle it
+    (`slip_kiln::openings::written_inline`): an opening of a non-inline
+    namespace is written plain (Kiln rejects `inline` on an extension of a
+    non-inline namespace, "non-inline namespace cannot be reopened as
+    inline"), and the first declaration of an inline namespace is written
+    `inline`. An opening of an inline namespace that is not its first
+    declaration may be written either way, and Kiln records no written-inline
+    bit per opening (WP-3850). When any declaration of the root in this
+    translation unit is such an opening (owned, read-only, kept or in a
+    dependency), every renamed opening of the root is refused
+    `inline_unknown` with its movers as the pins. The text of the opening is
+    not read. (Fix rounds 2 to 9 read it, from the opening's first token to
+    its name across macro bodies and inclusions; WA-I1 and WA-J1 showed runs
+    that reader misjoined. The reader is deleted.)
   Every refusal that applies is written at the anchor (a site refused for two
   reasons carries both in its pin entry, §8.1).
   - **`to_ambiguous` (fix round 4, WD1)** is the fold's (§4.6), from kind 32's

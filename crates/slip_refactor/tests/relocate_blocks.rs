@@ -558,16 +558,16 @@ fn move_crossing_block_name_refused_and_pins_movers() {
         )],
         &[],
         "refused",
-        // WP-193 fix round 7: an opening whose name is a macro argument is outside
-        // `opening_inline`'s whitelist and refuses `inline_mismatch` (an over-refusal
-        // until Kiln's written-inline bit lands; then `crossing` again), same pins.
-        &["refuse(inline_mismatch) a.cpp:2:1 pin legacy::sub::mover()"],
+        // WP-193 fix rounds 7 to 9 refused this `inline_mismatch` (the opening was
+        // outside `opening_inline`'s whitelist); package K1 reads inline-ness from
+        // Kiln's entity flag, so the opening refuses `crossing` again, same pins.
+        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::mover()"],
         None,
     )
     .unwrap();
     assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
-    assert_eq!(set.refusals[0].reason, Reason::InlineMismatch);
+    assert_eq!(set.refusals[0].reason, Reason::Crossing);
     assert_eq!(set.pins.len(), 1);
     assert_eq!(set.pins[0].pins.len(), 1);
 }
@@ -1028,231 +1028,98 @@ fn fr1_w3_p09c_and_variants_unrecorded_split_root_never_skips_silently() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "p04b plus adversarial grammar/piece variants B1-B7")]
 fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
-    let multi_rule = MigrateRule::parse("legacy", "acme::v2").unwrap();
-
-    // W2 (`p04b`): `inline namespace legacy` and `namespace [[deprecated]] legacy` with
-    // `--to acme::v2` MUST both be refused with `nested_opening`. WB3 (FR2): the pin set
-    // is the block's movers (`09` §11.3), named as `stay` names them (N-B1).
+    // WP-193 package K1: a `--to` that writes more than one component past the
+    // parent of `--from` is refused at the rule (`to_tail`, cause
+    // `kiln/opening-header`) until Kiln records each opening's header (K-F). The
+    // p04b fixture and B1 to B7 of fix round 1 ran `--to acme::v2` (and B4
+    // `outer::acme::v2`, B6 `a::b::c`); every one now refuses before any edit.
     let a_p04b = concat!(
-        "inline namespace legacy {\n",
-        "inline int f() { return 1; }\n",
-        "}\n",
-        "namespace [[deprecated]] legacy {\n",
-        "inline int g() { return 2; }\n",
-        "}\n",
+        "inline namespace legacy {\ninline int f() { return 1; }\n}\n",
+        "namespace [[deprecated]] legacy {\ninline int g() { return 2; }\n}\n",
     );
-    let r_p04b = run_inline_case(
-        "p04b-inline-attr-multi-to",
-        multi_rule.clone(),
-        "",
-        &[("a.cpp", a_p04b)],
-        &[],
-        "refused",
-        &[
-            // WP-193 fix round 7: the attributed opening is outside `opening_inline`'s
-            // whitelist, so every opening of the root also refuses `inline_mismatch`
-            // with the same pins (an over-refusal until Kiln's written-inline bit).
-            "refuse(inline_mismatch) a.cpp:1:1 pin legacy::f()",
-            "refuse(inline_mismatch) a.cpp:4:1 pin legacy::g()",
-            "refuse(nested_opening) a.cpp:1:1 pin legacy::f()",
-            "refuse(nested_opening) a.cpp:4:1 pin legacy::g()",
-        ],
-        None,
-    )
-    .unwrap();
-    assert!(r_p04b.passed, "{}", r_p04b.summary());
-    let set = r_p04b.edit_set.as_ref().unwrap();
-    assert_eq!(set.pins.len(), 2);
-    assert!(set.pins.iter().all(|p| p.pins.len() == 1), "WB3: nested_opening pins the movers");
-    // Round 2: staying the pins cures both openings; nothing is edited.
-    let r_p04b2 = run_inline_case(
-        "p04b-inline-attr-multi-to-r2",
-        multi_rule.clone(),
-        "stay legacy::f()\nstay legacy::g()\n",
-        &[("a.cpp", a_p04b)],
-        &[],
-        "verified",
-        &[],
-        None,
-    )
-    .unwrap();
-    assert!(r_p04b2.passed, "{}", r_p04b2.summary());
-    assert_post_compiles_cxx20("p04b-r2-cxx20", &r_p04b2.actual_post);
-
-    // Variant B1: valid multi-component `--to acme::v2` openings — plain, nested form,
-    // nested `::inline detail`, and `#pragma GCC visibility` (not a written header attribute) —
-    // MUST all rename using structured pieces `[Identifier("acme"), Literal("::"), Identifier("v2")]`
-    // and compile cleanly under `clang++-19 -std=c++20`!
     let a_b1 = concat!(
         "namespace legacy {\ninline int f() { return 1; }\n}\n",
         "namespace legacy::detail {\ninline int g() { return 2; }\n}\n",
         "namespace legacy::inline v1 {\ninline int h() { return 3; }\n}\n",
-        "#pragma GCC visibility push(default)\n",
-        "namespace legacy {\ninline int p() { return 4; }\n}\n",
-        "#pragma GCC visibility pop\n",
     );
-    let post_b1 = concat!(
-        "namespace acme::v2 {\ninline int f() { return 1; }\n}\n",
-        "namespace acme::v2::detail {\ninline int g() { return 2; }\n}\n",
-        "namespace acme::v2::inline v1 {\ninline int h() { return 3; }\n}\n",
-        "#pragma GCC visibility push(default)\n",
-        "namespace acme::v2 {\ninline int p() { return 4; }\n}\n",
-        "#pragma GCC visibility pop\n",
-    );
-    let r_b1 = run_inline_case(
-        "var-b1-multi-to-valid",
-        multi_rule.clone(),
-        "",
-        &[("a.cpp", a_b1)],
-        &[("a.cpp", post_b1)],
-        "verified",
-        &[],
-        None,
-    )
-    .unwrap();
-    assert!(r_b1.passed, "{}", r_b1.summary());
-    let set_b1 = r_b1.edit_set.as_ref().unwrap();
-    assert_eq!(set_b1.edits.len(), 4);
-    let expected_pieces = vec![
-        Piece::Identifier { text: b"acme".to_vec(), key: None },
-        Piece::Literal(b"::".to_vec()),
-        Piece::Identifier { text: b"v2".to_vec(), key: None },
-    ];
-    for e in &set_b1.edits {
-        assert_eq!(e.pieces, expected_pieces, "must use structured name pieces, not join(\"::\")");
-    }
-    assert_post_compiles_cxx20("var-b1-cxx20", &r_b1.actual_post);
-
-    // Variant B2: empty `[[]]` attribute and GNU `__attribute__((visibility("default")))`
-    // are both rejected by clang on nested namespace definitions -> must refuse `nested_opening`!
-    let a_b2 = concat!(
-        "namespace [[]] legacy {\ninline int f() { return 1; }\n}\n",
-        "namespace legacy __attribute__((visibility(\"default\"))) {\ninline int g() { return 2; }\n}\n",
-    );
-    let r_b2 = run_inline_case(
-        "var-b2-empty-and-gnu-attr",
-        multi_rule.clone(),
-        "",
-        &[("a.cpp", a_b2)],
-        &[],
-        "refused",
-        &[
-            // WP-193 fix round 7: `[[]]` is outside `opening_inline`'s whitelist.
-            "refuse(inline_mismatch) a.cpp:1:1 pin legacy::f()",
-            "refuse(inline_mismatch) a.cpp:4:1 pin legacy::g()",
-            "refuse(nested_opening) a.cpp:1:1 pin legacy::f()",
-            "refuse(nested_opening) a.cpp:4:1 pin legacy::g()",
-        ],
-        None,
-    )
-    .unwrap();
-    assert!(r_b2.passed, "{}", r_b2.summary());
-
-    // Variant B3: macro-expanded `inline` and macro-expanded `[[deprecated]]` -> must refuse!
-    let a_b3 = concat!(
-        "#define INL inline\n",
-        "#define DEPR [[deprecated]]\n",
-        "INL namespace legacy {\ninline int f() { return 1; }\n}\n",
-        "namespace DEPR legacy {\ninline int g() { return 2; }\n}\n",
-    );
-    let r_b3 = run_inline_case(
-        "var-b3-macro-inline-attr",
-        multi_rule.clone(),
-        "",
-        &[("a.cpp", a_b3)],
-        &[],
-        "refused",
-        &[
-            // WP-193 fix round 7: `INL` and `DEPR` are outside `opening_inline`'s whitelist.
-            "refuse(inline_mismatch) a.cpp:3:1 pin legacy::f()",
-            "refuse(inline_mismatch) a.cpp:6:1 pin legacy::g()",
-            "refuse(nested_opening) a.cpp:3:1 pin legacy::f()",
-            "refuse(nested_opening) a.cpp:6:1 pin legacy::g()",
-        ],
-        None,
-    )
-    .unwrap();
-    assert!(r_b3.passed, "{}", r_b3.summary());
-
-    // Variant B4: `--from outer::legacy --to outer::acme::v2` on `namespace outer::inline legacy {`
-    // must refuse `nested_opening` (replacing `legacy` with `acme::v2` would make `acme` inline!).
-    let r_b4 = run_inline_case(
-        "var-b4-nested-inline-root",
-        MigrateRule::parse("outer::legacy", "outer::acme::v2").unwrap(),
-        "",
-        &[("a.cpp", "namespace outer::inline legacy {\ninline int f() { return 1; }\n}\n")],
-        &[],
-        "refused",
-        &["refuse(nested_opening) a.cpp:1:1 pin outer::f()"],
-        None,
-    )
-    .unwrap();
-    assert!(r_b4.passed, "{}", r_b4.summary());
-
-    // Variant B5: `inline namespace legacy` with ONLY stayers under `--to acme::v2` -> kept,
-    // no refusal, compiles cleanly!
+    let a_b2 = "namespace [[]] legacy {\ninline int f() { return 1; }\n}\n";
+    let a_b3 = "#define INL inline\nINL namespace legacy {\ninline int f() { return 1; }\n}\n";
     let a_b5 = "inline namespace legacy {\ninline int s() { return 0; }\n}\n";
-    let r_b5 = run_inline_case(
-        "var-b5-inline-all-stayers",
-        multi_rule.clone(),
-        "stay legacy::s()\n",
-        &[("a.cpp", a_b5)],
-        &[],
-        "verified",
-        &[],
-        None,
-    )
-    .unwrap();
-    assert!(r_b5.passed, "{}", r_b5.summary());
-    assert_post_compiles_cxx20("var-b5-cxx20", &r_b5.actual_post);
+    let a_b7 = "namespace /* [[deprecated]] */ legacy {\ninline int f() { return 1; }\n}\n";
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        ("p04b-inline-attr-multi-to", "legacy", "acme::v2", "", a_p04b),
+        ("var-b1-multi-to-valid", "legacy", "acme::v2", "", a_b1),
+        ("var-b2-empty-attr", "legacy", "acme::v2", "", a_b2),
+        ("var-b3-macro-inline", "legacy", "acme::v2", "", a_b3),
+        (
+            "var-b4-nested-inline-root",
+            "outer::legacy",
+            "outer::acme::v2",
+            "",
+            "namespace outer::inline legacy {\ninline int f() { return 1; }\n}\n",
+        ),
+        ("var-b5-inline-all-stayers", "legacy", "acme::v2", "stay legacy::s()\n", a_b5),
+        (
+            "var-b6-three-components",
+            "legacy",
+            "a::b::c",
+            "",
+            "namespace legacy {\ninline int f() { return 1; }\n}\n",
+        ),
+        ("var-b7-comment-multi", "legacy", "acme::v2", "", a_b7),
+    ];
+    for (tag, from, to, policy, a) in cases {
+        let res = run_inline_case(
+            tag,
+            MigrateRule::parse(from, to).unwrap(),
+            policy,
+            &[("a.cpp", a)],
+            &[],
+            "input",
+            &[],
+            None,
+        )
+        .unwrap();
+        let err = res.fold_error.as_deref().unwrap_or_default();
+        assert!(res.passed && err.contains("to_tail"), "{tag}: {}", res.summary());
+        assert!(err.contains("kiln/opening-header"), "{tag}: {err}");
+    }
 
-    // Variant B6: 3-component `--to a::b::c` builds 5 structured pieces and compiles!
-    let r_b6 = run_inline_case(
-        "var-b6-three-components",
-        MigrateRule::parse("legacy", "a::b::c").unwrap(),
-        "",
-        &[("a.cpp", "namespace legacy {\ninline int f() { return 1; }\n}\n")],
-        &[("a.cpp", "namespace a::b::c {\ninline int f() { return 1; }\n}\n")],
-        "verified",
-        &[],
-        None,
-    )
-    .unwrap();
-    assert!(r_b6.passed, "{}", r_b6.summary());
-    assert_eq!(
-        r_b6.edit_set.as_ref().unwrap().edits[0].pieces,
-        vec![
-            Piece::Identifier { text: b"a".to_vec(), key: None },
-            Piece::Literal(b"::".to_vec()),
-            Piece::Identifier { text: b"b".to_vec(), key: None },
-            Piece::Literal(b"::".to_vec()),
-            Piece::Identifier { text: b"c".to_vec(), key: None },
-        ]
-    );
-    assert_post_compiles_cxx20("var-b6-cxx20", &r_b6.actual_post);
-
-    // Variant B7: a comment containing `[[deprecated]]` in the header. What it
-    // exercises today: the multi-component check does not read the comment as an
-    // attribute, so the refusal set is exactly `inline_mismatch`, with no
-    // `nested_opening`. A comment is outside `opening_inline`'s whitelist (WP-193
-    // fix round 7), so the block refuses `inline_mismatch`, an over-refusal until
-    // Kiln's written-inline bit lands. The comment-preserving rename and its compile
-    // are not exercised until then (re-check h's note on `var-b7`); with the bit,
-    // this case goes back to asserting them.
-    let r_b7 = run_inline_case(
-        "var-b7-comment-not-attr",
-        multi_rule,
-        "",
-        &[("a.cpp", "namespace /* [[deprecated]] */ legacy {\ninline int f() { return 1; }\n}\n")],
-        &[],
-        "refused",
-        &["refuse(inline_mismatch) a.cpp:1:1 pin legacy::f()"],
-        None,
-    )
-    .unwrap();
-    assert!(r_b7.passed, "{}", r_b7.summary());
+    // The single-component rename of the same headers: the rename edits only the
+    // name token at Kiln's recorded location, so an attribute or a comment in the
+    // header is kept as written (the header lexer of fix rounds 4 to 9 is gone).
+    for (tag, a, post) in [
+        (
+            "var-b2-single",
+            a_b2,
+            "namespace [[]] acme {\ninline int f() { return 1; }\n}\n",
+        ),
+        (
+            "var-b7-comment-single",
+            a_b7,
+            "namespace /* [[deprecated]] */ acme {\ninline int f() { return 1; }\n}\n",
+        ),
+        (
+            "var-b1-single",
+            a_b1,
+            concat!(
+                "namespace acme {\ninline int f() { return 1; }\n}\n",
+                "namespace acme::detail {\ninline int g() { return 2; }\n}\n",
+                "namespace acme::inline v1 {\ninline int h() { return 3; }\n}\n",
+            ),
+        ),
+    ] {
+        let res =
+            run_inline_case(tag, rule(), "", &[("a.cpp", a)], &[("a.cpp", post)], "verified", &[], None)
+                .unwrap();
+        assert!(res.passed, "{}", res.summary());
+        let set = res.edit_set.as_ref().unwrap();
+        for e in &set.edits {
+            assert_eq!(e.pieces, [Piece::Identifier { text: b"acme".to_vec(), key: None }]);
+        }
+        assert_post_compiles_cxx20(&format!("{tag}-cxx20"), &res.actual_post);
+    }
 }
 
 #[test]
@@ -1398,10 +1265,10 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("a.cpp", a_c1)],
         &[],
         "refused",
-        // WP-193 fix round 7: an opening whose name is a macro argument is outside
-        // `opening_inline`'s whitelist and refuses `inline_mismatch` (an over-refusal
-        // until Kiln's written-inline bit lands; then `crossing` again), same pins.
-        &["refuse(inline_mismatch) a.cpp:2:1 pin legacy::sub::m()"],
+        // WP-193 fix rounds 7 to 9 refused this `inline_mismatch` (the opening was
+        // outside `opening_inline`'s whitelist); package K1 reads inline-ness from
+        // Kiln's entity flag, so the opening refuses `crossing` again, same pins.
+        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::m()"],
         None,
     )
     .unwrap();
@@ -1488,10 +1355,10 @@ fn fr1_sf2_p19_refused_block_pins_nested_namespace_movers() {
         &[("a.cpp", a)],
         &[],
         "refused",
-        // WP-193 fix round 7: an opening whose name is a macro argument is outside
-        // `opening_inline`'s whitelist and refuses `inline_mismatch` (an over-refusal
-        // until Kiln's written-inline bit lands; then `crossing` again), same pins.
-        &["refuse(inline_mismatch) a.cpp:2:1 pin legacy::sub::m()"],
+        // WP-193 fix rounds 7 to 9 refused this `inline_mismatch` (the opening was
+        // outside `opening_inline`'s whitelist); package K1 reads inline-ness from
+        // Kiln's entity flag, so the opening refuses `crossing` again, same pins.
+        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::m()"],
         None,
     )
     .unwrap();

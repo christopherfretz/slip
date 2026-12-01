@@ -1791,26 +1791,26 @@ impl UsedDeclaredOnlyFact {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum DestinationKind {
-    /// An opening of the namespace whose path is the prefix, which is not inline
-    /// in the observer (its first declaration there has no `inline`).
+    /// A declaration of the namespace the prefix resolves to in Kiln's tables
+    /// (predicate (a), `spec/migrate.md` §2.2), which is not inline (Kiln's
+    /// entity flag).
     Namespace = 1,
-    /// An opening of the namespace whose path is the prefix, which is inline in
-    /// the observer (its first declaration there is `inline namespace`).
+    /// As [`DestinationKind::Namespace`], for an inline namespace.
     InlineNamespace = 2,
-    /// Anything else that the prefix's last component names in the scope of the
-    /// prefix's parent: a class, a typedef or alias, a variable, a function, an
-    /// enumeration or an unscoped enumerator, a template, a concept, a
-    /// using-declaration, a namespace alias (which is not a namespace that can
-    /// be reopened), or a namespace reached through an inline namespace (an
-    /// opening of the prefix would extend it, not declare the destination).
+    /// An entry of the prefix's parent's table that is not one namespace
+    /// declared in the parent itself: a class, a typedef or alias, a variable,
+    /// a function, an enumerator, a namespace alias, a using-declaration, a
+    /// hidden friend, a second namespace, or a namespace reached through an
+    /// inline namespace (predicate (a); the fold refuses the rule,
+    /// `to_not_namespace`).
     NotNamespace = 3,
-    /// A declaration of the prefix's last component in another scope where the
-    /// new namespace would also be found, or which it would hide (WP-193 fix
-    /// round 4, WD1, `to_ambiguous`): an enclosing namespace of the prefix's
-    /// parent (an inline parent exposes the new name there; from inside the
-    /// parent the new name hides it), or any namespace scope when a
-    /// using-directive reaches the new name. Recorded only when the
-    /// translation unit does not already declare the prefix.
+    /// Anything else bearing a component the rename writes (predicate (b),
+    /// WP-193 package K1; fix round 4's lookup model until then): a
+    /// declaration of any kind and scope named so, a dependent name Kiln
+    /// records with that name, or a macro definition of it (by membership in
+    /// the preprocessing record, cause `kiln/macro-state` when the record
+    /// cannot list them all). The fold refuses every renamed opening
+    /// `to_ambiguous`.
     Ambiguous = 4,
 }
 

@@ -259,6 +259,13 @@ pub enum FoldError {
     /// any edit (`to_is_macro`), as `rename`'s `name_taken`. The least such opening
     /// by `(file, offset)` is named, with the least component defined there.
     ToIsMacro { component: String, file: Vec<u8>, offset: u64 },
+    /// WP-193 package K1: `--to` writes more than one component past the parent
+    /// of `--from` (`legacy => acme::v2`). Whether an opening can take such a tail
+    /// (`inline namespace a::b` and `namespace [[attr]] a::b` are ill-formed) is a
+    /// question of the opening's header, which Kiln does not record yet (ask K-F):
+    /// refused at the rule, before any edit (`to_tail`, cause
+    /// `kiln/opening-header`).
+    ToTail { tail: String },
 }
 
 impl fmt::Display for FoldError {
@@ -352,6 +359,10 @@ impl fmt::Display for FoldError {
                 f,
                 "fold: to_is_macro: `{component}` is an object-like macro defined at the opening at {}@{offset}: the renamed opening would expand it",
                 String::from_utf8_lossy(file)
+            ),
+            FoldError::ToTail { tail } => write!(
+                f,
+                "fold: to_tail: `--to` writes `{tail}` past the parent of `--from`; a tail of more than one component is refused until Kiln records each opening's header (kiln/opening-header)"
             ),
             FoldError::FriendFirstDeclaration { dependent, primary } => write!(
                 f,
@@ -630,6 +641,13 @@ fn validate_options(options: &FoldOptions) -> Result<(), FoldError> {
     }
     if let Err((i, e)) = options.policy.validate() {
         return Err(FoldError::InvalidOptions(format!("policy[{i}]: {e}")));
+    }
+    // K1: the components `--to` writes past the parent of `--from` (`rule.validate`
+    // has checked that `--from` is not empty).
+    let tail = options.rule.to.len().saturating_sub(options.rule.from.len() - 1);
+    if tail > 1 {
+        let tail = MigrateRule::format_path(&options.rule.to[options.rule.from.len() - 1..]);
+        return Err(FoldError::ToTail { tail });
     }
     if options.max_fixed_point_steps == 0 {
         return Err(FoldError::InvalidOptions("max_fixed_point_steps must be >= 1".to_owned()));

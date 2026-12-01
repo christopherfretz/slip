@@ -292,6 +292,37 @@ fn assert_converged(name: &str, lp: &Loop, obs: Obs<'_>) {
     compile(name, &last.actual_post, obs).unwrap();
 }
 
+/// WP-193 package K1: a `--to` writing more than one component past the parent
+/// of `--from` is refused at the rule (`to_tail`, cause `kiln/opening-header`,
+/// until Kiln records each opening's header), before any edit.
+fn assert_to_tail(name: &str, lp: &Loop) {
+    assert!(
+        matches!(&lp.end, End::FoldError(e) if e.contains("to_tail") && e.contains("kiln/opening-header")),
+        "{name}: {:?}: {:?}",
+        lp.end,
+        lp.refusals
+    );
+    assert_eq!(lp.rounds, 1, "{name}: refused at the rule, before any edit");
+}
+
+/// WP-193 package K1, predicate (b): something other than the destination
+/// namespace bears a component `--to` writes, so every renamed opening refuses
+/// `to_ambiguous` pinning its movers; the pinned run converges and edits no
+/// file, and the image compiles.
+fn assert_ambiguous_kept(name: &str, lp: &Loop, files: &[(&str, &str)], obs: Obs<'_>) {
+    let first = lp.refusals.first().cloned().unwrap_or_default();
+    assert!(
+        first.iter().any(|l| l.starts_with("refuse(to_ambiguous) ")),
+        "{name}: {:?}: {:?}",
+        lp.end,
+        lp.refusals
+    );
+    assert_converged(name, lp, obs);
+    for (f, text) in files {
+        assert_eq!(post(lp, f), *text, "{name}: {f} was edited");
+    }
+}
+
 fn post(lp: &Loop, file: &str) -> String {
     String::from_utf8(lp.last.as_ref().unwrap().actual_post[file].clone()).unwrap()
 }
@@ -319,10 +350,18 @@ fn wb3_nested_opening_one_site_converges_in_every_observer_order() {
         &[("a.cpp", &["-DY1"]), ("a.cpp", &["-DX"]), ("a.cpp", &["-DY2"])],
         &[("a.cpp", &["-DY1"]), ("a.cpp", &["-DY2"]), ("a.cpp", &["-DX"])],
     ];
-    let mut finals = BTreeSet::new();
+    // WP-193 package K1: `--to acme::v2` is refused at the rule in every order.
     for (i, o) in orders.iter().enumerate() {
         let name = format!("wb3-one-site-order{i}");
         let lp = pin_loop(&name, &multi(), "", &[("a.cpp", a)], Some(o));
+        assert_to_tail(&name, &lp);
+    }
+    // The single-component rename of the same opening renames in every order (the
+    // attribute is kept as written; the opening's entity is non-inline).
+    let mut finals = BTreeSet::new();
+    for (i, o) in orders.iter().enumerate() {
+        let name = format!("wb3-one-site-single-order{i}");
+        let lp = pin_loop(&name, &rule(), "", &[("a.cpp", a)], Some(o));
         assert_converged(&name, &lp, Some(o));
         finals.insert((lp.rounds, lp.policy.clone(), post(&lp, "a.cpp")));
     }
@@ -334,8 +373,12 @@ fn wb3_nested_opening_without_local_movers_keeps() {
     // An inline root whose only member stays: no mover is local, so the opening
     // votes `keep` (W4) instead of refusing; nothing is edited.
     let a = "inline namespace legacy {\ninline int s() { return 0; }\n}\n";
+    // WP-193 package K1: refused at the rule under `--to acme::v2`; under `--to
+    // acme` the block is all stayers and is kept.
     let lp = pin_loop("wb3-keep", &multi(), "stay legacy::s()\n", &[("a.cpp", a)], None);
-    assert_converged("wb3-keep", &lp, None);
+    assert_to_tail("wb3-keep", &lp);
+    let lp = pin_loop("wb3-keep-single", &rule(), "stay legacy::s()\n", &[("a.cpp", a)], None);
+    assert_converged("wb3-keep-single", &lp, None);
     assert_eq!(lp.rounds, 1);
     assert_eq!(post(&lp, "a.cpp"), a);
 }
@@ -431,12 +474,9 @@ fn wb1_inline_prefix_of_a_multi_component_destination() {
     // non-inline: an inline `acme` in a dependency refuses.
     let dep = "#pragma once\ninline namespace acme {\nint x;\n}\n";
     let a = "#include \"dep/acme.h\"\nnamespace legacy {\ninline int f() { return 1; }\n}\n";
+    // WP-193 package K1: such a `--to` is refused at the rule (`to_tail`).
     let lp = pin_loop("wb1-prefix", &multi(), "", &[("dep/acme.h", dep), ("a.cpp", a)], None);
-    assert_eq!(
-        lp.refusals[0],
-        BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()".to_owned()])
-    );
-    assert_converged("wb1-prefix", &lp, None);
+    assert_to_tail("wb1-prefix", &lp);
 }
 
 // ---------------------------------------------------------------------------
@@ -466,19 +506,37 @@ fn wb2_to_names_a_non_namespace() {
         ("enumerator", "enum E { acme };\n", "enumerator"),
         ("concept", "template <class T> concept acme = true;\n", "concept"),
         ("class-template", "template <class T> struct acme {};\n", "class"),
-        ("through-inline", "inline namespace v1 {\nnamespace acme {}\n}\n", "inline or unnamed"),
-        ("through-unnamed", "namespace {\nnamespace acme {}\n}\n", "inline or unnamed"),
+        (
+            "through-inline",
+            "inline namespace v1 {\nnamespace acme {}\n}\n",
+            "reached through an inline namespace",
+        ),
     ];
     for (tag, decl, what) in cases {
         let a = format!("{decl}{legacy}");
         assert_to_not_namespace(&format!("wb2-{tag}"), &rule(), &[("a.cpp", &a)], what);
     }
-    // A prefix that is a namespace and a last component that is not.
-    let a = format!("namespace acme {{\nstruct v2 {{}};\n}}\n{legacy}");
-    assert_to_not_namespace("wb2-component", &multi(), &[("a.cpp", &a)], "`acme::v2` is a class");
-    // A prefix that is not a namespace.
-    let a = format!("struct acme {{}};\n{legacy}");
-    assert_to_not_namespace("wb2-prefix", &multi(), &[("a.cpp", &a)], "`acme` is a class");
+    // A prefix that is a namespace and a last component that is not (WP-193
+    // package K1: the multi-component tail of the old cases is refused at the
+    // rule, so the prefix is the shared parent of `--from` and `--to`).
+    let nested = MigrateRule::parse("p::legacy", "p::acme").unwrap();
+    let a = "namespace p {\nstruct acme {};\n}\nnamespace p::legacy {\ninline int f() { return 1; }\n}\n";
+    assert_to_not_namespace("wb2-component", &nested, &[("a.cpp", a)], "`p::acme` is a class");
+    for (tag, a) in [
+        ("wb2-component-multi", format!("namespace acme {{\nstruct v2 {{}};\n}}\n{legacy}")),
+        ("wb2-prefix-multi", format!("struct acme {{}};\n{legacy}")),
+    ] {
+        let lp = pin_loop(tag, &multi(), "", &[("a.cpp", &a)], None);
+        assert_to_tail(tag, &lp);
+    }
+    // Through an unnamed namespace: Kiln's table at global scope holds no `acme`
+    // (an unnamed namespace is reached by a using-directive, not by the table), so
+    // predicate (a) resolves nothing and predicate (b) refuses the namespace
+    // `acme` that is not the destination (`to_ambiguous`), pinning the movers.
+    let a = format!("namespace {{\nnamespace acme {{}}\n}}\n{legacy}");
+    let files = [("a.cpp", a.as_str())];
+    let lp = pin_loop("wb2-through-unnamed", &rule(), "", &files, None);
+    assert_ambiguous_kept("wb2-through-unnamed", &lp, &files, None);
     // In a read-only dependency.
     let dep = "#pragma once\nstruct acme {};\n";
     let a = format!("#include \"dep/acme.h\"\n{legacy}");
@@ -497,10 +555,20 @@ fn wb2_names_that_are_not_members_of_the_destination_s_parent_do_not_refuse() {
         "enum class E { acme };\n",
         "namespace acme {}\n",
     ];
+    // WP-193 package K1 re-blesses the first four: predicate (b) refuses any
+    // declaration bearing the name `acme` other than the destination namespace
+    // (`to_ambiguous`, an over-refusal the revisit accepts: a fresh root name is
+    // used for nothing else), pinning the movers; the pinned run renames nothing.
+    // The last (the destination namespace itself) renames.
     for (i, decl) in decls.iter().enumerate() {
         let a = format!("{decl}{legacy}");
         let name = format!("wb2-not-a-member-{i}");
-        let lp = pin_loop(&name, &rule(), "", &[("a.cpp", &a)], None);
+        let files = [("a.cpp", a.as_str())];
+        let lp = pin_loop(&name, &rule(), "", &files, None);
+        if i + 1 < decls.len() {
+            assert_ambiguous_kept(&name, &lp, &files, None);
+            continue;
+        }
         assert_converged(&name, &lp, None);
         assert!(post(&lp, "a.cpp").contains("namespace acme {\ninline int f()"), "{name}");
     }
@@ -659,6 +727,19 @@ fn plan_observer_with(
     which: &str,
     patch: impl FnOnce(&mut FileBasisPart),
 ) -> Result<MigratePlan, String> {
+    plan_observer_rules(tag, r, r, files, which, patch)
+}
+
+/// [`plan_observer_with`] mapping and folding under `r` and planning under
+/// `r_plan` (a plan run whose rule the fold would have refused).
+fn plan_observer_rules(
+    tag: &str,
+    r: &MigrateRule,
+    r_plan: &MigrateRule,
+    files: &[(&str, &str)],
+    which: &str,
+    patch: impl FnOnce(&mut FileBasisPart),
+) -> Result<MigratePlan, String> {
     let pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
     let tree = Tree::new(&common::work_root(), tag, &pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
@@ -727,7 +808,7 @@ fn plan_observer_with(
     }
 
     let req_id = content_digest(tag.as_bytes());
-    let r_p = r.clone();
+    let r_p = r_plan.clone();
     let (_, plan) = std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
         .spawn(move || {
@@ -868,19 +949,24 @@ fn n_b1_an_inline_root_s_pins_name_what_stay_names() {
         "namespace sub {\ninline int g() { return 2; }\n}\n",
         "}\n",
     );
-    let lp = pin_loop("n-b1", &multi(), "", &[("a.cpp", a)], None);
+    // WP-193 package K1: the refusal was `nested_opening` under `--to acme::v2`,
+    // now refused at the rule; an `inline_mismatch` (a non-inline `acme` in a
+    // dependency) refuses the same opening with the same pins.
+    let dep = "#pragma once\nnamespace acme { inline int x; }\n";
+    let a = format!("#include \"dep/acme.h\"\n{a}");
+    let files = [("dep/acme.h", dep), ("a.cpp", a.as_str())];
+    let lp = pin_loop("n-b1", &rule(), "", &files, None);
     assert_eq!(
         lp.refusals[0],
-        BTreeSet::from(["refuse(nested_opening) a.cpp:1:1 pin legacy::f(), sub::g()".to_owned()])
+        BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin legacy::f(), sub::g()".to_owned()])
     );
     assert_converged("n-b1", &lp, None);
     assert_eq!(lp.rounds, 2);
 
     // The edit set's subjects display by the same name (what `slip migrate` prints
     // when no ownership fact names the key).
-    let res =
-        run_inline_case("n-b1-subjects", multi(), "", &[("a.cpp", a)], &[], "refused", &[], None)
-            .unwrap();
+    let res = run_inline_case("n-b1-subjects", rule(), "", &files, &[], "refused", &[], None)
+        .unwrap();
     let set = res.edit_set.as_ref().unwrap();
     let shown: BTreeSet<&str> = set.subjects.iter().map(|s| s.display.as_str()).collect();
     assert!(shown.contains("legacy::f()") && !shown.contains("f()"), "{shown:?}");
@@ -889,15 +975,18 @@ fn n_b1_an_inline_root_s_pins_name_what_stay_names() {
 #[test]
 fn n_b2_two_refusals_at_one_site_render_both_reasons() {
     // One observer refuses the header root's opening for `include_split` (two views)
-    // and `nested_opening` (inline root, multi-component `--to`).
+    // and `inline_mismatch` (an inline root, a non-inline `acme` in a dependency;
+    // `nested_opening` under `--to acme::v2` until WP-193 package K1 refused that
+    // `--to` at the rule).
     let x = "#pragma once\ninline namespace legacy {\ninline int f() { return 1; }\n}\n";
-    let a = "#include \"x.h\"\n";
+    let a = "#include \"dep/acme.h\"\n#include \"x.h\"\n";
     let b = "namespace other {\n#include \"x.h\"\n}\n";
-    let files = [("x.h", x), ("a.cpp", a), ("b.cpp", b)];
-    let lp = pin_loop("n-b2-one-observer", &multi(), "", &files, None);
+    let acme = "#pragma once\nnamespace acme { inline int x; }\n";
+    let files = [("x.h", x), ("a.cpp", a), ("b.cpp", b), ("dep/acme.h", acme)];
+    let lp = pin_loop("n-b2-one-observer", &rule(), "", &files, None);
     let first = &lp.refusals[0];
     assert!(first.iter().any(|l| l.starts_with("refuse(include_split) x.h:2:1 ")), "{first:?}");
-    assert!(first.iter().any(|l| l.starts_with("refuse(nested_opening) x.h:2:1 ")), "{first:?}");
+    assert!(first.iter().any(|l| l.starts_with("refuse(inline_mismatch) x.h:2:1 ")), "{first:?}");
     assert_converged("n-b2-one-observer", &lp, None);
     let set = lp.last.as_ref().unwrap();
     assert!(set.edit_set.as_ref().unwrap().pins.is_empty());
@@ -906,8 +995,9 @@ fn n_b2_two_refusals_at_one_site_render_both_reasons() {
     // `acme` in a dependency), and the header's two views refuse `include_split`;
     // both reasons reach the opening's site. (Until fix round 7 the second reason
     // was `crossing`, from an opening `OPEN(legacy)` whose name is a macro
-    // argument; such an opening is now outside `opening_inline`'s whitelist and
-    // refuses `inline_mismatch` in both observers, below.)
+    // argument; fix rounds 7 to 9 refused it `inline_mismatch` in both observers.
+    // From package K1 the `-DX` observer, whose entity is inline, refuses
+    // `inline_mismatch`; the other observer's entity is non-inline, below.)
     let h = "#pragma once\ninline namespace legacy {\ninline int k() { return 3; }\n}\n";
     let a = "#ifdef X\n#include \"dep/acme.h\"\n#include \"h.h\"\n#else\nnamespace other {\n#include \"h.h\"\n}\n#endif\n";
     let acme = "#pragma once\nnamespace acme { inline int x; }\n";
@@ -922,7 +1012,9 @@ fn n_b2_two_refusals_at_one_site_render_both_reasons() {
         ])
     );
     assert_converged("n-b2-two-observers", &lp, Some(obs));
-    // The old fixture: both observers now refuse `inline_mismatch` at the opening.
+    // The old fixture: the `-DX` observer refuses `inline_mismatch` at the opening,
+    // and (as until fix round 7, when the reader's refusal came first) the name
+    // spelled as a macro argument refuses `crossing` there too.
     let a = concat!(
         "#ifdef X\n#include \"dep/acme.h\"\n#define INL inline\n#else\n#define INL\n#endif\n",
         "#define OPEN(N) INL namespace N {\n",
@@ -934,7 +1026,10 @@ fn n_b2_two_refusals_at_one_site_render_both_reasons() {
     let lp = pin_loop("n-b2-macro-opening", &rule(), "", &files, Some(obs));
     assert_eq!(
         lp.refusals[0],
-        BTreeSet::from(["refuse(inline_mismatch) a.cpp:8:1 pin legacy::k()".to_owned()])
+        BTreeSet::from([
+            "refuse(crossing) a.cpp:8:1 pin legacy::k()".to_owned(),
+            "refuse(inline_mismatch) a.cpp:8:1 pin legacy::k()".to_owned(),
+        ])
     );
     assert_converged("n-b2-macro-opening", &lp, Some(obs));
 
@@ -947,21 +1042,24 @@ fn n_b2_two_refusals_at_one_site_render_both_reasons() {
         "inline int k() { return 3; }\n",
         "}\n",
     );
+    // (WP-193 package K1: such a `--to` is refused at the rule.)
     let lp = pin_loop("n-b2-nested-basis", &multi(), "", &[("a.cpp", a)], Some(obs));
-    assert_eq!(lp.refusals[0], nested_and_a1("a.cpp:7:1", "legacy::k()"));
-    assert_converged("n-b2-nested-basis", &lp, Some(obs));
+    assert_to_tail("n-b2-nested-basis", &lp);
 }
 
 #[test]
 fn n_b2_pin_entry_carries_every_reason() {
+    // WP-193 package K1: the second reason was `nested_opening` (`--to acme::v2`,
+    // now refused at the rule); it is `inline_mismatch` here.
     let x = "#pragma once\ninline namespace legacy {\ninline int f() { return 1; }\n}\n";
-    let a = "#include \"x.h\"\n";
+    let a = "#include \"dep/acme.h\"\n#include \"x.h\"\n";
     let b = "namespace other {\n#include \"x.h\"\n}\n";
+    let acme = "#pragma once\nnamespace acme { inline int x; }\n";
     let res = run_inline_case(
         "n-b2-entry",
-        multi(),
+        rule(),
         "",
-        &[("x.h", x), ("a.cpp", a), ("b.cpp", b)],
+        &[("x.h", x), ("a.cpp", a), ("b.cpp", b), ("dep/acme.h", acme)],
         &[],
         "refused",
         &[],
@@ -977,7 +1075,7 @@ fn n_b2_pin_entry_carries_every_reason() {
     let reasons = set
         .pin_reasons_of(PinSite::Range(Place { file: r.file.unwrap(), lo: r.lo, hi: r.hi }))
         .unwrap();
-    assert_eq!(reasons, [Reason::IncludeSplit, Reason::NestedOpening]);
+    assert_eq!(reasons, [Reason::IncludeSplit, Reason::InlineMismatch]);
     // The refusal itself carries the least of them.
     assert_eq!(r.reason, Reason::IncludeSplit);
 }
@@ -1120,15 +1218,11 @@ fn probe_an_inline_root_with_a_nested_inline_namespace() {
     let lp = probe("p-inline-inline", &rule(), "", &[("a.cpp", a)], None);
     assert_converged("p-inline-inline", &lp, None);
     assert_eq!(post(&lp, "a.cpp"), a.replace("namespace legacy", "namespace acme"));
-    // A multi-component `--to` cannot be written on an inline opening: `nested_opening`
-    // pins the nested member, which then stays, and the block is kept.
+    // A multi-component `--to` cannot be written on an inline opening: until WP-193
+    // package K1 `nested_opening` pinned the nested member, which then stayed;
+    // from K1 such a `--to` is refused at the rule (`to_tail`).
     let lp = probe("p-inline-inline-multi", &multi(), "", &[("a.cpp", a)], None);
-    assert_eq!(
-        lp.refusals[0],
-        BTreeSet::from(["refuse(nested_opening) a.cpp:1:1 pin legacy::v1::f()".to_owned()])
-    );
-    assert_converged("p-inline-inline-multi", &lp, None);
-    assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.to_owned()));
+    assert_to_tail("p-inline-inline-multi", &lp);
     // The pin's name is the one `stay` takes.
     let lp =
         probe("p-inline-inline-stay", &rule(), "stay legacy::v1::f()\n", &[("a.cpp", a)], None);
@@ -1138,12 +1232,19 @@ fn probe_an_inline_root_with_a_nested_inline_namespace() {
 
 #[test]
 fn probe_to_names_an_enum_or_concept_under_a_namespace() {
+    // From WP-193 package K1 `legacy => acme::v2` is refused at the rule
+    // (`to_tail`); the shapes are kept one level down, `acme::legacy => acme::v2`.
     let legacy = "namespace legacy {\ninline int f() { return 1; }\n}\n";
     let a = format!("namespace acme {{\nenum class v2 {{ x }};\n}}\n{legacy}");
-    let lp = probe("p-to-enum", &multi(), "", &[("a.cpp", &a)], None);
+    let lp = probe("p-to-enum-multi", &multi(), "", &[("a.cpp", &a)], None);
+    assert_to_tail("p-to-enum-multi", &lp);
+    let r = rr("acme::legacy", "acme::v2");
+    let legacy = "namespace acme {\nnamespace legacy {\ninline int f() { return 1; }\n}\n}\n";
+    let a = format!("namespace acme {{\nenum class v2 {{ x }};\n}}\n{legacy}");
+    let lp = probe("p-to-enum", &r, "", &[("a.cpp", &a)], None);
     assert_fold_refused("p-to-enum", &lp, "`acme::v2` is an enumeration");
     let a = format!("namespace acme {{\ntemplate <class T> concept v2 = true;\n}}\n{legacy}");
-    let lp = probe("p-to-concept", &multi(), "", &[("a.cpp", &a)], None);
+    let lp = probe("p-to-concept", &r, "", &[("a.cpp", &a)], None);
     assert_fold_refused("p-to-concept", &lp, "`acme::v2` is a concept");
 }
 
@@ -1215,15 +1316,23 @@ fn sf_b2_member_level_refusal_inside_a_nested_opening_fails_closed() {
 
 const G: &str = "namespace legacy {\ninline int f() { return 1; }\n}\n";
 
+/// A macro named like a component `--to` writes. Until fix round 9 the rule was
+/// refused `to_is_macro` when the macro was live at a renamed opening (a window
+/// Slip computed: `macro_component_at`). From WP-193 package K1 the test is
+/// membership in Kiln's preprocessing record with no liveness window
+/// (`slip_kiln::openings::macro_clear`): every renamed opening refuses
+/// `to_ambiguous` pinning its movers, and the pinned run edits nothing.
 fn assert_to_is_macro(name: &str, lp: &Loop, component: &str) {
+    let first = lp.refusals.first().cloned().unwrap_or_default();
     assert!(
-        matches!(&lp.end, End::FoldError(e)
-            if e.contains("to_is_macro") && e.contains(&format!("`{component}` is an object-like macro"))),
-        "{name}: {:?} {:?}",
+        first.iter().any(|l| l.starts_with("refuse(to_ambiguous) ")),
+        "{name} (`{component}`): {:?} {:?}",
         lp.end,
         lp.refusals
     );
-    assert_eq!(lp.rounds, 1, "{name}: refused at the rule, before any edit");
+    assert_eq!(lp.end, End::Converged, "{name}: {:?}", lp.refusals);
+    let last = lp.last.as_ref().unwrap();
+    assert!(last.edit_set.as_ref().is_none_or(|s| s.edits.is_empty()), "{name}: edited");
 }
 
 #[test]
@@ -1261,18 +1370,23 @@ fn wc1_an_object_like_macro_named_like_a_to_component_refuses_the_rule() {
         let lp = probe(&name, &rule(), "", &[("a.cpp", &a)], Some(obs));
         assert_to_is_macro(&name, &lp, "acme");
     }
-    // A later component of `--to`.
-    let a = format!("#define v2 v3\n{G}");
-    let lp = probe("wc1-v2", &multi(), "", &[("a.cpp", &a)], None);
-    assert_to_is_macro("wc1-v2", &lp, "v2");
-    // Both: the least component is named.
-    let a = format!("#define v2 v3\n#define acme x\n{G}");
-    let lp = probe("wc1-both", &multi(), "", &[("a.cpp", &a)], None);
-    assert_to_is_macro("wc1-both", &lp, "acme");
+    // A later component of `--to`, and both (WP-193 package K1: such a `--to` is
+    // refused at the rule).
+    for (tag, a) in [
+        ("wc1-v2", format!("#define v2 v3\n{G}")),
+        ("wc1-both", format!("#define v2 v3\n#define acme x\n{G}")),
+    ] {
+        let lp = probe(tag, &multi(), "", &[("a.cpp", &a)], None);
+        assert_to_tail(tag, &lp);
+    }
 }
 
 #[test]
 fn wc1_macros_that_do_not_expand_in_the_renamed_opening_rename() {
+    // WP-193 package K1 re-blesses the first three and `-D` then `-U`: a macro
+    // definition of the name anywhere in Kiln's record refuses, with no liveness
+    // window (an over-refusal the revisit accepts). A definition in a group no
+    // observer takes is not in the record, and the run renames.
     let cases: &[(&str, String)] = &[
         // A function-like macro does not expand before `{`.
         ("function-like", format!("#define acme(x) x\n{G}")),
@@ -1287,13 +1401,17 @@ fn wc1_macros_that_do_not_expand_in_the_renamed_opening_rename() {
     for (tag, a) in cases {
         let name = format!("wc1-ok-{tag}");
         let lp = probe(&name, &rule(), "", &[("cfg.h", cfg), ("a.cpp", a)], None);
+        if *tag != "cfg-skipped" {
+            assert_to_is_macro(&name, &lp, "acme");
+            continue;
+        }
         assert_converged(&name, &lp, None);
         assert!(post(&lp, "a.cpp").contains("namespace acme {\ninline int f()"), "{name}");
     }
-    // `-D` then `-U`: not defined at the opening.
+    // `-D` then `-U`: not defined at the opening, but defined in the record.
     let obs: &[(&str, &[&str])] = &[("a.cpp", &["-Dacme=other", "-Uacme"])];
     let lp = probe("wc1-ok-cmdline-undef", &rule(), "", &[("a.cpp", G)], Some(obs));
-    assert_converged("wc1-ok-cmdline-undef", &lp, Some(obs));
+    assert_to_is_macro("wc1-ok-cmdline-undef", &lp, "acme");
     // A multi-component `--from`: the shared parent `legacy` is not respelled, so a
     // macro of that name (here the identity) is not one; `v2` is.
     let r = MigrateRule::parse("legacy::v1", "legacy::v2").unwrap();
@@ -1381,20 +1499,32 @@ fn wc2_block_scope_declarations_enter_the_innermost_namespace() {
             "`acme` is a block-scope variable",
         ),
     ];
+    // WP-193 package K1: the rule was refused `to_not_namespace` (`what`, from
+    // the destination emulator's model of block-scope declarations); predicate (b)
+    // refuses every declaration named `acme`, wherever it is (`to_ambiguous`).
+    // The friend in a local class is in Kiln's global table (an entry found by
+    // argument-dependent lookup only), so predicate (a) refuses the rule there
+    // (`to_not_namespace`), the fix-round-3 answer.
     for (tag, decl, what) in cases {
         let name = format!("wc2-{tag}");
         let a = format!("{decl}{G}");
-        let lp = probe(&name, &rule(), "", &[("a.cpp", &a)], None);
-        assert_fold_refused(&name, &lp, what);
+        let files = [("a.cpp", a.as_str())];
+        if *tag == "friend-in-local-class" {
+            assert_to_not_namespace(&name, &rule(), &files, "`acme` is a friend function");
+            continue;
+        }
+        let lp = probe(&name, &rule(), "", &files, None);
+        assert_ambiguous_kept(&format!("{name} ({what})"), &lp, &files, None);
     }
-    // A later component of `--to`, in its prefix namespace.
+    // A later component of `--to`, in its prefix namespace: refused at the rule.
     let a = format!("namespace acme {{\ninline void g() {{ extern int v2; }}\n}}\n{G}");
     let lp = probe("wc2-component", &multi(), "", &[("a.cpp", &a)], None);
-    assert_fold_refused("wc2-component", &lp, "`acme::v2` is a block-scope variable");
-    // In a member function: the innermost namespace, not the class.
+    assert_to_tail("wc2-component", &lp);
+    // In a member function.
     let a = format!("struct S {{ void m() {{ extern int acme; }} }};\n{G}");
-    let lp = probe("wc2-method", &rule(), "", &[("a.cpp", &a)], None);
-    assert_fold_refused("wc2-method", &lp, "`acme` is a block-scope variable");
+    let files = [("a.cpp", a.as_str())];
+    let lp = probe("wc2-method", &rule(), "", &files, None);
+    assert_ambiguous_kept("wc2-method", &lp, &files, None);
 }
 
 #[test]
@@ -1411,96 +1541,79 @@ fn wc2_block_scope_names_that_stay_in_the_block_rename() {
         // In another namespace: it enters that one.
         ("other-ns", "namespace o { inline void g() { extern int acme; } }\n"),
     ];
+    // WP-193 package K1 re-blesses all of them: predicate (b) refuses any
+    // declaration named `acme` (`to_ambiguous`), wherever its scope; the pinned run
+    // keeps (an over-refusal the revisit accepts: a fresh root name names nothing).
     for (tag, decl) in cases {
         let name = format!("wc2-ok-{tag}");
         let a = format!("{decl}{G}");
-        let lp = probe(&name, &rule(), "", &[("a.cpp", &a)], None);
-        assert_converged(&name, &lp, None);
-        assert!(post(&lp, "a.cpp").contains("namespace acme {\ninline int f()"), "{name}");
+        let files = [("a.cpp", a.as_str())];
+        let lp = probe(&name, &rule(), "", &files, None);
+        assert_ambiguous_kept(&name, &lp, &files, None);
     }
-}
-
-/// `nested_opening` at `site` with `pins`, and (WP-193 fix round 7) the
-/// `inline_mismatch` an opening outside `opening_inline`'s whitelist (an attribute,
-/// a macro, `_Pragma`) refuses with the same pins: an over-refusal until Kiln
-/// records the written-inline bit, cured by the same stays.
-fn nested_and_a1(site: &str, pins: &str) -> BTreeSet<String> {
-    BTreeSet::from([
-        format!("refuse(inline_mismatch) {site} pin {pins}"),
-        format!("refuse(nested_opening) {site} pin {pins}"),
-    ])
 }
 
 #[test]
 fn wc3_nested_opening_is_pinned_across_observers_and_converges() {
-    // `-DX` sees the attributed opening and no member; the other observer renames.
-    // The fold refuses `nested_opening` with the block's movers from every observer,
-    // so both observers write it; once they stay, nothing is edited.
-    let a = concat!(
+    // Until fix round 9 these ran `--to acme::v2` and refused `nested_opening`
+    // (with fix round 7's `inline_mismatch`) at an opening written with an
+    // attribute or with `inline` in one observer. WP-193 package K1 refuses such a
+    // `--to` at the rule; under `--to acme` the same openings rename, the rename
+    // editing only the name token (the attribute and the macro stay as written).
+    let attr = concat!(
         "#ifdef X\n#define ATTR [[deprecated]]\n#else\n#define ATTR\n#endif\n",
         "namespace ATTR legacy {\n#ifndef X\ninline int f() { return 1; }\n#endif\n}\n",
     );
-    let orders: [&[(&str, &[&str])]; 2] =
-        [&[("a.cpp", &["-DX"]), ("a.cpp", &[])], &[("a.cpp", &[]), ("a.cpp", &["-DX"])]];
-    for (i, o) in orders.iter().enumerate() {
-        let name = format!("wc3-attr-{i}");
-        let lp = probe(&name, &multi(), "", &[("a.cpp", a)], Some(o));
-        assert_eq!(lp.refusals[0], nested_and_a1("a.cpp:6:1", "legacy::f()"), "{name}");
-        assert_converged(&name, &lp, Some(o));
-        assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.to_owned()), "{name}");
-    }
-    // `-DX` sees `k` only; the other `k` and `m`: the pins are both.
-    let a = concat!(
+    let attr_km = concat!(
         "#ifdef X\n#define ATTR [[deprecated]]\n#else\n#define ATTR\n#endif\n",
         "namespace ATTR legacy {\ninline int k() { return 1; }\n",
         "#ifndef X\ninline int m() { return 2; }\n#endif\n}\n",
     );
-    let o: &[(&str, &[&str])] = &[("a.cpp", &["-DX"]), ("a.cpp", &[])];
-    let lp = probe("wc3-local-pins-then-keep", &multi(), "", &[("a.cpp", a)], Some(o));
-    assert_eq!(lp.refusals[0], nested_and_a1("a.cpp:6:1", "legacy::k(), legacy::m()"));
-    assert_converged("wc3-local-pins-then-keep", &lp, Some(o));
-    assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.to_owned()));
-    // The same with `inline` from a configuration macro.
-    let a = concat!(
+    let inl_km = concat!(
         "#ifdef X\n#define INL inline\n#else\n#define INL\n#endif\n",
         "INL namespace legacy {\ninline int k() { return 1; }\n",
         "#ifndef X\ninline int m() { return 2; }\n#endif\n}\n",
     );
-    // (`INL` empty puts the opening's start at `namespace`: the two readings are two
-    // blocks of the basis, so `m` is pinned a round later, by `include_split`.)
-    let lp = probe("wc3-inline-config", &multi(), "", &[("a.cpp", a)], Some(o));
-    assert_converged("wc3-inline-config", &lp, Some(o));
-    assert_eq!(post(&lp, "a.cpp"), a);
-    // With no member under `-DX`, its block keeps at the name token, which the
-    // other reading's `replace` is at.
-    let a = concat!(
+    let inl_m = concat!(
         "#ifdef X\n#define INL inline\n#else\n#define INL\n#endif\n",
         "INL namespace legacy {\n#ifndef X\ninline int m() { return 2; }\n#endif\n}\n",
     );
-    for (i, o) in [o, &[("a.cpp", &[][..]), ("a.cpp", &["-DX"][..])][..]].into_iter().enumerate() {
-        let name = format!("wc3-inline-config-no-member-{i}");
-        let lp = probe(&name, &multi(), "", &[("a.cpp", a)], Some(o));
-        if lp.end == End::Converged {
-            assert_eq!(post(&lp, "a.cpp"), a, "{name}");
-        }
-    }
-    // The other observer's movers are in a header `-DX` does not include.
-    let body = "inline int m() { return 2; }\n";
-    let a = concat!(
+    let header = concat!(
         "#ifdef X\n#define ATTR [[deprecated]]\n#else\n#define ATTR\n#endif\n",
         "namespace ATTR legacy {\n#ifndef X\n#include \"body.h\"\n#endif\n}\n",
     );
-    let files = [("body.h", body), ("a.cpp", a)];
-    let lp = probe("wc3-movers-in-unincluded-header", &multi(), "", &files, Some(o));
-    assert_eq!(lp.refusals[0], nested_and_a1("a.cpp:6:1", "legacy::m()"));
-    assert_converged("wc3-movers-in-unincluded-header", &lp, Some(o));
-    assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.to_owned()));
+    let body = "inline int m() { return 2; }\n";
+    let orders: [&[(&str, &[&str])]; 2] =
+        [&[("a.cpp", &["-DX"]), ("a.cpp", &[])], &[("a.cpp", &[]), ("a.cpp", &["-DX"])]];
+    for (i, o) in orders.iter().enumerate() {
+        for (tag, a) in [
+            ("attr", attr),
+            ("local-pins", attr_km),
+            ("inline-config", inl_km),
+            ("inline-config-no-member", inl_m),
+            ("movers-in-unincluded-header", header),
+        ] {
+            let files = [("body.h", body), ("a.cpp", a)];
+            let name = format!("wc3-{tag}-{i}");
+            let lp = probe(&name, &multi(), "", &files, Some(o));
+            assert_to_tail(&name, &lp);
+            let name = format!("wc3-{tag}-single-{i}");
+            let lp = probe(&name, &rule(), "", &files, Some(o));
+            assert_converged(&name, &lp, Some(o));
+            assert_eq!(lp.rounds, 1, "{name}");
+            assert_eq!(post(&lp, "a.cpp"), a.replace(" legacy {", " acme {"), "{name}");
+        }
+    }
 }
 
 #[test]
 fn wc3_attribute_variants() {
-    // `[[gnu::visibility]]` in one observer, both orders.
-    let a = concat!(
+    // Until fix round 9 these ran `--to acme::v2` and refused `nested_opening`.
+    // WP-193 package K1 refuses such a `--to` at the rule; under `--to acme` an
+    // attributed opening renames by its name token alone, so the attribute stays
+    // as written and the image compiles (the header lexer that read these
+    // attributes, `header_has_foreign_tokens`, is gone).
+    let vis = concat!(
         "#ifdef X\n#define ATTR [[gnu::visibility(\"default\")]]\n#else\n#define ATTR\n#endif\n",
         "namespace ATTR legacy {\n#ifndef X\ninline int f() { return 1; }\n#endif\n}\n",
     );
@@ -1508,15 +1621,17 @@ fn wc3_attribute_variants() {
         [&[("a.cpp", &["-DX"]), ("a.cpp", &[])], &[("a.cpp", &[]), ("a.cpp", &["-DX"])]];
     for (i, o) in orders.iter().enumerate() {
         let name = format!("wc3-visibility-{i}");
-        let lp = probe(&name, &multi(), "", &[("a.cpp", a)], Some(o));
-        assert_eq!(lp.refusals[0], nested_and_a1("a.cpp:6:1", "legacy::f()"), "{name}");
+        let lp = probe(&name, &multi(), "", &[("a.cpp", vis)], Some(o));
+        assert_to_tail(&name, &lp);
+        let name = format!("wc3-visibility-single-{i}");
+        let lp = probe(&name, &rule(), "", &[("a.cpp", vis)], Some(o));
         assert_converged(&name, &lp, Some(o));
-        assert_eq!(post(&lp, "a.cpp"), a, "{name}");
+        assert_eq!(post(&lp, "a.cpp"), vis.replace(" legacy {", " acme {"), "{name}");
     }
     // Alignment attributes in the opening: the GNU ones are accepted and ignored by
-    // clang, and refuse; `alignas` is ill-formed on a namespace (clang: "'alignas'
-    // attribute only applies to variables, data members and tag types"), which Kiln
-    // does not diagnose (a Kiln finding of fix round 3), and refuses too.
+    // clang; `alignas` is ill-formed on a namespace (clang: "'alignas' attribute
+    // only applies to variables, data members and tag types"), which Kiln does not
+    // diagnose (a Kiln finding of fix round 3), so its image is not compiled.
     for (tag, attr) in [
         ("gnu-aligned", "[[gnu::aligned(8)]]"),
         ("attribute", "__attribute__((aligned(8)))"),
@@ -1525,25 +1640,20 @@ fn wc3_attribute_variants() {
         let name = format!("wc3-{tag}");
         let a = format!("namespace {attr} legacy {{\ninline int f() {{ return 1; }}\n}}\n");
         let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], None);
-        assert_eq!(lp.refusals[0], nested_and_a1("a.cpp:1:1", "legacy::f()"), "{name}");
-        assert_eq!((&lp.end, post(&lp, "a.cpp")), (&End::Converged, a.clone()), "{name}");
+        assert_to_tail(&name, &lp);
+        let name = format!("wc3-{tag}-single");
+        let lp = pin_loop(&name, &rule(), "", &[("a.cpp", &a)], None);
+        assert_eq!(lp.end, End::Converged, "{name}: {:?}", lp.refusals);
+        assert_eq!(post(&lp, "a.cpp"), a.replace(" legacy {", " acme {"), "{name}");
         if tag != "alignas" {
             compile(&name, &lp.last.as_ref().unwrap().actual_post, None).unwrap();
         }
     }
-    // An inline root and an inline nested destination: `inline namespace acme::v2`
-    // is ill-formed whatever the destination is.
+    // An inline root and an inline nested destination: refused at the rule.
     let dep = "#pragma once\nnamespace acme {\ninline namespace v2 {}\n}\n";
     let a = "#include \"dep/acme.h\"\ninline namespace legacy {\ninline int f() { return 1; }\n}\n";
     let lp = probe("wc3-inline-dest", &multi(), "", &[("dep/acme.h", dep), ("a.cpp", a)], None);
-    assert_eq!(
-        lp.refusals[0],
-        BTreeSet::from([
-            "refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()".to_owned(),
-            "refuse(nested_opening) a.cpp:2:1 pin legacy::f()".to_owned()
-        ])
-    );
-    assert_converged("wc3-inline-dest", &lp, None);
+    assert_to_tail("wc3-inline-dest", &lp);
 }
 
 #[test]
@@ -1578,10 +1688,13 @@ fn sf_c1_an_inline_root_reopened_without_inline_refuses() {
     let dep = "#pragma once\ninline namespace legacy {\n}\n";
     let a = "#include \"dep/legacy.h\"\nnamespace legacy {\ninline int f() { return 1; }\n}\ninline int u() { return f(); }\n";
     let files = [("dep/legacy.h", dep), ("a.cpp", a)];
+    // (WP-193 package K1: `inline_unknown`, the opening is an extension of an
+    // inline entity, whose written inline-ness Kiln does not record; it was
+    // `inline_mismatch` from the reader of fix rounds 4 to 9.)
     let lp = pin_loop("sf-c1-dep", &rule(), "", &files, None);
     assert_eq!(
         lp.refusals[0],
-        BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()".to_owned()])
+        BTreeSet::from(["refuse(inline_unknown) a.cpp:2:1 pin legacy::f()".to_owned()])
     );
     assert_eq!((&lp.end, lp.rounds, post(&lp, "a.cpp")), (&End::Converged, 2, a.to_owned()));
     compile_with("sf-c1-dep", &lp.last.as_ref().unwrap().actual_post, None, &[]).unwrap();
@@ -1592,7 +1705,7 @@ fn sf_c1_an_inline_root_reopened_without_inline_refuses() {
     let lp = pin_loop("sf-c1-dep-macro", &rule(), "", &files, None);
     assert_eq!(
         lp.refusals[0],
-        BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()".to_owned()])
+        BTreeSet::from(["refuse(inline_unknown) a.cpp:2:1 pin legacy::f()".to_owned()])
     );
     assert_eq!((&lp.end, post(&lp, "a.cpp")), (&End::Converged, a.to_owned()));
 
@@ -1604,7 +1717,7 @@ fn sf_c1_an_inline_root_reopened_without_inline_refuses() {
     let lp = pin_loop("sf-c1-kept", &rule(), "stay legacy::s()\n", &files, None);
     assert_eq!(
         lp.refusals[0],
-        BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin legacy::m()".to_owned()])
+        BTreeSet::from(["refuse(inline_unknown) a.cpp:2:1 pin legacy::m()".to_owned()])
     );
     assert_eq!(
         (&lp.end, post(&lp, "a.cpp"), post(&lp, "h.h")),
@@ -1612,9 +1725,11 @@ fn sf_c1_an_inline_root_reopened_without_inline_refuses() {
     );
     compile_with("sf-c1-kept", &lp.last.as_ref().unwrap().actual_post, None, &[]).unwrap();
 
-    // Control: an inline reopening renames. Written through a macro, it is outside
-    // `opening_inline`'s whitelist (fix round 7): every opening of the root refuses
-    // `inline_mismatch` (an over-refusal), and the stays keep both.
+    // Control: an inline reopening. Until fix round 9 the written `inline` one
+    // renamed and the macro one refused (outside the reader's whitelist). From
+    // WP-193 package K1 an extension of an inline entity is `Unknown` however it
+    // is written (`kiln/written-inline`, until WP-3850): every opening of the root
+    // refuses `inline_unknown` (an over-refusal), and the stays keep both.
     for (tag, open) in [("inline", "inline namespace legacy"), ("macro", "INL namespace legacy")] {
         let name = format!("sf-c1-ok-{tag}");
         let a = format!(
@@ -1622,19 +1737,15 @@ fn sf_c1_an_inline_root_reopened_without_inline_refuses() {
         );
         let lp = probe(&name, &rule(), "", &[("a.cpp", &a)], None);
         assert_converged(&name, &lp, None);
-        if tag == "inline" {
-            assert_eq!(lp.rounds, 1, "{name}");
-        } else {
-            assert_eq!(
-                lp.refusals[0],
-                BTreeSet::from([
-                    "refuse(inline_mismatch) a.cpp:2:1 pin legacy::s()".to_owned(),
-                    "refuse(inline_mismatch) a.cpp:5:1 pin legacy::m()".to_owned(),
-                ]),
-                "{name}"
-            );
-            assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.clone()), "{name}");
-        }
+        assert_eq!(
+            lp.refusals[0],
+            BTreeSet::from([
+                "refuse(inline_unknown) a.cpp:2:1 pin legacy::s()".to_owned(),
+                "refuse(inline_unknown) a.cpp:5:1 pin legacy::m()".to_owned(),
+            ]),
+            "{name}"
+        );
+        assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.clone()), "{name}");
     }
 }
 
@@ -1680,28 +1791,21 @@ fn sf_c2_the_destination_extension_is_consulted_once_per_unit() {
 
 #[test]
 fn wc3_a_local_nested_opening_the_basis_does_not_refuse_fails_closed() {
-    // The basis loses the fold's `nested_opening` refusal: the plan must not rename
-    // an inline root to a multi-component tail.
+    // Until fix round 9: the basis lost the fold's `nested_opening` refusal, and the
+    // plan had to refuse to rename an inline root to a multi-component tail. From
+    // WP-193 package K1 the fold refuses such a `--to` at the rule (`to_tail`); a
+    // plan run under it over a basis folded for `--to acme` (no fold refusal at
+    // all) still refuses before reading the basis.
     let src = "inline namespace legacy {\ninline int f() { return 1; }\n}\n";
-    let err = plan_observer_with("wc3-fail-closed", &multi(), &[("a.cpp", src)], "a.cpp", |part| {
-        part.blocks[0].refusals.clear();
-    })
-    .unwrap_err();
-    assert!(err.contains("nested_opening") && err.contains("a.cpp:1:1"), "{err}");
-    // A refusal of another kind at the opening is not the one: still a broken basis.
-    let err = plan_observer_with(
-        "wc3-fail-closed-other-kind",
-        &multi(),
-        &[("a.cpp", src)],
-        "a.cpp",
-        |part| {
-            for r in &mut part.blocks[0].refusals {
-                r.kind = BlockRefusalKind::IncludeSplit;
+    for tag in ["wc3-fail-closed", "wc3-fail-closed-cleared"] {
+        let err = plan_observer_rules(tag, &rule(), &multi(), &[("a.cpp", src)], "a.cpp", |part| {
+            if tag.ends_with("cleared") {
+                part.blocks[0].refusals.clear();
             }
-        },
-    )
-    .unwrap_err();
-    assert!(err.contains("nested_opening") && err.contains("a.cpp:1:1"), "{err}");
+        })
+        .unwrap_err();
+        assert!(err.contains("kiln/opening-header") && err.contains("writes 2 components"), "{tag}: {err}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1841,14 +1945,21 @@ fn wd1_variants_collisions_directives_and_hiding() {
         let lp = pin_loop(&name, &r, "", &files, None);
         assert_refused_then_kept(&name, &lp, &refused, &files, None);
     }
-    // Names that the new namespace neither meets nor hides: renamed.
+    // Names that the new namespace neither meets nor hides: renamed until fix
+    // round 9. From WP-193 package K1 any declaration named `acme` refuses
+    // (predicate (b), an over-refusal the revisit accepts), so only `none` renames.
     for (tag, dep) in [
         ("none", "#pragma once\n"),
         ("scoped-enumerator", "#pragma once\nenum class E { acme };\n"),
         ("member-of-another-namespace", "#pragma once\nnamespace z { extern int acme; }\n"),
     ] {
         let name = format!("wd1-ok-{tag}");
-        let lp = pin_loop(&name, &r, "", &[("dep/x.h", dep), ("h.h", WD1_H), ("a.cpp", a)], None);
+        let files = [("dep/x.h", dep), ("h.h", WD1_H), ("a.cpp", a)];
+        let lp = pin_loop(&name, &r, "", &files, None);
+        if tag != "none" {
+            assert_refused_then_kept(&name, &lp, &refused, &files, None);
+            continue;
+        }
         assert_converged(&name, &lp, None);
         assert!(post(&lp, "h.h").contains("namespace acme {\ninline int f()"), "{name}");
     }
@@ -1959,15 +2070,18 @@ fn wd2_renaming_the_opening_that_makes_the_root_inline_refuses() {
     let k = "#pragma once\nnamespace legacy {\ninline int b() { return 2; }\n}\n";
     let use_ = "#pragma once\ninline int u() { return b(); }\n";
     let m = "#include \"h.h\"\n#include \"k.h\"\n#include \"dep/use.h\"\n";
-    // Deviation 4's route: both openings refuse, each pins its own movers.
+    // Deviation 4's route: both openings refuse, each pins its own movers. (WP-193
+    // package K1: `inline_unknown`, since the plain reopening is an extension of an
+    // inline entity, whose written inline-ness Kiln does not record; every opening
+    // of the root refuses. Until fix round 9: `inline_mismatch`, from the reader.)
     let files = [("h.h", h), ("k.h", k), ("dep/use.h", use_), ("a.cpp", m)];
     let lp = pin_loop("wd2-renamed-away", &rule(), "", &files, None);
     assert_refused_then_kept(
         "wd2-renamed-away",
         &lp,
         &[
-            "refuse(inline_mismatch) h.h:2:1 pin legacy::a()",
-            "refuse(inline_mismatch) k.h:2:1 pin legacy::b()",
+            "refuse(inline_unknown) h.h:2:1 pin legacy::a()",
+            "refuse(inline_unknown) k.h:2:1 pin legacy::b()",
         ],
         &files,
         None,
@@ -1977,7 +2091,7 @@ fn wd2_renaming_the_opening_that_makes_the_root_inline_refuses() {
     assert_refused_then_kept(
         "wd2-renamed-away-stay",
         &lp,
-        &["refuse(inline_mismatch) h.h:2:1 pin legacy::a()"],
+        &["refuse(inline_unknown) h.h:2:1 pin legacy::a()"],
         &files,
         None,
     );
@@ -1994,8 +2108,8 @@ fn wd2_renaming_the_opening_that_makes_the_root_inline_refuses() {
         "wd2-one-tu",
         &lp,
         &[
-            "refuse(inline_mismatch) h.h:2:1 pin legacy::a()",
-            "refuse(inline_mismatch) k.h:2:1 pin legacy::b()",
+            "refuse(inline_unknown) h.h:2:1 pin legacy::a()",
+            "refuse(inline_unknown) k.h:2:1 pin legacy::b()",
         ],
         &files,
         None,
@@ -2008,25 +2122,34 @@ fn wd2_renaming_the_opening_that_makes_the_root_inline_refuses() {
         "wd2-dev4-same-file",
         &lp,
         &[
-            "refuse(inline_mismatch) a.cpp:1:1 pin legacy::a()",
-            "refuse(inline_mismatch) a.cpp:4:1 pin legacy::b()",
+            "refuse(inline_unknown) a.cpp:1:1 pin legacy::a()",
+            "refuse(inline_unknown) a.cpp:4:1 pin legacy::b()",
         ],
         &files,
         None,
     );
-    // Control: the staying reopening is written `inline` too, so the inline opening
-    // renames and the stayer keeps its inline namespace.
+    // Control: the staying reopening is written `inline` too. Until fix round 9 the
+    // inline opening renamed; from WP-193 package K1 the reopening is an extension
+    // of an inline entity (`Unknown` however written, until WP-3850), so the inline
+    // opening refuses `inline_unknown` too (an over-refusal) and the stays keep.
     let k2 = "#pragma once\ninline namespace legacy {\ninline int b() { return 2; }\n}\n";
     let files = [("h.h", h), ("k.h", k2), ("dep/use.h", use_), ("a.cpp", m)];
     let lp = pin_loop("wd2-both-inline", &rule(), "stay legacy::b()\n", &files, None);
-    assert_converged("wd2-both-inline", &lp, None);
-    assert_eq!(lp.rounds, 1);
-    assert!(post(&lp, "h.h").contains("inline namespace acme {"), "{}", post(&lp, "h.h"));
-    assert_eq!(post(&lp, "k.h"), k2);
+    assert_refused_then_kept(
+        "wd2-both-inline",
+        &lp,
+        &["refuse(inline_unknown) h.h:2:1 pin legacy::a()"],
+        &files,
+        None,
+    );
 }
 
 #[test]
 fn wd3_any_macro_in_the_opening_s_header_forbids_the_multi_component_tail() {
+    // Until fix round 9 these ran `--to acme::v2`: an attribute or a macro in the
+    // header refused `nested_opening` (and fix round 7's `inline_mismatch`). WP-193
+    // package K1 refuses such a `--to` at the rule; under `--to acme` the rename
+    // edits only the name token, so every header renames and compiles.
     let attrs = [
         ("dep", "[[deprecated]]"),
         ("vis", "[[gnu::visibility(\"default\")]]"),
@@ -2036,138 +2159,101 @@ fn wd3_any_macro_in_the_opening_s_header_forbids_the_multi_component_tail() {
         ("using", "[[using gnu: visibility(\"default\")]]"),
         ("unknown", "[[vendor::thing]]"),
     ];
-    let f_once = BTreeSet::from(["stay legacy::f()\n".to_owned()]);
     for (t, at) in attrs {
-        // Written directly, and through a macro every observer defines.
-        for (shape, pre, site) in [
-            ("direct", String::new(), "a.cpp:1:1"),
-            ("macro-all", format!("#define ATTR {at}\n"), "a.cpp:2:1"),
-        ] {
-            let name = format!("wd3-{shape}-{t}");
-            let open = if shape == "direct" { at } else { "ATTR" };
-            let a =
-                format!("{pre}namespace {open} legacy {{\ninline int f() {{ return 1; }}\n}}\n");
-            let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], None);
-            let refused = nested_and_a1(site, "legacy::f()");
-            let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
-            assert_refused_then_kept(&name, &lp, &refused, &[("a.cpp", &a)], None);
-            assert!(f_once.contains(&lp.policy), "{name}: {}", lp.policy);
-        }
         let cond = format!("#ifdef X\n#define ATTR {at}\n#else\n#define ATTR\n#endif\n");
-        for (i, obs) in both_orders(&["-DX"], &[]).iter().enumerate() {
-            // One observer's macro spells the attribute (`d3-macro-one-*`).
-            let name = format!("wd3-macro-one-{t}-o{i}");
-            let a = format!("{cond}namespace ATTR legacy {{\ninline int f() {{ return 1; }}\n}}\n");
-            let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], Some(obs));
-            let refused = [
-                "refuse(inline_mismatch) a.cpp:6:1 pin legacy::f()",
-                "refuse(nested_opening) a.cpp:6:1 pin legacy::f()",
-            ];
-            assert_refused_then_kept(&name, &lp, &refused, &[("a.cpp", &a)], Some(obs));
-            // The member only in the plain reading (`d3-attr-*`).
-            let name = format!("wd3-attr-{t}-o{i}");
-            let a = format!(
-                "{cond}namespace ATTR legacy {{\n#ifndef X\ninline int f() {{ return 1; }}\n#endif\n}}\n"
-            );
-            let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], Some(obs));
-            assert_refused_then_kept(&name, &lp, &refused, &[("a.cpp", &a)], Some(obs));
-            // Members in both readings (`d3-attr-local-*`).
-            let name = format!("wd3-attr-local-{t}-o{i}");
-            let a = format!(
-                "{cond}namespace ATTR legacy {{\ninline int k() {{ return 1; }}\n#ifndef X\ninline int m() {{ return 2; }}\n#endif\n}}\n"
-            );
-            let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], Some(obs));
-            let refused = [
-                "refuse(inline_mismatch) a.cpp:6:1 pin legacy::k(), legacy::m()",
-                "refuse(nested_opening) a.cpp:6:1 pin legacy::k(), legacy::m()",
-            ];
-            assert_refused_then_kept(&name, &lp, &refused, &[("a.cpp", &a)], Some(obs));
+        let shapes = [
+            ("direct", format!("namespace {at} legacy {{\ninline int f() {{ return 1; }}\n}}\n")),
+            (
+                "macro-all",
+                format!("#define ATTR {at}\nnamespace ATTR legacy {{\ninline int f() {{ return 1; }}\n}}\n"),
+            ),
+            ("macro-one", format!("{cond}namespace ATTR legacy {{\ninline int f() {{ return 1; }}\n}}\n")),
+            (
+                "attr-local",
+                format!(
+                    "{cond}namespace ATTR legacy {{\ninline int k() {{ return 1; }}\n#ifndef X\ninline int m() {{ return 2; }}\n#endif\n}}\n"
+                ),
+            ),
+        ];
+        for (shape, a) in shapes {
+            for (i, obs) in both_orders(&["-DX"], &[]).iter().enumerate() {
+                let name = format!("wd3-{shape}-{t}-o{i}");
+                let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], Some(obs));
+                assert_to_tail(&name, &lp);
+                let name = format!("wd3-{shape}-{t}-single-o{i}");
+                let lp = pin_loop(&name, &rule(), "", &[("a.cpp", &a)], Some(obs));
+                assert_converged(&name, &lp, Some(obs));
+                assert_eq!(lp.rounds, 1, "{name}");
+                assert_eq!(post(&lp, "a.cpp"), a.replace(" legacy {", " acme {"), "{name}");
+            }
         }
     }
 }
 
 #[test]
 fn wd3_variants_pragma_function_like_and_empty_macros() {
-    for (t, pre, hdr, site, pin) in [
+    // As above: refused at the rule under `--to acme::v2` (WP-193 package K1);
+    // renamed by the name token alone under `--to acme`, with the comment kept.
+    for (t, pre, hdr, renamed) in [
         (
             "pragma",
             "",
             "namespace _Pragma(\"GCC diagnostic ignored \\\"-Wunused\\\"\") legacy {",
-            "a.cpp:1:1",
-            "legacy::f()",
+            "namespace _Pragma(\"GCC diagnostic ignored \\\"-Wunused\\\"\") acme {",
         ),
         (
             "fn-macro-attr",
             "#define VIS(x) __attribute__((visibility(x)))\n",
             "namespace VIS(\"default\") legacy {",
-            "a.cpp:2:1",
-            "legacy::f()",
+            "namespace VIS(\"default\") acme {",
         ),
-        (
-            "empty-macro",
-            "#define NOTHING\n",
-            "namespace NOTHING legacy {",
-            "a.cpp:2:1",
-            "legacy::f()",
-        ),
+        ("empty-macro", "#define NOTHING\n", "namespace NOTHING legacy {", "namespace NOTHING acme {"),
         (
             "empty-fn-macro",
             "#define NOTHING()\n",
             "namespace NOTHING() legacy {",
-            "a.cpp:2:1",
-            "legacy::f()",
+            "namespace NOTHING() acme {",
         ),
         (
             "nested-form",
             "#define NOTHING\n",
             "namespace NOTHING legacy::inner {",
-            "a.cpp:2:1",
-            "legacy::inner::f()",
+            "namespace NOTHING acme::inner {",
         ),
+        ("comment", "", "namespace /* [[x]] */ legacy {", "namespace /* [[x]] */ acme {"),
+        ("plain", "", "namespace legacy {", "namespace acme {"),
     ] {
         let name = format!("wd3-v-{t}");
         let a = format!("{pre}{hdr}\ninline int f() {{ return 1; }}\n}}\n");
         let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], None);
-        let refused = nested_and_a1(site, pin);
-        let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
-        assert_refused_then_kept(&name, &lp, &refused, &[("a.cpp", &a)], None);
+        assert_to_tail(&name, &lp);
+        let name = format!("wd3-v-{t}-single");
+        let lp = pin_loop(&name, &rule(), "", &[("a.cpp", &a)], None);
+        assert_converged(&name, &lp, None);
+        assert_eq!(lp.rounds, 1, "{name}");
+        assert_eq!(post(&lp, "a.cpp"), a.replace(hdr, renamed), "{name}");
     }
-    // A comment is not a token, so no `nested_opening`; but it is outside
-    // `opening_inline`'s whitelist (fix round 7): an `inline_mismatch` over-refusal.
-    let a = "namespace /* [[x]] */ legacy {\ninline int f() { return 1; }\n}\n";
-    let lp = pin_loop("wd3-comment", &multi(), "", &[("a.cpp", a)], None);
-    let refused = ["refuse(inline_mismatch) a.cpp:1:1 pin legacy::f()"];
-    assert_refused_then_kept("wd3-comment", &lp, &refused, &[("a.cpp", a)], None);
-    // Control: the plain header.
-    let name = "wd3-ok-plain";
-    let a = "namespace legacy {\ninline int f() { return 1; }\n}\n";
-    let lp = pin_loop(name, &multi(), "", &[("a.cpp", a)], None);
-    assert_converged(name, &lp, None);
-    assert_eq!(lp.rounds, 1, "{name}");
-    assert!(post(&lp, "a.cpp").contains(" acme::v2 {"), "{name}: {}", post(&lp, "a.cpp"));
 }
 
 const INL: &str = "#ifdef X\n#define INL inline\n#else\n#define INL\n#endif\n";
 
 #[test]
 fn wd4_readings_of_one_opening_share_its_close_brace_and_its_pins() {
-    // Members only in the plain reading: the inline reading's block has none, and
-    // the refusal pins the plain reading's member.
+    // Until fix round 9 these ran `--to acme::v2` and refused `nested_opening` at
+    // each reading of the opening. WP-193 package K1 refuses such a `--to` at the
+    // rule; under `--to acme` the readings (an inline entity in one observer, a
+    // non-inline one in the other) all rename the one name token.
     let a = format!(
         "{INL}INL namespace legacy {{\n#ifndef X\ninline int m() {{ return 2; }}\n#endif\n}}\n"
     );
     for (i, obs) in both_orders(&["-DX"], &[]).iter().enumerate() {
         let name = format!("wd4-inl-only-plain-o{i}");
         let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], Some(obs));
-        assert_refused_then_kept(
-            &name,
-            &lp,
-            &["refuse(nested_opening) a.cpp:6:5 pin legacy::m()"],
-            &[("a.cpp", &a)],
-            Some(obs),
-        );
+        assert_to_tail(&name, &lp);
+        let name = format!("wd4-inl-only-plain-single-o{i}");
+        let lp = probe(&name, &rule(), "", &[("a.cpp", &a)], Some(obs));
+        assert_eq!(lp.end, End::Converged, "{name}: {:?}", lp.refusals);
     }
-    // The same in a header read by two translation units, one each way.
     let h = format!(
         "#pragma once\n{INL}INL namespace legacy {{\n#ifndef X\ninline int m() {{ return 2; }}\n#endif\n}}\n"
     );
@@ -2175,38 +2261,26 @@ fn wd4_readings_of_one_opening_share_its_close_brace_and_its_pins() {
         [("h.h", h.as_str()), ("a.cpp", "#include \"h.h\"\n"), ("b.cpp", "#include \"h.h\"\n")];
     let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DX"]), ("b.cpp", &[])];
     let lp = pin_loop("wd4-inl-two-tus", &multi(), "", &files, Some(obs));
-    assert_refused_then_kept(
-        "wd4-inl-two-tus",
-        &lp,
-        &["refuse(nested_opening) h.h:7:5 pin legacy::m()"],
-        &files,
-        Some(obs),
-    );
+    assert_to_tail("wd4-inl-two-tus", &lp);
+    let lp = probe("wd4-inl-two-tus-single", &rule(), "", &files, Some(obs));
+    assert_eq!(lp.end, End::Converged, "wd4-inl-two-tus-single: {:?}", lp.refusals);
     // Three readings of one opening (two stacked macros), in every observer order.
     let a = "#ifdef X\n#define I1 inline\n#else\n#define I1\n#endif\n#ifdef Y\n#define I2 inline\n#else\n#define I2\n#endif\nI1 I2 namespace legacy {\ninline int k() { return 1; }\n#ifndef X\ninline int m() { return 2; }\n#endif\n#ifndef Y\ninline int n() { return 3; }\n#endif\n}\n";
     let flags: [&[&str]; 3] = [&["-DX"], &["-DY"], &[]];
+    let mut finals = BTreeSet::new();
     for (i, order) in
         [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].iter().enumerate()
     {
         let name = format!("wd4-inl-stack-o{i}");
         let obs: Vec<(&str, &[&str])> = order.iter().map(|&j| ("a.cpp", flags[j])).collect();
         let lp = pin_loop(&name, &multi(), "", &[("a.cpp", a)], Some(&obs));
-        assert_refused_then_kept(
-            &name,
-            &lp,
-            &[
-                // The readings that start at `I1` or `I2` are outside `opening_inline`'s
-                // whitelist (fix round 7); the one starting at `namespace` is not.
-                "refuse(inline_mismatch) a.cpp:11:1 pin legacy::k(), legacy::n()",
-                "refuse(inline_mismatch) a.cpp:11:4 pin legacy::k(), legacy::m()",
-                "refuse(nested_opening) a.cpp:11:1 pin legacy::k(), legacy::n()",
-                "refuse(nested_opening) a.cpp:11:4 pin legacy::k(), legacy::m()",
-                "refuse(nested_opening) a.cpp:11:7 pin legacy::k(), legacy::m(), legacy::n()",
-            ],
-            &[("a.cpp", a)],
-            Some(&obs),
-        );
+        assert_to_tail(&name, &lp);
+        let name = format!("wd4-inl-stack-single-o{i}");
+        let lp = probe(&name, &rule(), "", &[("a.cpp", a)], Some(&obs));
+        assert_eq!(lp.end, End::Converged, "{name}: {:?}", lp.refusals);
+        finals.insert((lp.rounds, lp.policy.clone(), post(&lp, "a.cpp")));
     }
+    assert_eq!(finals.len(), 1, "the observer order changed the outcome: {finals:?}");
 }
 
 /// The fixtures whose run renders a refusal with `pin none`, each with the reason
@@ -2307,19 +2381,23 @@ const UNITS: &[(&str, &str, Option<&str>)] = &[
 ];
 
 /// The dependency [`UNITS`] name.
-const UNITS_DEP: &str = "#pragma once\nnamespace dep_ns { inline int g() { return 0; } enum DE { d0 }; }\n#define DEP_BEGIN_NS namespace legacy {\n#define DEP_END_NS }\n";
+/// (WP-193 package K1: with a non-inline destination `acme`, which refuses an
+/// inline root `inline_mismatch`.)
+const UNITS_DEP: &str = "#pragma once\nnamespace dep_ns { inline int g() { return 0; } enum DE { d0 }; }\n#define DEP_BEGIN_NS namespace legacy {\n#define DEP_END_NS }\nnamespace acme {}\n";
 
 #[test]
 fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
-    // Two refusals that pin a block's movers: `nested_opening` (an inline root under
-    // a multi-component `--to`) and `macro_body` (an opening spelled by a macro).
+    // Two refusals that pin a block's movers: `inline_mismatch` (an inline root, a
+    // non-inline destination; `nested_opening` under `--to acme::v2` until WP-193
+    // package K1 refused that `--to` at the rule) and `macro_body` (an opening
+    // spelled by a macro).
     // Round 2 stays every pin; a stay that names nothing fails the fold
     // (`PolicyNamesNothing`), so convergence with the block as written is the
     // round trip: rendered, parsed, resolved, and the unit kept.
     let dep = UNITS_DEP;
     for (t, u, pins) in UNITS {
         for (shape, r, open, close, kind) in [
-            ("inline", multi(), "inline namespace legacy {\n", "}\n", "nested_opening"),
+            ("inline", rule(), "inline namespace legacy {\n", "}\n", "inline_mismatch"),
             ("macro", rule(), "DEP_BEGIN_NS\n", "DEP_END_NS\n", "macro_body"),
         ] {
             let name = format!("sf-d1-{shape}-{t}");
@@ -2377,10 +2455,10 @@ fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
         for (shape, r, open, close, kind, p) in [
             (
                 "inline",
-                multi(),
+                rule(),
                 "inline namespace legacy {\n",
                 "}\n",
-                "nested_opening",
+                "inline_mismatch",
                 inline_pins,
             ),
             ("macro", rule(), "DEP_BEGIN_NS\n", "DEP_END_NS\n", "macro_body", macro_pins),
@@ -2432,7 +2510,9 @@ fn sf_d1_a_block_holding_only_a_using_declaration_or_an_alias_pins_it() {
         let a = format!("#include \"dep/d.h\"\nnamespace legacy {{\n{u}}}\n");
         let files = [("dep/d.h", dep), ("a.cpp", a.as_str())];
         let lp = pin_loop(&name, &rule(), "", &files, None);
-        let refused = format!("refuse(inline_mismatch) a.cpp:2:1 pin {pin}");
+        // (WP-193 package K1: `inline_unknown`, an extension of an inline entity;
+        // `inline_mismatch` from the reader until fix round 9.)
+        let refused = format!("refuse(inline_unknown) a.cpp:2:1 pin {pin}");
         assert_refused_then_kept(&name, &lp, &[refused.as_str()], &files, None);
         let name = format!("sf-d1-only-{t}-and-inline");
         let a = format!(
@@ -2440,11 +2520,11 @@ fn sf_d1_a_block_holding_only_a_using_declaration_or_an_alias_pins_it() {
         );
         let files = [("dep/d.h", dep), ("a.cpp", a.as_str())];
         let lp = pin_loop(&name, &rule(), "", &files, None);
-        let first = format!("refuse(inline_mismatch) a.cpp:2:1 pin {pin}");
+        let first = format!("refuse(inline_unknown) a.cpp:2:1 pin {pin}");
         assert_refused_then_kept(
             &name,
             &lp,
-            &[first.as_str(), "refuse(inline_mismatch) a.cpp:5:1 pin legacy::k()"],
+            &[first.as_str(), "refuse(inline_unknown) a.cpp:5:1 pin legacy::k()"],
             &files,
             None,
         );
@@ -2481,10 +2561,13 @@ fn sf_d2_block_scope_declarations_in_a_constructor_and_a_destructor() {
         ("ctor", "struct S { S() { extern int acme; } };\n", "`acme` is a block-scope variable"),
         ("dtor", "struct S { ~S() { void acme(); } };\n", "`acme` is a block-scope function"),
     ] {
+        // (WP-193 package K1: `to_ambiguous`, predicate (b); the rule was refused
+        // `to_not_namespace` until fix round 9.)
         let name = format!("sf-d2-{tag}");
         let a = format!("{decl}{G}");
-        let lp = pin_loop(&name, &rule(), "", &[("a.cpp", &a)], None);
-        assert_fold_refused(&name, &lp, what);
+        let files = [("a.cpp", a.as_str())];
+        let lp = pin_loop(&name, &rule(), "", &files, None);
+        assert_ambiguous_kept(&format!("{name} ({what})"), &lp, &files, None);
     }
 }
 
@@ -2499,7 +2582,8 @@ fn sf_d2_the_cxx20_inline_form_of_the_root_refuses() {
     assert_refused_then_kept(
         "sf-d2-c20-inline-root",
         &lp,
-        &["refuse(inline_mismatch) a.cpp:2:1 pin outer::f()"],
+        // (WP-193 package K1: `inline_unknown`, an extension of an inline entity.)
+        &["refuse(inline_unknown) a.cpp:2:1 pin outer::f()"],
         &files,
         None,
     );
@@ -2770,14 +2854,10 @@ fn we2_a_using_directive_in_a_prefix_scope_of_to_refuses() {
         "#pragma once\nconstexpr int u() { return acme::v2::g(); }\nstatic_assert(u() == 1);\n";
     let a = format!("#include \"dep/o.h\"\n{LG}#include \"dep/use.h\"\n");
     let files = [("dep/o.h", dep), ("dep/use.h", use_), ("a.cpp", a.as_str())];
-    assert_we(
-        "we2-multi-parent-directive-silent",
-        &multi(),
-        &files,
-        None,
-        "a.cpp:2:1",
-        "legacy::g()",
-    );
+    // (WP-193 package K1: such a `--to` is refused at the rule.)
+    rename_changes_meaning("we2-multi-parent-directive-silent", &files, None, "namespace acme::v2 {");
+    let lp = pin_loop("we2-multi-parent-directive-silent", &multi(), "", &files, None);
+    assert_to_tail("we2-multi-parent-directive-silent", &lp);
     // `we2-inline-parent-directive-silent` and `we2-plain-parent-directive-silent`:
     // `outer::legacy` to `outer::acme`, `outer` holding `using namespace z;`.
     let r = rr("outer::legacy", "outer::acme");
@@ -2922,14 +3002,11 @@ fn we_variants_scopes_chains_observers_and_order() {
     // hides inside `acme`.
     let dep = "#pragma once\nnamespace d { struct v2 { static constexpr int g() { return 1; } }; }\nusing namespace d;\nnamespace acme { constexpr int u() { return v2::g(); } static_assert(u() == 1); }\n";
     let a = format!("{LG}#include \"dep/o.h\"\n");
-    assert_we(
-        "we-v-multi-global-hidden",
-        &multi(),
-        &[("dep/o.h", dep), ("a.cpp", &a)],
-        None,
-        "a.cpp:1:1",
-        g,
-    );
+    let files = [("dep/o.h", dep), ("a.cpp", a.as_str())];
+    // (WP-193 package K1: such a `--to` is refused at the rule.)
+    rename_changes_meaning("we-v-multi-global-hidden", &files, None, "namespace acme::v2 {");
+    let lp = pin_loop("we-v-multi-global-hidden", &multi(), "", &files, None);
+    assert_to_tail("we-v-multi-global-hidden", &lp);
     // Conservative: the destination declared before the block, so no use changes; the
     // directive still refuses (the rule asks for no use site).
     let dep = format!(
@@ -2947,8 +3024,10 @@ fn we_variants_scopes_chains_observers_and_order() {
         &files,
         None,
     );
-    // Controls, renamed: a directive whose namespace declares no `acme`, an `acme`
-    // no directive reaches, and one in a non-inline namespace of a nominated one.
+    // Controls, renamed until fix round 9: a directive whose namespace declares no
+    // `acme`, an `acme` no directive reaches, and one in a non-inline namespace of a
+    // nominated one. From WP-193 package K1 the last two refuse (predicate (b): a
+    // class named `acme`, wherever it is), an over-refusal the revisit accepts.
     for (t, dep) in [
         ("no-acme", "#pragma once\nnamespace other { struct acmex {}; }\nusing namespace other;\n".to_owned()),
         ("no-directive", dep_other.clone()),
@@ -2956,7 +3035,12 @@ fn we_variants_scopes_chains_observers_and_order() {
     ] {
         let name = format!("we-ok-{t}");
         let a = format!("#include \"dep/o.h\"\n{LG}");
-        let lp = pin_loop(&name, &rule(), "", &[("dep/o.h", dep.as_str()), ("a.cpp", a.as_str())], None);
+        let files = [("dep/o.h", dep.as_str()), ("a.cpp", a.as_str())];
+        let lp = pin_loop(&name, &rule(), "", &files, None);
+        if t != "no-acme" {
+            assert_ambiguous_kept(&name, &lp, &files, None);
+            continue;
+        }
         assert_converged(&name, &lp, None);
         assert!(post(&lp, "a.cpp").contains("namespace acme {\nconstexpr int g()"), "{name}");
     }
@@ -2981,11 +3065,18 @@ fn we_order_a_destination_declared_after_the_first_renamed_opening_exempts_nothi
     let a = "#include \"dep/acme.h\"\n#include \"h.h\"\n#include \"dep/o3.h\"\n";
     let files = [("dep/acme.h", dep), ("h.h", hh), ("dep/o3.h", o3), ("a.cpp", a)];
     assert_we("we-order-hide", &r, &files, None, "h.h:3:1", "outer::legacy::g()");
-    // Control: declared before the block, the rename extends it.
+    // Control: declared before the block, the rename extends it, until fix round 9.
+    // From WP-193 package K1 the global `::acme` refuses (predicate (b)), and the
+    // same without it renames.
     let a = "#include \"dep/acme.h\"\n#include \"dep/o2.h\"\n#include \"h.h\"\n";
     let files = [("dep/acme.h", dep), ("h.h", h), ("dep/o2.h", o2), ("a.cpp", a)];
     let lp = pin_loop("we-order-declared-before", &r, "", &files, None);
-    assert_converged("we-order-declared-before", &lp, None);
+    let refused = ["refuse(to_ambiguous) h.h:3:1 pin legacy::g()"];
+    assert_refused_then_kept("we-order-declared-before", &lp, &refused, &files, None);
+    let a = "#include \"dep/o2.h\"\n#include \"h.h\"\n";
+    let files = [("h.h", h), ("dep/o2.h", o2), ("a.cpp", a)];
+    let lp = pin_loop("we-order-declared-before-alone", &r, "", &files, None);
+    assert_converged("we-order-declared-before-alone", &lp, None);
     assert!(post(&lp, "h.h").contains("namespace acme {\nconstexpr int g()"));
     // Two openings around the late declaration: the exemption is judged at the
     // first one, not the last (the use between them already reads the new name).
@@ -3008,8 +3099,10 @@ fn we_the_directive_s_refusal_is_a_consulted_block_decision_positive_or_negative
     // for every opening whether or not it is refused (WP-175's negative lookups):
     // a basis change from one to the other remaps the observer.
     use slip_model::migrate::consult_block_key;
+    // (WP-193 package K1: the refusal comes from the class `other::acme` itself,
+    // predicate (b), with or without the directive; `without` has neither.)
     let with = format!("{OTHER_ACME}using namespace other;\n{LG}");
-    let without = format!("{OTHER_ACME}{LG}");
+    let without = LG.to_owned();
     for (t, src, refused) in [("with", &with, true), ("without", &without, false)] {
         let mut seen = None;
         let plan = plan_observer(&format!("we-consult-{t}"), &[("a.cpp", src)], "a.cpp", |part| {
@@ -3202,6 +3295,17 @@ fn assert_wf_not_namespace(name: &str, r: &MigrateRule, files: &[(&str, &str)], 
     assert_to_not_namespace(name, r, files, what);
 }
 
+/// WP-193 package K1's re-blessing of a control that renamed until fix round 9:
+/// a declaration named `acme` that no lookup reaches from the new namespace's
+/// uses. The rename with no refusal compiles (so the refusal is an
+/// over-refusal), and predicate (b) refuses `to_ambiguous` at every renamed
+/// opening; the pinned run keeps.
+fn assert_wf_over_refused(name: &str, r: &MigrateRule, files: &[(&str, &str)]) {
+    rename_compiles(name, files, None, opening_of(r));
+    let lp = pin_loop(name, r, "", files, None);
+    assert_ambiguous_kept(name, &lp, files, None);
+}
+
 /// The run renames every opening and the image compiles.
 fn assert_wf_renamed(name: &str, r: &MigrateRule, files: &[(&str, &str)], file: &str) {
     let lp = pin_loop(name, r, "", files, None);
@@ -3238,12 +3342,15 @@ fn wf1_a_function_argument_dependent_lookup_finds_refuses() {
     );
     let files = [("dep/o.h", dep.as_str()), ("a.cpp", a3.as_str())];
     assert_wf("f1g-adl-owned-use", &rule(), &files, None, "a.cpp:2:1", g);
-    // `f1g-adl-multi`: `--to acme::v2`, `v2(other::S{})` called inside an existing `acme`.
+    // `f1g-adl-multi`: `--to acme::v2`, `v2(other::S{})` called inside an existing
+    // `acme` (WP-193 package K1: such a `--to` is refused at the rule).
     let dep = "#pragma once\nnamespace other { struct S {}; constexpr int v2(S) { return 1; } }\nnamespace acme { constexpr int u() { return v2(other::S{}); } }\n";
     let use_ = "#pragma once\nnamespace acme { constexpr int w() { return v2(other::S{}); } }\nstatic_assert(acme::w() == 1);\n";
     let am = format!("#include \"dep/o.h\"\n{LG}#include \"dep/use.h\"\n");
     let files = [("dep/o.h", dep), ("dep/use.h", use_), ("a.cpp", am.as_str())];
-    assert_wf("f1g-adl-multi", &multi(), &files, None, "a.cpp:2:1", g);
+    rename_is_rejected("f1g-adl-multi", &files, None, opening_of(&multi()));
+    let lp = pin_loop("f1g-adl-multi", &multi(), "", &files, None);
+    assert_to_tail("f1g-adl-multi", &lp);
     // Control (`f1g-adl-hidden-friend-global`): a global class's hidden friend is a
     // member of the destination's parent, refused at the rule as before.
     let dep = "#pragma once\nstruct S { friend constexpr int acme(S) { return 1; } };\nconstexpr int u() { return acme(S{}); }\nstatic_assert(u() == 1);\n";
@@ -3334,14 +3441,10 @@ fn wf1_variants_templates_friends_parents_and_observers() {
     );
     // Controls: member functions, static or not, and member function templates of a
     // class or a class template are found by no argument-dependent lookup (LLVM's
-    // `simple_ilist::sort` under `llvm => sort`), so the rename stands.
+    // `simple_ilist::sort` under `llvm => sort`), so the rename stood until fix
+    // round 9; from WP-193 package K1 they refuse (predicate (b)), an over-refusal.
     let dep = "#pragma once\nstruct C1 { void acme(); };\nstruct C2 { static int acme(int); };\nstruct C3 { template <class T> void acme(T); };\ntemplate <class T> struct C4 { template <class U> void acme(U); void acme(); };\n";
-    assert_wf_renamed(
-        "wf1-v-member-control",
-        &rule(),
-        &[("dep/o.h", dep), ("a.cpp", &a1)],
-        "a.cpp",
-    );
+    assert_wf_over_refused("wf1-v-member-control", &rule(), &[("dep/o.h", dep), ("a.cpp", &a1)]);
     // Plain and inline parents: `outer::legacy` to `outer::acme`, the call inside
     // `outer` (the new `outer::acme` is what ordinary lookup finds there).
     let r = rr("outer::legacy", "outer::acme");
@@ -3417,11 +3520,13 @@ fn wf2_names_a_using_enum_or_an_anonymous_union_brings_are_recorded() {
     // `f1f-using-enum-global`: the enumerator enters the global namespace, the
     // destination's parent.
     let dep = "#pragma once\nnamespace other { enum E { acme = 1 }; }\nusing enum other::E;\nconstexpr int u() { return acme; }\nstatic_assert(u() == 1);\n";
+    // (WP-193 package K1: Kiln's table holds the `using enum`'s shadow, a
+    // using-declaration; the message named the enumerator until fix round 9.)
     assert_wf_not_namespace(
         "f1f-using-enum-global",
         &rule(),
         &[("dep/o.h", dep), ("a.cpp", &a1)],
-        "`acme` is an enumerator a `using enum` brings",
+        "`acme` is a using-declaration",
     );
     // `f1f-using-enum-nominated`: in `user`, which a global directive nominates.
     let dep = "#pragma once\nnamespace other { enum E { acme = 1 }; }\nnamespace user { using enum other::E; }\nusing namespace user;\nconstexpr int u() { return acme; }\nstatic_assert(u() == 1);\n";
@@ -3430,12 +3535,11 @@ fn wf2_names_a_using_enum_or_an_anonymous_union_brings_are_recorded() {
     // `f1f-using-enum-multi-parent`: `--to acme::v2`, `v2` brought into `acme`.
     let dep = "#pragma once\nnamespace other { enum E { v2 = 1 }; }\nnamespace acme { using enum other::E; constexpr int u() { return v2; } }\nstatic_assert(acme::u() == 1);\n";
     let am = format!("#include \"dep/o.h\"\n{LG}");
-    assert_wf_not_namespace(
-        "f1f-using-enum-multi-parent",
-        &multi(),
-        &[("dep/o.h", dep), ("a.cpp", &am)],
-        "`acme::v2` is an enumerator a `using enum` brings",
-    );
+    let files = [("dep/o.h", dep), ("a.cpp", am.as_str())];
+    // (WP-193 package K1: such a `--to` is refused at the rule.)
+    rename_is_rejected("f1f-using-enum-multi-parent", &files, None, opening_of(&multi()));
+    let lp = pin_loop("f1f-using-enum-multi-parent", &multi(), "", &files, None);
+    assert_to_tail("f1f-using-enum-multi-parent", &lp);
     // `fx-anon-union-global`: a namespace-scope anonymous union's member.
     let dep = "#pragma once\nstatic union { int acme; };\ninline int u() { return acme; }\n";
     assert_wf_not_namespace(
@@ -3456,7 +3560,7 @@ fn wf2_variants_nesting_scopes_enum_kinds_and_parents() {
     let g = "legacy::g()";
     let a1 = format!("{LG}#include \"dep/o.h\"\n");
     let union_what = "`acme` is a member of an anonymous union";
-    let enum_what = "`acme` is an enumerator a `using enum` brings";
+    let enum_what = "`acme` is a using-declaration";
     // An anonymous struct inside an anonymous union, and a union in an unnamed
     // namespace, at global scope (the parent) and nominated.
     for (t, decl) in [
@@ -3467,7 +3571,14 @@ fn wf2_variants_nesting_scopes_enum_kinds_and_parents() {
         // scope, so only a use can collide with the new name.
         let dep = format!("#pragma once\n{decl}inline int u() {{ return acme; }}\n");
         let files = [("dep/o.h", dep.as_str()), ("a.cpp", a1.as_str())];
-        assert_wf_not_namespace(&format!("wf2-v-{t}-global"), &rule(), &files, union_what);
+        if t == "unnamed-ns-union" {
+            // WP-193 package K1: an unnamed namespace's members are not entries of
+            // the parent's table in Kiln, so predicate (a) does not see it and
+            // predicate (b) refuses (`to_ambiguous`; `to_not_namespace` until K1).
+            assert_wf(&format!("wf2-v-{t}-global"), &rule(), &files, None, "a.cpp:1:1", g);
+        } else {
+            assert_wf_not_namespace(&format!("wf2-v-{t}-global"), &rule(), &files, union_what);
+        }
         let dep = format!(
             "#pragma once\nnamespace other {{ {decl}}}\nusing namespace other;\ninline int u() {{ return acme; }}\n"
         );
@@ -3502,7 +3613,7 @@ fn wf2_variants_nesting_scopes_enum_kinds_and_parents() {
                 format!(
                     "namespace other {{ enum E {{ acme = 1 }}; }}\n{inl}namespace outer {{ using enum other::E; }}\n"
                 ),
-                "`outer::acme` is an enumerator a `using enum` brings",
+                "`outer::acme` is a using-declaration",
             ),
             (
                 "anon-union",
@@ -3535,9 +3646,10 @@ fn wf2_variants_nesting_scopes_enum_kinds_and_parents() {
         ];
         assert_wf(&format!("wf2-v-anon-union-global-{t}-parent"), &r, &files, None, "h.h:3:1", pin);
     }
-    // Controls, renamed: `using enum` in a class and at block scope, an anonymous
-    // union in a class and at block scope, and an unscoped enumerator of a namespace
-    // nothing nominates.
+    // Controls, renamed until fix round 9: `using enum` in a class and at block
+    // scope, an anonymous union in a class and at block scope, and an unscoped
+    // enumerator of a namespace nothing nominates. From WP-193 package K1 each
+    // refuses (predicate (b): a declaration named `acme`), an over-refusal.
     for (t, decl) in [
         (
             "using-enum-in-class",
@@ -3552,12 +3664,7 @@ fn wf2_variants_nesting_scopes_enum_kinds_and_parents() {
         ("enumerator-elsewhere", "namespace other { enum E { acme = 1 }; }\n"),
     ] {
         let dep = format!("#pragma once\n{decl}");
-        assert_wf_renamed(
-            &format!("wf2-ok-{t}"),
-            &rule(),
-            &[("dep/o.h", &dep), ("a.cpp", &a1)],
-            "a.cpp",
-        );
+        assert_wf_over_refused(&format!("wf2-ok-{t}"), &rule(), &[("dep/o.h", &dep), ("a.cpp", &a1)]);
     }
 }
 
@@ -3600,7 +3707,9 @@ fn fr6_the_other_ways_a_name_reaches_a_namespace_scope() {
     let files = [("dep/o.h", dep), ("a.cpp", a1.as_str())];
     assert_wf("fr6-deduction-guide-nominated", &rule(), &files, None, "a.cpp:1:1", g);
     // Using-declarations (re-check f's `f1f-using-decl-*`): in a nominated namespace
-    // the name reaches the global scope; in a user namespace or a block it does not.
+    // the name reaches the global scope; in a user namespace or a block it does not
+    // (renamed until fix round 9; WP-193 package K1's predicate (b) refuses the
+    // class `other::acme` itself, an over-refusal).
     let dep = "#pragma once\nnamespace other { struct acme { static constexpr int g() { return 1; } }; }\nnamespace user { using other::acme; }\nusing namespace user;\nconstexpr int u() { return acme::g(); }\nstatic_assert(u() == 1);\n";
     let files = [("dep/o.h", dep), ("a.cpp", a1.as_str())];
     assert_wf("f1f-using-decl-in-nominated", &rule(), &files, None, "a.cpp:1:1", g);
@@ -3614,11 +3723,10 @@ fn fr6_the_other_ways_a_name_reaches_a_namespace_scope() {
             "#pragma once\nnamespace other { struct acme { static constexpr int g() { return 1; } }; }\nconstexpr int u() { using other::acme; return acme::g(); }\nstatic_assert(u() == 1);\n",
         ),
     ] {
-        assert_wf_renamed(
+        assert_wf_over_refused(
             &format!("f1f-using-decl-{t}"),
             &rule(),
             &[("dep/o.h", dep), ("a.cpp", &a1)],
-            "a.cpp",
         );
     }
 }
@@ -3630,12 +3738,9 @@ fn n_f4_a_directive_nominating_an_inline_child_does_not_reach_a_sibling() {
     // namespace is its canonical path, not the path qualified lookup sees it under.
     let dep = "#pragma once\nnamespace other { inline namespace v1 { struct x {}; } struct acme { static constexpr int g() { return 1; } }; }\nusing namespace other::v1;\n";
     let a = format!("#include \"dep/o.h\"\n{LG}");
-    assert_wf_renamed(
-        "n-f4-inline-child-sibling",
-        &rule(),
-        &[("dep/o.h", dep), ("a.cpp", &a)],
-        "a.cpp",
-    );
+    // (Renamed until fix round 9; WP-193 package K1's predicate (b) refuses the
+    // class `other::acme` itself, an over-refusal.)
+    assert_wf_over_refused("n-f4-inline-child-sibling", &rule(), &[("dep/o.h", dep), ("a.cpp", &a)]);
     // Control: the same directive reaches a name inside the inline child.
     let dep = "#pragma once\nnamespace other { inline namespace v1 { struct acme { static constexpr int g() { return 1; } }; } }\nusing namespace other::v1;\nconstexpr int u() { return ::acme::g(); }\nstatic_assert(u() == 1);\n";
     let a = format!("{LG}#include \"dep/o.h\"\n");
@@ -3735,13 +3840,15 @@ fn n_f1_a_display_qualified_only_inside_its_template_arguments_pins_its_namespac
     let h1 = "#pragma once\ninline namespace legacy {\ntemplate <class T> struct Z {};\ntemplate <class T> struct Z<int T::*> {};\n}\n";
     let h2 = "#pragma once\ninline namespace legacy {\ninline namespace sub {\ntemplate <class T> struct Z {};\ntemplate <class T> struct Z<int T::*> {};\n}\n}\n";
     let files = [("h1.h", h1), ("h2.h", h2), ("a.cpp", "#include \"h1.h\"\n#include \"h2.h\"\n")];
-    let lp = pin_loop("n-f1-two-blocks", &multi(), "", &files, None);
+    // (WP-193 package K1: `inline_unknown`, the second opening being an extension of
+    // the inline entity; `nested_opening` under `--to acme::v2` until fix round 9.)
+    let lp = pin_loop("n-f1-two-blocks", &rule(), "", &files, None);
     assert_eq!(
         lp.refusals[0],
         BTreeSet::from([
-            "refuse(nested_opening) h1.h:2:1 pin legacy::Z, legacy::Z<int type-parameter-0-0::*>"
+            "refuse(inline_unknown) h1.h:2:1 pin legacy::Z, legacy::Z<int type-parameter-0-0::*>"
                 .to_owned(),
-            "refuse(nested_opening) h2.h:2:1 pin legacy::sub::Z, legacy::sub::Z<int type-parameter-0-0::*>"
+            "refuse(inline_unknown) h2.h:2:1 pin legacy::sub::Z, legacy::sub::Z<int type-parameter-0-0::*>"
                 .to_owned(),
         ])
     );
@@ -3749,7 +3856,7 @@ fn n_f1_a_display_qualified_only_inside_its_template_arguments_pins_its_namespac
     // The old spelling names nothing now.
     let lp = pin_loop(
         "n-f1-old-spelling",
-        &multi(),
+        &rule(),
         "stay Z<int type-parameter-0-0::*>\n",
         &files,
         None,
@@ -3759,11 +3866,14 @@ fn n_f1_a_display_qualified_only_inside_its_template_arguments_pins_its_namespac
     // namespace between named ones (`legacy::sub::Z` and `legacy::v1::sub::Z` are
     // both `sub::Z`): the policy refuses the entry (`policy_ambiguous`) rather than
     // name both. Fails closed; `stay legacy::sub::*` names one of them.
-    let a = "inline namespace legacy {\nnamespace sub {\ntemplate <class T> struct Z {};\n}\ninline namespace v1 {\nnamespace sub {\ntemplate <class T> struct Z {};\n}\n}\n}\n";
-    let lp = pin_loop("n-f1-mid-inline", &multi(), "", &[("a.cpp", a)], None);
+    // (WP-193 package K1: `inline_mismatch` against a non-inline `acme`;
+    // `nested_opening` under `--to acme::v2` until fix round 9.)
+    let a = "#include \"dep/acme.h\"\ninline namespace legacy {\nnamespace sub {\ntemplate <class T> struct Z {};\n}\ninline namespace v1 {\nnamespace sub {\ntemplate <class T> struct Z {};\n}\n}\n}\n";
+    let files = [("dep/acme.h", "#pragma once\nnamespace acme {}\n"), ("a.cpp", a)];
+    let lp = pin_loop("n-f1-mid-inline", &rule(), "", &files, None);
     assert_eq!(
         lp.refusals[0],
-        BTreeSet::from(["refuse(nested_opening) a.cpp:1:1 pin sub::Z, sub::Z".to_owned()])
+        BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin sub::Z, sub::Z".to_owned()])
     );
     assert!(
         matches!(&lp.end, End::FoldError(e) if e == "policy: stay sub::Z is ambiguous: it names entities in `legacy::sub`, `legacy::v1::sub`"),
@@ -3779,7 +3889,9 @@ fn audit_a1_an_inline_the_text_does_not_join_to_the_name_refuses() {
     // it read "not inline", which failed open: here the renamed opening is the only
     // `inline` one and a read-only reopening is plain (WD2), so renaming it would
     // leave `outer::legacy` first declared non-inline and `outer::b()` unfound. Now
-    // such text refuses (`inline_mismatch`) as the clean spelling does.
+    // such text refuses (`inline_mismatch`) as the clean spelling does. From WP-193
+    // package K1 no text is read: the plain reopening is an extension of an inline
+    // entity, so every opening of the root refuses `inline_unknown`.
     let r = rr("outer::legacy", "outer::acme");
     let k = "#pragma once\nnamespace outer::legacy {\ninline int b() { return 2; }\n}\n";
     let use_ = "#pragma once\ninline int u() { return outer::b(); }\n";
@@ -3799,7 +3911,7 @@ fn audit_a1_an_inline_the_text_does_not_join_to_the_name_refuses() {
         assert_refused_then_kept(
             &name,
             &lp,
-            &["refuse(inline_mismatch) h.h:2:1 pin outer::a()"],
+            &["refuse(inline_unknown) h.h:2:1 pin outer::a()"],
             &files,
             None,
         );
@@ -3819,24 +3931,20 @@ fn audit_a1_an_inline_the_text_does_not_join_to_the_name_refuses() {
         assert_refused_then_kept(
             &name,
             &lp,
-            &["refuse(inline_mismatch) h.h:2:1 pin legacy::a()"],
+            &["refuse(inline_unknown) h.h:2:1 pin legacy::a()"],
             &files,
             None,
         );
     }
-    // An `inline` word followed by anything but blanks and a name is not read as
-    // either: the only opening refuses, though no other declaration disagrees.
+    // An `inline` word in a comment: the reader of fix rounds 6 to 9 refused the
+    // only opening. From WP-193 package K1 the entity is non-inline, so the opening
+    // is written plain (a theorem on Kiln's records) and renames.
     let h =
         "#pragma once\nnamespace outer:: /* inline */ legacy {\ninline int a() { return 1; }\n}\n";
     let files = [("h.h", h), ("a.cpp", "#include \"h.h\"\n")];
-    let lp = pin_loop("a1-inline-in-comment", &r, "", &files, None);
-    assert_refused_then_kept(
-        "a1-inline-in-comment",
-        &lp,
-        &["refuse(inline_mismatch) h.h:2:1 pin outer::legacy::a()"],
-        &files,
-        None,
-    );
+    let lp = probe("a1-inline-in-comment", &r, "", &files, None);
+    assert_converged("a1-inline-in-comment", &lp, None);
+    assert_eq!(post(&lp, "h.h"), h.replace(" legacy {", " acme {"));
     // A comment or a line splice in a plain opening is outside the whitelist too
     // (fix round 7): see `fr7_over_refusals_until_kiln_records_the_written_inline`.
 }
@@ -3849,6 +3957,24 @@ fn audit_a1_an_inline_the_text_does_not_join_to_the_name_refuses() {
 // token to its name is one of [namespace.def]'s forms in letters, digits, `_`,
 // `:` and blanks, with its own written name components; anything else refuses
 // `inline_mismatch` with the block's movers as pins.
+
+/// Round 1 refuses `inline_unknown` (cause `kiln/written-inline`) at `site`
+/// pinning `pin`, round 2 keeps the pre-image, and clang accepts it under every
+/// observer: an opening of an inline entity that is not its first declaration
+/// (WP-193 package K1; the reader of fix rounds 4 to 9 refused these shapes
+/// `inline_mismatch`).
+fn assert_unknown_refused(
+    name: &str,
+    r: &MigrateRule,
+    files: &[(&str, &str)],
+    obs: Obs<'_>,
+    site: &str,
+    pin: &str,
+) {
+    let lp = pin_loop(name, r, "", files, obs);
+    let refused = format!("refuse(inline_unknown) {site} pin {pin}");
+    assert_refused_then_kept(name, &lp, &[refused.as_str()], files, obs);
+}
 
 /// Round 1 refuses `inline_mismatch` at `site` pinning `pin`, round 2 keeps the
 /// pre-image, and clang accepts it under every observer.
@@ -3937,11 +4063,12 @@ fn ga1_openings_the_whitelist_does_not_read_refuse() {
 
 #[test]
 fn fr7_over_refusals_until_kiln_records_the_written_inline() {
-    // Openings the whitelist refuses although the rename is sound: accepted until
-    // Kiln's written-inline bit lands (`docs/wp/WP-193.md` "Fix round 7"). Each
-    // refuses `inline_mismatch` with the block's movers, and staying them (the pin
-    // loop's round 2) cures it by keeping the block. No destination is declared,
-    // so nothing else refuses.
+    // Openings the whitelist of fix rounds 7 to 9 refused although the rename is
+    // sound (`docs/wp/WP-193.md` "Fix round 7"). From WP-193 package K1 they are
+    // not over-refusals any more: a non-inline entity's openings are written plain
+    // (Kiln rejects `inline` on its extensions) and an inline entity's first
+    // declaration is written inline, so each renames by its name token alone, in
+    // one round, and the image compiles.
     let g = "legacy::g()";
     for (t, open, obs) in [
         // An attribute (`namespace [[attr]] X`).
@@ -3958,8 +4085,9 @@ fn fr7_over_refusals_until_kiln_records_the_written_inline() {
     ] {
         let a = format!("{open} {{ {G2} }}\n");
         let files = [("a.cpp", a.as_str())];
-        let line = if t == "fr7-over-empty-macro" { "a.cpp:2:1" } else { "a.cpp:1:1" };
-        assert_a1_refused(t, &rule(), &files, obs, line, g);
+        let lp = probe(t, &rule(), "", &files, obs);
+        assert_converged(t, &lp, obs);
+        assert_eq!(post(&lp, "a.cpp"), a.replace(" legacy {", " acme {"), "{t}: {g}");
     }
     // `export inline namespace` and `export namespace` in a module interface unit.
     let o: &[(&str, &[&str])] = &[("a.cpp", &["-xc++-module"])];
@@ -3969,21 +4097,18 @@ fn fr7_over_refusals_until_kiln_records_the_written_inline() {
     ] {
         let a = format!("export module m;\n{open} {{ {G2} }}\n");
         let files = [("a.cpp", a.as_str())];
-        assert_a1_refused(t, &rule(), &files, Some(o), "a.cpp:2:1", g);
+        let lp = probe(t, &rule(), "", &files, Some(o));
+        assert_converged(t, &lp, Some(o));
+        assert_eq!(post(&lp, "a.cpp"), a.replace(" legacy {", " acme {"), "{t}");
     }
     // A macro spelling an enclosing component: the form holds, the word is not the
     // component's written name.
     let a = format!("#define A outer\nnamespace A::legacy {{ {G2} }}\n");
     let files = [("a.cpp", a.as_str())];
     let r = rr("outer::legacy", "outer::acme");
-    assert_a1_refused(
-        "fr7-over-component-macro",
-        &r,
-        &files,
-        None,
-        "a.cpp:2:1",
-        "outer::legacy::g()",
-    );
+    let lp = probe("fr7-over-component-macro", &r, "", &files, None);
+    assert_converged("fr7-over-component-macro", &lp, None);
+    assert_eq!(post(&lp, "a.cpp"), a.replace("::legacy {", "::acme {"));
 }
 
 #[test]
@@ -4004,7 +4129,8 @@ fn fr7_a_macro_named_like_a_keyword_cannot_pass_the_whitelist() {
     let dep = "#pragma once\ninline namespace legacy {}\n";
     let a = format!("#include \"dep/o.h\"\n#define inline\nnamespace inline legacy {{ {G2} }}\n");
     let files = [("dep/o.h", dep), ("a.cpp", a.as_str())];
-    assert_a1_refused("fr7-keyword-macro-form", &rule(), &files, None, "a.cpp:3:1", "legacy::g()");
+    // (WP-193 package K1: `inline_unknown`, an extension of an inline entity.)
+    assert_unknown_refused("fr7-keyword-macro-form", &rule(), &files, None, "a.cpp:3:1", "legacy::g()");
 }
 
 #[test]
@@ -4087,7 +4213,8 @@ fn ha1_a_later_nested_opening_written_plain_by_a_keyword_macro_refuses() {
     // `Inline` and the root is inline (its first declaration is the dependency's, or
     // is kept by `stay`), so neither SF-C1 nor WD2 nor the first-declaration record
     // check fired: round 1 renamed it to the first, plain, `a::acme`. Now the macro
-    // check refuses it.
+    // check refuses it. From WP-193 package K1 the opening is an extension of an
+    // inline entity, which refuses `inline_unknown` however it is written.
     let ra = rr("a::legacy", "a::acme");
     let renamed = "namespace a::inline acme";
     // `h1c`: a global-namespace-like overload `a::g(long)` is chosen after the
@@ -4097,7 +4224,7 @@ fn ha1_a_later_nested_opening_written_plain_by_a_keyword_macro_refuses() {
     );
     let files = [("dep/o.h", DEP_A_INLINE_LEGACY), ("a.cpp", a.as_str())];
     old_image_fails("h1c", &files, None, "namespace a::inline legacy", renamed, STATIC_ASSERT);
-    assert_a1_refused("h1c", &ra, &files, None, "a.cpp:3:1", "a::g(int)");
+    assert_unknown_refused("h1c", &ra, &files, None, "a.cpp:3:1", "a::g(int)");
     // `h1h`: an unqualified call with no overload no longer finds `g`.
     let a = format!(
         "#include \"dep/o.h\"\n{NESTED_PLAIN_BY_MACRO} {G_INT}\n#undef inline\nnamespace a {{ static_assert(g(0) == 2); }}\n"
@@ -4105,7 +4232,7 @@ fn ha1_a_later_nested_opening_written_plain_by_a_keyword_macro_refuses() {
     let files = [("dep/o.h", DEP_A_INLINE_LEGACY), ("a.cpp", a.as_str())];
     let undeclared = "use of undeclared identifier 'g'";
     old_image_fails("h1h", &files, None, "namespace a::inline legacy", renamed, undeclared);
-    assert_a1_refused("h1h", &ra, &files, None, "a.cpp:3:1", "a::g(int)");
+    assert_unknown_refused("h1h", &ra, &files, None, "a.cpp:3:1", "a::g(int)");
     // `h1f`: the destination, inline, in a dependency included after the block.
     let late = "#pragma once\nnamespace a { inline namespace acme {} }\n";
     let a = format!(
@@ -4114,14 +4241,14 @@ fn ha1_a_later_nested_opening_written_plain_by_a_keyword_macro_refuses() {
     let files = [("dep/o.h", DEP_A_INLINE_LEGACY), ("dep/late.h", late), ("a.cpp", a.as_str())];
     let reopened = "non-inline namespace cannot be reopened as inline";
     old_image_fails("h1f", &files, None, "namespace a::inline legacy", renamed, reopened);
-    assert_a1_refused("h1f", &ra, &files, None, "a.cpp:3:1", "a::g()");
+    assert_unknown_refused("h1f", &ra, &files, None, "a.cpp:3:1", "a::g()");
     // `h1g`: the first declaration owned and kept by `stay a::f()`.
     let a = format!(
         "namespace a {{ inline namespace legacy {{ constexpr int f() {{ return 1; }} }} }}\n{NESTED_PLAIN_BY_MACRO} {G_INT}\n#undef inline\n{USE_A_G_LONG}"
     );
     let files = [("a.cpp", a.as_str())];
     let lp = pin_loop("h1g", &ra, "stay a::f()\n", &files, None);
-    let refused = "refuse(inline_mismatch) a.cpp:3:1 pin a::g(int)";
+    let refused = "refuse(inline_unknown) a.cpp:3:1 pin a::g(int)";
     assert_refused_then_kept("h1g", &lp, &[refused], &files, None);
 }
 
@@ -4129,7 +4256,8 @@ fn ha1_a_later_nested_opening_written_plain_by_a_keyword_macro_refuses() {
 fn ha1_variants_where_the_macro_is_and_where_the_first_declaration_is() {
     // The implementer's variants of HA1 (fix round 8). Before the round each
     // converged in round 1 to an image clang rejects or whose `static_assert`
-    // fails; each now refuses `inline_mismatch` and keeps the pre-image.
+    // fails; each refused `inline_mismatch` from fix round 8 and refuses
+    // `inline_unknown` from WP-193 package K1, keeping the pre-image.
     let ra = rr("a::legacy", "a::acme");
     let open = "namespace a::inline legacy";
     let renamed = "namespace a::inline acme";
@@ -4141,7 +4269,7 @@ fn ha1_variants_where_the_macro_is_and_where_the_first_declaration_is() {
         );
         let files = [("dep/o.h", DEP_A_INLINE_LEGACY), (kw_path, kw), ("a.cpp", a.as_str())];
         old_image_fails(t, &files, None, open, renamed, STATIC_ASSERT);
-        assert_a1_refused(t, &ra, &files, None, "a.cpp:3:1", "a::g(int)");
+        assert_unknown_refused(t, &ra, &files, None, "a.cpp:3:1", "a::g(int)");
     }
     // The macro on the command line (`-Dinline=`); the dependency guards its own
     // `inline` with `push_macro`/`pop_macro`.
@@ -4150,7 +4278,7 @@ fn ha1_variants_where_the_macro_is_and_where_the_first_declaration_is() {
     let a = format!("#include \"dep/o.h\"\n{open} {G_INT}\n#undef inline\n{USE_A_G_LONG}");
     let files = [("dep/o.h", dep_pp), ("a.cpp", a.as_str())];
     old_image_fails("v-inl-cmdline", &files, Some(o), open, renamed, STATIC_ASSERT);
-    assert_a1_refused("v-inl-cmdline", &ra, &files, Some(o), "a.cpp:2:1", "a::g(int)");
+    assert_unknown_refused("v-inl-cmdline", &ra, &files, Some(o), "a.cpp:2:1", "a::g(int)");
     // The same with the first declaration owned and kept by `stay`.
     let a = format!(
         "#pragma push_macro(\"inline\")\n#undef inline\nnamespace a {{ inline namespace legacy {{ constexpr int f() {{ return 1; }} }} }}\n#pragma pop_macro(\"inline\")\n{open} {G_INT}\n#undef inline\n{USE_A_G_LONG}"
@@ -4158,7 +4286,7 @@ fn ha1_variants_where_the_macro_is_and_where_the_first_declaration_is() {
     let files = [("a.cpp", a.as_str())];
     old_image_fails("v-first-stay-cmdline", &files, Some(o), open, renamed, STATIC_ASSERT);
     let lp = pin_loop("v-first-stay-cmdline", &ra, "stay a::f()\n", &files, Some(o));
-    let refused = "refuse(inline_mismatch) a.cpp:5:1 pin a::g(int)";
+    let refused = "refuse(inline_unknown) a.cpp:5:1 pin a::g(int)";
     assert_refused_then_kept("v-first-stay-cmdline", &lp, &[refused], &files, Some(o));
     // The macro at the innermost component of a three-part opening.
     let dep3 = "#pragma once\nnamespace a::b { inline namespace legacy { constexpr int f() { return 1; } } }\n";
@@ -4169,7 +4297,7 @@ fn ha1_variants_where_the_macro_is_and_where_the_first_declaration_is() {
     let (o3, r3) = ("namespace a::b::inline legacy", "namespace a::b::inline acme");
     old_image_fails("v-pos-inner3", &files, None, o3, r3, STATIC_ASSERT);
     let rab = rr("a::b::legacy", "a::b::acme");
-    assert_a1_refused("v-pos-inner3", &rab, &files, None, "a.cpp:3:1", "a::b::g(int)");
+    assert_unknown_refused("v-pos-inner3", &rab, &files, None, "a.cpp:3:1", "a::b::g(int)");
     // The macro before a middle component: the root `a::b` is the implicit opening
     // `namespace a::inline b` of `namespace a::inline b::legacy`.
     let dep_middle =
@@ -4179,7 +4307,7 @@ fn ha1_variants_where_the_macro_is_and_where_the_first_declaration_is() {
     let (om, rm) = ("namespace a::inline b::legacy", "namespace a::inline acme::legacy");
     old_image_fails("v-pos-middle", &files, None, om, rm, "no member named 'legacy'");
     let rb = rr("a::b", "a::acme");
-    assert_a1_refused("v-pos-middle", &rb, &files, None, "a.cpp:3:1", "a::legacy::g(int)");
+    assert_unknown_refused("v-pos-middle", &rb, &files, None, "a.cpp:3:1", "a::legacy::g(int)");
 }
 
 #[test]
@@ -4210,7 +4338,10 @@ fn fr8_every_declaration_s_reading_is_checked_against_the_entity_s_flag() {
     // refused alone; the record check adds `inline_mismatch` at every opening of
     // the root, with the same pins. It kills the mutants "record check on the first
     // declaration only" and "record check one way" (re-check h's H1).
-    let r = rr("legacy", "acme::v2");
+    // WP-193 package K1: `--to acme::v2` is refused at the rule; under `--to acme`
+    // the plain reopening is an extension of an inline entity, and every opening of
+    // the root refuses `inline_unknown` with its own pins.
+    let r = rr("legacy", "acme");
     let a = "inline namespace legacy { constexpr int f() { return 1; } }\nnamespace legacy { constexpr int g(int) { return 2; } }\nconstexpr int g(long) { return 1; }\nstatic_assert(g(0) == 2);\n";
     let files = [("a.cpp", a)];
     let lp = pin_loop("fr8-1b-plain-reopen", &r, "", &files, None);
@@ -4218,10 +4349,8 @@ fn fr8_every_declaration_s_reading_is_checked_against_the_entity_s_flag() {
         "fr8-1b-plain-reopen",
         &lp,
         &[
-            "refuse(inline_mismatch) a.cpp:1:1 pin legacy::f()",
-            "refuse(inline_mismatch) a.cpp:2:1 pin legacy::g(int)",
-            "refuse(nested_opening) a.cpp:1:1 pin legacy::f()",
-            "refuse(nested_opening) a.cpp:2:1 pin legacy::g(int)",
+            "refuse(inline_unknown) a.cpp:1:1 pin legacy::f()",
+            "refuse(inline_unknown) a.cpp:2:1 pin legacy::g(int)",
         ],
         &files,
         None,
@@ -4234,13 +4363,12 @@ fn fr8_every_declaration_s_reading_is_checked_against_the_entity_s_flag() {
     assert_refused_then_kept(
         "fr8-1b-plain-reopen-dep",
         &lp,
-        &[
-            "refuse(inline_mismatch) a.cpp:2:1 pin legacy::g(int)",
-            "refuse(nested_opening) a.cpp:2:1 pin legacy::g(int)",
-        ],
+        &["refuse(inline_unknown) a.cpp:2:1 pin legacy::g(int)"],
         &files,
         None,
     );
+    let lp = pin_loop("fr8-1b-plain-reopen-dep-multi", &rr("legacy", "acme::v2"), "", &files, None);
+    assert_to_tail("fr8-1b-plain-reopen-dep-multi", &lp);
 }
 
 #[test]
@@ -4248,8 +4376,9 @@ fn fr8_over_refusals_a_word_of_the_run_named_like_a_macro() {
     // Openings the macro check refuses although the reading would be right: the
     // macro is function-like (not expanded before `legacy` or `::`), expands to
     // itself, is undefined before the opening or defined after it. Accepted until
-    // Kiln's written-inline bit lands; each refuses `inline_mismatch` and staying
-    // its pins keeps the block.
+    // Kiln's written-inline bit lands; each refused `inline_mismatch` and refuses
+    // `inline_unknown` from WP-193 package K1 (an extension of an inline entity),
+    // and staying its pins keeps the block.
     let ra = rr("a::legacy", "a::acme");
     let use_a = "namespace a { static_assert(g(0) == 2); }\n";
     for (t, before, after) in [
@@ -4265,13 +4394,17 @@ fn fr8_over_refusals_a_word_of_the_run_named_like_a_macro() {
         );
         let files = [("dep/o.h", DEP_A_INLINE_LEGACY), ("a.cpp", a.as_str())];
         let line = 2 + before.lines().count();
-        assert_a1_refused(t, &ra, &files, None, &format!("a.cpp:{line}:1"), "a::g(int)");
+        assert_unknown_refused(t, &ra, &files, None, &format!("a.cpp:{line}:1"), "a::g(int)");
     }
-    // A macro named `namespace` (expanding to itself) in a dependency header.
+    // A macro named `namespace` (expanding to itself) in a dependency header: an
+    // over-refusal until fix round 9; from WP-193 package K1 the entity is
+    // non-inline, the opening is written plain, and it renames.
     let dep = "#pragma once\n#define namespace namespace\n";
     let a = format!("#include \"dep/kw.h\"\nnamespace legacy {{ {G2} }}\n");
     let files = [("dep/kw.h", dep), ("a.cpp", a.as_str())];
-    assert_a1_refused("fr8-over-self-namespace", &rule(), &files, None, "a.cpp:2:1", "legacy::g()");
+    let lp = probe("fr8-over-self-namespace", &rule(), "", &files, None);
+    assert_converged("fr8-over-self-namespace", &lp, None);
+    assert_eq!(post(&lp, "a.cpp"), a.replace(" legacy {", " acme {"));
 }
 
 #[test]
@@ -4324,7 +4457,9 @@ fn wa_i1_a_run_across_two_inclusions_of_one_header_refuses() {
     let a = format!("#include \"dep/o.h\"\n{I1F_FIRST}#include \"b.h\"\n{I1_USE}");
     let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str())];
     old_image_fails("i1f", &files, None, open, renamed, STATIC_ASSERT);
-    assert_a1_refused("i1f", &ra, &files, None, "b.h:1:1", "a::g(int)");
+    // WP-193 package K1: the opening extends an inline entity (`inline_unknown`),
+    // and `struct a::acme` bears the written component (`to_ambiguous`).
+    assert_i1_refused("i1f", &ra, &files, None);
     // `i1g`: the first declaration owned and kept by `stay`.
     let a = format!(
         "namespace a {{ inline namespace a {{ inline namespace legacy {{ constexpr int f() {{ return 1; }} }} }} }}\n{I1F_FIRST}#include \"b.h\"\n{I1_USE}"
@@ -4332,22 +4467,34 @@ fn wa_i1_a_run_across_two_inclusions_of_one_header_refuses() {
     let files = [("b.h", I1D_B), ("a.cpp", a.as_str())];
     old_image_fails("i1g", &files, None, open, renamed, STATIC_ASSERT);
     let lp = pin_loop("i1g", &ra, "stay a::f()\n", &files, None);
-    let refused = "refuse(inline_mismatch) b.h:1:1 pin a::g(int)";
-    assert_refused_then_kept("i1g", &lp, &[refused], &files, None);
+    assert_refused_then_kept("i1g", &lp, &I1_REFUSED, &files, None);
     // `i1h`: a plain, non-inline root. The first inclusion's `legacy` is the base
     // class `other::legacy`; the rename edited that text too and changed the base.
     let b = "X\n#define X namespace\nlegacy { constexpr int g() { return 2; } }\n";
     let a = "namespace other { struct legacy {}; struct acme {};\n#define X struct S :\n#include \"b.h\"\n; static_assert(__is_base_of(legacy, S)); }\n#include \"b.h\"\nstatic_assert(legacy::g() == 2);\n";
     let files = [("b.h", b), ("a.cpp", a)];
     old_image_fails("i1h", &files, None, open, renamed, STATIC_ASSERT);
-    assert_a1_refused("i1h", &rule(), &files, None, "b.h:1:1", "legacy::g()");
+    // WP-193 package K1: `legacy` is not inline; `struct other::acme` refuses.
+    let lp = pin_loop("i1h", &rule(), "", &files, None);
+    let refused = ["refuse(to_ambiguous) b.h:1:1 pin legacy::g()"];
+    assert_refused_then_kept("i1h", &lp, &refused, &files, None);
+}
+
+/// What WA-I1's shapes refuse from WP-193 package K1.
+const I1_REFUSED: [&str; 2] =
+    ["refuse(inline_unknown) b.h:1:1 pin a::g(int)", "refuse(to_ambiguous) b.h:1:1 pin a::g(int)"];
+
+fn assert_i1_refused(name: &str, r: &MigrateRule, files: &[(&str, &str)], obs: Obs<'_>) {
+    let lp = pin_loop(name, r, "", files, obs);
+    assert_refused_then_kept(name, &lp, &I1_REFUSED, files, obs);
 }
 
 #[test]
 fn wa_i1_variants_three_inclusions_two_observers_and_include_next() {
     // The implementer's variants of WA-I1 (fix round 9) that converged in round 1
-    // before the fix to an image whose `static_assert` fails; each now refuses
-    // `inline_mismatch` at `b.h:1:1` and keeps the pre-image.
+    // before the fix to an image whose `static_assert` fails; each refused
+    // `inline_mismatch` at `b.h:1:1` from fix round 9, and from WP-193 package K1
+    // refuses `inline_unknown` and `to_ambiguous` there, keeping the pre-image.
     let ra = rr("a::a::legacy", "a::a::acme");
     let (open, renamed) = ("\nlegacy {", "\nacme {");
     // Three inclusions: two class heads, then the opening; the run reads the second
@@ -4356,20 +4503,20 @@ fn wa_i1_variants_three_inclusions_two_observers_and_include_next() {
     let a = format!("#include \"dep/o.h\"\n{I1F_FIRST}{second}#include \"b.h\"\n{I1_USE}");
     let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str())];
     old_image_fails("v-three-inclusions", &files, None, open, renamed, STATIC_ASSERT);
-    assert_a1_refused("v-three-inclusions", &ra, &files, None, "b.h:1:1", "a::g(int)");
+    assert_i1_refused("v-three-inclusions", &ra, &files, None);
     // Two observers: one has only the class head, the other the opening across
     // two inclusions.
     let a = I1F_FIRST.to_owned();
     let b = format!("#include \"dep/o.h\"\n{I1F_FIRST}#include \"b.h\"\n{I1_USE}");
     let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str()), ("b.cpp", b.as_str())];
     old_image_fails("v-two-observers", &files, None, open, renamed, STATIC_ASSERT);
-    assert_a1_refused("v-two-observers", &ra, &files, None, "b.h:1:1", "a::g(int)");
+    assert_i1_refused("v-two-observers", &ra, &files, None);
     // The second inclusion through `#include_next` (in the main file it acts as
     // `#include`).
     let a = format!("#include \"dep/o.h\"\n{I1F_FIRST}#include_next \"b.h\"\n{I1_USE}");
     let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str())];
     old_image_fails("v-include-next", &files, None, open, renamed, STATIC_ASSERT);
-    assert_a1_refused("v-include-next", &ra, &files, None, "b.h:1:1", "a::g(int)");
+    assert_i1_refused("v-include-next", &ra, &files, None);
 }
 
 #[test]
@@ -4377,7 +4524,8 @@ fn wa_i1_d_both_inclusions_opening_at_one_text_refuses_include_split() {
     // Re-check i's control `i1d`: both inclusions of `b.h` open a namespace at its
     // text (`namespace z::a::legacy` and `namespace a::inline a::legacy`), and the
     // fold refuses `include_split` (the views disagree). From fix round 9 the
-    // second inclusion's opening reads `Unclear` too (`inline_mismatch`).
+    // second inclusion's opening reads `Unclear` too (`inline_mismatch`); from
+    // WP-193 package K1 it is an extension of an inline entity (`inline_unknown`).
     let a = format!(
         "#include \"dep/o.h\"\n#define X namespace z::\n#include \"b.h\"\n#include \"b.h\"\n{I1_USE}"
     );
@@ -4388,7 +4536,7 @@ fn wa_i1_d_both_inclusions_opening_at_one_text_refuses_include_split() {
         &lp,
         &[
             "refuse(include_split) b.h:1:1 pin a::g(int)",
-            "refuse(inline_mismatch) b.h:1:1 pin a::g(int)",
+            "refuse(inline_unknown) b.h:1:1 pin a::g(int)",
         ],
         &files,
         None,
@@ -4401,16 +4549,15 @@ fn wa_i1_d_both_inclusions_opening_at_one_text_refuses_include_split() {
 // (`docs/wp/WP-193.md` "Redesign", item 1: refuse when any identifier spells a
 // `--to` component); these are in its verify set (item 3).
 //
-// Each test is ignored today and FAILS when run with `--ignored`: Slip converges
-// in round 1 with the block renamed. It checks first that clang rejects the
-// rename with no refusal ("unexpected namespace name 'acme': expected
-// expression"), so `slip verify` on that post-image fails loudly, and then
-// asserts the refusal the redesign must give: `to_ambiguous` at the opening,
-// pinning the block's movers, with the pre-image kept in round 2.
+// Each test checks first that clang rejects the rename with no refusal
+// ("unexpected namespace name 'acme': expected expression"), so `slip verify`
+// on that post-image fails loudly, and then asserts the refusal: `to_ambiguous`
+// at the opening, pinning the block's movers, with the pre-image kept in round
+// 2. Ignored until WP-193 package K1, whose predicate (b) reads Kiln's dependent
+// expressions by name.
 
 /// A dependent call `acme(t)` in a dependency's function template after the block.
 #[test]
-#[ignore = "WP-193 redesign item 1: a spelled call to a --to component with no declaration"]
 fn g_dep_a_dependent_call_with_no_declaration() {
     let dep = "#pragma once\ntemplate <class T> constexpr int h(T t) { return acme(t); }\n";
     let a = format!("{LG}#include \"dep/o.h\"\n");
@@ -4420,7 +4567,6 @@ fn g_dep_a_dependent_call_with_no_declaration() {
 
 /// The call with explicit template arguments, `acme<int>(t)`.
 #[test]
-#[ignore = "WP-193 redesign item 1: a spelled call to a --to component with no declaration"]
 fn g_dep_a_dependent_call_with_template_arguments() {
     let dep = "#pragma once\ntemplate <class T> constexpr int h(T t) { return acme<int>(t); }\n";
     let a = format!("{LG}#include \"dep/o.h\"\n");
@@ -4430,7 +4576,6 @@ fn g_dep_a_dependent_call_with_template_arguments() {
 
 /// The call in owned code after the block.
 #[test]
-#[ignore = "WP-193 redesign item 1: a spelled call to a --to component with no declaration"]
 fn g_dep_a_dependent_call_in_owned_code() {
     let a = format!("{LG}template <class T> constexpr int h(T t) {{ return acme(t); }}\n");
     let files = [("a.cpp", a.as_str())];
@@ -4439,7 +4584,6 @@ fn g_dep_a_dependent_call_in_owned_code() {
 
 /// The call in a class template's member function.
 #[test]
-#[ignore = "WP-193 redesign item 1: a spelled call to a --to component with no declaration"]
 fn g_dep_a_dependent_call_in_a_class_template_member() {
     let dep = "#pragma once\ntemplate <class T> struct K { static constexpr int f(T t) { return acme(t); } };\n";
     let a = format!("{LG}#include \"dep/o.h\"\n");
@@ -4447,12 +4591,24 @@ fn g_dep_a_dependent_call_in_a_class_template_member() {
     assert_wf("g1-dependent-no-decl-member", &rule(), &files, None, "a.cpp:1:1", "legacy::g()");
 }
 
-/// `--to acme::v2`, with a dependent `v2(t)` inside an existing `acme`.
+/// `--to acme::v2`, with a dependent `v2(t)` inside an existing `acme`: from
+/// WP-193 package K1 a `--to` longer than one component past the parent of
+/// `--from` is refused at the rule (`to_tail`, `kiln/opening-header`); the
+/// one-component form with the dependent call in the parent is
+/// [`g_dep_a_dependent_call_in_owned_code`]'s shape one level down.
 #[test]
-#[ignore = "WP-193 redesign item 1: a spelled call to a --to component with no declaration"]
 fn g_dep_a_dependent_call_to_an_inner_component() {
     let dep = "#pragma once\nnamespace acme { template <class T> constexpr int h(T t) { return v2(t); } }\n";
     let a = format!("{LG}#include \"dep/o.h\"\n");
     let files = [("dep/o.h", dep), ("a.cpp", a.as_str())];
-    assert_wf("g1-dependent-no-decl-multi", &multi(), &files, None, "a.cpp:1:1", "legacy::g()");
+    let lp = pin_loop("g1-dependent-no-decl-multi", &multi(), "", &files, None);
+    assert_to_tail("g1-dependent-no-decl-multi", &lp);
+    let r = rr("acme::legacy", "acme::v2");
+    let dep = "#pragma once\nnamespace acme { template <class T> constexpr int h(T t) { return v2(t); } }\n";
+    let a = "namespace acme { namespace legacy { inline int g() { return 1; } } }\n#include \"dep/o.h\"\n";
+    let files = [("dep/o.h", dep), ("a.cpp", a)];
+    rename_is_rejected("g1-dependent-no-decl-inner", &files, None, "namespace v2 {");
+    let lp = pin_loop("g1-dependent-no-decl-inner", &r, "", &files, None);
+    let refused = ["refuse(to_ambiguous) a.cpp:1:18 pin acme::legacy::g()"];
+    assert_refused_then_kept("g1-dependent-no-decl-inner", &lp, &refused, &files, None);
 }

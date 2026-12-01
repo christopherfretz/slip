@@ -577,6 +577,7 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
         26 => Some(Reason::UnkeyedUnit),
         27 => Some(Reason::InlineMismatch),
         28 => Some(Reason::ToAmbiguous),
+        29 => Some(Reason::InlineUnknown),
         _ => None,
     })
 }

@@ -145,7 +145,7 @@ pub fn extract_facts_from_digest(
         &mut own_rows,
     );
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
-    let dest_rows = destination::collect(unit, rule, &mut ns_cache, &mut file_cache)?;
+    let dest_rows = destination::collect(unit, rule, &mut file_cache)?;
 
     // Group rows by canonical file path.
     let mut by_file: BTreeMap<Vec<u8>, Vec<FactRow>> = BTreeMap::new();
