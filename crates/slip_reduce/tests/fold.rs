@@ -10,9 +10,10 @@ use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     BarrierKind, BasisLookup, BasisPartLoader, BlockDisposition, BlockRefusalKind, Consulted,
-    DeclaredOnlyMember, DefinedFact, ExistingEntry, ExistingFact, FactBlob, FactRow, Facts,
-    LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
-    OwnershipEntry, OwnershipFact, Policy, PrimariesFact, PrimaryLink, StayReason, UnkeyedUnit,
+    DeclaredOnlyMember, DefinedFact, ExistingEntry, ExistingFact, FACT_KIND_MEMBERS,
+    FACT_KIND_READING, FactBlob, FactRow, Facts, LocalResident, MemberBarrier, MemberUnit,
+    MembersFact, MigrateRule, NamespaceOpening, OwnershipEntry, OwnershipFact, Policy,
+    PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, StayReason, UnkeyedUnit,
     UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::wire::{Decoder, Encoder};
@@ -60,7 +61,16 @@ fn make_shard_full(
     facts: Option<Facts>,
     consulted: Option<Consulted>,
 ) -> Vec<u8> {
-    let shard = Shard {
+    shard_value(observer, phase, facts, consulted).to_bytes()
+}
+
+fn shard_value(
+    observer: Digest,
+    phase: Phase,
+    facts: Option<Facts>,
+    consulted: Option<Consulted>,
+) -> Shard {
+    Shard {
         observer,
         phase,
         round: 1,
@@ -90,8 +100,7 @@ fn make_shard_full(
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
-    };
-    shard.to_bytes()
+    }
 }
 
 fn make_shard(observer: Digest, pp_complete: bool, mut blobs: Vec<Digest>) -> Vec<u8> {
@@ -120,10 +129,38 @@ fn make_shard_consulted(
 }
 
 fn put_blob(store: &mut BTreeMap<Digest, Vec<u8>>, blob: &FactBlob) -> Digest {
+    let blob = &with_reading(blob);
     let bytes = blob.to_bytes();
     let id = content_digest(&bytes);
     store.entry(id).or_insert(bytes);
     id
+}
+
+/// WP-193 K2: `blob` with a `ReadingFact` (one reading that records every opening
+/// of its `MembersFact`) when it records openings and has none, as the extract
+/// writes one for every owned file it reads.
+fn with_reading(blob: &FactBlob) -> FactBlob {
+    if blob.rows.iter().any(|r| r.kind == FACT_KIND_READING) {
+        return blob.clone();
+    }
+    let Some(members) = blob.rows.iter().find(|r| r.kind == FACT_KIND_MEMBERS) else {
+        return blob.clone();
+    };
+    let fact = MembersFact::from_bytes(&members.payload).expect("members row");
+    let mut openings: Vec<u64> = fact.openings.iter().map(|o| o.open_offset).collect();
+    openings.dedup();
+    let reading = ReadingFact {
+        instances: vec![ReadInstance {
+            opaque: false,
+            skipped: Vec::new(),
+            openings,
+            split: Vec::new(),
+        }],
+    };
+    let mut rows = blob.rows.clone();
+    rows.push(reading.into_row());
+    rows.sort_by_key(|r| r.kind);
+    FactBlob::new(blob.file.clone(), rows)
 }
 
 /// Builds a synthetic `MembersFact` row recording each key in `keys` in its own
@@ -143,6 +180,7 @@ fn members_row(keys: &[Digest]) -> FactRow {
                 body_lo: base + 1,
                 body_hi: base + 8,
                 close_offset: base + 9,
+                name: None,
                 members: vec![MemberUnit { lo: base + 2, hi: base + 7, key }],
                 barriers: Vec::new(),
                 has_skipped_group: false,
@@ -269,6 +307,7 @@ fn basis_digest_stable_under_observer_order() {
                         body_lo: 18,
                         body_hi: 40,
                         close_offset: 41,
+                        name: None,
                         members: vec![MemberUnit { lo: 20, hi: 35, key: d(1) }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -859,6 +898,7 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                         body_lo: 18,
                         body_hi: 80,
                         close_offset: 81,
+                        name: None,
                         members: vec![
                             MemberUnit { lo: 20, hi: 45, key: k_move },
                             MemberUnit { lo: 50, hi: 75, key: k_stay },
@@ -1021,6 +1061,7 @@ fn fold_rejects_bad_shards_and_blobs() {
                         body_lo: 18,
                         body_hi: 40,
                         close_offset: 41,
+                        name: None,
                         members: Vec::new(),
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -1047,6 +1088,7 @@ fn fold_rejects_bad_shards_and_blobs() {
                         body_lo: 18,
                         body_hi: 50,
                         close_offset: 51,
+                        name: None,
                         members: Vec::new(),
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -1535,6 +1577,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         body_lo: 18,
                         body_hi: 40,
                         close_offset: 41,
+                        name: None,
                         members: vec![MemberUnit { lo: 20, hi: 35, key: d(1) }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -1575,6 +1618,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                             body_lo: 18,
                             body_hi: 40,
                             close_offset: 41,
+                            name: None,
                             members: vec![MemberUnit { lo: 20, hi: 35, key: d(1) }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -1589,6 +1633,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                             body_lo: 68,
                             body_hi: 90,
                             close_offset: 91,
+                            name: None,
                             members: vec![MemberUnit { lo: 70, hi: 85, key: d(77) }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -1725,6 +1770,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         body_lo: 18,
                         body_hi: 80,
                         close_offset: 81,
+                        name: None,
                         members: vec![
                             MemberUnit { lo: 20, hi: 30, key: ks1 },
                             MemberUnit { lo: 45, hi: 55, key: ks2 },
@@ -1821,6 +1867,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         body_lo: 18,
                         body_hi: 80,
                         close_offset: 81,
+                        name: None,
                         members: vec![
                             MemberUnit { lo: 20, hi: 30, key: ks1 },
                             MemberUnit { lo: 45, hi: 55, key: ks2 },
@@ -1874,6 +1921,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         body_lo: 18,
                         body_hi: 40,
                         close_offset: 41,
+                        name: None,
                         members: vec![MemberUnit { lo: 20, hi: 35, key: ks1 }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -2351,6 +2399,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             body_lo: 18,
                             body_hi: 58,
                             close_offset: 59,
+                            name: None,
                             members: vec![MemberUnit { lo: 19, hi: 28, key: k_stay }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -2365,6 +2414,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             body_lo: 42,
                             body_hi: 56,
                             close_offset: 57,
+                            name: None,
                             members: vec![MemberUnit { lo: 43, hi: 55, key: k_move }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -2411,6 +2461,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             body_lo: 18,
                             body_hi: 65,
                             close_offset: 66,
+                            name: None,
                             members: vec![MemberUnit { lo: 19, hi: 28, key: k_stay }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -2425,6 +2476,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             body_lo: 42,
                             body_hi: 63,
                             close_offset: 64,
+                            name: None,
                             members: Vec::new(),
                             barriers: Vec::new(),
                             has_skipped_group: true,
@@ -2470,6 +2522,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             body_lo: 18,
                             body_hi: 57,
                             close_offset: 58,
+                            name: None,
                             members: vec![MemberUnit { lo: 19, hi: 31, key: k_move }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -2484,6 +2537,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             body_lo: 45,
                             body_hi: 56,
                             close_offset: 57, // == outer body_hi!
+                            name: None,
                             members: vec![MemberUnit { lo: 46, hi: 55, key: k_stay }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -2542,6 +2596,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                         body_lo: 18,
                         body_hi: 54,
                         close_offset: 55,
+                        name: None,
                         members: vec![
                             MemberUnit { lo: 19, hi: 37, key: k_stay },
                             MemberUnit { lo: 19, hi: 37, key: k_move },
@@ -2598,6 +2653,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                         body_lo: 13,
                         body_hi: 37,
                         close_offset: 38,
+                        name: None,
                         members: vec![
                             MemberUnit { lo: 14, hi: 23, key: k_stay },
                             MemberUnit { lo: 24, hi: 36, key: k_move },
@@ -2641,6 +2697,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                         body_lo: 0, // == open_offset!
                         body_hi: 29,
                         close_offset: 29,
+                        name: None,
                         members: vec![MemberUnit { lo: 8, hi: 20, key: k_move }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -2713,6 +2770,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
                         body_lo: 18,
                         body_hi: 35,
                         close_offset: 36,
+                        name: None,
                         members: vec![MemberUnit { lo: 19, hi: 34, key: k_m1 }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -2740,6 +2798,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
                         body_lo: 18,
                         body_hi: 35,
                         close_offset: 36,
+                        name: None,
                         members: vec![MemberUnit { lo: 19, hi: 34, key: k_m2 }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
@@ -2822,6 +2881,7 @@ fn x_opening(
         body_lo: 18,
         body_hi: 60,
         close_offset: 61,
+        name: None,
         members: members.iter().map(|&(lo, hi, key)| MemberUnit { lo, hi, key }).collect(),
         barriers: Vec::new(),
         has_skipped_group: false,
@@ -3035,6 +3095,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
                             body_lo: 18,
                             body_hi: 57,
                             close_offset: 58,
+                            name: None,
                             members: vec![MemberUnit { lo: 44, hi: 56, key: k_move }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -3049,6 +3110,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
                             body_lo: 19, // macro-written opening brace!
                             body_hi: 43,
                             close_offset: 43, // macro-written closing brace!
+                            name: None,
                             members: vec![MemberUnit { lo: 26, hi: 35, key: k_stay }],
                             barriers: Vec::new(),
                             has_skipped_group: false,
@@ -3240,6 +3302,7 @@ fn opening_at(
         body_lo,
         body_hi,
         close_offset: body_hi + 1,
+        name: None,
         members: members.iter().map(|&(lo, hi, key)| MemberUnit { lo, hi, key }).collect(),
         barriers: Vec::new(),
         has_skipped_group: skipped,
@@ -3319,11 +3382,21 @@ fn fold_fr5_mfe1_nesting_split_refuses_at_root_and_converges() {
         assert!(b.refusals.is_empty() && b.runs.is_empty(), "{fp:?}");
     }
 
-    // Every reading moves the span: harmless, no refusal; the root splits around nothing.
+    // Every reading moves the span. Until WP-193 package K2 this was harmless; now
+    // reading A lexes `v2`'s extent (29..76, no skipped group recorded there) and
+    // records no opening at 29, so the reading guard refuses at the root with the
+    // subtree's movers (WA-K1's class: a reading that lexes an opening's extent
+    // and records no opening there is not accounted).
     let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule())).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
-    assert!(fp.blocks.iter().all(|b| b.refusals.is_empty()), "{fp:?}");
-    assert_eq!(fp.blocks[0].disposition, BlockDisposition::AllMovers);
+    let r: Vec<_> =
+        fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect();
+    assert_eq!(r, vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_y, k_inner, k_z])]);
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
+    assert_eq!(
+        out.counters.iter().find(|c| c.name == "m4.fold.unaccounted").map(|c| c.value),
+        Some(1)
+    );
 }
 
 /// FR5 MF-E1, the second shape: reading B opens `v2` (29) but records no member at the
@@ -3361,12 +3434,18 @@ fn fold_fr5_mfe1_stayer_inside_foreign_opening() {
     assert_eq!(fp.blocks[0].refusals[0].pins, vec![k_z]);
     assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
 
+    // `Z` pinned, a mover at `Y`: harmless until WP-193 package K2. Now reading A
+    // lexes `v2`'s extent and records no opening at 29: the reading guard refuses
+    // `Mixed` at the root, pinning the subtree's mover.
     opts = FoldOptions::new(rule());
     opts.pins = vec![k_z];
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
-    assert!(fp.blocks.iter().all(|b| b.refusals.is_empty()), "{fp:?}");
     assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+    let r: Vec<_> =
+        fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect();
+    assert_eq!(r, vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_y])]);
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
 }
 
 /// FR5 SF-E1: a block whose views disagree and that holds no mover is kept as is
@@ -3559,6 +3638,7 @@ fn fold_mff1_foreign_opening_refuses_root() {
                 body_lo: 40,
                 body_hi: 55,
                 close_offset: 56,
+                name: None,
                 members: vec![MemberUnit { lo: 41, hi: 50, key: k_n }],
                 barriers: vec![MemberBarrier { lo: 41, hi: 54, kind: BarrierKind::ForeignOpening }],
                 has_skipped_group: false,
@@ -3844,4 +3924,321 @@ fn fold_fr10_unkeyed_unit_pins_its_root() {
         x_blob(&mut store2, vec![opening_at(&["legacy"], 0, 18, 110, &[(20, 28, k_a)], false)]);
     let out = fold(&shards_of(keyed_only), &store2, &files, &mut FoldOptions::new(rule())).unwrap();
     assert!(out.notes.is_empty() && out.unkeyed_blocks == 0, "{:?}", out.notes);
+}
+
+// ---------------------------------------------------------------------------
+// WP-193 package K2: the reading guard (WA-K1) and the completeness check
+// (`spec/migrate.md` §4.3). Blobs here carry the `ReadingFact` the test writes,
+// stored as is (`put_raw`), not the one `put_blob` derives.
+// ---------------------------------------------------------------------------
+
+fn put_raw(store: &mut BTreeMap<Digest, Vec<u8>>, blob: &FactBlob) -> Digest {
+    let bytes = blob.to_bytes();
+    let id = content_digest(&bytes);
+    store.entry(id).or_insert(bytes);
+    id
+}
+
+fn inst(skipped: &[(u64, u64)], openings: &[u64]) -> ReadInstance {
+    ReadInstance {
+        opaque: false,
+        skipped: skipped.to_vec(),
+        openings: openings.to_vec(),
+        split: Vec::new(),
+    }
+}
+
+/// A blob of `/src/x.h` with `openings` (if any) and a reading of `instances`.
+fn x_reading_blob(
+    store: &mut BTreeMap<Digest, Vec<u8>>,
+    openings: Vec<NamespaceOpening>,
+    instances: Vec<ReadInstance>,
+) -> Digest {
+    let mut rows = Vec::new();
+    if !openings.is_empty() {
+        rows.push(MembersFact { openings, outside: Vec::new() }.into_row());
+    }
+    rows.push(ReadingFact { instances }.into_row());
+    rows.sort_by_key(|r| r.kind);
+    put_raw(store, &FactBlob::new(b"/src/x.h".to_vec(), rows))
+}
+
+/// `x.h`'s root `legacy` opening at 0..111 holding one mover.
+fn root_x(k: Digest) -> NamespaceOpening {
+    opening_at(&["legacy"], 0, 18, 110, &[(51, 71, k)], false)
+}
+
+fn two_observers(a: Digest, b: Digest) -> VecShards {
+    VecShards {
+        items: vec![
+            (d(0x10), Some(make_shard(d(0x10), true, vec![a]))),
+            (d(0x20), Some(make_shard(d(0x20), true, vec![b]))),
+        ],
+    }
+}
+
+fn counter(out: &FoldOutput, name: &str) -> u64 {
+    out.counters.iter().find(|c| c.name == name).map_or(u64::MAX, |c| c.value)
+}
+
+fn root_refusals(out: &FoldOutput) -> Vec<(u64, u64, BlockRefusalKind, Vec<Digest>)> {
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect()
+}
+
+/// (S): a reading whose skipped group holds the whole extent accounts for the
+/// block; one whose group holds only part of it (the header) lexes the rest and
+/// records nothing there: unaccounted. Kills "drop (S)".
+#[test]
+fn k2_a_reading_skipping_the_whole_extent_accounts_and_a_partial_skip_does_not() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0])]);
+    let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[(0, 111)], &[])]);
+    let files = blank_x(110);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
+    assert_eq!(counter(&out, "m4.fold.opaque_reading"), 0);
+
+    // Only the header skipped (`#if 0 namespace legacy { #endif`): the body is lexed.
+    let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[(0, 18)], &[])]);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 1);
+    assert!(
+        out.notes.iter().any(|n| n.contains("refuse(include_split)")
+            && n.contains("lexes the opening's text and records no opening there")),
+        "{:?}",
+        out.notes
+    );
+    // The skipped group ends one byte short of the close: lexed.
+    let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[(0, 110)], &[])]);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert_eq!(root_refusals(&out).len(), 1);
+    // Two adjacent skipped groups tile the extent but no one group holds it: lexed
+    // (the `#else` between them is a directive the reading lexes).
+    let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[(0, 60), (60, 111)], &[])]);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert_eq!(root_refusals(&out).len(), 1);
+}
+
+/// (A) holds per instance: one inclusion recording the opening does not account
+/// for another inclusion of the same blob that lexes it silently. Kills "drop
+/// (A)'s instance count".
+#[test]
+fn k2_each_instance_of_a_blob_must_account_for_the_block() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), inst(&[], &[])]);
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let files = blank_x(110);
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+    assert!(out.notes.iter().any(|n| n.contains("reading 1 of observer")), "{:?}", out.notes);
+    // Both instances record it (a header read twice the same way): renamed.
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), inst(&[], &[0])]);
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    // The second records an opening elsewhere (a nested one) but not this one.
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), inst(&[], &[29])]);
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert_eq!(root_refusals(&out).len(), 1);
+}
+
+/// An opaque reading (an import, an `#embed`, a gap in the record) refuses with
+/// the `kiln/` cause, whatever else the blob records. Kills "treat an opaque
+/// reading as skipped".
+#[test]
+fn k2_an_opaque_reading_refuses_with_the_kiln_cause() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0])]);
+    let opaque = ReadInstance { opaque: true, ..ReadInstance::default() };
+    let b = x_reading_blob(&mut store, Vec::new(), vec![opaque.clone()]);
+    let files = blank_x(110);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+    assert_eq!(counter(&out, "m4.fold.opaque_reading"), 1);
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
+    assert!(
+        out.notes.iter().any(|n| n.contains("cause kiln/per-inclusion-reading")),
+        "{:?}",
+        out.notes
+    );
+    // In the recording blob itself (an `#embed` of the file in the unit that
+    // includes it).
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), opaque]);
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert_eq!(root_refusals(&out).len(), 1);
+    assert_eq!(counter(&out, "m4.fold.opaque_reading"), 1);
+}
+
+/// The name token joins the tuple: two readings recording the opening at one
+/// offset with the name at different ranges refuse. Kills "drop the name range
+/// from the tuple".
+#[test]
+fn k2_the_name_range_must_agree() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let named = |lo: u64, hi: u64| NamespaceOpening { name: Some((lo, hi)), ..root_x(k) };
+    let a = x_reading_blob(&mut store, vec![named(10, 16)], vec![inst(&[], &[0])]);
+    let b = x_reading_blob(&mut store, vec![named(10, 16)], vec![inst(&[], &[0])]);
+    let files = blank_x(110);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    let b = x_reading_blob(&mut store, vec![named(11, 17)], vec![inst(&[], &[0])]);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
+    assert!(
+        out.notes.iter().any(|n| n.contains("put the opening's name at different places")),
+        "{:?}",
+        out.notes
+    );
+    // A named and an unnamed record of one offset disagree too.
+    let b = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0])]);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert_eq!(root_refusals(&out).len(), 1);
+}
+
+/// A nested block some reading lexes silently refuses at the root, `Mixed`
+/// included, pinning the root's subtree movers; with every mover pinned the
+/// root is kept whole (`AllStayers` without runs is not checked) and the loop
+/// converges. Kills "skip the check for `Mixed`".
+#[test]
+fn k2_a_mixed_root_refuses_and_an_all_stayers_one_is_kept() {
+    let (k_m, k_s) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let both = vec![
+        opening_at(&["legacy"], 0, 18, 110, &[(80, 90, k_s)], false),
+        opening_at(&["legacy", "v2"], 29, 43, 75, &[(51, 71, k_m)], false),
+    ];
+    let a = x_reading_blob(&mut store, both, vec![inst(&[], &[0, 29])]);
+    // Observer B reads the root and not `v2`'s opening (its bytes are a class).
+    let b = x_reading_blob(
+        &mut store,
+        vec![opening_at(&["legacy"], 0, 18, 110, &[(80, 90, k_s)], false)],
+        vec![inst(&[], &[0])],
+    );
+    let files = blank_x(110);
+    let mut opts = FoldOptions::new(rule());
+    opts.pins = vec![k_s];
+    let out = fold(&two_observers(a, b), &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_m])]);
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
+    // The refusal's pins applied: nothing moves, nothing is checked, nothing refuses.
+    let mut opts = FoldOptions::new(rule());
+    opts.pins = vec![k_s, k_m];
+    let out = fold(&two_observers(a, b), &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert!(fp.blocks.iter().all(|b| b.refusals.is_empty() && b.runs.is_empty()), "{fp:?}");
+    assert!(fp.blocks.iter().all(|b| b.disposition == BlockDisposition::AllStayers));
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
+}
+
+/// An unaccounted block with no mover anywhere (every member pinned, or none):
+/// no refusal with an empty pin set, no loop; the block is kept as written.
+#[test]
+fn k2_an_unaccounted_block_with_no_mover_is_kept_whole() {
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(
+        &mut store,
+        vec![opening_at(&["legacy"], 0, 18, 110, &[], false)],
+        vec![inst(&[], &[0])],
+    );
+    let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[], &[])]);
+    let files = blank_x(110);
+    let out = fold(&two_observers(a, b), &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert!(
+        fp.blocks.iter().all(|b| b.refusals.iter().all(|r| !r.pins.is_empty())),
+        "no empty pin set: {fp:?}"
+    );
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
+}
+
+fn shard_with_inputs(observer: Digest, blobs: Vec<Digest>, inputs: Option<Vec<&str>>) -> Vec<u8> {
+    let mut blobs = blobs;
+    blobs.sort();
+    blobs.dedup();
+    let facts = Some(Facts { rule: rule(), pp_complete: true, blobs });
+    let mut shard = shard_value(observer, Phase::Map, facts, None);
+    shard.inputs = inputs.map(|ps| {
+        ps.into_iter()
+            .map(|p| FileRef { path: p.as_bytes().to_vec(), size: 1, content: d(0xee) })
+            .collect()
+    });
+    shard.to_bytes()
+}
+
+fn src_owned() -> slip_model::transform::Ownership {
+    slip_model::transform::Ownership {
+        owned: vec![b"/src".to_vec()],
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    }
+}
+
+/// Completeness: every owned input of a shard has a blob with a reading, or the
+/// fold fails `MissingReading` (a missing row would read as "did not read the
+/// file"). Kills "skip the completeness check" and "write no blob for a file
+/// with no openings".
+#[test]
+fn k2_an_owned_input_with_no_reading_fails_missing_reading() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0])]);
+    let y = put_raw(
+        &mut store,
+        &FactBlob::new(
+            b"/src/y.h".to_vec(),
+            vec![ReadingFact { instances: vec![inst(&[], &[])] }.into_row()],
+        ),
+    );
+    let files = blank_x(110);
+    let run = |blobs: Vec<Digest>, inputs: Option<Vec<&str>>, own: bool| {
+        let shards =
+            VecShards { items: vec![(d(0x10), Some(shard_with_inputs(d(0x10), blobs, inputs)))] };
+        let mut opts = FoldOptions::new(rule());
+        if own {
+            opts.ownership = Some(src_owned());
+        }
+        fold(&shards, &store, &files, &mut opts).map(|_| ())
+    };
+    // `y.h` is read, owned, has no opening: its blob holds only the reading.
+    assert!(run(vec![a, y], Some(vec!["/dep/z.h", "/src/x.h", "/src/y.h"]), true).is_ok());
+    // Its blob missing: refused at fold.
+    let err = run(vec![a], Some(vec!["/src/x.h", "/src/y.h"]), true).unwrap_err();
+    assert!(matches!(&err, FoldError::MissingReading { file, .. } if file == b"/src/y.h"), "{err}");
+    assert!(err.to_string().contains("an owned input has no reading"), "{err}");
+    // A read-only input needs no reading.
+    assert!(run(vec![a], Some(vec!["/dep/z.h", "/src/x.h"]), true).is_ok());
+    // A shard that lists no inputs cannot show completeness.
+    let err = run(vec![a, y], None, true).unwrap_err();
+    assert!(err.to_string().contains("the shard lists no inputs"), "{err}");
+    // Without ownership (a caller with no plan) the input check is off.
+    assert!(run(vec![a], Some(vec!["/src/x.h", "/src/y.h"]), false).is_ok());
+}
+
+/// A blob recording an opening with no `ReadingFact` row fails `MissingReading`
+/// whatever the options.
+#[test]
+fn k2_a_blob_with_openings_and_no_reading_fails() {
+    let mut store = BTreeMap::new();
+    let a = put_raw(
+        &mut store,
+        &FactBlob::new(
+            b"/src/x.h".to_vec(),
+            vec![MembersFact { openings: vec![root_x(d(1))], outside: Vec::new() }.into_row()],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
+    let err = fold(&shards, &store, &blank_x(110), &mut FoldOptions::new(rule())).unwrap_err();
+    assert!(matches!(err, FoldError::MissingReading { .. }), "{err}");
+    assert!(err.to_string().contains("a blob records a namespace opening and no reading"), "{err}");
 }

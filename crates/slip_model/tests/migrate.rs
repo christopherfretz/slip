@@ -14,13 +14,13 @@ use slip_model::migrate::{
     DefinedFact, DestinationDecl, DestinationExtension, DestinationFact, DestinationKind,
     DestinationOpening, DestinationPrefix, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT,
     FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
-    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
-    Facts, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
-    NamespaceOpening, OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
-    PrimariesFact, PrimaryLink, ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun,
-    UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
-    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
-    local_unit_key, normalise_signature, policy_name,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY,
+    FactBlob, FactRow, Facts, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact,
+    MigrateRule, NamespaceOpening, OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry,
+    PolicyKind, PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, ResidentsPart, StayEntry,
+    StayReason, StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
+    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
+    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature, policy_name,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -248,6 +248,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             body_lo: 18,
             body_hi: 60,
             close_offset: 61,
+            name: None,
             members: vec![
                 MemberUnit { lo: 20, hi: 35, key: d(1) },
                 MemberUnit { lo: 40, hi: 55, key: d(2) },
@@ -450,6 +451,7 @@ fn fact_blob_and_payload_reader_guards() {
             body_lo: 1,
             body_hi: 8,
             close_offset: 9,
+            name: None,
             members: vec![MemberUnit { lo: 2, hi: 7, key: d(1) }],
             barriers: Vec::new(),
             has_skipped_group: false,
@@ -1268,4 +1270,120 @@ fn policy_name_qualifies_only_unqualified_displays() {
     assert_eq!(policy_name("operator->*(a::B)", &ns), "legacy::operator->*(a::B)");
     assert_eq!(policy_name("operator()(a::B)", &ns), "legacy::operator()(a::B)");
     assert_eq!(policy_name("legacy::operator>(a::B)", &ns), "legacy::operator>(a::B)");
+}
+
+/// WP-193 package K2: kind 33 (`ReadingFact`) and the opening's name range
+/// (`spec/migrate.md` §2.2 kinds 3 and 33): round trips and reader guards.
+#[test]
+fn reading_fact_and_opening_name_round_trip_and_guards() {
+    let rf = ReadingFact {
+        instances: vec![
+            ReadInstance {
+                opaque: false,
+                skipped: vec![(10, 20), (20, 25), (300, 4000)],
+                openings: vec![0, 26, 5000],
+                split: vec![7],
+            },
+            ReadInstance { opaque: true, ..ReadInstance::default() },
+            ReadInstance::default(),
+        ],
+    };
+    rf.validate().unwrap();
+    let row = rf.into_row();
+    assert_eq!(row.kind, FACT_KIND_READING);
+    assert_eq!(ReadingFact::from_bytes(&row.payload).unwrap(), rf);
+    let blob = FactBlob::new(b"/src/a.h".to_vec(), vec![row]);
+    let back = FactBlob::from_bytes(&blob.to_bytes()).unwrap();
+    assert_eq!(ReadingFact::from_bytes(back.row(FACT_KIND_READING).unwrap()).unwrap(), rf);
+
+    // `lexes`: only a range inside one skipped group is not lexed.
+    let r = &rf.instances[0];
+    assert!(!r.lexes(10, 20) && !r.lexes(12, 18) && !r.lexes(300, 4000));
+    assert!(r.lexes(10, 21) && r.lexes(15, 25) && r.lexes(0, 5) && r.lexes(4000, 4001));
+    assert!(rf.instances[1].lexes(10, 20), "an opaque reading lexes everything");
+
+    // Invariants of a value built in memory.
+    let bad = |r: ReadInstance| ReadingFact { instances: vec![r] }.validate().unwrap_err();
+    assert_eq!(
+        ReadingFact { instances: Vec::new() }.validate().unwrap_err(),
+        "ReadingFact has no instance"
+    );
+    assert_eq!(
+        bad(ReadInstance { opaque: true, openings: vec![1], ..ReadInstance::default() }),
+        "ReadInstance is opaque and records something"
+    );
+    assert_eq!(
+        bad(ReadInstance { skipped: vec![(5, 5)], ..ReadInstance::default() }),
+        "ReadInstance skipped group is empty"
+    );
+    assert_eq!(
+        bad(ReadInstance { skipped: vec![(5, 10), (8, 12)], ..ReadInstance::default() }),
+        "ReadInstance skipped groups are not ascending and disjoint"
+    );
+    assert_eq!(
+        bad(ReadInstance { openings: vec![3, 3], ..ReadInstance::default() }),
+        "ReadInstance offsets are not strictly ascending"
+    );
+    assert_eq!(
+        bad(ReadInstance { split: vec![4, 2], ..ReadInstance::default() }),
+        "ReadInstance offsets are not strictly ascending"
+    );
+
+    // Reader guards: no instance, a bad boolean, an empty group, a repeated
+    // offset, an opaque instance with a list, trailing bytes.
+    let malformed = |e: &Encoder| ReadingFact::from_bytes(e.as_bytes()).unwrap_err().kind;
+    let mut e = Encoder::new();
+    e.count(0);
+    assert_eq!(malformed(&e), ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    e.count(1).u8(2).count(0).count(0).count(0);
+    assert_eq!(malformed(&e), ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    e.count(1).u8(0).count(1).uv(4).uv(0).count(0).count(0);
+    assert_eq!(malformed(&e), ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    e.count(1).u8(0).count(0).count(2).uv(4).uv(0).count(0);
+    assert_eq!(malformed(&e), ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    e.count(1).u8(1).count(0).count(1).uv(4).count(0);
+    assert_eq!(malformed(&e), ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    e.count(1).u8(0).count(0).count(0).count(0).u8(9);
+    assert!(ReadingFact::from_bytes(e.as_bytes()).is_err());
+
+    // The opening's name: flags bit 2 and two offsets after `close_offset`; two
+    // entries of one offset and view with different names are both kept.
+    let op = |name: Option<(u64, u64)>| NamespaceOpening {
+        namespace_path: vec![b"legacy".to_vec()],
+        is_inline: false,
+        owned_macro: false,
+        open_offset: 0,
+        body_lo: 18,
+        body_hi: 60,
+        close_offset: 61,
+        name,
+        members: vec![MemberUnit { lo: 20, hi: 35, key: d(1) }],
+        barriers: Vec::new(),
+        has_skipped_group: false,
+        in_included_root: false,
+        unkeyed: Vec::new(),
+    };
+    let mem = MembersFact {
+        outside: Vec::new(),
+        openings: vec![op(None), op(Some((10, 16))), op(Some((11, 17)))],
+    };
+    mem.validate().unwrap();
+    let bytes = mem.into_row().payload;
+    assert_eq!(MembersFact::from_bytes(&bytes).unwrap(), mem);
+    let reversed = MembersFact { outside: Vec::new(), openings: vec![op(Some((16, 10)))] };
+    assert!(reversed.validate().is_err());
+    // A flags byte with bit 3 set is malformed; bit 2 reads the name.
+    let one =
+        MembersFact { outside: Vec::new(), openings: vec![op(Some((10, 16)))] }.into_row().payload;
+    // count(openings)=1, count(path)=1, bytes("legacy") = 1 + 6, then the flags byte.
+    let flags_at = 1 + 1 + 1 + 6;
+    assert_eq!(one[flags_at], 4);
+    let mut bad_flags = one.clone();
+    bad_flags[flags_at] = 8 | 4;
+    assert_eq!(MembersFact::from_bytes(&bad_flags).unwrap_err().kind, ErrorKind::Malformed);
 }

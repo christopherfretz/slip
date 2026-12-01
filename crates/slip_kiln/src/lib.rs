@@ -5,7 +5,8 @@
 //! Slip's own model types (`slip_model`).
 //!
 //! **No Kiln type outside [`kiln`], [`Unit`]'s methods, [`inclusions`],
-//! [`openings`], [`ranges`], [`sites`], [`snippet`] and [`written`].**
+//! [`openings`], [`ranges`], [`readings`], [`sites`], [`snippet`] and
+//! [`written`].**
 //! The public interface is:
 //!
 //! - the parse task (`spec/model.md` §8.4): [`parse_observer`] (an
@@ -30,6 +31,10 @@
 //! - the module [`openings`]: a namespace opening as Kiln's records tell
 //!   it (written `inline`, macro names), with a fail-closed `Unknown`
 //!   naming the Kiln query that would answer (WP-193 package K1);
+//! - the module [`readings`]: each reading (inclusion instance) of each
+//!   file of a unit, its skipped groups and the instance of a location, from
+//!   Kiln's preprocessing record, failing closed to opaque (WP-193 package
+//!   K2);
 //! - the module [`sites`]: where a name token is written and why it
 //!   cannot be edited (`spec/edits.md` §2.2, §2.3), over Kiln's spans and
 //!   buffer ids; the module [`scan`]: the lexical half of the residue scan
@@ -77,6 +82,7 @@ pub mod kiln {
 }
 
 pub mod openings;
+pub mod readings;
 pub mod scan;
 pub mod session;
 pub mod sites;

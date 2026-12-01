@@ -77,7 +77,7 @@ payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
 which fails closed. Kind 32 has not been released, so the format number is not
 bumped.)
 
-### 2.2 Built-in fact kinds (`1..=6`, `32`)
+### 2.2 Built-in fact kinds (`1..=6`, `32`, `33`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -286,14 +286,15 @@ equal fail it closed (`unit_unknown: overlapping_members: in {file} (namespace
 land inside another declaration:
 
 ```
-MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (open_offset, namespace_path, in_included_root)
+MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (open_offset, namespace_path, in_included_root, name)
                     outside:  list<digest>             strictly ascending; at least one of `openings` and `outside` non-empty
 NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non-empty, no NUL
-                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bits 2..7 zero (malformed otherwise)
+                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bits 3..7 zero (malformed otherwise)
                     open_offset:       uv              file byte offset of opening start
                     body_lo:           uv              byte offset immediately after `{`
                     body_hi:           uv              byte offset of `}`
                     close_offset:      uv              byte offset immediately after `}`
+                    name:              (uv, uv)        iff flags bit 2: [name_lo, name_hi) of the name token; name_lo <= name_hi
                     members:           list<MemberUnit>      strictly ascending by (lo, hi, key)
                     barriers:          list<MemberBarrier>   strictly ascending by (lo, hi, kind)
                     has_skipped_group: bool            true iff a skipped conditional group lies at member level
@@ -314,6 +315,15 @@ its braces) are written by a macro, and every such token is spelled in an owned
 file (an owned `#define BEGIN_NS namespace legacy {`, `09` §9.3 row 1). It is
 and-ed over the inclusions with one view. A blob written before the bit reads
 `false` (byte `0` or `1`, as the boolean `is_inline` was).
+
+`name` (WP-193 package K2): the file byte range of the opening's name token,
+from Kiln's declaration extent (mapped out of a macro expansion to the
+invocation), in the opening's file; absent for an unnamed namespace ("no
+name"). An opening whose name token the writer cannot place in the opening's
+file is not written. Each component of `a::b::c {` is its own opening, with
+its own name and the shared extent. Two inclusions that put the name at
+different places stay two entries; the fold refuses such a block (§4.4, the
+reading guard). A blob written before the field has bit 2 clear.
 
 **Foreign openings (WP-175 fix round 6).** A namespace under `from` whose
 extent or body is not within one inclusion of one file (its two ends,
@@ -708,6 +718,47 @@ replaced; their tests are kept, re-blessed to these predicates' refusals.
 The fold (§4.6) reads every observer's rows; the map reads the folded root
 extension 32 (§5.1).
 
+#### Kind 33 — `reading` (`FACT_KIND_READING`, WP-193 package K2)
+
+How one observer reads an owned file, reading by reading. Written for
+**every owned file the observer reads** (enters, imports or embeds), whether
+or not it has another fact, so a blob may hold this row alone. Its absence is
+not "did not read the file": the fold's completeness check (§4.4) fails
+`MissingReading` instead.
+
+```
+ReadingFact  := instances: list<ReadInstance>   non-empty; in entry order
+ReadInstance := opaque:    u8                   0 or 1; when 1 the three lists are empty
+                skipped:   list<(lo, hi)>       ascending, disjoint, each lo < hi
+                openings:  list<uv>             strictly ascending
+                split:     list<uv>             strictly ascending
+```
+
+- One instance per reading: the main file, and each `Entered`, `Imported` or
+  `Embedded` row of Kiln's preprocessing record that names the file, in entry
+  order.
+- `skipped`: the groups the reading skips, from the end of a not-taken or
+  not-evaluated conditional directive's line to the `#` of the next directive
+  of its conditional, or to the end of the inclusion when unterminated (Kiln's
+  `PpRecord::group`; ledger row 96).
+- `openings`: the `open_offset` of every namespace definition, of any
+  namespace, whose two ends lie in this reading.
+- `split`: an offset inside each end of a namespace definition whose other
+  end lies in another reading (an opening `BEGIN_NS` header and a closing
+  `END_NS` header). No block holding one is accounted for by this reading.
+- **Opaque** (fail closed): an `Imported` or `Embedded` reading; any reading
+  of a unit whose record has a gap (`RESTORED`, `IMPORTED`, a truncated or
+  structure-only record) or a skipped group it cannot place; an instance whose
+  skipped groups overlap; an owned input with no row in the record. An
+  `Embedded` row names no file (ledger row 95), so a unit with one gives every
+  owned file it reads one more opaque instance.
+
+Encoding: `count`, then per instance `u8 opaque`, `count` skipped groups each
+as `uv (lo - previous hi)`, `uv (hi - lo)`, then `openings` and `split`, each
+a `count` and its offsets as deltas from the previous (the first from 0). The
+writer reads no byte of the file: everything comes from Kiln's records
+(`slip_kiln::readings`).
+
 ## 3. Shard section 40 (`facts`)
 
 Section id **40** (`facts`) of a `SHRD` container (`spec/model.md` §8) carries
@@ -994,6 +1045,34 @@ included inside another namespace) is not a block of the migration and has no
   innermost, by its own stayer or by the innermost one's): it is kept as a
   guard, and its "all readings stay" weakening (re-check f's H2) is an
   equivalent mutant.
+- **The reading guard** (WP-193 package K2, WA-K1). Every reading (§2.2,
+  kind 33) of the file, in every blob, must account for each block whose
+  decision lets the map write inside its extent `[open_offset, close_offset)`
+  (`AllMovers` and `Mixed`; an `AllStayers` block writes nothing here):
+  (S) the extent lies inside one of the reading's skipped groups, or (A) the
+  reading records an opening at `open_offset`. A reading that lexes the
+  extent and records no opening there is silent about what those bytes are
+  to it (a class head, a base clause, a stringized macro argument), and
+  nothing can be claimed for it: the block is **unaccounted**. So is a block
+  whose readings put its name at different places (`name`, §2.2 kind 3). An
+  unaccounted block refuses `include_split` on its root opening, pinning the
+  root's subtree movers, and no block of the subtree has runs; with no mover
+  the root is kept whole. An **opaque** reading refuses the same way, with
+  cause `kiln/per-inclusion-reading` in the note. Counters:
+  `m4.fold.unaccounted` (unaccounted blocks) and `m4.fold.opaque_reading`
+  (blocks refused for an opaque reading). The check is per reading, not per
+  blob: one inclusion recording the opening does not account for another
+  inclusion of the same blob. It replaces no other check, and never refuses
+  a file merely for being read many times. Over-refusals it accepts: a
+  reading whose opening starts at a macro that expands to nothing there and
+  to `inline` in another reading records it at another offset (Kiln's
+  extent starts at the first token); an opening header skipped where its
+  body is lexed.
+- **Completeness** (WP-193 package K2). With the plan's ownership
+  (`FoldOptions::ownership`), every owned input of every shard must have a
+  blob of that observer holding a kind 33 row, and a shard with no inputs
+  fails; any blob recording an opening (kind 3) and no kind 33 row fails,
+  with or without the ownership. Either fails the fold `MissingReading`.
 - **Unit with no unit key** (WP-175 fix round 10, §2.2 kind 3): an opening
   whose merged `unkeyed` list is non-empty keeps its name, and so does its
   root (a wrap reopens the old name only around stayers, and a renamed

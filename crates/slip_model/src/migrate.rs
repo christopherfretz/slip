@@ -61,6 +61,11 @@ pub const FACT_KIND_USED_DECLARED_ONLY: u64 = 6;
 /// observer sees declared at the destination path `--to` and at each of its
 /// prefixes (`09` §4 S5 and §5.3 `inline_mismatch`, root form).
 pub const FACT_KIND_DESTINATION: u64 = 32;
+/// Fact kind 33 (WP-193 package K2, from WP-193's block 32 to 39): how one
+/// observer reads an owned file, inclusion by inclusion: the skipped groups and
+/// the namespace openings each reading records (`spec/migrate.md` §2.2,
+/// [`ReadingFact`]; the reading guard of WA-K1).
+pub const FACT_KIND_READING: u64 = 33;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -742,6 +747,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_DESTINATION => {
             DestinationFact::from_bytes(payload)?;
         }
+        FACT_KIND_READING => {
+            ReadingFact::from_bytes(payload)?;
+        }
         // Unknown future fact kinds (`kind >= 7`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
@@ -1207,6 +1215,12 @@ pub struct NamespaceOpening {
     pub body_hi: u64,
     /// File byte offset immediately after `}`.
     pub close_offset: u64,
+    /// File byte offsets `[name_lo, name_hi)` of the opening's name token, as
+    /// Kiln's declaration extent records it (WP-193 K2: one term of the tuple
+    /// every reading of the opening must agree on); `None` for an anonymous
+    /// namespace ("no name"), and in a blob written before K2. Encoded after
+    /// `close_offset` when bit 2 of the flags byte is set.
+    pub name: Option<(u64, u64)>,
     /// Member units, strictly ascending by `(lo, hi, key)`.
     pub members: Vec<MemberUnit>,
     /// Member-level barriers, strictly ascending by `(lo, hi, kind)`.
@@ -1238,9 +1252,15 @@ pub struct MembersFact {
     pub outside: Vec<Digest>,
 }
 
-/// Ordering key of a [`NamespaceOpening`] inside a [`MembersFact`].
-fn opening_order(op: &NamespaceOpening) -> (u64, &[Vec<u8>], bool) {
-    (op.open_offset, op.namespace_path.as_slice(), op.in_included_root)
+/// The key of [`opening_order`]: `(open_offset, namespace_path,
+/// in_included_root, name)`.
+type OpeningKey<'a> = (u64, &'a [Vec<u8>], bool, Option<(u64, u64)>);
+
+/// Ordering key of a [`NamespaceOpening`] inside a [`MembersFact`]: one entry
+/// per distinct `(open_offset, view, name)` (WP-193 K2: two inclusions that
+/// put the name token at different places stay two entries).
+fn opening_order(op: &NamespaceOpening) -> OpeningKey<'_> {
+    (op.open_offset, op.namespace_path.as_slice(), op.in_included_root, op.name)
 }
 
 impl MembersFact {
@@ -1265,6 +1285,9 @@ impl MembersFact {
                 && op.body_hi <= op.close_offset)
             {
                 return Err("NamespaceOpening offsets are out of order");
+            }
+            if op.name.is_some_and(|(lo, hi)| lo > hi) {
+                return Err("NamespaceOpening name range is reversed");
             }
             if i > 0 && opening_order(&self.openings[i - 1]) >= opening_order(op) {
                 return Err(
@@ -1312,12 +1335,17 @@ impl MembersFact {
             for comp in &op.namespace_path {
                 e.bytes(comp);
             }
-            e.u8(u8::from(op.is_inline) | (u8::from(op.owned_macro) << 1))
+            e.u8(u8::from(op.is_inline)
+                | (u8::from(op.owned_macro) << 1)
+                | (u8::from(op.name.is_some()) << 2))
                 .uv(op.open_offset)
                 .uv(op.body_lo)
                 .uv(op.body_hi)
-                .uv(op.close_offset)
-                .count(op.members.len());
+                .uv(op.close_offset);
+            if let Some((lo, hi)) = op.name {
+                e.uv(lo).uv(hi);
+            }
+            e.count(op.members.len());
             for m in &op.members {
                 e.uv(m.lo).uv(m.hi).digest(&m.key);
             }
@@ -1368,8 +1396,8 @@ impl MembersFact {
             }
             let inl_at = d.offset();
             let opening_flags = d.u8()?;
-            if opening_flags > 3 {
-                return Err(malformed(inl_at, "NamespaceOpening flags byte has a bit above 1 set"));
+            if opening_flags > 7 {
+                return Err(malformed(inl_at, "NamespaceOpening flags byte has a bit above 2 set"));
             }
             let is_inline = opening_flags & 1 != 0;
             let owned_macro = opening_flags & 2 != 0;
@@ -1380,6 +1408,16 @@ impl MembersFact {
             if !(open_offset <= body_lo && body_lo <= body_hi && body_hi <= close_offset) {
                 return Err(malformed(op_at, "NamespaceOpening offsets are out of order"));
             }
+            let name = if opening_flags & 4 != 0 {
+                let name_at = d.offset();
+                let (lo, hi) = (d.uv()?, d.uv()?);
+                if lo > hi {
+                    return Err(malformed(name_at, "NamespaceOpening name range is reversed"));
+                }
+                Some((lo, hi))
+            } else {
+                None
+            };
             let mn = d.count()?;
             let mut members = Vec::with_capacity(mn.min(512));
             for j in 0..mn {
@@ -1469,6 +1507,7 @@ impl MembersFact {
                 body_lo,
                 body_hi,
                 close_offset,
+                name,
                 members,
                 barriers,
                 has_skipped_group,
@@ -2088,6 +2127,184 @@ impl DestinationExtension {
             return Err(malformed(0, "DestinationExtension is empty"));
         }
         Ok(DestinationExtension { prefixes })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fact kind 33: ReadingFact (WP-193 K2, the reading guard of WA-K1)
+
+/// One reading of the blob's file by the observer: the main file, or one
+/// inclusion of it (an `Entered`, `Imported` or `Embedded` row of Kiln's
+/// preprocessing record), in entry order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ReadInstance {
+    /// Nothing is recorded for this reading (an import, an `#embed`, a record
+    /// with a gap): every byte counts as lexed and no opening as recorded, so a
+    /// block in the file refuses (cause `kiln/per-inclusion-reading`). Then
+    /// `skipped`, `openings` and `split` are empty.
+    pub opaque: bool,
+    /// The groups this reading skips, `[lo, hi)` file byte offsets, ascending
+    /// and disjoint, each non-empty: from the end of a not-taken or
+    /// not-evaluated conditional directive's line to the `#` of the next
+    /// directive of its conditional (to end of file when unterminated).
+    pub skipped: Vec<(u64, u64)>,
+    /// The `open_offset` (as [`NamespaceOpening::open_offset`]) of every
+    /// namespace definition this reading records whose text starts and ends in
+    /// this reading, of any namespace, strictly ascending.
+    pub openings: Vec<u64>,
+    /// The file offsets of the ends of every namespace definition with one end
+    /// in this reading and the other in another reading or file (an opening
+    /// `BEGIN_NS` header and a closing `END_NS` header), strictly ascending:
+    /// no block that holds one is accounted for by this reading.
+    pub split: Vec<u64>,
+}
+
+impl ReadInstance {
+    /// Whether this reading lexes any byte of `[lo, hi)` (`lo < hi`): `false`
+    /// iff the range lies inside one skipped group. An opaque reading lexes
+    /// every byte.
+    pub fn lexes(&self, lo: u64, hi: u64) -> bool {
+        if self.opaque {
+            return true;
+        }
+        let at = self.skipped.partition_point(|&(_, h)| h <= lo);
+        !self.skipped.get(at).is_some_and(|&(l, h)| l <= lo && hi <= h)
+    }
+}
+
+/// Built-in fact kind 33 (`FACT_KIND_READING`): every reading of the blob's
+/// file by one observer (`spec/migrate.md` §2.2). Written for every owned file
+/// the observer reads, whether or not it has another fact: a reading that
+/// lexes a block's bytes and records no opening there is what the fold's
+/// accounting check refuses (WA-K1).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ReadingFact {
+    /// Non-empty, in entry order.
+    pub instances: Vec<ReadInstance>,
+}
+
+fn check_read_instance(r: &ReadInstance) -> Result<(), &'static str> {
+    if r.opaque && !(r.skipped.is_empty() && r.openings.is_empty() && r.split.is_empty()) {
+        return Err("ReadInstance is opaque and records something");
+    }
+    let mut prev_hi = 0u64;
+    for (i, &(lo, hi)) in r.skipped.iter().enumerate() {
+        if lo >= hi {
+            return Err("ReadInstance skipped group is empty");
+        }
+        if i > 0 && lo < prev_hi {
+            return Err("ReadInstance skipped groups are not ascending and disjoint");
+        }
+        prev_hi = hi;
+    }
+    for list in [&r.openings, &r.split] {
+        if list.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("ReadInstance offsets are not strictly ascending");
+        }
+    }
+    Ok(())
+}
+
+impl ReadingFact {
+    /// Checks invariants.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.instances.is_empty() {
+            return Err("ReadingFact has no instance");
+        }
+        self.instances.iter().try_for_each(check_read_instance)
+    }
+
+    /// Encodes to canonical bytes: offsets as deltas from the previous one in
+    /// their list (about 3 bytes a skipped group and 2 an opening).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok());
+        let mut e = Encoder::new();
+        e.count(self.instances.len());
+        for r in &self.instances {
+            e.u8(u8::from(r.opaque));
+            e.count(r.skipped.len());
+            let mut at = 0u64;
+            for &(lo, hi) in &r.skipped {
+                e.uv(lo - at).uv(hi - lo);
+                at = hi;
+            }
+            for list in [&r.openings, &r.split] {
+                e.count(list.len());
+                let mut at = 0u64;
+                for &o in list {
+                    e.uv(o - at);
+                    at = o;
+                }
+            }
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<ReadingFact, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        if n == 0 {
+            return Err(malformed(0, "ReadingFact has no instance"));
+        }
+        let mut instances = Vec::with_capacity(n.min(256));
+        for _ in 0..n {
+            let at = d.offset();
+            let opaque = match d.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(malformed(at, "boolean byte is not 0 or 1")),
+            };
+            let k = d.count()?;
+            let mut skipped = Vec::with_capacity(k.min(4096));
+            let mut prev = 0u64;
+            for _ in 0..k {
+                let g_at = d.offset();
+                let lo = prev
+                    .checked_add(d.uv()?)
+                    .ok_or_else(|| malformed(g_at, "ReadInstance offset overflows"))?;
+                let len = d.uv()?;
+                if len == 0 {
+                    return Err(malformed(g_at, "ReadInstance skipped group is empty"));
+                }
+                let hi = lo
+                    .checked_add(len)
+                    .ok_or_else(|| malformed(g_at, "ReadInstance offset overflows"))?;
+                skipped.push((lo, hi));
+                prev = hi;
+            }
+            let mut lists: [Vec<u64>; 2] = [Vec::new(), Vec::new()];
+            for list in &mut lists {
+                let k = d.count()?;
+                list.reserve(k.min(4096));
+                let mut prev = 0u64;
+                for j in 0..k {
+                    let o_at = d.offset();
+                    let delta = d.uv()?;
+                    if j > 0 && delta == 0 {
+                        return Err(malformed(
+                            o_at,
+                            "ReadInstance offsets are not strictly ascending",
+                        ));
+                    }
+                    prev = prev
+                        .checked_add(delta)
+                        .ok_or_else(|| malformed(o_at, "ReadInstance offset overflows"))?;
+                    list.push(prev);
+                }
+            }
+            let [openings, split] = lists;
+            let r = ReadInstance { opaque, skipped, openings, split };
+            check_read_instance(&r).map_err(|w| malformed(at, w))?;
+            instances.push(r);
+        }
+        d.finish()?;
+        Ok(ReadingFact { instances })
+    }
+
+    /// Wraps as a [`FactRow`].
+    pub fn into_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_READING, payload: self.to_bytes() }
     }
 }
 

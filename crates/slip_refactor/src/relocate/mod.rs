@@ -13,6 +13,7 @@ mod keyless;
 mod members;
 mod ownership;
 mod primaries;
+mod readings;
 
 pub use blocks::{MigrateClaimBuilder, MigratePlan, plan_blocks, plan_unit};
 
@@ -146,6 +147,7 @@ pub fn extract_facts_from_digest(
     );
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
     let dest_rows = destination::collect(unit, rule, &mut file_cache)?;
+    let read_rows = readings::collect(unit, &mut file_cache);
 
     // Group rows by canonical file path.
     let mut by_file: BTreeMap<Vec<u8>, Vec<FactRow>> = BTreeMap::new();
@@ -168,6 +170,9 @@ pub fn extract_facts_from_digest(
         by_file.entry(file).or_default().push(fact.into_row());
     }
     for (file, fact) in dest_rows {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
+    for (file, fact) in read_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
 

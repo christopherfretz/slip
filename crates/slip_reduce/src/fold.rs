@@ -18,15 +18,16 @@ use slip_model::migrate::{
     BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
     DestinationExtension, DestinationFact, DestinationKind, DestinationPrefix, ExistingEntry,
     ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
-    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
-    FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
-    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart,
-    StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact,
-    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
-    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
-    normalise_signature, parse_namespace_path, policy_name,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY,
+    FactBlob, FactRow, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact,
+    MigrateRule, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact,
+    ReadingFact, ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit,
+    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
+    local_unit_key, normalise_signature, parse_namespace_path, policy_name,
 };
-use slip_model::{Phase, Shard, Status};
+use slip_model::transform::{FileClass, Ownership};
+use slip_model::{Counter, Phase, Shard, Status};
 
 use crate::Shards;
 
@@ -166,6 +167,11 @@ pub struct FoldOptions {
     pub rules: Vec<Box<dyn FoldRule>>,
     /// Maximum fixed-point iterations before failing closed (`DEFAULT_MAX_FIXED_POINT_STEPS`).
     pub max_fixed_point_steps: u64,
+    /// The run's ownership (WP-193 K2): when set, every owned input of every shard
+    /// must have a blob with a `ReadingFact`, or the fold fails `MissingReading`
+    /// (`spec/migrate.md` §4.3). `None`: only the blob-level rule holds (a blob that
+    /// records an opening carries a `ReadingFact`).
+    pub ownership: Option<Ownership>,
 }
 
 impl fmt::Debug for FoldOptions {
@@ -177,6 +183,7 @@ impl fmt::Debug for FoldOptions {
             .field("pins", &self.pins)
             .field("rules", &names)
             .field("max_fixed_point_steps", &self.max_fixed_point_steps)
+            .field("ownership", &self.ownership)
             .finish()
     }
 }
@@ -190,6 +197,7 @@ impl FoldOptions {
             pins: Vec::new(),
             rules: Vec::new(),
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
+            ownership: None,
         }
     }
 }
@@ -266,6 +274,24 @@ pub enum FoldError {
     /// refused at the rule, before any edit (`to_tail`, cause
     /// `kiln/opening-header`).
     ToTail { tail: String },
+    /// WP-193 K2 (`spec/migrate.md` §4.3): a reading the fold must account for has no
+    /// record. An owned input of `observer`'s shard has no blob with a `ReadingFact`
+    /// (`file`), the shard lists no inputs (`file` empty), or a blob of `file` records
+    /// a namespace opening and no `ReadingFact` (`observer` `None`). A missing row would
+    /// read as "did not read the file", so the fold fails closed.
+    MissingReading { observer: Option<Digest>, file: Vec<u8>, why: &'static str },
+}
+
+impl FoldError {
+    /// `FoldError::MissingReading`'s text.
+    fn missing_reading(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let FoldError::MissingReading { observer, file, why } = self else { return Ok(()) };
+        write!(f, "fold: missing_reading: {why}: {}", String::from_utf8_lossy(file))?;
+        if let Some(o) = observer {
+            write!(f, " (observer {o})")?;
+        }
+        Ok(())
+    }
 }
 
 impl fmt::Display for FoldError {
@@ -364,6 +390,7 @@ impl fmt::Display for FoldError {
                 f,
                 "fold: to_tail: `--to` writes `{tail}` past the parent of `--from`; a tail of more than one component is refused until Kiln records each opening's header (kiln/opening-header)"
             ),
+            FoldError::MissingReading { .. } => self.missing_reading(f),
             FoldError::FriendFirstDeclaration { dependent, primary } => write!(
                 f,
                 "fold: friend_first_declaration: tie {dependent} -> {primary} (a friend-first or block-scope declaration, or an S7 link) has one end staying and one moving"
@@ -403,6 +430,10 @@ pub struct FoldOutput {
     /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
     /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
     pub unkeyed_blocks: u64,
+    /// WP-193 K2: `m4.fold.unaccounted` (blocks some reading lexes and records no
+    /// opening at, or whose readings disagree on the name token) and
+    /// `m4.fold.opaque_reading` (blocks in a file with an opaque reading).
+    pub counters: Vec<Counter>,
 }
 
 // ---------------------------------------------------------------------------
@@ -427,6 +458,8 @@ struct BlockAcc {
     /// SF-F1 (FR6): readings disagree on the bounds of the opening at this offset (a
     /// close brace at different places by configuration); the bounds are their union.
     bounds_conflict: bool,
+    /// WP-193 K2: the distinct name token ranges the readings record (`None`: unnamed).
+    names: BTreeSet<Option<(u64, u64)>>,
 }
 
 impl BlockAcc {
@@ -461,6 +494,11 @@ struct Pass1Summary {
     blob_counts: BTreeMap<Digest, (u64, u32)>,
     /// Per-observer interned blob indices for per-observer `incomplete` scoping (SF2').
     observer_blobs: Vec<Vec<u32>>,
+    /// The observer of each `observer_blobs` entry (WP-193 K2: notes and completeness).
+    observer_ids: Vec<Digest>,
+    /// WP-193 K2: with `FoldOptions::ownership`, each observer's owned inputs, in
+    /// `observer_blobs` order.
+    owned_inputs: Option<Vec<Vec<Vec<u8>>>>,
     total_blob_refs: u64,
 }
 
@@ -545,6 +583,9 @@ pub fn fold(
     let mut incomplete_observers: BTreeSet<Digest> = BTreeSet::new();
     let mut blob_counts: BTreeMap<Digest, (u64, u32)> = BTreeMap::new();
     let mut observer_blobs: Vec<Vec<u32>> = Vec::with_capacity(shards.len());
+    let mut observer_ids: Vec<Digest> = Vec::with_capacity(shards.len());
+    let mut owned_inputs: Option<Vec<Vec<Vec<u8>>>> =
+        options.ownership.as_ref().map(|_| Vec::with_capacity(shards.len()));
     let mut errored_observers: Vec<ObserverError> = Vec::new();
     let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
@@ -616,6 +657,8 @@ pub fn fold(
             total_blob_refs += 1;
         }
         observer_blobs.push(obs_ids);
+        observer_ids.push(expected_obs);
+        note_owned_inputs(options, shard.inputs.as_ref(), expected_obs, &mut owned_inputs)?;
         // `shard` drops here — memory stays O(distinct blobs + entities), not O(observers * sites).
     }
 
@@ -630,9 +673,39 @@ pub fn fold(
         incomplete_observers,
         blob_counts,
         observer_blobs,
+        observer_ids,
+        owned_inputs,
         total_blob_refs,
     };
     fold_from_summary(summary, blobs, files, options)
+}
+
+/// WP-193 K2: with `FoldOptions::ownership`, appends `observer`'s owned inputs, the
+/// files whose readings the fold must see (`spec/migrate.md` §4.3).
+fn note_owned_inputs(
+    options: &FoldOptions,
+    inputs: Option<&Vec<slip_model::FileRef>>,
+    observer: Digest,
+    owned_inputs: &mut Option<Vec<Vec<Vec<u8>>>>,
+) -> Result<(), FoldError> {
+    let (Some(own), Some(lists)) = (options.ownership.as_ref(), owned_inputs.as_mut()) else {
+        return Ok(());
+    };
+    let Some(inputs) = inputs else {
+        return Err(FoldError::MissingReading {
+            observer: Some(observer),
+            file: Vec::new(),
+            why: "the shard lists no inputs",
+        });
+    };
+    lists.push(
+        inputs
+            .iter()
+            .filter(|inp| own.class(&inp.path) == FileClass::Owned)
+            .map(|inp| inp.path.clone())
+            .collect(),
+    );
+    Ok(())
 }
 
 fn validate_options(options: &FoldOptions) -> Result<(), FoldError> {
@@ -670,6 +743,8 @@ fn fold_from_summary(
         incomplete_observers,
         blob_counts,
         observer_blobs,
+        observer_ids,
+        owned_inputs,
         total_blob_refs,
     } = summary;
 
@@ -709,6 +784,10 @@ fn fold_from_summary(
     // forbidding a multi-component tail, and the least `--to` component that is an
     // object-like macro there (`0`: none), by `(file, open offset)`.
     let mut dest_openings: BTreeMap<(Vec<u8>, u64), (bool, u64)> = BTreeMap::new();
+    // WP-193 K2: each file's distinct readings (`ReadingFact`s), each with the first
+    // blob that carries it, and the file of every blob that carries one.
+    let mut file_readings: BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>> = BTreeMap::new();
+    let mut reading_blob_file: HashMap<u32, Vec<u8>> = HashMap::new();
 
     for (&blob_id, &(multiplicity, blob_idx)) in &blob_counts {
         let bytes = blobs
@@ -729,6 +808,11 @@ fn fold_from_summary(
         let blob = FactBlob::from_bytes(&bytes)
             .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
         touched_files.insert(blob.file.clone());
+        // WP-193 K2: a blob that records an opening carries the file's readings.
+        let has_reading = blob.rows.iter().any(|r| r.kind == FACT_KIND_READING);
+        if has_reading {
+            reading_blob_file.insert(blob_idx, blob.file.clone());
+        }
 
         for row in &blob.rows {
             match row.kind {
@@ -833,6 +917,13 @@ fn fold_from_summary(
                         FoldError::BadBlob { blob: blob_id, detail: format!("members row: {e}") }
                     })?;
                     all_member_units.extend(fact.outside.iter().copied());
+                    if !has_reading && !fact.openings.is_empty() {
+                        return Err(FoldError::MissingReading {
+                            observer: None,
+                            file: blob.file.clone(),
+                            why: "a blob records a namespace opening and no reading",
+                        });
+                    }
                     let file_blocks = blocks_by_file.entry(blob.file.clone()).or_default();
                     for op in fact.openings {
                         let acc = file_blocks.entry(op.open_offset).or_insert_with(|| BlockAcc {
@@ -846,6 +937,7 @@ fn fold_from_summary(
                             owned_macro: op.owned_macro,
                             views: BTreeSet::new(),
                             bounds_conflict: false,
+                            names: BTreeSet::new(),
                         });
                         acc.owned_macro &= op.owned_macro;
                         // SF-F1: one opening whose bounds differ by reading is one text
@@ -871,6 +963,16 @@ fn fold_from_summary(
                         acc.unkeyed.extend(op.unkeyed);
                         // WA2: retain `(namespace_path, in_included_root)` per view.
                         acc.views.insert((op.namespace_path, op.in_included_root));
+                        acc.names.insert(op.name);
+                    }
+                }
+                FACT_KIND_READING => {
+                    let fact = ReadingFact::from_bytes(&row.payload).map_err(|e| {
+                        FoldError::BadBlob { blob: blob_id, detail: format!("reading row: {e}") }
+                    })?;
+                    let seen = file_readings.entry(blob.file.clone()).or_default();
+                    if !seen.iter().any(|(f, _)| *f == fact) {
+                        seen.push((fact, blob_idx));
                     }
                 }
                 FACT_KIND_PRIMARIES => {
@@ -996,7 +1098,34 @@ fn fold_from_summary(
             }
         }
     }
+    // WP-193 K2 (`spec/migrate.md` §4.3): every owned input of every shard has a blob
+    // with a `ReadingFact`, or a missing row would read as "did not read the file".
+    if let Some(lists) = &owned_inputs {
+        for ((obs, obs_blobs), owned) in observer_ids.iter().zip(&observer_blobs).zip(lists) {
+            let read: HashSet<&[u8]> = obs_blobs
+                .iter()
+                .filter_map(|b| reading_blob_file.get(b).map(Vec::as_slice))
+                .collect();
+            if let Some(p) = owned.iter().find(|p| !read.contains(p.as_slice())) {
+                return Err(FoldError::MissingReading {
+                    observer: Some(*obs),
+                    file: p.clone(),
+                    why: "an owned input has no reading",
+                });
+            }
+        }
+    }
+    // WP-193 K2: an observer of each blob with a reading, for the guard's notes.
+    let mut reading_observer: HashMap<u32, Digest> = HashMap::new();
+    for (obs, obs_blobs) in observer_ids.iter().zip(&observer_blobs) {
+        for b in obs_blobs {
+            if reading_blob_file.contains_key(b) {
+                reading_observer.entry(*b).or_insert(*obs);
+            }
+        }
+    }
     drop(observer_blobs);
+    drop(reading_blob_file);
     drop(blob_doms);
     drop(incomplete_blob_ids);
 
@@ -1287,6 +1416,8 @@ fn fold_from_summary(
     };
 
     let mut unkeyed_blocks: u64 = 0;
+    let mut unaccounted_blocks: u64 = 0;
+    let mut opaque_blocks: u64 = 0;
     for file in &touched_files {
         let mut block_decisions: Vec<BlockDecision> = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
@@ -1572,6 +1703,83 @@ fn fold_from_summary(
                             block_refused[b] = true;
                         }
                     }
+                }
+            }
+
+            // WP-193 K2, the reading guard (WA-K1; `spec/migrate.md` §4.3): every reading
+            // of the file must account for each block the map may write inside, by
+            // skipping its extent (S) or by recording the opening at its offset with the
+            // tuple every other reading records (A). A reading that lexes the extent and
+            // records no opening there is silent about what those bytes are to it, and
+            // nothing can be claimed for it: `refuse(include_split)` on the root opening,
+            // pinning the root's subtree movers (the empty-pin rule below keeps a root
+            // with none whole). An opaque reading (an import, an `#embed`, a record with
+            // a gap) refuses the same way, with cause `kiln/per-inclusion-reading`.
+            let readings = file_readings.get(file).map_or(&[][..], Vec::as_slice);
+            let short = |d: &Digest| d.to_string().chars().take(12).collect::<String>();
+            let reader = |b: u32| reading_observer.get(&b).map_or_else(String::new, short);
+            for i in 0..n {
+                if dispositions[i] == BlockDisposition::AllStayers {
+                    continue;
+                }
+                let (open_offset, acc) = ordered[i];
+                let (lo, hi) = (open_offset, acc.close_offset);
+                let mut silent: Option<String> = None;
+                let mut opaque: Option<String> = None;
+                let mut recording: Option<String> = None;
+                for (rf, b) in readings {
+                    for (k, r) in rf.instances.iter().enumerate() {
+                        let who = format!("reading {k} of observer {}", reader(*b));
+                        if r.opaque {
+                            opaque.get_or_insert(who);
+                        } else if !r.lexes(lo, hi) {
+                        } else if r.openings.binary_search(&lo).is_ok() {
+                            recording.get_or_insert(who);
+                        } else {
+                            let split = r.split.iter().any(|&x| lo <= x && x < hi);
+                            silent.get_or_insert(if split {
+                                format!("{who} has the namespace's other end in another inclusion")
+                            } else {
+                                who
+                            });
+                        }
+                    }
+                }
+                let names_disagree = acc.names.len() > 1;
+                if silent.is_none() && opaque.is_none() && !names_disagree {
+                    continue;
+                }
+                let r = root_of[i];
+                let (root_open, root_acc) = ordered[r];
+                refusal_maps[r]
+                    .entry((root_open, root_acc.close_offset, BlockRefusalKind::IncludeSplit))
+                    .or_default()
+                    .extend(subtree_movers[r].iter().copied());
+                for b in 0..n {
+                    if root_of[b] == r {
+                        block_refused[b] = true;
+                    }
+                }
+                let at = format!("block {}@{lo}..{hi}", String::from_utf8_lossy(file));
+                let rec = recording.unwrap_or_else(|| "no reading".to_owned());
+                if let Some(who) = opaque {
+                    opaque_blocks += 1;
+                    notes.push(format!(
+                        "{at}: refuse(include_split): {who} is not recorded (cause \
+                         kiln/per-inclusion-reading); {rec} records the opening"
+                    ));
+                } else if let Some(who) = silent {
+                    unaccounted_blocks += 1;
+                    notes.push(format!(
+                        "{at}: refuse(include_split): {who} lexes the opening's text and \
+                         records no opening there; {rec} records it"
+                    ));
+                } else {
+                    unaccounted_blocks += 1;
+                    notes.push(format!(
+                        "{at}: refuse(include_split): the readings put the opening's name at \
+                         different places"
+                    ));
                 }
             }
 
@@ -1875,6 +2083,10 @@ fn fold_from_summary(
         fixed_point_steps,
         notes,
         unkeyed_blocks,
+        counters: vec![
+            Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
+            Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
+        ],
     })
 }
 
@@ -2387,6 +2599,9 @@ pub fn verify_basis_with_prior(
     let mut incomplete_observers: BTreeSet<Digest> = BTreeSet::new();
     let mut blob_counts: BTreeMap<Digest, (u64, u32)> = BTreeMap::new();
     let mut observer_blobs: Vec<Vec<u32>> = Vec::with_capacity(shards.len());
+    let mut observer_ids: Vec<Digest> = Vec::with_capacity(shards.len());
+    let mut owned_inputs: Option<Vec<Vec<Vec<u8>>>> =
+        options.ownership.as_ref().map(|_| Vec::with_capacity(shards.len()));
     let mut errored_observers: Vec<ObserverError> = Vec::new();
     let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
@@ -2498,6 +2713,8 @@ pub fn verify_basis_with_prior(
             total_blob_refs += 1;
         }
         observer_blobs.push(obs_ids);
+        observer_ids.push(obs);
+        note_owned_inputs(options, shard.inputs.as_ref(), obs, &mut owned_inputs)?;
     }
 
     if !errored_observers.is_empty() {
@@ -2541,6 +2758,8 @@ pub fn verify_basis_with_prior(
         incomplete_observers,
         blob_counts,
         observer_blobs,
+        observer_ids,
+        owned_inputs,
         total_blob_refs,
     };
     let folded = fold_from_summary(summary, blobs, files, options)?;

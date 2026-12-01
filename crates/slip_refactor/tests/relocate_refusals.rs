@@ -1599,6 +1599,23 @@ fn wc3_nested_opening_is_pinned_across_observers_and_converges() {
             assert_to_tail(&name, &lp);
             let name = format!("wc3-{tag}-single-{i}");
             let lp = probe(&name, &rule(), "", &files, Some(o));
+            if tag.starts_with("inline-config") {
+                // Package K2, an over-refusal: `INL` expands to `inline` in one
+                // observer and to nothing in the other, so their openings start at
+                // 6:1 and 6:5; each lexes the other's offset without recording an
+                // opening there, and the guard refuses (`include_split`). Kept whole.
+                assert!(
+                    !lp.refusals[0].is_empty()
+                        && lp.refusals[0]
+                            .iter()
+                            .all(|r| r.starts_with("refuse(include_split) a.cpp:6:")),
+                    "{name}: {:?}",
+                    lp.refusals
+                );
+                assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "{name}");
+                assert_eq!(post(&lp, "a.cpp"), a, "{name}");
+                continue;
+            }
             assert_converged(&name, &lp, Some(o));
             assert_eq!(lp.rounds, 1, "{name}");
             assert_eq!(post(&lp, "a.cpp"), a.replace(" legacy {", " acme {"), "{name}");
@@ -1675,7 +1692,10 @@ fn wc3_a_keep_contests_the_other_observer_s_replace_at_the_name_token() {
     for (i, o) in orders.iter().enumerate() {
         let name = format!("wc3-keep-site-{i}");
         let lp = probe(&name, &rule(), "", &files, Some(o));
-        let refused = ["refuse(contested) a.cpp:7:15 pin legacy::f()"];
+        // Package K2: `-DX` records the opening at `INL` (7:1) and lexes the other
+        // observer's opening at `namespace` (7:5) without recording one there: the
+        // guard refuses first (`include_split`), with the same pin.
+        let refused = ["refuse(include_split) a.cpp:7:5 pin legacy::f()"];
         assert_refused_then_kept(&name, &lp, &refused, &files, Some(o));
     }
 }
@@ -4503,14 +4523,24 @@ fn wa_i1_a_run_across_two_inclusions_of_one_header_refuses() {
     let files = [("b.h", b), ("a.cpp", a)];
     old_image_fails("i1h", &files, None, open, renamed, STATIC_ASSERT);
     // WP-193 package K1: `legacy` is not inline; `struct other::acme` refuses.
+    // Package K2: the first inclusion reads the opening as a base clause
+    // (`include_split`).
     let lp = pin_loop("i1h", &rule(), "", &files, None);
-    let refused = ["refuse(to_ambiguous) b.h:1:1 pin legacy::g()"];
+    let refused = [
+        "refuse(include_split) b.h:1:1 pin legacy::g()",
+        "refuse(to_ambiguous) b.h:1:1 pin legacy::g()",
+    ];
     assert_refused_then_kept("i1h", &lp, &refused, &files, None);
 }
 
 /// What WA-I1's shapes refuse from WP-193 package K1.
-const I1_REFUSED: [&str; 2] =
-    ["refuse(inline_unknown) b.h:1:1 pin a::g(int)", "refuse(to_ambiguous) b.h:1:1 pin a::g(int)"];
+/// From package K2 the reading guard refuses them too (`include_split`): the
+/// first inclusion lexes `b.h`'s opening text and records no opening there.
+const I1_REFUSED: [&str; 3] = [
+    "refuse(include_split) b.h:1:1 pin a::g(int)",
+    "refuse(inline_unknown) b.h:1:1 pin a::g(int)",
+    "refuse(to_ambiguous) b.h:1:1 pin a::g(int)",
+];
 
 fn assert_i1_refused(name: &str, r: &MigrateRule, files: &[(&str, &str)], obs: Obs<'_>) {
     let lp = pin_loop(name, r, "", files, obs);
@@ -4674,9 +4704,15 @@ fn wa_j7_an_imported_record_refuses_to_ambiguous_end_to_end() {
         let res = run_inline_case(t, rule, "", &[("a.cpp", a)], &[], "verified", &[], Some(obs))
             .unwrap_or_else(|e| panic!("{t}: {e}"));
         assert_eq!(res.fold_error, None, "{t}");
+        // Package K2: importing a named module leaves the record an IMPORTED gap
+        // (194 re-check f, item 3), so `a.cpp`'s reading is opaque and the guard
+        // refuses too (`include_split`, cause `kiln/per-inclusion-reading`).
         assert_eq!(
             res.rendered_refusals,
-            BTreeSet::from([format!("refuse(to_ambiguous) a.cpp:2:1 pin {pin}")]),
+            BTreeSet::from([
+                format!("refuse(include_split) a.cpp:2:1 pin {pin}"),
+                format!("refuse(to_ambiguous) a.cpp:2:1 pin {pin}"),
+            ]),
             "{t}"
         );
         assert_eq!(res.actual_post["a.cpp"], a.as_bytes(), "{t}: a.cpp was edited");
@@ -4688,85 +4724,265 @@ fn wa_j7_an_imported_record_refuses_to_ambiguous_end_to_end() {
 // read, by another inclusion or another observer of the same header text, as
 // the name of a class. Fix round 9's reader refused R1, R2b, R5, R6 and R7
 // incidentally (a macro word or a `#` in the opening's run); package K1 reads
-// no text, the fold compares only readings that record a block at an offset, so
-// the rename converges and the class is renamed with it. R8 (a macro named
-// `namespace` in the other observer) converged before K1 too. No reading in
-// Slip can close this (no second reader): it needs Kiln to say, for each
-// reading of the edited bytes, which entity's name they are. These tests assert
-// the correct outcome (whatever is written, clang accepts the image in every
-// view) and stay ignored until Kiln's record lands: K-F (each opening's header,
-// with whether any of its tokens is not spelled contiguously in one inclusion)
-// closes R1, R2b, R5, R6 and R7; R8 and the general class need the per-reading
-// name-token record (WP-193.md, package K1).
-
-fn image_holds(name: &str, r: &MigrateRule, files: &[(&str, &str)], obs: Obs<'_>) {
-    let pre: BTreeMap<String, Vec<u8>> =
-        files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
-    compile_with(&format!("{name}-pre"), &pre, obs, &[]).unwrap();
-    let lp = pin_loop(name, r, "", files, obs);
-    assert_eq!(lp.end, End::Converged, "{name}: {:?}", lp.end);
-    let image = &lp.last.as_ref().unwrap().actual_post;
-    if let Err(e) = compile_with(&format!("{name}-post"), image, obs, &[]) {
-        panic!("{name}: the image changed a reading of the header: {e}");
-    }
-}
+// no text, and the fold compared only readings that record a block at an
+// offset, so the rename converged and the class was renamed with it (R8, a
+// macro named `namespace` in the other observer, converged before K1 too).
+// Package K2 closes the class with the reading guard (design note of
+// 2026-11-30): every reading of the file (`ReadingFact`, fact kind 33) must
+// skip the block's text or record the opening at its offset with the tuple
+// every other reading records, or the root block refuses `include_split`.
 
 const WA_K1_TRAIT: &str = "template <class T> constexpr bool has = requires { typename T::legacy; };\nconstexpr int pick = has<Outer> ? 1 : 2;\nstatic_assert(pick == 1);\n";
 
-#[test]
-#[ignore = "WA-K1: needs Kiln's opening-header record (K-F); see docs/wp/WP-193.md, package K1"]
-fn wa_k1_a_class_in_one_inclusion_and_a_namespace_in_another() {
-    let r = rr("legacy", "acme");
-    // R2b: the keyword from a macro redefined between the two inclusions.
-    let b = "X\n#define X namespace\nlegacy { static constexpr int g() { return 2; } }\n";
-    let a = format!(
-        "struct Outer {{\n#define X struct\n#include \"b.h\"\n;\n}};\n#undef X\n#define X namespace\n#include \"b.h\"\n{WA_K1_TRAIT}"
-    );
-    image_holds("wa-k1-r2b", &r, &[("b.h", b), ("a.cpp", a.as_str())], None);
-    // R5: no macro: a conditional picks the keyword for each inclusion.
-    let b = "#ifdef AS_CLASS\nstruct\n#else\nnamespace\n#endif\nlegacy { static constexpr int g() { return 2; } }\n";
-    let a = format!(
-        "struct Outer {{\n#define AS_CLASS\n#include \"b.h\"\n;\n}};\n#undef AS_CLASS\n#include \"b.h\"\n{WA_K1_TRAIT}"
-    );
-    image_holds("wa-k1-r5", &r, &[("b.h", b), ("a.cpp", a.as_str())], None);
-    // R1 (re-check i's `i1h` without `acme`): the first inclusion's `legacy` is
-    // a base class; the image is rejected (loud, but still a wrong rewrite).
-    let b = "X\n#define X namespace\nlegacy { constexpr int g() { return 2; } }\n";
-    let a = "namespace other { struct legacy {};\n#define X struct S :\n#include \"b.h\"\n; static_assert(__is_base_of(legacy, S)); }\n#include \"b.h\"\nstatic_assert(legacy::g() == 2);\n";
-    image_holds("wa-k1-r1", &r, &[("b.h", b), ("a.cpp", a)], None);
+/// One WA-K1 shape: its tag and its files (every `.cpp` an observer).
+struct WaK1 {
+    tag: &'static str,
+    files: Vec<(&'static str, String)>,
 }
 
-#[test]
-#[ignore = "WA-K1: needs Kiln's opening-header record (K-F) and a per-reading name record; see docs/wp/WP-193.md, package K1"]
-fn wa_k1_a_class_in_one_observer_and_a_namespace_in_another() {
-    let r = rr("legacy", "acme");
+impl WaK1 {
+    fn files(&self) -> Vec<(&str, &str)> {
+        self.files.iter().map(|(p, t)| (*p, t.as_str())).collect()
+    }
+}
+
+/// The six WA-K1 shapes: R2b, R5, R1 (one observer, two inclusions) and R6,
+/// R7, R8 (two observers, one inclusion each).
+fn wa_k1_cases() -> Vec<WaK1> {
+    let k = |tag, files: &[(&'static str, &str)]| WaK1 {
+        tag,
+        files: files.iter().map(|(p, t)| (*p, (*t).to_owned())).collect(),
+    };
     let outer = |def: &str, undef: &str| {
         format!("struct Outer {{\n{def}\n#include \"b.h\"\n;\n{undef}}};\n{WA_K1_TRAIT}")
     };
-    // R6: a conditional, one inclusion in each observer.
-    let b = "#ifdef AS_CLASS\nstruct\n#else\nnamespace\n#endif\nlegacy { static constexpr int g() { return 2; } }\n";
-    let a = outer("#define AS_CLASS", "");
-    image_holds(
-        "wa-k1-r6",
-        &r,
-        &[("b.h", b), ("a.cpp", a.as_str()), ("c.cpp", "#include \"b.h\"\n")],
-        None,
-    );
-    // R7: the keyword from a macro each observer defines its own way.
-    let b = "X legacy { static constexpr int g() { return 2; } }\n";
-    let a = outer("#define X struct", "");
-    let c = "#define X namespace\n#include \"b.h\"\n";
-    image_holds("wa-k1-r7", &r, &[("b.h", b), ("a.cpp", a.as_str()), ("c.cpp", c)], None);
-    // R8: the opening is clean text; the other observer reads it as a class
-    // through a macro named `namespace` (converged before package K1 too).
-    let b = "namespace legacy { static constexpr int g() { return 2; } }\n";
-    let a = outer("#define namespace struct", "#undef namespace\n");
-    image_holds(
-        "wa-k1-r8",
-        &r,
-        &[("b.h", b), ("a.cpp", a.as_str()), ("c.cpp", "#include \"b.h\"\n")],
-        None,
-    );
+    let cond = "#ifdef AS_CLASS\nstruct\n#else\nnamespace\n#endif\nlegacy { static constexpr int g() { return 2; } }\n";
+    vec![
+        // R2b: the keyword from a macro redefined between the two inclusions.
+        k(
+            "wa-k1-r2b",
+            &[
+                (
+                    "b.h",
+                    "X\n#define X namespace\nlegacy { static constexpr int g() { return 2; } }\n",
+                ),
+                (
+                    "a.cpp",
+                    &format!(
+                        "struct Outer {{\n#define X struct\n#include \"b.h\"\n;\n}};\n#undef X\n#define X namespace\n#include \"b.h\"\n{WA_K1_TRAIT}"
+                    ),
+                ),
+            ],
+        ),
+        // R5: no macro: a conditional picks the keyword for each inclusion.
+        k(
+            "wa-k1-r5",
+            &[
+                ("b.h", cond),
+                (
+                    "a.cpp",
+                    &format!(
+                        "struct Outer {{\n#define AS_CLASS\n#include \"b.h\"\n;\n}};\n#undef AS_CLASS\n#include \"b.h\"\n{WA_K1_TRAIT}"
+                    ),
+                ),
+            ],
+        ),
+        // R1 (re-check i's `i1h` without `acme`): the first inclusion's `legacy`
+        // is a base class.
+        k(
+            "wa-k1-r1",
+            &[
+                ("b.h", "X\n#define X namespace\nlegacy { constexpr int g() { return 2; } }\n"),
+                (
+                    "a.cpp",
+                    "namespace other { struct legacy {};\n#define X struct S :\n#include \"b.h\"\n; static_assert(__is_base_of(legacy, S)); }\n#include \"b.h\"\nstatic_assert(legacy::g() == 2);\n",
+                ),
+            ],
+        ),
+        // R6: a conditional, one inclusion in each observer.
+        k(
+            "wa-k1-r6",
+            &[
+                ("b.h", cond),
+                ("a.cpp", &outer("#define AS_CLASS", "")),
+                ("c.cpp", "#include \"b.h\"\n"),
+            ],
+        ),
+        // R7: the keyword from a macro each observer defines its own way.
+        k(
+            "wa-k1-r7",
+            &[
+                ("b.h", "X legacy { static constexpr int g() { return 2; } }\n"),
+                ("a.cpp", &outer("#define X struct", "")),
+                ("c.cpp", "#define X namespace\n#include \"b.h\"\n"),
+            ],
+        ),
+        // R8: the opening is clean text; the other observer reads it as a class
+        // through a macro named `namespace`.
+        k(
+            "wa-k1-r8",
+            &[
+                ("b.h", "namespace legacy { static constexpr int g() { return 2; } }\n"),
+                ("a.cpp", &outer("#define namespace struct", "#undef namespace\n")),
+                ("c.cpp", "#include \"b.h\"\n"),
+            ],
+        ),
+    ]
+}
+
+/// The observers of `files` as `verify_cli` takes them: every `.cpp`.
+fn cpp_observers<'a>(files: &[(&'a str, &str)]) -> Vec<(&'a str, &'static [&'static str])> {
+    files
+        .iter()
+        .filter(|(p, _)| std::path::Path::new(p).extension().is_some_and(|e| e == "cpp"))
+        .map(|(p, _)| (*p, &[][..]))
+        .collect()
+}
+
+/// Writes `image` under `root/<dir>` and returns that directory.
+fn write_tree(
+    root: &std::path::Path,
+    dir: &str,
+    image: &BTreeMap<String, Vec<u8>>,
+) -> std::path::PathBuf {
+    let d = root.join(dir);
+    let _ = std::fs::remove_dir_all(&d);
+    for (rel, bytes) in image {
+        let p = d.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, bytes).unwrap();
+    }
+    d
+}
+
+/// `slip verify` on `post` against `files` as the pre-image, rule `legacy =>
+/// acme`, no `kept` line.
+/// `slip verify` on `post` against `files`, declaring the rename and `kept`
+/// (`kept <entity>` lines, `spec/verify.md` §2.3) as the stayers of the image.
+fn verify_wa_k1(
+    tag: &str,
+    files: &[(&str, &str)],
+    post: &BTreeMap<String, Vec<u8>>,
+    kept: &str,
+) -> common::verify_cli::Outcome {
+    let pre: BTreeMap<String, Vec<u8>> =
+        files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
+    let root = common::work_root().join(format!("{tag}-verify"));
+    let pre_dir = write_tree(&root, "pre", &pre);
+    let post_dir = write_tree(&root, "post", post);
+    let obs = cpp_observers(files);
+    let img = common::verify_cli::Image {
+        pre: &pre_dir,
+        post: &post_dir,
+        observers: &obs,
+        declared: &format!("relocate legacy => :: acme\n{kept}"),
+        kept_keys: &[],
+        std: "c++20",
+    };
+    common::verify_cli::verify_image(&root.join("work"), &img)
+}
+
+/// The image K1 wrote for each WA-K1 shape (step 0 of package K2): `b.h`'s
+/// opening renamed, every other file as it was.
+fn wa_k1_naive(files: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
+    files
+        .iter()
+        .map(|(p, t)| {
+            let t = if *p == "b.h" { t.replacen("legacy {", "acme {", 1) } else { (*t).to_owned() };
+            ((*p).to_owned(), t.into_bytes())
+        })
+        .collect()
+}
+
+/// `files` without the assertions that make a wrong image fail to compile, so
+/// only `slip verify`'s class keys can tell.
+fn wa_k1_without_asserts(files: &[(&'static str, String)]) -> Vec<(&'static str, String)> {
+    files
+        .iter()
+        .map(|(p, t)| {
+            let t = t
+                .replace("static_assert(pick == 1);\n", "")
+                .replace("; static_assert(__is_base_of(legacy, S));", ";")
+                .replace("static_assert(legacy::g() == 2);\n", "");
+            (*p, t)
+        })
+        .collect()
+}
+
+/// Each WA-K1 shape refuses `include_split` at `b.h`'s opening in round 1 (the
+/// reading guard: a reading lexes the opening's text and records no opening
+/// there), the pinned run keeps every file as it was in round 2, clang accepts
+/// every view, and `slip verify` accepts the kept image.
+fn wa_k1_refuses(case: &WaK1, want: &[&str]) {
+    let files = case.files();
+    let lp = pin_loop(case.tag, &rule(), "", &files, None);
+    assert_refused_then_kept(case.tag, &lp, want, &files, None);
+    let post = &lp.last.as_ref().unwrap().actual_post;
+    // The cured image keeps the pinned function where it was.
+    match verify_wa_k1(&format!("{}-cured", case.tag), &files, post, "kept legacy::g()\n") {
+        common::verify_cli::Outcome::Rejected(why) => {
+            panic!("{}: verify rejects the kept image: {why}", case.tag)
+        }
+        common::verify_cli::Outcome::Skipped(why) => {
+            eprintln!("{}: verify skipped: {why}", case.tag);
+        }
+        common::verify_cli::Outcome::Verified => {}
+    }
+}
+
+/// R2b, R5 and R1: one observer, two inclusions of `b.h`, one reading the
+/// opening's text as a class (or a base clause) and one as a namespace.
+#[test]
+fn wa_k1_a_class_in_one_inclusion_and_a_namespace_in_another() {
+    let cases = wa_k1_cases();
+    let want: [(&str, &[&str]); 3] = [
+        ("wa-k1-r2b", &["refuse(include_split) b.h:1:1 pin legacy::g()"]),
+        ("wa-k1-r5", &["refuse(include_split) b.h:4:1 pin legacy::g()"]),
+        ("wa-k1-r1", &["refuse(include_split) b.h:1:1 pin legacy::g()"]),
+    ];
+    for (tag, w) in want {
+        wa_k1_refuses(cases.iter().find(|c| c.tag == tag).unwrap(), w);
+    }
+}
+
+/// R6, R7 and R8: two observers, one inclusion each (R8: the opening is clean
+/// text, read as a class through a macro named `namespace`).
+#[test]
+fn wa_k1_a_class_in_one_observer_and_a_namespace_in_another() {
+    let cases = wa_k1_cases();
+    let want: [(&str, &[&str]); 3] = [
+        ("wa-k1-r6", &["refuse(include_split) b.h:4:1 pin legacy::g()"]),
+        ("wa-k1-r7", &["refuse(include_split) b.h:1:1 pin legacy::g()"]),
+        ("wa-k1-r8", &["refuse(include_split) b.h:1:1 pin legacy::g()"]),
+    ];
+    for (tag, w) in want {
+        wa_k1_refuses(cases.iter().find(|c| c.tag == tag).unwrap(), w);
+    }
+}
+
+/// Step 0 of package K2, permanent: `slip verify` rejects the image K1 wrote
+/// for each WA-K1 shape, with the shape's assertions (the image fails to
+/// compile) and without them (a class key changes: `Outer::legacy` becomes
+/// `Outer::acme`). So the class was P1 (loud), never silent.
+#[test]
+fn wa_k1_verify_rejects_the_naive_images() {
+    for case in wa_k1_cases() {
+        for (tag, owned) in [
+            (case.tag.to_owned(), case.files.clone()),
+            (format!("{}-noassert", case.tag), wa_k1_without_asserts(&case.files)),
+        ] {
+            let files: Vec<(&str, &str)> = owned.iter().map(|(p, t)| (*p, t.as_str())).collect();
+            match verify_wa_k1(&format!("{tag}-naive"), &files, &wa_k1_naive(&files), "") {
+                common::verify_cli::Outcome::Rejected(_) => {}
+                common::verify_cli::Outcome::Skipped(why) => {
+                    eprintln!("{tag}: verify skipped: {why}");
+                }
+                common::verify_cli::Outcome::Verified => {
+                    panic!("{tag}: verify accepts the naive WA-K1 image")
+                }
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -4837,4 +5053,197 @@ fn g_dep_a_dependent_call_to_an_inner_component() {
     let lp = pin_loop("g1-dependent-no-decl-inner", &r, "", &files, None);
     let refused = ["refuse(to_ambiguous) a.cpp:1:18 pin acme::legacy::g()"];
     assert_refused_then_kept("g1-dependent-no-decl-inner", &lp, &refused, &files, None);
+}
+
+// ---------------------------------------------------------------------------
+// WP-193 package K2: the reading guard (`spec/migrate.md` §4.3). The class: a
+// reading that lexes an opening's extent but records no opening there is not
+// accounted. Each reading of an owned file (an inclusion, the main file, an
+// import or an `#embed`) must skip the block's whole extent in one group, or
+// record the opening at its offset with the tuple every other reading records;
+// else the root refuses `include_split` pinning its subtree's movers.
+
+/// Design 6: a cross-observer variant of `i1h`, one inclusion in each observer:
+/// `a.cpp` reads `b.h`'s opening text as a base clause, `c.cpp` as the opening.
+#[test]
+fn k2_i1h_across_two_observers_refuses() {
+    let b = "X\n#define X namespace\nlegacy { constexpr int g() { return 2; } }\n";
+    let a = "namespace other { struct legacy {};\n#define X struct S :\n#include \"b.h\"\n; static_assert(__is_base_of(legacy, S)); }\n";
+    let c = "#define X namespace\n#include \"b.h\"\nstatic_assert(legacy::g() == 2);\n";
+    let files = [("b.h", b), ("a.cpp", a), ("c.cpp", c)];
+    let lp = pin_loop("k2-i1h-obs", &rule(), "", &files, None);
+    let refused = ["refuse(include_split) b.h:1:1 pin legacy::g()"];
+    assert_refused_then_kept("k2-i1h-obs", &lp, &refused, &files, None);
+}
+
+/// Controls the guard must not refuse: every reading of `b.h` records the
+/// opening, or skips its whole extent in one group.
+#[test]
+fn k2_controls_read_twice_skipped_or_split_by_groups_rename() {
+    let cases: [(&str, &str, &str, Option<&str>); 5] = [
+        // A header read twice the same way.
+        (
+            "k2-twice",
+            "namespace legacy { int g(); }\n",
+            "#include \"b.h\"\n#include \"b.h\"\nnamespace legacy { int g() { return 1; } }\n",
+            None,
+        ),
+        // The opening skipped in one inclusion, read in the other.
+        (
+            "k2-skip-one",
+            "#ifdef ON\nnamespace legacy { int g(); }\n#endif\n",
+            "#include \"b.h\"\n#define ON\n#include \"b.h\"\nnamespace legacy { int g() { return 1; } }\n",
+            None,
+        ),
+        // A guard Kiln does not recognise (a declaration after `#endif`),
+        // re-entered with its body skipped.
+        (
+            "k2-guard",
+            "#ifndef B_H\n#define B_H 1\nnamespace legacy { int g(); }\n#endif\nextern int b_tail;\n",
+            "#include \"b.h\"\n#include \"b.h\"\nnamespace legacy { int g() { return 1; } }\n",
+            None,
+        ),
+        // Two observers with different skipped groups inside the body.
+        (
+            "k2-body-groups",
+            "#pragma once\nnamespace legacy {\n#ifdef X\nconstexpr int gx() { return 1; }\n#else\nconstexpr int gy() { return 2; }\n#endif\n}\n",
+            "#define X\n#include \"b.h\"\n",
+            Some("#include \"b.h\"\n"),
+        ),
+        // The opening in an `#elif` group one observer does not evaluate (a
+        // group after a taken one is skipped, `NotEvaluated`).
+        (
+            "k2-elif",
+            "#pragma once\n#if defined(A)\nint a_only();\n#elif 1\nnamespace legacy { constexpr int g() { return 1; } }\n#endif\n",
+            "#define A\n#include \"b.h\"\n",
+            Some("#include \"b.h\"\n"),
+        ),
+    ];
+    for (tag, b, a, c) in cases {
+        let mut files = vec![("b.h", b), ("a.cpp", a)];
+        if let Some(c) = c {
+            files.push(("c.cpp", c));
+        }
+        let lp = pin_loop(tag, &rule(), "", &files, None);
+        assert_converged(tag, &lp, None);
+        assert_eq!(lp.rounds, 1, "{tag}: {:?}", lp.refusals);
+        assert_eq!(post(&lp, "b.h"), b.replace("namespace legacy", "namespace acme"), "{tag}");
+        assert_eq!(post(&lp, "a.cpp"), a.replace("namespace legacy", "namespace acme"), "{tag}");
+    }
+}
+
+/// Refusals: the opening's header skipped in one observer that lexes its body
+/// (the members become `::g` there), and the name token at different places in
+/// two readings of one opening offset (design 6).
+#[test]
+fn k2_a_skipped_header_or_a_moved_name_refuses() {
+    let b = "#pragma once\n#ifdef ON\nnamespace legacy {\n#endif\nconstexpr int g() { return 1; }\n#ifdef ON\n}\n#endif\n";
+    let a = "#define ON\n#include \"b.h\"\nstatic_assert(legacy::g() == 1);\n";
+    let c = "#include \"b.h\"\nstatic_assert(::g() == 1);\n";
+    let files = [("b.h", b), ("a.cpp", a), ("c.cpp", c)];
+    let lp = pin_loop("k2-header-skipped", &rule(), "", &files, None);
+    let refused = ["refuse(include_split) b.h:3:1 pin legacy::g()"];
+    assert_refused_then_kept("k2-header-skipped", &lp, &refused, &files, None);
+
+    let b = "#pragma once\nnamespace\n#ifdef ON\nlegacy\n#else\n  legacy\n#endif\n{ constexpr int g() { return 1; } }\n";
+    let c = "#include \"b.h\"\nstatic_assert(legacy::g() == 1);\n";
+    let files = [("b.h", b), ("a.cpp", a), ("c.cpp", c)];
+    let lp = pin_loop("k2-name-ranges", &rule(), "", &files, None);
+    let refused = ["refuse(include_split) b.h:2:1 pin legacy::g()"];
+    assert_refused_then_kept("k2-name-ranges", &lp, &refused, &files, None);
+}
+
+/// 194 re-check f, P1-1 (probes q2f, q2g): an owned header some unit `#embed`s
+/// is a reading no edit is safe for (the data would change). Kiln's `Embedded`
+/// row names no file (ledger row 95), so the unit's every owned file reads
+/// opaque: `include_split`, cause `kiln/per-inclusion-reading`.
+#[test]
+fn k2_an_embedded_owned_header_refuses() {
+    let b = "#pragma once\nnamespace legacy { inline int m() { return 1; } }\n";
+    let embed = "constexpr unsigned char data[] = {\n#embed \"b.h\"\n};\nstatic_assert(sizeof(data) == 63);\n";
+    let refused = ["refuse(include_split) b.h:2:1 pin legacy::m()"];
+    // q2f: one unit includes `b.h` and embeds it.
+    let a = format!("#include \"b.h\"\n{embed}");
+    let files = [("b.h", b), ("a.cpp", a.as_str())];
+    let lp = pin_loop("k2-q2f", &rule(), "", &files, None);
+    assert_refused_then_kept("k2-q2f", &lp, &refused, &files, None);
+    // q2g: one unit embeds it, another includes it.
+    let c = "#include \"b.h\"\nint use() { return legacy::m(); }\n";
+    let files = [("b.h", b), ("a.cpp", embed), ("c.cpp", c)];
+    let lp = pin_loop("k2-q2g", &rule(), "", &files, None);
+    assert_refused_then_kept("k2-q2g", &lp, &refused, &files, None);
+}
+
+/// Coordinator ruling 1: a namespace whose two ends are in different files
+/// (`BEGIN`/`END` headers) records no opening in either; its members fail the
+/// fold closed with a named cause (`unit_unknown`), and the readings list each
+/// end in its instance's `split`.
+#[test]
+fn k2_begin_end_headers_fail_closed() {
+    let files = [
+        ("begin.h", "namespace legacy {\n"),
+        ("end.h", "}\n"),
+        ("a.cpp", "#include \"begin.h\"\nconstexpr int g() { return 1; }\n#include \"end.h\"\n"),
+    ];
+    let lp = pin_loop("k2-begin-end", &rule(), "", &files, None);
+    assert!(
+        matches!(&lp.end, End::FoldError(e) if e.contains("unit_unknown")
+            && e.contains("not within one inclusion of one file")),
+        "{:?}",
+        lp.end
+    );
+}
+
+/// 194 re-check f, mutant R2: an opening written by a macro defined in a file
+/// read twice. The guard has no block in `m.h` (no opening is written there)
+/// and does not open anything: the all-movers root renames through the macro
+/// body's vote (WP-175 FR9), and a mixed one stays refused `macro_body`.
+#[test]
+fn k2_r2_a_macro_written_opening_defined_in_a_file_read_twice() {
+    let m = "#define BEGIN namespace legacy {\n";
+    let a = "#include \"m.h\"\n#include \"m.h\"\nBEGIN constexpr int g() { return 1; } constexpr int h() { return 2; } }\n";
+    let files = [("m.h", m), ("a.cpp", a)];
+    let lp = pin_loop("k2-r2", &rule(), "", &files, None);
+    assert_converged("k2-r2", &lp, None);
+    assert_eq!(lp.rounds, 1, "{:?}", lp.refusals);
+    assert_eq!(post(&lp, "m.h"), "#define BEGIN namespace acme {\n");
+    assert_eq!(post(&lp, "a.cpp"), a);
+    let lp = pin_loop("k2-r2-mixed", &rule(), "stay legacy::h()\n", &files, None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(macro_body) a.cpp:3:1 pin legacy::g()".to_owned()]),
+        "k2-r2-mixed"
+    );
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "k2-r2-mixed");
+    assert_eq!(post(&lp, "m.h"), m);
+}
+
+/// A finding of package K2 (P1, outside the guard's design: design 2's "package
+/// G2", token edits outside blocks). The rename of a macro-written opening
+/// edits the name token in the macro's definition (WP-175 FR9's body vote);
+/// an expansion of that macro which is no opening (stringized, or a base
+/// clause under a macro named `namespace`) reads the same token and records
+/// nothing, and no vote counts it. Each image below is wrong; this test is
+/// the reproduction, ignored until the fix lands.
+#[test]
+#[ignore = "K2 finding: macro body token read otherwise (design G2 scope), awaiting a ruling"]
+fn wa_k2_a_macro_body_token_read_otherwise_refuses() {
+    let m = "#define BEGIN namespace legacy {\n";
+    let open = "#include \"m.h\"\nBEGIN constexpr int g() { return 1; } }\n";
+    let strz =
+        "#define STR2(x) #x\n#define STR(x) STR2(x)\nstatic_assert(sizeof(STR(BEGIN)) == 19);\n";
+    let one = format!("{open}{strz}");
+    let other = format!("#include \"m.h\"\n{strz}");
+    let class = "struct legacy { static constexpr int v = 1; };\n#define namespace struct S :\n#include \"m.h\"\nBEGIN };\n#undef namespace\nstatic_assert(S::v == 1);\n";
+    let cases: [(&str, Vec<(&str, &str)>); 3] = [
+        ("wa-k2-str", vec![("m.h", m), ("a.cpp", one.as_str())]),
+        ("wa-k2-str-obs", vec![("m.h", m), ("a.cpp", open), ("c.cpp", other.as_str())]),
+        ("wa-k2-class", vec![("m.h", m), ("a.cpp", open), ("c.cpp", class)]),
+    ];
+    for (tag, files) in &cases {
+        let lp = pin_loop(tag, &rule(), "", files, None);
+        assert!(!lp.refusals[0].is_empty(), "{tag}: accepted: {:?}", lp.end);
+        assert_eq!(post(&lp, "m.h"), m, "{tag}");
+        image_compiles(tag, &lp, None);
+    }
 }

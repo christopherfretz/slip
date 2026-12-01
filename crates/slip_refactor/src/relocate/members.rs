@@ -28,8 +28,10 @@ use super::{
     unit_key_why,
 };
 
-/// One view of an opening in a file: `(open_offset, namespace_path, in_included_root)` (MF1).
-type ViewKey = (u64, Vec<Vec<u8>>, bool);
+/// One view of an opening in a file: `(open_offset, namespace_path, in_included_root,
+/// name)` (MF1; WP-193 K2: the name token's range, so two inclusions that put it at
+/// different places stay two entries).
+type ViewKey = (u64, Vec<Vec<u8>>, bool, Option<(u64, u64)>);
 
 /// One bucketed conditional directive record in a file.
 struct CondRecord {
@@ -71,6 +73,8 @@ struct OpeningCandidate {
     body_lo: u64,
     body_hi: u64,
     close_offset: u64,
+    /// WP-193 K2: `NamespaceOpening::name`.
+    name: Option<(u64, u64)>,
 }
 
 /// Per-opening accumulator shared between Pass 3a (`members(d)`) and Pass 3b (`decl_extents`, WA1).
@@ -236,6 +240,20 @@ pub(super) fn collect(
         if !(open_offset <= body_lo && body_lo <= body_hi && body_hi <= close_offset) {
             continue;
         }
+        // WP-193 K2: the name token's range, from Kiln's declaration extent (a token
+        // range; a macro-written name at its invocation). An unnamed namespace has none
+        // ("no name"); a name Kiln places in no single range of this file is no opening
+        // this reading can account for, so it records none here.
+        let name = if ext.name.lo.is_valid() {
+            match file_span_offsets(sm, ext.name)
+                .or_else(|| file_span_offsets_allow_empty(sm, ext.name))
+            {
+                Some((nf, lo, hi)) if nf == file => Some((lo, hi)),
+                _ => continue,
+            }
+        } else {
+            None
+        };
 
         // N2: check whether any enclosing lexical namespace under `--from` lies in a
         // different file (i.e. this file was `#include`d inside the root opening).
@@ -299,6 +317,7 @@ pub(super) fn collect(
             body_lo,
             body_hi,
             close_offset,
+            name,
         });
     }
 
@@ -833,7 +852,7 @@ pub(super) fn collect(
         let body_hi = cand.body_hi;
         if !cand.under_from {
             // MF2: a view outside `--from` records only its path (no members, no barriers).
-            let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root);
+            let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root, cand.name);
             by_file.entry(cand.file_path).or_default().entry(key).or_insert(NamespaceOpening {
                 namespace_path: cand.ns_path,
                 is_inline: cand.is_inline,
@@ -842,6 +861,7 @@ pub(super) fn collect(
                 body_lo,
                 body_hi,
                 close_offset: cand.close_offset,
+                name: cand.name,
                 members: Vec::new(),
                 barriers: Vec::new(),
                 has_skipped_group: false,
@@ -1015,7 +1035,7 @@ pub(super) fn collect(
             }
         }
 
-        let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root);
+        let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root, cand.name);
         match by_file.entry(cand.file_path).or_default().entry(key) {
             std::collections::btree_map::Entry::Vacant(v) => {
                 v.insert(NamespaceOpening {
@@ -1026,6 +1046,7 @@ pub(super) fn collect(
                     body_lo,
                     body_hi,
                     close_offset: cand.close_offset,
+                    name: cand.name,
                     members: st.members_set.into_iter().collect(),
                     barriers: st.barriers_set.into_iter().collect(),
                     has_skipped_group,
