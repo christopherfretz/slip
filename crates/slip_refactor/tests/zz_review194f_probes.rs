@@ -346,3 +346,146 @@ fn zz_q8_macro_braces() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Q10 (coordinator, WA-K1 design §7): cross-observer body tiling. One view
+// reads two members where the other reads one.
+
+use common::wraps_driver::f;
+
+const Q10: &[Variant] = &[
+    // The stayer exists in one view only, between two movers both views read.
+    Variant {
+        class: "Q10",
+        name: "k1a-stayer-under-ifdef-between-movers",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy {\ninline int m() { return 1; }\n#ifdef A\ninline int s() { return 3; }\n#endif\ninline int n() { return 4; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+            ("b.cpp", "#include \"a.h\"\n"),
+        ],
+        views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
+        include: &["a.h"],
+        checks: &[f("legacy::m()", "m"), f_if("legacy::s()", "s", "A"), f("legacy::n()", "n")],
+        first: &[],
+        pre_ill_formed: false,
+    },
+    // `#ifdef A` / `#else`: the stayer in one view, a mover in the other.
+    Variant {
+        class: "Q10",
+        name: "k1b-ifdef-else-stayer-vs-mover",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy {\ninline int m() { return 1; }\n#ifdef A\ninline int s() { return 3; }\n#else\ninline int t() { return 2; }\n#endif\ninline int n() { return 4; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+            ("b.cpp", "#include \"a.h\"\n"),
+        ],
+        views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
+        include: &["a.h"],
+        checks: &[
+            f("legacy::m()", "m"),
+            f_if("legacy::s()", "s", "A"),
+            f("legacy::n()", "n"),
+        ],
+        first: &[],
+        pre_ill_formed: false,
+    },
+    // One macro token is two members (one a stayer) in view A, one member in
+    // the other view.
+    Variant {
+        class: "Q10",
+        name: "k1c-macro-two-members-vs-one",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#ifdef A\n#define TWO inline int m2() { return 2; } inline int s() { return 3; }\n#else\n#define TWO inline int m2() { return 2; }\n#endif\nnamespace legacy {\ninline int m() { return 1; }\nTWO\ninline int n() { return 4; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+            ("b.cpp", "#include \"a.h\"\n"),
+        ],
+        views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
+        include: &["a.h"],
+        checks: &[
+            f("legacy::m()", "m"),
+            f("legacy::m2()", "m2"),
+            f_if("legacy::s()", "s", "A"),
+            f("legacy::n()", "n"),
+        ],
+        first: &[],
+        pre_ill_formed: false,
+    },
+    // A macro-written linkage block: two members in view A, one in the other.
+    Variant {
+        class: "Q10",
+        name: "k1d-macro-linkage-block-two-vs-one",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#ifdef A\n#define BLK extern \"C++\" { inline int m2() { return 2; } inline int s() { return 3; } }\n#else\n#define BLK extern \"C++\" { inline int m2() { return 2; } }\n#endif\nnamespace legacy {\ninline int m() { return 1; }\nBLK\ninline int n() { return 4; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+            ("b.cpp", "#include \"a.h\"\n"),
+        ],
+        views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
+        include: &["a.h"],
+        checks: &[
+            f("legacy::m()", "m"),
+            f("legacy::m2()", "m2"),
+            f_if("legacy::s()", "s", "A"),
+            f("legacy::n()", "n"),
+        ],
+        first: &[],
+        pre_ill_formed: false,
+    },
+    // A written linkage block whose second member is under `#ifdef A` (a stayer).
+    Variant {
+        class: "Q10",
+        name: "k1e-linkage-block-ifdef-stayer",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy {\ninline int m() { return 1; }\nextern \"C++\" {\ninline int m2() { return 2; }\n#ifdef A\ninline int s() { return 3; }\n#endif\n}\ninline int n() { return 4; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+            ("b.cpp", "#include \"a.h\"\n"),
+        ],
+        views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
+        include: &["a.h"],
+        checks: &[
+            f("legacy::m()", "m"),
+            f("legacy::m2()", "m2"),
+            f_if("legacy::s()", "s", "A"),
+            f("legacy::n()", "n"),
+        ],
+        first: &[],
+        pre_ill_formed: false,
+    },
+];
+
+#[test]
+fn zz_q10_cross_observer_tiling() {
+    for v in Q10 {
+        let res = std::panic::catch_unwind(|| run_variant(v));
+        match res {
+            Ok(rounds) => {
+                eprintln!("ZZQ10|{}|runs={}|{}", v.name, rounds.len(), rounds_summary(&rounds));
+                let last = rounds.last().unwrap();
+                for (k, b) in &last.actual_post {
+                    if k == "a.h" {
+                        eprintln!("ZZQ10POST|{}|{:?}", v.name, String::from_utf8_lossy(b));
+                    }
+                }
+            }
+            Err(_) => eprintln!("ZZQ10|{}|PANIC", v.name),
+        }
+    }
+}
