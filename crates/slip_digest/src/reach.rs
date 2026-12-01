@@ -5888,6 +5888,161 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
              void g() { f(1); }\n"
         ));
         assert!(!gate("template <class T> inline H2 vt2 = T{};\n"));
+        // WP-218 fix round 2, SF-1: the `MemberExpr` path (M4).
+        assert!(gate(
+            "struct SM { template <class T> static inline H2 v = T{}; };\n\
+             SM sm;\nauto *use = &sm.v<int>;\n"
+        ));
+        // WP-218 fix round 2, MF-1: class template argument deduction
+        // through a template template parameter in a pattern is valid code
+        // that Kiln types with `deduced` `None` (not dependent); the gate
+        // reads name expressions only, so none of these trips it. L5 (and
+        // instantiated), L16 (braces and `new`), L15 (libc++ 19
+        // `ranges::to`'s `_Deducer`, which `<ranges>` holds in C++23).
+        assert!(!gate(
+            "template <template <class> class TT> auto mk(int i) { return TT(i); }\n\
+             auto m = mk<H2>(1);\n"
+        ));
+        assert!(!gate(
+            "template <template <class> class TT> void g(int i) { (void)TT{i}; delete new TT(i); }\n"
+        ));
+        assert!(!gate(
+            "template <template <class...> class C, class R> struct Deducer {\n\
+             static constexpr auto f() {\n\
+             if constexpr (requires { C(R{}); }) { using Res = decltype(C(R{})); return Res{0}; }\n\
+             else { return 0; }\n}\n};\n"
+        ));
+    }
+
+    /// Ledger row 93's gate over the shapes of WP-218 review b (Q2) and fix
+    /// round 2's variants. Kiln's record decides each: a name expression
+    /// (`DeclRefExpr`, `MemberExpr`) typed with an undeduced placeholder
+    /// trips the gate (the row-93 defect, where clang 19 has the deduced
+    /// type); nothing else does. Negative controls are valid code that
+    /// clang 19 and Kiln type alike: the template template parameter shapes
+    /// (`CXXUnresolvedConstructExpr` with `deduced` `None`, MF-1), dependent
+    /// and deduced placeholders, and the correctly typed explicit
+    /// specialization and class template static member (M13, M14;
+    /// `.build/review-218/b/clang/q2.cpp` V=1, V=2). Variants V1 to V7 are
+    /// `.build/impl-218-fr2/v/ttp.cpp`.
+    #[test]
+    fn wp218_fr2_row93_gate_shapes() {
+        let head = "template <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };\n\
+                    template <class T> struct H2c { constexpr H2c(T) {} };\n";
+        let vt = "template <class T> inline H2 vt2 = T{};\n";
+        let sm = "struct SM { template <class T> static inline H2 v = T{}; };\n";
+        let trips: &[(&str, String)] = &[
+            ("M1", format!("{vt}template <class T> auto *g() {{ return &vt2<int>; }}\nauto *use = g<int>();\n")),
+            ("M2", format!("{vt}using U = decltype(vt2<int>);\nU *use = nullptr;\n")),
+            ("M3", format!("{vt}template <auto *P> struct S {{}};\nS<&vt2<int>> use;\n")),
+            ("M4", format!("{sm}SM sm;\nauto *use = &sm.v<int>;\n")),
+            ("M5", format!("{vt}auto &use = vt2<int>;\n")),
+            ("M6", "template <class T> inline const H2 vt2 = T{};\nauto *use = &vt2<int>;\n".to_owned()),
+            ("M7", "struct SM { template <class T> static constexpr H2 v = T{}; };\nauto *use = &SM::v<int>;\n".to_owned()),
+            ("M8", "template <class T> using HA = H2<T>;\ntemplate <class T> inline HA vt2 = T{};\nauto *use = &vt2<int>;\n".to_owned()),
+            ("M9", "namespace n { template <class T> struct Q { Q(T) {} }; }\ntemplate <class T> inline n::Q vt2 = T{};\nauto *use = &vt2<int>;\n".to_owned()),
+            ("M10", "namespace n { template <class T> struct Q { Q(T) {} }; }\nusing n::Q;\ntemplate <class T> inline Q vt2 = T{};\nauto *use = &vt2<int>;\n".to_owned()),
+            ("M11", format!("{vt}void f(const void * = &vt2<int>);\nvoid u() {{ f(); }}\n")),
+            ("M12", format!("{vt}constexpr auto use = sizeof(&vt2<int>);\n")),
+            ("M15", format!("{vt}constexpr bool use = requires {{ vt2<int>; }};\n")),
+            ("M16", "namespace n { template <class T> inline H2 vt2 = T{}; }\nauto *use = &n::vt2<int>;\n".to_owned()),
+            ("V3 using-declaration in a class", "struct B { template <class T> static inline H2 v = T{}; };\nstruct D : B { using B::v; };\nauto *use = &D::v<int>;\n".to_owned()),
+            ("V4 member access through ->", format!("{sm}SM *ps = nullptr;\nauto *use = &ps->v<int>;\n")),
+            ("V7 row 93 inside a TTP CTAD", format!("{vt}template <template <class> class TT> auto mix() {{ return TT(&vt2<int>); }}\nauto mm = mix<H2>();\n")),
+        ];
+        let clean: &[(&str, &str)] = &[
+            ("L1", "auto l = [](auto x) { return x; };\nint i = l(1);\n"),
+            (
+                "L2",
+                "template <class T> decltype(auto) f(T t) { return (t); }\nint j = 0; int &r = f<int&>(j);\n",
+            ),
+            ("L3", "void g(auto x) { H2 h = x; (void)&h; }\nvoid u() { g(1); }\n"),
+            (
+                "L4",
+                "template <H2 v> constexpr auto get() { return v.t; }\nstatic_assert(get<H2(1)>() == 1);\n",
+            ),
+            ("L4b", "template <H2 v> constexpr auto get() { return v.t; }\n"),
+            (
+                "L5",
+                "template <template <class> class TT> auto mk(int i) { return TT(i); }\nauto m = mk<H2>(1);\n",
+            ),
+            ("L5b", "template <template <class> class TT> auto mk(int i) { return TT(i); }\n"),
+            ("L7", "auto l = [](auto t) { H2 h = t; return h; };\nauto x = l(1);\n"),
+            (
+                "L8",
+                "template <class T> using HA = H2<T>;\ntemplate <class T> void f(T t) { HA h = t; (void)&h; }\nvoid u() { f(1); }\n",
+            ),
+            ("L9", "template <class T> void f() { H2 h = 1; (void)&h; }\n"),
+            (
+                "L10",
+                "template <class T> inline H2 vt = T{};\ntemplate <class T> auto *g() { return &vt<T>; }\n",
+            ),
+            (
+                "L11",
+                "template <class T> struct C { static inline H2 m = T{}; };\nauto *p = &C<int>::m;\n",
+            ),
+            (
+                "L11b",
+                "template <class T> struct C { static inline H2 m = T{}; auto *q() { return &m; } };\n",
+            ),
+            ("L12", "int k = 0; decltype(auto) dk = (k);\nauto a = [] { return 1; }();\n"),
+            (
+                "L13",
+                "template <class T> concept C = requires(T t) { H2(t); H2{t}; };\nstatic_assert(C<int>);\n",
+            ),
+            (
+                "L14",
+                "template <class T> auto f(T t) { return [t] { H2 h = t; return h; }(); }\nauto z = f(1);\n",
+            ),
+            (
+                "L15",
+                "template <template <class...> class C, class R> struct Deducer {\n  static constexpr auto f() {\n    if constexpr (requires { C(R{}); }) { using Res = decltype(C(R{})); return Res{0}; } else { return 0; }\n  }\n};\n",
+            ),
+            (
+                "L16",
+                "template <template <class> class TT> void g(int i) { (void)TT{i}; delete new TT(i); }\n",
+            ),
+            (
+                "M13",
+                "template <class T> inline H2 vt2 = T{};\ntemplate <> inline H2 vt2<long> = 1L;\nauto *use = &vt2<long>;\n",
+            ),
+            (
+                "M14",
+                "template <class T> struct C { static inline H2 m = T{}; };\nauto use = sizeof(C<int>::m);\n",
+            ),
+            (
+                "V1 TTP CTAD in a requires-clause's decltype",
+                "template <template <class> class TT> auto k(int i) -> decltype(TT(i)) requires (sizeof(decltype(TT(i))) > 0) { return TT(i); }\nauto kk = k<H2>(1);\n",
+            ),
+            (
+                "V1b",
+                "template <template <class> class TT> requires requires(int i) { typename decltype(TT(i))::value_type; } void k2();\n",
+            ),
+            (
+                "V2 TTP CTAD of a pack expansion",
+                "template <template <class...> class TT, class... A> auto mkp(A... a) { return TT(a...); }\nauto mp = mkp<H2>(1);\n",
+            ),
+            (
+                "V2b",
+                "template <template <class...> class TT, class... A> void mkq(A... a) { (void)TT{a...}; }\n",
+            ),
+            (
+                "V5 TTP CTAD in a generic lambda",
+                "template <template <class> class TT> auto g2() { return [](auto x) { return TT(x); }; }\nauto gl = g2<H2>()(1);\n",
+            ),
+            (
+                "V6 TTP CTAD in a default argument",
+                "template <template <class> class TT> int dflt(decltype(TT(1)) = TT(1)) { return 0; }\nint dd = dflt<H2>();\n",
+            ),
+        ];
+        let gate = |body: &str| {
+            parse_and_tables(&format!("{head}{body}"), |input| {
+                crate::walk::var_ctad_undeduced(input.ast)
+            })
+        };
+        let missed: Vec<&str> = trips.iter().filter(|(_, b)| !gate(b)).map(|(n, _)| *n).collect();
+        let over: Vec<&str> = clean.iter().filter(|(_, b)| gate(b)).map(|(n, _)| *n).collect();
+        assert!(missed.is_empty() && over.is_empty(), "missed {missed:?}, over-refused {over:?}");
     }
 
     /// Ledger row 92 (WP-218 fix round 1, WA-1; Kiln K-f1 in a class

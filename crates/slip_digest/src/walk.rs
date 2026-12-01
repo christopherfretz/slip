@@ -1421,8 +1421,8 @@ pub(crate) const VAR_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/var-templa
 /// needs the type complete errors. Which units read the type is not in
 /// Kiln's records (a type, a constant, an overload choice made from it), so
 /// the refusal is by translation unit. This classifies Kiln's records only
-/// (an expression's type, its sugar, `deduced`); C++ never gives an
-/// expression an undeduced placeholder type, so a correct Kiln trips
+/// (an expression's kind and type, its sugar, `deduced`); C++ never gives a
+/// name expression an undeduced placeholder type, so a correct Kiln trips
 /// nothing. Until Kiln types the reference (then the row goes).
 fn refuse_var_ctad_tu(w: &Walk<'_>, written: &mut [Written]) {
     if !var_ctad_undeduced(w.ast) {
@@ -1433,13 +1433,28 @@ fn refuse_var_ctad_tu(w: &Walk<'_>, written: &mut [Written]) {
     }
 }
 
-/// Whether Kiln typed an expression with an undeduced class template
-/// argument deduction placeholder (ledger row 93; [`refuse_var_ctad_tu`]).
+/// Whether Kiln typed a name expression (a `DeclRefExpr` or a
+/// `MemberExpr`) with an undeduced class template argument deduction
+/// placeholder (ledger row 93; [`refuse_var_ctad_tu`]).
+///
+/// Only those two kinds trip it (WP-218 fix round 2, MF-1). Kiln also
+/// leaves `deduced` `None` on class template argument deduction through a
+/// template template parameter in a pattern (`TT(i)`, `TT{i}`,
+/// `new TT(i)`: a `CXXUnresolvedConstructExpr`, `InitListExpr` or
+/// `CXXNewExpr`), where it should be dependent. That shape is valid code
+/// (libc++'s `ranges::to` in C++23) and is a different Kiln record from
+/// row 93's, so refusing it would refuse every C++23 translation unit that
+/// includes `<ranges>`. The kind is Kiln's record; nothing is re-derived.
 pub(crate) fn var_ctad_undeduced(ast: &Ast) -> bool {
     use slip_kiln::kiln::ast::ExprId;
+    use slip_kiln::kiln::ast::expr::ExprKind;
     use slip_kiln::kiln::ast::types::TypeView;
     (1..=ast.exprs.len()).filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?)).any(|e| {
-        let mut t = ast.exprs.get(e).ty();
+        let node = ast.exprs.get(e);
+        if !matches!(node.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
+            return false;
+        }
+        let mut t = node.ty();
         for _ in 0..16 {
             match ast.types.view(t.ty()) {
                 TypeView::Elaborated { named, .. } => t = named,
