@@ -106,6 +106,14 @@ fn zz_rv216r4_probes() {
         ("rv-optimize", &[], "#ifndef __OPTIMIZE__\n#include \"../own/own.h\"\n#endif\n", &["-O2"], None, 0, 1),
         // `-fno-exceptions`: `__cpp_exceptions` unbound -> not a predefine read.
         ("rv-noexcept", &[], "#if __cpp_exceptions\n#include \"../own/own.h\"\n#endif\n", &["-fno-exceptions"], None, 0, 0),
+        // The LLVM shape: `-D_GNU_SOURCE` repeats a C++ predefine (a no-op in clang 19).
+        ("rv-gnu-d", &[], "#ifndef _GNU_SOURCE\n#include \"../own/own.h\"\n#endif\n", &["-D_GNU_SOURCE"], III, 1, 0),
+        ("rv-gnu-pre", &[], "#ifndef _GNU_SOURCE\n#include \"../own/own.h\"\n#endif\n", &[], None, 0, 1),
+        // Derived through a read-only definition: pending with the no-op flag, invisible without it.
+        ("rv-gnu-derived-d", &[("dep/cfg.h", "#ifdef _GNU_SOURCE\n#define DEP_G 1\n#endif\n")],
+         "#include \"cfg.h\"\n#ifndef DEP_G\n#include \"../own/own.h\"\n#endif\n", &["-D_GNU_SOURCE"], III, 1, 0),
+        ("rv-gnu-derived-pre", &[("dep/cfg.h", "#ifdef _GNU_SOURCE\n#define DEP_G 1\n#endif\n")],
+         "#include \"cfg.h\"\n#ifndef DEP_G\n#include \"../own/own.h\"\n#endif\n", &[], None, 0, 0),
         // Exceptions on: `!__cpp_exceptions` reads a bound predefine.
         ("rv-except", &[], "#if !__cpp_exceptions\n#include \"../own/own.h\"\n#endif\n", &[], None, 0, 1),
     ];
