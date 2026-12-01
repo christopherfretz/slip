@@ -1,5 +1,24 @@
 # WP-218 fix round 2, N-1: Kiln rejects valid code (`auto *p = new H2(t);`
-# in a function template's instantiation); the error fails closed. After
-# the Kiln fix: no error, and this becomes an `equal` pair; see `t.cpp`.
+# in a function template's instantiation); the error fails closed. Since
+# fix round 3 the whole TU is also refused by ledger row 51
+# (`kiln/new-ctad-undeduced`: the pattern's `new H2(t)` has an undeduced
+# allocated type, the same Kiln record, batch item 31). After the Kiln fix:
+# no error, no refusal, and this becomes an `equal` pair; see `t.cpp`.
+indeterminate <order>
+indeterminate H2
+indeterminate H2::H2<T>(type-parameter-0-0)
+indeterminate H2::t
+indeterminate H2<int>
+indeterminate H2<int>::<definition>
+indeterminate H2<int>::H2(int)
+indeterminate H2<int>::H2(int)::<definition>
+indeterminate H2<int>::t
+indeterminate f<int>(int)
 indeterminate f<int>(int)::<definition>
 indeterminate f<int>(int)::<definition>::<operands>
+indeterminate operator delete(void *)
+indeterminate operator delete(void *)::<exception_spec>
+indeterminate operator new(unsigned long)
+indeterminate operator new(unsigned long)::<exception_spec>
+indeterminate template <class> void f(type-parameter-0-0)
+indeterminate u()

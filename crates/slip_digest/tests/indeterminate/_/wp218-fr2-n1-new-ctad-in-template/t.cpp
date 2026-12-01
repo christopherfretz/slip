@@ -9,7 +9,11 @@
 // `H2<int> *`. Sent to kiln-helper in the 2026-12-03 batch. Today the error
 // fails closed: the units it touches are indeterminate. After the Kiln fix
 // the TU has no error: drop `// errors: yes` and move the file to an `equal`
-// pair (nothing in it is refused `kiln/var-template-ctad-undeduced`).
+// pair (nothing in it is refused `kiln/var-template-ctad-undeduced`). Since
+// WP-218 fix round 3 every unit is also refused `kiln/new-ctad-undeduced`
+// (ledger row 51): the pattern's `new H2(t)` has an undeduced allocated
+// type, the record behind both the error and re-check c's WA-1 (batch
+// item 31); the same Kiln fix retires both.
 template <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };
 template <class T> void f(T t) { auto *p = new H2(t); delete p; }
 void u() { f(1); }

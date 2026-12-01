@@ -2094,8 +2094,12 @@ read_elsewhere sema_resolved_lookup indeterminate/_/operands-template-head-membe
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-template-head-member-enable-if (B) main.cpp:20:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/typeof-unqual-adv-include (A) main.cpp:11:24 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/typeof-unqual-adv-include (B) main.cpp:11:24 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr2-n1-new-ctad-in-template (A) main.cpp:15:12 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr2-n1-new-ctad-in-template (B) main.cpp:15:12 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr2-n1-new-ctad-in-template (A) main.cpp:19:12 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr2-n1-new-ctad-in-template (B) main.cpp:19:12 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr3-new-ctad-refused (A) main.cpp:13:41 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr3-new-ctad-refused (A) main.cpp:14:12 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr3-new-ctad-refused (B) main.cpp:13:41 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/wp218-fr3-new-ctad-refused (B) main.cpp:14:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup resolved/default_argument/function-template (A) main.cpp:5:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup resolved/default_argument/function-template (B) main.cpp:5:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup resolved/default_argument/function-template (B) main.cpp:7:12 UnresolvedLookupExpr
