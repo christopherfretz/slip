@@ -568,20 +568,43 @@ is a **dependency entity** if
   `wp216_r4_predefine_skipped_include_counted_not_pending`), a **lower
   bound** of the shape's effect pending Kiln WP-3865, which gives a
   skipped inclusion the file it would have found (ledger row 86). The
-  answer is wrong where a build under another standard or compiler
-  enters such a group and its inclusion brings in owned code or code
-  ordering depends on. When WP-3865 lands, a group whose inclusion finds
+  answer is wrong where a build under another standard, compiler,
+  target or flag set enters such a group and its inclusion brings in
+  owned code or code ordering depends on: a predefine a flag binds is
+  counted like any other (`-O` binds `__OPTIMIZE__`, `-fexceptions`
+  `__cpp_exceptions`, `-frtti` `__GXX_RTTI`, `-fPIC` `__PIC__`,
+  `-pthread` `_REENTRANT`, `-m*` the target's feature macros;
+  `wp216_r5_flag_driven_predefines`). When WP-3865 lands, a group whose inclusion finds
   an owned or ordering-relevant file is indeterminate as above, and one
   whose inclusion finds no file (`NotFound`, `Unresolved`) is
   indeterminate unless this section says otherwise
   (`wp216_r4_predefine_skipped_include_exact`, ignored until then). A
   test of a name no definition binds is not a predefine read: which
-  names another compiler or target would predefine is not in the
-  record. A predefine read is a direct one: a definition made in a group
-  a predefine governs does not carry it, so a group that reads such a
+  names another compiler, target or flag set would predefine is not in
+  the record (under the observer's own `-fno-exceptions` or `-fno-rtti`,
+  `__cpp_exceptions` and `__GXX_RTTI` are unbound, so a group testing
+  them is neither counted nor indeterminate). A predefine read is a
+  direct one: a definition, or an `#undef` of a predefine, made in a
+  group a predefine governs does not carry it
+  (`wp216_r5_undef_of_a_predefine`), so a group that reads such a
   definition and no command-line macro is neither counted nor
   indeterminate (an under-count); nor are `__has_include`,
-  `__has_feature` and the like macro reads (`wp216_r4_configuration_input_buckets`). A
+  `__has_feature` and the like macro reads (`wp216_r4_configuration_input_buckets`).
+  "No command-line macro" is what the record shows: a `-D` that reaches
+  the group only through absence (L1 below: it made this observer skip
+  a `#define` or `#undef` the group reads) is not seen, so a group whose
+  only other input is a predefine is counted as predefine-only where it
+  should be indeterminate (the L1 fail-open, the verdict `main` gives;
+  `known_limit_wp216_r5_l1_absence_counted_as_predefine`). And a `-D`
+  that only repeats a predefine is a command-line read: in C++ on Linux
+  clang and Kiln predefine `_GNU_SOURCE`, and Kiln records
+  `-D_GNU_SOURCE` as `DefSource::CommandLine`, so a flag that changes
+  nothing makes a direct read indeterminate rather than counted, and a
+  read through a definition it governs indeterminate rather than neither
+  (all 143 pending LLVM `lib/Support` observers of WP-216 round 4 are
+  the latter), until Kiln keeps the predefine provenance of an identical
+  redefinition and carries it through definitions (WP-3852)
+  (`known_limit_wp216_r5_gnu_source_repeats_a_predefine`). A
   skipped inclusion Kiln could not place in a group makes the record
   incomplete (`owned/incomplete-inclusions`, above). Any other such
   group is **not refused**; the answer is wrong where the dependency's
@@ -645,7 +668,9 @@ is a **dependency entity** if
   **skipped** that depended on a `-D` macro (`#ifdef A` / `#define X 1`
   / `#endif` without `-DA`; `h04`, `g03n`, `g03a`), because Kiln records
   no macro directives in skipped groups (WP-3728 records only the
-  inclusion family), until a token-level content check of skipped groups;
+  inclusion family), until a token-level content check of skipped groups
+  (the same absence makes a group whose only other input is a predefine
+  count in `verify.ownership.predefine_skipped_includes`, above);
   (L2) a computed inclusion whose header name comes from a `-D` macro
   (`#include CFG`, and `#include_next`/`#import` alike; `g10`,
   `WA-g2`), because the stream records no reads for inclusion operands
@@ -3677,7 +3702,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
 | `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition, a `-U` undefine that ended a definition, or a macro derived under one, and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): each that holds a skipped inclusion directive (directly or in a nested group) also makes `<order>` indeterminate (`kiln/skipped-include-rows`, WP-216); otherwise informational; emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
-| `verify.ownership.predefine_skipped_includes` | read-only skipped conditional groups that hold a skipped inclusion directive (directly or in a nested group) and whose only configuration input is a compiler predefine (`DefSource::Predefined`, read directly or through an earlier branch; no command-line `-D`/`-U` or macro derived under one), not refused by rule (2) (§2.1 limit (iii), WP-216 round 4, operator option B): they do **not** make `<order>` indeterminate; a **lower bound** of the shape's effect (a predefine read through a definition made in a group it governs, and `__has_include`/`__has_feature` conditions, are not counted) pending Kiln WP-3865, which resolves the file a skipped inclusion would find (ledger row 86); emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
+| `verify.ownership.predefine_skipped_includes` | read-only skipped conditional groups that hold a skipped inclusion directive (directly or in a nested group) and whose only configuration input is a compiler predefine (`DefSource::Predefined`, read directly or through an earlier branch; no command-line `-D`/`-U` or macro derived under one), not refused by rule (2) (§2.1 limit (iii), WP-216 round 4, operator option B): they do **not** make `<order>` indeterminate; a **lower bound** of the shape's effect (a predefine read through a definition or `#undef` made in a group it governs, a name the observer's flags leave unbound, and `__has_include`/`__has_feature` conditions, are not counted) pending Kiln WP-3865, which resolves the file a skipped inclusion would find (ledger row 86). Predefines that flags bind are counted too (`-O`, `-fexceptions`, `-frtti`, `-fPIC`, `-pthread`, `-m*`), not only another standard's or compiler's. "No command-line macro" is what the record shows: a `-D` that reaches the group only through absence (L1, a skipped `#define` or `#undef`) is not seen, so such a group is counted here where it should be indeterminate; and a `-D` that only repeats a predefine (`-D_GNU_SOURCE` in C++ on Linux) is a command-line read, so its groups are indeterminate, not counted (§2.1 limit (iii)); emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
