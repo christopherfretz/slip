@@ -42,8 +42,11 @@ Everything Slip asks of Kiln when it thaws, in priority order, with the migratio
 | 21 | **Kiln WP-3824**, the list of shapes where Kiln and clang knowingly differ: accepted, in Kiln's queue. Slip reads it when it lands. | — | No | none |
 | 22 | [KR21](KR21-buffer-kind.md): the kind of a buffer (a file, the predefines buffer, `<stdin>`, the scratch space, a module's copy of a file), set when Kiln makes it. Low priority. | S | No | 41 |
 | 23 | **PR #61 fix round 3, two clang/Kiln differences** (low; Slip is conservative on both, no wrong equal). (a) **Range-for `!=`:** clang 19 selects `::operator!=` on both sides of the pair; Kiln's `by_stmt` follows the definition context, so Slip says `Changed`. (b) **`co_await` with a non-dependent promise** (shapes `ndp_await`, `glam_ndp`, `ndp_nondep_operand`): clang looks the operator up again in `getCurScope()` in its `TransformCoawaitExpr` (a clang FIXME); Kiln follows the definition context, and Slip refuses. **Question:** which does Kiln intend to match? | Question | No | none |
+| 24 | **G-1: `Ast::symbol_mentions(d) -> &[DeclId]`**, the class, enumeration and template entities that appear in `d`'s mangled name. Class: a moving unit named in the mangled name of a symbol defined outside the plan. S2's kind 2 never ties a moving unit to the symbols that mention it, inside `--from` and outside it. Slip also needs WP-3867's `Elsewhere` answer and `USED`, and a symbol key for entities outside `--from` (Kiln's mangled-name digest would do). Reproduction below. | S to M | Yes: fails open (a link error naming the symbol); about 0 on LLVM `lib/Support`, more on plans that leave out the libraries that define declared functions. | 44 |
+| 25 | [KM1](KM1-members-after-a-specialisation.md) (WP-221): after an explicit specialisation's definition completes a declaration made in an earlier opening, Kiln lists the specialisation and every later declaration of the opening in the earlier opening (`members`, `lexical_ctx`), and none in this one. The member-function trigger is the worst case, not the only one (WP-221 review, finding 4): in the control with no member function (`template <> struct C<char> { int x; };`), `C<char>`'s definition is still missing from `members(N2)`. The specialisation's definition reuses the `DeclId` whose lexical context is `N1`, whereas a plain class's redeclaration is listed in `N2`. Only `g` and the declarations after it are listed correctly there. | Defect | Yes on libc++ (every TU including `<string>` refuses); not on LLVM. | 46 |
+| 26 | **WP-221 review, finding 2: the file range a declaration's text occupies.** `editable_file_range` returns, for an end written by a macro, either the argument spelling or the whole invocation, and Slip cannot tell which. Wanted: the file range a declaration's text occupies, every macro invocation it touches included whole; or the current range plus a tag saying which kind it is. `#define PAIR(a, b) a b` then `PAIR(struct A { int v; };, struct B { int w; };)`: `A` and `B` get their argument spellings, so their union holds neither `PAIR(` nor `)`. | S | No (harmless while each argument expands once; test `render_wp221_argument_spelled_spans`) | none |
 
-### Reproductions for items 7, 15 and 16
+### Reproductions for items 7, 15, 16 and 24
 
 214 defect 1. clang 19 prints `P=1 Q=0`; Kiln's `S<T1>::S()` initializes `Q`:
 
@@ -81,6 +84,21 @@ O::S<char> inst;
 ```
 
 The one-requirement form with a non-dependent parameter (`requires(int i) { i; }`) fails the same way.
+
+G-1 (item 24; re-check d of WP-217-I). A library outside the plan, built against the old header and not rebuilt, defines `g`. clang++-19 with only `X` renamed to `acme`: the post-image object has `U legacy::g(acme::X)` and the link fails. Slip keeps `legacy::g` (it is declared only) and moves `legacy::X`:
+
+```cpp
+// h.h
+namespace legacy { struct X { int v; }; int g(X); }
+// u.cpp (the plan)
+#include "h.h"
+int main() { return legacy::g(legacy::X{1}); }
+// lib.cpp (outside the plan)
+#include "h.h"
+int legacy::g(X x) { return x.v - 1; }
+```
+
+Wanted: `symbol_mentions(g) == [legacy::X]`. Outside `--from` the same holds for `void g(legacy::X)` (`U g(acme::X)`), `struct O { static int take(const legacy::X &); }`, and the members of `extern template struct V<legacy::X>`. A non-template function's return type and an `extern "C"` function's signature are not mangled, so `legacy::X *mk();` mentions nothing.
 
 ## Withdrawn
 
