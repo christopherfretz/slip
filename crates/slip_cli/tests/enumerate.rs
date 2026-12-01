@@ -3957,6 +3957,7 @@ fn wp223_repro_and_negative_control_with_enumerate() {
 /// WP-223: `wb2-not-a-member-4` (empty owned pre-existing `namespace acme {}`),
 /// verified via `DECL` v6 `existing_openings`, plus negative control on moved `f()`.
 #[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end CLI parse/declare/verify + negative control")]
 fn wp223_wb2_not_a_member_4_empty_owned_dest() {
     let fx = Fixture::new("wp223-wb2");
     fx.write(
@@ -4129,6 +4130,7 @@ fn wp223_empty_nested_destination_acme_v2() {
 /// - `a.cpp` has empty `namespace acme {}` + `namespace legacy { inline int f() { return 1; } }`
 /// - `b.cpp` has populated `namespace acme { inline int d() { return 3; } }` + `namespace legacy { inline int g() { return 2; } }`
 /// - `c.cpp` has NO `acme` at all — only `namespace legacy { inline int h() { return 4; } }`
+///
 /// All three verify cleanly; `c.cpp` does NOT emit `added acme`.
 #[test]
 fn wp223_multi_observer_empty_populated_and_absent() {
@@ -4188,6 +4190,7 @@ fn wp223_multi_observer_empty_populated_and_absent() {
 /// 2. Cross-TU ODR collision: `a.cpp` has empty `namespace acme {}` and moves
 ///    `legacy::x()` onto `b.cpp`'s `acme::x()` -> `not_verified` (`mismatch` in `a.cpp`)!
 #[test]
+#[allow(clippy::too_many_lines, reason = "direct B1a + cross-TU ODR soundness guard")]
 fn wp223_b1a_guard_with_existing_openings_present() {
     // Part 1: direct B1a guard — `existing_openings` NEVER sets `listed`, so an
     // unlisted `acme::x()` in a file with `(acme, a.cpp)` in `existing_openings`
@@ -4329,6 +4332,7 @@ fn wp223_b1a_guard_with_existing_openings_present() {
 /// `existing_openings` lines (enumerate-only) and hand-written `existing acme`
 /// for a rule target; a `DECL` v5 file reads unchanged and verifies cleanly.
 #[test]
+#[allow(clippy::too_many_lines, reason = "hand-written rejection + DECL v5 roundtrip verify")]
 fn wp223_hand_written_openings_rejected_and_v5_verifies_unchanged() {
     let fx = Fixture::new("wp223-hand-v5");
     fx.write("pre/a.cpp", "namespace acme {}\nnamespace legacy { inline int f() { return 1; } }\n");
@@ -4575,7 +4579,7 @@ fn wp223_wd1_ok_declared_and_four_variants() {
                 ("pre/c.cpp", "clang++ -std=c++20 -Ipre -c pre/c.cpp"),
             ],
         );
-        let (ve, dbe, fe) = wp223_run(
+        let (ve, decl_e_bytes, fe) = wp223_run(
             &fx_e,
             "v1e",
             &db_e,
@@ -4587,7 +4591,7 @@ fn wp223_wd1_ok_declared_and_four_variants() {
         );
         assert_code(&ve, 0, "V1b empty dest in second owned header must verify");
         assert!(fe.is_empty(), "{fe:?}");
-        assert_eq!(&dbe[12..16], &6u32.to_le_bytes());
+        assert_eq!(&decl_e_bytes[12..16], &6u32.to_le_bytes());
     }
 
     // Variant 2: nested destinations (`legacy => acme::v2` where `acme` exists, and where `acme::v2` exists).
@@ -4731,7 +4735,7 @@ fn wp223_wd1_ok_declared_and_four_variants() {
         assert_clang19_valid(&pre_i, "a.cpp", &[]);
         assert_clang19_valid(&post_i, "a.cpp", &[]);
         let db_i = fx_i.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
-        let (vi, dbi, fi) = wp223_run(
+        let (vi, decl_i_bytes, fi) = wp223_run(
             &fx_i,
             "v3b",
             &db_i,
@@ -4743,7 +4747,7 @@ fn wp223_wd1_ok_declared_and_four_variants() {
         );
         assert_code(&vi, 0, "V3b empty inline namespace dest must verify");
         assert!(fi.is_empty(), "{fi:?}");
-        assert_eq!(&dbi[12..16], &6u32.to_le_bytes());
+        assert_eq!(&decl_i_bytes[12..16], &6u32.to_le_bytes());
 
         // V3c: soundness control — plain `legacy` renamed into `inline namespace acme`
         //      changes `legacy`'s inline bit (WP-140 single-digest rule -> mismatch!).
