@@ -1,0 +1,5 @@
+changed N::S
+changed N::I::operator+(N::X, N::X)
+changed N::operator+(N::X, N::X)
+added N::S::<friend N::operator+(N::X, N::X)>
+removed N::S::<friend N::I::operator+(N::X, N::X)>

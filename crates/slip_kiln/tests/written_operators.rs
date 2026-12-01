@@ -12,12 +12,10 @@ use slip_kiln::kiln::ast::names::OverloadedOperator as OO;
 use slip_kiln::kiln::ast::{DeclId, QualType};
 use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{
-    AssocSet, AssocSetResult, AssocUnknown, CAUSE_EXPLICIT_SPEC_NO_ROW, CAUSE_NO_KILN_ROW,
-    CAUSE_SYNTH_GUIDE_EXPLICIT, CAUSE_UNWALKED_MAIN_ROW, CAUSE_UNWALKED_SPEC_ROW, DetailedRef,
-    FoundScope, LocalScope, Lookup, OperatorCallee, OperatorExpr, OperatorKind, Role,
+    AssocSet, AssocSetResult, AssocUnknown, CAUSE_NO_KILN_ROW, CAUSE_UNWALKED_SPEC_ROW,
+    DetailedRef, FoundScope, LocalScope, Lookup, OperatorCallee, OperatorExpr, OperatorKind, Role,
     all_dependent_names, all_instances, all_written_refs, associated_set, associated_set_of_types,
-    dependent_explicit_specializations, k6_tu_refused, operator_exprs, synth_guide_explicit_sites,
-    written_refs,
+    operator_exprs, written_refs,
 };
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
@@ -398,6 +396,25 @@ fn sorted_assoc(s: &AssocSet) -> (Vec<DeclId>, Vec<DeclId>, Vec<DeclId>) {
     (ns, cls, en)
 }
 
+/// The exact set `{namespaces, classes}` (no enumerations) as [`sorted_assoc`] gives it, for an
+/// `assert_eq!` on an operator row's `Known` set: a containment check passes a set with an
+/// entity too many or too few (WP-218 re-check e MF-1).
+fn exact_assoc(
+    namespaces: &[DeclId],
+    classes: &[DeclId],
+) -> (Vec<DeclId>, Vec<DeclId>, Vec<DeclId>) {
+    sorted_assoc(&AssocSet {
+        namespaces: namespaces.to_vec(),
+        classes: classes.to_vec(),
+        enums: vec![],
+    })
+}
+
+/// The `Known` set of an operator row, as [`sorted_assoc`] gives it (panics on `Unknown`).
+fn known_assoc(op: &OperatorExpr) -> (Vec<DeclId>, Vec<DeclId>, Vec<DeclId>) {
+    sorted_assoc(op.assoc.as_known().unwrap_or_else(|| panic!("expected a Known set: {op:?}")))
+}
+
 // ===========================================================================
 // §18.13 forms (11 named tests)
 // ===========================================================================
@@ -447,10 +464,12 @@ int f(n::S a, n::S b) {
                 reversed: false,
             }
         );
-        // WP-191 fix round 2 MF-A: a member `operator+` row carries no ADL
-        // set (Kiln §18.13.7) although non-member ADL ran ([over.match.oper]
-        // /3.2), so the walk's set alone is not trusted.
-        assert_eq!(op.assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
+        // WP-191 fix round 2 MF-A: non-member ADL ran for a member
+        // `operator+` too ([over.match.oper]/3.2). Its row carried no ADL set
+        // until the pin `76435783a` (`Unknown(NoKilnSet)`, Kiln K3); Kiln
+        // WP-3791 records it, and the walk's set agrees (WP-218).
+        let s_rec = find_decl(u, DeclKind::CXXRecord, "S");
+        assert_eq!(known_assoc(op), exact_assoc(&[find_ns(u, "n")], &[s_rec]), "{op:?}");
         assert!(check_walk_agrees_with_kiln(u).is_empty());
     });
 }
@@ -521,6 +540,7 @@ int f(n::S s) {
 ";
     with_unit("op_unary", src, |u| {
         let ns_n = find_ns(u, "n");
+        let s_rec = find_decl(u, DeclKind::CXXRecord, "S");
         let neg = op_refs_with_text(u, src, "-");
         assert_eq!(neg.len(), 1);
         assert_eq!(neg[0].how, Lookup::Member);
@@ -539,14 +559,12 @@ int f(n::S s) {
         assert_eq!(walked.len(), 3);
         for op in &walked {
             assert_eq!(op.kind, OperatorKind::Unary);
-            // WP-191 fix round 2 MF-A: member rows (`-`, `++`) carry no ADL
-            // set; the non-member `~` has Kiln's.
-            match op.callee {
-                OperatorCallee::Function { how: Lookup::Member, .. } => {
-                    assert_eq!(op.assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
-                }
-                _ => assert!(op.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ns_n))),
-            }
+            // WP-191 fix round 2 MF-A: member rows (`-`, `++`) carried no
+            // ADL set until the pin `76435783a` (Kiln K3); from Kiln WP-3791
+            // they carry the non-member set, as the non-member `~` does
+            // (WP-218).
+            // Exactly `{n::S}` in `n` (the postfix `++`'s `int` adds nothing).
+            assert_eq!(known_assoc(op), exact_assoc(&[ns_n], &[s_rec]), "{op:?}");
         }
         assert!(check_walk_agrees_with_kiln(u).is_empty());
     });
@@ -866,14 +884,18 @@ cor::Task f(cor::Awaitable a, cor::Awaiter direct) {
             walked[0].callee,
             OperatorCallee::Function { decl, how: Lookup::Adl, .. } if decl == rows[0].referent
         ));
-        assert!(walked[0].assoc.as_known().is_some_and(|a| a.namespaces.contains(&ns_cor)));
+        let awaitable = find_decl(u, DeclKind::CXXRecord, "Awaitable");
+        assert_eq!(known_assoc(&walked[0]), exact_assoc(&[ns_cor], &[awaitable]));
 
         assert_eq!(walked[1].kind, OperatorKind::Coawait);
         assert_eq!(walked[1].callee, OperatorCallee::Builtin);
-        // WP-191 fix round 2 MF-A: Kiln records no entry for a `co_await`
-        // with no `operator co_await` (§18.13.6), although non-member lookup
-        // ran ADL on the awaitable: no Kiln set, so `Unknown(NoKilnSet)`.
-        assert_eq!(walked[1].assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
+        // WP-191 fix round 2 MF-A: non-member lookup ran ADL on the
+        // awaitable of a `co_await` with no `operator co_await`. Kiln
+        // recorded no entry for it until the pin `76435783a`
+        // (`Unknown(NoKilnSet)`, K2); Kiln WP-3790 records a `REF_BUILTIN`
+        // row with the set, and the walk agrees (WP-218).
+        let awaiter = find_decl(u, DeclKind::CXXRecord, "Awaiter");
+        assert_eq!(known_assoc(&walked[1]), exact_assoc(&[ns_cor], &[awaiter]));
 
         assert!(check_walk_agrees_with_kiln(u).is_empty());
     });
@@ -3094,11 +3116,14 @@ fn assert_rewritten_lt_gt(u: &Unit<'_>, src: &str, ord_ns: DeclId) {
     // 4. `<` and `>` rewritten via `<=>` returning `OrdRes` each produce 2 entries
     //    per expression (primary `<=>` + secondary `<`/`>` on `OrdRes` vs `0`).
     //    WP-191 fix round 2 MF-A: the primary is the MEMBER `Outer::operator<=>`
-    //    (Kiln's member rows carry no ADL set, §18.13.7, although non-member ADL
-    //    ran), so its set is `Unknown(NoKilnSet)` in both orders; the
-    //    non-reversed secondary is the member `OrdRes::operator<` (also
-    //    `Unknown(NoKilnSet)`), the reversed one `0 < r` the non-member
-    //    `ord_ns::operator<(int, OrdRes)`, `Known` with `ord_ns` from Kiln's row.
+    //    (non-member ADL ran), `Known` in both orders; the non-reversed
+    //    secondary is the member `OrdRes::operator<`, `Known` with `ord_ns`;
+    //    the reversed one `0 < r` the non-member `ord_ns::operator<(int,
+    //    OrdRes)`, `Known` with `ord_ns`. The member rows carried no ADL set
+    //    until the pin `76435783a` (§18.13.7, K3: `Unknown(NoKilnSet)`); Kiln
+    //    WP-3791 records the non-member set on them (WP-218). Each secondary's set is exactly
+    //    `{OrdRes}` in `ord_ns` (its other operand is `0`).
+    let ord_set = exact_assoc(&[ord_ns], &[find_decl(u, DeclKind::CXXRecord, "OrdRes")]);
     for tok in ["<", ">"] {
         let ops = walked_with_text(u, src, tok);
         assert_eq!(ops.len(), 4, "expected 2x2 entries (primary + secondary) for `{tok}`");
@@ -3111,7 +3136,7 @@ fn assert_rewritten_lt_gt(u: &Unit<'_>, src: &str, ord_ns: DeclId) {
                         o.callee,
                         OperatorCallee::Function { decl, rewritten: true, reversed, how: Lookup::Member, .. }
                             if reversed == want_rev && is_spaceship(decl)
-                    ) && o.assoc == AssocSetResult::Unknown(AssocUnknown::NoKilnSet)
+                    ) && o.assoc.as_known().is_some()
                 })
                 .count()
         };
@@ -3119,7 +3144,7 @@ fn assert_rewritten_lt_gt(u: &Unit<'_>, src: &str, ord_ns: DeclId) {
             .iter()
             .filter(|o| {
                 matches!(o.callee, OperatorCallee::Function { decl, how, .. } if how != Lookup::Member && !is_spaceship(decl))
-                    && o.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ord_ns))
+                    && o.assoc.as_known().is_some_and(|a| sorted_assoc(a) == ord_set)
             })
             .count();
         let secondary_member = ops
@@ -3128,7 +3153,7 @@ fn assert_rewritten_lt_gt(u: &Unit<'_>, src: &str, ord_ns: DeclId) {
                 matches!(
                     o.callee,
                     OperatorCallee::Function { decl, how: Lookup::Member, .. } if !is_spaceship(decl)
-                ) && o.assoc == AssocSetResult::Unknown(AssocUnknown::NoKilnSet)
+                ) && o.assoc.as_known().is_some_and(|a| sorted_assoc(a) == ord_set)
             })
             .count();
         assert_eq!(count_primary(false), 1, "expected 1 non-reversed primary `<=>` for `{tok}`");
@@ -3210,7 +3235,10 @@ fn assert_both_orders_results(u: &Unit<'_>, src: &str) {
     assert_rewritten_lt_gt(u, src, ord_ns);
 
     // 5. `o != 5` (non-reversed) vs `5 != o` (reversed): both select the member
-    //    `Outer::operator==` rewritten, so both sets are `Unknown(NoKilnSet)`.
+    //    `Outer::operator==` rewritten, so both sets were `Unknown(NoKilnSet)`
+    //    until the pin `76435783a` (K3); from Kiln WP-3791 both are `Known`
+    //    with `Outer`'s namespace (WP-218).
+    let ops_o = find_ns(u, "ops_o");
     let neqs = walked_with_text(u, src, "!=");
     assert_eq!(neqs.len(), 2);
     assert!(matches!(
@@ -3221,8 +3249,14 @@ fn assert_both_orders_results(u: &Unit<'_>, src: &str) {
         neqs[1].callee,
         OperatorCallee::Function { rewritten: true, reversed: true, .. }
     ));
+    // Exactly `{Outer, BaseA}` in `{ops_o, base_a}`: `Outer`'s base and its namespace are
+    // associated too ([basic.lookup.argdep]/3.2); `5` adds nothing.
+    let want = exact_assoc(
+        &[ops_o, find_ns(u, "base_a")],
+        &[find_decl(u, DeclKind::CXXRecord, "Outer"), find_decl(u, DeclKind::CXXRecord, "BaseA")],
+    );
     for n in &neqs {
-        assert_eq!(n.assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
+        assert_eq!(known_assoc(n), want, "{n:#?}");
     }
 }
 
@@ -4262,23 +4296,16 @@ static_assert(same<decltype(r1), bool> && same<decltype(r2), bool>);
                 p1.iter().filter(|o| matches!(o.callee, OperatorCallee::Function { .. })).collect();
             assert_eq!(p1.len(), 1, "V{v}: one resolved Phase 1 `==`: {p1:#?}");
             assert!(known_has(p1[0], n1, d1), "V{v} Phase 1: {:#?}", p1[0]);
-            // Phase 2 (`pe<n1::D1>`): Kiln K1 computes the SpecRef set on the
-            // converted (copied) operands for V1, V2 and V4 (`{::}`, `{B}`),
-            // which now disagrees with the walk: fail closed. V3 (`B&&`, no
-            // copy) agrees on the right set. When K1 is fixed, V1, V2 and V4
-            // become `Known` with `n1` and `D1`.
+            // Phase 2 (`pe<n1::D1>`): until the pin `76435783a` Kiln K1
+            // computed the SpecRef set on the converted (copied) operands for
+            // V1, V2 and V4 (`{::}`, `{B}`), which disagreed with the walk
+            // (`KilnWalkDisagreement`, fail closed); V3 (`B&&`, no copy)
+            // agreed. Kiln WP-3789 computes it on the unconverted operands,
+            // so every variant is `Known` with `n1` and `D1` (WP-218).
             let p2 = walked_phase(u, &src, "==", true);
             assert_eq!(p2.len(), 1, "V{v}: one Phase 2 `==`: {p2:#?}");
             assert!(matches!(p2[0].callee, OperatorCallee::Function { .. }));
-            if v == 3 {
-                assert!(known_has(&p2[0], n1, d1), "V3 Phase 2: {:#?}", p2[0]);
-            } else {
-                assert_eq!(
-                    p2[0].assoc,
-                    AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
-                    "V{v} Phase 2 must fail closed against Kiln K1"
-                );
-            }
+            assert!(known_has(&p2[0], n1, d1), "V{v} Phase 2: {:#?}", p2[0]);
         });
     }
 }
@@ -4286,8 +4313,10 @@ static_assert(same<decltype(r1), bool> && same<decltype(r2), bool>);
 /// W2 and its variants: member operators taking a base `B` by value, with
 /// `==`, `<`, `+`, `<=>` and a rewritten `>` through the member `<=>`. Clang:
 /// adding `n1::operator@(const B&, const n1::D1&)` changes every result type,
-/// so non-member ADL ran; Kiln's member rows carry no set (§18.13.7), so every
-/// member entry is `Unknown(NoKilnSet)` in both phases.
+/// so non-member ADL ran. Kiln's member rows carried no set until the pin
+/// `76435783a` (§18.13.7, K3), so every member entry was `Unknown(NoKilnSet)`
+/// in both phases; Kiln WP-3791 records the non-member set on them, and
+/// every member entry is `Known` with `n1` and `D1` (WP-218).
 #[test]
 fn wp191_fr2_mfa_member_operators_by_value_w2() {
     let src = format!(
@@ -4320,6 +4349,8 @@ static_assert(same<decltype(s1), o::Ord> && same<decltype(g2), bool>);
     );
     with_unit("wp191_fr2_mfa_member_operators_by_value_w2", &src, |u| {
         let o_ns = find_ns(u, "o");
+        let n1 = find_ns(u, "n1");
+        let d1 = find_decl(u, DeclKind::CXXRecord, "D1");
         for phase2 in [false, true] {
             // Fix round 3 SF-a: a member compound assignment is not
             // member-only (clang `q2_compound.cpp`: non-member ADL runs).
@@ -4331,9 +4362,8 @@ static_assert(same<decltype(s1), o::Ord> && same<decltype(g2), bool>);
                 assert!(!ops.is_empty(), "`{tok}` phase2={phase2}");
                 for op in &ops {
                     match op.callee {
-                        OperatorCallee::Function { how: Lookup::Member, .. } => assert_eq!(
-                            op.assoc,
-                            AssocSetResult::Unknown(AssocUnknown::NoKilnSet),
+                        OperatorCallee::Function { how: Lookup::Member, .. } => assert!(
+                            known_has(op, n1, d1),
                             "member `{tok}` phase2={phase2}: {op:#?}"
                         ),
                         // `b > d`'s secondary `o::operator>(Ord, int)`: Kiln's
@@ -4402,12 +4432,16 @@ task x2 = cot(d::Aw{});
                 assert_eq!(ops.len(), 1, "V{v} phase2={phase2}: {ops:#?}");
                 let op = &ops[0];
                 match v {
-                    // No `operator co_await`: Phase 1 has no Kiln entry
-                    // (§18.13.6), Phase 2 a `SPEC_BUILTIN` row with no set
-                    // (Kiln K2); non-member lookup ran ADL, so no set.
+                    // No `operator co_await`: until the pin `76435783a` Phase 1
+                    // had no Kiln entry (§18.13.6) and Phase 2 a `SPEC_BUILTIN`
+                    // row with no set (Kiln K2), so no set. Kiln WP-3790
+                    // records the set of the `await_transform` result on both
+                    // (WP-218): `{x}`, `{X}`, not `d`.
                     1 => {
                         assert_eq!(op.callee, OperatorCallee::Builtin, "V1 phase2={phase2}");
-                        assert_eq!(op.assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
+                        assert!(known_has(op, x_ns, x_rec), "V1 phase2={phase2}: {op:#?}");
+                        let d_ns = find_ns(u, "d");
+                        assert!(!op.assoc.as_known().unwrap().namespaces.contains(&d_ns));
                     }
                     // Non-member `x::operator co_await`: Kiln's row holds the
                     // set of the `await_transform` result, and the walk (MF-B)
@@ -4421,13 +4455,15 @@ task x2 = cot(d::Aw{});
                         let d_ns = find_ns(u, "d");
                         assert!(!op.assoc.as_known().unwrap().namespaces.contains(&d_ns));
                     }
-                    // Member `X::operator co_await`: no Kiln set, ADL ran.
+                    // Member `X::operator co_await`: ADL ran; no Kiln set until
+                    // the pin `76435783a` (K3), the non-member set from Kiln
+                    // WP-3791 (WP-218).
                     _ => {
                         assert!(matches!(
                             op.callee,
                             OperatorCallee::Function { how: Lookup::Member, .. }
                         ));
-                        assert_eq!(op.assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
+                        assert!(known_has(op, x_ns, x_rec), "V3 phase2={phase2}: {op:#?}");
                     }
                 }
             }
@@ -4763,8 +4799,10 @@ fn sf5_check(src: &str, mac: bool) {
 /// and `gm += 1` is walked and answered `Known` with clang's callee.
 /// Clang (`-DADD`): without ADD the global template is chosen, with ADD the
 /// `lib` overload found only by ADL wins, in every position. A `_BitInt`
-/// width, which no AST node keeps, is reported as
-/// `Unknown(operator/unwalked-main-row)`; the unresolved `->` of Error.h's
+/// width, which no AST node kept until the pin `76435783a` (reported as
+/// `Unknown(operator/unwalked-main-row)`), is kept as written from Kiln
+/// WP-3784 (`BitInt.width_expr`), so its call operator is walked and
+/// matched to Kiln's member row (WP-218); the unresolved `->` of Error.h's
 /// `(*getErrorStorage())->template isA<ErrT>()` gets its own token.
 #[test]
 fn wp191_fr3_mf1_positions_walked_or_reported() {
@@ -4810,11 +4848,14 @@ fn wp191_fr3_mf1_positions_walked_or_reported() {
             for &o in &bw {
                 let es = at(o);
                 assert_eq!(es.len(), 1, "add={add} _BitInt `(`@{o}: {main:#?}");
-                assert_eq!(es[0].callee, OperatorCallee::Unknown(CAUSE_UNWALKED_MAIN_ROW));
+                assert!(
+                    matches!(es[0].callee, OperatorCallee::Function { how: Lookup::Member, .. }),
+                    "add={add} _BitInt `(`@{o}: {es:#?}"
+                );
             }
             let unknown: Vec<_> =
                 main.iter().filter(|e| matches!(e.callee, OperatorCallee::Unknown(_))).collect();
-            assert_eq!(unknown.len(), 4, "add={add}: only the _BitInt widths: {unknown:#?}");
+            assert!(unknown.is_empty(), "add={add}: the _BitInt widths are walked: {unknown:#?}");
             let arrow = at(src.find(")->template isA").unwrap() + 1);
             assert_eq!(arrow.len(), 1, "add={add}: {main:#?}");
             assert_eq!(arrow[0].callee, OperatorCallee::Dependent);
@@ -4923,8 +4964,8 @@ lib::A gm;
 static_assert(same<decltype(gm += 1), WP>);
 bool bpe = same<decltype(gm += 1), WP>;
 void fpe() { static_assert(same<decltype(gm += 1), WP>); }
-// a _BitInt width (no AST node keeps it: reported), namespace scope and in
-// a function
+// a _BitInt width (walked since Kiln WP-3784 keeps it; reported before),
+// namespace scope and in a function
 struct L { constexpr int operator()() const { return 8; } };
 unsigned _BitInt(L{}()) bw1 = 0;
 _BitInt([] { return 8; }()) bw2 = 0;
@@ -4954,13 +4995,15 @@ void udg() { dg(lib::A{}); }
 "#;
 
 /// WP-191 fix round 3 MF-2 (Kiln K5): an `explicit(bool)` whose operator
-/// depends on the function template's own parameters has no Kiln `SpecRef`
-/// row, so each specialization of a constructor template, a deduction
-/// guide or a conversion function template whose pattern's `explicit`
-/// holds a Phase 1 `Dependent` entry fails closed with
-/// `Unknown(operator/explicit-spec-no-row)`; one depending only on the
-/// class's `T` is reported keyed on the class
-/// (`Unknown(operator/unwalked-spec-row)`). Clang (`-DADD`): the operator,
+/// depended on the function template's own parameters had no Kiln
+/// `SpecRef` row until the pin `76435783a`, so each specialization of a
+/// constructor template, a deduction guide or a conversion function
+/// template whose pattern's `explicit` held a Phase 1 `Dependent` entry
+/// failed closed with `Unknown(operator/explicit-spec-no-row)`; one
+/// depending only on the class's `T` is reported keyed on the class
+/// (`Unknown(operator/unwalked-spec-row)`). From Kiln WP-3794 every shape
+/// here has its row, and every entry is `unwalked-spec-row`: the walk has
+/// no instantiated explicit-specifier to check the row against (WP-218). Clang (`-DADD`): the operator,
 /// found by ADL, flips `__is_convertible` and copy-init CTAD. Covers the
 /// template's own parameters, the class's `T`, both, a macro, a nested
 /// class template, and the re-check's shapes.
@@ -4971,21 +5014,20 @@ fn wp191_fr3_mf2_explicit_specs_fail_closed() {
         let name = if add { "wp191_fr3_mf2_add" } else { "wp191_fr3_mf2" };
         with_unit(name, &src, |u| {
             let all = operator_exprs(u);
-            let ex = OperatorCallee::Unknown(CAUSE_EXPLICIT_SPEC_NO_ROW);
             let un = OperatorCallee::Unknown(CAUSE_UNWALKED_SPEC_ROW);
             for (needle, tok, want) in [
-                ("U{} == U{}) E(", "==", &ex),
+                ("U{} == U{}) E(", "==", &un),
                 ("T{} == T{}) KT(", "==", &un),
                 ("T{} == T{}) KTU(", "==", &un),
-                ("T{} == U{}) KB(", "==", &ex),
-                ("EXPL(U{} == U{})", "==", &ex),
-                ("U{} == U{}) N(", "==", &ex),
-                ("U{} == U{}) G(U)", "==", &ex),
-                ("U{} == U{}) operator U", "==", &ex),
-                ("U{}[0]) == 4) P(", "[", &ex),
-                ("U{}[0]) == 4) K2(", "[", &ex),
-                ("T{}[0]) == 4) G2(", "[", &ex),
-                ("U{} + U{}", "+", &ex),
+                ("T{} == U{}) KB(", "==", &un),
+                ("EXPL(U{} == U{})", "==", &un),
+                ("U{} == U{}) N(", "==", &un),
+                ("U{} == U{}) G(U)", "==", &un),
+                ("U{} == U{}) operator U", "==", &un),
+                ("U{}[0]) == 4) P(", "[", &un),
+                ("U{}[0]) == 4) K2(", "[", &un),
+                ("T{}[0]) == 4) G2(", "[", &un),
+                ("U{} + U{}", "+", &un),
             ] {
                 let o = src.find(needle).expect(needle) + needle.find(tok).unwrap();
                 let p1: Vec<_> =
@@ -4998,8 +5040,11 @@ fn wp191_fr3_mf2_explicit_specs_fail_closed() {
                     p2.iter().any(|e| &e.callee == want),
                     "add={add} {needle}: fails closed with {want:?}: {p2:#?}"
                 );
+                if &un == want {
+                    assert!(p2.iter().all(|e| e.callee == un), "add={add} {needle}: {p2:#?}");
+                }
                 for e in &p2 {
-                    assert!(e.callee == ex || e.callee == un, "add={add} {needle}: {e:#?}");
+                    assert!(e.callee == un, "add={add} {needle}: {e:#?}");
                     assert!(e.assoc.as_known().is_none(), "add={add} {needle}: {e:#?}");
                 }
             }
@@ -5060,66 +5105,72 @@ KR<lib::A> kr1{1};
 KR<int> kr2{lib::A{}, lib::A{}};
 ";
 
-/// The prelude of the fix round 4 sources: the operator in each
-/// `explicit(expr)` is found by ADL, and `ADD` adds a better match in `a`
-/// (false) for the global template (true).
-const SLD1_PRE: &str = r"namespace a { struct X {}; }
-template <class T> constexpr bool operator==(const T&, const T&) { return true; }
-#ifdef ADD
-namespace a { constexpr bool operator==(X, X) { return false; } }
-#endif
-template <class A, class B> struct Pr { A a; B b; };
-template <class T> struct W { T t; };
-";
+/// Whether an `Unknown` cause is the fail-closed entry of an operator in an
+/// `explicit(expr)` of a function template specialization: Kiln's `SpecRef`
+/// row there, which the walk has no instantiated explicit-specifier to check
+/// against (`unwalked-spec-row`; Kiln WP-3794 records it from the pin
+/// `76435783a`, WP-218). Before that pin Kiln K5 gave no row at all and the
+/// walk reported `operator/explicit-spec-no-row`, whose emitter WP-218 fix
+/// round 1 deleted (SF-3: it fired for no shape).
+fn k5_entry(c: &str) -> bool {
+    c == CAUSE_UNWALKED_SPEC_ROW
+}
 
-/// The `CAUSE_SYNTH_GUIDE_EXPLICIT` entries of `u`, by the offset of
-/// their token in `src`, with their `spec`.
-fn sld1_entries(u: &Unit<'_>, src: &str) -> Vec<(String, Option<DeclId>)> {
+/// The `Unknown` operator entries of `u`, as (cause, token text).
+fn unknown_entries(u: &Unit<'_>) -> Vec<(&'static str, String)> {
     operator_exprs(u)
         .into_iter()
-        .filter(|e| e.callee == OperatorCallee::Unknown(CAUSE_SYNTH_GUIDE_EXPLICIT))
-        .map(|e| {
-            assert_eq!(e.kind, OperatorKind::Unknown, "{e:#?}");
-            assert_eq!(e.assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet), "{e:#?}");
-            (span_text(u, src, e.op_range).to_owned(), e.spec)
+        .filter_map(|e| match e.callee {
+            OperatorCallee::Unknown(c) => Some((c, any_span_text(u, e.op_range))),
+            _ => None,
         })
         .collect()
 }
 
-/// WP-191 fix round 4 SL-d1 (Kiln K6): Kiln's synthesized deduction
-/// guides (an alias template's, the implicit guides of constructors, an
-/// inherited constructor's) carry no explicit-specifier expression and no
-/// link to their source, so with a value-dependent `explicit(expr)` on a
-/// constructor or guide in the unit, every copy-initialization with class
-/// template argument deduction fails closed with
-/// `Unknown(operator/synth-guide-explicit.k6)` at the declared name, keyed
-/// on the specialization it is walked under. Direct-initialization, where
-/// a guide's explicit does not matter, is not refused. Clang 19
-/// (`.build/impl-191-fr4/clang/v1`-`v10`): without `ADD` the source guide
-/// is not explicit and `v1`, `v2`, `v3`, `v4` deduce `G<long>`,
-/// `G<long>`, `C<int>`, `H<a::X>`; with `ADD` it is explicit and they
-/// deduce `G<a::X>`, `G<a::X>`, ill-formed, `H<W<a::X>>`. Kiln deduces the
-/// `ADD` answers in both (K6). Clang 19 has no P2582 and rejects `v5` and
-/// `g3`; Kiln deduces them (as later clangs do).
+/// WP-218 (Kiln WP-3794, K6 fixed): Kiln's synthesized deduction guides
+/// (an alias template's, the implicit guides of constructors and
+/// constructor templates) keep the value-dependent `explicit(expr)` of
+/// their source and evaluate it per specialization, so copy-initialization
+/// with class template argument deduction deduces clang's type. Until the
+/// pin `76435783a` Kiln read each as `explicit(true)` (the `ADD` answer
+/// in both runs) and Slip refused the unit (`synth-guide-explicit.k6`,
+/// removed). The source's `static_assert`s are clang 19's answers
+/// (compiled and run, `.build/impl-pin140/clang/sld/t.cpp`, with and
+/// without `-DADD`): without `ADD` `v1`, `v2`, `v3`, `v4` deduce
+/// `G<long>`, `G<long>`, `C<int>`, `H<a::X>`; with it `G<a::X>`,
+/// `G<a::X>`, ill-formed, `H<W<a::X>>`. Kiln parses the unit cleanly, so
+/// it deduces the same, and no operator entry is `Unknown` but the user
+/// guide's specialization's K5 entries (fail-closed; `unwalked-spec-row`
+/// since WP-218).
+/// The inherited-constructor shapes (P2582) are left out: clang 19 has no
+/// P2582.
 #[test]
-fn wp191_fr4_sld1_synthesized_guides_fail_closed() {
+fn wp218_k6_synthesized_guides_deduce_as_clang() {
     for add in [false, true] {
         let src = format!("{}{SLD1_PRE}{SLD1_SRC}", if add { "#define ADD\n" } else { "" });
-        let name = if add { "wp191_fr4_sld1_add" } else { "wp191_fr4_sld1" };
+        let name = if add { "wp218_k6_add" } else { "wp218_k6" };
         with_unit(name, &src, |u| {
-            let got = sld1_entries(u, &src);
-            let mut want: Vec<&str> =
-                vec!["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "vf", "vr", "vi", "vs", "P"];
-            for (tok, spec) in &got {
-                assert_eq!(spec.is_some(), tok == "vf", "add={add} {tok}: {got:?}");
-            }
-            let mut toks: Vec<&str> = got.iter().map(|(t, _)| t.as_str()).collect();
-            toks.sort_unstable();
-            want.sort_unstable();
-            assert_eq!(toks, want, "add={add}");
+            let got = unknown_entries(u);
+            assert!(got.iter().all(|(c, _)| k5_entry(c)), "add={add}: {got:?}");
         });
     }
 }
+
+/// The prelude of the SL-d1 and SL-e1 sources: the operator in each
+/// `explicit(expr)` is found by ADL, and `ADD` adds a better match in `a`
+/// (false) for the global template (true). `WANT` is the answer without
+/// `ADD`.
+const SLD1_PRE: &str = r"namespace a { struct X {}; }
+template <class T> constexpr bool operator==(const T&, const T&) { return true; }
+#ifdef ADD
+namespace a { constexpr bool operator==(X, X) { return false; } }
+#define WANT false
+#else
+#define WANT true
+#endif
+template <class A, class B> struct Pr { A a; B b; };
+template <class T> struct W { T t; };
+";
 
 const SLD1_SRC: &str = r"// through an alias template and an alias of an alias (the user guide's
 // explicit decides)
@@ -5128,78 +5179,98 @@ template <class U> explicit(!(U{} == U{})) G(U) -> G<long>;
 template <class T> using GA = G<T>;
 template <class T> using GAA = GA<T>;
 GA v1 = a::X{};
+static_assert(__is_same(decltype(v1), G<long>) == WANT);
+static_assert(__is_same(decltype(v1), G<a::X>) == !WANT);
 GAA v2 = a::X{};
-// the implicit guide of a constructor template, of a non-template
-// constructor of a class template
+static_assert(__is_same(decltype(v2), decltype(v1)));
+// the implicit guide of a constructor template (ill-formed with ADD), of a
+// non-template constructor of a class template
 template <class T> struct C { constexpr C(T) {} template <class U> constexpr explicit(!(U{} == U{})) C(Pr<T, U>) {} };
+#ifndef ADD
 C v3 = Pr<int, a::X>{};
+static_assert(__is_same(decltype(v3), C<int>));
+#endif
 template <class T> struct H { constexpr H(T) {} constexpr explicit(!(T{} == T{})) H(W<T>) {} };
 H v4 = W<a::X>{};
-// an inherited constructor (P2582)
-template <class T> struct D : H<T> { using H<T>::H; };
-D v5 = W<a::X>{};
+static_assert(__is_same(decltype(v4), H<a::X>) == WANT);
+static_assert(__is_same(decltype(v4), H<W<a::X>>) == !WANT);
 // the copy deduction candidate, aggregate deduction
 constexpr H<a::X> h0{a::X{}};
 H v6 = h0;
+static_assert(__is_same(decltype(v6), H<a::X>));
 template <class T> struct Ag { T t; };
 Ag v7 = {a::X{}};
+static_assert(__is_same(decltype(v7), Ag<a::X>));
 // an alias in another namespace
 namespace n { template <class T> using GN = ::G<T>; }
 n::GN v8 = a::X{};
+static_assert(__is_same(decltype(v8), decltype(v1)));
 // the sites: a function template's (deduced in its specialization), a
 // range-for variable, an if init-statement, a static data member, a
 // template parameter of deduced class type
-template <class T> constexpr int f(T t) { GA vf = t; (void)vf; return 1; }
+template <class T> constexpr int f(T t) {
+  GA vf = t;
+  static_assert(__is_same(decltype(vf), decltype(v1)));
+  return 1;
+}
 constexpr int use = f(a::X{});
-inline void loops() { a::X arr[1] = {}; for (GA vr : arr) (void)vr; if (GA vi = a::X{}; true) {} }
+inline void loops() {
+  a::X arr[1] = {};
+  for (GA vr : arr) static_assert(__is_same(decltype(vr), decltype(v1)));
+  if (GA vi = a::X{}; true) static_assert(__is_same(decltype(vi), decltype(v1)));
+}
 struct S { static inline GA vs = a::X{}; };
-template <GA P> struct NTA {};
+static_assert(__is_same(decltype(S::vs), decltype(v1)));
+template <GA P> struct NTA { static constexpr auto p = P; };
 NTA<1L> nta;
+static_assert(__is_same(decltype(NTA<1L>::p), const G<long>));
 // direct-initialization, where a guide's explicit does not matter
 GA d1(a::X{});
+static_assert(__is_same(decltype(d1), G<long>));
 GA d2{a::X{}};
+static_assert(__is_same(decltype(d2), G<long>));
 inline auto d3 = GA(a::X{});
+static_assert(__is_same(decltype(d3), G<long>));
 ";
 
-/// WP-191 fix round 4 SL-d1: what is not refused. With only literal
-/// `explicit(true)`/`explicit(false)` guides nothing is. With only a
-/// user-written guide's value-dependent explicit, a class template's own
-/// deduction is not refused (its guide's specialization fails closed,
-/// round 3's `explicit-spec-no-row`), but an alias template's is, and so
-/// is a class template's that inherits constructors.
+/// WP-218 (Kiln WP-3794, K6 fixed): the shapes WP-191 fix round 4 refused
+/// or let through. Literal `explicit(true)`/`explicit(false)` guides; a
+/// class template's own user guide with a value-dependent explicit and
+/// its alias template's deduction; a value-dependent explicit that is not
+/// type-dependent (`sizeof` is a `size_t` whatever `T` is). Each source's
+/// `static_assert`s are clang 19's answers (compiled and run,
+/// `.build/impl-pin140/clang/sld/t_{literal,guide,vdep}.cpp`, with and
+/// without `-DADD`); Kiln parses each cleanly. The user guide's
+/// specialization still fails closed with its K5 entry at its `==`
+/// (`unwalked-spec-row` since WP-218).
 #[test]
-fn wp191_fr4_sld1_what_is_refused() {
-    let literal = format!("{SLD1_PRE}{SLD1_LITERAL_SRC}");
-    with_unit("wp191_fr4_sld1_literal", &literal, |u| {
-        assert_eq!(sld1_entries(u, &literal), [], "literal explicit-specifiers");
-    });
+fn wp218_k6_guide_shapes_deduce_as_clang() {
     for add in [false, true] {
-        let src = format!("{}{SLD1_PRE}{SLD1_GUIDE_SRC}", if add { "#define ADD\n" } else { "" });
-        let name = if add { "wp191_fr4_sld1_guide_add" } else { "wp191_fr4_sld1_guide" };
+        let def = if add { "#define ADD\n" } else { "" };
+        let literal = format!("{def}{SLD1_PRE}{SLD1_LITERAL_SRC}");
+        with_unit("wp218_k6_literal", &literal, |u| {
+            assert_eq!(unknown_entries(u), [], "add={add}: literal explicit-specifiers");
+        });
+        let src = format!("{def}{SLD1_PRE}{SLD1_GUIDE_SRC}");
+        let name = if add { "wp218_k6_guide_add" } else { "wp218_k6_guide" };
         with_unit(name, &src, |u| {
-            let mut toks: Vec<String> = sld1_entries(u, &src).into_iter().map(|t| t.0).collect();
-            toks.sort_unstable();
-            assert_eq!(toks, ["g2", "g3"], "add={add}");
+            let got = unknown_entries(u);
+            assert!(got.iter().all(|(c, _)| k5_entry(c)), "add={add}: {got:?}");
             let o = src.find("U{} == U{})) G(U)").unwrap() + "U{} ".len();
             let k5: Vec<_> = operator_exprs(u)
                 .into_iter()
                 .filter(|e| e.spec.is_some() && off(u, e.op_range.lo) == o)
                 .collect();
             assert!(
-                k5.iter().any(|e| e.callee == OperatorCallee::Unknown(CAUSE_EXPLICIT_SPEC_NO_ROW)),
+                k5.iter().any(|e| matches!(e.callee, OperatorCallee::Unknown(c) if k5_entry(c))),
                 "add={add}: the user guide's specialization: {k5:#?}"
             );
         });
-        // A value-dependent explicit-specifier that is not type-dependent
-        // is a source too (`sizeof` is a `size_t` whatever `T` is). Clang
-        // 19 (`.build/impl-191-fr4/clang/t_sld1_vdep*.cpp`): `z1` is
-        // `Z<W<a::X>>` without `ADD` and `Z<a::X>` with it; `z2` likewise.
-        let src = format!("{}{SLD1_PRE}{SLD1_VDEP_SRC}", if add { "#define ADD\n" } else { "" });
-        let name = if add { "wp191_fr4_sld1_vdep_add" } else { "wp191_fr4_sld1_vdep" };
+        let src = format!("{def}{SLD1_PRE}{SLD1_VDEP_SRC}");
+        let name = if add { "wp218_k6_vdep_add" } else { "wp218_k6_vdep" };
         with_unit(name, &src, |u| {
-            let mut toks: Vec<String> = sld1_entries(u, &src).into_iter().map(|t| t.0).collect();
-            toks.sort_unstable();
-            assert_eq!(toks, ["z1", "z2"], "add={add}");
+            let got = unknown_entries(u);
+            assert!(got.iter().all(|(c, _)| k5_entry(c)), "add={add}: {got:?}");
         });
     }
 }
@@ -5209,8 +5280,11 @@ const SLD1_VDEP_SRC: &str = r"template <class T> struct Z {
   constexpr explicit(sizeof(char[(T{} == T{}) ? 1 : 2]) == 1) Z(W<T>) {}
 };
 Z z1 = W<a::X>{};
+static_assert(__is_same(decltype(z1), Z<W<a::X>>) == WANT);
+static_assert(__is_same(decltype(z1), Z<a::X>) == !WANT);
 template <class T> using ZA = Z<T>;
 ZA z2 = W<a::X>{};
+static_assert(__is_same(decltype(z2), decltype(z1)));
 ";
 
 const SLD1_LITERAL_SRC: &str = r"template <class T> struct G { constexpr G(T) {} template <class U> constexpr G(U) {} };
@@ -5218,38 +5292,47 @@ template <class U> explicit(false) G(U*) -> G<long>;
 template <class U> explicit(true) G(W<U>) -> G<int>;
 template <class T> using GA = G<T>;
 GA v9 = (a::X*)nullptr;
+static_assert(__is_same(decltype(v9), G<long>));
 GA v9b = W<a::X>{};
+static_assert(__is_same(decltype(v9b), G<W<a::X>>));
 template <class T> struct H { constexpr H(T) {} explicit(true) H(W<T>) {} };
 H v9c = W<a::X>{};
+static_assert(__is_same(decltype(v9c), H<W<a::X>>));
 ";
 
 const SLD1_GUIDE_SRC: &str = r"template <class T> struct G { constexpr G(T) {} template <class U> constexpr G(U) {} };
 template <class U> explicit(!(U{} == U{})) G(U) -> G<long>;
 G g1 = a::X{};
+static_assert(__is_same(decltype(g1), G<long>) == WANT);
+static_assert(__is_same(decltype(g1), G<a::X>) == !WANT);
 template <class T> using GA = G<T>;
 GA g2 = a::X{};
-template <class T> struct D : G<T> { using G<T>::G; };
-D g3 = a::X{};
+static_assert(__is_same(decltype(g2), decltype(g1)));
 template <class T> struct K { constexpr K(T) {} };
 K g4 = a::X{};
+static_assert(__is_same(decltype(g4), K<a::X>));
 ";
 
-/// WP-191 fix round 4 SL-d1: re-check d's shapes, verbatim
+/// WP-218 (Kiln WP-3794, K6 fixed): re-check d's shapes, verbatim
 /// (`.build/review-191/d/clang/q2_alias.cpp`, `q2_implicit_guide.cpp`, and
-/// `q2_spec_exprs.cpp` lines 31-36). Each is refused: where Kiln's
-/// deduction (K6) fails the unit's own `static_assert` or finds no viable
-/// guide, by the diagnosis; otherwise by the entry at the site.
+/// `q2_spec_exprs.cpp` lines 31-36). Clang 19 accepts each with and
+/// without `ADD` but `q2_implicit_guide` with `ADD`, where no guide is
+/// viable for copy-initialization
+/// (`.build/impl-pin140/clang/sld/SLD1_Q2_*.cpp`). Kiln agrees on all
+/// six: the five clang accepts parse cleanly (their `static_assert`s
+/// hold), and the sixth is diagnosed. Until the pin `76435783a` Kiln
+/// diagnosed the three without `ADD` (K6).
 #[test]
-fn wp191_fr4_sld1_recheck_shapes() {
+fn wp218_k6_recheck_shapes() {
     let mut parsed = Vec::new();
-    for (file, src, site) in [
-        ("q2_alias", SLD1_Q2_ALIAS, "gal"),
-        ("q2_implicit_guide", SLD1_Q2_IMPLICIT, "h"),
-        ("q2_spec_exprs_34", SLD1_Q2_LINE34, "gal"),
+    for (file, src) in [
+        ("q2_alias", SLD1_Q2_ALIAS),
+        ("q2_implicit_guide", SLD1_Q2_IMPLICIT),
+        ("q2_spec_exprs_34", SLD1_Q2_LINE34),
     ] {
         for add in [false, true] {
             let src = format!("{}{src}", if add { "#define ADD\n" } else { "" });
-            let dir = tree(&format!("wp191_fr4_{file}_{add}"));
+            let dir = tree(&format!("wp218_k6_{file}_{add}"));
             std::fs::write(dir.join("main.cpp"), &src).unwrap();
             let argv: Vec<String> = ["clang++", "-std=c++20", "-I.", "main.cpp"]
                 .iter()
@@ -5257,22 +5340,29 @@ fn wp191_fr4_sld1_recheck_shapes() {
                 .collect();
             let (shard, r) =
                 parse_observer_with(&observer(&dir, &argv), Phase::Map, 1, options(), |u| {
-                    sld1_entries(u, &src)
+                    unknown_entries(u)
                 })
                 .unwrap();
             let _ = std::fs::remove_dir_all(&dir);
             if shard.outcome.status == Status::Ok {
                 let got = r.expect("a parse happened");
-                assert_eq!(got, [(site.to_owned(), None)], "{file} add={add}");
+                assert!(got.iter().all(|(c, _)| k5_entry(c)), "{file} add={add}: {got:?}");
                 parsed.push((file, add));
             } else {
                 assert_eq!(shard.outcome.status, Status::Diagnosed, "{file} add={add}");
             }
         }
     }
-    // Kiln's K6 answer is clang's with `ADD` (the guide explicit): those
-    // parse, and the entry refuses them.
-    assert_eq!(parsed, [("q2_alias", true), ("q2_spec_exprs_34", true)]);
+    assert_eq!(
+        parsed,
+        [
+            ("q2_alias", false),
+            ("q2_alias", true),
+            ("q2_implicit_guide", false),
+            ("q2_spec_exprs_34", false),
+            ("q2_spec_exprs_34", true),
+        ]
+    );
 }
 
 const SLD1_Q2_ALIAS: &str = r"// Re-check d, Q2: CTAD through an alias template only. The guide's
@@ -5332,8 +5422,8 @@ GA gal = a::X{};
 static_assert(same<decltype(gal), G<long>> == WANT);
 ";
 
-/// WP-191 fix round 4 SF-d2: `emit_explicit_spec_no_row` finds a
-/// specialization's pattern through `instantiated_from` alone. Kiln sets
+/// WP-191 fix round 4 SF-d2: the K5 entry (then `emit_explicit_spec_no_row`,
+/// deleted by WP-218 fix round 1) finds a specialization's pattern through `instantiated_from` alone. Kiln sets
 /// an implicit function specialization's `SpecInfo::from` to the pattern
 /// as it creates it, whether or not its definition is instantiated, so for
 /// every shape here (a constructor template declared only, defined, used;
@@ -5343,7 +5433,10 @@ static_assert(same<decltype(gal), G<long>> == WANT);
 /// explicit instantiation definitions and declarations) the pattern
 /// holding the `explicit(expr)` is one `instantiated_from` step away, and
 /// each specialization fails closed. The `spec_info` fallback to the
-/// template's pattern reached none of them and is gone.
+/// template's pattern reached none of them and is gone. From the pin
+/// `76435783a` (Kiln WP-3794) Kiln records the specialization's rows, and
+/// the entries are `unwalked-spec-row` keyed on the same specialization
+/// (WP-218); the pattern is still one `instantiated_from` step away.
 #[test]
 fn wp191_fr4_sfd2_explicit_pattern_by_instantiated_from() {
     for add in [false, true] {
@@ -5352,7 +5445,6 @@ fn wp191_fr4_sfd2_explicit_pattern_by_instantiated_from() {
         with_unit(name, &src, |u| {
             let ast = u.ast();
             let all = operator_exprs(u);
-            let ex = OperatorCallee::Unknown(CAUSE_EXPLICIT_SPEC_NO_ROW);
             let mut shapes = 0;
             for (i, line) in src.lines().enumerate() {
                 let Some(at) = line.find("U{} == U{}") else { continue };
@@ -5360,7 +5452,11 @@ fn wp191_fr4_sfd2_explicit_pattern_by_instantiated_from() {
                 let o = src.lines().take(i).map(|l| l.len() + 1).sum::<usize>() + at + 4;
                 let p2: Vec<_> = all
                     .iter()
-                    .filter(|e| e.spec.is_some() && off(u, e.op_range.lo) == o && e.callee == ex)
+                    .filter(|e| {
+                        e.spec.is_some()
+                            && off(u, e.op_range.lo) == o
+                            && matches!(e.callee, OperatorCallee::Unknown(c) if k5_entry(c))
+                    })
                     .collect();
                 assert!(!p2.is_empty(), "add={add} {line}: {all:#?}");
                 for e in p2 {
@@ -5403,98 +5499,52 @@ template struct E12<a::X>;
 template E12<a::X>::E12(a::X);
 ";
 
-/// WP-191 fix round 5 SL-e1 (Kiln K-e1): Kiln reads an explicit
-/// specialization of a constructor or conversion function template whose
-/// template has a value- or type-dependent explicit-specifier as not
-/// explicit, where clang instantiates the specifier with the
-/// specialization's arguments. `dependent_explicit_specializations` names
-/// every such specialization (a line marked `// K-e1` and the token it is
-/// reported at), and nothing else:
-/// not a literal or non-dependent specifier, not an implicit
-/// instantiation. Each operator token of the specifier is
-/// `Unknown(operator/explicit-spec-no-row)` keyed on the specialization.
-/// The unit is refused whole (`k6_tu_refused`) with no K6 site. Clang 19
-/// (`.build/review-191/e/clang/e2`, `k2`, `k3`): with `ADD`, `S`, `M<int>`
-/// and the conversion are explicit for `a::X`; `S2` is always explicit.
-/// A specifier dependent only on the enclosing class template's arguments
-/// (`T<true>`, `T3<long>`) is no longer dependent in the member template
-/// the specialization is of, and Kiln reads it as clang does
-/// (`.build/impl-191-fr5/clang/ke1_outer.cpp`), so it refuses nothing.
+/// WP-218 (Kiln WP-3794, K-e1 fixed): an explicit specialization of a
+/// constructor or conversion function template whose template has a
+/// value- or type-dependent explicit-specifier keeps the template's
+/// explicit-specifier evaluated with the specialization's arguments, as
+/// clang does. Until the pin `76435783a` Kiln read each as not explicit
+/// and Slip refused the unit (`dependent_explicit_specializations`,
+/// `k6_tu_refused`, removed). The `static_assert`s are clang 19's answers
+/// (compiled and run, `.build/impl-pin140/clang/sld/t_sle1.cpp`, with and
+/// without `-DADD`; first `.build/review-191/e/clang/e2`, `k2`, `k3`):
+/// with `ADD`, `S`, `M<int>` and the conversion are explicit for `a::X`;
+/// `S2` is always explicit. Kiln parses the unit cleanly, and no operator
+/// entry is `Unknown` but the K5 entries of the implicit specializations
+/// (fail-closed; `unwalked-spec-row` since WP-218). A specifier dependent only on the
+/// enclosing class template's arguments (`T<true>`, `T3<long>`) is read
+/// as clang does too (`.build/impl-191-fr5/clang/ke1_outer.cpp`).
 #[test]
-fn wp191_fr5_sle1_dependent_explicit_specializations() {
+fn wp218_ke1_explicit_specializations_as_clang() {
     for add in [false, true] {
         let src = format!("{}{SLD1_PRE}{SLE1_SRC}", if add { "#define ADD\n" } else { "" });
-        let name = if add { "wp191_fr5_sle1_add" } else { "wp191_fr5_sle1" };
+        let name = if add { "wp218_ke1_add" } else { "wp218_ke1" };
         with_unit(name, &src, |u| {
-            let ast = u.ast();
-            let line_of = |o: usize| src[..o].matches('\n').count();
-            let marked: Vec<usize> = src
-                .lines()
-                .enumerate()
-                .filter(|(_, l)| l.contains("K-e1"))
-                .map(|(i, _)| i)
-                .collect();
-            assert_eq!(marked.len(), 4, "add={add}");
-            let specs = dependent_explicit_specializations(ast);
-            let got: Vec<usize> =
-                specs.iter().map(|&(d, _)| line_of(off(u, ast.decls.get(d).loc()))).collect();
-            // Kiln also declares each specialization at its template's
-            // line (the specialization found by deduction), one line up.
-            for m in &marked {
-                assert!(got.contains(m), "add={add} line {m}: {specs:?}");
-            }
-            for g in &got {
-                assert!(
-                    marked.contains(g) || marked.contains(&(g + 1)),
-                    "add={add} {g}: {specs:?}"
-                );
-            }
-            for &(_, x) in &specs {
-                assert!(
-                    ast.exprs.get(x).is_value_dependent() || ast.exprs.get(x).is_type_dependent()
-                );
-            }
-            assert!(synth_guide_explicit_sites(ast).is_empty(), "add={add}");
-            assert!(k6_tu_refused(ast), "add={add}");
-            let ex = OperatorCallee::Unknown(CAUSE_EXPLICIT_SPEC_NO_ROW);
-            let all = operator_exprs(u);
-            // Every specialization is reported; one whose specifier's
-            // operators Phase 1 walked (`S`, `C`) at its `==`, one with
-            // none (`S2`) or an instantiated member's (`M<int>`) at its
-            // declared name.
-            for &(d, _) in &specs {
-                let l = line_of(off(u, ast.decls.get(d).loc()));
-                let mine: Vec<&str> = all
-                    .iter()
-                    .filter(|e| e.spec == Some(d) && e.callee == ex)
-                    .map(|e| span_text(u, &src, e.op_range))
-                    .collect();
-                let m = if marked.contains(&l) { l } else { l + 1 };
-                let text = src.lines().nth(m).unwrap();
-                let want = text.rsplit("// K-e1 ").next().unwrap();
-                assert!(mine.contains(&want), "add={add} line {l} want {want}: {mine:?}");
-            }
+            let got = unknown_entries(u);
+            assert!(got.iter().all(|(c, _)| k5_entry(c)), "add={add}: {got:?}");
         });
     }
-    // A unit with only literal or non-dependent specifiers is not refused.
-    with_unit("wp191_fr5_sle1_literal", SLE1_LITERAL, |u| {
-        let ast = u.ast();
-        assert!(dependent_explicit_specializations(ast).is_empty());
-        assert!(!k6_tu_refused(ast));
+    with_unit("wp218_ke1_literal", SLE1_LITERAL, |u| {
+        assert_eq!(unknown_entries(u), []);
     });
 }
 
 const SLE1_SRC: &str = r"struct S { template <class U> constexpr explicit(!(U{} == U{})) S(U) {} };
 template <> constexpr S::S(a::X) {} // K-e1 ==
 constexpr bool vconv = __is_convertible(a::X, S);
+static_assert(vconv == WANT);
 template <class T> struct M { template <class U> constexpr explicit(!(U{} == U{})) M(U) {} };
 template <> template <> constexpr M<int>::M(a::X) {} // K-e1 M
+static_assert(__is_convertible(a::X, M<int>) == WANT);
 template <class T> struct M2 { template <class U> constexpr explicit(!(U{} == U{})) M2(U) {} };
 constexpr bool vconvm2 = __is_convertible(a::X, M2<int>);
+static_assert(vconvm2 == WANT);
 struct S2 { template <class U> constexpr explicit(sizeof(U) > 0) S2(U) {} };
 template <> constexpr S2::S2(a::X) {} // K-e1 S2
+static_assert(!__is_convertible(a::X, S2));
 struct C { template <class U> constexpr explicit(!(U{} == U{})) operator U() const { return U{}; } };
 template <> constexpr C::operator a::X() const { return a::X{}; } // K-e1 ==
+static_assert(__is_convertible(C, a::X) == WANT);
 ";
 
 const SLE1_LITERAL: &str = r"namespace a { struct X {}; }
@@ -5590,5 +5640,221 @@ template <class P> int m(P p) { return p->size; }
         let arrows: Vec<_> = deps.iter().filter(|o| o.kind == OperatorKind::Arrow).collect();
         assert_eq!(arrows.len(), 1, "{deps:#?}");
         assert_eq!(span_text(u, src, arrows[0].op_range), "->");
+    });
+}
+
+/// WP-218, ledger row 42 (a gap, pinned as it is): a guide's condition
+/// that becomes non-dependent while Kiln synthesizes an alias template's
+/// guide from it records no `SpecRef` row (Kiln `spec/ast.md`, WP-3794:
+/// `written_spec_key()` is `None` under the `BuildingDeductionGuides`
+/// frame), and no main row either: the ADL lookup of `lib::operator==`
+/// that decides the alias guide's explicitness is recorded nowhere. The
+/// walk finds no specialization to key an entry on, so `operator_exprs`
+/// has no `Unknown` entry for it: it fails open (unconsumed outside
+/// `slip_kiln`). Clang 19 accepts the source
+/// (`.build/impl-pin140/clang/k5alias/t.cpp`). When Kiln records the row,
+/// this test fails: assert the row's entry instead and retire the row.
+#[test]
+fn wp218_k5_alias_guide_condition_made_non_dependent_has_no_row() {
+    let src = r"namespace lib { struct A {}; constexpr bool operator==(A, A) { return false; } }
+template <class U, class V> struct G2 { constexpr G2(U, V) {} };
+template <class U, class V> explicit(V{} == V{}) G2(U, V) -> G2<U, V>;
+template <class U> using GA2 = G2<U, lib::A>;
+GA2 g1(1, lib::A{});
+static_assert(__is_same(decltype(g1), G2<int, lib::A>));
+GA2 g2 = {1, lib::A{}};
+static_assert(__is_same(decltype(g2), G2<int, lib::A>));
+";
+    with_unit("wp218_k5_alias_guide", src, |u| {
+        assert_eq!(unknown_entries(u), [], "no entry: the gap of ledger row 42");
+        let o = src.find("V{} == V{}").unwrap() + "V{} ".len();
+        let at: Vec<_> =
+            operator_exprs(u).into_iter().filter(|e| off(u, e.op_range.lo) == o).collect();
+        assert_eq!(at.len(), 1, "only the pattern's entry: {at:#?}");
+        assert!(at[0].spec.is_none() && at[0].callee == OperatorCallee::Dependent, "{at:#?}");
+    });
+}
+
+/// WP-218 (Kiln WP-3794, K-f1 fixed outside class templates; ledger row 4
+/// retired): an in-class explicit specialization of a constructor
+/// template of a non-template class whose explicit-specifier is dependent
+/// (CWG727) is a specialization of the template and keeps its evaluated
+/// `explicit`, as clang 19 does (in a class template it does not: WP-218
+/// fix round 1, ledger row 79); and an
+/// in-class specialization of a static member function template is chosen
+/// for `int`. Until the pin `76435783a` Kiln made the constructor a plain
+/// one and failed the first `static_assert` (`.build/review-191/f/pairs/
+/// kf1_cwg727`; re-probed in `.build/impl-pin140/reprobe/kf1_pair.cpp`,
+/// clang and Kiln both accept). `with_unit` asserts a clean parse.
+#[test]
+fn wp218_kf1_in_class_explicit_specialization_as_clang() {
+    let src = r"struct S { template <class U> explicit(sizeof(U) > 0) S(U); template <> S(int); };
+static_assert(!__is_convertible(int, S));
+struct T {
+  template <class U> static constexpr int g(U) { return 1; }
+  template <> constexpr int g<int>(int) { return 2; }
+};
+static_assert(T::g<int>(0) == 2);
+static_assert(T::g(0) == 2);
+";
+    with_unit("wp218_kf1", src, |u| {
+        assert_eq!(unknown_entries(u), []);
+    });
+}
+
+/// Every entry whose operator token starts at each `==` of `src`.
+fn at_each_eq(u: &Unit<'_>, src: &str) -> Vec<(usize, Vec<String>)> {
+    let ops = operator_exprs(u);
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = src[from..].find("==") {
+        let o = from + i;
+        let v: Vec<String> = ops
+            .iter()
+            .filter(|e| off(u, e.op_range.lo) == o)
+            .map(|e| {
+                let c = match &e.callee {
+                    OperatorCallee::Dependent => "dep".to_owned(),
+                    OperatorCallee::Unknown(c) => (*c).to_owned(),
+                    other => {
+                        let d = format!("{other:?}");
+                        if d.contains("how: Adl") { "adl".to_owned() } else { d }
+                    }
+                };
+                format!("{}{c}", if e.spec.is_some() { "spec:" } else { "" })
+            })
+            .collect();
+        out.push((o, v));
+        from = o + 2;
+    }
+    out
+}
+
+/// WP-218 review Q4 (probe landed in fix round 1): an ADL-found
+/// `operator==` in `explicit(...)` on a constructor, a conversion function
+/// and a deduction guide, non-dependent and dependent, is walked exactly
+/// once (once per specialization): the build adaptation that drops
+/// `explicit(expr)` from `decl_written_exprs` in `visit_decl` (Kiln
+/// WP-3784) leaves it to the Phase 1 walk alone.
+#[test]
+fn wp218_fr1_explicit_operator_walked_once() {
+    let src = r"namespace lib { struct A {}; constexpr bool operator==(A, A) { return false; } }
+struct C1 { explicit(lib::A{} == lib::A{}) C1(int) {} };
+struct C2 { explicit(lib::A{} == lib::A{}) operator int() const { return 0; } };
+template <class T> struct G { G(T) {} };
+explicit(lib::A{} == lib::A{}) G(long) -> G<int>;
+template <class T> struct D1 { explicit(T{} == T{}) D1(int) {} };
+D1<lib::A> d1(1);
+template <class T> struct D2 { explicit(T{} == T{}) operator int() const { return 0; } };
+int d2 = D2<lib::A>{};
+template <class U> struct H { H(U) {} };
+template <class U> explicit(U{} == U{}) H(U) -> H<U>;
+H h = lib::A{};
+struct C3 { template <class U> explicit(U{} == U{}) C3(U) {} };
+C3 c3 = lib::A{};
+";
+    with_unit("wp218_fr1_once", src, |u| {
+        let got = at_each_eq(u, src);
+        let want: Vec<(usize, Vec<&str>)> = vec![
+            (52, vec![]),
+            (111, vec!["adl"]),
+            (168, vec!["adl"]),
+            (278, vec!["adl"]),
+            (354, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (438, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (580, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (662, vec!["dep", "spec:operator/unwalked-spec-row"]),
+        ];
+        let want: Vec<(usize, Vec<String>)> = want
+            .into_iter()
+            .map(|(o, v)| (o, v.into_iter().map(str::to_owned).collect()))
+            .collect();
+        // Every non-dependent `explicit(...)` `==` has exactly one ADL
+        // entry; each dependent one its pattern entry and one fail-closed
+        // spec entry.
+        assert_eq!(got, want, "unknown {:#?}", unknown_entries(u));
+    });
+}
+
+/// WP-218 review (probe landed in fix round 1): ledger row 78's
+/// same-result variant (the alias guide's `==` at 320 has its pattern
+/// entry only: no row, open in `operator_exprs`) and K-f1 in a class
+/// template (ledger row 79; 482: the dependent `==` of the constructor
+/// template's `explicit` fails closed on its specialization).
+#[test]
+fn wp218_fr1_r78_and_kf1_class_template_entries() {
+    let src = r"namespace lib {
+struct A {};
+template <class T> constexpr int pick(T) { return 1; }
+template <class T> constexpr bool operator==(T, T) { return pick(T{}) == 2; }
+constexpr bool operator==(A, A) { return false; }
+}
+template <class U, class V> struct G2 { constexpr G2(U, V) {} };
+template <class U, class V> explicit(V{} == V{}) G2(U, V) -> G2<U, V>;
+template <class U> using GA2 = G2<U, lib::A>;
+GA2 g2 = {1, lib::A{}};
+template <class T> struct W { template <class U> explicit(U{} == U{}) W(U) {} template <> W(lib::A) {} };
+int f(W<int>);
+int f(...);
+int v = f(lib::A{});
+";
+    with_unit("wp218_fr1_r78", src, |u| {
+        let got = at_each_eq(u, src);
+        let want: Vec<(usize, Vec<&str>)> = vec![
+            (126, vec![]),
+            (154, vec!["dep"]),
+            (185, vec![]),
+            (320, vec!["dep"]),
+            (482, vec!["dep", "spec:operator/unwalked-spec-row"]),
+        ];
+        let want: Vec<(usize, Vec<String>)> = want
+            .into_iter()
+            .map(|(o, v)| (o, v.into_iter().map(str::to_owned).collect()))
+            .collect();
+        assert_eq!(got, want, "unknown {:#?}", unknown_entries(u));
+    });
+}
+
+/// WP-218 review Q6 and fix round 1 SF-3 (probe landed): the shapes where
+/// the deleted `emit_explicit_spec_no_row` might have fired (explicit
+/// specializations, the K-e1 shapes; a member specialization of a class
+/// template specialization; a conversion function; alias guides whose
+/// condition stays dependent) all get a Kiln row and fail closed as
+/// `unwalked-spec-row`.
+#[test]
+fn wp218_fr1_explicit_spec_shapes_all_have_rows() {
+    let src = r"namespace lib { struct A {}; constexpr bool operator==(A, A) { return false; } }
+struct E { template <class U> explicit(U{} == U{}) E(U) {} };
+template <> E::E(lib::A) {}
+template <class T> struct M { template <class U> explicit(U{} == U{}) M(U) {} };
+template <> template <> M<char>::M(lib::A) {}
+struct C { template <class U> explicit(U{} == U{}) operator U() const { return U{}; } };
+template <> C::operator lib::A() const { return {}; }
+template <class U, class V> struct G3 { constexpr G3(U, V) {} };
+template <class U, class V> explicit(U{} == U{}) G3(U, V) -> G3<U, V>;
+template <class U> using GA3 = G3<U, int>;
+GA3 g3 = {lib::A{}, 1};
+template <class T> struct I { template <class U> explicit(U{} == U{}) I(U, T) {} };
+template <class V> using IA = I<V>;
+IA ia = {lib::A{}, lib::A{}};
+";
+    with_unit("wp218_fr1_esnr", src, |u| {
+        let got = at_each_eq(u, src);
+        let want: Vec<(usize, Vec<&str>)> = vec![
+            (52, vec![]),
+            (124, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (233, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (341, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (547, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (
+                706,
+                vec!["dep", "spec:operator/unwalked-spec-row", "spec:operator/unwalked-spec-row"],
+            ),
+        ];
+        let want: Vec<(usize, Vec<String>)> = want
+            .into_iter()
+            .map(|(o, v)| (o, v.into_iter().map(str::to_owned).collect()))
+            .collect();
+        assert_eq!(got, want, "unknown {:#?}", unknown_entries(u));
     });
 }

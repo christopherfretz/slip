@@ -525,15 +525,6 @@ pub(crate) struct Walk<'a> {
     /// being walked (`expr_dep::profile_expr`): their facts are read by
     /// that site, not by `absorb_type` for the types inside them.
     pub spelling_off: u32,
-    /// Whether the type arena holds an address-space type
-    /// (`types::arena_holds_addr_space`, WP-106 fix round 5, MF-1), the
-    /// gate of [`refuse_k9_tu`], computed once.
-    pub addr_space: std::cell::OnceCell<bool>,
-    /// Whether Kiln K6 or K-e1 may have given a deduction or an
-    /// explicit-specifier clang does not (`slip_kiln::written::
-    /// k6_tu_refused`, WP-191 fix round 5), the gate of [`refuse_k6_tu`],
-    /// computed once.
-    pub k6: std::cell::OnceCell<bool>,
     /// Numberings of owners and the numbering mode (`local.rs`).
     pub local: crate::local::LocalState,
     /// The temporaries each variable extends, by its first declaration,
@@ -790,8 +781,6 @@ impl<'a> Walk<'a> {
             bytes: 0,
             alias_due: FastMap::default(),
             spelling_off: 0,
-            addr_space: std::cell::OnceCell::new(),
-            k6: std::cell::OnceCell::new(),
             local: crate::local::LocalState::default(),
             lets: None,
             emitted_hosts: None,
@@ -1415,61 +1404,126 @@ pub(crate) fn run_with_reach<R>(
 /// (`demand::unheld`; `spec/digest.md` §2.2).
 pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
 
-/// The cause of every unit of a translation unit whose type arena holds
-/// an address-space type, where Kiln K9 may have deduced a type clang
-/// does not (WP-106 fix round 5, MF-1; `spec/landed/digest/WP-106.md`
-/// "Fix round 5").
-pub(crate) const K9_TU: Cause = Cause::Unaccounted("TypeView/ExtQual.k9-tu");
+/// The cause of every unit of a translation unit where Kiln typed an
+/// expression with an undeduced class template argument deduction
+/// placeholder (ledger row 80; WP-218 fix round 1, SF-1).
+pub(crate) const VAR_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/var-template-ctad-undeduced");
 
-/// The cause of every unit of a translation unit where Kiln K6 or K-e1
-/// may have given a deduction or an explicit-specifier clang does not
-/// (WP-191 fix round 5; `spec/landed/digest-kinds/WP-191.md` §9).
-pub(crate) const K6_TU: Cause = Cause::Unaccounted("TypeView/DeducedTemplateSpecialization.k6-tu");
+/// The cause of every unit of a translation unit where Kiln recorded a
+/// new-expression's allocated type as a class template argument deduction
+/// placeholder with nothing deduced (ledger row 81; WP-218 fix round 3,
+/// re-check c WA-1).
+pub(crate) const NEW_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/new-ctad-undeduced");
 
-/// Fails the whole translation unit closed for Kiln K9 (WP-106 fix round
-/// 5, MF-1): when
-/// the type arena holds an address-space type (`ExtQual`,
-/// `DependentAddrSpace`; [`Walk::holds_addr_space`]), every unit written,
-/// declarations or not, is indeterminate under [`K9_TU`]. Kiln keeps the
-/// address space of an lvalue it deduces a type from (`auto`, template
-/// argument deduction and the overload choice that follows), where
-/// clang's lvalue-to-rvalue conversion drops it. So a type, a constant or
-/// an overload choice read anywhere in such a TU may not be clang's, and
-/// the deduced type may leave no written form. This refusal does not go
-/// with Kiln WP-3735: only a Kiln fix for K9 at the pin removes it.
-fn refuse_k9_tu(w: &Walk<'_>, written: &mut [Written]) {
-    if !w.holds_addr_space() {
-        return;
-    }
-    for u in written.iter_mut() {
-        u.set_cause(Some(crate::units::merge(u.cause(), K9_TU)));
+/// Fails the whole translation unit closed for ledger rows 80 and 81
+/// (WP-218 fix rounds 1 and 3; Kiln requests of 2026-11-30 and
+/// 2026-12-01): every unit written is indeterminate under
+/// [`VAR_CTAD_UNDEDUCED`] when Kiln typed a name expression with a class
+/// template argument deduction placeholder with nothing deduced
+/// ([`var_ctad_undeduced`]), and under [`NEW_CTAD_UNDEDUCED`] when Kiln
+/// recorded a new-expression's allocated type so ([`new_ctad_undeduced`]).
+///
+/// Row 80's known shape is a use of a variable template specialization
+/// whose declared type is a placeholder (`template <class T> inline H2 vt2
+/// = T{}; auto *use = &vt2<int>;`, a namespace-scope or a static data
+/// member template): Kiln deduces the specialization's own type
+/// (`H2<int>`) but types the reference to it with the bare placeholder,
+/// where clang has `H2<int>`. So `use` has the same type on both sides of a
+/// pair where clang's differs
+/// (`indeterminate/_/k6-tu-var-template-ctad-undeduced`), and a use that
+/// needs the type complete errors.
+///
+/// Row 81's is a dependent class template argument deduction in a
+/// new-expression of a template pattern (`new H2(t)`, `new H2{t}`): Kiln
+/// records the placeholder with `deduced` `None` where it should be
+/// dependent, so the new-expression is not type-dependent and the call
+/// around it (`pick(new H2(t))`) is bound at the definition, not at the
+/// instantiation: clang 19 picks a `pick(H2<int> *)` declared on one side
+/// only, Kiln does not (`indeterminate/_/wp218-fr3-new-ctad-refused`).
+///
+/// Which units read the type is not in Kiln's records (a type, a
+/// constant, an overload choice made from it), so the refusal is by
+/// translation unit. This classifies Kiln's records only (an expression's
+/// kind and type, a new-expression's allocated type, their sugar,
+/// `deduced`); nothing is re-typed or re-deduced. C++ never leaves a
+/// name expression's type or a new-expression's allocated type an
+/// undeduced placeholder (a dependent one is `QualType::DEPENDENT`), so a
+/// correct Kiln trips nothing. Until Kiln types them (then the rows go).
+fn refuse_var_ctad_tu(w: &Walk<'_>, written: &mut [Written]) {
+    let causes = [
+        var_ctad_undeduced(w.ast).then_some(VAR_CTAD_UNDEDUCED),
+        new_ctad_undeduced(w.ast).then_some(NEW_CTAD_UNDEDUCED),
+    ];
+    for cause in causes.into_iter().flatten() {
+        for u in written.iter_mut() {
+            u.set_cause(Some(crate::units::merge(u.cause(), cause)));
+        }
     }
 }
 
-/// Fails the whole translation unit closed for Kiln K6 and K-e1 (WP-191
-/// fix round 5), right after [`refuse_k9_tu`]: when the unit holds a
-/// copy-initialization with class template argument deduction that
-/// could consider a guide Kiln synthesized from a constructor or guide
-/// whose explicit-specifier is value- or type-dependent (K6: Kiln reads
-/// such a guide as `explicit(true)`), or an explicit specialization of a
-/// constructor or conversion function template whose template's
-/// explicit-specifier is (K-e1: Kiln reads it as not explicit), every
-/// unit written, declarations or not, is indeterminate under [`K6_TU`].
-/// The deduced type of such a variable, and an overload or a constant
-/// that reads the specialization's explicitness, may not be clang's, and
-/// may leave no written form that differs. The gate is
-/// `slip_kiln::written::k6_tu_refused`, the predicate `operator_exprs`
-/// refuses the same sites by; a dependent explicit-specifier with no such
-/// site refuses nothing. The first cause stays, so a TU that holds an
-/// address space keeps `K9_TU`. The refusal stays
-/// until a Kiln fix for K6 and K-e1 is at the pin.
-fn refuse_k6_tu(w: &Walk<'_>, written: &mut [Written]) {
-    if !w.holds_k6() {
-        return;
+/// Whether `t` is, through its sugar, a class template argument deduction
+/// placeholder with nothing deduced (`deduced` `None`; a dependent one is
+/// `QualType::DEPENDENT`, a deduced one the type). Reads Kiln's type record
+/// only.
+fn undeduced_ctad(ast: &Ast, mut t: slip_kiln::kiln::ast::QualType) -> bool {
+    use slip_kiln::kiln::ast::types::TypeView;
+    for _ in 0..16 {
+        match ast.types.view(t.ty()) {
+            TypeView::Elaborated { named, .. } => t = named,
+            TypeView::Paren(inner) => t = inner,
+            TypeView::Attributed { modified, .. } => t = modified,
+            TypeView::DeducedTemplateSpecialization { deduced, .. } => return deduced.is_none(),
+            _ => return false,
+        }
     }
-    for u in written.iter_mut() {
-        u.set_cause(Some(crate::units::merge(u.cause(), K6_TU)));
-    }
+    false
+}
+
+/// Every expression of the translation unit, in Kiln's order.
+fn all_exprs(ast: &Ast) -> impl Iterator<Item = slip_kiln::kiln::ast::ExprId> + '_ {
+    use slip_kiln::kiln::ast::ExprId;
+    (1..=ast.exprs.len()).filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?))
+}
+
+/// Whether Kiln typed a name expression (a `DeclRefExpr` or a
+/// `MemberExpr`) with an undeduced class template argument deduction
+/// placeholder (ledger row 80; [`refuse_var_ctad_tu`]).
+///
+/// Only those two kinds trip it (WP-218 fix round 2, MF-1). Kiln also
+/// leaves `deduced` `None` on class template argument deduction through a
+/// template template parameter in a pattern (`TT(i)`, `TT{i}`: a
+/// `CXXUnresolvedConstructExpr` or `InitListExpr`), where it should be
+/// dependent. That shape is valid code (libc++'s `ranges::to` in C++23) and
+/// is a different Kiln record from row 80's, so refusing it would refuse
+/// every C++23 translation unit that includes `<ranges>`. A new-expression
+/// is row 81's ([`new_ctad_undeduced`]). The kind is Kiln's record; nothing
+/// is re-derived.
+pub(crate) fn var_ctad_undeduced(ast: &Ast) -> bool {
+    use slip_kiln::kiln::ast::expr::ExprKind;
+    all_exprs(ast).any(|e| {
+        let node = ast.exprs.get(e);
+        matches!(node.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr)
+            && undeduced_ctad(ast, node.ty())
+    })
+}
+
+/// Whether Kiln recorded a new-expression's allocated type (its
+/// `NewExtra::allocated_ty`, the type the pointer it yields points to) as
+/// an undeduced class template argument deduction placeholder (ledger row
+/// 81; [`refuse_var_ctad_tu`]; WP-218 fix round 3, re-check c WA-1).
+///
+/// At Slip's pin Kiln does so for a dependent `new H2(t)` or `new H2{t}`
+/// in a template pattern (a wrong answer: the call around it binds at the
+/// definition), and for `new TT(i)` through a template template parameter
+/// (Kiln batch item 30), which this refuses too. A non-dependent
+/// `new H2(1)` is deduced, and an instantiation's `new` has the
+/// specialization, so neither trips.
+pub(crate) fn new_ctad_undeduced(ast: &Ast) -> bool {
+    use slip_kiln::kiln::ast::expr::ExprKind;
+    all_exprs(ast).any(|e| {
+        ast.exprs.get(e).kind() == ExprKind::CXXNewExpr
+            && undeduced_ctad(ast, ast.exprs.new_extra(e).allocated_ty)
+    })
 }
 
 /// One thing a unit's stream holds (`Walk::hold_pending`).
@@ -1641,8 +1695,7 @@ fn run_decided<R>(
     #[cfg(test)]
     late_tests::late(&w);
     crate::units::view_units(&mut w, &mut written);
-    refuse_k9_tu(&w, &mut written);
-    refuse_k6_tu(&w, &mut written);
+    refuse_var_ctad_tu(&w, &mut written);
     if let Some(r) = w.reach.as_mut() {
         r.seal();
     }

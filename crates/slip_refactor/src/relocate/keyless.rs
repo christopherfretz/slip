@@ -1639,7 +1639,6 @@ mod tests {
     /// K1 (Kiln WP-3789): the specialization's `==` takes its set from the
     /// operands as written (`n1::D1`), not as converted to the parameter type `B`.
     #[test]
-    #[ignore = "needs Kiln pin >= 76435783a (WP-3789/3790/3791/3794)"]
     fn adl_set_k1_operands_unconverted() {
         let got = adl_sets(
             "wp217-k1",
@@ -1655,11 +1654,11 @@ mod tests {
     /// K2 (Kiln WP-3790): in `co<int>`, `co_await t` through `await_transform` to
     /// `x::X`, which has no `operator co_await`, is the built-in `co_await` (no
     /// entity, so no `written_uses` row); its operator lookup still ran on `x::X`, so
-    /// its specialization row carries `{x}/{x::X}` (WP-191 W3). At Slip's pin the row
-    /// is `SPEC_BUILTIN` with no set. With a set, adding `x::operator co_await`
-    /// or moving `X` is a change relocate can see.
+    /// its specialization row carries `{x}/{x::X}` (WP-191 W3). Before Kiln WP-3790
+    /// (pins up to `fba458ceb`) the row was `SPEC_BUILTIN` with no set; at the pin
+    /// `76435783a` it carries the set, so adding `x::operator co_await` or moving
+    /// `X` is a change relocate can see.
     #[test]
-    #[ignore = "needs Kiln pin >= 76435783a (WP-3789/3790/3791/3794)"]
     fn adl_set_k2_co_await_through_await_transform() {
         let got = with_ast(
             "wp217-k2",
@@ -1716,7 +1715,6 @@ mod tests {
     /// K3 (Kiln WP-3791): a member `operator==` chosen at the specialization still
     /// carries the non-member candidates' set, `{n}/{n::S}`.
     #[test]
-    #[ignore = "needs Kiln pin >= 76435783a (WP-3789/3790/3791/3794)"]
     fn adl_set_k3_member_operator_row() {
         let got = adl_sets(
             "wp217-k3",
@@ -1731,7 +1729,6 @@ mod tests {
     /// K5 (Kiln WP-3794): the `==` in a dependent `explicit(bool)` is looked up at
     /// the specialization with the set of `n::V`.
     #[test]
-    #[ignore = "needs Kiln pin >= 76435783a (WP-3789/3790/3791/3794)"]
     fn adl_set_k5_explicit_bool() {
         let got = adl_sets(
             "wp217-k5",

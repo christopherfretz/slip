@@ -1,0 +1,14 @@
+# WP-218 fix round 1, review SF-1: ledger row 80 (every unit refused,
+# `kiln/var-template-ctad-undeduced`); see `t.cpp`.
+indeterminate <order>
+indeterminate H2
+indeterminate H2::H2<T>(type-parameter-0-0)
+indeterminate H2<int>
+indeterminate H2<int>::<definition>
+indeterminate H2<int>::H2(int)
+indeterminate H2<int>::H2(int)::<definition>
+indeterminate SM
+indeterminate SM::vt2
+indeterminate SM::vt2<int>
+indeterminate SM::vt2<int>::<definition>
+indeterminate use
