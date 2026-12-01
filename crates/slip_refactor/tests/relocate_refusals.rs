@@ -1633,8 +1633,9 @@ fn wc3_attribute_variants() {
     }
     // Alignment attributes in the opening: the GNU ones are accepted and ignored by
     // clang; `alignas` is ill-formed on a namespace (clang: "'alignas' attribute
-    // only applies to variables, data members and tag types"), which Kiln does not
-    // diagnose (a Kiln finding of fix round 3), so its image is not compiled.
+    // only applies to variables, data members and tag types"). Kiln diagnoses it
+    // from the 1.4.0 pin (Kiln WP-3831, a Kiln finding of WP-193 fix round 3), so
+    // the single-component run stops at the observer's error, as clang would.
     for (tag, attr) in [
         ("gnu-aligned", "[[gnu::aligned(8)]]"),
         ("attribute", "__attribute__((aligned(8)))"),
@@ -1646,11 +1647,18 @@ fn wc3_attribute_variants() {
         assert_to_tail(&name, &lp);
         let name = format!("wc3-{tag}-single");
         let lp = pin_loop(&name, &rule(), "", &[("a.cpp", &a)], None);
+        if tag == "alignas" {
+            assert!(
+                matches!(&lp.end, End::FoldError(e) if e.contains("observer a.cpp has errors")
+                    && e.contains("'alignas' attribute only applies")),
+                "{name}: {:?}",
+                lp.end
+            );
+            continue;
+        }
         assert_eq!(lp.end, End::Converged, "{name}: {:?}", lp.refusals);
         assert_eq!(post(&lp, "a.cpp"), a.replace(" legacy {", " acme {"), "{name}");
-        if tag != "alignas" {
-            compile(&name, &lp.last.as_ref().unwrap().actual_post, None).unwrap();
-        }
+        compile(&name, &lp.last.as_ref().unwrap().actual_post, None).unwrap();
     }
     // An inline root and an inline nested destination: refused at the rule.
     let dep = "#pragma once\nnamespace acme {\ninline namespace v2 {}\n}\n";
