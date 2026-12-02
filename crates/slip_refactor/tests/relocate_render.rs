@@ -6426,17 +6426,16 @@ fn render_fr12_keyless_holder_rows() {
                     std::fs::write(d.join(rel), text).unwrap();
                 }
             }
-            if let Some(cc) = compiler() {
-                for &(main, args) in &obs {
-                    let (ok, diag) = clang(&cc, &pre_dir, main, args);
-                    assert!(ok, "{tag}: pre image of {main} failed:\n{diag}");
-                }
-                let (ok, diag) = clang(&cc, &post_dir, "c.cpp", &[]);
-                assert!(
-                    !ok && diag.contains("call to 'rf' is ambiguous"),
-                    "{tag}: expected S5 arrival ambiguity in c.cpp, got ok={ok}:\n{diag}"
-                );
+            let cc = compiler();
+            for &(main, args) in &obs {
+                let (ok, diag) = clang(&cc, &pre_dir, main, args);
+                assert!(ok, "{tag}: pre image of {main} failed:\n{diag}");
             }
+            let (ok, diag) = clang(&cc, &post_dir, "c.cpp", &[]);
+            assert!(
+                !ok && diag.contains("call to 'rf' is ambiguous"),
+                "{tag}: expected S5 arrival ambiguity in c.cpp, got ok={ok}:\n{diag}"
+            );
             if verify_target() {
                 let kept = stayer_unit_ids(&done.out.stay_set, root, &pre_dir);
                 let stays = policy_stays(pol);
@@ -10529,8 +10528,11 @@ fn readonly_copy_split() {
 
 /// Design 232r `b2` (class DU, the pin path): the moving copy of the directive is in a
 /// block with a mover, which fix round 1 pinned, so `k` (another block) moved to `acme`
-/// without the directive and `h(1)` called `::h(long)` (2, not 1). Rule C: a directive
-/// collision never pins; the fold fails.
+/// Design 232r `b2` (WP-234 Ruling #2 × WP-243): `k()` calls `h(1)` through `using
+/// namespace ::ext;` under `--from`, so round 0 refuses `UnkeyedUnit` on the moving
+/// directive's block (pinning `M`) and defers Pass 5b (WP-243). In round 1 `M` stays
+/// (`S6Pin`), both directive copies stay (`AllStayers`), no collision remains, and the
+/// image compiles (clang 19: `h(1) == 1`) and verifies cleanly.
 #[test]
 fn render_wp232r_b2_directive_collision_pin_path() {
     let x = "#pragma once\n\
@@ -10542,15 +10544,22 @@ fn render_wp232r_b2_directive_collision_pin_path() {
     let m = "#include \"x.h\"\n\
              static_assert($(legacy::k)() == 1);\n\
              int use() { return $(legacy::S){1}.s + $(legacy::M){{2}}.y.e + $(legacy::k)(); }\n";
-    let (staying, moving) = content_key_split_error(
-        "wp232r_b2",
-        &[("x.h", x), ("m.cpp", m)],
-        &one("m.cpp"),
-        "stay legacy::S\n",
+    assert_eq!(
+        fold_rounds(
+            "wp232r_b2_rounds",
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            "stay legacy::S\n"
+        ),
+        vec![Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]), Round::Refused(vec![])]
     );
-    let at = |n| nth_offset(x, "using namespace ::ext;", n);
-    assert_eq!(staying, ("x.h".to_owned(), at(0)));
-    assert_eq!(moving, ("x.h".to_owned(), at(1)));
+    let r = run("wp232r_b2", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::S\n");
+    assert!(
+        r.stays("legacy::S") && r.stays("legacy::M") && r.stays("legacy::k()"),
+        "{}",
+        r.summary()
+    );
+    assert!(r.reasons("legacy::M").contains(&StayReason::S6Pin), "{}", r.summary());
 }
 
 /// Design 232r §4 (class DU, the former pin path; §5.5): a `static_assert` collision
@@ -10886,27 +10895,41 @@ const WP232R_DU_X: &str = "#pragma once\n\
     namespace legacy { using namespace ::ext; struct M { int m; }; }\n\
     namespace legacy { constexpr int k() { return h(1); } }\n";
 
-/// Review 232c WA 1 (class DU, redeclarations of one unit key): fix round 2 pinned `M`
-/// (root movers), which kept `M`'s defining root and its directive in `legacy` while
-/// `k` moved (clang 19: pre 4, post 5). The fold fails, naming both copies.
+/// Review 232c WA 1 (WP-234 Ruling #2 × WP-243): `k()` uses `using namespace ::ext;`, so
+/// round 0 refuses `UnkeyedUnit` on `M`'s defining root (pinning `M`) and holds `k()` via
+/// `S4Adl`, deferring Pass 5b (WP-243). In round 1 `M` stays (`S6Pin`), both `static_assert`
+/// copies stay, no collision remains, and the image compiles and verifies cleanly.
 #[test]
 fn render_wp232r_du_cross_root_pin() {
     let x = WP232R_DU_X;
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){1}.s + $(legacy::M){2}.m + $(legacy::k)(); }\n";
-    let (staying, moving) = content_key_split_error(
+    assert_eq!(
+        fold_rounds(
+            "wp232r_du_cross_root_pin_rounds",
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            "stay legacy::S\n",
+        ),
+        vec![Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]), Round::Refused(vec![])]
+    );
+    let r = run(
         "wp232r_du_cross_root_pin",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         "stay legacy::S\n",
     );
-    let at = |n| ("x.h".to_owned(), nth_offset(x, "static_assert(", n));
-    assert_eq!((staying, moving), (at(0), at(1)));
+    assert!(
+        r.stays("legacy::S") && r.stays("legacy::M") && r.stays("legacy::k()"),
+        "{}",
+        r.summary()
+    );
+    assert!(r.reasons("legacy::M").contains(&StayReason::S6Pin), "{}", r.summary());
 }
 
-/// Review 232c WA 1 through S7: the colliding root holds the primary template `T1`, the
-/// directive root its explicit specialisation (clang 19 on fix round 2's image: pre 7,
-/// post 8).
+/// Review 232c WA 1 through S7 (WP-234 Ruling #2 × WP-243): round 0 refuses `UnkeyedUnit` on
+/// `T1<int>`'s directive root (pinning `T1`, keeping the primary via S7) and holds `k()` via
+/// `S4Adl`; round 1 has both `static_assert`s staying and verifies cleanly.
 #[test]
 fn render_wp232r_du_cross_root_s7() {
     let x = "#pragma once\n\
@@ -10919,19 +10942,32 @@ fn render_wp232r_du_cross_root_s7() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){1}.s + $(legacy::T1)<int>{2}.u \
              + $(legacy::T1)<long>{3}.t + $(legacy::k)(); }\n";
-    let (staying, moving) = content_key_split_error(
+    assert_eq!(
+        fold_rounds(
+            "wp232r_du_cross_root_s7_rounds",
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            "stay legacy::S\n",
+        ),
+        vec![Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]), Round::Refused(vec![])]
+    );
+    let r = run(
         "wp232r_du_cross_root_s7",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         "stay legacy::S\n",
     );
-    let at = |n| ("x.h".to_owned(), nth_offset(x, "static_assert(", n));
-    assert_eq!((staying, moving), (at(0), at(1)));
+    assert!(
+        r.stays("legacy::S") && r.stays("legacy::T1") && r.stays("legacy::k()"),
+        "{}",
+        r.summary()
+    );
 }
 
-/// Review 232c WA 1 through a span pin: a macro writes the moving `static_assert` and
-/// `N`; `N` is defined in a root with a directive (clang 19 on fix round 2's image: pre
-/// 7, post 8).
+/// Review 232c WA 1 through a span pin (WP-234 Ruling #2 × WP-243): round 0 refuses
+/// `UnkeyedUnit` on `N`'s directive root (pinning `N`) and holds `k()` via `S4Adl`; round 1
+/// keeps the `SA(N)` macro span (`static_assert` + `N`) while `Other` moves, with no
+/// collision, and verifies cleanly.
 #[test]
 fn render_wp232r_du_cross_root_span_pin() {
     let x = "#pragma once\n\
@@ -10945,20 +10981,32 @@ fn render_wp232r_du_cross_root_span_pin() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){1}.s + $(legacy::N){2}.n \
              + $(legacy::Other){3}.o + $(legacy::k)(); }\n";
-    let (staying, moving) = content_key_split_error(
+    assert_eq!(
+        fold_rounds(
+            "wp232r_du_cross_root_span_pin_rounds",
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            "stay legacy::S\n",
+        ),
+        vec![Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]), Round::Refused(vec![])]
+    );
+    let r = run(
         "wp232r_du_cross_root_span_pin",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         "stay legacy::S\n",
     );
-    let sa = "namespace legacy { struct S { int s; }; static_assert(";
-    let staying_at = nth_offset(x, sa, 0) + sa.len() as u64 - "static_assert(".len() as u64;
-    assert_eq!(staying, ("x.h".to_owned(), staying_at));
-    assert_eq!(moving, ("x.h".to_owned(), nth_offset(x, "SA(N);", 0)));
+    assert!(
+        r.stays("legacy::S") && r.stays("legacy::N") && r.stays("legacy::k()"),
+        "{}",
+        r.summary()
+    );
+    assert!(!r.stays("legacy::Other"), "Other still moves:\n{}", r.summary());
 }
 
-/// Review 232c WA 1 across two files: the directive root of `M` is in `y.h` (clang 19 on
-/// fix round 2's image: pre 4, post 5).
+/// Review 232c WA 1 across two files (WP-234 Ruling #2 × WP-243): round 0 refuses
+/// `UnkeyedUnit` on `y.h`'s directive root (pinning `M`) and holds `k()` via `S4Adl`;
+/// round 1 keeps both `static_assert`s in `x.h` and verifies cleanly.
 #[test]
 fn render_wp232r_du_cross_root_two_files() {
     let x = "#pragma once\n\
@@ -10971,14 +11019,27 @@ fn render_wp232r_du_cross_root_two_files() {
              namespace legacy { constexpr int k() { return h(1); } }\n";
     let m = "#include \"y.h\"\n\
              int use() { return $(legacy::S){1}.s + $(legacy::M){2}.m + $(legacy::k)(); }\n";
-    let (staying, moving) = content_key_split_error(
+    assert_eq!(
+        fold_rounds(
+            "wp232r_du_cross_root_two_files_rounds",
+            &[("x.h", x), ("y.h", y), ("m.cpp", m)],
+            &one("m.cpp"),
+            "stay legacy::S\n",
+        ),
+        vec![Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]), Round::Refused(vec![])]
+    );
+    let r = run(
         "wp232r_du_cross_root_two_files",
         &[("x.h", x), ("y.h", y), ("m.cpp", m)],
         &one("m.cpp"),
         "stay legacy::S\n",
     );
-    let at = |n| ("x.h".to_owned(), nth_offset(x, "static_assert(", n));
-    assert_eq!((staying, moving), (at(0), at(1)));
+    assert!(
+        r.stays("legacy::S") && r.stays("legacy::M") && r.stays("legacy::k()"),
+        "{}",
+        r.summary()
+    );
+    assert!(r.reasons("legacy::M").contains(&StayReason::S6Pin), "{}", r.summary());
 }
 
 /// Review 232c's control for WA 1: the same shape with no directive anywhere. It is

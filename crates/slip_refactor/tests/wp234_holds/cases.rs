@@ -138,7 +138,7 @@ fn run_full_rule(
 /// Verifies with `nm -C` on the post-image executable (compiled with `-O0` so moved non-inline
 /// functions remain visible symbols) that every `expected` demangled symbol substring is present.
 fn assert_nm_post(tag: &str, done: &Done, mains: &[&str], expected: &[&str]) {
-    let Some(cc) = compiler() else { return };
+    let cc = compiler();
     let post_dir = done.fx.tree.root().join("zz_post");
     let bin = post_dir.join("nm_check.out");
     let st = std::process::Command::new(&cc)
@@ -1308,28 +1308,27 @@ fn adl_hold_f1() {
     assert!(r.reasons("legacy::operator|").contains(&StayReason::S4Adl), "{}", r.summary());
     assert!(!stays_either(&r, "legacy::K"), "K over-stays:\n{}", r.summary());
 
-    if let Some(cc) = compiler() {
-        let bad_dir = r.fx.tree.root().join("bad_post");
-        std::fs::create_dir_all(&bad_dir).unwrap();
-        let bad_x = "namespace acme {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
-                     using detail::operator|;\n}\nnamespace legacy {\nenum F : unsigned { fx = 1, fy = 2 };\n}\nnamespace acme {\nstruct K { int v; };\n}\n";
-        let bad_m = "#include \"x.h\"\nint pick(legacy::F f) { return 0; }\nint pick(unsigned) { return 1; }\n\
-                     int main() { return pick(legacy::fx | legacy::fy) + acme::K{}.v; }\n";
-        std::fs::write(bad_dir.join("x.h"), bad_x).unwrap();
-        std::fs::write(bad_dir.join("m.cpp"), bad_m).unwrap();
-        let bin = bad_dir.join("bad.out");
-        let st = std::process::Command::new(&cc)
-            .args(["-std=c++20", "-I"])
-            .arg(&bad_dir)
-            .arg(bad_dir.join("m.cpp"))
-            .arg("-o")
-            .arg(&bin)
-            .status()
-            .expect("compile bad image");
-        assert!(st.success(), "wrong split image should compile");
-        let run_st = std::process::Command::new(&bin).status().expect("run bad.out");
-        assert_eq!(run_st.code(), Some(1), "wrong split image must exit 1");
-    }
+    let cc = compiler();
+    let bad_dir = r.fx.tree.root().join("bad_post");
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    let bad_x = "namespace acme {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+                 using detail::operator|;\n}\nnamespace legacy {\nenum F : unsigned { fx = 1, fy = 2 };\n}\nnamespace acme {\nstruct K { int v; };\n}\n";
+    let bad_m = "#include \"x.h\"\nint pick(legacy::F f) { return 0; }\nint pick(unsigned) { return 1; }\n\
+                 int main() { return pick(legacy::fx | legacy::fy) + acme::K{}.v; }\n";
+    std::fs::write(bad_dir.join("x.h"), bad_x).unwrap();
+    std::fs::write(bad_dir.join("m.cpp"), bad_m).unwrap();
+    let bin = bad_dir.join("bad.out");
+    let st = std::process::Command::new(&cc)
+        .args(["-std=c++20", "-I"])
+        .arg(&bad_dir)
+        .arg(bad_dir.join("m.cpp"))
+        .arg("-o")
+        .arg(&bin)
+        .status()
+        .expect("compile bad image");
+    assert!(st.success(), "wrong split image should compile");
+    let run_st = std::process::Command::new(&bin).status().expect("run bad.out");
+    assert_eq!(run_st.code(), Some(1), "wrong split image must exit 1");
 }
 
 /// F1 §7 `f1_control`: under `stay legacy::K`, `F` and `using` move together; only `K` stays.
