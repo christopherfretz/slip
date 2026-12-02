@@ -7586,7 +7586,8 @@ fn render_wp228_stay_inner_wildcard() {
 /// 2. Macro-written `using namespace al;` through a namespace alias `namespace al = inner;`.
 /// 3. Unshared macro-written `using namespace inner;` (no co-written class): follows `inner`
 ///    in both directions with zero refusals and zero over-pinning of `A`.
-/// 4. Two invocations `M(A); M(B);`: staying `A` fails the fold (`content_key_split`, design 232r §5.5).
+/// 4. Two invocations `M(A); M(B);`: staying `A` refuses `macro_body` twice and keeps both
+///    (WP-243; before it, a `content_key_split` read in the refused round 2).
 /// 5. Empty `namespace inner {}` (or populated only after `M(A);`): fails closed `unit_unknown`.
 #[test]
 fn render_wp228_extra_variants() {
@@ -7655,10 +7656,14 @@ fn render_wp228_extra_variants() {
         },
     );
 
-    // 4. Two invocations `M(A); M(B);`: under `stay legacy::A` the directive written in
-    //    both collides (one copy stays with `A`, one moves with `B`). Fix round 1 pinned
-    //    `B` (span movers) and kept the moving copy in `legacy`; design 232r (class DU,
-    //    §5.5) fails the fold instead. `none` and `stay legacy::K` move both copies.
+    // 4. Two invocations `M(A); M(B);` (each span ties the directive's `inner::I` to its
+    //    class, WP-228). `none` and `stay legacy::K` move both copies. Under `stay
+    //    legacy::A`, round 1 refuses `macro_body` at `M(A);` (pinning `I`), and round 2 at
+    //    `M(B);` (pinning `B`): both refused rounds apply nothing. Before WP-243, Pass 5b
+    //    read round 2's provisional sides (`M(A);`'s copy staying, `M(B);`'s in a refused
+    //    span) and failed `content_key_split`, check d N-1's class; fix round 1 of WP-232
+    //    pinned `B` by the collision instead, which design 232r §5.5 retired. Read in the
+    //    refusal-free round 3, both copies stay and nothing collides.
     let x_two = "namespace inner { struct I { int i; }; }\n\
                  #define M(n) using namespace inner; struct n { int v; }\n\
                  M(A);\nM(B);\nstruct K { int k; };\n";
@@ -7673,14 +7678,20 @@ fn render_wp228_extra_variants() {
     {
         let xh = format!("namespace legacy {{\n{x_two}}}\n");
         let m = format!("#include \"x.h\"\nint main() {{ return {use_two} ? 0 : 1; }}\n");
-        let (staying, moving) = content_key_split_error(
+        let r = run(
             "wp221_wp228_two_invocations_stay_legacy_A",
             &[("x.h", &xh), ("m.cpp", &m)],
             &one("m.cpp"),
             "stay legacy::A\n",
         );
-        assert_eq!(staying, ("x.h".to_owned(), nth_offset(&xh, "M(A);", 0)));
-        assert_eq!(moving, ("x.h".to_owned(), nth_offset(&xh, "M(B);", 0)));
+        let s = r.summary();
+        assert_eq!(r.rounds.len(), 3, "{s}");
+        assert!(r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{s}");
+        assert!(r.refused(1, "x.h", BlockRefusalKind::MacroBody), "{s}");
+        for n in ["legacy::A", "legacy::B", "legacy::inner::I"] {
+            assert!(stays_either(&r, n), "{n}:\n{s}");
+        }
+        assert!(!stays_either(&r, "legacy::K"), "{s}");
     }
 
     // 5. Empty `namespace inner {}` and `inner` populated only after `M(A);`: fail closed.
@@ -9412,6 +9423,44 @@ fn content_key_split_error_std(
     policy: &str,
     std: &str,
 ) -> ((String, u64), (String, u64)) {
+    match fold_rounds_std(tag, files, obs, policy, std).pop() {
+        Some(Round::Split(staying, moving)) => (staying, moving),
+        other => panic!("{tag}: expected FoldError::ContentKeySplit; the fold ended {other:?}"),
+    }
+}
+
+/// One fold round of [`fold_rounds`].
+#[derive(Debug, PartialEq, Eq)]
+enum Round {
+    /// The round returned, with its refusal kinds in file and block order; a round
+    /// with none converged (and ends the run).
+    Refused(Vec<BlockRefusalKind>),
+    /// The round failed `FoldError::ContentKeySplit`: (staying (file, offset), moving
+    /// (file, offset)), the files relative to the case's tree.
+    Split((String, u64), (String, u64)),
+}
+
+/// Extracts and folds `files` as [`converge`] does (each round's refusal pins added to
+/// the next), and returns every round until one converges or fails
+/// `FoldError::ContentKeySplit` (WP-243: which round reads a collision). Panics on any
+/// other error, on refusals that pin nothing new, and after 4 rounds.
+fn fold_rounds(
+    tag: &str,
+    files: &[(&str, &str)],
+    obs: &[(&str, &[&str])],
+    policy: &str,
+) -> Vec<Round> {
+    fold_rounds_std(tag, files, obs, policy, "c++20")
+}
+
+/// [`fold_rounds`] with an explicit `-std=` flag.
+fn fold_rounds_std(
+    tag: &str,
+    files: &[(&str, &str)],
+    obs: &[(&str, &[&str])],
+    policy: &str,
+    std: &str,
+) -> Vec<Round> {
     let fx = Fixture::build_std(tag, files, obs, std);
     let rel = |p: &[u8]| {
         String::from_utf8_lossy(p)
@@ -9420,6 +9469,7 @@ fn content_key_split_error_std(
             .to_owned()
     };
     let mut pins: Vec<Digest> = Vec::new();
+    let mut rounds = Vec::new();
     for _ in 0..4 {
         let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
         opts.policy = Policy::parse(policy).unwrap();
@@ -9434,28 +9484,34 @@ fn content_key_split_error_std(
                 let text = e.to_string();
                 assert!(text.starts_with("fold: content_key_split: "), "{tag}: {text}");
                 assert!(text.contains("remove one copy by hand"), "{tag}: the repair: {text}");
-                return ((rel(&staying.0), staying.1), (rel(&moving.0), moving.1));
+                rounds.push(Round::Split((rel(&staying.0), staying.1), (rel(&moving.0), moving.1)));
+                eprintln!("fold_rounds {tag}: {rounds:?}");
+                return rounds;
             }
-            Err(e) => panic!("{tag}: expected FoldError::ContentKeySplit, got {e}"),
+            Err(e) => panic!("{tag}: fold: {e} (after {rounds:?})"),
             Ok(out) => {
-                let fresh: BTreeSet<Digest> = out
+                let refusals: Vec<_> = out
                     .file_parts
                     .values()
                     .flat_map(|p| &p.blocks)
                     .flat_map(|b| &b.refusals)
+                    .collect();
+                rounds.push(Round::Refused(refusals.iter().map(|r| r.kind).collect()));
+                if refusals.is_empty() {
+                    eprintln!("fold_rounds {tag}: {rounds:?}");
+                    return rounds;
+                }
+                let fresh: BTreeSet<Digest> = refusals
+                    .iter()
                     .flat_map(|r| r.pins.iter().copied())
                     .filter(|k| !pins.contains(k))
                     .collect();
-                assert!(
-                    !fresh.is_empty(),
-                    "{tag}: expected FoldError::ContentKeySplit; the fold converged: {:?}",
-                    out.file_parts.values().map(|p| &p.blocks).collect::<Vec<_>>()
-                );
+                assert!(!fresh.is_empty(), "{tag}: refusals that pin nothing new: {rounds:?}");
                 pins.extend(fresh);
             }
         }
     }
-    panic!("{tag}: expected FoldError::ContentKeySplit; no outcome in 4 rounds")
+    panic!("{tag}: no outcome in 4 rounds: {rounds:?}")
 }
 
 /// Byte offset of the `n`th (0-based) occurrence of `needle` in `src`.
@@ -10902,24 +10958,21 @@ const WP232_N1_MACRO_M: &str = "#include \"x.h\"\n\
     int use() { return $(legacy::S){1}.s + $(legacy::P){2}.p + $(legacy::Q){3}.q \
     + $(legacy::k)(); }\n";
 
-/// Check d N-1 (known limit; fails closed, a spurious error). Round 1 refuses
-/// `macro_body` at `SM` (pinning `Q`), so the span is in no stayer run and its
-/// `static_assert` reads as moving against block 1's staying copy: Pass 5b fails the
-/// fold in a round whose plan is never applied. After the pin the whole block stays and
-/// nothing collides (with the check off the image compiles and verifies). Follow-up fix:
-/// read collisions only from a round with no refusal (a refused round applies nothing).
-/// This test asserts today's error; the fix turns it into a converging case.
+/// Check d N-1 (fixed by WP-243). Round 1 refuses `macro_body` at `SM` (pinning `Q`), so
+/// the span is in no stayer run and its `static_assert` reads as moving against block
+/// 1's staying copy; before WP-243 Pass 5b failed the fold there, in a round whose plan
+/// is never applied. Pass 5b now reads collisions only in a round with no refusal: after
+/// the pin the whole block stays, nothing collides, and the image compiles and verifies.
 #[test]
-fn known_limit_wp232_collision_read_in_refused_round_macro_span() {
-    let x = WP232_N1_MACRO_X;
-    let (staying, moving) = content_key_split_error(
-        "wp232_n1_macro_span",
-        &[("x.h", x), ("m.cpp", WP232_N1_MACRO_M)],
-        &one("m.cpp"),
-        "stay legacy::S\nstay legacy::P\n",
-    );
-    assert_eq!(staying, ("x.h".to_owned(), nth_offset(x, "static_assert(", 1)));
-    assert_eq!(moving, ("x.h".to_owned(), nth_offset(x, "SM }", 0)));
+fn render_wp232_collision_read_after_refusals_macro_span() {
+    let files = [("x.h", WP232_N1_MACRO_X), ("m.cpp", WP232_N1_MACRO_M)];
+    let policy = "stay legacy::S\nstay legacy::P\n";
+    let r = run("wp232_n1_macro_span", &files, &one("m.cpp"), policy);
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert!(r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{}", r.summary());
+    assert!(r.stays("legacy::P") && r.stays("legacy::Q"), "{}", r.summary());
+    assert!(!r.stays("legacy::k()"), "{}", r.summary());
+    assert_eq!(r.dispositions("x.h")[..2], [STAY, STAY], "{}", r.summary());
 }
 
 /// The control of the case above: without block 1's copy there is no collision; round
@@ -10953,20 +11006,19 @@ const WP232_N1_INC_M: &str = "#include \"x.h\"\n\
     int use() { return $(legacy::inner::S){1}.s + $(legacy::inner::P){2}.p \
     + $(legacy::inner::Q){3}.q + $(legacy::k)(); }\n";
 
-/// Check d N-1 (known limit, included mixed opening): the same spurious error as the
-/// macro-span form, from an `include_split` refusal. Follow-up fix: read collisions only
-/// from a round with no refusal. Asserts today's error.
+/// Check d N-1, included mixed opening (fixed by WP-243): the same provisional
+/// collision as the macro-span form, from an `include_split` refusal in round 1. Read
+/// only in the refusal-free round 2, where `pq.inc`'s opening stays whole: the fold
+/// converges, and the image compiles and verifies.
 #[test]
-fn known_limit_wp232_collision_read_in_refused_round_included_mixed() {
-    let x = WP232_N1_INC_X;
-    let (staying, moving) = content_key_split_error(
-        "wp232_n1_inc_mixed",
-        &[("pq.inc", WP232_N1_INC), ("x.h", x), ("m.cpp", WP232_N1_INC_M)],
-        &one("m.cpp"),
-        "stay legacy::inner::S\nstay legacy::inner::P\n",
-    );
-    assert_eq!(staying, ("x.h".to_owned(), nth_offset(x, "static_assert(", 0)));
-    assert_eq!(moving, ("pq.inc".to_owned(), nth_offset(WP232_N1_INC, "static_assert(", 0)));
+fn render_wp232_collision_read_after_refusals_included_mixed() {
+    let files = [("pq.inc", WP232_N1_INC), ("x.h", WP232_N1_INC_X), ("m.cpp", WP232_N1_INC_M)];
+    let policy = "stay legacy::inner::S\nstay legacy::inner::P\n";
+    let r = run("wp232_n1_inc_mixed", &files, &one("m.cpp"), policy);
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert!(r.refused(0, "pq.inc", IS), "{}", r.summary());
+    assert!(r.stays("legacy::inner::P") && r.stays("legacy::inner::Q"), "{}", r.summary());
+    assert!(!r.stays("legacy::k()"), "{}", r.summary());
 }
 
 /// The control of the case above: without the copy beside `S`, no collision; the fold
@@ -10982,6 +11034,294 @@ fn render_wp232_collision_read_in_refused_round_included_mixed_control() {
     );
     assert!(r.stays("legacy::inner::P") && r.stays("legacy::inner::Q"), "{}", r.summary());
     assert!(!r.stays("legacy::k()"), "{}", r.summary());
+}
+
+// --- WP-243: Pass 5b reads collisions only in a round with no refusal (check d N-1's
+// class: a check that reads a round's provisional state as final).
+
+/// WP-243 variant 1, a refusal in round 2: `SM` refuses `macro_body` in round 1 (pinning
+/// the primary `Q`), which keeps `Q<int>` by S7 in round 2, where `TM` (`Q<int>` with
+/// the mover `R`) refuses `macro_body` in turn. Round 1 has no collision (both copies of
+/// the `static_assert` move); round 2's sides collide (`SM`'s copy stays, `TM`'s is in a
+/// refused span), although round 2 also applies nothing; round 3 keeps both. Kills a
+/// check of every round and a check of every round after the first ("the last").
+#[test]
+fn render_wp243_collision_read_after_refusal_in_round_2() {
+    let x = "#pragma once\n\
+             #define SM static_assert(sizeof(int) >= 2); struct P { int p; }; \
+             template <class T> struct Q { T q; };\n\
+             #define TM static_assert(sizeof(int) >= 2); template <> struct Q<int> { int z; }; \
+             struct R { int r; };\n\
+             namespace legacy { struct S { int s; }; }\n\
+             namespace legacy { SM }\n\
+             namespace legacy { TM }\n\
+             namespace legacy { constexpr int k() { return 1; } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::S){1}.s + $(legacy::P){2}.p + $(legacy::Q)<char>{3}.q \
+             + $(legacy::Q|legacy::Q<int>)<int>{4}.z + $(legacy::R){5}.r + $(legacy::k)(); }\n";
+    let files = [("x.h", x), ("m.cpp", m)];
+    let policy = "stay legacy::S\nstay legacy::P\n";
+    let r = run("wp243_round2_refusal", &files, &one("m.cpp"), policy);
+    assert_eq!(r.rounds.len(), 3, "{}", r.summary());
+    assert!(r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{}", r.summary());
+    assert!(r.refused(1, "x.h", BlockRefusalKind::MacroBody), "{}", r.summary());
+    assert!(r.stays("legacy::Q<int>") && r.stays("legacy::R"), "{}", r.summary());
+    assert!(!r.stays("legacy::k()"), "{}", r.summary());
+}
+
+/// WP-243 variant 2, two refusals in one round: the macro-span form (`SM`, `macro_body`)
+/// and the included form (`pq.inc`, `include_split`) of check d N-1 in one header, each
+/// refused span holding a copy of a `static_assert` that also stays in block 1. Round 1
+/// refuses both and applies nothing; round 2 keeps both spans whole and nothing collides.
+#[test]
+fn render_wp243_collision_read_after_two_refusals_in_one_round() {
+    let x = "#pragma once\n\
+             #define SM static_assert(sizeof(int) >= 2); struct P { int p; }; struct Q { int q; };\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(int) >= 2); \
+             namespace inner { static_assert(sizeof(int) >= 2); struct S { int s; }; } }\n\
+             namespace legacy { SM }\n\
+             namespace legacy {\n#include \"pq.inc\"\n}\n\
+             namespace legacy { constexpr int k() { return 1; } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::S){1}.s + $(legacy::P){2}.p + $(legacy::Q){3}.q \
+             + $(legacy::inner::S){4}.s + $(legacy::inner::P){5}.p + $(legacy::inner::Q){6}.q \
+             + $(legacy::k)(); }\n";
+    let files = [("pq.inc", WP232_N1_INC), ("x.h", x), ("m.cpp", m)];
+    let policy = "stay legacy::S\nstay legacy::P\nstay legacy::inner::S\nstay legacy::inner::P\n";
+    let r = run("wp243_two_refusals", &files, &one("m.cpp"), policy);
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert!(r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{}", r.summary());
+    assert!(r.refused(0, "pq.inc", IS), "{}", r.summary());
+    assert!(r.stays("legacy::Q") && r.stays("legacy::inner::Q"), "{}", r.summary());
+    assert!(!r.stays("legacy::k()"), "{}", r.summary());
+}
+
+/// WP-243 variant 3, a true collision behind a refusal (review 232d's
+/// `zz232d_round2_true_collision`): round 1 refuses `macro_body` at `SM` and reads no
+/// collision; in round 2, the first with no refusal, `SM`'s copy stays and block 3's
+/// moves, and the fold fails, naming both. Kills "never check".
+#[test]
+fn render_wp243_true_collision_after_refusal_errors() {
+    let x = "#pragma once\n\
+             #define SM static_assert(sizeof(int) >= 2); struct P { int p; }; struct Q { int q; };\n\
+             namespace legacy { struct S { int s; }; }\n\
+             namespace legacy { SM }\n\
+             namespace legacy { static_assert(sizeof(int) >= 2); constexpr int k() { return 1; } }\n";
+    let files = [("x.h", x), ("m.cpp", WP232_N1_MACRO_M)];
+    let rounds =
+        fold_rounds("wp243_true_behind", &files, &one("m.cpp"), "stay legacy::S\nstay legacy::P\n");
+    assert_eq!(
+        rounds,
+        [
+            Round::Refused(vec![BlockRefusalKind::MacroBody]),
+            Round::Split(
+                ("x.h".to_owned(), nth_offset(x, "SM }", 0)),
+                ("x.h".to_owned(), nth_offset(x, "static_assert(", 1)),
+            ),
+        ]
+    );
+}
+
+/// WP-243 variant 3b, a true collision already in round 1 beside a refusal elsewhere:
+/// block 2 (`S`, staying) and block 4 (moving) hold one `static_assert`, while `SM`
+/// refuses `macro_body`. The refused round 1 reads nothing; round 2, refusal-free, fails
+/// with both offsets (the error is not lost, only read in the round that is applied).
+#[test]
+fn render_wp243_true_collision_beside_refusal_errors_in_next_round() {
+    let x = "#pragma once\n\
+             #define SM struct P { int p; }; struct Q { int q; };\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(long) >= 4); }\n\
+             namespace legacy { SM }\n\
+             namespace legacy { static_assert(sizeof(long) >= 4); constexpr int k() { return 1; } }\n";
+    let files = [("x.h", x), ("m.cpp", WP232_N1_MACRO_M)];
+    let rounds =
+        fold_rounds("wp243_true_beside", &files, &one("m.cpp"), "stay legacy::S\nstay legacy::P\n");
+    let at = |n| nth_offset(x, "static_assert(", n);
+    assert_eq!(
+        rounds,
+        [
+            Round::Refused(vec![BlockRefusalKind::MacroBody]),
+            Round::Split(("x.h".to_owned(), at(0)), ("x.h".to_owned(), at(1))),
+        ]
+    );
+}
+
+/// WP-243 variant 4, the refusal in another TU's file: `n.cpp` alone includes `y.h`,
+/// whose `SM` refuses `macro_body` in round 1 with a copy of the `static_assert` that
+/// stays beside `S` in `m.cpp`'s `x.h`. The round refuses as a whole (one fold over
+/// every observer), so nothing is read until round 2, where both copies stay.
+#[test]
+fn render_wp243_collision_read_after_refusal_in_other_tu() {
+    let x = "#pragma once\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(int) >= 2); }\n\
+             namespace legacy { constexpr int k() { return 1; } }\n";
+    let y = "#pragma once\n\
+             #define SM static_assert(sizeof(int) >= 2); struct P { int p; }; struct Q { int q; };\n\
+             namespace legacy { SM }\n";
+    let mc = "#include \"x.h\"\nint use() { return $(legacy::S){1}.s + $(legacy::k)(); }\n";
+    let nc = "#include \"y.h\"\nint use2() { return $(legacy::P){2}.p + $(legacy::Q){3}.q; }\n";
+    let files = [("x.h", x), ("y.h", y), ("m.cpp", mc), ("n.cpp", nc)];
+    let obs: [(&str, &[&str]); 2] = [("m.cpp", &[]), ("n.cpp", &[])];
+    let r = run("wp243_other_tu", &files, &obs, "stay legacy::S\nstay legacy::P\n");
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert!(r.refused(0, "y.h", BlockRefusalKind::MacroBody), "{}", r.summary());
+    assert!(!r.refused_any(0, "x.h"), "{}", r.summary());
+    assert!(r.stays("legacy::Q"), "{}", r.summary());
+    assert!(!r.stays("legacy::k()"), "{}", r.summary());
+}
+
+/// WP-243 variant 4b, the refusal in another TU's file, whose pin keeps a third file:
+/// `n.cpp` alone includes `y.h`, whose `SM` refuses `macro_body` in round 1 (pinning the
+/// primary `Q`); `z.h`, included by `y.h` and refusing nothing, holds `Q<int>` and a copy
+/// of the `static_assert` that stays beside `S` in `m.cpp`'s `x.h`. In round 1 `z.h`'s
+/// block reads `AllMovers`; once `Q` is pinned, `Q<int>` keeps it whole (S7). Kills a
+/// check of each file (or TU) that refuses nothing: the round is provisional everywhere.
+#[test]
+fn render_wp243_collision_read_after_refusal_in_other_tu_keeps_third_file() {
+    let x = "#pragma once\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(int) >= 2); }\n\
+             namespace legacy { constexpr int k() { return 1; } }\n";
+    let y = "#pragma once\n\
+             #define SM struct P { int p; }; template <class T> struct Q { T q; };\n\
+             namespace legacy { SM }\n\
+             #include \"z.h\"\n";
+    let z = "#pragma once\n\
+             namespace legacy { template <> struct Q<int> { int z; }; \
+             static_assert(sizeof(int) >= 2); }\n";
+    let mc = "#include \"x.h\"\nint use() { return $(legacy::S){1}.s + $(legacy::k)(); }\n";
+    let nc = "#include \"y.h\"\n\
+             int use2() { return $(legacy::P){2}.p + $(legacy::Q)<char>{3}.q \
+             + $(legacy::Q|legacy::Q<int>)<int>{4}.z; }\n";
+    let files = [("x.h", x), ("y.h", y), ("z.h", z), ("m.cpp", mc), ("n.cpp", nc)];
+    let obs: [(&str, &[&str]); 2] = [("m.cpp", &[]), ("n.cpp", &[])];
+    let r = run("wp243_other_tu_third", &files, &obs, "stay legacy::S\nstay legacy::P\n");
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert!(r.refused(0, "y.h", BlockRefusalKind::MacroBody), "{}", r.summary());
+    assert!(!r.refused_any(0, "z.h") && !r.refused_any(0, "x.h"), "{}", r.summary());
+    assert!(r.stays("legacy::Q<int>"), "{}", r.summary());
+    assert_eq!(r.dispositions("z.h"), [STAY], "{}", r.summary());
+    assert!(!r.stays("legacy::k()"), "{}", r.summary());
+}
+
+/// WP-243 variant 5, a refusal whose pin keeps an unrefused block: `SM` refuses
+/// `macro_body` in round 1, pinning the primary `Q`; block 3 holds `Q<int>` and a copy of
+/// block 1's staying `static_assert`, and is neither refused nor in a refused span, but
+/// reads `AllMovers` in round 1 because `Q<int>` follows `Q` only once `Q` is pinned
+/// (S7). Round 2 keeps block 3 whole and nothing collides. Kills a check that skips only
+/// the units of refused spans and blocks: the whole round is provisional.
+#[test]
+fn render_wp243_collision_read_after_refusal_pin_keeps_other_block() {
+    let x = "#pragma once\n\
+             #define SM struct P { int p; }; template <class T> struct Q { T q; };\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(int) >= 2); }\n\
+             namespace legacy { SM }\n\
+             namespace legacy { template <> struct Q<int> { int z; }; static_assert(sizeof(int) >= 2); }\n\
+             namespace legacy { constexpr int k() { return 1; } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::S){1}.s + $(legacy::P){2}.p + $(legacy::Q)<char>{3}.q \
+             + $(legacy::Q|legacy::Q<int>)<int>{4}.z + $(legacy::k)(); }\n";
+    let files = [("x.h", x), ("m.cpp", m)];
+    let r = run("wp243_pin_keeps_other", &files, &one("m.cpp"), "stay legacy::S\nstay legacy::P\n");
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert!(r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{}", r.summary());
+    assert!(r.stays("legacy::Q<int>"), "{}", r.summary());
+    assert!(!r.stays("legacy::k()"), "{}", r.summary());
+    assert_eq!(r.dispositions("x.h")[..3], [STAY, STAY, STAY], "{}", r.summary());
+}
+
+/// Review 243 MF-1, variant A: a true collision whose two copies both sit in a refused
+/// block (`pq.inc`'s included mixed opening refuses `include_split`), with a third copy
+/// in a moving block of `x.h`. Round 1 refuses and reads nothing; round 2, with no
+/// refusal, keeps the included block whole (both its copies stay) while the third copy
+/// moves with `k2`, and the fold fails, naming a `pq.inc` copy and the `x.h` copy. A
+/// collision whose staying copies sat in a block-refused opening is not lost.
+#[test]
+fn render_wp243_both_copies_in_refused_block_true_collision() {
+    let inc = "namespace inner { static_assert(sizeof(int) >= 2); struct P { int p; }; \
+               static_assert(sizeof(int) >= 2); struct Q { int q; }; }\n";
+    let x = "#pragma once\n\
+             namespace legacy { namespace inner { struct S { int s; }; } }\n\
+             namespace legacy {\n#include \"pq.inc\"\n}\n\
+             namespace legacy { namespace inner { static_assert(sizeof(int) >= 2); \
+             constexpr int k2() { return 1; } } }\n\
+             namespace legacy { constexpr int k() { return 1; } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::inner::S){1}.s + $(legacy::inner::P){2}.p \
+             + $(legacy::inner::Q){3}.q + $(legacy::inner::k2)() + $(legacy::k)(); }\n";
+    let files = [("pq.inc", inc), ("x.h", x), ("m.cpp", m)];
+    let rounds = fold_rounds(
+        "wp243_both_in_refused",
+        &files,
+        &one("m.cpp"),
+        "stay legacy::inner::S\nstay legacy::inner::P\n",
+    );
+    assert_eq!(
+        rounds,
+        [
+            Round::Refused(vec![IS, IS]),
+            Round::Split(
+                ("pq.inc".to_owned(), nth_offset(inc, "static_assert(", 0)),
+                ("x.h".to_owned(), nth_offset(x, "static_assert(", 0)),
+            ),
+        ]
+    );
+}
+
+/// Review 243 MF-1, variant A's control: without the moving copy, round 2 keeps the
+/// included block whole (both copies stay, `Q` with them) and converges.
+#[test]
+fn render_wp243_both_copies_in_refused_block_control() {
+    let inc = "namespace inner { static_assert(sizeof(int) >= 2); struct P { int p; }; \
+               static_assert(sizeof(int) >= 2); struct Q { int q; }; }\n";
+    let x = "#pragma once\n\
+             namespace legacy { namespace inner { struct S { int s; }; } }\n\
+             namespace legacy {\n#include \"pq.inc\"\n}\n\
+             namespace legacy { constexpr int k() { return 1; } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::inner::S){1}.s + $(legacy::inner::P){2}.p \
+             + $(legacy::inner::Q){3}.q + $(legacy::k)(); }\n";
+    let files = [("pq.inc", inc), ("x.h", x), ("m.cpp", m)];
+    let r = run(
+        "wp243_both_in_refused_ctl",
+        &files,
+        &one("m.cpp"),
+        "stay legacy::inner::S\nstay legacy::inner::P\n",
+    );
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert!(r.refused(0, "pq.inc", IS), "{}", r.summary());
+    assert!(r.stays("legacy::inner::Q"), "{}", r.summary());
+    assert!(!r.stays("legacy::k()"), "{}", r.summary());
+}
+
+/// Review 243 MF-1, variant B: a true collision across two TUs, only one TU's file
+/// refusing. `x.h` (TU `m.cpp`) holds a copy beside the staying `S`; `y.h` (TU `n.cpp`)
+/// refuses `macro_body` at `SM` and holds a moving copy in a separate, unrefused block.
+/// Round 1 refuses as a whole and reads nothing; round 2, with no refusal, fails with the
+/// `x.h` staying copy and the `y.h` moving copy.
+#[test]
+fn render_wp243_two_tus_true_collision_one_refuses() {
+    let x = "#pragma once\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(int) >= 2); }\n";
+    let y = "#pragma once\n\
+             #define SM struct P { int p; }; struct Q { int q; };\n\
+             namespace legacy { SM }\n\
+             namespace legacy { static_assert(sizeof(int) >= 2); constexpr int k() { return 1; } }\n";
+    let mc = "#include \"x.h\"\nint use() { return $(legacy::S){1}.s; }\n";
+    let nc = "#include \"y.h\"\n\
+              int use2() { return $(legacy::P){2}.p + $(legacy::Q){3}.q + $(legacy::k)(); }\n";
+    let files = [("x.h", x), ("y.h", y), ("m.cpp", mc), ("n.cpp", nc)];
+    let obs: [(&str, &[&str]); 2] = [("m.cpp", &[]), ("n.cpp", &[])];
+    let rounds = fold_rounds("wp243_two_tus", &files, &obs, "stay legacy::S\nstay legacy::P\n");
+    assert_eq!(
+        rounds,
+        [
+            Round::Refused(vec![BlockRefusalKind::MacroBody]),
+            Round::Split(
+                ("x.h".to_owned(), nth_offset(x, "static_assert(", 0)),
+                ("y.h".to_owned(), nth_offset(y, "static_assert(", 0)),
+            ),
+        ]
+    );
 }
 
 /// Check d N-2: `in.inc` writes an opening of `legacy::inner` that holds only a

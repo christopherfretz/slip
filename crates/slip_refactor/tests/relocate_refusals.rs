@@ -6271,3 +6271,67 @@ fn k3_q1_v9_only_the_path_differs_refuses() {
     let lp = pin_loop("l1-v9b-only-path-same-tu", &rule(), "", &files, Some(obs));
     assert_refused_then_kept("l1-v9b", &lp, &refused, &files, Some(obs));
 }
+
+// Review 243 SF-1 (known limit; fails closed): a refusal the map writes
+// (`inline_mismatch`, `inline_unknown`; `blocks.rs`) is no block refusal of the fold, so
+// WP-243's `round_refuses` does not see it and Pass 5b reads that round's sides,
+// although the round is never applied and its pins join the stay set next round
+// (`09` §11.3). `spec/migrate.md` kind 3 records the limit; the full fix is for whoever
+// applies an accepted round to raise the error from the fold's collision data
+// (`FoldOutput::provisional_collisions` is a step toward it).
+
+const WP243_ACME_DEP: &str = "#pragma once\ninline namespace acme {\nint x;\n}\n";
+
+/// Review 243 SF-1 (known limit; fails closed, a spurious error). `a.cpp` holds one
+/// `static_assert` beside the staying `S` (block 1) and one beside `f` (block 2), which
+/// moves in round 1. The map would refuse `inline_mismatch` at block 2, pinning
+/// `legacy::f()`, but the fold runs first and sees no refusal of its own, so round 1
+/// fails `content_key_split` (block 1's copy stays, block 2's moves). Controls: with the
+/// map's pin given by hand both copies stay and the loop converges; without the copy
+/// beside `S`, round 1 refuses `inline_mismatch` and round 2 converges. Asserts today's
+/// error.
+#[test]
+fn known_limit_wp243_map_refusal_round_reads_collision() {
+    let a = "#include \"dep/acme.h\"\n\
+             namespace legacy {\nstruct S { int s; };\nstatic_assert(sizeof(int) >= 2);\n}\n\
+             namespace legacy {\nstatic_assert(sizeof(int) >= 2);\ninline int f() { return 1; }\n}\n";
+    let files = [("dep/acme.h", WP243_ACME_DEP), ("a.cpp", a)];
+    let lp = pin_loop("wp243-map-collision", &rule(), "stay legacy::S\n", &files, None);
+    let at = |n| a.match_indices("static_assert(").nth(n).unwrap().0;
+    assert!(
+        matches!(&lp.end, End::FoldError(e) if e.contains("content_key_split")
+            && e.contains(&format!("a.cpp@{} and moves at ", at(0)))
+            && e.contains(&format!("a.cpp@{}, and the fold", at(1)))),
+        "{:?}",
+        lp.end
+    );
+    assert_eq!(lp.rounds, 1, "the error is read in round 1: {:?}", lp.refusals);
+
+    // The control: the pin the map would add, given by hand: both copies stay.
+    let lp2 = pin_loop(
+        "wp243-map-collision-pinned",
+        &rule(),
+        "stay legacy::S\nstay legacy::f()\n",
+        &files,
+        None,
+    );
+    assert_converged("wp243-map-collision-pinned", &lp2, None);
+    assert_eq!(lp2.rounds, 1, "{:?}", lp2.refusals);
+
+    // Control 2: no copy beside `S`: round 1 refuses `inline_mismatch` at the map, and
+    // round 2, with `legacy::f()` pinned, converges.
+    let a3 = "#include \"dep/acme.h\"\n\
+              namespace legacy {\nstruct S { int s; };\n}\n\
+              namespace legacy {\nstatic_assert(sizeof(int) >= 2);\ninline int f() { return 1; }\n}\n";
+    let files3 = [("dep/acme.h", WP243_ACME_DEP), ("a.cpp", a3)];
+    let lp3 = pin_loop("wp243-map-nocopy", &rule(), "stay legacy::S\n", &files3, None);
+    assert_converged("wp243-map-nocopy", &lp3, None);
+    assert_eq!(lp3.rounds, 2, "{:?}", lp3.refusals);
+    assert!(
+        lp3.refusals[0]
+            .iter()
+            .any(|r| r.starts_with("refuse(inline_mismatch) ") && r.ends_with(" pin legacy::f()")),
+        "{:?}",
+        lp3.refusals
+    );
+}
