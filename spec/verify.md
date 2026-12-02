@@ -1408,10 +1408,24 @@ says what the policy says (each `stay` target bound to pre-image keys in
 `kept`). C2 is `slip declare`'s and its writers', outside the trusted
 base; its refusals below are early, friendlier copies of checks the
 trusted base makes anyway. `slip declare` resolves no C++ names: a line
-binds a unit by byte equality with its display name, or by key
-(`@<hex>`). Binding a policy's C++ name to entities is a Kiln query (KQ,
-"designated members"); until it exists a writer that cannot bind a `stay`
-target reports it as a rejection, never drops it.
+binds a unit by byte equality with its display name, or by unit id
+(`@<hex>`, `spec/model.md` §3.1). A writer binds a policy's `stay` target
+to unit ids with `slip units --name` over the pre-images (`spec/exec.md`
+§8.9: the fold's designator index, `spec/migrate.md` §7), else to the
+units whose display name is byte-equal to the whole target; resolving
+the targets no designator binds is a Kiln query (KQ2, "designated
+members"). A writer that cannot bind a `stay` target reports it as a
+rejection, never drops it.
+
+A namespace-scope using-declarator has a designator (`spec/migrate.md`
+§2.2, `how = using_decl`): the namespace that holds it and the name it
+introduces, from Kiln's record of the using-declaration. `stay legacy::g`
+over `using dep::g; int g(int);` in `legacy` binds both units, and keeps
+the using-declaration where it is; each declarator of `using dep::f,
+dep::g;` is its own unit, bound by its own name. A using-directive, `using
+enum` (and the enumerators it brings), a shadow and a using-declaration at
+class or block scope have none: `stay legacy::Red` with `Red` only
+through `using enum` binds nothing (`unbound no_unit`).
 
 **The text.** UTF-8; a byte order mark at its start is skipped. A line that is empty, or blank, or whose first
 character after blanks is `#`, is ignored. Every other line is one of
@@ -1437,11 +1451,35 @@ unlisted <entity>
   (`ns::f(int, char *)`); no splitting, no normalising, no "contains". The
   optional `[<kind>]` is the name of a key kind (`digest-kinds.md` §3.1:
   `[function]`, `[using_declaration]`), for a name that units of two kinds
-  share. `@<hex>` (WP-220 fix round 2) is 16 to 64 lowercase hex digits
-  and takes no kind: it names the one `KeyId` of the line's set of records
-  that starts with them (none: `NoUnit`; two or more: `Ambiguous`). It
-  names what display names cannot (two units of one name, one kind and two
-  keys) and spares a writer that holds keys the round trip through names.
+  share. `@<hex>` (WP-220 fix round 2; design 224r §2) is 16 to 64
+  lowercase hex digits and takes no kind: it names the one **unit id**
+  (`spec/model.md` §3.1) of the line's set of records that starts with
+  them, through `slip_model::unit_ref::resolve`. A record's unit id is
+  `Record::unit_id`, from the function the fold's unit keys take theirs
+  from (`slip_digest::query::unit_id_of`): a program-wide record's is its
+  `KeyId`; a TU-local record's (internal linkage or in an unnamed
+  namespace, a using-declaration in one included; a local record of
+  WP-144 that is neither, such as a using-declaration elsewhere, is named
+  by its `KeyId`) is `local_unit_key(KeyId, f)`, `f` the file of its first
+  declaration in its translation unit; and the line then binds the record
+  (its `KeyId`) as a name would. **A stated limit** (review of P-b,
+  finding 5): the line carries the `KeyId`, so the TU-local units of one
+  `KeyId` in different files are not kept apart: `@` of one keeps them
+  all, and an image that keeps one and moves another is rejected, the
+  right pairing too. It fails closed
+  (`known_limit_tu_local_at_split_across_files_rejected`). None: `NoUnit`, and
+  when the digits start the raw `KeyId` of TU-local records the message
+  lists their unit ids and files (a raw `KeyId` of a TU-local unit never
+  binds); two or more:
+  `Ambiguous`, listing the full 64-digit unit ids. It names what display
+  names cannot (two units of one name, one kind and two keys) and spares a
+  writer that holds keys the round trip through names. The test harness
+  passes a policy's `stay @<hex>` here as written (`Binding::Id`): this is
+  the fold's resolver (`unit_ref::resolve`) over another set, every
+  pre-image record (part, derived and dependency units included) where the
+  fold's `@` sees owned ownership entities only. So a part or derived
+  unit's id can bind here and be `PolicyNamesNothing` in the fold; the
+  planner then refuses first, and it fails closed (re-check b of P-b, N-1).
 - For `relocate`, the rest is split at its first ` => `. The right side is
   split at its last `::`; what follows, trimmed, is `<name>`: an identifier
   (`[A-Za-z_][A-Za-z0-9_]*`), or `=` for "the name it has". What precedes,

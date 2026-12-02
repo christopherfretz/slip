@@ -784,6 +784,9 @@ fn s8_9_units_options() {
             "--match",
             "f(",
             "--match=g",
+            "--name",
+            "legacy::f",
+            "--name=::legacy::g",
         ]),
         UnitsArgs {
             plan: "abcd".into(),
@@ -794,11 +797,25 @@ fn s8_9_units_options() {
             only: vec![b"a".to_vec()],
             limit: Some(1),
             matches: vec![b"f(".to_vec(), b"g".to_vec()],
+            fields: false,
+            names: vec![b"legacy::f".to_vec(), b"::legacy::g".to_vec()],
         }
     );
     let u = units_args(&["units", "--plan", "p"]);
     assert!(
-        !u.post_image && !u.key_fields && u.matches.is_empty() && u.image == ImageArgs::default()
+        !u.post_image
+            && !u.key_fields
+            && !u.fields
+            && u.matches.is_empty()
+            && u.names.is_empty()
+            && u.image == ImageArgs::default()
+    );
+    // P-b (`224r` §2): `--fields` takes no value, and not with `--key-fields`.
+    assert!(units_args(&["units", "--fields", "--plan", "p"]).fields);
+    assert_eq!(usage_error(&["units", "--plan", "p", "--fields=1"]), "`--fields` takes no value");
+    assert_eq!(
+        usage_error(&["units", "--plan", "p", "--fields", "--key-fields"]),
+        "`units` takes `--key-fields` or `--fields`, not both"
     );
     assert_eq!(
         usage_error(&["units", "--plan", "p", "--key-fields=1"]),
