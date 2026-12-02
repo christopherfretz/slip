@@ -14,7 +14,7 @@ use slip_kiln::tree::Tree;
 use slip_model::migrate::{
     BlockDisposition, BlockRefusalKind, DefinedFact, FACT_KIND_DEFINED, FACT_KIND_MEMBERS,
     FACT_KIND_OWNERSHIP, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, LocalResident,
-    MembersFact, MigrateRule, OwnershipFact, Policy, ReadingFact, RoleGap, StayReason,
+    MembersFact, MigrateRule, OwnershipFact, Policy, ReadingFact, RoleGap, StayReason, UnnamedUnit,
     UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::transform::Ownership;
@@ -3273,53 +3273,147 @@ fn proc_cpu_ticks(path: &str) -> Option<u64> {
     Some(utime.saturating_add(stime))
 }
 
-/// MF2' & MF-D (WP-229 FR2, MF-A + N-A): fact extraction scales linearly /
-/// O(N log N) (NOT quadratically) in namespace openings from 1,600 to 25,600
-/// openings (16× openings -> `<= 20.8×`, i.e., `1.3 × 16`, on BOTH deterministic
-/// `ExtractWork` counters AND interleaved thread on-CPU time from
-/// `/proc/thread-self/stat`).
+/// The sizes of the extract growth tests: 16× the units (WP-229 MF-A).
+const GROWTH_SMALL_N: usize = 1_600;
+/// See [`GROWTH_SMALL_N`].
+const GROWTH_LARGE_N: usize = 25_600;
+/// `1.3 × 16`. What this limit catches and what it does not (WP-239, re-check c of
+/// WP-229, N-1) is in [`fold_mf2_openings_linear_growth_1600_vs_25600`]'s comment.
+const GROWTH_LIMIT: f64 = 20.8;
+/// The margin of [`members_pp_limit`] over pure binary-search growth: 5%, and no 1.3 noise
+/// slack, because `pp_barrier_checks` is a deterministic counter (WP-239 review, MF-1).
+const MEMBERS_PP_MARGIN: f64 = 1.05;
+
+/// The `pp_barrier_checks` limit of [`fold_wp239_opening_members_linear_growth_1600_vs_25600`],
+/// derived from its fixture's sizes (WP-239 review, MF-1). There the counter is mostly Pass
+/// 3b's `innermost_opening`, a binary search per declaration over the file's opening slots
+/// (`legacy` and its `n / 8` unnamed namespaces: `n / 8 + 1` slots, about `log2(n / 8 + 2)`
+/// steps), plus 1–2 parent-walk steps per call. So the limit is
+/// `1.05 × 16 × log2(3,202) / log2(202) ≈ 25.5×`. Clean code measures about 21.9×; a
+/// quadratic grows it 256×; the review's `P2` (a sibling walk on 1 call in 512, or 256)
+/// reached 25.76× (28.49×), under the old `1.3 × 16 × ln 25,600 / ln 1,600 ≈ 28.6`.
+fn members_pp_limit() -> f64 {
+    #[allow(clippy::cast_precision_loss, reason = "the fixture sizes are well below 2^52")]
+    let steps = |n: usize| ((n / 8 + 2) as f64).log2();
+    #[allow(clippy::cast_precision_loss, reason = "the fixture sizes are well below 2^52")]
+    let units = (GROWTH_LARGE_N / GROWTH_SMALL_N) as f64;
+    MEMBERS_PP_MARGIN * units * steps(GROWTH_LARGE_N) / steps(GROWTH_SMALL_N)
+}
+
+/// 2 AB + 2 BA rounds; the verdict is their median.
+const GROWTH_ABBA_ROUNDS: usize = 4;
+
+/// The fixture of [`fold_mf2_openings_linear_growth_1600_vs_25600`] at `n` openings
+/// (one file, `a.cpp`).
 ///
-/// Why both layers are needed:
-/// - `ExtractWork` deterministically counts shared cache/search steps (`Keys`,
-///   `NsCache`, `FileCache`, `members.rs` PP/opening searches, blob rows),
-///   catching counted regressions (`M1a`, `M1b`, `R1`) with zero noise.
-/// - Pure inner loops inside individual passes (`ownership`, `defined`,
-///   `primaries`, `existing`, `destination`, `readings`, `survey_*`) do not hit
-///   those shared counters; widening the pair to 16× magnifies any O(N²) loop
-///   by 256× so even small-constant uncounted quadratics (such as `Vec::contains`
-///   in `ownership.rs`, mutant `A2`, or `BTreeMap` scan `A1`, or uncounted
-///   loops in `readings.rs` / `survey_names.rs` / `members.rs` `R1b`) blow past
-///   `20.8×` on-CPU time.
-/// - Interleaving small and large runs in ABBA order inside one loop on the
-///   same thread cancels host-load / frequency / cache-pressure drift (~30%
-///   when measured sequentially).
-#[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "measures both exact ExtractWork and interleaved on-CPU scaling"
-)]
-fn fold_mf2_openings_linear_growth_1600_vs_25600() {
-    use slip_refactor::relocate::ExtractWork;
-
-    const SMALL_N: usize = 1_600;
-    const LARGE_N: usize = 25_600;
-    const LIMIT: f64 = 20.8; // 1.3 * (25_600 / 1_600)
-    const ABBA_ROUNDS: usize = 4; // 2 AB + 2 BA rounds
-
-    let spawn_worker = |tag: &str, n: usize| {
-        let mut src = String::new();
-        for i in 0..n {
-            // 4 macros per opening (6,400 vs 102,400 file `#define`s across
-            // 1,600 vs 25,600 openings) so an uncounted linear scan of
-            // `defs_undefs` (`R1b`) and small-constant uncounted inner loops
-            // (`A1`, `A2`, and other pass loops) unambiguously exceed `20.8x`
-            // on-CPU time while binary search stays O(N log N).
-            for k in 0..4 {
-                let _ = writeln!(src, "#define MF2_MACRO_{i}_{k} {i}");
-            }
-            let _ = writeln!(src, "namespace legacy {{ struct S{i} {{ int v; }}; }}");
+/// - Every opening `i`: 4 `#define`s and `namespace legacy { struct S{i} { int v; }; }`.
+///   The 4 macros per opening (6,400 vs 102,400 `#define`s) make an uncounted linear
+///   scan of `defs_undefs` (`R1b`) and small-constant uncounted inner loops (`A1`,
+///   `A2`) exceed the limit on CPU time.
+/// - WP-239 (re-check c N-3): every 8th opening is followed by an opening of one
+///   WP-232 unnamed unit, in turn a `static union { … };`, an unnamed namespace holding a
+///   struct and an anonymous union, a `static_assert` and a using-directive (`n / 32`
+///   of each), so `build_anon_union_objects`, `anon_union_object_keys`,
+///   `unnamed_content_key`, `add_unnamed`, `unnamed_list` and `unnamed_scopes_check` in
+///   `relocate/members.rs` run at both sizes.
+fn growth_openings_source(n: usize) -> String {
+    let mut src = String::new();
+    for s in 0..n / 8 {
+        let _ = writeln!(src, "namespace mf2_ud{s} {{}}");
+    }
+    for i in 0..n {
+        for k in 0..4 {
+            let _ = writeln!(src, "#define MF2_MACRO_{i}_{k} {i}");
         }
-        src.push_str("int main() { return 0; }\n");
+        let _ = writeln!(src, "namespace legacy {{ struct S{i} {{ int v; }}; }}");
+        if i % 8 == 0 {
+            let s = i / 8;
+            let _ = match s % 4 {
+                0 => writeln!(
+                    src,
+                    "namespace legacy {{ static union {{ int mf2_sa{s}; long mf2_sb{s}; }}; }}"
+                ),
+                1 => writeln!(
+                    src,
+                    "namespace legacy {{ namespace {{ struct U{s} {{ int v; }}; \
+                     union {{ int mf2_ua{s}; }}; }} }}"
+                ),
+                2 => writeln!(src, "namespace legacy {{ static_assert({s} >= 0, \"s{s}\"); }}"),
+                _ => writeln!(src, "namespace legacy {{ using namespace ::mf2_ud{s}; }}"),
+            };
+        }
+    }
+    src.push_str("int main() { return 0; }\n");
+    src
+}
+
+/// The fixture of [`fold_wp239_opening_members_linear_growth_1600_vs_25600`] at `n`
+/// units (one file, `a.cpp`): ONE opening of `namespace legacy` holding `n` WP-232
+/// unnamed units, in turn (per 8) four `static union { … };`, two `static_assert`s, an
+/// unnamed namespace holding an anonymous union and a using-directive. Its anonymous
+/// unions give `n / 2 + n / 8` unnamed objects.
+fn growth_members_source(n: usize) -> String {
+    let mut src = String::new();
+    for j in (7..n).step_by(8) {
+        let _ = writeln!(src, "namespace mf2_bd{j} {{}}");
+    }
+    src.push_str("namespace legacy {\n");
+    for j in 0..n {
+        let _ = match j % 8 {
+            0..=3 => writeln!(src, "static union {{ int mf2_bu{j}; }};"),
+            4 | 5 => writeln!(src, "static_assert({j} < {n}, \"b{j}\");"),
+            6 => writeln!(src, "namespace {{ union {{ int mf2_bn{j}; }}; }}"),
+            _ => writeln!(src, "using namespace ::mf2_bd{j};"),
+        };
+    }
+    src.push_str("}\nint main() { return 0; }\n");
+    src
+}
+
+/// What a growth fixture's extract recorded in `MembersFact::unnamed`, over every
+/// opening of every blob: proof that the fixture reaches WP-232's paths at its size.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct UnnamedTally {
+    /// Unnamed units recorded, summed over openings.
+    units: usize,
+    /// Of those, the ones flagged [`UnnamedUnit::USING_DIRECTIVE`].
+    directives: usize,
+    /// Of those, the ones flagged [`UnnamedUnit::TU_LOCAL`] (the anonymous unions).
+    tu_local: usize,
+    /// The most unnamed units in one opening.
+    max_per_opening: usize,
+}
+
+fn unnamed_tally(f: &ObserverFacts) -> UnnamedTally {
+    let mut t = UnnamedTally::default();
+    for (blob, _) in f.blobs.values() {
+        let Some(pl) = blob.row(FACT_KIND_MEMBERS) else { continue };
+        for op in MembersFact::from_bytes(pl).unwrap().openings {
+            let has = |flag: u8| op.unnamed.iter().filter(|u| u.flags & flag != 0).count();
+            t.units += op.unnamed.len();
+            t.directives += has(UnnamedUnit::USING_DIRECTIVE);
+            t.tu_local += has(UnnamedUnit::TU_LOCAL);
+            t.max_per_opening = t.max_per_opening.max(op.unnamed.len());
+        }
+    }
+    t
+}
+
+/// One size's worker thread: it parses its fixture once, extracts once (warm), and then
+/// runs `reps` extracts per command, answering with their on-CPU ticks.
+struct GrowthWorker {
+    work: slip_refactor::relocate::ExtractWork,
+    warm_ticks: Option<u64>,
+    tally: UnnamedTally,
+    cmd: std::sync::mpsc::Sender<usize>,
+    res: std::sync::mpsc::Receiver<Option<u64>>,
+    handle: std::thread::JoinHandle<()>,
+}
+
+impl GrowthWorker {
+    fn spawn(tag: &str, src: &str) -> Self {
+        use slip_refactor::relocate::ExtractWork;
+
         let tree = Tree::new(&common::work_root(), tag, &[("a.cpp", src.as_bytes())]).unwrap();
         let root_str = tree.root().to_string_lossy().into_owned();
         let ownership = Ownership {
@@ -3330,9 +3424,10 @@ fn fold_mf2_openings_linear_growth_1600_vs_25600() {
         let obs = tree.observer("a.cpp", "c++20", &[]);
         let r = rule();
         let key_rules = slip_model::keys::RuleTable::new(vec![r.to_key_rule()]).unwrap();
-        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<usize>();
-        let (res_tx, res_rx) = std::sync::mpsc::channel::<Option<u64>>();
-        let (work_tx, work_rx) = std::sync::mpsc::channel::<(ExtractWork, Option<u64>)>();
+        let (cmd, cmd_rx) = std::sync::mpsc::channel::<usize>();
+        let (res_tx, res) = std::sync::mpsc::channel::<Option<u64>>();
+        let (work_tx, work_rx) =
+            std::sync::mpsc::channel::<(ExtractWork, Option<u64>, UnnamedTally)>();
 
         let handle = std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
@@ -3369,7 +3464,7 @@ fn fold_mf2_openings_linear_growth_1600_vs_25600() {
                         let warm_ticks = t0
                             .zip(proc_cpu_ticks("/proc/thread-self/stat"))
                             .map(|(a, b)| b.saturating_sub(a));
-                        let _ = work_tx.send((f.work, warm_ticks));
+                        let _ = work_tx.send((f.work, warm_ticks, unnamed_tally(&f)));
                         // Wait for interleaved commands from the coordinator (`reps` calls each).
                         while let Ok(reps) = cmd_rx.recv() {
                             let t0 = proc_cpu_ticks("/proc/thread-self/stat");
@@ -3395,43 +3490,56 @@ fn fold_mf2_openings_linear_growth_1600_vs_25600() {
                 .unwrap();
             })
             .unwrap();
-        let (work, warm_ticks) = work_rx.recv().expect("worker produced ExtractWork");
-        (work, warm_ticks, cmd_tx, res_rx, handle)
-    };
+        let (work, warm_ticks, tally) = work_rx.recv().expect("worker produced ExtractWork");
+        Self { work, warm_ticks, tally, cmd, res, handle }
+    }
 
+    /// Runs `reps` extracts on the worker's thread; their on-CPU ticks.
+    fn run(&self, reps: usize) -> Option<u64> {
+        self.cmd.send(reps).unwrap();
+        self.res.recv().unwrap()
+    }
+}
+
+/// One growth measurement: exact `ExtractWork` and the recorded unnamed units at both
+/// sizes, and the interleaved on-CPU time.
+struct Growth {
+    what: &'static str,
+    small: (slip_refactor::relocate::ExtractWork, UnnamedTally),
+    large: (slip_refactor::relocate::ExtractWork, UnnamedTally),
+    round_ratios: Vec<f64>,
+    cpu_small: Option<f64>,
+    cpu_large: Option<f64>,
+    total_cpu_ratio: Option<f64>,
+}
+
+/// Measures the extract at [`GROWTH_SMALL_N`] and [`GROWTH_LARGE_N`] units of `fixture`.
+///
+/// Interleaved ABBA on-CPU measurement (WP-229 N-A): only one worker runs at a time,
+/// alternating (small x `small_reps`, large x 1) and (large x 1, small x `small_reps`), so
+/// host-load and frequency drift hit both sizes symmetrically.
+fn measure_extract_growth(what: &'static str, fixture: fn(usize) -> String) -> Growth {
     // Start both workers and let each finish its one-time parse + warm run
     // sequentially so neither competes with the other during warm-up.
-    let (w_small, warm_small_ticks, cmd_s, res_s, handle_s) =
-        spawn_worker("mf2_growth_1600", SMALL_N);
-    let (w_large, _warm_large_ticks, cmd_l, res_l, handle_l) =
-        spawn_worker("mf2_growth_25600", LARGE_N);
+    let small = GrowthWorker::spawn(&format!("{what}_1600"), &fixture(GROWTH_SMALL_N));
+    let large = GrowthWorker::spawn(&format!("{what}_25600"), &fixture(GROWTH_LARGE_N));
 
-    // Interleaved ABBA on-CPU measurement (N-A): only one worker runs at a time,
-    // alternating (small x small_reps, large x 1) and (large x 1, small x small_reps)
-    // so host-load and frequency drift hit both sizes symmetrically.
-    let mut round_ratios = Vec::with_capacity(ABBA_ROUNDS);
+    let mut round_ratios = Vec::with_capacity(GROWTH_ABBA_ROUNDS);
     let mut sum_small_ticks = 0u64;
     let mut sum_large_ticks = 0u64;
     let mut total_small_calls = 0u64;
     let mut total_large_calls = 0u64;
 
-    if let Some(warm_s) = warm_small_ticks {
-        let small_reps = usize::try_from((40 / warm_s.max(1)).clamp(2, 50)).unwrap_or(2);
-        for round in 0..ABBA_ROUNDS {
-            let run_small = || -> Option<u64> {
-                cmd_s.send(small_reps).unwrap();
-                res_s.recv().unwrap()
-            };
-            let run_large = || -> Option<u64> {
-                cmd_l.send(1).unwrap();
-                res_l.recv().unwrap()
-            };
+    if let Some(warm_s) = small.warm_ticks {
+        // WP-239 (re-check c N-4): round up, so the small burst is at least 40 warm-run
+        // ticks (1-tick quantization <= 2.5%); `40 / 16` used to give 2 reps, 32 ticks.
+        let small_reps = usize::try_from(40_u64.div_ceil(warm_s.max(1)).clamp(2, 50)).unwrap_or(2);
+        for round in 0..GROWTH_ABBA_ROUNDS {
             let (dt_s, dt_l) = if round % 2 == 0 {
-                (run_small(), run_large())
+                (small.run(small_reps), large.run(1))
             } else {
-                let l = run_large();
-                let s = run_small();
-                (s, l)
+                let l = large.run(1);
+                (small.run(small_reps), l)
             };
             if let (Some(ds), Some(dl)) = (dt_s, dt_l) {
                 sum_small_ticks = sum_small_ticks.saturating_add(ds);
@@ -3451,6 +3559,8 @@ fn fold_mf2_openings_linear_growth_1600_vs_25600() {
         }
     }
 
+    let GrowthWorker { work: w_small, tally: t_small, cmd: cmd_s, handle: handle_s, .. } = small;
+    let GrowthWorker { work: w_large, tally: t_large, cmd: cmd_l, handle: handle_l, .. } = large;
     drop(cmd_s);
     drop(cmd_l);
     handle_s.join().unwrap();
@@ -3465,87 +3575,201 @@ fn fold_mf2_openings_linear_growth_1600_vs_25600() {
         } else {
             (None, None, None)
         };
+    Growth {
+        what,
+        small: (w_small, t_small),
+        large: (w_large, t_large),
+        round_ratios,
+        cpu_small,
+        cpu_large,
+        total_cpu_ratio,
+    }
+}
 
-    assert!(
-        w_small.key_steps > 0
-            && w_small.pp_barrier_checks >= SMALL_N as u64
-            && w_small.lookup_steps > 0,
-        "work must be measured across all shared counters (incl. >=1 PP check per opening): {w_small:?}"
-    );
-    #[allow(clippy::cast_precision_loss, reason = "work counts are well below 2^52")]
-    let ratio = |hi: u64, lo: u64| hi as f64 / lo as f64;
-    let total_growth = ratio(w_large.total(), w_small.total());
-    let key_growth = ratio(w_large.key_steps, w_small.key_steps);
-    let pp_growth = ratio(w_large.pp_barrier_checks, w_small.pp_barrier_checks);
-    let lookup_growth = ratio(w_large.lookup_steps, w_small.lookup_steps);
-
-    let median_cpu_ratio = if round_ratios.is_empty() {
-        None
-    } else {
-        let mut sorted = round_ratios.clone();
+impl Growth {
+    /// The median of the per-round ratios.
+    fn median_cpu_ratio(&self) -> Option<f64> {
+        let mut sorted = self.round_ratios.clone();
         sorted.sort_by(f64::total_cmp);
         let mid = sorted.len() / 2;
-        Some(if sorted.len() % 2 == 1 {
-            sorted[mid]
-        } else {
-            f64::midpoint(sorted[mid - 1], sorted[mid])
-        })
-    };
-
-    eprintln!(
-        "MF-D growth (16x openings, {SMALL_N}->{LARGE_N}): total {}->{} ({total_growth:.2}x), \
-         key_steps {}->{} ({key_growth:.2}x), pp_barrier_checks {}->{} ({pp_growth:.2}x), \
-         lookup_steps {}->{} ({lookup_growth:.2}x), \
-         interleaved_cpu={cpu_small:?}->{cpu_large:?} ticks/call \
-         (median={median_cpu_ratio:?}x, total={total_cpu_ratio:?}x, rounds={round_ratios:.2?})",
-        w_small.total(),
-        w_large.total(),
-        w_small.key_steps,
-        w_large.key_steps,
-        w_small.pp_barrier_checks,
-        w_large.pp_barrier_checks,
-        w_small.lookup_steps,
-        w_large.lookup_steps,
-    );
-    // Exact linear / O(N log N) scaling is ~16.0-20.3x for 16x openings;
-    // quadratic scaling grows up to 256x in counted work OR in interleaved
-    // thread on-CPU ticks (catching even small-constant uncounted inner loops).
-    assert!(
-        total_growth <= LIMIT,
-        "MF-D quadratic regression (total): {SMALL_N}->{LARGE_N} openings grew {total_growth:.2}x \
-         ({} -> {}; limit {LIMIT:.1}x)",
-        w_small.total(),
-        w_large.total(),
-    );
-    assert!(
-        key_growth <= LIMIT,
-        "MF-D quadratic regression (key_steps): {SMALL_N}->{LARGE_N} openings grew {key_growth:.2}x \
-         ({} -> {}; limit {LIMIT:.1}x)",
-        w_small.key_steps,
-        w_large.key_steps,
-    );
-    assert!(
-        pp_growth <= LIMIT,
-        "MF-D quadratic regression (pp_barrier_checks): {SMALL_N}->{LARGE_N} openings grew {pp_growth:.2}x \
-         ({} -> {}; limit {LIMIT:.1}x)",
-        w_small.pp_barrier_checks,
-        w_large.pp_barrier_checks,
-    );
-    assert!(
-        lookup_growth <= LIMIT,
-        "MF-D quadratic regression (lookup_steps): {SMALL_N}->{LARGE_N} openings grew {lookup_growth:.2}x \
-         ({} -> {}; limit {LIMIT:.1}x)",
-        w_small.lookup_steps,
-        w_large.lookup_steps,
-    );
-    if let Some(cg) = median_cpu_ratio {
-        assert!(
-            cg <= LIMIT,
-            "MF-D quadratic regression (interleaved thread on-CPU time): {SMALL_N}->{LARGE_N} \
-             openings grew {cg:.2}x median (total={total_cpu_ratio:?}x, rounds={round_ratios:.2?}; \
-             {cpu_small:?} -> {cpu_large:?} ticks/call; limit {LIMIT:.1}x)",
-        );
+        match sorted.len() {
+            0 => None,
+            l if l % 2 == 1 => Some(sorted[mid]),
+            _ => Some(f64::midpoint(sorted[mid - 1], sorted[mid])),
+        }
     }
+
+    /// Asserts every `ExtractWork` counter and the median on-CPU ratio grew at most
+    /// [`GROWTH_LIMIT`]×, except `pp_barrier_checks`, which grew at most `pp_limit`×.
+    fn assert_within_limit(&self, pp_limit: f64) {
+        let (w_small, w_large) = (&self.small.0, &self.large.0);
+        let what = self.what;
+        #[allow(clippy::cast_precision_loss, reason = "work counts are well below 2^52")]
+        let ratio = |hi: u64, lo: u64| hi as f64 / lo as f64;
+        let total_growth = ratio(w_large.total(), w_small.total());
+        let key_growth = ratio(w_large.key_steps, w_small.key_steps);
+        let pp_growth = ratio(w_large.pp_barrier_checks, w_small.pp_barrier_checks);
+        let lookup_growth = ratio(w_large.lookup_steps, w_small.lookup_steps);
+        let median_cpu_ratio = self.median_cpu_ratio();
+        let (cpu_small, cpu_large) = (self.cpu_small, self.cpu_large);
+        let (total_cpu_ratio, round_ratios) = (self.total_cpu_ratio, &self.round_ratios);
+
+        eprintln!(
+            "MF-D growth {what} (16x, {GROWTH_SMALL_N}->{GROWTH_LARGE_N}): total {}->{} \
+             ({total_growth:.2}x), key_steps {}->{} ({key_growth:.2}x), pp_barrier_checks \
+             {}->{} ({pp_growth:.2}x), lookup_steps {}->{} ({lookup_growth:.2}x), \
+             interleaved_cpu={cpu_small:?}->{cpu_large:?} ticks/call \
+             (median={median_cpu_ratio:?}x, total={total_cpu_ratio:?}x, rounds={round_ratios:.2?})",
+            w_small.total(),
+            w_large.total(),
+            w_small.key_steps,
+            w_large.key_steps,
+            w_small.pp_barrier_checks,
+            w_large.pp_barrier_checks,
+            w_small.lookup_steps,
+            w_large.lookup_steps,
+        );
+        for (counter, growth, limit, lo, hi) in [
+            ("total", total_growth, GROWTH_LIMIT, w_small.total(), w_large.total()),
+            ("key_steps", key_growth, GROWTH_LIMIT, w_small.key_steps, w_large.key_steps),
+            (
+                "pp_barrier_checks",
+                pp_growth,
+                pp_limit,
+                w_small.pp_barrier_checks,
+                w_large.pp_barrier_checks,
+            ),
+            (
+                "lookup_steps",
+                lookup_growth,
+                GROWTH_LIMIT,
+                w_small.lookup_steps,
+                w_large.lookup_steps,
+            ),
+        ] {
+            assert!(
+                growth <= limit,
+                "MF-D quadratic regression ({what}, {counter}): {GROWTH_SMALL_N}->{GROWTH_LARGE_N} \
+                 grew {growth:.2}x ({lo} -> {hi}; limit {limit:.1}x)",
+            );
+        }
+        if let Some(cg) = median_cpu_ratio {
+            assert!(
+                cg <= GROWTH_LIMIT,
+                "MF-D quadratic regression ({what}, interleaved thread on-CPU time): \
+                 {GROWTH_SMALL_N}->{GROWTH_LARGE_N} grew {cg:.2}x median \
+                 (total={total_cpu_ratio:?}x, rounds={round_ratios:.2?}; \
+                 {cpu_small:?} -> {cpu_large:?} ticks/call; limit {GROWTH_LIMIT:.1}x)",
+            );
+        }
+    }
+}
+
+/// MF2' & MF-D (WP-229 FR2, MF-A + N-A; WP-239): fact extraction does not grow
+/// quadratically in namespace openings, from 1,600 to 25,600 openings (16× openings,
+/// limit `1.3 × 16 = 20.8×`), on BOTH the deterministic `ExtractWork` counters AND
+/// interleaved thread on-CPU time from `/proc/thread-self/stat`.
+///
+/// Why both layers are needed:
+/// - `ExtractWork` deterministically counts shared cache/search steps (`Keys`,
+///   `NsCache`, `FileCache`, `members.rs` PP/opening searches, blob rows),
+///   catching counted regressions (`M1a`, `M1b`) with zero noise.
+/// - Pure inner loops inside individual passes (`ownership`, `defined`,
+///   `primaries`, `existing`, `destination`, `readings`, `survey_*`) do not hit
+///   those shared counters; 16× openings magnifies an O(N²) loop by 256× against
+///   16× for linear work, so a quadratic that is a large enough share of the call
+///   (`A2`, a `Vec::contains` dedup in `ownership.rs`; `A1`, a `BTreeMap` scan;
+///   uncounted loops in `readings.rs`, `survey_names.rs` and `members.rs`, `R1` and
+///   `R1b`) exceeds `20.8×` on-CPU time.
+/// - Interleaving small and large runs in ABBA order inside one loop on the
+///   same thread cancels host-load / frequency / cache-pressure drift (~30%
+///   when measured sequentially).
+///
+/// What the limit does NOT catch (WP-239, re-check c of WP-229, N-1):
+/// - O(N log N) passes only as a minority share. Pure N log N work grows about
+///   `16 × ln 25,600 / ln 1,600 ≈ 22.0×`, over the limit. `pp_barrier_checks` is N log N
+///   by construction and sits at about 20.3×, just under; the total stays near 16.7×
+///   because most of the work is linear.
+/// - A quadratic has a floor. Clean code measures about 17× on-CPU, so a quadratic
+///   fails the test only when it adds about 25–30% CPU to the 25,600-opening call.
+///   Re-check c measured, on WP-229's fixture (about 16.3 ticks per call at 1,600
+///   openings and 275 at 25,600, opt-level 0): the floor is about +60–80 ticks; from
+///   about +50 to +100 ticks (+18% to +36%) the verdict depends on host load (a half,
+///   a third and a quarter of `A2`'s constant, `Q2`, `Q3`, `Q4`, are marginal or
+///   survive); one `Vec<u32>::contains` per class (`C1`, about +140 ticks) and up is
+///   killed reliably.
+/// - An N^1.5 loop needs at least about 64·√N digest compares per opening (`N15x64` is
+///   killed at 21.6×, `N15x16` survives at 18.8×).
+/// - A quadratic in the units of ONE opening grows only with that opening's size; every
+///   opening here is small, so [`fold_wp239_opening_members_linear_growth_1600_vs_25600`]
+///   guards that axis.
+#[test]
+fn fold_mf2_openings_linear_growth_1600_vs_25600() {
+    let g = measure_extract_growth("mf2_growth", growth_openings_source);
+    let (w_small, w_large) = (&g.small.0, &g.large.0);
+    assert!(
+        w_small.key_steps > 0
+            && w_small.pp_barrier_checks >= GROWTH_SMALL_N as u64
+            && w_small.lookup_steps > 0
+            && w_large.pp_barrier_checks >= GROWTH_LARGE_N as u64,
+        "work must be measured across all shared counters (incl. >=1 PP check per opening): \
+         {w_small:?} {w_large:?}"
+    );
+    // WP-239 (re-check c N-3): the fixture reaches WP-232's unnamed-unit paths at both
+    // sizes, one unit per added opening: `n / 32` static unions, `n / 32` unions in
+    // unnamed namespaces (TU-local both), `n / 32` `static_assert`s and `n / 32`
+    // using-directives.
+    for (n, tally) in [(GROWTH_SMALL_N, &g.small.1), (GROWTH_LARGE_N, &g.large.1)] {
+        let expected =
+            UnnamedTally { units: n / 8, directives: n / 32, tu_local: n / 16, max_per_opening: 1 };
+        assert_eq!(*tally, expected, "unnamed units recorded at {n} openings");
+    }
+    g.assert_within_limit(GROWTH_LIMIT);
+}
+
+/// WP-239 (re-check c of WP-229, N-3): the extract does not grow quadratically in the
+/// units of one opening, from 1,600 to 25,600 WP-232 unnamed units in one `namespace
+/// legacy { … }` ([`growth_members_source`]); the same two layers and limit as
+/// [`fold_mf2_openings_linear_growth_1600_vs_25600`], whose floor applies here too.
+///
+/// Every unit here goes through WP-232's per-unit work in `relocate/members.rs`
+/// (`anon_union_object_keys`, `unnamed_content_key`, `add_unnamed`, `unnamed_list`,
+/// `unnamed_scopes_check`), and `build_anon_union_objects` indexes `n / 2 + n / 8`
+/// anonymous-union objects. A per-opening quadratic (a `Vec::contains` dedup in
+/// `add_unnamed` or `unnamed_list`) or one over the anonymous-union objects (a dedup
+/// scanning every object indexed so far) is the dominant cost of the large call here,
+/// while in the openings fixture it would stay under the floor.
+///
+/// `pp_barrier_checks` is checked against [`members_pp_limit`], not [`GROWTH_LIMIT`]:
+/// with no macros, the counter is mostly Pass 3b's `innermost_opening`, a binary search
+/// per declaration over the file's openings (here the `n / 8` unnamed namespaces), so it
+/// is close to pure N log N (about 21.9×), the shape N-1 says the 20.8× limit does not
+/// admit. Every other counter and the on-CPU time keep the 20.8× limit.
+///
+/// The floors (WP-239 review, MF-1 and MF-2):
+/// - pp floor: [`members_pp_limit`] is about 25.5×, 5% over the binary search's own
+///   growth and about 16% over clean code's 21.9×. Extra counted steps at 25,600 units
+///   fail once they lift the ratio past it (the review's `P2`, a sibling walk in
+///   `innermost_opening` on 1 call in 512, reaches 25.76× and fails); fewer pass.
+/// - CPU floor: at 25,600 units, a quadratic in the tens of millions of compares passes.
+///   The review's `S1`, a `keyless_ents` scan before each `static_assert` and
+///   using-directive (about 46M tuple compares, +5–8% CPU), measured 18.40× and 18.75×.
+#[test]
+fn fold_wp239_opening_members_linear_growth_1600_vs_25600() {
+    let g = measure_extract_growth("wp239_members", growth_members_source);
+    // Units directly in the opening: `n / 2` static unions (TU-local), `n / 4`
+    // `static_assert`s and `n / 8` using-directives; the `n / 8` unions in unnamed
+    // namespaces are units of those nested openings (TU-local).
+    for (n, tally) in [(GROWTH_SMALL_N, &g.small.1), (GROWTH_LARGE_N, &g.large.1)] {
+        let expected = UnnamedTally {
+            units: n,
+            directives: n / 8,
+            tu_local: n / 2 + n / 8,
+            max_per_opening: n / 2 + n / 4 + n / 8,
+        };
+        assert_eq!(*tally, expected, "unnamed units recorded at {n} units");
+    }
+    g.assert_within_limit(members_pp_limit());
 }
 
 // ---------------------------------------------------------------------------
