@@ -3294,7 +3294,10 @@ fn proc_cpu_ticks(path: &str) -> Option<u64> {
 ///   same thread cancels host-load / frequency / cache-pressure drift (~30%
 ///   when measured sequentially).
 #[test]
-#[allow(clippy::too_many_lines, reason = "measures both exact ExtractWork and interleaved on-CPU scaling")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "measures both exact ExtractWork and interleaved on-CPU scaling"
+)]
 fn fold_mf2_openings_linear_growth_1600_vs_25600() {
     use slip_refactor::relocate::ExtractWork;
 
@@ -3387,8 +3390,9 @@ fn fold_mf2_openings_linear_growth_1600_vs_25600() {
                                 break;
                             }
                         }
-                    })
-                    .unwrap();
+                    },
+                )
+                .unwrap();
             })
             .unwrap();
         let (work, warm_ticks) = work_rx.recv().expect("worker produced ExtractWork");
