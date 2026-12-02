@@ -1246,6 +1246,8 @@ fn edits_reason_values() {
         (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
         (Reason::InlineMismatch, 27, "inline_mismatch"),
         (Reason::ToAmbiguous, 28, "to_ambiguous"),
+        (Reason::InlineUnknown, 29, "inline_unknown"),
+        (Reason::ContentKeySplit, 30, "content_key_split"),
     ];
     for (reason, n, name) in all {
         assert_eq!(reason as u64, n, "{name}");

@@ -1,3 +1,4 @@
+template <class U> constexpr int fsp(U u) { return 0; }
 namespace acme {
 template <class U> constexpr int fsp(U u) { return u.p; }
 }

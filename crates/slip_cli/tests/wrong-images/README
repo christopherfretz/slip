@@ -22,8 +22,10 @@ Units:
   the same move with none of these, and it must be accepted.
 - wp232: dependent friend function template specialization (`requalified_dependent_friend`
   gap, WP-232): `-right` is the valid post-image (`::acme::fsp<>`, clang++-19 accepts)
-  ignored while verify rejects it; `-unqualified` is the invalid post-image (`fsp<>`,
-  clang++-19 rejects) as a live control that stays rejected (`states not_parsed`).
+  ignored while verify rejects it; `-captured-by-global` is a well-formed wrong post-image
+  (clang++-19 accepts both pre and post, unchanged `FriendForm.qualifier = None`, but
+  unqualified `fsp<>` is captured by global `::fsp` instead of `acme::fsp`) that stays
+  rejected as a live control (`states mismatch`, not `not_parsed`).
 
 A `-values` probe is the probe beside it with each `static_assert(C);` turned into
 `constexpr bool zz_check_<n> = C;` on both sides. The as-is post-image is often

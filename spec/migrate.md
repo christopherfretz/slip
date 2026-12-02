@@ -464,15 +464,29 @@ its own name and the shared extent. Two inclusions that put the name at
 different places stay two entries; the fold refuses such a block (§4.4, the
 reading guard). A blob written before the field has bit 2 clear.
 
-`unnamed` (WP-232): keyed unnamed units of the opening that are never stayers by
-themselves (`09` M6) — namespace-scope `using namespace …;` (`Keys::content_key_id`)
-and the implicit unnamed `Var` object of an anonymous union (`static union { … };`
-or unnamed-namespace `union { … };`, via canonical `TypeView::Record` and
-`Keys::key_id`). Recorded separately from `members` so they do not alter block
-disposition or refusals; exported into `StaySetPart.kept` whenever the opening's
-root stays whole (`AllStayers`) or the unit's span lies in a `StayerRun` of a
-`Mixed` block. Never matches names; units with no key stay out. A blob written
-before the field has bit 3 clear.
+`unnamed` (WP-232, FR1 R3 & R5): keyed unnamed units of the opening that are never
+stayers by themselves (`09` M6):
+
+- namespace-scope `using namespace …;` (`DeclKind::UsingDirective`, via `Keys::content_key_id`),
+- namespace-scope `static_assert` (`DeclKind::StaticAssert`, via `Keys::content_key_id`),
+- file-scope / namespace-scope `asm` (`DeclKind::FileScopeAsm`, via `Keys::content_key_id`),
+- namespace-scope `consteval` block (`DeclKind::ConstevalBlock`, via `Keys::content_key_id`), and
+- the implicit unnamed `Var` object of an anonymous union (`static union { … };`
+  or unnamed-namespace `union { … };`, via canonical `TypeView::Record` and
+  `Keys::key_id`).
+
+Recorded separately from `members` so they do not alter block disposition or
+unrelated refusals; exported into `StaySetPart.kept` whenever the opening's root
+stays whole (`AllStayers`) or the unit's span lies in a `StayerRun` of a `Mixed`
+block. Fail-closed collision guard (WP-232 FR1 R3): because identical content
+units in the same parent namespace share one content key `K`, if `K` would be
+both exported as kept and carried by a moving unnamed unit across any blocks or
+files, the fold keeps any empty-mover colliding root whole to a fixed point, then
+keeps `K` out of `StaySetPart.kept` and refuses each remaining moving copy with
+`content_key_split` (`BlockRefusalKind` 6, `Reason::ContentKeySplit = 30`),
+pinning the direct movers at that unit's span (if present in an unrefused
+opening) or its root's subtree movers. Never matches names; units with no key
+stay out. A blob written before the field has bit 3 clear.
 
 **Foreign openings (WP-175 fix round 6).** A namespace under `from` whose
 extent or body is not within one inclusion of one file (its two ends,
@@ -2079,7 +2093,7 @@ BlockDisposition := all_movers = 1 | all_stayers = 2 | mixed = 3
 BlockRefusal     := lo: uv, hi: uv, kind: BlockRefusalKind, pins: list<digest>
                     open_offset <= lo < hi <= close_offset; pins strictly ascending
 BlockRefusalKind := include_split = 1 | macro_body = 2 | unkeyed_unit = 3 | nested_opening = 4
-                  | to_ambiguous = 5
+                  | to_ambiguous = 5 | content_key_split = 6
 
 StayerRun        := lo: uv, hi: uv, keys: list<digest>
                     body_lo <= lo < hi <= body_hi; non-overlapping; keys non-empty, strictly ascending

@@ -180,6 +180,10 @@ pub enum Reason {
     /// until Kiln WP-3850 records the bit per opening). Added by WP-193
     /// package K1.
     InlineUnknown = 29,
+    /// Two unnamed content-keyed units share one content key `K` across a
+    /// stay/move split (`spec/migrate.md` §4.4, `content_key_split`). Added by
+    /// WP-232 fix round 1.
+    ContentKeySplit = 30,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

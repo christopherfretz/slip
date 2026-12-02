@@ -501,8 +501,6 @@ wp228_n2_gov_macro_stay_fl using_overload_split | finding removed 1 legacy::<sha
 wp228_n2_gov_plain_stay_fi using_overload_split | finding removed 1 legacy::<shadow legacy::inner::f(int)> | observers mismatch=1 | verdict not_verified
 wp228_n2_gov_plain_stay_fl using_overload_split | finding removed 1 legacy::<shadow legacy::inner::f(int)> | observers mismatch=1 | verdict not_verified
 wp228_n2_using_enum_global_stay_A using_enum_unkept | observers verified=1 | stale 0 m.cpp left 243af5b352bf309d legacy::e0 | stale 0 m.cpp left c6c5c3576fc21617 legacy::E | verdict not_verified
-wp228_n3_stay_A namespace_reference_under_rule | finding added 1 acme::<using_directive acme::hub (the part the rule moves)> | finding changed 1 legacy::hub::al1 | finding removed 1 legacy::<using_directive legacy::hub> | observers mismatch=1 | stale 0 m.cpp left be02dd63cf9c4e1c legacy::(unnamed) | verdict not_verified
-wp228_n3_stay_D namespace_reference_under_rule | finding added 1 acme::<using_directive acme::hub (the part the rule moves)> | finding changed 1 legacy::hub::al1 | finding removed 1 legacy::<using_directive legacy::hub> | observers mismatch=1 | stale 0 m.cpp left be02dd63cf9c4e1c legacy::(unnamed) | verdict not_verified
 wp228_nested_stay_deep_star stay_target_wildcard | observers verified=1 | unbound no_unit legacy::inner::deep::*
 wp228_nested_stay_inner_star stay_target_wildcard | observers verified=1 | unbound no_unit legacy::inner::*
 wp228_ns_alias_stay_inner_star stay_target_wildcard | observers verified=1 | unbound no_unit legacy::inner::*

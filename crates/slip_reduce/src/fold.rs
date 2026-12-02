@@ -523,6 +523,27 @@ pub struct FoldOutput {
 // ---------------------------------------------------------------------------
 // Internal accumulator for one namespace block
 
+/// Per-opening intermediate fold state before Pass 5b's cross-file content-key
+/// collision check (WP-232 FR1 R3).
+struct PendingOpening<'a> {
+    open_offset: u64,
+    acc: &'a BlockAcc,
+    root: usize,
+    disposition: BlockDisposition,
+    block_refused: bool,
+    runs: Vec<StayerRun>,
+    refusal_map: BTreeMap<(u64, u64, BlockRefusalKind), BTreeSet<Digest>>,
+    direct_movers: Vec<&'a MemberUnit>,
+    subtree_movers: BTreeSet<Digest>,
+}
+
+/// Per-file intermediate fold state before Pass 5b finalisation.
+struct PendingFile<'a> {
+    file: &'a Vec<u8>,
+    openings: Vec<PendingOpening<'a>>,
+    extensions: Vec<FactRow>,
+}
+
 struct BlockAcc {
     body_lo: u64,
     body_hi: u64,
@@ -1646,10 +1667,13 @@ fn fold_from_summary(
     parts_bytes.insert(pins_digest, pins_bytes);
 
     // Per-file parts: nested block dispositions (B1) + mandatory-file-bytes M3 runs (SF3)
-    // + pluggable extensions.
+    // + pluggable extensions. Collected into `pending_files` first so Pass 5b can detect
+    // cross-block / cross-file content-key collisions (WP-232 FR1 R3) before finalising
+    // `FileBasisPart`s and `StaySetPart`.
     let mut file_parts: BTreeMap<Vec<u8>, FileBasisPart> = BTreeMap::new();
     let mut file_refs: Vec<BasisFilePartRef> = Vec::new();
     let mut block_kept: BTreeSet<Digest> = BTreeSet::new();
+    let mut pending_files: Vec<PendingFile<'_>> = Vec::with_capacity(touched_files.len());
     let ctx = FoldContext {
         rule: &options.rule,
         policy: &options.policy,
@@ -1665,7 +1689,7 @@ fn fold_from_summary(
     let mut opaque_blocks: u64 = 0;
     let mut macro_name_blocks: u64 = 0;
     for file in &touched_files {
-        let mut block_decisions: Vec<BlockDecision> = Vec::new();
+        let mut pending_openings: Vec<PendingOpening<'_>> = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
             // MF2: an opening that no observer sees under `--from` (every view is a
             // context-dependent view outside it) is not a block of the migration.
@@ -2210,15 +2234,6 @@ fn fold_from_summary(
             for i in 0..n {
                 let (open_offset, acc) = ordered[i];
                 let disposition = dispositions[i];
-                let refusals: Vec<BlockRefusal> = std::mem::take(&mut refusal_maps[i])
-                    .into_iter()
-                    .map(|((lo, hi, kind), pins)| BlockRefusal {
-                        lo,
-                        hi,
-                        kind,
-                        pins: pins.into_iter().collect(),
-                    })
-                    .collect();
 
                 let runs = if disposition == BlockDisposition::Mixed && !block_refused[i] {
                     let refused_spans = &refused_spans_all[i];
@@ -2242,31 +2257,16 @@ fn fold_from_summary(
                 } else {
                     Vec::new()
                 };
-                // WP-232: export every keyed unnamed unit whose text stays in place — either
-                // the opening's root stays whole (`AllStayers`, covering nested openings in its
-                // subtree even with no named stayers) or the unit's span lies in a stayer run
-                // of this `Mixed` block.
-                if !acc.unnamed.is_empty() {
-                    if dispositions[root_of[i]] == BlockDisposition::AllStayers {
-                        for u in &acc.unnamed {
-                            block_kept.insert(u.key);
-                        }
-                    } else if disposition == BlockDisposition::Mixed {
-                        for u in &acc.unnamed {
-                            if runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi) {
-                                block_kept.insert(u.key);
-                            }
-                        }
-                    }
-                }
-                block_decisions.push(BlockDecision {
+                pending_openings.push(PendingOpening {
                     open_offset,
-                    body_lo: acc.body_lo,
-                    body_hi: acc.body_hi,
-                    close_offset: acc.close_offset,
+                    acc,
+                    root: root_of[i],
                     disposition,
+                    block_refused: block_refused[i],
                     runs,
-                    refusals,
+                    refusal_map: std::mem::take(&mut refusal_maps[i]),
+                    direct_movers: std::mem::take(&mut direct_movers[i]),
+                    subtree_movers: std::mem::take(&mut subtree_movers[i]),
                 });
             }
         }
@@ -2294,14 +2294,173 @@ fn fold_from_summary(
         let extensions: Vec<FactRow> =
             ext_map.into_iter().map(|(kind, payload)| FactRow { kind, payload }).collect();
 
-        if !block_decisions.is_empty() || !extensions.is_empty() {
-            let part = FileBasisPart { file: file.clone(), blocks: block_decisions, extensions };
-            let bytes = part.to_bytes();
-            let digest = content_digest(&bytes);
-            parts_bytes.insert(digest, bytes);
-            file_refs.push(BasisFilePartRef { file: file.clone(), part: digest });
-            file_parts.insert(file.clone(), part);
+        if !pending_openings.is_empty() || !extensions.is_empty() {
+            pending_files.push(PendingFile { file, openings: pending_openings, extensions });
         }
+    }
+
+    // Pass 5b (WP-232 FR1 R3): fail-closed content-key collision guard across all files and
+    // openings (no lookup). Identical content units (`using namespace`, `static_assert`,
+    // file-scope `asm`, `consteval` block) in the same parent namespace share one content
+    // key `K`. If `K` would be both kept (in an `AllStayers` root or a `Mixed` stayer run)
+    // and carried by a moving copy, keep any empty-mover root holding a colliding copy whole
+    // to a fixed point, then for any remaining colliding `K`: keep `K` OUT of `block_kept`
+    // and refuse each moving copy with `BlockRefusalKind::ContentKeySplit` (pinning direct
+    // movers at its span when present in an unrefused opening, otherwise pinning its root's
+    // subtree movers).
+    let mut colliding_keys: BTreeSet<Digest>;
+    let mut moving_sites: BTreeMap<Digest, Vec<(usize, usize, u64, u64)>>;
+    loop {
+        let mut staying_keys: BTreeSet<Digest> = BTreeSet::new();
+        moving_sites = BTreeMap::new();
+        for (fi, pf) in pending_files.iter().enumerate() {
+            for (i, op) in pf.openings.iter().enumerate() {
+                if op.acc.unnamed.is_empty() {
+                    continue;
+                }
+                let root_stays = pf.openings[op.root].disposition == BlockDisposition::AllStayers;
+                for u in &op.acc.unnamed {
+                    let stays = root_stays
+                        || (op.disposition == BlockDisposition::Mixed
+                            && !op.block_refused
+                            && op.runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi));
+                    if stays {
+                        staying_keys.insert(u.key);
+                    } else {
+                        moving_sites.entry(u.key).or_default().push((fi, i, u.lo, u.hi));
+                    }
+                }
+            }
+        }
+        colliding_keys =
+            staying_keys.iter().copied().filter(|k| moving_sites.contains_key(k)).collect();
+        let mut kept_empty_root = false;
+        for &key in &colliding_keys {
+            if let Some(sites) = moving_sites.get(&key) {
+                for &(fi, i, _, _) in sites {
+                    let r = pending_files[fi].openings[i].root;
+                    if pending_files[fi].openings[r].disposition != BlockDisposition::AllStayers
+                        && pending_files[fi].openings[r].subtree_movers.is_empty()
+                    {
+                        for b in &mut pending_files[fi].openings {
+                            if b.root == r {
+                                b.disposition = BlockDisposition::AllStayers;
+                                b.block_refused = true;
+                                b.runs.clear();
+                            }
+                        }
+                        kept_empty_root = true;
+                    }
+                }
+            }
+        }
+        if !kept_empty_root {
+            break;
+        }
+    }
+
+    for &key in &colliding_keys {
+        if let Some(sites) = moving_sites.get(&key) {
+            for &(fi, i, u_lo, u_hi) in sites {
+                let pf = &mut pending_files[fi];
+                let span_movers: Vec<Digest> = pf.openings[i]
+                    .direct_movers
+                    .iter()
+                    .filter(|m| m.lo == u_lo && m.hi == u_hi)
+                    .map(|m| m.key)
+                    .collect();
+                if !span_movers.is_empty() && !pf.openings[i].block_refused {
+                    pf.openings[i]
+                        .refusal_map
+                        .entry((u_lo, u_hi, BlockRefusalKind::ContentKeySplit))
+                        .or_default()
+                        .extend(span_movers);
+                    notes.push(format!(
+                        "block {}@{}..{}: refuse(content_key_split): unnamed unit {key} is both kept and moved; pinning span movers",
+                        String::from_utf8_lossy(pf.file),
+                        u_lo,
+                        u_hi,
+                    ));
+                } else {
+                    let r = pf.openings[i].root;
+                    let root_open = pf.openings[r].open_offset;
+                    let root_close = pf.openings[r].acc.close_offset;
+                    let root_movers = pf.openings[r].subtree_movers.clone();
+                    pf.openings[r]
+                        .refusal_map
+                        .entry((root_open, root_close, BlockRefusalKind::ContentKeySplit))
+                        .or_default()
+                        .extend(root_movers);
+                    for b in &mut pf.openings {
+                        if b.root == r {
+                            b.block_refused = true;
+                            b.runs.clear();
+                        }
+                    }
+                    notes.push(format!(
+                        "block {}@{}..{}: refuse(content_key_split): unnamed unit {key} is both kept and moved; pinning root movers",
+                        String::from_utf8_lossy(pf.file),
+                        root_open,
+                        root_close,
+                    ));
+                }
+            }
+        }
+    }
+
+    // Pass 5c: export non-colliding kept unnamed units and build `FileBasisPart`s.
+    for pf in pending_files {
+        let root_all_stayers: Vec<bool> = pf
+            .openings
+            .iter()
+            .map(|op| pf.openings[op.root].disposition == BlockDisposition::AllStayers)
+            .collect();
+        let mut block_decisions: Vec<BlockDecision> = Vec::with_capacity(pf.openings.len());
+        for (i, op) in pf.openings.into_iter().enumerate() {
+            if !op.acc.unnamed.is_empty() {
+                for u in &op.acc.unnamed {
+                    if colliding_keys.contains(&u.key) {
+                        continue;
+                    }
+                    let stays = root_all_stayers[i]
+                        || (op.disposition == BlockDisposition::Mixed
+                            && !op.block_refused
+                            && op.runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi));
+                    if stays {
+                        block_kept.insert(u.key);
+                    }
+                }
+            }
+            let refusals: Vec<BlockRefusal> = op
+                .refusal_map
+                .into_iter()
+                .map(|((lo, hi, kind), pins)| BlockRefusal {
+                    lo,
+                    hi,
+                    kind,
+                    pins: pins.into_iter().collect(),
+                })
+                .collect();
+            block_decisions.push(BlockDecision {
+                open_offset: op.open_offset,
+                body_lo: op.acc.body_lo,
+                body_hi: op.acc.body_hi,
+                close_offset: op.acc.close_offset,
+                disposition: op.disposition,
+                runs: op.runs,
+                refusals,
+            });
+        }
+        let part = FileBasisPart {
+            file: pf.file.clone(),
+            blocks: block_decisions,
+            extensions: pf.extensions,
+        };
+        let bytes = part.to_bytes();
+        let digest = content_digest(&bytes);
+        parts_bytes.insert(digest, bytes);
+        file_refs.push(BasisFilePartRef { file: pf.file.clone(), part: digest });
+        file_parts.insert(pf.file.clone(), part);
     }
 
     // Finalise `StaySetPart` with block-kept unnamed units (WP-232: single source of the

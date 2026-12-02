@@ -3658,6 +3658,14 @@ pub enum BlockRefusalKind {
     /// pinning its subtree's movers across every observer (WP-193 fix round 4,
     /// WD1, `to_ambiguous`).
     ToAmbiguous = 5,
+    /// A content-keyed unnamed unit (`using namespace`, `static_assert`,
+    /// file-scope `asm`, `consteval` block) shares its content key `K` with
+    /// another unit across a stay/move split: one copy stays in place while
+    /// another moves, so `K` cannot safely be exported as kept while another
+    /// copy moves (WP-232 FR1 R3, `content_key_split`). Pins the moving copy's
+    /// span movers (or its root's subtree movers) and keeps `K` out of the
+    /// kept export.
+    ContentKeySplit = 6,
 }
 
 impl BlockRefusalKind {
@@ -3672,6 +3680,7 @@ impl BlockRefusalKind {
             3 => Some(BlockRefusalKind::UnkeyedUnit),
             4 => Some(BlockRefusalKind::NestedOpening),
             5 => Some(BlockRefusalKind::ToAmbiguous),
+            6 => Some(BlockRefusalKind::ContentKeySplit),
             _ => None,
         }
     }
@@ -3683,6 +3692,7 @@ impl BlockRefusalKind {
             BlockRefusalKind::UnkeyedUnit => "unkeyed_unit",
             BlockRefusalKind::NestedOpening => "nested_opening",
             BlockRefusalKind::ToAmbiguous => "to_ambiguous",
+            BlockRefusalKind::ContentKeySplit => "content_key_split",
         }
     }
 }

@@ -825,10 +825,21 @@ fn basis_root_and_parts_round_trip_and_guards() {
     assert_eq!(BlockRefusalKind::from_code(5), Some(BlockRefusalKind::ToAmbiguous));
     assert_eq!(BlockRefusalKind::ToAmbiguous.code(), 5);
     assert_eq!(BlockRefusalKind::ToAmbiguous.name(), "to_ambiguous");
-    assert_eq!(BlockRefusalKind::from_code(6), None);
+    // WP-232 FR1 (R3): `content_key_split` (6) round-trips; 7 is unlisted and malformed.
+    let mut fp_content_split = fp.clone();
+    fp_content_split.blocks[1].refusals.insert(
+        0,
+        BlockRefusal { lo: 50, hi: 121, kind: BlockRefusalKind::ContentKeySplit, pins: vec![d(4)] },
+    );
+    let ck_bytes = fp_content_split.to_bytes();
+    assert_eq!(FileBasisPart::from_bytes(&ck_bytes).unwrap(), fp_content_split);
+    assert_eq!(BlockRefusalKind::from_code(6), Some(BlockRefusalKind::ContentKeySplit));
+    assert_eq!(BlockRefusalKind::ContentKeySplit.code(), 6);
+    assert_eq!(BlockRefusalKind::ContentKeySplit.name(), "content_key_split");
+    assert_eq!(BlockRefusalKind::from_code(7), None);
     let at = bytes.windows(3).position(|w| w == [50, 121, 5]).expect("the refusal's lo, hi, kind");
     let mut unknown = bytes.clone();
-    unknown[at + 2] = 6;
+    unknown[at + 2] = 7;
     assert_eq!(FileBasisPart::from_bytes(&unknown).unwrap_err().kind, ErrorKind::Malformed);
 
     let root = BasisRoot {

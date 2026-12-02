@@ -1,5 +1,0 @@
-Wrong image control of requalified-dependent-friend-right (WP-232):
-legacy::FS stays while legacy::fsp moves to acme::fsp, leaving `friend constexpr int fsp<>(FS);`
-unqualified. clang++-19 rejects post with `error: no function template matches function template
-specialization 'fsp'` and `error: 'p' is a private member of 'legacy::FS<int>'`; Kiln rejects
-post with `sema_dependent_friend_spec_no_candidate` (`states not_parsed`).

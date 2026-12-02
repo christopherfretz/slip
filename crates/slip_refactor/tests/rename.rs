@@ -690,6 +690,7 @@ fn reason_name(r: Reason) -> &'static str {
         Reason::InlineMismatch => "inline_mismatch",
         Reason::ToAmbiguous => "to_ambiguous",
         Reason::InlineUnknown => "inline_unknown",
+        Reason::ContentKeySplit => "content_key_split",
     }
 }
 
