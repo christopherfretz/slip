@@ -1,0 +1,30 @@
+a1_pre: compiles, exit 1
+a1_post_keep: compiles, exit 3
+a1_post_respell: compiles, exit 1
+a2_pre: compiles, exit 1
+a2_post_respell: compiles, exit 5
+a3_pre: compiles, exit 1
+a3_post_bothmove_keep: compiles, exit 1
+a3s_pre: compiles, exit 1
+a3s_post_split_keep: compiles, exit 3
+a3s_post_split_respell: compiles, exit 1
+a4_inline: ILL-FORMED: a4_inline.cpp:3:63: error: 'q' is a private member of 'N::C'
+a5_frienddef: ILL-FORMED: a5_frienddef.cpp:1:60: error: friend function definition cannot be qualified with '::acme::'
+a6_pre: compiles, exit 1
+a6_post_keep: compiles, exit 3
+a6_post_respell: compiles, exit 1
+b1_pre: compiles, exit 1
+b1_post_fold_keeps_root: compiles, exit 2
+b1_post_positional_split: compiles, exit 1
+b2_pre: compiles, exit 1
+b2_post_pinned: compiles, exit 2
+b2_post_positional_split: compiles, exit 1
+b3_pre: compiles, exit 1
+b3_post_root_kept: compiles, exit 1
+b4_pre: compiles, exit 1
+b4_post_directive_moves: ILL-FORMED: b4_post_directive_moves.cpp:2:126: error: unknown type name 'E'; did you mean 'ext::E'?
+b4_post_user_requalified: compiles, exit 1
+b5_pre: compiles, exit 1
+b5_post_directive_moves: compiles, exit 2
+b5_post_user_requalified: compiles, exit 1
+k3_path: compiles, exit 1
