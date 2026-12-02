@@ -1,0 +1,4 @@
+spec: zz review-237 probe (m8-nested-extern-class-macro-member-def)
+from: n::S::In::f
+to: g
+kind: function

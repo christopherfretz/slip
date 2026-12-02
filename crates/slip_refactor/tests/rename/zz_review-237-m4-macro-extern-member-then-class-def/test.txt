@@ -1,0 +1,4 @@
+spec: zz review-237 probe (m4-macro-extern-member-then-class-def)
+from: n::S::f
+to: g
+kind: function

@@ -1,0 +1,4 @@
+spec: zz review-237 probe (m1-macro-member-def-only)
+from: n::S::f
+to: g
+kind: function

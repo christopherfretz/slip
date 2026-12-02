@@ -1,0 +1,4 @@
+spec: zz review-237 probe (a9-member-template)
+from: n::S::f
+to: g
+kind: function

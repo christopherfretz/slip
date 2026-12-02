@@ -1,0 +1,8 @@
+subjects:
+  ca9094e6 seed - rule=yes n::S::f
+  cae9dc11 follower - rule=yes n::S<short>::f of=ca9094e6
+links:
+claims:
+  main.cpp:1:69+1 replace "g" t0 votes=1 none [ca9094e6]
+  main.cpp:1:130+1 replace "g" t0 votes=1 none [ca9094e6]
+changed:
