@@ -11,9 +11,7 @@ use slip_kiln::kiln::ast::expr::{ExprDeps, ExprFlags, ExprKind, GenericControl, 
 use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormKind};
 use slip_kiln::kiln::ast::oper_lookup::OperSetId;
 use slip_kiln::kiln::ast::stmt::{CaseData, IfData, LoopData, StmtKind, SwitchData};
-use slip_kiln::kiln::ast::templates::{
-    PatternMemInitArgs, PatternMemInitId, Requirement, SpecKind,
-};
+use slip_kiln::kiln::ast::templates::{PatternMemInitArgs, PatternMemInitId, Requirement};
 use slip_kiln::kiln::ast::types::{ArgView, ExprOperand};
 use slip_kiln::kiln::ast::{
     AnnId, ArgListId, Ast, DeclId, ExprId, LambdaId, ListId, NnsId, QualType, StmtId,
@@ -1622,16 +1620,10 @@ impl ExprOwnerMap {
 /// Whether `d` is an explicit instantiation written in source for its own
 /// entity (`template void Bq<...>::g();`, `template struct S<...>;`), rather
 /// than an implicit instantiation or a member instantiated by its enclosing
-/// class's explicit instantiation (WP-122 FR2 S3).
+/// class's explicit instantiation (WP-122 FR2 S3; Kiln
+/// `Ast::explicit_inst_qualifiers`, WP-3721).
 fn is_own_explicit_instantiation(w: &Walk<'_>, d: DeclId) -> bool {
-    let ast = w.ast;
-    matches!(
-        ast.governing_explicit_inst(d),
-        Some((
-            x,
-            SpecKind::ExplicitInstantiationDeclaration | SpecKind::ExplicitInstantiationDefinition,
-        )) if x == ast.first(d)
-    )
+    w.ast.explicit_inst_qualifiers(d).next().is_some()
 }
 
 /// Whether AST declaration `r_decl` (which directly owns a reached expression)
@@ -1640,7 +1632,6 @@ fn is_own_explicit_instantiation(w: &Walk<'_>, d: DeclId) -> bool {
 fn decl_within_owner(w: &Walk<'_>, r_decl: DeclId, owner_decl: DeclId) -> bool {
     let ast = w.ast;
     let owner_is_expl_inst = is_own_explicit_instantiation(w, owner_decl);
-    let owner_first = ast.first(owner_decl);
     let mut cur = Some(r_decl);
     for _ in 0..128 {
         let Some(d) = cur else { return false };
@@ -1652,7 +1643,8 @@ fn decl_within_owner(w: &Walk<'_>, r_decl: DeclId, owner_decl: DeclId) -> bool {
         }
         if crate::templ::made_by_instantiation(w, d)
             && !(owner_is_expl_inst
-                && ast.governing_explicit_inst(d).is_some_and(|(x, _)| x == owner_first))
+                && ast.governing_explicit_inst(d).is_some()
+                && !is_own_explicit_instantiation(w, d))
         {
             return false;
         }
@@ -3897,7 +3889,9 @@ S<int> s;
                 .decls
                 .ids()
                 .find(|&d| {
-                    ast.spec_info(d).is_some_and(|(_, i)| i.kind == SpecKind::ImplicitInstantiation)
+                    ast.spec_info(d).is_some_and(|(_, i)| {
+                        i.kind == slip_kiln::kiln::ast::templates::SpecKind::ImplicitInstantiation
+                    })
                 })
                 .expect("implicit S<int>");
             let field_decl = ast
@@ -6343,5 +6337,169 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                 "{name}: Kiln now records the specialization (ledger row 79)"
             );
         }
+    }
+
+    fn wp237_check_reach(src: &str, f: impl FnOnce(&Walk<'_>)) {
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let extra = slip_kiln::snippet::Extra::default();
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            assert_eq!(p.errors, 0, "{src}: {}", p.diagnostics);
+            let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let rules = RuleTable::empty();
+            let o = opts(&rules, false);
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
+            crate::walk::run_with_reach(&input, &o, |w, _, _| f(w));
+        })
+        .expect("snippet parses");
+    }
+
+    fn wp237_find_inst_record(w: &Walk<'_>, name: &str) -> DeclId {
+        use slip_kiln::kiln::ast::decl::DeclKind;
+        use slip_kiln::kiln::ast::names::DeclNameView;
+        w.ast
+            .decls
+            .ids()
+            .find(|&d| {
+                w.ast.decls.get(d).kind() == DeclKind::CXXRecord
+                    && matches!(
+                        w.ast.names.view(w.ast.decls.get(d).name()),
+                        DeclNameView::Identifier(s) if w.ast.symbols().as_str(s) == name
+                    )
+                    && w.ast.spec_info(d).is_some()
+            })
+            .unwrap_or_else(|| panic!("no instantiated record {name}"))
+    }
+
+    fn wp237_find_inst_method(w: &Walk<'_>, name: &str) -> DeclId {
+        use slip_kiln::kiln::ast::decl::DeclKind;
+        use slip_kiln::kiln::ast::names::DeclNameView;
+        w.ast
+            .decls
+            .ids()
+            .find(|&d| {
+                w.ast.decls.get(d).kind() == DeclKind::CXXMethod
+                    && matches!(
+                        w.ast.names.view(w.ast.decls.get(d).name()),
+                        DeclNameView::Identifier(s) if w.ast.symbols().as_str(s) == name
+                    )
+                    && (w.ast.member_spec_info(d).is_some() || w.ast.spec_info(d).is_some())
+            })
+            .unwrap_or_else(|| panic!("no instantiated method {name}"))
+    }
+
+    /// WP-237 FR1 (F2 — kills M1b & M1c): `is_own_explicit_instantiation` reads
+    /// `Ast::explicit_inst_qualifiers` (not `governing_explicit_inst`, which
+    /// WP-3954 populates on class-instantiated members), and `decl_within_owner`
+    /// keeps class-covered members inside their explicitly instantiated class
+    /// while excluding member templates, own-instantiated members, and members
+    /// of other explicitly instantiated classes.
+    #[test]
+    fn wp237_fr1_own_explicit_instantiation_and_decl_within_owner() {
+        // Case 1: class-only explicit instantiation definition (`template struct S<short>;`)
+        // plus nested class member, implicit member template, and unrelated explicit inst `Other`.
+        wp237_check_reach(
+            "template <class T> struct S {\n\
+                 void f() {}\n\
+                 struct In { void g() {} };\n\
+                 template <class U> void mt(U) {}\n\
+             };\n\
+             template <class T> struct Other { void h() {} };\n\
+             template struct S<short>;\n\
+             template struct Other<short>;\n\
+             void use(S<short>& s) { s.mt(1); }\n",
+            |w| {
+                let s = wp237_find_inst_record(w, "S");
+                let other = wp237_find_inst_record(w, "Other");
+                let f = wp237_find_inst_method(w, "f");
+                let g = wp237_find_inst_method(w, "g");
+                let mt = wp237_find_inst_method(w, "mt");
+                assert!(is_own_explicit_instantiation(w, s), "S<short> is own explicit inst");
+                assert!(
+                    is_own_explicit_instantiation(w, other),
+                    "Other<short> is own explicit inst"
+                );
+                assert!(
+                    !is_own_explicit_instantiation(w, f),
+                    "S<short>::f is covered by class, not own"
+                );
+                assert!(
+                    !is_own_explicit_instantiation(w, g),
+                    "S<short>::In::g is covered by class, not own"
+                );
+                assert!(!is_own_explicit_instantiation(w, mt), "S<short>::mt<int> is implicit");
+                assert!(decl_within_owner(w, f, s), "class-covered f belongs to S<short>");
+                assert!(
+                    decl_within_owner(w, g, s),
+                    "class-covered nested In::g belongs to S<short>"
+                );
+                assert!(
+                    !decl_within_owner(w, mt, s),
+                    "implicit member template mt<int> does not belong to S<short>"
+                );
+                assert!(
+                    !decl_within_owner(w, f, other),
+                    "S<short>::f does not belong to Other<short>"
+                );
+            },
+        );
+
+        // Case 2: extern class-only (`extern template struct S<short>;`).
+        wp237_check_reach(
+            "template <class T> struct S { void f() {} };\n\
+             extern template struct S<short>;\n",
+            |w| {
+                let s = wp237_find_inst_record(w, "S");
+                let f = wp237_find_inst_method(w, "f");
+                assert!(is_own_explicit_instantiation(w, s));
+                assert!(!is_own_explicit_instantiation(w, f));
+                assert!(decl_within_owner(w, f, s));
+            },
+        );
+
+        // Case 3: extern class + own member explicit instantiation definition.
+        wp237_check_reach(
+            "template <class T> struct S { void f() {} struct In { void g() {} }; };\n\
+             extern template struct S<short>;\n\
+             template void S<short>::f();\n\
+             template void S<short>::In::g();\n",
+            |w| {
+                let s = wp237_find_inst_record(w, "S");
+                let f = wp237_find_inst_method(w, "f");
+                let g = wp237_find_inst_method(w, "g");
+                assert!(is_own_explicit_instantiation(w, s));
+                assert!(is_own_explicit_instantiation(w, f));
+                assert!(is_own_explicit_instantiation(w, g));
+                assert!(!decl_within_owner(w, f, s));
+                assert!(!decl_within_owner(w, g, s));
+            },
+        );
+
+        // Case 4: extern member + class explicit instantiation definition.
+        wp237_check_reach(
+            "template <class T> struct S { void f() {} void g() {} };\n\
+             extern template void S<short>::f();\n\
+             template struct S<short>;\n",
+            |w| {
+                let s = wp237_find_inst_record(w, "S");
+                let f = wp237_find_inst_method(w, "f");
+                let g = wp237_find_inst_method(w, "g");
+                assert!(is_own_explicit_instantiation(w, s));
+                assert!(is_own_explicit_instantiation(w, f));
+                assert!(!is_own_explicit_instantiation(w, g));
+                assert!(!decl_within_owner(w, f, s));
+                assert!(decl_within_owner(w, g, s));
+            },
+        );
     }
 }

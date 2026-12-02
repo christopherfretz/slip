@@ -99,6 +99,12 @@ The rule for FD-1:
 
 Soundness: for a template-id friend the meaning is fixed by the found templates, the written arguments and the declared type. Two spellings with one found set and one entity mean one thing. A capture changes the found set (`a1`: `{acme::inner::g}` against the image of `{legacy::g}`; `a2`: two templates against one), so it is rejected. An added candidate that would lose the deduction is also rejected: over-refusal, never acceptance.
 
+**Coordinator rulings after the WP-238 review (2026-12-02):**
+- **The namespace qualifier is dropped only for `Specialization` rows.** For a qualified non-template-id friend (`Function` or function-template row, `DEPENDENT` or not), the qualifier's namespace is the referent. clang binds each specialization by qualified lookup there, and `entity` is only a one-candidate hint (`None` with no single candidate). So those rows keep writing their canonical qualifier (review V1: `friend int ::acme::h(T);` against `::other::h(T)` was equal and is a wrong image).
+  - The soundness argument above covers template-id friends only.
+  - A later Kiln record of the qualified lookup set for `DEPENDENT` `Function` rows would let these rows be read by referent too.
+- **`found` is written only on the unresolved path.** A resolved row already names its specialization: an arrival that changes the winner changes `entity`, so `found` adds no soundness there. It would newly reject a right image in the two-view case: a dependency keeps a losing `legacy::g` in the old root (review N1, `two-view-dep-loser-right`).
+
 FD-1 is trusted base. It gets wrong-image fixtures for `a1`, `a2`, `a6` and the existing `captured_by_global` pair, and un-ignores `wp232_requalified_dependent_friend_right`.
 
 **A fix-up finding outside this unit:** `own_spelling::resolved_friend_fn_template` (WP-211, on main) decides in Slip whether a qualified and an unqualified friend name one template, with `lookup_local` and inline-namespace reasoning. It is ledger row 34's class. `friend_binding` removes it (package FD-2, §5).
