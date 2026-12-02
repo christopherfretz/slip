@@ -352,17 +352,18 @@ impl Done {
     }
 }
 
-fn compiler() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    for name in ["clang++-19", "clang++"] {
-        for d in std::env::split_paths(&path) {
-            let p = d.join(name);
-            if p.is_file() {
-                return Some(p);
+fn compiler() -> PathBuf {
+    if let Some(path) = std::env::var_os("PATH") {
+        for name in ["clang++-19", "clang++"] {
+            for d in std::env::split_paths(&path) {
+                let p = d.join(name);
+                if p.is_file() {
+                    return p;
+                }
             }
         }
     }
-    None
+    panic!("clang++-19 (or clang++) is required on PATH (checked by `cargo xtask ci` preflight)");
 }
 
 fn clang(cc: &Path, dir: &Path, main: &str, args: &[&str]) -> (bool, String) {
@@ -700,7 +701,7 @@ fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str) {
         }
         posts.push(format!("--- {rel}\n{post}"));
     }
-    let cc = compiler().expect("clang++ is required (checked by `cargo xtask ci` preflight)");
+    let cc = compiler();
     for &(main, args) in obs {
         let (ok, diag) = clang(&cc, &pre_dir, main, args);
         assert!(ok, "{tag}: the pre image of {main} does not compile:\n{diag}");
@@ -808,19 +809,18 @@ fn run_n3_rejected(
         }
         posts.push(format!("--- {rel}\n{post}"));
     }
-    if let Some(cc) = compiler() {
-        for &(main, args) in obs {
-            let (ok, diag) = clang(&cc, &pre_dir, main, args);
-            assert!(ok, "{tag}: pre image of {main} failed to compile:\n{diag}");
-            let (ok, diag) = clang(&cc, &post_dir, main, args);
-            assert!(
-                !ok && diag.contains(expected_post_err),
-                "{tag}: expected post compile failure containing `{expected_post_err}` \
-                 (design 232r request 3, DU-1; U1 pairing must stay deleted), got ok={ok}:\n\
-                 {diag}\n{}",
-                posts.join("\n")
-            );
-        }
+    let cc = compiler();
+    for &(main, args) in obs {
+        let (ok, diag) = clang(&cc, &pre_dir, main, args);
+        assert!(ok, "{tag}: pre image of {main} failed to compile:\n{diag}");
+        let (ok, diag) = clang(&cc, &post_dir, main, args);
+        assert!(
+            !ok && diag.contains(expected_post_err),
+            "{tag}: expected post compile failure containing `{expected_post_err}` \
+             (design 232r request 3, DU-1; U1 pairing must stay deleted), got ok={ok}:\n\
+             {diag}\n{}",
+            posts.join("\n")
+        );
     }
     if verify_target() {
         let st = &done.out.stay_set;
@@ -3794,10 +3794,10 @@ fn render_sfg3_keyword_in_header() {
 // answer this class gives shows up at link time only.
 
 /// Links the pre and the post image of the observers `mains` (no arguments) into one
-/// program with clang, when one is on `PATH`: the pre image must link, and so must the
-/// post image.
+/// program with `clang++-19` (gate prerequisite checked by `cargo xtask ci` preflight):
+/// the pre image must link, and so must the post image.
 fn link(tag: &str, done: &Done, mains: &[&str]) {
-    let cc = compiler().expect("clang++ is required (checked by `cargo xtask ci` preflight)");
+    let cc = compiler();
     let root = done.fx.tree.root();
     for img in ["zz_pre", "zz_post"] {
         let dir = root.join(img);
@@ -5963,15 +5963,14 @@ fn render_fr11_using_enum_requalifies() {
         "stay legacy::E\n",
     );
     assert!(r.stays("legacy::E") && !r.stays("legacy::g"), "{}", r.summary());
-    if let Some(cc) = compiler() {
-        let dir = r.fx.tree.root().join("zz_post");
-        for (rel, pre, marks) in &r.fx.sources {
-            std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
-            std::fs::write(dir.join(rel), render(&r, rel, pre, marks)).unwrap();
-        }
-        let (ok, _) = clang(&cc, &dir, "m.cpp", &[]);
-        assert!(!ok, "the kept spelling `legacy::b` compiles:\n{}", r.summary());
+    let cc = compiler();
+    let dir = r.fx.tree.root().join("zz_post");
+    for (rel, pre, marks) in &r.fx.sources {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(rel), render(&r, rel, pre, marks)).unwrap();
     }
+    let (ok, _) = clang(&cc, &dir, "m.cpp", &[]);
+    assert!(!ok, "the kept spelling `legacy::b` compiles:\n{}", r.summary());
 }
 
 // ===================================================================================
@@ -6381,35 +6380,34 @@ fn render_fr12_keyless_unheld_fails_closed() {
         ),
         "{e}"
     );
-    if let Some(cc) = compiler() {
-        let t = Tree::new(
-            &common::work_root(),
-            "fr12_unheld_pre",
-            &[
-                ("x.h", x.as_bytes()),
-                ("r.h", r.as_bytes()),
-                ("y.cpp", y.as_bytes()),
-                ("m.cpp", m.as_bytes()),
-                ("x2.h", x2.replace("x.h", "x2.h").as_bytes()),
-                ("y2.h", y2.replace("x.h", "x2.h").as_bytes()),
-                ("m2.cpp", m2.replace("y.h", "y2.h").as_bytes()),
-            ],
-        )
-        .expect("create tree");
-        for (srcs, exe) in [(&["y.cpp", "m.cpp"][..], "a.out"), (&["m2.cpp"][..], "b.out")] {
-            let dir = t.root();
-            let o = std::process::Command::new(&cc)
-                .args(["-std=c++20", "-Wno-everything"])
-                .arg(format!("-I{}", dir.display()))
-                .args(srcs.iter().map(|m| dir.join(m)))
-                .arg("-o")
-                .arg(dir.join(exe))
-                .output()
-                .expect("run clang++");
-            assert!(o.status.success(), "{exe}: {}", String::from_utf8_lossy(&o.stderr));
-            let st = std::process::Command::new(dir.join(exe)).status().expect("run");
-            assert!(st.success(), "{exe} exits {st}");
-        }
+    let cc = compiler();
+    let t = Tree::new(
+        &common::work_root(),
+        "fr12_unheld_pre",
+        &[
+            ("x.h", x.as_bytes()),
+            ("r.h", r.as_bytes()),
+            ("y.cpp", y.as_bytes()),
+            ("m.cpp", m.as_bytes()),
+            ("x2.h", x2.replace("x.h", "x2.h").as_bytes()),
+            ("y2.h", y2.replace("x.h", "x2.h").as_bytes()),
+            ("m2.cpp", m2.replace("y.h", "y2.h").as_bytes()),
+        ],
+    )
+    .expect("create tree");
+    for (srcs, exe) in [(&["y.cpp", "m.cpp"][..], "a.out"), (&["m2.cpp"][..], "b.out")] {
+        let dir = t.root();
+        let o = std::process::Command::new(&cc)
+            .args(["-std=c++20", "-Wno-everything"])
+            .arg(format!("-I{}", dir.display()))
+            .args(srcs.iter().map(|m| dir.join(m)))
+            .arg("-o")
+            .arg(dir.join(exe))
+            .output()
+            .expect("run clang++");
+        assert!(o.status.success(), "{exe}: {}", String::from_utf8_lossy(&o.stderr));
+        let st = std::process::Command::new(dir.join(exe)).status().expect("run");
+        assert!(st.success(), "{exe} exits {st}");
     }
 }
 
@@ -9163,12 +9161,11 @@ fn render_wp232_variant_keyless_excluded_from_kept() {
             std::fs::write(d.join(rel), text).unwrap();
         }
     }
-    if let Some(cc) = compiler() {
-        let (ok, diag) = clang(&cc, &pre_dir, "m.cpp", &[]);
-        assert!(ok, "pre compile failed:\n{diag}");
-        let (ok, diag) = clang(&cc, &post_dir, "m.cpp", &[]);
-        assert!(ok, "post compile failed:\n{diag}");
-    }
+    let cc = compiler();
+    let (ok, diag) = clang(&cc, &pre_dir, "m.cpp", &[]);
+    assert!(ok, "pre compile failed:\n{diag}");
+    let (ok, diag) = clang(&cc, &post_dir, "m.cpp", &[]);
+    assert!(ok, "post compile failed:\n{diag}");
     // Extract recorded 1 unkeyed (`rf`), 1 keyed unnamed (`using namespace ext;`), and `K`.
     let mut unkeyed_names = Vec::new();
     let mut unnamed_keys = BTreeSet::new();

@@ -613,7 +613,7 @@ fn clang(dir: &Path, args: &[&str]) -> Output {
 /// (3) no `;` ends the import (an error whatever is known: "expected ';'
 /// after module name"). Each is rc ≠ 0. And the converse: with the header
 /// unit built and `-fmodule-file=…`, the source compiles (rc 0), the case
-/// G1 refuses. `clang++-19` absent: the test says so and passes.
+/// G1 refuses. `clang++-19` is a gate prerequisite checked by `cargo xtask ci` preflight.
 #[test]
 fn g1_clang_probes() {
     assert!(

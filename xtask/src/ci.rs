@@ -109,6 +109,11 @@ pub const STEPS: &[Step] = &[
 const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--require-no-skips <reason>]…\n\
                      steps: preflight, lint, fmt, clippy, test, kiln, transform, clang-lint, release";
 
+/// Environment variable asserting that missing capabilities are errors rather
+/// than skips (`spec/harness.md` §1 principle 3); set to `1` by `test` and
+/// `kiln` steps (WP-240).
+pub const REQUIRE_ALL: &str = "SLIP_REQUIRE_ALL";
+
 /// Environment variable specifying forbidden skip reason substrings (`;`- or
 /// newline-separated), equivalent to repeating `--require-no-skips <reason>`.
 pub const REQUIRE_NO_SKIPS_ENV: &str = "SLIP_CI_REQUIRE_NO_SKIPS";
@@ -316,7 +321,7 @@ pub struct HostInfo {
 pub fn probe_host(root: &Path, env: &StepEnv) -> HostInfo {
     let path_env = env.lookup_env("PATH");
     let rustc = probe_rustc(env.lookup_env("RUSTC").as_deref(), path_env.as_deref());
-    let clang_19 = probe_clang_19(path_env.as_deref(), &env.host_root);
+    let clang_19 = probe_clang_19(path_env.as_deref());
     let libcxx_19 = probe_libcxx_19(&env.host_root);
     let libstdcxx = probe_libstdcxx(&env.host_root);
     let kiln_pin =
@@ -344,8 +349,7 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
 
     if info.clang_19.is_none() {
         missing.push(
-            "preflight: missing clang++-19 / clang-19 (not on PATH and not in \
-             /usr/lib/llvm-19/bin); install apt packages: clang-19 lld-19 \
+            "preflight: missing `clang++-19` on PATH; install apt packages: clang-19 lld-19 \
              (or run scripts/provision.sh --full)"
                 .to_owned(),
         );
@@ -390,6 +394,22 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
             .push("preflight: missing `python3` on PATH; install apt package: python3".to_owned());
     }
 
+    if find_on_path("cmake", path_env.as_deref()).is_none() {
+        missing.push(
+            "preflight: missing `cmake` on PATH; install apt package: cmake \
+             (or run scripts/provision.sh --full)"
+                .to_owned(),
+        );
+    }
+
+    if find_on_path("make", path_env.as_deref()).is_none() {
+        missing.push(
+            "preflight: missing `make` on PATH; install apt packages: make build-essential \
+             (or run scripts/provision.sh --full)"
+                .to_owned(),
+        );
+    }
+
     missing
 }
 
@@ -425,21 +445,13 @@ fn probe_rustc(rustc_env: Option<&OsStr>, path_env: Option<&OsStr>) -> Option<St
     first_version_line(&resolved, path_env)
 }
 
-fn probe_clang_19(path_env: Option<&OsStr>, host_root: &Path) -> Option<String> {
-    let candidates = [
-        find_on_path("clang++-19", path_env),
-        find_on_path("clang-19", path_env),
-        Some(host_root.join("usr/lib/llvm-19/bin/clang++-19"))
-            .filter(|p| test_runner::is_executable_file(p)),
-        Some(host_root.join("usr/lib/llvm-19/bin/clang-19"))
-            .filter(|p| test_runner::is_executable_file(p)),
-    ];
-    for prog in candidates.into_iter().flatten() {
-        if let Some(ver) = first_version_line(&prog, path_env) {
-            return Some(ver);
-        }
-    }
-    None
+/// Resolves `clang++-19` on `PATH` and checks `--version` succeeds. Tests look
+/// up `clang++-19` (or `clang++`) on `PATH` — never `clang-19` alone and never
+/// `/usr/lib/llvm-19/bin` directly — so preflight must require `clang++-19` on
+/// `PATH` (WP-240 SF-1).
+fn probe_clang_19(path_env: Option<&OsStr>) -> Option<String> {
+    let prog = find_on_path("clang++-19", path_env)?;
+    first_version_line(&prog, path_env)
 }
 
 fn probe_libcxx_19(host_root: &Path) -> Option<String> {
@@ -804,19 +816,30 @@ fn run_step(
         }
         // spec/harness.md §2: `cargo xtask transform` over the tests of
         // `tests/transform/`, and today's line while there are none.
-        "transform" => StepOutcome::plain(match crate::transform::discover(root) {
+        "transform" => match crate::transform::discover(root) {
             Ok(tests) if tests.is_empty() => {
                 let _ = writeln!(out, "transform: no transform tests yet (spec/harness.md §6)");
-                true
+                StepOutcome::plain(true)
             }
-            Ok(_) => cargo_ok(cargo, root, &["xtask", "transform"], out),
+            Ok(_) => {
+                let (ok, skips) =
+                    cargo_ok_collect_skips("transform", cargo, root, &["xtask", "transform"], out);
+                StepOutcome { ok, test_stats: None, skips }
+            }
             Err(e) => {
                 let _ = writeln!(out, "transform: {e}");
-                false
+                StepOutcome::plain(false)
             }
-        }),
+        },
         "clang-lint" => {
-            StepOutcome::plain(cargo_ok(cargo, root, &["xtask", "transform", "--clang-lint"], out))
+            let (ok, skips) = cargo_ok_collect_skips(
+                "clang-lint",
+                cargo,
+                root,
+                &["xtask", "transform", "--clang-lint"],
+                out,
+            );
+            StepOutcome { ok, test_stats: None, skips }
         }
         "release" => StepOutcome::plain(cargo_ok(
             cargo,
@@ -875,6 +898,7 @@ fn run_test_step(
     let mut specs = test_runner::build_specs(&parsed, &meta, cargo, root, &PAIR_TEST_VARS);
     for spec in &mut specs {
         spec.args.push(OsString::from("--show-output"));
+        spec.env.push((OsString::from(REQUIRE_ALL), OsString::from("1")));
     }
     let prev_times = test_runner::load_times(&times_path);
     test_runner::order_longest_first(&mut specs, &prev_times);
@@ -937,7 +961,7 @@ fn run_test_step(
     save_step_times(&summary, &target_dir, &times_path);
 
     let doc_args = [&["test", "--doc"][..], &pkg_args].concat();
-    let doc_ok = cargo_ok(cargo, root, &doc_args, out);
+    let doc_ok = cargo_ok_with_env(cargo, root, &doc_args, &[(REQUIRE_ALL, "1")], out);
     if !doc_ok {
         let _ = writeln!(out, "error: doc tests failed");
         let _ = out.flush();
@@ -1068,8 +1092,21 @@ fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str]) -> Command {
 }
 
 fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> bool {
+    cargo_ok_with_env(cargo, root, args, &[], out)
+}
+
+fn cargo_ok_with_env(
+    cargo: &OsStr,
+    root: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+    out: &mut dyn Write,
+) -> bool {
     let _ = out.flush();
-    let cmd = cargo_command(cargo, root, args);
+    let mut cmd = cargo_command(cargo, root, args);
+    for &(k, v) in extra_env {
+        cmd.env(k, v);
+    }
     let io = Io { stdin: Stdio::inherit(), stdout: Stdio::inherit(), stderr: Stdio::inherit() };
     let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
         Ok(c) => c,
@@ -1091,6 +1128,71 @@ fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> b
             false
         }
     }
+}
+
+/// Runs `cargo` through [`slip_exec::process::Child`] while forwarding its
+/// stdout to `out` (stderr inherited so cargo progress streams live) and
+/// extracting any skip lines (`SKIP …` / `skipped: …`) for the gate's `skips:`
+/// summary and `--require-no-skips` (WP-240 N-1).
+fn cargo_ok_collect_skips(
+    step_name: &str,
+    cargo: &OsStr,
+    root: &Path,
+    args: &[&str],
+    out: &mut dyn Write,
+) -> (bool, Vec<test_runner::SkipEvent>) {
+    let _ = out.flush();
+    let cmd = cargo_command(cargo, root, args);
+    let io = Io { stdin: Stdio::inherit(), stdout: Stdio::piped(), stderr: Stdio::inherit() };
+    let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ =
+                writeln!(out, "cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" "));
+            return (false, Vec::new());
+        }
+    };
+    let mut buf = Vec::new();
+    let read_err = child.take_stdout().and_then(|mut stdout| stdout.read_to_end(&mut buf).err());
+    if !buf.is_empty() {
+        let _ = out.write_all(&buf);
+        let _ = out.flush();
+    }
+    if let Some(e) = read_err {
+        child.kill(Killed::Signal);
+        let _ = child.wait();
+        let _ = writeln!(
+            out,
+            "error reading stdout from `{} {}`: {e}",
+            cargo.to_string_lossy(),
+            args.join(" ")
+        );
+        return (false, Vec::new());
+    }
+    let ok = match child.wait() {
+        Ok(status) => status.success(),
+        Err(e) => {
+            let _ = writeln!(
+                out,
+                "cannot wait for `{} {}`: {e}",
+                cargo.to_string_lossy(),
+                args.join(" ")
+            );
+            false
+        }
+    };
+    let mut skips = Vec::new();
+    let text = String::from_utf8_lossy(&buf);
+    for line in text.lines() {
+        if let Some(reason) = test_runner::parse_skip_reason(line) {
+            skips.push(test_runner::SkipEvent {
+                binary: step_name.to_owned(),
+                line: line.trim().to_owned(),
+                reason,
+            });
+        }
+    }
+    (ok, skips)
 }
 
 /// Runs `cargo` through [`slip_exec::process::Child`] with inherited stderr

@@ -904,16 +904,24 @@ struct Env {
 
 impl Env {
     fn from_process() -> Env {
+        Self::from_lookup(&|name| std::env::var_os(name))
+    }
+
+    fn from_lookup(lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Env {
         Env {
-            cc: compiler(),
-            require_all: std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1"),
+            cc: compiler_from_path(lookup("PATH")),
+            require_all: lookup("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1"),
         }
     }
 }
 
 /// `clang++-19`, else `clang++`, on `PATH` (`spec/pitfalls.md` §1, tier T2).
 fn compiler() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
+    compiler_from_path(std::env::var_os("PATH"))
+}
+
+fn compiler_from_path(path: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let path = path?;
     for name in ["clang++-19", "clang++"] {
         for d in std::env::split_paths(&path) {
             let p = d.join(name);
@@ -1698,6 +1706,49 @@ fn outcomes_end_to_end_and_pre_2() {
     let strict = Env { cc: None, require_all: true };
     let r = run_row(&dir, &root.join("work-strict"), &strict, Places::Mandatory);
     assert!(r.iter().all(|r| r.outcome == Outcome::Error), "{r:#?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// WP-240 MF-1: under the gate environment (`SLIP_REQUIRE_ALL=1`), a missing
+/// compiler on `PATH` makes tier T2 report `Outcome::Error` on every tree
+/// (never a silent skip), naming `SLIP_REQUIRE_ALL=1`.
+#[test]
+fn wp240_gate_env_require_all_errors_without_compiler() {
+    let root = work_dir("wp240-require-all");
+    let empty_path = root.join("empty-bin");
+    std::fs::create_dir_all(&empty_path).unwrap();
+    let gate_env = Env::from_lookup(&|name| match name {
+        "PATH" => Some(empty_path.as_os_str().to_os_string()),
+        "SLIP_REQUIRE_ALL" => Some("1".into()),
+        _ => None,
+    });
+    assert_eq!(gate_env.cc, None);
+    assert!(gate_env.require_all);
+
+    let pre = "int f() { return 1; }\n";
+    let dir = write_row(
+        &root,
+        "x240-no-cc",
+        &[
+            ("pre/main.cpp", pre),
+            ("good/main.cpp", pre),
+            ("bad/main.cpp", "int f() { return 2; }\n"),
+            ("expect.txt", "good: verified\nbad: mismatch changed f() @ main.cpp:1\n"),
+        ],
+    );
+    let results = run_row(&dir, &root.join("work"), &gate_env, Places::Mandatory);
+    assert_eq!(results.len(), 2, "{results:#?}");
+    for r in &results {
+        assert_eq!(
+            r.outcome,
+            Outcome::Error,
+            "missing clang under SLIP_REQUIRE_ALL=1 must error: {r:#?}"
+        );
+        assert!(
+            r.found.contains("SLIP_REQUIRE_ALL=1"),
+            "error found field must name SLIP_REQUIRE_ALL=1: {r:#?}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 

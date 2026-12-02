@@ -444,22 +444,21 @@ fn insert_patch_form() {
     assert!(diff_str.contains("--- a.h\n+++ a.h\n"), "{diff_str}");
     assert!(diff_str.contains("+  // inserted\n"), "{diff_str}");
 
-    // Apply with `patch -p0` if installed and check exact post-image bytes.
-    if Command::new("patch").arg("--version").output().is_ok() {
-        let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("wp174-patch-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("a.h"), pre.as_bytes()).unwrap();
-        std::fs::write(dir.join("ins.patch"), &diff).unwrap();
-        let status = Command::new("patch")
-            .args(["-p0", "-i", "ins.patch"])
-            .current_dir(&dir)
-            .status()
-            .unwrap();
-        assert!(status.success(), "patch(1) failed on insertion diff:\n{diff_str}");
-        let patched = std::fs::read(dir.join("a.h")).unwrap();
-        assert_eq!(patched, post);
-    }
+    // Apply with `patch -p0` (gate prerequisite, WP-240) and check exact post-image bytes.
+    assert!(
+        Command::new("patch").arg("--version").output().is_ok_and(|o| o.status.success()),
+        "patch(1) is required (checked by `cargo xtask ci` preflight)"
+    );
+    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("wp174-patch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.h"), pre.as_bytes()).unwrap();
+    std::fs::write(dir.join("ins.patch"), &diff).unwrap();
+    let status =
+        Command::new("patch").args(["-p0", "-i", "ins.patch"]).current_dir(&dir).status().unwrap();
+    assert!(status.success(), "patch(1) failed on insertion diff:\n{diff_str}");
+    let patched = std::fs::read(dir.join("a.h")).unwrap();
+    assert_eq!(patched, post);
 }
 
 /// Checks that `Piece::Spelled` in an insertion (both at root and carried

@@ -80,13 +80,13 @@ nothing runs.
   first line naming the host's toolchain versions and pinned Kiln commit:
   `host: rustc=<ver>; clang-19=<ver>; libc++=<ver>; libstdc++=<ver>; kiln=<pin>`.
 - `preflight` checks every gate prerequisite before `lint` on full runs:
-  `clang++-19` (or `clang-19`) on `PATH` or in `/usr/lib/llvm-19/bin`,
-  libc++ 19 headers (`/usr/lib/llvm-19/include/c++/v1/ranges`),
-  libstdc++ C++ standard library headers (`/usr/include/c++/<version>/cstddef`),
-  and `patch`, `df`, `git`, and `python3` on `PATH`. Each missing
-  prerequisite fails the step with an actionable message naming the apt
-  package(s) to install (`clang-19`, `libc++-19-dev`, `libc++abi-19-dev`,
-  `lld-19`, `build-essential`, `patch`, `coreutils`, `git`, `python3`,
+  `clang++-19` on `PATH`, libc++ 19 headers
+  (`/usr/lib/llvm-19/include/c++/v1/ranges`), libstdc++ C++ standard library
+  headers (`/usr/include/c++/<version>/cstddef`), and `patch`, `df`, `git`,
+  `python3`, `cmake`, and `make` on `PATH`. Each missing prerequisite fails
+  the step with an actionable message naming the apt package(s) to install
+  (`clang-19`, `libc++-19-dev`, `libc++abi-19-dev`, `lld-19`,
+  `build-essential`, `patch`, `coreutils`, `git`, `python3`, `cmake`, `make`,
   `scripts/provision.sh --full`). `SLIP_CI_HOST_ROOT` overrides the root
   prefix (`/`) for testing.
 - `lint` runs in-process over the repository root and prints its
@@ -127,11 +127,13 @@ ends. The `test` and `kiln` steps build with
 discovered executables against `cargo metadata --no-deps --format-version 1`
 (skipping `test: true` targets whose `required-features` are not enabled and
 printing a note naming them), run the binaries concurrently with
-`--show-output` (stripping verbose passing-test output while surfacing every
-skip line into the gate log), and run doc tests via `cargo test --doc`.
-At the end of the run (before the final verdict line), `ci` prints
-`skips: none` or `skips: <n> total` followed by each distinct skip reason
-with its count (`  <count>x <reason>`), and checks any
+`--show-output` and `SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose
+passing-test output while surfacing every skip line into the gate log), and
+run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1`. The
+`transform` and `clang-lint` steps also feed any emitted `SKIP …` lines into
+the gate's skip accounting. At the end of the run (before the final verdict
+line), `ci` prints `skips: none` or `skips: <n> total` followed by each
+distinct skip reason with its count (`  <count>x <reason>`), and checks any
 `--require-no-skips` / `SLIP_CI_REQUIRE_NO_SKIPS` constraints. Concurrency is bounded by
 `N = min(SLIP_CI_JOBS (default min(4, cores)), memory.max / est_rss_bytes).max(1)`
 with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:

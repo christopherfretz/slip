@@ -2343,8 +2343,8 @@ fn status_failure(status: std::process::ExitStatus, has_runner: bool) -> Failure
     FailureReason::Unknown
 }
 
-/// Extracts the skip reason from a single line of test output, or `None` if
-/// the line is not a test skip line (WP-240).
+/// Extracts the canonical skip reason from a single line of test output, or
+/// `None` if the line is not a test skip line (WP-240).
 ///
 /// Recognises:
 /// - `skipped: <reason>`
@@ -2352,21 +2352,28 @@ fn status_failure(status: std::process::ExitStatus, has_runner: bool) -> Failure
 /// - `<prefix>: verify skipped: <reason>`
 /// - `skipped <n>: <reason>`
 /// - `SKIP: <reason>` / `SKIPPED: <reason>`
-/// - `SKIP <test>: <reason>` / `SKIPPED <test>: <reason>`
+/// - `SKIP <test>: <reason>` / `SKIPPED <test>: <reason>` (with parenthesised
+///   cause prefixes such as `SKIP item 7 unit (clang's dump over the limit): <unit>`
+///   aggregated by cause rather than by unit name)
+/// - `pitfalls: … SKIP(T2) <n>` when `<n> > 0`
+/// - glued libtest lines `test <name> ... <skip line>`
 ///
-/// Ignores libtest framing lines (`running ...`, `test ... ... ok/FAILED/ignored`,
+/// Strips per-run absolute temp paths from volume/directory skip reasons so
+/// `skips:` groups cleanly across binaries and temp roots, and ignores libtest
+/// framing lines (`running ...`, `test ... ... ok/FAILED/ignored`,
 /// `test result: ...`, `---- ... ----`, `successes:`, `failures:`).
 pub fn parse_skip_reason(line: &str) -> Option<String> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.starts_with("test ")
-        && (trimmed.ends_with(" ... ok")
-            || trimmed.ends_with(" ... FAILED")
-            || trimmed.ends_with(" ... ignored"))
+    if let Some(rest) = trimmed.strip_prefix("test ")
+        && let Some((_, tail)) = rest.split_once(" ... ")
     {
-        return None;
+        if matches!(tail, "ok" | "FAILED" | "ignored") {
+            return None;
+        }
+        return parse_skip_reason(tail);
     }
     if is_libtest_result_line(trimmed)
         || (trimmed.starts_with("---- ") && trimmed.ends_with(" ----"))
@@ -2378,27 +2385,36 @@ pub fn parse_skip_reason(line: &str) -> Option<String> {
         return None;
     }
 
+    if trimmed.starts_with("pitfalls:")
+        && let Some((_, after)) = trimmed.split_once("SKIP(T2) ")
+        && let Some(count_str) = after.split_whitespace().next()
+        && let Ok(count) = count_str.parse::<usize>()
+        && count > 0
+    {
+        return Some(format!("pitfalls tier T2 skipped ({count} trees)"));
+    }
+
     if let Some(rest) = trimmed
         .strip_prefix("skipped: ")
         .or_else(|| trimmed.strip_prefix("SKIP: "))
         .or_else(|| trimmed.strip_prefix("SKIPPED: "))
     {
         let r = rest.trim();
-        return (!r.is_empty()).then(|| r.to_owned());
+        return (!r.is_empty()).then(|| normalize_skip_reason(r));
     }
 
     if let Some((prefix, rest)) = trimmed.split_once(": skipped: ")
         && !prefix.is_empty()
     {
         let r = rest.trim();
-        return (!r.is_empty()).then(|| r.to_owned());
+        return (!r.is_empty()).then(|| normalize_skip_reason(r));
     }
 
     if let Some((prefix, rest)) = trimmed.split_once(": verify skipped: ")
         && !prefix.is_empty()
     {
         let r = rest.trim();
-        return (!r.is_empty()).then(|| r.to_owned());
+        return (!r.is_empty()).then(|| normalize_skip_reason(r));
     }
 
     if let Some(rest) = trimmed.strip_prefix("skipped ")
@@ -2407,18 +2423,57 @@ pub fn parse_skip_reason(line: &str) -> Option<String> {
         && count.bytes().all(|b| b.is_ascii_digit())
     {
         let r = reason.trim();
-        return (!r.is_empty()).then(|| r.to_owned());
+        return (!r.is_empty()).then(|| normalize_skip_reason(r));
     }
 
     if let Some(rest) = trimmed.strip_prefix("SKIP ").or_else(|| trimmed.strip_prefix("SKIPPED ")) {
         let r = match rest.split_once(": ") {
-            Some((_, reason)) => reason.trim(),
+            Some((head, reason)) => {
+                let head = head.trim();
+                // e.g. `SKIP item 7 unit (clang's dump over the limit): <unit>`:
+                // aggregate by the parenthesised cause, not by the individual unit name.
+                if head.contains('(') && head.ends_with(')') { head } else { reason.trim() }
+            }
             None => rest.trim(),
         };
-        return (!r.is_empty()).then(|| r.to_owned());
+        return (!r.is_empty()).then(|| normalize_skip_reason(r));
     }
 
     None
+}
+
+/// Normalises volatile absolute temp-directory paths inside host-property skip
+/// reasons so repeated skips across tests/binaries aggregate under one key.
+fn normalize_skip_reason(reason: &str) -> String {
+    if let Some(prefix) = reason.strip_suffix(" does not fold case")
+        && prefix.starts_with('/')
+    {
+        return "<dir> does not fold case".to_owned();
+    }
+    if let Some(path) = reason.strip_prefix("cannot make a directory in ")
+        && path.starts_with('/')
+        && path != "/dev/shm"
+        && path != "/tmp"
+    {
+        return "cannot make a directory in <dir>".to_owned();
+    }
+    if let Some((prefix, _)) = reason.split_once(" is on a case-sensitive volume")
+        && prefix.starts_with('/')
+    {
+        return "<dir> is on a case-sensitive volume".to_owned();
+    }
+    if let Some((prefix, _)) = reason.split_once(" is on a volume where ")
+        && prefix.starts_with('/')
+    {
+        return "<dir> is on a volume that does not fold case".to_owned();
+    }
+    if reason.starts_with("no volume that folds here (the folding root ")
+        && reason.ends_with(" and the source tree are case-sensitive)")
+    {
+        return "no volume that folds here (folding root and source tree are case-sensitive)"
+            .to_owned();
+    }
+    reason.to_owned()
 }
 
 fn is_libtest_result_line(trimmed: &str) -> bool {
