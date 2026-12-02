@@ -343,6 +343,7 @@ impl<'a> Keys<'a> {
     /// `parent` is a key id: the key of the enclosing entity is `key` of
     /// that entity.
     pub fn key(&mut self, e: DeclId) -> Result<Key, NoKey> {
+        self.w.count_work(1);
         let id = self.key_id(e)?;
         let key = self.w.key_bytes(e).and_then(|b| Key::from_bytes(&b).ok());
         match key {
@@ -352,6 +353,12 @@ impl<'a> Keys<'a> {
                 Err(NoKey::Indeterminate(KEY_AGAIN))
             }
         }
+    }
+
+    /// Deterministic work-step count recorded by this query session (key
+    /// lookups and redeclaration-chain steps; WP-229).
+    pub fn work_steps(&self) -> u64 {
+        self.w.work_steps.get()
     }
 
     /// The key ids of the units of this translation unit that digest

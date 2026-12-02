@@ -6,7 +6,6 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
 
 use common::migrate_driver::{
     CaseResult, cases_assigned_to_merged, cases_for_package, migrate_fixtures_dir, parse_index,
@@ -744,6 +743,93 @@ fn move_basis_lookups_recorded_as_consulted() {
     assert_eq!(to_remap, vec![obs.id], "pinning m() must trigger remap via negative consulted key");
 }
 
+/// Reads process-wide on-CPU `utime + stime` ticks across all threads from
+/// `/proc/self/stat` (1 tick = 10 ms on Linux `USER_HZ = 100`; immune to
+/// host-load wall-clock preemption, zero `unsafe`; WP-229 FR1/FR2).
+///
+/// Process-wide accounting (rather than `/proc/thread-self/stat`) is required
+/// because `migrate_driver::run_case` spawns per-observer parse/extract worker
+/// threads. Consequently, when this test binary runs multiple tests in parallel,
+/// the delta also includes on-CPU ticks from sibling tests executing concurrently
+/// in the same process (observed 51–92 ticks unfiltered vs 4–15 ticks isolated,
+/// well inside the 1,000-tick / 10 s CPU budget; WP-229 FR2 N-C).
+fn process_cpu_ticks() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let rest = text.rsplit_once(')')?.1;
+    let mut fields = rest.split_whitespace().skip(11);
+    let utime: u64 = fields.next()?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    Some(utime.saturating_add(stime))
+}
+
+struct DriverTotals {
+    cpu_ticks: Option<u64>,
+    cases: u64,
+    parse_runs: u64,
+    extract_work: u64,
+    verify_basis_observers: u64,
+    reduce_bytes: u64,
+    applied_files: u64,
+}
+
+/// Whole-driver load-independent cost guard (WP-229 FR1/FR2, MF-2, N-B, N-C):
+/// 1. Process-wide on-CPU time (`< 10s` = 1,000 ticks at 100 Hz; baseline
+///    ~4–15 ticks isolated even under 48 spinners, and ~51–92 ticks when
+///    sibling tests run in parallel inside the same test binary process) covers
+///    the entire pipeline (parse + extract + fold + `verify_basis` + reduce +
+///    apply) while excluding host-load scheduler preemption.
+/// 2. Deterministic pipeline counters bound parse rounds, extract work,
+///    round-1 observers verified by `verify_basis`, reduced EDTS bytes, and
+///    applied overlay files.
+fn assert_driver_cost_budget(t: &DriverTotals) {
+    eprintln!(
+        "driver over M4-M1a cases: cpu_ticks={:?}, parse_runs={}, extract_work={}, \
+         verify_basis_observers={}, reduce_edts_bytes={}, applied_files={}",
+        t.cpu_ticks,
+        t.parse_runs,
+        t.extract_work,
+        t.verify_basis_observers,
+        t.reduce_bytes,
+        t.applied_files
+    );
+    if let Some(ticks) = t.cpu_ticks {
+        assert!(
+            ticks < 1_000,
+            "driver over M4-M1a cases consumed {ticks} on-CPU ticks (~{}.{:02}s; CPU budget: < 10s)",
+            ticks / 100,
+            ticks % 100
+        );
+    }
+    assert!(
+        t.parse_runs > 0 && t.parse_runs <= t.cases * 4,
+        "driver over M4-M1a cases executed unexpected parse_runs={}",
+        t.parse_runs
+    );
+    assert!(
+        t.extract_work > 0 && t.extract_work <= 10_000,
+        "driver over M4-M1a cases exceeded deterministic extract_work budget: {}",
+        t.extract_work
+    );
+    assert!(
+        t.verify_basis_observers >= t.cases && t.verify_basis_observers * 2 == t.parse_runs,
+        "verify_basis must verify every observer parsed across round 0/1: \
+         verify_basis_observers={}, parse_runs={}, cases={}",
+        t.verify_basis_observers,
+        t.parse_runs,
+        t.cases
+    );
+    assert!(
+        t.reduce_bytes > 0 && t.reduce_bytes <= 65_536,
+        "driver over M4-M1a cases produced unexpected reduce_edts_bytes={}",
+        t.reduce_bytes
+    );
+    assert!(
+        t.applied_files > 0 && t.applied_files <= 64,
+        "driver over M4-M1a cases applied unexpected applied_files={}",
+        t.applied_files
+    );
+}
+
 #[test]
 fn driver_runs_assigned_cases() {
     let fixtures_dir = migrate_fixtures_dir();
@@ -765,11 +851,21 @@ fn driver_runs_assigned_cases() {
         "INDEX.md M4-M1a assignment changed"
     );
 
-    let t0 = Instant::now();
+    let cpu_before = process_cpu_ticks();
     let mut passed_cases = Vec::new();
     let mut waiting_r3 = Vec::new();
+    let mut total_parse_runs = 0u64;
+    let mut total_extract_work = 0u64;
+    let mut total_verify_basis_observers = 0u64;
+    let mut total_reduce_bytes = 0u64;
+    let mut total_applied_files = 0u64;
     for case in &assigned {
         let res = run_case(&fixtures_dir.join(case)).unwrap();
+        total_parse_runs += res.parse_runs;
+        total_extract_work += res.extract_work;
+        total_verify_basis_observers += res.verify_basis_observers;
+        total_reduce_bytes += res.reduce_edts_bytes;
+        total_applied_files += res.applied_files;
         if res.passed {
             passed_cases.push(case.clone());
         } else {
@@ -778,12 +874,16 @@ fn driver_runs_assigned_cases() {
             waiting_r3.push(case.clone());
         }
     }
-    let elapsed = t0.elapsed();
-    assert!(
-        elapsed.as_secs() < 60,
-        "driver over M4-M1a cases took {:.2}s (cost guide budget: < 60s)",
-        elapsed.as_secs_f64()
-    );
+    let cpu_ticks = cpu_before.zip(process_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
+    assert_driver_cost_budget(&DriverTotals {
+        cpu_ticks,
+        cases: assigned.len() as u64,
+        parse_runs: total_parse_runs,
+        extract_work: total_extract_work,
+        verify_basis_observers: total_verify_basis_observers,
+        reduce_bytes: total_reduce_bytes,
+        applied_files: total_applied_files,
+    });
     assert_eq!(
         passed_cases,
         vec![

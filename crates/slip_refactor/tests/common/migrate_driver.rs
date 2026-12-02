@@ -168,6 +168,19 @@ pub struct CaseResult {
     pub rendered_refusals: BTreeSet<String>,
     pub expected_refusals: BTreeSet<String>,
     pub elapsed: Duration,
+    /// Load-independent work counter summed across round-0 and round-1
+    /// `extract_facts_from_digest` calls (WP-229).
+    pub extract_work: u64,
+    /// Exact number of observer parses executed for this case (WP-229).
+    pub parse_runs: u64,
+    /// Number of round-1 observers verified by `verify_basis`
+    /// (`BasisCheckOutcome::Fresh(out).basis.observers.len()`; 0 if the case
+    /// returned before `verify_basis` completed; WP-229 FR2 N-B).
+    pub verify_basis_observers: u64,
+    /// Encoded EDTS byte size produced by `slip_reduce::reduce` (WP-229 FR1).
+    pub reduce_edts_bytes: u64,
+    /// Number of overlay files built by `slip_apply::build` (WP-229 FR1).
+    pub applied_files: u64,
 }
 
 impl CaseResult {
@@ -247,6 +260,11 @@ fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, S
                 rendered_refusals: BTreeSet::new(),
                 expected_refusals: BTreeSet::new(),
                 elapsed: t0.elapsed(),
+                extract_work: 0,
+                parse_runs: 0,
+                verify_basis_observers: 0,
+                reduce_edts_bytes: 0,
+                applied_files: 0,
             });
         }
     };
@@ -477,7 +495,10 @@ fn run_pipeline(
     // Round 0: parse each observer and extract raw facts.
     let mut blob_store = MemStore::default();
     let mut r0_shards: Vec<(Digest, Vec<u8>, String)> = Vec::with_capacity(observers.len());
+    let mut extract_work = 0u64;
+    let mut parse_runs = 0u64;
     for (obs, tu_rel) in &observers {
+        parse_runs += 1;
         let obs_c = obs.clone();
         let rule_c = cfg.rule.clone();
         let own_c = ownership.clone();
@@ -538,10 +559,16 @@ fn run_pipeline(
                     rendered_refusals: BTreeSet::new(),
                     expected_refusals: expected_refusals.clone(),
                     elapsed: t0.elapsed(),
+                    extract_work,
+                    parse_runs,
+                    verify_basis_observers: 0,
+                    reduce_edts_bytes: 0,
+                    applied_files: 0,
                 });
             }
             None => return Err(format!("observer {tu_rel} produced no unit")),
         };
+        extract_work = extract_work.saturating_add(obs_facts.work.total());
 
         for (blob, _) in obs_facts.blobs.values() {
             if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
@@ -614,6 +641,11 @@ fn run_pipeline(
                 rendered_refusals: BTreeSet::new(),
                 expected_refusals: expected_refusals.clone(),
                 elapsed: t0.elapsed(),
+                extract_work,
+                parse_runs,
+                verify_basis_observers: 0,
+                reduce_edts_bytes: 0,
+                applied_files: 0,
             });
         }
     };
@@ -699,6 +731,8 @@ fn run_pipeline(
             .map_err(|e| format!("parse observer {tu_rel} round 1: {e}"))?;
 
         let (obs_facts, plan) = r1_res.ok_or_else(|| format!("observer {tu_rel} no unit"))??;
+        parse_runs += 1;
+        extract_work = extract_work.saturating_add(obs_facts.work.total());
         shard.facts = Some(publish_facts(&obs_facts, &mut blob_store)?);
         shard.consulted = Some(plan.consulted);
         shard.edits = Some(plan.edits);
@@ -719,7 +753,7 @@ fn run_pipeline(
     let r1_table = MemShards { items: r1_shards };
     let mut verify_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone());
     verify_opts.policy = policy.clone();
-    match verify_basis(
+    let verify_basis_observers = match verify_basis(
         &fold_out.basis,
         &part_store,
         &r1_table,
@@ -729,26 +763,33 @@ fn run_pipeline(
     )
     .map_err(|e| format!("verify_basis: {e}"))?
     {
-        BasisCheckOutcome::Fresh(_) => {}
+        BasisCheckOutcome::Fresh(verified) => verified.basis.observers.len() as u64,
         BasisCheckOutcome::Stale(reason) => {
             return Err(format!("basis_stale on round 1: {reason}"));
         }
-    }
+    };
 
     // Reduce round-1 shards into EditSet (checks EDTS section 3 round-trip!).
-    // One directory per call: tests of one binary run the same case on
-    // several threads at once, and a name of only the case and the process
-    // let one call remove another's directory mid-reduce.
+    // One directory per call with an RAII Drop guard so concurrent threads
+    // never collide and early errors never leak scratch directories (WP-229).
+    struct ScratchGuard(PathBuf);
+    impl Drop for ScratchGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let scratch = work_root().join(format!("drv-reduce-{case_name}-{}-{call}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).map_err(|e| format!("mkdir scratch: {e}"))?;
+    let scratch = ScratchGuard(
+        work_root().join(format!("drv-reduce-{case_name}-{}-{call}", std::process::id())),
+    );
+    let _ = fs::remove_dir_all(&scratch.0);
+    fs::create_dir_all(&scratch.0).map_err(|e| format!("mkdir scratch: {e}"))?;
     let plan_id = content_digest(case_name.as_bytes());
     let reduced =
-        reduce(&request, request_id, plan_id, 1, &r1_table, &ReduceOptions::new(scratch.clone()))
+        reduce(&request, request_id, plan_id, 1, &r1_table, &ReduceOptions::new(scratch.0.clone()))
             .map_err(|e| format!("reduce: {e}"))?;
-    let _ = fs::remove_dir_all(&scratch);
+    drop(scratch);
     let edit_set = reduced.edits;
     let edit_set_bytes = edit_set.to_bytes();
     let edit_set_id = slip_model::formats::content_id(&edit_set_bytes)
@@ -770,9 +811,11 @@ fn run_pipeline(
 
     // Apply edits if accepted.
     let mut actual_post = pre_files.clone();
+    let mut applied_files = 0u64;
     if edit_set.state == SetState::Accepted {
         let built = slip_apply::build(&edit_set, edit_set_id, &mem_files)
             .map_err(|e| format!("apply::build: {e:?}"))?;
+        applied_files = built.overlay.files.len() as u64;
         let blobs_by_id: BTreeMap<Digest, &[u8]> =
             built.blobs.iter().map(|(id, b)| (*id, b.as_slice())).collect();
         for f in &built.overlay.files {
@@ -822,6 +865,11 @@ fn run_pipeline(
         rendered_refusals,
         expected_refusals: expected_refusals.clone(),
         elapsed: t0.elapsed(),
+        extract_work,
+        parse_runs,
+        verify_basis_observers,
+        reduce_edts_bytes: edit_set_bytes.len() as u64,
+        applied_files,
     })
 }
 
