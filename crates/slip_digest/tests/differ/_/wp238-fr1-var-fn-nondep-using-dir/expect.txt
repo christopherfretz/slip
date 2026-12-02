@@ -1,0 +1,5 @@
+changed acme::h(acme::X)
+changed legacy::C
+added legacy::C::<friend acme::h(acme::X)>
+removed legacy::C::<friend legacy::h(acme::X)>
+removed legacy::h(acme::X)

@@ -1576,10 +1576,9 @@ The rest of profile mode:
        (`FriendTarget::Decl`, not `DEPENDENT`) emits
        `FriendFormFlags/every-spec-resolved` if `EVERY_SPEC` is set without
        `DEPENDENT`, reads its written `qualifier` and `args` into the unit's
-       own-spelling list (or raises the mark off unit level), writes its sorted
-       `found` set by referent for `FriendFormKind::Specialization` (FD-1,
-       WP-238: so an arrival candidate that loses deduction is still rejected),
-       and for
+       own-spelling list (or raises the mark off unit level; per design 232r
+       §2.3, `found` is not written on the resolved path because target
+       selection already ran), and for
        `FriendFormKind::Class` writes its own `heads` in forced key form
        (omitting defaults on both outer and nested
        template-template-parameter heads, with depths relative to the
@@ -1589,10 +1588,12 @@ The rest of profile mode:
        `FunctionTemplate` target key already carries its heads and requires),
        while an unresolved or per-specialisation friend
        (`FriendFormFlags::DEPENDENT`, or a function-type target) writes its
-       `kind`, `EVERY_SPEC`/`DEPENDENT` flags, the type components of its
-       `qualifier` (`write_written_nns` only when `nns_has_type_component`,
-       reading a pure-namespace/`::` qualifier only for own-spelling; FD-1,
-       WP-238), `args` (`write_args`), `entity`, sorted `found`,
+       `kind`, `EVERY_SPEC`/`DEPENDENT` flags, its `qualifier` (for
+       `FriendFormKind::Specialization` rows only, `write_written_nns` when
+       `nns_has_type_component`, dropping pure-namespace/`::` qualifiers; for
+       every other `FriendFormKind`, `write_written_nns` unconditionally so
+       the canonical namespace referent is written; FD-1, WP-238), `args` as
+       written (`write_args`), `entity`, sorted `found`,
        `name` (when both `entity` is none and `found` is empty; empty
        allowed for `Constructor`/`Destructor`/`Conversion`), `heads` and
        `requires` into the friend unit's stream. Resolved and

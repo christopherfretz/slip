@@ -1726,8 +1726,9 @@ read_elsewhere sema_resolved_lookup differ/_/wp218-site9-tmpl-default-arg (A) ma
 read_elsewhere sema_resolved_lookup differ/_/wp218-site9-tmpl-default-arg (B) main.cpp:10:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp218-site9-tmpl-dmi (A) main.cpp:11:11 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp218-site9-tmpl-dmi (B) main.cpp:11:11 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup differ/_/wp238-friend-spec-resolved-found-arrival (A) main.cpp:15:21 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup differ/_/wp238-friend-spec-resolved-found-arrival (B) main.cpp:15:21 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp238-friend-spec-resolved-winner-arrival (A) main.cpp:19:26 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp238-friend-spec-resolved-winner-arrival (B) main.cpp:19:26 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp238-friend-spec-resolved-winner-arrival (B) main.cpp:19:26 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp3775-concept-def-parenthesised-spine (A) main.cpp:23:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp3775-concept-def-parenthesised-spine (B) main.cpp:23:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (A) main.cpp:4:10 UnresolvedLookupExpr
@@ -2052,6 +2053,10 @@ read_elsewhere sema_resolved_lookup equal/_/wp218-row1-coawait-shapes (B) main.c
 read_elsewhere sema_resolved_lookup equal/_/wp218-row1-coawait-shapes (B) main.cpp:50:57 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp218-row1-coawait-shapes (B) main.cpp:50:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp218-row1-coawait-shapes (B) main.cpp:50:82 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/wp238-fr1-spec-dep-late-arrival (A) main.cpp:19:33 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/wp238-fr1-spec-dep-late-arrival (A) main.cpp:19:33 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/wp238-fr1-spec-dep-late-arrival (B) main.cpp:19:33 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/wp238-fr1-spec-dep-late-arrival (B) main.cpp:19:33 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp238-friend-spec-dep-qual-leading (A) main.cpp:16:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp238-friend-spec-dep-qual-leading (B) main.cpp:16:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp238-friend-spec-dep-qual-relative (A) main.cpp:16:21 UnresolvedLookupExpr

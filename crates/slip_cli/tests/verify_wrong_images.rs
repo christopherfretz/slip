@@ -849,6 +849,7 @@ wrong_images! {
     wp238_a1_friend_spec_captured_by_dest_right => "wp238/a1-friend-spec-captured-by-dest-right";
     wp238_a2_friend_spec_more_constrained_arrival => "wp238/a2-friend-spec-more-constrained-arrival";
     wp238_a2_friend_spec_losing_arrival => "wp238/a2-friend-spec-losing-arrival";
+    wp238_a2_friend_spec_losing_arrival_tmpl => "wp238/a2-friend-spec-losing-arrival-tmpl";
     wp238_a6_friend_type_captured_by_dest => "wp238/a6-friend-type-captured-by-dest";
     wp238_a6_friend_type_captured_by_dest_right => "wp238/a6-friend-type-captured-by-dest-right";
     wp238_friend_class_tmpl_using_decl_moved => "wp238/friend-class-tmpl-using-decl-moved";
@@ -856,6 +857,11 @@ wrong_images! {
     wp238_friend_class_tmpl_inline_ns_split => "wp238/friend-class-tmpl-inline-ns-split";
     wp238_friend_class_tmpl_inline_ns_split_right => "wp238/friend-class-tmpl-inline-ns-split-right";
     wp238_friend_spec_split_no_param_ref_right => "wp238/friend-spec-split-no-param-ref-right";
+    wp238_fr1_fn_dep_other_ns_wrong => "wp238/fn-dep-other-ns-wrong";
+    wp238_fr1_fn_dep_other_ns_right => "wp238/fn-dep-other-ns-right";
+    wp238_fr1_fn_dep_other_ns_inst_wrong => "wp238/fn-dep-other-ns-inst-wrong";
+    wp238_fr1_two_view_dep_loser_right => "wp238/two-view-dep-loser-right";
+    wp238_fr1_two_view_dep_loser_tmpl_overrefuse => "wp238/two-view-dep-loser-tmpl-overrefuse";
 }
 
 /// WP-238 (FD-1): `wp232/requalified-dependent-friend-right` must have ONLY

@@ -1039,7 +1039,8 @@ fn friend_form(w: &mut Walk<'_>, d: DeclId, out: &mut Vec<Op>) {
             }
             if v.kind() != FriendFormKind::Class
                 && let Some(q) = v.qualifier()
-                && crate::own_spelling::nns_has_type_component(ast, q)
+                && (v.kind() != FriendFormKind::Specialization
+                    || crate::own_spelling::nns_has_type_component(ast, q))
             {
                 scan_nns(w, q, out, 0);
             }
