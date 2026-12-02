@@ -2093,19 +2093,15 @@ fn wd2_renaming_the_opening_that_makes_the_root_inline_refuses() {
     let k = "#pragma once\nnamespace legacy {\ninline int b() { return 2; }\n}\n";
     let use_ = "#pragma once\ninline int u() { return b(); }\n";
     let m = "#include \"h.h\"\n#include \"k.h\"\n#include \"dep/use.h\"\n";
-    // Deviation 4's route: both openings refuse, each pins its own movers. (WP-193
-    // package K1: `inline_unknown`, since the plain reopening is an extension of an
-    // inline entity, whose written inline-ness Kiln does not record; every opening
-    // of the root refuses. Until fix round 9: `inline_mismatch`, from the reader.)
+    // Deviation 4's route + WP-234 (HRo hold): read-only `dep/use.h` calls `b()` unqualified
+    // through the inline root, so `S4Adl` keeps `legacy::b()` in Round 1 (`k.h` is AllStayers);
+    // `h.h` still refuses `inline_unknown` pinning `legacy::a()`.
     let files = [("h.h", h), ("k.h", k), ("dep/use.h", use_), ("a.cpp", m)];
     let lp = pin_loop("wd2-renamed-away", &rule(), "", &files, None);
     assert_refused_then_kept(
         "wd2-renamed-away",
         &lp,
-        &[
-            "refuse(inline_unknown) h.h:2:1 pin legacy::a()",
-            "refuse(inline_unknown) k.h:2:1 pin legacy::b()",
-        ],
+        &["refuse(inline_unknown) h.h:2:1 pin legacy::a()"],
         &files,
         None,
     );
@@ -2127,16 +2123,12 @@ fn wd2_renaming_the_opening_that_makes_the_root_inline_refuses() {
         ("b.cpp", "#include \"k.h\"\n"),
     ];
     let lp = pin_loop("wd2-one-tu", &rule(), "", &files, None);
-    // (WP-193 package K3: `k.h`'s two readings disagree on the entity's inline flag,
-    // so the fold also refuses `include_split` there.)
+    // `b()` stays via `S4Adl` (read-only `dep/use.h`), so `k.h` is AllStayers in both TUs;
+    // `h.h` refuses `inline_unknown`.
     assert_refused_then_kept(
         "wd2-one-tu",
         &lp,
-        &[
-            "refuse(include_split) k.h:2:1 pin legacy::b()",
-            "refuse(inline_unknown) h.h:2:1 pin legacy::a()",
-            "refuse(inline_unknown) k.h:2:1 pin legacy::b()",
-        ],
+        &["refuse(inline_unknown) h.h:2:1 pin legacy::a()"],
         &files,
         None,
     );
@@ -2147,10 +2139,7 @@ fn wd2_renaming_the_opening_that_makes_the_root_inline_refuses() {
     assert_refused_then_kept(
         "wd2-dev4-same-file",
         &lp,
-        &[
-            "refuse(inline_unknown) a.cpp:1:1 pin legacy::a()",
-            "refuse(inline_unknown) a.cpp:4:1 pin legacy::b()",
-        ],
+        &["refuse(inline_unknown) a.cpp:1:1 pin legacy::a()"],
         &files,
         None,
     );

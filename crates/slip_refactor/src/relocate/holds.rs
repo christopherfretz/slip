@@ -103,7 +103,11 @@ pub(super) fn collect(
     )
 }
 
-#[allow(clippy::too_many_arguments, reason = "shared extract caches and testable WrittenRefs input")]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "shared extract caches, four Kiln tables, and testable WrittenRefs input"
+)]
 fn collect_from_refs(
     ast: &Ast,
     sm: &SourceManager,
@@ -124,7 +128,8 @@ fn collect_from_refs(
         let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
         let route_state = refs.route_state(id);
         let routes = refs.routes(id);
-        let holders = if e.flags & REF_GROUP != 0 { refs.holders(id) } else { e.enclosing.as_slice() };
+        let holders =
+            if e.flags & REF_GROUP != 0 { refs.holders(id) } else { e.enclosing.as_slice() };
         let row = RawRow {
             source: RowSource::Entry,
             role: Some(e.role),
@@ -157,7 +162,8 @@ fn collect_from_refs(
     for (_, spec_row) in refs.specs() {
         let e = refs.get(spec_row.entry);
         let entity = if spec_row.flags & SPEC_BUILTIN != 0 { None } else { spec_row.entity };
-        let how = if spec_row.how == RefLookup::None { spec_row.default_how(e) } else { spec_row.how };
+        let how =
+            if spec_row.how == RefLookup::None { spec_row.default_how(e) } else { spec_row.how };
         let route_state = refs.spec_route_state(spec_row);
         let routes = refs.spec_routes(spec_row);
         let holders = if e.flags & REF_GROUP != 0 {
@@ -382,7 +388,8 @@ fn process_row(
                 return Ok(());
             }
             KilnRouteKind::AdlNamespace { ns } => {
-                let f = resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)?;
+                let f =
+                    resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)?;
                 let set = row.adl.ok_or_else(|| {
                     format!(
                         "lookup_unknown: {} has an AdlNamespace route with no ADL set \
@@ -407,14 +414,12 @@ fn process_row(
                 }
                 bringers.sort_unstable();
                 bringers.dedup();
-                if bringers.contains(&f) || (is_constant(f) && bringers.iter().any(|&b| is_constant(b)))
+                if bringers.contains(&f)
+                    || (is_constant(f) && bringers.iter().any(|&b| is_constant(b)))
                 {
                     return Ok(());
                 }
-                adl_routes.push(HoldRoute {
-                    found: f,
-                    kind: ModelRouteKind::AdlNs { bringers },
-                });
+                adl_routes.push(HoldRoute { found: f, kind: ModelRouteKind::AdlNs { bringers } });
             }
             KilnRouteKind::Ordinary { scope, udir: _ } => {
                 // WP-3961 (`refs.route_udirs(route)`): collect explicit using-directives on
@@ -443,7 +448,8 @@ fn process_row(
                     // Block scope: the declaration is in the holder's own text -> always alive.
                     return Ok(());
                 }
-                let f = resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)?;
+                let f =
+                    resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)?;
                 let passes_bold = scope_passes_bold_test(ast, ns_cache, rule, scope);
                 if eff_udir.is_none() && f == UnitRef::Fixed && passes_bold {
                     // Bold test: scope encloses the holder post-image on both sides -> always alive.
@@ -484,7 +490,7 @@ fn process_row(
 
     for holder_val in holder_values {
         let mut pin_holder: Option<Option<DeclId>> = None;
-        let h = match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, holder_val) {
+        let h = match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder_val) {
             ResolvedUnit::Ref(u) => u,
             ResolvedUnit::ContentKeyed(w) => {
                 // Design 227r §2.5: content-keyed holder.
@@ -546,32 +552,20 @@ fn process_row(
                             always_alive_without_udir_pin = true;
                             break;
                         }
-                        ord_routes.push(HoldRoute {
-                            found: UnitRef::Fixed,
-                            kind: ModelRouteKind::OrdNs,
-                        });
+                        ord_routes
+                            .push(HoldRoute { found: UnitRef::Fixed, kind: ModelRouteKind::OrdNs });
                     } else {
                         if f == h || (is_constant(f) && is_constant(h)) {
                             always_alive = true;
                             always_alive_without_udir_pin = true;
                             break;
                         }
-                        ord_routes.push(HoldRoute {
-                            found: f,
-                            kind: ModelRouteKind::OrdNs,
-                        });
+                        ord_routes.push(HoldRoute { found: f, kind: ModelRouteKind::OrdNs });
                     }
                 }
                 Some(udir_decl) => {
                     let d = match resolve_decl_unit(
-                        ast,
-                        sm,
-                        keys,
-                        ns_cache,
-                        file_cache,
-                        params,
-                        ties,
-                        udir_decl,
+                        ast, sm, keys, ns_cache, file_cache, params, ties, udir_decl,
                     ) {
                         ResolvedUnit::Ref(u) => u,
                         ResolvedUnit::ContentKeyed(w) => {
@@ -598,10 +592,7 @@ fn process_row(
                             always_alive = true;
                             break;
                         }
-                        ord_routes.push(HoldRoute {
-                            found: d,
-                            kind: ModelRouteKind::OrdNs,
-                        });
+                        ord_routes.push(HoldRoute { found: d, kind: ModelRouteKind::OrdNs });
                     } else {
                         // Row 7: `ord_udir(f, d, h)`.
                         if (is_constant(f) && is_constant(d) && is_constant(h))
@@ -636,7 +627,8 @@ fn process_row(
         }
         if !always_alive_without_udir_pin {
             for w in pin_udirs {
-                let cause = "ordinary lookup hold through a using-directive under --from".to_owned();
+                let cause =
+                    "ordinary lookup hold through a using-directive under --from".to_owned();
                 ties.unkeyed_by_text.entry(w).or_default().insert((label.clone(), cause));
             }
         }
@@ -740,10 +732,7 @@ fn is_constant(u: UnitRef) -> bool {
 }
 
 fn is_using_shadow(ast: &Ast, d: DeclId) -> bool {
-    matches!(
-        ast.decls.get(d).kind(),
-        DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow
-    )
+    matches!(ast.decls.get(d).kind(), DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow)
 }
 
 /// True iff every redeclaration of `d` is an undeclared friend (a hidden friend).
@@ -884,7 +873,7 @@ fn resolve_decl_unit(
     d: DeclId,
 ) -> ResolvedUnit {
     let h = unit_holding(ast, keys, params, d);
-    resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, h)
+    resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &h)
 }
 
 /// Maps a [`Holder`] to a [`ResolvedUnit`] (Design 227r §2.2).
@@ -895,9 +884,9 @@ fn resolve_holder(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
-    holder: Holder,
+    holder: &Holder,
 ) -> ResolvedUnit {
-    match holder {
+    match *holder {
         Holder::Outside => ResolvedUnit::Ref(UnitRef::Fixed),
         Holder::Text => ResolvedUnit::Text,
         Holder::Unit(w) => {
@@ -1009,8 +998,8 @@ mod tests {
         let sp = |_: FileId| Vec::new();
         let input = slip_digest::Input { ast: &ast, sm: &sm, subject_path: &sp, inclusions: None };
         let mut keys = Keys::new(&input);
-        let rule = MigrateRule::parse("legacy", "acme").unwrap();
-        let mut ns_cache = NsCache::new(&rule);
+        let migrate_rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let mut ns_cache = NsCache::new(&migrate_rule);
         let ownership = Ownership { owned: Vec::new(), readonly: Vec::new(), rebuilt: Vec::new() };
         let mut file_cache = FileCache::new(&ownership, &sp);
         let mut ties = FriendTies::default();
@@ -1019,7 +1008,7 @@ mod tests {
             &sm,
             &refs,
             Some(b"/src/main.cpp"),
-            &rule,
+            &migrate_rule,
             &mut keys,
             &mut ns_cache,
             &mut file_cache,
@@ -1047,11 +1036,12 @@ mod tests {
     /// `lookup_unknown` via rule 1.
     #[test]
     fn adl_hold_incomplete_routes_hand_built_fails_closed() {
-        let err = run_hand_built_entry(RefRole::Expr, RefLookup::Unqualified, |refs, _ns, _f, id| {
-            let rs = refs.intern_routes(&[], &[], 0);
-            refs.set_routes(id, rs);
-        })
-        .expect_err("rule 1 must fail closed on incomplete route set");
+        let err =
+            run_hand_built_entry(RefRole::Expr, RefLookup::Unqualified, |refs, _ns, _f, id| {
+                let rs = refs.intern_routes(&[], &[], 0);
+                refs.set_routes(id, rs);
+            })
+            .expect_err("rule 1 must fail closed on incomplete route set");
         assert!(
             err.starts_with("lookup_unknown:") && err.contains("ROUTES_COMPLETE"),
             "rule 1 must report lookup_unknown: {err}"
