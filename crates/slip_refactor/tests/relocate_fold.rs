@@ -3262,17 +3262,61 @@ fn fold_sf2_cxx_observer_with_errors_fails() {
     assert!(msg.starts_with("observer ") && msg.contains("b.cpp has errors:"), "{msg}");
 }
 
-/// MF2' & MF-D: fact extraction grows linearly (NOT quadratically) in namespace openings
-/// from 1,600 to 6,400 openings (4× openings -> time ratio <= 5.5×; the FR1 quadratic
-/// mutant grows ~10–16× and is killed by this assertion).
-#[test]
-fn fold_mf2_openings_linear_growth_1600_vs_6400() {
-    use std::time::{Duration, Instant};
+/// Reads on-CPU `utime + stime` ticks from a Linux `/proc/*/stat` file
+/// (immune to host-load scheduler preemption, zero `unsafe`; WP-229 FR1).
+fn proc_cpu_ticks(path: &str) -> Option<u64> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let rest = text.rsplit_once(')')?.1;
+    let mut fields = rest.split_whitespace().skip(11);
+    let utime: u64 = fields.next()?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    Some(utime.saturating_add(stime))
+}
 
-    let measure_best_of_5 = |tag: &str, n: usize| -> f64 {
+/// MF2' & MF-D (WP-229 FR2, MF-A + N-A): fact extraction scales linearly /
+/// O(N log N) (NOT quadratically) in namespace openings from 1,600 to 25,600
+/// openings (16× openings -> `<= 20.8×`, i.e., `1.3 × 16`, on BOTH deterministic
+/// `ExtractWork` counters AND interleaved thread on-CPU time from
+/// `/proc/thread-self/stat`).
+///
+/// Why both layers are needed:
+/// - `ExtractWork` deterministically counts shared cache/search steps (`Keys`,
+///   `NsCache`, `FileCache`, `members.rs` PP/opening searches, blob rows),
+///   catching counted regressions (`M1a`, `M1b`, `R1`) with zero noise.
+/// - Pure inner loops inside individual passes (`ownership`, `defined`,
+///   `primaries`, `existing`, `destination`, `readings`, `survey_*`) do not hit
+///   those shared counters; widening the pair to 16× magnifies any O(N²) loop
+///   by 256× so even small-constant uncounted quadratics (such as `Vec::contains`
+///   in `ownership.rs`, mutant `A2`, or `BTreeMap` scan `A1`, or uncounted
+///   loops in `readings.rs` / `survey_names.rs` / `members.rs` `R1b`) blow past
+///   `20.8×` on-CPU time.
+/// - Interleaving small and large runs in ABBA order inside one loop on the
+///   same thread cancels host-load / frequency / cache-pressure drift (~30%
+///   when measured sequentially).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "measures both exact ExtractWork and interleaved on-CPU scaling"
+)]
+fn fold_mf2_openings_linear_growth_1600_vs_25600() {
+    use slip_refactor::relocate::ExtractWork;
+
+    const SMALL_N: usize = 1_600;
+    const LARGE_N: usize = 25_600;
+    const LIMIT: f64 = 20.8; // 1.3 * (25_600 / 1_600)
+    const ABBA_ROUNDS: usize = 4; // 2 AB + 2 BA rounds
+
+    let spawn_worker = |tag: &str, n: usize| {
         let mut src = String::new();
         for i in 0..n {
-            let _ = writeln!(src, "#define MF2_MACRO_{i} {i}");
+            // 4 macros per opening (6,400 vs 102,400 file `#define`s across
+            // 1,600 vs 25,600 openings) so an uncounted linear scan of
+            // `defs_undefs` (`R1b`) and small-constant uncounted inner loops
+            // (`A1`, `A2`, and other pass loops) unambiguously exceed `20.8x`
+            // on-CPU time while binary search stays O(N log N).
+            for k in 0..4 {
+                let _ = writeln!(src, "#define MF2_MACRO_{i}_{k} {i}");
+            }
             let _ = writeln!(src, "namespace legacy {{ struct S{i} {{ int v; }}; }}");
         }
         src.push_str("int main() { return 0; }\n");
@@ -3284,17 +3328,25 @@ fn fold_mf2_openings_linear_growth_1600_vs_6400() {
             rebuilt: Vec::new(),
         };
         let obs = tree.observer("a.cpp", "c++20", &[]);
-        let mut opts = ParseOptions::default();
-        opts.pp_record = true;
-        opts.written = true;
         let r = rule();
         let key_rules = slip_model::keys::RuleTable::new(vec![r.to_key_rule()]).unwrap();
-        std::thread::Builder::new()
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<usize>();
+        let (res_tx, res_rx) = std::sync::mpsc::channel::<Option<u64>>();
+        let (work_tx, work_rx) = std::sync::mpsc::channel::<(ExtractWork, Option<u64>)>();
+
+        let handle = std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
-                let mut best = Duration::MAX;
-                let _ =
-                    slip_kiln::parse_observer_with(&obs, slip_model::Phase::Map, 1, opts, |unit| {
+                let _keep_tree = tree;
+                let mut opts = ParseOptions::default();
+                opts.pp_record = true;
+                opts.written = true;
+                let _ = slip_kiln::parse_observer_with(
+                    &obs,
+                    slip_model::Phase::Map,
+                    1,
+                    opts,
+                    move |unit| {
                         let subject_path = |f: FileId| -> Vec<u8> {
                             unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
                         };
@@ -3310,39 +3362,190 @@ fn fold_mf2_openings_linear_growth_1600_vs_6400() {
                             inclusions: unit.inclusions(),
                         };
                         let d = slip_digest::digest(&input, &digest_options(&key_rules, &ro));
-                        for _ in 0..5 {
-                            let t_ext = Instant::now();
-                            let _f =
-                                extract_facts_from_digest(unit, &d, &r, &ownership, &subject_path)
-                                    .unwrap();
-                            best = best.min(t_ext.elapsed());
+                        // Warm one run and send exact deterministic `ExtractWork` + warm ticks.
+                        let t0 = proc_cpu_ticks("/proc/thread-self/stat");
+                        let f = extract_facts_from_digest(unit, &d, &r, &ownership, &subject_path)
+                            .unwrap();
+                        let warm_ticks = t0
+                            .zip(proc_cpu_ticks("/proc/thread-self/stat"))
+                            .map(|(a, b)| b.saturating_sub(a));
+                        let _ = work_tx.send((f.work, warm_ticks));
+                        // Wait for interleaved commands from the coordinator (`reps` calls each).
+                        while let Ok(reps) = cmd_rx.recv() {
+                            let t0 = proc_cpu_ticks("/proc/thread-self/stat");
+                            for _ in 0..reps {
+                                let _ = extract_facts_from_digest(
+                                    unit,
+                                    &d,
+                                    &r,
+                                    &ownership,
+                                    &subject_path,
+                                )
+                                .unwrap();
+                            }
+                            let dt = t0
+                                .zip(proc_cpu_ticks("/proc/thread-self/stat"))
+                                .map(|(a, b)| b.saturating_sub(a));
+                            if res_tx.send(dt).is_err() {
+                                break;
+                            }
                         }
-                    })
-                    .unwrap();
-                best.as_secs_f64()
+                    },
+                )
+                .unwrap();
             })
-            .unwrap()
-            .join()
-            .unwrap()
+            .unwrap();
+        let (work, warm_ticks) = work_rx.recv().expect("worker produced ExtractWork");
+        (work, warm_ticks, cmd_tx, res_rx, handle)
     };
 
-    let facts_1600 = measure_best_of_5("mf2_growth_1600", 1600);
-    let facts_6400 = measure_best_of_5("mf2_growth_6400", 6400);
-    let growth = facts_6400 / facts_1600.max(1e-6);
-    eprintln!(
-        "MF-D growth (4x openings): 1600={:.2}ms, 6400={:.2}ms, growth={:.2}x",
-        facts_1600 * 1000.0,
-        facts_6400 * 1000.0,
-        growth,
-    );
-    // Exact linear scaling is ~4.0x for 4x openings; quadratic scaling grows ~6.3-16x.
+    // Start both workers and let each finish its one-time parse + warm run
+    // sequentially so neither competes with the other during warm-up.
+    let (w_small, warm_small_ticks, cmd_s, res_s, handle_s) =
+        spawn_worker("mf2_growth_1600", SMALL_N);
+    let (w_large, _warm_large_ticks, cmd_l, res_l, handle_l) =
+        spawn_worker("mf2_growth_25600", LARGE_N);
+
+    // Interleaved ABBA on-CPU measurement (N-A): only one worker runs at a time,
+    // alternating (small x small_reps, large x 1) and (large x 1, small x small_reps)
+    // so host-load and frequency drift hit both sizes symmetrically.
+    let mut round_ratios = Vec::with_capacity(ABBA_ROUNDS);
+    let mut sum_small_ticks = 0u64;
+    let mut sum_large_ticks = 0u64;
+    let mut total_small_calls = 0u64;
+    let mut total_large_calls = 0u64;
+
+    if let Some(warm_s) = warm_small_ticks {
+        let small_reps = usize::try_from((40 / warm_s.max(1)).clamp(2, 50)).unwrap_or(2);
+        for round in 0..ABBA_ROUNDS {
+            let run_small = || -> Option<u64> {
+                cmd_s.send(small_reps).unwrap();
+                res_s.recv().unwrap()
+            };
+            let run_large = || -> Option<u64> {
+                cmd_l.send(1).unwrap();
+                res_l.recv().unwrap()
+            };
+            let (dt_s, dt_l) = if round % 2 == 0 {
+                (run_small(), run_large())
+            } else {
+                let l = run_large();
+                let s = run_small();
+                (s, l)
+            };
+            if let (Some(ds), Some(dl)) = (dt_s, dt_l) {
+                sum_small_ticks = sum_small_ticks.saturating_add(ds);
+                sum_large_ticks = sum_large_ticks.saturating_add(dl);
+                total_small_calls += small_reps as u64;
+                total_large_calls += 1;
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "tick and rep counts are tiny integers"
+                )]
+                {
+                    let per_s = (ds.max(1) as f64) / (small_reps as f64);
+                    let per_l = dl as f64;
+                    round_ratios.push(per_l / per_s);
+                }
+            }
+        }
+    }
+
+    drop(cmd_s);
+    drop(cmd_l);
+    handle_s.join().unwrap();
+    handle_l.join().unwrap();
+
+    #[allow(clippy::cast_precision_loss, reason = "tick and call counts are tiny integers")]
+    let (total_cpu_ratio, cpu_small, cpu_large) =
+        if total_small_calls > 0 && total_large_calls > 0 && sum_small_ticks > 0 {
+            let s = sum_small_ticks as f64 / total_small_calls as f64;
+            let l = sum_large_ticks as f64 / total_large_calls as f64;
+            (Some(l / s), Some(s), Some(l))
+        } else {
+            (None, None, None)
+        };
+
     assert!(
-        growth <= 5.2,
-        "MF-D quadratic regression: 1600->6400 openings grew {:.2}x ({:.2}ms -> {:.2}ms; limit 5.2x)",
-        growth,
-        facts_1600 * 1000.0,
-        facts_6400 * 1000.0,
+        w_small.key_steps > 0
+            && w_small.pp_barrier_checks >= SMALL_N as u64
+            && w_small.lookup_steps > 0,
+        "work must be measured across all shared counters (incl. >=1 PP check per opening): {w_small:?}"
     );
+    #[allow(clippy::cast_precision_loss, reason = "work counts are well below 2^52")]
+    let ratio = |hi: u64, lo: u64| hi as f64 / lo as f64;
+    let total_growth = ratio(w_large.total(), w_small.total());
+    let key_growth = ratio(w_large.key_steps, w_small.key_steps);
+    let pp_growth = ratio(w_large.pp_barrier_checks, w_small.pp_barrier_checks);
+    let lookup_growth = ratio(w_large.lookup_steps, w_small.lookup_steps);
+
+    let median_cpu_ratio = if round_ratios.is_empty() {
+        None
+    } else {
+        let mut sorted = round_ratios.clone();
+        sorted.sort_by(f64::total_cmp);
+        let mid = sorted.len() / 2;
+        Some(if sorted.len() % 2 == 1 {
+            sorted[mid]
+        } else {
+            f64::midpoint(sorted[mid - 1], sorted[mid])
+        })
+    };
+
+    eprintln!(
+        "MF-D growth (16x openings, {SMALL_N}->{LARGE_N}): total {}->{} ({total_growth:.2}x), \
+         key_steps {}->{} ({key_growth:.2}x), pp_barrier_checks {}->{} ({pp_growth:.2}x), \
+         lookup_steps {}->{} ({lookup_growth:.2}x), \
+         interleaved_cpu={cpu_small:?}->{cpu_large:?} ticks/call \
+         (median={median_cpu_ratio:?}x, total={total_cpu_ratio:?}x, rounds={round_ratios:.2?})",
+        w_small.total(),
+        w_large.total(),
+        w_small.key_steps,
+        w_large.key_steps,
+        w_small.pp_barrier_checks,
+        w_large.pp_barrier_checks,
+        w_small.lookup_steps,
+        w_large.lookup_steps,
+    );
+    // Exact linear / O(N log N) scaling is ~16.0-20.3x for 16x openings;
+    // quadratic scaling grows up to 256x in counted work OR in interleaved
+    // thread on-CPU ticks (catching even small-constant uncounted inner loops).
+    assert!(
+        total_growth <= LIMIT,
+        "MF-D quadratic regression (total): {SMALL_N}->{LARGE_N} openings grew {total_growth:.2}x \
+         ({} -> {}; limit {LIMIT:.1}x)",
+        w_small.total(),
+        w_large.total(),
+    );
+    assert!(
+        key_growth <= LIMIT,
+        "MF-D quadratic regression (key_steps): {SMALL_N}->{LARGE_N} openings grew {key_growth:.2}x \
+         ({} -> {}; limit {LIMIT:.1}x)",
+        w_small.key_steps,
+        w_large.key_steps,
+    );
+    assert!(
+        pp_growth <= LIMIT,
+        "MF-D quadratic regression (pp_barrier_checks): {SMALL_N}->{LARGE_N} openings grew {pp_growth:.2}x \
+         ({} -> {}; limit {LIMIT:.1}x)",
+        w_small.pp_barrier_checks,
+        w_large.pp_barrier_checks,
+    );
+    assert!(
+        lookup_growth <= LIMIT,
+        "MF-D quadratic regression (lookup_steps): {SMALL_N}->{LARGE_N} openings grew {lookup_growth:.2}x \
+         ({} -> {}; limit {LIMIT:.1}x)",
+        w_small.lookup_steps,
+        w_large.lookup_steps,
+    );
+    if let Some(cg) = median_cpu_ratio {
+        assert!(
+            cg <= LIMIT,
+            "MF-D quadratic regression (interleaved thread on-CPU time): {SMALL_N}->{LARGE_N} \
+             openings grew {cg:.2}x median (total={total_cpu_ratio:?}x, rounds={round_ratios:.2?}; \
+             {cpu_small:?} -> {cpu_large:?} ticks/call; limit {LIMIT:.1}x)",
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

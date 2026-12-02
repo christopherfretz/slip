@@ -21,8 +21,8 @@ use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::readings::Readings;
 use slip_model::Digest;
 use slip_model::migrate::{
-    BarrierKind, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, RoleGap,
-    UnkeyedUnit, UnnamedUnit,
+    BarrierKind, MemberBarrier, MemberUnit, MembersFact, NamespaceOpening, RoleGap, UnkeyedUnit,
+    UnnamedUnit,
 };
 use slip_model::transform::FileClass;
 
@@ -153,12 +153,12 @@ impl OpeningState {
 )]
 pub(super) fn collect(
     unit: &Unit<'_>,
-    _rule: &MigrateRule,
     rd: &Readings<'_>,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
+    pp_barrier_checks: &mut u64,
 ) -> Result<Collected, String> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -783,12 +783,14 @@ pub(super) fn collect(
         // MF1: openings are indexed per inclusion (buffer range), not per file.
         let entry_key = sm.entry_bounds(exp_lo).map_or(exp_lo, |(lo, _)| lo);
         let slots = file_openings.get(&entry_key);
-        let inc_targets = inc_targets_cache
-            .entry(entry_key)
-            .or_insert_with(|| compute_include_targets(sm, exp_lo, &file_openings, &pp_by_file));
+        let inc_targets = inc_targets_cache.entry(entry_key).or_insert_with(|| {
+            compute_include_targets(sm, exp_lo, &file_openings, &pp_by_file, pp_barrier_checks)
+        });
         let span = file_span_offsets(sm, ext.full).filter(|&(sf, _, _)| sf == mf);
         let inner = match (slots, span) {
-            (Some(slots), Some((_, mlo, mhi))) => innermost_opening(slots, mlo, mhi),
+            (Some(slots), Some((_, mlo, mhi))) => {
+                innermost_opening(slots, mlo, mhi, pp_barrier_checks)
+            }
             _ => None,
         };
         if inner.is_none() && inc_targets.is_empty() {
@@ -1119,8 +1121,10 @@ pub(super) fn collect(
         let mut has_skipped_group = false;
         if let Some(file_pp) = pp_by_file.get(&file) {
             // Conditionals inside `[body_lo, body_hi]` via binary search.
-            let c_start = file_pp.conds.partition_point(|c| c.lo < body_lo);
+            let c_start =
+                partition_point_counted(&file_pp.conds, |c| c.lo < body_lo, pp_barrier_checks);
             for c in &file_pp.conds[c_start..] {
+                *pp_barrier_checks += 1;
                 if c.lo > body_hi {
                     break;
                 }
@@ -1146,8 +1150,10 @@ pub(super) fn collect(
             }
 
             // `#include` directives inside `[body_lo, body_hi]` via binary search.
-            let i_start = file_pp.incs.partition_point(|&(lo, _)| lo < body_lo);
+            let i_start =
+                partition_point_counted(&file_pp.incs, |&(lo, _)| lo < body_lo, pp_barrier_checks);
             for &(ilo, ihi) in &file_pp.incs[i_start..] {
+                *pp_barrier_checks += 1;
                 if ilo > body_hi {
                     break;
                 }
@@ -1161,8 +1167,13 @@ pub(super) fn collect(
             }
 
             // `#define` and `#undef` directives inside `[body_lo, body_hi)` via binary search.
-            let d_start = file_pp.defs_undefs.partition_point(|&lo| lo < body_lo);
+            let d_start = partition_point_counted(
+                &file_pp.defs_undefs,
+                |&lo| lo < body_lo,
+                pp_barrier_checks,
+            );
             for &dlo in &file_pp.defs_undefs[d_start..] {
+                *pp_barrier_checks += 1;
                 if dlo >= body_hi {
                     break;
                 }
@@ -1900,6 +1911,18 @@ fn bucket_pp_records(
     by_file
 }
 
+/// Binary search counting each predicate comparison into `steps` (WP-229).
+fn partition_point_counted<T>(
+    slice: &[T],
+    mut pred: impl FnMut(&T) -> bool,
+    steps: &mut u64,
+) -> usize {
+    slice.partition_point(|item| {
+        *steps += 1;
+        pred(item)
+    })
+}
+
 /// Sorts spans by `(lo asc, hi desc)` and drops any span contained inside a
 /// previous span, so both `lo` and `hi` are strictly increasing.
 fn merge_non_contained_spans(mut spans: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
@@ -2160,13 +2183,19 @@ fn build_file_opening_index(candidates: &[OpeningCandidate]) -> HashMap<Loc, Vec
 }
 
 /// O(log K + depth) lookup of the innermost opening in `slots` containing `[lo, hi]`.
-fn innermost_opening(slots: &[FileOpeningSlot], lo: u64, hi: u64) -> Option<usize> {
-    let idx = slots.partition_point(|s| s.body_lo <= lo);
+fn innermost_opening(
+    slots: &[FileOpeningSlot],
+    lo: u64,
+    hi: u64,
+    steps: &mut u64,
+) -> Option<usize> {
+    let idx = partition_point_counted(slots, |s| s.body_lo <= lo, steps);
     if idx == 0 {
         return None;
     }
     let mut cur = Some(idx - 1);
     while let Some(i) = cur {
+        *steps = steps.saturating_add(1);
         if hi <= slots[i].body_hi {
             return Some(slots[i].cand_idx);
         }
@@ -2182,6 +2211,7 @@ fn compute_include_targets(
     start_loc: Loc,
     file_openings: &HashMap<Loc, Vec<FileOpeningSlot>>,
     pp_by_file: &HashMap<FileId, FilePpRecords>,
+    steps: &mut u64,
 ) -> Vec<(usize, u64, u64)> {
     let mut out = Vec::new();
     let mut cur = start_loc;
@@ -2189,6 +2219,7 @@ fn compute_include_targets(
         return out;
     }
     for _ in 0..64 {
+        *steps = steps.saturating_add(1);
         let inc = sm.include_loc(cur);
         if !inc.is_valid() {
             break;
@@ -2202,12 +2233,12 @@ fn compute_include_targets(
             && let Some(pp) = pp_by_file.get(&inc_file)
         {
             let off = u64::from(inc_off);
-            let idx = pp.incs.partition_point(|&(ilo, _)| ilo <= off);
+            let idx = partition_point_counted(&pp.incs, |&(ilo, _)| ilo <= off, steps);
             if idx > 0 {
                 let (ilo, ihi) = pp.incs[idx - 1];
                 if off <= ihi
                     && ilo < ihi
-                    && let Some(cand_idx) = innermost_opening(slots, ilo, ihi)
+                    && let Some(cand_idx) = innermost_opening(slots, ilo, ihi, steps)
                 {
                     out.push((cand_idx, ilo, ihi));
                 }

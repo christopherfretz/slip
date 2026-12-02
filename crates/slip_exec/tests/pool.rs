@@ -145,6 +145,20 @@ enum Mode {
     /// this resident size from then on (for `--scratch 1` workers that must
     /// make their `tmp/` entries before they are killed).
     AfterScratch(PathBuf, u64),
+    /// Deterministic pressure-overlap barrier (WP-229): reports `rss` once
+    /// `<tmp>/<pid>.d` exists, holds workers on `gate` until at least two
+    /// distinct workers overlap with scratch directories AND one is killed (or
+    /// `max_overlap_samples` overlapping samples elapse, so a broken pressure
+    /// killer fails cleanly instead of hanging).
+    AfterScratchBarrier { tmp: PathBuf, rss: u64, gate: PathBuf, max_overlap_samples: usize },
+}
+
+#[derive(Debug, Default)]
+struct BarrierState {
+    scratched: HashSet<u32>,
+    seen_both: bool,
+    overlap_samples: usize,
+    released: bool,
 }
 
 /// A sampler that reports [`Mode`] and remembers, per pid sampled, the
@@ -155,11 +169,16 @@ enum Mode {
 struct FakeSampler {
     mode: Mode,
     seen: Mutex<HashMap<u32, (String, Vec<u8>)>>,
+    barrier: Mutex<BarrierState>,
 }
 
 impl FakeSampler {
     fn new(mode: Mode) -> Arc<Self> {
-        Arc::new(Self { mode, seen: Mutex::new(HashMap::new()) })
+        Arc::new(Self {
+            mode,
+            seen: Mutex::new(HashMap::new()),
+            barrier: Mutex::new(BarrierState::default()),
+        })
     }
 
     fn pids(&self) -> usize {
@@ -183,6 +202,33 @@ impl Sampler for FakeSampler {
             Mode::Constant(v) => Sample { rss: *v, hwm: *v },
             Mode::AfterScratch(dir, v) => {
                 let v = if dir.join(format!("{pid}.d")).exists() { *v } else { MIB };
+                Sample { rss: v, hwm: v }
+            }
+            Mode::AfterScratchBarrier { tmp, rss, gate, max_overlap_samples } => {
+                let has_scratch = tmp.join(format!("{pid}.d")).exists();
+                let mut st = self.barrier.lock().unwrap();
+                if has_scratch {
+                    st.scratched.insert(pid);
+                }
+                if !st.released {
+                    let live_scratched = st
+                        .scratched
+                        .iter()
+                        .filter(|&&p| tmp.join(format!("{p}.d")).exists())
+                        .count();
+                    if live_scratched >= 2 {
+                        st.seen_both = true;
+                        st.overlap_samples += 1;
+                    }
+                    if (st.seen_both && live_scratched < 2)
+                        || st.overlap_samples >= *max_overlap_samples
+                    {
+                        st.released = true;
+                        let _ = fs::write(gate, b"go");
+                    }
+                }
+                drop(st);
+                let v = if has_scratch { *rss } else { MIB };
                 Sample { rss: v, hwm: v }
             }
         }
@@ -1040,13 +1086,22 @@ fn s2_cleaning_worker_killed_at_its_cap() {
 }
 
 /// §2 "Cleaning", §6 "Pressure": a worker killed for pressure (and
-/// requeued) leaves no `tmp/` entry.
+/// requeued) leaves no `tmp/` entry. Uses an explicit overlap barrier
+/// (`Mode::AfterScratchBarrier`, WP-229) so both workers always overlap with
+/// scratch entries present regardless of host load.
 #[test]
 fn s2_cleaning_worker_killed_for_pressure() {
     let dir = scratch("clean-pressure");
     let store = open(&dir);
-    let obs = observers(&["sleep:1500", "sleep:300"]);
-    let sampler = FakeSampler::new(Mode::AfterScratch(store.root().join("tmp"), 200 * MIB));
+    let gate = dir.join("release.gate");
+    let wait_arg = format!("wait:{}", gate.display());
+    let obs = observers(&[&wait_arg, &wait_arg]);
+    let sampler = FakeSampler::new(Mode::AfterScratchBarrier {
+        tmp: store.root().join("tmp"),
+        rss: 200 * MIB,
+        gate,
+        max_overlap_samples: 60,
+    });
     let opts = options(2, config(300 * MIB, Some(GIB)));
     let r = run_bounded(store, &obs, &scratch_worker(1), &opts, &Pool::none(), &sampler);
     let s = r.result.unwrap();

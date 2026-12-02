@@ -1150,13 +1150,16 @@ impl slip_reduce::Shards for Plan {
 
 /// Reduces the shards of `t`.
 fn reduced(name: &str, t: &Transform, shards: Vec<slip_model::Shard>) -> slip_reduce::Reduced {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let seq = CALLS.fetch_add(1, Ordering::Relaxed);
     let id = slip_model::formats::content_id(&t.to_bytes()).unwrap();
-    let scratch = common::work_root().join(format!("{name}-scratch"));
+    let scratch = common::work_root().join(format!("{name}-scratch-{}-{seq}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let options = slip_reduce::Options::new(scratch.clone());
     let r = slip_reduce::reduce(t, id, Digest([0x50; 32]), 1, &Plan(shards), &options)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
-    let _ = std::fs::remove_dir(&scratch);
+    let _ = std::fs::remove_dir_all(&scratch);
     r
 }
 
