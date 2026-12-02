@@ -9,6 +9,7 @@ pub mod blocks;
 mod defined;
 mod destination;
 mod existing;
+mod holds;
 mod keyless;
 mod members;
 mod ownership;
@@ -166,8 +167,8 @@ pub fn extract_facts_from_digest(
     block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    keyless::adl_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::macro_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    let hold_rows = holds::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let rd = slip_kiln::readings::Readings::of(unit);
     let (mem_rows, role_rows) =
         members::collect(unit, rule, &rd, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
@@ -203,6 +204,9 @@ pub fn extract_facts_from_digest(
         by_file.entry(file).or_default().push(fact.into_row());
     }
     for (file, fact) in used_rows {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
+    for (file, fact) in hold_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
     for (file, fact) in dest_rows {
