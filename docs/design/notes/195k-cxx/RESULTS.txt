@@ -1,0 +1,19 @@
+c1_post_kept.cpp: compiles, exit 2
+c1_post_requal.cpp: compiles, exit 0
+c1_pre.cpp: compiles, exit 0
+c1b_post_kept.cpp: compiles, exit 0
+c1b_pre.cpp: compiles, exit 0
+e1_post_two_errors.cpp: ERROR: error: use of undeclared identifier 'legacy' [2 error(s)]
+ip1_inplace.cpp: compiles, exit 0
+ip1_paste_end.cpp: ERROR: error: static assertion failed due to requirement 'acme::k() == 2' [1 error(s)]
+ip1_pre.cpp: compiles, exit 0
+ip2_inplace.cpp: compiles, exit 0
+ip2_pre.cpp: compiles, exit 0
+j1_emitted_without_alias_edit.cpp: ERROR: error: no member named 'T' in namespace 'legacy::x' [1 error(s)]
+j1_judged.cpp: compiles, exit 0
+j1_pre.cpp: compiles, exit 0
+ol1_pre.cpp: compiles, exit 0
+ol1_split.cpp: ERROR: error: use of undeclared identifier 'C'; did you mean 'acme::C'? [5 error(s)]
+ol1_together.cpp: compiles, exit 0
+q1_post.cpp: ERROR: error: static assertion failed due to requirement 'u == 2' [1 error(s)]
+q1_pre.cpp: compiles, exit 0
