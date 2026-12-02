@@ -1378,12 +1378,13 @@ fn wp232_verify_with_kept(
     name: &str,
     pre: &str,
     post: &str,
-    kept: &[slip_model::Digest],
+    kept: &dyn Fn(&Path) -> Vec<slip_model::Digest>,
     stays: &[&str],
 ) -> Outcome {
     let root = tree(name, pre, post);
     let (p, q, work) = (root.join("pre"), root.join("post"), root.join("work"));
-    let img = Image { kept_keys: kept, ..image(&p, &q, stays) };
+    let kept = kept(&p);
+    let img = Image { kept_keys: &kept, ..image(&p, &q, stays) };
     let o = verify_cli::try_verify(&verify_cli::slip_bin(), &work, &img)
         .unwrap_or_else(Outcome::Failed);
     let _ = std::fs::remove_dir_all(&root);
@@ -1392,15 +1393,20 @@ fn wp232_verify_with_kept(
 
 /// WP-232 FR1 (port of review-232 probe `zz232_anon_union_wrong_images`): hand-made
 /// right and wrong images of a staying anonymous union verified under the planner's
-/// own kept export (`cases::planner_kept`). Right verifies; moving the union, changing
+/// own kept export (`cases::planner_kept_for`: the union's object is TU-local, so its
+/// unit id is of the image's own `a.cpp`). Right verifies; moving the union, changing
 /// its field type, naming the union object, or adding an extra anonymous union are all
 /// rejected.
 #[test]
 fn wp232_anon_union_wrong_images() {
     const PRE: &str = "namespace legacy { static union { int au; float af; }; inline int mv() { return 7; } }\n\
                        int u() { return legacy::au + legacy::mv(); }\n";
-    let kept =
-        cases::planner_kept("wp232_au", &[("a.cpp", PRE)], &[("a.cpp", &[])], "stay legacy::au\n");
+    let kept = cases::planner_kept_for(
+        "wp232_au",
+        &[("a.cpp", PRE)],
+        &[("a.cpp", &[])],
+        "stay legacy::au\n",
+    );
     let right = "namespace legacy { static union { int au; float af; }; }\n\
                  namespace acme { inline int mv() { return 7; } }\n\
                  int u() { return legacy::au + acme::mv(); }\n";
@@ -1445,8 +1451,12 @@ fn wp232_udir_wrong_images() {
                        namespace legacy { using namespace ::ext; struct S { E x; }; }\n\
                        namespace legacy { inline int mv() { return 1; } }\n\
                        int u() { return legacy::S{{1}}.x.e + legacy::mv(); }\n";
-    let kept =
-        cases::planner_kept("wp232_ud", &[("a.cpp", PRE)], &[("a.cpp", &[])], "stay legacy::S\n");
+    let kept = cases::planner_kept_for(
+        "wp232_ud",
+        &[("a.cpp", PRE)],
+        &[("a.cpp", &[])],
+        "stay legacy::S\n",
+    );
     let head = "namespace ext { struct E { int e; }; }\nnamespace ext2 { struct E { int e; }; }\n";
     let tail = "namespace acme { inline int mv() { return 1; } }\n\
                 int u() { return legacy::S{{1}}.x.e + acme::mv(); }\n";

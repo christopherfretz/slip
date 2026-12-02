@@ -28,7 +28,7 @@ use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
     BarrierKind, BlockDecision, BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS,
-    FACT_KIND_OWNERSHIP, MembersFact, MigrateRule, OwnershipFact, Policy, StayReason,
+    FACT_KIND_OWNERSHIP, MembersFact, MigrateRule, OwnershipFact, Policy, StayReason, UnnamedUnit,
 };
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Shard};
@@ -537,6 +537,22 @@ pub(crate) fn planner_kept(
 ) -> Vec<Digest> {
     let done = converge(tag, files, obs, policy);
     stayer_unit_ids(&done.out.stay_set, done.fx.tree.root(), done.fx.tree.root())
+}
+
+/// [`planner_kept`] for hand-made image trees: the planner's stayers as a function of an
+/// image's pre-image root, each TU-local unit id taken to the same relative path under
+/// it ([`stayer_unit_ids`]: a TU-local unit id is of its file's path, so the fixture's
+/// own ids bind nothing in another tree).
+#[allow(dead_code, reason = "used by slip_cli's relocate_render_verify, not by this target")]
+pub(crate) fn planner_kept_for(
+    tag: &str,
+    files: &[(&str, &str)],
+    obs: &[(&str, &[&str])],
+    policy: &str,
+) -> impl Fn(&Path) -> Vec<Digest> {
+    let done = converge(tag, files, obs, policy);
+    let (st, root) = (done.out.stay_set.clone(), done.fx.tree.root().to_path_buf());
+    move |image| stayer_unit_ids(&st, &root, image)
 }
 
 /// What the fold binds each policy entry to (`FoldOutput::bindings`: the target as
@@ -1059,6 +1075,15 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // not parse. Fails closed, a wrong image rejected.
         "directive_user_split" => {
             (P1, "P1: a directive's user changes referent across the split (DU-1, request 3)")
+        }
+        // Design 232r §3.1 (TU-local identity): two copies of one TU-local unit, one per
+        // file (the same directive in the unnamed namespaces of two files), are two units
+        // to the fold, so one stays and one moves. Verify counts the moved copy stale
+        // (`stale … moved <key16> acme::(anonymous namespace)::(unnamed)`): its stated
+        // limit "TU-local entities of one name" (`spec/verify.md` §9.2), one raw key for
+        // both. Fails closed, a right image rejected.
+        "tu_local_one_key" => {
+            (P1, "P1: verify's stated limit: two TU-local units of one key, one moves")
         }
         // Kiln request KM2 (`docs/requests/KM2-file-scope-asm-extent.md`):
         // `parse_file_scope_asm` records no declaration extent, so a direct file-scope
@@ -8764,32 +8789,26 @@ fn render_wp232_staying_macro_udir_and_anon_union_verify() {
     assert!(r.stays("legacy::inner::I"), "{}", r.summary());
     assert!(r.stays("legacy::au"), "{}", r.summary());
     assert!(!r.stays("legacy::moved_fn()"), "{}", r.summary());
-    // Both unnamed units (the staying macro-written using-directive and the anonymous
-    // union's implicit object) are exported in `StaySetPart.kept` (or `local_kept`).
-    let mut unnamed_keys = BTreeSet::new();
-    for obs in &r.fx.extracted {
-        for (blob, _) in obs.blobs.values() {
-            if let Some(pl) = blob.row(FACT_KIND_MEMBERS) {
-                for op in MembersFact::from_bytes(pl).unwrap().openings {
-                    for u in op.unnamed {
-                        unnamed_keys.insert(u.key);
-                    }
-                }
-            }
+    // Both unnamed units are exported, each where its identity says (design 232r §3.1):
+    // the macro-written using-directive (program-wide) to `StaySetPart.kept` by key, the
+    // `static` anonymous union's object (TU-local) to `local_kept` as `(key, x.h)` and
+    // not to `kept` (kills "TU-local unit exported by raw key", M6).
+    let units = extracted_unnamed_units(&r.fx);
+    assert_eq!(units.len(), 2, "expected 2 keyed unnamed units: {units:?}");
+    let x_h = r.fx.tree.root().join("x.h").to_string_lossy().into_owned().into_bytes();
+    for (key, flags) in &units {
+        let (kept, local) = (
+            r.out.stay_set.kept.contains(key),
+            r.out.stay_set.local_kept.iter().any(|lr| lr.key == *key && lr.file == x_h),
+        );
+        if flags & UnnamedUnit::TU_LOCAL != 0 {
+            assert!(local && !kept, "TU-local unit {key:?}: kept {kept}, local {local}");
+        } else {
+            assert!(kept && !local, "unit {key:?}: kept {kept}, local {local}");
         }
     }
-    assert_eq!(unnamed_keys.len(), 2, "expected 2 keyed unnamed units: {unnamed_keys:?}");
-    let all_kept: BTreeSet<Digest> = r
-        .out
-        .stay_set
-        .kept
-        .iter()
-        .copied()
-        .chain(r.out.stay_set.local_kept.iter().map(|l| l.key))
-        .collect();
-    for k in &unnamed_keys {
-        assert!(all_kept.contains(k), "unnamed unit {k:?} missing from kept export: {all_kept:?}");
-    }
+    let flags: BTreeSet<u8> = units.iter().map(|unit| unit.1).collect();
+    assert_eq!(flags, BTreeSet::from([UnnamedUnit::USING_DIRECTIVE, UnnamedUnit::TU_LOCAL]));
 }
 
 /// WP-232 fix round 2 (design 232r §2.2, the interim fail-closed rule): a friend
@@ -10632,6 +10651,92 @@ fn render_wp232r_var_static_assert_staying_root_with_directive_pins() {
     assert_eq!(r.rounds[0].len(), 1, "{}", r.summary());
     assert_eq!(r.rounds[0][0].pins, [r.fx.key("legacy::M")], "{}", r.summary());
     assert!(r.stays("legacy::M") && !r.stays("legacy::moved_fn()"), "{}", r.summary());
+}
+
+/// Every `unnamed` unit recorded in `MembersFact` across the extracted blobs, as
+/// `(raw key, flags)`.
+fn extracted_unnamed_units(fx: &Fixture) -> Vec<(Digest, u8)> {
+    let mut units = Vec::new();
+    for obs in &fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if let Some(pl) = blob.row(FACT_KIND_MEMBERS) {
+                for op in MembersFact::from_bytes(pl).unwrap().openings {
+                    units.extend(op.unnamed.iter().map(|u| (u.key, u.flags)));
+                }
+            }
+        }
+    }
+    units
+}
+
+/// Design 232r Q7 (TU-local identity): the same using-directive in the unnamed
+/// namespaces of two headers of one TU. Each copy is TU-local, so its unit id is
+/// `local_unit_key(key, file)` with its own file: two units, no collision, no Rule C
+/// error; `S` and its copy stay, `M` and its copy move, and the image builds. Kills
+/// "collision compared on raw key for TU-local units" (M7). Verify rejects the image
+/// (its stated limit for two TU-local units of one key): pinned `tu_local_one_key`.
+#[test]
+fn render_wp232r_tu_local_directive_two_files_no_collision() {
+    let uh = "#pragma once\nnamespace ext { struct E { int e; }; }\n";
+    let ah = "#pragma once\n#include \"u.h\"\n\
+             namespace legacy { namespace { using namespace ::ext; } struct S { E x; }; }\n";
+    let bh = "#pragma once\n#include \"u.h\"\n\
+             namespace legacy { namespace { using namespace ::ext; } struct M { E y; }; }\n";
+    let m = "#include \"a.h\"\n#include \"b.h\"\n\
+             int use() { return $(legacy::S){{1}}.x.e + $(legacy::M){{2}}.y.e; }\n";
+    let files = [("u.h", uh), ("a.h", ah), ("b.h", bh), ("m.cpp", m)];
+    let r = run("wp232r_tu_udir_two_files", &files, &one("m.cpp"), "stay legacy::S\n");
+    let units = extracted_unnamed_units(&r.fx);
+    assert_eq!(units.len(), 2, "{units:?}");
+    assert_eq!(units[0].0, units[1].0, "one raw key: {units:?}");
+    let both = UnnamedUnit::USING_DIRECTIVE | UnnamedUnit::TU_LOCAL;
+    assert!(units.iter().all(|u| u.1 == both), "flags: {units:?}");
+    assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
+    assert!(r.stays("legacy::S") && !r.stays("legacy::M"), "{}", r.summary());
+}
+
+/// The two-TU form of the case above: each `.cpp` file has its own unnamed namespace
+/// in `legacy` with the same directive. Two units, no collision; pinned
+/// `tu_local_one_key` as above.
+#[test]
+fn render_wp232r_tu_local_directive_two_tus_no_collision() {
+    let uh = "#pragma once\nnamespace ext { struct E { int e; }; }\n";
+    let ah = "#include \"u.h\"\n\
+             namespace legacy { namespace { using namespace ::ext; } struct S { E x; }; }\n\
+             int a() { return $(legacy::S){{1}}.x.e; }\n";
+    let bh = "#include \"u.h\"\n\
+             namespace legacy { namespace { using namespace ::ext; } struct M { E y; }; }\n\
+             int b() { return $(legacy::M){{2}}.y.e; }\n";
+    let m = "int a();\nint b();\nint main() { return a() + b() == 3 ? 0 : 1; }\n";
+    let obs: [(&str, &[&str]); 3] = [("a.cpp", &[]), ("b.cpp", &[]), ("m.cpp", &[])];
+    let files = [("u.h", uh), ("a.cpp", ah), ("b.cpp", bh), ("m.cpp", m)];
+    let r = run("wp232r_tu_udir_two_tus", &files, &obs, "stay legacy::S\n");
+    assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
+    assert!(r.stays("legacy::S") && !r.stays("legacy::M"), "{}", r.summary());
+    link("wp232r_tu_udir_two_tus", &r, &["a.cpp", "b.cpp", "m.cpp"]);
+}
+
+/// Design 232r Q7 (TU-local identity, class DU): the same directive twice in the
+/// unnamed namespace of ONE file, one copy in a staying block and one in a moving
+/// block. One unit id (`local_unit_key(key, x.h)`), so a collision of a directive: Rule
+/// C fails the fold, naming both copies.
+#[test]
+fn render_wp232r_tu_local_directive_one_file_collision() {
+    let x = "#pragma once\n\
+             namespace ext { struct E { int e; }; }\n\
+             namespace legacy { namespace { using namespace ::ext; } struct S { E x; }; }\n\
+             namespace legacy { namespace { using namespace ::ext; } struct M { E y; }; }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::S){{1}}.x.e + $(legacy::M){{2}}.y.e; }\n";
+    let (staying, moving) = content_key_split_error(
+        "wp232r_tu_udir_one_file",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    let at = |n| nth_offset(x, "using namespace ::ext;", n);
+    assert_eq!(staying, ("x.h".to_owned(), at(0)));
+    assert_eq!(moving, ("x.h".to_owned(), at(1)));
 }
 
 /// KM2 variant: a staying `asm` in a nested opening (no `extern "C++"`). Today the
