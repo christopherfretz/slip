@@ -408,7 +408,11 @@ is a **dependency entity** if
   preprocessing of the same read-only text in which (V1) no directive
   of a non-read-only file takes effect (no `#define`, `#undef`, stack
   event, `#line` or `__COUNTER__` use); (V2) every read-only instance
-  entered here is entered (limit (iv)); (V3) wherever read-only text
+  that this build enters through read-only text outside every owned or
+  influenced group, under an inclusion directive that is not computed
+  (g), is entered there too (limit (iv); an instance entered under an
+  owned or influenced group, or through a computed inclusion, may be
+  absent there, which (b), (g) and (h) answer for); (V3) wherever read-only text
   mentions a name (in text, a directive operand or a pragma operand)
   whose binding here differs from its binding under (V1), that name may
   be bound to anything; (V4), for the count only, each `-D` or `-U` of
@@ -451,8 +455,14 @@ is a **dependency entity** if
   an owned taken group are not influenced, as an unconditional owned
   `#include` of a read-only header is not (`skipped-v08`, `skipped-v13`;
   limit (iv)); (f) a condition's read of the builtin `__COUNTER__`,
-  `__LINE__` or `__INCLUDE_LEVEL__` (Kiln's builtin definition, never a
-  spelling) is a hit (`wp180r3_state_builtin_reads_refused`); (g)
+  `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__` or
+  `__INCLUDE_LEVEL__` (Kiln's builtin definition, never a spelling) is a
+  hit: `#line` sets the first four (`__BASE_FILE__` by a `#line` in the
+  main file), the inclusion depth the last
+  (`wp180r3_state_builtin_reads_refused`,
+  `wp180r3_line_file_state_reads_refused`, P1c fix round WA-2).
+  `__TIMESTAMP__`, `__DATE__` and `__TIME__` are not hits: no directive
+  sets them, the build's clock and files' times do; (g)
   **computed inclusions.** If an inclusion directive in a read-only
   context has a macro-expanded operand (its row has a read) or is
   malformed, `<order>` is indeterminate with this rule's cause naming
@@ -463,7 +473,16 @@ is a **dependency entity** if
   it. If an inclusion of a read-only file in a read-only context is
   skipped by its guard and the guard macro is disturbed, `<order>` is
   indeterminate likewise
-  (`wp180r3_guard_skip_of_disturbed_guard_refused`). Both are decided
+  (`wp180r3_guard_skip_of_disturbed_guard_refused`). So too (P1c fix
+  round, WA-1) when such an inclusion is not entered because of
+  `#pragma once` or an earlier `#import` of the file (`SkippedOnce`)
+  and an inclusion that entered the file did so under an influenced
+  group (b), which the dependency's build may not enter
+  (`wp180r3_once_or_import_skip_after_influenced_entry_refused`): a
+  presence bit per file, set when an influenced inclusion enters it,
+  with no order. When the walk cannot place its directives in order
+  (below), every guard is disturbed and every such once or import skip
+  is a hit (`wp180r3_mutant_killers_r2_r3_r4`). These are decided
   without positions. A taken group
   that reads an owned macro and makes no directive influences nothing (`skipped-v08`). When the walk cannot place
   a directive in order (an instance it cannot reach; a `push_macro`,
@@ -584,7 +603,10 @@ is a **dependency entity** if
   refused nor counted, its provenance having come only through the
   stack model design 180r3 removed (case 8 of
   `wp180_limit_iii_cmdline_skipped_variants`, the two-names cases of
-  `wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1`). A group whose condition
+  `wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1`); accepted, as ruled at
+  the P1c review: the count is an estimate whose under-counts are named,
+  and the verdict does not move (review P1c `l7_define`, `l7_guard`,
+  `l7_hasinc`, `l7_nested`: limit (ii), accepted before and after). A group whose condition
   reads an evented name is refused by (d), not counted, when judged
   (`h01`–`h03b`, `g06a`, `g06c`, `h05`–`h05f`, `r07`, `k1`, `k3`, `k4`;
   `wp180r_limit_iii_stack_provenance_by_matched_push`,
@@ -622,10 +644,15 @@ is a **dependency entity** if
   over-refusals, until the rule moves onto Kiln's shadow preprocess
   (design 180r2, P3): every judged read of an evented name (`r03`, `o2`,
   `h01`–`h03b`, `g06a`, `g06c`, `h07`, `i15`, `k1`–`k4`); every judged
-  read of `__COUNTER__`, `__LINE__`, `__INCLUDE_LEVEL__` (`c3`, `h08`,
-  `i05`, `i17`); every translation unit that reaches a computed
-  inclusion in read-only text; every guard skip of a disturbed guard
-  (`wp180r3_interim_over_refusals`). **Known wrong answers that
+  read of `__COUNTER__`, `__LINE__`, `__FILE__`, `__FILE_NAME__`,
+  `__BASE_FILE__`, `__INCLUDE_LEVEL__` (`c3`, `h08`, `i05`, `i17`); every
+  translation unit that reaches a computed inclusion in read-only text,
+  whatever its outcome (`k_r3_once`, `k_r3_guard`); every guard skip of a
+  disturbed guard, and every once or import skip of a file an influenced
+  inclusion entered (`wp180r3_interim_over_refusals`); a state builtin
+  read in an owned header's own guard, not exempt for its own file
+  (`k_r2`, clang 0 / 0); every guard and once skip of a stream the walk
+  cannot order (`k_r4`). **Known wrong answers that
   remain** (`wp180r3_f1_residuals_accepted`): a push and its pop both
   hidden in owned macros (`j1`); a `push_macro`/`pop_macro` pair whose
   operand an owned macro chose, naming a macro with no other stack
