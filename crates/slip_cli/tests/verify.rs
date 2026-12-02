@@ -3201,18 +3201,19 @@ fn wp220_v_declared_lines_are_observed() {
 /// template parameter, which Kiln types with an undeduced placeholder in
 /// the pattern; before the round every unit of such a translation unit was
 /// refused (review b: 22779 of 22779). The guard now reads name
-/// expressions only. Control: a translation unit with the row-80 defect
-/// (a reference to a variable template specialization whose type is a
-/// placeholder) is still refused, in the same report form. Every finding
-/// is listed (`--findings`). Skipped when the host has no libc++ 19
-/// headers.
+/// expressions only. Every finding is listed (`--findings`). The `<ranges>`
+/// half is skipped when the host has no libc++ 19 headers.
+///
+/// Control (runs on every host; it needs no libc++): the row-80 shape (a
+/// reference to a variable template specialization declared with a CTAD
+/// placeholder) pins today's behaviour at the Kiln pin `7445c40de`. Kiln
+/// WP-3912 types the reference with the specialization's deduced type, so
+/// ledger row 80's removal trigger is met, its guard is unreachable, and
+/// the translation unit is NOT refused: verify gives `verified` on the
+/// unchanged image. The guard itself is deleted in follow-up WP-236.
 #[test]
 fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
     const CAUSE: &str = "kiln/var-template-ctad-undeduced";
-    if !Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists() {
-        eprintln!("skipped: no libc++ 19 headers");
-        return;
-    }
     let run = |name: &str, src: &str, flags: &str| {
         let f = Fixture::new(name);
         f.both("t.cpp", src);
@@ -3234,19 +3235,26 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
         assert_eq!(u64_at(&report, "findings.listed"), u64_at(&report, "findings.total"));
         let text = std::fs::read_to_string(f.path("report.json")).unwrap();
         let refused = text.contains(CAUSE) || out.stdout.contains(CAUSE);
-        (out, refused)
+        (out, report, refused)
     };
-    let (out, refused) = run(
-        "wp218-ranges",
-        "#include <ranges>\nint main() { return 0; }\n",
-        "-std=c++23 -stdlib=libc++",
-    );
-    assert!(!refused, "<ranges> refused by row 80: {}", out.stdout);
-    let (out, refused) = run(
+    // Control: Kiln WP-3912 (pin `7445c40de`) deduces `vt2<int>`'s type, so
+    // row 80's guard no longer trips (ledger row 80 met; WP-236 deletes it).
+    let (out, report, refused) = run(
         "wp218-var-ctad-gate",
         "template <class T> struct H2 { H2(T) {} };\n\
          template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n",
         "-std=c++20",
     );
-    assert!(refused, "the row-80 shape is refused: {}", out.stdout);
+    assert!(!refused, "the row-80 shape is refused at Kiln WP-3912: {}", out.stdout);
+    assert_verdict(&out, &report, "verified");
+    if !Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists() {
+        eprintln!("skipped: no libc++ 19 headers");
+        return;
+    }
+    let (out, _, refused) = run(
+        "wp218-ranges",
+        "#include <ranges>\nint main() { return 0; }\n",
+        "-std=c++23 -stdlib=libc++",
+    );
+    assert!(!refused, "<ranges> refused by row 80: {}", out.stdout);
 }
