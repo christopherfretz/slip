@@ -521,10 +521,16 @@ impl<'a> Keys<'a> {
     /// The structured [`Designator`] of entity `e` (`224r` §1.2), built purely
     /// from Kiln AST records without inspecting or parsing any printed name.
     ///
+    /// A using-declarator at namespace scope is designated by the namespace that
+    /// holds it and the name it introduces (Kiln's name of the using-declaration,
+    /// `plain_name`), `how = using_decl`: a qualified name of that namespace finds
+    /// what it introduces (ruling on P-b's stop).
+    ///
     /// Returns `None` for entities without a namespace-scope designator (class
     /// members, constructors, destructors, conversion functions, scoped
     /// enumerators, closures, unnamed types with no typedef/declarator,
-    /// content-keyed units, using-declarations, shadows, decompositions,
+    /// content-keyed units (using-directives and `using enum` among them),
+    /// using-declarations at class or block scope, shadows, decompositions,
     /// bindings, and namespaces themselves).
     pub fn designator(&mut self, e: DeclId) -> Option<Designator> {
         Keys::designator_in(&mut self.w, &mut self.ns_seg, e)
@@ -561,6 +567,7 @@ impl<'a> Keys<'a> {
                 | KeyKind::AliasTemplate
                 | KeyKind::Concept
                 | KeyKind::NamespaceAlias
+                | KeyKind::UsingDeclaration
         ) {
             return None;
         }
@@ -617,7 +624,9 @@ impl<'a> Keys<'a> {
         if spelling.is_empty() {
             return None;
         }
-        let how = if block_first {
+        let how = if kind == KeyKind::UsingDeclaration {
+            DesignatorHow::UsingDecl
+        } else if block_first {
             DesignatorHow::BlockFirst
         } else if friend_first {
             DesignatorHow::FriendFirst

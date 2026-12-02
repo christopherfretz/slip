@@ -1304,6 +1304,16 @@ the targets no designator binds is a Kiln query (KQ2, "designated
 members"). A writer that cannot bind a `stay` target reports it as a
 rejection, never drops it.
 
+A namespace-scope using-declarator has a designator (`spec/migrate.md`
+§2.2, `how = using_decl`): the namespace that holds it and the name it
+introduces, from Kiln's record of the using-declaration. `stay legacy::g`
+over `using dep::g; int g(int);` in `legacy` binds both units, and keeps
+the using-declaration where it is; each declarator of `using dep::f,
+dep::g;` is its own unit, bound by its own name. A using-directive, `using
+enum` (and the enumerators it brings), a shadow and a using-declaration at
+class or block scope have none: `stay legacy::Red` with `Red` only
+through `using enum` binds nothing (`unbound no_unit`).
+
 **The text.** UTF-8; a byte order mark at its start is skipped. A line that is empty, or blank, or whose first
 character after blanks is `#`, is ignored. Every other line is one of
 

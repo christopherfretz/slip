@@ -166,6 +166,14 @@ it across the fold, policies (`migrate.md` §4.2, §7) and `slip declare` /
   unit with no linkage that is neither (a using-declaration, a namespace
   alias) is named by its `KeyId`.
 
+A name target (`stay legacy::g`) binds the unit ids of every unit whose
+designator renders as it (`spec/migrate.md` §2.2, §7). A using-declarator
+at namespace scope is one such unit: its designator is the namespace that
+holds it and the name it introduces (`using_decl`), so `legacy::g` names
+`using dep::g;` in `legacy` with `legacy::g(int)`. A using-directive,
+`using enum`, a shadow and a using-declaration at class or block scope
+have no designator.
+
 **`@<hex>` prefix references (`slip_model::unit_ref`).** A key reference has the
 form `@` followed by **16 to 64 lower-case hexadecimal digits**, matching the
 leading hex digits of a unit id. One resolver (`unit_ref::resolve(hex, ids)`)

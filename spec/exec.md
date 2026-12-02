@@ -1885,7 +1885,8 @@ declared file or reading a report.
   record is kept when its designator (`slip_model::designator`, from
   `Keys::designator`, the fold's own) has a rendering byte-equal to it,
   through the fold's `designator::Index`. A record with no designator
-  (a class member, a using-declaration, a part unit) is never kept, and
+  (a class member, a shadow, a using-declaration at class or block scope,
+  a part unit) is never kept, and
   no label, wildcard or `@` form is read: what the fold would bind by its
   label step is not listed. Repeated, the union. It answers "what will
   `stay <target>` bind"; a policy writer and the verify harness read the

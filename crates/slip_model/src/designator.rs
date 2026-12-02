@@ -111,10 +111,14 @@ pub enum DesignatorHow {
     BlockFirst = 1,
     /// Friend with no namespace-scope declaration (hidden friend or pattern's friend).
     FriendFirst = 2,
+    /// A namespace-scope using-declarator (`using dep::g;` in `legacy` is designated
+    /// `legacy::g`): qualified lookup of that name finds the declarations it
+    /// introduces (ruling on P-b's stop, `224r` §1.2).
+    UsingDecl = 3,
 }
 
 impl DesignatorHow {
-    /// Wire code (`0`, `1`, or `2`).
+    /// Wire code (`0` to `3`).
     pub const fn code(self) -> u8 {
         self as u8
     }
@@ -125,6 +129,7 @@ impl DesignatorHow {
             0 => Some(DesignatorHow::Declared),
             1 => Some(DesignatorHow::BlockFirst),
             2 => Some(DesignatorHow::FriendFirst),
+            3 => Some(DesignatorHow::UsingDecl),
             _ => None,
         }
     }

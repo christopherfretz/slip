@@ -734,22 +734,23 @@ fn policy_stay_instantiated_template_verifies() {
 /// named them moved. m1: the target is a dependency's (`dep/`, read-only); m2: the
 /// target is owned, `legacy::detail::g`, and a second `stay` keeps it.
 ///
-/// OPEN (P-b stop, design 224r §1.2): a using-declaration and its shadows have no
-/// designator and a display name (`legacy::<using dep::g>`) no target equals, so P-b's
-/// binder (and the fold's name step) binds `g(int)` alone and verify accepts both
-/// images: a wrong image newly accepted. This test stays as it is, failing, until the
-/// design rules on it.
+/// P-b's stop, ruled (bug class: a policy target bound by matching printed names instead
+/// of by the structured designator): before the ruling a using-declaration had no
+/// designator and a display name (`legacy::<using dep::g>`) no target equals, so `stay
+/// legacy::g` bound `g(int)` alone and verify accepted both images. A namespace-scope
+/// using-declarator is now designated by its namespace and the name it introduces
+/// (`using_decl`): `legacy::g` binds it and `g(int)`, and both images are rejected. The
+/// image that keeps the whole set (clang 19: the dependency's `legacy::g(1.5)` is 1
+/// before and after) is verified under the planner's keys, which hold the
+/// using-declaration's shadow.
 #[test]
 fn policy_stay_using_declaration_moved_is_rejected() {
     let dep = ("dep/d.h", "namespace dep { inline int g(double) { return 1; } }\n");
-    let pre = "#include \"dep/d.h\"\n\
-               namespace legacy { using dep::g; int g(int) { return 0; } int m() { return 2; } }\n\
-               int u() { return legacy::g(1) + legacy::g(1.5) + legacy::m(); }\n";
     let post = "#include \"dep/d.h\"\n\
                 namespace legacy { int g(int) { return 0; } }\n\
                 namespace acme { using dep::g; int m() { return 2; } }\n\
                 int u() { return legacy::g(1) + acme::g(1.5) + acme::m(); }\n";
-    let root = trees("fr4-m1", &[dep, ("a.cpp", pre)], &[dep, ("a.cpp", post)]);
+    let root = trees("fr4-m1", &[dep, ("a.cpp", pre_m1())], &[dep, ("a.cpp", post)]);
     let (p, q, work) = (root.join("pre"), root.join("post"), root.join("work"));
     let o1 = verify_cli::verify_image(&work, &image(&p, &q, &["legacy::g"]));
     let declared1 = std::fs::read_to_string(work.join("declared.txt")).unwrap_or_default();
@@ -767,6 +768,172 @@ fn policy_stay_using_declaration_moved_is_rejected() {
     assert!(moved(r1, "acme::g"), "m1: {}\n{declared1}", r1.text);
     assert!(!moved(r1, "acme::g(int)"), "m1: {}\n{declared1}", r1.text);
     assert!(moved(r2, "acme::g"), "m2: {}\n{declared2}", r2.text);
+    // The using-declaration and `g(int)`: two `stayer` lines (m2: and `detail::g`).
+    assert_eq!(stayers(&declared1), 2, "{declared1}");
+    assert_eq!(stayers(&declared2), 3, "{declared2}");
+    let whole = "#include \"dep/d.h\"\n\
+                 namespace legacy { using dep::g; int g(int) { return 0; } }\n\
+                 namespace acme { int m() { return 2; } }\n\
+                 int u() { return legacy::g(1) + legacy::g(1.5) + acme::m(); }\n";
+    let (o, declared) = dep_stay_image_planned("pb-m1-whole", pre_m1(), whole, &["legacy::g"]);
+    assert_eq!(o, Outcome::Verified, "{declared}");
+    // Without the planner's keys the shadow of the kept using-declaration is in no line:
+    // the right image fails closed on it (stale `left`), never the other way round.
+    let (o, declared) = dep_stay_image("pb-m1-whole-alone", pre_m1(), whole, &["legacy::g"]);
+    let r = rejected(o);
+    assert!(r.lines.iter().any(|l| l.starts_with("stale 0 a.cpp left ")), "{}\n{declared}", r.text);
+}
+
+/// The count of `stayer @` lines of `slip declare`'s output.
+fn stayers(declared: &str) -> usize {
+    declared.lines().filter(|l| l.starts_with("stayer @")).count()
+}
+
+/// The `dep/d.h` of the using-declaration tests: a dependency's header (read-only).
+const USING_DEP: &str = "namespace dep { inline int f(double) { return 1; } inline int g(double) { return 1; }\n\
+    struct T { int v = 3; }; struct O {}; inline int operator<<(O, int) { return 7; }\n\
+    enum class E { Red = 5 }; }\n";
+
+/// Re-check d MF2 m1's pre-image.
+fn pre_m1() -> &'static str {
+    "#include \"dep/d.h\"\n\
+     namespace legacy { using dep::g; int g(int) { return 0; } int m() { return 2; } }\n\
+     int u() { return legacy::g(1) + legacy::g(1.5) + legacy::m(); }\n"
+}
+
+/// [`stay_image`] over `a.cpp` with [`USING_DEP`] as `dep/d.h` on both sides.
+fn dep_stay_image(name: &str, pre: &str, post: &str, stays: &[&str]) -> (Outcome, String) {
+    dep_stay_image_kept(name, pre, post, stays, &[])
+}
+
+/// [`dep_stay_image`] with the planner's stayer keys for `stays`
+/// ([`cases::planner_kept`]): a right image keeps a staying using-declaration's shadows
+/// too (`spec/migrate.md` Contract E1: they share its disposition), which the planner's
+/// `kept` holds and a `stay` target's binding does not (a shadow has no designator).
+fn dep_stay_image_planned(name: &str, pre: &str, post: &str, stays: &[&str]) -> (Outcome, String) {
+    let policy: String = stays.iter().flat_map(|t| ["stay ", *t, "\n"]).collect();
+    let files = [("dep/d.h", USING_DEP), ("a.cpp", pre)];
+    let kept = cases::planner_kept(&name.replace('-', "_"), &files, &[("a.cpp", &[])], &policy);
+    dep_stay_image_kept(name, pre, post, stays, &kept)
+}
+
+fn dep_stay_image_kept(
+    name: &str,
+    pre: &str,
+    post: &str,
+    stays: &[&str],
+    kept: &[slip_model::Digest],
+) -> (Outcome, String) {
+    let dep = ("dep/d.h", USING_DEP);
+    let root = trees(name, &[dep, ("a.cpp", pre)], &[dep, ("a.cpp", post)]);
+    let (p, q, work) = (root.join("pre"), root.join("post"), root.join("work"));
+    let img = Image { kept_keys: kept, ..image(&p, &q, stays) };
+    let o = verify_cli::try_verify(&verify_cli::slip_bin(), &work, &img)
+        .unwrap_or_else(|e| Outcome::Failed(format!("the run failed: {e}")));
+    let declared = std::fs::read_to_string(work.join("declared.txt")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&root);
+    (o, declared)
+}
+
+/// Ruling on P-b's stop, R2 (bug class: a policy target bound by matching printed names
+/// instead of by the structured designator): every shape of a namespace-scope
+/// using-declaration a name target designates, each image checked with clang 19 against a
+/// dependency that still names `legacy` (`.build/impl-224-pb/r2`). Each wrong image moves
+/// the using-declaration to `acme`; clang 19: the dependency no longer compiles ("no
+/// member named ... in namespace 'legacy'"), and verify rejects it.
+#[test]
+fn policy_stay_name_target_binds_using_declarations() {
+    let wrong = |name: &str, pre: &str, post: &str, stays: &[&str], gone: &str, n: usize| {
+        let (o, declared) = dep_stay_image(name, pre, post, stays);
+        let r = rejected(o);
+        assert!(moved(&r, gone), "{name}: {}\n{declared}", r.text);
+        assert!(!r.lines.iter().any(|l| l.starts_with("unbound")), "{name}: {}", r.text);
+        assert_eq!(stayers(&declared), n, "{name}: {declared}");
+    };
+    // A using-declaration only (no `g` of `legacy`'s own): `stay legacy::g` binds it.
+    // clang 19: pre exit 1; post "no member named 'g' in namespace 'legacy'".
+    let pre = "#include \"dep/d.h\"\nnamespace legacy { using dep::g; int m() { return 2; } }\n\
+               int u() { return legacy::g(1.5) + legacy::m(); }\n";
+    let post = "#include \"dep/d.h\"\nnamespace acme { using dep::g; int m() { return 2; } }\n\
+                int u() { return acme::g(1.5) + acme::m(); }\n";
+    wrong("pb-ud-only", pre, post, &["legacy::g"], "acme::g", 1);
+    // A type's: clang 19: pre exit 3; post "no type named 'T' in namespace 'legacy'".
+    let pre = "#include \"dep/d.h\"\nnamespace legacy { using dep::T; int m() { return 2; } }\n\
+               int u() { legacy::T t; return t.v + legacy::m(); }\n";
+    let post = "#include \"dep/d.h\"\nnamespace acme { using dep::T; int m() { return 2; } }\n\
+                int u() { acme::T t; return t.v + acme::m(); }\n";
+    wrong("pb-ud-type", pre, post, &["legacy::T"], "acme::T", 1);
+    // `using dep::f, dep::g;`: Kiln records one using-declaration per declarator, each its
+    // own unit with its own designator. `stay legacy::f` binds `f`'s (clang 19: post "no
+    // member named 'f'"); `stay legacy::g` binds the second declarator's (clang 19: an
+    // image that keeps `f` and moves `g`: post "no member named 'g'"). Keeping `f` keeps
+    // `g`, the other declarator of its declaration (the render refuses to split it, and the
+    // next round pins `g`: the planner's converged `kept` holds both): under
+    // `stay legacy::f` and the planner's keys the image that splits them is rejected, and
+    // the one that keeps the declaration whole verified (clang 19: exit 1 and 1).
+    let pre = "#include \"dep/d.h\"\nnamespace legacy { using dep::f, dep::g; int m() { return 2; } }\n\
+               int u() { return legacy::f(1.5) + legacy::g(1.5) + legacy::m(); }\n";
+    let both = "#include \"dep/d.h\"\nnamespace acme { using dep::f, dep::g; int m() { return 2; } }\n\
+                int u() { return acme::f(1.5) + acme::g(1.5) + acme::m(); }\n";
+    wrong("pb-ud-two-f", pre, both, &["legacy::f"], "acme::f", 1);
+    let keep_f = "#include \"dep/d.h\"\nnamespace legacy { using dep::f; }\n\
+                  namespace acme { using dep::g; int m() { return 2; } }\n\
+                  int u() { return legacy::f(1.5) + acme::g(1.5) + acme::m(); }\n";
+    wrong("pb-ud-two-g", pre, keep_f, &["legacy::g"], "acme::g", 1);
+    let (o, declared) = dep_stay_image_planned("pb-ud-two-split", pre, keep_f, &["legacy::f"]);
+    let r = rejected(o);
+    assert!(moved(&r, "acme::g"), "{}\n{declared}", r.text);
+    let whole = "#include \"dep/d.h\"\nnamespace legacy { using dep::f, dep::g; }\n\
+                 namespace acme { int m() { return 2; } }\n\
+                 int u() { return legacy::f(1.5) + legacy::g(1.5) + acme::m(); }\n";
+    let (o, declared) = dep_stay_image_planned("pb-ud-two-ok", pre, whole, &["legacy::f"]);
+    assert_eq!(o, Outcome::Verified, "{declared}");
+    // In an inline namespace, named with and without its segment. clang 19: pre exit 2;
+    // post "no member named 'v1' in namespace 'legacy'".
+    let pre = "#include \"dep/d.h\"\nnamespace legacy { inline namespace v1 { using dep::g; } int m() { return 2; } }\n\
+               int u() { return legacy::g(1.5) + legacy::m(); }\n";
+    let post = "#include \"dep/d.h\"\nnamespace acme { inline namespace v1 { using dep::g; } int m() { return 2; } }\n\
+                int u() { return acme::g(1.5) + acme::m(); }\n";
+    for t in ["legacy::g", "legacy::v1::g"] {
+        wrong(&format!("pb-ud-inline-{}", t.len()), pre, post, &[t], "acme::g", 1);
+    }
+    // An operator's. clang 19: pre exit 7; post "no member named 'operator<<' in
+    // namespace 'legacy'".
+    let pre = "#include \"dep/d.h\"\nnamespace legacy { using dep::operator<<; int m() { return 2; } }\n\
+               int u() { return legacy::operator<<(dep::O{}, 1) + legacy::m(); }\n";
+    let post = "#include \"dep/d.h\"\nnamespace acme { using dep::operator<<; int m() { return 2; } }\n\
+                int u() { return acme::operator<<(dep::O{}, 1) + acme::m(); }\n";
+    wrong("pb-ud-op", pre, post, &["legacy::operator<<"], "acme::operator<<", 1);
+    // A label target naming the using-declaration: still bound (labels are unchanged),
+    // one of the units `legacy::g` binds.
+    let post = "#include \"dep/d.h\"\n\
+                namespace legacy { int g(int) { return 0; } }\n\
+                namespace acme { using dep::g; int m() { return 2; } }\n\
+                int u() { return legacy::g(1) + acme::g(1.5) + acme::m(); }\n";
+    let (o, by_label) = dep_stay_image("pb-ud-label", pre_m1(), post, &["legacy::<using dep::g>"]);
+    let r = rejected(o);
+    assert!(moved(&r, "acme::g"), "{}\n{by_label}", r.text);
+    assert_eq!(stayers(&by_label), 1, "{by_label}");
+    let (_, by_name) = dep_stay_image("pb-ud-label-n", pre_m1(), post, &["legacy::g"]);
+    let line = by_label.lines().find(|l| l.starts_with("stayer @")).unwrap();
+    assert!(by_name.lines().any(|l| l == line), "{by_label}\n{by_name}");
+}
+
+/// Ruling on P-b's stop, R1/R2 item 7: `using enum` introduces no designator, so `stay
+/// legacy::Red`, where `Red` comes into `legacy` only through `using enum dep::E;`, binds
+/// nothing and fails closed (`unbound no_unit`; the fold: `PolicyNamesNothing`). clang 19:
+/// the image that moves the `using enum` breaks a dependency's `legacy::Red` (pre exit 5;
+/// post "no member named 'Red' in namespace 'legacy'").
+#[test]
+fn policy_stay_using_enum_names_nothing() {
+    let pre = "#include \"dep/d.h\"\nnamespace legacy { using enum dep::E; int m() { return 2; } }\n\
+               int u() { return int(legacy::Red) + legacy::m(); }\n";
+    let post = "#include \"dep/d.h\"\nnamespace acme { using enum dep::E; int m() { return 2; } }\n\
+                int u() { return int(acme::Red) + acme::m(); }\n";
+    let (o, declared) = dep_stay_image("pb-using-enum", pre, post, &["legacy::Red"]);
+    let r = rejected(o);
+    assert!(r.lines.contains(&"unbound no_unit legacy::Red".to_owned()), "{}\n{declared}", r.text);
+    assert_eq!(stayers(&declared), 0, "{declared}");
 }
 
 /// Re-check d Q1 o3 through the policy path: `stay legacy::C::g`, a static member; the
@@ -886,12 +1053,15 @@ fn harness_binds_by_name_then_whole_label() {
 /// template (and its implicit specialisation, a derived unit neither lists), an inline
 /// namespace's member, a block-scope
 /// `extern`, a hidden friend, an unnamed class named by a typedef, and TU-local units in
-/// two files (a `static` variable, a function of an unnamed namespace). The post-image
+/// two files (a `static` variable, a function of an unnamed namespace), a
+/// using-declaration (ruling on P-b's stop: `using_decl`). The post-image
 /// given to `slip units` has none of them: a `--name` that read it would list nothing.
 #[test]
 fn units_name_lists_what_the_fold_binds() {
-    let h = "namespace legacy {\n\
+    let h = "namespace dep2 { inline int ud(double) { return 1; } }\n\
+             namespace legacy {\n\
              int f(int);\n\
+             using dep2::ud;\n\
              template <class T> int f(T *) { return 1; }\n\
              inline namespace v1 { struct In { int v; }; }\n\
              inline int h() { extern int aa; return aa; }\n\
@@ -904,7 +1074,7 @@ fn units_name_lists_what_the_fold_binds() {
              static int counter = 3; namespace { int loc() { return 4; } } }\n\
              int ua() { int i = 0; legacy::TD t{5}; legacy::In n{6};\n\
              return legacy::f(1) + legacy::f(&i) + legacy::h() + hf(legacy::S{}) + t.x + n.v\n\
-             + legacy::m() + legacy::counter + legacy::loc(); }\n";
+             + legacy::m() + legacy::counter + legacy::loc() + legacy::ud(1.5); }\n";
     let b = "#include \"h.h\"\n\
              namespace legacy { static int counter = 7; namespace { int loc() { return 8; } } }\n\
              int ub() { return legacy::f(2) + legacy::counter + legacy::loc(); }\n";
@@ -918,6 +1088,7 @@ fn units_name_lists_what_the_fold_binds() {
         "legacy::TD",
         "legacy::counter",
         "legacy::(anonymous namespace)::loc",
+        "legacy::ud",
     ];
     let policy: String = targets.iter().flat_map(|t| ["stay ", *t, "\n"]).collect();
     cases::with_planner_bindings("pb_units_name_fold", &files, &obs, &policy, |root, fold| {
@@ -962,6 +1133,7 @@ fn units_name_lists_what_the_fold_binds() {
         assert_eq!(count("legacy::f"), 2, "f(int) and the template: {fold:?}");
         assert_eq!(count("legacy::counter"), 2, "{fold:?}");
         assert_eq!(count("legacy::(anonymous namespace)::loc"), 2, "{fold:?}");
+        assert_eq!(count("legacy::ud"), 1, "the using-declaration: {fold:?}");
         let _ = std::fs::remove_dir_all(&base);
     });
 }
