@@ -1660,6 +1660,7 @@ fn wp206_sfe_verify_results_match_expected_all_four_cases() {
         longest: None,
         results,
         failures: Vec::new(),
+        skips: Vec::new(),
     };
 
     let k_a = key("alpha");

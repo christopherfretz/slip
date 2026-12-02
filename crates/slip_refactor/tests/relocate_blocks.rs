@@ -938,7 +938,7 @@ fn driver_runs_assigned_cases() {
 // WP-193 FR1: W1–W4, SF2 (M12), and adversarial variant probes (non-zz)
 
 /// Verifies that every `.cpp` TU in `post_files` compiles cleanly under
-/// `clang++-19 -std=c++20 -fsyntax-only` (when `clang++-19` is available).
+/// `clang++-19 -std=c++20 -fsyntax-only` (gate prerequisite, WP-240).
 fn assert_post_compiles_cxx20(tag: &str, post_files: &BTreeMap<String, Vec<u8>>) {
     let pairs: Vec<(&str, &[u8])> =
         post_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
@@ -951,13 +951,13 @@ fn assert_post_compiles_cxx20(tag: &str, post_files: &BTreeMap<String, Vec<u8>>)
         {
             continue;
         }
-        let status = std::process::Command::new("clang++-19")
+        let out = std::process::Command::new("clang++-19")
             .args(["-std=c++20", "-fsyntax-only", &inc])
             .arg(root.join(rel))
-            .output();
-        let Ok(out) = status else {
-            continue;
-        };
+            .output()
+            .unwrap_or_else(|e| {
+                panic!("{tag}: clang++-19 is required (checked by `cargo xtask ci` preflight): {e}")
+            });
         assert!(
             out.status.success(),
             "{tag}: clang++-19 rejected post-image {rel}:\n{}",

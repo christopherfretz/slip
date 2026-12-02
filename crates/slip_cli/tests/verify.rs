@@ -3201,8 +3201,8 @@ fn wp220_v_declared_lines_are_observed() {
 /// template parameter, which Kiln types with an undeduced placeholder in
 /// the pattern; before the round every unit of such a translation unit was
 /// refused (review b: 22779 of 22779). The guard now reads name
-/// expressions only. Every finding is listed (`--findings`). The `<ranges>`
-/// half is skipped when the host has no libc++ 19 headers.
+/// expressions only. Every finding is listed (`--findings`). Requires
+/// libc++ 19 headers (checked by `cargo xtask ci` preflight); panics if absent.
 ///
 /// Control (runs on every host; it needs no libc++): the row-80 shape (a
 /// reference to a variable template specialization declared with a CTAD
@@ -3247,10 +3247,10 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
     );
     assert!(!refused, "the row-80 shape is refused at Kiln WP-3912: {}", out.stdout);
     assert_verdict(&out, &report, "verified");
-    if !Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists() {
-        eprintln!("skipped: no libc++ 19 headers");
-        return;
-    }
+    assert!(
+        Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists(),
+        "libc++ 19 headers missing (/usr/lib/llvm-19/include/c++/v1/ranges); install libc++-19-dev libc++abi-19-dev"
+    );
     let (out, _, refused) = run(
         "wp218-ranges",
         "#include <ranges>\nint main() { return 0; }\n",

@@ -2668,16 +2668,17 @@ fn kiln_sides(dir: &std::path::Path, std: &str) -> Vec<(String, Vec<Side>)> {
 /// spelled), and the reverse direction finds every call clang has with
 /// its `)` written, also through a macro (finding 2) and in a template
 /// head, an `alignas` and an alias (finding 4, the forms clang's dump
-/// holds). Skipped visibly without clang.
+/// holds). Requires `clang++-19` on `PATH` (checked by `cargo xtask ci`
+/// preflight); panics if absent.
 #[test]
 fn review086_differential_on_the_review_programs() {
-    if std::process::Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
-        eprintln!(
-            "SKIP subject_calls.rs review086_differential_on_the_review_programs: no {CLANG}"
-        );
-        return;
-    }
+    assert!(
+        std::process::Command::new(CLANG)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     let src = "\
 struct O { bool a = false; long b = 0; };
 int f(const O&);
@@ -2735,7 +2736,8 @@ fn typedef_chain(n: usize) -> String {
 /// chain of 4,200 took the host's memory before the bound): the
 /// differential refuses it at [`DUMP_LIMIT`] and counts it, without
 /// reading it whole. The subject's own walk of the digest's chain stays
-/// small. Skipped visibly without clang.
+/// small. Requires `clang++-19` on `PATH` (checked by `cargo xtask ci`
+/// preflight); panics if absent.
 #[test]
 fn review086_differential_refuses_an_oversized_dump() {
     let src = typedef_chain(4200);
@@ -2749,13 +2751,13 @@ fn review086_differential_refuses_an_oversized_dump() {
         s.call_sites().len()
     });
     assert_eq!(calls, Ok(0));
-    if std::process::Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
-        eprintln!(
-            "SKIP subject_calls.rs review086_differential_refuses_an_oversized_dump: no {CLANG}"
-        );
-        return;
-    }
+    assert!(
+        std::process::Command::new(CLANG)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     let side = Side {
         files: vec![("main.cpp".to_owned(), typedef_chain(200))],
         std: "c++20".to_owned(),
@@ -2773,21 +2775,15 @@ fn review086_differential_refuses_an_oversized_dump() {
 /// Item 7: the extents of calls and arguments against clang 19, over
 /// every pair-test snippet of the digest (both sides) and every test of
 /// Kiln's `tests/codegen` (C++26); with `SLIP_WP086_CONFORMANCE=1`, also
-/// every test of Kiln's `tests/conformance`. A missing clang is a
-/// visible skip, and an error under `SLIP_REQUIRE_ALL=1`.
+/// every test of Kiln's `tests/conformance`. Requires `clang++-19` on `PATH`
+/// (checked by `cargo xtask ci` preflight); panics if absent.
 #[test]
 #[allow(clippy::too_many_lines, reason = "the run, then the report of both directions")]
 fn item7_differential_against_clang() {
-    let version = std::process::Command::new(CLANG).arg("--version").output();
-    let Ok(version) = version.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()) else {
-        let reason = format!("no {CLANG} on PATH");
-        assert!(
-            std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-            "SLIP_REQUIRE_ALL=1 and {reason}"
-        );
-        eprintln!("SKIP subject_calls.rs item7_differential_against_clang: {reason}");
-        return;
-    };
+    let version = std::process::Command::new(CLANG).arg("--version").output().map_or_else(
+        |e| panic!("`{CLANG}` is required (checked by `cargo xtask ci` preflight): {e}"),
+        |o| String::from_utf8_lossy(&o.stdout).into_owned(),
+    );
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tests = root.join("../slip_digest/tests");
     let mut support: Vec<(String, String)> = Vec::new();
@@ -3022,11 +3018,13 @@ fn run_isolated_child_test(child_name: &str, scratch_tag: &str) -> Vec<std::ffi:
 /// files in the inherited `TMPDIR`.
 #[test]
 fn wp167_clang_dump_crash_leaves_no_tmp_files() {
-    if std::process::Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
-        eprintln!("SKIP subject_calls.rs wp167_clang_dump_crash_leaves_no_tmp_files: no {CLANG}");
-        return;
-    }
+    assert!(
+        std::process::Command::new(CLANG)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     let leaked = run_isolated_child_test("wp167_clang_dump_crash_child", "wp167-isolated-tmp");
     assert!(leaked.is_empty(), "clang_dump leaked files into inherited TMPDIR: {leaked:?}");
 }
@@ -3097,13 +3095,13 @@ fn wp171_clang_crash_classification_and_allowlist() {
 /// `d.crashed`, not `d.clang_errors`.
 #[test]
 fn wp171_differential_records_clang_crash_separately_from_errors() {
-    if std::process::Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
-        eprintln!(
-            "SKIP subject_calls.rs wp171_differential_records_clang_crash_separately_from_errors: no {CLANG}"
-        );
-        return;
-    }
+    assert!(
+        std::process::Command::new(CLANG)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = root.join("../slip_digest/tests/differ/_/spelling-prefix-pack-indexing");
     let sides = pair_sides(&dir, &[]);

@@ -12,7 +12,8 @@ usage: cargo xtask <command>
 commands:
   lint                                         the lints of spec/harness.md §3
   wp [--ready]                                 the work packages (§4)
-  ci [--quick] [--step <name>]… [--keep-going] the gate (§2)
+  ci [--quick] [--step <name>]… [--keep-going] [--require-no-skips <reason>]…
+                                               the gate (§2)
   corpus list|fetch|configure|status|path      the corpora (§8)
   corpus rename <corpus> --from <name> --to <identifier> [--kind <k>] [--owned <path>]…
          [--expect <state>] [--accept] [--build] [--skip-census] [-j <n>] [--slip <path>]
