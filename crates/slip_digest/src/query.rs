@@ -110,8 +110,12 @@ pub struct Keys<'a> {
     written: Option<HashMap<DeclId, Vec<WalkUnit>>>,
     /// Memoised [`ScopeSeg`] per canonical namespace entity `DeclId` for
     /// [`Keys::designator`] (avoids O(openings^2) redecl walks).
-    ns_seg: HashMap<DeclId, Option<ScopeSeg>>,
+    ns_seg: NsSegs,
 }
+
+/// The memo of [`Keys::designator`]: the [`ScopeSeg`] of each canonical
+/// namespace entity (`None`: a namespace with no designator segment).
+pub(crate) type NsSegs = HashMap<DeclId, Option<ScopeSeg>>;
 
 impl std::fmt::Debug for Keys<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -230,6 +234,23 @@ impl<'a> Keys<'a> {
         crate::units::holding_unit(&mut self.w, d)
     }
 
+    /// The unit id of `e`'s unit (`spec/model.md` §3.1, [`unit_id_of`]): its
+    /// [`Keys::key_id`], made `local_unit_key(KeyId, file)` for a TU-local
+    /// unit by the file of its first declaration in this translation unit.
+    pub fn unit_id(&mut self, e: DeclId) -> Result<Digest, NoUnitId> {
+        self.unit_id_and_file(e).map(|(id, _)| id)
+    }
+
+    /// [`Keys::unit_id`] with the file [`unit_id_of`] scoped it by: `Some` exactly
+    /// for a TU-local unit (the file of its first declaration in this translation
+    /// unit), `None` for a program-wide one. The ownership extract files a TU-local
+    /// entity under this file, so the fold's `local_unit_key(KeyId, file)` is this
+    /// id (`spec/model.md` §3.1, one function).
+    pub fn unit_id_and_file(&mut self, e: DeclId) -> Result<(Digest, Option<Vec<u8>>), NoUnitId> {
+        let raw = self.key_id(e).map_err(NoUnitId::Key)?;
+        unit_id_of(&self.w, e, raw).ok_or(NoUnitId::NoFile)
+    }
+
     /// The key id of the unit `e` (of `e`'s entity), mapped under this
     /// `Keys`' rules: in the pre-image's key space. Also given for an
     /// entity that has a key and is no unit (a local type, a member of a
@@ -265,6 +286,18 @@ impl<'a> Keys<'a> {
             return Err(NoKey::NotAUnit);
         }
         self.key_id_raw(e)
+    }
+
+    /// [`Keys::unit_id_and_file`] for a content-keyed unit ([`Keys::content_key_id`]),
+    /// scoped by the same one function ([`unit_id_of`]: [`is_tu_local`] and the file of
+    /// its first declaration in this translation unit) and nothing else (design 232r
+    /// §3.1): a content unit in an unnamed namespace is `local_unit_key(KeyId, file)`.
+    pub fn content_unit_id_and_file(
+        &mut self,
+        e: DeclId,
+    ) -> Result<(Digest, Option<Vec<u8>>), NoUnitId> {
+        let raw = self.content_key_id(e).map_err(NoUnitId::Key)?;
+        unit_id_of(&self.w, e, raw).ok_or(NoUnitId::NoFile)
     }
 
     fn key_id_raw(&mut self, e: DeclId) -> Result<Digest, NoKey> {
@@ -431,13 +464,13 @@ impl<'a> Keys<'a> {
 
     /// Follows explicit/partial specialisations and deduction guides to their
     /// primary template entity for [`Keys::designator`].
-    fn designator_target(&self, e: DeclId) -> DeclId {
-        let ast = self.w.ast;
-        let mut cur = self.w.entity(e);
+    fn designator_target(w: &Walk<'_>, e: DeclId) -> DeclId {
+        let ast = w.ast;
+        let mut cur = w.entity(e);
         for _ in 0..64 {
-            let r = self.w.representative(cur);
+            let r = w.representative(cur);
             if let Some((_, pi)) = ast.partial_spec_info(r) {
-                let next = self.w.entity(pi.template);
+                let next = w.entity(pi.template);
                 if next == cur {
                     break;
                 }
@@ -445,7 +478,7 @@ impl<'a> Keys<'a> {
                 continue;
             }
             if let Some((_, si)) = ast.spec_info(r) {
-                let next = self.w.entity(si.template);
+                let next = w.entity(si.template);
                 if next == cur {
                     break;
                 }
@@ -463,7 +496,7 @@ impl<'a> Keys<'a> {
             if let Some(g) = guide
                 && let DeclNameView::DeductionGuide(t) = ast.names.view(ast.decls.get(g).name())
             {
-                let next = self.w.entity(t);
+                let next = w.entity(t);
                 if next == cur {
                     break;
                 }
@@ -477,8 +510,12 @@ impl<'a> Keys<'a> {
 
     /// Builds the semantic enclosing namespace chain (outermost first) for
     /// [`Keys::designator`], memoising each canonical namespace's [`ScopeSeg`].
-    fn designator_scope_chain(&mut self, innermost_ns: Option<DeclId>) -> Option<Vec<ScopeSeg>> {
-        let ast = self.w.ast;
+    fn designator_scope_chain(
+        w: &mut Walk<'_>,
+        ns_seg: &mut NsSegs,
+        innermost_ns: Option<DeclId>,
+    ) -> Option<Vec<ScopeSeg>> {
+        let ast = w.ast;
         let mut scope: Vec<ScopeSeg> = Vec::new();
         let mut ns_cur = innermost_ns;
         for _ in 0..4096 {
@@ -488,11 +525,10 @@ impl<'a> Keys<'a> {
                 DeclKind::TranslationUnit => break,
                 DeclKind::Namespace => {
                     let nx = ast.primary_context(x);
-                    let seg = self
-                        .ns_seg
+                    let seg = ns_seg
                         .entry(nx)
                         .or_insert_with(|| {
-                            let ns_redecls = self.w.redecls(nx);
+                            let ns_redecls = w.redecls(nx);
                             // Pending Kiln request: `Ast::is_inline_namespace(entity)` beside
                             // `Ast::is_anonymous_namespace` (not public on `Ast` at pin `fba458ceb`;
                             // only `AstBuilder::is_inline_namespace` is private). Replace this
@@ -537,16 +573,34 @@ impl<'a> Keys<'a> {
     /// The structured [`Designator`] of entity `e` (`224r` §1.2), built purely
     /// from Kiln AST records without inspecting or parsing any printed name.
     ///
+    /// A using-declarator at namespace scope is designated by the namespace that
+    /// holds it and the name it introduces (Kiln's name of the using-declaration,
+    /// `plain_name`), `how = using_decl`: a qualified name of that namespace finds
+    /// what it introduces (ruling on P-b's stop).
+    ///
     /// Returns `None` for entities without a namespace-scope designator (class
     /// members, constructors, destructors, conversion functions, scoped
     /// enumerators, closures, unnamed types with no typedef/declarator,
-    /// content-keyed units, using-declarations, shadows, decompositions,
+    /// content-keyed units (using-directives and `using enum` among them),
+    /// using-declarations at class or block scope, shadows, decompositions,
     /// bindings, and namespaces themselves).
     pub fn designator(&mut self, e: DeclId) -> Option<Designator> {
-        let ast = self.w.ast;
-        let cur = self.designator_target(e);
+        Keys::designator_in(&mut self.w, &mut self.ns_seg, e)
+    }
 
-        let r = self.w.representative(cur);
+    /// [`Keys::designator`] on a walk of the caller's (`224r` §5: the one
+    /// function behind `OwnershipEntry::designator` and
+    /// `slip_digest::records::Record::designator`), with the caller's memo
+    /// of namespace segments.
+    pub(crate) fn designator_in(
+        w: &mut Walk<'_>,
+        ns_seg: &mut NsSegs,
+        e: DeclId,
+    ) -> Option<Designator> {
+        let ast = w.ast;
+        let cur = Keys::designator_target(w, e);
+
+        let r = w.representative(cur);
         let node = ast.decls.get(r);
         let Role::Entity(kind) = info(node.kind()).role else {
             return None;
@@ -565,17 +619,18 @@ impl<'a> Keys<'a> {
                 | KeyKind::AliasTemplate
                 | KeyKind::Concept
                 | KeyKind::NamespaceAlias
+                | KeyKind::UsingDeclaration
         ) {
             return None;
         }
         if ast.decls.record(r).is_some_and(|rec| rec.lambda.is_some())
-            || crate::local::is_local_type(&self.w, cur)
+            || crate::local::is_local_type(w, cur)
         {
             return None;
         }
 
-        let block_first = self.w.is_local_extern(r);
-        let redecls = self.w.redecls(cur);
+        let block_first = w.is_local_extern(r);
+        let redecls = w.redecls(cur);
         let is_undeclared_friend = |x: DeclId| -> bool {
             let f = ast.decls.get(x).misc().friend();
             if f != FriendKind::None {
@@ -586,7 +641,7 @@ impl<'a> Keys<'a> {
                 .is_some_and(|p| ast.decls.get(p).misc().friend() == FriendKind::Undeclared)
         };
         let friend_first = !block_first
-            && (self.w.friend_class(cur).is_some()
+            && (w.friend_class(cur).is_some()
                 || (!redecls.is_empty() && redecls.iter().all(|&x| is_undeclared_friend(x))));
 
         // Semantic enclosing namespace (`None` = global namespace; early `return None`
@@ -596,10 +651,10 @@ impl<'a> Keys<'a> {
             DesignatorNs::In(ns) => Some(ns),
         };
 
-        let scope = self.designator_scope_chain(innermost_ns)?;
+        let scope = Keys::designator_scope_chain(w, ns_seg, innermost_ns)?;
 
         // Name and Kiln's simple-name spelling (no string operations on any printed name).
-        let (name_decl, name) = match self.w.plain_name(r).ok()? {
+        let (name_decl, name) = match w.plain_name(r).ok()? {
             Some((n @ (Name::Identifier(_) | Name::Operator(_) | Name::LiteralOperator(_)), _)) => {
                 (r, n)
             }
@@ -608,8 +663,8 @@ impl<'a> Keys<'a> {
                 if !matches!(kind, KeyKind::Class | KeyKind::Enumeration) {
                     return None;
                 }
-                let by = self.w.unnamed_tag_typedef_or_declarator(cur)?;
-                match self.w.plain_name(by).ok()? {
+                let by = w.unnamed_tag_typedef_or_declarator(cur)?;
+                match w.plain_name(by).ok()? {
                     Some((n @ Name::Identifier(_), _)) => (by, n),
                     _ => return None,
                 }
@@ -621,7 +676,9 @@ impl<'a> Keys<'a> {
         if spelling.is_empty() {
             return None;
         }
-        let how = if block_first {
+        let how = if kind == KeyKind::UsingDeclaration {
+            DesignatorHow::UsingDecl
+        } else if block_first {
             DesignatorHow::BlockFirst
         } else if friend_first {
             DesignatorHow::FriendFirst
@@ -767,6 +824,53 @@ pub struct WalkUnit {
     /// its key (`KeyRes::Key { cause }`), read from the walk's own memo
     /// once it has written every unit.
     pub key_cause: Option<Cause>,
+}
+
+/// Whether `e` is a TU-local unit's entity for its **unit id**
+/// (`spec/model.md` §3.1): internal linkage, or inside an unnamed
+/// namespace (Kiln's `Ast::linkage`, `Ast::in_anonymous_namespace`). A
+/// using-declaration in an unnamed namespace (no linkage of its own) is
+/// TU-local by the second clause. Asked only by [`unit_id_of`], the one
+/// function that gives a unit id.
+#[must_use]
+pub fn is_tu_local(ast: &slip_kiln::kiln::ast::Ast, e: DeclId) -> bool {
+    ast.in_anonymous_namespace(e)
+        || ast.linkage(e) == slip_kiln::kiln::ast::linkage::Linkage::Internal
+}
+
+/// Why a unit has no unit id ([`Keys::unit_id`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoUnitId {
+    /// It has no `KeyId` ([`Keys::key_id`]'s reason).
+    Key(NoKey),
+    /// A TU-local unit whose first declaration is in no file (no subject
+    /// path that is a file path): nothing names it.
+    NoFile,
+}
+
+/// A unit's **unit id** (`spec/model.md` §3.1), the one function that gives
+/// it (review of P-b, finding 1): the fold's unit keys ([`Keys::unit_id`],
+/// `slip_refactor`'s `relocate::unit_key_why`) and `slip declare` / `slip
+/// units` (`records::Record::unit_id`) both take it from here. `raw` is the
+/// `KeyId` of `e`'s entity. A unit that is not TU-local ([`is_tu_local`]) is
+/// its `KeyId`; a TU-local one is `local_unit_key(KeyId, file)`, `file` the
+/// subject path of the expansion file of its **first declaration in this
+/// translation unit** (Kiln's declaration order: the entity,
+/// `Walk::entity`). So a header-declared `static` defined in two `.cpp`
+/// files is one unit id, the header's: its declaration text is shared. The
+/// pair is the id and, for a TU-local unit, that file; `None` for a TU-local
+/// unit declared in no file.
+pub(crate) fn unit_id_of(
+    w: &Walk<'_>,
+    e: DeclId,
+    raw: Digest,
+) -> Option<(Digest, Option<Vec<u8>>)> {
+    let e = w.entity(e);
+    if !is_tu_local(w.ast, e) {
+        return Some((raw, None));
+    }
+    let file = w.decl_file(e).filter(|p| slip_model::transform::is_file_path(p))?;
+    Some((slip_model::migrate::local_unit_key(&raw, &file), Some(file)))
 }
 
 /// Every unit of the walk of `input` under `rules` but the order unit,

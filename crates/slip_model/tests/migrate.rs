@@ -1852,6 +1852,20 @@ fn ownership_entry_designator_wire_round_trip_and_guards() {
     assert_eq!(idx.lookup(b"legacy::operator<<"), &[d(1)]);
     assert_eq!(idx.lookup(b"legacy::operator<"), &[]);
     assert_eq!(idx.lookup(b"legacy::operator<<<"), &[]);
+
+    // Ruling on P-b's stop: `using_decl` (3) round-trips; 4 is unlisted.
+    let d_using = Designator {
+        scope: vec![ScopeSeg::named(b"legacy".to_vec(), false)],
+        name: Name::Identifier(b"g".to_vec()),
+        spelling: b"g".to_vec(),
+        how: DesignatorHow::UsingDecl,
+    };
+    let mut enc = Encoder::new();
+    d_using.encode(&mut enc);
+    let mut dec = slip_model::wire::Decoder::new(enc.as_bytes());
+    assert_eq!(Designator::decode(&mut dec).unwrap(), d_using);
+    assert_eq!(DesignatorHow::from_code(3), Some(DesignatorHow::UsingDecl));
+    assert_eq!(DesignatorHow::from_code(4), None);
 }
 
 #[test]

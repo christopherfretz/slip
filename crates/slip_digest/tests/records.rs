@@ -136,6 +136,18 @@ fn check(recs: &[Record], out: &Output) -> Result<(), String> {
         if !unit {
             return Err(format!("no unit of {} in class {:?} with flag {flag}", r.name, r.class));
         }
+        // A part unit (`resolved`, `default_argument`, `operands`) is a derived unit
+        // whatever its owner is (`spec/digest.md` §2.2), with no designator and its key
+        // for unit id (review of P-b, F3: so `slip units --name` lists none, as the
+        // fold binds none).
+        if matches!(r.kind, KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Operands)
+            && (r.class != GroupClass::Derived
+                || r.designator.is_some()
+                || r.tu_local
+                || r.unit_id != Some(r.id))
+        {
+            return Err(format!("the part unit {} is not derived, or named: {r:?}", r.name));
+        }
     }
     Ok(())
 }
@@ -314,6 +326,125 @@ fn wp144_record_local_and_files() {
     let macro_fn = named(&recs, "acme::macro_fn()");
     assert!(macro_fn.local, "{macro_fn:?}");
     assert_eq!(macro_fn.files, vec![b"main.cpp".to_vec()]);
+}
+
+// Review of P-b, finding 1 (bug class: a target bound by something other than the one
+// structured unit-id source): `Record::unit_id` is `query::unit_id_of`'s, the function
+// `Keys::unit_id` (the fold's unit keys) calls; for a TU-local unit it hashes the file of
+// its first declaration in the TU (Kiln's order), whatever other files redeclare it:
+// - `sf` declared in the header and defined here: the header's;
+// - `sp` declared here before the header redeclares it: this file's;
+// - `using dep2::ud;` in an unnamed namespace (no linkage of its own): TU-local, so not
+//   its `KeyId` (mutant X3, linkage only, makes it its `KeyId`);
+// - `mk`, written by a macro defined in the header: the file of the expansion;
+// - a program-wide unit: its `KeyId`; a part unit (`dfl`'s default argument): its key's.
+// Every record's id equals `Keys::unit_id` of its entity.
+#[test]
+fn unit_id_one_function() {
+    let files = [
+        (
+            "main.cpp",
+            "namespace legacy { static int sp(); }\n\
+             #include \"h.h\"\n\
+             namespace legacy {\n\
+               static int sf() { return 3; }\n\
+               static int sp() { return 5; }\n\
+               MK(mk)\n\
+               int dfl(int v) { return v; }\n\
+             }\n\
+             int u() { return legacy::sf() + legacy::sp() + legacy::ud(1.5) + legacy::mk() + legacy::dfl()\n\
+               + legacy::tdf(1) + legacy::op(1); }\n",
+        ),
+        (
+            "h.h",
+            "#define MK(n) static int n() { return 1; }\n\
+             namespace dep2 { inline int ud(double) { return 1; } }\n\
+             namespace legacy {\n\
+               static int sf();\n\
+               static int sp();\n\
+               namespace { using dep2::ud; }\n\
+               int dfl(int = 1);\n\
+               template <class T> int tdf(T, int d = sizeof(T)) { return d; }\n\
+               inline int m() { return 2; }\n\
+               inline int op(decltype(m()) x) { return x; }\n\
+             }\n",
+        ),
+    ];
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &files,
+        main: "main.cpp",
+        include: &[""],
+        std: "c++20",
+    };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
+    let ((recs, ids), errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+        // Subject paths that are file paths (absolute, canonical), as a run's are.
+        let paths: Vec<Vec<u8>> = p
+            .sm
+            .file_ids()
+            .map(|f| match p.path(f) {
+                Some(s) if !s.is_empty() && !s.starts_with('<') => format!("/s/{s}").into_bytes(),
+                Some(s) => s.as_bytes().to_vec(),
+                None => Vec::new(),
+            })
+            .collect();
+        let (ast, sm) = (p.ast, p.sm);
+        let r = common::on_walk_stack(|| {
+            let path = |f: slip_kiln::kiln::source::FileId| {
+                paths.get(f.index()).cloned().unwrap_or_default()
+            };
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
+            let recs =
+                records(&input, &RuleTable::empty(), slip_digest::ReadOnly::NO_FILE, &[], &[], &[]);
+            // `Keys::unit_id` of every declaration that has a key, by its `KeyId`.
+            let mut keys = slip_digest::query::Keys::new(&input);
+            let mut ids = std::collections::BTreeMap::new();
+            for d in ast.decls.ids() {
+                if let (Ok(k), Ok(u)) = (keys.key_id(d), keys.unit_id(d)) {
+                    ids.insert(k, u);
+                }
+            }
+            (recs, ids)
+        });
+        (r, p.errors)
+    })
+    .expect("parses");
+    assert_eq!(errors, 0);
+    let recs = recs.expect("records");
+    let local = |k: &Digest, f: &str| slip_model::migrate::local_unit_key(k, f.as_bytes());
+    let sf = named(&recs, "legacy::sf()");
+    assert_eq!((sf.tu_local, sf.unit_id), (true, Some(local(&sf.id, "/s/h.h"))), "{sf:?}");
+    assert_eq!(sf.unit_file.as_deref(), Some(&b"/s/h.h"[..]));
+    let sp = named(&recs, "legacy::sp()");
+    assert_eq!(sp.unit_id, Some(local(&sp.id, "/s/main.cpp")), "{sp:?}");
+    let ud = recs.iter().find(|r| r.kind == KeyKind::UsingDeclaration).expect("ud");
+    assert!(ud.tu_local, "{ud:?}");
+    assert_eq!(ud.unit_id, Some(local(&ud.id, "/s/h.h")), "{ud:?}");
+    let mk = named(&recs, "legacy::mk()");
+    assert_eq!(mk.unit_id, Some(local(&mk.id, "/s/main.cpp")), "{mk:?}");
+    let dfl = named(&recs, "legacy::dfl(int)");
+    assert_eq!((dfl.tu_local, dfl.unit_id), (false, Some(dfl.id)), "{dfl:?}");
+    // Part units (`tdf<int>`'s instantiated default argument, `op`'s operand unit): derived,
+    // no designator, their key for unit id (`check`).
+    for kind in [KeyKind::DefaultArgument, KeyKind::Operands] {
+        assert!(recs.iter().any(|r| r.kind == kind), "no {kind:?} part: {recs:#?}");
+    }
+    let part = |r: &Record| {
+        matches!(r.kind, KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Operands)
+    };
+    for r in recs.iter().filter(|r| part(r)) {
+        assert_eq!(
+            (r.class, r.tu_local, r.unit_id, r.designator.as_ref()),
+            (GroupClass::Derived, false, Some(r.id), None),
+            "{r:?}"
+        );
+    }
+    // The fold's function, for every record whose `KeyId` an entity has.
+    for r in recs.iter().filter(|r| !part(r)) {
+        if let Some(u) = ids.get(&r.id) {
+            assert_eq!(r.unit_id, Some(*u), "{r:?}");
+        }
+    }
 }
 
 // WP-144 (PR 2c, D13): a local entity whose chain has both a real-file

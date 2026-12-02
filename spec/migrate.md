@@ -132,7 +132,7 @@ OwnershipEntry := key:            digest           pre-image KeyId under `from`
 Designator     := scope:    list<ScopeSeg>         enclosing semantic namespaces, outermost first; empty = global
                   name:     keys::Name             forms `Identifier` (1), `Operator` (2), `LiteralOperator` (6) only
                   spelling: bytes                  Kiln's `AstNames::write_name` of the simple name (`f`, `operator<<`, `operator""_x`)
-                  how:      u8                     0 = `declared`, 1 = `block_first`, 2 = `friend_first`
+                  how:      u8                     0 = `declared`, 1 = `block_first`, 2 = `friend_first`, 3 = `using_decl`
 ScopeSeg       := flags:    u8                     bit 0 `inline`, bit 1 `unnamed`; bits 2..7 zero
                   name:     bytes                  empty iff `unnamed`, non-empty without NUL otherwise
 ```
@@ -145,6 +145,11 @@ A current extractor sets exactly one of bit 3 (`has_designator`) or bit 4
 from an older blob: if the policy contains any non-`@`, non-wildcard `stay` or
 `moves` entry and the fold encounters such an entry, the fold fails closed with
 `FoldError::BlobWithoutDesignators` naming the file (no silent under-binding).
+A blob written before namespace-scope using-declarators were designated (P-a,
+before the ruling on P-b's stop) sets `no_designator` on them: a name target
+under-binds such a using-declaration with no error, and verify still rejects an
+image that moves it, since its binding is the pre-image's `slip units --name`
+(`spec/verify.md` §2.3).
 `Keys::designator` builds `Designator` strictly from Kiln's AST/key/declaration
 records (never by parsing or splitting printed names):
 
@@ -160,6 +165,13 @@ records (never by parsing or splitting printed names):
   enclosing namespace's `scope`, their name/spelling, `how = block_first`.
 - Friends with no namespace-scope declaration (hidden friends, pattern friends):
   the semantic namespace they belong to, their name/spelling, `how = friend_first`.
+- Using-declarators at namespace scope (each declarator of `using a::f, a::g;`
+  is its own using-declaration in Kiln, and its own unit): the namespace that
+  holds the using-declaration (`scope`), the name it introduces (Kiln's name of
+  the using-declaration, `plain_name`, never its label) and its spelling, `how
+  = using_decl`. Qualified lookup of `scope::name` finds what the
+  using-declaration introduces ([namespace.udecl], [namespace.qual]), so a name
+  target binds it with every other unit of that name (ruling on P-b's stop).
 - Unnamed classes or enums named by a typedef or declarator (`Name::UnnamedBy`):
   semantic `scope`, the naming identifier, `how = declared`.
 - TU-local entities (`static`, in unnamed namespaces): as their form above, with
@@ -167,8 +179,11 @@ records (never by parsing or splitting printed names):
 - Class members (constructors, destructors, conversion functions, member
   specialisations, anonymous-union members), scoped enumerators, closure types,
   other unnamed classes/enums (`UnnamedOrdinal`, `Local`), content-keyed units
-  (`static_assert`, using-directives, `asm`), using-declarations, shadows,
-  decompositions, and structured bindings: **no designator** (`no_designator`).
+  (`static_assert`, using-directives, `using enum`, `asm`), using-declarations
+  at class or block scope, shadows, decompositions, and structured bindings:
+  **no designator** (`no_designator`). An enumerator that a namespace has only
+  through `using enum` is designated by nothing there: `stay ns::Red` fails
+  closed (`PolicyNamesNothing`).
 
 `is_unit` (bit 1 clear) holds iff the entity is its own namespace-scope unit
 (`09` §2): `false` for a class member the digest lists, such as a member
@@ -1688,8 +1703,9 @@ using-shadows are not kept either, since the fold's pin for a shadow,
 `stay legacy::<enumerator>`, binds no entity today (review 220e N1;
 `stay_set_holds_a_kept_using_enum_and_its_shadows`, ignored until the
 binder takes it). A writer of a
-declared file writes one `stayer @<key>` line per key of the
-two lists, verbatim, and decides nothing about a key (`spec/verify.md` §2.3,
+declared file writes one `stayer @<id>` line per unit id of the
+two lists (`spec/model.md` §3.1: a `kept` key as it is, a `local_kept`
+entry's `local_unit_key(key, file)`), verbatim, and decides nothing about a key (`spec/verify.md` §2.3,
 "`stayer`, and what covers a stayer"; `docs/design/09-namespace-migration.md`
 §12.1).
 

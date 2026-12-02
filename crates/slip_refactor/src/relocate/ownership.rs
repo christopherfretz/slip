@@ -94,7 +94,7 @@ pub(super) fn collect(
     //   guides (S1), internal-linkage namespace-scope entities (W3 & MF-B), and owned
     //   plain units (SF-D1) to merge after `made`/`fixed`.
     let mut in_owned_opening: HashSet<DeclId> = HashSet::new();
-    let mut extra_candidates: Vec<(DeclId, DeclId, bool, bool, Option<DeclId>)> = Vec::new();
+    let mut extra_candidates: Vec<(DeclId, DeclId, bool, Option<DeclId>)> = Vec::new();
     let mut seen_extra: HashSet<DeclId> = HashSet::new();
 
     for d in ast.decls.ids() {
@@ -164,7 +164,7 @@ pub(super) fn collect(
         if !seen_extra.insert(e) {
             continue;
         }
-        extra_candidates.push((d, e, is_spec, is_internal_unit, guide_template));
+        extra_candidates.push((d, e, is_spec, guide_template));
     }
 
     let fallback_file = unit.main_file().and_then(|f| file_cache.path(f).map(<[u8]>::to_vec));
@@ -287,15 +287,24 @@ pub(super) fn collect(
     let mut extra_public: Vec<(Vec<u8>, OwnershipEntry)> = Vec::new();
     let mut extra_local: Vec<(Vec<u8>, OwnershipEntry)> = Vec::new();
 
-    for (d, e, is_spec, is_internal_unit, guide_template) in extra_candidates {
+    for (d, e, is_spec, guide_template) in extra_candidates {
         let is_guide = guide_template.is_some();
         let Ok(key) = keys.key(e) else { continue };
         let (id, key_kind) = (key.id(), key.kind);
         if !is_spec && !is_guide && program_wide_keys.contains(&id) {
             continue;
         }
-        let loc = if is_internal_unit { ast.decls.get(e).loc() } else { ast.decls.get(d).loc() };
-        if let Some((file, _)) = file_cache.loc_file(sm, loc) {
+        // P-b SF-1 (`spec/model.md` §3.1, one function): a TU-local entity's file is the
+        // one `unit_id_of` scopes its unit id by (the file of its first declaration in
+        // this TU), so the fold's `local_unit_key(KeyId, file)` over this blob's file is
+        // that unit id; no file of its own is worked out here. A program-wide one is filed
+        // where `d` is written.
+        let Ok((_, local_file)) = keys.unit_id_and_file(e) else { continue };
+        let file = match &local_file {
+            Some(f) => Some(f.clone()),
+            None => file_cache.loc_file(sm, ast.decls.get(d).loc()).map(|(f, _)| f),
+        };
+        if let Some(file) = file {
             let dependency = !keys.owned(e) || guide_template.is_some_and(|t| !keys.owned(t));
             let ns =
                 ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
@@ -317,7 +326,7 @@ pub(super) fn collect(
                 name,
                 namespace_path: ns,
             };
-            if is_internal_linkage(ast, e) {
+            if local_file.is_some() {
                 extra_local.push((file, entry));
             } else {
                 extra_public.push((file, entry));
