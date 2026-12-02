@@ -28,7 +28,11 @@
 //! the repository root, without `SLIP_DIGEST_ONLY`, `SLIP_TEST_THREADS`,
 //! `SLIP_DIGEST_DERIVED` or `SLIP_DIGEST_TIMES` in its environment; the
 //! `transform` and `clang-lint` steps also without `SLIP_REQUIRE_ALL`, and
-//! test binaries and doc tests with `SLIP_REQUIRE_ALL=1`. With
+//! test binaries and doc tests with `SLIP_REQUIRE_ALL=1`. Every cargo
+//! command and test binary runs without the tool overrides `SLIP_CLANG`,
+//! `SLIP_CLANGXX` and `SLIP_BIN` ([`TOOL_OVERRIDE_VARS`], WP-246), so the
+//! gate's clang is the `clang++-19` that `preflight` checked and the
+//! `host:` line names, and its `slip` is the one it built. With
 //! `SLIP_BLESS` set (the script tests would write their `expect.txt`) no
 //! step runs and the gate fails.
 
@@ -916,6 +920,7 @@ fn run_test_step(
     for spec in &mut specs {
         spec.args.push(OsString::from("--show-output"));
         spec.env.push((OsString::from(REQUIRE_ALL), OsString::from("1")));
+        spec.env_remove.extend(TOOL_OVERRIDE_VARS.map(OsString::from));
     }
     let prev_times = test_runner::load_times(&times_path);
     test_runner::order_longest_first(&mut specs, &prev_times);
@@ -1095,6 +1100,15 @@ pub fn bless_refusal(value: Option<&OsStr>) -> Option<String> {
 const PAIR_TEST_VARS: [&str; 4] =
     ["SLIP_DIGEST_ONLY", "SLIP_TEST_THREADS", "SLIP_DIGEST_DERIVED", "SLIP_DIGEST_TIMES"];
 
+/// The tool overrides the gate removes from the environment of every cargo
+/// command and every test binary (spec/harness.md §2, WP-246), so the tools
+/// a green gate used are the ones `preflight` checked and the `host:` line
+/// names: `SLIP_CLANG` (the clang oracle's compiler, §6.4: `transform`,
+/// `clang-lint` and `xtask`'s tests), `SLIP_CLANGXX` (`slip_refactor`'s
+/// `relocate_survey`) and `SLIP_BIN` (the `slip` that `slip_refactor`'s
+/// verify tests run). Each still works when a step or test is run directly.
+pub const TOOL_OVERRIDE_VARS: [&str; 3] = ["SLIP_CLANG", "SLIP_CLANGXX", "SLIP_BIN"];
+
 fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str]) -> Command {
     // A setting of the digest's pair tests left in the shell is never the
     // gate's (spec/harness.md §6.1, spec/landed/harness/WP-047.md): a
@@ -1103,6 +1117,11 @@ fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(cargo);
     cmd.args(args).current_dir(root);
     for var in PAIR_TEST_VARS {
+        cmd.env_remove(var);
+    }
+    // Nor is a tool override: the gate's compiler is the one `preflight`
+    // checked, and its `slip` the one it built (WP-246).
+    for var in TOOL_OVERRIDE_VARS {
         cmd.env_remove(var);
     }
     cmd

@@ -134,7 +134,12 @@ nothing runs.
 Cargo is `$CARGO` if set and non-empty, else `cargo` on `PATH`, run in the
 repository root with the inherited environment and output, less the
 variables the gate removes (`SLIP_REQUIRE_ALL` for `transform` and
-`clang-lint`, below; the pair tests' variables, §6.1). A cargo that
+`clang-lint`, below; the pair tests' variables, §6.1).
+Every cargo command and every test binary also runs without the tool
+overrides `SLIP_CLANG` (§6.4), `SLIP_CLANGXX` and `SLIP_BIN`, whatever the
+caller exports: a green gate's compiler is then the `clang++-19` that
+`preflight` checked and the `host:` line names, and its `slip` the one it
+built (WP-246). They still work on a step or test run directly. A cargo that
 cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
 
@@ -710,7 +715,8 @@ rename is refused `name_taken`), a test turns the oracle off with
 `oracle: no-back <reason>` citing `spec/edits.md` §9.5.
 
 **Clang.** The compiler is `$SLIP_CLANG` if set, else `clang++-19`, else
-`clang++` on `PATH`. If there is none the oracle is skipped, the runner
+`clang++` on `PATH`. `cargo xtask ci` removes `SLIP_CLANG`, so the gate's
+compiler is the `clang++-19` that `preflight` checked (§2, WP-246). If there is none the oracle is skipped, the runner
 counts it (`clang oracle skipped: <n>`), and `cargo xtask ci` fails unless
 it was given `--no-clang`.
 

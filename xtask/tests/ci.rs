@@ -1872,3 +1872,135 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
         assert!(seen.contains(expected_sub), "missing `{expected_sub}` in:\n{seen}");
     }
 }
+
+/// The value a caller exports for each tool override in the WP-246 tests:
+/// a compiler (or `slip`) the gate never checked.
+fn wp246_caller_overrides(cmd: &mut Command) {
+    cmd.env("SLIP_CLANG", "/opt/some-other-clang++")
+        .env("SLIP_CLANGXX", "/opt/some-other-clang++")
+        .env("SLIP_BIN", "/opt/some-other-slip");
+}
+
+/// Shell text logging the tool overrides a command sees.
+const WP246_SEEN: &str =
+    "CLANG=${SLIP_CLANG-unset} CLANGXX=${SLIP_CLANGXX-unset} BIN=${SLIP_BIN-unset}";
+
+/// WP-246 (review 240d N-I, probe `zz_d3_slip_clang_passes_through_unchecked`):
+/// a caller's `SLIP_CLANG` (§6.4: the clang oracle's compiler before
+/// `clang++-19`), `SLIP_CLANGXX` and `SLIP_BIN` never reach `transform` or
+/// `clang-lint`, so their oracle is the `clang++-19` that `preflight` checked
+/// and the `host:` line names. Each variable is also exported alone, and
+/// empty.
+#[test]
+fn wp246_slip_clang_never_reaches_transform_and_clang_lint() {
+    let callers: [&[(&str, &str)]; 5] = [
+        &[("SLIP_CLANG", "/opt/some-other-clang++")],
+        &[("SLIP_CLANGXX", "/opt/some-other-clang++")],
+        &[("SLIP_BIN", "/opt/some-other-slip")],
+        &[("SLIP_CLANG", ""), ("SLIP_CLANGXX", ""), ("SLIP_BIN", "")],
+        &[
+            ("SLIP_CLANG", "/opt/some-other-clang++"),
+            ("SLIP_CLANGXX", "/opt/some-other-clang++"),
+            ("SLIP_BIN", "/opt/some-other-slip"),
+        ],
+    ];
+    for (i, caller) in callers.iter().enumerate() {
+        let env = FakeEnv::new(&format!("wp246-xform-{i}"), &[("alpha", "echo ok")]);
+        let log = env.f.path("xf.log");
+        let cargo = write_script(
+            &env.f,
+            "bin/cargo-xf-tools",
+            &format!("echo \"$* {WP246_SEEN}\" >> '{}'\nexit 0\n", log.display()),
+        );
+        // The `xtask` binary's root is the real repository, whose
+        // `tests/transform/` is not empty, so `transform` calls cargo (N-G).
+        let mut cmd = env.xtask_cmd(&["--step", "transform", "--step", "clang-lint"], "");
+        cmd.env("CARGO", &cargo);
+        for (k, v) in *caller {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{caller:?}: {stdout}");
+        assert!(stdout.starts_with("host: "), "{caller:?}: {stdout}");
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap_or_default(),
+            "xtask transform CLANG=unset CLANGXX=unset BIN=unset\n\
+             xtask transform --clang-lint CLANG=unset CLANGXX=unset BIN=unset\n",
+            "{caller:?}: transform and clang-lint must run without the tool overrides:\n{stdout}"
+        );
+    }
+}
+
+/// WP-246 bug-class audit: no cargo command of any step (`fmt`, `clippy`,
+/// `test --no-run`, `metadata`, `test --doc`, `kiln`'s clippy, `transform`,
+/// `clang-lint`, `release`) and no test binary of `test` or `kiln` sees a
+/// caller's `SLIP_CLANG`, `SLIP_CLANGXX` or `SLIP_BIN` (the test binaries
+/// read them: `xtask`'s transform tests, `slip_refactor`'s `relocate_survey`
+/// and verify tests).
+#[test]
+fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
+    let check_unset = "\
+        for v in SLIP_CLANG SLIP_CLANGXX SLIP_BIN; do\n\
+          eval \"set=\\${$v+x}\"\n\
+          if [ -n \"$set\" ]; then eval \"echo \\\"LEAKED $v=\\${$v}\\\"\" >&2; exit 46; fi\n\
+        done\n";
+    let env = FakeEnv::new("wp246-all", &[("alpha", check_unset)]);
+    let _ = write_script(
+        &env.f,
+        "bins/kiln_check",
+        &format!(": > \"{}/kiln_check\"\n{check_unset}", env.markers.display()),
+    );
+    let seen = env.f.path("seen.log");
+    let cargo = write_script(
+        &env.f,
+        "bin/cargo-tools",
+        &format!(
+            "echo \"$1 $2 {WP246_SEEN}\" >> '{seen}'\n\
+             if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
+             if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
+               case \" $* \" in\n\
+                 *\" -p slip_kiln \"*) cat '{kiln}' ;;\n\
+                 *) cat '{test}' ;;\n\
+               esac\n\
+             fi\n\
+             exit 0\n",
+            seen = seen.display(),
+            meta = env.meta.display(),
+            kiln = env.kiln_json.display(),
+            test = env.test_json.display(),
+        ),
+    );
+    let steps = ["fmt", "clippy", "test", "kiln", "transform", "clang-lint", "release"];
+    let a: Vec<&str> = steps.iter().flat_map(|s| ["--step", s]).collect();
+    let mut cmd = env.xtask_cmd(&a, "");
+    cmd.env("CARGO", &cargo);
+    wp246_caller_overrides(&mut cmd);
+    let out = cmd.output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "a test binary saw a tool override:\n{stdout}");
+    for m in ["alpha", "kiln_check"] {
+        assert!(env.markers.join(m).is_file(), "{m} did not run:\n{stdout}");
+    }
+    let seen = std::fs::read_to_string(&seen).unwrap_or_default();
+    let mut firsts = Vec::new();
+    for line in seen.lines() {
+        assert!(
+            line.ends_with(" CLANG=unset CLANGXX=unset BIN=unset"),
+            "a cargo command saw a tool override: {line}\n{seen}"
+        );
+        firsts.push(line.split(' ').take(2).collect::<Vec<_>>().join(" "));
+    }
+    for want in [
+        "fmt --all",
+        "clippy --all-targets",
+        "test --no-run",
+        "metadata --no-deps",
+        "test --doc",
+        "clippy -p",
+        "xtask transform",
+        "check --workspace",
+    ] {
+        assert!(firsts.iter().any(|f| f.starts_with(want)), "no `{want}` in:\n{seen}");
+    }
+}
