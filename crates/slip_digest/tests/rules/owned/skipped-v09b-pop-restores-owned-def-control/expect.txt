@@ -1,3 +1,8 @@
-# WP-180 fix round 3 variant (only owned definitions were ever ended): determinate.
+# WP-180 fix round 3 variant (only owned definitions were ever ended). Design 180r3 G1 (spec/verify.md
+# §2.1 rule (2) (d)): DEP_WANT_Y has a push_macro in this translation unit, so dep.h's #ifdef reads an
+# evented name and is refused, cause ownership/skipped-group-reads-owned-macro. A named over-refusal
+# (design 180r3 §2.4, an owned bracket alone, o2's class): clang gives the same output either way; P3
+# (Kiln's shadow preprocess) makes this determinate again.
+indeterminate <order>
 use 1 via 1 direct 0
 made acme::CondY
