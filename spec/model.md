@@ -158,13 +158,33 @@ it across the fold, policies (`migrate.md` §4.2, §7) and `slip declare` /
 - **Program-wide unit:** its `KeyId` (`digest.md` §3).
 - **TU-local unit declared in `file`:** `local_unit_key(KeyId, file) =
   H("slip.migrate.local_unit.v1", encode(KeyId, file))`, where `file` is the
-  canonical byte path of its declaring file. A unit is TU-local when its
-  entity has internal linkage or is inside an unnamed namespace (Kiln's
-  `Ast::linkage`, `Ast::in_anonymous_namespace`), one predicate,
-  `slip_digest::query::is_tu_local`, which the fold's unit keys and
-  `slip declare` / `slip units` (`records::Record::tu_local`) share. A
-  unit with no linkage that is neither (a using-declaration, a namespace
-  alias) is named by its `KeyId`.
+  canonical byte path of the expansion file of its **first declaration in
+  its translation unit** (Kiln's declaration order; for a declaration a
+  macro writes, the file of the macro's invocation). Later declarations in
+  other files do not change it: a `static` declared in a header and
+  defined in `a.cpp` and in `b.cpp` is one unit id, the header's, in both
+  translation units (the header's declaration is one text, shared); one
+  declared in `a.cpp` before the header redeclares it has `a.cpp`'s there
+  and the header's elsewhere. A unit is TU-local when its entity has
+  internal linkage or is inside an unnamed namespace (Kiln's
+  `Ast::linkage`, `Ast::in_anonymous_namespace`); a using-declaration in an
+  unnamed namespace, with no linkage of its own, is TU-local by the
+  second clause. A TU-local unit whose first declaration is in no file has
+  no unit id.
+- **Any other unit** (a part unit, a namespace-scope using-declaration or
+  namespace alias outside unnamed namespaces): its `KeyId`.
+
+**One function.** `slip_digest::query::unit_id_of` gives every unit id,
+with the predicate `query::is_tu_local`: the fold's unit keys
+(`Keys::unit_id`) and `slip declare` / `slip units` (`Record::unit_id`)
+both take theirs from it, never working one out apart (review of P-b,
+finding 1).
+
+**Ids are per checkout.** A TU-local unit id hashes the file's absolute
+path, so it differs from one checkout (or build tree) to the next: a
+policy that carries `@<hex>` of a TU-local unit is not portable. In
+another checkout it names nothing and fails closed (`PolicyNamesNothing`,
+`NoUnit`), with the hint below when the digits start its `KeyId`.
 
 A name target (`stay legacy::g`) binds the unit ids of every unit whose
 designator renders as it (`spec/migrate.md` §2.2, §7). A using-declarator

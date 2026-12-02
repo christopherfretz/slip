@@ -554,7 +554,12 @@ fn stayer_unit_ids(
 
 /// [`run`] without the image check.
 fn converge(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str) -> Done {
-    let fx = Fixture::build(tag, files, obs);
+    converge_fx(tag, Fixture::build(tag, files, obs), policy)
+}
+
+/// [`converge`] over a fixture already built: for a policy that names the fixture's own
+/// unit ids (`@<hex>` of a TU-local unit hashes the file's path in that tree).
+fn converge_fx(tag: &str, fx: Fixture, policy: &str) -> Done {
     let mut pins: Vec<Digest> = Vec::new();
     let mut rounds = Vec::new();
     let mut last = None;
@@ -8475,3 +8480,7 @@ fn kept_with_k(cases: &[(&str, &str, usize, bool)]) {
         assert_eq!(!kept.contains(&key_h), h_moves, "{tag}: `h` moves: {kept:?}");
     }
 }
+
+/// The review of P-b, landed as permanent tests (its fix round).
+#[path = "pb224_review/cases.rs"]
+mod pb224_review_cases;

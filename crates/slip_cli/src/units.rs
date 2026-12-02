@@ -3,8 +3,9 @@
 //! Work package WP-053. The selection, its bound and the in-process parses
 //! are `declare`'s (`crate::declare::InProcess`).
 //!
-//! Every line is a unit id's (`spec/model.md` §3.1, design 224r §2): a
-//! TU-local unit has a line per file it is declared in. `--name` lists what
+//! Every line is a unit id's (`spec/model.md` §3.1, design 224r §2), as
+//! `slip_digest`'s one function gives it to the fold too: a TU-local unit's
+//! hashes the file of its first declaration in its translation unit. `--name` lists what
 //! a policy name target binds, through the fold's own index
 //! (`slip_model::designator::Index`, `224r` §1.3 step 3, §5): one source.
 
@@ -73,18 +74,17 @@ pub(crate) struct Entry<'r> {
     pub(crate) file: Option<&'r [u8]>,
 }
 
-/// The entries of `records`: one per unit id each answers to
-/// ([`unit_ids`]), and one with no id for a TU-local record in no file.
+/// The entries of `records`: one per record, with the unit id it answers to
+/// ([`unit_ids`]), or none for a TU-local record in no file. Records of one
+/// unit id from several observers print one line ([`lines`] deduplicates).
 pub(crate) fn entries(records: &[Record]) -> Vec<Entry<'_>> {
-    let mut out = Vec::with_capacity(records.len());
-    for r in records {
-        let ids = unit_ids(r);
-        if ids.is_empty() {
-            out.push(Entry { r, id: None, file: None });
-        }
-        out.extend(ids.into_iter().map(|(id, file)| Entry { r, id: Some(id), file }));
-    }
-    out
+    records
+        .iter()
+        .map(|r| match unit_ids(r) {
+            Some((id, file)) => Entry { r, id: Some(id), file },
+            None => Entry { r, id: None, file: None },
+        })
+        .collect()
 }
 
 /// The unit ids the name targets `names` bind among `entries`
@@ -235,6 +235,8 @@ mod tests {
             local: false,
             files: Vec::new(),
             tu_local: false,
+            unit_id: Some(Digest([id; 32])),
+            unit_file: None,
             designator: None,
         }
     }
@@ -327,9 +329,10 @@ mod tests {
     // (The records of `record` have no `Key`: flag `f`, a fallback key.)
     // P-b (design 224r §2): `--fields` is the tab-separated unit id (64), the
     // `KeyId` (64), kind, class, flags, the rendered designator or `-`, the
-    // file or `-`, and the name. A TU-local unit has one line per file, each
-    // with its unit id `local_unit_key(KeyId, file)`; a TU-local record in no
-    // file has no unit id (`-`).
+    // file or `-`, and the name. A TU-local unit has one line per unit id,
+    // `local_unit_key(KeyId, file)` with the file of its first declaration in
+    // its TU (`Record::unit_id`); a TU-local record in no file has no unit id
+    // (`-`).
     #[test]
     fn units_fields_line() {
         let mut r = record(1, "legacy::f(int)", false);
@@ -340,14 +343,22 @@ mod tests {
             got,
             [format!("{id}\t{id}\tfunction\tdeclared\tf\tlegacy::v1::f\t-\tlegacy::f(int)")]
         );
-        // TU-local in two files: a line each, the unit ids differ from the KeyId.
-        let mut s = record(2, "legacy::(anonymous namespace)::g()", true);
-        s.local = true;
-        s.tu_local = true;
-        s.files = vec![b"/s/a.cpp".to_vec(), b"/s/b\tc.cpp".to_vec()];
-        let ka = local_unit_key(&s.id, b"/s/a.cpp");
-        let kb = local_unit_key(&s.id, b"/s/b\tc.cpp");
-        let got = lines(&entries(std::slice::from_ref(&s)), Format::Fields);
+        // TU-local, declared first in a different file in each of two TUs: a record
+        // each, a line per unit id (which differs from the KeyId), with its file.
+        let ka = local_unit_key(&Digest([2; 32]), b"/s/a.cpp");
+        let kb = local_unit_key(&Digest([2; 32]), b"/s/b\tc.cpp");
+        let tu = |f: &[u8], k: Digest| {
+            let mut s = record(2, "legacy::(anonymous namespace)::g()", true);
+            s.local = true;
+            s.tu_local = true;
+            s.files = vec![f.to_vec()];
+            s.unit_id = Some(k);
+            s.unit_file = Some(f.to_vec());
+            s
+        };
+        let two = [tu(b"/s/a.cpp", ka), tu(b"/s/b\tc.cpp", kb)];
+        let s = &two[0];
+        let got = lines(&entries(&two), Format::Fields);
         let raw = s.id.to_string();
         let mut want = vec![
             format!("{ka}\t{raw}\tfunction\tdeclared\tif\t-\t/s/a.cpp\t{}", s.name),
@@ -356,9 +367,9 @@ mod tests {
         want.sort_by_key(|l| l.split('\t').next().map(str::to_owned));
         assert_eq!(got, want);
         assert!(got.iter().all(|l| l.split('\t').count() == 8), "{got:?}");
-        // The plain lines: one per (unit, file), each with the unit id's 16-digit
-        // prefix, never the raw `KeyId`'s.
-        let got = plain(std::slice::from_ref(&s));
+        // The plain lines: one per unit id, each with its 16-digit prefix, never the
+        // raw `KeyId`'s.
+        let got = plain(&two);
         let mut want = vec![
             format!("{} function declared if {}", &ka.to_string()[..16], s.name),
             format!("{} function declared if {}", &kb.to_string()[..16], s.name),
@@ -366,7 +377,17 @@ mod tests {
         want.sort();
         assert_eq!(got, want);
         assert!(got.iter().all(|l| !l.starts_with(&raw[..16])), "{got:?}");
+        // One unit id from two observers (a header-declared `static` defined in two
+        // `.cpp` files: both records hash the header): one line (review of P-b, F1).
+        let mut ha = tu(b"/s/h.h", local_unit_key(&Digest([2; 32]), b"/s/h.h"));
+        ha.files = vec![b"/s/h.h".to_vec(), b"/s/a.cpp".to_vec()];
+        let mut hb = ha.clone();
+        hb.files = vec![b"/s/h.h".to_vec(), b"/s/b.cpp".to_vec()];
+        assert_eq!(plain(&[ha, hb]).len(), 1);
         // No file: no unit id.
+        let mut s = s.clone();
+        s.unit_id = None;
+        s.unit_file = None;
         s.files.clear();
         assert_eq!(plain(std::slice::from_ref(&s)), [format!("- function declared if {}", s.name)]);
     }
@@ -379,6 +400,7 @@ mod tests {
         let mut b = record(1, "b()", false);
         a.id.0[31] = 0xa0;
         b.id.0[31] = 0xb0;
+        (a.unit_id, b.unit_id) = (Some(a.id), Some(b.id));
         let c = record(3, "c()", false);
         let got = plain(&[a.clone(), b.clone(), c]);
         assert_eq!(got[0], format!("{} function declared f a()", a.id));

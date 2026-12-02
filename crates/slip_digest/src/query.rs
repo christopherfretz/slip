@@ -234,6 +234,14 @@ impl<'a> Keys<'a> {
         crate::units::holding_unit(&mut self.w, d)
     }
 
+    /// The unit id of `e`'s unit (`spec/model.md` §3.1, [`unit_id_of`]): its
+    /// [`Keys::key_id`], made `local_unit_key(KeyId, file)` for a TU-local
+    /// unit by the file of its first declaration in this translation unit.
+    pub fn unit_id(&mut self, e: DeclId) -> Result<Digest, NoUnitId> {
+        let raw = self.key_id(e).map_err(NoUnitId::Key)?;
+        unit_id_of(&self.w, e, raw).map(|(id, _)| id).ok_or(NoUnitId::NoFile)
+    }
+
     /// The key id of the unit `e` (of `e`'s entity), mapped under this
     /// `Keys`' rules: in the pre-image's key space. Also given for an
     /// entity that has a key and is no unit (a local type, a member of a
@@ -776,15 +784,49 @@ pub struct WalkUnit {
 
 /// Whether `e` is a TU-local unit's entity for its **unit id**
 /// (`spec/model.md` §3.1): internal linkage, or inside an unnamed
-/// namespace (Kiln's `Ast::linkage`, `Ast::in_anonymous_namespace`). Such a
-/// unit's id is `local_unit_key(KeyId, file)`; any other unit's is its
-/// `KeyId`. The one criterion: the fold's unit keys (`slip_refactor`'s
-/// `relocate::is_internal_linkage`) and `slip declare` / `slip units`
-/// (`records::Record::tu_local`) both ask it.
+/// namespace (Kiln's `Ast::linkage`, `Ast::in_anonymous_namespace`). A
+/// using-declaration in an unnamed namespace (no linkage of its own) is
+/// TU-local by the second clause. Asked only by [`unit_id_of`], the one
+/// function that gives a unit id.
 #[must_use]
 pub fn is_tu_local(ast: &slip_kiln::kiln::ast::Ast, e: DeclId) -> bool {
     ast.in_anonymous_namespace(e)
         || ast.linkage(e) == slip_kiln::kiln::ast::linkage::Linkage::Internal
+}
+
+/// Why a unit has no unit id ([`Keys::unit_id`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoUnitId {
+    /// It has no `KeyId` ([`Keys::key_id`]'s reason).
+    Key(NoKey),
+    /// A TU-local unit whose first declaration is in no file (no subject
+    /// path that is a file path): nothing names it.
+    NoFile,
+}
+
+/// A unit's **unit id** (`spec/model.md` §3.1), the one function that gives
+/// it (review of P-b, finding 1): the fold's unit keys ([`Keys::unit_id`],
+/// `slip_refactor`'s `relocate::unit_key_why`) and `slip declare` / `slip
+/// units` (`records::Record::unit_id`) both take it from here. `raw` is the
+/// `KeyId` of `e`'s entity. A unit that is not TU-local ([`is_tu_local`]) is
+/// its `KeyId`; a TU-local one is `local_unit_key(KeyId, file)`, `file` the
+/// subject path of the expansion file of its **first declaration in this
+/// translation unit** (Kiln's declaration order: the entity,
+/// `Walk::entity`). So a header-declared `static` defined in two `.cpp`
+/// files is one unit id, the header's: its declaration text is shared. The
+/// pair is the id and, for a TU-local unit, that file; `None` for a TU-local
+/// unit declared in no file.
+pub(crate) fn unit_id_of(
+    w: &Walk<'_>,
+    e: DeclId,
+    raw: Digest,
+) -> Option<(Digest, Option<Vec<u8>>)> {
+    let e = w.entity(e);
+    if !is_tu_local(w.ast, e) {
+        return Some((raw, None));
+    }
+    let file = w.decl_file(e).filter(|p| slip_model::transform::is_file_path(p))?;
+    Some((slip_model::migrate::local_unit_key(&raw, &file), Some(file)))
 }
 
 /// Every unit of the walk of `input` under `rules` but the order unit,

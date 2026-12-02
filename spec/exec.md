@@ -1817,12 +1817,18 @@ as a `DECL` container to `--out`.
   declarations lie in, merged across all matching records of that key).
 - An `@<hex>` entity (design 224r §2) is a prefix of a **unit id**
   (`spec/model.md` §3.1), resolved by `slip_model::unit_ref::resolve`
-  over the unit ids of the line's set of records: `local_unit_key(KeyId,
-  f)` for each file `f` of a TU-local record (`Record::tu_local`: internal
-  linkage or in an unnamed namespace, the fold's criterion; one record
-  answers to several ids, one per file, and the line binds the record),
-  and any other record's `KeyId` (a using-declaration or a namespace
-  alias, local in the sense of WP-144 but not TU-local, included). One id: the records it is the id of. Two or
+  over the unit ids of the line's set of records (`Record::unit_id`, from
+  `slip_digest::query::unit_id_of`, the function the fold's unit keys
+  take theirs from): a TU-local record's (`Record::tu_local`: internal
+  linkage or in an unnamed namespace, a using-declaration in an unnamed
+  namespace included) is `local_unit_key(KeyId, f)`, `f` the file of its
+  first declaration in its translation unit, so a `static` declared in a
+  header and defined in two files is one id, the header's; any other
+  record's is its `KeyId` (a using-declaration or a namespace alias
+  outside unnamed namespaces, local in the sense of WP-144 but not
+  TU-local, included). A TU-local unit id hashes an absolute path: it is
+  per checkout, and a declared file or policy that carries one is not
+  portable (in another tree it is `NoUnit`, with the hint below). One id: the records it is the id of. Two or
   more: `Ambiguous`, ``<n> unit ids of the <set> start with `@<hex>`:
   @<id>, …``, each id in full (64 digits), ascending. None: `NoUnit`,
   ``no unit of the <set> has a unit id `@<hex>…` ``; when the digits start the
@@ -1886,7 +1892,8 @@ declared file or reading a report.
   `Keys::designator`, the fold's own) has a rendering byte-equal to it,
   through the fold's `designator::Index`. A record with no designator
   (a class member, a shadow, a using-declaration at class or block scope,
-  a part unit) is never kept, and
+  a part unit, a derived unit: an implicit instantiation, an implicit
+  special member, a builtin) is never kept, and
   no label, wildcard or `@` form is read: what the fold would bind by its
   label step is not listed. Repeated, the union. It answers "what will
   `stay <target>` bind"; a policy writer and the verify harness read the
@@ -1894,11 +1901,14 @@ declared file or reading a report.
 - `--match` keeps the records whose name contains the substring (any of
   them, if repeated), after `--name`.
 
-One line per **unit id** (`spec/model.md` §3.1), sorted by `(name, unit
-id)`, records of one `KeyId` from several observers once: a TU-local record (§8.8) is one line per file
-of its files, each with that file's unit id, and a TU-local record of no
-file is one line whose id is `-`; any other record is one line, its id
-its `KeyId`:
+One line per **unit id** (`spec/model.md` §3.1, `Record::unit_id`, the
+fold's), sorted by `(name, unit id)`, records of one unit id from several
+observers once: a TU-local record (§8.8) has the unit id of the file of
+its first declaration in its translation unit (a `static` declared in a
+header and defined in two files is one line, the header's id; one
+declared first in each `.cpp` is a line per file), and a TU-local record
+of no file is one line whose id is `-`; any other record is one line, its
+id its `KeyId`:
 
 ```
 <unit id, 16 hexadecimal digits> <kind> <declared|derived|tu> <flags> <name>
@@ -1922,7 +1932,8 @@ program to read:
 
 - `<designator>`: the designator's full rendering (every inline segment
   written, an unnamed one as `(anonymous namespace)`), or `-` for none.
-- `<file>`: for a TU-local unit, the file its unit id is of; `-` otherwise.
+- `<file>`: for a TU-local unit, the file its unit id is of (its first
+  declaration's in its translation unit); `-` otherwise.
 - `--fields` and `--key-fields` together are a usage error.
 
 With `--key-fields` (WP-220 fix round 3), each line also gives two fields

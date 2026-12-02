@@ -23,7 +23,7 @@ pub use blocks::{MigrateClaimBuilder, MigratePlan, plan_blocks, plan_unit};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use slip_digest::query::Keys;
+use slip_digest::query::{Keys, NoKey, NoUnitId};
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
@@ -37,7 +37,7 @@ use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
-use slip_model::migrate::{FactBlob, FactRow, Facts, MigrateRule, local_unit_key};
+use slip_model::migrate::{FactBlob, FactRow, Facts, MigrateRule};
 use slip_model::transform::{FileClass, Ownership, is_file_path};
 
 /// Sink for publishing content-addressed [`FactBlob`]s.
@@ -1048,10 +1048,11 @@ pub(super) fn is_internal_linkage(ast: &Ast, e: DeclId) -> bool {
     slip_digest::query::is_tu_local(ast, e)
 }
 
-/// Returns the fold unit key for namespace-scope entity `unit_ent`: its raw
-/// pre-image `KeyId` for program-wide entities, or `local_unit_key(raw, decl_file)`
-/// scoped by the first declaration's file for internal-linkage / unnamed-namespace
-/// entities (MF-B).
+/// Returns the fold unit key (the unit id, `spec/model.md` §3.1) for namespace-scope
+/// entity `unit_ent`: its raw pre-image `KeyId` for program-wide entities, or
+/// `local_unit_key(raw, decl_file)` scoped by the file of its first declaration in the
+/// TU for internal-linkage / unnamed-namespace entities (MF-B), as
+/// `slip_digest::query::Keys::unit_id` gives it.
 pub(super) fn unit_key(
     ast: &Ast,
     sm: &SourceManager,
@@ -1067,37 +1068,36 @@ pub(super) fn unit_key(
 /// `NoKey::Indeterminate`, or a TU-local unit whose declaration is in no file);
 /// `Err(None)` for text that is no unit keyed by name (content-keyed: `static_assert`,
 /// a using-directive, `asm`; or no unit at all), which moves with its block as text.
+///
+/// `_sm` and `_file_cache` are no longer read: the file a TU-local unit id hashes is
+/// `slip_digest`'s (`Keys::unit_id`), never worked out here.
 pub(super) fn unit_key_why(
     ast: &Ast,
-    sm: &SourceManager,
+    _sm: &SourceManager,
     keys: &mut Keys<'_>,
-    file_cache: &mut FileCache<'_>,
+    _file_cache: &mut FileCache<'_>,
     unit_ent: DeclId,
 ) -> Result<Digest, Option<String>> {
-    let raw = match keys.key_id(unit_ent) {
-        Ok(raw) => raw,
-        Err(slip_digest::query::NoKey::Indeterminate(cause)) => {
-            return Err(Some(format!("indeterminate: {cause}")));
+    // The one function that gives a unit id (`slip_digest::query::unit_id_of`, review
+    // of P-b finding 1): `slip units` and `slip declare` take theirs from it too.
+    match keys.unit_id(unit_ent) {
+        Ok(id) => Ok(id),
+        Err(NoUnitId::Key(NoKey::Indeterminate(cause))) => {
+            Err(Some(format!("indeterminate: {cause}")))
         }
-        Err(_) => return Err(None),
-    };
-    if is_internal_linkage(ast, unit_ent) {
-        let decl_file = file_cache.loc_file(sm, ast.decls.get(unit_ent).loc());
-        // N-J1 (FR11): `loc_file` takes the expansion location, so a TU-local unit a
-        // macro writes is in the file of its invocation; one with no file at all (a
-        // predefined or command-line buffer) is not known to arise. Kept as a cause, and
-        // asserted unreachable in debug builds (`spec/migrate.md` §4.4).
-        debug_assert!(
-            decl_file.is_some(),
-            "N-J1: a TU-local unit under --from declared in no file: {}",
-            slip_digest::display_name(ast, unit_ent)
-        );
-        let Some((decl_file, _)) = decl_file else {
-            return Err(Some("a TU-local unit declared in no file".to_owned()));
-        };
-        Ok(local_unit_key(&raw, &decl_file))
-    } else {
-        Ok(raw)
+        Err(NoUnitId::Key(_)) => Err(None),
+        Err(NoUnitId::NoFile) => {
+            // N-J1 (FR11): the file is the expansion file, so a TU-local unit a macro
+            // writes is in the file of its invocation; one with no file at all (a
+            // predefined or command-line buffer) is not known to arise. Kept as a cause,
+            // and asserted unreachable in debug builds (`spec/migrate.md` §4.4).
+            debug_assert!(
+                false,
+                "N-J1: a TU-local unit under --from declared in no file: {}",
+                slip_digest::display_name(ast, unit_ent)
+            );
+            Err(Some("a TU-local unit declared in no file".to_owned()))
+        }
     }
 }
 

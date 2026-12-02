@@ -1437,12 +1437,20 @@ unlisted <entity>
   share. `@<hex>` (WP-220 fix round 2; design 224r §2) is 16 to 64
   lowercase hex digits and takes no kind: it names the one **unit id**
   (`spec/model.md` §3.1) of the line's set of records that starts with
-  them, through `slip_model::unit_ref::resolve`. A program-wide record's
-  unit id is its `KeyId`; a TU-local record (internal linkage or in an
-  unnamed namespace; a local record of WP-144 that is neither, such as a
-  using-declaration, is named by its `KeyId`) answers to
-  `local_unit_key(KeyId, f)` for each file `f` of its files, and the line
-  then binds the record (its `KeyId`) as a name would. None: `NoUnit`, and
+  them, through `slip_model::unit_ref::resolve`. A record's unit id is
+  `Record::unit_id`, from the function the fold's unit keys take theirs
+  from (`slip_digest::query::unit_id_of`): a program-wide record's is its
+  `KeyId`; a TU-local record's (internal linkage or in an unnamed
+  namespace, a using-declaration in one included; a local record of
+  WP-144 that is neither, such as a using-declaration elsewhere, is named
+  by its `KeyId`) is `local_unit_key(KeyId, f)`, `f` the file of its first
+  declaration in its translation unit; and the line then binds the record
+  (its `KeyId`) as a name would. **A stated limit** (review of P-b,
+  finding 5): the line carries the `KeyId`, so the TU-local units of one
+  `KeyId` in different files are not kept apart: `@` of one keeps them
+  all, and an image that keeps one and moves another is rejected, the
+  right pairing too. It fails closed
+  (`known_limit_tu_local_at_split_across_files_rejected`). None: `NoUnit`, and
   when the digits start the raw `KeyId` of TU-local records the message
   lists their unit ids and files (a raw `KeyId` of a TU-local unit never
   binds); two or more:

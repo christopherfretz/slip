@@ -1015,6 +1015,20 @@ fn stayer_lines_are_verbatim() {
     let (lines, unbound) = verify_cli::stayer_lines(&[], &stays);
     assert!(lines.is_empty(), "{lines:?}");
     assert_eq!(unbound, ["unbound no_unit legacy::x"]);
+    // P-b FR1: a unit-id target `@<hex>` is its own line, for `slip declare`'s resolver
+    // (the fold's), unless a planner line's id starts with the hex (found by
+    // `pb_review_e2e_tu_local_ids_share_header_text`: the harness bound `@<hex>` as a
+    // name, and verify rejected a converged image as `unbound no_unit`).
+    let short = hex(0x22)[..16].to_owned();
+    let stays = [
+        ("@5555", Binding::Id("5555".to_owned())),
+        ("@<0x22>", Binding::Id(short)),
+        ("@5555", Binding::Id("5555".to_owned())),
+    ];
+    let (lines, unbound) = verify_cli::stayer_lines(&[d(0x22)], &stays);
+    let lines: Vec<String> = lines.into_iter().map(|(l, _)| l).collect();
+    assert_eq!(lines, [format!("stayer @{}", hex(0x22)), "stayer @5555".to_owned()]);
+    assert!(unbound.is_empty(), "{unbound:?}");
 }
 
 /// P-b (design 224r §5, ledger row 83; mutant "the harness binds by the display name
@@ -1090,24 +1104,112 @@ fn units_name_lists_what_the_fold_binds() {
         "legacy::(anonymous namespace)::loc",
         "legacy::ud",
     ];
+    let fold = assert_units_name_parity("pb_units_name_fold", &files, &obs, &targets);
+    // The set binds more than one unit where the shape has more than one.
+    let count = |t: &str| fold.iter().find(|(f, _)| f == t).map_or(0, |(_, u)| u.len());
+    assert_eq!(count("legacy::f"), 2, "f(int) and the template: {fold:?}");
+    assert_eq!(count("legacy::counter"), 2, "{fold:?}");
+    assert_eq!(count("legacy::(anonymous namespace)::loc"), 2, "{fold:?}");
+    assert_eq!(count("legacy::ud"), 1, "the using-declaration: {fold:?}");
+
+    // Review of P-b, findings 1-3 (bug class: a target bound by something other than
+    // the one structured unit-id source; `slip_digest::query::unit_id_of`): TU-local
+    // units whose declarations span files, each with the unit id of its first
+    // declaration's file in its TU, from the one function both sides call:
+    // - `sf` and `an` (the review's `zz_review224pb_h_parity_tu_local_header`): declared
+    //   in the header, defined in a.cpp and b.cpp: one unit id, the header's (its text is
+    //   shared); it was three in `slip units` (header, a.cpp, b.cpp);
+    // - `using dep2::ud;` in an unnamed namespace (no linkage of its own, TU-local by
+    //   the unnamed namespace: mutant X3, `Record::tu_local` by linkage only, gives
+    //   `slip units` its `KeyId`);
+    // - `sp`, declared in a.cpp BEFORE the header that redeclares it: a.cpp's id is
+    //   a.cpp's, b.cpp's the header's (two ids sharing header text);
+    // - `si`, a `static inline` defined only in the header: one id;
+    // - `mk`, a TU-local unit a macro writes: the file of each expansion (a.cpp, b.cpp);
+    // - part units (F3): `tdf<int>`'s instantiated default argument and `op`'s operand
+    //   unit (`decltype` in a parameter type), each a derived unit with no designator, are
+    //   listed by no `--name`: `tdf` binds its template, `op` and `dfl` their one unit.
+    let h = "#pragma once\n\
+             #define MK(n) static int n() { return 1; }\n\
+             namespace dep2 { inline int ud(double) { return 1; } }\n\
+             namespace legacy {\n\
+             static int sf();\n\
+             namespace { int an(); using dep2::ud; }\n\
+             static int sp();\n\
+             static inline int si() { return 9; }\n\
+             int dfl(int = 1);\n\
+             template <class T> int tdf(T, int d = sizeof(T)) { return d; }\n\
+             inline int m() { return 2; }\n\
+             inline int op(decltype(m()) x) { return x; }\n\
+             }\n";
+    let a = "namespace legacy { static int sp(); }\n\
+             #include \"h.h\"\n\
+             namespace legacy { static int sf() { return 3; } namespace { int an() { return 4; } }\n\
+             static int sp() { return 5; } MK(mk) int dfl(int v) { return v; } }\n\
+             int ua() { return legacy::sf() + legacy::an() + legacy::ud(1.5) + legacy::sp()\n\
+             + legacy::si() + legacy::mk() + legacy::dfl() + legacy::op(1) + legacy::tdf(1); }\n";
+    let b = "#include \"h.h\"\n\
+             namespace legacy { static int sf() { return 6; } namespace { int an() { return 7; } }\n\
+             static int sp() { return 8; } MK(mk) }\n\
+             int ub() { return legacy::sf() + legacy::an() + legacy::ud(1.5) + legacy::sp()\n\
+             + legacy::si() + legacy::mk(); }\n";
+    let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b)];
+    let targets = [
+        "legacy::sf",
+        "legacy::(anonymous namespace)::an",
+        "legacy::(anonymous namespace)::ud",
+        "legacy::sp",
+        "legacy::si",
+        "legacy::mk",
+        "legacy::dfl",
+        "legacy::op",
+        "legacy::tdf",
+    ];
+    let fold = assert_units_name_parity("pb_units_name_tu_local_hdr", &files, &obs, &targets);
+    let count = |t: &str| fold.iter().find(|(f, _)| f == t).map_or(0, |(_, u)| u.len());
+    for (t, n) in [
+        ("legacy::sf", 1),
+        ("legacy::(anonymous namespace)::an", 1),
+        ("legacy::(anonymous namespace)::ud", 1),
+        ("legacy::sp", 2),
+        ("legacy::si", 1),
+        ("legacy::mk", 2),
+        ("legacy::dfl", 1),
+        ("legacy::op", 1),
+        ("legacy::tdf", 1),
+    ] {
+        assert_eq!(count(t), n, "{t}: {fold:?}");
+    }
+}
+
+/// Asserts that `slip units --name <t>` over the pre-image of `files` lists exactly the
+/// unit ids the fold binds `stay <t>` to, for each of `targets` (design 224r §5, "one
+/// source"), and gives the fold's bindings. The post-image given to `slip units` has
+/// none of them: a `--name` that read it would list nothing.
+fn assert_units_name_parity(
+    tag: &str,
+    files: &[(&str, &str)],
+    obs: &[(&str, &[&str])],
+    targets: &[&str],
+) -> Vec<(String, Vec<slip_model::Digest>)> {
     let policy: String = targets.iter().flat_map(|t| ["stay ", *t, "\n"]).collect();
-    cases::with_planner_bindings("pb_units_name_fold", &files, &obs, &policy, |root, fold| {
-        let base = common::work_root().join("verify-hook").join("pb-units-name-fold");
+    cases::with_planner_bindings(tag, files, obs, &policy, |root, fold| {
+        let base = common::work_root().join("verify-hook").join(tag.replace('_', "-"));
         let _ = std::fs::remove_dir_all(&base);
         // The post-image: a tree with none of the target's units.
         let post = base.join("post");
         std::fs::create_dir_all(&post).unwrap();
         std::fs::write(post.join("h.h"), "namespace acme {}\n").unwrap();
-        for (f, _) in &obs {
+        for (f, _) in obs {
             std::fs::write(post.join(f), "#include \"h.h\"\nint z() { return 0; }\n").unwrap();
         }
         let img = Image {
             pre: root,
             post: &post,
-            observers: &obs,
+            observers: obs,
             declared: "",
             kept_keys: &[],
-            stays: &targets,
+            stays: targets,
             std: "c++20",
         };
         let got = verify_cli::stay_bindings(&base.join("work"), &img).unwrap();
@@ -1128,14 +1230,9 @@ fn units_name_lists_what_the_fold_binds() {
             };
             assert_eq!(got, want, "{t}");
         }
-        // The set binds more than one unit where the shape has more than one.
-        let count = |t: &str| fold.iter().find(|(f, _)| f == t).map_or(0, |(_, u)| u.len());
-        assert_eq!(count("legacy::f"), 2, "f(int) and the template: {fold:?}");
-        assert_eq!(count("legacy::counter"), 2, "{fold:?}");
-        assert_eq!(count("legacy::(anonymous namespace)::loc"), 2, "{fold:?}");
-        assert_eq!(count("legacy::ud"), 1, "the using-declaration: {fold:?}");
         let _ = std::fs::remove_dir_all(&base);
-    });
+        fold.to_vec()
+    })
 }
 
 /// WP-220 fix round 4, check 2 of design 220r2 §2: a planner key that has neither a
@@ -1276,3 +1373,7 @@ fn slip_is_never_taken_from_path() {
     assert!(!marker.exists(), "the hook ran the `slip` it found on PATH or in SLIP_BIN");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The review of P-b, landed as permanent tests (its fix round).
+#[path = "pb224_review/probes.rs"]
+mod pb224_review;

@@ -49,13 +49,22 @@ pub struct Record {
     /// empty subject path).
     pub files: Vec<Vec<u8>>,
     /// Whether the unit is **TU-local** for its unit id (`spec/model.md`
-    /// §3.1, design 224r §2): a local unit, not a part unit, whose entity
+    /// §3.1, design 224r §2): not a part unit, and its entity
     /// [`crate::query::is_tu_local`] (internal linkage or in an unnamed
-    /// namespace, the fold's criterion). Its unit id in each file `f` of
-    /// `files` is `local_unit_key(id, f)`; every other unit's is `id`. A
-    /// local unit that is not TU-local (a using-declaration, a namespace
-    /// alias, a part unit) is named by its `KeyId`, as the fold names it.
+    /// namespace; a using-declaration in an unnamed namespace is). Every
+    /// other unit's unit id is `id`.
     pub tu_local: bool,
+    /// The unit's **unit id** (`spec/model.md` §3.1), from
+    /// `query::unit_id_of`, the one function the fold's unit keys take
+    /// theirs from (review of P-b, finding 1): `id`, or for a TU-local unit
+    /// `local_unit_key(id, unit_file)`. `None` for a TU-local unit whose
+    /// first declaration is in no file: nothing names it.
+    pub unit_id: Option<Digest>,
+    /// For a TU-local unit, the file its unit id hashes: the subject path
+    /// of the expansion file of its first declaration in the translation
+    /// unit (Kiln's declaration order). A header-declared `static` defined
+    /// in two `.cpp` files has the header's, in both.
+    pub unit_file: Option<Vec<u8>>,
     /// The unit's entity's designator (`224r` §1.1, §5), from
     /// `Keys::designator`, the function the fold's `OwnershipEntry` takes
     /// it from: what a policy name target and `slip units --name` bind by.
@@ -485,20 +494,17 @@ fn fresh_with_override<'a>(
     w
 }
 
-/// A written unit's designator and whether it is TU-local (`Record::designator`,
-/// `Record::tu_local`). A part unit (a resolved, `default_argument` or operand
+/// A written unit's designator, whether it is TU-local, its unit id and the file
+/// that id hashes (`Record::designator`, `Record::tu_local`, `Record::unit_id`,
+/// `Record::unit_file`). A part unit (a resolved, `default_argument` or operand
 /// unit, `demand::part_key`) is no entity of its entity's name, and a derived
 /// unit (`spec/digest.md` §2.2: an implicit instantiation, an implicit special
 /// member, a builtin; no declaration written in source) is no declaration of it:
 /// neither has a designator (`224r` §1.2), as the fold has no ownership entry for
 /// either, so that `slip units --name` lists exactly what the fold binds (§5); and
-/// a part unit is never TU-local, as its unit id is its key's.
-fn designation(
-    w: &mut Walk<'_>,
-    ns_segs: &mut crate::query::NsSegs,
-    u: &Written,
-    local: bool,
-) -> (Option<Designator>, bool) {
+/// a part unit is never TU-local, as its unit id is its key's. Every other unit's
+/// unit id is `query::unit_id_of`'s, the fold's.
+fn designation(w: &mut Walk<'_>, ns_segs: &mut crate::query::NsSegs, u: &Written) -> Designation {
     let part = u.default_argument().is_some() || u.resolved().is_some() || u.operands.is_some();
     let designator = match u.entity {
         Some(e) if !part && u.class != GroupClass::Derived => {
@@ -506,8 +512,23 @@ fn designation(
         }
         _ => None,
     };
-    let tu_local = local && !part && u.entity.is_some_and(|e| crate::query::is_tu_local(w.ast, e));
-    (designator, tu_local)
+    let (unit_id, unit_file) = match u.entity {
+        Some(e) if !part => match crate::query::unit_id_of(w, e, u.key) {
+            Some((id, file)) => (Some(id), file),
+            None => (None, None),
+        },
+        _ => (Some(u.key), None),
+    };
+    let tu_local = !part && u.entity.is_some_and(|e| crate::query::is_tu_local(w.ast, w.entity(e)));
+    Designation { designator, tu_local, unit_id, unit_file }
+}
+
+/// What [`designation`] gives.
+struct Designation {
+    designator: Option<Designator>,
+    tu_local: bool,
+    unit_id: Option<Digest>,
+    unit_file: Option<Vec<u8>>,
 }
 
 fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec<Record>, String> {
@@ -571,7 +592,8 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
             }
             _ => (false, Vec::new()),
         };
-        let (designator, tu_local) = designation(w, &mut ns_segs, u, local);
+        let Designation { designator, tu_local, unit_id, unit_file } =
+            designation(w, &mut ns_segs, u);
         out.push(Record {
             id: u.key,
             key,
@@ -582,6 +604,8 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
             local,
             files,
             tu_local,
+            unit_id,
+            unit_file,
             designator,
         });
     }
@@ -595,6 +619,8 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
             a.local,
             &a.files,
             a.tu_local,
+            a.unit_id,
+            &a.unit_file,
             &a.key,
             &a.designator,
         )
@@ -607,6 +633,8 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
                 b.local,
                 &b.files,
                 b.tu_local,
+                b.unit_id,
+                &b.unit_file,
                 &b.key,
                 &b.designator,
             ))

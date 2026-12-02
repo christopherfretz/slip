@@ -451,6 +451,11 @@ pub enum Binding {
     /// display name is byte-equal to the target. Interim until Kiln's KQ2
     /// (WP-3872; ledger row 83).
     Label(Vec<String>),
+    /// A unit-id target `@<hex>` (`spec/migrate.md` §7): the hex as written. The
+    /// harness binds nothing itself: the line `stayer @<hex>` goes to `slip declare`,
+    /// whose resolver is the fold's (`unit_ref::resolve`, design 224r §2); a hex that
+    /// names no unit is `slip declare`'s refusal.
+    Id(String),
     /// Neither: `unbound no_unit <t>` in the signature.
     Unbound,
 }
@@ -484,7 +489,8 @@ pub fn bind(t: &str, named: &[Unit], all: &[Unit]) -> Binding {
 ///   rejects the run;
 /// - per policy `stay` target, in order, its [`Binding`]: a `stayer @<unit
 ///   id>` line per unit id it binds that no line names yet, or `unbound
-///   no_unit <target>` when it binds none.
+///   no_unit <target>` when it binds none; a unit-id target `@<hex>` its own
+///   `stayer @<hex>` line, unless a line's id starts with the hex.
 ///
 /// Pure over the bindings, which the policy's targets alone read.
 pub fn stayer_lines(
@@ -501,6 +507,16 @@ pub fn stayer_lines(
     let mut unbound: Vec<String> = Vec::new();
     for (t, b) in stays {
         let ids = match b {
+            Binding::Id(hex) => {
+                // A kept key's line already names the unit when its id starts with
+                // the hex (the planner kept what the target names).
+                if !lines.iter().any(|(l, _)| {
+                    l.strip_prefix("stayer @").is_some_and(|k| k.starts_with(hex.as_str()))
+                }) {
+                    lines.push((format!("stayer @{hex}"), (*t).to_owned()));
+                }
+                continue;
+            }
             Binding::Name(ids) | Binding::Label(ids) => ids,
             Binding::Unbound => {
                 let l = format!("unbound no_unit {t}");
@@ -536,6 +552,10 @@ fn bindings<'t>(
     for t in stays {
         let t = t.trim();
         let t = t.strip_prefix("::").unwrap_or(t).trim();
+        if let Some(hex) = t.strip_prefix('@') {
+            out.push((t, Binding::Id(hex.to_owned())));
+            continue;
+        }
         let named = units(bin, work, plan, image, Some(t))?;
         if named.iter().all(|u| u.id == "-") && all.is_none() {
             all = Some(units(bin, work, plan, image, None)?);

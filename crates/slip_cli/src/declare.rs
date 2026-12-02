@@ -25,7 +25,6 @@ use slip_exec::store::{Access, Store};
 use slip_model::declared::{Declared, ExistingLocal, ExistingOpening};
 use slip_model::formats::content_id;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
-use slip_model::migrate::local_unit_key;
 use slip_model::transform::{Ownership, is_canonical};
 use slip_model::unit_ref::{self, Resolution};
 use slip_model::{Digest, Observer, Phase, Plan};
@@ -498,16 +497,13 @@ fn resolve_all_in<'r>(
     Ok(matching)
 }
 
-/// The unit ids record `r` answers to (`spec/model.md` §3.1, design 224r
-/// §2), each with the file of a TU-local unit: its `KeyId` for a
-/// program-wide unit; `local_unit_key(KeyId, f)` for each file `f` of a
-/// TU-local one (none when it is in no file). `slip units` prints a line
-/// per id, and a line's `@<hex>` resolves among them.
-pub(crate) fn unit_ids(r: &Record) -> Vec<(Digest, Option<&[u8]>)> {
-    if !r.tu_local {
-        return vec![(r.id, None)];
-    }
-    r.files.iter().map(|f| (local_unit_key(&r.id, f), Some(f.as_slice()))).collect()
+/// The unit id record `r` answers to (`spec/model.md` §3.1, design 224r
+/// §2), with the file it hashes for a TU-local unit: `Record::unit_id`,
+/// which `slip_digest`'s one function gives (the fold's). None for a
+/// TU-local unit declared in no file. `slip units` prints a line per
+/// distinct id, and a line's `@<hex>` resolves among them.
+pub(crate) fn unit_ids(r: &Record) -> Option<(Digest, Option<&[u8]>)> {
+    r.unit_id.map(|id| (id, r.unit_file.as_deref()))
 }
 
 /// All records of the one unit id of `index` that starts with `hex`
@@ -523,7 +519,7 @@ fn resolve_unit_ref_in<'r>(
 ) -> Result<Vec<&'r Record>, (ErrorKind, String)> {
     let mut by_id: BTreeMap<Digest, Vec<&'r Record>> = BTreeMap::new();
     for r in index.all {
-        for (id, _) in unit_ids(r) {
+        if let Some((id, _)) = unit_ids(r) {
             by_id.entry(id).or_default().push(r);
         }
     }
@@ -553,7 +549,7 @@ fn resolve_unit_ref_in<'r>(
             let mut hint: BTreeSet<String> = BTreeSet::new();
             for r in index.all.iter().filter(|r| r.tu_local && unit_ref::matches_prefix(&r.id, hex))
             {
-                for (id, file) in unit_ids(r) {
+                if let Some((id, file)) = unit_ids(r) {
                     let file = String::from_utf8_lossy(file.unwrap_or_default());
                     hint.insert(format!("@{id} ({file})"));
                 }

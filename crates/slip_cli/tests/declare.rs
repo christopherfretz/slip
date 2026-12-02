@@ -175,6 +175,8 @@ fn rec(key: &Key, name: &str) -> Record {
         local: false,
         files: Vec::new(),
         tu_local: false,
+        unit_id: Some(key.id()),
+        unit_file: None,
         designator: None,
     }
 }
@@ -219,6 +221,8 @@ fn pre() -> Pre {
         local: false,
         files: Vec::new(),
         tu_local: false,
+        unit_id: Some(Digest([9; 32])),
+        unit_file: None,
         designator: None,
     };
     let recs = sorted(vec![
@@ -716,9 +720,11 @@ fn wp220_entity_by_key_prefix() {
     let mut rec_a = rec(&key(KeyKind::Variable, Parent::Root, ident("a"), None), "a");
     let mut rec_b = rec(&key(KeyKind::Variable, Parent::Root, ident("b"), None), "b");
     rec_a.id = Digest([0xab; 32]);
+    rec_a.unit_id = Some(rec_a.id);
     let mut bid = [0xab; 32];
     bid[31] = 0xcd;
     rec_b.id = Digest(bid);
+    rec_b.unit_id = Some(rec_b.id);
     let mut recs = fx.recs.clone();
     recs.extend([rec_a, rec_b]);
     let recs = sorted(recs);
@@ -745,7 +751,7 @@ fn wp220_entity_by_key_prefix() {
 // P-b (design 224r §2; bug class: a declare target bound by matching printed
 // names, or by a raw `KeyId`, instead of by the unit id): `@<hex>` resolves among
 // unit ids through `unit_ref::resolve`, the fold's resolver. A TU-local record
-// answers to `local_unit_key(KeyId, file)` for each of its files and the line
+// answers to its unit id, `local_unit_key(KeyId, file)` (`Record::unit_id`), and the line
 // carries its `KeyId`; its raw `KeyId` names nothing (`no unit`, with a hint that
 // lists its unit ids and files); a prefix two unit ids share is `ambiguous`,
 // listing both in full, and never takes the first.
@@ -754,14 +760,20 @@ fn declare_key_is_unit_id_prefix() {
     use slip_model::migrate::local_unit_key;
     let fx = pre();
     let local = key(KeyKind::Function, Parent::Unit(fx.n.id()), ident("helper"), None);
-    let mut tu = rec(&local, "n::helper()");
-    tu.local = true;
-    tu.tu_local = true;
-    tu.files = vec![b"/s/a.cpp".to_vec(), b"/s/b.cpp".to_vec()];
+    // Two TUs, each declaring its own `helper` first in its own file: a record each, with
+    // the unit id `slip_digest` gives (`Record::unit_id`, the fold's).
     let (ua, ub) =
         (local_unit_key(&local.id(), b"/s/a.cpp"), local_unit_key(&local.id(), b"/s/b.cpp"));
     let mut recs = fx.recs.clone();
-    recs.push(tu);
+    for (f, u) in [(&b"/s/a.cpp"[..], ua), (&b"/s/b.cpp"[..], ub)] {
+        let mut tu = rec(&local, "n::helper()");
+        tu.local = true;
+        tu.tu_local = true;
+        tu.files = vec![f.to_vec()];
+        tu.unit_id = Some(u);
+        tu.unit_file = Some(f.to_vec());
+        recs.push(tu);
+    }
     let recs = sorted(recs);
     let text = |kw: &str, id: &Digest, n: usize| format!("{kw} @{}", &id.to_string()[..n]);
     // By either unit id (16 digits or all 64), the line binds the record: its `KeyId`.
@@ -794,9 +806,11 @@ fn declare_key_is_unit_id_prefix() {
     let mut a = rec(&key(KeyKind::Variable, Parent::Root, ident("a"), None), "a");
     let mut b = rec(&key(KeyKind::Variable, Parent::Root, ident("b"), None), "b");
     a.id = Digest([0xab; 32]);
+    a.unit_id = Some(a.id);
     let mut bid = [0xab; 32];
     bid[31] = 0xcd;
     b.id = Digest(bid);
+    b.unit_id = Some(b.id);
     let mut recs2 = recs.clone();
     recs2.extend([a.clone(), b.clone()]);
     let recs2 = sorted(recs2);
@@ -925,7 +939,9 @@ fn stay_pre() -> StayPre {
     let mut ra = rec(&key(KeyKind::Class, Parent::Unit(lb), ident("LA"), None), "x::LA");
     let mut rb = rec(&key(KeyKind::Class, Parent::Unit(la), ident("LB"), None), "x::LB");
     ra.id = la;
+    ra.unit_id = Some(la);
     rb.id = lb;
+    rb.unit_id = Some(lb);
     let mut recs = p.recs.clone();
     recs.extend([
         rec(&ns_inner, "n::inner"),
@@ -2008,6 +2024,8 @@ fn existing_fixture() -> ExistingFixture {
         local: false,
         files: Vec::new(),
         tu_local: false,
+        unit_id: Some(Digest([0xfe; 32])),
+        unit_file: None,
         designator: None,
     };
     let pre = vec![

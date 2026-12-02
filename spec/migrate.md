@@ -145,6 +145,11 @@ A current extractor sets exactly one of bit 3 (`has_designator`) or bit 4
 from an older blob: if the policy contains any non-`@`, non-wildcard `stay` or
 `moves` entry and the fold encounters such an entry, the fold fails closed with
 `FoldError::BlobWithoutDesignators` naming the file (no silent under-binding).
+A blob written before namespace-scope using-declarators were designated (P-a,
+before the ruling on P-b's stop) sets `no_designator` on them: a name target
+under-binds such a using-declaration with no error, and verify still rejects an
+image that moves it, since its binding is the pre-image's `slip units --name`
+(`spec/verify.md` §2.3).
 `Keys::designator` builds `Designator` strictly from Kiln's AST/key/declaration
 records (never by parsing or splitting printed names):
 
