@@ -6271,3 +6271,5 @@ fn k3_q1_v9_only_the_path_differs_refuses() {
     let lp = pin_loop("l1-v9b-only-path-same-tu", &rule(), "", &files, Some(obs));
     assert_refused_then_kept("l1-v9b", &lp, &refused, &files, Some(obs));
 }
+
+include!("zz_review-243/refusals_probe.rs");
