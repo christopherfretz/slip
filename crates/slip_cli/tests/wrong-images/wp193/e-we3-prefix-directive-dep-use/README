@@ -1,0 +1,5 @@
+Wrong image from review-193/e WE2 (third shape: a directive in outer, the use in read-only dep; cxx/we3pre, we3post)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: ./dep/o.h:5:15: error: static assertion failed due to requirement 'u() == 1'.
+slip (WP-220 run): declare dropped ['relocate outer::legacy => outer :: acme']; verify `not_verified`, observers ['not_parsed'].

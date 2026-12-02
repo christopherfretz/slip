@@ -1,0 +1,1 @@
+WP-220 fix round 2 re-check c (landed in fix round 3), class "a declared line verify does not observe": chained rules a=>b, b=>c; kept a::x() moved into b. nm: b::x() instead of a::x().

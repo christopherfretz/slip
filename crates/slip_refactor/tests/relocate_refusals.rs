@@ -2376,7 +2376,13 @@ const UNITS: &[(&str, &str, Option<&str>)] = &[
     ("concept", "template <class T> concept C0 = true;\n", Some("legacy::C0")),
     ("namespace-alias", "namespace L0 = ::dep_ns;\n", Some("legacy::L0")),
     ("namespace-alias-self", "namespace L1 = ::legacy;\n", Some("legacy::L1")),
-    ("using-decl", "using ::dep_ns::g;\n", Some("legacy::g")),
+    // WP-220 fix round 4 (Part B, design 220r2 §4): the using-shadow is a member
+    // unit at the declaration's span, so the pin set holds two keys with one display.
+    // WP-220 fix round 4 (Part B, design 220r2 §4): the using-shadow is a member unit
+    // at the declaration's span, tied to it, so the fold's pin set holds two keys with
+    // one display. (`inline_mismatch` pins the plan's own mover list, which names the
+    // using-declaration only: see `sf_d1_...`.)
+    ("using-decl", "using ::dep_ns::g;\n", Some("legacy::g, legacy::g")),
     ("using-enum", "using enum dep_ns::DE;\n", None),
     ("static-fn", "static int sf0() { return 0; }\n", Some("legacy::sf0()")),
     ("extern-c", "extern \"C\" { inline int cf0() { return 0; } }\n", Some("legacy::cf0()")),
@@ -2441,6 +2447,10 @@ fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
             let files = [("dep/d.h", dep), ("a.cpp", a.as_str())];
             let lp = pin_loop(&name, &r, "", &files, None);
             if let Some(p) = pins {
+                // WP-220 fix round 4: `inline_mismatch` pins the plan's mover list
+                // (`blocks.rs` `collect_block_movers`), where a using-shadow is no unit:
+                // the using-declaration's pin keeps the shadow through the fold's tie.
+                let p = if shape == "inline" && *t == "using-decl" { "legacy::g" } else { p };
                 let refused = format!("refuse({kind}) a.cpp:2:1 pin {p}");
                 assert_refused_then_kept(&name, &lp, &[refused.as_str()], &files, None);
             } else {
@@ -4912,14 +4922,14 @@ fn verify_wa_k1(
     files: &[(&str, &str)],
     post: &BTreeMap<String, Vec<u8>>,
     kept: &str,
-) -> common::verify_cli::Outcome {
+) -> common::verify_cli_part2::Outcome {
     let pre: BTreeMap<String, Vec<u8>> =
         files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
     let root = common::work_root().join(format!("{tag}-verify"));
     let pre_dir = write_tree(&root, "pre", &pre);
     let post_dir = write_tree(&root, "post", post);
     let obs = cpp_observers(files);
-    let img = common::verify_cli::Image {
+    let img = common::verify_cli_part2::Image {
         pre: &pre_dir,
         post: &post_dir,
         observers: &obs,
@@ -4927,7 +4937,7 @@ fn verify_wa_k1(
         kept_keys: &[],
         std: "c++20",
     };
-    common::verify_cli::verify_image(&root.join("work"), &img)
+    common::verify_cli_part2::verify_image(&root.join("work"), &img)
 }
 
 /// The image K1 wrote for each WA-K1 shape (step 0 of package K2): `b.h`'s
@@ -4968,13 +4978,13 @@ fn wa_k1_refuses(case: &WaK1, want: &[&str]) {
     let post = &lp.last.as_ref().unwrap().actual_post;
     // The cured image keeps the pinned function where it was.
     match verify_wa_k1(&format!("{}-cured", case.tag), &files, post, "kept legacy::g()\n") {
-        common::verify_cli::Outcome::Rejected(why) => {
+        common::verify_cli_part2::Outcome::Rejected(why) => {
             panic!("{}: verify rejects the kept image: {why}", case.tag)
         }
-        common::verify_cli::Outcome::Skipped(why) => {
+        common::verify_cli_part2::Outcome::Skipped(why) => {
             eprintln!("{}: verify skipped: {why}", case.tag);
         }
-        common::verify_cli::Outcome::Verified => {}
+        common::verify_cli_part2::Outcome::Verified => {}
     }
 }
 
@@ -5022,11 +5032,11 @@ fn wa_k1_verify_rejects_the_naive_images() {
         ] {
             let files: Vec<(&str, &str)> = owned.iter().map(|(p, t)| (*p, t.as_str())).collect();
             match verify_wa_k1(&format!("{tag}-naive"), &files, &wa_k1_naive(&files), "") {
-                common::verify_cli::Outcome::Rejected(_) => {}
-                common::verify_cli::Outcome::Skipped(why) => {
+                common::verify_cli_part2::Outcome::Rejected(_) => {}
+                common::verify_cli_part2::Outcome::Skipped(why) => {
                     eprintln!("{tag}: verify skipped: {why}");
                 }
-                common::verify_cli::Outcome::Verified => {
+                common::verify_cli_part2::Outcome::Verified => {
                     panic!("{tag}: verify accepts the naive WA-K1 image")
                 }
             }
@@ -5041,11 +5051,13 @@ fn wa_k1_verify_rejects_the_naive_images() {
         ("c.cpp", "#define ALT\n#include \"b.h\"\n"),
     ];
     match verify_wa_k1("wa-k3-q2-9-noassert-naive", &files, &wa_k1_naive(&files), "") {
-        common::verify_cli::Outcome::Rejected(why) => {
+        common::verify_cli_part2::Outcome::Rejected(why) => {
             assert!(why.contains("other::legacy") && why.contains("other::acme"), "{why}");
         }
-        common::verify_cli::Outcome::Skipped(why) => eprintln!("q2-9: verify skipped: {why}"),
-        common::verify_cli::Outcome::Verified => panic!("q2-9: verify accepts the naive image"),
+        common::verify_cli_part2::Outcome::Skipped(why) => eprintln!("q2-9: verify skipped: {why}"),
+        common::verify_cli_part2::Outcome::Verified => {
+            panic!("q2-9: verify accepts the naive image")
+        }
     }
 }
 
@@ -5471,9 +5483,13 @@ fn k3_a_linkage_block_around_the_include_never_writes_a_wrong_image() {
     let image = &lp.last.as_ref().unwrap().actual_post;
     let kept = if blessed.is_empty() { "" } else { "kept legacy::g()\n" };
     match verify_wa_k1("k3-linkage", &files, image, kept) {
-        common::verify_cli::Outcome::Rejected(why) => panic!("k3-linkage: verify rejects: {why}"),
-        common::verify_cli::Outcome::Skipped(why) => eprintln!("k3-linkage: verify skipped: {why}"),
-        common::verify_cli::Outcome::Verified => {}
+        common::verify_cli_part2::Outcome::Rejected(why) => {
+            panic!("k3-linkage: verify rejects: {why}")
+        }
+        common::verify_cli_part2::Outcome::Skipped(why) => {
+            eprintln!("k3-linkage: verify skipped: {why}");
+        }
+        common::verify_cli_part2::Outcome::Verified => {}
     }
 }
 
@@ -5595,9 +5611,11 @@ fn wa_k2_verify_rejects_the_naive_images() {
             "{tag}"
         );
         match verify_wa_k1(&format!("{tag}-naive"), &files, &naive, "") {
-            common::verify_cli::Outcome::Rejected(_) => {}
-            common::verify_cli::Outcome::Skipped(why) => eprintln!("{tag}: verify skipped: {why}"),
-            common::verify_cli::Outcome::Verified => {
+            common::verify_cli_part2::Outcome::Rejected(_) => {}
+            common::verify_cli_part2::Outcome::Skipped(why) => {
+                eprintln!("{tag}: verify skipped: {why}");
+            }
+            common::verify_cli_part2::Outcome::Verified => {
                 panic!("{tag}: verify accepts the naive WA-K2 image")
             }
         }
@@ -5767,9 +5785,13 @@ fn carried_to_wp_194_l7_d3_a_mixed_primary_moves_away_from_its_pinned_macro_spec
     let err = compile("l7-d3", image, None).unwrap_err();
     assert!(err.contains("no template named 'SequenceElementTraits'"), "{err}");
     match verify_wa_k1("l7-d3", &files, image, "") {
-        common::verify_cli::Outcome::Rejected(_) => {}
-        common::verify_cli::Outcome::Skipped(why) => eprintln!("l7-d3: verify skipped: {why}"),
-        common::verify_cli::Outcome::Verified => panic!("l7-d3: verify accepts the wrong image"),
+        common::verify_cli_part2::Outcome::Rejected(_) => {}
+        common::verify_cli_part2::Outcome::Skipped(why) => {
+            eprintln!("l7-d3: verify skipped: {why}");
+        }
+        common::verify_cli_part2::Outcome::Verified => {
+            panic!("l7-d3: verify accepts the wrong image")
+        }
     }
 }
 
@@ -5824,9 +5846,11 @@ fn carried_to_wp_195_l3_an_explicit_instantiation_s_qualifier_is_not_requalified
     let err = compile("l3-explicit-instantiation", image, None).unwrap_err();
     assert!(err.contains("use of undeclared identifier 'legacy'"), "{err}");
     match verify_wa_k1("l3-explicit-instantiation", &files, image, "") {
-        common::verify_cli::Outcome::Rejected(why) => assert!(why.contains("not_parsed"), "{why}"),
-        common::verify_cli::Outcome::Skipped(why) => eprintln!("l3: verify skipped: {why}"),
-        common::verify_cli::Outcome::Verified => panic!("l3: verify accepts the wrong image"),
+        common::verify_cli_part2::Outcome::Rejected(why) => {
+            assert!(why.contains("not_parsed"), "{why}");
+        }
+        common::verify_cli_part2::Outcome::Skipped(why) => eprintln!("l3: verify skipped: {why}"),
+        common::verify_cli_part2::Outcome::Verified => panic!("l3: verify accepts the wrong image"),
     }
 }
 
@@ -5971,7 +5995,7 @@ fn verify_rule(
     r: &MigrateRule,
     files: &[(&str, &str)],
     post: &BTreeMap<String, Vec<u8>>,
-) -> common::verify_cli::Outcome {
+) -> common::verify_cli_part2::Outcome {
     let pre: BTreeMap<String, Vec<u8>> =
         files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
     let root = common::work_root().join(format!("{tag}-verify"));
@@ -5985,7 +6009,7 @@ fn verify_rule(
         name(&r.to[..r.to.len() - 1]),
         String::from_utf8_lossy(&r.to[r.to.len() - 1])
     );
-    let img = common::verify_cli::Image {
+    let img = common::verify_cli_part2::Image {
         pre: &pre_dir,
         post: &post_dir,
         observers: &obs,
@@ -5993,7 +6017,7 @@ fn verify_rule(
         kept_keys: &[],
         std: "c++20",
     };
-    common::verify_cli::verify_image(&root.join("work"), &img)
+    common::verify_cli_part2::verify_image(&root.join("work"), &img)
 }
 
 /// `files` with `edits` (`(file, text)`) applied: a hand-written image.
@@ -6006,19 +6030,25 @@ fn image_of(files: &[(&str, &str)], edits: &[(&str, &str)]) -> BTreeMap<String, 
     m
 }
 
-fn assert_rejected(tag: &str, o: common::verify_cli::Outcome) {
+fn assert_rejected(tag: &str, o: common::verify_cli_part2::Outcome) {
     match o {
-        common::verify_cli::Outcome::Rejected(_) => {}
-        common::verify_cli::Outcome::Skipped(why) => eprintln!("{tag}: verify skipped: {why}"),
-        common::verify_cli::Outcome::Verified => panic!("{tag}: verify accepts the wrong image"),
+        common::verify_cli_part2::Outcome::Rejected(_) => {}
+        common::verify_cli_part2::Outcome::Skipped(why) => {
+            eprintln!("{tag}: verify skipped: {why}");
+        }
+        common::verify_cli_part2::Outcome::Verified => {
+            panic!("{tag}: verify accepts the wrong image")
+        }
     }
 }
 
-fn assert_verified(tag: &str, o: common::verify_cli::Outcome) {
+fn assert_verified(tag: &str, o: common::verify_cli_part2::Outcome) {
     match o {
-        common::verify_cli::Outcome::Verified => {}
-        common::verify_cli::Outcome::Skipped(why) => eprintln!("{tag}: verify skipped: {why}"),
-        common::verify_cli::Outcome::Rejected(why) => panic!("{tag}: verify rejects: {why}"),
+        common::verify_cli_part2::Outcome::Verified => {}
+        common::verify_cli_part2::Outcome::Skipped(why) => {
+            eprintln!("{tag}: verify skipped: {why}");
+        }
+        common::verify_cli_part2::Outcome::Rejected(why) => panic!("{tag}: verify rejects: {why}"),
     }
 }
 

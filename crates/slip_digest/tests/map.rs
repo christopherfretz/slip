@@ -324,6 +324,8 @@ fn s8_5_cause_counters() {
         names: Vec::new(),
         rule_use: Vec::new(),
         kept: Vec::new(),
+        named: Vec::new(),
+        named_more: [0; 3],
         name_strings: Vec::new(),
         namespace_parts: Vec::new(),
         namespace_openings: Vec::new(),
@@ -341,6 +343,7 @@ fn s8_5_cause_counters() {
         owned_causes: Vec::new(),
         ownership_pending: None,
         cmdline_skipped_groups: Vec::new(),
+        predefine_skipped_includes: 0,
     };
     let got: Vec<(String, u64)> =
         counters(&output).into_iter().map(|c| (c.name, c.value)).collect();
@@ -748,6 +751,8 @@ fn s9_5_map_unit_passes_rule_use_through() {
         Output {
             rule_use: Vec::new(),
             kept: Vec::new(),
+            named: Vec::new(),
+            named_more: [0; 3],
             made: Vec::new(),
             fixed: Vec::new(),
             ..on

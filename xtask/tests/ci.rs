@@ -860,3 +860,50 @@ fn wp206_mfa_step_env_and_sfb_required_features_note() {
 
 #[allow(dead_code)]
 fn _assert_types_imported(_: &Path, _: OsString) {}
+
+/// WP-220 ruling 7: the gate does not run `slip_refactor/relocate_render`, whose cases
+/// `slip_cli`'s `relocate_render_verify` runs whole; it still checks the target was
+/// built, and keeps every other target (of that package too).
+#[test]
+fn wp220_not_in_gate_drops_relocate_render_only() {
+    use std::collections::BTreeSet;
+    let key = |pkg: &str, name: &str| test_runner::TargetKey {
+        package_id: format!("path+file:///{pkg}#0.0.0"),
+        name: name.to_owned(),
+        kind: vec!["test".to_owned()],
+        src_path: PathBuf::from(format!("/{pkg}/tests/{name}.rs")),
+    };
+    let spec = |k: test_runner::TargetKey| test_runner::BinarySpec {
+        name: k.name.clone(),
+        timing_key: format!("{}::{}", k.package_id, k.name),
+        display_path: k.name.clone(),
+        target_key: Some(k),
+        executable: PathBuf::from("/bin/true"),
+        args: Vec::new(),
+        cwd: None,
+        env: Vec::new(),
+        env_remove: Vec::new(),
+    };
+    let mut meta = test_runner::WorkspaceMeta::default();
+    for pkg in ["slip_refactor", "slip_cli", "other"] {
+        let id = format!("path+file:///{pkg}#0.0.0");
+        meta.packages.insert(
+            id.clone(),
+            test_runner::PackageMeta { id, name: pkg.to_owned(), ..Default::default() },
+        );
+    }
+    let all = [
+        key("slip_refactor", "relocate_render"),
+        key("slip_refactor", "relocate_fold"),
+        key("slip_cli", "relocate_render_verify"),
+        key("other", "relocate_render"),
+    ];
+    let mut specs: Vec<_> = all.iter().cloned().map(spec).collect();
+    let mut expected: BTreeSet<_> = all.iter().cloned().collect();
+    let dropped = ci::drop_not_in_gate(&mut specs, &mut expected, &meta);
+    assert_eq!(dropped, ["slip_refactor/relocate_render"]);
+    let left: Vec<_> = specs.iter().map(|s| s.target_key.clone().unwrap()).collect();
+    assert_eq!(left, all[1..]);
+    assert_eq!(expected, all[1..].iter().cloned().collect());
+    assert_eq!(ci::NOT_IN_GATE, [("slip_refactor", "relocate_render")]);
+}

@@ -1,0 +1,6 @@
+Wrong image from review-195/c probe e21-dep-inline-ns-template-dependent (review-195c/crates/slip_refactor/tests/zz_review195c.rs); policy: ''; clang post: a.cpp: a.cpp:4:15: error: static assertion failed due to requirement 'acme::m(0) == 1'
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; changed `template <class> int legacy::m(type-parameter-0-0)`, derived_changed `legacy::m<int>(int)::<definition>`, derived_changed `zz_check_0::<value>`.

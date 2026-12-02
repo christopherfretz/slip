@@ -1,0 +1,1 @@
+WP-220 fix round 2 re-check c (landed in fix round 3), class "a declared line verify does not observe": kept stayer moved to acme and a new legacy::s() forwards to it (one held, one via). nm: acme::s() added; legacy::s() body changed.

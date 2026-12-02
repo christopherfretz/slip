@@ -1,0 +1,5 @@
+declare ok
+states indeterminate_only mismatch
+finding indeterminate legacy::tf(legacy::TM<int> &)
+stale direct
+stale left legacy::tf(legacy::TM<int> &)

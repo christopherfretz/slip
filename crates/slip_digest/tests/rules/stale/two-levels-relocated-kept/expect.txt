@@ -1,2 +1,6 @@
 use 2 via 1 direct 1 kept_via 1
 use 3 via 1 direct 1 kept_via 1
+named direct 2 keyed legacy::detail::k
+named direct 3 keyed legacy::detail::k
+named kept_via 2 keyed acme::impl::d
+named kept_via 3 keyed acme::impl::d

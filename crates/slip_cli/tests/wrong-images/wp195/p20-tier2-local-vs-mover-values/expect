@@ -1,0 +1,4 @@
+declare ok
+states mismatch
+finding changed f()
+finding derived_changed zz_check_1::<value>

@@ -1,0 +1,1 @@
+relocate a::a::legacy => a::a :: acme

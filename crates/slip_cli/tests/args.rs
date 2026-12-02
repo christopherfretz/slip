@@ -481,6 +481,7 @@ fn s8_usage_text() {
         "slip declare --plan",
         "slip units --plan",
         "--post-image",
+        "--key-fields",
         "--strict-names",
         "--strict-strings",
         "--declared <file>",
@@ -759,8 +760,8 @@ fn s8_8_declare_options() {
     assert!(line.contains("more than once"), "{line}");
 }
 
-// §8.9: the options of `units`; `--post-image` takes no value; `--match`
-// repeats.
+// §8.9: the options of `units`; `--post-image` and `--key-fields` take no
+// value; `--match` repeats.
 #[test]
 fn s8_9_units_options() {
     assert_eq!(
@@ -769,6 +770,7 @@ fn s8_9_units_options() {
             "--plan",
             "abcd",
             "--post-image",
+            "--key-fields",
             "--root",
             "/s",
             "--post",
@@ -786,6 +788,7 @@ fn s8_9_units_options() {
         UnitsArgs {
             plan: "abcd".into(),
             post_image: true,
+            key_fields: true,
             image: image(&[("/s", "/p")]),
             store: "s".into(),
             only: vec![b"a".to_vec()],
@@ -794,7 +797,13 @@ fn s8_9_units_options() {
         }
     );
     let u = units_args(&["units", "--plan", "p"]);
-    assert!(!u.post_image && u.matches.is_empty() && u.image == ImageArgs::default());
+    assert!(
+        !u.post_image && !u.key_fields && u.matches.is_empty() && u.image == ImageArgs::default()
+    );
+    assert_eq!(
+        usage_error(&["units", "--plan", "p", "--key-fields=1"]),
+        "`--key-fields` takes no value"
+    );
     // The flag before another option: it takes nothing from it.
     let u = units_args(&["units", "--post-image", "--plan", "p"]);
     assert!(u.post_image);

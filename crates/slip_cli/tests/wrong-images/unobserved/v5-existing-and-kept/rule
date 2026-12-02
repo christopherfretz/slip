@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+existing acme::y(long)
+kept legacy::y(int)

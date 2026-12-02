@@ -1,0 +1,8 @@
+Wrong image from review-195/c probe e08c-directive-through-moving-alias-cured (review-195c/crates/slip_refactor/tests/zz_review195c.rs); policy: 'stay legacy::inner::s()\nstay legacy::A'; clang post: a.cpp: a.cpp:6:15: error: static assertion failed due to requirement 'legacy::inner::s() == 1'
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped ['kept legacy::A']; verify `not_verified`, observers ['mismatch']; changed `legacy::inner::s()`, derived_changed `zz_check_0::<value>`.
+
+WP-220 fix round 1 (ruling 6): `slip declare` now resolves `kept legacy::A` in the pre-images (no post-image unit has the name, the alias moved), so it is taken; the observer is also stale by `kept_via`.

@@ -1,0 +1,6 @@
+Wrong image from review-193/f WF1 (f1g-adl-template; cxx/adlt_pre.cpp, adlt_naive.cpp)
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:3:50: error: unexpected namespace name 'acme': expected expression.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['not_parsed'].

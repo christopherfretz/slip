@@ -1,0 +1,1 @@
+WP-220 fix round 4: `stayer-chained-existing-held` with `y(acme::S)` moved on to `modern` (the second rule). A stayer the image moved: clang 19, a dependency's `acme::y(s)` no longer compiles. Rejected: `stale moved modern::y(acme::S)`, the key `via`.

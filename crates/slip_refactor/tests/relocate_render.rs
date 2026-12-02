@@ -14,7 +14,9 @@
 
 #![allow(clippy::too_many_lines, reason = "each test lists its variants together")]
 
-mod common;
+pub(crate) mod common;
+
+use common::verify_cli;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -488,8 +490,24 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
 /// post images with clang when one is on `PATH`.
 fn run(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str) -> Done {
     let done = converge(tag, files, obs, policy);
-    check_images(tag, &done, obs);
+    check_images(tag, &done, obs, policy);
     done
+}
+
+/// The planner's stayer keys for `files` under `policy` (`StaySetPart.kept`, then the
+/// raw keys of `local_kept`, as [`check_images`] hands them to the verify hook), with
+/// no image rendered: for the hook tests that verify a hand-made image under the
+/// planner's own keys (WP-220 fix round 4, re-check d V1 c1).
+#[allow(dead_code, reason = "used by slip_cli's relocate_render_verify, not by this target")]
+pub(crate) fn planner_kept(
+    tag: &str,
+    files: &[(&str, &str)],
+    obs: &[(&str, &[&str])],
+    policy: &str,
+) -> Vec<Digest> {
+    let done = converge(tag, files, obs, policy);
+    let st = &done.out.stay_set;
+    st.kept.iter().copied().chain(st.local_kept.iter().map(|l| l.key)).collect()
 }
 
 /// [`run`] without the image check.
@@ -566,7 +584,7 @@ fn converge(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: 
     Done { fx, out, rounds }
 }
 
-fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])]) {
+fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str) {
     let root = done.fx.tree.root();
     let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
     let mut posts = Vec::new();
@@ -578,21 +596,240 @@ fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])]) {
         }
         posts.push(format!("--- {rel}\n{post}"));
     }
-    let Some(cc) = compiler() else {
+    if let Some(cc) = compiler() {
+        for &(main, args) in obs {
+            let (ok, diag) = clang(&cc, &pre_dir, main, args);
+            assert!(ok, "{tag}: the pre image of {main} does not compile:\n{diag}");
+            let (ok, diag) = clang(&cc, &post_dir, main, args);
+            assert!(
+                ok,
+                "{tag}: the post image of {main} does not compile:\n{diag}\n{}\n{}",
+                posts.join("\n"),
+                done.summary()
+            );
+        }
+    } else {
         assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no clang++");
         eprintln!("{tag}: no clang++ on PATH; images not compiled");
+    }
+    if !verify_target() {
         return;
+    }
+    // WP-220 part 2: the converged image must verify (else a pinned class).
+    // The rule, and a `kept` line per key of the plan's `kept` lists (`09` §4: the stay
+    // set less the entities that are a dependency's in every observer), and per `stay`
+    // line of the case's policy as the user wrote it (WP-220 SF4: not from the planner
+    // alone, so a stayer the planner moved is stale in verify).
+    let st = &done.out.stay_set;
+    let kept: Vec<Digest> =
+        st.kept.iter().copied().chain(st.local_kept.iter().map(|l| l.key)).collect();
+    let stays = policy_stays(policy);
+    let img = verify_cli::Image {
+        pre: &pre_dir,
+        post: &post_dir,
+        observers: obs,
+        declared: "relocate legacy => :: acme\n",
+        kept_keys: &kept,
+        stays: &stays,
+        std: "c++20",
     };
-    for &(main, args) in obs {
-        let (ok, diag) = clang(&cc, &pre_dir, main, args);
-        assert!(ok, "{tag}: the pre image of {main} does not compile:\n{diag}");
-        let (ok, diag) = clang(&cc, &post_dir, main, args);
-        assert!(
-            ok,
-            "{tag}: the post image of {main} does not compile:\n{diag}\n{}\n{}",
-            posts.join("\n"),
-            done.summary()
-        );
+    let work = root.join("zz_verify");
+    verify_cli::assert_verifies(tag, &work, &img, known_p1(), &|| {
+        format!("{}\n{}", posts.join("\n"), done.summary())
+    });
+}
+
+/// The targets of the `stay` lines of `policy` (`spec/migrate.md` §7), as written.
+fn policy_stays(policy: &str) -> Vec<&str> {
+    policy
+        .lines()
+        .map(|l| l.split('#').next().unwrap_or_default().trim())
+        .filter_map(|l| l.strip_prefix("stay"))
+        .filter(|t| t.starts_with(char::is_whitespace))
+        .map(str::trim)
+        .collect()
+}
+
+/// Whether this build runs `slip verify` on the images: `slip_cli`'s
+/// `relocate_render_verify.rs` mounts this file as its module `cases`, and that target
+/// alone does (WP-220 part 2; this target keeps its cost without verify, and has no
+/// `slip` executable: WP-220 fix round 2, design 220r §6).
+fn verify_target() -> bool {
+    module_path!() != "relocate_render"
+}
+
+/// The converged images `slip verify` does not accept (`docs/wp/WP-220.md` part 2):
+/// `relocate_render.p1`, one `<case tag> <class>[ | <expect>]…` per line, `#` comments.
+/// Each stays rejected with the shape its expects state (`verify_cli::Pin::matches`), or
+/// its case fails; a case not listed fails on a rejection.
+fn known_p1() -> &'static [verify_cli::Pin] {
+    static KNOWN: std::sync::OnceLock<Vec<verify_cli::Pin>> = std::sync::OnceLock::new();
+    KNOWN.get_or_init(|| {
+        let mut seen = BTreeSet::new();
+        let mut known = Vec::new();
+        for l in include_str!("relocate_render.p1").lines() {
+            let l = l.trim();
+            if l.is_empty() || l.starts_with('#') {
+                continue;
+            }
+            let (head, expect) = l.split_once(" | ").unwrap_or((l, ""));
+            let (tag, class) =
+                head.split_once(' ').expect("relocate_render.p1: `<tag> <class>[ | …]`");
+            assert!(seen.insert(tag), "relocate_render.p1: {tag} twice");
+            let (class, why) = p1_class(class.trim());
+            // `SLIP_P1_LIST=1` surveys the cases to write this file again: a line of
+            // the old grammar is a pin of no lines there, not a panic of every case.
+            let list = std::env::var_os("SLIP_P1_LIST").is_some_and(|v| v == "1");
+            let lines = match verify_cli::Pin::parse_expect(expect) {
+                Ok(lines) => lines,
+                Err(_) if list => Vec::new(),
+                Err(e) => panic!("relocate_render.p1: {tag}: {e}"),
+            };
+            let pin = verify_cli::Pin { tag: tag.to_owned(), class, why, lines };
+            if !list {
+                pin.check_class().unwrap_or_else(|e| panic!("relocate_render.p1: {tag}: {e}"));
+            }
+            known.push(pin);
+        }
+        known
+    })
+}
+
+/// The class and cause of each class name of `relocate_render.p1`. `I`: verify cannot
+/// decide (every finding is `indeterminate`); `P1`: verify rejects what the planner
+/// predicted; `H`: the harness or tooling, not a prediction (WP-220 SF3).
+fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
+    use verify_cli::Class::{H, I, K, P1};
+    match class {
+        // `I`: the keyless cases (FR10 to FR12, NL3, MFI1, SFL1, C1) hold a template whose
+        // requires-clause has a lambda (`requires ([] { return true; }())`), which has no
+        // unit key; the units that reach it are "unaccounted key/cycle". Verify neither
+        // confirms nor refutes the plan: its coverage debt (WP-214). By the indeterminate
+        // units the report names. Most also leave the keyless unit itself in `legacy`, in no
+        // `kept` list (no `kept` line can name a fallback key): `stale` by `direct`, which
+        // the pin allows only for the keyless units it names (WP-220 SF2).
+        "I_requires" => (I, "I: indeterminate: a template with a lambda in its requires-clause"),
+        "I_lambda" => (I, "I: indeterminate: a specialisation on a lambda's closure type"),
+        "I_operands" => (I, "I: indeterminate: `<operands>` reaching a keyless unit"),
+        "I_friend" => (I, "I: indeterminate: a friend of a keyless class template"),
+        "I_class" => (I, "I: indeterminate: a keyless class template and its members"),
+        // WP-221's LLVM `BitmaskEnum.h` model includes `<type_traits>`: verify reports
+        // `std::aligned_storage_t::<operands>` derived indeterminate (a standard library
+        // alias template the plan does not touch). Joined the verify target with main's
+        // WP-221 cases (WP-220 fix round 3's merge); a case to open.
+        "I_std_operands" => {
+            (I, "I: indeterminate: `<operands>` of a standard library alias template")
+        }
+        // `namespace L = ::legacy;` (`changed legacy::L`) and `using namespace legacy;`
+        // (`<using_directive legacy>` removed, `… (the part the rule moves)` added) are
+        // what `09` U3 and U1 ask for (an alias whose referents are mixed keeps the
+        // stayers' view; a directive is paired or retargeted); verify compares a reference
+        // to a namespace by the namespace, not by its rule image, and does not sanction
+        // the paired directive.
+        "namespace_reference_under_rule" => {
+            (P1, "P1: verify gap: namespace references under the rule (09 U1/U3)")
+        }
+        // `static union { … };` stays: the plan keeps the union and its members; verify
+        // counts the union's unnamed object (`legacy::(unnamed)`, keyed), in no `kept`
+        // list, as `direct` (stale, `spec/verify.md` §9.2). The planner and verify
+        // disagree. WP-220 fix round 2: the signature names the key (`left <key16>`), a
+        // case to open, not a coverage gap.
+        "anonymous_union_object" => {
+            (P1, "P1: stale: the anonymous union's object is in no kept list")
+        }
+        // WP-220 fix round 2 (survey): `using namespace in;` inside `namespace legacy`
+        // (`fr11_wj2_udir`) is a keyed unit `legacy::(unnamed)` that stays when the
+        // keyless `rf` holds the block, in no `kept` list: verify counts it `direct`
+        // (stale by a keyed unit). Pinned `I_requires` before the signature named stale
+        // entities. The planner and verify disagree, as for the union's object: a case to
+        // open.
+        // WP-228's cases (main's, joining this target in the closing commit's merge of
+        // c303a76b0; main has no verify target): a macro-written using-directive that
+        // stays with the class its macro writes (`#define M(n) using namespace inner;
+        // struct n {…}`, `stay legacy::A`, and the WP-221 cases it un-ignored) is
+        // `legacy::(unnamed)` too, in no `kept` list: 56 pins, a case to open (E1).
+        "using_directive_unkept" => {
+            (P1, "P1: stale: a using-directive that stays is in no kept list")
+        }
+        // Review 220e N1 (closing commit): a `using enum` whose text stays (a macro
+        // writes it with a kept unit: WP-228's `using_enum` cases) is content-keyed
+        // (`#content:… legacy::<using_enum …>`): no `kept` line can name it, and verify
+        // counts it `direct` (stale by a keyed unit), with its using-shadows, which the
+        // planner does not keep either (N1, blocked on the policy binder:
+        // `stay_set_holds_a_kept_using_enum_and_its_shadows`). A case to open, as for
+        // a using-directive.
+        "using_enum_unkept" => (P1, "P1: stale: a `using enum` that stays is in no kept list"),
+        // WP-228 N-2 (main's `render_wp228_global_using_overload_split`, joining this
+        // target in the closing commit's merge): `using ::legacy::inner::f;` whose
+        // overloads split across the rule (`stay f(int)` or `stay f(long)`): the image
+        // keeps one using-declaration, spelled for one side, and loses the other side's
+        // using-shadow (`removed legacy::<shadow legacy::inner::f(int)>`). Noted for
+        // WP-227's U2 in `docs/wp/WP-228.md`; verify sees it, the planner does not.
+        "using_overload_split" => {
+            (P1, "P1: a using-declaration whose overloads split loses a shadow (WP-227 U2)")
+        }
+        // (`using_declaration_unkept`, fix round 3's class of a using-declaration that the
+        // WP-221 F1 tie keeps and whose using-shadow was in no `kept` list, is retired by
+        // fix round 4's Part B: the extract keeps each shadow with its using-declaration,
+        // design 220r2 §4. Of its 13 pins, 11 verify; `wp221_f1_inline_stay_S` is
+        // `stay_target_no_unit` and `wp221_llvm_bitmask_stay_fpclasstest` `I_std_operands`.)
+        // `friend constexpr int fsp<>(FS);` written `::acme::fsp<>` (or `::legacy::fsp<>`):
+        // the reference render's marks loop rewrites every mark, names the plan keeps too
+        // (09 R2: "keep"), so the planner never predicted this image (review-220 SF3).
+        // Whether verify should accept a requalified friend is a separate question.
+        "friend_requalified" => {
+            (H, "H: the reference render requalifies a friend the plan keeps (09 R2)")
+        }
+        // The reference render rewrites marks in every file, read-only ones too: it writes
+        // `::legacy::fsp<>` in `dep/e.h` (`render_wp220_r1_readonly_header_unedited`).
+        "render_edits_readonly" => (H, "H: the reference render edits a read-only header"),
+        // (`kept_key_follows_owner` and `c_linkage_kept`, the fix round 2 classes of a
+        // kept key whose parent is a class or template and of a C-linkage stayer, were
+        // retired by fix round 3's owner ruling; fix round 4 retires that ruling's
+        // `stay_target_partial` and `unfit_stay_owner_moves` too: the harness writes every
+        // stayer key as a `stayer` line, verbatim, and `slip declare` covers it,
+        // `spec/verify.md` §2.3. A C-linkage stayer is `c_linkage_stayer` below.)
+        // A policy `stay` target that no unit of either image is named by, as `slip units`
+        // names units: a function template (`template <class> int legacy::ff(…)`), a
+        // member of an inline namespace (`legacy::lts_1::In` for `legacy::In`), a
+        // block-scope declaration (`aa`, `hh()`, `x` in `legacy::inner::g3`). The harness
+        // writes no `stayer` line for it and reports `unbound no_unit <target>`, so that
+        // stayer is not checked; the rest of the image is. Matching a policy's C++ name
+        // against display names is fix-up (`docs/requests/kiln-workarounds.md`) until
+        // Kiln's designated-members query (KQ, Kiln WP-3872) binds the target. WP-220 fix
+        // round 2: 20 keyless cases pinned `I_*` before had such a target too (the old
+        // pins did not see it).
+        "stay_target_unnamed" => (H, "H: a policy stay target no unit is named by"),
+        // WP-220 re-check b N1: a policy `stay` target that no unit of the pre-image
+        // stands for at all (a block-scope declaration inside a lambda, a stayer the fold
+        // removed): not a gap of naming, uncheckable until Kiln's designated-members
+        // query (KQ, Kiln WP-3872) says what the target designates.
+        "stay_target_no_unit" => (H, "H: a policy stay target no pre-image unit stands for"),
+        // WP-228's `stay legacy::inner::*` (a policy wildcard): the harness's binder
+        // (ledger row 83) binds names, not wildcards, so it is `unbound no_unit`.
+        "stay_target_wildcard" => (H, "H: the harness binds no policy wildcard target"),
+        // WP-228's `wp228_n1_only_using_stay_X`: `stay legacy::other::X` claims every unit
+        // of the `Key` name `X` (ledger row 83, coarse on purpose), so the using-declaration
+        // `legacy::inner::X` and its shadow, which the plan moves, are `stayer` lines too:
+        // `kept unheld`. A harness over-rejection, cured by KQ2.
+        "stay_target_claims_moved" => {
+            (H, "H: the harness's claims take a moved unit of the same Key name (row 83)")
+        }
+        // WP-220 fix round 4 (design 220r2 §1): the plan keeps a key of C language
+        // linkage. `slip declare` covers it with itself and verify finds it `unfit` (`kept
+        // unfit <key16> <name>`): a C-linkage entity is a member of every namespace one of
+        // its declarations is in, and one key cannot say which (`spec/verify.md` §2.3,
+        // §8). Fails closed, a right image over-rejected until the walk counts a C-linkage
+        // entity's declarations one by one (the C-linkage package, open item O1).
+        "c_linkage_stayer" => (P1, "P1: the plan keeps a C-linkage key, unfit until O1's package"),
+        // WP-220 re-check b Q4: a right image rejected because Kiln declares the
+        // elaborated `struct MB` of `friend int ::acme::fs<>(struct MB *);` (inside
+        // `legacy::A`) in `acme`; clang and gcc find `legacy::MB`. Kiln WP-3868; the
+        // right outcome is `c1v_friend_spec_right_image_verifies`, ignored until it lands.
+        "kiln_friend_elaborated_scope" => {
+            (K, "K: Kiln WP-3868: a friend's elaborated type declared in the wrong scope")
+        }
+        _ => panic!("relocate_render.p1: unknown class `{class}`"),
     }
 }
 
@@ -609,6 +846,8 @@ const STAY: BlockDisposition = BlockDisposition::AllStayers;
 /// WB1: `x.h` included at file scope and again nested in `namespace legacy`: two views of
 /// one text and two entities (`legacy::Y`, `legacy::legacy::Y`) refuse `include_split`;
 /// pinned, the header stays and the includer's block splits around its `#include`.
+/// The use `Y` in `Mine` is `legacy::Y` (clang: `'Y':'legacy::Y'`), not
+/// `legacy::legacy::Y`: marked so before WP-220, a wrong post-image only `slip verify` saw.
 #[test]
 fn render_mf1_wb1_file_scope_and_nested_views() {
     let r = run(
@@ -618,7 +857,7 @@ fn render_mf1_wb1_file_scope_and_nested_views() {
             (
                 "m.cpp",
                 "#include \"x.h\"\nnamespace legacy {\n#include \"x.h\"\n\
-                 struct Mine { $(Y|legacy::legacy::Y) a; };\n}\n\
+                 struct Mine { $(Y|legacy::Y) a; };\n}\n\
                  $(legacy::Y) g1;\n$(legacy::legacy::Y) g2;\n$(legacy::Mine) g3;\n",
             ),
         ],
@@ -1421,6 +1660,26 @@ fn render_c2_readonly_template_hidden_friend() {
         let r = run(tag, &[("h.h", &hdr), ("c.cpp", &main)], &one("c.cpp"), policy);
         assert!(!r.stays("legacy::Other"), "{tag}: {}", r.summary());
     }
+}
+
+/// WP-220 finding R1 (render defect): the reference render rewrites the marks of every
+/// file, read-only ones too. C2's `c2v_friend_spec` read-only variant writes
+/// `friend constexpr int ::legacy::fsp<>(FS);` in `dep/e.h`, which no plan edits; only
+/// `slip verify` saw it (`legacy::FS` changed). The test asserts the right image and is
+/// ignored until the render leaves read-only files alone.
+#[test]
+#[ignore = "render defect (WP-220 R1): the reference render requalifies a mark in the read-only dep/e.h"]
+fn render_wp220_r1_readonly_header_unedited() {
+    let dep = "namespace legacy {\ntemplate <class U> constexpr int fsp(U u) { return u.p; }\n\
+               template <class T> struct FS { friend constexpr int $(fsp|legacy::fsp)<>(FS); \
+               private: int p = 10; };\n}\n";
+    let a = "#include \"dep/e.h\"\nstatic_assert($(legacy::fsp)($(legacy::FS)<int>{}) == 10);\n\
+             namespace legacy { int fa() { return 0; } }\n";
+    let r = run("wp220_r1", &[("dep/e.h", dep), ("a.cpp", a)], &one("a.cpp"), "");
+    let root = r.fx.tree.root();
+    let pre = std::fs::read_to_string(root.join("zz_pre/dep/e.h")).unwrap();
+    let post = std::fs::read_to_string(root.join("zz_post/dep/e.h")).unwrap();
+    assert_eq!(pre, post, "the render edited the read-only dep/e.h");
 }
 
 /// C2's class (a key from a template carries no entity information): hidden friends of a
@@ -7845,6 +8104,126 @@ fn render_wp221_f1_adl_using_silent() {
     });
 }
 
+/// WP-220 fix round 4, Part B (design 220r2 §4; re-check d Q6 / N2, the
+/// `using_declaration_unkept` pins): in the N60 shape under `stay legacy::F`, the planner's
+/// `StaySetPart.kept` holds the keys of `F`, of the using-declaration the F1 tie keeps
+/// beside it, and of that using-declaration's using-shadow (a unit of
+/// its own whose text is the using-declaration's): contract E1, "every keyed unit whose
+/// text stays". Before Part B the shadow was missing (step 0 (b)), and verify found it
+/// `left` with no line: a right image rejected.
+#[test]
+fn stay_set_holds_a_kept_using_declaration_and_its_shadows() {
+    let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
+             using $(detail|~x.h:constexpr E operator|:legacy::detail)::operator|;\n\
+             enum F : unsigned { fx = 1, fy = 2 };\nstruct K { int v; };\n}\n";
+    let m = "#include \"x.h\"\nint pick($(legacy::F) f) { return 0; }\nint pick(unsigned) { return 1; }\n\
+             int main() { return pick($(legacy::fx|~x.h:fx =:legacy::fx) | $(legacy::fy|~x.h:fy =:legacy::fy)) + $(legacy::K){}.v; }\n";
+    let r = converge(
+        "fr4_partb_stay_F",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::F\n",
+    );
+    let kept = &r.out.stay_set.kept;
+    let names = r.fx.names();
+    let (lo, _) = range_of(&r, "x.h", "using detail::operator|;");
+    let at: BTreeSet<Digest> = spans_of(&r, "x.h")
+        .into_iter()
+        .filter(|&((a, b), _)| a <= lo && lo < b)
+        .flat_map(|(_, keys)| keys)
+        .collect();
+    // At the using-declaration's span: `F` and `K` (WP-221's tie), the using-declaration
+    // (its ownership name is `legacy::operator|`) and, from Part B, its using-shadow, a
+    // member row with no ownership entity of its own.
+    let tied: BTreeSet<Digest> =
+        ["legacy::F", "legacy::K", "legacy::operator|"].iter().map(|n| r.fx.key(n)).collect();
+    let shadows: Vec<&Digest> = at.iter().filter(|k| !tied.contains(k)).collect();
+    assert!(tied.is_subset(&at), "{at:?} {names:?}");
+    assert_eq!(shadows.len(), 1, "the using-shadow's row: {at:?} {names:?}");
+    assert!(!names.values().any(|k| k == shadows[0]), "{names:?}");
+    for k in &at {
+        assert!(
+            kept.contains(k),
+            "{k:?} (at the using-declaration) is not in `kept`: {kept:?}\n{}",
+            r.summary()
+        );
+    }
+}
+
+/// WP-220 fix round 4, Part B's tie: `stay` of a using-declaration keeps its using-shadow
+/// (a unit of its own at the same span, tied both ways) wherever the extract writes the
+/// using-declaration's row: a plain root, an inline one, an `extern "C++"` block (the
+/// subtree path) and an `#include`d file (W1). Without the tie the shadow is a mover at
+/// the stayer's span: the block is refused again, pinning it, and never converges.
+#[test]
+fn stay_of_a_using_declaration_keeps_its_shadow() {
+    let dep = "#pragma once\nnamespace dep_ns { inline int g() { return 0; } }\n";
+    let using_decl = "using ::dep_ns::g;\n";
+    for (tag, open, body, close) in [
+        ("plain", "namespace legacy {\n", using_decl, "}\n"),
+        ("inline", "inline namespace legacy {\n", using_decl, "}\n"),
+        ("linkage", "namespace legacy {\n", "extern \"C++\" {\nusing ::dep_ns::g;\n}\n", "}\n"),
+        ("included", "namespace legacy {\n", "#include \"u.h\"\n", "}\n"),
+    ] {
+        let hdr = format!(
+            "#pragma once\n#include \"d.h\"\n{open}{body}inline int h() {{ return 1; }}\n{close}"
+        );
+        let main_cpp = "#include \"x.h\"\nint main() { return legacy::g() + legacy::h() - 1; }\n";
+        let name = format!("fr4_tie_{tag}");
+        let files = [("d.h", dep), ("u.h", using_decl), ("x.h", hdr.as_str()), ("m.cpp", main_cpp)];
+        let r = converge(&name, &files, &one("m.cpp"), "stay legacy::g\n");
+        let needle = if tag == "included" { "#include \"u.h\"" } else { "using ::dep_ns::g;" };
+        let (lo, _) = range_of(&r, "x.h", needle);
+        let at: BTreeSet<Digest> = spans_of(&r, "x.h")
+            .into_iter()
+            .filter(|&((span_lo, span_hi), _)| span_lo <= lo && lo < span_hi)
+            .flat_map(|(_, keys)| keys)
+            .collect();
+        let names = r.fx.names();
+        let using = names.iter().find(|(n, _)| *n == "legacy::g" || *n == "g").map(|(_, k)| *k);
+        let using = using.unwrap_or_else(|| panic!("{name}: no using-declaration: {names:?}"));
+        let h = names.iter().find(|(n, _)| n.ends_with("h()")).map(|(_, k)| *k).unwrap();
+        let shadows: Vec<&Digest> = at.iter().filter(|&&k| k != using).collect();
+        assert!(at.contains(&using), "{name}: {at:?} {names:?}");
+        assert_eq!(shadows.len(), 1, "{name}: the using-shadow's row: {at:?} {names:?}");
+        assert_eq!(r.rounds.len(), 1, "{name}: {:?}", r.rounds);
+        let kept = &r.out.stay_set.kept;
+        assert!(kept.contains(&using) && kept.contains(shadows[0]), "{name}: {kept:?}");
+        assert!(!kept.contains(&h), "{name}: `h` moves: {kept:?}");
+    }
+}
+
+/// Review 220e N1 (class: E1 is unmet for a declaration kind). A `using enum` has no key
+/// of its own (content-keyed), but each of its using-shadows (the enumerators it brings
+/// into `legacy`) is a unit `slip units` lists, whose text is the `using enum`'s. When a
+/// macro writes `struct K` and the `using enum` at one span (or a foreign declaration
+/// holds both), `stay legacy::K` keeps the span, so the shadows' text stays, and
+/// contract E1 (`spec/migrate.md` §5.2) puts their keys in `kept`. Today the planner
+/// keeps `K` alone and verify finds the shadows `stale … left` (a right image rejected,
+/// fail closed). Writing the shadows' rows (as for a using-declaration) is the fix, but
+/// a block the fold refuses then pins each shadow as `stay legacy::<enumerator>`, which
+/// the policy binder does not bind ("names no entity", `relocate_refusals` `open1`,
+/// `open3`, `sf_d1`): blocked on the binder (ledger row 73, or a Kiln designator for a
+/// using-shadow). The `using enum` itself would stay `stale` (`using_enum_unkept`).
+/// Variants: a scoped and an unscoped enumeration, one in another namespace, a foreign
+/// declaration. clang 19 compiles each pre and right post image.
+#[test]
+#[ignore = "blocked: a refused block's pin of a using-enum shadow names no entity \
+            (policy binder, ledger row 73); review 220e N1"]
+fn stay_set_holds_a_kept_using_enum_and_its_shadows() {
+    kept_with_k(&[
+        ("e220_using_enum_macro", "#define DECLS {k} using enum ::dep_ns::E;\nDECLS\n", 2, true),
+        ("e220_ue_macro_unscoped", "#define DECLS {k} using enum ::dep_ns::F;\nDECLS\n", 2, true),
+        ("e220_ue_macro_other_ns", "#define DECLS {k} using enum ::other::G;\nDECLS\n", 1, true),
+        (
+            "e220_ue_foreign",
+            "#include \"begin.h\"\n{k}\nusing enum ::dep_ns::E;\n#include \"end.h\"\n",
+            2,
+            false,
+        ),
+    ]);
+}
+
 /// WP-221 fix round 1, F1 variants. Each fails (does not compile, or exits 1) without
 /// the tie under its `stay`:
 /// - an operator template on a class (`P{1} == P{2}`), not an enumeration;
@@ -7991,5 +8370,77 @@ fn render_wp221_kiln_km1_renders() {
             fs.push(("m.cpp", KM1_USE));
             let _ = run(&format!("wp221_km1r_{t}_{pn}"), &fs, &one("m.cpp"), pol);
         }
+    }
+}
+
+/// The closing commit's variants of shapes that write using-shadows, or none (review
+/// 220e N1). In a foreign declaration (`extern "C++" {` and `}` written by headers)
+/// every unit is recorded at the declaration's home span; before the closing commit that
+/// path wrote no using-shadow rows, so `using ::dep_ns::g;` beside a kept `K` left its
+/// key and its shadow out of `kept` (E1; verify: `stale … left legacy::g`). The block
+/// spans inclusions, so the fold refuses it `IncludeSplit` and it stays whole (`h`
+/// too). `plain` (a `using enum` with its own text, moving) and `in_class` (a class
+/// member, no unit of its own) record nothing beside `K`.
+#[test]
+fn stay_set_shadow_variants() {
+    kept_with_k(&[
+        (
+            "e220_ue_foreign_using_declaration",
+            "#include \"begin.h\"\n{k}\nusing ::dep_ns::g;\n#include \"end.h\"\n",
+            2,
+            false,
+        ),
+        ("e220_ue_plain", "{k}\nusing enum ::dep_ns::E;\n", 0, true),
+        (
+            "e220_ue_in_class",
+            "struct K { using enum ::dep_ns::E; int v = int(ea) - 1; };\n",
+            0,
+            true,
+        ),
+    ]);
+}
+
+/// Runs each `(tag, body, others, h_moves)` under `stay legacy::K`: `x.h` holds
+/// `namespace legacy {` + `body` (`{k}` is `struct K { int v; };`) + `inline int h()`.
+/// Every key recorded at a span holding `K`'s row is kept (contract E1); `others` is the
+/// number of keys there besides `K`; `h_moves` whether `h` is not kept.
+fn kept_with_k(cases: &[(&str, &str, usize, bool)]) {
+    let dep = "#pragma once\nnamespace dep_ns { enum class E { ea = 1, eb = 2 }; \
+               enum F { fa = 1, fb = 2 }; inline int g() { return 0; } }\n\
+               namespace other { enum class G { g1 = 1 }; }\n";
+    let main_cpp =
+        "#include \"x.h\"\nint main() { return $(legacy::K){}.v + $(legacy::h)() - 1; }\n";
+    for &(tag, body, others, h_moves) in cases {
+        let body = body.replace("{k}", "struct K { int v; };");
+        let header = format!(
+            "#pragma once\n#include \"d.h\"\nnamespace legacy {{\n{body}\
+             inline int h() {{ return 1; }}\n}}\n"
+        );
+        let files = [
+            ("d.h", dep),
+            ("begin.h", "extern \"C++\" {\n"),
+            ("end.h", "}\n"),
+            ("x.h", header.as_str()),
+            ("m.cpp", main_cpp),
+        ];
+        let r = run(tag, &files, &one("m.cpp"), "stay legacy::K\n");
+        let names = r.fx.names();
+        let (key_k, key_h) = (r.fx.key("legacy::K"), r.fx.key("legacy::h()"));
+        let at: BTreeSet<Digest> = spans_of(&r, "x.h")
+            .into_values()
+            .filter(|keys| keys.contains(&key_k))
+            .flatten()
+            .collect();
+        assert!(at.contains(&key_k), "{tag}: no row of K: {names:?}");
+        assert_eq!(at.len() - 1, others, "{tag}: the keys with K: {at:?} {names:?}");
+        let kept = &r.out.stay_set.kept;
+        for key in &at {
+            assert!(
+                kept.contains(key),
+                "{tag}: {key:?} (with K) is not kept: {kept:?}\n{}",
+                r.summary()
+            );
+        }
+        assert_eq!(!kept.contains(&key_h), h_moves, "{tag}: `h` moves: {kept:?}");
     }
 }

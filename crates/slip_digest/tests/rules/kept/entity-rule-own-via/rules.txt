@@ -1,0 +1,4 @@
+# WP-220 fix round 2 (re-check b q1_e2): a kept key an entity rule's own match reaches is `via`:
+# counted in that rule's kept_via (before, only a namespace rule's chain was), so the observer is
+# stale. (`slip declare` and the Declared reader refuse this kept key: the rule produces it.)
+relocate legacy::s() => acme :: =

@@ -1,0 +1,6 @@
+# WP-220 fix round 3 (re-check c SF1; design 220r §7 step 2): chained rules (legacy => acme,
+# acme => modern) with `existing` members of acme (a class and a function taking it) left behind in
+# acme and kept: no rule reaches them (existing), so each is `held`, not `direct` of rule 2 and not
+# `via`; z moves on to modern.
+relocate legacy => :: acme
+relocate acme => :: modern

@@ -1050,17 +1050,19 @@ fn s6_6_rule2_leading_global_before_a_macro_qualifier() {
     });
 }
 
-/// `docs/wp/WP-085.md` item 5: a `::` not found on the line of the first
-/// component gives no extent; the place is then the rest of the name.
+/// `docs/wp/WP-085.md` item 5, read from Kiln (WP-216 task 1): a leading
+/// `::` on the line before the first component starts the extent, where
+/// Kiln recorded it (`global_colon`); the byte reading searched only the
+/// first component's line and gave none.
 #[test]
-fn s7_4_rule3_global_not_found_then_the_written_rest() {
+fn s7_4_rule3_a_global_on_the_line_before_starts_the_extent() {
     let src = "namespace a { int c; }\nint u = ::\na::c;\n";
     main_only(src, |_, s| {
         let r = s.references_to(one(s, "a::c"));
         assert_eq!(r.len(), 1);
-        assert_eq!(extent(s, r[0]), None);
+        assert_eq!(show(s, extent(s, r[0])), "main.cpp:::\na::c");
         assert_eq!(show(s, name(s, r[0])), "main.cpp:c");
-        assert_eq!(place(s, Value::Reference(r[0])), "nearest main.cpp:a::c");
+        assert_eq!(place(s, Value::Reference(r[0])), "own main.cpp:::\na::c");
     });
 }
 
@@ -1533,24 +1535,27 @@ fn every(s: &KilnSubject<'_>) -> Vec<String> {
         .collect()
 }
 
-/// §6.6 rule 2 and rule 4 (A1): a qualifier the table does not link
-/// (`decltype(s)::`) ends Kiln's chain, so where the written name starts
-/// is not known: no extent, never one too short. The name range stays.
+/// §6.6 rule 2 (A1, read from Kiln by WP-216 task 1): a qualifier the
+/// table does not link (`decltype(s)::`) ends Kiln's chain, and Kiln
+/// records its first token (`specifier_lo`): the extent starts at the
+/// `decltype`, also when the name is on the next line (where the byte
+/// reading gave the name alone, too short). The name range stays.
 #[test]
-fn s6_6_rule2_an_unlinked_decltype_qualifier_gives_no_extent() {
+fn s6_6_rule2_an_unlinked_decltype_qualifier_starts_the_extent() {
     let src = "namespace a { struct S { static int m; using T = int; enum E { e }; }; }
 a::S s;
 int y1 = decltype(s)::m;
 decltype(s)::T y2 = 0;
-int y3 = decltype(s)::e;
+int y3 = decltype(s)::
+e;
 ";
     main_only(src, |_, s| {
-        assert_eq!(refs(s, one(s, "a::S::m")), ["main.cpp:m | -"]);
-        assert_eq!(refs(s, one(s, "a::S::T")), ["main.cpp:T | -"]);
-        assert_eq!(refs(s, one(s, "a::S::e")), ["main.cpp:e | -"]);
-        // §7.4 rule 3: the place is the written tokens the table gives.
+        assert_eq!(refs(s, one(s, "a::S::m")), ["main.cpp:m | main.cpp:decltype(s)::m"]);
+        assert_eq!(refs(s, one(s, "a::S::T")), ["main.cpp:T | main.cpp:decltype(s)::T"]);
+        assert_eq!(refs(s, one(s, "a::S::e")), ["main.cpp:e | main.cpp:decltype(s)::\ne"]);
+        // §7.4 rule 3: the place is the extent.
         let r = s.references_to(one(s, "a::S::m"))[0];
-        assert_eq!(place(s, Value::Reference(r)), "nearest main.cpp:m");
+        assert_eq!(place(s, Value::Reference(r)), "own main.cpp:decltype(s)::m");
     });
 }
 
@@ -1719,10 +1724,14 @@ fn s6_5_rule6_the_counter_compares_identifiers() {
     });
 }
 
-/// §6.6 rule 4 (B4): where the start of a written name is not exactly
-/// found, the extent is null, never too short or too long.
+/// §6.6 rule 4 (B4), read from Kiln (WP-216 task 1): the start of a
+/// written name is Kiln's record of its leading `::` or `~`, wherever that
+/// token is: from a macro's body (`G a::c`, `GQ(a)::c`, `TL S`: the
+/// extent holds the invocation, as Kiln's range of a span that starts at
+/// an expansion's first token does), or on the line before. The byte
+/// reading found none of these and gave no extent.
 #[test]
-fn s6_6_rule4_extents_that_are_not_found() {
+fn s6_6_rule4_a_lead_from_a_macro_or_another_line() {
     let src = "namespace a { int c; }
 struct S { ~S(); };
 #define G ::
@@ -1736,13 +1745,25 @@ void f(S *p) { p->TL S(); }
 ";
     main_only(src, |_, s| {
         // `c` keeps its name range each time (in `GQ(a)::c` it is file
-        // text after the invocation); no extent is found.
-        assert_eq!(refs(s, one(s, "a::c")), ["main.cpp:c | -"; 3]);
-        // `a` after `G`, after a `::` ending the line, and after the
-        // `::` of `GQ`'s body: no extent.
-        assert_eq!(refs(s, one(s, "a")), ["main.cpp:a | -"; 3]);
+        // text after the invocation).
+        assert_eq!(
+            refs(s, one(s, "a::c")),
+            [
+                "main.cpp:c | main.cpp:G a::c",
+                "main.cpp:c | main.cpp:::\na::c",
+                "main.cpp:c | main.cpp:GQ(a)::c"
+            ]
+        );
+        assert_eq!(
+            refs(s, one(s, "a")),
+            [
+                "main.cpp:a | main.cpp:G a",
+                "main.cpp:a | main.cpp:::\na",
+                "main.cpp:a | main.cpp:GQ(a)"
+            ]
+        );
         let e = every(s);
-        assert!(!e.iter().any(|x| x.ends_with("main.cpp:~S") || x.ends_with("TL S")), "{e:#?}");
+        assert!(e.iter().any(|x| x.ends_with("main.cpp:TL S")), "{e:#?}");
     });
 }
 

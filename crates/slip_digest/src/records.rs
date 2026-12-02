@@ -685,6 +685,8 @@ mod tests {
             names,
             rule_use: Vec::new(),
             kept: Vec::new(),
+            named: Vec::new(),
+            named_more: [0; 3],
             name_strings: Vec::new(),
             namespace_parts: Vec::new(),
             namespace_openings: Vec::new(),
@@ -702,6 +704,7 @@ mod tests {
             owned_causes: Vec::new(),
             ownership_pending: None,
             cmdline_skipped_groups: Vec::new(),
+            predefine_skipped_includes: 0,
         }
     }
 
@@ -783,7 +786,10 @@ mod tests {
                     owned_causes: Vec::new(),
                     ownership_pending: None,
                     cmdline_skipped_groups: Vec::new(),
+                    predefine_skipped_includes: 0,
                     kept: Vec::new(),
+                    named: Vec::new(),
+                    named_more: [0; 3],
                     name_strings: Vec::new(),
                     namespace_parts: Vec::new(),
                     namespace_openings: Vec::new(),
