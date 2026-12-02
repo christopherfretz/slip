@@ -119,14 +119,11 @@ fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize
 
 #[test]
 fn wp218_k6_tu_standard_headers_not_refused() {
-    let libcxx = std::path::Path::new("/usr/include/c++/v1/utility").is_file();
-    if !libcxx {
-        eprintln!("k6_tu: no libc++ headers at /usr/include/c++/v1; libc++ cases not run");
-    }
+    assert!(
+        std::path::Path::new("/usr/include/c++/v1/utility").is_file(),
+        "k6_tu: libc++ headers missing at /usr/include/c++/v1/utility; install libc++-19-dev libc++abi-19-dev"
+    );
     for (std, lib) in [("c++17", false), ("c++20", false), ("c++17", true), ("c++20", true)] {
-        if lib && !libcxx {
-            continue;
-        }
         let tag = format!("{std}-{}", if lib { "libcxx" } else { "libstdcxx" });
         let (units, plain_any, k6) = run(&format!("{tag}-plain"), std, lib, "");
         assert!(units > 1000, "{tag}: the standard headers were digested: {units}");

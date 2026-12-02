@@ -4,8 +4,8 @@
 //! write a minimal build tree and log their calls). The end-to-end tests
 //! fetch and configure a tiny local git repository holding a three-file
 //! cmake project with one generated header; they need `git`, `cmake`,
-//! `make` and a C++ compiler, and are reported `SKIP` with the reason
-//! otherwise (an error under `SLIP_REQUIRE_ALL=1`, spec/harness.md §1).
+//! `make`, and a C/C++ compiler (`clang-19`/`clang++-19` or `cc`/`c++`) on
+//! `PATH` (checked by `cargo xtask ci` preflight) and panic if any is absent.
 //! No test uses the network.
 
 #![cfg(unix)]
@@ -457,7 +457,7 @@ fn lock() {
 
 // ---------------------------------------------------------- end to end
 
-/// The tools the end-to-end tests need, or the reason they are skipped.
+/// The tools the end-to-end tests require, or the error naming what is missing.
 fn real_tools() -> Result<(String, String), String> {
     let path = std::env::var_os("PATH");
     for t in ["git", "cmake", "make"] {
@@ -471,14 +471,6 @@ fn real_tools() -> Result<(String, String), String> {
         }
     }
     Err("no C and C++ compiler (clang-19/clang++-19 or cc/c++) on PATH".to_owned())
-}
-
-fn skip(test: &str, reason: &str) {
-    assert!(
-        std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-        "{test}: required by SLIP_REQUIRE_ALL=1 but cannot run: {reason}"
-    );
-    eprintln!("SKIP {test}: {reason}");
 }
 
 /// A git repository at `dir` with a three-file cmake project (one
@@ -527,13 +519,13 @@ fn tiny_repo(dir: &Path) {
     git(&["commit", "-q", "-am", "after the tag"]);
 }
 
-/// §8.3: fetch and configure against a local repository.
+/// §8.3: fetch and configure against a local repository (tools checked by
+/// `cargo xtask ci` preflight, WP-240 SF-2).
 #[test]
 fn fetch_and_configure_a_local_project() {
-    let (cc, cxx) = match real_tools() {
-        Ok(t) => t,
-        Err(reason) => return skip("fetch_and_configure_a_local_project", &reason),
-    };
+    let (cc, cxx) = real_tools().unwrap_or_else(|reason| {
+        panic!("fetch_and_configure_a_local_project: gate prerequisite missing: {reason}")
+    });
     let fx = Fixture::empty("corpus-e2e");
     tiny_repo(&fx.path("upstream"));
     let url = fx.path("upstream").display().to_string();
@@ -579,11 +571,11 @@ fn fetch_and_configure_a_local_project() {
 }
 
 /// §8.3 fetch: a tag the repository does not have fails and leaves no
-/// `src`.
+/// `src` (tools checked by `cargo xtask ci` preflight, WP-240 SF-2).
 #[test]
 fn fetch_of_a_missing_tag() {
     if let Err(reason) = real_tools() {
-        return skip("fetch_of_a_missing_tag", &reason);
+        panic!("fetch_of_a_missing_tag: gate prerequisite missing: {reason}");
     }
     let f = Fixture::empty("corpus-notag");
     tiny_repo(&f.path("upstream"));

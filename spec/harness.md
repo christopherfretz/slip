@@ -26,11 +26,26 @@ tests are specified in `spec/pitfalls.md` §1.
 1. **One definition of the gate.** `cargo xtask ci` is what "the gate" means
    locally and in any CI system; CI configuration only chooses slices.
 2. **Lints run first** and need no build of anything but `xtask`.
-3. **Nothing is skipped silently.** A test that cannot run for lack of a
-   capability (a tool, a corpus) is reported as `SKIP` with the reason, and
-   is an `ERROR` when the environment variable `SLIP_REQUIRE_ALL=1` is set.
-   A transform test reports a missing capability as an oracle skipped
-   (§6.4), with the same rule.
+3. **Nothing is skipped silently.** `cargo xtask ci` sets `SLIP_REQUIRE_ALL=1`
+   on every `test`, `kiln`, and doc-test (`cargo test --doc`) run, and checks
+   host toolchain and tool prerequisites in `preflight` before running tests.
+   Gate prerequisites — the tools and headers `preflight` checks, plus
+   build-order requirements such as the `slip` binary in `verify_cli_part2` —
+   fail or become `ERROR` under `SLIP_REQUIRE_ALL=1` rather than skipping.
+   Host properties (volume case folding, mount trust such as `/dev/shm` and
+   `/tmp`, uid 0) and the fixed item-7 clang AST dump-size limit stay `SKIP`,
+   are always surfaced in the gate log, and are counted in the `skips:` summary
+   (where `--require-no-skips <reason>` / `SLIP_CI_REQUIRE_NO_SKIPS` can fail
+   the gate on any named reason). `ci` removes `SLIP_REQUIRE_ALL` from the
+   environment of the `transform` and `clang-lint` steps, whatever the
+   caller exports, because `transform`'s `require:`
+   directive only checks host properties (`case-insensitive`), while
+   `clang++-19` is already gated by `preflight` (and missing clang already
+   fails `transform` without `--no-clang` and fails `clang-lint` outright);
+   their `SKIP` lines still feed the `skips:` summary and `--require-no-skips`.
+   When a caller explicitly sets `SLIP_REQUIRE_ALL=1` on `cargo xtask transform`,
+   an unavailable `require:` capability or missing-compiler clang oracle skip
+   becomes `ERROR` (§6.3, §6.4).
 4. **Tight gates on deterministic numbers, loose on time.** Counters are
    compared exactly; time and memory are recorded and reviewed as trends
    (§7).
@@ -43,13 +58,14 @@ tests are specified in `spec/pitfalls.md` §1.
 ## 2. The gate
 
 ```
-cargo xtask ci [--quick] [--step <name>]… [--keep-going]
+cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--require-no-skips <reason>]…
 ```
 
 Steps, in order. A failing step stops the gate unless `--keep-going`.
 
 | Step | What | `--quick` |
 |---|---|---|
+| `preflight` | host toolchain & tool prerequisite checks (WP-240) | no |
 | `lint` | §3 | yes |
 | `fmt` | `cargo fmt --all --check` | yes |
 | `clippy` | `cargo clippy --all-targets -- -D warnings` over the selected crates | yes |
@@ -62,13 +78,33 @@ Steps, in order. A failing step stops the gate unless `--keep-going`.
 The *selected crates* are the workspace's default members (the crates that
 do not link Kiln). `--quick` is the implementer's bar before handback for
 work in those crates; work in a crate that links Kiln runs the full gate.
+`--quick` does not run `preflight`.
 `--step` runs only the named steps, in gate order; it may repeat, and a
 step named twice runs once. With `--quick` and `--step` together the named
-steps run and each must be a quick step: `--quick --step kiln` is a usage
-error. An unknown step, a `--step` without a name or an unknown option is a
-usage error: `xtask ci: <message>` and the usage text on standard error,
-exit status 2, nothing runs.
+steps run and each must be a quick step: `--quick --step kiln` and
+`--quick --step preflight` are usage errors. `--require-no-skips <reason>`
+(or `SLIP_CI_REQUIRE_NO_SKIPS`, `;`- or newline-separated) fails the gate
+with `ci: FAILED (skips)` if any test emitted a skip line matching
+`<reason>` as a substring; it may repeat, and an empty reason is a usage
+error. An unknown step, a `--step` without a name, a `--require-no-skips`
+without a non-empty reason, or an unknown option is a usage error:
+`xtask ci: <message>` and the usage text on standard error, exit status 2,
+nothing runs.
 
+- Before any step runs (after rejecting `SLIP_BLESS`), the gate prints its
+  first line naming the host's toolchain versions and pinned Kiln commit:
+  `host: rustc=<ver>; clang++-19=<ver>; clang-19=<ver>; libc++=<ver>; libstdc++=<ver>; kiln=<pin>`
+  (`clang++-19=` and `clang-19=` from `--version` of each on `PATH`).
+- `preflight` checks every gate prerequisite before `lint` on full runs:
+  `clang++-19` and `clang-19` on `PATH`, libc++ 19 headers
+  (`/usr/lib/llvm-19/include/c++/v1/ranges`), libstdc++ C++ standard library
+  headers (`/usr/include/c++/<version>/cstddef`), and `patch`, `df`, `git`,
+  `python3`, `cmake`, and `make` on `PATH`. Each missing prerequisite fails
+  the step with an actionable message naming the apt package(s) to install
+  (`clang-19`, `libc++-19-dev`, `libc++abi-19-dev`, `lld-19`,
+  `build-essential`, `patch`, `coreutils`, `git`, `python3`, `cmake`, `make`,
+  `scripts/provision.sh --full`). `SLIP_CI_HOST_ROOT` overrides the root
+  prefix (`/`) for testing.
 - `lint` runs in-process over the repository root and prints its
   violations (§3), or `lint: <error>` when the files cannot be listed.
 - `fmt`, `clippy` and `test` run the commands of the table without `-p`,
@@ -96,7 +132,9 @@ exit status 2, nothing runs.
   workspace (including tests and benchmarks) fail the gate.
 
 Cargo is `$CARGO` if set and non-empty, else `cargo` on `PATH`, run in the
-repository root with the inherited environment and output. A cargo that
+repository root with the inherited environment and output, less the
+variables the gate removes (`SLIP_REQUIRE_ALL` for `transform` and
+`clang-lint`, below; the pair tests' variables, §6.1). A cargo that
 cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
 
@@ -106,8 +144,20 @@ ends. The `test` and `kiln` steps build with
 `cargo test --no-run --message-format=json-render-diagnostics`, cross-check
 discovered executables against `cargo metadata --no-deps --format-version 1`
 (skipping `test: true` targets whose `required-features` are not enabled and
-printing a note naming them), run the binaries concurrently, and run doc tests
-via `cargo test --doc`. Concurrency is bounded by
+printing a note naming them), run the binaries concurrently with
+`--show-output` and `SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose
+passing-test output while surfacing every skip line into the gate log), and
+run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1`, whatever
+the caller exports. The `transform` and `clang-lint` steps run with
+`SLIP_REQUIRE_ALL` removed from their environment, whatever the caller
+exports (their
+`require:` checks are host properties such as `case-insensitive`, while
+`clang++-19` is already enforced by `preflight` and by `transform`/`clang-lint`
+themselves), and any emitted `SKIP …` lines still feed into the gate's skip
+accounting. At the end of the run (before the final verdict
+line), `ci` prints `skips: none` or `skips: <n> total` followed by each
+distinct skip reason with its count (`  <count>x <reason>`), and checks any
+`--require-no-skips` / `SLIP_CI_REQUIRE_NO_SKIPS` constraints. Concurrency is bounded by
 `N = min(SLIP_CI_JOBS (default min(4, cores)), memory.max / est_rss_bytes).max(1)`
 with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
 - `SLIP_CI_JOBS`: positive integer upper bound on concurrent test binaries
@@ -595,13 +645,26 @@ names them)` when an oracle was turned off by `oracle:` or skipped.
 `--verbose` prints, under each test, `  <area>/<name>: oracle <name>
 off|skipped: <reason>` for each. Exit status 1 if the gate would fail.
 
-**`SLIP_REQUIRE_ALL=1`** (§1 principle 3): a test skipped for an
-unavailable `require:` capability (`SKIP`) is an `ERROR` (`<reason>
-(SLIP_REQUIRE_ALL=1)`), and a test that passes with its clang oracle
-skipped for want of a compiler (not for `--no-clang`) is an `ERROR`,
-"the clang oracle was skipped: no compiler (SLIP_REQUIRE_ALL=1)".
-It is for a host that has every capability and must show it: a release
-candidate's gate.
+**`SLIP_REQUIRE_ALL=1`** (§1 principle 3): `cargo xtask ci` sets
+`SLIP_REQUIRE_ALL=1` on every `test`, `kiln`, and doc-test (`--doc`) run to
+enforce gate prerequisites (the tools and headers `preflight` checks, plus
+build-order requirements such as the `slip` binary in `verify_cli_part2`).
+Host properties (volume case folding, mount trust, uid 0) and the fixed
+item-7 dump-size limit stay `SKIP` and are surfaced and counted in the
+`skips:` summary. `cargo xtask ci` deliberately removes `SLIP_REQUIRE_ALL`
+from the environment of `transform` and `clang-lint`, whatever the caller
+exports, because `transform`'s `require:`
+directive checks host properties (`case-insensitive`, §6.2), while
+`clang++-19` is already gated by `preflight` (and missing clang fails
+`transform` without `--no-clang` and fails `clang-lint` outright); any
+`SKIP` lines from `transform` and `clang-lint` still feed the `skips:`
+summary and `--require-no-skips`. When a caller explicitly invokes
+`cargo xtask transform` with `SLIP_REQUIRE_ALL=1` (e.g. on a case-insensitive
+host asserting every `require:` case runs), an unavailable `require:`
+capability (`SKIP`) becomes an `ERROR` (`<reason> (SLIP_REQUIRE_ALL=1)`), and
+a test that passes with its clang oracle skipped for want of a compiler (not
+for `--no-clang`) becomes an `ERROR`, "the clang oracle was skipped: no
+compiler (SLIP_REQUIRE_ALL=1)".
 
 `--bless` rewrites `expect.txt` and `post/` from the run, for tests whose
 output's structure and store are sound, whose records are of the tree,

@@ -46,8 +46,8 @@ impl Drop for Scratch {
 }
 
 /// Written to the test's standard error directly, not through `eprintln!`,
-/// so that the test harness does not capture it: a skip and the compiler
-/// used are visible in every run.
+/// so that the test harness does not capture it: the compiler used is visible
+/// in every run.
 fn say(text: &str) {
     let _ = writeln!(std::io::stderr(), "{text}");
 }
@@ -304,15 +304,10 @@ fn is_allowed_warning(line: &str) -> bool {
 fn s2_1_6_examples_under_another_compiler() {
     let s = Scratch::new("cxx");
     let compilers = suitable_compilers(&s.0);
-    if compilers.is_empty() {
-        let reason = format!("no C++26 compiler among {COMPILERS:?} on PATH");
-        assert!(
-            std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-            "SLIP_REQUIRE_ALL=1 and {reason}"
-        );
-        say(&format!("SKIP header.rs s2_1_6_examples_under_another_compiler: {reason}"));
-        return;
-    }
+    assert!(
+        !compilers.is_empty(),
+        "no C++26 compiler among {COMPILERS:?} on PATH (checked by `cargo xtask ci` preflight)"
+    );
     let include = repository_resource().join("include");
     let examples = repository_resource().join("examples");
     let tmp = s.0.join("tmp");

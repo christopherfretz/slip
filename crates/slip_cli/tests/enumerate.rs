@@ -3763,13 +3763,7 @@ fn assert_clang19_valid(dir: &Path, main_rel: &str, extra_args: &[&str]) {
                 String::from_utf8_lossy(&out.stderr)
             );
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            assert!(
-                std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-                "clang++-19 not found under SLIP_REQUIRE_ALL=1"
-            );
-        }
-        Err(e) => panic!("failed to spawn clang++-19: {e}"),
+        Err(e) => panic!("failed to spawn clang++-19 (gate prerequisite, WP-240): {e}"),
     }
 }
 
