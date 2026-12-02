@@ -161,6 +161,14 @@ fn sleep_forever() -> ! {
     }
 }
 
+/// Current parent PID from `/proc/self/stat` (field 4), zero `unsafe` (WP-229 FR1, N-3).
+fn current_ppid() -> Option<u32> {
+    let text = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let rest = text.rsplit_once(')')?.1;
+    // `rest` begins at field 3 (state); field 4 (ppid) is index 1.
+    rest.split_whitespace().nth(1)?.parse().ok()
+}
+
 impl Task for Fake {
     fn run(&mut self, job: &Job) -> Result<Shard, String> {
         let loose = if self.scratch { Some(self.make_scratch(job)?) } else { None };
@@ -170,6 +178,23 @@ impl Task for Fake {
         }
         result
     }
+}
+
+fn wait_for_gate(gate: &std::path::Path) -> Result<(), String> {
+    let initial_ppid = current_ppid();
+    let deadline = std::time::Instant::now() + Duration::from_mins(2);
+    while !gate.exists() {
+        if std::time::Instant::now() >= deadline {
+            return Err(format!("wait gate timed out after 120s: {}", gate.display()));
+        }
+        if let (Some(init), Some(now)) = (initial_ppid, current_ppid())
+            && now != init
+        {
+            return Err(format!("wait gate abandoned: parent exited (ppid {init} -> {now})"));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
 }
 
 fn behave(job: &Job) -> Result<Shard, String> {
@@ -220,6 +245,10 @@ fn behave(job: &Job) -> Result<Shard, String> {
         "sleep" => {
             let ms: u64 = value.parse().map_err(|_| format!("sleep: bad time {value:?}"))?;
             std::thread::sleep(Duration::from_millis(ms));
+            Ok(ok_shard(job))
+        }
+        "wait" => {
+            wait_for_gate(std::path::Path::new(value))?;
             Ok(ok_shard(job))
         }
         "garbage" => {

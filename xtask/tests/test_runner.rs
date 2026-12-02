@@ -508,14 +508,26 @@ fn wp206_mf1_fifo_16_and_0_tokens_respect_n() {
 
 /// WP-206 Tests item 2 (and Mutation 2 kill): the scheduler runs at most N
 /// binaries concurrently, both with `Pool::none()` and with a FIFO jobserver,
-/// and returns every jobserver token on completion.
+/// and returns every jobserver token on completion. Uses explicit per-job FIFO
+/// barriers (WP-229) so concurrency overlap never depends on wall-clock sleeps.
 #[test]
+#[allow(clippy::too_many_lines, reason = "explicit FIFO barrier harness for both pool modes")]
 fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
+    use std::collections::BTreeSet;
+
     let f = Fixture::new("concurrency");
     let active = f.path("active");
     let peaks = f.path("peaks");
+    let release = f.path("release");
     std::fs::create_dir_all(&active).unwrap();
     std::fs::create_dir_all(&peaks).unwrap();
+    std::fs::create_dir_all(&release).unwrap();
+
+    let make_gate_fifo = |id: &str| {
+        let p = release.join(id);
+        let st = Command::new("mkfifo").arg(&p).status().unwrap();
+        assert!(st.success(), "mkfifo {}", p.display());
+    };
 
     let probe = script(
         &f,
@@ -525,46 +537,154 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
              id=\"$1\"\n\
              mark=\"{active}/$id\"\n\
              : > \"$mark\"\n\
+             read -r _ < \"{release}/$id\"\n\
              n=$(ls -1 \"{active}\" | wc -l | tr -d ' ')\n\
              echo \"$n\" > \"{peaks}/$id\"\n\
-             sleep 0.15\n\
-             n2=$(ls -1 \"{active}\" | wc -l | tr -d ' ')\n\
-             if [ \"$n2\" -gt \"$n\" ]; then echo \"$n2\" > \"{peaks}/$id\"; fi\n\
              rm -f \"$mark\"\n\
              echo \"ok $id\"\n",
             active = active.display(),
             peaks = peaks.display(),
+            release = release.display(),
         ),
     );
 
+    let drive_gates = |ids: &[String], expected_cap: usize| -> usize {
+        // N-2 (WP-229 FR1): RAII guard ensures every remaining per-job FIFO is
+        // opened and released if the watcher unwinds on panic, so
+        // `run_binaries_with_options` can never hang on a failed assertion.
+        struct GateReleaseGuard {
+            release_dir: PathBuf,
+            ids: Vec<String>,
+            released: BTreeSet<String>,
+        }
+        impl Drop for GateReleaseGuard {
+            fn drop(&mut self) {
+                for id in &self.ids {
+                    if self.released.contains(id) {
+                        continue;
+                    }
+                    let path = self.release_dir.join(id);
+                    let _ = std::thread::spawn(move || {
+                        if let Ok(mut w) = OpenOptions::new().write(true).open(&path) {
+                            let _ = w.write_all(b"go\n");
+                        }
+                    });
+                }
+            }
+        }
+
+        let active_dir = active.clone();
+        let total = ids.len();
+        let mut guard = GateReleaseGuard {
+            release_dir: release.clone(),
+            ids: ids.to_vec(),
+            released: BTreeSet::new(),
+        };
+        let mut peak_observed = 0usize;
+
+        let active_ids = || -> Vec<String> {
+            let mut list: Vec<String> = std::fs::read_dir(&active_dir)
+                .unwrap()
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect();
+            list.sort();
+            list
+        };
+
+        while guard.released.len() < total {
+            let remaining = total - guard.released.len();
+            let want = expected_cap.min(remaining);
+            // Wait up to 10s for `want` concurrent binaries to enter `active/`.
+            // If a sequential mutant caps concurrency at 1, this times out and
+            // releases the single active job so `peak_observed == 1` fails cleanly.
+            let fill_deadline = Instant::now() + Duration::from_secs(10);
+            let mut unreleased_active: Vec<String>;
+            loop {
+                let cur = active_ids();
+                peak_observed = peak_observed.max(cur.len());
+                unreleased_active =
+                    cur.into_iter().filter(|id| !guard.released.contains(id)).collect();
+                if unreleased_active.len() >= want || Instant::now() >= fill_deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(
+                !unreleased_active.is_empty(),
+                "timed out waiting for any gated job to become active (released={:?})",
+                guard.released
+            );
+            // While `want == expected_cap` jobs are held and more are queued,
+            // observe briefly so a scheduler ignoring the concurrency cap has
+            // time to illegally launch a (cap + 1)th binary.
+            if unreleased_active.len() >= expected_cap && remaining > expected_cap {
+                let hold_until = Instant::now() + Duration::from_millis(80);
+                while Instant::now() < hold_until {
+                    peak_observed = peak_observed.max(active_ids().len());
+                    if peak_observed > expected_cap {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let victim = unreleased_active[0].clone();
+            guard.released.insert(victim.clone());
+            let mut w =
+                OpenOptions::new().write(true).open(guard.release_dir.join(&victim)).unwrap();
+            w.write_all(b"go\n").unwrap();
+            drop(w);
+            let exit_deadline = Instant::now() + Duration::from_secs(30);
+            while active_dir.join(&victim).exists() {
+                peak_observed = peak_observed.max(active_ids().len());
+                assert!(
+                    Instant::now() < exit_deadline,
+                    "timed out waiting for released job {victim} to clear active mark"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        peak_observed
+    };
+
     // 1. Cap N = 2 without jobserver over 6 binaries.
-    let specs: Vec<BinarySpec> = (0..6)
-        .map(|i| {
+    let ids1: Vec<String> = (0..6).map(|i| format!("j{i}")).collect();
+    for id in &ids1 {
+        make_gate_fifo(id);
+    }
+    let specs: Vec<BinarySpec> = ids1
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
             let mut s = spec_for(&format!("job{i}"), probe.clone());
-            s.args = vec![OsString::from(format!("j{i}"))];
+            s.args = vec![OsString::from(id)];
             s
         })
         .collect();
 
-    let mut out = Vec::new();
-    let mut opts = RunOptions::new(2, None);
-    opts.scratch_base = Some(f.root());
-    let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
+    let (summary, watcher_peak) = std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| drive_gates(&ids1, 2));
+        let mut out = Vec::new();
+        let mut opts = RunOptions::new(2, None);
+        opts.scratch_base = Some(f.root());
+        let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
+        let peak = watcher.join().unwrap();
+        (summary, peak)
+    });
     assert!(summary.ok);
     assert_eq!(summary.binaries_run, 6);
 
-    let max_seen: usize = (0..6)
-        .map(|i| {
-            std::fs::read_to_string(peaks.join(format!("j{i}")))
-                .unwrap()
-                .trim()
-                .parse::<usize>()
-                .unwrap()
-        })
+    let max_seen: usize = ids1
+        .iter()
+        .map(|id| std::fs::read_to_string(peaks.join(id)).unwrap().trim().parse::<usize>().unwrap())
         .max()
         .unwrap();
-    assert!(max_seen <= 2, "scheduler exceeded max_parallel=2: saw {max_seen} concurrent binaries");
+    assert!(
+        max_seen <= 2 && watcher_peak <= 2,
+        "scheduler exceeded max_parallel=2: probe={max_seen}, watcher={watcher_peak}"
+    );
     assert_eq!(max_seen, 2, "scheduler failed to run 2 binaries concurrently");
+    assert_eq!(watcher_peak, 2, "watcher did not observe 2 binaries concurrently");
 
     // 2. FIFO jobserver with 1 pool token (+ 1 implicit = 2 concurrent), even
     //    when max_parallel is 8. Every token must be returned after completion
@@ -579,16 +699,22 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
              id=\"$1\"\n\
              mark=\"{active}/$id\"\n\
              : > \"$mark\"\n\
-             sleep 0.15\n\
+             read -r _ < \"{release}/$id\"\n\
              n=$(ls -1 \"{active}\" | wc -l | tr -d ' ')\n\
              echo \"$n\" > \"{peaks}/$id\"\n\
              rm -f \"$mark\"\n\
              exit 7\n",
             active = active.display(),
             peaks = peaks.display(),
+            release = release.display(),
         ),
     );
 
+    let ids2: Vec<String> =
+        ["f0", "ffail", "f1", "f2", "f3"].iter().map(|s| (*s).to_owned()).collect();
+    for id in &ids2 {
+        make_gate_fifo(id);
+    }
     let mut fifo_specs: Vec<BinarySpec> = (0..4)
         .map(|i| {
             let mut s = spec_for(&format!("fjob{i}"), probe.clone());
@@ -600,23 +726,29 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
     failing.args = vec![OsString::from("ffail")];
     fifo_specs.insert(1, failing);
 
-    let mut out = Vec::new();
-    let mut opts = RunOptions::new(8, None);
-    opts.scratch_base = Some(f.root());
-    let summary = test_runner::run_binaries_with_options(fifo_specs, &pool, &opts, &mut out);
+    let (summary, fifo_watcher_peak) = std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| drive_gates(&ids2, 2));
+        let mut out = Vec::new();
+        let mut opts = RunOptions::new(8, None);
+        opts.scratch_base = Some(f.root());
+        let summary = test_runner::run_binaries_with_options(fifo_specs, &pool, &opts, &mut out);
+        let peak = watcher.join().unwrap();
+        (summary, peak)
+    });
     assert!(!summary.ok);
     assert_eq!(summary.binaries_run, 5);
     assert_eq!(jobserver::status(&fifo).unwrap(), 1, "all jobserver tokens must be returned");
 
-    let fifo_max: usize = ["f0", "f1", "f2", "f3", "ffail"]
+    let fifo_max: usize = ids2
         .iter()
         .map(|id| std::fs::read_to_string(peaks.join(id)).unwrap().trim().parse::<usize>().unwrap())
         .max()
         .unwrap();
     assert!(
-        fifo_max <= 2,
-        "jobserver pool (1 implicit + 1 fifo) exceeded 2 concurrent: saw {fifo_max}"
+        fifo_max <= 2 && fifo_watcher_peak <= 2,
+        "jobserver pool (1 implicit + 1 fifo) exceeded 2 concurrent: probe={fifo_max}, watcher={fifo_watcher_peak}"
     );
+    assert_eq!(fifo_max, 2, "jobserver pool failed to run 2 binaries concurrently");
 }
 
 const SIG_PROBE_ENV: &str = "SLIP_TEST_RUNNER_SIG_PROBE";
@@ -641,14 +773,18 @@ fn wp206_signal_probe_entry() {
     };
     let marker = format!("slip-runner-sig-{}", dir.file_name().unwrap().to_string_lossy());
     let specs: Vec<BinarySpec> = if mode == "race-finish" {
+        let sleeper = dir.join("bin/sleeper");
         let fast = dir.join("bin/fast");
-        (0..20)
-            .map(|i| {
-                let mut s = spec_for(&format!("fast{i}"), fast.clone());
-                s.args = vec![OsString::from(format!("fast{i}")), OsString::from(&marker)];
-                s
-            })
-            .collect()
+        let mut all = Vec::with_capacity(61);
+        let mut anchor = spec_for("anchor0", sleeper);
+        anchor.args = vec![OsString::from("anchor0"), OsString::from(&marker)];
+        all.push(anchor);
+        for i in 0..60 {
+            let mut s = spec_for(&format!("fast{i}"), fast.clone());
+            s.args = vec![OsString::from(format!("fast{i}")), OsString::from(&marker)];
+            all.push(s);
+        }
+        all
     } else {
         let sleeper = dir.join("bin/sleeper");
         (0..4)
@@ -673,13 +809,40 @@ fn pid_alive_with_marker(pid: u32, marker: &str) -> bool {
     !zombie && String::from_utf8_lossy(&cmdline).contains(marker)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "sets up probe scripts, waits on ready markers, sends signal, and verifies cleanup"
+)]
 fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
     let f = Fixture::new(tag);
     let pids_dir = f.path("pids");
+    let ready_dir = f.path("ready");
+    let done_dir = f.path("done");
     let scratch_dir = f.path("scratch");
     std::fs::create_dir_all(&pids_dir).unwrap();
+    std::fs::create_dir_all(&ready_dir).unwrap();
+    std::fs::create_dir_all(&done_dir).unwrap();
     std::fs::create_dir_all(&scratch_dir).unwrap();
     let marker = format!("slip-runner-sig-{}", f.root().file_name().unwrap().to_string_lossy());
+
+    // Each sleeper records its own PID and grandchild PID BEFORE touching its
+    // ready marker so the parent never signals before both PIDs are recorded.
+    let _sleeper = script(
+        &f,
+        "bin/sleeper",
+        &format!(
+            "id=\"$1\"\n\
+             marker=\"$2\"\n\
+             sh -c 'sleep 30' \"$marker\" &\n\
+             gpid=$!\n\
+             echo \"$$\" > \"{pids}/$id.pid\"\n\
+             echo \"$gpid\" > \"{pids}/$id.gpid\"\n\
+             : > \"{ready}/$id.ready\"\n\
+             exec sh -c 'sleep 30' \"$marker\"\n",
+            pids = pids_dir.display(),
+            ready = ready_dir.display(),
+        ),
+    );
 
     if mode == "race-finish" {
         let _fast = script(
@@ -688,26 +851,10 @@ fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
             &format!(
                 "id=\"$1\"\n\
                  echo \"$$\" > \"{pids}/$id.pid\"\n\
-                 sleep 0.15\n",
-                pids = pids_dir.display()
-            ),
-        );
-    } else {
-        // Each binary records its own PID and spawns a background grandchild
-        // (`sh -c 'sleep 30' <marker>`) whose PID is also recorded, proving
-        // process-group kill reaches grandchildren too.
-        let _sleeper = script(
-            &f,
-            "bin/sleeper",
-            &format!(
-                "id=\"$1\"\n\
-                 marker=\"$2\"\n\
-                 sh -c 'sleep 30' \"$marker\" &\n\
-                 gpid=$!\n\
-                 echo \"$$\" > \"{pids}/$id.pid\"\n\
-                 echo \"$gpid\" > \"{pids}/$id.gpid\"\n\
-                 exec sh -c 'sleep 30' \"$marker\"\n",
-                pids = pids_dir.display()
+                 sleep 0.03\n\
+                 : > \"{done}/$id.done\"\n",
+                pids = pids_dir.display(),
+                done = done_dir.display(),
             ),
         );
     }
@@ -730,31 +877,41 @@ fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
     }
     let mut child = cmd.spawn().unwrap();
 
-    // Wait until all 4 binaries (or at least 3 in race-finish) have started
-    // and (when using FIFO) tokens have been taken from the FIFO.
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let wanted = if mode == "race-finish" { 3 } else { 4 };
+    // Wait until all required binaries have explicitly signalled readiness
+    // (and in race-finish mode, the anchor is live while fast jobs have begun
+    // churning through spawns/completions, so the probe cannot finish early).
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(st) = child.try_wait().unwrap() {
             panic!("{tag}: probe exited prematurely with {st}");
         }
-        let pid_count = std::fs::read_dir(&pids_dir)
+        let ready_count = std::fs::read_dir(&ready_dir)
             .unwrap()
             .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "pid"))
+            .filter(|e| e.path().extension().is_some_and(|x| x == "ready"))
+            .count();
+        let done_count = std::fs::read_dir(&done_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "done"))
             .count();
         let fifo_taken = match &fifo_pair {
             Some((fifo, _)) => jobserver::status(fifo).unwrap() < 4,
             None => true,
         };
-        if pid_count >= wanted && fifo_taken {
+        let ready_ok = if mode == "race-finish" {
+            ready_dir.join("anchor0.ready").exists() && done_count >= 2 && fifo_taken
+        } else {
+            ready_count >= 4 && fifo_taken
+        };
+        if ready_ok {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "{tag}: timed out waiting for binaries (count={pid_count})"
+            "{tag}: timed out waiting for binaries (ready={ready_count}, done={done_count})"
         );
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(10));
     }
 
     // Send signal to the probe process.
@@ -1590,4 +1747,225 @@ fn wp206_mfa_target_triple_does_not_leak_ambient_env() {
         }),
         Some("wasm32-unknown-unknown".to_owned())
     );
+}
+
+// ---------------------------------------------------------------------------
+// WP-229 FR1 (MF-3): production-path F1 race tests (`R2` mkdir-vs-registration
+// and `R3` capture-file-vs-cleanup) through `run_binaries_with_options` + real
+// signals using a tiny `LD_PRELOAD` delay shim (zero Rust `unsafe`).
+
+#[cfg(target_os = "linux")]
+const F1_SHIM_MODE_ENV: &str = "SLIP_WP229_F1_MODE";
+#[cfg(target_os = "linux")]
+const F1_SHIM_DIR_ENV: &str = "SLIP_WP229_F1_DIR";
+
+#[cfg(target_os = "linux")]
+const F1_SHIM_C: &str = r#"
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/stat.h>
+
+static void hold_ms(long ms) {
+    struct timespec now, end;
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    end.tv_sec += ms / 1000;
+    end.tv_nsec += (ms % 1000) * 1000000L;
+    if (end.tv_nsec >= 1000000000L) { end.tv_sec += 1; end.tv_nsec -= 1000000000L; }
+    for (;;) {
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (now.tv_sec > end.tv_sec || (now.tv_sec == end.tv_sec && now.tv_nsec >= end.tv_nsec)) return;
+        struct timespec d = { 0, 5000000L };
+        nanosleep(&d, 0);
+    }
+}
+
+static int mode_is(const char *m) {
+    const char *v = getenv("SLIP_WP229_F1_SHIM");
+    return v && strcmp(v, m) == 0;
+}
+
+static int is_capture(const char *p, const char *ext) {
+    if (!p || !strstr(p, "xtask-ci-out-")) return 0;
+    size_t n = strlen(p), e = strlen(ext);
+    return n >= e && strcmp(p + n - e, ext) == 0;
+}
+
+typedef int (*open_fn)(const char *, int, ...);
+
+static int do_open(const char *sym, const char *p, int flags, mode_t mode) {
+    open_fn real = (open_fn)dlsym(RTLD_NEXT, sym);
+    int fd = real(p, flags, mode);
+    if (mode_is("capture") && (flags & O_CREAT) && is_capture(p, "/job-0.stdout")) hold_ms(1200);
+    return fd;
+}
+
+int open64(const char *p, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, int); va_end(ap); }
+    return do_open("open64", p, flags, mode);
+}
+
+int open(const char *p, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, int); va_end(ap); }
+    return do_open("open", p, flags, mode);
+}
+
+int unlinkat(int fd, const char *p, int flags) {
+    int (*real)(int, const char *, int) = dlsym(RTLD_NEXT, "unlinkat");
+    if (mode_is("capture") && (flags & AT_REMOVEDIR) && p && strstr(p, "xtask-ci-out-")) hold_ms(2500);
+    return real(fd, p, flags);
+}
+
+int unlink(const char *p) {
+    int (*real)(const char *) = dlsym(RTLD_NEXT, "unlink");
+    if (mode_is("capture") && p && strstr(p, "xtask-ci-out-") && strstr(p, "/job-")) hold_ms(8000);
+    return real(p);
+}
+
+int mkdir(const char *p, mode_t mode) {
+    int (*real)(const char *, mode_t) = dlsym(RTLD_NEXT, "mkdir");
+    int r = real(p, mode);
+    if (mode_is("mkdir") && p && strstr(p, "xtask-ci-out-")) hold_ms(1500);
+    return r;
+}
+"#;
+
+/// Re-executed helper for MF-3 F1 race tests (`wp229_f1_*`). No-op unless
+/// `SLIP_WP229_F1_MODE` and `SLIP_WP229_F1_DIR` are set.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp229_f1_probe_entry() {
+    let (Ok(_mode), Some(dir)) =
+        (std::env::var(F1_SHIM_MODE_ENV), std::env::var_os(F1_SHIM_DIR_ENV))
+    else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let spec = BinarySpec {
+        name: "job".to_owned(),
+        timing_key: "pkg::test::job".to_owned(),
+        display_path: "tests/job.rs".to_owned(),
+        target_key: None,
+        executable: PathBuf::from("/bin/true"),
+        args: Vec::new(),
+        cwd: None,
+        env: Vec::new(),
+        env_remove: Vec::new(),
+    };
+    let mut out = Vec::new();
+    let mut opts = RunOptions::new(1, None);
+    opts.scratch_base = Some(&dir);
+    let _ = test_runner::run_binaries_with_options(vec![spec], &Pool::none(), &opts, &mut out);
+}
+
+#[cfg(target_os = "linux")]
+fn f1_find_entry(dir: &Path, pred: &dyn Fn(&Path) -> bool) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    rd.flatten().any(|e| {
+        let p = e.path();
+        pred(&p) || (p.is_dir() && f1_find_entry(&p, pred))
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn f1_list_entries(dir: &Path) -> Vec<String> {
+    let mut v = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            v.push(p.display().to_string());
+            if p.is_dir() {
+                v.extend(f1_list_entries(&p));
+            }
+        }
+    }
+    v
+}
+
+#[cfg(target_os = "linux")]
+fn run_f1_race_case(tag: &str, mode: &str, sig: i32, trigger: &dyn Fn(&Path) -> bool) {
+    let f = Fixture::new(tag);
+    f.write("f1_shim.c", F1_SHIM_C);
+    let so = f.path("f1_shim.so");
+    let st = Command::new("cc")
+        .args(["-shared", "-fPIC", "-O1", "-o"])
+        .arg(&so)
+        .arg(f.path("f1_shim.c"))
+        .arg("-ldl")
+        .status()
+        .expect("compile F1 LD_PRELOAD shim with cc");
+    assert!(st.success(), "{tag}: cc failed to build F1 shim");
+
+    let scratch = f.path("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let mut child = Command::new(&exe)
+        .args(["--exact", "wp229_f1_probe_entry", "--nocapture"])
+        .current_dir(f.root())
+        .env(F1_SHIM_MODE_ENV, mode)
+        .env(F1_SHIM_DIR_ENV, &scratch)
+        .env("SLIP_WP229_F1_SHIM", mode)
+        .env("LD_PRELOAD", &so)
+        .env_remove("MAKEFLAGS")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let deadline = Instant::now() + Duration::from_mins(1);
+    while !f1_find_entry(&scratch, trigger) {
+        if let Some(st) = child.try_wait().unwrap() {
+            panic!("{tag}: probe exited prematurely ({st}) before trigger");
+        }
+        assert!(Instant::now() < deadline, "{tag}: trigger never seen");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    let ok =
+        Command::new("kill").args([format!("-{sig}"), child.id().to_string()]).status().unwrap();
+    assert!(ok.success(), "{tag}: kill -{sig} failed");
+    let st = child.wait().unwrap();
+    assert_eq!(st.signal(), Some(sig), "{tag}: expected signal {sig}, got {st:?}");
+    let left = f1_list_entries(&scratch);
+    assert!(left.is_empty(), "{tag}: scratch left behind after signal {sig}: {left:?}");
+}
+
+/// WP-229 FR1 (MF-3, kills R3): `SIGTERM` arriving while `execute_one` is
+/// creating capture files (`job-0.stdout` -> `job-0.stderr`) must not race
+/// `remove_dir_all` or leave `xtask-ci-out-*` behind.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp229_f1_sigterm_capture_vs_cleanup_leaves_no_scratch() {
+    run_f1_race_case("f1-capture-sigterm", "capture", 15, &|p| {
+        p.file_name().is_some_and(|n| n == "job-0.stdout")
+    });
+}
+
+/// WP-229 FR1 (MF-3, kills R2): `SIGTERM` arriving immediately after
+/// `mkdir("xtask-ci-out-*")` returns must wait for registration under
+/// `ScratchRegistry`'s lock and remove the directory cleanly.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp229_f1_sigterm_mkdir_vs_registration_leaves_no_scratch() {
+    run_f1_race_case("f1-mkdir-sigterm", "mkdir", 15, &|p| {
+        p.is_dir()
+            && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("xtask-ci-out-"))
+    });
+}
+
+/// WP-229 FR1 (MF-3 variant): same `mkdir`-vs-registration window under `SIGINT`.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp229_f1_sigint_mkdir_vs_registration_leaves_no_scratch() {
+    run_f1_race_case("f1-mkdir-sigint", "mkdir", 2, &|p| {
+        p.is_dir()
+            && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("xtask-ci-out-"))
+    });
 }
