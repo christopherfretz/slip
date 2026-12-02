@@ -490,8 +490,25 @@ for the smallest colliding id). Verify maps a key to one side, so both cannot be
 declared; and a pin or a kept root reaches other roots through the stay fixed
 point, where it can change a using-directive's side, and no record lists what
 later blocks of its namespace find through it. So the fold settles no
-collision, and no colliding id is exported. Refusing the minimum is design work
-(232r CS-1). `BlockRefusalKind` 6 (`content_key_split` of WP-232's fix rounds 1
+collision, and no colliding id is exported. The fold reads collisions only in a
+round with no block refusal (`BlockDecision::refusals`; WP-243): a round with a
+block refusal applies nothing, and its sides are provisional (for example, a
+unit in a refused span or a refused block reads as moving, although its
+refusal's pins keep it in place next round; and a pin reaches other blocks
+through the stay fixed point), so the check waits for the first round with no
+block refusal, where a collision still fails the fold. A round with a block
+refusal computes its collisions by the same logic and records them, without an
+error, in `FoldOutput::provisional_collisions` (in id order, each with its
+first staying and first moving copy, as the error names them); `slip migrate
+survey` reports them (§10). A round the map refuses (any refusal the map writes,
+for example `inline_mismatch`, `inline_unknown`, W3 `include_split` for an
+opening with no basis decision, or a tier-1 site reason; the fold, running
+first, does not see them) is still read,
+which fails closed: its collision is an error although the round is never
+applied (review 243 SF-1, a known limit). The full fix is for whoever applies
+an accepted round to raise the error from the fold's collision data, and the
+provisional collisions are a step toward that. Refusing the minimum is design
+work (232r CS-1). `BlockRefusalKind` 6 (`content_key_split` of WP-232's fix rounds 1
 and 2) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
 before the field has bit 3 clear.
 
@@ -2535,6 +2552,20 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    files no observer read, and prints the 12-section report to stdout. A
    non-clean census (indeterminate keys or unparsed observers) still prints the
    diagnostic report and exits 0 (N6).
+5. Content-key collisions (§2.2 kind 3, review 243 SF-2). When round 0 has no
+   block refusal, a collision fails the fold, and the survey with it (status 3,
+   `slip: fold: content_key_split: …`). When round 0 has a block refusal (as on
+   any large tree), the fold records the collisions it reads there as
+   provisional (`FoldOutput::provisional_collisions`) and the survey reports
+   them as one line of the report's notes (text `notes:`, JSON `notes`), not as
+   an error, and its exit status is unchanged:
+   `content_key_split provisional: <count> in a refused round (not an error;
+   read again once its refusals' pins are added): unit <id> stays at
+   <file>@<offset> and moves at <file>@<offset>; …`, naming the first 5
+   collisions in id order (files relative to `--relative-to`), then `; and <n>
+   more` when there are more. A provisional collision may vanish once the
+   refusals' pins are added, or remain and fail the first round with no block
+   refusal; design 232r §5.4's CS-1 trigger counts them.
 
 ### 10.2 Report sections and JSON format (`slip.survey.v1`)
 
