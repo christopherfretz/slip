@@ -1812,9 +1812,10 @@ impl Walk<'_> {
     /// Rule (2)(g) and (h) (design 180r3 G3, G4): the `#` of the first
     /// inclusion directive in a read-only context whose operand was
     /// computed (or is malformed), else of the first guard skip of a
-    /// read-only file there whose guard macro is disturbed, else of the
-    /// first `#pragma once`/`#import` skip of a read-only file there that
-    /// an inclusion entered under influence (P1c fix round). Each refuses
+    /// read-only file, in any context, whose guard macro is disturbed, else
+    /// of the first `#pragma once`/`#import` skip of a read-only file, in
+    /// any context, that an inclusion entered, or whose `#pragma once` took
+    /// effect, under influence (P1c fix round; WP-247). Each refuses
     /// the translation unit with rule (2)'s cause and deferral, whatever
     /// it judges. Runs the walk ([`crate::macro_walk`]) when a row could
     /// be one, ordered or not (neither reads a position).

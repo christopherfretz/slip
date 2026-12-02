@@ -127,6 +127,13 @@ pub enum PpEventKind {
     /// reads only the name (design 180r3 G1: the name is *evented*); it
     /// holds no model of the macro stack.
     Stack { name: u32 },
+    /// A `#pragma once` or `_Pragma("once")` that took effect (Kiln's
+    /// `PpRecord::onces()`, placed at its `#`, or at the expansion location
+    /// of the `_Pragma`), marking the file of its instance once. The walk
+    /// reads the influence there (WP-247, ledger row 89: a `#pragma once`
+    /// under an influenced group marks its file as an influenced entry
+    /// does).
+    Once,
     /// Inclusion row `row` (an index below [`PpStream::incs`]), at its place
     /// in its instance, whether or not it entered a file (P1c fix round,
     /// WA-1: the walk reads the influence there; an entered instance with
@@ -233,8 +240,9 @@ pub struct PpDef {
 
 /// The translation unit's conditional directives and the `#define`,
 /// `#undef`, `push_macro` and `pop_macro` of every macro name a condition
-/// reads or a guard skip names, with the instances they lie in, in
-/// preprocessing order (WP-180 fix round 3: the ownership walk reads it
+/// reads or a guard skip names, and every `#pragma once` that took effect
+/// (WP-247), with the instances they lie in, in preprocessing order
+/// (WP-180 fix round 3: the ownership walk reads it
 /// once with one conditional stack, `spec/verify.md` §2.1 rule (2)), and
 /// what the walk reads of each inclusion directive (design 180r3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -500,6 +508,8 @@ enum Item {
     Def(u32),
     Undef(u32),
     Stack(u32),
+    /// A `#pragma once` of `PpRecord::onces()` (WP-247).
+    Once,
     /// An inclusion row: its own instance follows here.
     Row(u32),
     /// An import built from a module image: the image follows here.
@@ -838,6 +848,9 @@ fn place_items(
             place(&mut per, ev.at, Item::Stack(i as u32));
         }
     }
+    for &at in record.onces() {
+        place(&mut per, at, Item::Once);
+    }
     for (i, row) in rows.iter().enumerate() {
         place(&mut per, row.hash, Item::Row(i as u32));
     }
@@ -892,13 +905,15 @@ fn event_kind(record: &PpRecord, cx: &EventCtx<'_>, item: Item) -> Option<PpEven
         Item::Stack(i) => {
             PpEventKind::Stack { name: cx.names[&record.stack_events()[i as usize].name] }
         }
+        Item::Once => PpEventKind::Once,
         Item::Row(_) | Item::Image(_) => return None,
     };
     Some(kind)
 }
 
 /// Builds [`PpStream`]: every conditional, every `#define`, `#undef`,
-/// `push_macro` and `pop_macro` of a name some condition reads, placed in
+/// `push_macro` and `pop_macro` of a name some condition reads, and every
+/// `#pragma once` that took effect (`PpRecord::onces()`), placed in
 /// translation-unit order by a depth-first walk of the instances (each
 /// instance's directives sorted by location, an instance entered at its
 /// inclusion row, an image at its import).
@@ -1081,12 +1096,14 @@ fn has_cmdline(defs: &[PpDef], events: &[PpEvent]) -> bool {
 /// instances, make the stream unordered: those of an instance always; those
 /// of the unknown slot (`unknown`) when one is a `push_macro`, `pop_macro`
 /// or `#undef` (WP-180 fix round 4, SF-D5), an event that changes which
-/// definition a later condition reads, so that it cannot be put after
-/// everything else. The unknown slot's conditionals and definitions keep
+/// definition a later condition reads, or a `#pragma once` (WP-247), which
+/// changes whether a later inclusion enters its file, so that it cannot be
+/// put after everything else. The unknown slot's conditionals and definitions keep
 /// their place at the end: a conditional reads the definitions it read,
 /// and a definition that no event ends is one the stream already has.
 fn rest_unordered(slot: usize, items: &[(u32, u32, Item)], unknown: usize) -> bool {
-    slot != unknown || items.iter().any(|&(_, _, i)| matches!(i, Item::Stack(_) | Item::Undef(_)))
+    slot != unknown
+        || items.iter().any(|&(_, _, i)| matches!(i, Item::Stack(_) | Item::Undef(_) | Item::Once))
 }
 
 /// Whether a `#define`, `#undef`, `push_macro` or `pop_macro` of a name
@@ -1174,7 +1191,8 @@ mod fr4_tests {
     use super::{Item, any_within, rest_unordered};
 
     /// SF-D5 (WP-180 fix round 4): the unknown slot's `push_macro`,
-    /// `pop_macro` and `#undef` make the stream unordered; its
+    /// `pop_macro`, `#undef` and (WP-247) `#pragma once` make the stream
+    /// unordered; its
     /// conditionals, definitions and instance markers do not; an instance
     /// not reached always does. Whether the unknown slot is ever filled by
     /// a real translation unit is not known (no source of the suites
@@ -1189,7 +1207,12 @@ mod fr4_tests {
             assert!(!rest_unordered(unknown, &at(quiet), unknown), "{quiet:?}");
             assert!(rest_unordered(3, &at(quiet), unknown), "an instance: {quiet:?}");
         }
-        for loud in [&[Item::Stack(0)][..], &[Item::Undef(0)], &[Item::Cond(0), Item::Stack(1)]] {
+        for loud in [
+            &[Item::Stack(0)][..],
+            &[Item::Undef(0)],
+            &[Item::Cond(0), Item::Stack(1)],
+            &[Item::Once],
+        ] {
             assert!(rest_unordered(unknown, &at(loud), unknown), "{loud:?}");
         }
     }

@@ -483,24 +483,36 @@ is a **dependency entity** if
   (`wp180r3_computed_include_in_ro_context_refused`). The operand is
   not judged. (h) **guard skips.** A name is *disturbed* when it is
   evented or an owned or influenced directive ever defined or undefined
-  it. If an inclusion of a read-only file in a read-only context is
+  it. If an inclusion of a read-only file, in any context, is
   skipped by its guard and the guard macro is disturbed, `<order>` is
   indeterminate likewise
   (`wp180r3_guard_skip_of_disturbed_guard_refused`). So too (P1c fix
-  round, WA-1) when such an inclusion is not entered because of
+  round, WA-1; WP-247) when such an inclusion is not entered because of
   `#pragma once` or an earlier `#import` of the file (`SkippedOnce`)
-  and an inclusion that entered the file did so under an influenced
-  group (b), which the dependency's build may not enter
-  (`wp180r3_once_or_import_skip_after_influenced_entry_refused`): a
-  presence bit per file, set when an influenced inclusion enters it,
-  with no order. Two shapes of the class remain accepted until P3
-  (`docs/requests/kiln-workarounds.md` row 89, beside limit (iv);
-  `known_limit_p1c_once_skip_owned_ctx_or_influenced_pragma`, clang 0 / 1
-  each): such a skip (or a disturbed-guard skip) made from an owned
-  context, and a skip whose `#pragma once` itself ran under an influenced
-  group, which no entry marks. When the walk cannot place its directives in order
+  and the file is *marked*: an inclusion that entered it did so under
+  an influenced group (b), which the dependency's build may not enter
+  (`wp180r3_once_or_import_skip_after_influenced_entry_refused`), or a
+  `#pragma once` of it took effect under an influenced group (Kiln's
+  `PpRecord::onces()`), which the dependency's build may not run: a
+  presence bit per file, with no order. A skip is judged whatever the
+  context of the skipping directive, owned code and forced includes
+  included: the file's state, which read-only text set, decides it
+  (WP-247, ledger row 89; `wp247_row89_once_skip_owned_ctx_or_influenced_pragma_refused`,
+  `wp247_once_and_guard_skip_variants_refused`, clang 0 / 1 each;
+  controls and the named over-refusals `vb2`, `va4`, clang 0 / 0:
+  `wp247_once_and_guard_skip_controls`). Accepted still: a
+  `_Pragma("once")` that Kiln records at the expansion location of its
+  outermost invocation, so that a once written in a macro argument under
+  an influenced conditional is placed before it, and one an owned macro
+  expands to in read-only text is not under influence (row 89, narrowed;
+  `known_limit_wp247_once_record_at_expansion_location`, clang 0 / 1
+  each); a `#pragma once` in a skipped group (limit (ii)); and a
+  `#pragma once` under a taken group a command-line macro governs
+  (limit (iii); `known_limit_wp247_skipped_or_cmdline_pragma_once`).
+  When the walk cannot place its directives in order
   (below), every guard is disturbed and every such once or import skip
-  is a hit (`wp180r3_mutant_killers_r2_r3_r4`). These are decided
+  is a hit (`wp180r3_mutant_killers_r2_r3_r4`); a `#pragma once` in no
+  known context makes the walk unable to (WP-247). These are decided
   without positions. A taken group
   that reads an owned macro and makes no directive influences nothing (`skipped-v08`). When the walk cannot place
   a directive in order (an instance it cannot reach; a `push_macro`,
@@ -555,7 +567,9 @@ is a **dependency entity** if
   a two-step read-only pattern where a skipped group holds a `#define`,
   `#undef`, `push_macro`, `pop_macro` or `#line` (with no `#include`;
   `i10`) that controls a later skipped `#include` in a read-only
-  file, and a C++20 `import "own.h";` inside a skipped conditional group
+  file, or a `#pragma once` that the dependency's build runs and that
+  makes it skip a later inclusion this build enters (`vg_skipped_pragma`,
+  clang 1 / 0; `known_limit_wp247_skipped_or_cmdline_pragma_once`), and a C++20 `import "own.h";` inside a skipped conditional group
   (not a `#` directive, so WP-3728 does not record it), are not caught by
   `has_skipped_inc`; (iii) **command-line macros and predefines (option
   (c): counted and noted; indeterminate where the group holds a skipped
@@ -733,7 +747,17 @@ is a **dependency entity** if
   refused by rule (2) (c), and an owned `push_macro`/`#undef`/`pop_macro`
   (or `push_macro`/`#define`/`pop_macro`) pair that restores a `-D` macro
   makes the name evented, so a judged read of it is refused by (d)
-  (`N-F2`); (iv) **a
+  (`N-F2`). A `#pragma once` under a taken group a command-line macro
+  governs (`#if defined(CMD_ONCE)` built `-DCMD_ONCE`) makes a later
+  inclusion skip the file here that a build without the flag enters; no
+  counter takes a once skip, so it is neither counted nor indeterminate
+  (`vc3_cmdline_once`, clang 0 / 1;
+  `known_limit_wp247_skipped_or_cmdline_pragma_once`). Kiln records the
+  provenance (a `SkippedOnce` row inherits the `CMDLINE` bit of the once
+  that marked its file, WP-3963/3971); WP-242 reads it. A guard macro
+  defined on the command line is counted: the file is never entered, and
+  its skipped `#ifndef` groups are (`vc1`,
+  `wp247_once_and_guard_skip_controls`); (iv) **a
   read-only definition is taken as present in the dependency's build
   wherever it is made**: a read-only header that owned code includes,
   conditionally or not, is taken as the dependency's build includes it

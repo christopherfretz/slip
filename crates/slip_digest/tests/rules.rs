@@ -10547,31 +10547,30 @@ fn wp180r3_import_after_include_kiln_defect() {
     assert_eq!(r.opener, Some(("dep.h".to_owned(), 12)), "the skipped #import");
 }
 
-/// Known limit (`docs/requests/kiln-workarounds.md` row 89; `spec/verify.md`
-/// §2.1 rule (2) (h)), pinned ACCEPTED: two shapes of WA-1's class that
-/// the P1c presence bit does not see (re-check b of the P1c fix round,
-/// WA-a and WA-b; probes on `review-probes/180p1cb`, `df20b399a`,
-/// `zz_review-180p1cb-cxx/`). clang 19 `-E -P` count of `dep_f`, here
-/// (as written) / there (the dependency's build: `OWN_HOOK` pops `M`, so
-/// `M` is 1; `OWN_X` is 0):
+/// WP-247, ledger row 89 (closed; `spec/verify.md` §2.1 rule (2) (h)):
+/// the two shapes of WA-1's class that the P1c presence bit did not see
+/// (re-check b of the P1c fix round, WA-a and WA-b; probes on
+/// `review-probes/180p1cb`, `df20b399a`, `zz_review-180p1cb-cxx/`), now
+/// refused. clang 19 `-E -P` count of `dep_f`, here (as written) / there
+/// (the dependency's build: `OWN_HOOK` pops `M`, so `M` is 1; `OWN_X` is
+/// 0):
 /// - `q1g_owned_ctx_once` 0 / 1: `o.h` (`#pragma once`) is entered under
 ///   the influenced `#if !M` in `dep.h`; owned `own/w.h` then includes it,
-///   skipped as once-included. The skip is in an owned context, so
-///   `inclusion_hits` does not judge it; there `w.h` enters `o.h` with
-///   `PASS == 2`.
+///   skipped as once-included. G4 now judges a skip in any context; there
+///   `w.h` enters `o.h` with `PASS == 2`.
 /// - `q1g2_owned_ctx_guard` 0 / 1: the same with a guarded `g.h`.
 /// - `q1e_pragma_infl` 0 / 1: `o.h`'s `#pragma once` itself sits under the
-///   influenced `#if !M`; both inclusions in `dep.h` are clean, so no entry
-///   marks `o.h`, and the second is skipped here, entered there.
+///   influenced `#if !M`; both inclusions in `dep.h` are clean, and Kiln's
+///   `PpRecord::onces()`, placed in the stream, marks `o.h`; the second
+///   inclusion is skipped here, entered there.
 /// - `q1f_pragma_own` 0 / 1: the same with an owned `#if OWN_X`.
 ///
-/// This test FAILS once P3 lands (design 180r3: Kiln's shadow preprocess,
-/// with `PpRecord::onces()` placed in the stream and skips judged whatever
-/// the skipping row's context). P3 must then flip each case to refused,
-/// with the opener `w.h:1`, `w.h:1`, `dep.h:7` and `dep.h:2` in that order,
-/// and delete row 89.
+/// Mutants (WP-247): `RoGateOnce` (the once skip judged only in a
+/// read-only context) and `RoGateGuard` (the guard skip likewise) fail
+/// `q1g` and `q1g2`; `NoOnceMark` (the `Once` event marks nothing) fails
+/// `q1e` and `q1f`.
 #[test]
-fn known_limit_p1c_once_skip_owned_ctx_or_influenced_pragma() {
+fn wp247_row89_once_skip_owned_ctx_or_influenced_pragma_refused() {
     let p = r180_push("M");
     let hk = ("own/hooks.h", "#define OWN_HOOK\n");
     let x = ("own/hooks.h", "#define OWN_X 1\n");
@@ -10580,9 +10579,10 @@ fn known_limit_p1c_once_skip_owned_ctx_or_influenced_pragma() {
     let gp = "#ifndef G_H\n#define G_H\n#if PASS == 2\n#include \"../own/own.h\"\n\
               int dep_f(acme::T*);\n#endif\n#endif\n";
     let ev = format!("#define M 1\n{p}#undef M\n#define M 0\nOWN_HOOK\n");
-    let accepted = |name: &str, dep: &str, extra: &[(&str, &str)], main: &str| {
+    let refused = |name: &str, dep: &str, extra: &[(&str, &str)], main: &str, at: (&str, u64)| {
         let r = r180_whole(name, dep, extra, Some(main), &[]);
-        assert!(!r.refused, "{name}: refused (P3? flip, see the doc): {:?}", r.sites);
+        assert!(r.refused, "{name}: not refused: {:?}", r.sites);
+        assert_eq!(r.opener, Some((at.0.to_owned(), at.1)), "{name}: the skipped inclusion");
     };
     let wmain = "#include \"own/hooks.h\"\n#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
                  #include \"own/w.h\"\nint u(acme::T* p) { return p->v; }\n";
@@ -10592,9 +10592,9 @@ fn known_limit_p1c_once_skip_owned_ctx_or_influenced_pragma() {
         )
     };
     let w_o = ("own/w.h", "#include \"../dep/o.h\"\n");
-    accepted("q1g_owned_ctx_once", &head("o.h"), &[hk, ("dep/o.h", op), w_o], wmain);
+    refused("q1g_owned_ctx_once", &head("o.h"), &[hk, ("dep/o.h", op), w_o], wmain, ("w.h", 1));
     let w_g = ("own/w.h", "#include \"../dep/g.h\"\n");
-    accepted("q1g2_owned_ctx_guard", &head("g.h"), &[hk, ("dep/g.h", gp), w_g], wmain);
+    refused("q1g2_owned_ctx_guard", &head("g.h"), &[hk, ("dep/g.h", gp), w_g], wmain, ("w.h", 1));
     let once_if = |c: &str| {
         format!(
             "#if {c}\n#pragma once\n#endif\n#ifdef SECOND\n#include \"../own/own.h\"\n\
@@ -10603,14 +10603,258 @@ fn known_limit_p1c_once_skip_owned_ctx_or_influenced_pragma() {
     };
     let twice = "#include \"o.h\"\n#include \"o.h\"\n";
     let infl = once_if("!M");
-    accepted(
-        "q1e_pragma_infl",
-        &format!("{ev}{twice}"),
-        &[hk, ("dep/o.h", &infl)],
-        R180_HOOKS_MAIN,
-    );
+    let dep = format!("{ev}{twice}");
+    refused("q1e_pragma_infl", &dep, &[hk, ("dep/o.h", &infl)], R180_HOOKS_MAIN, ("dep.h", 7));
     let own = once_if("OWN_X");
-    accepted("q1f_pragma_own", twice, &[x, ("dep/o.h", &own)], R180_HOOKS_MAIN);
+    refused("q1f_pragma_own", twice, &[x, ("dep/o.h", &own)], R180_HOOKS_MAIN, ("dep.h", 2));
+}
+
+/// The WP-247 fixtures shared by its variant tests: `M` evented and 0 here
+/// (1 there, `OWN_HOOK` pops it); `OWN_X` 1 here (0 there); `o.h` a
+/// `#pragma once` header, `i.h` an unguarded one, `g.h` a guarded one, each
+/// declaring `dep_f` when `PASS == 2`; `own/w.h` an owned header included
+/// last by [`wp247_wmain`].
+fn wp247_ev() -> String {
+    format!("#define M 1\n{}#undef M\n#define M 0\nOWN_HOOK\n", r180_push("M"))
+}
+const WP247_HOOK: (&str, &str) = ("own/hooks.h", "#define OWN_HOOK\n");
+const WP247_X: (&str, &str) = ("own/hooks.h", "#define OWN_X 1\n");
+const WP247_O: &str =
+    "#pragma once\n#if PASS == 2\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n";
+const WP247_I: &str = "#if PASS == 2\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n";
+const WP247_G: &str = "#ifndef G_H\n#define G_H\n#if PASS == 2\n#include \"../own/own.h\"\n\
+                       int dep_f(acme::T*);\n#endif\n#endif\n";
+const WP247_WMAIN: &str = "#include \"own/hooks.h\"\n#include \"own/own.h\"\n\
+                           #include \"dep/dep.h\"\n#include \"own/w.h\"\n\
+                           int u(acme::T* p) { return p->v; }\n";
+const WP247_TWICE: &str = "#include \"o.h\"\n#include \"o.h\"\n";
+
+/// `#define PASS 1`, `inc` under `#if c`, then `PASS` 2.
+fn wp247_head(c: &str, inc: &str) -> String {
+    format!("#define PASS 1\n#if {c}\n#{inc}\n#endif\n#undef PASS\n#define PASS 2\n")
+}
+
+/// A `#pragma once` under `#if c`, then `dep_f` on the second entry only.
+fn wp247_once_if(c: &str) -> String {
+    format!(
+        "#if {c}\n#pragma once\n#endif\n#ifdef SECOND\n#include \"../own/own.h\"\n\
+         int dep_f(acme::T*);\n#endif\n#define SECOND\n"
+    )
+}
+
+/// WP-247 variant probes of the bug class *a once or guard skip whose
+/// effect depends on configuration input, accepted without a finding*,
+/// each refused with its opener. clang 19 `-E -P` count of `dep_f` here /
+/// there, 0 / 1 each (`.build/impl-247/cxx/proofs.txt`, generator
+/// `proof.py` + `cases.py`):
+/// - nested includes: `va1` (`o.h` entered through read-only `mid.h` under
+///   `#if !M`, then skipped from owned `w.h`); `va2` (`o.h`'s `#pragma
+///   once` under `#if OWN_X`, `o.h` entered through `mid.h`, skipped from
+///   `dep.h`); `va3` (the `#if OWN_X` nested in a clean `#ifdef`);
+///   `va5` (a literal `_Pragma("once")` under `#if OWN_X`);
+/// - `#pragma once` inside a guarded file: `vb1` (the once under `#if
+///   OWN_X` inside `O_H`'s group, with text after the guard); `vb3` (a
+///   guarded `#pragma once` file entered under `#if !M`, skipped from
+///   owned `w.h`);
+/// - `#import`: `vd1` (`#import` under `#if !M`, then owned `#import`);
+///   `vd2` (`#import` under `#if OWN_X`, then an owned `#include`);
+/// - forced includes: `ve1` (`-include dep/dep.h -include own/w.h`, the
+///   skip in `w.h`); `ve2` (`-include dep/o.h`: the skip is the forced
+///   include line itself, in `<built-in>`); `ve3` (the same, guarded);
+/// - `__has_include`: `vf1` (the owned skip under `#if
+///   __has_include("../dep/o.h")`); `vf2` (`#if __has_include(OWN_HDR)`
+///   around the first entry; there `OWN_HDR` names no file).
+///
+/// Mutants: `RoGateOnce` fails `va1`, `vb3`, `vd1`, `vd2`, `ve1`, `ve2`,
+/// `vf1`; `RoGateGuard` fails `ve3`; `NoOnceMark` fails `va2`, `va3`,
+/// `va5`, `vb1`.
+#[test]
+fn wp247_once_and_guard_skip_variants_refused() {
+    let (ev, hk, x, hm) = (wp247_ev(), WP247_HOOK, WP247_X, R180_HOOKS_MAIN);
+    let w_o = ("own/w.h", "#include \"../dep/o.h\"\n");
+    let refused = |name: &str, dep: &str, extra: &[(&str, &str)], main: &str, argv: &[&[u8]]| {
+        let r = r180_whole(name, dep, extra, Some(main), argv);
+        assert!(r.refused, "{name}: not refused: {:?}", r.sites);
+        r.opener.unwrap_or_else(|| panic!("{name}: no opener"))
+    };
+    let at = |f: &str, l: u64| (f.to_owned(), l);
+    // (a) nested includes.
+    let mid = ("dep/mid.h", "#include \"o.h\"\n");
+    let va1 = format!("{ev}{}", wp247_head("!M", "include \"mid.h\""));
+    let r = refused("va1", &va1, &[hk, ("dep/o.h", WP247_O), mid, w_o], WP247_WMAIN, &[]);
+    assert_eq!(r, at("w.h", 1), "va1");
+    let own = wp247_once_if("OWN_X");
+    let va2 = "#include \"mid.h\"\n#include \"o.h\"\n";
+    assert_eq!(refused("va2", va2, &[x, ("dep/o.h", &own), mid], hm, &[]), at("dep.h", 2));
+    let va3_o =
+        format!("#ifdef CLEAN\n{}", own.replacen("#ifdef SECOND", "#endif\n#ifdef SECOND", 1));
+    let va3 = format!("#define CLEAN\n{WP247_TWICE}");
+    assert_eq!(refused("va3", &va3, &[x, ("dep/o.h", &va3_o)], hm, &[]), at("dep.h", 3));
+    let va5_o = own.replace("#pragma once", "_Pragma(\"once\")");
+    let r = refused("va5", WP247_TWICE, &[x, ("dep/o.h", &va5_o)], hm, &[]);
+    assert_eq!(r, at("dep.h", 2), "va5");
+    // (b) `#pragma once` inside a guarded file.
+    let once_in_guard = "#ifndef O_H\n#define O_H\n#if OWN_X\n#pragma once\n#endif\n#endif\n\
+                 #ifdef SECOND\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                 #define SECOND\n";
+    let r = refused("vb1", WP247_TWICE, &[x, ("dep/o.h", once_in_guard)], hm, &[]);
+    assert_eq!(r, at("dep.h", 2), "vb1");
+    let guarded_once = "#ifndef O_H\n#define O_H\n#pragma once\n#if PASS == 2\n#include \"../own/own.h\"\n\
+                 int dep_f(acme::T*);\n#endif\n#endif\n";
+    let vb3 = format!("{ev}{}", wp247_head("!M", "include \"o.h\""));
+    let r = refused("vb3", &vb3, &[hk, ("dep/o.h", guarded_once), w_o], WP247_WMAIN, &[]);
+    assert_eq!(r, at("w.h", 1), "vb3");
+    // (d) `#import`.
+    let vd1 = format!("{ev}{}", wp247_head("!M", "import \"i.h\""));
+    let w_imp = ("own/w.h", "#import \"../dep/i.h\"\n");
+    let r = refused("vd1", &vd1, &[hk, ("dep/i.h", WP247_I), w_imp], WP247_WMAIN, &[]);
+    assert_eq!(r, at("w.h", 1), "vd1");
+    let vd2 = wp247_head("OWN_X", "import \"i.h\"");
+    let w_inc = ("own/w.h", "#include \"../dep/i.h\"\n");
+    let r = refused("vd2", &vd2, &[x, ("dep/i.h", WP247_I), w_inc], WP247_WMAIN, &[]);
+    assert_eq!(r, at("w.h", 1), "vd2");
+    // (e) forced includes; the main file includes only the owned type.
+    let fmain = "#include \"own/own.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let pre: [&[u8]; 4] = [b"-include", b"own/hooks.h", b"-include", b"dep/dep.h"];
+    let head_o = format!("{ev}{}", wp247_head("!M", "include \"o.h\""));
+    let argv = [&pre[..], &[b"-include", b"own/w.h"]].concat();
+    let r = refused("ve1", &head_o, &[hk, ("dep/o.h", WP247_O), w_o], fmain, &argv);
+    assert_eq!(r, at("w.h", 1), "ve1");
+    let argv = [&pre[..], &[b"-include", b"dep/o.h"]].concat();
+    let r = refused("ve2", &head_o, &[hk, ("dep/o.h", WP247_O)], fmain, &argv);
+    assert_eq!(r.0, "<built-in>", "ve2: the forced include line: {r:?}");
+    let head_g = format!("{ev}{}", wp247_head("!M", "include \"g.h\""));
+    let argv = [&pre[..], &[b"-include", b"dep/g.h"]].concat();
+    let r = refused("ve3", &head_g, &[hk, ("dep/g.h", WP247_G)], fmain, &argv);
+    assert_eq!(r.0, "<built-in>", "ve3: the forced include line: {r:?}");
+    // (f) `__has_include` around the inclusion.
+    let w_has = ("own/w.h", "#if __has_include(\"../dep/o.h\")\n#include \"../dep/o.h\"\n#endif\n");
+    let r = refused("vf1", &head_o, &[hk, ("dep/o.h", WP247_O), w_has], WP247_WMAIN, &[]);
+    assert_eq!(r, at("w.h", 2), "vf1");
+    let vf2 =
+        format!("{}#include \"o.h\"\n", wp247_head("__has_include(OWN_HDR)", "include \"o.h\""));
+    let hdr = ("own/hooks.h", "#define OWN_HDR \"o.h\"\n");
+    assert_eq!(refused("vf2", &vf2, &[hdr, ("dep/o.h", WP247_O)], hm, &[]), at("dep.h", 7));
+}
+
+/// WP-247 controls: clean once, guard and `#import` skips, made from owned
+/// code, a forced include or read-only code, stay accepted (clang 19 0 / 0
+/// each): `vk1` (owned `w.h` skips a once file entered under a taken clean
+/// `#if 1`), `vk2` (the same, guarded), `vk3` (a `#pragma once` under a
+/// clean `#if 1`, included twice), `vd3` (a clean `#import`, then an owned
+/// one), `ve4` (a forced `-include dep/o.h` after a clean entry), `vf3`
+/// (`__has_include("o.h")` around a clean entry). Named over-refusals
+/// (0 / 0, refused): `vb2` (the once under `#if OWN_X` inside a guard
+/// that covers the whole file: Kiln reports the second inclusion a once
+/// skip, which the guard would have skipped there anyway) and `va4` (a
+/// once file first entered through `mid.h` under `#if OWN_X`, whose first
+/// entry there declares nothing either; refused by WA-1's entry mark
+/// before WP-247). And `vc1` (the guard macro defined on the command line,
+/// `-DG_H` here, absent there; 0 / 1): not a guard skip in Kiln's record
+/// (the file was never entered); both skipped `#ifndef G_H` groups are
+/// counted under limit (iii), as the variant family's (V4) answer for a
+/// command-line macro. Mutant `OnceMarkAlways` (the `Once` event marks its
+/// file whatever the influence) fails `vk3`.
+#[test]
+fn wp247_once_and_guard_skip_controls() {
+    let (hk, x, hm) = (WP247_HOOK, WP247_X, R180_HOOKS_MAIN);
+    let accepted = |name: &str, dep: &str, extra: &[(&str, &str)], main: &str, argv: &[&[u8]]| {
+        let r = r180_whole(name, dep, extra, Some(main), argv);
+        assert!(!r.refused, "{name}: refused: {:?}", r.opener);
+        r
+    };
+    let w_o = ("own/w.h", "#include \"../dep/o.h\"\n");
+    let clean_o = wp247_head("1", "include \"o.h\"");
+    accepted("vk1", &clean_o, &[hk, ("dep/o.h", WP247_O), w_o], WP247_WMAIN, &[]);
+    let clean_g = wp247_head("1", "include \"g.h\"");
+    let w_g = ("own/w.h", "#include \"../dep/g.h\"\n");
+    accepted("vk2", &clean_g, &[hk, ("dep/g.h", WP247_G), w_g], WP247_WMAIN, &[]);
+    accepted("vk3", WP247_TWICE, &[hk, ("dep/o.h", &wp247_once_if("1"))], hm, &[]);
+    let vd3 = "#define PASS 1\n#import \"i.h\"\n#undef PASS\n#define PASS 2\n";
+    let w_imp = ("own/w.h", "#import \"../dep/i.h\"\n");
+    accepted("vd3", vd3, &[hk, ("dep/i.h", WP247_I), w_imp], WP247_WMAIN, &[]);
+    let fmain = "#include \"own/own.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let argv: [&[u8]; 6] =
+        [b"-include", b"own/hooks.h", b"-include", b"dep/dep.h", b"-include", b"dep/o.h"];
+    accepted("ve4", &clean_o, &[hk, ("dep/o.h", WP247_O)], fmain, &argv);
+    let vf3 =
+        format!("{}#include \"o.h\"\n", wp247_head("__has_include(\"o.h\")", "include \"o.h\""));
+    accepted("vf3", &vf3, &[hk, ("dep/o.h", WP247_O)], hm, &[]);
+    let gc = ("dep/g.h", "#ifndef G_H\n#define G_H\nint dep_f(acme::T*);\n#endif\n");
+    let r = accepted("vc1", "#include \"g.h\"\n#include \"g.h\"\n", &[hk, gc], hm, &[b"-DG_H"]);
+    assert_eq!(r.sites, vec![("g.h".to_owned(), 1, 2, vec!["G_H".to_owned()])], "vc1: counted");
+    // Named over-refusals.
+    let vb2_o = "#ifndef O_H\n#define O_H\n#if OWN_X\n#pragma once\n#endif\n#ifdef SECOND\n\
+                 #include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n#define SECOND\n#endif\n";
+    let r = r180_whole("vb2", WP247_TWICE, &[x, ("dep/o.h", vb2_o)], Some(hm), &[]);
+    assert!(r.refused, "vb2: the named over-refusal");
+    let va4 = "#if OWN_X\n#include \"mid.h\"\n#endif\n#include \"o.h\"\n";
+    let extra = [x, ("dep/o.h", &wp247_once_if("1")), ("dep/mid.h", "#include \"o.h\"\n")];
+    let r = r180_whole("va4", va4, &extra, Some(hm), &[]);
+    assert!(r.refused, "va4: the named over-refusal");
+}
+
+/// Known limit (`docs/requests/kiln-workarounds.md` row 89, narrowed by
+/// WP-247), pinned ACCEPTED: Kiln's `PpRecord::onces()` gives a
+/// `_Pragma("once")` at the expansion location of its outermost invocation
+/// (`kiln_pp` `pragma.rs` `pragma_once`: `sm.expansion_loc(start)`), where
+/// `PpRecord::stack_events()` keeps the macro location. clang 19 0 / 1 each:
+/// - `vj_once_in_macro_arg`: `ID(` `#if OWN_X` `_Pragma("once")` `#endif`
+///   `)` in read-only `o.h`, included twice: the once is placed at `ID`,
+///   before the `#if`, so it is not under influence, and the order check
+///   of WP-180 fix round 4 (SF-D1, a directive at a macro location whose
+///   invocation holds a conditional) cannot see it is at a macro location;
+/// - `vh_owned_macro_once`: owned `OWN_ONCE` is `_Pragma("once")` here and
+///   empty there (design 180r3's `D` the other way round), expanded in
+///   read-only `o.h`: the once is not under an influenced group.
+///
+/// With the `_Pragma`'s own location Slip applies SF-D1 to `vj` and refuses
+/// a once at a macro location in a read-only file (`vh`). This test FAILS
+/// once that lands; flip both to refused (opener `dep.h:2`) and delete
+/// row 89.
+#[test]
+fn known_limit_wp247_once_record_at_expansion_location() {
+    let twice = WP247_TWICE;
+    let vj = "#define ID(x) x\nID(\n#if OWN_X\n_Pragma(\"once\")\n#endif\n)\n#ifdef SECOND\n\
+              #include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n#define SECOND\n";
+    let r = r180_whole("vj", twice, &[WP247_X, ("dep/o.h", vj)], Some(R180_HOOKS_MAIN), &[]);
+    assert!(!r.refused, "vj: refused (Kiln's once location? flip, see the doc): {:?}", r.opener);
+    let vh = "OWN_ONCE\n#ifdef SECOND\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+              #define SECOND\n";
+    let hooks = ("own/hooks.h", "#define OWN_ONCE _Pragma(\"once\")\n");
+    let r = r180_whole("vh", twice, &[hooks, ("dep/o.h", vh)], Some(R180_HOOKS_MAIN), &[]);
+    assert!(!r.refused, "vh: refused (Kiln's once location? flip, see the doc): {:?}", r.opener);
+}
+
+/// Known limits, pinned ACCEPTED (WP-247 variant probes; clang 19):
+/// - `vg_skipped_pragma` 1 / 0 (`spec/verify.md` §2.1 limit (ii)): `o.h`'s
+///   `#pragma once` under `#if !OWN_X`, skipped here, runs there, so the
+///   second inclusion is entered here and skipped there. Kiln records no
+///   `#pragma once` in a skipped group (as no `#line`: limit (ii)), and
+///   the group holds no inclusion, so rule (2) does not judge it. P3:
+///   refused (Kiln's shadow preprocess marks the file once in the shadow).
+/// - `vc3_cmdline_once` 0 / 1 (limit (iii)): `o.h`'s `#pragma once` under
+///   `#if defined(CMD_ONCE)`, built `-DCMD_ONCE` here and without it there.
+///   A taken group is not counted, and no counter takes a once skip; the
+///   skip is neither counted nor indeterminate. Kiln records the
+///   provenance (`IncOutcome::SkippedOnce` rows inherit the `CMDLINE` bit
+///   of the once that marked the file, WP-3963/3971); reading it is
+///   WP-242's (configuration provenance, ledger rows 15, 16, 86).
+#[test]
+fn known_limit_wp247_skipped_or_cmdline_pragma_once() {
+    let x = WP247_X;
+    let vg = wp247_once_if("!OWN_X");
+    let r = r180_whole("vg", WP247_TWICE, &[x, ("dep/o.h", &vg)], Some(R180_HOOKS_MAIN), &[]);
+    assert!(!r.refused, "vg: refused (P3? flip, see the doc): {:?}", r.opener);
+    let vc3 = wp247_once_if("defined(CMD_ONCE)");
+    let extra = [WP247_HOOK, ("dep/o.h", &vc3)];
+    let r = r180_whole("vc3", WP247_TWICE, &extra, Some(R180_HOOKS_MAIN), &[b"-DCMD_ONCE"]);
+    assert!(
+        !r.refused && r.sites.is_empty(),
+        "vc3: refused or counted (WP-242? flip, see the doc): {:?} {:?}",
+        r.opener,
+        r.sites
+    );
 }
 
 /// Re-check b of the P1c fix round, MF `OnceOwned` (pinned ACCEPTED): an
