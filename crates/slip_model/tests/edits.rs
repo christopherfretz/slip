@@ -2757,3 +2757,11 @@ fn transform_v3_without_rebuilt_is_refused() {
     set(&mut j, &["version"], Value::Int(2));
     assert!(Transform::from_json(&j).is_err());
 }
+
+// zz review-232d probe (not for merge): Reason 30 (retired `content_key_split`) reads
+// as Malformed in binary.
+#[test]
+fn zz232d_reason_30_retired() {
+    let bytes = small_bytes();
+    assert_eq!(error(Shard::from_bytes(&patch(&bytes, 187, 0, 30))), (ErrorKind::Malformed, 187));
+}
