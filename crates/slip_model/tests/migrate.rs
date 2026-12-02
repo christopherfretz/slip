@@ -20,7 +20,7 @@ use slip_model::migrate::{
     HoldRow, LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
     NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry,
     PolicyKind, PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, ResidentsPart, RoleGap,
-    RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit,
+    RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
     UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
     consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
     local_unit_key, normalise_signature, policy_name,
@@ -284,6 +284,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             has_skipped_group: true,
             in_included_root: false,
             unkeyed: Vec::new(),
+            unnamed: Vec::new(),
         }],
     };
     let pri = PrimariesFact { links: vec![PrimaryLink { dependent: d(3), primary: d(1) }] };
@@ -522,6 +523,7 @@ fn fact_blob_and_payload_reader_guards() {
             has_skipped_group: false,
             in_included_root: false,
             unkeyed: Vec::new(),
+            unnamed: Vec::new(),
         }],
         outside: Vec::new(),
     };
@@ -823,11 +825,16 @@ fn basis_root_and_parts_round_trip_and_guards() {
     assert_eq!(BlockRefusalKind::from_code(5), Some(BlockRefusalKind::ToAmbiguous));
     assert_eq!(BlockRefusalKind::ToAmbiguous.code(), 5);
     assert_eq!(BlockRefusalKind::ToAmbiguous.name(), "to_ambiguous");
+    // WP-232 (design 232r §5.5): 6 (`content_key_split`, fix rounds 1 and 2) is reserved
+    // and malformed, as is the unlisted 7.
     assert_eq!(BlockRefusalKind::from_code(6), None);
+    assert_eq!(BlockRefusalKind::from_code(7), None);
     let at = bytes.windows(3).position(|w| w == [50, 121, 5]).expect("the refusal's lo, hi, kind");
-    let mut unknown = bytes.clone();
-    unknown[at + 2] = 6;
-    assert_eq!(FileBasisPart::from_bytes(&unknown).unwrap_err().kind, ErrorKind::Malformed);
+    for code in [6, 7] {
+        let mut unknown = bytes.clone();
+        unknown[at + 2] = code;
+        assert_eq!(FileBasisPart::from_bytes(&unknown).unwrap_err().kind, ErrorKind::Malformed);
+    }
 
     let root = BasisRoot {
         rule: rule(),
@@ -2366,6 +2373,7 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
         has_skipped_group: false,
         in_included_root: false,
         unkeyed: Vec::new(),
+        unnamed: Vec::new(),
     };
     let mem = MembersFact {
         outside: Vec::new(),
@@ -2376,13 +2384,75 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     assert_eq!(MembersFact::from_bytes(&bytes).unwrap(), mem);
     let reversed = MembersFact { outside: Vec::new(), openings: vec![op(Some((16, 10)))] };
     assert!(reversed.validate().is_err());
-    // A flags byte with bit 3 set is malformed; bit 2 reads the name.
+    // A flags byte with bit 4 set is malformed; bit 2 reads the name; bit 3 reads unnamed units.
     let one =
         MembersFact { outside: Vec::new(), openings: vec![op(Some((10, 16)))] }.into_row().payload;
     // count(openings)=1, count(path)=1, bytes("legacy") = 1 + 6, then the flags byte.
     let flags_at = 1 + 1 + 1 + 6;
     assert_eq!(one[flags_at], 4);
     let mut bad_flags = one.clone();
-    bad_flags[flags_at] = 8 | 4;
+    bad_flags[flags_at] = 16 | 4;
     assert_eq!(MembersFact::from_bytes(&bad_flags).unwrap_err().kind, ErrorKind::Malformed);
+    // Bit 3 set with empty unnamed list (reads `outside`'s 0 count) is malformed.
+    let mut empty_unnamed = one.clone();
+    empty_unnamed[flags_at] = 8 | 4;
+    assert_eq!(MembersFact::from_bytes(&empty_unnamed).unwrap_err().kind, ErrorKind::Malformed);
+    // Round-trip an opening with unnamed units (WP-232), and check truncation.
+    let with_unnamed = MembersFact {
+        outside: Vec::new(),
+        openings: vec![NamespaceOpening {
+            unnamed: vec![
+                UnnamedUnit { lo: 20, hi: 35, key: d(77), flags: UnnamedUnit::USING_DIRECTIVE },
+                UnnamedUnit { lo: 20, hi: 35, key: d(78), flags: UnnamedUnit::TU_LOCAL },
+            ],
+            ..op(Some((10, 16)))
+        }],
+    };
+    with_unnamed.validate().unwrap();
+    let u_bytes = with_unnamed.into_row().payload;
+    assert_eq!(u_bytes[flags_at], 8 | 4);
+    assert_eq!(MembersFact::from_bytes(&u_bytes).unwrap(), with_unnamed);
+    assert_eq!(
+        MembersFact::from_bytes(&u_bytes[..u_bytes.len() - 4]).unwrap_err().kind,
+        ErrorKind::Truncated
+    );
+    // Design 232r §6.2: an unnamed unit's flags byte with a bit above 1 set is
+    // malformed (the last unit's flags byte precedes `outside`'s count), and two units
+    // equal in `(lo, hi, key)` are malformed whatever their flags.
+    let flags_byte = u_bytes.len() - 2;
+    assert_eq!(u_bytes[flags_byte], UnnamedUnit::TU_LOCAL);
+    for bad in [4u8, 0x80, 0xff] {
+        let mut b = u_bytes.clone();
+        b[flags_byte] = bad;
+        assert_eq!(MembersFact::from_bytes(&b).unwrap_err().kind, ErrorKind::Malformed, "{bad}");
+    }
+    let bad_unit = |flags: u8| MembersFact {
+        outside: Vec::new(),
+        openings: vec![NamespaceOpening {
+            unnamed: vec![UnnamedUnit { lo: 20, hi: 35, key: d(77), flags }],
+            ..op(Some((10, 16)))
+        }],
+    };
+    assert!(bad_unit(4).validate().is_err());
+    bad_unit(3).validate().unwrap();
+    let twice = MembersFact {
+        outside: Vec::new(),
+        openings: vec![NamespaceOpening {
+            unnamed: vec![
+                UnnamedUnit { lo: 20, hi: 35, key: d(77), flags: 0 },
+                UnnamedUnit { lo: 20, hi: 35, key: d(77), flags: UnnamedUnit::TU_LOCAL },
+            ],
+            ..op(Some((10, 16)))
+        }],
+    };
+    assert!(twice.validate().is_err());
+    // The same on the wire: the second unit's key rewritten to the first's.
+    let (k77, k78) = (d(77), d(78));
+    let at = u_bytes
+        .windows(k78.as_bytes().len())
+        .rposition(|w| w == k78.as_bytes())
+        .expect("second key on the wire");
+    let mut same = u_bytes.clone();
+    same[at..at + k77.as_bytes().len()].copy_from_slice(k77.as_bytes());
+    assert_eq!(MembersFact::from_bytes(&same).unwrap_err().kind, ErrorKind::Malformed);
 }

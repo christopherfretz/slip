@@ -442,7 +442,7 @@ KM1, ledger row 46):
 MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (open_offset, namespace_path, in_included_root, name)
                     outside:  list<digest>             strictly ascending; at least one of `openings` and `outside` non-empty
 NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non-empty, no NUL
-                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bits 3..7 zero (malformed otherwise)
+                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bit 3 `unnamed` present; bits 4..7 zero (malformed otherwise)
                     open_offset:       uv              file byte offset of opening start
                     body_lo:           uv              byte offset immediately after `{`
                     body_hi:           uv              byte offset of `}`
@@ -453,8 +453,11 @@ NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non
                     has_skipped_group: bool            true iff a skipped conditional group lies at member level
                     in_included_root:  bool            true iff the enclosing root opening under `from` is in an includer file
                     unkeyed:           list<UnkeyedUnit>     strictly ascending by (lo, hi, name, cause)
+                    unnamed:           list<UnnamedUnit>     iff flags bit 3: non-empty; strictly ascending by (lo, hi, key)
 
 MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= body_hi
+UnnamedUnit   := lo: uv, hi: uv, key: digest, flags: u8   body_lo <= lo < hi <= body_hi
+                                                          bit 0 `using_directive`; bit 1 `tu_local`; bits 2..7 zero (malformed otherwise)
 UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
 MemberBarrier := lo: uv, hi: uv, kind: BarrierKind     body_lo <= lo <= hi <= body_hi
 BarrierKind   := directive = 1 | include = 2 | macro_expansion = 3 | unrecognised = 4 | skipped_group = 5
@@ -477,6 +480,35 @@ file is not written. Each component of `a::b::c {` is its own opening, with
 its own name and the shared extent. Two inclusions that put the name at
 different places stay two entries; the fold refuses such a block (§4.4, the
 reading guard). A blob written before the field has bit 2 clear.
+
+`unnamed` (WP-232): the keyed units of the opening that are never stayers by
+themselves (`09` M6): a namespace-scope using-directive, `static_assert`,
+file-scope `asm`, consteval block, and the unnamed object of an anonymous union.
+`key` is the unit's `KeyId` (`Keys::content_key_id` for the first four, the
+canonical record's object `Keys::key_id` for the last). `tu_local` is
+`query::is_tu_local` of the unit; its unit id is then `local_unit_key(key,
+file)` with `file` this blob's file (`model.md` §3.1), and the extract fails
+closed (`unit_unknown`) when `unit_id_of` scopes it by another file.
+`using_directive` is Kiln's declaration kind. The units are recorded apart from
+`members`: they change no disposition. One `(lo, hi, key)` carries one `flags`
+(the extract fails closed, `unit_unknown`, when two readings disagree).
+
+A unit **stays** iff its text stays: its root is `AllStayers`, or its span lies
+in a `StayerRun` of a `Mixed` block that is not refused. A staying unit is
+exported: to `StaySetPart.kept` by key, or to `local_kept` by (key, file) when
+`tu_local`.
+
+**Collision (design 232r §5.5).** Two units of one unit id, one staying and
+one moving: the fold fails with `FoldError::ContentKeySplit`, naming the unit id
+and the file and offset of a staying and of a moving copy (the first of each,
+for the smallest colliding id). Verify maps a key to one side, so both cannot be
+declared; and a pin or a kept root reaches other roots through the stay fixed
+point, where it can change a using-directive's side, and no record lists what
+later blocks of its namespace find through it. So the fold settles no
+collision, and no colliding id is exported. Refusing the minimum is design work
+(232r CS-1). `BlockRefusalKind` 6 (`content_key_split` of WP-232's fix rounds 1
+and 2) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
+before the field has bit 3 clear.
 
 **Foreign openings (WP-175 fix round 6).** A namespace under `from` whose
 extent or body is not within one inclusion of one file (its two ends,
@@ -2035,6 +2067,15 @@ StayReason  := s1_dependency = 1 | s2_declared_only = 2 | s3_policy = 3
              | s4_adl = 4 | s5_collision = 5 | s6_pin = 6 | s7_primary = 7
 ```
 
+`StaySetPart.kept` (and `local_kept`) is the planner's single-source kept export
+feeding both `stayer` lines and `slip declare`'s cover (`spec/verify.md` §2.3).
+In addition to owned named stayers, WP-232 exports every keyed unnamed unit
+(`NamespaceOpening.unnamed`) whose text stays in place (`AllStayers` root block,
+including nested openings in its subtree, or inside a `StayerRun` of a `Mixed`
+block), recorded in `entries` with `S7Primary` when absent; a `tu_local` unit
+goes to `local_kept` with its file. Keyless units are
+never exported.
+
 ### 5.3 `ResidentsPart` (blob, format 1)
 
 ```
@@ -2077,6 +2118,7 @@ BlockRefusal     := lo: uv, hi: uv, kind: BlockRefusalKind, pins: list<digest>
                     open_offset <= lo < hi <= close_offset; pins strictly ascending
 BlockRefusalKind := include_split = 1 | macro_body = 2 | unkeyed_unit = 3 | nested_opening = 4
                   | to_ambiguous = 5
+                    6 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
 
 StayerRun        := lo: uv, hi: uv, keys: list<digest>
                     body_lo <= lo < hi <= body_hi; non-overlapping; keys non-empty, strictly ascending
