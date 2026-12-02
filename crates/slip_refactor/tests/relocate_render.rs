@@ -11237,6 +11237,101 @@ fn render_wp243_collision_read_after_refusal_pin_keeps_other_block() {
     assert_eq!(r.dispositions("x.h")[..3], [STAY, STAY, STAY], "{}", r.summary());
 }
 
+/// Review 243 MF-1, variant A: a true collision whose two copies both sit in a refused
+/// block (`pq.inc`'s included mixed opening refuses `include_split`), with a third copy
+/// in a moving block of `x.h`. Round 1 refuses and reads nothing; round 2, with no
+/// refusal, keeps the included block whole (both its copies stay) while the third copy
+/// moves with `k2`, and the fold fails, naming a `pq.inc` copy and the `x.h` copy. A
+/// collision whose staying copies sat in a block-refused opening is not lost.
+#[test]
+fn render_wp243_both_copies_in_refused_block_true_collision() {
+    let inc = "namespace inner { static_assert(sizeof(int) >= 2); struct P { int p; }; \
+               static_assert(sizeof(int) >= 2); struct Q { int q; }; }\n";
+    let x = "#pragma once\n\
+             namespace legacy { namespace inner { struct S { int s; }; } }\n\
+             namespace legacy {\n#include \"pq.inc\"\n}\n\
+             namespace legacy { namespace inner { static_assert(sizeof(int) >= 2); \
+             constexpr int k2() { return 1; } } }\n\
+             namespace legacy { constexpr int k() { return 1; } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::inner::S){1}.s + $(legacy::inner::P){2}.p \
+             + $(legacy::inner::Q){3}.q + $(legacy::inner::k2)() + $(legacy::k)(); }\n";
+    let files = [("pq.inc", inc), ("x.h", x), ("m.cpp", m)];
+    let rounds = fold_rounds(
+        "wp243_both_in_refused",
+        &files,
+        &one("m.cpp"),
+        "stay legacy::inner::S\nstay legacy::inner::P\n",
+    );
+    assert_eq!(
+        rounds,
+        [
+            Round::Refused(vec![IS, IS]),
+            Round::Split(
+                ("pq.inc".to_owned(), nth_offset(inc, "static_assert(", 0)),
+                ("x.h".to_owned(), nth_offset(x, "static_assert(", 0)),
+            ),
+        ]
+    );
+}
+
+/// Review 243 MF-1, variant A's control: without the moving copy, round 2 keeps the
+/// included block whole (both copies stay, `Q` with them) and converges.
+#[test]
+fn render_wp243_both_copies_in_refused_block_control() {
+    let inc = "namespace inner { static_assert(sizeof(int) >= 2); struct P { int p; }; \
+               static_assert(sizeof(int) >= 2); struct Q { int q; }; }\n";
+    let x = "#pragma once\n\
+             namespace legacy { namespace inner { struct S { int s; }; } }\n\
+             namespace legacy {\n#include \"pq.inc\"\n}\n\
+             namespace legacy { constexpr int k() { return 1; } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::inner::S){1}.s + $(legacy::inner::P){2}.p \
+             + $(legacy::inner::Q){3}.q + $(legacy::k)(); }\n";
+    let files = [("pq.inc", inc), ("x.h", x), ("m.cpp", m)];
+    let r = run(
+        "wp243_both_in_refused_ctl",
+        &files,
+        &one("m.cpp"),
+        "stay legacy::inner::S\nstay legacy::inner::P\n",
+    );
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert!(r.refused(0, "pq.inc", IS), "{}", r.summary());
+    assert!(r.stays("legacy::inner::Q"), "{}", r.summary());
+    assert!(!r.stays("legacy::k()"), "{}", r.summary());
+}
+
+/// Review 243 MF-1, variant B: a true collision across two TUs, only one TU's file
+/// refusing. `x.h` (TU `m.cpp`) holds a copy beside the staying `S`; `y.h` (TU `n.cpp`)
+/// refuses `macro_body` at `SM` and holds a moving copy in a separate, unrefused block.
+/// Round 1 refuses as a whole and reads nothing; round 2, with no refusal, fails with the
+/// `x.h` staying copy and the `y.h` moving copy.
+#[test]
+fn render_wp243_two_tus_true_collision_one_refuses() {
+    let x = "#pragma once\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(int) >= 2); }\n";
+    let y = "#pragma once\n\
+             #define SM struct P { int p; }; struct Q { int q; };\n\
+             namespace legacy { SM }\n\
+             namespace legacy { static_assert(sizeof(int) >= 2); constexpr int k() { return 1; } }\n";
+    let mc = "#include \"x.h\"\nint use() { return $(legacy::S){1}.s; }\n";
+    let nc = "#include \"y.h\"\n\
+              int use2() { return $(legacy::P){2}.p + $(legacy::Q){3}.q + $(legacy::k)(); }\n";
+    let files = [("x.h", x), ("y.h", y), ("m.cpp", mc), ("n.cpp", nc)];
+    let obs: [(&str, &[&str]); 2] = [("m.cpp", &[]), ("n.cpp", &[])];
+    let rounds = fold_rounds("wp243_two_tus", &files, &obs, "stay legacy::S\nstay legacy::P\n");
+    assert_eq!(
+        rounds,
+        [
+            Round::Refused(vec![BlockRefusalKind::MacroBody]),
+            Round::Split(
+                ("x.h".to_owned(), nth_offset(x, "static_assert(", 0)),
+                ("y.h".to_owned(), nth_offset(y, "static_assert(", 0)),
+            ),
+        ]
+    );
+}
+
 /// Check d N-2: `in.inc` writes an opening of `legacy::inner` that holds only a
 /// content-keyed unit (no member), included in a staying block of `legacy`.
 const WP232_N2_X: &str = "#pragma once\n\

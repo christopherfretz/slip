@@ -345,7 +345,9 @@ pub enum FoldError {
     /// `id` lie across a stay/move split. Verify maps a key to one side, and a pin or a
     /// kept root can change a using-directive's side through the stay fixed point, where
     /// no record lists the directive's users, so the fold settles no collision. Names a
-    /// staying and a moving copy by `(file, offset)`.
+    /// staying and a moving copy by `(file, offset)`. Raised only in a round with no block
+    /// refusal (WP-243); a refused round records its collisions in
+    /// `FoldOutput::provisional_collisions` instead.
     ContentKeySplit { id: Digest, staying: (Vec<u8>, u64), moving: (Vec<u8>, u64) },
 }
 
@@ -530,6 +532,14 @@ pub struct FoldOutput {
     /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
     /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
     pub unkeyed_blocks: u64,
+    /// Review 243 SF-2: in a round with a block refusal, the content-key collisions Pass 5b
+    /// reads there (by the logic that fails a round with no block refusal), in id order.
+    /// They are provisional: such a round applies nothing, and its sides may change once
+    /// its pins are added. Empty in a round with no block refusal, where a collision fails
+    /// the fold (`FoldError::ContentKeySplit`). `slip migrate survey` reports them
+    /// (`spec/migrate.md` §10); whoever applies an accepted round can raise the error from
+    /// them (SF-1).
+    pub provisional_collisions: Vec<ContentKeyCollision>,
     /// WP-193 K2: `m4.fold.unaccounted` (blocks some reading lexes and records no
     /// opening at, or whose readings disagree on the name token) and
     /// `m4.fold.opaque_reading` (blocks in a file with an opaque reading).
@@ -574,13 +584,32 @@ fn unnamed_stays(pf: &PendingFile<'_>, op: &PendingOpening<'_>, u: &UnnamedUnit)
             && op.runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi))
 }
 
+/// A content-key collision Pass 5b reads (design 232r §5.5): two copies of unit `id`, one
+/// staying and one moving, named by `(file, offset)` as `FoldError::ContentKeySplit`
+/// names them (the first staying and the first moving copy of `id`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContentKeyCollision {
+    pub id: Digest,
+    pub staying: (Vec<u8>, u64),
+    pub moving: (Vec<u8>, u64),
+}
+
+impl ContentKeyCollision {
+    /// The fold's error for this collision.
+    fn into_error(self) -> FoldError {
+        FoldError::ContentKeySplit { id: self.id, staying: self.staying, moving: self.moving }
+    }
+}
+
 /// Pass 5b (design 232r §5.5, the fallback): two copies of one unit id collide when one
 /// stays and one moves. Verify maps a key to one side, and no pin or kept root can be
 /// shown to leave every using-directive on its side (a pin spreads through the stay
-/// fixed point into other roots, re-check c WA 1), so every collision fails the fold with
-/// `FoldError::ContentKeySplit`, naming the first staying copy and the first moving copy
-/// of the smallest colliding id. Refusing the minimum is design work (232r CS-1).
-fn unnamed_collision(files: &[PendingFile<'_>]) -> Result<(), FoldError> {
+/// fixed point into other roots, re-check c WA 1), so in a round with no refusal the
+/// first collision (the smallest colliding id) fails the fold with
+/// `FoldError::ContentKeySplit`. Refusing the minimum is design work (232r CS-1).
+/// Returns every colliding id in id order, each with its first staying and first moving
+/// copy.
+fn unnamed_collisions(files: &[PendingFile<'_>]) -> Vec<ContentKeyCollision> {
     let mut staying: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
     let mut moving: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
     for (fi, pf) in files.iter().enumerate() {
@@ -592,17 +621,17 @@ fn unnamed_collision(files: &[PendingFile<'_>]) -> Result<(), FoldError> {
             }
         }
     }
-    match moving.iter().find(|(id, _)| staying.contains_key(*id)) {
-        None => Ok(()),
-        Some((id, &(mf, mlo))) => {
-            let (sf, slo) = staying[id];
-            Err(FoldError::ContentKeySplit {
+    moving
+        .iter()
+        .filter_map(|(id, &(mf, mlo))| {
+            let &(sf, slo) = staying.get(id)?;
+            Some(ContentKeyCollision {
                 id: *id,
                 staying: (files[sf].file.clone(), slo),
                 moving: (files[mf].file.clone(), mlo),
             })
-        }
-    }
+        })
+        .collect()
 }
 
 /// Whether the round refuses: some opening of some file records a block refusal (its
@@ -2365,16 +2394,26 @@ fn fold_from_summary(
     }
 
     // Pass 5b (WP-232, design 232r §5.5): content-key collisions across every file and
-    // opening, decided from the extract's records only (no lookup, no name). Any collision
-    // fails the fold (`unnamed_collision`), so no colliding id reaches an applied plan.
-    // WP-243 (check d N-1): read only in a round with no refusal. A refused round's sides
-    // are provisional (a unit in a refused span or a `block_refused` opening reads as
-    // moving, although its refusal's pins keep it in place next round), and the round
-    // applies nothing: the driver adds its pins and folds again, and the first round
-    // with no refusal, the one applied, is checked.
-    if !round_refuses(&pending_files) {
-        unnamed_collision(&pending_files)?;
-    }
+    // opening, decided from the extract's records only (no lookup, no name). In a round
+    // with no block refusal, any collision fails the fold, so no colliding id reaches an
+    // applied plan. WP-243 (check d N-1): a round with a block refusal applies nothing,
+    // and its sides are provisional (for example, a unit in a refused span or a
+    // `block_refused` opening reads as moving, although its refusal's pins keep it in
+    // place next round; and a pin reaches other blocks through the stay fixed point), so
+    // its collisions, read by the same logic, are only recorded
+    // (`FoldOutput::provisional_collisions`, which the survey reports, review 243 SF-2):
+    // the driver adds the pins and folds again, and the first round with no block refusal
+    // is checked. A refusal the map writes (`inline_mismatch`, `inline_unknown`) is no
+    // block refusal, so such a round is still checked: it fails closed (review 243 SF-1).
+    let collisions = unnamed_collisions(&pending_files);
+    let provisional_collisions = if round_refuses(&pending_files) {
+        collisions
+    } else {
+        if let Some(c) = collisions.into_iter().next() {
+            return Err(c.into_error());
+        }
+        Vec::new()
+    };
 
     // Pass 5c: export the staying unnamed units (to `kept` by key, or to `local_kept` by
     // `(key, file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
@@ -2506,6 +2545,7 @@ fn fold_from_summary(
         bindings,
         notes,
         unkeyed_blocks,
+        provisional_collisions,
         counters: vec![
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },

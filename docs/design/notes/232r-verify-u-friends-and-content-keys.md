@@ -241,7 +241,7 @@ Scope: §2.3 in `own_spelling.rs` and `operands.rs`, the digest spec text of §6
 - **FD-2** (after Kiln's `friend_binding`): replace `resolved_friend_fn_template` and ledger row 34 by the row; give the rule engine U4's keep for the innermost rule.
 - **DU-1** (after request 3): R2(c) and U1 from full directive paths; N-3 pins retire.
 - **Friend keep for ordinary lookup** (after the friend-on-P′ row): the last column of §2.2.
-- **CS-1** (on evidence): let verify hold a split content key, or scope every content unit's id by file. Trigger: the LLVM survey counts any `FoldError::ContentKeySplit`, or more than 20 `content_key_split` pins. It gets its own Fable design; it changes unit identity in the trusted base.
+- **CS-1** (on evidence): let verify hold a split content key, or scope every content unit's id by file. Trigger: the LLVM survey counts any `FoldError::ContentKeySplit` or any provisional collision, or more than 20 `content_key_split` pins. (Review 243 SF-2: since WP-243 a round with a block refusal raises no `ContentKeySplit`, so the survey's round 0, which refuses on any large tree, reports the collisions it reads there as provisional, `spec/migrate.md` §10.) It gets its own Fable design; it changes unit identity in the trusted base.
 
 ### 5.5 Cap
 
