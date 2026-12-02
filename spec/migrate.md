@@ -506,7 +506,8 @@ declared; and a pin or a kept root reaches other roots through the stay fixed
 point, where it can change a using-directive's side, and no record lists what
 later blocks of its namespace find through it. So the fold settles no
 collision, and no colliding id is exported. Refusing the minimum is design work
-(232r CS-1). No name is matched; a unit with no key stays out. A blob written
+(232r CS-1). `BlockRefusalKind` 6 (`content_key_split` of WP-232's fix rounds 1
+and 2) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
 before the field has bit 3 clear.
 
 **Foreign openings (WP-175 fix round 6).** A namespace under `from` whose

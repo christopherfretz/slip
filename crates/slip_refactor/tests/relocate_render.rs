@@ -10055,8 +10055,9 @@ fn three_files() {
 }
 
 /// Review 232b Q2b: a `static_assert`, an `asm` (in `extern "C++"`) and a directive, each
-/// copied across a staying and a moving block: the directive (and every root holding
-/// one) fails the fold.
+/// copied across a staying and a moving block. Design 232r §5.5: every collision fails
+/// the fold; the error names the first staying and moving copy of the smallest colliding
+/// id.
 #[test]
 fn mix() {
     let x = "#pragma once\n\
@@ -10074,8 +10075,9 @@ fn mix() {
         &one("m.cpp"),
         "stay legacy::S\nstay legacy::T\n",
     );
-    assert_eq!(staying.0, "x.h");
-    assert_eq!(moving.0, "x.h");
+    // The smallest colliding id is the `asm`'s: its linkage blocks in `T`'s and `M`'s roots.
+    let at = |n| ("x.h".to_owned(), nth_offset(x, "extern", n));
+    assert_eq!((staying, moving), (at(0), at(1)));
 }
 
 /// Review 232b Q2c: both copies in the inline namespace `legacy::v1`.
@@ -10879,6 +10881,224 @@ fn render_wp232r_friend_spec_unqualified_arrival_rejected() {
     assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
     let post = post_of(&r, "x.h");
     assert!(post.contains("friend constexpr int ::acme::g<>(C);"), "not requalified:\n{post}");
+}
+
+// --- WP-232 closing commit (check d of the fallback): the fallback's known limits and
+// the remaining review probes. Tests, spec and ledger only (no source change).
+
+/// The header of check d's N-1 (macro span): a macro writes a `static_assert`, a stayer
+/// `P` and a mover `Q` in one invocation; block 1 holds a staying copy.
+const WP232_N1_MACRO_X: &str = "#pragma once\n\
+    #define SM static_assert(sizeof(int) >= 2); struct P { int p; }; struct Q { int q; };\n\
+    namespace legacy { struct S { int s; }; static_assert(sizeof(int) >= 2); }\n\
+    namespace legacy { SM }\n\
+    namespace legacy { constexpr int k() { return 1; } }\n";
+const WP232_N1_MACRO_M: &str = "#include \"x.h\"\n\
+    int use() { return $(legacy::S){1}.s + $(legacy::P){2}.p + $(legacy::Q){3}.q \
+    + $(legacy::k)(); }\n";
+
+/// Check d N-1 (known limit; fails closed, a spurious error). Round 1 refuses
+/// `macro_body` at `SM` (pinning `Q`), so the span is in no stayer run and its
+/// `static_assert` reads as moving against block 1's staying copy: Pass 5b fails the
+/// fold in a round whose plan is never applied. After the pin the whole block stays and
+/// nothing collides (with the check off the image compiles and verifies). Follow-up fix:
+/// read collisions only from a round with no refusal (a refused round applies nothing).
+/// This test asserts today's error; the fix turns it into a converging case.
+#[test]
+fn known_limit_wp232_collision_read_in_refused_round_macro_span() {
+    let x = WP232_N1_MACRO_X;
+    let (staying, moving) = content_key_split_error(
+        "wp232_n1_macro_span",
+        &[("x.h", x), ("m.cpp", WP232_N1_MACRO_M)],
+        &one("m.cpp"),
+        "stay legacy::S\nstay legacy::P\n",
+    );
+    assert_eq!(staying, ("x.h".to_owned(), nth_offset(x, "static_assert(", 1)));
+    assert_eq!(moving, ("x.h".to_owned(), nth_offset(x, "SM }", 0)));
+}
+
+/// The control of the case above: without block 1's copy there is no collision; round
+/// 1 refuses `macro_body` (pinning `Q`) and block 2 then stays whole.
+#[test]
+fn render_wp232_collision_read_in_refused_round_macro_span_control() {
+    let x = WP232_N1_MACRO_X
+        .replace("struct S { int s; }; static_assert(sizeof(int) >= 2);", "struct S { int s; };");
+    let r = run(
+        "wp232_n1_macro_span_ctl",
+        &[("x.h", &x), ("m.cpp", WP232_N1_MACRO_M)],
+        &one("m.cpp"),
+        "stay legacy::S\nstay legacy::P\n",
+    );
+    assert!(r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{}", r.summary());
+    assert!(r.stays("legacy::P") && r.stays("legacy::Q"), "{}", r.summary());
+    assert!(!r.stays("legacy::k()"), "{}", r.summary());
+}
+
+/// Check d N-1, the block-level form: `pq.inc` writes an opening of `legacy::inner`
+/// holding a `static_assert`, a stayer `P` and a mover `Q`, included in `legacy`; its
+/// root is in the includer, so it refuses `include_split` in round 1 and its
+/// `static_assert` reads as moving against the staying copy beside `S`.
+const WP232_N1_INC: &str = "namespace inner { static_assert(sizeof(int) >= 2); \
+    struct P { int p; }; struct Q { int q; }; }\n";
+const WP232_N1_INC_X: &str = "#pragma once\n\
+    namespace legacy { namespace inner { static_assert(sizeof(int) >= 2); struct S { int s; }; } }\n\
+    namespace legacy {\n#include \"pq.inc\"\n}\n\
+    namespace legacy { constexpr int k() { return 1; } }\n";
+const WP232_N1_INC_M: &str = "#include \"x.h\"\n\
+    int use() { return $(legacy::inner::S){1}.s + $(legacy::inner::P){2}.p \
+    + $(legacy::inner::Q){3}.q + $(legacy::k)(); }\n";
+
+/// Check d N-1 (known limit, included mixed opening): the same spurious error as the
+/// macro-span form, from an `include_split` refusal. Follow-up fix: read collisions only
+/// from a round with no refusal. Asserts today's error.
+#[test]
+fn known_limit_wp232_collision_read_in_refused_round_included_mixed() {
+    let x = WP232_N1_INC_X;
+    let (staying, moving) = content_key_split_error(
+        "wp232_n1_inc_mixed",
+        &[("pq.inc", WP232_N1_INC), ("x.h", x), ("m.cpp", WP232_N1_INC_M)],
+        &one("m.cpp"),
+        "stay legacy::inner::S\nstay legacy::inner::P\n",
+    );
+    assert_eq!(staying, ("x.h".to_owned(), nth_offset(x, "static_assert(", 0)));
+    assert_eq!(moving, ("pq.inc".to_owned(), nth_offset(WP232_N1_INC, "static_assert(", 0)));
+}
+
+/// The control of the case above: without the copy beside `S`, no collision; the fold
+/// converges.
+#[test]
+fn render_wp232_collision_read_in_refused_round_included_mixed_control() {
+    let x = WP232_N1_INC_X.replace("static_assert(sizeof(int) >= 2); struct S", "struct S");
+    let r = run(
+        "wp232_n1_inc_mixed_ctl",
+        &[("pq.inc", WP232_N1_INC), ("x.h", &x), ("m.cpp", WP232_N1_INC_M)],
+        &one("m.cpp"),
+        "stay legacy::inner::S\nstay legacy::inner::P\n",
+    );
+    assert!(r.stays("legacy::inner::P") && r.stays("legacy::inner::Q"), "{}", r.summary());
+    assert!(!r.stays("legacy::k()"), "{}", r.summary());
+}
+
+/// Check d N-2: `in.inc` writes an opening of `legacy::inner` that holds only a
+/// content-keyed unit (no member), included in a staying block of `legacy`.
+const WP232_N2_X: &str = "#pragma once\n\
+    namespace legacy { struct S { int s; };\n#include \"in.inc\"\n}\n\
+    namespace legacy { struct M { int m; }; }\n";
+const WP232_N2_M: &str = "#include \"x.h\"\n\
+    int use() { return $(legacy::S){1}.s + $(legacy::M){2}.m; }\n";
+
+/// Check d N-2 (known limit; fails closed, a spurious error with a false message): ONE
+/// `static_assert`, recorded twice by the extract, at the include span in the includer
+/// (staying) and in `in.inc`'s own opening, which has no stayer and so reads
+/// `AllMovers` although its text stays. Pass 5b reports a collision of the unit with
+/// itself, and the repair it offers ("remove one copy by hand") is impossible. Fix
+/// round 2's kept root absorbed it; with the check off the image compiles and verifies.
+/// → design CS-1 (with refusing the minimum). Asserts today's error.
+#[test]
+fn known_limit_wp232_included_unnamed_only_opening_self_collision() {
+    let inc = "namespace inner { static_assert(sizeof(int) >= 2); }\n";
+    let x = WP232_N2_X;
+    let (staying, moving) = content_key_split_error(
+        "wp232_n2_inc_one",
+        &[("in.inc", inc), ("x.h", x), ("m.cpp", WP232_N2_M)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    assert_eq!(staying, ("x.h".to_owned(), nth_offset(x, "#include \"in.inc\"", 0)));
+    assert_eq!(moving, ("in.inc".to_owned(), nth_offset(inc, "static_assert(", 0)));
+}
+
+/// The directive form of the case above (`namespace inner { using namespace ::ext; }`):
+/// the same self-collision. → design CS-1. Asserts today's error.
+#[test]
+fn known_limit_wp232_included_unnamed_only_opening_self_collision_directive() {
+    let inc = "namespace inner { using namespace ::ext; }\n";
+    let x = format!(
+        "#pragma once\nnamespace ext {{ struct E {{ int e; }}; }}\n{}",
+        &WP232_N2_X["#pragma once\n".len()..]
+    );
+    let (staying, moving) = content_key_split_error(
+        "wp232_n2_inc_one_udir",
+        &[("in.inc", inc), ("x.h", &x), ("m.cpp", WP232_N2_M)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    assert_eq!(staying, ("x.h".to_owned(), nth_offset(&x, "#include \"in.inc\"", 0)));
+    assert_eq!(moving, ("in.inc".to_owned(), nth_offset(inc, "using namespace", 0)));
+}
+
+/// Controls of check d N-2: the included file has no opening of its own (the
+/// `static_assert` is written directly in `legacy`), or the includer moves too. One
+/// record, or two that agree: the fold converges.
+#[test]
+fn render_wp232_included_unnamed_only_opening_controls() {
+    let flat = "static_assert(sizeof(int) >= 2);\n";
+    let r = run(
+        "wp232_n2_inc_flat",
+        &[("in.inc", flat), ("x.h", WP232_N2_X), ("m.cpp", WP232_N2_M)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    assert!(r.stays("legacy::S") && !r.stays("legacy::M"), "{}", r.summary());
+    let inc = "namespace inner { static_assert(sizeof(int) >= 2); }\n";
+    let r = run(
+        "wp232_n2_inc_all_move",
+        &[("in.inc", inc), ("x.h", WP232_N2_X), ("m.cpp", WP232_N2_M)],
+        &one("m.cpp"),
+        "",
+    );
+    assert!(!r.stays("legacy::S") && !r.stays("legacy::M"), "{}", r.summary());
+}
+
+/// Review 232c N 1 (MF-1 of check d), the qualified form: a template-id friend written
+/// `::legacy::g<>` is respelled `acme::g<>` (the reference render writes the marked
+/// qualified name), and the dependency's more
+/// constrained `acme::g` arrives at `use()`'s call once `g` and `C` move (1 to 5). The
+/// fold pins nothing for an arrival; verify rejects the wrong image: pinned
+/// `s5_arrival`. Fails closed.
+#[test]
+fn render_wp232r_friend_spec_qualified_arrival_rejected() {
+    let dep = "#pragma once\n\
+               namespace acme { template <class U> requires true constexpr int g(U u) \
+               { if constexpr (requires { u.p; }) return 5; else return 2; } }\n";
+    let x = "#pragma once\n#include \"dep/acme.h\"\n\
+             namespace legacy {\n\
+             template <class U> constexpr int g(U u) { if constexpr (requires { u.p; }) return 1; else return 3; }\n\
+             struct C { friend constexpr int $(::legacy::g|legacy::g)<>(C); private: int p = 1; };\n\
+             }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::g)<$(legacy::C)>($(legacy::C){}); }\n";
+    let r = run(
+        "wp232r_friend_q_arrival",
+        &[("dep/acme.h", dep), ("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        "",
+    );
+    assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
+    let post = post_of(&r, "x.h");
+    assert!(post.contains("friend constexpr int acme::g<>(C);"), "not requalified:\n{post}");
+}
+
+/// Check d N-5: the `static_assert` form of `tu_local_one_key`: TU-local copies in the
+/// unnamed namespaces of two files of one TU are two units (ids scoped by file), so no
+/// collision; one stays, one moves. Verify rejects the image by its `spec/verify.md`
+/// §2.3 limit (one raw key, `stale … moved`): pinned `tu_local_one_key`. Fails closed.
+#[test]
+fn render_wp232r_tu_local_static_assert_two_files_no_collision() {
+    let x = "#pragma once\n\
+             namespace legacy { namespace { static_assert(sizeof(int) >= 2); } struct S { int s; }; }\n";
+    let y = "#pragma once\n#include \"x.h\"\n\
+             namespace legacy { namespace { static_assert(sizeof(int) >= 2); } struct M { int m; }; }\n";
+    let m = "#include \"y.h\"\n\
+             int use() { return $(legacy::S){1}.s + $(legacy::M){2}.m; }\n";
+    let r = run(
+        "wp232r_tu_sa_two_files",
+        &[("x.h", x), ("y.h", y), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
+    assert!(r.stays("legacy::S") && !r.stays("legacy::M"), "{}", r.summary());
 }
 
 /// KM2 variant: a staying `asm` in a nested opening (no `extern "C++"`). Today the
