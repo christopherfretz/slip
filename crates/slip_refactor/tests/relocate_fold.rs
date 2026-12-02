@@ -3280,12 +3280,26 @@ const GROWTH_LARGE_N: usize = 25_600;
 /// `1.3 × 16`. What this limit catches and what it does not (WP-239, re-check c of
 /// WP-229, N-1) is in [`fold_mf2_openings_linear_growth_1600_vs_25600`]'s comment.
 const GROWTH_LIMIT: f64 = 20.8;
-/// `1.3 × 16 × ln 25,600 / ln 1,600 ≈ 28.6`: the limit of a counter that is N log N by
-/// construction, `pp_barrier_checks` (Pass 3b's `innermost_opening` is a binary search
-/// over the file's openings per declaration), in a fixture where that is most of the
-/// counter ([`fold_wp239_opening_members_linear_growth_1600_vs_25600`]: about 21.9×).
-/// A quadratic grows it 256×.
-const GROWTH_NLOGN_LIMIT: f64 = 28.6;
+/// The margin of [`members_pp_limit`] over pure binary-search growth: 5%, and no 1.3 noise
+/// slack, because `pp_barrier_checks` is a deterministic counter (WP-239 review, MF-1).
+const MEMBERS_PP_MARGIN: f64 = 1.05;
+
+/// The `pp_barrier_checks` limit of [`fold_wp239_opening_members_linear_growth_1600_vs_25600`],
+/// derived from its fixture's sizes (WP-239 review, MF-1). There the counter is mostly Pass
+/// 3b's `innermost_opening`, a binary search per declaration over the file's opening slots
+/// (`legacy` and its `n / 8` unnamed namespaces: `n / 8 + 1` slots, about `log2(n / 8 + 2)`
+/// steps), plus 1–2 parent-walk steps per call. So the limit is
+/// `1.05 × 16 × log2(3,202) / log2(202) ≈ 25.5×`. Clean code measures about 21.9×; a
+/// quadratic grows it 256×; the review's `P2` (a sibling walk on 1 call in 512, or 256)
+/// reached 25.76× (28.49×), under the old `1.3 × 16 × ln 25,600 / ln 1,600 ≈ 28.6`.
+fn members_pp_limit() -> f64 {
+    #[allow(clippy::cast_precision_loss, reason = "the fixture sizes are well below 2^52")]
+    let steps = |n: usize| ((n / 8 + 2) as f64).log2();
+    #[allow(clippy::cast_precision_loss, reason = "the fixture sizes are well below 2^52")]
+    let units = (GROWTH_LARGE_N / GROWTH_SMALL_N) as f64;
+    MEMBERS_PP_MARGIN * units * steps(GROWTH_LARGE_N) / steps(GROWTH_SMALL_N)
+}
+
 /// 2 AB + 2 BA rounds; the verdict is their median.
 const GROWTH_ABBA_ROUNDS: usize = 4;
 
@@ -3726,11 +3740,20 @@ fn fold_mf2_openings_linear_growth_1600_vs_25600() {
 /// scanning every object indexed so far) is the dominant cost of the large call here,
 /// while in the openings fixture it would stay under the floor.
 ///
-/// `pp_barrier_checks` is checked against [`GROWTH_NLOGN_LIMIT`], not [`GROWTH_LIMIT`]:
+/// `pp_barrier_checks` is checked against [`members_pp_limit`], not [`GROWTH_LIMIT`]:
 /// with no macros, the counter is mostly Pass 3b's `innermost_opening`, a binary search
 /// per declaration over the file's openings (here the `n / 8` unnamed namespaces), so it
 /// is close to pure N log N (about 21.9×), the shape N-1 says the 20.8× limit does not
 /// admit. Every other counter and the on-CPU time keep the 20.8× limit.
+///
+/// The floors (WP-239 review, MF-1 and MF-2):
+/// - pp floor: [`members_pp_limit`] is about 25.5×, 5% over the binary search's own
+///   growth and about 16% over clean code's 21.9×. Extra counted steps at 25,600 units
+///   fail once they lift the ratio past it (the review's `P2`, a sibling walk in
+///   `innermost_opening` on 1 call in 512, reaches 25.76× and fails); fewer pass.
+/// - CPU floor: at 25,600 units, a quadratic in the tens of millions of compares passes.
+///   The review's `S1`, a `keyless_ents` scan before each `static_assert` and
+///   using-directive (about 46M tuple compares, +5–8% CPU), measured 18.40× and 18.75×.
 #[test]
 fn fold_wp239_opening_members_linear_growth_1600_vs_25600() {
     let g = measure_extract_growth("wp239_members", growth_members_source);
@@ -3746,7 +3769,7 @@ fn fold_wp239_opening_members_linear_growth_1600_vs_25600() {
         };
         assert_eq!(*tally, expected, "unnamed units recorded at {n} units");
     }
-    g.assert_within_limit(GROWTH_NLOGN_LIMIT);
+    g.assert_within_limit(members_pp_limit());
 }
 
 // ---------------------------------------------------------------------------
