@@ -108,7 +108,7 @@ Kept unchanged: rule (2) (a), (b), (c), (e); the judged-group selection; the own
 - **J1B** (F1, new proof `j1b/`): `#pragma push_macro(OWN_S)` … `#pragma pop_macro(OWN_S)` in read-only text, where the dependency's `OWN_S` names a macro with no other stack event. The pragmas are visible; the name is not. Kiln's Stacked mode gives `None` too.
 - **D** (new proof `d/`): an owned macro mentioned in an unguarded read-only file that is included twice. In the dependency's build the macro runs `_Pragma("once")`, so the second inclusion is skipped there and entered here (0 / 1). Not a stack event, so F1's text does not excuse it; I class it with j1 (the dependency's hook must run a state pragma). **Kiln's design has the same hole** (§4, KQ-D).
 - **Limit (ii)** as it stands: a skipped group holding a `#define`, `#undef` or `#line`, or a `push_macro`/`pop_macro` of a name with no visible stack event; `import` in a skipped group. Closed by K3.
-- Once state other than D: a volatile `#import` of a read-only file (Kiln's r5); covered by limit (iv) as today.
+- Once state other than D: a volatile `#import` of a read-only file (Kiln's r5); covered by limit (iv) when owned code makes the entry, and by the extended G4 when an influenced group does (P1c fix round WA-1: `g4_once_ev`, `g4_import_ev`, `g4_once_own`).
 - Counts: L1, L2, L4, L5, L6.
 
 ### 2.6 The inspection argument
@@ -121,10 +121,10 @@ Kiln's design (§14) lists every way a shadow can differ. Each has a counterpart
 | influenced control | rule (2) (b), (e): unchanged |
 | a mention → havoc on stacks | G1 (F1) |
 | a mention → `__COUNTER__` | G2 |
-| a mention → taint window | its only effects are stack events (G1), the counter (G2), once (D) |
+| a mention → taint window | its only effects are stack events (G1), the counter (G2), once (D; and G4 for a once or import skip after an influenced entry, P1c fix round) |
 | a mention in an include operand → world-unknown | G3 |
-| a mention in a `#line` operand; line state | G2 (every `__LINE__` read) |
-| a diverging skip decision | G4; once: residual D and limit (iv) |
+| a mention in a `#line` operand; line state | G2 (every `__LINE__`, `__FILE__`, `__FILE_NAME__` read; `__BASE_FILE__` for a `#line` in the main file; P1c fix round WA-2) |
+| a diverging skip decision | G4 (guard skips; once and `#import` skips of a file an influenced inclusion entered, P1c fix round WA-1); once otherwise: residual D, limit (iv) and ledger row 89 (a skip from an owned context; a `#pragma once` under an influenced group; P3) |
 | a diverging `Entered` (Kiln's F5) | (c): the guard's `#ifndef` tests a name an owned directive ended |
 | skipped groups of a diverged conditional (K3) | with an inclusion: rule (2) itself; otherwise limit (ii) |
 | `__INCLUDE_LEVEL__` | G2 |
