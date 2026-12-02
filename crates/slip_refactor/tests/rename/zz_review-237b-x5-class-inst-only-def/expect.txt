@@ -1,0 +1,8 @@
+subjects:
+  089ac656 seed - rule=yes n::S::f()
+  e17479ea follower - rule=yes n::S<short>::f() of=089ac656
+links:
+claims:
+  main.cpp:1:50+1 replace "g" t0 votes=1 none [089ac656]
+  main.cpp:1:88+1 replace "g" t0 votes=1 none [089ac656]
+changed:

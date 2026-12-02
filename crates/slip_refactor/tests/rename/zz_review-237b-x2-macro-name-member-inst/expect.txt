@@ -1,0 +1,8 @@
+subjects:
+  089ac656 seed - rule=yes n::S::f()
+  e17479ea follower - rule=yes n::S<short>::f() of=089ac656
+links:
+claims:
+  main.cpp:1:11+1 refuse t2 votes=1 macro_body [089ac656] macro=F@128
+  main.cpp:2:50+1 replace "g" t0 votes=1 none [089ac656]
+changed:

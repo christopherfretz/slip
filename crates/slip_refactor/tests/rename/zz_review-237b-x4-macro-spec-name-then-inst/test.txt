@@ -1,0 +1,4 @@
+spec: zz review-237b probe (x4-macro-spec-name-then-inst)
+from: n::S::f
+to: g
+kind: function

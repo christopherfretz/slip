@@ -1,0 +1,4 @@
+spec: zz review-237b probe (x2-macro-name-member-inst)
+from: n::S::f
+to: g
+kind: function

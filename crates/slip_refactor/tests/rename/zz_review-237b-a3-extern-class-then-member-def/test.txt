@@ -1,0 +1,4 @@
+spec: zz review-237 probe (a3-extern-class-then-member-def)
+from: n::S::f
+to: g
+kind: function

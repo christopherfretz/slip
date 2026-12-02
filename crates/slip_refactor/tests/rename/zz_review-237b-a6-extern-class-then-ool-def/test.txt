@@ -1,0 +1,4 @@
+spec: zz review-237 probe (a6-extern-class-then-ool-def)
+from: n::S::f
+to: g
+kind: function

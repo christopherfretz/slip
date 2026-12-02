@@ -1,0 +1,4 @@
+spec: zz review-237b probe (x1-spec-then-noeffect-inst)
+from: n::S::f
+to: g
+kind: function

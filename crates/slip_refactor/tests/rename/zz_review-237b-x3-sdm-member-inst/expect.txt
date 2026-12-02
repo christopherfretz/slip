@@ -1,0 +1,9 @@
+subjects:
+  79d43a3f follower - rule=yes n::S<short>::v of=ca7a693b
+  ca7a693b seed - rule=yes n::S::v
+links:
+claims:
+  main.cpp:1:56+1 replace "g" t0 votes=1 none [ca7a693b]
+  main.cpp:1:91+1 replace "g" t0 votes=1 none [ca7a693b]
+  main.cpp:1:154+1 replace "g" t0 votes=1 none [ca7a693b]
+changed:

@@ -1,0 +1,9 @@
+subjects:
+  089ac656 seed - rule=yes n::S::f()
+  fb97e1db follower - rule=yes n::S<int>::f() of=089ac656
+links:
+claims:
+  main.cpp:1:50+1 replace "g" t0 votes=1 none [089ac656]
+  main.cpp:1:85+1 replace "g" t0 votes=1 none [089ac656]
+  main.cpp:1:114+1 replace "g" t0 votes=1 none [089ac656]
+changed:

@@ -1,0 +1,4 @@
+spec: zz review-237b probe (x3-sdm-member-inst)
+from: n::S::v
+to: g
+kind: variable

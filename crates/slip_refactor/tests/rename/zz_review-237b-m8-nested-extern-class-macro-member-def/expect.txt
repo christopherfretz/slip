@@ -1,0 +1,8 @@
+subjects:
+  06371872 follower - rule=yes n::S<short>::In::f() of=90c38833
+  90c38833 seed - rule=yes n::S::In::f()
+links:
+claims:
+  main.cpp:1:43+1 refuse t2 votes=1 macro_body [90c38833] macro=INSTF@154
+  main.cpp:2:62+1 replace "g" t0 votes=1 none [90c38833]
+changed:

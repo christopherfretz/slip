@@ -1,0 +1,4 @@
+spec: zz review-237 probe (e1-extern-class-only)
+from: n::S::f
+to: g
+kind: function
