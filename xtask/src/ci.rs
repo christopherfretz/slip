@@ -1,21 +1,24 @@
-//! `cargo xtask ci [--quick] [--step <name>]… [--keep-going]`: the gate
-//! (`spec/harness.md` §2).
+//! `cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--require-no-skips <reason>]…`:
+//! the gate (`spec/harness.md` §2).
 //!
-//! Steps run in gate order ([`STEPS`]). `--quick` keeps the quick steps;
-//! `--step` keeps the named ones (a name may be given more than once; the
-//! order on the command line does not matter). Both together keep the named
-//! steps and require each to be quick: `--quick --step kiln` is a usage
-//! error rather than a gate that silently runs nothing. A failing step
-//! stops the gate unless `--keep-going`.
+//! Steps run in gate order ([`STEPS`]). `--quick` keeps the quick steps (and
+//! does not run `preflight`); `--step` keeps the named ones (a name may be
+//! given more than once; the order on the command line does not matter). Both
+//! together keep the named steps and require each to be quick:
+//! `--quick --step kiln` and `--quick --step preflight` are usage errors rather
+//! than a gate that silently runs nothing. A failing step stops the gate unless
+//! `--keep-going`.
 //!
 //! Output, on the writer given to [`run`] (the commands' own output goes
 //! to the inherited stdout and stderr):
 //!
 //! ```text
+//! host: rustc=…; clang-19=…; libc++=…; libstdc++=…; kiln=…
 //! ==> <name>
 //! <name>: ok (<seconds>s)                                          seconds with one decimal
 //! <name>: ok (<seconds>s; <n> binaries, longest <name> <seconds>s) for `test` and `kiln`
 //! <name>: FAILED
+//! skips: none | skips: <n> total
 //! ci: ok | ci: FAILED (<step>, <step>)
 //! ```
 //!
@@ -92,6 +95,7 @@ pub struct Step {
 
 /// The steps, in gate order.
 pub const STEPS: &[Step] = &[
+    Step { name: "preflight", quick: false },
     Step { name: "lint", quick: true },
     Step { name: "fmt", quick: true },
     Step { name: "clippy", quick: true },
@@ -102,15 +106,25 @@ pub const STEPS: &[Step] = &[
     Step { name: "release", quick: false },
 ];
 
-const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--keep-going]\n\
-                     steps: lint, fmt, clippy, test, kiln, transform, clang-lint, release";
+const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--require-no-skips <reason>]…\n\
+                     steps: preflight, lint, fmt, clippy, test, kiln, transform, clang-lint, release";
+
+/// Environment variable specifying forbidden skip reason substrings (`;`- or
+/// newline-separated), equivalent to repeating `--require-no-skips <reason>`.
+pub const REQUIRE_NO_SKIPS_ENV: &str = "SLIP_CI_REQUIRE_NO_SKIPS";
+
+/// Environment variable overriding the root prefix for host filesystem probes
+/// (default `/`), for testing preflight against a fake root.
+pub const HOST_ROOT_ENV: &str = "SLIP_CI_HOST_ROOT";
 
 /// A parsed command line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Options {
     /// The steps to run, in gate order.
     pub steps: Vec<&'static str>,
     pub keep_going: bool,
+    /// Skip reason substrings that must not occur during this gate run (WP-240).
+    pub require_no_skips: Vec<String>,
 }
 
 /// Parses the arguments after `ci`; `Err` is the usage error's message.
@@ -118,6 +132,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut quick = false;
     let mut keep_going = false;
     let mut named: Vec<&str> = Vec::new();
+    let mut require_no_skips: Vec<String> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -127,7 +142,27 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
                 let Some(name) = it.next() else { return Err("`--step` needs a name".into()) };
                 named.push(name);
             }
-            other => return Err(format!("unexpected argument `{other}`")),
+            "--require-no-skips" => {
+                let Some(reason) = it.next() else {
+                    return Err("`--require-no-skips` needs a reason".into());
+                };
+                let trimmed = reason.trim();
+                if trimmed.is_empty() {
+                    return Err("`--require-no-skips` needs a non-empty reason".into());
+                }
+                require_no_skips.push(trimmed.to_owned());
+            }
+            other => {
+                if let Some(reason) = other.strip_prefix("--require-no-skips=") {
+                    let trimmed = reason.trim();
+                    if trimmed.is_empty() {
+                        return Err("`--require-no-skips` needs a non-empty reason".into());
+                    }
+                    require_no_skips.push(trimmed.to_owned());
+                } else {
+                    return Err(format!("unexpected argument `{other}`"));
+                }
+            }
         }
     }
     for name in &named {
@@ -143,13 +178,14 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         .filter(|s| if named.is_empty() { !quick || s.quick } else { named.contains(&s.name) })
         .map(|s| s.name)
         .collect();
-    Ok(Options { steps, keep_going })
+    Ok(Options { steps, keep_going, require_no_skips })
 }
 
 /// Explicit process environment inputs for [`run`], isolating the gate and
 /// its tests from ambient process state (environment variables, cgroup limits,
-/// `CARGO_TARGET_*_RUNNER`, `MAKEFLAGS`, `SLIP_TEST_ROOT`, `HOME`/`CARGO_HOME`).
-#[derive(Debug, Clone, Default)]
+/// `CARGO_TARGET_*_RUNNER`, `MAKEFLAGS`, `SLIP_TEST_ROOT`, `HOME`/`CARGO_HOME`,
+/// and host toolchain roots).
+#[derive(Debug, Clone)]
 pub struct StepEnv {
     /// `SLIP_BLESS` value, if set.
     pub bless: Option<OsString>,
@@ -171,9 +207,43 @@ pub struct StepEnv {
     pub cargo_target_dir: Option<PathBuf>,
     /// `CARGO_HOME` (or `$HOME/.cargo`) searched for `.cargo/config.toml`.
     pub cargo_home: Option<PathBuf>,
-    /// Environment entries consulted by runner resolution (`CARGO_TARGET_*_RUNNER`,
-    /// `CARGO_BUILD_TARGET`, `RUSTC`, `PATH`).
+    /// Environment entries consulted by runner resolution and host probes
+    /// (`CARGO_TARGET_*_RUNNER`, `CARGO_BUILD_TARGET`, `RUSTC`, `PATH`,
+    /// `SLIP_KILN_PIN`).
     pub runner_env: Vec<(OsString, OsString)>,
+    /// Root prefix for host filesystem probes (`/usr/lib/llvm-19/...`,
+    /// `/usr/include/c++/...`), defaulting to `/`.
+    pub host_root: PathBuf,
+    /// Skip reason substrings forbidden via [`REQUIRE_NO_SKIPS_ENV`].
+    pub require_no_skips: Vec<String>,
+}
+
+impl Default for StepEnv {
+    fn default() -> Self {
+        Self {
+            bless: None,
+            ci_jobs: None,
+            est_rss_kb: None,
+            rss_cap_kb: None,
+            cgroup_memory_max: None,
+            available_cores: 0,
+            makeflags: None,
+            test_root: None,
+            cargo_target_dir: None,
+            cargo_home: None,
+            runner_env: Vec::new(),
+            host_root: PathBuf::from("/"),
+            require_no_skips: Vec::new(),
+        }
+    }
+}
+
+/// Parses [`REQUIRE_NO_SKIPS_ENV`] (`;`- or newline-separated reason substrings).
+pub fn parse_require_no_skips_env(raw: Option<&str>) -> Vec<String> {
+    let Some(raw) = raw else {
+        return Vec::new();
+    };
+    raw.split([';', '\n']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
 }
 
 impl StepEnv {
@@ -188,6 +258,11 @@ impl StepEnv {
                     .filter(|v| !v.is_empty())
                     .map(|h| PathBuf::from(h).join(".cargo"))
             });
+        let host_root = std::env::var_os(HOST_ROOT_ENV)
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| PathBuf::from("/"), PathBuf::from);
+        let require_no_skips =
+            parse_require_no_skips_env(std::env::var(REQUIRE_NO_SKIPS_ENV).ok().as_deref());
         Self {
             bless: std::env::var_os(BLESS),
             ci_jobs: std::env::var("SLIP_CI_JOBS").ok(),
@@ -204,6 +279,8 @@ impl StepEnv {
                 .map(PathBuf::from),
             cargo_home,
             runner_env: std::env::vars_os().collect(),
+            host_root,
+            require_no_skips,
         }
     }
 
@@ -217,6 +294,326 @@ impl StepEnv {
         }
         Self { available_cores: 4, runner_env, ..Self::default() }
     }
+
+    fn lookup_env(&self, name: &str) -> Option<OsString> {
+        self.runner_env.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
+    }
+}
+
+/// Host toolchain and repository identity reported at the top of every `ci`
+/// log and verified by the `preflight` step (WP-240).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostInfo {
+    pub rustc: Option<String>,
+    pub clang_19: Option<String>,
+    pub libcxx_19: Option<String>,
+    pub libstdcxx: Option<String>,
+    pub kiln_pin: Option<String>,
+}
+
+/// Probes the host's toolchain versions (`rustc`, `clang-19`, `libc++`,
+/// `libstdc++`) and pinned `kiln` commit using only `root` and `env`.
+pub fn probe_host(root: &Path, env: &StepEnv) -> HostInfo {
+    let path_env = env.lookup_env("PATH");
+    let rustc = probe_rustc(env.lookup_env("RUSTC").as_deref(), path_env.as_deref());
+    let clang_19 = probe_clang_19(path_env.as_deref(), &env.host_root);
+    let libcxx_19 = probe_libcxx_19(&env.host_root);
+    let libstdcxx = probe_libstdcxx(&env.host_root);
+    let kiln_pin =
+        probe_kiln_pin(root, env.lookup_env("SLIP_KILN_PIN").as_deref(), path_env.as_deref());
+    HostInfo { rustc, clang_19, libcxx_19, libstdcxx, kiln_pin }
+}
+
+/// Formats the `host: …` banner line printed at the start of every `ci` run.
+pub fn format_host_line(info: &HostInfo) -> String {
+    format!(
+        "host: rustc={}; clang-19={}; libc++={}; libstdc++={}; kiln={}",
+        info.rustc.as_deref().unwrap_or("missing"),
+        info.clang_19.as_deref().unwrap_or("missing"),
+        info.libcxx_19.as_deref().unwrap_or("missing"),
+        info.libstdcxx.as_deref().unwrap_or("missing"),
+        info.kiln_pin.as_deref().unwrap_or("unknown"),
+    )
+}
+
+/// Checks every gate prerequisite (WP-240) and returns one actionable failure
+/// message per missing prerequisite, naming the apt package(s) to install.
+pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
+    let path_env = env.lookup_env("PATH");
+    let mut missing = Vec::new();
+
+    if info.clang_19.is_none() {
+        missing.push(
+            "preflight: missing clang++-19 / clang-19 (not on PATH and not in \
+             /usr/lib/llvm-19/bin); install apt packages: clang-19 lld-19 \
+             (or run scripts/provision.sh --full)"
+                .to_owned(),
+        );
+    }
+
+    if info.libcxx_19.is_none() {
+        missing.push(
+            "preflight: missing libc++ 19 headers (/usr/lib/llvm-19/include/c++/v1/ranges); \
+             install apt packages: libc++-19-dev libc++abi-19-dev \
+             (or run scripts/provision.sh --full)"
+                .to_owned(),
+        );
+    }
+
+    if info.libstdcxx.is_none() {
+        missing.push(
+            "preflight: missing libstdc++ C++ standard library headers \
+             (/usr/include/c++/<version>/cstddef); install apt packages: build-essential \
+             libstdc++-dev (or run scripts/provision.sh --full)"
+                .to_owned(),
+        );
+    }
+
+    if find_on_path("patch", path_env.as_deref()).is_none() {
+        missing.push(
+            "preflight: missing `patch` on PATH; install apt package: patch \
+             (or run scripts/provision.sh --full)"
+                .to_owned(),
+        );
+    }
+
+    if find_on_path("df", path_env.as_deref()).is_none() {
+        missing.push("preflight: missing `df` on PATH; install apt package: coreutils".to_owned());
+    }
+
+    if find_on_path("git", path_env.as_deref()).is_none() {
+        missing.push("preflight: missing `git` on PATH; install apt package: git".to_owned());
+    }
+
+    if find_on_path("python3", path_env.as_deref()).is_none() {
+        missing
+            .push("preflight: missing `python3` on PATH; install apt package: python3".to_owned());
+    }
+
+    missing
+}
+
+fn find_on_path(name: &str, path_env: Option<&OsStr>) -> Option<PathBuf> {
+    let paths = path_env?;
+    std::env::split_paths(paths).map(|d| d.join(name)).find(|p| test_runner::is_executable_file(p))
+}
+
+fn first_version_line(prog: &Path, path_env: Option<&OsStr>) -> Option<String> {
+    let mut cmd = Command::new(prog);
+    cmd.arg("--version").stdin(Stdio::null());
+    if let Some(p) = path_env {
+        cmd.env("PATH", p);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    stdout.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned)
+}
+
+fn probe_rustc(rustc_env: Option<&OsStr>, path_env: Option<&OsStr>) -> Option<String> {
+    let raw = rustc_env.filter(|v| !v.is_empty()).unwrap_or_else(|| OsStr::new("rustc"));
+    let p = Path::new(raw);
+    let resolved = if p.components().count() == 1 {
+        find_on_path(p.to_str()?, path_env)?
+    } else if test_runner::is_executable_file(p) {
+        p.to_path_buf()
+    } else {
+        return None;
+    };
+    first_version_line(&resolved, path_env)
+}
+
+fn probe_clang_19(path_env: Option<&OsStr>, host_root: &Path) -> Option<String> {
+    let candidates = [
+        find_on_path("clang++-19", path_env),
+        find_on_path("clang-19", path_env),
+        Some(host_root.join("usr/lib/llvm-19/bin/clang++-19"))
+            .filter(|p| test_runner::is_executable_file(p)),
+        Some(host_root.join("usr/lib/llvm-19/bin/clang-19"))
+            .filter(|p| test_runner::is_executable_file(p)),
+    ];
+    for prog in candidates.into_iter().flatten() {
+        if let Some(ver) = first_version_line(&prog, path_env) {
+            return Some(ver);
+        }
+    }
+    None
+}
+
+fn probe_libcxx_19(host_root: &Path) -> Option<String> {
+    let inc = host_root.join("usr/lib/llvm-19/include/c++/v1");
+    if !inc.join("ranges").is_file() {
+        return None;
+    }
+    for rel in ["__config", "__configuration/abi.h", "version"] {
+        if let Ok(text) = std::fs::read_to_string(inc.join(rel))
+            && let Some(ver) = parse_libcpp_version(&text)
+        {
+            return Some(ver);
+        }
+    }
+    Some("present".to_owned())
+}
+
+fn parse_libcpp_version(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some(after_hash) = trimmed.strip_prefix('#') else {
+            continue;
+        };
+        let after_hash = after_hash.trim_start();
+        let Some(after_define) = after_hash.strip_prefix("define") else {
+            continue;
+        };
+        if !after_define.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let mut parts = after_define.split_whitespace();
+        if parts.next() != Some("_LIBCPP_VERSION") {
+            continue;
+        }
+        let Some(num_str) = parts.next() else {
+            continue;
+        };
+        let digits: String = num_str.chars().take_while(char::is_ascii_digit).collect();
+        let Ok(v) = digits.parse::<u32>() else {
+            continue;
+        };
+        if digits.len() >= 6 {
+            let major = v / 10_000;
+            let minor = (v / 100) % 100;
+            let patch = v % 100;
+            return Some(format!("{major}.{minor}.{patch}"));
+        }
+        if !digits.is_empty() {
+            return Some(digits);
+        }
+    }
+    None
+}
+
+fn probe_libstdcxx(host_root: &Path) -> Option<String> {
+    let mut best: Option<(Vec<u32>, String)> = None;
+    for rel in ["usr/include/c++", "usr/local/include/c++"] {
+        let dir = host_root.join(rel);
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(s) = name.to_str() else {
+                continue;
+            };
+            if !s.starts_with(|c: char| c.is_ascii_digit()) {
+                continue;
+            }
+            if !entry.path().join("cstddef").is_file() {
+                continue;
+            }
+            let key: Vec<u32> = s.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect();
+            if best.as_ref().is_none_or(|(bk, _)| key > *bk) {
+                best = Some((key, s.to_owned()));
+            }
+        }
+    }
+    best.map(|(_, ver)| ver)
+}
+
+fn short_hex_pin(raw: &str) -> Option<String> {
+    const PIN_LEN: usize = 9;
+    let trimmed = raw.trim();
+    if trimmed.len() >= PIN_LEN && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(trimmed[..PIN_LEN].to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn probe_kiln_pin(
+    root: &Path,
+    env_pin: Option<&OsStr>,
+    path_env: Option<&OsStr>,
+) -> Option<String> {
+    if let Some(raw) = env_pin.and_then(OsStr::to_str)
+        && let Some(pin) = short_hex_pin(raw)
+    {
+        return Some(pin);
+    }
+    let kiln = root.join("kiln");
+    if let Some(pin) = pin_via_git_files(&kiln) {
+        return Some(pin);
+    }
+    let git_prog = find_on_path("git", path_env)?;
+    let run_git = |dir: &Path, args: &[&str]| -> Option<String> {
+        let out = Command::new(&git_prog)
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let s = String::from_utf8(out.stdout).ok()?;
+        let t = s.trim();
+        (!t.is_empty()).then(|| t.to_owned())
+    };
+    if kiln.is_dir()
+        && let Some(top) = run_git(&kiln, &["rev-parse", "--show-toplevel"])
+        && std::fs::canonicalize(&top).ok() == std::fs::canonicalize(&kiln).ok()
+        && let Some(head) = run_git(&kiln, &["rev-parse", "HEAD"])
+        && let Some(pin) = short_hex_pin(&head)
+    {
+        return Some(pin);
+    }
+    if let Some(tree_oid) = run_git(root, &["rev-parse", "HEAD:kiln"])
+        && let Some(pin) = short_hex_pin(&tree_oid)
+    {
+        return Some(pin);
+    }
+    None
+}
+
+fn pin_via_git_files(kiln: &Path) -> Option<String> {
+    let dot_git = kiln.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else if dot_git.is_file() {
+        let text = std::fs::read_to_string(&dot_git).ok()?;
+        let rel = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+        let p = Path::new(rel);
+        if p.is_absolute() { p.to_path_buf() } else { kiln.join(p) }
+    } else {
+        return None;
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    let Some(ref_name) = head.strip_prefix("ref:") else {
+        return short_hex_pin(head);
+    };
+    let ref_name = ref_name.trim();
+    if let Ok(oid) = std::fs::read_to_string(git_dir.join(ref_name))
+        && let Some(pin) = short_hex_pin(&oid)
+    {
+        return Some(pin);
+    }
+    if let Ok(text) = std::fs::read_to_string(git_dir.join("packed-refs")) {
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with('^') {
+                continue;
+            }
+            if let Some((oid, name)) = line.split_once(' ')
+                && name.trim() == ref_name
+            {
+                return short_hex_pin(oid);
+            }
+        }
+    }
+    None
 }
 
 /// The cargo to run: `$CARGO`, else `cargo`.
@@ -234,12 +631,18 @@ pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut 
         let _ = out.flush();
         return false;
     }
+    let host_info = probe_host(root, env);
+    let _ = writeln!(out, "{}", format_host_line(&host_info));
+    let _ = out.flush();
+
     let mut failed: Vec<&str> = Vec::new();
+    let mut all_skips: Vec<test_runner::SkipEvent> = Vec::new();
     for &name in &opts.steps {
         let _ = writeln!(out, "==> {name}");
         let _ = out.flush();
         let start = Instant::now();
-        let outcome = run_step(name, root, cargo, env, out);
+        let outcome = run_step(name, root, cargo, env, &host_info, out);
+        all_skips.extend(outcome.skips);
         if outcome.ok {
             let secs = start.elapsed().as_secs_f64();
             match outcome.test_stats {
@@ -268,6 +671,18 @@ pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut 
             break;
         }
     }
+
+    write_skips_summary(&all_skips, out);
+    let mut forbidden: Vec<&str> = Vec::new();
+    for pat in opts.require_no_skips.iter().chain(&env.require_no_skips) {
+        if !forbidden.contains(&pat.as_str()) {
+            forbidden.push(pat.as_str());
+        }
+    }
+    if !check_require_no_skips(&all_skips, &forbidden, out) {
+        failed.push("skips");
+    }
+
     if failed.is_empty() {
         let _ = writeln!(out, "ci: ok");
     } else {
@@ -277,18 +692,65 @@ pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut 
     failed.is_empty()
 }
 
+fn write_skips_summary(skips: &[test_runner::SkipEvent], out: &mut dyn Write) {
+    if skips.is_empty() {
+        let _ = writeln!(out, "skips: none");
+        return;
+    }
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for ev in skips {
+        *counts.entry(ev.reason.as_str()).or_insert(0) += 1;
+    }
+    let mut rows: Vec<(&str, usize)> = counts.into_iter().collect();
+    rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    let _ = writeln!(out, "skips: {} total", skips.len());
+    for (reason, count) in rows {
+        let _ = writeln!(out, "  {count}x {reason}");
+    }
+}
+
+fn check_require_no_skips(
+    skips: &[test_runner::SkipEvent],
+    forbidden: &[&str],
+    out: &mut dyn Write,
+) -> bool {
+    let mut ok = true;
+    for &pat in forbidden {
+        let mut matched: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut total = 0usize;
+        for ev in skips {
+            if ev.reason.contains(pat) || ev.line.contains(pat) {
+                *matched.entry(ev.reason.as_str()).or_insert(0) += 1;
+                total += 1;
+            }
+        }
+        if total > 0 {
+            ok = false;
+            let detail: Vec<String> =
+                matched.into_iter().map(|(r, c)| format!("{c}x {r}")).collect();
+            let _ = writeln!(
+                out,
+                "ci: --require-no-skips `{pat}` matched {total} skip(s): {}",
+                detail.join("; ")
+            );
+        }
+    }
+    ok
+}
+
 struct StepOutcome {
     ok: bool,
     test_stats: Option<(usize, Option<(String, Duration)>)>,
+    skips: Vec<test_runner::SkipEvent>,
 }
 
 impl StepOutcome {
     fn plain(ok: bool) -> Self {
-        Self { ok, test_stats: None }
+        Self { ok, test_stats: None, skips: Vec::new() }
     }
 
     fn failed() -> Self {
-        Self { ok: false, test_stats: None }
+        Self { ok: false, test_stats: None, skips: Vec::new() }
     }
 }
 
@@ -297,11 +759,19 @@ fn run_step(
     root: &Path,
     cargo: &OsStr,
     env: &StepEnv,
+    host_info: &HostInfo,
     out: &mut dyn Write,
 ) -> StepOutcome {
     let clippy_tail = ["--all-targets", "--", "-D", "warnings"];
     let kiln_packages: Vec<&str> = KILN_CRATES.iter().flat_map(|c| ["-p", c]).collect();
     match name {
+        "preflight" => {
+            let failures = check_preflight(host_info, env);
+            for msg in &failures {
+                let _ = writeln!(out, "{msg}");
+            }
+            StepOutcome::plain(failures.is_empty())
+        }
         "lint" => StepOutcome::plain(match lint::run(root) {
             Ok(v) => {
                 for v in &v {
@@ -403,6 +873,9 @@ fn run_test_step(
     let times_path = target_dir.join(test_runner::TIMES_FILE);
 
     let mut specs = test_runner::build_specs(&parsed, &meta, cargo, root, &PAIR_TEST_VARS);
+    for spec in &mut specs {
+        spec.args.push(OsString::from("--show-output"));
+    }
     let prev_times = test_runner::load_times(&times_path);
     test_runner::order_longest_first(&mut specs, &prev_times);
 
@@ -450,6 +923,7 @@ fn run_test_step(
     let scratch_base = env.test_root.clone().unwrap_or_else(|| target_dir.clone());
     let mut run_opts = test_runner::RunOptions::new(max_parallel, runner.as_deref());
     run_opts.scratch_base = Some(&scratch_base);
+    run_opts.filter_show_output = true;
     let summary = test_runner::run_binaries_with_options(specs, &pool, &run_opts, out);
 
     let mut count_ok = true;
@@ -460,14 +934,7 @@ fn run_test_step(
         count_ok = false;
     }
 
-    if !summary.results.is_empty() && target_dir.is_dir() {
-        let updates: BTreeMap<String, f64> = summary
-            .results
-            .iter()
-            .map(|r| (r.timing_key.clone(), r.duration.as_secs_f64()))
-            .collect();
-        test_runner::save_times(&times_path, &updates);
-    }
+    save_step_times(&summary, &target_dir, &times_path);
 
     let doc_args = [&["test", "--doc"][..], &pkg_args].concat();
     let doc_ok = cargo_ok(cargo, root, &doc_args, out);
@@ -479,6 +946,18 @@ fn run_test_step(
     StepOutcome {
         ok: summary.ok && count_ok && doc_ok,
         test_stats: Some((summary.binaries_run, summary.longest)),
+        skips: summary.skips,
+    }
+}
+
+fn save_step_times(summary: &test_runner::RunSummary, target_dir: &Path, times_path: &Path) {
+    if !summary.results.is_empty() && target_dir.is_dir() {
+        let updates: BTreeMap<String, f64> = summary
+            .results
+            .iter()
+            .map(|r| (r.timing_key.clone(), r.duration.as_secs_f64()))
+            .collect();
+        test_runner::save_times(times_path, &updates);
     }
 }
 

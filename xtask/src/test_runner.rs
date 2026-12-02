@@ -268,6 +268,17 @@ impl fmt::Display for FailureReason {
     }
 }
 
+/// One skip line emitted by a test binary and captured by the runner (WP-240).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkipEvent {
+    /// Short name of the test binary that emitted the skip.
+    pub binary: String,
+    /// Trimmed skip line as printed by the test.
+    pub line: String,
+    /// Extracted skip reason used for `skips:` aggregation and `--require-no-skips`.
+    pub reason: String,
+}
+
 /// Outcome of running a single [`BinarySpec`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct BinaryResult {
@@ -287,6 +298,7 @@ pub struct RunSummary {
     pub longest: Option<(String, Duration)>,
     pub results: Vec<BinaryResult>,
     pub failures: Vec<(String, String, FailureReason)>,
+    pub skips: Vec<SkipEvent>,
 }
 
 /// Resolved concurrency limits for a test step.
@@ -307,11 +319,20 @@ pub struct RunOptions<'a> {
     pub runner: Option<&'a [OsString]>,
     pub scratch_base: Option<&'a Path>,
     pub heartbeat: Duration,
+    /// When `true`, strips verbose passing-test `--show-output` blocks while
+    /// surfacing and recording every skip line (WP-240).
+    pub filter_show_output: bool,
 }
 
 impl<'a> RunOptions<'a> {
     pub fn new(max_parallel: usize, runner: Option<&'a [OsString]>) -> Self {
-        Self { max_parallel, runner, scratch_base: None, heartbeat: DEFAULT_HEARTBEAT }
+        Self {
+            max_parallel,
+            runner,
+            scratch_base: None,
+            heartbeat: DEFAULT_HEARTBEAT,
+            filter_show_output: false,
+        }
     }
 }
 
@@ -1702,7 +1723,7 @@ fn resolve_executable(program: &OsStr, root: &Path, path_env: Option<&OsStr>) ->
         .map(PathBuf::into_os_string)
 }
 
-fn is_executable_file(path: &Path) -> bool {
+pub(crate) fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
@@ -2006,6 +2027,7 @@ pub fn run_binaries_with_options(
                 String::new(),
                 FailureReason::Spawn("no test binaries to run".to_owned()),
             )],
+            skips: Vec::new(),
         };
     }
 
@@ -2025,13 +2047,24 @@ pub fn run_binaries_with_options(
                     String::new(),
                     FailureReason::Spawn(msg),
                 )],
+                skips: Vec::new(),
             };
         }
     };
 
     let mut results: Vec<BinaryResult> = Vec::with_capacity(total);
     let mut failures: Vec<(String, String, FailureReason)> = Vec::new();
-    run_scheduler_loop(binaries, pool, opts, scratch.path(), &mut results, &mut failures, out);
+    let mut skips: Vec<SkipEvent> = Vec::new();
+    run_scheduler_loop(
+        binaries,
+        pool,
+        opts,
+        scratch.path(),
+        &mut results,
+        &mut failures,
+        &mut skips,
+        out,
+    );
     drop(scratch);
 
     if signals::interrupted().is_some() {
@@ -2051,9 +2084,17 @@ pub fn run_binaries_with_options(
         .max_by(|a, b| a.duration.cmp(&b.duration).then_with(|| b.name.cmp(&a.name)))
         .map(|r| (r.name.clone(), r.duration));
 
-    RunSummary { ok: failures.is_empty(), binaries_run: results.len(), longest, results, failures }
+    RunSummary {
+        ok: failures.is_empty(),
+        binaries_run: results.len(),
+        longest,
+        results,
+        failures,
+        skips,
+    }
 }
 
+#[allow(clippy::too_many_arguments, reason = "scheduler state slices passed from run_binaries")]
 fn run_scheduler_loop(
     binaries: Vec<BinarySpec>,
     pool: &Pool,
@@ -2061,6 +2102,7 @@ fn run_scheduler_loop(
     scratch_path: &Path,
     results: &mut Vec<BinaryResult>,
     failures: &mut Vec<(String, String, FailureReason)>,
+    skips: &mut Vec<SkipEvent>,
     out: &mut dyn Write,
 ) {
     let total = binaries.len();
@@ -2146,15 +2188,14 @@ fn run_scheduler_loop(
                     }
                     Event::Done(done) => {
                         active.remove(&done.job_id);
-                        write_buffered_output(out, &done.result, &done.stdout, &done.stderr);
-                        if let Some(reason) = &done.result.failure {
-                            failures.push((
-                                done.result.name.clone(),
-                                done.result.display_path.clone(),
-                                reason.clone(),
-                            ));
-                        }
-                        results.push(done.result);
+                        record_completed(
+                            *done,
+                            opts.filter_show_output,
+                            results,
+                            failures,
+                            skips,
+                            out,
+                        );
                     }
                 }
             }
@@ -2166,6 +2207,30 @@ fn run_scheduler_loop(
         }
         drop(token_req);
     });
+}
+
+fn record_completed(
+    done: Completed,
+    filter_show_output: bool,
+    results: &mut Vec<BinaryResult>,
+    failures: &mut Vec<(String, String, FailureReason)>,
+    skips: &mut Vec<SkipEvent>,
+    out: &mut dyn Write,
+) {
+    let passed = done.result.failure.is_none();
+    let (stdout, stderr, bin_skips, surfaced_skips) = extract_and_filter_output(
+        &done.result.name,
+        &done.stdout,
+        &done.stderr,
+        passed,
+        filter_show_output,
+    );
+    write_buffered_output(out, &done.result, &stdout, &stderr, &surfaced_skips);
+    skips.extend(bin_skips);
+    if let Some(reason) = &done.result.failure {
+        failures.push((done.result.name.clone(), done.result.display_path.clone(), reason.clone()));
+    }
+    results.push(done.result);
 }
 
 fn write_heartbeat(
@@ -2278,7 +2343,189 @@ fn status_failure(status: std::process::ExitStatus, has_runner: bool) -> Failure
     FailureReason::Unknown
 }
 
-fn write_buffered_output(out: &mut dyn Write, result: &BinaryResult, stdout: &[u8], stderr: &[u8]) {
+/// Extracts the skip reason from a single line of test output, or `None` if
+/// the line is not a test skip line (WP-240).
+///
+/// Recognises:
+/// - `skipped: <reason>`
+/// - `<prefix>: skipped: <reason>`
+/// - `<prefix>: verify skipped: <reason>`
+/// - `skipped <n>: <reason>`
+/// - `SKIP: <reason>` / `SKIPPED: <reason>`
+/// - `SKIP <test>: <reason>` / `SKIPPED <test>: <reason>`
+///
+/// Ignores libtest framing lines (`running ...`, `test ... ... ok/FAILED/ignored`,
+/// `test result: ...`, `---- ... ----`, `successes:`, `failures:`).
+pub fn parse_skip_reason(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("test ")
+        && (trimmed.ends_with(" ... ok")
+            || trimmed.ends_with(" ... FAILED")
+            || trimmed.ends_with(" ... ignored"))
+    {
+        return None;
+    }
+    if is_libtest_result_line(trimmed)
+        || (trimmed.starts_with("---- ") && trimmed.ends_with(" ----"))
+        || trimmed == "successes:"
+        || trimmed == "failures:"
+        || trimmed == "running 1 test"
+        || (trimmed.starts_with("running ") && trimmed.ends_with(" tests"))
+    {
+        return None;
+    }
+
+    if let Some(rest) = trimmed
+        .strip_prefix("skipped: ")
+        .or_else(|| trimmed.strip_prefix("SKIP: "))
+        .or_else(|| trimmed.strip_prefix("SKIPPED: "))
+    {
+        let r = rest.trim();
+        return (!r.is_empty()).then(|| r.to_owned());
+    }
+
+    if let Some((prefix, rest)) = trimmed.split_once(": skipped: ")
+        && !prefix.is_empty()
+    {
+        let r = rest.trim();
+        return (!r.is_empty()).then(|| r.to_owned());
+    }
+
+    if let Some((prefix, rest)) = trimmed.split_once(": verify skipped: ")
+        && !prefix.is_empty()
+    {
+        let r = rest.trim();
+        return (!r.is_empty()).then(|| r.to_owned());
+    }
+
+    if let Some(rest) = trimmed.strip_prefix("skipped ")
+        && let Some((count, reason)) = rest.split_once(": ")
+        && !count.is_empty()
+        && count.bytes().all(|b| b.is_ascii_digit())
+    {
+        let r = reason.trim();
+        return (!r.is_empty()).then(|| r.to_owned());
+    }
+
+    if let Some(rest) = trimmed.strip_prefix("SKIP ").or_else(|| trimmed.strip_prefix("SKIPPED ")) {
+        let r = match rest.split_once(": ") {
+            Some((_, reason)) => reason.trim(),
+            None => rest.trim(),
+        };
+        return (!r.is_empty()).then(|| r.to_owned());
+    }
+
+    None
+}
+
+fn is_libtest_result_line(trimmed: &str) -> bool {
+    trimmed.starts_with("test result: ")
+        && trimmed.contains(" passed; ")
+        && trimmed.contains(" failed; ")
+}
+
+/// Scans a test binary's captured `stdout` and `stderr` for skip lines, and
+/// when `passed && filter_show_output` strips libtest's verbose `successes:`
+/// `--show-output` blocks while surfacing any skip lines found inside them so
+/// they always reach the CI log.
+pub fn extract_and_filter_output(
+    binary: &str,
+    stdout: &[u8],
+    stderr: &[u8],
+    passed: bool,
+    filter_show_output: bool,
+) -> (Vec<u8>, Vec<u8>, Vec<SkipEvent>, Vec<String>) {
+    let mut skips = Vec::new();
+    let mut surfaced = Vec::new();
+    let filter = passed && filter_show_output;
+
+    let stdout_text = String::from_utf8_lossy(stdout);
+    let mut filtered_stdout = String::with_capacity(if filter { stdout.len() } else { 0 });
+    let mut in_successes = false;
+    let mut in_test_output = false;
+
+    for raw_line in stdout_text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        if in_successes {
+            if is_libtest_result_line(line.trim()) {
+                in_successes = false;
+                in_test_output = false;
+                if filter {
+                    if !filtered_stdout.is_empty() && !filtered_stdout.ends_with("\n\n") {
+                        if !filtered_stdout.ends_with('\n') {
+                            filtered_stdout.push('\n');
+                        }
+                        filtered_stdout.push('\n');
+                    }
+                    filtered_stdout.push_str(raw_line);
+                }
+                continue;
+            }
+            if line == "successes:" {
+                in_test_output = false;
+                continue;
+            }
+            if line.starts_with("---- ") && line.ends_with(" stdout ----") {
+                in_test_output = true;
+                continue;
+            }
+            if in_test_output && let Some(reason) = parse_skip_reason(line) {
+                let trimmed = line.trim().to_owned();
+                skips.push(SkipEvent { binary: binary.to_owned(), line: trimmed.clone(), reason });
+                if filter {
+                    surfaced.push(trimmed);
+                }
+            }
+            continue;
+        }
+
+        if line == "successes:" {
+            in_successes = true;
+            in_test_output = false;
+            continue;
+        }
+
+        if let Some(reason) = parse_skip_reason(line) {
+            skips.push(SkipEvent {
+                binary: binary.to_owned(),
+                line: line.trim().to_owned(),
+                reason,
+            });
+        }
+        if filter {
+            filtered_stdout.push_str(raw_line);
+        }
+    }
+
+    let stderr_text = String::from_utf8_lossy(stderr);
+    for raw_line in stderr_text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        if let Some(reason) = parse_skip_reason(line) {
+            skips.push(SkipEvent {
+                binary: binary.to_owned(),
+                line: line.trim().to_owned(),
+                reason,
+            });
+        }
+    }
+
+    if filter {
+        (filtered_stdout.into_bytes(), stderr.to_vec(), skips, surfaced)
+    } else {
+        (stdout.to_vec(), stderr.to_vec(), skips, Vec::new())
+    }
+}
+
+fn write_buffered_output(
+    out: &mut dyn Write,
+    result: &BinaryResult,
+    stdout: &[u8],
+    stderr: &[u8],
+    surfaced_skips: &[String],
+) {
     let _ = writeln!(out, "Running {}", result.display_path);
     if !stdout.is_empty() {
         let _ = out.write_all(stdout);
@@ -2291,6 +2538,9 @@ fn write_buffered_output(out: &mut dyn Write, result: &BinaryResult, stdout: &[u
         if !stderr.ends_with(b"\n") {
             let _ = writeln!(out);
         }
+    }
+    for skip_line in surfaced_skips {
+        let _ = writeln!(out, "  {skip_line}");
     }
     if let Some(reason) = &result.failure {
         let _ = writeln!(out, "error: test `{}` {}", result.name, reason);

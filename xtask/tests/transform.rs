@@ -3876,16 +3876,10 @@ fn s6_4_clang_lint() {
     assert_eq!(code, Some(0), "missing clang with --no-clang passes: out={out}");
     assert!(out.contains("clang oracle skipped: 1 (--no-clang)"), "{out}");
 
-    // SF-B: report skip when clang is absent, failing only under SLIP_REQUIRE_ALL=1.
-    let Some(clang) = find_clang(&|n| std::env::var_os(n)) else {
-        let reason = "no clang++ ($SLIP_CLANG, clang++-19, or clang++)";
-        assert!(
-            std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-            "s6_4_clang_lint: required by SLIP_REQUIRE_ALL=1 but cannot run: {reason}"
-        );
-        eprintln!("SKIP s6_4_clang_lint: {reason}");
-        return;
-    };
+    // Gate prerequisite (WP-240): clang++ must be present; never skip.
+    let clang = find_clang(&|n| std::env::var_os(n)).expect(
+        "s6_4_clang_lint: no clang++ ($SLIP_CLANG, clang++-19, or clang++) (checked by `cargo xtask ci` preflight)",
+    );
     let clang_env = [("SLIP_CLANG", clang.to_str().unwrap())];
 
     let lint = |d: &Path| {
@@ -4220,17 +4214,13 @@ fn make_migrate_case(
     dir
 }
 
-fn require_clang_or_skip(test_name: &str) -> Option<PathBuf> {
-    if let Some(clang) = find_clang(&|n| std::env::var_os(n)) {
-        return Some(clang);
-    }
-    let reason = "no clang++ ($SLIP_CLANG, clang++-19, or clang++)";
-    assert!(
-        std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-        "{test_name}: required by SLIP_REQUIRE_ALL=1 but cannot run: {reason}"
-    );
-    eprintln!("SKIP {test_name}: {reason}");
-    None
+fn require_clang(test_name: &str) -> PathBuf {
+    find_clang(&|n| std::env::var_os(n)).unwrap_or_else(|| {
+        panic!(
+            "{test_name}: no clang++ ($SLIP_CLANG, clang++-19, or clang++) \
+             (checked by `cargo xtask ci` preflight)"
+        )
+    })
 }
 
 // Adversarial variant (axis: another file / `#include`): pre/post across header
@@ -4326,11 +4316,7 @@ fn wp178_fr2_variant_include_header_readonly_and_missing() {
     assert_eq!(parsed_ok.readonly, ["dep"]);
     assert_eq!(parsed_ok.tu, ["a.cpp"]);
 
-    let Some(clang) =
-        require_clang_or_skip("wp178_fr2_variant_include_header_readonly_and_missing")
-    else {
-        return;
-    };
+    let clang = require_clang("wp178_fr2_variant_include_header_readonly_and_missing");
     let lint = |d: &Path| {
         let t = parse_test(d).unwrap();
         let work = root.join("target/transform/migrate").join(&t.name);
@@ -4436,9 +4422,7 @@ fn wp178_fr2_variant_macro_expansion() {
     assert!(parse_test(&ok).is_ok());
     assert!(parse_test(&bad_pre_refused).is_ok());
 
-    let Some(clang) = require_clang_or_skip("wp178_fr2_variant_macro_expansion") else {
-        return;
-    };
+    let clang = require_clang("wp178_fr2_variant_macro_expansion");
     let lint = |d: &Path| {
         let t = parse_test(d).unwrap();
         let work = root.join("target/transform/migrate").join(&t.name);
@@ -4536,9 +4520,7 @@ fn wp178_fr2_variant_template_instantiation() {
     // Compiler-free: template-id pin syntax accepted in `expect.txt`.
     assert!(parse_test(&tmpl_ref).is_ok());
 
-    let Some(clang) = require_clang_or_skip("wp178_fr2_variant_template_instantiation") else {
-        return;
-    };
+    let clang = require_clang("wp178_fr2_variant_template_instantiation");
     let lint = |d: &Path| {
         let t = parse_test(d).unwrap();
         let work = root.join("target/transform/migrate").join(&t.name);
@@ -4635,10 +4617,7 @@ fn wp178_fr2_variant_unnamed_and_inline_namespace() {
         )],
     );
 
-    let Some(clang) = require_clang_or_skip("wp178_fr2_variant_unnamed_and_inline_namespace")
-    else {
-        return;
-    };
+    let clang = require_clang("wp178_fr2_variant_unnamed_and_inline_namespace");
     let lint = |d: &Path| {
         let t = parse_test(d).unwrap();
         let work = root.join("target/transform/migrate").join(&t.name);
@@ -4756,9 +4735,7 @@ fn wp178_fr2_variant_nesting_multifile_and_dirs() {
     );
     assert!(parse_test(&nested_ref).is_ok());
 
-    let Some(clang) = require_clang_or_skip("wp178_fr2_variant_nesting_multifile_and_dirs") else {
-        return;
-    };
+    let clang = require_clang("wp178_fr2_variant_nesting_multifile_and_dirs");
     let lint = |d: &Path| {
         let t = parse_test(d).unwrap();
         let work = root.join("target/transform/migrate").join(&t.name);
@@ -5019,9 +4996,7 @@ fn wp178_fr2_variant_both_orders() {
     assert!(parse_test(&pol_dir).unwrap_err().contains("requires at least one `refuse(` line"));
 
     // 4. Multi-observer `cdb.json` ordering + pre-vs-post error reporting order (clang).
-    let Some(clang) = require_clang_or_skip("wp178_fr2_variant_both_orders") else {
-        return;
-    };
+    let clang = require_clang("wp178_fr2_variant_both_orders");
     let obs1 = "{\"directory\":\"@ROOT@\",\"arguments\":[\"kiln\",\"-std=c++20\",\"-DCONF=1\",\"-I@ROOT@\",\"-c\",\"a.cpp\"],\"file\":\"a.cpp\"}";
     let obs2 = "{\"directory\":\"@ROOT@\",\"arguments\":[\"kiln\",\"-std=c++20\",\"-DCONF=2\",\"-I@ROOT@\",\"-c\",\"a.cpp\"],\"file\":\"a.cpp\"}";
     let multi_obs_dir = make_migrate_case(

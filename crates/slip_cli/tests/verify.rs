@@ -3247,10 +3247,10 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
     );
     assert!(!refused, "the row-80 shape is refused at Kiln WP-3912: {}", out.stdout);
     assert_verdict(&out, &report, "verified");
-    if !Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists() {
-        eprintln!("skipped: no libc++ 19 headers");
-        return;
-    }
+    assert!(
+        Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists(),
+        "libc++ 19 headers missing (/usr/lib/llvm-19/include/c++/v1/ranges); install libc++-19-dev libc++abi-19-dev"
+    );
     let (out, _, refused) = run(
         "wp218-ranges",
         "#include <ranges>\nint main() { return 0; }\n",

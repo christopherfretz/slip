@@ -74,10 +74,7 @@ fn compiler() -> Option<PathBuf> {
 }
 
 fn check_clang(dir: &Path, main: &str, label: &str) {
-    let Some(cc) = compiler() else {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no clang++");
-        return;
-    };
+    let cc = compiler().expect("clang++ is required (checked by `cargo xtask ci` preflight)");
     let o = std::process::Command::new(&cc)
         .args(["-std=c++20", "-fsyntax-only", "-Wno-everything"])
         .arg(format!("-I{}", dir.display()))

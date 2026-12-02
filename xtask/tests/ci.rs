@@ -198,6 +198,8 @@ impl FakeEnv {
             .env_remove("SLIP_CI_JOBS")
             .env_remove("SLIP_CI_EST_RSS_KB")
             .env_remove("SLIP_TEST_RSS_CAP_KB")
+            .env_remove("SLIP_CI_HOST_ROOT")
+            .env_remove("SLIP_CI_REQUIRE_NO_SKIPS")
             .env_remove("CARGO_BUILD_TARGET")
             .env_remove("MAKEFLAGS");
         // Strip any host runner vars so tests control runner resolution explicitly.
@@ -291,18 +293,34 @@ fn check_one_decimal(secs: &str, line: &str) {
 #[test]
 fn s2_parse_selects_steps_in_gate_order() {
     let steps = |a: &[&str]| ci::parse_args(&args(a)).map(|o| o.steps);
-    let all = vec!["lint", "fmt", "clippy", "test", "kiln", "transform", "clang-lint", "release"];
+    let all = vec![
+        "preflight",
+        "lint",
+        "fmt",
+        "clippy",
+        "test",
+        "kiln",
+        "transform",
+        "clang-lint",
+        "release",
+    ];
     assert_eq!(steps(&[]), Ok(all));
     assert_eq!(steps(&["--quick"]), Ok(vec!["lint", "fmt", "clippy", "test"]));
     assert_eq!(
         steps(&["--step", "test", "--step", "lint", "--step", "test"]),
         Ok(vec!["lint", "test"])
     );
+    assert_eq!(steps(&["--step", "preflight"]), Ok(vec!["preflight"]));
     assert_eq!(steps(&["--step", "kiln"]), Ok(vec!["kiln"]));
     assert_eq!(steps(&["--step", "clang-lint"]), Ok(vec!["clang-lint"]));
     assert_eq!(steps(&["--step", "release"]), Ok(vec!["release"]));
     assert_eq!(steps(&["--quick", "--step", "fmt"]), Ok(vec!["fmt"]));
     assert_eq!(ci::parse_args(&args(&["--keep-going"])).map(|o| o.keep_going), Ok(true));
+    assert_eq!(
+        ci::parse_args(&args(&["--require-no-skips", "libc++", "--require-no-skips=cmake"]))
+            .map(|o| o.require_no_skips),
+        Ok(vec!["libc++".to_owned(), "cmake".to_owned()])
+    );
 }
 
 // §2: usage errors exit 2 and run nothing.
@@ -311,9 +329,14 @@ fn s2_usage_errors() {
     for a in [
         &["--step"][..],
         &["--step", "nosuch"],
+        &["--quick", "--step", "preflight"],
         &["--quick", "--step", "kiln"],
         &["--quick", "--step", "clang-lint"],
         &["--quick", "--step", "release"],
+        &["--require-no-skips"],
+        &["--require-no-skips", ""],
+        &["--require-no-skips", "   "],
+        &["--require-no-skips="],
         &["--fast"],
     ] {
         assert!(ci::parse_args(&args(a)).is_err(), "{a:?}");
@@ -416,9 +439,12 @@ fn s2_full_gate_order() {
     let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut out);
     let out = String::from_utf8(out).unwrap();
     assert!(ok, "{out}");
+    assert!(out.starts_with("host: "), "first line must be host banner: {out}");
     assert_eq!(
         normalise_gate_lines(&out),
         [
+            "==> preflight",
+            "preflight: ok (Ts)",
             "==> lint",
             "lint: ok (Ts)",
             "==> fmt",
@@ -463,14 +489,17 @@ fn s2_full_gate_order() {
 fn s2_lint_step_fails_on_violations() {
     let f = Fixture::new("lintstep");
     f.write("docs/x.md", "[a](missing.md)\n");
-    let opts = Options { steps: vec!["lint"], keep_going: false };
+    let opts = Options { steps: vec!["lint"], keep_going: false, ..Options::default() };
     let step_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
     let mut out = Vec::new();
     assert!(!ci::run(&opts, f.root(), "/nonexistent/cargo".as_ref(), &step_env, &mut out));
+    let out = String::from_utf8(out).unwrap();
+    let (first, rest) = out.split_once('\n').expect("host line + step output");
+    assert!(first.starts_with("host: "), "{out}");
     assert_eq!(
-        String::from_utf8(out).unwrap(),
+        rest,
         "==> lint\ndocs/x.md:1: doc-links: link `missing.md` points at no file\nlint: FAILED\n\
-         ci: FAILED (lint)\n"
+         skips: none\nci: FAILED (lint)\n"
     );
 }
 
@@ -478,16 +507,18 @@ fn s2_lint_step_fails_on_violations() {
 #[test]
 fn s2_missing_cargo_fails_the_step() {
     let f = Fixture::new("nocargo");
-    let opts = Options { steps: vec!["fmt"], keep_going: false };
+    let opts = Options { steps: vec!["fmt"], keep_going: false, ..Options::default() };
     let step_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
     let mut out = Vec::new();
     assert!(!ci::run(&opts, f.root(), "/nonexistent/cargo".as_ref(), &step_env, &mut out));
     let out = String::from_utf8(out).unwrap();
+    let (first, rest) = out.split_once('\n').expect("host line + step output");
+    assert!(first.starts_with("host: "), "{out}");
     assert!(
-        out.starts_with("==> fmt\ncannot run `/nonexistent/cargo fmt --all --check`: "),
+        rest.starts_with("==> fmt\ncannot run `/nonexistent/cargo fmt --all --check`: "),
         "{out}"
     );
-    assert!(out.ends_with("fmt: FAILED\nci: FAILED (fmt)\n"), "{out}");
+    assert!(rest.ends_with("fmt: FAILED\nskips: none\nci: FAILED (fmt)\n"), "{out}");
 }
 
 // WP-090 (spec/landed/api/WP-090.md): `SLIP_BLESS` set, to any value, the
@@ -519,7 +550,7 @@ fn wp090_the_gate_never_blesses() {
 fn s2_transform_step_without_tests() {
     let env = FakeEnv::new("transform-none", &[("alpha", "echo ok")]);
     let wrap = env.wrapped("");
-    let opts = Options { steps: vec!["transform"], keep_going: false };
+    let opts = Options { steps: vec!["transform"], keep_going: false, ..Options::default() };
     let step_env = env.step_env();
     for _ in 0..2 {
         let mut out = Vec::new();
@@ -544,7 +575,7 @@ fn s2_transform_step_without_tests() {
 fn s2_transform_step_with_a_test() {
     let env = FakeEnv::new("transform-one", &[("alpha", "echo ok")]);
     env.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
-    let opts = Options { steps: vec!["transform"], keep_going: false };
+    let opts = Options { steps: vec!["transform"], keep_going: false, ..Options::default() };
     let step_env = env.step_env();
     let wrap = env.wrapped("");
     let mut out = Vec::new();
@@ -568,7 +599,7 @@ fn s2_transform_step_with_a_test() {
 #[test]
 fn s2_clang_lint_step() {
     let env = FakeEnv::new("clang-lint-step", &[("alpha", "echo ok")]);
-    let opts = Options { steps: vec!["clang-lint"], keep_going: false };
+    let opts = Options { steps: vec!["clang-lint"], keep_going: false, ..Options::default() };
     let step_env = env.step_env();
     let wrap = env.wrapped("");
     let mut out = Vec::new();
@@ -699,7 +730,7 @@ fn wp206_m12_runner_env_and_config_wrap_binaries() {
         ),
     );
     let wrap2 = env2.wrapped("");
-    let opts = Options { steps: vec!["test"], keep_going: false };
+    let opts = Options { steps: vec!["test"], keep_going: false, ..Options::default() };
     let step_env2 = env2.step_env();
     let mut buf = Vec::new();
     let ok = ci::run(&opts, env2.f.root(), wrap2.as_os_str(), &step_env2, &mut buf);
@@ -845,7 +876,7 @@ fn wp206_mfa_step_env_and_sfb_required_features_note() {
     step_env.cgroup_memory_max = Some(8 * (1u64 << 30));
 
     let wrap = env.wrapped("");
-    let opts = Options { steps: vec!["test"], keep_going: false };
+    let opts = Options { steps: vec!["test"], keep_going: false, ..Options::default() };
     let mut buf = Vec::new();
     let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut buf);
     let text = String::from_utf8(buf).unwrap();
@@ -906,4 +937,483 @@ fn wp220_not_in_gate_drops_relocate_render_only() {
     assert_eq!(left, all[1..]);
     assert_eq!(expected, all[1..].iter().cloned().collect());
     assert_eq!(ci::NOT_IN_GATE, [("slip_refactor", "relocate_render")]);
+}
+
+// ---------------------------------------------------------------------------
+// WP-240: preflight host checks, host version banner, skip accounting, and
+// `--require-no-skips`.
+// ---------------------------------------------------------------------------
+
+/// Hermetic fake host (`fake_bin/` + `fake_root/` + `kiln/.git/HEAD`) for
+/// testing `preflight` and the `host:` banner without depending on the real
+/// host's toolchains.
+struct FakeHost {
+    f: Fixture,
+    bin_dir: PathBuf,
+    host_root: PathBuf,
+}
+
+impl FakeHost {
+    fn complete(tag: &str) -> Self {
+        let f = Fixture::new(tag);
+        let bin_dir = f.path("fake_bin");
+        let host_root = f.path("fake_root");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::create_dir_all(&host_root).unwrap();
+
+        let stub = |rel: &str, out: &str| {
+            let _ = write_script(&f, rel, &format!("echo '{out}'\nexit 0\n"));
+        };
+        stub("fake_bin/rustc", "rustc 1.95.0 (fake12345 2026-04-14)");
+        stub("fake_bin/clang++-19", "Debian clang version 19.1.7 (fake)");
+        stub("fake_bin/patch", "GNU patch 2.7.6");
+        stub("fake_bin/df", "df (GNU coreutils) 9.4");
+        stub("fake_bin/git", "git version 2.47.0");
+        stub("fake_bin/python3", "Python 3.13.0");
+
+        f.write("fake_root/usr/lib/llvm-19/include/c++/v1/ranges", "// ranges\n");
+        f.write(
+            "fake_root/usr/lib/llvm-19/include/c++/v1/__config",
+            "#  define _LIBCPP_VERSION 190107\n",
+        );
+        f.write("fake_root/usr/include/c++/14/cstddef", "// cstddef\n");
+        f.write("kiln/.git/HEAD", "7445c40de03c917f23084128f8ce0601d7d8dfc2\n");
+
+        Self { f, bin_dir, host_root }
+    }
+
+    fn step_env(&self) -> ci::StepEnv {
+        let mut env = ci::StepEnv::isolated(Some(self.bin_dir.as_os_str().to_os_string()));
+        env.host_root.clone_from(&self.host_root);
+        env.test_root = Some(self.f.root().to_path_buf());
+        env
+    }
+}
+
+/// WP-240: complete fake host passes `preflight` and prints every required
+/// toolchain version plus the Kiln pin on the first `host:` line.
+#[test]
+fn wp240_host_line_and_complete_preflight_pass() {
+    let host = FakeHost::complete("wp240-complete");
+    let step_env = host.step_env();
+    let opts = Options { steps: vec!["preflight"], keep_going: false, ..Options::default() };
+    let mut out = Vec::new();
+    assert!(ci::run(&opts, host.f.root(), "/nonexistent/cargo".as_ref(), &step_env, &mut out));
+    let text = String::from_utf8(out).unwrap();
+    let first = text.lines().next().unwrap_or("");
+    assert!(
+        first
+            == "host: rustc=rustc 1.95.0 (fake12345 2026-04-14); \
+                  clang-19=Debian clang version 19.1.7 (fake); \
+                  libc++=19.1.7; libstdc++=14; kiln=7445c40de",
+        "unexpected host line:\n{text}"
+    );
+    assert!(text.contains("==> preflight\n"), "{text}");
+    assert!(text.contains("preflight: ok ("), "{text}");
+    assert!(text.contains("skips: none\nci: ok\n"), "{text}");
+}
+
+/// WP-240: removing EACH gate prerequisite one by one makes `preflight` fail
+/// with an actionable message naming that prerequisite and the apt package(s)
+/// to install, stopping the gate before `lint`.
+#[test]
+fn wp240_preflight_fails_for_each_missing_prerequisite() {
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "no-clang",
+            "fake_bin/clang++-19",
+            &["clang++-19 / clang-19", "clang-19", "lld-19", "scripts/provision.sh --full"],
+        ),
+        (
+            "no-libcxx",
+            "fake_root/usr/lib/llvm-19/include/c++/v1/ranges",
+            &[
+                "libc++ 19 headers",
+                "libc++-19-dev",
+                "libc++abi-19-dev",
+                "scripts/provision.sh --full",
+            ],
+        ),
+        (
+            "no-libstdcxx",
+            "fake_root/usr/include/c++/14/cstddef",
+            &["libstdc++", "build-essential", "scripts/provision.sh --full"],
+        ),
+        ("no-patch", "fake_bin/patch", &["`patch`", "patch", "scripts/provision.sh --full"]),
+        ("no-df", "fake_bin/df", &["`df`", "coreutils"]),
+        ("no-git", "fake_bin/git", &["`git`", "git"]),
+        ("no-python3", "fake_bin/python3", &["`python3`", "python3"]),
+    ];
+
+    for &(tag, remove_rel, needles) in cases {
+        let host = FakeHost::complete(&format!("wp240-{tag}"));
+        std::fs::remove_file(host.f.path(remove_rel)).unwrap();
+        // Add a libc++ v1 dir under /usr/include/c++/v1 so `no-libstdcxx` also
+        // proves a non-numeric `v1` dir never fools the libstdc++ probe.
+        if tag == "no-libstdcxx" {
+            host.f.write("fake_root/usr/include/c++/v1/cstddef", "// libc++ v1\n");
+        }
+        let step_env = host.step_env();
+        let opts =
+            Options { steps: vec!["preflight", "lint"], keep_going: false, ..Options::default() };
+        let mut out = Vec::new();
+        let ok = ci::run(&opts, host.f.root(), "/nonexistent/cargo".as_ref(), &step_env, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert!(!ok, "{tag}: preflight must fail:\n{text}");
+        assert!(text.contains("preflight: FAILED\n"), "{tag}:\n{text}");
+        assert!(text.contains("ci: FAILED (preflight)\n"), "{tag}:\n{text}");
+        assert!(!text.contains("==> lint"), "{tag}: must stop before lint:\n{text}");
+        for needle in needles {
+            assert!(text.contains(needle), "{tag}: missing `{needle}` in:\n{text}");
+        }
+    }
+}
+
+/// WP-240 variants: `clang++-19` at `/usr/lib/llvm-19/bin`, `clang-19` fallback,
+/// non-executable/failing clang stub rejected, highest `libstdc++` version chosen,
+/// worktree `kiln/.git` `gitdir:` + `packed-refs` + `SLIP_KILN_PIN` override,
+/// and multiple missing prerequisites reported together.
+#[test]
+fn wp240_preflight_and_host_line_variants() {
+    // 1. clang++-19 absent from PATH, present at <host_root>/usr/lib/llvm-19/bin.
+    let host = FakeHost::complete("wp240-llvm-bin");
+    std::fs::remove_file(host.f.path("fake_bin/clang++-19")).unwrap();
+    let _ = write_script(
+        &host.f,
+        "fake_root/usr/lib/llvm-19/bin/clang++-19",
+        "echo 'clang version 19.1.7 (llvm-bin)'\nexit 0\n",
+    );
+    let step_env = host.step_env();
+    let info = ci::probe_host(host.f.root(), &step_env);
+    assert_eq!(info.clang_19.as_deref(), Some("clang version 19.1.7 (llvm-bin)"));
+    assert!(ci::check_preflight(&info, &step_env).is_empty(), "{info:?}");
+
+    // 2. Only `clang-19` (no `clang++-19`) on PATH passes preflight.
+    let host2 = FakeHost::complete("wp240-clang19-only");
+    std::fs::remove_file(host2.f.path("fake_bin/clang++-19")).unwrap();
+    let _ = write_script(
+        &host2.f,
+        "fake_bin/clang-19",
+        "echo 'Debian clang version 19.1.7 (c-only)'\nexit 0\n",
+    );
+    let step_env2 = host2.step_env();
+    let info2 = ci::probe_host(host2.f.root(), &step_env2);
+    assert_eq!(info2.clang_19.as_deref(), Some("Debian clang version 19.1.7 (c-only)"));
+    assert!(ci::check_preflight(&info2, &step_env2).is_empty());
+
+    // 3. Broken clang++-19 (non-zero `--version`) fails preflight.
+    let host3 = FakeHost::complete("wp240-bad-clang");
+    let _ = write_script(&host3.f, "fake_bin/clang++-19", "exit 1\n");
+    let step_env3 = host3.step_env();
+    let info3 = ci::probe_host(host3.f.root(), &step_env3);
+    assert_eq!(info3.clang_19, None);
+    assert!(
+        ci::check_preflight(&info3, &step_env3).iter().any(|m| m.contains("clang-19")),
+        "failing clang stub must fail preflight"
+    );
+
+    // 4. Highest libstdc++ version selected (14 > 12), directory without `cstddef` ignored.
+    let host4 = FakeHost::complete("wp240-libstdcxx-multi");
+    host4.f.write("fake_root/usr/include/c++/12/cstddef", "// 12\n");
+    std::fs::create_dir_all(host4.f.path("fake_root/usr/include/c++/99")).unwrap();
+    let step_env4 = host4.step_env();
+    let info4 = ci::probe_host(host4.f.root(), &step_env4);
+    assert_eq!(info4.libstdcxx.as_deref(), Some("14"));
+
+    // 5. Worktree-style `kiln/.git` file pointing at a gitdir with `packed-refs`,
+    //    plus `SLIP_KILN_PIN` env override.
+    let host5 = FakeHost::complete("wp240-kiln-gitdir");
+    std::fs::remove_dir_all(host5.f.path("kiln/.git")).unwrap();
+    host5.f.write("kiln/.git", "gitdir: ../real_kiln_git\n");
+    host5.f.write("real_kiln_git/HEAD", "ref: refs/heads/main\n");
+    host5.f.write(
+        "real_kiln_git/packed-refs",
+        "# pack-refs\nabcdef1234567890abcdef1234567890abcdef12 refs/heads/main\n",
+    );
+    let mut step_env5 = host5.step_env();
+    assert_eq!(ci::probe_host(host5.f.root(), &step_env5).kiln_pin.as_deref(), Some("abcdef123"));
+    step_env5
+        .runner_env
+        .push((OsString::from("SLIP_KILN_PIN"), OsString::from("0123456789abcdef")));
+    assert_eq!(ci::probe_host(host5.f.root(), &step_env5).kiln_pin.as_deref(), Some("012345678"));
+
+    // 6. Multiple missing prerequisites are ALL reported in one preflight pass.
+    let host6 = FakeHost::complete("wp240-multi-missing");
+    let empty_bin = host6.f.path("empty_bin");
+    let empty_root = host6.f.path("empty_root");
+    std::fs::create_dir_all(&empty_bin).unwrap();
+    std::fs::create_dir_all(&empty_root).unwrap();
+    let mut step_env6 = ci::StepEnv::isolated(Some(empty_bin.into_os_string()));
+    step_env6.host_root = empty_root;
+    let info6 = ci::probe_host(host6.f.root(), &step_env6);
+    let failures = ci::check_preflight(&info6, &step_env6);
+    assert_eq!(failures.len(), 7, "all 7 prerequisites missing: {failures:#?}");
+    let line = ci::format_host_line(&info6);
+    assert!(
+        line.contains("rustc=missing")
+            && line.contains("clang-19=missing")
+            && line.contains("libc++=missing")
+            && line.contains("libstdc++=missing"),
+        "{line}"
+    );
+}
+
+/// WP-240: `--quick` does NOT run `preflight`, even when the host lacks every
+/// gate prerequisite (`clang-19`, `libc++`, `libstdc++`, `patch`, `df`, etc.).
+#[test]
+fn wp240_quick_does_not_run_preflight() {
+    let env = FakeEnv::new("wp240-quick", &[("alpha", "echo alpha-ok")]);
+    let wrap = env.wrapped("");
+    let empty_root = env.f.path("empty_root");
+    std::fs::create_dir_all(&empty_root).unwrap();
+    let mut step_env = env.step_env();
+    step_env.host_root = empty_root;
+    // Strip clang/patch/df from PATH while keeping rustc absent too — `--quick`
+    // must still skip preflight completely.
+    step_env.runner_env = vec![(OsString::from("PATH"), env.f.path("empty_bin").into_os_string())];
+    std::fs::create_dir_all(env.f.path("empty_bin")).unwrap();
+
+    let opts = ci::parse_args(&args(&["--quick"])).unwrap();
+    assert!(!opts.steps.contains(&"preflight"), "{opts:?}");
+    let mut out = Vec::new();
+    let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut out);
+    let text = String::from_utf8(out).unwrap();
+    assert!(ok, "--quick must not run preflight:\n{text}");
+    assert!(!text.contains("==> preflight"), "{text}");
+    assert!(text.contains("==> lint\n"), "{text}");
+    assert!(text.contains("ci: ok\n"), "{text}");
+}
+
+/// WP-240 CLI binary test: `SLIP_CI_HOST_ROOT` overrides the host root in the
+/// compiled `xtask` binary so `--step preflight` fails when libc++ is absent
+/// and passes when present.
+#[test]
+fn wp240_cli_preflight_respects_host_root_env() {
+    let host = FakeHost::complete("wp240-cli-preflight");
+    let env = FakeEnv::new("wp240-cli-preflight-ci", &[("alpha", "echo ok")]);
+
+    let ok_out = env
+        .xtask_cmd(&["--step", "preflight"], "")
+        .env("PATH", &host.bin_dir)
+        .env(ci::HOST_ROOT_ENV, &host.host_root)
+        .output()
+        .unwrap();
+    let ok_stdout = String::from_utf8(ok_out.stdout).unwrap();
+    assert_eq!(ok_out.status.code(), Some(0), "{ok_stdout}");
+    assert!(ok_stdout.starts_with("host: "), "{ok_stdout}");
+    assert!(ok_stdout.contains("preflight: ok ("), "{ok_stdout}");
+
+    std::fs::remove_file(host.f.path("fake_root/usr/lib/llvm-19/include/c++/v1/ranges")).unwrap();
+    let bad_out = env
+        .xtask_cmd(&["--step", "preflight"], "")
+        .env("PATH", &host.bin_dir)
+        .env(ci::HOST_ROOT_ENV, &host.host_root)
+        .output()
+        .unwrap();
+    let bad_stdout = String::from_utf8(bad_out.stdout).unwrap();
+    assert_eq!(bad_out.status.code(), Some(1), "{bad_stdout}");
+    assert!(bad_stdout.contains("libc++-19-dev"), "{bad_stdout}");
+    assert!(bad_stdout.contains("ci: FAILED (preflight)"), "{bad_stdout}");
+}
+
+/// WP-240: passing tests that print `skipped:` / `SKIP` lines inside libtest's
+/// `--show-output` `successes:` section have their skip lines surfaced into the
+/// CI log (while noisy passing-test output stays hidden), aggregated into the
+/// `skips:` summary across both `test` and `kiln` steps, and non-skip lines
+/// are never miscounted.
+#[test]
+fn wp240_skip_accounting_surfaces_passing_skips_and_aggregates_counts() {
+    let alpha_body = r"
+cat <<'EOF'
+running 3 tests
+test non_skip_with_skipped_in_name ... ok
+test skip_chmod ... ok
+test skip_shm ... ok
+
+successes:
+
+---- non_skip_with_skipped_in_name stdout ----
+verbose passing debug noise that must not spam ci log
+note: cmdline skipped group at dep.h:1
+
+---- skip_chmod stdout ----
+s2_1_unlistable: skipped: uid can list chmod 0311
+
+---- skip_shm stdout ----
+skipped: /dev/shm is missing or not a file system whose lookups are trusted
+
+successes:
+    non_skip_with_skipped_in_name
+    skip_chmod
+    skip_shm
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+EOF
+";
+    let beta_body = r#"
+echo "SKIP fetch_tiny: \`cmake\` is not on PATH" >&2
+echo "other_test: skipped: uid can list chmod 0311" >&2
+"#;
+    let env = FakeEnv::new("wp240-skips", &[("alpha", alpha_body), ("beta", beta_body)]);
+    // Also emit a skip from the `kiln` step binary to test cross-step aggregation.
+    let _ = write_script(
+        &env.f,
+        "bins/kiln_check",
+        &format!(
+            ": > \"{m}/kiln_check\"\necho 'q2-9: verify skipped: no slip executable'\n",
+            m = env.markers.display()
+        ),
+    );
+
+    let out = env.xtask_cmd(&["--step", "test", "--step", "kiln"], "").output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    // Passing skip lines inside `--show-output` MUST reach the CI log.
+    assert!(
+        stdout.contains("s2_1_unlistable: skipped: uid can list chmod 0311"),
+        "passing skip line missing from log:\n{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "skipped: /dev/shm is missing or not a file system whose lookups are trusted"
+        ),
+        "second passing skip line missing from log:\n{stdout}"
+    );
+    // Verbose non-skip output inside `successes:` MUST be suppressed.
+    assert!(
+        !stdout.contains("verbose passing debug noise"),
+        "verbose passing output leaked into CI log:\n{stdout}"
+    );
+    // Final `skips:` summary counts every distinct reason accurately (5 total).
+    let want_summary = concat!(
+        "skips: 5 total\n",
+        "  2x uid can list chmod 0311\n",
+        "  1x /dev/shm is missing or not a file system whose lookups are trusted\n",
+        "  1x `cmake` is not on PATH\n",
+        "  1x no slip executable\n",
+        "ci: ok\n",
+    );
+    assert!(stdout.contains(want_summary), "unexpected skips summary:\n{stdout}");
+}
+
+/// WP-240: `--require-no-skips <reason>` and `SLIP_CI_REQUIRE_NO_SKIPS` fail
+/// the gate when a matching skip reason occurs and pass when absent.
+#[test]
+fn wp240_require_no_skips_cli_and_env() {
+    let body = "echo 'skipped: uid can list chmod 0311' >&2\n\
+                echo 'SKIP fetch_tiny: no cmake' >&2\n";
+    let env = FakeEnv::new("wp240-req-noskip", &[("alpha", body)]);
+
+    // 1. CLI flag matches -> fails with `ci: FAILED (skips)`.
+    let fail_cli = env
+        .xtask_cmd(&["--step", "test", "--require-no-skips", "chmod 0311"], "")
+        .output()
+        .unwrap();
+    let fail_cli_out = String::from_utf8(fail_cli.stdout).unwrap();
+    assert_eq!(fail_cli.status.code(), Some(1), "{fail_cli_out}");
+    assert!(
+        fail_cli_out.contains(
+            "ci: --require-no-skips `chmod 0311` matched 1 skip(s): 1x uid can list chmod 0311"
+        ),
+        "{fail_cli_out}"
+    );
+    assert!(fail_cli_out.contains("ci: FAILED (skips)\n"), "{fail_cli_out}");
+
+    // 2. CLI `--require-no-skips=<reason>` equals form matches too.
+    let fail_eq =
+        env.xtask_cmd(&["--step", "test", "--require-no-skips=no cmake"], "").output().unwrap();
+    assert_eq!(fail_eq.status.code(), Some(1));
+
+    // 3. CLI flag for an absent reason -> passes (`ci: ok`).
+    let pass_cli = env
+        .xtask_cmd(&["--step", "test", "--require-no-skips", "no libc++ 19 headers"], "")
+        .output()
+        .unwrap();
+    let pass_cli_out = String::from_utf8(pass_cli.stdout).unwrap();
+    assert_eq!(pass_cli.status.code(), Some(0), "{pass_cli_out}");
+    assert!(pass_cli_out.contains("ci: ok\n"), "{pass_cli_out}");
+
+    // 4. Env var `SLIP_CI_REQUIRE_NO_SKIPS` (`;`-separated): matches -> fails; absent -> passes.
+    let fail_env = env
+        .xtask_cmd(&["--step", "test"], "")
+        .env(ci::REQUIRE_NO_SKIPS_ENV, "libc++;chmod 0311")
+        .output()
+        .unwrap();
+    let fail_env_out = String::from_utf8(fail_env.stdout).unwrap();
+    assert_eq!(fail_env.status.code(), Some(1), "{fail_env_out}");
+    assert!(fail_env_out.contains("ci: FAILED (skips)\n"), "{fail_env_out}");
+
+    let pass_env = env
+        .xtask_cmd(&["--step", "test"], "")
+        .env(ci::REQUIRE_NO_SKIPS_ENV, "libc++;nonexistent")
+        .output()
+        .unwrap();
+    let pass_env_out = String::from_utf8(pass_env.stdout).unwrap();
+    assert_eq!(pass_env.status.code(), Some(0), "{pass_env_out}");
+    assert!(pass_env_out.contains("ci: ok\n"), "{pass_env_out}");
+}
+
+/// WP-240: unit probes for `test_runner::parse_skip_reason` and
+/// `extract_and_filter_output` (passing vs failing binaries, non-skip lines).
+#[test]
+fn wp240_parse_skip_reason_and_filter_variants() {
+    // Recognised skip formats.
+    assert_eq!(
+        test_runner::parse_skip_reason("skipped: no libc++ 19 headers").as_deref(),
+        Some("no libc++ 19 headers")
+    );
+    assert_eq!(
+        test_runner::parse_skip_reason("s2_1: skipped: uid can list chmod 0311").as_deref(),
+        Some("uid can list chmod 0311")
+    );
+    assert_eq!(
+        test_runner::parse_skip_reason("q2-9: verify skipped: no slip executable").as_deref(),
+        Some("no slip executable")
+    );
+    assert_eq!(
+        test_runner::parse_skip_reason("SKIP fetch_tiny: no cmake").as_deref(),
+        Some("no cmake")
+    );
+    assert_eq!(
+        test_runner::parse_skip_reason("SKIPPED g1: no clang++-19").as_deref(),
+        Some("no clang++-19")
+    );
+    assert_eq!(
+        test_runner::parse_skip_reason("skipped 1: no patch(1)").as_deref(),
+        Some("no patch(1)")
+    );
+    assert_eq!(test_runner::parse_skip_reason("SKIP: missing env").as_deref(), Some("missing env"));
+
+    // Non-skip lines must NEVER be misclassified.
+    for non_skip in [
+        "",
+        "running 4 tests",
+        "running 1 test",
+        "test wp180_skipped_group_in_tainted_file ... ok",
+        "test foo ... FAILED",
+        "test bar ... ignored",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "---- skipped_test stdout ----",
+        "successes:",
+        "failures:",
+        "note: cmdline skipped group at dep.h:1",
+        "check accept: skipped (the result is refused: there is no post-image)",
+        "census: skipped (--skip-census)",
+    ] {
+        assert_eq!(
+            test_runner::parse_skip_reason(non_skip),
+            None,
+            "false positive skip on `{non_skip}`"
+        );
+    }
+
+    // Failing binary preserves full unfiltered stdout/stderr while still counting skips.
+    let raw_out = b"running 1 test\ntest a ... FAILED\n\nsuccesses:\n\n---- x stdout ----\nkeep this debug line\nskipped: some reason\n";
+    let (out_f, err_f, skips_f, surfaced_f) =
+        test_runner::extract_and_filter_output("bin", raw_out, b"err detail\n", false, true);
+    assert_eq!(out_f, raw_out);
+    assert_eq!(err_f, b"err detail\n");
+    assert!(surfaced_f.is_empty());
+    assert_eq!(skips_f.len(), 1);
+    assert_eq!(skips_f[0].reason, "some reason");
 }

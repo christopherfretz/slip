@@ -700,21 +700,17 @@ fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str) {
         }
         posts.push(format!("--- {rel}\n{post}"));
     }
-    if let Some(cc) = compiler() {
-        for &(main, args) in obs {
-            let (ok, diag) = clang(&cc, &pre_dir, main, args);
-            assert!(ok, "{tag}: the pre image of {main} does not compile:\n{diag}");
-            let (ok, diag) = clang(&cc, &post_dir, main, args);
-            assert!(
-                ok,
-                "{tag}: the post image of {main} does not compile:\n{diag}\n{}\n{}",
-                posts.join("\n"),
-                done.summary()
-            );
-        }
-    } else {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no clang++");
-        eprintln!("{tag}: no clang++ on PATH; images not compiled");
+    let cc = compiler().expect("clang++ is required (checked by `cargo xtask ci` preflight)");
+    for &(main, args) in obs {
+        let (ok, diag) = clang(&cc, &pre_dir, main, args);
+        assert!(ok, "{tag}: the pre image of {main} does not compile:\n{diag}");
+        let (ok, diag) = clang(&cc, &post_dir, main, args);
+        assert!(
+            ok,
+            "{tag}: the post image of {main} does not compile:\n{diag}\n{}\n{}",
+            posts.join("\n"),
+            done.summary()
+        );
     }
     if !verify_target() {
         return;
@@ -3801,10 +3797,7 @@ fn render_sfg3_keyword_in_header() {
 /// program with clang, when one is on `PATH`: the pre image must link, and so must the
 /// post image.
 fn link(tag: &str, done: &Done, mains: &[&str]) {
-    let Some(cc) = compiler() else {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no clang++");
-        return;
-    };
+    let cc = compiler().expect("clang++ is required (checked by `cargo xtask ci` preflight)");
     let root = done.fx.tree.root();
     for img in ["zz_pre", "zz_post"] {
         let dir = root.join(img);
@@ -5403,9 +5396,6 @@ fn render_fr10_keyless_unsupported_cause() {
 /// each exits 0.
 fn link_run(tag: &str, done: &Done, mains: &[&str]) {
     link(tag, done, mains);
-    if compiler().is_none() {
-        return;
-    }
     let root = done.fx.tree.root();
     for img in ["zz_pre", "zz_post"] {
         let st =

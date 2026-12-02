@@ -1704,10 +1704,7 @@ fn outcomes_end_to_end_and_pre_2() {
 /// §1 tier T2: the production compiler disagreeing with a line is `ERROR`.
 #[test]
 fn compiler_disagreement_is_an_error() {
-    let Some(cc) = compiler() else {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no clang++");
-        return;
-    };
+    let cc = compiler().expect("clang++ is required (checked by `cargo xtask ci` preflight)");
     let root = work_dir("t2");
     let pre = "int f() { return 1; }\n";
     // Accepted by both: the line says not_parsed, so the compiler disagrees.

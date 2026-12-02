@@ -43,13 +43,14 @@ tests are specified in `spec/pitfalls.md` §1.
 ## 2. The gate
 
 ```
-cargo xtask ci [--quick] [--step <name>]… [--keep-going]
+cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--require-no-skips <reason>]…
 ```
 
 Steps, in order. A failing step stops the gate unless `--keep-going`.
 
 | Step | What | `--quick` |
 |---|---|---|
+| `preflight` | host toolchain & tool prerequisite checks (WP-240) | no |
 | `lint` | §3 | yes |
 | `fmt` | `cargo fmt --all --check` | yes |
 | `clippy` | `cargo clippy --all-targets -- -D warnings` over the selected crates | yes |
@@ -62,13 +63,32 @@ Steps, in order. A failing step stops the gate unless `--keep-going`.
 The *selected crates* are the workspace's default members (the crates that
 do not link Kiln). `--quick` is the implementer's bar before handback for
 work in those crates; work in a crate that links Kiln runs the full gate.
+`--quick` does not run `preflight`.
 `--step` runs only the named steps, in gate order; it may repeat, and a
 step named twice runs once. With `--quick` and `--step` together the named
-steps run and each must be a quick step: `--quick --step kiln` is a usage
-error. An unknown step, a `--step` without a name or an unknown option is a
-usage error: `xtask ci: <message>` and the usage text on standard error,
-exit status 2, nothing runs.
+steps run and each must be a quick step: `--quick --step kiln` and
+`--quick --step preflight` are usage errors. `--require-no-skips <reason>`
+(or `SLIP_CI_REQUIRE_NO_SKIPS`, `;`- or newline-separated) fails the gate
+with `ci: FAILED (skips)` if any test emitted a skip line matching
+`<reason>` as a substring; it may repeat, and an empty reason is a usage
+error. An unknown step, a `--step` without a name, a `--require-no-skips`
+without a non-empty reason, or an unknown option is a usage error:
+`xtask ci: <message>` and the usage text on standard error, exit status 2,
+nothing runs.
 
+- Before any step runs (after rejecting `SLIP_BLESS`), the gate prints its
+  first line naming the host's toolchain versions and pinned Kiln commit:
+  `host: rustc=<ver>; clang-19=<ver>; libc++=<ver>; libstdc++=<ver>; kiln=<pin>`.
+- `preflight` checks every gate prerequisite before `lint` on full runs:
+  `clang++-19` (or `clang-19`) on `PATH` or in `/usr/lib/llvm-19/bin`,
+  libc++ 19 headers (`/usr/lib/llvm-19/include/c++/v1/ranges`),
+  libstdc++ C++ standard library headers (`/usr/include/c++/<version>/cstddef`),
+  and `patch`, `df`, `git`, and `python3` on `PATH`. Each missing
+  prerequisite fails the step with an actionable message naming the apt
+  package(s) to install (`clang-19`, `libc++-19-dev`, `libc++abi-19-dev`,
+  `lld-19`, `build-essential`, `patch`, `coreutils`, `git`, `python3`,
+  `scripts/provision.sh --full`). `SLIP_CI_HOST_ROOT` overrides the root
+  prefix (`/`) for testing.
 - `lint` runs in-process over the repository root and prints its
   violations (§3), or `lint: <error>` when the files cannot be listed.
 - `fmt`, `clippy` and `test` run the commands of the table without `-p`,
@@ -106,8 +126,13 @@ ends. The `test` and `kiln` steps build with
 `cargo test --no-run --message-format=json-render-diagnostics`, cross-check
 discovered executables against `cargo metadata --no-deps --format-version 1`
 (skipping `test: true` targets whose `required-features` are not enabled and
-printing a note naming them), run the binaries concurrently, and run doc tests
-via `cargo test --doc`. Concurrency is bounded by
+printing a note naming them), run the binaries concurrently with
+`--show-output` (stripping verbose passing-test output while surfacing every
+skip line into the gate log), and run doc tests via `cargo test --doc`.
+At the end of the run (before the final verdict line), `ci` prints
+`skips: none` or `skips: <n> total` followed by each distinct skip reason
+with its count (`  <count>x <reason>`), and checks any
+`--require-no-skips` / `SLIP_CI_REQUIRE_NO_SKIPS` constraints. Concurrency is bounded by
 `N = min(SLIP_CI_JOBS (default min(4, cores)), memory.max / est_rss_bytes).max(1)`
 with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
 - `SLIP_CI_JOBS`: positive integer upper bound on concurrent test binaries

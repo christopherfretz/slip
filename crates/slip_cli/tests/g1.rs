@@ -616,10 +616,10 @@ fn clang(dir: &Path, args: &[&str]) -> Output {
 /// G1 refuses. `clang++-19` absent: the test says so and passes.
 #[test]
 fn g1_clang_probes() {
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        eprintln!("SKIPPED g1_clang_probes: `{CLANG}` is not installed; G1's evidence was not run");
-        return;
-    }
+    assert!(
+        Command::new(CLANG).arg("--version").output().is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     let root = scratch("clang");
     let none = root.join("none");
     let hdr = root.join("hdr");
@@ -777,10 +777,10 @@ fn config_dirs_refused() {
         }
     }
     assert!(passed.is_empty(), "G1 lets pass: {passed:?}");
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        eprintln!("SKIPPED the clang half of config_dirs_refused: `{CLANG}` is not installed");
-        return;
-    }
+    assert!(
+        Command::new(CLANG).arg("--version").output().is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     let root = fs::canonicalize(scratch("cfg")).unwrap();
     fs::write(root.join("a\".h"), "int hdr;\n").unwrap();
     fs::copy(data("mid.cc"), root.join("mid.cc")).unwrap();
@@ -829,10 +829,10 @@ fn config_dirs_refused() {
 /// configuration files, the environment), which Kiln does not read.
 #[test]
 fn implicit_pch_is_not_g1_but_rejected() {
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        eprintln!("SKIPPED implicit_pch_is_not_g1_but_rejected: `{CLANG}` is not installed");
-        return;
-    }
+    assert!(
+        Command::new(CLANG).arg("--version").output().is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     for suffix in ["pch", "gch"] {
         let root = fs::canonicalize(scratch(&format!("pch-{suffix}"))).unwrap();
         fs::write(root.join("a\".h"), "int hdr;\n").unwrap();
