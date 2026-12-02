@@ -238,8 +238,17 @@ impl<'a> Keys<'a> {
     /// [`Keys::key_id`], made `local_unit_key(KeyId, file)` for a TU-local
     /// unit by the file of its first declaration in this translation unit.
     pub fn unit_id(&mut self, e: DeclId) -> Result<Digest, NoUnitId> {
+        self.unit_id_and_file(e).map(|(id, _)| id)
+    }
+
+    /// [`Keys::unit_id`] with the file [`unit_id_of`] scoped it by: `Some` exactly
+    /// for a TU-local unit (the file of its first declaration in this translation
+    /// unit), `None` for a program-wide one. The ownership extract files a TU-local
+    /// entity under this file, so the fold's `local_unit_key(KeyId, file)` is this
+    /// id (`spec/model.md` §3.1, one function).
+    pub fn unit_id_and_file(&mut self, e: DeclId) -> Result<(Digest, Option<Vec<u8>>), NoUnitId> {
         let raw = self.key_id(e).map_err(NoUnitId::Key)?;
-        unit_id_of(&self.w, e, raw).map(|(id, _)| id).ok_or(NoUnitId::NoFile)
+        unit_id_of(&self.w, e, raw).ok_or(NoUnitId::NoFile)
     }
 
     /// The key id of the unit `e` (of `e`'s entity), mapped under this

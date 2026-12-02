@@ -1456,7 +1456,13 @@ unlisted <entity>
   binds); two or more:
   `Ambiguous`, listing the full 64-digit unit ids. It names what display
   names cannot (two units of one name, one kind and two keys) and spares a
-  writer that holds keys the round trip through names.
+  writer that holds keys the round trip through names. The test harness
+  passes a policy's `stay @<hex>` here as written (`Binding::Id`): this is
+  the fold's resolver (`unit_ref::resolve`) over another set, every
+  pre-image record (part, derived and dependency units included) where the
+  fold's `@` sees owned ownership entities only. So a part or derived
+  unit's id can bind here and be `PolicyNamesNothing` in the fold; the
+  planner then refuses first, and it fails closed (re-check b of P-b, N-1).
 - For `relocate`, the rest is split at its first ` => `. The right side is
   split at its last `::`; what follows, trimmed, is `<name>`: an identifier
   (`[A-Za-z_][A-Za-z0-9_]*`), or `=` for "the name it has". What precedes,

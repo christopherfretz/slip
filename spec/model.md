@@ -178,7 +178,11 @@ it across the fold, policies (`migrate.md` §4.2, §7) and `slip declare` /
 with the predicate `query::is_tu_local`: the fold's unit keys
 (`Keys::unit_id`) and `slip declare` / `slip units` (`Record::unit_id`)
 both take theirs from it, never working one out apart (review of P-b,
-finding 1).
+finding 1). The ownership extract files a TU-local entity under the file
+`unit_id_of` scopes its id by (`Keys::unit_id_and_file`), and the fold's
+`local_unit_key(KeyId, file)` over that blob's file is that id: the blob
+carries the one function's file, not a file the extract chose (re-check
+b of P-b, SF-1).
 
 **Ids are per checkout.** A TU-local unit id hashes the file's absolute
 path, so it differs from one checkout (or build tree) to the next: a
