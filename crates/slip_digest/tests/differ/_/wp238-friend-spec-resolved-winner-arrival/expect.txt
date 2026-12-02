@@ -1,5 +1,5 @@
 changed acme::C
 changed run()
-added template <class> requires true int acme::g(type-parameter-0-0)
-added acme::C::<friend acme::g<acme::C>(acme::C)>
-removed acme::C::<friend acme::g<acme::C>(acme::C)>
+added template <class> int acme::g(acme::Box<type-parameter-0-0>)
+added acme::C::<friend acme::g<acme::C>(acme::Box<acme::C>)>
+removed acme::C::<friend acme::g<acme::Box<acme::C>>(acme::Box<acme::C>)>
