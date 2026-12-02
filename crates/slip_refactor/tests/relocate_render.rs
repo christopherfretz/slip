@@ -9082,3 +9082,5 @@ fn render_wp232_variant_keyless_excluded_from_kept() {
         "kept export must contain exactly K and the keyed using-directive (no keyless unit)"
     );
 }
+
+include!("zz_review-232_cases.rs");
