@@ -772,16 +772,16 @@ impl World {
     }
 }
 
-/// `patch` and `df`, which `--build` runs for real; `None` (skip) if one is
-/// missing and `SLIP_REQUIRE_ALL` is not set.
+/// `patch` and `df`, which `--build` runs for real (gate prerequisites, WP-240).
 fn tools_present() -> bool {
     let path = std::env::var_os("PATH");
-    let ok = ["patch", "df"].iter().all(|t| corpus::find_tool(t, path.as_deref()).is_ok());
-    if !ok {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none(), "patch or df is not on PATH");
-        eprintln!("skipped: patch or df is not on PATH");
+    for tool in ["patch", "df"] {
+        assert!(
+            corpus::find_tool(tool, path.as_deref()).is_ok(),
+            "`{tool}` is required on PATH (checked by `cargo xtask ci` preflight)"
+        );
     }
-    ok
+    true
 }
 
 /// The `check …` lines of `out`, in order.

@@ -342,17 +342,13 @@ fn s8_4_run_worker_failures_are_err() {
 }
 
 // §8.4 inputs, with the standard library: system headers are inputs too.
-// Skipped, saying why, when Kiln finds no C++ standard library.
+// Checked in `cargo xtask ci` preflight (WP-240); never skips.
 #[test]
 fn s8_4_inputs_standard_library_headers() {
     let f = Fixture::new("cstddef");
     let main = f.write("main.cpp", "#include <cstddef>\nstd::size_t n = sizeof(int);\n");
     let argv = ["c++", "-std=c++17", "main.cpp"];
     let s = f.parse(".", &argv);
-    if s.outcome.status != Status::Ok && s.outcome.message.contains("cstddef") {
-        eprintln!("skipped: no C++ standard library found: {}", s.outcome.message);
-        return;
-    }
     assert_eq!(s.outcome.status, Status::Ok, "{:?}", s.outcome);
     let inputs = s.inputs.clone().unwrap();
     assert!(inputs.len() > 2, "{inputs:?}");

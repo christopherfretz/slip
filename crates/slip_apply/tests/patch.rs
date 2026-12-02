@@ -1,8 +1,8 @@
 //! `spec/edits.md` §7.2: the overlay as a unified diff. Its form (headers,
 //! hunks, context, merging, `\ No newline at end of file`), what it
 //! refuses, and the property: `patch(1)` and `git apply` applied to the
-//! pre-image give the post-image, byte for byte (each skipped, and
-//! counted, where the tool is missing).
+//! pre-image give the post-image, byte for byte (both tools are checked by
+//! `cargo xtask ci` preflight).
 
 mod common;
 
@@ -320,20 +320,14 @@ fn round_trip(tool: &str, alphabet: &[u8], cases: usize, seed: u64) -> usize {
 // files with CRLF lines, missing final newlines and names with spaces.
 #[test]
 fn s7_2_patch_applies_with_patch_1() {
-    if !have("patch") {
-        eprintln!("skipped 1: no patch(1)");
-        return;
-    }
+    assert!(have("patch"), "patch(1) is required (checked by `cargo xtask ci` preflight)");
     assert_eq!(round_trip("patch", b"ab \t{}", 150, 0x63_0001), 300);
 }
 
 // §7.2, the same property through a second tool, `git apply`.
 #[test]
 fn s7_2_patch_applies_with_git_apply() {
-    if !have("git") {
-        eprintln!("skipped 1: no git");
-        return;
-    }
+    assert!(have("git"), "git is required (checked by `cargo xtask ci` preflight)");
     assert_eq!(round_trip("git", b"ab \t{}", 150, 0x63_0002), 300);
 }
 
@@ -348,10 +342,7 @@ fn s7_2_nul_and_invalid_utf8() {
     let d = diff(&[(b"/w/bin", pre, post)], Some(b"/w")).unwrap();
     assert!(d.windows(4).any(|w| w == b"-a\0b"));
     for tool in ["patch", "git"] {
-        if !have(tool) {
-            eprintln!("skipped 1: no {tool}");
-            continue;
-        }
+        assert!(have(tool), "{tool} is required (checked by `cargo xtask ci` preflight)");
         let dir = scratch(&format!("bin-{tool}"));
         let got = apply_with(tool, &dir, "-p0", &[(b"bin".to_vec(), pre.to_vec())], &d);
         assert_eq!(got, Ok(vec![post.to_vec()]), "{tool}");

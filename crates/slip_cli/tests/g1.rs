@@ -15,7 +15,8 @@
 //! - `g1_clang_probes`: the three probes of design 10 §3, one per error
 //!   case, on every variant (rc ≠ 0 without a module argument); and with
 //!   a built header unit the source compiles, the case G1 refuses. They
-//!   are G1's evidence. Skipped loudly when `clang++-19` is not installed.
+//!   are G1's evidence. Requires `clang++-19` on `PATH` (checked by
+//!   `cargo xtask ci` preflight); panics if absent.
 //! - `g1_insertions_alone`: an observer G1 names does not refuse a set of
 //!   replacements only.
 //! - Review o's probes (fix round 1): `g1_names_every_observer_in_plan_order`,
@@ -613,13 +614,13 @@ fn clang(dir: &Path, args: &[&str]) -> Output {
 /// (3) no `;` ends the import (an error whatever is known: "expected ';'
 /// after module name"). Each is rc ≠ 0. And the converse: with the header
 /// unit built and `-fmodule-file=…`, the source compiles (rc 0), the case
-/// G1 refuses. `clang++-19` absent: the test says so and passes.
+/// G1 refuses. `clang++-19` is a gate prerequisite checked by `cargo xtask ci` preflight.
 #[test]
 fn g1_clang_probes() {
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        eprintln!("SKIPPED g1_clang_probes: `{CLANG}` is not installed; G1's evidence was not run");
-        return;
-    }
+    assert!(
+        Command::new(CLANG).arg("--version").output().is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     let root = scratch("clang");
     let none = root.join("none");
     let hdr = root.join("hdr");
@@ -763,7 +764,8 @@ fn g1_names_every_observer_in_plan_order() {
 /// G1 refuses every argument that starts with `--config`. The clang half
 /// is the evidence: with a `clang++.cfg` holding `-fmodule-file=…`, WA-n1's
 /// source compiles (rc 0) through either flag, the case G1 exists to
-/// refuse. `clang++-19` absent: the clang half says so and is skipped.
+/// refuse. Requires `clang++-19` on `PATH` (checked by `cargo xtask ci`
+/// preflight); panics if absent.
 #[test]
 fn config_dirs_refused() {
     let mut passed = Vec::new();
@@ -777,10 +779,10 @@ fn config_dirs_refused() {
         }
     }
     assert!(passed.is_empty(), "G1 lets pass: {passed:?}");
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        eprintln!("SKIPPED the clang half of config_dirs_refused: `{CLANG}` is not installed");
-        return;
-    }
+    assert!(
+        Command::new(CLANG).arg("--version").output().is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     let root = fs::canonicalize(scratch("cfg")).unwrap();
     fs::write(root.join("a\".h"), "int hdr;\n").unwrap();
     fs::copy(data("mid.cc"), root.join("mid.cc")).unwrap();
@@ -829,10 +831,10 @@ fn config_dirs_refused() {
 /// configuration files, the environment), which Kiln does not read.
 #[test]
 fn implicit_pch_is_not_g1_but_rejected() {
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        eprintln!("SKIPPED implicit_pch_is_not_g1_but_rejected: `{CLANG}` is not installed");
-        return;
-    }
+    assert!(
+        Command::new(CLANG).arg("--version").output().is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     for suffix in ["pch", "gch"] {
         let root = fs::canonicalize(scratch(&format!("pch-{suffix}"))).unwrap();
         fs::write(root.join("a\".h"), "int hdr;\n").unwrap();

@@ -444,22 +444,21 @@ fn insert_patch_form() {
     assert!(diff_str.contains("--- a.h\n+++ a.h\n"), "{diff_str}");
     assert!(diff_str.contains("+  // inserted\n"), "{diff_str}");
 
-    // Apply with `patch -p0` if installed and check exact post-image bytes.
-    if Command::new("patch").arg("--version").output().is_ok() {
-        let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("wp174-patch-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("a.h"), pre.as_bytes()).unwrap();
-        std::fs::write(dir.join("ins.patch"), &diff).unwrap();
-        let status = Command::new("patch")
-            .args(["-p0", "-i", "ins.patch"])
-            .current_dir(&dir)
-            .status()
-            .unwrap();
-        assert!(status.success(), "patch(1) failed on insertion diff:\n{diff_str}");
-        let patched = std::fs::read(dir.join("a.h")).unwrap();
-        assert_eq!(patched, post);
-    }
+    // Apply with `patch -p0` (gate prerequisite, WP-240) and check exact post-image bytes.
+    assert!(
+        Command::new("patch").arg("--version").output().is_ok_and(|o| o.status.success()),
+        "patch(1) is required (checked by `cargo xtask ci` preflight)"
+    );
+    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("wp174-patch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.h"), pre.as_bytes()).unwrap();
+    std::fs::write(dir.join("ins.patch"), &diff).unwrap();
+    let status =
+        Command::new("patch").args(["-p0", "-i", "ins.patch"]).current_dir(&dir).status().unwrap();
+    assert!(status.success(), "patch(1) failed on insertion diff:\n{diff_str}");
+    let patched = std::fs::read(dir.join("a.h")).unwrap();
+    assert_eq!(patched, post);
 }
 
 /// Checks that `Piece::Spelled` in an insertion (both at root and carried
@@ -2522,14 +2521,8 @@ fn fr3_same(name: &str, pre: &[u8], inss: &[InsertEdit], wraps: &[Vec<Edit>]) ->
 }
 
 /// `clang++-19 -fsyntax-only <args> <main>` over `files` written to a
-/// directory of their own accepts the program. Skipped, saying so, without
-/// clang (unless `SLIP_REQUIRE_ALL=1`).
+/// directory of their own accepts the program. Gate prerequisite (WP-240).
 fn fr3_clang(name: &str, files: &[(&str, &[u8])], args: &[&str]) {
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
-        eprintln!("SKIP insertions.rs {name}: no {CLANG}");
-        return;
-    }
     let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("wp174-fr3-{}", std::process::id()))
         .join(name);
@@ -3165,14 +3158,8 @@ fn fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own() {
 // directive spelling (SF-1), no line start that makes a directive (N-2).
 // ===================================================================
 
-/// `clang++-19 -E <args>` of `src`, or `None` without clang (skipped,
-/// saying so, unless `SLIP_REQUIRE_ALL=1`).
-fn fr4_preprocess(name: &str, src: &[u8], args: &[&str]) -> Option<String> {
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
-        eprintln!("SKIP insertions.rs {name}: no {CLANG}");
-        return None;
-    }
+/// `clang++-19 -E <args>` of `src` (gate prerequisite, WP-240).
+fn fr4_preprocess(name: &str, src: &[u8], args: &[&str]) -> String {
     let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("wp174-fr4-{}", std::process::id()))
         .join(name);
@@ -3187,7 +3174,7 @@ fn fr4_preprocess(name: &str, src: &[u8], args: &[&str]) -> Option<String> {
         .unwrap();
     assert!(out.status.success(), "{name}: {CLANG} -E: {}", String::from_utf8_lossy(&out.stderr));
     std::fs::remove_dir_all(&dir).unwrap();
-    Some(String::from_utf8(out.stdout).unwrap())
+    String::from_utf8(out.stdout).unwrap()
 }
 
 /// The set is refused, `Invalid` with a message holding `needle`.
@@ -3243,9 +3230,8 @@ fn fr4_crossed_sides_across_a_copy_edge_keep_the_root_order() {
     );
     assert_eq!(root, b"int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n");
     fr3_clang("wa1", &[("a.cc", &root)], &["-std=c++20"]);
-    if let Some(e) = fr4_preprocess("wa1", &root, &["-std=c++20"]) {
-        assert!(e.contains("int g = 1;"), "wa1: {e}");
-    }
+    let e = fr4_preprocess("wa1", &root, &["-std=c++20"]);
+    assert!(e.contains("int g = 1;"), "wa1: {e}");
 }
 
 /// FR4 MF-1 variants: three and four insertions with mixed sides meeting
@@ -3502,14 +3488,10 @@ fn fr4_directive_spellings_refused() {
     }
     // clang reads `??=define` as a directive with trigraphs on, the `??/`
     // comment form as continued only with them on.
-    if let Some(e) =
-        fr4_preprocess("trigraph", cases[0].1.as_bytes(), &["-std=c++14", "-trigraphs"])
-    {
-        assert!(e.contains("int b = 1;"), "{e}");
-    }
-    if let Some(e) = fr4_preprocess("trigraphs-off", cases[5].1.as_bytes(), &["-std=c++20"]) {
-        assert!(e.contains("int b = 1;"), "{e}");
-    }
+    let e = fr4_preprocess("trigraph", cases[0].1.as_bytes(), &["-std=c++14", "-trigraphs"]);
+    assert!(e.contains("int b = 1;"), "{e}");
+    let e = fr4_preprocess("trigraphs-off", cases[5].1.as_bytes(), &["-std=c++20"]);
+    assert!(e.contains("int b = 1;"), "{e}");
     // Controls: no directive, accepted.
     for pre in ["int b = 1 % 2;\n", "int b = 1 ?: 2;\n"] {
         let one = fr3_find(pre, "2");
@@ -3713,9 +3695,8 @@ fn fr5_oracle(
 /// clang accepts `img` and `-E` of it holds `want` (tokens).
 fn fr5_clang_e(name: &str, img: &[u8], args: &[&str], want: &str) {
     fr3_clang(name, &[("a.cc", img)], args);
-    if let Some(e) = fr4_preprocess(name, img, args) {
-        assert!(fr5_tokens(&e).contains(&fr5_tokens(want)), "{name}: {want:?} not in {e:?}");
-    }
+    let e = fr4_preprocess(name, img, args);
+    assert!(fr5_tokens(&e).contains(&fr5_tokens(want)), "{name}: {want:?} not in {e:?}");
 }
 
 /// FR5 MF-1 (the review's WA-1): an exchange `M -` to `- M` puts the
@@ -5506,10 +5487,9 @@ fn fr9_lf_cr_splice_read_as_clang_reads_it() {
                     .unwrap_or_else(|e| panic!("between {mid:?} {text}: {e:?}"));
                 let name = format!("fr9-between-{}-{text}", mid.len());
                 fr3_clang(&name, &[("a.cc", &img)], &["-std=c++20", "-trigraphs"]);
-                if let Some(e) = fr4_preprocess(&name, &img, &["-std=c++20", "-trigraphs"]) {
-                    let want = format!("constexpr {} int k = 1;", text.replace("/*INS*/", ""));
-                    assert!(fr5_tokens(&e).contains(&fr5_tokens(&want)), "{name}: {e:?}");
-                }
+                let e = fr4_preprocess(&name, &img, &["-std=c++20", "-trigraphs"]);
+                let want = format!("constexpr {} int k = 1;", text.replace("/*INS*/", ""));
+                assert!(fr5_tokens(&e).contains(&fr5_tokens(&want)), "{name}: {e:?}");
             }
         }
     }

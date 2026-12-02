@@ -248,10 +248,10 @@ fn s4_address_space_cap_wraps_transparently() {
 /// cap cannot run under it, and runs without it.
 #[test]
 fn s4_address_space_cap_stops_a_hog() {
-    if Command::new("python3").arg("--version").output().map_or(true, |o| !o.status.success()) {
-        eprintln!("python3 not installed; skipping the hog test");
-        return;
-    }
+    assert!(
+        Command::new("python3").arg("--version").output().is_ok_and(|o| o.status.success()),
+        "python3 is required (checked by `cargo xtask ci` preflight)"
+    );
     let mut hog = Command::new("python3");
     hog.args(["-c", "b = bytearray(1 << 30); print(len(b))"]);
     let small = Limits { address_space: Some(256 << 20), ..Limits::default() };
