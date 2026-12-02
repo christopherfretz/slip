@@ -893,6 +893,7 @@ fn full_12_section_report_text_and_json() {
     assert_eq!(report.macro_audit.crossing.len(), 1);
     assert_eq!(report.operator_bridges.enums.len(), 1);
     assert_eq!(report.operator_bridges.enums[0].enum_name, "legacy::Flags");
+    assert!(!report.operator_bridges.enums[0].held_by_adl);
     assert_eq!(report.uncovered.unread_owned_files, vec!["src/orphan.h"]);
 
     // Verify fixed heading order in text output.

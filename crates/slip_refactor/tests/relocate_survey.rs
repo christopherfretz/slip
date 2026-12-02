@@ -34,7 +34,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Shard};
 use slip_reduce::Shards;
-use slip_reduce::fold::{FoldOptions, fold};
+use slip_reduce::fold::{FoldContext, FoldOptions, FoldRule, fold};
 use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_census};
 use slip_refactor::relocate::{ObserverFacts, extract_facts, publish_facts};
 
@@ -2004,29 +2004,157 @@ fn survey_section_9_lists_unknown_operator_rows() {
             let e1 = key_of_entity(&fx, 0, "a.cpp", "legacy::E1");
             let e2 = key_of_entity(&fx, 0, "a.cpp", "legacy::E2");
             let e3 = key_of_entity(&fx, 0, "a.cpp", "legacy::E3");
-            // WP-234 (design 227r P1): `one2` (`[E1, E2]`) and `one3` (`[E1, E3]`) emit
-            // `lookup_holds` rows to the staying dependency `legacy::operator<`, so `S4Adl`
-            // keeps the least-keyed bringer of each (`E1`, `E3`); `E2` moves and still
-            // triggers section 9's operator bridge suggestion.
-            assert!(
-                out.stay_set.get(&e1).is_some_and(|r| r.contains(&StayReason::S4Adl)),
-                "known: E1 kept by S4Adl: {:#?}",
+            // WP-234 Ruling #3: `E1` and `E3` are held solely by `StayReason::S4Adl` while
+            // `E2` moves; section 9 lists all three and distinguishes the held enums from
+            // the mover.
+            assert_eq!(
+                out.stay_set.get(&e1),
+                Some(&[StayReason::S4Adl][..]),
+                "known: E1 held solely by S4Adl: {:#?}",
                 out.stay_set
             );
-            assert!(
-                out.stay_set.get(&e3).is_some_and(|r| r.contains(&StayReason::S4Adl)),
-                "known: E3 kept by S4Adl: {:#?}",
+            assert_eq!(
+                out.stay_set.get(&e3),
+                Some(&[StayReason::S4Adl][..]),
+                "known: E3 held solely by S4Adl: {:#?}",
                 out.stay_set
             );
             assert!(!out.stay_set.contains(&e2), "known: E2 moves: {:#?}", out.stay_set);
             let enums: Vec<&str> = s9.enums.iter().map(|e| e.enum_name.as_str()).collect();
-            assert!(enums.contains(&"legacy::E2"), "known: moving E2 needs the bridge: {s9:#?}");
+            assert!(enums.contains(&"legacy::E1"), "known: E1 needs the bridge: {s9:#?}");
+            assert!(enums.contains(&"legacy::E2"), "known: E2 needs the bridge: {s9:#?}");
+            assert!(enums.contains(&"legacy::E3"), "known: E3 needs the bridge: {s9:#?}");
+            for row in &s9.enums {
+                let want_held = row.enum_name != "legacy::E2";
+                assert_eq!(
+                    row.held_by_adl, want_held,
+                    "known: held_by_adl mismatch for {}: {s9:#?}",
+                    row.enum_name
+                );
+            }
+            assert!(
+                text.contains("  enum legacy::E1 (held by ADL): operator<\n"),
+                "known: E1 marked held in text:\n{text}"
+            );
+            assert!(
+                text.contains("  enum legacy::E2: operator<\n"),
+                "known: E2 printed as mover in text:\n{text}"
+            );
             assert!(
                 s9.suggested_bridge_lines.contains(&"using legacy::operator<;".to_owned()),
                 "known: {s9:#?}"
             );
         }
     }
+}
+
+/// WP-234 Ruling #3: an owned `--from` enum held by `StayReason::S4Adl` AND any other stay
+/// reason (here `S5Collision` added in the same fixpoint step) is NOT listed in section 9,
+/// because adding a pre-image operator bridge alone would not free it. Kills the mutant that
+/// treats any `S4Adl`-containing stay reason set as listable.
+#[test]
+fn survey_section_9_s4_adl_plus_other_reason_not_listed() {
+    struct AlsoStay(Digest, StayReason);
+    impl FoldRule for AlsoStay {
+        fn name(&self) -> &'static str {
+            "also-stay"
+        }
+        fn fact_kinds(&self) -> &[u64] {
+            &[]
+        }
+        fn ingest(&mut self, _: &[u8], _: u64, _: &[u8], _: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn step_stay(
+            &mut self,
+            ctx: &FoldContext<'_>,
+        ) -> Result<Vec<(Digest, StayReason)>, String> {
+            if ctx.stay_set.get(&self.0).is_some_and(|r| r.contains(&self.1)) {
+                Ok(Vec::new())
+            } else {
+                Ok(vec![(self.0, self.1)])
+            }
+        }
+    }
+
+    let ops_h = "#pragma once\nnamespace legacy { template <typename E> inline E operator|(E a, E b) { return a; } }\n";
+    let a_cpp = "#include \"dep/ops.h\"\nnamespace legacy { enum class PinnedMask : unsigned { A = 1, B = 2 }; }\nlegacy::PinnedMask use() { return legacy::PinnedMask::A | legacy::PinnedMask::B; }\n";
+    let files: &[(&str, &str)] = &[("dep/ops.h", ops_h), ("a.cpp", a_cpp)];
+    let fx = SurveyFixture::build("wp234-r3-s4-plus-other", files, &[("a.cpp", &[])], false);
+    let mask_key = key_of_entity(&fx, 0, "a.cpp", "legacy::PinnedMask");
+    let census = collect_census(&fx.shards, None).unwrap();
+    let handle = SurveyHandle::new();
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
+    opts.rules.push(Box::new(AlsoStay(mask_key, StayReason::S5Collision)));
+    opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
+    let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
+    let snap = handle.take().unwrap();
+
+    let reasons = out.stay_set.get(&mask_key).expect("PinnedMask stays");
+    assert!(
+        reasons.contains(&StayReason::S5Collision) && reasons.contains(&StayReason::S4Adl),
+        "PinnedMask must carry BOTH S5Collision and S4Adl: {reasons:#?}"
+    );
+
+    let root = fx.tree.root().to_string_lossy().into_owned();
+    let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
+    assert!(
+        report.operator_bridges.enums.is_empty(),
+        "S4Adl+S5Collision enum must not appear in section 9: {:#?}",
+        report.operator_bridges
+    );
+    assert!(report.operator_bridges.suggested_bridge_lines.is_empty());
+    let text = report.render_text();
+    assert!(text.contains("## 9. operator bridges\nbridges: none\n"), "text:\n{text}");
+}
+
+/// WP-234 Ruling #3: when a tree has BOTH a moving enum and an `S4Adl`-only enum used with
+/// staying dependency operators, section 9 lists both and distinguishes them in the struct,
+/// text output (`(held by ADL)`), and JSON (`"held_by_adl": true|false`). Kills the mutant
+/// that drops the held marking.
+#[test]
+fn survey_section_9_mover_and_s4_adl_only_distinguished() {
+    let ops_h = "#pragma once\nnamespace legacy {\n  struct Any { template<class E> Any(E) {} };\n  template<class E> bool operator<(E, Any) { return false; }\n}\n";
+    let a_cpp = "#include \"dep/ops.h\"\nnamespace legacy { enum class E1 { a }; enum class E2 { b }; }\nbool cmp(legacy::E2 b) { return legacy::E1::a < b; }\n";
+    let files: &[(&str, &str)] = &[("dep/ops.h", ops_h), ("a.cpp", a_cpp)];
+    let fx = SurveyFixture::build("wp234-r3-mover-vs-held", files, &[("a.cpp", &[])], false);
+    let census = collect_census(&fx.shards, None).unwrap();
+    let handle = SurveyHandle::new();
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
+    opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
+    let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
+    let snap = handle.take().unwrap();
+
+    let e1 = key_of_entity(&fx, 0, "a.cpp", "legacy::E1");
+    let e2 = key_of_entity(&fx, 0, "a.cpp", "legacy::E2");
+    assert_eq!(out.stay_set.get(&e1), Some(&[StayReason::S4Adl][..]));
+    assert!(!out.stay_set.contains(&e2));
+
+    let root = fx.tree.root().to_string_lossy().into_owned();
+    let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
+    let s9 = &report.operator_bridges;
+    assert_eq!(s9.enums.len(), 2, "{s9:#?}");
+    assert_eq!(s9.enums[0].enum_name, "legacy::E1");
+    assert!(s9.enums[0].held_by_adl, "E1 must be marked held_by_adl: {s9:#?}");
+    assert_eq!(s9.enums[1].enum_name, "legacy::E2");
+    assert!(!s9.enums[1].held_by_adl, "E2 moves and must not be marked held_by_adl: {s9:#?}");
+
+    let text = report.render_text();
+    assert!(
+        text.contains(
+            "## 9. operator bridges\nbridges: 2 enums\n  enum legacy::E1 (held by ADL): operator<\n  enum legacy::E2: operator<\n"
+        ),
+        "text must distinguish held vs mover:\n{text}"
+    );
+    let json = report.render_json().unwrap();
+    assert!(
+        json.contains("\"enum\": \"legacy::E1\"") && json.contains("\"held_by_adl\": true"),
+        "JSON must mark E1 held_by_adl=true:\n{json}"
+    );
+    assert!(
+        json.contains("\"enum\": \"legacy::E2\"") && json.contains("\"held_by_adl\": false"),
+        "JSON must mark E2 held_by_adl=false:\n{json}"
+    );
 }
 
 /// N-c6 (re-check c of fix round 2): kind 17 records no `operator new` or `operator delete`
