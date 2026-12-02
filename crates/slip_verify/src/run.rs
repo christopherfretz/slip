@@ -3432,7 +3432,9 @@ impl Report {
             let _ = writeln!(
                 out,
                 "note: {PREDEFINE_SKIPPED_COUNTER} {} (predefine skipped read-only group holding \
-                 an inclusion; not refused, a lower bound until Kiln WP-3865, limit (iii))",
+                 an inclusion; another standard, compiler, target or flag set may enter it, \
+                 and a -D may have decided it through a skipped definition (L1); not refused, \
+                 a lower bound until Kiln WP-3865, limit (iii))",
                 self.predefine_skipped_includes,
             );
         }
