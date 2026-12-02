@@ -1,5 +1,9 @@
 # WP-156 (B4): holders in instantiated declarations.
+# Kiln WP-3919 (`cd968f107`, pin `ad39b2f43`, `Substituter::redecl_written_types`)
+# also records the out-of-line static data member definition's `decltype(T::s())`
+# row on `j_S<n::S>::sm::<definition>::<operands>`.
 exact derived
+derived-changed j_S<n::S>::sm::<definition>::<operands>
 derived-changed j_S<n::S>::sm::<operands>
 derived-changed j_S<n::S>::tm::<operands>
 derived-changed j_loc<n::S>()::<definition>::<operands>
