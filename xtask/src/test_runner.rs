@@ -46,8 +46,78 @@ pub const DEFAULT_HEARTBEAT: Duration = Duration::from_mins(1);
 /// Unique per-run counter for scratch output directories.
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Active run scratch directories removed by the signal cleanup callback.
-static SCRATCH_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// Synchronises scratch directory creation, per-job capture file creation, and
+/// signal-handler removal so a worker thread can never create `job-N.{stdout,stderr}`
+/// (or a new `xtask-ci-out-*` directory) concurrently with `remove_dir_all` on
+/// `SIGINT`/`SIGTERM`/`SIGHUP`/`SIGQUIT` (WP-229).
+struct ScratchState {
+    closed: bool,
+    dirs: Vec<PathBuf>,
+}
+
+struct ScratchRegistry {
+    state: Mutex<ScratchState>,
+}
+
+impl ScratchRegistry {
+    const fn new() -> Self {
+        Self { state: Mutex::new(ScratchState { closed: false, dirs: Vec::new() }) }
+    }
+
+    fn create_dir(&self, dir: PathBuf) -> std::io::Result<PathBuf> {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if st.closed || signals::interrupted().is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "runner interrupted before scratch creation",
+            ));
+        }
+        std::fs::create_dir_all(&dir)?;
+        st.dirs.push(dir.clone());
+        Ok(dir)
+    }
+
+    fn create_capture_files(
+        &self,
+        out_path: &Path,
+        err_path: &Path,
+    ) -> std::io::Result<(File, File)> {
+        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if st.closed || signals::interrupted().is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "runner interrupted before capture creation",
+            ));
+        }
+        let out_file = File::create(out_path)?;
+        let err_file = match File::create(err_path) {
+            Ok(f) => f,
+            Err(err) => {
+                let _ = std::fs::remove_file(out_path);
+                return Err(err);
+            }
+        };
+        Ok((out_file, err_file))
+    }
+
+    fn remove_dir(&self, dir: &Path) {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.dirs.retain(|d| d != dir);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn cleanup_all(&self) {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.closed = true;
+        let dirs = std::mem::take(&mut st.dirs);
+        for dir in dirs {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// Active run scratch directories coordinated with the signal cleanup callback.
+static SCRATCH_REGISTRY: ScratchRegistry = ScratchRegistry::new();
 
 /// Uniquely identifies a Cargo test target for `cargo metadata` cross-checking.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -1721,13 +1791,7 @@ pub fn order_longest_first(binaries: &mut [BinarySpec], times: &BTreeMap<String,
 /// with the signal.
 pub fn install_signal_handlers() {
     let _ = signals::install(Box::new(|| {
-        let dirs: Vec<PathBuf> = {
-            let mut guard = SCRATCH_DIRS.lock().unwrap_or_else(PoisonError::into_inner);
-            std::mem::take(&mut *guard)
-        };
-        for dir in dirs {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        SCRATCH_REGISTRY.cleanup_all();
     }));
 }
 
@@ -1827,8 +1891,7 @@ impl ScratchDirGuard {
         let _ = sweep_stale_scratch_dirs(&root);
         let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = root.join(format!("xtask-ci-out-{}-{seq}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
-        SCRATCH_DIRS.lock().unwrap_or_else(PoisonError::into_inner).push(dir.clone());
+        let dir = SCRATCH_REGISTRY.create_dir(dir)?;
         Ok(Self { dir })
     }
 
@@ -1839,8 +1902,7 @@ impl ScratchDirGuard {
 
 impl Drop for ScratchDirGuard {
     fn drop(&mut self) {
-        SCRATCH_DIRS.lock().unwrap_or_else(PoisonError::into_inner).retain(|d| d != &self.dir);
-        let _ = std::fs::remove_dir_all(&self.dir);
+        SCRATCH_REGISTRY.remove_dir(&self.dir);
     }
 }
 
@@ -2138,24 +2200,13 @@ fn execute_one(
 ) -> (Vec<u8>, Vec<u8>, Option<FailureReason>) {
     let out_path = scratch_dir.join(format!("job-{job_id}.stdout"));
     let err_path = scratch_dir.join(format!("job-{job_id}.stderr"));
-    let out_file = match File::create(&out_path) {
-        Ok(f) => f,
+    let (out_file, err_file) = match SCRATCH_REGISTRY.create_capture_files(&out_path, &err_path) {
+        Ok(files) => files,
         Err(err) => {
             return (
                 Vec::new(),
                 Vec::new(),
-                Some(FailureReason::Spawn(format!("create stdout capture: {err}"))),
-            );
-        }
-    };
-    let err_file = match File::create(&err_path) {
-        Ok(f) => f,
-        Err(err) => {
-            let _ = std::fs::remove_file(&out_path);
-            return (
-                Vec::new(),
-                Vec::new(),
-                Some(FailureReason::Spawn(format!("create stderr capture: {err}"))),
+                Some(FailureReason::Spawn(format!("create output capture: {err}"))),
             );
         }
     };
@@ -2267,5 +2318,119 @@ pub fn signal_name(sig: i32) -> Option<&'static str> {
         25 => Some("SIGXFSZ"),
         31 => Some("SIGSYS"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod scratch_cleanup_tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    fn test_base(tag: &str) -> PathBuf {
+        let root = std::env::var_os("SLIP_TEST_ROOT")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
+            })
+            .unwrap_or_else(|| PathBuf::from("target"));
+        let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = root.join(format!("xtask-scratch-reg-{}-{tag}-{seq}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn scratch_registry_blocks_capture_creation_after_cleanup() {
+        let base = test_base("after-cleanup-capture");
+        let reg = ScratchRegistry::new();
+        let scratch = reg.create_dir(base.join("xtask-ci-out-1-0")).unwrap();
+        reg.cleanup_all();
+        assert!(!scratch.exists(), "cleanup_all must remove scratch dir");
+        let err = reg
+            .create_capture_files(&scratch.join("job-0.stdout"), &scratch.join("job-0.stderr"))
+            .expect_err("capture creation after cleanup must fail with Interrupted");
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+        assert!(std::fs::read_dir(&base).unwrap().next().is_none(), "base dir must stay empty");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scratch_registry_blocks_dir_creation_after_cleanup() {
+        let base = test_base("after-cleanup-dir");
+        let reg = ScratchRegistry::new();
+        reg.cleanup_all();
+        let err = reg
+            .create_dir(base.join("xtask-ci-out-1-1"))
+            .expect_err("dir creation after cleanup must fail with Interrupted");
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+        assert!(std::fs::read_dir(&base).unwrap().next().is_none(), "base dir must stay empty");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scratch_registry_concurrent_capture_vs_cleanup_leaves_empty_dir() {
+        let base = test_base("concurrent-race");
+        for iter in 0..50usize {
+            let reg = ScratchRegistry::new();
+            let scratch = reg.create_dir(base.join(format!("xtask-ci-out-1-{iter}"))).unwrap();
+            let workers = 8usize;
+            let barrier = Barrier::new(workers + 1);
+            std::thread::scope(|s| {
+                for w in 0..workers {
+                    let reg = &reg;
+                    let scratch = &scratch;
+                    let barrier = &barrier;
+                    s.spawn(move || {
+                        barrier.wait();
+                        for j in 0..8usize {
+                            let id = w * 8 + j;
+                            let _ = reg.create_capture_files(
+                                &scratch.join(format!("job-{id}.stdout")),
+                                &scratch.join(format!("job-{id}.stderr")),
+                            );
+                        }
+                    });
+                }
+                barrier.wait();
+                reg.cleanup_all();
+            });
+            let leftovers: Vec<_> = std::fs::read_dir(&base).unwrap().flatten().collect();
+            assert!(
+                leftovers.is_empty(),
+                "iter {iter}: scratch leftovers survived cleanup_all: {leftovers:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scratch_registry_concurrent_dir_creation_vs_cleanup_leaves_empty_dir() {
+        let base = test_base("concurrent-mkdir-race");
+        for iter in 0..50usize {
+            let reg = ScratchRegistry::new();
+            let workers = 8usize;
+            let barrier = Barrier::new(workers + 1);
+            std::thread::scope(|s| {
+                for w in 0..workers {
+                    let reg = &reg;
+                    let base = &base;
+                    let barrier = &barrier;
+                    s.spawn(move || {
+                        barrier.wait();
+                        let _ = reg.create_dir(base.join(format!("xtask-ci-out-{iter}-{w}")));
+                    });
+                }
+                barrier.wait();
+                reg.cleanup_all();
+            });
+            let leftovers: Vec<_> = std::fs::read_dir(&base).unwrap().flatten().collect();
+            assert!(
+                leftovers.is_empty(),
+                "iter {iter}: scratch dir survived concurrent create_dir vs cleanup_all: {leftovers:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

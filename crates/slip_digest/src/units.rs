@@ -1765,6 +1765,7 @@ impl Walk<'_> {
             Some(_) | None => (e, false),
         };
         if ast.decls.redecl(start).is_none() {
+            self.count_work(1);
             return SmallDecls::one(e);
         }
         let mut out = SmallDecls::new();
@@ -1787,6 +1788,7 @@ impl Walk<'_> {
         if out.is_empty() {
             out.push(e);
         }
+        self.count_work(out.len() as u64);
         out
     }
 

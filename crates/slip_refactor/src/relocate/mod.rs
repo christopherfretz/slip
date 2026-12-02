@@ -64,6 +64,39 @@ impl BlobSink for BTreeMap<Digest, Vec<u8>> {
     }
 }
 
+/// Exact deterministic work counters recorded during [`extract_facts_from_digest`]
+/// (WP-229): load-independent counts of calls into the shared extraction caches
+/// (`Keys`, `NsCache`, `FileCache`), the counted preprocessor/opening searches in
+/// `members.rs`, and assembled blob rows (snapshotted after `collect_survey_rows`
+/// and `build_fact_blobs`).
+///
+/// These counters do **not** observe pure inner loops inside individual extract
+/// passes (`ownership`, `defined`, `primaries`, `existing`, `destination`,
+/// `readings`, `survey_*`) that bypass those shared caches and searches.
+/// Uncounted quadratic loops in any pass are caught by the widened, interleaved
+/// thread on-CPU scaling check in
+/// `relocate_fold::fold_mf2_openings_linear_growth_1600_vs_25600`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExtractWork {
+    /// Key query and redeclaration-chain steps recorded by `slip_digest::query::Keys`
+    /// across all passes (snapshotted after `collect_survey_rows`).
+    pub key_steps: u64,
+    /// Preprocessor barrier binary-search / scan steps (`conds`, `incs`,
+    /// `defs_undefs`) and opening/include index searches (`innermost_opening`,
+    /// `compute_include_targets`) in `members.rs`.
+    pub pp_barrier_checks: u64,
+    /// Shared `NsCache` and `FileCache` lookup steps invoked by extract passes
+    /// plus assembled blob rows.
+    pub lookup_steps: u64,
+}
+
+impl ExtractWork {
+    /// Combined deterministic work units (`key_steps + pp_barrier_checks + lookup_steps`).
+    pub fn total(self) -> u64 {
+        self.key_steps.saturating_add(self.pp_barrier_checks).saturating_add(self.lookup_steps)
+    }
+}
+
 /// All raw facts extracted from one translation unit.
 #[derive(Clone, Debug)]
 pub struct ObserverFacts {
@@ -86,6 +119,8 @@ pub struct ObserverFacts {
     /// main file instead (ledger row 13). The stay decision is the same; a census reads
     /// how often the scan misses.
     pub used_attributed: u64,
+    /// Exact deterministic work counters recorded during fact extraction (WP-229).
+    pub work: ExtractWork,
 }
 
 /// Returns the [`slip_digest::Options`] that produce the `made` and `fixed`
@@ -171,8 +206,16 @@ pub fn extract_facts_from_digest(
     let hold_rows =
         holds::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let rd = slip_kiln::readings::Readings::of(unit);
-    let (mem_rows, role_rows) =
-        members::collect(unit, rule, &rd, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    let mut pp_barrier_checks = 0u64;
+    let (mem_rows, role_rows) = members::collect(
+        unit,
+        &rd,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &mut ties,
+        &mut pp_barrier_checks,
+    )?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     ownership::add_link_endpoints(
         unit,
@@ -219,20 +262,13 @@ pub fn extract_facts_from_digest(
 
     let (survey_fact_bytes, directive_table_passes) =
         collect_survey_rows(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut by_file);
+    let (blobs, blob_rows) = build_fact_blobs(by_file)?;
 
-    let mut blobs: BTreeMap<Digest, (FactBlob, Vec<u8>)> = BTreeMap::new();
-    for (file, mut rows) in by_file {
-        if rows.is_empty() || !is_file_path(&file) {
-            continue;
-        }
-        rows.sort_by_key(|r| r.kind);
-        let blob = FactBlob::new(file, rows);
-        blob.validate().map_err(|e| format!("internal invalid FactBlob: {e}"))?;
-        let bytes = blob.to_bytes();
-        let id = content_digest(&bytes);
-        blobs.insert(id, (blob, bytes));
-    }
-
+    let work = ExtractWork {
+        key_steps: keys.work_steps(),
+        pp_barrier_checks,
+        lookup_steps: ns_cache.steps().saturating_add(file_cache.steps()).saturating_add(blob_rows),
+    };
     Ok(ObserverFacts {
         rule: rule.clone(),
         pp_complete,
@@ -241,7 +277,30 @@ pub fn extract_facts_from_digest(
         directive_table_passes,
         used_unconfirmed,
         used_attributed,
+        work,
     })
+}
+
+type FactBlobMap = BTreeMap<Digest, (FactBlob, Vec<u8>)>;
+
+fn build_fact_blobs(
+    by_file: BTreeMap<Vec<u8>, Vec<FactRow>>,
+) -> Result<(FactBlobMap, u64), String> {
+    let mut blobs: FactBlobMap = BTreeMap::new();
+    let mut blob_rows = 0u64;
+    for (file, mut rows) in by_file {
+        if rows.is_empty() || !is_file_path(&file) {
+            continue;
+        }
+        blob_rows = blob_rows.saturating_add(rows.len() as u64);
+        rows.sort_by_key(|r| r.kind);
+        let blob = FactBlob::new(file, rows);
+        blob.validate().map_err(|e| format!("internal invalid FactBlob: {e}"))?;
+        let bytes = blob.to_bytes();
+        let id = content_digest(&bytes);
+        blobs.insert(id, (blob, bytes));
+    }
+    Ok((blobs, blob_rows))
 }
 
 /// Collects WP-192 survey raw facts (kinds `16..=28`) into `by_file`, sharing
@@ -448,18 +507,24 @@ pub(super) struct NsInfo {
 pub(super) struct NsCache<'a> {
     rule: &'a MigrateRule,
     by_ns: HashMap<DeclId, NsInfo>,
+    steps: u64,
 }
 
 impl<'a> NsCache<'a> {
     pub(super) fn new(rule: &'a MigrateRule) -> Self {
-        NsCache { rule, by_ns: HashMap::new() }
+        NsCache { rule, by_ns: HashMap::new(), steps: 0 }
+    }
+
+    pub(super) fn steps(&self) -> u64 {
+        self.steps
     }
 
     /// Finds the innermost `DeclKind::Namespace` at or enclosing `d`, if any.
-    fn nearest_ns(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    fn nearest_ns(&mut self, ast: &Ast, d: DeclId) -> Option<DeclId> {
         let mut cur = Some(d);
         for _ in 0..256 {
             let x = cur?;
+            self.steps = self.steps.saturating_add(1);
             let node = ast.decls.get(x);
             match node.kind() {
                 DeclKind::Namespace => return Some(x),
@@ -471,12 +536,14 @@ impl<'a> NsCache<'a> {
     }
 
     fn info_of_ns(&mut self, ast: &Ast, ns: DeclId) -> &NsInfo {
+        self.steps = self.steps.saturating_add(1);
         if !self.by_ns.contains_key(&ns) {
             let mut path_with_anon: Vec<Vec<u8>> = Vec::new();
             let mut has_anon = false;
             let mut cur = Some(ns);
             for _ in 0..256 {
                 let Some(x) = cur else { break };
+                self.steps = self.steps.saturating_add(1);
                 let node = ast.decls.get(x);
                 match node.kind() {
                     DeclKind::TranslationUnit => break,
@@ -515,7 +582,7 @@ impl<'a> NsCache<'a> {
     /// O(1) amortised check: whether `d` lies under `rule.from` (including inside
     /// a nested unnamed namespace beneath `rule.from`, W3).
     pub(super) fn under_from(&mut self, ast: &Ast, d: DeclId) -> bool {
-        let Some(ns) = Self::nearest_ns(ast, d) else { return false };
+        let Some(ns) = self.nearest_ns(ast, d) else { return false };
         self.info_of_ns(ast, ns).under_from
     }
 
@@ -523,7 +590,7 @@ impl<'a> NsCache<'a> {
     /// than `from` and starts with it).
     pub(super) fn strictly_under_from(&mut self, ast: &Ast, ns: DeclId) -> bool {
         let from_len = self.rule.from.len();
-        let Some(n) = Self::nearest_ns(ast, ns) else { return false };
+        let Some(n) = self.nearest_ns(ast, ns) else { return false };
         let info = self.info_of_ns(ast, n);
         info.under_from && info.path_with_anon.len() > from_len
     }
@@ -531,21 +598,21 @@ impl<'a> NsCache<'a> {
     /// O(1) amortised check: whether `d` lies under `rule.to` (including inside
     /// an anonymous namespace beneath `rule.to`, for local residents).
     pub(super) fn under_to(&mut self, ast: &Ast, d: DeclId) -> bool {
-        let Some(ns) = Self::nearest_ns(ast, d) else { return false };
+        let Some(ns) = self.nearest_ns(ast, d) else { return false };
         self.info_of_ns(ast, ns).under_to
     }
 
     /// Returns the canonical namespace path enclosing `d` (outermost first), or
     /// `None` if `d` is inside an anonymous namespace.
     pub(super) fn canonical_path(&mut self, ast: &Ast, d: DeclId) -> Option<Vec<Vec<u8>>> {
-        let Some(ns) = Self::nearest_ns(ast, d) else { return Some(Vec::new()) };
+        let Some(ns) = self.nearest_ns(ast, d) else { return Some(Vec::new()) };
         self.info_of_ns(ast, ns).canonical_path.clone()
     }
 
     /// Returns the namespace path enclosing `d` (outermost first), representing
     /// each anonymous namespace segment as `"(anonymous)"` (W3).
     pub(super) fn path_with_anon(&mut self, ast: &Ast, d: DeclId) -> Vec<Vec<u8>> {
-        let Some(ns) = Self::nearest_ns(ast, d) else { return Vec::new() };
+        let Some(ns) = self.nearest_ns(ast, d) else { return Vec::new() };
         self.info_of_ns(ast, ns).path_with_anon.clone()
     }
 }
@@ -555,6 +622,7 @@ pub(super) struct FileCache<'a> {
     pub(super) ownership: &'a Ownership,
     subject_path: &'a dyn Fn(FileId) -> Vec<u8>,
     entries: HashMap<FileId, (Option<Vec<u8>>, FileClass)>,
+    steps: u64,
 }
 
 impl<'a> FileCache<'a> {
@@ -562,10 +630,15 @@ impl<'a> FileCache<'a> {
         ownership: &'a Ownership,
         subject_path: &'a dyn Fn(FileId) -> Vec<u8>,
     ) -> Self {
-        FileCache { ownership, subject_path, entries: HashMap::new() }
+        FileCache { ownership, subject_path, entries: HashMap::new(), steps: 0 }
+    }
+
+    pub(super) fn steps(&self) -> u64 {
+        self.steps
     }
 
     fn get(&mut self, file: FileId) -> &(Option<Vec<u8>>, FileClass) {
+        self.steps = self.steps.saturating_add(1);
         self.entries.entry(file).or_insert_with(|| {
             let path = (self.subject_path)(file);
             if is_file_path(&path) {
