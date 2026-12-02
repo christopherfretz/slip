@@ -1,15 +1,11 @@
 #include "side.h"
 // std: c++20
 // WP-218 fix round 4, SF-1 (re-check d D25; ledger row 81, Kiln batch item
-// 31): a class template argument deduction in a new-expression whose
-// argument is value-dependent only (`N`, an `int` non-type template
-// parameter). It is not type-dependent, so clang 19 deduces `H2<int>` at the
-// definition and binds `pick` there: side B, which declares
-// `pick(H2<int> *)` before the template, has `use` as `int`; side A `long`
-// (`-DPROOF`; `.build/review-218/d/clang/d.cpp` V=25). At the pin Kiln
-// records the allocated type with `deduced` `None` and picks `long` on both
-// sides, so row 81's guard refuses the TU. Kiln's fix must deduce here, not
-// make it dependent (`differ/_/wp218-fr4-r3-value-dependent-new-after`).
+// 31): CTAD in a new-expression whose argument is value-dependent only (`N`).
+// Clang 19 deduces `H2<int>` at the definition and binds `pick` there (`int`
+// on side B, `long` on side A; `-DPROOF`). Fixed in WP-233 by Kiln WP-3880
+// (pin 7445c40de), which deduces it at the definition (changing `f` and `use`;
+// `differ/_/wp218-fr4-r3-value-dependent-new-after` pins the after-template case).
 template <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };
 long pick(const void *);
 #ifdef B

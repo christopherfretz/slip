@@ -1084,11 +1084,9 @@ call_in_type!(
     "auto lam = []() -> decltype(f(1)) { return 0; };"
 );
 
-/// §6.7 rule 3, a hole of version 0: an array bound written in a
-/// declarator. Kiln keeps the value of a constant bound but not the
-/// expression (`size_expr` is `None`), so the call is not in the tree.
+/// §6.7 rule 3: an array bound written in a declarator (un-ignored in WP-233:
+/// stale ignore; already met at 49015a109, Kiln WP-3015 `5f12f8708`).
 #[test]
-#[ignore = "pending Kiln: no expression for a constant array bound (docs/wp/WP-086.md \"For Kiln\")"]
 fn s6_7_rule3_pending_in_an_array_bound() {
     // The reviewer's lines.
     let src = "\

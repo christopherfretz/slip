@@ -282,7 +282,12 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
              {def_indet} flat-indeterminate definitions, {gated_sides} TU-refused sides"
         );
         assert!(flat_derived > 0, "expected flat-indeterminate Derived entity units");
-        assert!(def_indet > 50, "expected many flat-indeterminate definitions (got {def_indet})");
+        // Kiln WP-3880 & WP-3912 (pin 7445c40de) cleared the whole-TU CTAD
+        // refusals (rows 80 & 81) that previously made every definition unit
+        // in the 6 `indeterminate/_/` + 9 `# pending` CTAD fixtures (30 sides)
+        // indeterminate (>50 total); only `PIN`'s 2 sides remain indeterminate
+        // definition units across the corpus.
+        assert_eq!(def_indet, 2, "expected exactly PIN's 2 flat-indeterminate definitions");
         assert_eq!(
             pinned, 2,
             "both sides of `{PIN}` hold an indeterminate Derived or definition unit"

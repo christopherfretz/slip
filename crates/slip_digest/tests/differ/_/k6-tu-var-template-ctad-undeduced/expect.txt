@@ -1,9 +1,4 @@
-# pending
-# needs: kiln
-# WP-218 fix round 1, review SF-1: ledger row 80. Until Kiln types a
-# reference to a variable template specialization with its deduced type,
-# the TU is refused (`kiln/var-template-ctad-undeduced`); without the
-# refusal Kiln misses `changed use`. Remove `# pending` (and the row's
-# refusal) with the Kiln fix.
+# WP-218 fix round 1, review SF-1 (ledger row 80); live in WP-233 after
+# Kiln WP-3912 (pin 7445c40de) deduces variable template CTAD specializations.
 added <deduction guide for H2>(int)
 changed use

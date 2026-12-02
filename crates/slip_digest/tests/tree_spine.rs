@@ -3988,23 +3988,37 @@ fn assert_all_trees_refused(src: &str, errors: bool, suffix: &str) -> usize {
 fn fr4_wa_d1_a_refused_tu_refuses_every_tree_and_former_k1_and_k9_tus_do_not() {
     on_walk_stack(|| {
         let h2 = "template <class T> struct H2 { H2(T) {} };\n";
-        for (src, cause) in [
-            (
-                format!(
-                    "{h2}template <class T> inline H2 vt2 = T{{}};\nauto *use = &vt2<int>;\n\
-                     int h() {{ int x = 1; return x; }}\n"
-                ),
-                "var-template-ctad-undeduced",
+        // Kiln WP-3912 (`vt2<int>`) and WP-3880 (`new H2(t)`) at pin 7445c40de
+        // fixed rows 80 & 81: both former whole-TU refusals are now built and
+        // determinate, while an error TU still refuses every tree with `error`.
+        let err_tu = format!(
+            "{h2}template <class T> inline H2<T> vt2 = T{{}};\nauto *use = &vt2<int>;\n\
+             int bad = undeclared_identifier;\nint h() {{ int x = 1; return x; }}\n"
+        );
+        assert!(assert_all_trees_refused(&err_tu, true, "error") >= 3, "{err_tu}");
+        for fixed_ctad in [
+            format!(
+                "{h2}template <class T> inline H2 vt2 = T{{}};\nauto *use = &vt2<int>;\n\
+                 int h() {{ int x = 1; return x; }}\n"
             ),
-            (
-                format!(
-                    "{h2}template <class T> void mk(T t) {{ delete new H2(t); }}\n\
-                     int h() {{ mk(1); return 0; }}\n"
-                ),
-                "new-ctad-undeduced",
+            format!(
+                "{h2}template <class T> void mk(T t) {{ delete new H2(t); }}\n\
+                 int h() {{ mk(1); return 0; }}\n"
             ),
         ] {
-            assert!(assert_all_trees_refused(&src, false, cause) >= 3, "{src}");
+            let trees = all_trees(&fixed_ctad, false);
+            assert!(trees.len() >= 3, "{fixed_ctad}");
+            for (name, t, d) in &trees {
+                let c = t.cause.map(|c| c.to_string()).unwrap_or_default();
+                assert!(
+                    c.is_empty() || c.ends_with("pattern-mem-initializers"),
+                    "`{name}`: {c} in:\n{fixed_ctad}"
+                );
+                assert!(
+                    d.as_ref().is_none_or(|d| d.cause.is_none()),
+                    "definition of `{name}` in:\n{fixed_ctad}"
+                );
+            }
         }
         // Former K9 TUs: every tree built and determinate.
         let as1 = "#define AS1 __attribute__((address_space(1)))\nAS1 int g;\n";
@@ -4070,14 +4084,33 @@ fn fr4_wa_d1_a_refused_tu_refuses_every_tree_and_former_k1_and_k9_tus_do_not() {
 #[test]
 fn mf_g1_a_refused_tu_refuses_every_definition_tree() {
     on_walk_stack(|| {
+        // Kiln WP-3912 (pin 7445c40de) fixed row 80 (`vt2<int>`), so that TU is
+        // now built and determinate (asserted below). Use an error TU that still
+        // holds a definition tree (`vt2<int>`'s) so mutant DEFTU (dropping the
+        // TU cause from definition trees) continues to be killed here.
+        let err_src = "template <class T> struct H2 { H2(T) {} };\n\
+                       template <class T> inline H2<T> vt2 = T{};\nauto *use = &vt2<int>;\n\
+                       int bad = undeclared_identifier;\n\
+                       int h() { int x = 1; return x; }\n";
+        assert!(assert_all_trees_refused(err_src, true, "error") >= 3, "{err_src}");
+        assert!(
+            all_trees(err_src, true).iter().any(|(_, _, d)| d.is_some()),
+            "a definition tree (`vt2<int>`'s):\n{err_src}"
+        );
+        // Former row 80 TU (fixed by Kiln WP-3912): built and determinate.
         let src = "template <class T> struct H2 { H2(T) {} };\n\
                    template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n\
                    int h() { int x = 1; return x; }\n";
-        assert!(assert_all_trees_refused(src, false, "var-template-ctad-undeduced") >= 3, "{src}");
-        assert!(
-            all_trees(src, false).iter().any(|(_, _, d)| d.is_some()),
-            "a definition tree (`vt2<int>`'s):\n{src}"
-        );
+        let mut row80_defs = 0;
+        for (name, t, d) in all_trees(src, false) {
+            let c = t.cause.map(|c| c.to_string()).unwrap_or_default();
+            assert!(c.is_empty() || c.ends_with("pattern-mem-initializers"), "`{name}`: {c}");
+            if let Some(d) = d {
+                row80_defs += 1;
+                assert!(d.cause.is_none(), "definition of `{name}`: {:?}", d.cause);
+            }
+        }
+        assert!(row80_defs > 0, "expected a definition tree in:\n{src}");
         // The same specialization typed through its own type: no refusal,
         // and its definition tree is determinate.
         let plain = "template <class T> struct H2 { H2(T) {} };\n\

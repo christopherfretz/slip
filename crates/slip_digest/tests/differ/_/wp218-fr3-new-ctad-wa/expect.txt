@@ -1,9 +1,5 @@
-# pending
-# needs: kiln
-# WP-218 re-check c, WA-1: ledger row 81. At the pin the digest misses
-# `changed use` (Kiln binds `pick` at the definition, `long` on both
-# sides), so row 81's guard refuses the TU (`kiln/new-ctad-undeduced`;
-# `indeterminate/_/wp218-fr3-new-ctad-refused`). Remove `# pending` (and
-# the row's refusal) with the Kiln fix (batch item 31).
+# WP-218 re-check c, WA-1 (ledger row 81); live in WP-233 after Kiln
+# WP-3880 (pin 7445c40de) marks dependent `new H2(t)` type-dependent.
 added pick(H2<int> *)
+changed template <class> auto f(type-parameter-0-0)
 changed use

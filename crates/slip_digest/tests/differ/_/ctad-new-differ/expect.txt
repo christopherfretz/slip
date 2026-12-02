@@ -1,10 +1,3 @@
-# pending
-# needs: kiln
-# WP-218 fix round 3 (re-check c WA-1): Kiln records each pattern's
-# dependent `new A(t)` / `new K(t)` with an undeduced, not a dependent,
-# CTAD placeholder, so every unit is now refused (ledger row 81,
-# `kiln/new-ctad-undeduced`; `indeterminate/_/wp218-fr3-new-ctad-refused`).
-# The lines below are the answer after the Kiln fix (batch item 31); drop
-# `# pending` with it.
+# WP-218 fix round 3 (ledger row 81); live in WP-233 after Kiln WP-3880 (pin 7445c40de).
 removed template <class> decltype(...) g(type-parameter-0-0)
 added template <class> decltype(...) g(type-parameter-0-0)

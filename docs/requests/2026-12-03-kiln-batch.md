@@ -1,6 +1,6 @@
 # Kiln batch for Thursday 2026-12-03
 
-Everything Slip asks of Kiln when it thaws, in priority order, with the migration first. Written 2026-11-30 from the structural audit of that day (§5, §6), the [workaround ledger](kiln-workarounds.md) and the coordinator's list of owed items. Kiln pins: Slip's was `fd3b10ed0`; PR #61 moved it to `fba458ceb`, and WP-218 moves it to `76435783a` (the 1.4.0 release candidate, Kiln main when this was written).
+Everything Slip asks of Kiln when it thaws, in priority order, with the migration first. Written 2026-11-30 from the structural audit of that day (§5, §6), the [workaround ledger](kiln-workarounds.md) and the coordinator's list of owed items. Kiln pins: Slip's was `fd3b10ed0`; PR #61 moved it to `fba458ceb`, WP-218 moved it to `76435783a` / `49015a109` (Kiln 1.4.0), and WP-233 moves it to `7445c40de` (Kiln `origin/main`, 132 commits past `49015a109`).
 
 "Migration" means the operator's namespace move on real code; LLVM is the stand-in corpus.
 

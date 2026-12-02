@@ -10534,15 +10534,11 @@ fn wp180r3_once_or_import_skip_after_influenced_entry_refused() {
 
 /// P1c fix round, own variant `v1_inc_then_import` (clang 0 / 1,
 /// `.build/impl-180-p1c/fr1/cxx/`): an `#include "i.h"` under an influenced
-/// group, then `#import "i.h"`. clang 19 skips an `#import` of a file
-/// already included; Kiln enters it unless an earlier `#import` or
-/// `#pragma once` named the file (`once_files`), so its record has no skip
-/// here and G4 sees nothing: a wrong answer at Kiln's parity, not a wire
-/// gap (`docs/requests/kiln-workarounds.md`, row 88). Ignored until the
-/// pin holds Kiln WP-3863 (the next pin move, WP-233), which records
-/// `SkippedOnce`; `wp180r3_import_after_include_kiln_pin` turns red then.
+/// group, then `#import "i.h"`. Un-ignored in WP-233: fixed by Kiln WP-3863
+/// (`bd2ce1509`, pin `7445c40de`), which records `SkippedOnce` on the
+/// `#import` after an earlier `#include` (closing former ledger row 88 and
+/// retiring `wp180r3_import_after_include_kiln_pin`).
 #[test]
-#[ignore = "Kiln defect, kiln-workarounds row 88: an #import of a file already #included is entered (clang 19 skips it)"]
 fn wp180r3_import_after_include_kiln_defect() {
     let ev = format!("#define M 1\n{}#undef M\n#define M 0\nOWN_HOOK\n", r180_push("M"));
     let dep = format!(
@@ -10554,28 +10550,6 @@ fn wp180r3_import_after_include_kiln_defect() {
     let r = r180_whole("v1_inc_then_import", &dep, &extra, Some(R180_HOOKS_MAIN), &[]);
     assert!(r.refused, "v1_inc_then_import: not refused: {:?}", r.sites);
     assert_eq!(r.opener, Some(("dep.h".to_owned(), 12)), "the skipped #import");
-}
-
-/// Pins Kiln's present answer for `#include "i.h"` then `#import "i.h"`
-/// (ledger row 88): both rows `Entered`, where clang 19 enters the file
-/// once. Kiln WP-3863 (Kiln `bd2ce1509`, in Kiln `7445c40de`, the pin of
-/// WP-233) fixes it: this test goes red at that pin move. Then delete this
-/// test, un-ignore `wp180r3_import_after_include_kiln_defect` (which must
-/// pass, opener `dep.h:12`), and delete row 88.
-#[test]
-fn wp180r3_import_after_include_kiln_pin() {
-    use slip_kiln::inclusions::InclusionOutcome;
-    use slip_kiln::snippet::{Snippet, parse};
-    let files = [("main.cpp", "#include \"i.h\"\n#import \"i.h\"\n"), ("i.h", "int x;\n")];
-    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
-    let rows =
-        parse(&snippet, |p| p.inclusions().rows.iter().map(|r| r.outcome).collect::<Vec<_>>())
-            .expect("parse");
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert!(
-        matches!(rows[1], InclusionOutcome::Entered { .. }),
-        "Kiln now skips the #import (row 88 fixed?): {rows:?}"
-    );
 }
 
 /// Known limit (`docs/requests/kiln-workarounds.md` row 89; `spec/verify.md`

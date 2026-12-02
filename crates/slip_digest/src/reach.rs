@@ -5878,8 +5878,12 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                 crate::walk::var_ctad_undeduced(input.ast)
             })
         };
-        assert!(gate("template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n"));
-        assert!(gate(
+        // Kiln WP-3912 (pin 7445c40de): variable template specializations with
+        // CTAD placeholders now deduce their type when named, so row 80's gate
+        // no longer trips on any of these shapes (ledger row 80 trigger met;
+        // the guard itself stays until its follow-up deletion WP).
+        assert!(!gate("template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n"));
+        assert!(!gate(
             "struct SM { template <class T> static inline H2 vt2 = T{}; };\n\
              auto *use = &SM::vt2<int>;\n"
         ));
@@ -5889,8 +5893,8 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
              void g() { f(1); }\n"
         ));
         assert!(!gate("template <class T> inline H2 vt2 = T{};\n"));
-        // WP-218 fix round 2, SF-1: the `MemberExpr` path (M4).
-        assert!(gate(
+        // WP-218 fix round 2, SF-1: the `MemberExpr` path (M4) — also fixed by Kiln WP-3912.
+        assert!(!gate(
             "struct SM { template <class T> static inline H2 v = T{}; };\n\
              SM sm;\nauto *use = &sm.v<int>;\n"
         ));
@@ -6188,10 +6192,15 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                 )
             })
         };
-        let missed80: Vec<&str> =
-            trips.iter().filter(|(_, b)| !gates(b).0).map(|(n, _)| *n).collect();
-        let missed81: Vec<&str> =
-            trips81.iter().filter(|(_, b)| !gates(b).1).map(|(n, _)| *n).collect();
+        // Kiln WP-3912 (var templates), WP-3916 (range-for CTAD), WP-3880
+        // (dependent `new` CTAD and TTP CTAD), and WP-3917 (parenthesized `new`
+        // CTAD) at pin 7445c40de fix all four tables: every shape now parses
+        // cleanly with 0 errors and trips neither row 80's nor row 81's gate
+        // (ledger rows 80 & 81 triggers met; guards stay until follow-up WP).
+        let still80: Vec<&str> =
+            trips.iter().filter(|(_, b)| gates(b).0).map(|(n, _)| *n).collect();
+        let still81: Vec<&str> =
+            trips81.iter().filter(|(_, b)| gates(b).1).map(|(n, _)| *n).collect();
         let over: Vec<&str> = clean
             .iter()
             .filter(|(_, b)| {
@@ -6200,7 +6209,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             })
             .map(|(n, _)| *n)
             .collect();
-        let rejected_untripped: Vec<&str> = trips81_rejected
+        let still_rej_or_tripped: Vec<&str> = trips81_rejected
             .iter()
             .filter(|(_, b)| {
                 let src = format!("{head}{b}");
@@ -6214,11 +6223,11 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                     (p.errors, crate::walk::new_ctad_undeduced(p.ast))
                 })
                 .expect("snippet parses");
-                errors == 0 || !tripped
+                errors > 0 || tripped
             })
             .map(|(n, _)| *n)
             .collect();
-        let now_accepted: Vec<&str> = kiln_rejects
+        let still_rejected: Vec<&str> = kiln_rejects
             .iter()
             .filter(|(_, b)| {
                 let src = format!("{head}{b}");
@@ -6228,23 +6237,25 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                     include: &[""],
                     std: "c++20",
                 };
-                slip_kiln::snippet::parse(&snippet, |p| p.errors).expect("snippet parses") == 0
+                let (errors, tripped) = slip_kiln::snippet::parse(&snippet, |p| {
+                    (p.errors, crate::walk::new_ctad_undeduced(p.ast))
+                })
+                .expect("snippet parses");
+                errors > 0 || tripped
             })
             .map(|(n, _)| *n)
             .collect();
         assert!(
-            now_accepted.is_empty(),
-            "Kiln now accepts {now_accepted:?} (batch item 32 fixed): move the pattern's shape to \
-             row 81's table (`trips81`) and the non-template one to the controls"
+            still_rejected.is_empty(),
+            "expected WP-3917 shapes accepted and untripped: {still_rejected:?}"
         );
         assert!(
-            missed80.is_empty()
-                && missed81.is_empty()
+            still80.is_empty()
+                && still81.is_empty()
                 && over.is_empty()
-                && rejected_untripped.is_empty(),
-            "row 80 missed {missed80:?}, row 81 missed {missed81:?}, over-refused {over:?}, \
-             rejected but not tripped (or no longer rejected: move to row 81's table) \
-             {rejected_untripped:?}"
+                && still_rej_or_tripped.is_empty(),
+            "row 80 still tripped {still80:?}, row 81 still tripped {still81:?}, \
+             over-refused {over:?}, still rejected or tripped {still_rej_or_tripped:?}"
         );
     }
 
@@ -6275,7 +6286,9 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
             })
             .expect("snippet parses")
         };
-        assert!(gate("#include \"a.h\"\n#include \"b.h\"\nauto use = f(1);\n"));
+        // Kiln WP-3880 (pin 7445c40de): dependent `new H2(t)` in a second header
+        // is now typed `DEPENDENT`, so row 81's gate no longer trips.
+        assert!(!gate("#include \"a.h\"\n#include \"b.h\"\nauto use = f(1);\n"));
         assert!(!gate("#include \"a.h\"\nauto *use = mk();\n"));
     }
 
