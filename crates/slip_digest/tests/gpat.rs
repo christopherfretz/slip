@@ -369,6 +369,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             existing_use: slip_model::ExistingUse::default(),
             skipped_group_opener: None,
             cmdline_skipped_groups: Vec::new(),
+            predefine_skipped_includes: 0,
             relaxed: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,

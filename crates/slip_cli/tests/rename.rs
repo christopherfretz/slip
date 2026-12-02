@@ -2423,7 +2423,8 @@ fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
 }
 
 /// WP-180 limit (iii) option (c) — WA-E1 (`rename_f` with `-DDEP_NO_F=1`):
-/// does NOT refuse (`state verified`, exit 0), records
+/// indeterminate since WP-216 (D2: `state not_verified`, exit 1, the
+/// pending cause `kiln/skipped-include-rows`), records
 /// `verify.ownership.cmdline_skipped_groups` and per-site note naming
 /// `dep/dep.h:1:1 (DEP_NO_F)`, and emits neither counter nor note on a clean
 /// rename without cmdline-hidden read-only skipped groups.
@@ -2433,9 +2434,12 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
     let plan = t.plan("store");
     let rep = t.path("report.json");
     let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
-    assert_eq!(out.code(), Some(0), "{out:?}");
-    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
-    assert!(!out.stdout.contains("ownership pending"), "{out:?}");
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert_eq!(last_state(&out), Some("not_verified"), "{out:?}");
+    assert!(
+        out.stdout.contains("ownership pending unsupported kiln/skipped-include-rows at "),
+        "{out:?}"
+    );
     assert!(
         out.stdout.contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
         "{}",
@@ -2485,6 +2489,57 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
             .and_then(|x| x.get("verify.ownership.cmdline_skipped_groups"))
             .is_none()
     );
+}
+
+/// WP-216 round 5, re-check N-2: `slip rename` and `slip check` print the
+/// predefine counter's note (through `transform/report.rs::details`, as
+/// they print section 47's), and stay verified. `dep/dep.h`'s `#if
+/// __cplusplus < 201103L` group reads only a predefine and holds a skipped
+/// `#include` of the owned `h.h`: counted, not pending (ledger row 86).
+/// The note names no site: the counter has no per-site attribution yet
+/// (`docs/wp/WP-216.md`, round 5 open items).
+#[test]
+fn wp216_r5_rename_and_check_print_the_predefine_note() {
+    const NOTE: &str = "note: verify.ownership.predefine_skipped_includes 1 (predefine ";
+    let t = wp180_rename_f_tree("wp216-r5-predefine-note", "", false);
+    t.write(
+        "src/dep/dep.h",
+        "#if __cplusplus < 201103L\n#include \"../h.h\"\ninline int dep_call() { return f(1); }\n\
+         #endif\nint dep_other();\n",
+    );
+    let plan = t.plan("store");
+    let rep = t.path("report.json");
+    let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+    assert!(out.stdout.lines().any(|l| l.starts_with(NOTE)), "{}", out.stdout);
+    assert!(!out.stdout.contains("cmdline"), "{}", out.stdout);
+    assert!(!out.stdout.contains("ownership pending"), "{}", out.stdout);
+    let report = slip_model::json::parse(&std::fs::read(&rep).unwrap()).unwrap();
+    assert_eq!(
+        report
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|c| c.get("verify.ownership.predefine_skipped_includes"))
+            .and_then(slip_model::json::Value::as_u64),
+        Some(1)
+    );
+
+    let check = t.slip(&[
+        "check",
+        "--plan",
+        &plan,
+        "--round",
+        "1",
+        "--edits",
+        &out.id("edits"),
+        "--store",
+        "store",
+    ]);
+    assert_eq!(check.code(), Some(0), "{check:?}");
+    assert_eq!(last_state(&check), Some("verified"), "{check:?}");
+    assert!(check.stdout.lines().any(|l| l.starts_with(NOTE)), "{}", check.stdout);
+    assert_eq!(check.id("result"), out.id("result"), "{check:?}");
 }
 
 /// WP-180 re-check e N-E2: stderr refusal names its concrete cause across

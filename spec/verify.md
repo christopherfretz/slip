@@ -416,72 +416,92 @@ is a **dependency entity** if
   (naming `file:line` of the group's opener;
   `tests/rules/owned/skipped-external-guard-ro`,
   `skipped-dispatch-no-decls`, `skipped-foreign-guard-tail-decl`,
-  `skipped-r*`, `skipped-s*`, `skipped-v*`). What a condition read is
-  decided by one walk of the translation unit in preprocessing order
-  (WP-180 fix round 3, design 180r: its conditionals, and the
-  `#define`s, `#undef`s, `push_macro`s, `pop_macro`s and entered
-  inclusions of every name a condition reads, with one conditional
-  stack): (a) a definition is *owned* when it is made in a non-read-only
+  `skipped-r*`, `skipped-s*`, `skipped-v*`). *The dependency's build*
+  is any variant of the translation unit (design 180r2 §1): a
+  preprocessing of the same read-only text in which (V1) no directive
+  of a non-read-only file takes effect (no `#define`, `#undef`, stack
+  event, `#line` or `__COUNTER__` use); (V2) every read-only instance
+  that this build enters through read-only text outside every owned or
+  influenced group, under an inclusion directive that is not computed
+  (g), is entered there too (limit (iv); an instance entered under an
+  owned or influenced group, or through a computed inclusion, may be
+  absent there, which (b), (g) and (h) answer for); (V3) wherever read-only text
+  mentions a name (in text, a directive operand or a pragma operand)
+  whose binding here differs from its binding under (V1), that name may
+  be bound to anything; (V4), for the count only, each `-D` or `-U` of
+  this command line may be absent or different. A decision in read-only
+  text is *clean* when it is the same in every variant. *F1*: a stack
+  event only a variant runs matters only for a name that has a
+  `push_macro` or `pop_macro` in this translation unit, and for
+  `__COUNTER__`. What a condition read is decided by one walk of the
+  translation unit in preprocessing order (WP-180 fix round 3, designs
+  180r and 180r3: its conditionals, and the `#define`s, `#undef`s and
+  entered inclusions of every name a condition reads, with one
+  conditional stack; `push_macro` and `pop_macro` only name the evented
+  names of (d)): (a) a definition is *owned* when it is made in a non-read-only
   file (excluding only a tainted file's own file under a
   `reads_earlier_self` guard skip); (b) every directive has a *class*:
   **owned** when its file is not read-only; **influenced** when not
   owned and made while an open taken group whose conditional lies in a
   read-only context (a read-only file, an instance on a read-only
   chain, a tainted file) read an owned or influenced definition or
-  tested an undefined name that is a hit (c), or, until Kiln WP-3894
-  records the reads of `push_macro`/`pop_macro`, when it is a
-  `push_macro` or `pop_macro` in a read-only context run by `_Pragma`
-  (interim (A)) or whose `#pragma` operand was macro-expanded (interim
-  (B), a tracked Kiln workaround,
-  [kiln-workarounds](../docs/requests/kiln-workarounds.md)): the operand
-  of either form is macro-expanded and chooses the name
-  (`wp180r_rule2_pragma_operand_from_owned_macro_refused`); **clean**
+  tested an undefined name that is a hit (c); **clean**
   otherwise. A definition made by an owned or influenced `#define` is
   owned; everything inside an inclusion entered under such a group is
   influenced, and influence is transitive (`skipped-r07*`,
   `skipped-v01`–`v07`, `skipped-v12*`); (c) per name, a flag
   `cleared_by_owned` is set when an owned or influenced `#undef` ends a
   read-only, command-line or predefined definition (or a chain of
-  redefinitions holding one), or when a `pop_macro` is unfaithful (d′),
-  and is cleared only by a clean `#define` of the name or a faithful
-  `pop_macro` restoring a state where it was clear; a read-only `#undef`
+  redefinitions holding one), and is cleared only by a clean `#define`
+  of the name; a read-only `#undef`
   does not clear it, and a test of an undefined name is a hit exactly
   when it is set (`skipped-s01*`, `skipped-s02*`, `skipped-v09*`,
-  `skipped-v10*`); (d′) for a `pop_macro` `p` of a name `N`, `q` is the
-  `push_macro` Kiln says it undid (`PpRecord::push_of`; the walk never
-  pairs a pop with a push itself, nor asks what is on the stack), and
-  the directives of `N` strictly between them are `B(q,p)`: (1) an
-  *owned bracket*, `q` and `p` owned and all of `B(q,p)` owned, restores
-  the name's state saved at `q` (the dependency's build has none of
-  it); (2) a *clean pair*, `q` and `p` clean with no unfaithful pop of
-  `N` after `q`, restores the state saved at `q`; (3) anything else (`q`
-  pushed before recording, the classes differ, either is influenced,
-  a directive of `B(q,p)` of an owned bracket is not owned, or an
-  unfaithful pop lies inside) is *unfaithful*: the dependency's build
-  may have matched another push, so a read of the name's binding is a
-  hit, `cleared_by_owned` is set, and `p` is `N`'s latest unfaithful
-  pop. An unfaithful pop inside `(q,p)` is a pair the dependency's build
-  may lack or match differently. The rule judges only stack events this
-  build ran; see limit (vi)
-  (`wp180_rule2_ro_pop_after_owned_stack_shift_refused`:
-  an owned or owned-chosen push or pop inside a read-only push…pop;
-  `wp180r_rule2_influenced_pair_and_mixed_bracket_refused`: an
-  influenced pair, and a non-owned directive inside an owned bracket,
-  while an owned bracket alone or nested in a clean pair is not
-  refused). A `pop_macro` with nothing pushed changes nothing when it is
-  owned; otherwise, after an unfaithful pop of `N`, it is unfaithful
-  too (the dependency's build may still hold the push it pops, so the
-  binding kept here is a hit and `cleared_by_owned` is set;
-  `wp180r_unmatched_pop_after_unfaithful_pop`); (e) an owned
+  `skipped-v10*`, `wp180r3_clean_define_resets_cleared`); (d) **the walk holds no model of the macro stack.**
+  A name is *evented* when the translation unit has any `push_macro` or
+  `pop_macro` of it, in any file, by `#pragma` or `_Pragma`, matched or
+  not. Every read of an evented name by a condition (tested, expanded or
+  left) is a hit, and is not exempt for the condition's own file
+  (`wp180r3_evented_name_read_refused`,
+  `…_tested_left_or_chained_refused`,
+  `…_influences_its_taken_group`, `…_not_exempt_for_own_file`); (e) an owned
   conditional is absent from the dependency's build, so directives under
   an owned taken group are not influenced, as an unconditional owned
   `#include` of a read-only header is not (`skipped-v08`, `skipped-v13`;
-  limit (iv)); (f) when a condition expands the builtin `__COUNTER__`
-  (Kiln's builtin definition, never a spelling), the walk orders every
-  expansion of it, and a condition's expansion of it is a hit when an
-  earlier one was owned, influenced, or produced by an owned or
-  influenced definition (in its chain of expansions)
-  (`wp180r_rule2_counter_after_owned_expansion_refused`); see limit (vi). A taken group
+  limit (iv)); (f) a condition's read of the builtin `__COUNTER__`,
+  `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__` or
+  `__INCLUDE_LEVEL__` (Kiln's builtin definition, never a spelling) is a
+  hit: `#line` sets the first four (`__BASE_FILE__` by a `#line` in the
+  main file), the inclusion depth the last
+  (`wp180r3_state_builtin_reads_refused`,
+  `wp180r3_line_file_state_reads_refused`, P1c fix round WA-2).
+  `__TIMESTAMP__`, `__DATE__` and `__TIME__` are not hits: no directive
+  sets them, the build's clock and files' times do; (g)
+  **computed inclusions.** If an inclusion directive in a read-only
+  context has a macro-expanded operand (its row has a read) or is
+  malformed, `<order>` is indeterminate with this rule's cause naming
+  the directive: the dependency's build may enter another file
+  (`wp180r3_computed_include_in_ro_context_refused`). The operand is
+  not judged. (h) **guard skips.** A name is *disturbed* when it is
+  evented or an owned or influenced directive ever defined or undefined
+  it. If an inclusion of a read-only file in a read-only context is
+  skipped by its guard and the guard macro is disturbed, `<order>` is
+  indeterminate likewise
+  (`wp180r3_guard_skip_of_disturbed_guard_refused`). So too (P1c fix
+  round, WA-1) when such an inclusion is not entered because of
+  `#pragma once` or an earlier `#import` of the file (`SkippedOnce`)
+  and an inclusion that entered the file did so under an influenced
+  group (b), which the dependency's build may not enter
+  (`wp180r3_once_or_import_skip_after_influenced_entry_refused`): a
+  presence bit per file, set when an influenced inclusion enters it,
+  with no order. Two shapes of the class remain accepted until P3
+  (`docs/requests/kiln-workarounds.md` row 89, beside limit (iv);
+  `known_limit_p1c_once_skip_owned_ctx_or_influenced_pragma`, clang 0 / 1
+  each): such a skip (or a disturbed-guard skip) made from an owned
+  context, and a skip whose `#pragma once` itself ran under an influenced
+  group, which no entry marks. When the walk cannot place its directives in order
+  (below), every guard is disturbed and every such once or import skip
+  is a hit (`wp180r3_mutant_killers_r2_r3_r4`). These are decided
+  without positions. A taken group
   that reads an owned macro and makes no directive influences nothing (`skipped-v08`). When the walk cannot place
   a directive in order (an instance it cannot reach; a `push_macro`,
   `pop_macro` or `#undef` in no known context; a `#define`, `#undef`,
@@ -537,53 +557,128 @@ is a **dependency entity** if
   `i10`) that controls a later skipped `#include` in a read-only
   file, and a C++20 `import "own.h";` inside a skipped conditional group
   (not a `#` directive, so WP-3728 does not record it), are not caught by
-  `has_skipped_inc`; (iii) **command-line macros and predefines (option (c): counted
-  and noted, not refused)**: a command-line definition (`-D`),
-  command-line undefine (`-U`), or compiler predefine (`<built-in>`) is
-  not owned, so a skipped conditional group in a read-only file or on a
-  read-only chain whose condition (or an earlier branch) reads one is
-  **not refused**; the answer is wrong where the dependency's own build
-  uses different flags (`-DDEP_BUILD`, `-DOWN_H`, `-DDEP_NO_OWN`,
-  `-DDEP_NO_F`, `-U`; `wp180_fr3_command_line_macros_are_a_named_limit`,
+  `has_skipped_inc`; (iii) **command-line macros and predefines (option
+  (c): counted and noted; indeterminate where the group holds a skipped
+  inclusion and read a command-line macro; counted where it read only a
+  predefine)**: a command-line definition (`-D`), command-line undefine
+  (`-U`), or compiler predefine (`<built-in>`) is not owned, and the
+  dependency's own build may use different flags (`-DDEP_BUILD`,
+  `-DOWN_H`, `-DDEP_NO_OWN`, `-DDEP_NO_F`, `-U`), so a skipped
+  conditional group in a read-only file or on a read-only chain whose
+  condition (or an earlier branch) reads one may be taken there and
+  bring in owned code. Kiln records the inclusion directives of a
+  skipped group (WP-3728) but not the header a skipped one would name
+  ([KR15](../docs/requests/KR15-skipped-inclusions.md)), so such a group
+  that holds a skipped inclusion directive (`#include`, `#include_next`,
+  `#import`, `#embed`), directly or in a group nested in it
+  (`has_skipped_inc`), and that read a command-line macro as counted
+  below (a `-D` definition, a definition-ending `-U` or a derived macro),
+  with or without a compiler predefine, excluding groups already
+  refused by rule (2), makes `<order>` **indeterminate** with
+  `kiln/skipped-include-rows` (WP-216, operator decision D2 of
+  2026-11-30, narrowed the same day; a pending skipped-group cause, §2.1
+  above; `wp216_limit_iii_only_a_group_with_a_skipped_inclusion`,
+  `wp216_r4_configuration_input_buckets`). Such a group whose only
+  configuration input is a compiler predefine (a definition Kiln records
+  as `DefSource::Predefined`, read directly or through an earlier
+  branch, and no command-line macro) is **not** indeterminate: it is
+  counted in `verify.ownership.predefine_skipped_includes` (§7.2; WP-216
+  round 4, operator option B of 2026-12-01; `wp216_r3_limit_iii_predefines`,
+  `known_limit_wp216_r4_predefine_skipped_include_counted`,
+  `wp216_r4_predefine_skipped_include_counted_not_pending`), a **lower
+  bound** of the shape's effect pending Kiln WP-3865, which gives a
+  skipped inclusion the file it would have found (ledger row 86). The
+  answer is wrong where a build under another standard, compiler,
+  target or flag set enters such a group and its inclusion brings in
+  owned code or code ordering depends on: a predefine a flag binds is
+  counted like any other (`-O` binds `__OPTIMIZE__`, `-fexceptions`
+  `__cpp_exceptions`, `-frtti` `__GXX_RTTI`, `-fPIC` `__PIC__`,
+  `-pthread` `_REENTRANT`, `-m*` the target's feature macros;
+  `wp216_r5_flag_driven_predefines`). When WP-3865 lands, a group whose inclusion finds
+  an owned or ordering-relevant file is indeterminate as above, and one
+  whose inclusion finds no file (`NotFound`, `Unresolved`) is
+  indeterminate unless this section says otherwise
+  (`wp216_r4_predefine_skipped_include_exact`, ignored until then). A
+  test of a name no definition binds is not a predefine read: which
+  names another compiler, target or flag set would predefine is not in
+  the record (under the observer's own `-fno-exceptions` or `-fno-rtti`,
+  `__cpp_exceptions` and `__GXX_RTTI` are unbound, so a group testing
+  them is neither counted nor indeterminate). A predefine read is a
+  direct one: a definition, or an `#undef` of a predefine, made in a
+  group a predefine governs does not carry it
+  (`wp216_r5_undef_of_a_predefine`), so a group that reads such a
+  definition and no command-line macro is neither counted nor
+  indeterminate (an under-count); nor are `__has_include`,
+  `__has_feature` and the like macro reads (`wp216_r4_configuration_input_buckets`).
+  "No command-line macro" is what the record shows: a `-D` that reaches
+  the group only through absence (L1 below: it made this observer skip
+  a `#define` or `#undef` the group reads) is not seen, so a group whose
+  only other input is a predefine is counted as predefine-only where it
+  should be indeterminate (the L1 fail-open, the verdict `main` gives;
+  `known_limit_wp216_r5_l1_absence_counted_as_predefine`). And a `-D`
+  that only repeats a predefine is a command-line read: in C++ on Linux
+  clang and Kiln predefine `_GNU_SOURCE`, and Kiln records
+  `-D_GNU_SOURCE` as `DefSource::CommandLine`, so a flag that changes
+  nothing makes a direct read indeterminate rather than counted, and a
+  read through a definition it governs indeterminate rather than neither
+  (all 143 pending LLVM `lib/Support` observers of WP-216 round 4 are
+  the latter), until Kiln keeps the predefine provenance of an identical
+  redefinition and carries it through definitions (WP-3852, Kiln
+  WP-3963) (`known_limit_wp216_r5_gnu_source_repeats_a_predefine`).
+  Forced includes (`-include`, as CMake's precompiled header is given)
+  are not yet command-line input: Kiln records a `#define` or `#undef`
+  in a forced file as made in that file, so a forced definition that
+  repeats a predefine hides the group from the count (a lower bound
+  again), and a forced `#undef` that decides a group is silent where
+  the same `-U` is indeterminate; the item is Kiln WP-3971, which gives
+  such directives command-line provenance, and Slip does not detect
+  forced includes itself
+  (`known_limit_wp216_r5_forced_include_hides_a_predefine`). A
+  skipped inclusion Kiln could not place in a group makes the record
+  incomplete (`owned/incomplete-inclusions`, above). Any other such
+  group is **not refused**; the answer is wrong where the dependency's
+  own build uses different flags and the group hides declarations itself
+  (`wp180_fr3_command_line_macros_are_a_named_limit`,
   `wp180_limit_iii_x1c_d_counts_and_notes_without_refusal`,
-  `wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). To
-  make this exposure visible and measurable on LLVM before narrowing,
+  `wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). WA-1
+  of WP-216's review, a `-D` that reaches an inclusion's condition
+  through a `#define` made in a group it governs (`#ifdef CMD_A` /
+  `#define DEP_NO_OWN 1` / `#endif` / `#ifndef DEP_NO_OWN` / `#include
+  "../own/own.h"` / `#endif` under `-DCMD_A`, and `USE_OWN` defined 0
+  and 1 in the two branches), is a derived read below (`SF-F1`), so it
+  is indeterminate (`wp216_r3_wa1_derived_definition_is_indeterminate`).
+  Each under-count below (L1–L6) of a group that holds a skipped
+  inclusion is also a group this rule misses, and there the answer fails
+  open. To make this exposure visible and measurable on LLVM before narrowing,
   every such skipped group that read a command-line `-D` definition, a
   command-line `-U` undefine that ended a definition
   (`DefSource::CommandLine` with `ended.is_some()`, excluding compiler
   predefines, plain `-U` of an undefined name (`f11`), and groups already
-  refused by rule (2)), or a **derived** macro whose `#define`, `#undef`,
-  `push_macro` or `pop_macro` ran inside an open taken group in a
+  refused by rule (2)), or a **derived** macro whose `#define` or
+  `#undef` ran inside an open taken group in a
   read-only context whose `acc_cmdline` is non-empty (propagating through
   entered inclusions just as `infl` propagates influence, recording the
-  inherited root command-line macro names; `SF-F1`, `f01`, `f01b`; and
-  for `push_macro`/`pop_macro`, rule (2)(d′)'s clean pair restoring the
-  state saved at `q` joined with the command-line provenance of `q`, `p`
-  and every clean stack event of the name strictly between them, and a
-  clean `pop_macro` with nothing pushed joining that of every earlier
-  one, `WA-g1`, `g06a`, `g06c`, `h01`–`h03b`,
-  `wp180r_limit_iii_stack_provenance_by_matched_push`; and, for a read
-  of `__COUNTER__`, that of every earlier clean expansion and of the
-  definitions that produced it, `h08`) is
+  inherited root command-line macro names; `SF-F1`, `f01`, `f01b`) is
   counted in `verify.ownership.cmdline_skipped_groups` (§7.2, emitted
   when non-zero on each `ok` verify shard under non-empty rules and
   summed in the report) and recorded in section 47 (`cmdline_skipped`,
   `spec/model.md` §8) for deterministic per-site notes and a top-20
-  per-root-macro breakdown (§9.4, `spec/edits.md` §10.5; `N-g1`) without
-  changing the verdict; a later package will replace this interim
-  visibility with a token-level content check of the skipped group
-  ([KR15](../docs/requests/KR15-skipped-inclusions.md)). Compiler predefines and command-line flags other than
-  `-D` (and definition-ending `-U`) are excluded by definition.
+  per-root-macro breakdown (§9.4, `spec/edits.md` §10.5; `N-g1`); the
+  count itself does not change the verdict (the inclusion rule above
+  does); a later package will narrow it with a token-level content check
+  of the skipped group
+  ([KR15](../docs/requests/KR15-skipped-inclusions.md)). Compiler
+  predefines and command-line flags other than `-D` (and
+  definition-ending `-U`) are excluded from the count by definition.
   *The count's contract* (design 180r §4; `N-F1`, `WA-g2`, `MF-g1`,
   `SF-h1`; design 180r2): the count is informational and per observer;
   it is a lower bound, and the classes below are the known ways it is
   off; a zero count never proves independence from flags, and a group refused by rule (2) is never counted.
   **Over-counts** (the count may exceed the truth): (U1) short-circuited
   operands (`#if 0 && CMD_X`, `f10`), because macro expansion precedes
-  evaluation; (U2) a command-line-dependent `push_macro`/`pop_macro` or
-  redefinition whose net effect is nil (`h07`); (U3) reserved for P2: a
-  macro expanded under the same outermost expansion as a `_Pragma`
-  stack event without feeding it; (U4) a `__COUNTER__` or `__LINE__`
+  evaluation; (U2), (U3) left the count with design 180r3 (a group
+  whose condition reads an evented name is refused by rule (2) (d), not
+  counted: `h07`); (U4) a `__COUNTER__` or `__LINE__`
   read whose value is the same either way; (U5) the per-macro breakdown
   credits each macro of a site's union with the site's whole count, so
   the per-macro figures can sum to more than the total (`h14`, `N-h1`,
@@ -593,26 +688,37 @@ is a **dependency entity** if
   **skipped** that depended on a `-D` macro (`#ifdef A` / `#define X 1`
   / `#endif` without `-DA`; `h04`, `g03n`, `g03a`), because Kiln records
   no macro directives in skipped groups (WP-3728 records only the
-  inclusion family), until a token-level content check of skipped groups;
+  inclusion family), until a token-level content check of skipped groups
+  (the same absence makes a group whose only other input is a predefine
+  count in `verify.ownership.predefine_skipped_includes`, above);
   (L2) a computed inclusion whose header name comes from a `-D` macro
   (`#include CFG`, and `#include_next`/`#import` alike; `g10`,
   `WA-g2`), because the stream records no reads for inclusion operands
   at this pin (Kiln WP-3828 records them; `#if !__has_include(CFG)` is a
   conditional read and is counted); (L3) `#line` (`#line 100` under
-  `#ifdef A`, `#line LN`; `h09`, `h09b`), until Kiln WP-3893, also a rule (2) limit, (vi); (L4)
+  `#ifdef A`, `#line LN`; `h09`, `h09b`), until Kiln WP-3893, also a rule (2) limit, (f); (L4)
   macros the dependency's build defines and this observer's command line
   does not mention at all; (L5) predefines and flags other than `-D` and
-  definition-ending `-U`, by definition; (L6) a `-D` macro whose
+  definition-ending `-U`, by definition (a predefine-only group that holds
+  a skipped inclusion is counted in
+  `verify.ownership.predefine_skipped_includes` instead); (L6) a `-D` macro whose
   replacement in the dependency's build would run a stack event or
-  `__COUNTER__`, or name another macro in a pragma operand (`k1`–`k4`).
-  Until Kiln WP-3894, a
-  `push_macro`/`pop_macro` run by `_Pragma` or with a macro-expanded
-  operand in a read-only context is refused by rule (2) (interims (A),
-  (B)) rather than counted, though its name or existence was chosen by a
-  `-D` macro (`h05`, `h05b`–`h05f`, `r07`;
-  `wp180_limit_iii_pragma_operator_shift_from_cmdline_macro`), an
-  over-refusal also where nothing owned or command-line chose it; the
-  named bounds are pinned by
+  `__COUNTER__`, or name another macro in a pragma operand (`k1`–`k4`);
+  (L7) a group rule (2) does not judge (no inclusion in it) whose
+  condition reads an evented name or a state builtin: it is neither
+  refused nor counted, its provenance having come only through the
+  stack model design 180r3 removed (case 8 of
+  `wp180_limit_iii_cmdline_skipped_variants`, the two-names cases of
+  `wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1`); accepted, as ruled at
+  the P1c review: the count is an estimate whose under-counts are named,
+  and the verdict does not move (review P1c `l7_define`, `l7_guard`,
+  `l7_hasinc`, `l7_nested`: limit (ii), accepted before and after;
+  `wp180r3_l7_unjudged_evented_groups_limit_ii`). A group whose condition
+  reads an evented name is refused by (d), not counted, when judged
+  (`h01`–`h03b`, `g06a`, `g06c`, `h05`–`h05f`, `r07`, `k1`, `k3`, `k4`;
+  `wp180r_limit_iii_stack_provenance_by_matched_push`,
+  `wp180_limit_iii_pragma_operator_shift_from_cmdline_macro`,
+  `wp180r3_interim_over_refusals`); the named bounds are pinned by
   `wp180_limit_iii_named_bounds_line_counter_balanced_shift`. *Nesting
   rule* (`N-F3`): a conditional directive nested inside a skipped group
   (`CondOutcome::Dead`) is not evaluated and not counted separately (the
@@ -622,11 +728,12 @@ is a **dependency entity** if
   inside the enclosing taken group — and not merely by syntactic nesting;
   each skipped sibling branch (`NotTaken` or `NotEvaluated`) of a
   conditional whose condition or an earlier branch read a command-line or
-  derived macro is counted as one skipped group. An owned `#undef`,
-  `#define` or unfaithful `pop_macro` that changes a command-line macro's
-  binding is already refused by rule (2) (c, d′), whereas a faithful owned
-  `push_macro`/`#undef`/`pop_macro` (or `push_macro`/`#define`/`pop_macro`)
-  pair that restores a `-D` macro is counted, not refused (`N-F2`); (iv) **a
+  derived macro is counted as one skipped group. An owned `#undef` or
+  `#define` that changes a command-line macro's binding is already
+  refused by rule (2) (c), and an owned `push_macro`/`#undef`/`pop_macro`
+  (or `push_macro`/`#define`/`pop_macro`) pair that restores a `-D` macro
+  makes the name evented, so a judged read of it is refused by (d)
+  (`N-F2`); (iv) **a
   read-only definition is taken as present in the dependency's build
   wherever it is made**: a read-only header that owned code includes,
   conditionally or not, is taken as the dependency's build includes it
@@ -640,27 +747,25 @@ is a **dependency entity** if
   `Entered`, `is_header_import`) produces no `IncContext::Imported`
   conditional, so that path of the checks is
   tested only synthetically; (vi) **events only the dependency's build
-  runs** (known wrong answers; design 180r3): rule (2) judges
-  only the stack events and `__COUNTER__` expansions this build ran, so
-  it accepts a read-only macro an owned file redefines, or an owned
-  macro, expanded in read-only text, that runs a stack event or
-  `__COUNTER__` there (`i01`, `i01b`, `i02`, `i03`, `i04`); a
-  `push_macro` or `pop_macro` whose operand an owned macro chose and that
-  names a macro the walk does not track here (`i14`, `i14b`, `i14c`);
-  `__COUNTER__` read through a binding an unfaithful pop restored
-  (`i06`); `#line` (`i07`, `i07b`); and a guard skip after an unfaithful
-  pop (`i08b`). It also accepts: an owned function-like macro named in
-  read-only text without `(`, which the dependency's build may bind to
-  an object-like macro that runs a stack event (`A`: `v_fl`, `v_flc`; no
-  expansion is recorded here); a computed `#include` in read-only text
-  whose operand an owned macro chose, or an unfaithful `pop_macro`
-  restored, or an influenced directive defined, entering a file that
-  defines a macro with no stack event (`B`, `C`: `depf`, `dep`, `b3`;
-  `j5` generalised); and, outside F1's wording, an owned macro in an
-  unguarded read-only file included twice, which the dependency's build
-  may bind to `_Pragma("once")` (`D`), and a `push_macro`/`pop_macro`
-  pair whose operand an owned macro chose, naming a macro with no other
-  stack event (`J1B`). Clang 19 proofs: `refs/archive/design-180r3`. The
+  runs**, under F1: closed by (d), (f), (g), (h) at the price of these
+  over-refusals, until the rule moves onto Kiln's shadow preprocess
+  (design 180r2, P3): every judged read of an evented name (`r03`, `o2`,
+  `h01`–`h03b`, `g06a`, `g06c`, `h07`, `i15`, `k1`–`k4`); every judged
+  read of `__COUNTER__`, `__LINE__`, `__FILE__`, `__FILE_NAME__`,
+  `__BASE_FILE__`, `__INCLUDE_LEVEL__` (`c3`, `h08`, `i05`, `i17`); every
+  translation unit that reaches a computed inclusion in read-only text,
+  whatever its outcome (`k_r3_once`, `k_r3_guard`); every guard skip of a
+  disturbed guard, and every once or import skip of a file an influenced
+  inclusion entered (`wp180r3_interim_over_refusals`); a state builtin
+  read in an owned header's own guard, not exempt for its own file
+  (`k_r2`, clang 0 / 0); every guard and once skip of a stream the walk
+  cannot order (`k_r4`). **Known wrong answers that
+  remain** (`wp180r3_f1_residuals_accepted`): a push and its pop both
+  hidden in owned macros (`j1`); a `push_macro`/`pop_macro` pair whose
+  operand an owned macro chose, naming a macro with no other stack
+  event (`J1B`); an owned macro that the dependency's build binds to
+  `_Pragma("once")` in a file included twice (`D`). Clang 19 proofs:
+  `refs/archive/design-180r3`. The
   dependency was compiled against what it
   includes, so its binary bakes in the types, typedefs, exception types
   and RTTI of an owned header it includes: moving them breaks it
@@ -851,12 +956,20 @@ later skipped `#include` in a read-only file, and C++20 `import` inside
 a skipped group; `q14`, `skipped-t01`, and `skipped-t02` are now
 determinate); (iii) a condition that reads a macro defined, or left
 undefined, by any build's command line or predefines (`-DDEP_BUILD` of
-the dependency's build, `-D` / `-U` of the observer's), not refused and
-wrong where the builds differ (observer-side `-D`/`-U` hits are counted
-in `verify.ownership.cmdline_skipped_groups` and noted per site via
-section 47 under option (c), kept un-narrowed pending LLVM measurement
-and the follow-up token-level content check ([KR15](../docs/requests/KR15-skipped-inclusions.md))); (iv) a read-only definition taken as
-present in the dependency's build wherever it is made; (v) header
+the dependency's build, `-D` / `-U` of the observer's): an
+observer-side `-D`/`-U` hit whose skipped group holds a skipped
+inclusion directive (directly or in a nested group) is indeterminate
+(`kiln/skipped-include-rows`, WP-216), and a predefine-only one is
+counted in `verify.ownership.predefine_skipped_includes`, a lower bound
+until Kiln WP-3865 (WP-216 round 4, ledger row 86); every `-D`/`-U`
+hit, derived ones included, is counted in
+`verify.ownership.cmdline_skipped_groups` and noted per site via
+section 47; a hit without a skipped inclusion is not refused; a `-D`
+that reaches an inclusion's condition through a definition made in a
+group it governs is a derived hit (WA-1); and the count's under-counts
+(§2.1 (iii), L1–L6), among them a predefine that acts through such a
+definition, are not seen and are wrong where the builds differ; (iv) a read-only
+definition taken as present in the dependency's build wherever it is made; (v) header
 units, kept safe only by `UnitInfo/imports`; and the accepted
 over-refusals `skipped-d04` and `skipped-d04c` (§9.2 (f)).
 
@@ -3614,7 +3727,8 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
-| `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition, a `-U` undefine that ended a definition, or a macro derived under one, and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): informational (does not refuse); emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
+| `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition, a `-U` undefine that ended a definition, or a macro derived under one, and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): each that holds a skipped inclusion directive (directly or in a nested group) also makes `<order>` indeterminate (`kiln/skipped-include-rows`, WP-216); otherwise informational; emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
+| `verify.ownership.predefine_skipped_includes` | read-only skipped conditional groups that hold a skipped inclusion directive (directly or in a nested group) and whose only configuration input is a compiler predefine (`DefSource::Predefined`, read directly or through an earlier branch; no command-line `-D`/`-U` or macro derived under one), not refused by rule (2) (§2.1 limit (iii), WP-216 round 4, operator option B): they do **not** make `<order>` indeterminate; a **lower bound** of the shape's effect (a predefine read through a definition or `#undef` made in a group it governs, a name the observer's flags leave unbound, and `__has_include`/`__has_feature` conditions, are not counted) pending Kiln WP-3865, which resolves the file a skipped inclusion would find (ledger row 86). Predefines that flags bind are counted too (`-O`, `-fexceptions`, `-frtti`, `-fPIC`, `-pthread`, `-m*`), not only another standard's or compiler's. "No command-line macro" is what the record shows: a `-D` that reaches the group only through absence (L1, a skipped `#define` or `#undef`) is not seen, so such a group is counted here where it should be indeterminate; and a `-D` that only repeats a predefine (`-D_GNU_SOURCE` in C++ on Linux) is a command-line read, so its groups are indeterminate, not counted (§2.1 limit (iii)). Forced includes (`-include`, as CMake's precompiled header uses) are not yet command-line input: a forced definition that repeats a predefine hides the group from this count, and a forced `#undef` that decides a group is silent, until Kiln WP-3971; emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
@@ -3916,9 +4030,14 @@ empty message.
   condition that reads a macro defined or left undefined by any
   build's command line or predefines (`-DDEP_BUILD`, `-D`, `-U`;
   observer-side `-D`/`-U` hits are counted in
-  `verify.ownership.cmdline_skipped_groups` and noted per site without
-  refusal under option (c), pending LLVM measurement and the follow-up
-  token-level content check), a
+  `verify.ownership.cmdline_skipped_groups` and noted per site, and
+  `-D`/`-U` hits are indeterminate (`kiln/skipped-include-rows`,
+  WP-216) where the group holds a skipped inclusion directive, and
+  predefine-only hits there are counted in
+  `verify.ownership.predefine_skipped_includes`, a lower bound until
+  Kiln WP-3865; a `-D` that acts through a definition made in a
+  governed group is a derived hit, and the count's under-counts are not
+  seen), a
   read-only definition taken as present in the dependency's build
   wherever it is made, header units kept safe only by
   `UnitInfo/imports`, and the accepted over-refusals `skipped-d04` and
@@ -4481,44 +4600,57 @@ per Kiln WP-3729, failing closed on `Structure` scope). *Named limits*:
 `i10`) controlling a later skipped `#include` in a read-only file, and a C++20
 `import "own.h";` inside a skipped group (not a `#` directive), are not
 caught by `has_skipped_inc` (the former classic non-MI `#ifndef ... #else ... #endif`
-`q14` over-refusal is now determinate); (b) *command-line macros and predefines (option (c): counted and noted,
-not refused)*: command-line `-D`/`-U` and compiler predefines are not
-owned, so a skipped conditional group in a read-only file or on a
-read-only chain whose condition (or an earlier branch) reads one is not
-refused, and where the observer's and dependency's build flags differ
-the answer is wrong (`-DDEP_BUILD`, `-DOWN_H`, `-DDEP_NO_OWN`,
+`q14` over-refusal is now determinate); (b) *command-line macros
+and predefines (indeterminate where the group holds a skipped
+inclusion)*: command-line `-D`/`-U` and compiler predefines are not
+owned, and where the observer's and dependency's build flags differ a
+skipped conditional group in a read-only file or on a read-only chain
+whose condition (or an earlier branch) reads one may be taken in the
+dependency's build (`-DDEP_BUILD`, `-DOWN_H`, `-DDEP_NO_OWN`,
 `-DDEP_NO_F`, `-U`; `wp180_fr3_command_line_macros_are_a_named_limit`,
 `wp180_limit_iii_x1c_d_counts_and_notes_without_refusal`,
 `wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). Every observer-side `-D`, definition-ending `-U` (`f11`), or derived
-command-line macro hit (`SF-F1`, `f01`, `f01b`; through a clean
-`push_macro`/`pop_macro` pair Kiln matched (§2.1 rule (2)(d′)) `WA-g1`,
-`g06a`, `g06c`, `h01`–`h03b`, and through `__COUNTER__` `h08`; excluding
+command-line macro hit (`SF-F1`, `f01`, `f01b`; a read of an evented
+name or of `__COUNTER__` in a judged group, `WA-g1`, `g06a`, `g06c`,
+`h01`–`h03b`, `h08`, is refused by §2.1 (d), (f); excluding
 compiler predefines, flags other than `-D`/definition-ending `-U`, plain
 `-U` of an undefined name, and groups refused by rule (2), never counted;
 under §2.1 limit (iii)'s contract: the count is informational and per
 observer; it is a lower bound, and the classes below are the known ways
-it is off: the named over-counts U1–U5 (short-circuited
-operands `f10`, a nil-effect command-line-dependent stack shift `h07`,
-a same-either-way `__COUNTER__`/`__LINE__` read, the per-macro
+it is off: the named over-counts U1, U4, U5 (short-circuited
+operands `f10`, a same-either-way `__COUNTER__`/`__LINE__` read, the per-macro
 breakdown crediting each macro of a site's union with the site's whole
-count) and under-counts L1–L6 (directives in a skipped group `MF-g1`,
-`h04`; macro-named `#include` `WA-g2`, `g10`; `#line` `h09`, `h09b`,
-also a rule (2) limit, (g) below; macros the observer never mentions;
-predefines and other flags; a `-D` macro whose replacement in the
-dependency's build would run a stack event or `__COUNTER__`, or name
-another macro in a pragma operand, `k1`–`k4`), a zero
-count never proves independence from flags, and a `_Pragma` or
-macro-expanded `push_macro`/`pop_macro` in a read-only context is
-refused, not counted, until Kiln WP-3894 (`h05`–`h05f`, `r07`);
+count) and under-counts L1–L7 (directives in a skipped group `MF-g1`;
+macro-named `#include` `WA-g2`, `g10`, refused by §2.1 (g) in read-only
+text; `#line` `h09`, `h09b`, refused by §2.1 (f); macros the observer
+never mentions; predefines and other flags; a `-D` macro whose
+replacement in the dependency's build would run a stack event or
+`__COUNTER__`, or name another macro in a pragma operand, `k1`–`k4`;
+an unjudged group reading an evented name), a zero count never proves
+independence from flags, and a group reading an evented name (`h04`,
+`h05`–`h05f`, `r07`) is refused by §2.1 (d) when judged, not counted;
 following §2.1 (iii)'s nesting rule `N-F3`) is counted
 in `verify.ownership.cmdline_skipped_groups` and emitted as a
-deterministic per-site note via section 47 (§9.4) without changing the
-verdict, to be measured on LLVM and narrowed later by a token-level content check of skipped groups
-([KR15](../docs/requests/KR15-skipped-inclusions.md)) (K3 and an owned `#undef`,
-`#define` or unfaithful `pop_macro` (rule (2)(d′)) changing a `-D`
-remain refused, while an owned bracket, an owned `push_macro`, `#undef`
-and `pop_macro` of the name with only owned directives of it between,
-is counted, `N-F2`);
+deterministic per-site note via section 47 (§9.4); one whose group, or
+a group nested in it, holds a skipped inclusion directive also makes
+`<order>` indeterminate (`kiln/skipped-include-rows`, WP-216,
+`wp216_limit_iii_only_a_group_with_a_skipped_inclusion`) until the
+record resolves the header a skipped inclusion would name
+([KR15](../docs/requests/KR15-skipped-inclusions.md)), and so does such
+a group that also read a compiler predefine; one whose only
+configuration input is a compiler predefine (`DefSource::Predefined`)
+is counted in `verify.ownership.predefine_skipped_includes` instead, a
+lower bound until Kiln WP-3865 (WP-216 round 4, operator option B,
+ledger row 86, `wp216_r3_limit_iii_predefines`); a group
+without one is not refused, to be narrowed later by a token-level
+content check of skipped groups. A `-D` that reaches an inclusion's
+condition through a definition made in a group it governs (WA-1) is a
+derived hit, so indeterminate
+(`wp216_r3_wa1_derived_definition_is_indeterminate`); an under-count
+(L1–L6) of a group with a skipped inclusion fails open (K3 and an owned `#undef`
+or `#define` (rule (2)(c)) changing a `-D` remain refused, and so,
+with design 180r3, is a judged read of a name an owned bracket
+`push_macro`, `#undef`, `pop_macro` made evented, `N-F2`);
 (c) *a read-only definition is taken as present in the dependency's
 build wherever it is made*, including under an owned taken group or in
 a read-only header owned code includes (`skipped-v13`); (d) *header
@@ -4547,23 +4679,16 @@ is refused, although the dependency's own build makes the same
 definition: the observer's translation unit does not re-enter the
 header, so what that second inclusion would define is not shown, and
 the walk keeps the first inclusion influenced throughout;
-(g) *events only the dependency's build runs* (§2.1 limit (vi); known
-wrong answers; design 180r3): rule (2)(d′) and (f) judge only
-the stack events and `__COUNTER__` expansions this build ran (an
-unfaithful pop inside `(q,p)` is a pair the dependency's build may lack
-or match differently; a condition's `__COUNTER__` read is a hit *when*,
-not *exactly when*, an earlier expansion was owned or influenced), so a
-read-only macro an owned file redefines, or an owned macro, expanded in
-read-only text, that runs a stack event or `__COUNTER__` there (`i01`,
-`i01b`, `i02`, `i03`, `i04`), a stack event whose operand an owned
-macro chose naming an untracked macro (`i14`, `i14b`, `i14c`),
-`__COUNTER__` through a binding an unfaithful pop restored (`i06`),
-`#line` (`i07`, `i07b`) and a guard skip after an unfaithful pop
-(`i08b`) are accepted; an owned function-like macro named without `(`
-(`A`), a computed `#include` whose operand diverges entering a file that
-defines a macro with no stack event (`B`, `C`), a hidden
-`_Pragma("once")` (`D`) and an owned-chosen stack operand naming a macro
-with no other stack event (`J1B`) are accepted too.
+(g) *events only the dependency's build runs* (§2.1 limit (vi);
+design 180r3): under F1, rule (2) (d), (f), (g), (h) refuse every judged
+read of an evented name or of `__COUNTER__`, `__LINE__`,
+`__INCLUDE_LEVEL__`, every translation unit that reaches a computed
+inclusion in read-only text and every guard skip of a disturbed guard,
+named over-refusals until the rule moves onto Kiln's shadow preprocess
+(P3). A push and its pop both hidden in owned macros (`j1`), an
+owned-chosen stack operand naming a macro with no other stack event
+(`J1B`) and a hidden `_Pragma("once")` (`D`) remain known wrong
+answers.
 
 **A stated limit: TU-local entities of one name** (WP-111 review F3).
 Two translation units may each have their own entity of one name and
@@ -4712,8 +4837,15 @@ when 0). The run folds section 47 from every accepted `ok` shard of this
 run (whatever its verdict, after `ours` accepts the shard), summing the
 total count and deduplicating sites deterministically by `(file, line,
 column)` with unioned sorted macro names, observer count, and least
-plan-position `first` observer. Section 47 is **informational**: it
-never changes any observer's state or the run's verdict.
+plan-position `first` observer. Section 47 itself is
+**informational**: it never changes any observer's state or the run's
+verdict; the verdict changes through the cause each such group that
+holds a skipped inclusion directive adds to `<order>`
+(`kiln/skipped-include-rows`, §2.1 limit (iii), WP-216). A group that
+read only a compiler predefine is not in section 47 or that counter;
+where it holds a skipped inclusion it is counted in
+`verify.ownership.predefine_skipped_includes` (§7.2) and adds no cause
+(WP-216 round 4, ledger row 86).
 
 **Read-only includers cutting owned headers** (section 64, `read_only_cuts`,
 ignorable). Under a non-empty rule table, step 1's walk records every
@@ -4850,7 +4982,8 @@ stale rule <index> direct <n> kept_via <n> <main file>    at most 100, then `sta
 unused rule <index>
 kept <key> held <n> via <n> unfit <n>[ <name>]   for each kept key not held by some folded observer with via 0 and unfit 0 (WP-220 fix round 2)
 ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`
-note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; not refused, limit (iii))    informational (WP-180 limit (iii) option (c)); omitted when 0
+note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group holding an inclusion; another standard, compiler, target or flag set may enter it, and a -D may have decided it through a skipped definition (L1); not refused, a lower bound until Kiln WP-3865, limit (iii))    WP-216 round 4, ledger row 86; omitted when 0
+note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))    each such group that holds a skipped inclusion is also a `kiln/skipped-include-rows` cause (WP-180 limit (iii) option (c), WP-216); omitted when 0
 note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur
 note: cmdline skipped group at <file>:<line>:<column> (<macros, ", ">) in <observers> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)`
 surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0 (`references` summed over `verified` and `mismatch` observers)
@@ -5125,7 +5258,8 @@ follows `"agreement"` when a fold result is attached:
     "verify.ownership.peak.open_files": <n>,
     "verify.ownership.peak.part_bytes": <bytes>,
     "verify.ownership.peak.parts_used": <n>,
-    "verify.ownership.peak.spill_bytes": <bytes>
+    "verify.ownership.peak.spill_bytes": <bytes>,
+    "verify.ownership.predefine_skipped_includes": <n>    /* omitted when 0; WP-216 round 4, limit (iii), a lower bound */
   }
 }
 ```
