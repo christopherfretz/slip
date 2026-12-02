@@ -53,10 +53,8 @@ pub struct Image<'a> {
     pub observers: &'a [(&'a str, &'a [&'a str])],
     /// The declared text (`spec/verify.md` §2.3): `relocate`, `kept`, … lines.
     pub declared: &'a str,
-    /// The stayers, by key: each becomes a `kept` line naming the unit of
-    /// that key as `slip units` names it in the post-image (in the
-    /// pre-image when the post-image has no unit of that key, for a stayer
-    /// whose signature names a mover), appended to `declared`.
+    /// The stayers, by unit id: each becomes a `kept @<unit id>` line,
+    /// appended to `declared` ([`kept_names`]).
     pub kept_keys: &'a [Digest],
     /// The language standard, as in `-std=<std>`.
     pub std: &'a str,
@@ -171,57 +169,13 @@ pub fn verify_image(work: &Path, img: &Image<'_>) -> Outcome {
     }
 }
 
-/// The `kept` entity of each stayer key, `[<kind>] <name>` as `slip units`
-/// names it in the post-image, else in the pre-image (a stayer whose
-/// signature names a mover has another key in the post-image).
-fn kept_names(
-    bin: &Path,
-    work: &Path,
-    plan: &str,
-    image: [&str; 4],
-    keys: &[Digest],
-) -> Result<Vec<String>, String> {
-    if keys.is_empty() {
-        return Ok(Vec::new());
-    }
-    let units = |post: bool| -> Result<Vec<(String, String)>, String> {
-        let mut args = vec!["units", "--plan", plan, "--store", "store"];
-        args.extend(image);
-        if post {
-            args.push("--post-image");
-        }
-        let out = run(bin, work, &args)?;
-        if out.status.code() != Some(0) {
-            return Err(format!("slip units: {}", out.stderr.trim()));
-        }
-        // `<key, 16 hex> <kind> <class> <flags> <name>` (`spec/exec.md` §8.9).
-        Ok(out
-            .stdout
-            .lines()
-            .filter_map(|l| {
-                let mut w = l.splitn(5, ' ');
-                // The entity as `[<kind>] <text>` (§2.3): units of two kinds
-                // can share a name (`typedef struct F F;`).
-                let key = w.next()?.to_owned();
-                let kind = w.next()?;
-                let name = w.nth(2)?;
-                Some((key, format!("[{kind}] {name}")))
-            })
-            .collect())
-    };
-    let (pre_units, post_units) = (units(false)?, units(true)?);
-    let mut names = Vec::new();
-    for k in keys {
-        let hex = k.to_string();
-        let of_key = |us: &[(String, String)]| {
-            us.iter().find(|(key, _)| hex.starts_with(key.as_str())).map(|(_, n)| n.clone())
-        };
-        let Some(name) = of_key(&post_units).or_else(|| of_key(&pre_units)) else {
-            return Err(format!("the stayer {hex} is no unit of either image"));
-        };
-        names.push(name);
-    }
-    Ok(names)
+/// The `kept` entity of each stayer key: `@<unit id>`, all 64 digits (design 224r
+/// §2, §5). `slip declare` binds it to the one unit of that id in the pre-images; the
+/// harness reads no unit's name (P-b: fix round 4's lookup of the key's display name in
+/// `slip units`, to write `kept [<kind>] <name>`, is gone with the bug class "a target
+/// bound by matching printed names").
+fn kept_names(keys: &[Digest]) -> Vec<String> {
+    keys.iter().map(|k| format!("@{k}")).collect()
 }
 
 fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, String> {
@@ -270,7 +224,7 @@ fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, Strin
         .to_owned();
     let image = ["--root", pre_s, "--post", post_s];
     let mut declared = img.declared.to_owned();
-    for name in kept_names(bin, work, &plan, image, img.kept_keys)? {
+    for name in kept_names(img.kept_keys) {
         let _ = writeln!(declared, "kept {name}");
     }
     let has_rule = declared.lines().any(|l| {

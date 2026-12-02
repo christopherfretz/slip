@@ -174,6 +174,10 @@ fn rec(key: &Key, name: &str) -> Record {
         indeterminate: false,
         local: false,
         files: Vec::new(),
+        tu_local: false,
+        unit_id: Some(key.id()),
+        unit_file: None,
+        designator: None,
     }
 }
 
@@ -216,6 +220,10 @@ fn pre() -> Pre {
         indeterminate: true,
         local: false,
         files: Vec::new(),
+        tu_local: false,
+        unit_id: Some(Digest([9; 32])),
+        unit_file: None,
+        designator: None,
     };
     let recs = sorted(vec![
         rec(&n, "n"),
@@ -712,9 +720,11 @@ fn wp220_entity_by_key_prefix() {
     let mut rec_a = rec(&key(KeyKind::Variable, Parent::Root, ident("a"), None), "a");
     let mut rec_b = rec(&key(KeyKind::Variable, Parent::Root, ident("b"), None), "b");
     rec_a.id = Digest([0xab; 32]);
+    rec_a.unit_id = Some(rec_a.id);
     let mut bid = [0xab; 32];
     bid[31] = 0xcd;
     rec_b.id = Digest(bid);
+    rec_b.unit_id = Some(rec_b.id);
     let mut recs = fx.recs.clone();
     recs.extend([rec_a, rec_b]);
     let recs = sorted(recs);
@@ -736,6 +746,101 @@ fn wp220_entity_by_key_prefix() {
     ] {
         assert_eq!(read(bad).unwrap_err().kind, ErrorKind::Syntax, "{bad}");
     }
+}
+
+// P-b (design 224r §2; bug class: a declare target bound by matching printed
+// names, or by a raw `KeyId`, instead of by the unit id): `@<hex>` resolves among
+// unit ids through `unit_ref::resolve`, the fold's resolver. A TU-local record
+// answers to its unit id, `local_unit_key(KeyId, file)` (`Record::unit_id`), and the line
+// carries its `KeyId`; its raw `KeyId` names nothing (`no unit`, with a hint that
+// lists its unit ids and files); a prefix two unit ids share is `ambiguous`,
+// listing both in full, and never takes the first.
+#[test]
+fn declare_key_is_unit_id_prefix() {
+    use slip_model::migrate::local_unit_key;
+    let fx = pre();
+    let local = key(KeyKind::Function, Parent::Unit(fx.n.id()), ident("helper"), None);
+    // Two TUs, each declaring its own `helper` first in its own file: a record each, with
+    // the unit id `slip_digest` gives (`Record::unit_id`, the fold's).
+    let (ua, ub) =
+        (local_unit_key(&local.id(), b"/s/a.cpp"), local_unit_key(&local.id(), b"/s/b.cpp"));
+    let mut recs = fx.recs.clone();
+    for (f, u) in [(&b"/s/a.cpp"[..], ua), (&b"/s/b.cpp"[..], ub)] {
+        let mut tu = rec(&local, "n::helper()");
+        tu.local = true;
+        tu.tu_local = true;
+        tu.files = vec![f.to_vec()];
+        tu.unit_id = Some(u);
+        tu.unit_file = Some(f.to_vec());
+        recs.push(tu);
+    }
+    let recs = sorted(recs);
+    let text = |kw: &str, id: &Digest, n: usize| format!("{kw} @{}", &id.to_string()[..n]);
+    // By either unit id (16 digits or all 64), the line binds the record: its `KeyId`.
+    for (id, n) in [(ua, 16), (ub, 64), (ub, 20)] {
+        let r = resolve(&read(&text("changed", &id, n)).unwrap(), &recs, &[]).unwrap();
+        assert_eq!(r.changed, [local.id()], "{id} {n}");
+        let r = resolve(
+            &read(&format!("relocate n => :: fresh\n{}", text("kept", &id, n))).unwrap(),
+            &recs,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(r.kept, [local.id()], "{id} {n}");
+    }
+    // The raw `KeyId` of the TU-local unit: `no unit`, with the hint naming both unit ids
+    // and their files.
+    for n in [16, 64] {
+        let got = err(&text("changed", &local.id(), n), &recs, &[]);
+        assert_eq!((got.line, got.kind), (1, ErrorKind::NoUnit), "{got}");
+        assert!(got.detail.contains("TU-local"), "{got}");
+        for (u, f) in [(ua, "/s/a.cpp"), (ub, "/s/b.cpp")] {
+            assert!(got.detail.contains(&format!("@{u} ({f})")), "{got}");
+        }
+    }
+    // A program-wide record still answers to its `KeyId`.
+    let r = resolve(&read(&text("changed", &fx.c.id(), 16)).unwrap(), &recs, &[]).unwrap();
+    assert_eq!(r.changed, [fx.c.id()]);
+    // Two unit ids that share 16 digits: the prefix is `ambiguous`, both listed in
+    // full; more digits pick one.
+    let mut a = rec(&key(KeyKind::Variable, Parent::Root, ident("a"), None), "a");
+    let mut b = rec(&key(KeyKind::Variable, Parent::Root, ident("b"), None), "b");
+    a.id = Digest([0xab; 32]);
+    a.unit_id = Some(a.id);
+    let mut bid = [0xab; 32];
+    bid[31] = 0xcd;
+    b.id = Digest(bid);
+    b.unit_id = Some(b.id);
+    let mut recs2 = recs.clone();
+    recs2.extend([a.clone(), b.clone()]);
+    let recs2 = sorted(recs2);
+    for first in [false, true] {
+        // Either order of the records: never the first.
+        let mut rs = recs2.clone();
+        if first {
+            rs.reverse();
+        }
+        let got = err(&text("changed", &a.id, 16), &rs, &[]);
+        assert_eq!((got.line, got.kind), (1, ErrorKind::Ambiguous), "{got}");
+        assert!(got.detail.contains(&format!("@{}", a.id)), "{got}");
+        assert!(got.detail.contains(&format!("@{}", b.id)), "{got}");
+    }
+    let r = resolve(&read(&text("changed", &b.id, 64)).unwrap(), &recs2, &[]).unwrap();
+    assert_eq!(r.changed, [b.id]);
+    // A local record that is not TU-local (a using-declaration: no linkage, not in an
+    // unnamed namespace; `Record::tu_local`) has its `KeyId` for unit id, as the fold
+    // names it (the planner's `kept`): it binds by it, and by no file's
+    // `local_unit_key`.
+    let ud = key(KeyKind::UsingDeclaration, Parent::Unit(fx.n.id()), ident("g"), None);
+    let mut u = rec(&ud, "n::<using dep::g>");
+    u.local = true;
+    u.files = vec![b"/s/a.cpp".to_vec()];
+    let recs3 = sorted([recs.clone(), vec![u]].concat());
+    let kept = |id: &Digest| format!("relocate n => :: fresh\n{}", text("kept", id, 16));
+    let r = resolve(&read(&kept(&ud.id())).unwrap(), &recs3, &[]).unwrap();
+    assert_eq!(r.kept, [ud.id()]);
+    let got = err(&kept(&local_unit_key(&ud.id(), b"/s/a.cpp")), &recs3, &[]);
+    assert_eq!((got.line, got.kind), (2, ErrorKind::NoUnit), "{got}");
 }
 
 // WP-220 fix round 2 (design §1.2): `placed` resolves in the post-images
@@ -834,7 +939,9 @@ fn stay_pre() -> StayPre {
     let mut ra = rec(&key(KeyKind::Class, Parent::Unit(lb), ident("LA"), None), "x::LA");
     let mut rb = rec(&key(KeyKind::Class, Parent::Unit(la), ident("LB"), None), "x::LB");
     ra.id = la;
+    ra.unit_id = Some(la);
     rb.id = lb;
+    rb.unit_id = Some(lb);
     let mut recs = p.recs.clone();
     recs.extend([
         rec(&ns_inner, "n::inner"),
@@ -1916,6 +2023,10 @@ fn existing_fixture() -> ExistingFixture {
         indeterminate: true,
         local: false,
         files: Vec::new(),
+        tu_local: false,
+        unit_id: Some(Digest([0xfe; 32])),
+        unit_file: None,
+        designator: None,
     };
     let pre = vec![
         rec(&legacy, "legacy"),
