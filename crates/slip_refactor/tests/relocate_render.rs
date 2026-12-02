@@ -9798,3 +9798,5 @@ fn render_wp232_staying_consteval_block_verifies() {
         assert!(r.out.stay_set.kept.contains(k), "consteval block key {k} missing from kept");
     }
 }
+
+include!("zz_review-232b_cases.rs");
