@@ -515,8 +515,10 @@ block refusal, where a collision still fails the fold. A round with a block
 refusal computes its collisions by the same logic and records them, without an
 error, in `FoldOutput::provisional_collisions` (in id order, each with its
 first staying and first moving copy, as the error names them); `slip migrate
-survey` reports them (§10). A round the map refuses (`inline_mismatch`,
-`inline_unknown`, which the fold, running first, does not see) is still read,
+survey` reports them (§10). A round the map refuses (any refusal the map writes,
+for example `inline_mismatch`, `inline_unknown`, W3 `include_split` for an
+opening with no basis decision, or a tier-1 site reason; the fold, running
+first, does not see them) is still read,
 which fails closed: its collision is an error although the round is never
 applied (review 243 SF-1, a known limit). The full fix is for whoever applies
 an accepted round to raise the error from the fold's collision data, and the
