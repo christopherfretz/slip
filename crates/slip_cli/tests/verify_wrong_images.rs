@@ -866,6 +866,7 @@ wrong_images! {
     zz_review_238b_two_view_fn_dep_split_keep => "zz_review-238b/two-view-fn-dep-split-keep";
     zz_review_238b_two_view_fn_dep_split_inst => "zz_review-238b/two-view-fn-dep-split-inst";
     zz_review_238b_fn_dep_all_move_right => "zz_review-238b/fn-dep-all-move-right";
+    zz_review_238b_a2_same_sig_no_call => "zz_review-238b/a2-same-sig-no-call";
 }
 
 /// WP-238 (FD-1): `wp232/requalified-dependent-friend-right` must have ONLY

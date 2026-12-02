@@ -1,0 +1,1 @@
+review-238b Q3: a2 without the call in run(): only the resolved friend's target (a more constrained same-signature acme::g wins) can reject it. clang 19: pre befriends legacy::g<C> (unconstrained), post acme::g<C> requires true (mangled _ZN4acme1gINS_1CEQLb1EEEiT_).
