@@ -13,7 +13,7 @@
 //! to the inherited stdout and stderr):
 //!
 //! ```text
-//! host: rustc=…; clang++-19=…; clang-19=…; libc++=…; libstdc++=…; kiln=…
+//! host: rustc=…; clang++-19=…; clang-19=…; libc++=…; libstdc++=…; kiln=…[; host_root=…][; CPATH=…]
 //! ==> <name>
 //! <name>: ok (<seconds>s)                                          seconds with one decimal
 //! <name>: ok (<seconds>s; <n> binaries, longest <name> <seconds>s) for `test` and `kiln`
@@ -29,12 +29,19 @@
 //! `SLIP_DIGEST_DERIVED` or `SLIP_DIGEST_TIMES` in its environment; the
 //! `transform` and `clang-lint` steps also without `SLIP_REQUIRE_ALL`, and
 //! test binaries and doc tests with `SLIP_REQUIRE_ALL=1`. Every cargo
-//! command and test binary runs without the tool overrides `SLIP_CLANG`,
-//! `SLIP_CLANGXX` and `SLIP_BIN` ([`TOOL_OVERRIDE_VARS`], WP-246), so the
-//! gate's clang is the `clang++-19` that `preflight` checked and the
-//! `host:` line names, and its `slip` is the one it built. With
-//! `SLIP_BLESS` set (the script tests would write their `expect.txt`) no
-//! step runs and the gate fails.
+//! command and test binary runs without the tool overrides
+//! ([`TOOL_OVERRIDE_VARS`]: `SLIP_CLANG`, `SLIP_CLANGXX`, `SLIP_BIN`,
+//! `KILN_RESOURCE_DIR`, `CCC_OVERRIDE_OPTIONS`; WP-246). Because cargo's
+//! `[env]` configuration can still re-inject `SLIP_CLANG` into `cargo xtask
+//! transform`, `transform` and `clang-lint` print a deterministic
+//! `clang: <abs-path> (<version>)` oracle line, and `ci` fails the step if
+//! that line is missing or does not match `preflight`'s `clang++-19`
+//! resolved path and `--version`. Non-default `SLIP_CI_HOST_ROOT` and any
+//! set `CPATH`/`CPLUS_INCLUDE_PATH`/`C_INCLUDE_PATH` are recorded on the
+//! `host:` line. With any variable of [`FORBIDDEN_GATE_VARS`] set (even
+//! empty) — `SLIP_BLESS`, `SLIP_P1_LIST`, `SLIP_CASE`, `SLIP_PITFALLS_ONLY`,
+//! `WP172_INSPECT_ITEM9`, or `SLIP_WP086_DUMP_LIMIT` — no step runs and the
+//! gate fails.
 
 use crate::lint;
 use crate::test_runner::{self, WorkspaceMeta};
@@ -311,6 +318,11 @@ impl StepEnv {
     }
 }
 
+/// Include-path environment variables that clang reads when compiling,
+/// recorded on the `host:` line in deterministic order whenever set
+/// (WP-246 FR1).
+pub const INCLUDE_PATH_ENV_VARS: [&str; 3] = ["CPATH", "CPLUS_INCLUDE_PATH", "C_INCLUDE_PATH"];
+
 /// Host toolchain and repository identity reported at the top of every `ci`
 /// log and verified by the `preflight` step (WP-240).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -318,11 +330,29 @@ pub struct HostInfo {
     pub rustc: Option<String>,
     /// `clang++-19 --version`'s first line (`clang++-19` on `PATH`).
     pub clang_pp_19: Option<String>,
+    /// Resolved absolute path of `clang++-19` on `PATH`, used to verify the
+    /// `transform` and `clang-lint` steps' oracle line (WP-246 FR1 F0).
+    pub clang_pp_19_path: Option<PathBuf>,
     /// `clang-19 --version`'s first line (`clang-19` on `PATH`).
     pub clang_19: Option<String>,
     pub libcxx_19: Option<String>,
     pub libstdcxx: Option<String>,
     pub kiln_pin: Option<String>,
+    /// Non-default `SLIP_CI_HOST_ROOT` (present when `env.host_root != "/"`).
+    pub host_root: Option<PathBuf>,
+    /// Any of [`INCLUDE_PATH_ENV_VARS`] set in the gate's environment, in
+    /// deterministic order.
+    pub include_env: Vec<(String, String)>,
+}
+
+impl HostInfo {
+    /// The expected `clang: <abs-path> (<version>)` oracle line for the
+    /// `transform` and `clang-lint` steps when `clang++-19` is present.
+    pub fn clang_oracle_line(&self) -> Option<String> {
+        let path = self.clang_pp_19_path.as_deref()?;
+        let ver = self.clang_pp_19.as_deref()?;
+        Some(crate::transform::format_clang_oracle(path, ver))
+    }
 }
 
 /// Probes the host's toolchain versions (`rustc`, `clang++-19`, `clang-19`, `libc++`,
@@ -330,18 +360,36 @@ pub struct HostInfo {
 pub fn probe_host(root: &Path, env: &StepEnv) -> HostInfo {
     let path_env = env.lookup_env("PATH");
     let rustc = probe_rustc(env.lookup_env("RUSTC").as_deref(), path_env.as_deref());
-    let clang_pp_19 = probe_on_path("clang++-19", path_env.as_deref());
+    let (clang_pp_19_path, clang_pp_19) =
+        probe_on_path_with_resolved("clang++-19", root, path_env.as_deref());
     let clang_19 = probe_on_path("clang-19", path_env.as_deref());
     let libcxx_19 = probe_libcxx_19(&env.host_root);
     let libstdcxx = probe_libstdcxx(&env.host_root);
     let kiln_pin =
         probe_kiln_pin(root, env.lookup_env("SLIP_KILN_PIN").as_deref(), path_env.as_deref());
-    HostInfo { rustc, clang_pp_19, clang_19, libcxx_19, libstdcxx, kiln_pin }
+    let host_root = (env.host_root != Path::new("/")).then(|| env.host_root.clone());
+    let include_env = INCLUDE_PATH_ENV_VARS
+        .iter()
+        .filter_map(|&name| {
+            env.lookup_env(name).map(|v| (name.to_owned(), v.to_string_lossy().into_owned()))
+        })
+        .collect();
+    HostInfo {
+        rustc,
+        clang_pp_19,
+        clang_pp_19_path,
+        clang_19,
+        libcxx_19,
+        libstdcxx,
+        kiln_pin,
+        host_root,
+        include_env,
+    }
 }
 
 /// Formats the `host: …` banner line printed at the start of every `ci` run.
 pub fn format_host_line(info: &HostInfo) -> String {
-    format!(
+    let mut line = format!(
         "host: rustc={}; clang++-19={}; clang-19={}; libc++={}; libstdc++={}; kiln={}",
         info.rustc.as_deref().unwrap_or("missing"),
         info.clang_pp_19.as_deref().unwrap_or("missing"),
@@ -349,7 +397,16 @@ pub fn format_host_line(info: &HostInfo) -> String {
         info.libcxx_19.as_deref().unwrap_or("missing"),
         info.libstdcxx.as_deref().unwrap_or("missing"),
         info.kiln_pin.as_deref().unwrap_or("unknown"),
-    )
+    );
+    if let Some(root) = &info.host_root {
+        use std::fmt::Write as _;
+        let _ = write!(line, "; host_root={}", root.display());
+    }
+    for (name, val) in &info.include_env {
+        use std::fmt::Write as _;
+        let _ = write!(line, "; {name}={val}");
+    }
+    line
 }
 
 /// Checks every gate prerequisite (WP-240) and returns one actionable failure
@@ -473,6 +530,19 @@ fn probe_rustc(rustc_env: Option<&OsStr>, path_env: Option<&OsStr>) -> Option<St
 fn probe_on_path(name: &str, path_env: Option<&OsStr>) -> Option<String> {
     let prog = find_on_path(name, path_env)?;
     first_version_line(&prog, path_env)
+}
+
+fn probe_on_path_with_resolved(
+    name: &str,
+    root: &Path,
+    path_env: Option<&OsStr>,
+) -> (Option<PathBuf>, Option<String>) {
+    let Some(prog) = find_on_path(name, path_env) else {
+        return (None, None);
+    };
+    let resolved = crate::transform::resolve_clang_path(&prog, root, path_env);
+    let version = first_version_line(&resolved, path_env);
+    if version.is_some() { (Some(resolved), version) } else { (None, None) }
 }
 
 fn probe_libcxx_19(host_root: &Path) -> Option<String> {
@@ -658,9 +728,14 @@ pub fn cargo() -> OsString {
 /// [`StepEnv`], writing the gate's lines to `out`; returns whether every step
 /// passed.
 pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut dyn Write) -> bool {
-    if let Some(refusal) = bless_refusal(env.bless.as_deref()) {
-        let _ = writeln!(out, "{refusal}");
-        let _ = writeln!(out, "ci: FAILED ({BLESS} is set)");
+    let refusals = gate_entry_refusals(env);
+    if !refusals.is_empty() {
+        for (_, msg) in &refusals {
+            let _ = writeln!(out, "{msg}");
+        }
+        let names: Vec<&str> = refusals.iter().map(|(n, _)| *n).collect();
+        let verb = if names.len() == 1 { "is" } else { "are" };
+        let _ = writeln!(out, "ci: FAILED ({} {verb} set)", names.join(", "));
         let _ = out.flush();
         return false;
     }
@@ -843,8 +918,14 @@ fn run_step(
                 StepOutcome::plain(true)
             }
             Ok(_) => {
-                let (ok, skips) =
-                    cargo_ok_collect_skips("transform", cargo, root, &["xtask", "transform"], out);
+                let (ok, skips) = cargo_ok_collect_skips(
+                    "transform",
+                    cargo,
+                    root,
+                    &["xtask", "transform"],
+                    host_info,
+                    out,
+                );
                 StepOutcome { ok, test_stats: None, skips }
             }
             Err(e) => {
@@ -858,6 +939,7 @@ fn run_step(
                 cargo,
                 root,
                 &["xtask", "transform", "--clang-lint"],
+                host_info,
                 out,
             );
             StepOutcome { ok, test_stats: None, skips }
@@ -1095,6 +1177,64 @@ pub fn bless_refusal(value: Option<&OsStr>) -> Option<String> {
     })
 }
 
+/// Environment variables that narrow the gate or soften its verdicts and are
+/// refused at gate entry before any step runs (any value, including empty, is
+/// refused — WP-246 FR1 F1).
+pub const FORBIDDEN_GATE_VARS: &[(&str, &str)] = &[
+    (
+        BLESS,
+        "the gate never blesses (spec/landed/api/WP-090.md): \
+         unset it, bless with `cargo test -p slip_script --test api`, review the files",
+    ),
+    (
+        "SLIP_P1_LIST",
+        "the gate never softens verify rejections into a P1 survey list \
+         (crates/slip_refactor/tests/common/verify_cli.rs): unset it before running `ci`",
+    ),
+    (
+        "SLIP_CASE",
+        "the gate never narrows `slip_refactor` rename tests to one case \
+         (crates/slip_refactor/tests/rename.rs): unset it before running `ci`",
+    ),
+    (
+        "SLIP_PITFALLS_ONLY",
+        "the gate never narrows the pitfalls catalogue \
+         (crates/slip_cli/tests/pitfalls.rs): unset it before running `ci`",
+    ),
+    (
+        "WP172_INSPECT_ITEM9",
+        "the gate never bypasses item-9 assertions in `slip_digest` \
+         (crates/slip_digest/tests/rules.rs): unset it before running `ci`",
+    ),
+    (
+        "SLIP_WP086_DUMP_LIMIT",
+        "the gate never overrides the item-7 clang AST dump-size limit \
+         (crates/slip_script/tests/subject_calls.rs): unset it before running `ci`",
+    ),
+];
+
+/// Returns `(var_name, refusal_message)` for every variable of
+/// [`FORBIDDEN_GATE_VARS`] that is set in `env` (including empty string `""`).
+pub fn gate_entry_refusals(env: &StepEnv) -> Vec<(&'static str, String)> {
+    let mut refused = Vec::new();
+    for &(name, why) in FORBIDDEN_GATE_VARS {
+        let val = if name == BLESS {
+            env.bless.clone().or_else(|| env.lookup_env(BLESS))
+        } else {
+            env.lookup_env(name)
+        };
+        if let Some(v) = val {
+            let msg = if name == BLESS {
+                bless_refusal(Some(&v)).unwrap()
+            } else {
+                format!("ci: {name}={} is set; {why}", v.to_string_lossy())
+            };
+            refused.push((name, msg));
+        }
+    }
+    refused
+}
+
 /// The variables of the digest's pair tests the gate removes from the
 /// environment of what it runs.
 const PAIR_TEST_VARS: [&str; 4] =
@@ -1102,12 +1242,15 @@ const PAIR_TEST_VARS: [&str; 4] =
 
 /// The tool overrides the gate removes from the environment of every cargo
 /// command and every test binary (spec/harness.md §2, WP-246), so the tools
-/// a green gate used are the ones `preflight` checked and the `host:` line
-/// names: `SLIP_CLANG` (the clang oracle's compiler, §6.4: `transform`,
-/// `clang-lint` and `xtask`'s tests), `SLIP_CLANGXX` (`slip_refactor`'s
-/// `relocate_survey`) and `SLIP_BIN` (the `slip` that `slip_refactor`'s
-/// verify tests run). Each still works when a step or test is run directly.
-pub const TOOL_OVERRIDE_VARS: [&str; 3] = ["SLIP_CLANG", "SLIP_CLANGXX", "SLIP_BIN"];
+/// and compiler oracles a green gate used are the ones `preflight` checked and
+/// the `host:` line names: `SLIP_CLANG` (the clang oracle's compiler, §6.4:
+/// `transform`, `clang-lint` and `xtask`'s tests), `SLIP_CLANGXX`
+/// (`slip_refactor`'s `relocate_survey`), `SLIP_BIN` (the `slip` that
+/// `slip_refactor`'s verify tests run), `KILN_RESOURCE_DIR` (Kiln's built-in
+/// header resource directory), and `CCC_OVERRIDE_OPTIONS` (clang driver flag
+/// rewrite). Each still works when a step or test is run directly.
+pub const TOOL_OVERRIDE_VARS: [&str; 5] =
+    ["SLIP_CLANG", "SLIP_CLANGXX", "SLIP_BIN", "KILN_RESOURCE_DIR", "CCC_OVERRIDE_OPTIONS"];
 
 fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str]) -> Command {
     // A setting of the digest's pair tests left in the shell is never the
@@ -1166,17 +1309,71 @@ fn cargo_ok_with_env(
     }
 }
 
+/// Verifies that `transform` or `clang-lint` printed a single
+/// `clang: <resolved-abs-path> (<--version first line>)` oracle line whose
+/// path and version match `host_info`'s `clang++-19` (WP-246 FR1 F0).
+pub fn verify_clang_oracle(
+    step_name: &str,
+    stdout: &str,
+    host_info: &HostInfo,
+    out: &mut dyn Write,
+) -> bool {
+    let (Some(exp_path), Some(exp_ver)) =
+        (host_info.clang_pp_19_path.as_deref(), host_info.clang_pp_19.as_deref())
+    else {
+        let _ = writeln!(
+            out,
+            "{step_name}: cannot verify clang oracle: `clang++-19` is missing from PATH"
+        );
+        return false;
+    };
+    let exp_path_str = exp_path.to_string_lossy();
+    let expected_line = crate::transform::format_clang_oracle(exp_path, exp_ver);
+    let oracle_lines: Vec<&str> =
+        stdout.lines().map(str::trim).filter(|l| l.starts_with("clang: ")).collect();
+    let Some(&line) = oracle_lines.first() else {
+        let _ =
+            writeln!(out, "{step_name}: missing clang oracle line (expected `{expected_line}`)");
+        return false;
+    };
+    if oracle_lines.len() > 1 {
+        let _ = writeln!(
+            out,
+            "{step_name}: multiple clang oracle lines ({}); expected single `{expected_line}`",
+            oracle_lines.len()
+        );
+        return false;
+    }
+    let Some((got_path, got_ver)) = crate::transform::parse_clang_oracle(line) else {
+        let _ = writeln!(
+            out,
+            "{step_name}: malformed clang oracle line `{line}` (expected `{expected_line}`)"
+        );
+        return false;
+    };
+    if got_path != exp_path_str || got_ver != exp_ver {
+        let _ = writeln!(
+            out,
+            "{step_name}: clang oracle mismatch: expected `{expected_line}`, got `{line}`"
+        );
+        return false;
+    }
+    true
+}
+
 /// Runs `cargo` through [`slip_exec::process::Child`] while forwarding its
-/// stdout to `out` (stderr inherited so cargo progress streams live) and
-/// extracting any skip lines (`SKIP …` / `skipped: …`) for the gate's `skips:`
-/// summary and `--require-no-skips` (WP-240 N-1). Only the `transform` and
-/// `clang-lint` steps use it, and it removes `SLIP_REQUIRE_ALL` from the
-/// command's environment.
+/// stdout to `out` (stderr inherited so cargo progress streams live),
+/// verifying the `clang: <abs-path> (<version>)` oracle line against
+/// `host_info` (WP-246 FR1 F0), and extracting any skip lines (`SKIP …` /
+/// `skipped: …`) for the gate's `skips:` summary and `--require-no-skips`
+/// (WP-240 N-1). Only the `transform` and `clang-lint` steps use it, and it
+/// removes `SLIP_REQUIRE_ALL` from the command's environment.
 fn cargo_ok_collect_skips(
     step_name: &str,
     cargo: &OsStr,
     root: &Path,
     args: &[&str],
+    host_info: &HostInfo,
     out: &mut dyn Write,
 ) -> (bool, Vec<test_runner::SkipEvent>) {
     let _ = out.flush();
@@ -1211,7 +1408,7 @@ fn cargo_ok_collect_skips(
         );
         return (false, Vec::new());
     }
-    let ok = match child.wait() {
+    let mut ok = match child.wait() {
         Ok(status) => status.success(),
         Err(e) => {
             let _ = writeln!(
@@ -1233,6 +1430,9 @@ fn cargo_ok_collect_skips(
                 reason,
             });
         }
+    }
+    if ok && !verify_clang_oracle(step_name, &text, host_info, out) {
+        ok = false;
     }
     (ok, skips)
 }

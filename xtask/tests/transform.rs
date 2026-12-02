@@ -3924,9 +3924,14 @@ fn s6_4_clang_lint() {
     );
 
     // End-to-end CLI invocation of `cargo xtask transform --clang-lint --only migrate/ok`.
+    let path_env = std::env::var_os("PATH");
+    let resolved_clang = xtask::transform::resolve_clang_path(&clang, &root, path_env.as_deref());
+    let clang_ver =
+        xtask::transform::probe_clang_version(&resolved_clang, path_env.as_deref()).unwrap();
+    let expected_oracle = xtask::transform::format_clang_oracle(&resolved_clang, &clang_ver);
     let (code, out, err) = xtask_env(&root, &["--clang-lint", "--only", "migrate/ok"], &clang_env);
     assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
-    assert_eq!(out, "clang-lint: 1 passed, 0 failed\n");
+    assert_eq!(out, format!("{expected_oracle}\nclang-lint: 1 passed, 0 failed\n"));
     let (code, out, _) =
         xtask_env(&root, &["--clang-lint", "--only", "migrate/bad-post"], &clang_env);
     assert_eq!(code, Some(1), "out={out}");
@@ -3957,7 +3962,7 @@ fn s6_4_clang_lint() {
     std::fs::write(r_dir.join("pre/a.cpp"), "not valid c++ at all {\n").unwrap();
     let (code, out, err) = xtask_env(&def_root, &["--clang-lint"], &clang_env);
     assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
-    assert_eq!(out, "clang-lint: 1 passed, 0 failed\n");
+    assert_eq!(out, format!("{expected_oracle}\nclang-lint: 1 passed, 0 failed\n"));
 }
 
 // WP-177 FR1 (MF-1, SF-2, SF-3): migrate `expect.txt` set-matching and
@@ -5065,4 +5070,79 @@ fn wp178_fr2_variant_both_orders() {
         run_test(&bb_t, Path::new(FAKE), &bb_work, Some(&clang), false).outcome,
         Outcome::Error(m) if m.contains("the pre-image is not accepted by clang")
     ));
+}
+
+// WP-246 FR1 F0: both `xtask transform` and `xtask transform --clang-lint`
+// print a deterministic `clang: <resolved-abs-path> (<--version first line>)`
+// oracle line naming the exact compiler they used, and `parse_clang_oracle`
+// round-trips valid lines (including nested parens in clang's version string)
+// while rejecting malformed lines.
+#[test]
+fn wp246_transform_prints_resolved_clang_oracle_line() {
+    let clang = require_clang("wp246_transform_prints_resolved_clang_oracle_line");
+    let path_env = std::env::var_os("PATH");
+    let resolved =
+        xtask::transform::resolve_clang_path(&clang, Path::new("/"), path_env.as_deref());
+    let ver = xtask::transform::probe_clang_version(&resolved, path_env.as_deref())
+        .expect("clang --version");
+    let expected = xtask::transform::format_clang_oracle(&resolved, &ver);
+
+    // Round-trip including nested parens in Debian/Ubuntu clang versions.
+    assert_eq!(
+        xtask::transform::parse_clang_oracle(&expected),
+        Some((resolved.to_string_lossy().as_ref(), ver.as_str()))
+    );
+    for bad in [
+        "",
+        "clang: /usr/bin/clang++-19",
+        "clang: /usr/bin/clang++-19 ()",
+        "clang:  (19.1.7)",
+        "not-clang: /usr/bin/clang++-19 (19.1.7)",
+    ] {
+        assert_eq!(xtask::transform::parse_clang_oracle(bad), None, "{bad:?}");
+    }
+
+    // `xtask transform` prints the oracle line when clang is enabled.
+    let (c, _) = standard("wp246-oracle-line", TEST_TXT, |g| g);
+    let (code, out, err) =
+        xtask_env(&c.root, &["--slip", FAKE], &[("SLIP_CLANG", clang.to_str().unwrap())]);
+    assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
+    assert_eq!(
+        out.lines().next(),
+        Some(expected.as_str()),
+        "first line of `xtask transform` must be the clang oracle line:\n{out}"
+    );
+
+    // Wrapper script with identical `--version` reports its OWN resolved path,
+    // never the underlying `clang++-19` path.
+    let wrap = c.root.join("wrap/decoy-clang++");
+    std::fs::create_dir_all(wrap.parent().unwrap()).unwrap();
+    std::fs::write(
+        &wrap,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexec '{}' \"$@\"\n",
+            resolved.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&wrap);
+    let (code_w, out_w, err_w) =
+        xtask_env(&c.root, &["--slip", FAKE], &[("SLIP_CLANG", wrap.to_str().unwrap())]);
+    assert_eq!((code_w, err_w.as_str()), (Some(0), ""), "out={out_w}");
+    let expected_wrap = xtask::transform::format_clang_oracle(&wrap, &ver);
+    assert_eq!(
+        out_w.lines().next(),
+        Some(expected_wrap.as_str()),
+        "wrapper must report its own resolved path:\n{out_w}"
+    );
+    assert_ne!(expected_wrap, expected);
+
+    // A symlink directly to `clang++-19` (or `clang-19`, which shares the same
+    // canonical LLVM binary on Debian/Ubuntu) stays distinct from `clang++-19`.
+    let link = c.root.join("wrap/link-clang++");
+    std::os::unix::fs::symlink(&resolved, &link).unwrap();
+    let resolved_link = xtask::transform::resolve_clang_path(&link, &c.root, path_env.as_deref());
+    assert_eq!(resolved_link, link);
+    assert_ne!(resolved_link, resolved);
 }

@@ -194,6 +194,70 @@ pub fn find_clang(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     None
 }
 
+/// Resolves `prog` to an absolute path: a bare name (one component) is looked
+/// up on `path_env`, a relative path is joined against `cwd`, and the parent
+/// directory is canonicalized while keeping the final file name intact (so
+/// symlinks like `/usr/bin/clang++-19 -> ../lib/llvm-19/bin/clang++` keep
+/// their `clang++-19` name and remain distinct from `/usr/bin/clang-19` or a
+/// wrapper script).
+pub fn resolve_clang_path(prog: &Path, cwd: &Path, path_env: Option<&OsStr>) -> PathBuf {
+    let candidate = if prog.components().count() == 1 {
+        path_env
+            .and_then(|paths| {
+                std::env::split_paths(paths)
+                    .map(|d| d.join(prog))
+                    .find(|p| crate::test_runner::is_executable_file(p))
+                    .or_else(|| {
+                        std::env::split_paths(paths).map(|d| d.join(prog)).find(|p| p.is_file())
+                    })
+            })
+            .unwrap_or_else(|| prog.to_path_buf())
+    } else {
+        prog.to_path_buf()
+    };
+    let abs = if candidate.is_absolute() { candidate } else { cwd.join(candidate) };
+    if let (Some(parent), Some(name)) = (abs.parent(), abs.file_name())
+        && let Ok(canon_parent) = std::fs::canonicalize(parent)
+    {
+        return canon_parent.join(name);
+    }
+    abs
+}
+
+/// Runs `prog --version` and returns the first non-empty trimmed line of
+/// stdout when exit status is 0.
+pub fn probe_clang_version(prog: &Path, path_env: Option<&OsStr>) -> Option<String> {
+    let mut cmd = std::process::Command::new(prog);
+    cmd.arg("--version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    if let Some(p) = path_env {
+        cmd.env("PATH", p);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    stdout.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned)
+}
+
+/// Formats the deterministic clang oracle line printed by `xtask transform`
+/// and `xtask transform --clang-lint` and verified by `xtask ci`:
+/// `clang: <resolved-abs-path> (<--version first line>)`.
+pub fn format_clang_oracle(path: &Path, version: &str) -> String {
+    format!("clang: {} ({version})", path.display())
+}
+
+/// Parses a `clang: <path> (<version>)` oracle line into `(path, version)`.
+pub fn parse_clang_oracle(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix("clang: ")?;
+    let inner = rest.strip_suffix(')')?;
+    let (path, version) = inner.split_once(" (")?;
+    if path.is_empty() || version.is_empty() {
+        return None;
+    }
+    Some((path, version))
+}
+
 /// The cargo target directory: `$CARGO_TARGET_DIR` (relative to `root`)
 /// if set and not empty, else `<root>/target`.
 pub fn target_dir(root: &Path) -> PathBuf {
@@ -337,6 +401,11 @@ pub fn run_clang_lint(root: &Path, opts: &Options) -> bool {
             return false;
         }
     };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| root.to_path_buf());
+    let path_env = std::env::var_os("PATH");
+    let clang = resolve_clang_path(&clang, &cwd, path_env.as_deref());
+    let version = probe_clang_version(&clang, path_env.as_deref());
+    println!("{}", format_clang_oracle(&clang, version.as_deref().unwrap_or("unknown")));
     let pool = Pool::from_env();
     let jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).min(selected.len()).max(1);
     let next = AtomicUsize::new(0);
@@ -456,7 +525,14 @@ pub fn run_all(root: &Path, opts: &Options) -> bool {
             }
         },
     };
-    let clang = if opts.no_clang { None } else { find_clang(&|n| std::env::var_os(n)) };
+    let path_env = std::env::var_os("PATH");
+    let cwd = std::env::current_dir().unwrap_or_else(|_| root.to_path_buf());
+    let clang = if opts.no_clang {
+        None
+    } else {
+        find_clang(&|n| std::env::var_os(n))
+            .map(|c| resolve_clang_path(&c, &cwd, path_env.as_deref()))
+    };
     let base = match work_base(root, std::env::var_os("SLIP_TEST_ROOT").as_deref()) {
         Ok(b) => b,
         Err(e) => {
@@ -464,6 +540,12 @@ pub fn run_all(root: &Path, opts: &Options) -> bool {
             return false;
         }
     };
+    if let Some(ref c) = clang
+        && !selected.is_empty()
+    {
+        let version = probe_clang_version(c, path_env.as_deref());
+        println!("{}", format_clang_oracle(c, version.as_deref().unwrap_or("unknown")));
+    }
 
     let pool = Pool::from_env();
     let jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).min(selected.len()).max(1);

@@ -21,6 +21,10 @@ const FAKE: &str = "#!/bin/sh\n\
     [ \"$1\" = --probe ] && exit 0\n\
     echo \"$*\" >> \"$FAKE_CARGO_LOG\"\n\
     case \" $* \" in *\" $FAKE_CARGO_FAIL \"*) exit 1 ;; esac\n\
+    if [ \"$1\" = xtask ] && [ \"$2\" = transform ]; then\n\
+      [ -n \"$FAKE_CARGO_CLANG_LINE\" ] && printf '%s\\n' \"$FAKE_CARGO_CLANG_LINE\"\n\
+      exit 0\n\
+    fi\n\
     if [ \"$1\" = metadata ]; then\n\
       if [ -n \"$FAKE_CARGO_META\" ] && [ -f \"$FAKE_CARGO_META\" ]; then\n\
         cat \"$FAKE_CARGO_META\"\n\
@@ -40,6 +44,13 @@ const FAKE: &str = "#!/bin/sh\n\
       exit 0\n\
     fi\n\
     exit 0\n";
+
+fn host_clang_oracle_line() -> String {
+    let env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+    ci::probe_host(Path::new("/"), &env)
+        .clang_oracle_line()
+        .expect("clang++-19 must be on PATH (checked by preflight)")
+}
 
 fn write_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
     let full = format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}");
@@ -194,7 +205,7 @@ impl FakeEnv {
             .env("FAKE_CARGO_META", &self.meta)
             .env("FAKE_CARGO_TEST_JSON", &self.test_json)
             .env("FAKE_CARGO_KILN_JSON", &self.kiln_json)
-            .env_remove("SLIP_BLESS")
+            .env("FAKE_CARGO_CLANG_LINE", host_clang_oracle_line())
             .env_remove("SLIP_CI_JOBS")
             .env_remove("SLIP_CI_EST_RSS_KB")
             .env_remove("SLIP_TEST_RSS_CAP_KB")
@@ -202,6 +213,12 @@ impl FakeEnv {
             .env_remove("SLIP_CI_REQUIRE_NO_SKIPS")
             .env_remove("CARGO_BUILD_TARGET")
             .env_remove("MAKEFLAGS");
+        for &(var, _) in ci::FORBIDDEN_GATE_VARS {
+            cmd.env_remove(var);
+        }
+        for var in ci::INCLUDE_PATH_ENV_VARS {
+            cmd.env_remove(var);
+        }
         // Strip any host runner vars so tests control runner resolution explicitly.
         for (k, _) in std::env::vars_os() {
             if let Some(ks) = k.to_str()
@@ -215,12 +232,14 @@ impl FakeEnv {
     }
 
     fn wrapped(&self, fail: &str) -> PathBuf {
+        let clang_line = host_clang_oracle_line().replace('\'', "'\\''");
         write_script(
             &self.f,
             "bin/wrap",
             &format!(
                 "FAKE_CARGO_LOG='{}' FAKE_CARGO_FAIL='{fail}' \
                  FAKE_CARGO_META='{}' FAKE_CARGO_TEST_JSON='{}' FAKE_CARGO_KILN_JSON='{}' \
+                 FAKE_CARGO_CLANG_LINE='{clang_line}' \
                  exec '{}' \"$@\"\n",
                 self.log.display(),
                 self.meta.display(),
@@ -1006,14 +1025,14 @@ fn wp240_host_line_and_complete_preflight_pass() {
     assert!(ci::run(&opts, host.f.root(), "/nonexistent/cargo".as_ref(), &step_env, &mut out));
     let text = String::from_utf8(out).unwrap();
     let first = text.lines().next().unwrap_or("");
-    assert!(
-        first
-            == "host: rustc=rustc 1.95.0 (fake12345 2026-04-14); \
-                  clang++-19=Debian clang version 19.1.7 (fake clang++-19); \
-                  clang-19=Debian clang version 19.1.7 (fake clang-19); \
-                  libc++=19.1.7; libstdc++=14; kiln=7445c40de",
-        "unexpected host line:\n{text}"
+    let expected = format!(
+        "host: rustc=rustc 1.95.0 (fake12345 2026-04-14); \
+         clang++-19=Debian clang version 19.1.7 (fake clang++-19); \
+         clang-19=Debian clang version 19.1.7 (fake clang-19); \
+         libc++=19.1.7; libstdc++=14; kiln=7445c40de; host_root={}",
+        host.host_root.display()
     );
+    assert_eq!(first, expected, "unexpected host line:\n{text}");
     assert!(text.contains("==> preflight\n"), "{text}");
     assert!(text.contains("preflight: ok ("), "{text}");
     assert!(text.contains("skips: none\nci: ok\n"), "{text}");
@@ -1615,14 +1634,18 @@ fn wp240_test_and_kiln_steps_set_slip_require_all() {
 fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
     let env = FakeEnv::new("wp240-xform-skips", &[("alpha", "echo ok")]);
     env.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
+    let clang_line = host_clang_oracle_line().replace('\'', "'\\''");
     let fake_cargo = write_script(
         &env.f,
         "bin/cargo-xform-skip",
-        "case \" $* \" in\n\
-           *\" --clang-lint \"*) echo 'SKIP migrate/lint-case: no clang++' ;;\n\
-           *\" transform \"*) echo 'SKIP rename/shared-header-case-spelling: requires a case-insensitive volume' ;;\n\
-         esac\n\
-         exit 0\n",
+        &format!(
+            "printf '%s\\n' '{clang_line}'\n\
+             case \" $* \" in\n\
+               *\" --clang-lint \"*) echo 'SKIP migrate/lint-case: no clang++' ;;\n\
+               *\" transform \"*) echo 'SKIP rename/shared-header-case-spelling: requires a case-insensitive volume' ;;\n\
+             esac\n\
+             exit 0\n"
+        ),
     );
     let step_env = env.step_env();
 
@@ -1759,11 +1782,13 @@ fn wp240_show_output_and_transform_env_contract() {
         let tag = caller.map_or("unset".to_owned(), |v| format!("caller-{v}"));
         let env_xf = FakeEnv::new(&format!("wp240-xform-no-req-{tag}"), &[("alpha", "echo ok")]);
         let xf_log = env_xf.f.path("xf.log");
+        let clang_line = host_clang_oracle_line().replace('\'', "'\\''");
         let xf_cargo = write_script(
             &env_xf.f,
             "bin/cargo-xf-env",
             &format!(
-                "echo \"$* REQUIRE_ALL=${{SLIP_REQUIRE_ALL-unset}}\" >> '{}'\nexit 0\n",
+                "printf '%s\\n' '{clang_line}'\n\
+                 echo \"$* REQUIRE_ALL=${{SLIP_REQUIRE_ALL-unset}}\" >> '{}'\nexit 0\n",
                 xf_log.display()
             ),
         );
@@ -1802,6 +1827,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
     // `CARGO_MANIFEST_DIR`'s parent), so the `transform` step calls cargo (N-G).
     let env_strip = FakeEnv::new("wp240-cargo-strip", &[("alpha", "echo ok")]);
     let cargo_seen = env_strip.f.path("cargo_seen.log");
+    let clang_line = host_clang_oracle_line().replace('\'', "'\\''");
     let strict_cargo = write_script(
         &env_strip.f,
         "bin/cargo-strict",
@@ -1811,6 +1837,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
                if [ -n \"$val\" ]; then echo \"CARGO_LEAKED $v=$val on $*\" >&2; exit 44; fi\n\
              done\n\
              echo \"$*\" >> '{seen}'\n\
+             if [ \"$1\" = xtask ] && [ \"$2\" = transform ]; then printf '%s\\n' '{clang_line}'; exit 0; fi\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
              if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
                case \" $* \" in\n\
@@ -1873,44 +1900,61 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
     }
 }
 
-/// The value a caller exports for each tool override in the WP-246 tests:
-/// a compiler (or `slip`) the gate never checked.
-fn wp246_caller_overrides(cmd: &mut Command) {
-    cmd.env("SLIP_CLANG", "/opt/some-other-clang++")
-        .env("SLIP_CLANGXX", "/opt/some-other-clang++")
-        .env("SLIP_BIN", "/opt/some-other-slip");
-}
+/// Non-empty values a caller exports for each tool override in the WP-246 tests:
+/// a compiler, `slip`, Kiln resource dir, or clang flag override the gate never checked.
+const WP246_NON_EMPTY_OVERRIDES: &[(&str, &str)] = &[
+    ("SLIP_CLANG", "/opt/some-other-clang++"),
+    ("SLIP_CLANGXX", "/opt/some-other-clang++"),
+    ("SLIP_BIN", "/opt/some-other-slip"),
+    ("KILN_RESOURCE_DIR", "/opt/other-kiln/resource"),
+    ("CCC_OVERRIDE_OPTIONS", "x-Werror"),
+];
 
-/// Shell text logging the tool overrides a command sees.
-const WP246_SEEN: &str =
-    "CLANG=${SLIP_CLANG-unset} CLANGXX=${SLIP_CLANGXX-unset} BIN=${SLIP_BIN-unset}";
+/// Empty values for each tool override (F3: kills mutant R2 that only strips
+/// non-empty values instead of unconditional `env_remove`).
+const WP246_EMPTY_OVERRIDES: &[(&str, &str)] = &[
+    ("SLIP_CLANG", ""),
+    ("SLIP_CLANGXX", ""),
+    ("SLIP_BIN", ""),
+    ("KILN_RESOURCE_DIR", ""),
+    ("CCC_OVERRIDE_OPTIONS", ""),
+];
+
+/// Shell text logging the tool overrides a command sees (`${VAR-unset}` prints
+/// `unset` only when unset; an empty string prints empty, failing the check).
+const WP246_SEEN: &str = "CLANG=${SLIP_CLANG-unset} CLANGXX=${SLIP_CLANGXX-unset} \
+                          BIN=${SLIP_BIN-unset} KILN_RES=${KILN_RESOURCE_DIR-unset} \
+                          CCC=${CCC_OVERRIDE_OPTIONS-unset}";
+
+const WP246_ALL_UNSET: &str = "CLANG=unset CLANGXX=unset BIN=unset KILN_RES=unset CCC=unset";
 
 /// WP-246 (review 240d N-I, probe `zz_d3_slip_clang_passes_through_unchecked`):
-/// a caller's `SLIP_CLANG` (§6.4: the clang oracle's compiler before
-/// `clang++-19`), `SLIP_CLANGXX` and `SLIP_BIN` never reach `transform` or
-/// `clang-lint`, so their oracle is the `clang++-19` that `preflight` checked
-/// and the `host:` line names. Each variable is also exported alone, and
-/// empty.
+/// a caller's tool overrides (`SLIP_CLANG`, `SLIP_CLANGXX`, `SLIP_BIN`,
+/// `KILN_RESOURCE_DIR`, `CCC_OVERRIDE_OPTIONS`) never reach `transform` or
+/// `clang-lint`, whether exported individually, empty, or all together.
 #[test]
 fn wp246_slip_clang_never_reaches_transform_and_clang_lint() {
-    let callers: [&[(&str, &str)]; 5] = [
+    let callers: [&[(&str, &str)]; 7] = [
         &[("SLIP_CLANG", "/opt/some-other-clang++")],
         &[("SLIP_CLANGXX", "/opt/some-other-clang++")],
         &[("SLIP_BIN", "/opt/some-other-slip")],
-        &[("SLIP_CLANG", ""), ("SLIP_CLANGXX", ""), ("SLIP_BIN", "")],
-        &[
-            ("SLIP_CLANG", "/opt/some-other-clang++"),
-            ("SLIP_CLANGXX", "/opt/some-other-clang++"),
-            ("SLIP_BIN", "/opt/some-other-slip"),
-        ],
+        &[("KILN_RESOURCE_DIR", "/opt/other-kiln/resource")],
+        &[("CCC_OVERRIDE_OPTIONS", "x-Werror")],
+        WP246_EMPTY_OVERRIDES,
+        WP246_NON_EMPTY_OVERRIDES,
     ];
+    let clang_line = host_clang_oracle_line().replace('\'', "'\\''");
     for (i, caller) in callers.iter().enumerate() {
         let env = FakeEnv::new(&format!("wp246-xform-{i}"), &[("alpha", "echo ok")]);
         let log = env.f.path("xf.log");
         let cargo = write_script(
             &env.f,
             "bin/cargo-xf-tools",
-            &format!("echo \"$* {WP246_SEEN}\" >> '{}'\nexit 0\n", log.display()),
+            &format!(
+                "printf '%s\\n' '{clang_line}'\n\
+                 echo \"$* {WP246_SEEN}\" >> '{}'\nexit 0\n",
+                log.display()
+            ),
         );
         // The `xtask` binary's root is the real repository, whose
         // `tests/transform/` is not empty, so `transform` calls cargo (N-G).
@@ -1925,82 +1969,487 @@ fn wp246_slip_clang_never_reaches_transform_and_clang_lint() {
         assert!(stdout.starts_with("host: "), "{caller:?}: {stdout}");
         assert_eq!(
             std::fs::read_to_string(&log).unwrap_or_default(),
-            "xtask transform CLANG=unset CLANGXX=unset BIN=unset\n\
-             xtask transform --clang-lint CLANG=unset CLANGXX=unset BIN=unset\n",
+            format!(
+                "xtask transform {WP246_ALL_UNSET}\n\
+                 xtask transform --clang-lint {WP246_ALL_UNSET}\n"
+            ),
             "{caller:?}: transform and clang-lint must run without the tool overrides:\n{stdout}"
         );
     }
 }
 
-/// WP-246 bug-class audit: no cargo command of any step (`fmt`, `clippy`,
-/// `test --no-run`, `metadata`, `test --doc`, `kiln`'s clippy, `transform`,
-/// `clang-lint`, `release`) and no test binary of `test` or `kiln` sees a
-/// caller's `SLIP_CLANG`, `SLIP_CLANGXX` or `SLIP_BIN` (the test binaries
-/// read them: `xtask`'s transform tests, `slip_refactor`'s `relocate_survey`
-/// and verify tests).
+/// WP-246 bug-class audit + F2 + F3 (kills mutant R2): no cargo command of any
+/// step (`fmt`, `clippy`, `test --no-run`, `metadata`, `test --doc`, `kiln`'s
+/// clippy, `transform`, `clang-lint`, `release`) and no test binary of `test`
+/// or `kiln` sees a caller's `SLIP_CLANG`, `SLIP_CLANGXX`, `SLIP_BIN`,
+/// `KILN_RESOURCE_DIR`, or `CCC_OVERRIDE_OPTIONS` — whether exported non-empty
+/// OR empty (`""`).
 #[test]
 fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
     let check_unset = "\
-        for v in SLIP_CLANG SLIP_CLANGXX SLIP_BIN; do\n\
+        for v in SLIP_CLANG SLIP_CLANGXX SLIP_BIN KILN_RESOURCE_DIR CCC_OVERRIDE_OPTIONS; do\n\
           eval \"set=\\${$v+x}\"\n\
           if [ -n \"$set\" ]; then eval \"echo \\\"LEAKED $v=\\${$v}\\\"\" >&2; exit 46; fi\n\
         done\n";
-    let env = FakeEnv::new("wp246-all", &[("alpha", check_unset)]);
-    let _ = write_script(
-        &env.f,
-        "bins/kiln_check",
-        &format!(": > \"{}/kiln_check\"\n{check_unset}", env.markers.display()),
+    let clang_line = host_clang_oracle_line().replace('\'', "'\\''");
+    for (tag, caller) in
+        [("non-empty", WP246_NON_EMPTY_OVERRIDES), ("empty", WP246_EMPTY_OVERRIDES)]
+    {
+        let env = FakeEnv::new(&format!("wp246-all-{tag}"), &[("alpha", check_unset)]);
+        let _ = write_script(
+            &env.f,
+            "bins/kiln_check",
+            &format!(": > \"{}/kiln_check\"\n{check_unset}", env.markers.display()),
+        );
+        let seen = env.f.path("seen.log");
+        let cargo = write_script(
+            &env.f,
+            "bin/cargo-tools",
+            &format!(
+                "echo \"$1 $2 {WP246_SEEN}\" >> '{seen}'\n\
+                 if [ \"$1\" = xtask ] && [ \"$2\" = transform ]; then printf '%s\\n' '{clang_line}'; exit 0; fi\n\
+                 if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
+                 if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
+                   case \" $* \" in\n\
+                     *\" -p slip_kiln \"*) cat '{kiln}' ;;\n\
+                     *) cat '{test}' ;;\n\
+                   esac\n\
+                 fi\n\
+                 exit 0\n",
+                seen = seen.display(),
+                meta = env.meta.display(),
+                kiln = env.kiln_json.display(),
+                test = env.test_json.display(),
+            ),
+        );
+        let steps = ["fmt", "clippy", "test", "kiln", "transform", "clang-lint", "release"];
+        let a: Vec<&str> = steps.iter().flat_map(|s| ["--step", s]).collect();
+        let mut cmd = env.xtask_cmd(&a, "");
+        cmd.env("CARGO", &cargo);
+        for (k, v) in caller {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{tag}: a test binary saw a tool override:\n{stdout}"
+        );
+        for m in ["alpha", "kiln_check"] {
+            assert!(env.markers.join(m).is_file(), "{tag}: {m} did not run:\n{stdout}");
+        }
+        let seen = std::fs::read_to_string(&seen).unwrap_or_default();
+        let mut firsts = Vec::new();
+        for line in seen.lines() {
+            assert!(
+                line.ends_with(&format!(" {WP246_ALL_UNSET}")),
+                "{tag}: a cargo command saw a tool override: {line}\n{seen}"
+            );
+            firsts.push(line.split(' ').take(2).collect::<Vec<_>>().join(" "));
+        }
+        for want in [
+            "fmt --all",
+            "clippy --all-targets",
+            "test --no-run",
+            "metadata --no-deps",
+            "test --doc",
+            "clippy -p",
+            "xtask transform",
+            "check --workspace",
+        ] {
+            assert!(firsts.iter().any(|f| f.starts_with(want)), "{tag}: no `{want}` in:\n{seen}");
+        }
+    }
+}
+
+/// WP-246 FR1 F0: both `transform` and `clang-lint` MUST emit a single
+/// `clang: <resolved-abs-path> (<--version first line>)` oracle line matching
+/// preflight's `clang++-19`. Missing line, wrong path (even with identical
+/// version, e.g. a wrapper), wrong version (even with identical path),
+/// malformed line, duplicate/spoofed lines, or missing `clang++-19` on `PATH`
+/// all fail the step loudly.
+#[test]
+fn wp246_f0_transform_and_clang_lint_oracle_mismatch_fails_step() {
+    let host_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+    let host_info = ci::probe_host(Path::new("/"), &host_env);
+    let exp_path = host_info.clang_pp_19_path.as_ref().expect("clang++-19 path");
+    let exp_ver = host_info.clang_pp_19.as_ref().expect("clang++-19 version");
+    let good_line = host_info.clang_oracle_line().expect("clang oracle line");
+    let wrong_path_line = format!("clang: /opt/wrap/other-clang++ ({exp_ver})");
+    let wrong_ver_line =
+        format!("clang: {} (Debian clang version 18.1.8 (fake))", exp_path.display());
+    let malformed_line = format!("clang: {}", exp_path.display());
+    let dup_lines = format!("{good_line}\n{wrong_path_line}");
+
+    let cases: &[(&str, &str, bool, &str)] = &[
+        ("matching", &good_line, true, "ci: ok"),
+        ("missing", "", false, "missing clang oracle line"),
+        ("wrong-path", &wrong_path_line, false, "clang oracle mismatch"),
+        ("wrong-ver", &wrong_ver_line, false, "clang oracle mismatch"),
+        ("malformed", &malformed_line, false, "malformed clang oracle line"),
+        ("duplicate", &dup_lines, false, "multiple clang oracle lines"),
+    ];
+
+    for step in ["transform", "clang-lint"] {
+        for &(tag, emitted, want_ok, want_msg) in cases {
+            let env = FakeEnv::new(&format!("wp246-f0-{step}-{tag}"), &[("alpha", "echo ok")]);
+            env.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
+            let emitted_esc = emitted.replace('\'', "'\\''");
+            let fake_cargo = write_script(
+                &env.f,
+                "bin/cargo-oracle",
+                &format!(
+                    "if [ -n '{emitted_esc}' ]; then printf '%s\\n' '{emitted_esc}'; fi\nexit 0\n"
+                ),
+            );
+            let opts = Options { steps: vec![step], keep_going: false, ..Options::default() };
+            let step_env = env.step_env();
+            let mut out = Vec::new();
+            let ok = ci::run(&opts, env.f.root(), fake_cargo.as_os_str(), &step_env, &mut out);
+            let text = String::from_utf8(out).unwrap();
+            assert_eq!(ok, want_ok, "{step}/{tag}: unexpected verdict:\n{text}");
+            assert!(text.contains(want_msg), "{step}/{tag}: expected `{want_msg}` in:\n{text}");
+            if !want_ok {
+                assert!(
+                    text.contains(&format!("{step}: FAILED"))
+                        && text.contains(&format!("ci: FAILED ({step})")),
+                    "{step}/{tag}: expected step failure in:\n{text}"
+                );
+            }
+        }
+
+        // Missing `clang++-19` on PATH fails closed even when running the step alone.
+        let env = FakeEnv::new(&format!("wp246-f0-{step}-no-clang"), &[("alpha", "echo ok")]);
+        env.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
+        let good_esc = good_line.replace('\'', "'\\''");
+        let fake_cargo = write_script(
+            &env.f,
+            "bin/cargo-oracle-noclang",
+            &format!("printf '%s\\n' '{good_esc}'\nexit 0\n"),
+        );
+        let opts = Options { steps: vec![step], keep_going: false, ..Options::default() };
+        let empty_bin = env.f.path("empty-bin");
+        std::fs::create_dir_all(&empty_bin).unwrap();
+        let step_env = ci::StepEnv::isolated(Some(empty_bin.into_os_string()));
+        let mut out = Vec::new();
+        let ok = ci::run(&opts, env.f.root(), fake_cargo.as_os_str(), &step_env, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert!(!ok, "{step}/no-clang must fail:\n{text}");
+        assert!(
+            text.contains("cannot verify clang oracle: `clang++-19` is missing from PATH"),
+            "{step}/no-clang:\n{text}"
+        );
+    }
+}
+
+fn write_minimal_clang_lint_workspace(f: &Fixture) {
+    // Minimal zero-dependency workspace whose `cargo xtask` alias delegates to
+    // the already-built real `xtask` binary while preserving `cargo`'s `[env]`
+    // injection (exact real-cargo behavior, compiles offline in < 0.2s).
+    f.write("Cargo.toml", "[workspace]\nmembers = [\"xtask\"]\nresolver = \"2\"\n");
+    f.write(".cargo/config.toml", "[alias]\nxtask = \"run --quiet --package xtask --\"\n");
+    f.write(
+        "xtask/Cargo.toml",
+        "[package]\nname = \"xtask\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
     );
-    let seen = env.f.path("seen.log");
-    let cargo = write_script(
-        &env.f,
-        "bin/cargo-tools",
+    let real_xtask = env!("CARGO_BIN_EXE_xtask").replace('\\', "\\\\").replace('"', "\\\"");
+    f.write(
+        "xtask/src/main.rs",
         &format!(
-            "echo \"$1 $2 {WP246_SEEN}\" >> '{seen}'\n\
-             if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
-             if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
-               case \" $* \" in\n\
-                 *\" -p slip_kiln \"*) cat '{kiln}' ;;\n\
-                 *) cat '{test}' ;;\n\
-               esac\n\
-             fi\n\
-             exit 0\n",
-            seen = seen.display(),
-            meta = env.meta.display(),
-            kiln = env.kiln_json.display(),
-            test = env.test_json.display(),
+            "fn main() {{\n\
+                 let status = std::process::Command::new(\"{real_xtask}\")\n\
+                     .args(std::env::args_os().skip(1))\n\
+                     .status()\n\
+                     .expect(\"spawn real xtask\");\n\
+                 std::process::exit(status.code().unwrap_or(1));\n\
+             }}\n"
         ),
     );
-    let steps = ["fmt", "clippy", "test", "kiln", "transform", "clang-lint", "release"];
-    let a: Vec<&str> = steps.iter().flat_map(|s| ["--step", s]).collect();
-    let mut cmd = env.xtask_cmd(&a, "");
-    cmd.env("CARGO", &cargo);
-    wp246_caller_overrides(&mut cmd);
-    let out = cmd.output().unwrap();
-    let stdout = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(out.status.code(), Some(0), "a test binary saw a tool override:\n{stdout}");
-    for m in ["alpha", "kiln_check"] {
-        assert!(env.markers.join(m).is_file(), "{m} did not run:\n{stdout}");
-    }
-    let seen = std::fs::read_to_string(&seen).unwrap_or_default();
-    let mut firsts = Vec::new();
-    for line in seen.lines() {
-        assert!(
-            line.ends_with(" CLANG=unset CLANGXX=unset BIN=unset"),
-            "a cargo command saw a tool override: {line}\n{seen}"
-        );
-        firsts.push(line.split(' ').take(2).collect::<Vec<_>>().join(" "));
-    }
-    for want in [
-        "fmt --all",
-        "clippy --all-targets",
-        "test --no-run",
-        "metadata --no-deps",
-        "test --doc",
-        "clippy -p",
-        "xtask transform",
-        "check --workspace",
+    // Minimal valid `migrate` fixture for `--clang-lint`.
+    f.write(
+        "tests/transform/migrate/one/test.txt",
+        "spec: namespace-migration §5.1\n\
+         run: migrate --from legacy --to acme\n\
+         state: verified\n\
+         xfail: fixture only\n",
+    );
+    f.write("tests/transform/migrate/one/why.md", "WP-246 F0 cargo [env] test fixture.\n");
+    f.write("tests/transform/migrate/one/expect.txt", "state verified\n");
+    f.write(
+        "tests/transform/migrate/one/pre/a.cpp",
+        "namespace legacy { int f() { return 1; } }\n",
+    );
+    f.write("tests/transform/migrate/one/post/a.cpp", "namespace acme { int f() { return 1; } }\n");
+}
+
+/// WP-246 FR1 F0 end-to-end (review probe `zz_review-246-cargo-env.sh`):
+/// a scratch `CARGO_HOME/config.toml` containing `[env] SLIP_CLANG` (both plain
+/// and with `force = true`, pointing to a decoy wrapper that execs `clang++-19`
+/// and therefore prints the identical `--version`!) re-injects `SLIP_CLANG`
+/// into `cargo xtask transform --clang-lint` despite `ci` calling `env_remove`.
+/// The gate catches the path mismatch via the oracle line and FAILS loudly;
+/// once `[env]` is removed from `CARGO_HOME/config.toml`, the exact same run
+/// passes (`ci: ok`).
+#[test]
+fn wp246_f0_cargo_env_force_slip_clang_caught_by_gate() {
+    let host_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+    let host_info = ci::probe_host(Path::new("/"), &host_env);
+    let real_clang = host_info
+        .clang_pp_19_path
+        .as_ref()
+        .expect("clang++-19 must be on PATH (checked by preflight)");
+
+    let f = Fixture::empty("wp246-f0-cargo-env");
+    let root = f.root().canonicalize().unwrap();
+    let target_dir = root.join("target");
+    let cargo_home = root.join("cargo_home");
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    write_minimal_clang_lint_workspace(&f);
+
+    // Decoy wrapper with identical `--version` to real `clang++-19`.
+    let wrap_log = root.join("wrap.log");
+    let decoy = write_script(
+        &f,
+        "wrap/other-clang++",
+        &format!(
+            "echo \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            wrap_log.display(),
+            real_clang.display()
+        ),
+    );
+    let decoy_canon = root.join("wrap/other-clang++");
+
+    let run_gate = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
+        cmd.args(["ci", "--step", "clang-lint"])
+            .env("CARGO", ci::cargo())
+            .env("CARGO_MANIFEST_DIR", root.join("xtask"))
+            .env("CARGO_HOME", &cargo_home)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("SLIP_TEST_ROOT", &root)
+            .env_remove("SLIP_CLANG")
+            .env_remove("SLIP_CI_HOST_ROOT")
+            .env_remove("SLIP_CI_REQUIRE_NO_SKIPS")
+            .env_remove("MAKEFLAGS");
+        for &(var, _) in ci::FORBIDDEN_GATE_VARS {
+            cmd.env_remove(var);
+        }
+        cmd.output().unwrap()
+    };
+
+    // 1. Plain `[env] SLIP_CLANG = "..."` AND `force = true` MUST BOTH FAIL.
+    let decoy_toml = json_escape(&decoy_canon.to_string_lossy());
+    for (tag, cfg) in [
+        ("plain", format!("[env]\nSLIP_CLANG = \"{decoy_toml}\"\n")),
+        ("force", format!("[env]\nSLIP_CLANG = {{ value = \"{decoy_toml}\", force = true }}\n")),
     ] {
-        assert!(firsts.iter().any(|f| f.starts_with(want)), "no `{want}` in:\n{seen}");
+        std::fs::write(cargo_home.join("config.toml"), &cfg).unwrap();
+        let out = run_gate();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{tag}: cargo [env] SLIP_CLANG must fail the gate:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stdout.contains("clang-lint: clang oracle mismatch:"),
+            "{tag}: expected oracle mismatch error:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stdout.contains(&decoy_canon.display().to_string()),
+            "{tag}: error must name the decoy path:\n{stdout}"
+        );
+        assert!(
+            stdout.contains("ci: FAILED (clang-lint)"),
+            "{tag}: expected `ci: FAILED (clang-lint)`:\n{stdout}"
+        );
+        let _ = decoy; // keep path used
     }
+
+    // 2. Project `.cargo/config.toml` `[env]` with `force = true` is ALSO caught.
+    std::fs::write(cargo_home.join("config.toml"), "").unwrap();
+    f.write(
+        ".cargo/config.toml",
+        &format!(
+            "[alias]\nxtask = \"run --quiet --package xtask --\"\n\n\
+             [env]\nSLIP_CLANG = {{ value = \"{decoy_toml}\", force = true }}\n"
+        ),
+    );
+    let proj_out = run_gate();
+    let proj_stdout = String::from_utf8_lossy(&proj_out.stdout);
+    let proj_stderr = String::from_utf8_lossy(&proj_out.stderr);
+    assert_eq!(
+        proj_out.status.code(),
+        Some(1),
+        "project .cargo/config.toml [env] SLIP_CLANG must fail the gate:\nstdout:\n{proj_stdout}\nstderr:\n{proj_stderr}"
+    );
+    assert!(
+        proj_stdout.contains("clang-lint: clang oracle mismatch:"),
+        "project .cargo/config.toml expected oracle mismatch:\n{proj_stdout}"
+    );
+
+    // 3. Removing `[env]` from both configs lets the exact same gate run pass cleanly (`ci: ok`).
+    f.write(".cargo/config.toml", "[alias]\nxtask = \"run --quiet --package xtask --\"\n");
+    let ok_out = run_gate();
+    let ok_stdout = String::from_utf8_lossy(&ok_out.stdout);
+    let ok_stderr = String::from_utf8_lossy(&ok_out.stderr);
+    assert_eq!(
+        ok_out.status.code(),
+        Some(0),
+        "clean CARGO_HOME must pass:\nstdout:\n{ok_stdout}\nstderr:\n{ok_stderr}"
+    );
+    assert!(ok_stdout.contains("ci: ok\n"), "{ok_stdout}");
+}
+
+/// WP-246 FR1 F1 (review probe `zz_review-246.rs` F1 + workspace sweep):
+/// every run-narrowing or verdict-softening variable (`SLIP_BLESS`,
+/// `SLIP_P1_LIST`, `SLIP_CASE`, `SLIP_PITFALLS_ONLY`, `WP172_INSPECT_ITEM9`,
+/// `SLIP_WP086_DUMP_LIMIT`) is refused at gate entry before `host:` or any
+/// step runs — whether set to a non-empty value OR to empty string `""`, and
+/// when multiple are set together.
+#[test]
+fn wp246_f1_forbidden_gate_vars_refused_at_entry() {
+    let expected_vars = [
+        "SLIP_BLESS",
+        "SLIP_P1_LIST",
+        "SLIP_CASE",
+        "SLIP_PITFALLS_ONLY",
+        "WP172_INSPECT_ITEM9",
+        "SLIP_WP086_DUMP_LIMIT",
+    ];
+    for var in expected_vars {
+        assert!(
+            ci::FORBIDDEN_GATE_VARS.iter().any(|&(name, _)| name == var),
+            "{var} missing from FORBIDDEN_GATE_VARS"
+        );
+        for value in ["1", "one-case", ""] {
+            let env = FakeEnv::new("wp246-f1", &[("alpha", "echo ok")]);
+            let out = env.xtask_cmd(&["--step", "test"], "").env(var, value).output().unwrap();
+            let stdout = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(out.status.code(), Some(1), "{var}={value:?} must fail:\n{stdout}");
+            assert!(
+                stdout.starts_with(&format!("ci: {var}={value} is set;")),
+                "{var}={value:?}: unexpected refusal:\n{stdout}"
+            );
+            assert!(
+                stdout.ends_with(&format!("ci: FAILED ({var} is set)\n")),
+                "{var}={value:?}: unexpected summary:\n{stdout}"
+            );
+            assert!(!stdout.contains("host: "), "{var}={value:?}: must fail before host line");
+            assert_eq!(
+                std::fs::read_to_string(&env.log).unwrap_or_default(),
+                "",
+                "{var}={value:?}: no cargo command may run"
+            );
+            assert!(!env.markers.join("alpha").exists(), "{var}={value:?}: no test binary may run");
+        }
+    }
+
+    // Multiple forbidden variables set simultaneously are all named.
+    let env = FakeEnv::new("wp246-f1-multi", &[("alpha", "echo ok")]);
+    let out = env
+        .xtask_cmd(&["--step", "test"], "")
+        .env("SLIP_P1_LIST", "1")
+        .env("SLIP_CASE", "")
+        .env("SLIP_PITFALLS_ONLY", "row-1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    for var in ["SLIP_P1_LIST", "SLIP_CASE", "SLIP_PITFALLS_ONLY"] {
+        assert!(stdout.contains(&format!("ci: {var}=")), "missing {var} in:\n{stdout}");
+    }
+    assert!(
+        stdout.ends_with("ci: FAILED (SLIP_P1_LIST, SLIP_CASE, SLIP_PITFALLS_ONLY are set)\n"),
+        "{stdout}"
+    );
+    assert_eq!(std::fs::read_to_string(&env.log).unwrap_or_default(), "");
+}
+
+/// WP-246 FR1 follow-ups:
+/// - `host:` line records `CPATH`, `CPLUS_INCLUDE_PATH`, `C_INCLUDE_PATH` in
+///   deterministic order whenever set (including empty string `""`), and omits
+///   them when unset.
+/// - `host:` line records `host_root=<path>` when `SLIP_CI_HOST_ROOT` is not
+///   `/`, and omits `host_root=` for default `/`.
+#[test]
+fn wp246_host_line_records_include_env_and_non_default_host_root() {
+    let f = Fixture::empty("wp246-host-line");
+
+    // 1. Default `/` and no include vars -> no `host_root=` and no include tokens.
+    let clean_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+    let clean_line = ci::format_host_line(&ci::probe_host(f.root(), &clean_env));
+    for absent in ["host_root=", "CPATH=", "CPLUS_INCLUDE_PATH=", "C_INCLUDE_PATH="] {
+        assert!(!clean_line.contains(absent), "clean host line must omit {absent}: {clean_line}");
+    }
+
+    // 2. Explicit `host_root = "/"` also omits `host_root=`.
+    let mut slash_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+    slash_env.host_root = PathBuf::from("/");
+    let slash_line = ci::format_host_line(&ci::probe_host(f.root(), &slash_env));
+    assert!(!slash_line.contains("host_root="), "default `/` must omit host_root=: {slash_line}");
+
+    // 3. Non-`/` `host_root` adds `; host_root=<path>`.
+    let mut custom_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+    custom_env.host_root = PathBuf::from("/fake/sysroot");
+    let custom_line = ci::format_host_line(&ci::probe_host(f.root(), &custom_env));
+    assert!(
+        custom_line.ends_with("; host_root=/fake/sysroot"),
+        "expected `; host_root=/fake/sysroot` in: {custom_line}"
+    );
+
+    // 4. Each include var individually (non-empty and empty `""`).
+    for var in ["CPATH", "CPLUS_INCLUDE_PATH", "C_INCLUDE_PATH"] {
+        for val in ["/opt/inc", ""] {
+            let mut inc_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+            inc_env.runner_env.push((OsString::from(var), OsString::from(val)));
+            let line = ci::format_host_line(&ci::probe_host(f.root(), &inc_env));
+            let want = format!("; {var}={val}");
+            assert!(line.ends_with(&want), "{var}={val:?}: expected `{want}` in: {line}");
+            for other in ["CPATH", "CPLUS_INCLUDE_PATH", "C_INCLUDE_PATH"] {
+                if other != var {
+                    assert!(
+                        !line.contains(&format!("{other}=")),
+                        "{var}={val:?}: unexpected {other}= in: {line}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 5. All three include vars + custom `SLIP_CI_HOST_ROOT` via the real CLI binary:
+    //    deterministic order `host_root`, `CPATH`, `CPLUS_INCLUDE_PATH`, `C_INCLUDE_PATH`.
+    let host = FakeHost::complete("wp246-host-cli");
+    let fake_env = FakeEnv::new("wp246-host-cli-ci", &[("alpha", "echo ok")]);
+    let out = fake_env
+        .xtask_cmd(&["--step", "preflight"], "")
+        .env("PATH", &host.bin_dir)
+        .env(ci::HOST_ROOT_ENV, &host.host_root)
+        .env("C_INCLUDE_PATH", "/opt/c-inc")
+        .env("CPATH", "/opt/all-inc")
+        .env("CPLUS_INCLUDE_PATH", "/opt/cxx-inc")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let first = stdout.lines().next().unwrap_or("");
+    let want_tail = format!(
+        "; host_root={}; CPATH=/opt/all-inc; CPLUS_INCLUDE_PATH=/opt/cxx-inc; C_INCLUDE_PATH=/opt/c-inc",
+        host.host_root.display()
+    );
+    assert!(first.ends_with(&want_tail), "expected tail `{want_tail}` in:\n{first}");
+
+    // 6. CLI binary with `SLIP_CI_HOST_ROOT="/"` omits `host_root=`.
+    let out_slash =
+        fake_env.xtask_cmd(&["--step", "fmt"], "").env(ci::HOST_ROOT_ENV, "/").output().unwrap();
+    let stdout_slash = String::from_utf8(out_slash.stdout).unwrap();
+    assert_eq!(out_slash.status.code(), Some(0), "{stdout_slash}");
+    let first_slash = stdout_slash.lines().next().unwrap_or("");
+    assert!(
+        !first_slash.contains("host_root="),
+        "SLIP_CI_HOST_ROOT=/ must omit host_root=: {first_slash}"
+    );
 }
