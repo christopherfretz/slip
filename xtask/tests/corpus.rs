@@ -4,8 +4,8 @@
 //! write a minimal build tree and log their calls). The end-to-end tests
 //! fetch and configure a tiny local git repository holding a three-file
 //! cmake project with one generated header; they need `git`, `cmake`,
-//! `make` and a C++ compiler, and are reported `SKIP` with the reason
-//! otherwise (an error under `SLIP_REQUIRE_ALL=1`, spec/harness.md §1).
+//! `make`, and a C/C++ compiler (`clang-19`/`clang++-19` or `cc`/`c++`) on
+//! `PATH` (checked by `cargo xtask ci` preflight) and panic if any is absent.
 //! No test uses the network.
 
 #![cfg(unix)]
@@ -457,7 +457,7 @@ fn lock() {
 
 // ---------------------------------------------------------- end to end
 
-/// The tools the end-to-end tests need, or the reason they are skipped.
+/// The tools the end-to-end tests require, or the error naming what is missing.
 fn real_tools() -> Result<(String, String), String> {
     let path = std::env::var_os("PATH");
     for t in ["git", "cmake", "make"] {

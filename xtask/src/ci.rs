@@ -109,9 +109,9 @@ pub const STEPS: &[Step] = &[
 const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--require-no-skips <reason>]…\n\
                      steps: preflight, lint, fmt, clippy, test, kiln, transform, clang-lint, release";
 
-/// Environment variable asserting that missing capabilities are errors rather
-/// than skips (`spec/harness.md` §1 principle 3); set to `1` by `test` and
-/// `kiln` steps (WP-240).
+/// Environment variable asserting that missing gate prerequisites are errors
+/// rather than skips (`spec/harness.md` §1 principle 3); set to `1` by `test`
+/// and `kiln` steps (both test binaries and `cargo test --doc`, WP-240).
 pub const REQUIRE_ALL: &str = "SLIP_REQUIRE_ALL";
 
 /// Environment variable specifying forbidden skip reason substrings (`;`- or
@@ -355,6 +355,17 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
         );
     }
 
+    if find_on_path("clang-19", path_env.as_deref())
+        .and_then(|p| first_version_line(&p, path_env.as_deref()))
+        .is_none()
+    {
+        missing.push(
+            "preflight: missing `clang-19` on PATH; install apt packages: clang-19 lld-19 \
+             (or run scripts/provision.sh --full)"
+                .to_owned(),
+        );
+    }
+
     if info.libcxx_19.is_none() {
         missing.push(
             "preflight: missing libc++ 19 headers (/usr/lib/llvm-19/include/c++/v1/ranges); \
@@ -445,10 +456,12 @@ fn probe_rustc(rustc_env: Option<&OsStr>, path_env: Option<&OsStr>) -> Option<St
     first_version_line(&resolved, path_env)
 }
 
-/// Resolves `clang++-19` on `PATH` and checks `--version` succeeds. Tests look
-/// up `clang++-19` (or `clang++`) on `PATH` — never `clang-19` alone and never
-/// `/usr/lib/llvm-19/bin` directly — so preflight must require `clang++-19` on
-/// `PATH` (WP-240 SF-1).
+/// Resolves `clang++-19` on `PATH` and checks `--version` succeeds. C++ tests
+/// look up `clang++-19` (or `clang++`) on `PATH` — never `clang-19` alone and
+/// never `/usr/lib/llvm-19/bin` directly — so `probe_clang_19` strictly
+/// requires `clang++-19` on `PATH` (WP-240 SF-1), while `check_preflight`
+/// separately requires `clang-19` on `PATH` for `xtask/tests/corpus.rs`
+/// (WP-240 N-B).
 fn probe_clang_19(path_env: Option<&OsStr>) -> Option<String> {
     let prog = find_on_path("clang++-19", path_env)?;
     first_version_line(&prog, path_env)

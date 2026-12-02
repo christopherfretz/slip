@@ -2668,7 +2668,8 @@ fn kiln_sides(dir: &std::path::Path, std: &str) -> Vec<(String, Vec<Side>)> {
 /// spelled), and the reverse direction finds every call clang has with
 /// its `)` written, also through a macro (finding 2) and in a template
 /// head, an `alignas` and an alias (finding 4, the forms clang's dump
-/// holds). Skipped visibly without clang.
+/// holds). Requires `clang++-19` on `PATH` (checked by `cargo xtask ci`
+/// preflight); panics if absent.
 #[test]
 fn review086_differential_on_the_review_programs() {
     assert!(
@@ -2735,7 +2736,8 @@ fn typedef_chain(n: usize) -> String {
 /// chain of 4,200 took the host's memory before the bound): the
 /// differential refuses it at [`DUMP_LIMIT`] and counts it, without
 /// reading it whole. The subject's own walk of the digest's chain stays
-/// small. Skipped visibly without clang.
+/// small. Requires `clang++-19` on `PATH` (checked by `cargo xtask ci`
+/// preflight); panics if absent.
 #[test]
 fn review086_differential_refuses_an_oversized_dump() {
     let src = typedef_chain(4200);
@@ -2773,8 +2775,8 @@ fn review086_differential_refuses_an_oversized_dump() {
 /// Item 7: the extents of calls and arguments against clang 19, over
 /// every pair-test snippet of the digest (both sides) and every test of
 /// Kiln's `tests/codegen` (C++26); with `SLIP_WP086_CONFORMANCE=1`, also
-/// every test of Kiln's `tests/conformance`. A missing clang is a
-/// visible skip, and an error under `SLIP_REQUIRE_ALL=1`.
+/// every test of Kiln's `tests/conformance`. Requires `clang++-19` on `PATH`
+/// (checked by `cargo xtask ci` preflight); panics if absent.
 #[test]
 #[allow(clippy::too_many_lines, reason = "the run, then the report of both directions")]
 fn item7_differential_against_clang() {

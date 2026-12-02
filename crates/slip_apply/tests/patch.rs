@@ -1,8 +1,8 @@
 //! `spec/edits.md` §7.2: the overlay as a unified diff. Its form (headers,
 //! hunks, context, merging, `\ No newline at end of file`), what it
 //! refuses, and the property: `patch(1)` and `git apply` applied to the
-//! pre-image give the post-image, byte for byte (each skipped, and
-//! counted, where the tool is missing).
+//! pre-image give the post-image, byte for byte (both tools are checked by
+//! `cargo xtask ci` preflight).
 
 mod common;
 

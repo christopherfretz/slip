@@ -46,8 +46,8 @@ impl Drop for Scratch {
 }
 
 /// Written to the test's standard error directly, not through `eprintln!`,
-/// so that the test harness does not capture it: a skip and the compiler
-/// used are visible in every run.
+/// so that the test harness does not capture it: the compiler used is visible
+/// in every run.
 fn say(text: &str) {
     let _ = writeln!(std::io::stderr(), "{text}");
 }

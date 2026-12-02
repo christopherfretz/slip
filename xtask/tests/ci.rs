@@ -966,6 +966,7 @@ impl FakeHost {
         };
         stub("fake_bin/rustc", "rustc 1.95.0 (fake12345 2026-04-14)");
         stub("fake_bin/clang++-19", "Debian clang version 19.1.7 (fake)");
+        stub("fake_bin/clang-19", "Debian clang version 19.1.7 (fake)");
         stub("fake_bin/patch", "GNU patch 2.7.6");
         stub("fake_bin/df", "df (GNU coreutils) 9.4");
         stub("fake_bin/git", "git version 2.47.0");
@@ -1025,6 +1026,11 @@ fn wp240_preflight_fails_for_each_missing_prerequisite() {
             "no-clang",
             "fake_bin/clang++-19",
             &["`clang++-19`", "clang-19", "lld-19", "scripts/provision.sh --full"],
+        ),
+        (
+            "no-clang-c",
+            "fake_bin/clang-19",
+            &["`clang-19`", "clang-19", "lld-19", "scripts/provision.sh --full"],
         ),
         (
             "no-libcxx",
@@ -1099,11 +1105,16 @@ fn wp240_preflight_requires_clang_pp_19_on_path() {
         failures1.iter().any(|m| m.contains("`clang++-19`")),
         "only clang-19 on PATH must fail preflight: {failures1:?}"
     );
+    assert!(
+        !failures1.iter().any(|m| m.contains("`clang-19`")),
+        "clang-19 is present on PATH so only clang++-19 should be reported: {failures1:?}"
+    );
 
     // p2: `clang++-19` and `clang-19` only in <host_root>/usr/lib/llvm-19/bin
-    // (NOT on PATH) -> MUST fail preflight.
+    // (NOT on PATH) -> MUST fail preflight for both.
     let host2 = FakeHost::complete("wp240-sf1-p2");
     std::fs::remove_file(host2.f.path("fake_bin/clang++-19")).unwrap();
+    std::fs::remove_file(host2.f.path("fake_bin/clang-19")).unwrap();
     let _ = write_script(
         &host2.f,
         "fake_root/usr/lib/llvm-19/bin/clang++-19",
@@ -1119,25 +1130,37 @@ fn wp240_preflight_requires_clang_pp_19_on_path() {
     assert_eq!(info2.clang_19, None, "/usr/lib/llvm-19/bin fallback must not pass preflight");
     let failures2 = ci::check_preflight(&info2, &env2);
     assert!(
-        failures2.iter().any(|m| m.contains("`clang++-19`")),
-        "clang++-19 off PATH must fail preflight: {failures2:?}"
+        failures2.iter().any(|m| m.contains("`clang++-19`"))
+            && failures2.iter().any(|m| m.contains("`clang-19`")),
+        "clang++-19 and clang-19 off PATH must both fail preflight: {failures2:?}"
     );
 }
 
-/// WP-240 variants: failing clang stub rejected, highest `libstdc++` version
+/// WP-240 variants: failing clang stubs rejected, highest `libstdc++` version
 /// chosen, worktree `kiln/.git` `gitdir:` + `packed-refs` + `SLIP_KILN_PIN`
-/// override, and all 9 missing prerequisites reported together.
+/// override, and all 10 missing prerequisites reported together.
 #[test]
 fn wp240_preflight_and_host_line_variants() {
-    // 1. Broken clang++-19 (non-zero `--version`) fails preflight.
+    // 1a. Broken clang++-19 (non-zero `--version`) fails preflight.
     let host3 = FakeHost::complete("wp240-bad-clang");
     let _ = write_script(&host3.f, "fake_bin/clang++-19", "exit 1\n");
     let step_env3 = host3.step_env();
     let info3 = ci::probe_host(host3.f.root(), &step_env3);
     assert_eq!(info3.clang_19, None);
     assert!(
-        ci::check_preflight(&info3, &step_env3).iter().any(|m| m.contains("clang++-19")),
-        "failing clang stub must fail preflight"
+        ci::check_preflight(&info3, &step_env3).iter().any(|m| m.contains("`clang++-19`")),
+        "failing clang++-19 stub must fail preflight"
+    );
+
+    // 1b. Broken clang-19 (non-zero `--version`) also fails preflight (N-B).
+    let host3b = FakeHost::complete("wp240-bad-clang-c");
+    let _ = write_script(&host3b.f, "fake_bin/clang-19", "exit 1\n");
+    let step_env3b = host3b.step_env();
+    let info3b = ci::probe_host(host3b.f.root(), &step_env3b);
+    assert!(info3b.clang_19.is_some());
+    assert!(
+        ci::check_preflight(&info3b, &step_env3b).iter().any(|m| m.contains("`clang-19`")),
+        "failing clang-19 stub must fail preflight"
     );
 
     // 2. Highest libstdc++ version selected (14 > 12), directory without `cstddef` ignored.
@@ -1175,7 +1198,7 @@ fn wp240_preflight_and_host_line_variants() {
     step_env6.host_root = empty_root;
     let info6 = ci::probe_host(host6.f.root(), &step_env6);
     let failures = ci::check_preflight(&info6, &step_env6);
-    assert_eq!(failures.len(), 9, "all 9 prerequisites missing: {failures:#?}");
+    assert_eq!(failures.len(), 10, "all 10 prerequisites missing: {failures:#?}");
     let line = ci::format_host_line(&info6);
     assert!(
         line.contains("rustc=missing")
@@ -1603,4 +1626,204 @@ fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
     let text2 = String::from_utf8(out2).unwrap();
     assert!(!ok2, "{text2}");
     assert!(text2.contains("ci: FAILED (skips)\n"), "{text2}");
+}
+
+/// WP-240 FR2 MF-A (promotes review-240b `p1`, kills R1d & R1e): both the
+/// `test` and `kiln` steps' `cargo test --doc` invocations MUST carry
+/// `SLIP_REQUIRE_ALL=1` even when unset in the caller's environment.
+#[test]
+fn wp240_doc_tests_get_slip_require_all() {
+    let env = FakeEnv::new("wp240-doc-req-all", &[("alpha", "echo alpha-ok")]);
+    let doc_log = env.f.path("doc.log");
+    let cargo = write_script(
+        &env.f,
+        "bin/cargo-doc-env",
+        &format!(
+            "if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
+             if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
+               case \" $* \" in\n\
+                 *\" -p slip_kiln \"*) cat '{kiln}' ;;\n\
+                 *) cat '{test}' ;;\n\
+               esac\n\
+               exit 0\n\
+             fi\n\
+             if [ \"$1\" = test ] && [ \"$2\" = --doc ]; then\n\
+               echo \"$* REQUIRE_ALL=${{SLIP_REQUIRE_ALL-unset}}\" >> '{log}'\n\
+             fi\n\
+             exit 0\n",
+            meta = env.meta.display(),
+            kiln = env.kiln_json.display(),
+            test = env.test_json.display(),
+            log = doc_log.display(),
+        ),
+    );
+    let out = env
+        .xtask_cmd(&["--step", "test", "--step", "kiln"], "")
+        .env("CARGO", &cargo)
+        .env_remove(ci::REQUIRE_ALL)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}");
+    let logged = std::fs::read_to_string(&doc_log).unwrap_or_default();
+    let k = "-p slip_kiln -p slip_digest -p slip_script -p slip_refactor -p slip_cli";
+    assert_eq!(
+        logged,
+        format!("test --doc REQUIRE_ALL=1\ntest --doc {k} REQUIRE_ALL=1\n"),
+        "doc tests must receive SLIP_REQUIRE_ALL=1 on both test and kiln steps:\n{stdout}"
+    );
+}
+
+/// WP-240 FR2 MF-A bug-class audit (kills V1 & V3):
+/// - `--show-output` is actually passed in argv to `test` and `kiln` binaries
+///   so libtest emits passing-test `successes:` skip lines;
+/// - `transform` and `clang-lint` run without `SLIP_REQUIRE_ALL` forced when
+///   unset in the caller's environment (so `require: case-insensitive` stays
+///   `SKIP` and feeds `skips:` on case-sensitive hosts);
+/// - `SLIP_CI_REQUIRE_NO_SKIPS` splits on both `;` and `\n`.
+#[test]
+fn wp240_show_output_and_transform_env_contract() {
+    // (a) `--show-output` in argv of both `test` and `kiln` test binaries.
+    let require_show_output = "\
+        found=0\n\
+        for a in \"$@\"; do [ \"$a\" = --show-output ] && found=1; done\n\
+        if [ \"$found\" != 1 ]; then echo \"MISSING --show-output: $*\" >&2; exit 45; fi\n\
+        echo 'running 1 test'\n\
+        echo 'test t ... ok'\n\
+        echo ''\n\
+        echo 'successes:'\n\
+        echo ''\n\
+        echo '---- t stdout ----'\n\
+        echo 'skipped: host volume does not fold case'\n";
+    let env_show = FakeEnv::new("wp240-show-output", &[("alpha", require_show_output)]);
+    let _ = write_script(
+        &env_show.f,
+        "bins/kiln_check",
+        &format!(": > \"{}/kiln_check\"\n{require_show_output}", env_show.markers.display()),
+    );
+    let out_show = env_show.xtask_cmd(&["--step", "test", "--step", "kiln"], "").output().unwrap();
+    let stdout_show = String::from_utf8(out_show.stdout).unwrap();
+    assert_eq!(
+        out_show.status.code(),
+        Some(0),
+        "test/kiln binaries must receive --show-output:\n{stdout_show}"
+    );
+    assert!(
+        stdout_show.contains("skips: 2 total\n  2x host volume does not fold case\n"),
+        "expected skips surfaced via --show-output:\n{stdout_show}"
+    );
+
+    // (b) `transform` and `clang-lint` run WITHOUT forcing `SLIP_REQUIRE_ALL=1`.
+    let env_xf = FakeEnv::new("wp240-xform-no-req", &[("alpha", "echo ok")]);
+    env_xf.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
+    let xf_log = env_xf.f.path("xf.log");
+    let xf_cargo = write_script(
+        &env_xf.f,
+        "bin/cargo-xf-env",
+        &format!(
+            "echo \"$* REQUIRE_ALL=${{SLIP_REQUIRE_ALL-unset}}\" >> '{}'\nexit 0\n",
+            xf_log.display()
+        ),
+    );
+    let out_xf = env_xf
+        .xtask_cmd(&["--step", "transform", "--step", "clang-lint"], "")
+        .env("CARGO", &xf_cargo)
+        .env_remove(ci::REQUIRE_ALL)
+        .output()
+        .unwrap();
+    let stdout_xf = String::from_utf8(out_xf.stdout).unwrap();
+    assert_eq!(out_xf.status.code(), Some(0), "{stdout_xf}");
+    let xf_logged = std::fs::read_to_string(&xf_log).unwrap_or_default();
+    assert_eq!(
+        xf_logged,
+        "xtask transform REQUIRE_ALL=unset\nxtask transform --clang-lint REQUIRE_ALL=unset\n",
+        "transform and clang-lint must not force SLIP_REQUIRE_ALL=1:\n{stdout_xf}"
+    );
+
+    // (c) `SLIP_CI_REQUIRE_NO_SKIPS` newline-separated entries.
+    assert_eq!(
+        ci::parse_require_no_skips_env(Some("  libc++ \n\n chmod 0311 ; cmake \n")),
+        vec!["libc++".to_owned(), "chmod 0311".to_owned(), "cmake".to_owned()]
+    );
+}
+
+/// WP-240 FR2 MF-A bug-class audit (kills V2): `PAIR_TEST_VARS`
+/// (`SLIP_DIGEST_ONLY`, `SLIP_TEST_THREADS`, `SLIP_DIGEST_DERIVED`,
+/// `SLIP_DIGEST_TIMES`) are stripped by `cargo_command` from EVERY cargo
+/// subcommand (`fmt`, `clippy`, `test`, `kiln`, `transform`, `clang-lint`,
+/// `release`), not only from test binaries.
+#[test]
+fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
+    let env_strip = FakeEnv::new("wp240-cargo-strip", &[("alpha", "echo ok")]);
+    env_strip.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
+    let cargo_seen = env_strip.f.path("cargo_seen.log");
+    let strict_cargo = write_script(
+        &env_strip.f,
+        "bin/cargo-strict",
+        &format!(
+            "for v in SLIP_DIGEST_ONLY SLIP_TEST_THREADS SLIP_DIGEST_DERIVED SLIP_DIGEST_TIMES; do\n\
+               eval \"val=\\${{$v-}}\"\n\
+               if [ -n \"$val\" ]; then echo \"CARGO_LEAKED $v=$val on $*\" >&2; exit 44; fi\n\
+             done\n\
+             echo \"$*\" >> '{seen}'\n\
+             if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
+             if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
+               case \" $* \" in\n\
+                 *\" -p slip_kiln \"*) cat '{kiln}' ;;\n\
+                 *) cat '{test}' ;;\n\
+               esac\n\
+               exit 0\n\
+             fi\n\
+             exit 0\n",
+            seen = cargo_seen.display(),
+            meta = env_strip.meta.display(),
+            kiln = env_strip.kiln_json.display(),
+            test = env_strip.test_json.display(),
+        ),
+    );
+    let out_strip = env_strip
+        .xtask_cmd(
+            &[
+                "--step",
+                "fmt",
+                "--step",
+                "clippy",
+                "--step",
+                "test",
+                "--step",
+                "kiln",
+                "--step",
+                "transform",
+                "--step",
+                "clang-lint",
+                "--step",
+                "release",
+            ],
+            "",
+        )
+        .env("CARGO", &strict_cargo)
+        .env("SLIP_DIGEST_ONLY", "narrow_only")
+        .env("SLIP_TEST_THREADS", "1")
+        .env("SLIP_DIGEST_DERIVED", "1")
+        .env("SLIP_DIGEST_TIMES", "1")
+        .output()
+        .unwrap();
+    let stdout_strip = String::from_utf8(out_strip.stdout).unwrap();
+    let stderr_strip = String::from_utf8(out_strip.stderr).unwrap();
+    assert_eq!(
+        out_strip.status.code(),
+        Some(0),
+        "PAIR_TEST_VARS leaked into cargo subcommand:\nstdout:\n{stdout_strip}\nstderr:\n{stderr_strip}"
+    );
+    let seen = std::fs::read_to_string(&cargo_seen).unwrap_or_default();
+    for expected_sub in [
+        "fmt --all --check",
+        "clippy --all-targets -- -D warnings",
+        "test --doc",
+        "xtask transform\n",
+        "xtask transform --clang-lint",
+        "check --workspace --release --all-targets",
+    ] {
+        assert!(seen.contains(expected_sub), "missing `{expected_sub}` in:\n{seen}");
+    }
 }

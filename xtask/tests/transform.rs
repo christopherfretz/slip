@@ -3732,7 +3732,7 @@ fn s6_3_missing_command_xfail() {
 // combinations. `judge` also checks `migrate` fixtures with clang (catching bad
 // `post/` and bad `pre/` on refused cases) and records `clang_skipped` when
 // clang is absent. Compiler-free assertions run first; clang-requiring checks
-// report SKIP when no compiler is found, failing only under `SLIP_REQUIRE_ALL=1`.
+// panic if no clang++ is found (checked by `cargo xtask ci` preflight).
 #[test]
 fn s6_4_clang_lint() {
     assert!(parse_args(&["--clang-lint".into()]).unwrap().clang_lint);

@@ -3201,8 +3201,8 @@ fn wp220_v_declared_lines_are_observed() {
 /// template parameter, which Kiln types with an undeduced placeholder in
 /// the pattern; before the round every unit of such a translation unit was
 /// refused (review b: 22779 of 22779). The guard now reads name
-/// expressions only. Every finding is listed (`--findings`). The `<ranges>`
-/// half is skipped when the host has no libc++ 19 headers.
+/// expressions only. Every finding is listed (`--findings`). Requires
+/// libc++ 19 headers (checked by `cargo xtask ci` preflight); panics if absent.
 ///
 /// Control (runs on every host; it needs no libc++): the row-80 shape (a
 /// reference to a variable template specialization declared with a CTAD

@@ -15,7 +15,8 @@
 //! - `g1_clang_probes`: the three probes of design 10 §3, one per error
 //!   case, on every variant (rc ≠ 0 without a module argument); and with
 //!   a built header unit the source compiles, the case G1 refuses. They
-//!   are G1's evidence. Skipped loudly when `clang++-19` is not installed.
+//!   are G1's evidence. Requires `clang++-19` on `PATH` (checked by
+//!   `cargo xtask ci` preflight); panics if absent.
 //! - `g1_insertions_alone`: an observer G1 names does not refuse a set of
 //!   replacements only.
 //! - Review o's probes (fix round 1): `g1_names_every_observer_in_plan_order`,
@@ -763,7 +764,8 @@ fn g1_names_every_observer_in_plan_order() {
 /// G1 refuses every argument that starts with `--config`. The clang half
 /// is the evidence: with a `clang++.cfg` holding `-fmodule-file=…`, WA-n1's
 /// source compiles (rc 0) through either flag, the case G1 exists to
-/// refuse. `clang++-19` absent: the clang half says so and is skipped.
+/// refuse. Requires `clang++-19` on `PATH` (checked by `cargo xtask ci`
+/// preflight); panics if absent.
 #[test]
 fn config_dirs_refused() {
     let mut passed = Vec::new();
