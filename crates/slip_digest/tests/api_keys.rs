@@ -2087,3 +2087,49 @@ fn wp230_record_extern_c_fail_closed() {
         );
     }
 }
+
+/// WP-232 FR1 (R4(d) — kills mutant K1): `Keys::content_key_id` returns `Ok(id)` matching
+/// `walk_units` for content-keyed (`Role::Content`) units (`UsingDirective`, `StaticAssert`,
+/// `FileScopeAsm`), and returns `Err(NoKey::NotAUnit)` for every non-content declaration
+/// (both named units like `Function`/`Record`/`Var` and non-units like `ParmVar`/`Namespace`).
+#[test]
+fn content_key_id_returns_key_for_content_and_not_a_unit_for_non_content() {
+    let src = "namespace ext { struct E { int e; }; }\n\
+               namespace legacy {\n\
+               using namespace ext;\n\
+               static_assert(sizeof(int) >= 2);\n\
+               asm(\"\");\n\
+               struct S { int x; };\n\
+               int v = 1;\n\
+               int f(int p) { return p + v; }\n\
+               }\n";
+    snippet(src, |input| {
+        let ast = input.ast;
+        let units = walk_units(input, &RuleTable::empty(), ReadOnly::NO_FILE, &[], &[], &[]);
+        let unit_keys: BTreeSet<Digest> = units.iter().map(|u| u.key).collect();
+        let mut k = Keys::new(input);
+        for kind in [DeclKind::UsingDirective, DeclKind::StaticAssert, DeclKind::FileScopeAsm] {
+            let ds = of_kind(ast, kind);
+            assert_eq!(ds.len(), 1, "expected 1 {kind:?}");
+            let d = ds[0];
+            assert_eq!(k.key_id(d), Err(NoKey::ContentKeyed), "{kind:?}");
+            let cid = k.content_key_id(d).unwrap_or_else(|e| panic!("{kind:?}: {e:?}"));
+            assert!(unit_keys.contains(&cid), "{kind:?} content key {cid} missing from walk_units");
+        }
+        // Named units and non-units MUST return `NoKey::NotAUnit` from `content_key_id`.
+        for d in [
+            one(ast, "S", DeclKind::CXXRecord),
+            one(ast, "v", DeclKind::Var),
+            one(ast, "f", DeclKind::Function),
+            one(ast, "p", DeclKind::ParmVar),
+            one(ast, "legacy", DeclKind::Namespace),
+        ] {
+            assert_eq!(
+                k.content_key_id(d),
+                Err(NoKey::NotAUnit),
+                "non-content decl {d:?} ({:?}) must return NotAUnit from content_key_id",
+                ast.decls.get(d).kind()
+            );
+        }
+    });
+}

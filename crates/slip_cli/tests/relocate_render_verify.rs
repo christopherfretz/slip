@@ -1374,6 +1374,135 @@ fn slip_is_never_taken_from_path() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+fn wp232_verify_with_kept(
+    name: &str,
+    pre: &str,
+    post: &str,
+    kept: &dyn Fn(&Path) -> Vec<slip_model::Digest>,
+    stays: &[&str],
+) -> Outcome {
+    let root = tree(name, pre, post);
+    let (p, q, work) = (root.join("pre"), root.join("post"), root.join("work"));
+    let kept = kept(&p);
+    let img = Image { kept_keys: &kept, ..image(&p, &q, stays) };
+    let o = verify_cli::try_verify(&verify_cli::slip_bin(), &work, &img)
+        .unwrap_or_else(Outcome::Failed);
+    let _ = std::fs::remove_dir_all(&root);
+    o
+}
+
+/// WP-232 FR1 (port of review-232 probe `zz232_anon_union_wrong_images`): hand-made
+/// right and wrong images of a staying anonymous union verified under the planner's
+/// own kept export (`cases::planner_kept_for`: the union's object is TU-local, so its
+/// unit id is of the image's own `a.cpp`). Right verifies; moving the union, changing
+/// its field type, naming the union object, or adding an extra anonymous union are all
+/// rejected.
+#[test]
+fn wp232_anon_union_wrong_images() {
+    const PRE: &str = "namespace legacy { static union { int au; float af; }; inline int mv() { return 7; } }\n\
+                       int u() { return legacy::au + legacy::mv(); }\n";
+    let kept = cases::planner_kept_for(
+        "wp232_au",
+        &[("a.cpp", PRE)],
+        &[("a.cpp", &[])],
+        "stay legacy::au\n",
+    );
+    let right = "namespace legacy { static union { int au; float af; }; }\n\
+                 namespace acme { inline int mv() { return 7; } }\n\
+                 int u() { return legacy::au + acme::mv(); }\n";
+    let wrong_moved = "namespace acme { static union { int au; float af; }; inline int mv() { return 7; } }\n\
+                       int u() { return acme::au + acme::mv(); }\n";
+    let wrong_type = "namespace legacy { static union { int au; double af; }; }\n\
+                      namespace acme { inline int mv() { return 7; } }\n\
+                      int u() { return legacy::au + acme::mv(); }\n";
+    let wrong_named = "namespace legacy { static union { int au; float af; } obj; }\n\
+                       namespace acme { inline int mv() { return 7; } }\n\
+                       int u() { return legacy::obj.au + acme::mv(); }\n";
+    let wrong_extra = "namespace legacy { static union { int au; float af; }; static union { int au2; float af2; }; }\n\
+                       namespace acme { inline int mv() { return 7; } }\n\
+                       int u() { return legacy::au + acme::mv(); }\n";
+    assert_eq!(
+        wp232_verify_with_kept("wp232-au-right", PRE, right, &kept, &["legacy::au"]),
+        Outcome::Verified
+    );
+    for (n, post) in [
+        ("moved", wrong_moved),
+        ("type", wrong_type),
+        ("named", wrong_named),
+        ("extra", wrong_extra),
+    ] {
+        let o = wp232_verify_with_kept(&format!("wp232-au-{n}"), PRE, post, &kept, &["legacy::au"]);
+        assert_ne!(o, Outcome::Verified, "wrong anonymous-union image `{n}` unexpectedly VERIFIED");
+    }
+}
+
+/// WP-232 FR1 (R6 — port of review-232 probe `zz232_udir_wrong_images`, with verify
+/// multiplicity pinned): hand-made right and wrong images of a staying using-directive
+/// verified under the planner's own kept export (`cases::planner_kept`).
+///
+/// Note on multiplicity (`twice`): writing `using namespace ::ext;` twice in `legacy`
+/// is accepted (`Outcome::Verified`) by `slip verify`. Content-keyed units are keyed by
+/// `(kind, parent, content hash)` as a set, not a multiset, and repeating an identical
+/// using-directive in the same namespace is semantically idempotent in C++.
+#[test]
+fn wp232_udir_wrong_images() {
+    const PRE: &str = "namespace ext { struct E { int e; }; }\n\
+                       namespace ext2 { struct E { int e; }; }\n\
+                       namespace legacy { using namespace ::ext; struct S { E x; }; }\n\
+                       namespace legacy { inline int mv() { return 1; } }\n\
+                       int u() { return legacy::S{{1}}.x.e + legacy::mv(); }\n";
+    let kept = cases::planner_kept_for(
+        "wp232_ud",
+        &[("a.cpp", PRE)],
+        &[("a.cpp", &[])],
+        "stay legacy::S\n",
+    );
+    let head = "namespace ext { struct E { int e; }; }\nnamespace ext2 { struct E { int e; }; }\n";
+    let tail = "namespace acme { inline int mv() { return 1; } }\n\
+                int u() { return legacy::S{{1}}.x.e + acme::mv(); }\n";
+    let right =
+        format!("{head}namespace legacy {{ using namespace ::ext; struct S {{ E x; }}; }}\n{tail}");
+    let removed = format!("{head}namespace legacy {{ struct S {{ ::ext::E x; }}; }}\n{tail}");
+    let moved = format!(
+        "{head}namespace acme {{ using namespace ::ext; }}\nnamespace legacy {{ struct S {{ ::ext::E x; }}; }}\n{tail}"
+    );
+    let retarget = format!(
+        "{head}namespace legacy {{ using namespace ::ext2; struct S {{ ::ext::E x; }}; }}\n{tail}"
+    );
+    let semantic = format!(
+        "{head}namespace legacy {{ using namespace ::ext2; struct S {{ E x; }}; }}\n{tail}"
+    );
+    let dup = format!(
+        "{head}namespace legacy {{ using namespace ::ext; struct S {{ E x; }}; }}\n\
+         namespace acme {{ using namespace ::ext; }}\n{tail}"
+    );
+    // Verify multiplicity pin (WP-232 FR1 R6): repeating `using namespace ::ext;` in
+    // `legacy` has the exact same content key `(UsingDirective, legacy, ::ext)` and is
+    // semantically idempotent in C++, so verify's key-set comparison accepts it.
+    let twice = format!(
+        "{head}namespace legacy {{ using namespace ::ext; using namespace ::ext; struct S {{ E x; }}; }}\n{tail}"
+    );
+    assert_eq!(
+        wp232_verify_with_kept("wp232-ud-right", PRE, &right, &kept, &["legacy::S"]),
+        Outcome::Verified
+    );
+    assert_eq!(
+        wp232_verify_with_kept("wp232-ud-twice", PRE, &twice, &kept, &["legacy::S"]),
+        Outcome::Verified,
+        "duplicate identical using-directive in `legacy` is pinned accepted (set-keyed, idempotent)"
+    );
+    for (n, post) in [
+        ("removed", &removed),
+        ("moved", &moved),
+        ("retarget", &retarget),
+        ("semantic", &semantic),
+        ("dup", &dup),
+    ] {
+        let o = wp232_verify_with_kept(&format!("wp232-ud-{n}"), PRE, post, &kept, &["legacy::S"]);
+        assert_ne!(o, Outcome::Verified, "wrong using-directive image `{n}` unexpectedly VERIFIED");
+    }
+}
+
 /// The review of P-b, landed as permanent tests (its fix round).
 #[path = "pb224_review/probes.rs"]
 mod pb224_review;

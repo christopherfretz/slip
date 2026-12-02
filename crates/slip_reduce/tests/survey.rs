@@ -190,6 +190,7 @@ fn basic_opening(lo: u64, hi: u64, key: Digest) -> NamespaceOpening {
         in_included_root: false,
         owned_macro: false,
         unkeyed: vec![],
+        unnamed: Vec::new(),
     }
 }
 
@@ -361,6 +362,7 @@ fn s2_defined_in_another_observer_is_not_listed() {
             in_included_root: false,
             owned_macro: false,
             unkeyed: vec![],
+            unnamed: Vec::new(),
         }],
     };
 
@@ -736,6 +738,7 @@ fn full_12_section_report_text_and_json() {
                     in_included_root: false,
                     owned_macro: false,
                     unkeyed: vec![],
+                    unnamed: Vec::new(),
                 }],
             }
             .into_row(),

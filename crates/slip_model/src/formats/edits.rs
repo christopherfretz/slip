@@ -80,7 +80,8 @@ impl Enumeration for Reason {
          \"crossing\", \"not_a_file\", \"not_owned\", \"file_recoded\", \"not_plain\", \
          \"mixed_set\", \"mixed_instances\", \"directive\", \"instantiated\", \"rebuilt\", \
          \"captured_at_instance\", \"unsupported_role\", \"outcome_only\", \"include_split\", \
-         \"nested_opening\", \"unkeyed_unit\", \"inline_mismatch\", \"to_ambiguous\", \"inline_unknown\"";
+         \"nested_opening\", \"unkeyed_unit\", \"inline_mismatch\", \"to_ambiguous\", \
+         \"inline_unknown\"";
 }
 
 impl Enumeration for Severity {
