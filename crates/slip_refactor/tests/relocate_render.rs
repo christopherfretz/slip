@@ -8484,3 +8484,7 @@ fn kept_with_k(cases: &[(&str, &str, usize, bool)]) {
 /// The review of P-b, landed as permanent tests (its fix round).
 #[path = "pb224_review/cases.rs"]
 mod pb224_review_cases;
+
+/// Re-check b of P-b FR1 (zz probes).
+#[path = "zz_review-224pbb/cases.rs"]
+mod zz_review_224pbb;
