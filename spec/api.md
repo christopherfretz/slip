@@ -1063,7 +1063,7 @@ Not normative; `kiln-landed-2026-11.md` has the detail and the places.
 | `lookup`, kinds, `identifier_of`, `parent_of`, `parameters_of`, `declarations_of`, `entity_of` | the declaration arena and its redeclaration chains | nothing |
 | `display_string_of` | the names `slip_digest` already renders | nothing |
 | `references_to`, `referent_of` | the written-reference table, stages 1 and 2 | a switch that records without printing; stages 3 to 5 for the rows of §6.5 rule 4 |
-| `name_range_of`, `extent_of` of a reference | the entry's `range` and `qualifier` chain; the source manager's expansion records | the place of a leading `::`; the end of a token after the unit is built |
+| `name_range_of`, `extent_of` of a reference | the entry's `range` and `qualifier` chain; where the chain's head starts (`global_colon`, `specifier_lo`) and an entry's `tilde` (WP-216); the source manager's expansion records | the end of a token after the unit is built |
 | `calls_to`, `callee_of`, `arguments_as_written` | a walk of the written declarations' bodies | nothing |
 | `callee_reference_of` | joining the callee's location to an entry's `range` | a statement in Kiln's specification that the two are equal |
 | `extent_of` of an expression | `Ast::begin_loc`, `Ast::end_loc` | an end that is exact or absent for every expression kind |

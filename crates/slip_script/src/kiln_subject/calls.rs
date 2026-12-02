@@ -1167,7 +1167,7 @@ impl KilnSubject<'_> {
             return PlaceOf::Unnamed;
         }
         let span: Span = self.sm.expansion_span(at);
-        match ranges::file_range_of_span(self.sm, span)
+        match ranges::file_range_of_span_in(&self.tokens, span)
             .and_then(|r| self.subject_range(r.file, r.lo, r.hi))
         {
             Some(r) => PlaceOf::Nearest(r),

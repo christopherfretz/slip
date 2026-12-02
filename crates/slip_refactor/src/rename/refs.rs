@@ -284,6 +284,7 @@ mod tests {
     /// naming `using-decl` (for a subject) or `keep` (for a non-subject),
     /// never silently skipping it.
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one fixture and its two synthesized rows")]
     fn wp149_using_decl_without_follower_row_refuses_unsupported_role() {
         let src = b"\
 namespace a { int f(int x) { return x; } }
@@ -358,6 +359,8 @@ namespace b { using a::f; int u() { return f(1) + c::f(2); } }
                         referent,
                         global: false,
                         via_using: false,
+                        lead: slip_kiln::written::Lead::First,
+                        tilde: None,
                     };
                     claim(
                         &mut ctx,
