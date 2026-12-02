@@ -6312,11 +6312,16 @@ fn wp216_r5_undef_of_a_predefine() {
 /// `-U_GNU_SOURCE`.
 ///
 /// Slip does not detect forced includes itself (that would be fix-up
-/// infrastructure): Kiln WP-3971 gives `#define`/`#undef` in `-include`
-/// and `-imacros` files command-line provenance, transitively. When it is
-/// at the pin, every forced case here moves to `(iii, 1, 0)`, as its
-/// `-U_GNU_SOURCE` twin is today, and this test fails: move them to a
-/// non-`known_limit_` test.
+/// infrastructure): Kiln WP-3971 (`761ca8639`, at the pin since WP-237)
+/// tags `#define`/`#undef` in `-include` and `-imacros` files as
+/// `DefSource::ForcedInclude` (`is_command_line() == true`). Slip's
+/// `crates/slip_kiln/src/inclusions.rs` (`is_command_line` checks at lines
+/// 764, 765, 889) still compares `== DefSource::CommandLine`, so forced
+/// includes — including forced `#undef _GNU_SOURCE` — continue to fail open
+/// until follow-up **WP-242** wires `DefSource::is_command_line()` /
+/// `Provenance`. Once WP-242 wires them, every forced case here moves to
+/// `(iii, 1, 0)`, as its `-U_GNU_SOURCE` twin is today, and this test
+/// fails: move them to a non-`known_limit_` test.
 #[test]
 fn known_limit_wp216_r5_forced_include_hides_a_predefine() {
     const PRE: &[(&str, &str)] = &[

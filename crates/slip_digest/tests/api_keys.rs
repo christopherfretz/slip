@@ -2134,3 +2134,107 @@ fn content_key_id_returns_key_for_content_and_not_a_unit_for_non_content() {
         }
     });
 }
+
+/// WP-237 FR1 (F2; promoted from review-237 probe `zz_review237_class_explicit_inst_member_looks_own`):
+/// Since Kiln WP-3954 (`34d2bc029`), a class-level explicit instantiation propagates
+/// `ExplicitInstantiationDefinition` / `ExplicitInstantiationDeclaration` onto defined
+/// non-template members' `member_spec_info`, so `Ast::governing_explicit_inst(m)` returns
+/// `Some((first(m), _))` even when no member-level explicit instantiation was written.
+/// Slip must therefore check `Ast::explicit_inst_qualifiers(d)` (WP-3721) to distinguish
+/// a declaration's own written explicit instantiation from one propagated from its
+/// enclosing class.
+#[test]
+fn wp237_fr1_class_explicit_inst_vs_own_explicit_inst_qualifiers() {
+    use SpecKind::{
+        ExplicitInstantiationDeclaration as Decl, ExplicitInstantiationDefinition as Def,
+    };
+    type Fact = (bool, Option<SpecKind>, usize);
+    let facts = |src: &str, kind: DeclKind, name: &str| {
+        let files = [("main.cpp", src)];
+        let s = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let extra =
+            slip_kiln::snippet::Extra { args: &[], target: None, defines: &[], undefines: &[] };
+        let (r, errors) = slip_kiln::snippet::parse_with_tables(&s, &extra, |p| {
+            let ast = p.ast;
+            let mut out: Vec<Fact> = decls(ast, name, kind)
+                .into_iter()
+                .filter(|&d| ast.member_spec_info(d).is_some())
+                .map(|d| {
+                    let g = ast.governing_explicit_inst(d);
+                    (
+                        g.is_some_and(|(x, _)| x == ast.first(d)),
+                        g.map(|(_, k)| k),
+                        ast.explicit_inst_qualifiers(d).count(),
+                    )
+                })
+                .collect();
+            out.sort_by_key(|x| format!("{x:?}"));
+            out.dedup();
+            (out, p.errors)
+        })
+        .unwrap();
+        assert_eq!(errors, 0, "{src}");
+        r
+    };
+
+    let base = "namespace n { template <class T> struct S { void f() {} };";
+    let cases: [(&str, Vec<Fact>); 5] = [
+        // Only the class is explicitly instantiated: no written member
+        // instantiation, yet governing_explicit_inst says "its own".
+        (" template struct S<short>; }", vec![(true, Some(Def), 0)]),
+        (" extern template struct S<short>; }", vec![(true, Some(Decl), 0)]),
+        // A written member explicit instantiation: one qualifier entry.
+        (" template void S<short>::f(); }", vec![(true, Some(Def), 1)]),
+        (
+            " extern template struct S<short>; template void S<short>::f(); }",
+            vec![(true, Some(Def), 1)],
+        ),
+        (
+            " extern template void S<short>::f(); template struct S<short>; }",
+            vec![(true, Some(Def), 1)],
+        ),
+    ];
+    for (tail, want) in &cases {
+        let src = format!("{base}{tail}");
+        assert_eq!(&facts(&src, DeclKind::CXXMethod, "f"), want, "{tail}");
+    }
+
+    // Variant 1: nested class member under class-only vs own explicit instantiation.
+    let nested_class_only = "namespace n { template <class T> struct S { struct In { void f() {} }; }; template struct S<short>; }";
+    let nested_member_own = "namespace n { template <class T> struct S { struct In { void f() {} }; }; extern template struct S<short>; template void S<short>::In::f(); }";
+    assert_eq!(facts(nested_class_only, DeclKind::CXXMethod, "f"), vec![(true, Some(Def), 0)]);
+    assert_eq!(facts(nested_member_own, DeclKind::CXXMethod, "f"), vec![(true, Some(Def), 1)]);
+
+    // Variant 2: static data member under class-only vs own explicit instantiation.
+    let sdm_class_only = "namespace n { template <class T> struct S { static int v; }; template <class T> int S<T>::v = 0; template struct S<short>; }";
+    let sdm_member_own = "namespace n { template <class T> struct S { static int v; }; template <class T> int S<T>::v = 0; extern template struct S<short>; template int S<short>::v; }";
+    assert_eq!(facts(sdm_class_only, DeclKind::Var, "v"), vec![(true, Some(Def), 0)]);
+    assert_eq!(facts(sdm_member_own, DeclKind::Var, "v"), vec![(true, Some(Def), 1)]);
+
+    // Variant 3: member template is never covered by class-level explicit instantiation;
+    // its own explicit instantiation records a qualifier entry.
+    let mt_src = "namespace n { template <class T> struct S { template <class U> void mt(U) {} }; template struct S<short>; template void S<short>::mt(int); }";
+    let files = [("main.cpp", mt_src)];
+    let s = slip_kiln::snippet::Snippet {
+        files: &files,
+        main: "main.cpp",
+        include: &[""],
+        std: "c++20",
+    };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, defines: &[], undefines: &[] };
+    let mt_quals: Vec<usize> = slip_kiln::snippet::parse_with_tables(&s, &extra, |p| {
+        assert_eq!(p.errors, 0);
+        decls(p.ast, "mt", DeclKind::CXXMethod)
+            .into_iter()
+            .filter(|&d| p.ast.spec_info(d).is_some())
+            .map(|d| p.ast.explicit_inst_qualifiers(d).count())
+            .collect()
+    })
+    .unwrap();
+    assert_eq!(mt_quals, vec![1]);
+}

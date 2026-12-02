@@ -12,10 +12,11 @@ use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
-    BlockDisposition, BlockRefusalKind, DefinedFact, FACT_KIND_DEFINED, FACT_KIND_MEMBERS,
-    FACT_KIND_OWNERSHIP, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, LocalResident,
+    BarrierKind, BlockDisposition, BlockRefusalKind, DefinedFact, FACT_KIND_DEFINED,
+    FACT_KIND_MACRO_NAMES, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_READING,
+    FACT_KIND_UNCOVERED, FACT_KIND_USED_DECLARED_ONLY, FactBlob, LocalResident, MacroNamesFact,
     MembersFact, MigrateRule, OwnershipFact, Policy, ReadingFact, RoleGap, StayReason,
-    UsedDeclaredOnlyFact, local_unit_key,
+    UncoveredCause, UncoveredFact, UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
@@ -6413,4 +6414,128 @@ fn fold_label_inline_root_double_unnamed_ns() {
     let out_name_elided = run("stay (anonymous namespace)::(anonymous namespace)::g\n").unwrap();
     assert_eq!(out_name_elided.bindings[0].form, PolicyTargetForm::Name);
     assert_eq!(out_name_elided.bindings[0].units, out.bindings[0].units);
+}
+
+/// WP-237 FR1 (F3 — kills Mutant M4 on `survey_pp.rs:161`, `survey_pp.rs:369`, and
+/// `members.rs:1884`): when ONLY a `-include`d file `#define`s macros (which Kiln WP-3971
+/// tags `DefSource::ForcedInclude`, where `is_file() == true` and `!= DefSource::File`),
+/// relocate must still record:
+/// 1. `MacroNamesFact` for the expanded macro naming `legacy` (`survey_pp.rs:161`),
+/// 2. `UncoveredCause::UnexpandedMacro` for the unexpanded macro (`survey_pp.rs:369`), and
+/// 3. `BarrierKind::Directive` on the `legacy` opening around `#define` (`members.rs:1884`).
+#[test]
+fn wp237_fr1_forced_include_define_and_unexpanded_macro_seen() {
+    let fx = Fixture::build(
+        "wp237_fr1_forced_include_define",
+        &[
+            (
+                "forced_def.h",
+                "namespace legacy {\n\
+                 struct A {};\n\
+                 #define FORCED_USE_A() legacy::A\n\
+                 #define FORCED_UNEXPANDED legacy::A\n\
+                 struct B {};\n\
+                 }\n",
+            ),
+            ("a.cpp", "FORCED_USE_A() x;\nlegacy::B y;\n"),
+        ],
+        &[("a.cpp", &["-include", "forced_def.h"])],
+    );
+
+    let forced_path = fx.path("forced_def.h");
+    let obs = &fx.extracted[0];
+    let (blob, _) = obs
+        .blobs
+        .values()
+        .find(|(b, _)| b.file == forced_path)
+        .expect("forced_def.h must produce a fact blob");
+
+    // 1. `survey_pp.rs:161` (`MacroNamesFact`).
+    let macro_payload = blob
+        .row(FACT_KIND_MACRO_NAMES)
+        .expect("forced_def.h must emit FACT_KIND_MACRO_NAMES for FORCED_USE_A");
+    let macro_fact = MacroNamesFact::from_bytes(macro_payload).unwrap();
+    let names: Vec<&[u8]> = macro_fact.macros.iter().map(|m| m.name.as_slice()).collect();
+    assert!(
+        names.contains(&b"FORCED_USE_A".as_slice()),
+        "FORCED_USE_A missing from MacroNamesFact: {names:?}"
+    );
+
+    // 2. `survey_pp.rs:369` (`UncoveredCause::UnexpandedMacro`).
+    let uncov_payload =
+        blob.row(FACT_KIND_UNCOVERED).expect("forced_def.h must emit FACT_KIND_UNCOVERED");
+    let uncov_fact = UncoveredFact::from_bytes(uncov_payload).unwrap();
+    assert!(
+        uncov_fact.ranges.iter().any(|r| r.cause == UncoveredCause::UnexpandedMacro),
+        "FORCED_UNEXPANDED missing UncoveredCause::UnexpandedMacro: {:?}",
+        uncov_fact.ranges
+    );
+
+    // 3. `members.rs:1884` (`BarrierKind::Directive` for `#define`).
+    let mem_payload =
+        blob.row(FACT_KIND_MEMBERS).expect("forced_def.h must emit FACT_KIND_MEMBERS");
+    let mem_fact = MembersFact::from_bytes(mem_payload).unwrap();
+    assert_eq!(mem_fact.openings.len(), 1);
+    assert!(
+        mem_fact.openings[0].barriers.iter().any(|b| b.kind == BarrierKind::Directive),
+        "forced_def.h opening missing BarrierKind::Directive for #define: {:?}",
+        mem_fact.openings[0].barriers
+    );
+}
+
+/// WP-237 FR1 (F3 — kills Mutant M4 on `members.rs:1895` and `members.rs:1873`):
+/// when ONLY a `-include`d file contains a `#undef` (first opening, no `#define`) and a
+/// nested `#include` (second opening), relocate must still record `BarrierKind::Directive`
+/// for the `#undef` and `BarrierKind::Include` for the `#include`.
+#[test]
+fn wp237_fr1_forced_include_undef_and_include_barriers_seen() {
+    let fx = Fixture::build(
+        "wp237_fr1_forced_include_undef_inc",
+        &[
+            ("inner.h", "struct Inner {};\n"),
+            (
+                "forced_ui.h",
+                "namespace legacy {\n\
+                 struct U1 {};\n\
+                 #undef EXT_FLAG\n\
+                 struct U2 {};\n\
+                 }\n\
+                 namespace legacy {\n\
+                 struct I1 {};\n\
+                 #include \"inner.h\"\n\
+                 struct I2 {};\n\
+                 }\n",
+            ),
+            (
+                "a.cpp",
+                "legacy::U1 u1;\nlegacy::U2 u2;\nlegacy::I1 i1;\nlegacy::I2 i2;\nlegacy::Inner in_v;\n",
+            ),
+        ],
+        &[("a.cpp", &["-DEXT_FLAG=1", "-include", "forced_ui.h"])],
+    );
+
+    let forced_path = fx.path("forced_ui.h");
+    let obs = &fx.extracted[0];
+    let (blob, _) = obs
+        .blobs
+        .values()
+        .find(|(b, _)| b.file == forced_path)
+        .expect("forced_ui.h must produce a fact blob");
+    let mem_payload = blob.row(FACT_KIND_MEMBERS).expect("forced_ui.h must emit FACT_KIND_MEMBERS");
+    let mem_fact = MembersFact::from_bytes(mem_payload).unwrap();
+    assert_eq!(mem_fact.openings.len(), 2, "expected two legacy openings in forced_ui.h");
+
+    // First opening: `#undef EXT_FLAG` only (`members.rs:1895`).
+    assert!(
+        mem_fact.openings[0].barriers.iter().any(|b| b.kind == BarrierKind::Directive),
+        "forced_ui.h opening 0 missing BarrierKind::Directive for #undef: {:?}",
+        mem_fact.openings[0].barriers
+    );
+
+    // Second opening: `#include "inner.h"` only (`members.rs:1873`).
+    assert!(
+        mem_fact.openings[1].barriers.iter().any(|b| b.kind == BarrierKind::Include),
+        "forced_ui.h opening 1 missing BarrierKind::Include for #include: {:?}",
+        mem_fact.openings[1].barriers
+    );
 }
