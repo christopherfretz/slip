@@ -1276,3 +1276,6 @@ fn slip_is_never_taken_from_path() {
     assert!(!marker.exists(), "the hook ran the `slip` it found on PATH or in SLIP_BIN");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[path = "zz_review_224pb/probes.rs"]
+mod zz_review_224pb;
