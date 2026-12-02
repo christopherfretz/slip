@@ -91,6 +91,9 @@ pub struct Tokens<'u> {
     lex: LexOptions,
     split_greaters: &'u FxHashSet<Loc>,
     starts: &'u TokenStarts,
+    /// The unit's recorded conditional directive lines, when its
+    /// preprocessing record was kept ([`Unit::inclusions`]; WP-216).
+    conds: Option<&'u crate::ranges::CondLines>,
 }
 
 impl std::fmt::Debug for Tokens<'_> {
@@ -108,6 +111,13 @@ impl<'u> Tokens<'u> {
     /// The unit's identifier interner.
     pub fn interner(&self) -> &'u Interner {
         self.interner
+    }
+
+    /// The unit's recorded conditional directive lines
+    /// (`crate::ranges::CondLines`), when its preprocessing record was
+    /// kept; `None` otherwise.
+    pub fn cond_lines(&self) -> Option<&'u crate::ranges::CondLines> {
+        self.conds
     }
 
     /// The unit's lexer options.
@@ -447,6 +457,7 @@ impl<'r> Unit<'r> {
             lex: self.lex,
             split_greaters: &self.ast.split_greaters,
             starts: &self.token_starts,
+            conds: self.inclusions.map(|i| &i.cond_lines),
         }
     }
 

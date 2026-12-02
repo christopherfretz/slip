@@ -484,6 +484,15 @@ pub struct Output {
     /// table); recorded as counter `verify.ownership.cmdline_skipped_groups`
     /// and per-site notes without refusing the run.
     pub cmdline_skipped_groups: Vec<CmdlineSkippedGroup>,
+    /// Read-only skipped conditional groups that hold a skipped inclusion
+    /// directive and whose only configuration input is a compiler
+    /// predefine (no command-line `-D` or `-U`, direct or derived), not
+    /// refused by rule (2) (`spec/verify.md` §2.1 limit (iii); WP-216 round
+    /// 4, operator option B, ledger row 86). Counted, not refused: a lower
+    /// bound of that shape's effect until Kiln WP-3865 says which file a
+    /// skipped `#include` would find. 0 under the empty table; recorded as
+    /// counter `verify.ownership.predefine_skipped_includes`.
+    pub predefine_skipped_includes: u64,
 }
 
 /// One read-only skipped conditional group hidden by a command-line `-D` or
@@ -508,7 +517,7 @@ pub struct CmdlineSkippedGroup {
 pub struct OwnershipPending {
     /// The dropped causes, in the order the walk found them, without
     /// duplicates: `ownership/skipped-group-in-tainted-file`,
-    /// `ownership/skipped-group-reads-owned-macro`.
+    /// `ownership/skipped-group-reads-owned-macro`, `kiln/skipped-include-rows` (WP-216).
     pub causes: Vec<Cause>,
     /// The `(subject_path, line, column)` of the first skipped group's
     /// opener; `None` when the record gave it no line.
