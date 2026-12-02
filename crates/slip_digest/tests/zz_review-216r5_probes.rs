@@ -72,6 +72,10 @@ fn zz_review_216r5_probes() {
         ("r5-d5-value", &[], "#if defined(__GNUC__) && CMD_V\n#include \"../own/own.h\"\n#endif\n", &["-DCMD_V=0"]),
         ("r5-d6-in-d", &[], "#if !CHK\n#include \"../own/own.h\"\n#endif\n", &["-DCHK=defined(__GNUC__)"]),
         ("r5-d7-elif", &[], "#if defined(CMD_X)\nint z();\n#elif !defined(__GNUC__)\nint y();\n#else\n#include \"../own/own.h\"\n#endif\n", &["-DCMD_X"]),
+        // -m*: a target feature macro bound by a flag (spec §2.1 (iii) names `-m*`).
+        ("r5-m-avx2", &[], "#ifndef __AVX2__\n#include \"../own/own.h\"\n#endif\n", &["--target=x86_64-unknown-linux-gnu", "-mavx2"]),
+        ("r5-m-sse2", &[], "#ifndef __SSE2__\n#include \"../own/own.h\"\n#endif\n", &["--target=x86_64-unknown-linux-gnu"]),
+        ("r5-m-noavx2", &[], "#ifdef __AVX2__\n#include \"../own/own.h\"\n#endif\n", &["--target=x86_64-unknown-linux-gnu"]),
     ];
     let lines = run(probes);
     eprintln!("PROBES-END\n{}", lines.join("\n"));
