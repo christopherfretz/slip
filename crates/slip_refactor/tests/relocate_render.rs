@@ -8310,7 +8310,7 @@ const KM1_USE: &str = "#include \"x.h\"\nint main() { return $(legacy::g)() == 2
 /// opening: the extract fails closed, in one file and across two, and in libc++'s shape
 /// (a class template after the specialisation, whose members once overlapped it).
 #[test]
-fn render_wp221_kiln_km1_fails_closed() {
+fn render_wp221_kiln_km1_extracts() {
     let base = "template <class C_, class I_, I_ E_>\nstruct base_ {\n  using char_type = C_;\n  static I_ eof() { return E_; }\n};\n";
     let libcxx_def = format!(
         "namespace legacy {{\ntemplate <> struct C<char> {{ static int f() {{ return 1; }} }};\n{base}}}\n"
@@ -8364,6 +8364,25 @@ fn render_wp221_kiln_km1_renders() {
             fs.push(("m.cpp", KM1_USE));
             let _ = run(&format!("wp221_km1r_{t}_{pn}"), &fs, &one("m.cpp"), pol);
         }
+    }
+}
+
+/// PR #83 FR1 item 8: render + verify the libc++ KM1 shape (`__fwd/string.h` +
+/// `__string/char_traits.h`: an explicit specialization `C<char>` with a member
+/// function followed by a class template `base_` in the same opening), across
+/// `none`, `stay legacy::C`, and `stay legacy::base_` (Kiln WP-3874, pin 7445c40de).
+#[test]
+fn render_wp221_kiln_km1_libcxx_renders() {
+    let base = "template <class C_, class I_, I_ E_>\nstruct base_ {\n  using char_type = C_;\n  static I_ eof() { return E_; }\n};\n";
+    let libcxx_def = format!(
+        "#include \"fwd.h\"\nnamespace legacy {{\ntemplate <> struct C<char> {{ static int f() {{ return 1; }} }};\n{base}}}\n"
+    );
+    let m = "#include \"x.h\"\nint main() { return $(legacy::C)<char>::f() == 1 && $(legacy::base_)<char, int, -1>::eof() == -1 ? 0 : 1; }\n";
+    for (pn, pol) in
+        [("none", ""), ("stay_c", "stay legacy::C\n"), ("stay_base", "stay legacy::base_\n")]
+    {
+        let fs = [("fwd.h", KM1_FWD), ("x.h", libcxx_def.as_str()), ("m.cpp", m)];
+        let _ = run(&format!("wp221_km1r_libcxx_{pn}"), &fs, &one("m.cpp"), pol);
     }
 }
 

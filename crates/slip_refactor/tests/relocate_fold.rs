@@ -5498,9 +5498,10 @@ fn fold_wp224_spec_pin_same_stay_set_as_template_pin() {
         // Kiln WP-3899 (pin 7445c40de): `Ast::linkage` now reports `Internal`
         // for an explicit specialization on TU-local `(anonymous namespace)::X`,
         // so `ownership::collect` records it in `OwnershipFact::local` rather
-        // than `entities`. (Both TUs still hash under `h.h` until the K-1
-        // follow-up fixes `ownership.rs` / `unit_key_why` to key explicit
-        // specializations by their written declaration's file, ledger row 74.)
+        // than `entities`. Both TUs still hash under `h.h` because of Kiln
+        // WP-3996 (`ast.first` of an explicit function specialization is a
+        // synthesized non-`IMPLICIT` decl at the primary template's loc in `h.h`,
+        // ledger row 74).
         let all_f_local: Vec<(Digest, String)> = fx
             .extracted
             .iter()
@@ -5559,14 +5560,79 @@ fn fold_wp224_spec_pin_same_stay_set_as_template_pin() {
     }
 }
 
-/// F3 identity test (`224r` §4, Kiln WP-3899 + Slip K-1 follow-up): Kiln WP-3899
-/// (pin 7445c40de) now gives `legacy::f<X>` `Linkage::Internal`, moving it into
-/// `OwnershipFact::local`. Slip's `ownership.rs` / `unit_key_why` still hash
-/// `ast.decls.get(e).loc()`, which for a function-template explicit specialization
-/// is the synthetic first decl in `h.h`, collapsing `a.cpp` and `b.cpp` to one
-/// unit id until the K-1 follow-up (ledger row 74) uses the written decl's file.
+/// PR #83 FR1 item 1 (ledger row 74, Kiln WP-3996): verifies that for a TU-local
+/// explicit function template specialization (`legacy::f<X>` in `a.cpp` and `b.cpp`),
+/// the records' unit id (`OwnershipFact::local` blob file + `local_unit_key`) and the
+/// fold's unit id (`stay_set` / policy resolution / S7 ties) strictly AGREE today
+/// (both hash under `h.h` because Kiln WP-3996 puts `ast.first(spec)` at `h.h`).
 #[test]
-#[ignore = "Slip K-1 follow-up (ledger row 74): Kiln WP-3899 landed, but ownership.rs/unit_key_why key explicit spec by ast.first(d).loc() in h.h instead of a.cpp/b.cpp"]
+fn fold_wp233_row74_tu_local_fn_spec_fold_and_records_unit_ids_agree() {
+    let fx = Fixture::build(
+        "wp233_r74_fold_records_agree",
+        &[
+            ("h.h", "namespace legacy { template <class T> int f(T) { return 0; } }\n"),
+            (
+                "a.cpp",
+                "#include \"h.h\"\nnamespace { struct X {}; }\ntemplate <> int legacy::f<X>(X) { return 10; }\nint ca() { return legacy::f(X{}); }\n",
+            ),
+            (
+                "b.cpp",
+                "#include \"h.h\"\nnamespace { struct X {}; }\ntemplate <> int legacy::f<X>(X) { return 2; }\nint cb() { return legacy::f(X{}); }\n",
+            ),
+        ],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let h_path = fx.path("h.h");
+    let mut record_entries: Vec<(Vec<u8>, Digest, String)> = Vec::new();
+    for obs in &fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if let Some(p) = blob.row(FACT_KIND_OWNERSHIP) {
+                for e in OwnershipFact::from_bytes(p).unwrap().local {
+                    if e.name.starts_with("legacy::f<") {
+                        record_entries.push((
+                            blob.file.clone(),
+                            local_unit_key(&e.key, &blob.file),
+                            e.name,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(record_entries.len(), 2, "one OwnershipFact::local row per TU: {record_entries:?}");
+    for (file, _, _) in &record_entries {
+        assert_eq!(file, &h_path, "WP-3996: both TUs record under h.h");
+    }
+    let rec_key = record_entries[0].1;
+    assert_eq!(rec_key, record_entries[1].1, "both TUs hash to the same h.h unit id");
+    let spec_label = &record_entries[0].2;
+
+    // Fold via name (`stay legacy::f`), via `@<rec_key>`, and via `<spec_label>`:
+    // every path resolves to the exact same `rec_key` in `stay_set` and `bindings`.
+    let run = |pol: &str| {
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse(pol).unwrap();
+        fx.fold_with(&mut opts).unwrap()
+    };
+    let by_name = run("stay legacy::f\n");
+    let by_key = run(&format!("stay @{rec_key}\n"));
+    let by_label = run(&format!("stay {spec_label}\n"));
+    assert!(by_name.stay_set.contains(&rec_key), "fold stay_set holds record unit id");
+    assert!(by_key.stay_set.contains(&rec_key), "stay @<rec_key> binds the fold unit");
+    assert_eq!(by_key.bindings[0].units, vec![rec_key], "binding unit matches record unit id");
+    assert_eq!(by_label.bindings[0].units, vec![rec_key], "label binding matches record unit id");
+    let keys = |out: &FoldOutput| out.stay_set.entries.iter().map(|e| e.key).collect::<Vec<_>>();
+    assert_eq!(keys(&by_key), keys(&by_name), "fold stay_set agrees across @key and name");
+    assert_eq!(keys(&by_label), keys(&by_name), "fold stay_set agrees across label and name");
+}
+
+/// F3 identity test (`224r` §4, ledger row 74): Kiln WP-3899 (pin `7445c40de`) now
+/// gives `legacy::f<X>` `Linkage::Internal` (moving it into `OwnershipFact::local`),
+/// but Kiln WP-3996 still puts `ast.first(spec)` at a synthesized non-`IMPLICIT` decl
+/// at the primary template's loc in `h.h`, collapsing `a.cpp` and `b.cpp` to one
+/// `local_unit_key` until WP-3996 lands.
+#[test]
+#[ignore = "Kiln WP-3996 (ledger row 74): explicit function specialization ast.first is a synthesized non-IMPLICIT decl at primary template loc (h.h instead of a.cpp/b.cpp)"]
 fn fold_tu_local_spec_on_unnamed_arg_two_tus_two_units() {
     let fx = Fixture::build(
         "wp224_f3_tu_local_spec_identity",

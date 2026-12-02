@@ -2174,7 +2174,7 @@ fn assoc_set_nested_function_types_memoised() {
 // Fix Round 2: NW1 (WP-3730), SF-A (M8, M3), SF-B (M7), N-e (WP-3722 ns-scope)
 // ===========================================================================
 
-// Un-ignored in WP-233: fixed by Kiln WP-3730 (`e9d3c680`).
+// Un-ignored in WP-233: stale ignore; already met at 49015a109 (Kiln WP-3730, `e9d3c6807`).
 #[test]
 fn detailed_ref_adl_from_kiln_wp_3730() {
     // NW1 (from review probe `zz_d1`): `DetailedRef.adl` copies Kiln's
