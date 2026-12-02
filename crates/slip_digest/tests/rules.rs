@@ -9106,6 +9106,42 @@ fn wp180r3_state_builtin_reads_refused() {
     r3_refused("g2v3", "int (OWN_P);\n#if __COUNTER__ != 0\n", &fl, hm);
 }
 
+/// P1c fix round, WA-2 (`spec/verify.md` §2.1 rule (2) (f)): `#line`
+/// sets `__FILE__` and `__FILE_NAME__` as well as `__LINE__`, so a judged
+/// read of either is a G2 hit. Review P1c `g2_line_file` (`#line 1
+/// OWN_FILE`), `g2_line_file_ev` (an evented name as the `#line` operand),
+/// `g2_line_file_infl` (`#line` under an influenced group), and P1c's own
+/// variants `v2_file_strmacro` (`__FILE__` named through a string macro in
+/// `__has_include`) and `v2_file_name` (`__FILE_NAME__` in
+/// `__has_include`). clang 0 / 1 each (`.build/review-180-p1c/cxx/`,
+/// `.build/impl-180-p1c/fr1/cxx/`; `OWN_FILE="b.h"`, `OWN_X=0` there).
+/// `v2_base_file` (P1c): a `#line` in the owned main file renames
+/// `__BASE_FILE__` for every later read; clang 0 / 1 (the dependency's
+/// build has no such `#line`). P3: refused. Mutants `File`, `FileName`,
+/// `BaseFile` missing.
+#[test]
+fn wp180r3_line_file_state_reads_refused() {
+    let hm = Some(R180_HOOKS_MAIN);
+    let b = ("dep/b.h", "");
+    let of = [("own/hooks.h", "#define OWN_FILE \"nonexist.h\"\n"), b];
+    r3_refused("g2_line_file", "#line 1 OWN_FILE\n#if __has_include(__FILE__)\n", &of, hm);
+    let ev = format!(
+        "#define FN \"b.h\"\n{}#undef FN\n#define FN \"nonexist.h\"\nOWN_HOOK\n#line 1 FN\n\
+         #if __has_include(__FILE__)\n",
+        r180_push("FN")
+    );
+    r3_refused("g2_line_file_ev", &ev, &[("own/hooks.h", "#define OWN_HOOK\n"), b], hm);
+    let infl = "#if OWN_X\n#line 1 \"nonexist.h\"\n#else\n#line 1 \"b.h\"\n#endif\n\
+                #if __has_include(__FILE__)\n";
+    r3_refused("g2_line_file_infl", infl, &[("own/hooks.h", "#define OWN_X 1\n"), b], hm);
+    let strm = "#line 1 OWN_FILE\n#define F __FILE__\n#if __has_include(F)\n";
+    r3_refused("v2_file_strmacro", strm, &of, hm);
+    r3_refused("v2_file_name", "#line 1 OWN_FILE\n#if __has_include(__FILE_NAME__)\n", &of, hm);
+    let bmain = "#line 1 \"b.h\"\n#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
+                 int u(acme::T* p) { return p->v; }\n";
+    r3_refused("v2_base_file", "#if !__has_include(__BASE_FILE__)\n", &[b], Some(bmain));
+}
+
 /// Design 180r3 G3 (`spec/verify.md` §2.1 rule (2) (g)): an inclusion
 /// directive in a read-only context with a macro-expanded operand, or
 /// malformed, refuses the unit, its opener naming the directive. The
@@ -9242,6 +9278,152 @@ fn wp180r3_guard_skip_of_disturbed_guard_refused() {
         &[],
     );
     assert!(!r.refused, "g4own-ctl: {:?}", r.sites);
+}
+
+/// P1c fix round, WA-1 (`spec/verify.md` §2.1 rule (2) (h)): G4 extended to
+/// `#pragma once` and `#import` skips. A read-only file entered under an
+/// influenced group (here only) and later skipped as once-included or
+/// already imported, in a read-only context, is entered in the dependency's
+/// build: the unit is refused, its opener the skipped inclusion. Review P1c
+/// `g4_once_ev`, `g4_once_own`, `g4_import_ev` (clang 0 / 1 each,
+/// `.build/review-180-p1c/cxx/`), and P1c's own variants (clang 0 / 1 each,
+/// `.build/impl-180-p1c/fr1/cxx/`): `v1_once_nested` (the once file entered
+/// two levels down, through a read-only header), `v1_owned_path` (the once
+/// file entered through an owned header). `v1_inc_then_import` is a Kiln
+/// defect (`wp180r3_import_after_include_kiln_defect`). Control `once_ctl`: a clean double
+/// once inclusion, clang 0 / 0, accepted. P3: refused (Kiln's shadow).
+/// Mutants G4-once off, Inc marking off.
+#[test]
+fn wp180r3_once_or_import_skip_after_influenced_entry_refused() {
+    let (p, hm) = (r180_push("M"), Some(R180_HOOKS_MAIN));
+    let hk = ("own/hooks.h", "#define OWN_HOOK\n");
+    let x = ("own/hooks.h", "#define OWN_X 1\n");
+    let op =
+        "#pragma once\n#if PASS == 2\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n";
+    let ip = "#if PASS == 2\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n";
+    let ev = format!("#define M 1\n{p}#undef M\n#define M 0\nOWN_HOOK\n");
+    let refused = |name: &str, dep: &str, extra: &[(&str, &str)], line: u64| {
+        let r = r180_whole(name, dep, extra, hm, &[]);
+        assert!(r.refused, "{name}: not refused: {:?}", r.sites);
+        assert_eq!(r.opener, Some(("dep.h".to_owned(), line)), "{name}: the skipped inclusion");
+    };
+    let two = |first: &str, second: &str| {
+        format!(
+            "{ev}#define PASS 1\n#if !M\n#{first}\n#endif\n#undef PASS\n#define PASS 2\n\
+             #{second}\n"
+        )
+    };
+    refused("g4_once_ev", &two("include \"o.h\"", "include \"o.h\""), &[hk, ("dep/o.h", op)], 12);
+    let own = "#define PASS 1\n#if OWN_X\n#include \"o.h\"\n#endif\n#undef PASS\n#define PASS 2\n\
+               #include \"o.h\"\n";
+    refused("g4_once_own", own, &[x, ("dep/o.h", op)], 7);
+    refused("g4_import_ev", &two("import \"i.h\"", "import \"i.h\""), &[hk, ("dep/i.h", ip)], 12);
+    let nested = two("include \"mid.h\"", "include \"o.h\"");
+    refused(
+        "v1_once_nested",
+        &nested,
+        &[hk, ("dep/o.h", op), ("dep/mid.h", "#include \"o.h\"\n")],
+        12,
+    );
+    let owned = two("include \"../own/w.h\"", "include \"o.h\"");
+    refused(
+        "v1_owned_path",
+        &owned,
+        &[hk, ("dep/o.h", op), ("own/w.h", "#include \"../dep/o.h\"\n")],
+        12,
+    );
+    // Control: a clean double once inclusion. clang 0 / 0.
+    let ctl = "#define PASS 1\n#include \"o.h\"\n#undef PASS\n#define PASS 2\n#include \"o.h\"\n";
+    let r = r180_whole("once_ctl", ctl, &[hk, ("dep/o.h", op)], hm, &[]);
+    assert!(!r.refused, "once_ctl: {:?}", r.sites);
+}
+
+/// P1c fix round, own variant `v1_inc_then_import` (clang 0 / 1,
+/// `.build/impl-180-p1c/fr1/cxx/`): an `#include "i.h"` under an influenced
+/// group, then `#import "i.h"`. clang 19 skips an `#import` of a file
+/// already included; Kiln enters it unless an earlier `#import` or
+/// `#pragma once` named the file (`once_files`), so its record has no skip
+/// here and G4 sees nothing: a wrong answer at Kiln's parity, not a wire
+/// gap (`docs/requests/kiln-workarounds.md`, row 84). Ignored until Kiln
+/// records `SkippedOnce`; `wp180r3_import_after_include_kiln_pin` turns
+/// red then.
+#[test]
+#[ignore = "Kiln defect, kiln-workarounds row 84: an #import of a file already #included is entered (clang 19 skips it)"]
+fn wp180r3_import_after_include_kiln_defect() {
+    let ev = format!("#define M 1\n{}#undef M\n#define M 0\nOWN_HOOK\n", r180_push("M"));
+    let dep = format!(
+        "{ev}#define PASS 1\n#if !M\n#include \"i.h\"\n#endif\n#undef PASS\n#define PASS 2\n\
+         #import \"i.h\"\n"
+    );
+    let ip = "#if PASS == 2\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n";
+    let extra = [("own/hooks.h", "#define OWN_HOOK\n"), ("dep/i.h", ip)];
+    let r = r180_whole("v1_inc_then_import", &dep, &extra, Some(R180_HOOKS_MAIN), &[]);
+    assert!(r.refused, "v1_inc_then_import: not refused: {:?}", r.sites);
+    assert_eq!(r.opener, Some(("dep.h".to_owned(), 12)), "the skipped #import");
+}
+
+/// Pins Kiln's present answer for `#include "i.h"` then `#import "i.h"`
+/// (ledger row 84): both rows `Entered`, where clang 19 enters the file
+/// once. When this fails, Kiln records the second row `SkippedOnce`:
+/// un-ignore `wp180r3_import_after_include_kiln_defect`, flip this
+/// assertion to `SkippedOnce`, and delete row 84.
+#[test]
+fn wp180r3_import_after_include_kiln_pin() {
+    use slip_kiln::inclusions::InclusionOutcome;
+    use slip_kiln::snippet::{Snippet, parse};
+    let files = [("main.cpp", "#include \"i.h\"\n#import \"i.h\"\n"), ("i.h", "int x;\n")];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    let rows =
+        parse(&snippet, |p| p.inclusions().rows.iter().map(|r| r.outcome).collect::<Vec<_>>())
+            .expect("parse");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(
+        matches!(rows[1], InclusionOutcome::Entered { .. }),
+        "Kiln now skips the #import (row 84 fixed?): {rows:?}"
+    );
+}
+
+/// Review P1c findings R2, R3, R4: the cases that kill the surviving
+/// mutants. `k_r2` pins an over-refusal (clang 0 / 0): a `__COUNTER__` read
+/// in an owned header's own non-MI guard, skipped on its second entry
+/// through read-only `dep.h`; the G2 hit is not exempt for the condition's
+/// own file (mutant R2). `k_r3_once`, `k_r3_guard`: a computed inclusion in
+/// a read-only context whose row is a once or guard skip, refused by G3
+/// whatever the outcome (mutant R3). `k_r4`: an unordered stream (a
+/// `_Pragma` under a conditional in a macro argument) disturbs every guard,
+/// so a clean guard skip refuses (mutant R4), and so does a clean once skip
+/// (`k_r4_once`, mutant R4-once); `k_r4_ctl`, the same without the
+/// unordered stream, accepted. Confirmed conservative choices
+/// (coordinator, P1c review). P3: per Kiln's shadow.
+#[test]
+fn wp180r3_mutant_killers_r2_r3_r4() {
+    let g = "#if __COUNTER__ < 1 && !defined(OWN_G)\n#define OWN_G 1\n\
+             namespace acme { struct G { int v; }; }\n#endif\n";
+    let main = "#include \"own/g.h\"\n#include \"dep/dep.h\"\nint u(acme::G* p) { return p->v; }\n";
+    let tail = "#include \"../own/g.h\"\nnamespace dep_ns { void k(); }\n";
+    let r = r180_whole("k_r2", tail, &[("own/g.h", g)], Some(main), &[]);
+    assert!(r.refused, "k_r2: not refused: {:?}", r.sites);
+    let hm = Some(R180_HOOKS_MAIN);
+    let head = "#include \"a.h\"\n#include OWN_HDR\n#if FEATURE\n";
+    let hooks = ("own/hooks.h", "#define OWN_HDR \"a.h\"\n");
+    let b2 = ("dep/b2.h", "#define FEATURE 1\n");
+    let r = r3_refused("k_r3_once", head, &[hooks, ("dep/a.h", "#pragma once\n"), b2], hm);
+    assert_eq!(r.opener, Some(("dep.h".to_owned(), 2)), "k_r3_once names the directive");
+    let a_g = ("dep/a.h", "#ifndef A_H\n#define A_H\n#endif\n");
+    let r = r3_refused("k_r3_guard", head, &[hooks, a_g, b2], hm);
+    assert_eq!(r.opener, Some(("dep.h".to_owned(), 2)), "k_r3_guard names the directive");
+    let dep = "#define A 1\n#define ID(x) x\nID(\n#ifdef A\n_Pragma(\"push_macro(\\\"Q\\\")\")\n#endif\n)\n\
+               #include \"g.h\"\n#include \"g.h\"\n#ifdef Q\n#endif\nnamespace dep_ns { void k(); }\n";
+    let gh = ("dep/g.h", "#ifndef G_H\n#define G_H\n#endif\n");
+    let r = r180_whole("k_r4", dep, &[gh], None, &[]);
+    assert!(r.refused, "k_r4: not refused: {:?}", r.sites);
+    // k_r4_once (P1c fix round): the same with a `#pragma once` header.
+    let r = r180_whole("k_r4_once", dep, &[("dep/g.h", "#pragma once\n")], None, &[]);
+    assert!(r.refused, "k_r4_once: not refused: {:?}", r.sites);
+    let ctl =
+        "#include \"g.h\"\n#include \"g.h\"\n#ifdef Q\n#endif\nnamespace dep_ns { void k(); }\n";
+    let r = r180_whole("k_r4_ctl", ctl, &[gh], None, &[]);
+    assert!(!r.refused, "k_r4_ctl: {:?}", r.sites);
 }
 
 /// Design 180r3 G1 (`spec/verify.md` §2.1 rule (2) (d)): a read of an

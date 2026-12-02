@@ -127,6 +127,12 @@ pub enum PpEventKind {
     /// reads only the name (design 180r3 G1: the name is *evented*); it
     /// holds no model of the macro stack.
     Stack { name: u32 },
+    /// Inclusion row `row` (an index below [`PpStream::incs`]), at its place
+    /// in its instance, whether or not it entered a file (P1c fix round,
+    /// WA-1: the walk reads the influence there; an entered instance with
+    /// no directive of its own has no [`PpEventKind::Enter`]). Emitted
+    /// before the row's own `Enter`.
+    Inc { row: u32 },
     /// An instance ([`PpCtx::Row`] or [`PpCtx::Image`]) begins: the
     /// directives that follow, to the matching [`PpEventKind::Leave`], are
     /// its own (or those of instances it enters).
@@ -149,12 +155,32 @@ pub struct PpInc {
     /// (not `#embed`) whose operand was macro-expanded (its row has a read,
     /// `PpRecord::reads(IncIx)`) or which is `IncOutcome::Malformed`.
     pub computed: bool,
-    /// G4: skipped by its include guard (`IncOutcome::SkippedGuard`).
-    pub skipped_guard: bool,
-    /// For `skipped_guard`: the guard macro's name (an index below
-    /// [`PpStream::names`]) from `SkippedGuard { def }` (`None`: Kiln gave
-    /// no definition).
-    pub guard: Option<u32>,
+    /// What the directive did with its file.
+    pub outcome: PpIncOutcome,
+}
+
+/// [`PpInc::outcome`]: the part of Kiln's `IncOutcome` the walk reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PpIncOutcome {
+    /// The file was entered (`IncOutcome::Entered`).
+    Entered,
+    /// G4: skipped by its include guard (`IncOutcome::SkippedGuard`), with
+    /// the guard macro's name (an index below [`PpStream::names`]) from
+    /// `SkippedGuard { def }` (`None`: Kiln gave no definition).
+    SkippedGuard(Option<u32>),
+    /// G4, P1c fix round (WA-1): not entered because of `#pragma once` or
+    /// an earlier `#import` of the file (`IncOutcome::SkippedOnce`).
+    SkippedOnce,
+    /// Anything else (not found, malformed, `#embed`, ...).
+    Other,
+}
+
+impl PpIncOutcome {
+    /// Whether G4 reads the row (a guard or once/import skip).
+    #[must_use]
+    pub fn is_skip(self) -> bool {
+        matches!(self, Self::SkippedGuard(_) | Self::SkippedOnce)
+    }
 }
 
 /// One directive of [`PpStream`].
@@ -178,10 +204,12 @@ pub struct PpRead {
     pub name: u32,
     /// The definition bound when it was read.
     pub def: Option<u32>,
-    /// An expansion of the builtin `__COUNTER__`, `__LINE__` or
-    /// `__INCLUDE_LEVEL__` (`ReadKind::Expanded` of Kiln's builtin
-    /// definition, never a spelling): its value is state that only the
-    /// dependency's build may hold differently (design 180r3 G2).
+    /// An expansion of the builtin `__COUNTER__`, `__LINE__`, `__FILE__`,
+    /// `__FILE_NAME__`, `__BASE_FILE__` or `__INCLUDE_LEVEL__`
+    /// (`ReadKind::Expanded` of Kiln's builtin definition, never a
+    /// spelling): its value is state that only the dependency's build may
+    /// hold differently (design 180r3 G2; the three file names from the P1c
+    /// fix round, WA-2).
     pub state: bool,
 }
 
@@ -379,11 +407,33 @@ fn read_names(record: &PpRecord, interner: &Interner) -> (HashMap<Symbol, u32>, 
     (names, name_strs)
 }
 
-/// The names Kiln's builtin table gives the state builtins `__COUNTER__`,
-/// `__LINE__` and `__INCLUDE_LEVEL__` (design 180r3 G2); `None` for one
-/// the interner never saw (no definition of it can then exist).
-fn state_builtins(interner: &Interner) -> [Option<Symbol>; 3] {
-    [Builtin::Counter, Builtin::Line, Builtin::IncludeLevel].map(|want| {
+/// Kiln's builtins whose value an event of the translation unit can
+/// change (design 180r3 G2; P1c fix round, WA-2): `__COUNTER__` (every
+/// expansion), `__LINE__`, `__FILE__` and `__FILE_NAME__` (`#line`),
+/// `__BASE_FILE__` (the main file's presumed name at the inclusion: a
+/// `#line` in the main file renames it; clang 19 `v2_base_file`),
+/// `__INCLUDE_LEVEL__` (the inclusion depth). Not `__TIMESTAMP__` (the
+/// current file's modification time), `__DATE__` or `__TIME__` (the
+/// build's clock): no directive sets them.
+const STATE_BUILTINS: [Builtin; STATE_N] = [
+    Builtin::Counter,
+    Builtin::Line,
+    Builtin::File,
+    Builtin::FileName,
+    Builtin::BaseFile,
+    Builtin::IncludeLevel,
+];
+const STATE_N: usize = 6;
+
+/// The names of [`STATE_BUILTINS`] (`None`: never interned).
+type StateNames = [Option<Symbol>; STATE_N];
+
+/// The names Kiln's builtin table gives [`STATE_BUILTINS`]; `None` for one
+/// the interner never saw (no definition of it can then exist). Slip maps
+/// `Builtin::ALL` to names because `MacroDef::builtin` is not public
+/// (`docs/requests/kiln-workarounds.md`, Kiln WP-3977).
+fn state_builtins(interner: &Interner) -> StateNames {
+    STATE_BUILTINS.map(|want| {
         Builtin::ALL.iter().find(|&&(_, b)| b == want).and_then(|&(s, _)| interner.get(s))
     })
 }
@@ -391,7 +441,7 @@ fn state_builtins(interner: &Interner) -> [Option<Symbol>; 3] {
 /// Whether definition `def` is one of Kiln's state builtins: a builtin
 /// definition (`DefSource::Builtin`) of a name `state` holds, never a
 /// spelling read from the source.
-fn is_state_def(def: &Definition, state: &[Option<Symbol>; 3]) -> bool {
+fn is_state_def(def: &Definition, state: &StateNames) -> bool {
     def.source == DefSource::Builtin && state.contains(&Some(def.def.name()))
 }
 
@@ -696,7 +746,7 @@ fn compact_reads(
     record: &PpRecord,
     names: &HashMap<Symbol, u32>,
     compact: &dyn Fn(Option<DefIx>) -> Option<u32>,
-    state: &[Option<Symbol>; 3],
+    state: &StateNames,
 ) -> (Vec<PpRead>, Vec<u32>) {
     let mut reads: Vec<PpRead> = Vec::new();
     let mut read_lo: Vec<u32> = Vec::with_capacity(record.conds().len() + 1);
@@ -766,7 +816,7 @@ fn place_items(
 struct Tracked<'a> {
     names: &'a HashMap<Symbol, u32>,
     name_strs: Vec<Box<str>>,
-    state: [Option<Symbol>; 3],
+    state: StateNames,
 }
 
 /// What [`event_kind`] reads besides the record.
@@ -883,6 +933,13 @@ fn build_stream(
                 continue;
             };
             top.1 += 1;
+            if let Item::Row(row) = item {
+                events.push(PpEvent {
+                    ctx: slots.ctx(slot),
+                    file: file_of(slot, at),
+                    kind: PpEventKind::Inc { row },
+                });
+            }
             match slots.child(item) {
                 Some(ch) if !visited[ch] && !per[ch].is_empty() => {
                     visited[ch] = true;
@@ -948,19 +1005,20 @@ fn inc_facts(
             let computed = inc.kind != IncKind::Embed
                 && (inc.outcome == IncOutcome::Malformed
                     || !record.reads(IncIx::from_index(i)).is_empty());
-            let (skipped_guard, guard) = match inc.outcome {
-                IncOutcome::SkippedGuard { def } => {
-                    (true, def.and_then(|d| names.get(&record.def(d).def.name()).copied()))
-                }
-                _ => (false, None),
+            let outcome = match inc.outcome {
+                IncOutcome::Entered { .. } => PpIncOutcome::Entered,
+                IncOutcome::SkippedGuard { def } => PpIncOutcome::SkippedGuard(
+                    def.and_then(|d| names.get(&record.def(d).def.name()).copied()),
+                ),
+                IncOutcome::SkippedOnce => PpIncOutcome::SkippedOnce,
+                _ => PpIncOutcome::Other,
             };
             PpInc {
                 ctx: slots.ctx(slot),
                 at: file_of(slot, raw),
                 file: inc.file,
                 computed,
-                skipped_guard,
-                guard,
+                outcome,
             }
         })
         .collect()

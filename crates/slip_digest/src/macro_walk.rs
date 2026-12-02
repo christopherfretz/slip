@@ -14,16 +14,21 @@
 //!   matched or not; one pre-pass over [`PpEventKind::Stack`]). Every read
 //!   of an evented name by a condition (tested, expanded or left) is a
 //!   hit, never exempt for the condition's own file.
-//! - (f) G2: a condition's read of Kiln's builtin `__COUNTER__`, `__LINE__`
-//!   or `__INCLUDE_LEVEL__` ([`slip_kiln::inclusions::PpRead::state`]) is a
-//!   hit.
+//! - (f) G2: a condition's read of Kiln's builtin `__COUNTER__`, `__LINE__`,
+//!   `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__` or `__INCLUDE_LEVEL__`
+//!   ([`slip_kiln::inclusions::PpRead::state`]) is a hit.
 //! - (g) G3: an inclusion directive (not `#embed`) in a read-only context
 //!   whose operand was macro-expanded or which is malformed:
 //!   [`WalkResult::computed_include`]. The operand is not judged.
 //! - (h) G4: an inclusion of a read-only file, in a read-only context,
 //!   skipped by its guard, whose guard macro is **disturbed** (`ever`:
 //!   evented, or ever defined or undefined by an owned or influenced
-//!   directive; never cleared): [`WalkResult::disturbed_guard`].
+//!   directive; never cleared): [`WalkResult::disturbed_guard`]. And (P1c
+//!   fix round, WA-1) an inclusion of a read-only file, in a read-only
+//!   context, skipped by `#pragma once` or an earlier `#import`, when some
+//!   inclusion of the file in the translation unit entered it under
+//!   influence (a presence bit per file, set at the row,
+//!   [`PpEventKind::Inc`]): [`WalkResult::once_skip`].
 //!
 //! A hit of (d) or (f) is a hit of rule (2) like any other: it refuses a
 //! judged skipped group and makes a taken group in a read-only context
@@ -67,9 +72,9 @@
 //! it or an earlier branch read a command-line `-D` or `-U` macro; and
 //! the first inclusion row of (g) and of (h).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use slip_kiln::inclusions::{PpCtx, PpEventKind, PpStream};
+use slip_kiln::inclusions::{PpCtx, PpEventKind, PpIncOutcome, PpStream};
 use slip_kiln::kiln::pp::{CondKind, CondOutcome};
 use slip_kiln::kiln::source::FileId;
 
@@ -98,6 +103,12 @@ pub(crate) struct WalkResult {
     /// read-only context skipped by its guard, whose guard macro is
     /// disturbed or not known.
     pub disturbed_guard: Option<u32>,
+    /// Rule (2)(h), extended (P1c fix round, WA-1): the first inclusion row
+    /// of a read-only file in a read-only context skipped by `#pragma once`
+    /// or an earlier `#import` (`IncOutcome::SkippedOnce`), when an
+    /// inclusion of that file entered it under influence (or the stream
+    /// could not be ordered).
+    pub once_skip: Option<u32>,
 }
 
 /// What the walk is told of the translation unit's files and instances.
@@ -208,6 +219,9 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
             n.ever = true;
         }
     }
+    // WA-1: the read-only files some inclusion entered under influence (a
+    // presence bit per file; never cleared, never ordered).
+    let mut entered_infl: HashSet<FileId> = HashSet::new();
     let mut stack: Vec<Frame> = Vec::new();
     let infl = |stack: &[Frame]| match stack.last() {
         Some(Frame::Inst { infl, .. } | Frame::Group { infl, .. }) => *infl,
@@ -220,6 +234,16 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
         let nonro = file_nonro || here;
         let ro_ctx = ro_ctx(classes, ev.ctx, file_nonro);
         match ev.kind {
+            PpEventKind::Inc { row } => {
+                if here
+                    && let Some(inc) = stream.incs.get(row as usize)
+                    && inc.outcome == PpIncOutcome::Entered
+                    && let Some(f) = inc.file
+                    && !(classes.file_nonro)(f)
+                {
+                    entered_infl.insert(f);
+                }
+            }
             PpEventKind::Enter => {
                 let cmd = cur_cmd(&stack).to_vec();
                 stack.push(Frame::Inst { infl: here, cmd });
@@ -324,8 +348,9 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
             PpEventKind::Stack { .. } => {}
         }
     }
-    let (computed_include, disturbed_guard) = inclusion_hits(stream, classes, &names);
-    WalkResult { bits, cmdline_macros, computed_include, disturbed_guard }
+    let (computed_include, disturbed_guard, once_skip) =
+        inclusion_hits(stream, classes, &names, &entered_infl);
+    WalkResult { bits, cmdline_macros, computed_include, disturbed_guard, once_skip }
 }
 
 /// Rule (2)(g) and (h), G3 and G4 of design 180r3: the first inclusion row
@@ -335,19 +360,24 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
 /// not a name the walk knows). Neither reads a position. A row whose
 /// directive lies where the record saw nothing entered counts as in a
 /// read-only context. When the stream could not be ordered, influence is
-/// not known, so every guard counts as disturbed.
+/// not known, so every guard counts as disturbed. Likewise (P1c fix round,
+/// WA-1) the first `#pragma once` or `#import` skip of a read-only file in
+/// a read-only context whose file is in `entered_infl` (an inclusion
+/// entered it under influence), or any such skip of an unordered stream.
 fn inclusion_hits(
     stream: &PpStream,
     classes: &mut Classes<'_>,
     names: &[Name],
-) -> (Option<u32>, Option<u32>) {
+    entered_infl: &HashSet<FileId>,
+) -> (Option<u32>, Option<u32>, Option<u32>) {
     let mut computed = None;
     let mut guard = None;
+    let mut once = None;
     for (i, inc) in stream.incs.iter().enumerate() {
-        if computed.is_some() && guard.is_some() {
+        if computed.is_some() && guard.is_some() && once.is_some() {
             break;
         }
-        if !inc.computed && !inc.skipped_guard {
+        if !inc.computed && !inc.outcome.is_skip() {
             continue;
         }
         let at_nonro = inc.at.is_some_and(|f| (classes.file_nonro)(f));
@@ -358,16 +388,23 @@ fn inclusion_hits(
         if inc.computed && computed.is_none() {
             computed = Some(i as u32);
         }
-        if inc.skipped_guard
+        if let PpIncOutcome::SkippedGuard(g) = inc.outcome
             && guard.is_none()
             && !inc.file.is_some_and(|f| (classes.file_nonro)(f))
-            && (stream.unordered
-                || inc.guard.is_none_or(|g| names.get(g as usize).is_none_or(|n| n.ever)))
+            && (stream.unordered || g.is_none_or(|g| names.get(g as usize).is_none_or(|n| n.ever)))
         {
             guard = Some(i as u32);
         }
+        if inc.outcome == PpIncOutcome::SkippedOnce
+            && once.is_none()
+            && inc.file.is_some_and(|f| {
+                !(classes.file_nonro)(f) && (stream.unordered || entered_infl.contains(&f))
+            })
+        {
+            once = Some(i as u32);
+        }
     }
-    (computed, guard)
+    (computed, guard, once)
 }
 
 /// Whether the reads `range` of a conditional in `file` hit: once over
