@@ -28,8 +28,8 @@ use slip_model::migrate::{
     FACT_KIND_NAMES, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS,
     FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, GeneratedFact,
     MacroNamesFact, MigrateRule, NamesFact, Policy, ReadOnlyRefsFact, RootEntitiesFact,
-    ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact, StringsRttiFact, StringsRttiKind,
-    TokenTier, UncoveredCause, UncoveredFact,
+    ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact, StayReason, StringsRttiFact,
+    StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Shard};
@@ -2001,8 +2001,26 @@ fn survey_section_9_lists_unknown_operator_rows() {
             );
             assert!(s9.unknown.is_empty(), "known: {s9:#?}");
             assert!(!text.contains("set unknown, check by hand"), "known:\n{text}");
+            let e1 = key_of_entity(&fx, 0, "a.cpp", "legacy::E1");
+            let e2 = key_of_entity(&fx, 0, "a.cpp", "legacy::E2");
+            let e3 = key_of_entity(&fx, 0, "a.cpp", "legacy::E3");
+            // WP-234 (design 227r P1): `one2` (`[E1, E2]`) and `one3` (`[E1, E3]`) emit
+            // `lookup_holds` rows to the staying dependency `legacy::operator<`, so `S4Adl`
+            // keeps the least-keyed bringer of each (`E1`, `E3`); `E2` moves and still
+            // triggers section 9's operator bridge suggestion.
+            assert!(
+                out.stay_set.get(&e1).is_some_and(|r| r.contains(&StayReason::S4Adl)),
+                "known: E1 kept by S4Adl: {:#?}",
+                out.stay_set
+            );
+            assert!(
+                out.stay_set.get(&e3).is_some_and(|r| r.contains(&StayReason::S4Adl)),
+                "known: E3 kept by S4Adl: {:#?}",
+                out.stay_set
+            );
+            assert!(!out.stay_set.contains(&e2), "known: E2 moves: {:#?}", out.stay_set);
             let enums: Vec<&str> = s9.enums.iter().map(|e| e.enum_name.as_str()).collect();
-            assert!(enums.contains(&"legacy::E1"), "known: E1 needs the bridge: {s9:#?}");
+            assert!(enums.contains(&"legacy::E2"), "known: moving E2 needs the bridge: {s9:#?}");
             assert!(
                 s9.suggested_bridge_lines.contains(&"using legacy::operator<;".to_owned()),
                 "known: {s9:#?}"
