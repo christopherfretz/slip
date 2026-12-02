@@ -569,10 +569,12 @@ name or macro definition bearing a component the rename writes.
 `inline_unknown` = 29 (WP-193 package K1): an opening of an inline namespace
 being renamed that is not its first declaration; no Kiln record tells whether
 it is written `inline` (cause `kiln/written-inline`, until Kiln WP-3850), so it
-refuses (`migrate.md` §9). `content_key_split` = 30 (WP-232 fix round 1): two
-unnamed content-keyed units share one content key across a stay/move split, so
-the fold keeps the key out of the kept export and pins the moving copy's movers
-(`migrate.md` §2.2, §5.5). From package K1 `inline_mismatch` compares entity
+refuses (`migrate.md` §9). `content_key_split` = 30 (WP-232): two
+content-keyed units of one unit id, neither a using-directive, lie across a
+stay/move split in roots that hold no using-directive; the fold keeps the id out
+of the kept export and pins the moving copy's movers (`migrate.md` §2.2). A
+split that involves a using-directive is not a refusal with pins: the fold fails
+(`FoldError::ContentKeySplit`). From package K1 `inline_mismatch` compares entity
 flags only, and `nested_opening` is no longer produced (a `--to` tail of more
 than one component is refused at the rule, `to_tail`). All were added without
 a change of shard format version, as `instantiated`, `rebuilt` and

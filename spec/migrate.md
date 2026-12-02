@@ -438,9 +438,11 @@ NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non
                     has_skipped_group: bool            true iff a skipped conditional group lies at member level
                     in_included_root:  bool            true iff the enclosing root opening under `from` is in an includer file
                     unkeyed:           list<UnkeyedUnit>     strictly ascending by (lo, hi, name, cause)
-                    unnamed:           list<MemberUnit>      iff flags bit 3: non-empty; strictly ascending by (lo, hi, key)
+                    unnamed:           list<UnnamedUnit>     iff flags bit 3: non-empty; strictly ascending by (lo, hi, key)
 
 MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= body_hi
+UnnamedUnit   := lo: uv, hi: uv, key: digest, flags: u8   body_lo <= lo < hi <= body_hi
+                                                          bit 0 `using_directive`; bit 1 `tu_local`; bits 2..7 zero (malformed otherwise)
 UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
 MemberBarrier := lo: uv, hi: uv, kind: BarrierKind     body_lo <= lo <= hi <= body_hi
 BarrierKind   := directive = 1 | include = 2 | macro_expansion = 3 | unrecognised = 4 | skipped_group = 5
@@ -464,29 +466,34 @@ its own name and the shared extent. Two inclusions that put the name at
 different places stay two entries; the fold refuses such a block (§4.4, the
 reading guard). A blob written before the field has bit 2 clear.
 
-`unnamed` (WP-232, FR1 R3 & R5): keyed unnamed units of the opening that are never
-stayers by themselves (`09` M6):
+`unnamed` (WP-232): the keyed units of the opening that are never stayers by
+themselves (`09` M6): a namespace-scope using-directive, `static_assert`,
+file-scope `asm`, consteval block, and the unnamed object of an anonymous union.
+`key` is the unit's `KeyId` (`Keys::content_key_id` for the first four, the
+canonical record's object `Keys::key_id` for the last). `tu_local` is
+`query::is_tu_local` of the unit; its unit id is then `local_unit_key(key,
+file)` with `file` this blob's file (`model.md` §3.1), and the extract fails
+closed (`unit_unknown`) when `unit_id_of` scopes it by another file.
+`using_directive` is Kiln's declaration kind. The units are recorded apart from
+`members`: they change no disposition. One `(lo, hi, key)` carries one `flags`
+(the extract fails closed, `unit_unknown`, when two readings disagree).
 
-- namespace-scope `using namespace …;` (`DeclKind::UsingDirective`, via `Keys::content_key_id`),
-- namespace-scope `static_assert` (`DeclKind::StaticAssert`, via `Keys::content_key_id`),
-- file-scope / namespace-scope `asm` (`DeclKind::FileScopeAsm`, via `Keys::content_key_id`),
-- namespace-scope `consteval` block (`DeclKind::ConstevalBlock`, via `Keys::content_key_id`), and
-- the implicit unnamed `Var` object of an anonymous union (`static union { … };`
-  or unnamed-namespace `union { … };`, via canonical `TypeView::Record` and
-  `Keys::key_id`).
+A unit **stays** iff its text stays: its root is `AllStayers`, or its span lies
+in a `StayerRun` of a `Mixed` block that is not refused. A staying unit is
+exported: to `StaySetPart.kept` by key, or to `local_kept` by (key, file) when
+`tu_local`.
 
-Recorded separately from `members` so they do not alter block disposition or
-unrelated refusals; exported into `StaySetPart.kept` whenever the opening's root
-stays whole (`AllStayers`) or the unit's span lies in a `StayerRun` of a `Mixed`
-block. Fail-closed collision guard (WP-232 FR1 R3): because identical content
-units in the same parent namespace share one content key `K`, if `K` would be
-both exported as kept and carried by a moving unnamed unit across any blocks or
-files, the fold keeps any empty-mover colliding root whole to a fixed point, then
-keeps `K` out of `StaySetPart.kept` and refuses each remaining moving copy with
-`content_key_split` (`BlockRefusalKind` 6, `Reason::ContentKeySplit = 30`),
-pinning the direct movers at that unit's span (if present in an unrefused
-opening) or its root's subtree movers. Never matches names; units with no key
-stay out. A blob written before the field has bit 3 clear.
+**Collision (design 232r, Rule C).** Two units of one unit id, one staying and
+one moving, cannot both be declared. The id is kept out of the export. If the
+moving unit is not a using-directive, and the root its pins would keep holds no
+using-directive, each moving copy refuses with `content_key_split`
+(`BlockRefusalKind` 6, `Reason` 30), pinning the movers at its span, else the
+movers of its root's subtree; a root with no mover is kept whole. Otherwise the
+fold fails with `FoldError::ContentKeySplit`, naming the unit id and the file
+and offset of a staying and of a moving copy: a using-directive's side decides
+what later blocks of its namespace find, and no record lists them, so the fold
+neither pins nor keeps a root to settle it. No name is matched; a unit with no
+key stays out. A blob written before the field has bit 3 clear.
 
 **Foreign openings (WP-175 fix round 6).** A namespace under `from` whose
 extent or body is not within one inclusion of one file (its two ends,
@@ -2049,7 +2056,8 @@ feeding both `stayer` lines and `slip declare`'s cover (`spec/verify.md` §2.3).
 In addition to owned named stayers, WP-232 exports every keyed unnamed unit
 (`NamespaceOpening.unnamed`) whose text stays in place (`AllStayers` root block,
 including nested openings in its subtree, or inside a `StayerRun` of a `Mixed`
-block), recorded in `entries` with `S7Primary` when absent. Keyless units are
+block), recorded in `entries` with `S7Primary` when absent; a `tu_local` unit
+goes to `local_kept` with its file. Keyless units are
 never exported.
 
 ### 5.3 `ResidentsPart` (blob, format 1)

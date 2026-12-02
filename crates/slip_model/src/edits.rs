@@ -180,9 +180,11 @@ pub enum Reason {
     /// until Kiln WP-3850 records the bit per opening). Added by WP-193
     /// package K1.
     InlineUnknown = 29,
-    /// Two unnamed content-keyed units share one content key `K` across a
-    /// stay/move split (`spec/migrate.md` §4.4, `content_key_split`). Added by
-    /// WP-232 fix round 1.
+    /// Two content-keyed units of one unit id, neither a using-directive, lie
+    /// across a stay/move split in roots that hold no using-directive; the
+    /// moving copy's movers are pinned (`spec/migrate.md` §2.2,
+    /// `content_key_split`). A split that involves a using-directive is a fold
+    /// error, not this reason (design 232r Rule C). Added by WP-232.
     ContentKeySplit = 30,
 }
 
