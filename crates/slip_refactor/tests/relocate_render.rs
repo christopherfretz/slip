@@ -10764,3 +10764,7 @@ fn render_wp232r_km2_nested_opening_asm() {
 /// The review of P-b, landed as permanent tests (its fix round).
 #[path = "pb224_review/cases.rs"]
 mod pb224_review_cases;
+
+/// zz re-check c probes (not for merge).
+#[path = "zz_review-232c_cases.rs"]
+mod zz_review_232c;
