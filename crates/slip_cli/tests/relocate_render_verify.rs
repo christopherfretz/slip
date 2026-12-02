@@ -1377,3 +1377,7 @@ fn slip_is_never_taken_from_path() {
 /// The review of P-b, landed as permanent tests (its fix round).
 #[path = "pb224_review/probes.rs"]
 mod pb224_review;
+
+/// Re-check b of P-b FR1 (zz probes).
+#[path = "zz_review-224pbb/probes.rs"]
+mod zz_review_224pbb;
