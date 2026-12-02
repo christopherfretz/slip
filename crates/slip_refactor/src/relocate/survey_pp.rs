@@ -18,9 +18,7 @@ use slip_kiln::kiln::ast::expr::{ExprKind, PredefinedKind};
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId};
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::lex::{LexOptions, Lexer, Punct, Std, TokKind};
-use slip_kiln::kiln::pp::{
-    CondIx, CondOutcome, DefIx, DefSource, ExpIx, IncOutcome, Origin, PpRecord,
-};
+use slip_kiln::kiln::pp::{CondIx, CondOutcome, DefIx, ExpIx, IncOutcome, Origin, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::written::DetailedRef;
 use slip_model::Digest;
@@ -160,7 +158,7 @@ fn collect_macro_names(
     let mut exps_by_def: Option<HashMap<DefIx, Vec<ExpIx>>> = None;
 
     for def in pp.defs() {
-        if def.source != DefSource::File || !def.hash.is_valid() {
+        if !def.source.is_file() || !def.hash.is_valid() {
             continue;
         }
         let Some(def_ix) = pp.def_of(&def.def) else { continue };
@@ -368,7 +366,7 @@ fn collect_uncovered(
     // Pre-index expanded `DefIx`es in one O(E) pass instead of scanning `pp.exps()` per def.
     let expanded_defs: HashSet<DefIx> = pp.exps().iter().map(|e| e.def).collect();
     for def in pp.defs() {
-        if def.source != DefSource::File || !def.hash.is_valid() || def.def.body().len() == 0 {
+        if !def.source.is_file() || !def.hash.is_valid() || def.def.body().len() == 0 {
             continue;
         }
         if !matches!(file_cache.loc_class(sm, def.hash), Some((_, FileClass::Owned))) {

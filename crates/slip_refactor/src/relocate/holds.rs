@@ -15,8 +15,8 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
-    AdlSet, REF_BUILTIN, REF_GROUP, ROUTES_COMPLETE, RefLookup, RefRole, Route as KilnRoute,
-    RouteKind as KilnRouteKind, SPEC_BUILTIN, WrittenRefs,
+    AdlSet, REF_BUILTIN, REF_GROUP, RefLookup, RefRole, Route as KilnRoute,
+    RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
 use slip_model::migrate::{
@@ -48,10 +48,12 @@ struct RawRow<'a> {
     entity: Option<DeclId>,
     how: RefLookup,
     adl: Option<&'a AdlSet>,
-    /// `Some((routes, complete))` when a route set is attached, `None` when absent.
-    route_set: Option<(&'a [KilnRoute], bool)>,
-    /// `Some(holders)` for entries, `SpecRef` and `SubstRef`; `None` for token-less rows
-    /// (Kiln gives no holder before WP-3957; Design 227r §2.6 rule 5).
+    /// Route-set state (`NotInScope | Complete | Incomplete`; WP-3959) and routes slice.
+    route_state: RouteState,
+    routes: &'a [KilnRoute],
+    /// `Some(holders)` when Kiln gives holder(s) (entries, `SpecRef`, `SubstRef`, and
+    /// token-less rows with `holder = Some(h)` from WP-3957); `None` for token-less rows
+    /// where Kiln gives no holder (Design 227r §2.6 rule 5).
     holders: Option<&'a [DeclId]>,
     site_loc: Loc,
     token_span: Option<Span>,
@@ -120,9 +122,8 @@ fn collect_from_refs(
     for (id, e) in refs.iter() {
         let entity = if e.flags & REF_BUILTIN != 0 { None } else { e.entity };
         let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
-        let route_set = refs
-            .route_set_id(id)
-            .map(|rs| (refs.routes_of(rs), refs.route_flags_of(rs) & ROUTES_COMPLETE != 0));
+        let route_state = refs.route_state(id);
+        let routes = refs.routes(id);
         let holders = if e.flags & REF_GROUP != 0 { refs.holders(id) } else { e.enclosing.as_slice() };
         let row = RawRow {
             source: RowSource::Entry,
@@ -130,7 +131,8 @@ fn collect_from_refs(
             entity,
             how,
             adl: refs.adl_set(id),
-            route_set,
+            route_state,
+            routes,
             holders: Some(holders),
             site_loc: e.range.lo,
             token_span: Some(e.range),
@@ -138,6 +140,7 @@ fn collect_from_refs(
         process_row(
             ast,
             sm,
+            refs,
             main_file,
             rule,
             keys,
@@ -155,9 +158,8 @@ fn collect_from_refs(
         let e = refs.get(spec_row.entry);
         let entity = if spec_row.flags & SPEC_BUILTIN != 0 { None } else { spec_row.entity };
         let how = if spec_row.how == RefLookup::None { spec_row.default_how(e) } else { spec_row.how };
-        let route_set = spec_row
-            .routes
-            .map(|rs| (refs.routes_of(rs), refs.route_flags_of(rs) & ROUTES_COMPLETE != 0));
+        let route_state = refs.spec_route_state(spec_row);
+        let routes = refs.spec_routes(spec_row);
         let holders = if e.flags & REF_GROUP != 0 {
             refs.holders(spec_row.entry)
         } else {
@@ -169,7 +171,8 @@ fn collect_from_refs(
             entity,
             how,
             adl: refs.spec_adl_set(spec_row),
-            route_set,
+            route_state,
+            routes,
             holders: Some(holders),
             site_loc: e.range.lo,
             token_span: Some(e.range),
@@ -177,6 +180,7 @@ fn collect_from_refs(
         process_row(
             ast,
             sm,
+            refs,
             main_file,
             rule,
             keys,
@@ -199,9 +203,8 @@ fn collect_from_refs(
             } else {
                 subst_row.how
             };
-            let route_set = subst_row
-                .routes
-                .map(|rs| (refs.routes_of(rs), refs.route_flags_of(rs) & ROUTES_COMPLETE != 0));
+            let route_state = refs.subst_route_state(subst_row);
+            let routes = refs.subst_routes(subst_row);
             let holders = if e.flags & REF_GROUP != 0 {
                 refs.holders(subst_row.entry)
             } else {
@@ -213,7 +216,8 @@ fn collect_from_refs(
                 entity,
                 how,
                 adl: refs.subst_adl_set(subst_row),
-                route_set,
+                route_state,
+                routes,
                 holders: Some(holders),
                 site_loc: e.range.lo,
                 token_span: Some(e.range),
@@ -221,6 +225,7 @@ fn collect_from_refs(
             process_row(
                 ast,
                 sm,
+                refs,
                 main_file,
                 rule,
                 keys,
@@ -234,25 +239,26 @@ fn collect_from_refs(
         }
     }
 
-    // 4. Token-less selections (`TokenLessSelection`, §18.15).
+    // 4. Token-less selections (`TokenLessSelection`, §18.15; WP-3957 `holder`).
     for tl in refs.token_less_selections() {
-        let route_set = tl
-            .routes
-            .map(|rs| (refs.routes_of(rs), refs.route_flags_of(rs) & ROUTES_COMPLETE != 0));
+        let route_state = refs.token_less_route_state(tl);
+        let routes = refs.token_less_routes(tl);
         let row = RawRow {
             source: RowSource::TokenLess,
             role: None,
             entity: tl.entity,
             how: tl.how,
             adl: refs.token_less_adl_set(tl),
-            route_set,
-            holders: None,
+            route_state,
+            routes,
+            holders: tl.holder.as_ref().map(std::slice::from_ref),
             site_loc: tl.loc,
             token_span: None,
         };
         process_row(
             ast,
             sm,
+            refs,
             main_file,
             rule,
             keys,
@@ -285,6 +291,7 @@ fn collect_from_refs(
 fn process_row(
     ast: &Ast,
     sm: &SourceManager,
+    refs: &WrittenRefs,
     main_file: Option<&[u8]>,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
@@ -296,23 +303,23 @@ fn process_row(
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
 ) -> Result<(), String> {
     // Design 227r §2.6 rules 1–4.
-    let routes = match row.route_set {
+    let routes = match row.route_state {
         // Rule 1: a route set that is present and not `ROUTES_COMPLETE`.
-        Some((_, false)) => {
+        RouteState::Incomplete => {
             return Err(format!(
                 "lookup_unknown: {} has an incomplete route set (missing ROUTES_COMPLETE; \
                  `spec/migrate.md` §2.2, kind 7)",
                 row_label(ast, row),
             ));
         }
-        Some((routes, true)) => {
-            if routes.is_empty() {
+        RouteState::Complete => {
+            if row.routes.is_empty() {
                 // Complete, empty route set: member function or built-in (Kiln C1).
                 return Ok(());
             }
-            routes
+            row.routes
         }
-        None => {
+        RouteState::NotInScope => {
             // Rule 2: `how ∈ {Adl, Both}` (after `default_how`) and no route set.
             if matches!(row.how, RefLookup::Adl | RefLookup::Both) {
                 return Err(format!(
@@ -409,12 +416,29 @@ fn process_row(
                     kind: ModelRouteKind::AdlNs { bringers },
                 });
             }
-            KilnRouteKind::Ordinary { scope, udir } => {
-                // An implicit using-directive is an unnamed namespace's `[namespace.unnamed]/1`
-                // injection into its enclosing namespace: it has no declaration of its own and
-                // moves with the unnamed namespace's members, so its effective route has no
-                // separate directive declaration.
-                let eff_udir = udir.filter(|&d| !ast.decls.get(d).has(DeclFlags::IMPLICIT));
+            KilnRouteKind::Ordinary { scope, udir: _ } => {
+                // WP-3961 (`refs.route_udirs(route)`): collect explicit using-directives on
+                // the path. Implicit unnamed-namespace directives (`DeclFlags::IMPLICIT`,
+                // `[namespace.unnamed]/1`) have no separate declaration and move with the
+                // unnamed namespace's members (Ruling #2). A chain of 2+ explicit directives
+                // exceeds fact kind 7's single-directive `ord_udir` format -> fail closed
+                // `lookup_unknown` (Design 227r §7 item 4b).
+                let explicit_udirs: Vec<DeclId> = refs
+                    .route_udirs(route)
+                    .iter()
+                    .copied()
+                    .filter(|&d| !ast.decls.get(d).has(DeclFlags::IMPLICIT))
+                    .collect();
+                if explicit_udirs.len() > 1 {
+                    return Err(format!(
+                        "lookup_unknown: {} is reached through a {}-hop using-directive chain \
+                         (kind 7 supports single-directive ord_udir only; `spec/migrate.md` \
+                         §2.2, kind 7)",
+                        row_label(ast, row),
+                        explicit_udirs.len(),
+                    ));
+                }
+                let eff_udir = explicit_udirs.first().copied();
                 if eff_udir.is_none() && ast.decls.get(scope).kind().is_function() {
                     // Block scope: the declaration is in the holder's own text -> always alive.
                     return Ok(());

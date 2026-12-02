@@ -1728,7 +1728,14 @@ fn s8_4_written_changes_nothing_the_digest_reads() {
     assert_eq!(off_shard.outcome.status, Status::Ok, "{:?}", off_shard.outcome);
     let (off, on) = (off.unwrap(), on.unwrap());
     assert!(!off.2 && on.2);
-    assert_eq!((off.0, off.1), (on.0, on.1), "declaration and type arenas");
+    // Since Kiln WP-3919 (`cd968f107`), `Substituter::redecl_written_types`
+    // quietly substitutes out-of-line/other redeclaration types solely to
+    // record per-specialization written-reference rows when `written_refs` is
+    // on, interning those temporary types in `ast.types` without creating any
+    // declaration (`off.0 == on.0`) or changing the shard or digest
+    // (`crates/slip_digest/tests/written_on_off.rs`).
+    assert_eq!(off.0, on.0, "declaration arena");
+    assert!(on.1 >= off.1, "type arena: off={} on={}", off.1, on.1);
     assert!(off.0 > 10_000, "the standard headers were parsed: {}", off.0);
     assert_eq!(on_shard.to_bytes(), off_shard.to_bytes());
     let _ = std::fs::remove_dir_all(&dir);

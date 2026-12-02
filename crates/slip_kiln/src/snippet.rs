@@ -1285,6 +1285,10 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         prefixed_dirs,
         verify_subst_failed,
         static_init_facts,
+        written_ref_marks,
+        pp_shadow_volatile,
+        pp_shadow_havoc,
+        pp_shadow_params,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
@@ -1416,6 +1420,13 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // Kiln 7445c40de: opt-in skipped-inclusion resolution (`-fkiln-pp-record-resolve-skipped`,
         // WP-3865).
         pp_record_resolve_skipped,
+        // Kiln ad39b2f43 (batch 6/7): opt-in written-reference marks
+        // (`-fkiln-written-ref-marks`, WP-3918) and shadow-preprocessing flags
+        // (`-fkiln-pp-shadow-*`, WP-3906).
+        written_ref_marks,
+        pp_shadow_volatile,
+        pp_shadow_havoc,
+        pp_shadow_params,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.

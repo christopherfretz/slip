@@ -1887,16 +1887,14 @@ fn wp219_t6_excluded_member_stays_implicit() {
     });
 }
 
-// WP-219, ledger row 55 (a Kiln defect, pinned): a member declared by an
-// explicit instantiation declaration (`extern template`) and then by an
-// explicit instantiation definition of its class is defined there (clang
-// 19 emits `_ZN1XIiE1fEv` as well as `_ZN1XIiE1gEv`), but Kiln's
-// `governing_explicit_inst_kind` stays `ExplicitInstantiationDeclaration`
-// for it. The digest takes Kiln's answer (T6). When Kiln is fixed this
-// test fails: assert `ExplicitInstantiationDefinition` for both and
-// delete ledger row 55.
+// WP-219, former ledger row 55 (fixed at Kiln ad39b2f43 by WP-3954,
+// `34d2bc029`): a member declared by an explicit instantiation declaration
+// (`extern template`) and then by an explicit instantiation definition of its
+// class is defined there (clang 19 emits both `_ZN1XIiE1fEv` and
+// `_ZN1XIiE1gEv`), and Kiln's `governing_explicit_inst_kind` now reports
+// `ExplicitInstantiationDefinition` for both `g` and `f`.
 #[test]
-fn wp219_row55_extern_member_then_class_definition_is_kilns_declaration() {
+fn wp219_row55_extern_member_then_class_definition_is_definition() {
     let src = "template <class T> struct X { int f() { return 1; } int g() { return 2; } };\n\
                extern template int X<int>::f();\n\
                template struct X<int>;\n";
@@ -1914,7 +1912,7 @@ fn wp219_row55_extern_member_then_class_definition_is_kilns_declaration() {
             kinds
         };
         assert_eq!(kind("g"), [Some(SpecKind::ExplicitInstantiationDefinition)]);
-        assert_eq!(kind("f"), [Some(SpecKind::ExplicitInstantiationDeclaration)]);
+        assert_eq!(kind("f"), [Some(SpecKind::ExplicitInstantiationDefinition)]);
     });
 }
 
