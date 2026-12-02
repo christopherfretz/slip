@@ -493,7 +493,12 @@ is a **dependency entity** if
   group (b), which the dependency's build may not enter
   (`wp180r3_once_or_import_skip_after_influenced_entry_refused`): a
   presence bit per file, set when an influenced inclusion enters it,
-  with no order. When the walk cannot place its directives in order
+  with no order. Two shapes of the class remain accepted until P3
+  (`docs/requests/kiln-workarounds.md` row 89, beside limit (iv);
+  `known_limit_p1c_once_skip_owned_ctx_or_influenced_pragma`, clang 0 / 1
+  each): such a skip (or a disturbed-guard skip) made from an owned
+  context, and a skip whose `#pragma once` itself ran under an influenced
+  group, which no entry marks. When the walk cannot place its directives in order
   (below), every guard is disturbed and every such once or import skip
   is a hit (`wp180r3_mutant_killers_r2_r3_r4`). These are decided
   without positions. A taken group
@@ -707,7 +712,8 @@ is a **dependency entity** if
   `wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1`); accepted, as ruled at
   the P1c review: the count is an estimate whose under-counts are named,
   and the verdict does not move (review P1c `l7_define`, `l7_guard`,
-  `l7_hasinc`, `l7_nested`: limit (ii), accepted before and after). A group whose condition
+  `l7_hasinc`, `l7_nested`: limit (ii), accepted before and after;
+  `wp180r3_l7_unjudged_evented_groups_limit_ii`). A group whose condition
   reads an evented name is refused by (d), not counted, when judged
   (`h01`–`h03b`, `g06a`, `g06c`, `h05`–`h05f`, `r07`, `k1`, `k3`, `k4`;
   `wp180r_limit_iii_stack_provenance_by_matched_push`,

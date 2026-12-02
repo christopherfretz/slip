@@ -124,7 +124,7 @@ Kiln's design (§14) lists every way a shadow can differ. Each has a counterpart
 | a mention → taint window | its only effects are stack events (G1), the counter (G2), once (D; and G4 for a once or import skip after an influenced entry, P1c fix round) |
 | a mention in an include operand → world-unknown | G3 |
 | a mention in a `#line` operand; line state | G2 (every `__LINE__`, `__FILE__`, `__FILE_NAME__` read; `__BASE_FILE__` for a `#line` in the main file; P1c fix round WA-2) |
-| a diverging skip decision | G4 (guard skips; once and `#import` skips of a file an influenced inclusion entered, P1c fix round WA-1); once otherwise: residual D and limit (iv) |
+| a diverging skip decision | G4 (guard skips; once and `#import` skips of a file an influenced inclusion entered, P1c fix round WA-1); once otherwise: residual D, limit (iv) and ledger row 89 (a skip from an owned context; a `#pragma once` under an influenced group; P3) |
 | a diverging `Entered` (Kiln's F5) | (c): the guard's `#ifndef` tests a name an owned directive ended |
 | skipped groups of a diverged conditional (K3) | with an inclusion: rule (2) itself; otherwise limit (ii) |
 | `__INCLUDE_LEVEL__` | G2 |
