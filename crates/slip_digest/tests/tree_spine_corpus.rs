@@ -264,6 +264,7 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
                     if shown.ends_with(PIN) && fd + dd > 0 {
                         pinned += 1;
                     }
+                    if dd > 0 { eprintln!("zz233b def_indet side {shown} dd={dd} fd={fd}"); }
                     flat_derived += fd;
                     def_indet += dd;
                     misses.extend(m);
