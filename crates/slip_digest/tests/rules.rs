@@ -6053,41 +6053,31 @@ fn known_limit_wp216_r5_l1_absence_counted_as_predefine() {
     }
 }
 
-/// KNOWN LIMIT, pinned (WP-216 round 5, re-check SF-2, probes `rv-gnu-*`;
-/// ledger row 86; `spec/verify.md` §2.1 (iii)): clang and Kiln predefine
-/// `_GNU_SOURCE` in C++ on Linux (Kiln's
+/// KNOWN LIMIT, partially cleared (WP-216 round 5, re-check SF-2, probes
+/// `rv-gnu-*`; ledger row 86; `spec/verify.md` §2.1 (iii)): clang and Kiln
+/// predefine `_GNU_SOURCE` in C++ on Linux (Kiln's
 /// `resource/predefines/*-linux-gnu.c++*.txt`), so `-D_GNU_SOURCE` only
 /// repeats a predefine and changes nothing: clang 19 preprocesses each
 /// case's `dep/dep.h`, and `<cstdio>`, `<cwchar>`, `<cstddef>`,
 /// `<pthread.h>`, byte for byte the same with and without it (`clang++
 /// -std=c++17 -E`; `.build/impl-216-r5/clang/g`, `-H` enters no
-/// `own/own.h` either way). Kiln records the repeat as
-/// `DefSource::CommandLine`, so:
-/// - a direct read moves between indeterminate (`rv-gnu-d`) and counted
-///   as predefine-only (`rv-gnu-pre`);
-/// - a read through a definition the name governs moves between
-///   indeterminate (`rv-gnu-derived-d`, a derived command-line read) and
-///   neither counted nor indeterminate (`rv-gnu-derived-pre`: the
-///   predefine bit is a direct read, F-1).
+/// `own/own.h` either way).
 ///
-/// All 143 pending LLVM `lib/Support` observers of round 4 are the derived
-/// shape; in the 139 C++ ones the `-D` repeats a predefine, and in the 4 C
-/// ones it is real, so pending is right there. Kiln fixes that change these
-/// answers (Kiln WP-3963; Slip does not emulate them: that would be fix-up
-/// infrastructure):
-/// - keeping `DefSource::Predefined` (or a "same as a predefine" mark) for
-///   a `-D` identical to a predefine moves `rv-gnu-d` to `(None, 0, 1)`
-///   and `rv-gnu-derived-d` to `rv-gnu-derived-pre`'s answer, as for
-///   `-D__STDC_HOSTED__=1`;
-/// - carrying the predefine bit through definitions (Kiln WP-3852's
-///   transitive per-conditional flag) then moves both derived cases to
-///   `(None, 0, 1)`.
+/// Since Kiln WP-3963 (`761ca8639`, pin `ad39b2f43`), an identical `-D`
+/// redefinition of an active predefine keeps `DefSource::Predefined`:
+/// - `rv-gnu-d` and `rv-hosted-d` now match `rv-gnu-pre` at `(None, 0, 1)`;
+/// - `rv-gnu-derived-d` now matches `rv-gnu-derived-pre` at `(None, 0, 0)`
+///   (clearing the 139 C++ LLVM `lib/Support` observers whose `-D_GNU_SOURCE`
+///   repeated a predefine).
+///
+/// Transitive `Provenance` is now recorded by Kiln WP-3963/WP-3971; reading
+/// it in the follow-up package (ledger row 86) will move both derived cases
+/// (`rv-gnu-derived-d` and `rv-gnu-derived-pre`) to `(None, 0, 1)`.
 #[test]
 fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
     const DIRECT: &str = "#ifndef _GNU_SOURCE\n#include \"../own/own.h\"\n#endif\n";
     const CFG: &[(&str, &str)] = &[("dep/cfg.h", "#ifdef _GNU_SOURCE\n#define DEP_G 1\n#endif\n")];
     const DERIVED: &str = "#include \"cfg.h\"\n#ifndef DEP_G\n#include \"../own/own.h\"\n#endif\n";
-    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
     let gnu: &[&[u8]] = &[b"-D_GNU_SOURCE"];
     let cases = [
         (
@@ -6098,7 +6088,7 @@ fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
                 dep: DIRECT,
                 args: gnu,
             },
-            (iii, 1, 0),
+            (None, 0, 1),
         ),
         (
             Wp216R5Case {
@@ -6118,7 +6108,7 @@ fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
                 dep: DERIVED,
                 args: gnu,
             },
-            (iii, 1, 0),
+            (None, 0, 0),
         ),
         (
             Wp216R5Case {
@@ -6139,7 +6129,7 @@ fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
                 dep: "#if __STDC_HOSTED__ == 0\n#include \"../own/own.h\"\n#endif\n",
                 args: &[b"-D__STDC_HOSTED__=1"],
             },
-            (iii, 1, 0),
+            (None, 0, 1),
         ),
     ];
     for (case, want) in &cases {

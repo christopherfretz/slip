@@ -762,40 +762,29 @@ or class template, is in no trigger's range). It is counted under the trigger wh
 of one of its pattern entry's holders holds the pattern entry (fix
 round 5, the coordinator's ruling 2), else as `unjoined`.
 
-Kiln records no specialisation's row for a dependent type or template
-named in a placeholder's type-constraint (`C<typename T::X> auto v`, a
-deduced return type, a variable template, `T::template Z<int>`): such a
-name is `DEPENDENT` in T4's range of its holder and has no row. What it
-binds to in a specialisation is kept only in the declaration's type as
-written (`DeclArena::written_decl_type`, KT1 2.1), which a later package
-reads. Until then every declaration instantiated from such a holder, or
-from one of its contexts up to its class or namespace (the function
-of a local, a lambda's closure type), fails closed: its operand unit is
-indeterminate for `kiln/placeholder-constraint-spec-rows`
-(`tests/indeterminate/_/operands-placeholder-constraint-*`; pitfall
-R27).
-
-Kiln WP-3743 (pin `fba458ceb`) records per-specialisation `SpecRef` rows
-for dependent names in template-heads (a non-type parameter's type,
-including inside template-template parameter heads, and its
-placeholder's type-constraint: `template <class T, C<typename T::X> auto V>`,
-`template <class T, decltype(mk(T{})) *P>`) and in deduction-guide and
-constructor `explicit(expr)` specifiers (`explicit(sizeof(typename T::X) > 0)`),
-making `tests/differ/_/operands-template-head-{alias,guide-explicit,nttp-constraint,nttp-type}`,
-`operands-explicit-specialisation`, and pitfall R29 determinate. One
-remaining gap — a 2-level member function template's non-type parameter
-type (`M2<int>::g<n::S, 0>` in
-`tests/indeterminate/_/operands-template-head-member-enable-if`) — still
-produces no `SpecRef` row. Because `TEMPLATE_HEAD` in `operands/ledger.rs`
-is already gated on `!with_rows.contains(&id)`, it stays in place as a
-narrowed fail-closed guard for any holder with an unrowed `DEPENDENT`
-entry within one of its own template-heads (`<` through `>`) or, for a
-deduction guide, before its name: declarations instantiated from such a
-gap holder fail closed for `kiln/template-head-spec-rows` (an alias
-template in its own operand unit; cause test
-`tests/differ/_/operands-template-head-cause`, control
-`tests/differ/_/operands-template-head-not-dependent-control`). A unit
-that is a gap of both kinds takes the placeholder's cause.
+Kiln WP-3743 (pin `fba458ceb`) and Kiln WP-3919 / WP-3920 (pin
+`ad39b2f43`, PR #1049) now record per-specialisation `SpecRef` rows for
+dependent names in template-heads (including 2-level member function
+template non-type parameter types such as `M2<int>::g<n::S, 0>`),
+deduction-guide and constructor `explicit(expr)` specifiers, and
+placeholder type-constraints (`C<typename T::X> auto v`, deduced return
+types, variable templates, dependent template names `T::template
+Z<int>`), making `tests/differ/_/operands-placeholder-constraint-*` (6
+pairs), `tests/differ/_/operands-template-head-*` (including
+`operands-template-head-member-enable-if`), `operands-explicit-specialisation`,
+pitfall R27 (`bad` / `bad-2`), and pitfall R29 determinate. Because `PLACEHOLDER_CONSTRAINT` and
+`TEMPLATE_HEAD` in `operands/ledger.rs` are gated on
+`!with_rows.contains(&id)`, both remain in place as fail-closed guards
+for any holder with an unrowed `DEPENDENT` entry (until a follow-up
+replaces them with Kiln's `WrittenRefs::spec_misses()` backstop):
+- `kiln/placeholder-constraint-spec-rows` for an unrowed `DEPENDENT`
+  entry in T4's range of a deduced holder;
+- `kiln/template-head-spec-rows` for an unrowed `DEPENDENT` entry within
+  one of a holder's own template-heads (`<` through `>`) or, for a
+  deduction guide, before its name (cause test
+  `tests/differ/_/operands-template-head-cause`, control
+  `tests/differ/_/operands-template-head-not-dependent-control`). A unit
+  that is a gap of both kinds takes the placeholder's cause.
 
 **Conservation.** Every entry that takes part is decided by its
 unit's end (or its part's). After the walk, an entry no unit decided

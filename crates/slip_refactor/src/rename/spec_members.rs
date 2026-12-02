@@ -290,6 +290,39 @@ fn key_named_old(ctx: &mut Ctx<'_, '_, '_>, e: DeclId) -> bool {
     ctx.keys.key(e).is_ok_and(|k| matches!(&k.name, Name::Identifier(n) if n.as_slice() == ctx.old))
 }
 
+/// Whether an enclosing class specialization (or member class) of `d` is
+/// itself explicitly instantiated (`template struct S<short>;`). Since Kiln
+/// WP-3954 (`34d2bc029`), Kiln propagates an enclosing class's explicit
+/// instantiation kind to its defined non-template members' `member_spec_info`
+/// (matching clang's `InstantiateClassMembers`); such members have no
+/// member-level explicit instantiation naming them unless `written::row`
+/// records one.
+fn enclosing_class_is_explicitly_instantiated(ast: &Ast, d: DeclId) -> bool {
+    let is_explicit = |k: SpecKind| {
+        matches!(
+            k,
+            SpecKind::ExplicitInstantiationDeclaration | SpecKind::ExplicitInstantiationDefinition
+        )
+    };
+    let mut cur = ast.decls.get(d).ctx();
+    for _ in 0..CTX_LIMIT {
+        let Some(c) = cur else { return false };
+        if !matches!(
+            ast.decls.get(c).kind(),
+            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+        ) {
+            return false;
+        }
+        if ast.spec_info(c).is_some_and(|(_, s)| is_explicit(s.kind))
+            || ast.member_spec_info(c).is_some_and(|(_, m)| is_explicit(m.kind))
+        {
+            return true;
+        }
+        cur = ast.decls.get(c).ctx();
+    }
+    false
+}
+
 /// A declaration of follower `e` names it where `decl_names` does not give
 /// the name: an explicit instantiation or explicit specialisation of the
 /// member whose row has no `decl_names` entry, or that no declaration
@@ -299,6 +332,7 @@ fn key_named_old(ctx: &mut Ctx<'_, '_, '_>, e: DeclId) -> bool {
 fn hidden(ctx: &Ctx<'_, '_, '_>, named: &HashSet<DeclId>, e: DeclId) -> bool {
     let unit = ctx.unit;
     let ast = unit.ast();
+    let enclosing_explicit = enclosing_class_is_explicitly_instantiated(ast, e);
     let mut explicit_inst = false;
     let mut specialised = false;
     let mut any = false;
@@ -307,7 +341,7 @@ fn hidden(ctx: &Ctx<'_, '_, '_>, named: &HashSet<DeclId>, e: DeclId) -> bool {
             Some(
                 SpecKind::ExplicitInstantiationDeclaration
                 | SpecKind::ExplicitInstantiationDefinition,
-            ) => explicit_inst = true,
+            ) if !enclosing_explicit => explicit_inst = true,
             Some(SpecKind::ExplicitSpecialization) => specialised = true,
             _ => {}
         }
