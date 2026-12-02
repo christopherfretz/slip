@@ -982,33 +982,25 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // fix round 4's Part B: the extract keeps each shadow with its using-declaration,
         // design 220r2 §4. Of its 13 pins, 11 verify; `wp221_f1_inline_stay_S` is
         // `stay_target_no_unit` and `wp221_llvm_bitmask_stay_fpclasstest` `I_std_operands`.)
-        // WP-232: `c2v_friend_spec_owned_stay_class` (`legacy::FS` stays while `legacy::fsp`
-        // moves to `acme::fsp`). clang 19 requires `friend constexpr int ::acme::fsp<>(FS);`
-        // once `FS` stays and `fsp` moves (it rejects the unqualified form); `nm` confirms
-        // `_ZN6legacy2FSIiEC2Ev` / `_ZN6legacy3fspINS_2FSIiEEEEiT_` ->
-        // `_ZN6legacy2FSIiEC2Ev` / `_ZN4acme3fspIN6legacy2FSIiEEEEiT_`.
-        // The digest (`slip_digest::own_spelling::write_unresolved_friend_form` &
-        // `slip_digest::operands::friend_form`) writes a dependent friend function template
-        // specialization by its written qualifier, not by the template it names (which Kiln
-        // already records on `FriendForm.{entity,found}`), so the required requalification
-        // changes the `Friend` unit's key and `legacy::FS` (plus `acme::<operands>`).
-        // Package FD-1 (design 232r §2.3) writes the befriended template by referent.
-        // WP-232 fix round 2 (class A, "Slip decides lookup from how a record is stored")
-        // deleted fix round 1's friend keep: every marked friend is requalified, so
-        // `c2v_friend_spec_owned_none` and `wp232_friend_both_move` return here, with
-        // review 232b's `wp232b_friend_tmpl_cap` (`friend_spec_in_class_template_captured`).
-        "requalified_dependent_friend" => {
-            (P1, "P1: verify gap: dependent friend spec written by qualifier, not referent")
-        }
-        // The non-dependent form of the same gap (review 232b N, `friend_spec_split`): a
-        // requalified friend specialization `friend int ::acme::g<>(C);` is right (clang 19
-        // `static_assert`s pass), and verify sees `derived_changed … <operands>` because
-        // the digest scans the friend's written qualifier (`operands::friend_form`). FD-1.
-        // `wp232r_var_friend_fn_stays` also has `unbound no_unit legacy::g` (a function
-        // template stay target, `stay_target_unnamed`'s cause).
-        "requalified_friend_spelling" => {
-            (P1, "P1: verify gap: friend spec's qualifier digested as written, not referent")
-        }
+        // (`requalified_dependent_friend` (4 pins) and `requalified_friend_spelling` (2 pins)
+        // were retired by WP-238 / FD-1, design 232r §2.3 & §6.4: friend-form rows now write
+        // by referent rather than qualifier spelling. The 3 same-namespace images
+        // (`c2v_friend_spec_owned_none`, `wp232_friend_both_move`, `wp232b_friend_tmpl_cap`)
+        // now verify, each checked with clang 19 + `nm`. The 3 cross-namespace split images
+        // (`c2v_friend_spec_owned_stay_class`, `wp232b_friend_split`,
+        // `wp232r_var_friend_fn_stays`) narrow to `kiln_wp4018_friend_parmvar_ctx` below.)
+        //
+        // WP-238 / Kiln WP-4018: a qualified friend with a non-enclosing namespace qualifier
+        // (`friend constexpr int ::acme::fsp<>(FS);` in `legacy::FS`, or `::acme::g<>(C)` in
+        // `legacy::C`, or `::legacy::g<>(C)` in `acme::C`) leaves its prototype `ParmVar`
+        // ownerless with `ctx = qualifier namespace`, moving the parameter type's
+        // `written_ref` into `<qualifier>::<operands>` (`derived_changed`). Fails closed;
+        // removed when Kiln WP-4018 lands at the pin (also pinned directly on Kiln's AST by
+        // `slip_digest --test ledger_facts wp238_kiln_wp4018_friend_prototype_parmvar_holder`).
+        "kiln_wp4018_friend_parmvar_ctx" => (
+            K,
+            "K: Kiln WP-4018: qualified friend leaves prototype ParmVar ctx = qualifier namespace",
+        ),
         // (`friend_requalified` (2 pins) and `render_edits_readonly` (2 pins) were retired
         // by WP-232: the reference render edits owned files only. `c2v_friend_spec_readonly`
         // and `wp220_r1` verify; the friend images are `requalified_dependent_friend`.)

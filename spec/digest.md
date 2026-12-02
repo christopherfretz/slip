@@ -633,6 +633,16 @@ that holds its holder (for a declarator group's shared entry, each
 declaration's); one the translation unit holds, or a declaration no
 unit holds (a parameter of a function type), belongs to `<order>`.
 
+**A friend-form row** (WP-238, FD-1, design 232r §2.3 & §6.4). A friend-form
+row is written by what it names: its kind, `EVERY_SPEC`, `DEPENDENT`, its
+entity and its found set by referent, its template arguments as written, its
+own heads, its trailing requires-clause, and the type components of its
+qualifier. Whether a qualifier is written, its namespace components and a
+leading `::` are spelling and are not in the unit's digest: `friend int
+g<>(C);` and `friend int ::n::g<>(C);` are equal exactly when they find the
+same templates and name the same one. `operands::friend_form` scans the
+qualifier's type components only.
+
 **A friend class template's own head** (WP-126 fix round 3, WP-211). An entry
 written in the template-head of a friend that names a class template of
 no class is the friend's unit's, on both spellings of the friend. An
@@ -3041,6 +3051,14 @@ unnamed-namespace `extern "C"`, friend-in-`extern "C"`-class, block-scope
 `__attribute__((internal_linkage))` declarations to match clang 19's linkage.
 `scheme` stays `3` for the same reason: no scheme-3 baseline has ever been
 recorded since WP-050, so no recorded pre-image can collide across the change.
+
+WP-238 (FD-1, design 232r §2.3 & §6.4) writes a friend-form row by referent
+(`own_spelling::friend_name` and `write_unresolved_friend_form`): an unresolved
+row writes only the type components of its qualifier (not whether a qualifier
+is written, its namespace components, or `GLOBAL`), a resolved `Specialization`
+row also writes its sorted `found` set by referent (so an arrival candidate
+that loses deduction is still rejected), and `operands::friend_form` scans the
+qualifier's type components only. `scheme` stays `3` for the same reason.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

@@ -1,0 +1,4 @@
+Design 232r §2.3 variant of a2: dependency declares a less-constrained (requires false)
+acme::g that loses deduction, so the chosen specialization target is unchanged (clang 19:
+pre exits 1, post exits 1), yet found gains a second template. FD-1 writes found by
+referent so verify rejects (over-refusal, never acceptance).

@@ -1451,16 +1451,22 @@ pub(crate) const FRIEND_NAME: Cause = Cause::Unaccounted("spelling/friend-name")
 ///   - When the friend is **unresolved** (`FriendFormFlags::DEPENDENT`, or a
 ///     function type target whose specialisation/member is matched per
 ///     specialisation), `FriendTarget` alone does not hold the friend's
-///     meaning (its dependent qualifier, template arguments, template heads,
-///     trailing requires-clause, or candidate/found templates): the row's
-///     semantic parts are written into `s` (using `write_written_nns` and
-///     `write_args`, which also record own-spelling facts).
+///     meaning (its dependent qualifier's type components, template arguments,
+///     template heads, trailing requires-clause, or candidate/found templates):
+///     the row's semantic parts are written into `s` by referent (FD-1, design
+///     232r §2.3 & §6.4: `kind`, `EVERY_SPEC`/`DEPENDENT`, only the type
+///     components of `qualifier`, `args`, `entity`, sorted `found`, `heads`,
+///     and `requires`; whether a qualifier is written, its namespace
+///     components, and `GLOBAL` are spelling).
 ///   - When the friend is **resolved** (`FriendTarget::Decl` and not
 ///     `DEPENDENT`), `FriendTarget` holds the entity, and the row's written
 ///     `qualifier` and `args` are read into the unit's own-spelling list (or
 ///     raise the mark off unit level), so requalification or writing vs
 ///     deducing non-dependent arguments does not change the digest while any
-///     instantiation-dependent operand or found set is captured. `EVERY_SPEC`
+///     instantiation-dependent operand or found set is captured. For a
+///     resolved `FriendFormKind::Specialization` row, the sorted `found` set is
+///     also written by referent so an arrival candidate that loses deduction is
+///     still rejected (FD-1, design 232r §2.3). `EVERY_SPEC`
 ///     without `DEPENDENT` is unexpected and emits
 ///     `Unaccounted("FriendFormFlags/every-spec-resolved")`. For a resolved
 ///     friend **class template** (`FriendFormKind::Class`, whose
@@ -1526,7 +1532,7 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         qualifier_loc: _,
         args,
         entity: _,
-        found: _,
+        found,
         heads,
         requires,
     } = form;
@@ -1559,6 +1565,10 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
             }
         } else if qualifier.is_some_and(|qual| nns_left_out(w, qual)) || args.is_some() {
             w.left_out += 1;
+        }
+        if kind == FriendFormKind::Specialization {
+            let found_decls: Vec<DeclId> = ast.lists.iter::<DeclId>(found).collect();
+            w.write_refs_sorted(s, &found_decls);
         }
         if kind == FriendFormKind::Class && !head_list.is_empty() {
             write_friend_heads_key(w, s, &head_list);
@@ -1745,6 +1755,21 @@ fn fn_template_relative_sig(w: &mut Walk<'_>, t: DeclId) -> Option<Vec<u8>> {
     s.cause().is_none().then(|| s.as_bytes().to_vec())
 }
 
+/// Whether nested-name-specifier `n` carries any type, dependent-identifier, or
+/// splice component (anything beyond namespace, namespace-alias, and `::`).
+///
+/// `TypeContext::canonical_nns` strips namespace and `::` prefixes from
+/// `Nns::Namespace` / `Nns::NamespaceAlias` and from `Nns::Type`, so checking
+/// the canonical component decides this in O(1): only a pure namespace or
+/// global qualifier canonicalizes to `Nns::Global`, `Nns::Namespace`, or
+/// `Nns::NamespaceAlias` (FD-1, design 232r §2.3 & §6.4).
+pub(crate) fn nns_has_type_component(ast: &Ast, n: NnsId) -> bool {
+    !matches!(
+        ast.types.nns_view(ast.types.canonical_nns(n)),
+        Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. }
+    )
+}
+
 fn write_unresolved_friend_form(
     w: &mut Walk<'_>,
     s: &mut Stream,
@@ -1771,9 +1796,22 @@ fn write_unresolved_friend_form(
             .bit(flags.contains(FriendFormFlags::EVERY_SPEC))
             .bit(flags.contains(FriendFormFlags::DEPENDENT)),
     );
-    s.opt(qualifier.is_some());
-    if let Some(qual) = qualifier {
+    // FD-1 (design 232r §2.3, §6.4): write the qualifier only when it carries
+    // a type, dependent-identifier, or splice component. Whether a qualifier is
+    // written, its namespace components, and a leading `::` (`GLOBAL`) are
+    // spelling and go to the unit's own-spelling list; `write_written_nns`
+    // canonicalizes away leading namespace/`::` prefixes of a type qualifier
+    // while recording the written type's own-spelling facts.
+    let type_qual = qualifier.filter(|&q| nns_has_type_component(w.ast, q));
+    s.opt(type_qual.is_some());
+    if let Some(qual) = type_qual {
         w.write_written_nns(s, qual);
+    } else if let Some(qual) = qualifier {
+        if w.unit_level() {
+            nns(w, s, qual);
+        } else if nns_left_out(w, qual) {
+            w.left_out += 1;
+        }
     }
     s.opt(args.is_some());
     if let Some(arg_list) = args {
