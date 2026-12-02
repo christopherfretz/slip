@@ -3713,15 +3713,8 @@ pub enum BlockRefusalKind {
     /// pinning its subtree's movers across every observer (WP-193 fix round 4,
     /// WD1, `to_ambiguous`).
     ToAmbiguous = 5,
-    /// Two content-keyed units of one unit id (`static_assert`, file-scope
-    /// `asm`, consteval block, anonymous-union object), neither a
-    /// using-directive, lie across a stay/move split in roots that hold no
-    /// using-directive (WP-232, design 232r Rule C, `content_key_split`): the
-    /// id stays out of the kept export, and the moving copy pins its span's
-    /// movers, else its root's subtree movers. A split that involves a
-    /// using-directive is not this refusal: the fold fails
-    /// (`FoldError::ContentKeySplit`).
-    ContentKeySplit = 6,
+    // 6 is reserved (`content_key_split`, WP-232 fix rounds 1 and 2): a content-key
+    // collision is a fold error now (design 232r §5.5), never a refusal. Not reused.
 }
 
 impl BlockRefusalKind {
@@ -3736,7 +3729,6 @@ impl BlockRefusalKind {
             3 => Some(BlockRefusalKind::UnkeyedUnit),
             4 => Some(BlockRefusalKind::NestedOpening),
             5 => Some(BlockRefusalKind::ToAmbiguous),
-            6 => Some(BlockRefusalKind::ContentKeySplit),
             _ => None,
         }
     }
@@ -3748,7 +3740,6 @@ impl BlockRefusalKind {
             BlockRefusalKind::UnkeyedUnit => "unkeyed_unit",
             BlockRefusalKind::NestedOpening => "nested_opening",
             BlockRefusalKind::ToAmbiguous => "to_ambiguous",
-            BlockRefusalKind::ContentKeySplit => "content_key_split",
         }
     }
 }

@@ -74,7 +74,6 @@ impl Enumeration for Reason {
         (Reason::InlineMismatch, 27, "inline_mismatch"),
         (Reason::ToAmbiguous, 28, "to_ambiguous"),
         (Reason::InlineUnknown, 29, "inline_unknown"),
-        (Reason::ContentKeySplit, 30, "content_key_split"),
     ];
     const UNLISTED: &'static str = "unlisted Reason value";
     const EXPECTED: &'static str = "expected one of \"none\", \"macro_body\", \"pasted\", \
@@ -82,7 +81,7 @@ impl Enumeration for Reason {
          \"mixed_set\", \"mixed_instances\", \"directive\", \"instantiated\", \"rebuilt\", \
          \"captured_at_instance\", \"unsupported_role\", \"outcome_only\", \"include_split\", \
          \"nested_opening\", \"unkeyed_unit\", \"inline_mismatch\", \"to_ambiguous\", \
-         \"inline_unknown\", \"content_key_split\"";
+         \"inline_unknown\"";
 }
 
 impl Enumeration for Severity {

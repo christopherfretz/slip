@@ -341,12 +341,11 @@ pub enum FoldError {
     /// a namespace opening and no `ReadingFact` (`observer` `None`). A missing row would
     /// read as "did not read the file", so the fold fails closed.
     MissingReading { observer: Option<Digest>, file: Vec<u8>, why: &'static str },
-    /// WP-232 (design 232r §3.2, Rule C): two content-keyed units of one unit id `id`
-    /// lie across a stay/move split, and settling it would change the side of a
-    /// using-directive (the unit is one, or the root a pin would keep holds one), or
-    /// would need a second root kept whole. A directive's side decides what later blocks
-    /// of its namespace find and no record lists them, so the fold neither pins nor keeps
-    /// a root for it. Names a staying and a moving copy by `(file, offset)`.
+    /// WP-232 (design 232r §5.5, the fallback): two content-keyed units of one unit id
+    /// `id` lie across a stay/move split. Verify maps a key to one side, and a pin or a
+    /// kept root can change a using-directive's side through the stay fixed point, where
+    /// no record lists the directive's users, so the fold settles no collision. Names a
+    /// staying and a moving copy by `(file, offset)`.
     ContentKeySplit { id: Digest, staying: (Vec<u8>, u64), moving: (Vec<u8>, u64) },
 }
 
@@ -475,9 +474,9 @@ impl fmt::Display for FoldError {
             FoldError::MissingReading { .. } => self.missing_reading(f),
             FoldError::ContentKeySplit { id, staying, moving } => write!(
                 f,
-                "fold: content_key_split: unit {id} stays at {}@{} and moves at {}@{}, and a \
-                 using-directive's side would decide it (design 232r Rule C): remove one copy \
-                 by hand, or make the two blocks end on one side by policy",
+                "fold: content_key_split: unit {id} stays at {}@{} and moves at {}@{}, and the \
+                 fold settles no such split (design 232r §5.5): remove one copy by hand, or \
+                 make the two blocks end on one side by policy",
                 String::from_utf8_lossy(&staying.0),
                 staying.1,
                 String::from_utf8_lossy(&moving.0),
@@ -550,8 +549,6 @@ struct PendingOpening<'a> {
     block_refused: bool,
     runs: Vec<StayerRun>,
     refusal_map: BTreeMap<(u64, u64, BlockRefusalKind), BTreeSet<Digest>>,
-    direct_movers: Vec<&'a MemberUnit>,
-    subtree_movers: BTreeSet<Digest>,
 }
 
 /// Per-file intermediate fold state before Pass 5b finalisation.
@@ -577,97 +574,35 @@ fn unnamed_stays(pf: &PendingFile<'_>, op: &PendingOpening<'_>, u: &UnnamedUnit)
             && op.runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi))
 }
 
-/// What Pass 5b does with one moving copy of a colliding unit id (design 232r Rule C,
-/// clause 2): pin the movers at its span, pin its root's subtree movers, or keep its root
-/// (which has no mover) whole.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CollisionAction {
-    PinSpan,
-    PinRoot,
-    KeepRoot,
-}
-
-/// One moving copy of a colliding unit id.
-struct CollisionSite {
-    id: Digest,
-    /// Index into the pending files, and of the opening in it.
-    file: usize,
-    opening: usize,
-    lo: u64,
-    hi: u64,
-    action: CollisionAction,
-}
-
-/// Pass 5b's reading of the pending files: the colliding unit ids, every moving copy of
-/// one with what to do with it, and the first staying copy of each `(file index, lo)`.
-#[derive(Default)]
-struct Collisions {
-    ids: BTreeSet<Digest>,
-    sites: Vec<CollisionSite>,
-    staying: BTreeMap<Digest, (usize, u64)>,
-}
-
-impl Collisions {
-    /// `FoldError::ContentKeySplit` naming a staying copy of `site`'s id and `site`.
-    fn error(&self, files: &[PendingFile<'_>], site: &CollisionSite) -> FoldError {
-        let (sf, slo) = self.staying[&site.id];
-        FoldError::ContentKeySplit {
-            id: site.id,
-            staying: (files[sf].file.clone(), slo),
-            moving: (files[site.file].file.clone(), site.lo),
-        }
-    }
-}
-
-/// Design 232r Rule C over the pending files: two copies of one unit id collide when one
-/// stays and one moves. A colliding using-directive, or a moving copy whose root holds a
-/// using-directive of any key, fails the fold: no pin and no kept root may change a
-/// directive's side. Every other moving copy is given its [`CollisionAction`].
-fn unnamed_collisions(files: &[PendingFile<'_>]) -> Result<Collisions, FoldError> {
-    let mut out = Collisions::default();
-    let mut moving: BTreeMap<Digest, Vec<(usize, usize, &UnnamedUnit)>> = BTreeMap::new();
+/// Pass 5b (design 232r §5.5, the fallback): two copies of one unit id collide when one
+/// stays and one moves. Verify maps a key to one side, and no pin or kept root can be
+/// shown to leave every using-directive on its side (a pin spreads through the stay
+/// fixed point into other roots, re-check c WA 1), so every collision fails the fold with
+/// `FoldError::ContentKeySplit`, naming the first staying copy and the first moving copy
+/// of the smallest colliding id. Refusing the minimum is design work (232r CS-1).
+fn unnamed_collision(files: &[PendingFile<'_>]) -> Result<(), FoldError> {
+    let mut staying: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
+    let mut moving: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
     for (fi, pf) in files.iter().enumerate() {
-        for (i, op) in pf.openings.iter().enumerate() {
+        for op in &pf.openings {
             for u in &op.acc.unnamed {
                 let id = unnamed_unit_id(u, pf.file);
-                if unnamed_stays(pf, op, u) {
-                    out.staying.entry(id).or_insert((fi, u.lo));
-                } else {
-                    moving.entry(id).or_default().push((fi, i, u));
-                }
+                let side = if unnamed_stays(pf, op, u) { &mut staying } else { &mut moving };
+                side.entry(id).or_insert((fi, u.lo));
             }
         }
     }
-    for (id, copies) in moving {
-        if !out.staying.contains_key(&id) {
-            continue;
-        }
-        out.ids.insert(id);
-        for (fi, i, u) in copies {
-            let pf = &files[fi];
-            let op = &pf.openings[i];
-            let r = op.root;
-            let root_holds_directive = pf
-                .openings
-                .iter()
-                .any(|b| b.root == r && b.acc.unnamed.iter().any(UnnamedUnit::using_directive));
-            let action = if !op.block_refused
-                && op.direct_movers.iter().any(|m| m.lo == u.lo && m.hi == u.hi)
-            {
-                CollisionAction::PinSpan
-            } else if pf.openings[r].subtree_movers.is_empty() {
-                CollisionAction::KeepRoot
-            } else {
-                CollisionAction::PinRoot
-            };
-            let site = CollisionSite { id, file: fi, opening: i, lo: u.lo, hi: u.hi, action };
-            if u.using_directive() || root_holds_directive {
-                return Err(out.error(files, &site));
-            }
-            out.sites.push(site);
+    match moving.iter().find(|(id, _)| staying.contains_key(*id)) {
+        None => Ok(()),
+        Some((id, &(mf, mlo))) => {
+            let (sf, slo) = staying[id];
+            Err(FoldError::ContentKeySplit {
+                id: *id,
+                staying: (files[sf].file.clone(), slo),
+                moving: (files[mf].file.clone(), mlo),
+            })
         }
     }
-    Ok(out)
 }
 
 struct BlockAcc {
@@ -2390,8 +2325,6 @@ fn fold_from_summary(
                     block_refused: block_refused[i],
                     runs,
                     refusal_map: std::mem::take(&mut refusal_maps[i]),
-                    direct_movers: std::mem::take(&mut direct_movers[i]),
-                    subtree_movers: std::mem::take(&mut subtree_movers[i]),
                 });
             }
         }
@@ -2424,99 +2357,13 @@ fn fold_from_summary(
         }
     }
 
-    // Pass 5b (WP-232, design 232r §3.2 Rule C): content-key collisions across every file
-    // and opening, decided from the extract's records only (no lookup, no name). Two copies
-    // of one unit id (`unnamed_unit_id`) collide when one stays and one moves: verify maps
-    // a key to one side, so the id is kept out of the export. A collision never changes the
-    // side of a using-directive (a directive has users in every later block of its
-    // namespace, and no record lists them): if the colliding unit is a directive, or the
-    // root its pins would keep holds a directive of any key, the fold fails
-    // (`FoldError::ContentKeySplit`). Otherwise each moving copy refuses
-    // `content_key_split`, pinning the movers at its span, else its root's subtree movers;
-    // a root with no mover is kept whole. No fixed point: a collision that keeping a root
-    // whole would raise anew is not settled by keeping another, the fold fails instead.
-    let first = unnamed_collisions(&pending_files)?;
-    let mut kept_whole: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for site in first.sites.iter().filter(|s| s.action == CollisionAction::KeepRoot) {
-        let pf = &mut pending_files[site.file];
-        let r = pf.openings[site.opening].root;
-        if !kept_whole.insert((site.file, r)) {
-            continue;
-        }
-        for b in &mut pf.openings {
-            if b.root == r {
-                b.disposition = BlockDisposition::AllStayers;
-                b.block_refused = true;
-                b.runs.clear();
-            }
-        }
-        notes.push(format!(
-            "block {}@{}: content_key_split: unnamed unit {} is both kept and moved; root with no mover kept whole",
-            String::from_utf8_lossy(pf.file),
-            pf.openings[r].open_offset,
-            site.id,
-        ));
-    }
-    let collisions = if kept_whole.is_empty() {
-        first
-    } else {
-        let again = unnamed_collisions(&pending_files)?;
-        if let Some(site) = again.sites.iter().find(|s| s.action == CollisionAction::KeepRoot) {
-            return Err(again.error(&pending_files, site));
-        }
-        again
-    };
-    for site in &collisions.sites {
-        let pf = &mut pending_files[site.file];
-        let i = site.opening;
-        if site.action == CollisionAction::PinSpan {
-            let span_movers: Vec<Digest> = pf.openings[i]
-                .direct_movers
-                .iter()
-                .filter(|m| m.lo == site.lo && m.hi == site.hi)
-                .map(|m| m.key)
-                .collect();
-            pf.openings[i]
-                .refusal_map
-                .entry((site.lo, site.hi, BlockRefusalKind::ContentKeySplit))
-                .or_default()
-                .extend(span_movers);
-            notes.push(format!(
-                "block {}@{}..{}: refuse(content_key_split): unnamed unit {} is both kept and moved; pinning span movers",
-                String::from_utf8_lossy(pf.file),
-                site.lo,
-                site.hi,
-                site.id,
-            ));
-        } else {
-            let r = pf.openings[i].root;
-            let root_open = pf.openings[r].open_offset;
-            let root_close = pf.openings[r].acc.close_offset;
-            let root_movers = pf.openings[r].subtree_movers.clone();
-            pf.openings[r]
-                .refusal_map
-                .entry((root_open, root_close, BlockRefusalKind::ContentKeySplit))
-                .or_default()
-                .extend(root_movers);
-            for b in &mut pf.openings {
-                if b.root == r {
-                    b.block_refused = true;
-                    b.runs.clear();
-                }
-            }
-            notes.push(format!(
-                "block {}@{}..{}: refuse(content_key_split): unnamed unit {} is both kept and moved; pinning root movers",
-                String::from_utf8_lossy(pf.file),
-                root_open,
-                root_close,
-                site.id,
-            ));
-        }
-    }
+    // Pass 5b (WP-232, design 232r §5.5): content-key collisions across every file and
+    // opening, decided from the extract's records only (no lookup, no name). Any collision
+    // fails the fold (`unnamed_collision`), so no colliding id reaches the export below.
+    unnamed_collision(&pending_files)?;
 
-    // Pass 5c: export the staying unnamed units whose id does not collide (to `kept` by
-    // key, or to `local_kept` by `(key, file)` when TU-local; design 232r §3.1), and build
-    // the `FileBasisPart`s.
+    // Pass 5c: export the staying unnamed units (to `kept` by key, or to `local_kept` by
+    // `(key, file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
     for pf in pending_files {
         let stays: Vec<Vec<bool>> = pf
             .openings
@@ -2526,10 +2373,10 @@ fn fold_from_summary(
         let mut block_decisions: Vec<BlockDecision> = Vec::with_capacity(pf.openings.len());
         for (op, stays) in pf.openings.into_iter().zip(stays) {
             for (u, stays) in op.acc.unnamed.iter().zip(stays) {
-                let id = unnamed_unit_id(u, pf.file);
-                if !stays || collisions.ids.contains(&id) {
+                if !stays {
                     continue;
                 }
+                let id = unnamed_unit_id(u, pf.file);
                 entries_map.entry(id).or_insert_with(|| vec![StayReason::S7Primary]);
                 if u.tu_local() {
                     local_kept_set.insert(LocalResident { key: u.key, file: pf.file.clone() });

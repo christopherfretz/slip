@@ -498,17 +498,16 @@ in a `StayerRun` of a `Mixed` block that is not refused. A staying unit is
 exported: to `StaySetPart.kept` by key, or to `local_kept` by (key, file) when
 `tu_local`.
 
-**Collision (design 232r, Rule C).** Two units of one unit id, one staying and
-one moving, cannot both be declared. The id is kept out of the export. If the
-moving unit is not a using-directive, and the root its pins would keep holds no
-using-directive, each moving copy refuses with `content_key_split`
-(`BlockRefusalKind` 6, `Reason` 30), pinning the movers at its span, else the
-movers of its root's subtree; a root with no mover is kept whole. Otherwise the
-fold fails with `FoldError::ContentKeySplit`, naming the unit id and the file
-and offset of a staying and of a moving copy: a using-directive's side decides
-what later blocks of its namespace find, and no record lists them, so the fold
-neither pins nor keeps a root to settle it. No name is matched; a unit with no
-key stays out. A blob written before the field has bit 3 clear.
+**Collision (design 232r §5.5).** Two units of one unit id, one staying and
+one moving: the fold fails with `FoldError::ContentKeySplit`, naming the unit id
+and the file and offset of a staying and of a moving copy (the first of each,
+for the smallest colliding id). Verify maps a key to one side, so both cannot be
+declared; and a pin or a kept root reaches other roots through the stay fixed
+point, where it can change a using-directive's side, and no record lists what
+later blocks of its namespace find through it. So the fold settles no
+collision, and no colliding id is exported. Refusing the minimum is design work
+(232r CS-1). No name is matched; a unit with no key stays out. A blob written
+before the field has bit 3 clear.
 
 **Foreign openings (WP-175 fix round 6).** A namespace under `from` whose
 extent or body is not within one inclusion of one file (its two ends,
@@ -2117,7 +2116,8 @@ BlockDisposition := all_movers = 1 | all_stayers = 2 | mixed = 3
 BlockRefusal     := lo: uv, hi: uv, kind: BlockRefusalKind, pins: list<digest>
                     open_offset <= lo < hi <= close_offset; pins strictly ascending
 BlockRefusalKind := include_split = 1 | macro_body = 2 | unkeyed_unit = 3 | nested_opening = 4
-                  | to_ambiguous = 5 | content_key_split = 6
+                  | to_ambiguous = 5
+                    6 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
 
 StayerRun        := lo: uv, hi: uv, keys: list<digest>
                     body_lo <= lo < hi <= body_hi; non-overlapping; keys non-empty, strictly ascending

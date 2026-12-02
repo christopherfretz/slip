@@ -980,7 +980,6 @@ fn block_refusal_reason(kind: BlockRefusalKind) -> Reason {
         BlockRefusalKind::UnkeyedUnit => Reason::UnkeyedUnit,
         BlockRefusalKind::NestedOpening => Reason::NestedOpening,
         BlockRefusalKind::ToAmbiguous => Reason::ToAmbiguous,
-        BlockRefusalKind::ContentKeySplit => Reason::ContentKeySplit,
     }
 }
 

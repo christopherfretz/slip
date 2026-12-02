@@ -741,23 +741,6 @@ fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str) {
     });
 }
 
-/// Single-round fold (before applying any round-1 refusal pins), for checking
-/// first-round refusals and un-exported colliding keys (WP-232 FR1 R3).
-fn fold_once_std(
-    tag: &str,
-    files: &[(&str, &str)],
-    obs: &[(&str, &[&str])],
-    policy: &str,
-    std: &str,
-) -> (Fixture, FoldOutput) {
-    let fx = Fixture::build_std(tag, files, obs, std);
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
-    opts.policy = Policy::parse(policy).unwrap();
-    let out = fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts)
-        .unwrap_or_else(|e| panic!("{tag}: fold: {e}"));
-    (fx, out)
-}
-
 /// Converge and verify a C++26 case (e.g. `consteval { ... }` blocks, which Kiln +
 /// `slip verify` parse under `-std=c++26` while `clang++-19` does not yet support).
 fn run_c26_verify(
@@ -1069,7 +1052,7 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // Design 232r (class DU, "a collision path changes a using-directive's side"):
         // the WP-228 N-3 shapes, where a call found through a using-directive that the
         // plan leaves behind (or takes along) names another overload after the move. The
-        // fold keeps every directive on its own side now (Rule C), and the remaining
+        // fold fails on every collision now (design 232r §5.5), and the remaining
         // positional cases need Kiln's per-reference directive chains (request 3, then
         // DU-1): verify reports `changed` (a silent call change) or the post-image does
         // not parse. Fails closed, a wrong image rejected.
@@ -1077,10 +1060,11 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
             (P1, "P1: a directive's user changes referent across the split (DU-1, request 3)")
         }
         // Design 232r §3.1 (TU-local identity): two copies of one TU-local unit, one per
-        // file (the same directive in the unnamed namespaces of two files), are two units
-        // to the fold, so one stays and one moves. Verify counts the moved copy stale
-        // (`stale … moved <key16> acme::(anonymous namespace)::(unnamed)`): its stated
-        // limit "TU-local entities of one name" (`spec/verify.md` §9.2), one raw key for
+        // file (the same directive in the unnamed namespaces of two files of one TU), are
+        // two units to the fold, so one stays and one moves. Verify counts the moved copy
+        // stale (`stale … moved <key16> acme::(anonymous namespace)::(unnamed)`): its
+        // stated limit for a TU-local unit split across files of one TU (`spec/verify.md`
+        // §2.3, `known_limit_tu_local_at_split_across_files_rejected`), one raw key for
         // both. Fails closed, a right image rejected.
         "tu_local_one_key" => {
             (P1, "P1: verify's stated limit: two TU-local units of one key, one moves")
@@ -1092,6 +1076,19 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "kiln_km2_asm_extent" => {
             (K, "K: Kiln KM2: a file-scope `asm` records no declaration extent")
         }
+        // Review 232c N 2: `friend class Y;` with `using namespace impl;` in the enclosing
+        // namespace. Clang binds the friend to `impl::Y`; Kiln declares a new `legacy::Y`
+        // (Kiln WP-4009, sema, bundled with WP-4003; ledger row 93). Verify rejects the
+        // right image (`added … <friend acme::impl::Y>`, `removed legacy::Y`). Fails
+        // closed; removed when WP-4009 lands at the pin.
+        "kiln_wp4009_friend_class_through_directive" => {
+            (K, "K: Kiln WP-4009: `friend class X;` ignores a using-directive's X")
+        }
+        // Review 232c N 1, design 09's S5 arrival: a dependency's more constrained
+        // `acme::g` arrives at a call of the moved `g` (a template-id), and the fold pins
+        // nothing for an arrival. Verify reports `changed`. Fails closed, a wrong image
+        // rejected.
+        "s5_arrival" => (P1, "P1: a dependency's overload arrives at a moved call (S5)"),
         _ => panic!("relocate_render.p1: unknown class `{class}`"),
     }
 }
@@ -7597,7 +7594,7 @@ fn render_wp228_stay_inner_wildcard() {
 /// 2. Macro-written `using namespace al;` through a namespace alias `namespace al = inner;`.
 /// 3. Unshared macro-written `using namespace inner;` (no co-written class): follows `inner`
 ///    in both directions with zero refusals and zero over-pinning of `A`.
-/// 4. Two invocations `M(A); M(B);`: staying `A` fails the fold (`content_key_split`, Rule C).
+/// 4. Two invocations `M(A); M(B);`: staying `A` fails the fold (`content_key_split`, design 232r §5.5).
 /// 5. Empty `namespace inner {}` (or populated only after `M(A);`): fails closed `unit_unknown`.
 #[test]
 fn render_wp228_extra_variants() {
@@ -7668,8 +7665,8 @@ fn render_wp228_extra_variants() {
 
     // 4. Two invocations `M(A); M(B);`: under `stay legacy::A` the directive written in
     //    both collides (one copy stays with `A`, one moves with `B`). Fix round 1 pinned
-    //    `B` (span movers) and kept the moving copy in `legacy`; design 232r Rule C (class
-    //    DU) fails the fold instead. `none` and `stay legacy::K` move both copies.
+    //    `B` (span movers) and kept the moving copy in `legacy`; design 232r (class DU,
+    //    §5.5) fails the fold instead. `none` and `stay legacy::K` move both copies.
     let x_two = "namespace inner { struct I { int i; }; }\n\
                  #define M(n) using namespace inner; struct n { int v; }\n\
                  M(A);\nM(B);\nstruct K { int k; };\n";
@@ -9388,42 +9385,7 @@ fn extracted_unnamed_keys(fx: &Fixture) -> BTreeSet<Digest> {
     keys
 }
 
-/// Helper: assert that a single-round fold emits `BlockRefusalKind::ContentKeySplit` with
-/// the expected pinned movers and excludes the colliding unnamed key(s) from `kept`.
-fn assert_round1_content_key_split(
-    tag: &str,
-    files: &[(&str, &str)],
-    obs: &[(&str, &[&str])],
-    policy: &str,
-    std: &str,
-    expected_pins: &[&str],
-) {
-    let (fx, out) = fold_once_std(tag, files, obs, policy, std);
-    let unnamed = extracted_unnamed_keys(&fx);
-    assert_eq!(unnamed.len(), 1, "{tag}: expected 1 shared content key, got {unnamed:?}");
-    let shared_key = *unnamed.iter().next().unwrap();
-    assert!(
-        !out.stay_set.kept.contains(&shared_key),
-        "{tag}: colliding content key {shared_key} MUST stay out of round-1 kept export"
-    );
-    let mut got_pins: BTreeSet<Digest> = BTreeSet::new();
-    let mut found_refusal = false;
-    for part in out.file_parts.values() {
-        for b in &part.blocks {
-            for r in &b.refusals {
-                if r.kind == BlockRefusalKind::ContentKeySplit {
-                    found_refusal = true;
-                    got_pins.extend(r.pins.iter().copied());
-                }
-            }
-        }
-    }
-    assert!(found_refusal, "{tag}: expected BlockRefusalKind::ContentKeySplit on round 1");
-    let want_pins: BTreeSet<Digest> = expected_pins.iter().map(|n| fx.key(n)).collect();
-    assert_eq!(got_pins, want_pins, "{tag}: ContentKeySplit pin set mismatch");
-}
-
-/// Design 232r Rule C: extracts and folds `files` as [`converge`] does (each round's
+/// Design 232r §5.5: extracts and folds `files` as [`converge`] does (each round's
 /// refusal pins added to the next) until the fold fails, and returns its
 /// `FoldError::ContentKeySplit` as `(staying (file, offset), moving (file, offset))`, the
 /// files relative to the case's tree. Panics on any other outcome (a fold that converges,
@@ -9434,7 +9396,18 @@ fn content_key_split_error(
     obs: &[(&str, &[&str])],
     policy: &str,
 ) -> ((String, u64), (String, u64)) {
-    let fx = Fixture::build_std(tag, files, obs, "c++20");
+    content_key_split_error_std(tag, files, obs, policy, "c++20")
+}
+
+/// [`content_key_split_error`] with an explicit `-std=` flag.
+fn content_key_split_error_std(
+    tag: &str,
+    files: &[(&str, &str)],
+    obs: &[(&str, &[&str])],
+    policy: &str,
+    std: &str,
+) -> ((String, u64), (String, u64)) {
+    let fx = Fixture::build_std(tag, files, obs, std);
     let rel = |p: &[u8]| {
         String::from_utf8_lossy(p)
             .strip_prefix(&format!("{}/", fx.tree.root().to_string_lossy()))
@@ -9508,7 +9481,8 @@ fn render_wp232_collision_udir_split_blocks() {
 
 /// WP-232 FR1 (R3 — Bug class 2). Port of review probe
 /// `zz232_collision_static_assert_split_blocks`: identical `static_assert`s split across
-/// staying/moving blocks refuse with `content_key_split`, tie `M` to stay, and verify.
+/// staying/moving blocks. Fix rounds 1 and 2 pinned `M`; design 232r §5.5 (the
+/// fallback): every collision fails the fold, naming both copies.
 #[test]
 fn render_wp232_collision_static_assert_split_blocks() {
     let x = "#pragma once\n\
@@ -9517,17 +9491,10 @@ fn render_wp232_collision_static_assert_split_blocks() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){1}.x + $(legacy::M){2}.y; }\n";
     let files = [("x.h", x), ("m.cpp", m)];
-    assert_round1_content_key_split(
-        "wp232_coll_sa_r1",
-        &files,
-        &one("m.cpp"),
-        "stay legacy::S\n",
-        "c++20",
-        &["legacy::M"],
-    );
-    let r = run("wp232_coll_sa", &files, &one("m.cpp"), "stay legacy::S\n");
-    assert!(r.refused(0, "x.h", BlockRefusalKind::ContentKeySplit), "{}", r.summary());
-    assert!(r.stays("legacy::S") && r.stays("legacy::M"), "{}", r.summary());
+    let (staying, moving) =
+        content_key_split_error("wp232_coll_sa", &files, &one("m.cpp"), "stay legacy::S\n");
+    let at = |n| ("x.h".to_owned(), nth_offset(x, "static_assert(", n));
+    assert_eq!((staying, moving), (at(0), at(1)));
 }
 
 /// WP-232 (port of review probe `zz232_collision_macro_udir_mixed`; design 232r Rule C,
@@ -9600,9 +9567,8 @@ fn render_wp232_nested_mixed_only_unnamed() {
 /// (`moved_fn`). Wrapped in `extern "C++" { ... }` because Kiln's `parse_file_scope_asm`
 /// currently records no `decl_extents` on direct-member `FileScopeAsm` (Kiln request KM2,
 /// `docs/requests/KM2-file-scope-asm-extent.md`), whereas `collect_subtree_units` walks
-/// `FileScopeAsm` inside `extern "C++"`. Refuses round 1 (`content_key_split`, `M`
-/// pinned, `K` excluded from `kept`), converges on round 2 (`S` and `M` stay, `moved_fn`
-/// moves), compiles cleanly with `clang++-19`, and verifies cleanly.
+/// `FileScopeAsm` inside `extern "C++"`. Design 232r §5.5: the collision fails the
+/// fold, naming both copies (fix rounds 1 and 2 pinned `M`).
 #[test]
 fn render_wp232_collision_asm_split_blocks() {
     let x = "#pragma once\n\
@@ -9612,21 +9578,11 @@ fn render_wp232_collision_asm_split_blocks() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){1}.x + $(legacy::M){2}.y + $(legacy::moved_fn)(); }\n";
     let files = [("x.h", x), ("m.cpp", m)];
-    assert_round1_content_key_split(
-        "wp232_coll_asm_r1",
-        &files,
-        &one("m.cpp"),
-        "stay legacy::S\n",
-        "c++20",
-        &["legacy::M"],
-    );
-    let r = run("wp232_coll_asm", &files, &one("m.cpp"), "stay legacy::S\n");
-    assert!(r.refused(0, "x.h", BlockRefusalKind::ContentKeySplit), "{}", r.summary());
-    assert!(
-        r.stays("legacy::S") && r.stays("legacy::M") && !r.stays("legacy::moved_fn()"),
-        "{}",
-        r.summary()
-    );
+    let (staying, moving) =
+        content_key_split_error("wp232_coll_asm", &files, &one("m.cpp"), "stay legacy::S\n");
+    // Each copy's unit is its linkage block's span (the extract's `collect_subtree_units`).
+    let at = |n| ("x.h".to_owned(), nth_offset(x, "extern", n));
+    assert_eq!((staying, moving), (at(0), at(1)));
 }
 
 /// Direct-member sibling of `render_wp232_collision_asm_split_blocks`, live for Kiln
@@ -9658,10 +9614,8 @@ fn render_wp232_km2_collision_direct_asm_left_stale() {
 
 /// WP-232 FR1 (R3 variant 2 — Bug class 2): the same C++26 `consteval { ... }` block
 /// twice, split across staying (`S`) and moving (`M`) blocks beside an unrelated moving
-/// block (`moved_fn`). Refuses round 1 (`content_key_split`, `M` pinned, `K` excluded
-/// from `kept`), converges on round 2 (`S` and `M` stay, `moved_fn` moves), and verifies
-/// cleanly under `slip verify` (`-std=c++26`; `clang++-19` does not yet implement C++26
-/// `consteval {}`).
+/// block (`moved_fn`), under `-std=c++26`. Design 232r §5.5: the collision fails the
+/// fold, naming both copies (fix rounds 1 and 2 pinned `M`).
 #[test]
 fn render_wp232_collision_consteval_split_blocks() {
     let x = "#pragma once\n\
@@ -9671,21 +9625,15 @@ fn render_wp232_collision_consteval_split_blocks() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){1}.x + $(legacy::M){2}.y + $(legacy::moved_fn)(); }\n";
     let files = [("x.h", x), ("m.cpp", m)];
-    assert_round1_content_key_split(
-        "wp232_coll_consteval_r1",
+    let (staying, moving) = content_key_split_error_std(
+        "wp232_coll_consteval",
         &files,
         &one("m.cpp"),
         "stay legacy::S\n",
         "c++26",
-        &["legacy::M"],
     );
-    let r = run_c26_verify("wp232_coll_consteval", &files, &one("m.cpp"), "stay legacy::S\n");
-    assert!(r.refused(0, "x.h", BlockRefusalKind::ContentKeySplit), "{}", r.summary());
-    assert!(
-        r.stays("legacy::S") && r.stays("legacy::M") && !r.stays("legacy::moved_fn()"),
-        "{}",
-        r.summary()
-    );
+    let at = |n| ("x.h".to_owned(), nth_offset(x, "consteval {", n));
+    assert_eq!((staying, moving), (at(0), at(1)));
 }
 
 /// WP-232 (fix round 1's R3 variant 3; design 232r Rule C): three identical
@@ -9717,10 +9665,9 @@ fn render_wp232_collision_three_copies_two_one_split() {
 }
 
 /// WP-232 (fix round 1's R3 variant 4): a cross-file `static_assert` collision (`a.h`
-/// staying block vs `b.h` moving block) pins the moving copy's movers and verifies; an
-/// empty-mover block holding a colliding using-directive is not kept whole (design 232r
-/// Rule C, review 232b WA-B: keeping it drops the directive's effect from the moving
-/// side), the fold fails.
+/// staying block vs `b.h` moving block), and an empty-mover block holding a colliding
+/// using-directive (review 232b WA-B: keeping it whole drops the directive's effect from
+/// the moving side). Design 232r §5.5: both fail the fold, naming both copies.
 #[test]
 fn render_wp232_collision_cross_file_and_empty_block() {
     // 4a. Cross-file collision between `a.h` and `b.h`.
@@ -9732,21 +9679,10 @@ fn render_wp232_collision_cross_file_and_empty_block() {
     let m = "#include \"a.h\"\n#include \"b.h\"\n\
              int use() { return $(legacy::S){1}.x + $(legacy::M){2}.y + $(legacy::moved_fn)(); }\n";
     let files = [("a.h", a), ("b.h", b), ("m.cpp", m)];
-    assert_round1_content_key_split(
-        "wp232_coll_xfile_r1",
-        &files,
-        &one("m.cpp"),
-        "stay legacy::S\n",
-        "c++20",
-        &["legacy::M"],
-    );
-    let r = run("wp232_coll_xfile", &files, &one("m.cpp"), "stay legacy::S\n");
-    assert!(r.refused(0, "b.h", BlockRefusalKind::ContentKeySplit), "{}", r.summary());
-    assert!(
-        r.stays("legacy::S") && r.stays("legacy::M") && !r.stays("legacy::moved_fn()"),
-        "{}",
-        r.summary()
-    );
+    let (staying, moving) =
+        content_key_split_error("wp232_coll_xfile", &files, &one("m.cpp"), "stay legacy::S\n");
+    assert_eq!(staying, ("a.h".to_owned(), nth_offset(a, "static_assert(", 0)));
+    assert_eq!(moving, ("b.h".to_owned(), nth_offset(b, "static_assert(", 0)));
 
     // 4b. Empty-mover colliding block (`namespace legacy { using namespace ::ext; }`):
     //     fix round 1 kept it whole; a directive's side is not the fold's to change.
@@ -9869,9 +9805,8 @@ fn render_wp232_staying_consteval_block_verifies() {
 // WP-232 fix round 2 (design 232r §5.2): review 232b's probes by their own names, and
 // the design's proofs. Bug classes: (A) "Slip decides lookup from how a record is
 // stored" (the friend keep, deleted: a marked friend is requalified like any mark);
-// (DU) "a collision path changes a using-directive's side" (Rule C: a directive
-// collision, or a collision whose moving root holds a directive, is
-// `FoldError::ContentKeySplit`).
+// (DU) "a collision path changes a using-directive's side" (design 232r §5.5, the
+// fallback: every content-key collision, of any kind, is `FoldError::ContentKeySplit`).
 
 /// The post image of `rel` in a converged case.
 fn post_of(r: &Done, rel: &str) -> String {
@@ -10096,7 +10031,7 @@ fn render_wp232r_a5_friend_definition() {
     }
 }
 
-// --- Content-key collisions (class DU, Rule C)
+// --- Content-key collisions (class DU, design 232r §5.5: every collision fails the fold)
 
 /// Review 232b Q2a: one directive in three files, one copy staying, two moving: a
 /// directive collision fails the fold, naming the staying copy and the first moving one.
@@ -10427,9 +10362,9 @@ fn render_wp232r_b2_directive_collision_pin_path() {
     assert_eq!(moving, ("x.h".to_owned(), at(1)));
 }
 
-/// Design 232r §4 (class DU, the pin path, Rule C clause 2): a `static_assert` collision
+/// Design 232r §4 (class DU, the former pin path; §5.5): a `static_assert` collision
 /// whose moving root also holds a using-directive (of another key, no collision of its
-/// own). Pinning the root would keep that directive in `legacy`: the fold fails, naming
+/// own). Pinning the root would keep that directive in `legacy`; the fold fails, naming
 /// the `static_assert` copies.
 #[test]
 fn render_wp232r_collision_static_assert_root_with_directive() {
@@ -10611,7 +10546,7 @@ fn render_wp232r_var_directive_two_files_macro_copy() {
     assert_eq!(moving, ("b.h".to_owned(), nth_offset(b, "UX", 0)));
 }
 
-/// Class DU variant (Rule C clause 2, nested): a `static_assert` collision whose moving
+/// Class DU variant (the former pin path, nested): a `static_assert` collision whose moving
 /// root holds a using-directive in a NESTED opening only.
 #[test]
 fn render_wp232r_var_static_assert_root_with_nested_directive() {
@@ -10633,11 +10568,11 @@ fn render_wp232r_var_static_assert_root_with_nested_directive() {
     assert_eq!(moving, ("x.h".to_owned(), at(1)));
 }
 
-/// Class DU control (Rule C clause 2): a `static_assert` collision whose STAYING root
-/// holds a directive and whose moving root holds none still pins and verifies (the pin
-/// keeps the moving root in `legacy`, which changes no directive's side).
+/// Class DU control: a `static_assert` collision whose STAYING root holds a directive
+/// and whose moving root holds none. Fix round 2 pinned the moving root (Rule C clause
+/// 2); design 232r §5.5 (the fallback): it fails the fold like every collision.
 #[test]
-fn render_wp232r_var_static_assert_staying_root_with_directive_pins() {
+fn render_wp232r_var_static_assert_staying_root_with_directive_errors() {
     let x = "#pragma once\n\
              namespace ext { struct E { int e; }; }\n\
              namespace legacy { static_assert(sizeof(int) >= 2); using namespace ::ext; struct S { E s; }; }\n\
@@ -10646,11 +10581,14 @@ fn render_wp232r_var_static_assert_staying_root_with_directive_pins() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){{1}}.s.e + $(legacy::M){2}.m + $(legacy::moved_fn)(); }\n";
     let files = [("x.h", x), ("m.cpp", m)];
-    let r = run("wp232r_var_sa_staying_udir", &files, &one("m.cpp"), "stay legacy::S\n");
-    assert!(r.refused(0, "x.h", BlockRefusalKind::ContentKeySplit), "{}", r.summary());
-    assert_eq!(r.rounds[0].len(), 1, "{}", r.summary());
-    assert_eq!(r.rounds[0][0].pins, [r.fx.key("legacy::M")], "{}", r.summary());
-    assert!(r.stays("legacy::M") && !r.stays("legacy::moved_fn()"), "{}", r.summary());
+    let (staying, moving) = content_key_split_error(
+        "wp232r_var_sa_staying_udir",
+        &files,
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    let at = |n| ("x.h".to_owned(), nth_offset(x, "static_assert(", n));
+    assert_eq!((staying, moving), (at(0), at(1)));
 }
 
 /// Every `unnamed` unit recorded in `MembersFact` across the extracted blobs, as
@@ -10737,6 +10675,210 @@ fn render_wp232r_tu_local_directive_one_file_collision() {
     let at = |n| nth_offset(x, "using namespace ::ext;", n);
     assert_eq!(staying, ("x.h".to_owned(), at(0)));
     assert_eq!(moving, ("x.h".to_owned(), at(1)));
+}
+
+// --- Re-check c of fix round 2 (design 232r §5.5, the fallback): a pin made in a root
+// with no directive spread through the stay fixed point (redeclarations of one unit
+// key, S7 primary to specialisation) into another root holding `using namespace
+// ::ext;`, and `k`'s `h(1)` changed from `ext::h(int)` (1) to `::h(long)` (2). Every
+// collision now fails the fold, so no pin is made at all.
+
+/// The header of review 232c's WA 1: the colliding `static_assert`s sit in roots with no
+/// directive; `M` is redeclared in a third root that holds one.
+const WP232R_DU_X: &str = "#pragma once\n\
+    namespace ext { constexpr int h(int) { return 1; } }\n\
+    constexpr int h(long) { return 2; }\n\
+    namespace legacy { struct S { int s; }; static_assert(sizeof(int) >= 2); }\n\
+    namespace legacy { static_assert(sizeof(int) >= 2); struct M; }\n\
+    namespace legacy { using namespace ::ext; struct M { int m; }; }\n\
+    namespace legacy { constexpr int k() { return h(1); } }\n";
+
+/// Review 232c WA 1 (class DU, redeclarations of one unit key): fix round 2 pinned `M`
+/// (root movers), which kept `M`'s defining root and its directive in `legacy` while
+/// `k` moved (clang 19: pre 4, post 5). The fold fails, naming both copies.
+#[test]
+fn render_wp232r_du_cross_root_pin() {
+    let x = WP232R_DU_X;
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::S){1}.s + $(legacy::M){2}.m + $(legacy::k)(); }\n";
+    let (staying, moving) = content_key_split_error(
+        "wp232r_du_cross_root_pin",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    let at = |n| ("x.h".to_owned(), nth_offset(x, "static_assert(", n));
+    assert_eq!((staying, moving), (at(0), at(1)));
+}
+
+/// Review 232c WA 1 through S7: the colliding root holds the primary template `T1`, the
+/// directive root its explicit specialisation (clang 19 on fix round 2's image: pre 7,
+/// post 8).
+#[test]
+fn render_wp232r_du_cross_root_s7() {
+    let x = "#pragma once\n\
+             namespace ext { constexpr int h(int) { return 1; } }\n\
+             constexpr int h(long) { return 2; }\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(int) >= 2); }\n\
+             namespace legacy { static_assert(sizeof(int) >= 2); template <class T> struct T1 { int t; }; }\n\
+             namespace legacy { using namespace ::ext; template <> struct T1<int> { int u; }; }\n\
+             namespace legacy { constexpr int k() { return h(1); } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::S){1}.s + $(legacy::T1)<int>{2}.u \
+             + $(legacy::T1)<long>{3}.t + $(legacy::k)(); }\n";
+    let (staying, moving) = content_key_split_error(
+        "wp232r_du_cross_root_s7",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    let at = |n| ("x.h".to_owned(), nth_offset(x, "static_assert(", n));
+    assert_eq!((staying, moving), (at(0), at(1)));
+}
+
+/// Review 232c WA 1 through a span pin: a macro writes the moving `static_assert` and
+/// `N`; `N` is defined in a root with a directive (clang 19 on fix round 2's image: pre
+/// 7, post 8).
+#[test]
+fn render_wp232r_du_cross_root_span_pin() {
+    let x = "#pragma once\n\
+             namespace ext { constexpr int h(int) { return 1; } }\n\
+             constexpr int h(long) { return 2; }\n\
+             #define SA(n) static_assert(sizeof(int) >= 2); struct n\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(int) >= 2); }\n\
+             namespace legacy { SA(N); struct Other { int o; }; }\n\
+             namespace legacy { using namespace ::ext; struct N { int n; }; }\n\
+             namespace legacy { constexpr int k() { return h(1); } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::S){1}.s + $(legacy::N){2}.n \
+             + $(legacy::Other){3}.o + $(legacy::k)(); }\n";
+    let (staying, moving) = content_key_split_error(
+        "wp232r_du_cross_root_span_pin",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    let sa = "namespace legacy { struct S { int s; }; static_assert(";
+    let staying_at = nth_offset(x, sa, 0) + sa.len() as u64 - "static_assert(".len() as u64;
+    assert_eq!(staying, ("x.h".to_owned(), staying_at));
+    assert_eq!(moving, ("x.h".to_owned(), nth_offset(x, "SA(N);", 0)));
+}
+
+/// Review 232c WA 1 across two files: the directive root of `M` is in `y.h` (clang 19 on
+/// fix round 2's image: pre 4, post 5).
+#[test]
+fn render_wp232r_du_cross_root_two_files() {
+    let x = "#pragma once\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(int) >= 2); }\n\
+             namespace legacy { static_assert(sizeof(int) >= 2); struct M; }\n";
+    let y = "#pragma once\n#include \"x.h\"\n\
+             namespace ext { constexpr int h(int) { return 1; } }\n\
+             constexpr int h(long) { return 2; }\n\
+             namespace legacy { using namespace ::ext; struct M { int m; }; }\n\
+             namespace legacy { constexpr int k() { return h(1); } }\n";
+    let m = "#include \"y.h\"\n\
+             int use() { return $(legacy::S){1}.s + $(legacy::M){2}.m + $(legacy::k)(); }\n";
+    let (staying, moving) = content_key_split_error(
+        "wp232r_du_cross_root_two_files",
+        &[("x.h", x), ("y.h", y), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    let at = |n| ("x.h".to_owned(), nth_offset(x, "static_assert(", n));
+    assert_eq!((staying, moving), (at(0), at(1)));
+}
+
+/// Review 232c's control for WA 1: the same shape with no directive anywhere. It is
+/// still a content-key collision (the two `static_assert`s), so under the fallback it
+/// fails the fold too; fix round 2 pinned `M` and verified.
+#[test]
+fn render_wp232r_du_cross_root_control_no_directive() {
+    let x = "#pragma once\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(int) >= 2); }\n\
+             namespace legacy { static_assert(sizeof(int) >= 2); struct M; }\n\
+             namespace legacy { struct M { int m; }; }\n\
+             namespace legacy { constexpr int k() { return 1; } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::S){1}.s + $(legacy::M){2}.m + $(legacy::k)(); }\n";
+    let (staying, moving) = content_key_split_error(
+        "wp232r_du_cross_root_control",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::S\n",
+    );
+    let at = |n| ("x.h".to_owned(), nth_offset(x, "static_assert(", n));
+    assert_eq!((staying, moving), (at(0), at(1)));
+}
+
+/// Review 232c MF 2 (design 232r §3.1): a TU-local directive written by an `#include`
+/// inside an unnamed namespace has its file (`inner.inc`), not the opening's (`x.h`);
+/// the unit id would be scoped by the wrong file, so the extract fails closed with
+/// `unit_unknown: unnamed_scope`. Kills "`unnamed_scopes_check` off" end to end.
+#[test]
+fn render_wp232r_tu_local_include_in_unnamed_fails_closed() {
+    let u = "#pragma once\nnamespace ext { struct E { int e; }; }\n";
+    let inc = "using namespace ::ext;\n";
+    let x = "#pragma once\n#include \"u.h\"\n\
+             namespace legacy { namespace {\n#include \"inner.inc\"\n} struct S { E x; }; }\n\
+             namespace legacy { struct M { int m; }; }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::S){{1}}.x.e + $(legacy::M){2}.m; }\n";
+    let files = [("u.h", u), ("inner.inc", inc), ("x.h", x), ("m.cpp", m)];
+    let Err(e) = Fixture::try_build("wp232r_tu_inc_unnamed", &files, &one("m.cpp")) else {
+        panic!("expected the extract to fail closed with `unit_unknown: unnamed_scope`");
+    };
+    assert!(e.contains("unit_unknown: unnamed_scope"), "{e}");
+}
+
+/// Review 232c N 2, Kiln WP-4009 (sema; bundled with WP-4003): `friend class Y;` inside
+/// `legacy::C`, with `using namespace impl;` in `legacy`. Clang 19 binds the friend to
+/// `legacy::impl::Y` (`[namespace.memdef]`: ordinary lookup through the directive finds
+/// it), so `Y::peek(C{})` reads `p` and returns 1 in both images (the post image is
+/// right; `link_run` runs both). Kiln declares a new `legacy::Y` instead, so verify
+/// rejects the right image (`added acme::C::<friend acme::impl::Y>`, `removed
+/// legacy::Y`): pinned `kiln_wp4009_friend_class_through_directive`, ledger row 93.
+/// Fails closed. When WP-4009 lands at the pin, the pin is removed and this verifies.
+#[test]
+fn known_limit_kiln_wp4009_friend_class_through_directive() {
+    let x = "#pragma once\n\
+             namespace legacy {\n\
+             namespace impl { struct Y { static constexpr int peek(auto t) { return requires { t.p; } ? 1 : 3; } }; }\n\
+             using namespace impl;\n\
+             struct C { friend class $(Y|legacy::impl::Y); private: int p = 1; };\n\
+             }\n";
+    let m = "#include \"x.h\"\n\
+             int main() { return $(legacy::impl::Y)::peek($(legacy::C){}) == 1 ? 0 : 1; }\n";
+    let r = run("wp232r_kiln_wp4009_friend_udir", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "");
+    assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
+    link_run("wp232r_kiln_wp4009_friend_udir", &r, &["m.cpp"]);
+}
+
+/// Review 232c N 1 (design 09's S5 arrival, outside design 232r): every marked friend
+/// is requalified, and `use()` calls `legacy::g<C>` by a template-id; a dependency's
+/// more constrained `acme::g` arrives at it once `g` and `C` move, so the post image
+/// returns 5 where the pre image returns 1. The fold pins nothing for an arrival; verify
+/// rejects the wrong image (`changed use()`): pinned `s5_arrival`. Fails closed.
+#[test]
+fn render_wp232r_friend_spec_unqualified_arrival_rejected() {
+    let dep = "#pragma once\n\
+               namespace acme { template <class U> requires true constexpr int g(U u) \
+               { if constexpr (requires { u.p; }) return 5; else return 2; } }\n";
+    let x = "#pragma once\n#include \"dep/acme.h\"\n\
+             namespace legacy {\n\
+             template <class U> constexpr int g(U u) { if constexpr (requires { u.p; }) return 1; else return 3; }\n\
+             struct C { friend constexpr int $(g|legacy::g)<>(C); private: int p = 1; };\n\
+             }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return $(legacy::g)<$(legacy::C)>($(legacy::C){}); }\n";
+    let r = run(
+        "wp232r_friend_unq_arrival",
+        &[("dep/acme.h", dep), ("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        "",
+    );
+    assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
+    let post = post_of(&r, "x.h");
+    assert!(post.contains("friend constexpr int ::acme::g<>(C);"), "not requalified:\n{post}");
 }
 
 /// KM2 variant: a staying `asm` in a nested opening (no `extern "C++"`). Today the

@@ -180,12 +180,8 @@ pub enum Reason {
     /// until Kiln WP-3850 records the bit per opening). Added by WP-193
     /// package K1.
     InlineUnknown = 29,
-    /// Two content-keyed units of one unit id, neither a using-directive, lie
-    /// across a stay/move split in roots that hold no using-directive; the
-    /// moving copy's movers are pinned (`spec/migrate.md` §2.2,
-    /// `content_key_split`). A split that involves a using-directive is a fold
-    /// error, not this reason (design 232r Rule C). Added by WP-232.
-    ContentKeySplit = 30,
+    // 30 is reserved (`content_key_split`, WP-232 fix rounds 1 and 2): a content-key
+    // collision is a fold error now (design 232r §5.5). Not reused.
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.
