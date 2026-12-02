@@ -1180,6 +1180,45 @@ fn units_name_lists_what_the_fold_binds() {
     }
 }
 
+/// PR #83 (WP-233) re-check b, MF-1 (bug class: a target bound by something other than
+/// the one structured unit-id source; a parity test that never reads the second source):
+/// `slip units --name legacy::f` (the records) lists exactly the unit ids the fold binds
+/// `stay legacy::f` to, for an explicit function template specialisation:
+/// - TU-local, `legacy::f<X>` with `X` in an unnamed namespace, in a.cpp and in b.cpp:
+///   the template and ONE `f<X>` id, both TUs' hashed under h.h (Kiln WP-3996, ledger
+///   row 74: `ast.first` of the specialisation sits at the primary template in h.h).
+///   Pinned at 2: when WP-3996 lands, a.cpp's and b.cpp's are two ids (3);
+/// - public, `legacy::f<Y>` in a.cpp: the template and `f<Y>`'s `KeyId`.
+///
+/// Mutant M1 (`slip_digest` `records.rs` `designation`: a TU-local record with
+/// `spec_info` gets the local unit key of another file) fails the TU-local case.
+#[test]
+fn units_name_parity_explicit_fn_spec() {
+    let h = "namespace legacy { template <class T> int f(T) { return 0; } inline int m() { return 2; } }\n";
+    let count = |fold: &[(String, Vec<slip_model::Digest>)]| {
+        fold.iter().find(|(f, _)| f == "legacy::f").map_or(0, |(_, u)| u.len())
+    };
+    let a = "#include \"h.h\"\nnamespace { struct X {}; }\n\
+             template <> int legacy::f<X>(X) { return 10; }\n\
+             int ca() { return legacy::f(X{}) + legacy::m(); }\n";
+    let b = "#include \"h.h\"\nnamespace { struct X {}; }\n\
+             template <> int legacy::f<X>(X) { return 2; }\n\
+             int cb() { return legacy::f(X{}); }\n";
+    let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b)];
+    let obs: [(&str, &[&str]); 2] = [("a.cpp", &[]), ("b.cpp", &[])];
+    let fold =
+        assert_units_name_parity("wp233_units_tu_local_fn_spec", &files, &obs, &["legacy::f"]);
+    assert_eq!(count(&fold), 2, "the template and one f<X> (WP-3996 pin): {fold:?}");
+
+    let a = "#include \"h.h\"\nstruct Y {};\n\
+             template <> int legacy::f<Y>(Y) { return 10; }\n\
+             int ca() { return legacy::f(Y{}) + legacy::m(); }\n";
+    let files = [("h.h", h), ("a.cpp", a)];
+    let obs: [(&str, &[&str]); 1] = [("a.cpp", &[])];
+    let fold = assert_units_name_parity("wp233_units_public_fn_spec", &files, &obs, &["legacy::f"]);
+    assert_eq!(count(&fold), 2, "the template and f<Y>: {fold:?}");
+}
+
 /// Asserts that `slip units --name <t>` over the pre-image of `files` lists exactly the
 /// unit ids the fold binds `stay <t>` to, for each of `targets` (design 224r §5, "one
 /// source"), and gives the fold's bindings. The post-image given to `slip units` has
