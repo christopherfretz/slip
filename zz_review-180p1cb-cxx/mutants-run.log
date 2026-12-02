@@ -1,0 +1,9 @@
+{"id": "R4o", "desc": "G4 (once) ignores an unordered stream", "compiled": true, "failed": ["wp180r3_mutant_killers_r2_r3_r4"], "fixtures": [], "restored": true}
+{"id": "G4once", "desc": "G4 once/import skips off", "compiled": true, "failed": ["wp180r3_mutant_killers_r2_r3_r4", "wp180r3_once_or_import_skip_after_influenced_entry_refused"], "fixtures": [], "restored": true}
+{"id": "IncAll", "desc": "Inc marks without influence", "compiled": true, "failed": ["wp180r3_once_or_import_skip_after_influenced_entry_refused", "rules"], "fixtures": ["rules/owned/skipped-rebuilt-through-readonly"], "restored": true}
+{"id": "File", "desc": "G2 ignores __FILE__", "compiled": true, "failed": ["wp180r3_line_file_state_reads_refused"], "fixtures": [], "restored": true}
+{"id": "BaseFile", "desc": "G2 ignores __BASE_FILE__", "compiled": true, "failed": ["wp180r3_line_file_state_reads_refused"], "fixtures": [], "restored": true}
+{"id": "OnceOwned", "desc": "once rule and Inc marking take owned files too", "compiled": true, "failed": [], "fixtures": [], "restored": true}
+{"id": "IncNonro", "desc": "Inc marks entries made from an owned file (nonro, not here)", "compiled": true, "failed": ["rules"], "fixtures": ["rules/owned/skipped-rebuilt-through-readonly"], "restored": true}
+{"id": "StateAnyDef", "desc": "G2 state read of any definition of the name, not only the builtin", "compiled": true, "failed": [], "fixtures": [], "restored": true}
+exit=0
