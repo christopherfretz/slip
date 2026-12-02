@@ -505,7 +505,12 @@ for the smallest colliding id). Verify maps a key to one side, so both cannot be
 declared; and a pin or a kept root reaches other roots through the stay fixed
 point, where it can change a using-directive's side, and no record lists what
 later blocks of its namespace find through it. So the fold settles no
-collision, and no colliding id is exported. Refusing the minimum is design work
+collision, and no colliding id is exported. The fold reads collisions only in a
+round with no refusal (WP-243): a refused round applies nothing, and its sides
+are provisional (a unit in a refused span or a refused block reads as moving,
+although its refusal's pins keep it in place next round), so the check waits
+for the first round with no refusal, the round that is applied, where a
+collision still fails the fold. Refusing the minimum is design work
 (232r CS-1). `BlockRefusalKind` 6 (`content_key_split` of WP-232's fix rounds 1
 and 2) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
 before the field has bit 3 clear.

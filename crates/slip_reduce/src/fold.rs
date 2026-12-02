@@ -605,6 +605,13 @@ fn unnamed_collision(files: &[PendingFile<'_>]) -> Result<(), FoldError> {
     }
 }
 
+/// Whether the round refuses: some opening of some file records a block refusal (its
+/// `BlockDecision::refusals`, the fold's only refusals). Such a round applies nothing; the
+/// driver pins its refusals' keys and folds again (`spec/migrate.md` §4.4, WP-243).
+fn round_refuses(files: &[PendingFile<'_>]) -> bool {
+    files.iter().any(|pf| pf.openings.iter().any(|op| !op.refusal_map.is_empty()))
+}
+
 struct BlockAcc {
     body_lo: u64,
     body_hi: u64,
@@ -2359,8 +2366,15 @@ fn fold_from_summary(
 
     // Pass 5b (WP-232, design 232r §5.5): content-key collisions across every file and
     // opening, decided from the extract's records only (no lookup, no name). Any collision
-    // fails the fold (`unnamed_collision`), so no colliding id reaches the export below.
-    unnamed_collision(&pending_files)?;
+    // fails the fold (`unnamed_collision`), so no colliding id reaches an applied plan.
+    // WP-243 (check d N-1): read only in a round with no refusal. A refused round's sides
+    // are provisional (a unit in a refused span or a `block_refused` opening reads as
+    // moving, although its refusal's pins keep it in place next round), and the round
+    // applies nothing: the driver adds its pins and folds again, and the first round
+    // with no refusal, the one applied, is checked.
+    if !round_refuses(&pending_files) {
+        unnamed_collision(&pending_files)?;
+    }
 
     // Pass 5c: export the staying unnamed units (to `kept` by key, or to `local_kept` by
     // `(key, file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
