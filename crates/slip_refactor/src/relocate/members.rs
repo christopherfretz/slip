@@ -16,7 +16,7 @@ use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData, TemplLinkKi
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeView;
-use slip_kiln::kiln::pp::{CondIx, CondOutcome, DefSource, PpRecord};
+use slip_kiln::kiln::pp::{CondIx, CondOutcome, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::readings::Readings;
 use slip_model::Digest;
@@ -1870,7 +1870,7 @@ fn bucket_pp_records(
     }
 
     for inc in pp.incs() {
-        if inc.source != DefSource::File {
+        if !inc.source.is_file() {
             continue;
         }
         if let Some((inf, ilo, ihi)) = directive_offsets(sm, inc.hash, inc.end)
@@ -1881,7 +1881,7 @@ fn bucket_pp_records(
     }
 
     for def in pp.defs() {
-        if def.source != DefSource::File {
+        if !def.source.is_file() {
             continue;
         }
         if let Some((df, dlo)) = loc_offset(sm, def.hash)
@@ -1892,7 +1892,7 @@ fn bucket_pp_records(
     }
 
     for undef in pp.undefs() {
-        if undef.source != DefSource::File {
+        if !undef.source.is_file() {
             continue;
         }
         if let Some((uf, ulo)) = loc_offset(sm, undef.hash)

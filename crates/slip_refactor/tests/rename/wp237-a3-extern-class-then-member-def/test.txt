@@ -1,0 +1,4 @@
+spec: edits.md §9.2; WP-237 FR1 (WP-3954 explicit instantiation propagation) (a3-extern-class-then-member-def)
+from: n::S::f
+to: g
+kind: function

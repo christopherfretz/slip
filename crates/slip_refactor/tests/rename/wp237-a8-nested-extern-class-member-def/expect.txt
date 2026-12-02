@@ -1,0 +1,8 @@
+subjects:
+  06371872 follower - rule=yes n::S<short>::In::f() of=90c38833
+  90c38833 seed - rule=yes n::S::In::f()
+links:
+claims:
+  main.cpp:1:62+1 replace "g" t0 votes=1 none [90c38833]
+  main.cpp:1:136+1 replace "g" t0 votes=1 none [90c38833]
+changed:

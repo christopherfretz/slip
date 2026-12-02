@@ -2291,11 +2291,13 @@ struct Outer : base_ns::B {
 };
 }
 namespace a { struct X {}; }
-namespace w { template <class T> struct W { int y; }; }
+namespace w { template <class T> struct W { int y; }; template <class T> struct UninstW { int y; }; }
 int outer_ns::Outer::* pm = nullptr;
 int outer_ns::Outer::Inner::* pim = nullptr;
 void (outer_ns::Outer::* pmf)(outer_ns::Outer::Inner) = nullptr;
+w::W<a::X> wv;
 int w::W<a::X>::* pw = nullptr;
+int w::UninstW<a::X>::* puw = nullptr;
 outer_ns::Outer::Inner iv;
 outer_ns::Outer ov;
 ";
@@ -2314,6 +2316,13 @@ outer_ns::Outer ov;
         let spw = associated_set(u, &[var_type(u, "pw")]).as_known().unwrap().clone();
         assert!(spw.namespaces.contains(&ns_a), "set(pw) lacks a");
         assert!(spw.classes.contains(&rec_x), "set(pw) lacks X");
+        // Kiln WP-3931 (`37296a0d2`, [dcl.mptr]/1, [temp.inst]/2): forming a
+        // pointer-to-member type no longer instantiates `UninstW<a::X>`, so
+        // `written_assoc` fails closed with `UninstantiatedSpecialization`.
+        assert_eq!(
+            associated_set(u, &[var_type(u, "puw")]),
+            AssocSetResult::Unknown(AssocUnknown::UninstantiatedSpecialization)
+        );
 
         let ptr_inner_ty = var_type(u, "pim");
         let outer_ty = var_type(u, "ov");
@@ -2526,6 +2535,7 @@ hdr_ns::OuterH::InnerH ih_v;
 hdr_ns::OuterH::MemTpl<hdr_ns::OuterH> mo_v;
 hdr_ns::OuterH::MemTpl<int> mi_v;
 int hdr_ns::OuterH::* pm_h = nullptr;
+hdr_ns::BoxH<arg_h::ArgH> bh_v;
 int hdr_ns::BoxH<arg_h::ArgH>::* pb_h = nullptr;
 hdr_ns::OuterH::E eh_v;
 hdr_ns::ReopenedV1 rv1_v;
