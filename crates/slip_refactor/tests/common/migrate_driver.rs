@@ -173,8 +173,10 @@ pub struct CaseResult {
     pub extract_work: u64,
     /// Exact number of observer parses executed for this case (WP-229).
     pub parse_runs: u64,
-    /// Number of `verify_basis` checks completed (WP-229 FR1).
-    pub verify_basis_calls: u64,
+    /// Number of round-1 observers verified by `verify_basis`
+    /// (`BasisCheckOutcome::Fresh(out).basis.observers.len()`; 0 if the case
+    /// returned before `verify_basis` completed; WP-229 FR2 N-B).
+    pub verify_basis_observers: u64,
     /// Encoded EDTS byte size produced by `slip_reduce::reduce` (WP-229 FR1).
     pub reduce_edts_bytes: u64,
     /// Number of overlay files built by `slip_apply::build` (WP-229 FR1).
@@ -260,7 +262,7 @@ fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, S
                 elapsed: t0.elapsed(),
                 extract_work: 0,
                 parse_runs: 0,
-                verify_basis_calls: 0,
+                verify_basis_observers: 0,
                 reduce_edts_bytes: 0,
                 applied_files: 0,
             });
@@ -559,7 +561,7 @@ fn run_pipeline(
                     elapsed: t0.elapsed(),
                     extract_work,
                     parse_runs,
-                    verify_basis_calls: 0,
+                    verify_basis_observers: 0,
                     reduce_edts_bytes: 0,
                     applied_files: 0,
                 });
@@ -641,7 +643,7 @@ fn run_pipeline(
                 elapsed: t0.elapsed(),
                 extract_work,
                 parse_runs,
-                verify_basis_calls: 0,
+                verify_basis_observers: 0,
                 reduce_edts_bytes: 0,
                 applied_files: 0,
             });
@@ -751,7 +753,7 @@ fn run_pipeline(
     let r1_table = MemShards { items: r1_shards };
     let mut verify_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone());
     verify_opts.policy = policy.clone();
-    match verify_basis(
+    let verify_basis_observers = match verify_basis(
         &fold_out.basis,
         &part_store,
         &r1_table,
@@ -761,11 +763,11 @@ fn run_pipeline(
     )
     .map_err(|e| format!("verify_basis: {e}"))?
     {
-        BasisCheckOutcome::Fresh(_) => {}
+        BasisCheckOutcome::Fresh(verified) => verified.basis.observers.len() as u64,
         BasisCheckOutcome::Stale(reason) => {
             return Err(format!("basis_stale on round 1: {reason}"));
         }
-    }
+    };
 
     // Reduce round-1 shards into EditSet (checks EDTS section 3 round-trip!).
     // One directory per call with an RAII Drop guard so concurrent threads
@@ -865,7 +867,7 @@ fn run_pipeline(
         elapsed: t0.elapsed(),
         extract_work,
         parse_runs,
-        verify_basis_calls: 1,
+        verify_basis_observers,
         reduce_edts_bytes: edit_set_bytes.len() as u64,
         applied_files,
     })

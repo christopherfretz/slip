@@ -65,9 +65,17 @@ impl BlobSink for BTreeMap<Digest, Vec<u8>> {
 }
 
 /// Exact deterministic work counters recorded during [`extract_facts_from_digest`]
-/// (WP-229): load-independent scaling metrics covering key/redeclaration walks,
-/// per-opening preprocessor/index searches, cache lookups across every extract
-/// pass (including survey rows), and blob assembly.
+/// (WP-229): load-independent counts of calls into the shared extraction caches
+/// (`Keys`, `NsCache`, `FileCache`), the counted preprocessor/opening searches in
+/// `members.rs`, and assembled blob rows (snapshotted after `collect_survey_rows`
+/// and `build_fact_blobs`).
+///
+/// These counters do **not** observe pure inner loops inside individual extract
+/// passes (`ownership`, `defined`, `primaries`, `existing`, `destination`,
+/// `readings`, `survey_*`) that bypass those shared caches and searches.
+/// Uncounted quadratic loops in any pass are caught by the widened, interleaved
+/// thread on-CPU scaling check in
+/// `relocate_fold::fold_mf2_openings_linear_growth_1600_vs_25600`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExtractWork {
     /// Key query and redeclaration-chain steps recorded by `slip_digest::query::Keys`
@@ -77,9 +85,8 @@ pub struct ExtractWork {
     /// `defs_undefs`) and opening/include index searches (`innermost_opening`,
     /// `compute_include_targets`) in `members.rs`.
     pub pp_barrier_checks: u64,
-    /// Namespace/file lookup steps across all extract passes (`ownership`,
-    /// `defined`, `ties`, `keyless`, `members`, `primaries`, `existing`,
-    /// `destination`, `readings`, `collect_survey_rows`) plus assembled blob rows.
+    /// Shared `NsCache` and `FileCache` lookup steps invoked by extract passes
+    /// plus assembled blob rows.
     pub lookup_steps: u64,
 }
 
