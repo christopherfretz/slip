@@ -1,0 +1,39 @@
+ crates/slip_refactor/src/relocate/members.rs | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+U1 KILLED(rc=101) MF-D growth mf2_growth total 172319->2880873 (16.72x) pp_barrier_checks 29063->589617 (20.29x) median=Some(17.179245283018865)x test fold_mf2_openings_linear_growth_1600_vs_25600 ... ok MF-D growth wp239_members total 90676->1513680 (16.69x) pp_barrier_checks 10808->236812 (21.91x) median=Some(23.450980392156865)x panicked at test fold_wp239_opening_members_linear_growth_1600_vs_25600 ... FAILED 
+U1 restored hash-ok 5a48cc8f6596a12c
+ crates/slip_refactor/src/relocate/members.rs | 3 +++
+ 1 file changed, 3 insertions(+)
+U2 KILLED(rc=101) MF-D growth wp239_members total 90676->1513680 (16.69x) pp_barrier_checks 10808->236812 (21.91x) median=Some(23.684210526315788)x panicked at test fold_wp239_opening_members_linear_growth_1600_vs_25600 ... FAILED MF-D growth mf2_growth total 172319->2880873 (16.72x) pp_barrier_checks 29063->589617 (20.29x) median=Some(17.087264150943398)x test fold_mf2_openings_linear_growth_1600_vs_25600 ... ok 
+U2 restored hash-ok 5a48cc8f6596a12c
+ crates/slip_refactor/src/relocate/members.rs | 3 +++
+ 1 file changed, 3 insertions(+)
+B1 KILLED(rc=101) MF-D growth mf2_growth total 172319->2880873 (16.72x) pp_barrier_checks 29063->589617 (20.29x) median=Some(17.343069666182874)x test fold_mf2_openings_linear_growth_1600_vs_25600 ... ok MF-D growth wp239_members total 90676->1513680 (16.69x) pp_barrier_checks 10808->236812 (21.91x) median=Some(27.176470588235293)x panicked at test fold_wp239_opening_members_linear_growth_1600_vs_25600 ... FAILED 
+B1 restored hash-ok 5a48cc8f6596a12c
+ crates/slip_refactor/src/relocate/members.rs | 2 ++
+ 1 file changed, 2 insertions(+)
+S1 SURVIVED(pass) MF-D growth wp239_members total 90676->1513680 (16.69x) pp_barrier_checks 10808->236812 (21.91x) median=Some(18.4)x test fold_wp239_opening_members_linear_growth_1600_vs_25600 ... ok MF-D growth mf2_growth total 172319->2880873 (16.72x) pp_barrier_checks 29063->589617 (20.29x) median=Some(17.270964360587)x test fold_mf2_openings_linear_growth_1600_vs_25600 ... ok 
+S1 restored hash-ok 5a48cc8f6596a12c
+ crates/slip_refactor/src/relocate/members.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+N1 KILLED(rc=101) MF-D growth mf2_growth total 172319->2880873 (16.72x) pp_barrier_checks 29063->589617 (20.29x) median=Some(19.556603773584904)x test fold_mf2_openings_linear_growth_1600_vs_25600 ... ok MF-D growth wp239_members total 90676->1513680 (16.69x) pp_barrier_checks 10808->236812 (21.91x) median=Some(26.384615384615383)x panicked at test fold_wp239_opening_members_linear_growth_1600_vs_25600 ... FAILED 
+N1 restored hash-ok 5a48cc8f6596a12c
+ crates/slip_refactor/src/relocate/members.rs | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+P1 KILLED(rc=101) MF-D growth wp239_members total 169679->21977683 (129.53x) pp_barrier_checks 89811->20700815 (230.49x) median=Some(17.65795918367347)x panicked at test fold_wp239_opening_members_linear_growth_1600_vs_25600 ... FAILED MF-D growth mf2_growth total 172319->2880873 (16.72x) pp_barrier_checks 29063->589617 (20.29x) median=Some(17.457910014513786)x test fold_mf2_openings_linear_growth_1600_vs_25600 ... ok 
+P1 restored hash-ok 5a48cc8f6596a12c
+ crates/slip_refactor/src/relocate/members.rs | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+P2 SURVIVED(pass) MF-D growth wp239_members total 90867->1560172 (17.17x) pp_barrier_checks 10999->283304 (25.76x) median=Some(16.775510204081634)x test fold_wp239_opening_members_linear_growth_1600_vs_25600 ... ok MF-D growth mf2_growth total 172319->2880873 (16.72x) pp_barrier_checks 29063->589617 (20.29x) median=Some(17.16090146750524)x test fold_mf2_openings_linear_growth_1600_vs_25600 ... ok 
+P2 restored hash-ok 5a48cc8f6596a12c
+DONE
+ crates/slip_refactor/src/relocate/members.rs | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+P2-D256 SURVIVED(pass) MF-D growth wp239_members total 90982->1593548 (17.51x) pp_barrier_checks 11114->316680 (28.49x) median=Some(16.634509803921567)x test fold_wp239_opening_members_linear_growth_1600_vs_25600 ... ok MF-D growth mf2_growth total 172319->2880873 (16.72x) pp_barrier_checks 29063->589617 (20.29x) median=Some(17.440251572327043)x test fold_mf2_openings_linear_growth_1600_vs_25600 ... ok 
+P2 restored hash-ok 5a48cc8f6596a12c
+DONE
+ crates/slip_refactor/src/relocate/members.rs | 2 ++
+ 1 file changed, 2 insertions(+)
+S1 SURVIVED(pass) MF-D growth wp239_members total 90676->1513680 (16.69x) pp_barrier_checks 10808->236812 (21.91x) median=Some(18.747755102040816)x test fold_wp239_opening_members_linear_growth_1600_vs_25600 ... ok MF-D growth mf2_growth total 172319->2880873 (16.72x) pp_barrier_checks 29063->589617 (20.29x) median=Some(17.41025641025641)x test fold_mf2_openings_linear_growth_1600_vs_25600 ... ok 
+S1 restored hash-ok 5a48cc8f6596a12c
+DONE
