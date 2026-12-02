@@ -965,8 +965,10 @@ impl FakeHost {
             let _ = write_script(&f, rel, &format!("echo '{out}'\nexit 0\n"));
         };
         stub("fake_bin/rustc", "rustc 1.95.0 (fake12345 2026-04-14)");
-        stub("fake_bin/clang++-19", "Debian clang version 19.1.7 (fake)");
-        stub("fake_bin/clang-19", "Debian clang version 19.1.7 (fake)");
+        // Distinct outputs, so the `host:` line shows each field comes from
+        // its own probe (WP-240 N-F).
+        stub("fake_bin/clang++-19", "Debian clang version 19.1.7 (fake clang++-19)");
+        stub("fake_bin/clang-19", "Debian clang version 19.1.7 (fake clang-19)");
         stub("fake_bin/patch", "GNU patch 2.7.6");
         stub("fake_bin/df", "df (GNU coreutils) 9.4");
         stub("fake_bin/git", "git version 2.47.0");
@@ -1007,7 +1009,8 @@ fn wp240_host_line_and_complete_preflight_pass() {
     assert!(
         first
             == "host: rustc=rustc 1.95.0 (fake12345 2026-04-14); \
-                  clang-19=Debian clang version 19.1.7 (fake); \
+                  clang++-19=Debian clang version 19.1.7 (fake clang++-19); \
+                  clang-19=Debian clang version 19.1.7 (fake clang-19); \
                   libc++=19.1.7; libstdc++=14; kiln=7445c40de",
         "unexpected host line:\n{text}"
     );
@@ -1099,7 +1102,13 @@ fn wp240_preflight_requires_clang_pp_19_on_path() {
     );
     let env1 = host1.step_env();
     let info1 = ci::probe_host(host1.f.root(), &env1);
-    assert_eq!(info1.clang_19, None, "clang-19 alone must not satisfy clang++-19 probe");
+    assert_eq!(info1.clang_pp_19, None, "clang-19 alone must not satisfy clang++-19 probe");
+    assert_eq!(info1.clang_19.as_deref(), Some("Debian clang version 19.1.7 (c-only)"));
+    let line1 = ci::format_host_line(&info1);
+    assert!(
+        line1.contains("; clang++-19=missing; clang-19=Debian clang version 19.1.7 (c-only);"),
+        "host line must report each clang from its own probe: {line1}"
+    );
     let failures1 = ci::check_preflight(&info1, &env1);
     assert!(
         failures1.iter().any(|m| m.contains("`clang++-19`")),
@@ -1127,6 +1136,7 @@ fn wp240_preflight_requires_clang_pp_19_on_path() {
     );
     let env2 = host2.step_env();
     let info2 = ci::probe_host(host2.f.root(), &env2);
+    assert_eq!(info2.clang_pp_19, None, "/usr/lib/llvm-19/bin fallback must not pass preflight");
     assert_eq!(info2.clang_19, None, "/usr/lib/llvm-19/bin fallback must not pass preflight");
     let failures2 = ci::check_preflight(&info2, &env2);
     assert!(
@@ -1146,7 +1156,8 @@ fn wp240_preflight_and_host_line_variants() {
     let _ = write_script(&host3.f, "fake_bin/clang++-19", "exit 1\n");
     let step_env3 = host3.step_env();
     let info3 = ci::probe_host(host3.f.root(), &step_env3);
-    assert_eq!(info3.clang_19, None);
+    assert_eq!(info3.clang_pp_19, None);
+    assert!(info3.clang_19.is_some());
     assert!(
         ci::check_preflight(&info3, &step_env3).iter().any(|m| m.contains("`clang++-19`")),
         "failing clang++-19 stub must fail preflight"
@@ -1157,7 +1168,16 @@ fn wp240_preflight_and_host_line_variants() {
     let _ = write_script(&host3b.f, "fake_bin/clang-19", "exit 1\n");
     let step_env3b = host3b.step_env();
     let info3b = ci::probe_host(host3b.f.root(), &step_env3b);
-    assert!(info3b.clang_19.is_some());
+    assert!(info3b.clang_pp_19.is_some());
+    assert_eq!(info3b.clang_19, None);
+    // N-F: the host line agrees with preflight's `clang-19` failure.
+    let line3b = ci::format_host_line(&info3b);
+    assert!(
+        line3b.contains(
+            "; clang++-19=Debian clang version 19.1.7 (fake clang++-19); clang-19=missing;"
+        ),
+        "{line3b}"
+    );
     assert!(
         ci::check_preflight(&info3b, &step_env3b).iter().any(|m| m.contains("`clang-19`")),
         "failing clang-19 stub must fail preflight"
@@ -1202,7 +1222,8 @@ fn wp240_preflight_and_host_line_variants() {
     let line = ci::format_host_line(&info6);
     assert!(
         line.contains("rustc=missing")
-            && line.contains("clang-19=missing")
+            && line.contains("; clang++-19=missing;")
+            && line.contains("; clang-19=missing;")
             && line.contains("libc++=missing")
             && line.contains("libstdc++=missing"),
         "{line}"
@@ -1554,8 +1575,8 @@ fn wp240_skip_reason_normalization_item7_pitfalls_and_glued_lines() {
 }
 
 /// WP-240 MF-1(b): the gate sets `SLIP_REQUIRE_ALL=1` for both the `test` and
-/// `kiln` steps (spec/harness.md §1 principle 3), even when the caller did not
-/// set `SLIP_REQUIRE_ALL` in its environment.
+/// `kiln` steps (spec/harness.md §1 principle 3), whether the caller left
+/// `SLIP_REQUIRE_ALL` unset or exported another value (WP-240 SF-B variant).
 #[test]
 fn wp240_test_and_kiln_steps_set_slip_require_all() {
     let check_req = "\
@@ -1569,15 +1590,22 @@ fn wp240_test_and_kiln_steps_set_slip_require_all() {
         &format!(": > \"{}/kiln_check\"\n{check_req}", env.markers.display()),
     );
 
-    for step in ["test", "kiln"] {
-        let out =
-            env.xtask_cmd(&["--step", step], "").env_remove(ci::REQUIRE_ALL).output().unwrap();
-        let stdout = String::from_utf8(out.stdout).unwrap();
-        assert_eq!(
-            out.status.code(),
-            Some(0),
-            "{step}: child test binary did not receive SLIP_REQUIRE_ALL=1:\n{stdout}"
-        );
+    for caller in [None, Some("0")] {
+        for step in ["test", "kiln"] {
+            let mut cmd = env.xtask_cmd(&["--step", step], "");
+            match caller {
+                Some(v) => cmd.env(ci::REQUIRE_ALL, v),
+                None => cmd.env_remove(ci::REQUIRE_ALL),
+            };
+            let out = cmd.output().unwrap();
+            let stdout = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{step} (caller {caller:?}): child test binary did not receive \
+                 SLIP_REQUIRE_ALL=1:\n{stdout}"
+            );
+        }
     }
 }
 
@@ -1630,10 +1658,18 @@ fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
 
 /// WP-240 FR2 MF-A (promotes review-240b `p1`, kills R1d & R1e): both the
 /// `test` and `kiln` steps' `cargo test --doc` invocations MUST carry
-/// `SLIP_REQUIRE_ALL=1` even when unset in the caller's environment.
+/// `SLIP_REQUIRE_ALL=1`, whether the caller left it unset or exported another
+/// value (WP-240 SF-B variant).
 #[test]
 fn wp240_doc_tests_get_slip_require_all() {
-    let env = FakeEnv::new("wp240-doc-req-all", &[("alpha", "echo alpha-ok")]);
+    for caller in [None, Some("0")] {
+        doc_tests_get_slip_require_all(caller);
+    }
+}
+
+fn doc_tests_get_slip_require_all(caller: Option<&str>) {
+    let tag = caller.map_or("unset".to_owned(), |v| format!("caller-{v}"));
+    let env = FakeEnv::new(&format!("wp240-doc-req-all-{tag}"), &[("alpha", "echo alpha-ok")]);
     let doc_log = env.f.path("doc.log");
     let cargo = write_script(
         &env.f,
@@ -1657,29 +1693,31 @@ fn wp240_doc_tests_get_slip_require_all() {
             log = doc_log.display(),
         ),
     );
-    let out = env
-        .xtask_cmd(&["--step", "test", "--step", "kiln"], "")
-        .env("CARGO", &cargo)
-        .env_remove(ci::REQUIRE_ALL)
-        .output()
-        .unwrap();
+    let mut cmd = env.xtask_cmd(&["--step", "test", "--step", "kiln"], "");
+    cmd.env("CARGO", &cargo);
+    match caller {
+        Some(v) => cmd.env(ci::REQUIRE_ALL, v),
+        None => cmd.env_remove(ci::REQUIRE_ALL),
+    };
+    let out = cmd.output().unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}");
+    assert_eq!(out.status.code(), Some(0), "{tag}: stdout:\n{stdout}");
     let logged = std::fs::read_to_string(&doc_log).unwrap_or_default();
     let k = "-p slip_kiln -p slip_digest -p slip_script -p slip_refactor -p slip_cli";
     assert_eq!(
         logged,
         format!("test --doc REQUIRE_ALL=1\ntest --doc {k} REQUIRE_ALL=1\n"),
-        "doc tests must receive SLIP_REQUIRE_ALL=1 on both test and kiln steps:\n{stdout}"
+        "{tag}: doc tests must receive SLIP_REQUIRE_ALL=1 on both test and kiln steps:\n{stdout}"
     );
 }
 
 /// WP-240 FR2 MF-A bug-class audit (kills V1 & V3):
 /// - `--show-output` is actually passed in argv to `test` and `kiln` binaries
 ///   so libtest emits passing-test `successes:` skip lines;
-/// - `transform` and `clang-lint` run without `SLIP_REQUIRE_ALL` forced when
-///   unset in the caller's environment (so `require: case-insensitive` stays
-///   `SKIP` and feeds `skips:` on case-sensitive hosts);
+/// - `transform` and `clang-lint` run without `SLIP_REQUIRE_ALL`, whether the
+///   caller leaves it unset or exports it (WP-240 SF-B: the gate removes it,
+///   so `require: case-insensitive` stays `SKIP` and feeds `skips:` on
+///   case-sensitive hosts);
 /// - `SLIP_CI_REQUIRE_NO_SKIPS` splits on both `;` and `\n`.
 #[test]
 fn wp240_show_output_and_transform_env_contract() {
@@ -1713,32 +1751,38 @@ fn wp240_show_output_and_transform_env_contract() {
         "expected skips surfaced via --show-output:\n{stdout_show}"
     );
 
-    // (b) `transform` and `clang-lint` run WITHOUT forcing `SLIP_REQUIRE_ALL=1`.
-    let env_xf = FakeEnv::new("wp240-xform-no-req", &[("alpha", "echo ok")]);
-    env_xf.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
-    let xf_log = env_xf.f.path("xf.log");
-    let xf_cargo = write_script(
-        &env_xf.f,
-        "bin/cargo-xf-env",
-        &format!(
-            "echo \"$* REQUIRE_ALL=${{SLIP_REQUIRE_ALL-unset}}\" >> '{}'\nexit 0\n",
-            xf_log.display()
-        ),
-    );
-    let out_xf = env_xf
-        .xtask_cmd(&["--step", "transform", "--step", "clang-lint"], "")
-        .env("CARGO", &xf_cargo)
-        .env_remove(ci::REQUIRE_ALL)
-        .output()
-        .unwrap();
-    let stdout_xf = String::from_utf8(out_xf.stdout).unwrap();
-    assert_eq!(out_xf.status.code(), Some(0), "{stdout_xf}");
-    let xf_logged = std::fs::read_to_string(&xf_log).unwrap_or_default();
-    assert_eq!(
-        xf_logged,
-        "xtask transform REQUIRE_ALL=unset\nxtask transform --clang-lint REQUIRE_ALL=unset\n",
-        "transform and clang-lint must not force SLIP_REQUIRE_ALL=1:\n{stdout_xf}"
-    );
+    // (b) `transform` and `clang-lint` run WITHOUT `SLIP_REQUIRE_ALL`, whatever
+    //     the caller exports (SF-B). The `xtask` binary takes the repository
+    //     root from `CARGO_MANIFEST_DIR`, so the `transform` step discovers the
+    //     real `tests/transform/` (non-empty), not a fixture tree (N-G).
+    for caller in [None, Some("1"), Some("0")] {
+        let tag = caller.map_or("unset".to_owned(), |v| format!("caller-{v}"));
+        let env_xf = FakeEnv::new(&format!("wp240-xform-no-req-{tag}"), &[("alpha", "echo ok")]);
+        let xf_log = env_xf.f.path("xf.log");
+        let xf_cargo = write_script(
+            &env_xf.f,
+            "bin/cargo-xf-env",
+            &format!(
+                "echo \"$* REQUIRE_ALL=${{SLIP_REQUIRE_ALL-unset}}\" >> '{}'\nexit 0\n",
+                xf_log.display()
+            ),
+        );
+        let mut cmd = env_xf.xtask_cmd(&["--step", "transform", "--step", "clang-lint"], "");
+        cmd.env("CARGO", &xf_cargo);
+        match caller {
+            Some(v) => cmd.env(ci::REQUIRE_ALL, v),
+            None => cmd.env_remove(ci::REQUIRE_ALL),
+        };
+        let out_xf = cmd.output().unwrap();
+        let stdout_xf = String::from_utf8(out_xf.stdout).unwrap();
+        assert_eq!(out_xf.status.code(), Some(0), "{tag}: {stdout_xf}");
+        let xf_logged = std::fs::read_to_string(&xf_log).unwrap_or_default();
+        assert_eq!(
+            xf_logged,
+            "xtask transform REQUIRE_ALL=unset\nxtask transform --clang-lint REQUIRE_ALL=unset\n",
+            "{tag}: transform and clang-lint must run without SLIP_REQUIRE_ALL:\n{stdout_xf}"
+        );
+    }
 
     // (c) `SLIP_CI_REQUIRE_NO_SKIPS` newline-separated entries.
     assert_eq!(
@@ -1754,8 +1798,9 @@ fn wp240_show_output_and_transform_env_contract() {
 /// `release`), not only from test binaries.
 #[test]
 fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
+    // The `xtask` binary discovers the real `tests/transform/` (its root is
+    // `CARGO_MANIFEST_DIR`'s parent), so the `transform` step calls cargo (N-G).
     let env_strip = FakeEnv::new("wp240-cargo-strip", &[("alpha", "echo ok")]);
-    env_strip.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
     let cargo_seen = env_strip.f.path("cargo_seen.log");
     let strict_cargo = write_script(
         &env_strip.f,

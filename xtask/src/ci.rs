@@ -13,7 +13,7 @@
 //! to the inherited stdout and stderr):
 //!
 //! ```text
-//! host: rustc=…; clang-19=…; libc++=…; libstdc++=…; kiln=…
+//! host: rustc=…; clang++-19=…; clang-19=…; libc++=…; libstdc++=…; kiln=…
 //! ==> <name>
 //! <name>: ok (<seconds>s)                                          seconds with one decimal
 //! <name>: ok (<seconds>s; <n> binaries, longest <name> <seconds>s) for `test` and `kiln`
@@ -26,7 +26,9 @@
 //! usage error. Cargo is the `CARGO` environment variable (cargo sets it
 //! for `cargo run`), else `cargo` on `PATH`; each cargo command runs in
 //! the repository root, without `SLIP_DIGEST_ONLY`, `SLIP_TEST_THREADS`,
-//! `SLIP_DIGEST_DERIVED` or `SLIP_DIGEST_TIMES` in its environment. With
+//! `SLIP_DIGEST_DERIVED` or `SLIP_DIGEST_TIMES` in its environment; the
+//! `transform` and `clang-lint` steps also without `SLIP_REQUIRE_ALL`, and
+//! test binaries and doc tests with `SLIP_REQUIRE_ALL=1`. With
 //! `SLIP_BLESS` set (the script tests would write their `expect.txt`) no
 //! step runs and the gate fails.
 
@@ -310,30 +312,35 @@ impl StepEnv {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HostInfo {
     pub rustc: Option<String>,
+    /// `clang++-19 --version`'s first line (`clang++-19` on `PATH`).
+    pub clang_pp_19: Option<String>,
+    /// `clang-19 --version`'s first line (`clang-19` on `PATH`).
     pub clang_19: Option<String>,
     pub libcxx_19: Option<String>,
     pub libstdcxx: Option<String>,
     pub kiln_pin: Option<String>,
 }
 
-/// Probes the host's toolchain versions (`rustc`, `clang-19`, `libc++`,
+/// Probes the host's toolchain versions (`rustc`, `clang++-19`, `clang-19`, `libc++`,
 /// `libstdc++`) and pinned `kiln` commit using only `root` and `env`.
 pub fn probe_host(root: &Path, env: &StepEnv) -> HostInfo {
     let path_env = env.lookup_env("PATH");
     let rustc = probe_rustc(env.lookup_env("RUSTC").as_deref(), path_env.as_deref());
-    let clang_19 = probe_clang_19(path_env.as_deref());
+    let clang_pp_19 = probe_on_path("clang++-19", path_env.as_deref());
+    let clang_19 = probe_on_path("clang-19", path_env.as_deref());
     let libcxx_19 = probe_libcxx_19(&env.host_root);
     let libstdcxx = probe_libstdcxx(&env.host_root);
     let kiln_pin =
         probe_kiln_pin(root, env.lookup_env("SLIP_KILN_PIN").as_deref(), path_env.as_deref());
-    HostInfo { rustc, clang_19, libcxx_19, libstdcxx, kiln_pin }
+    HostInfo { rustc, clang_pp_19, clang_19, libcxx_19, libstdcxx, kiln_pin }
 }
 
 /// Formats the `host: …` banner line printed at the start of every `ci` run.
 pub fn format_host_line(info: &HostInfo) -> String {
     format!(
-        "host: rustc={}; clang-19={}; libc++={}; libstdc++={}; kiln={}",
+        "host: rustc={}; clang++-19={}; clang-19={}; libc++={}; libstdc++={}; kiln={}",
         info.rustc.as_deref().unwrap_or("missing"),
+        info.clang_pp_19.as_deref().unwrap_or("missing"),
         info.clang_19.as_deref().unwrap_or("missing"),
         info.libcxx_19.as_deref().unwrap_or("missing"),
         info.libstdcxx.as_deref().unwrap_or("missing"),
@@ -347,7 +354,7 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
     let path_env = env.lookup_env("PATH");
     let mut missing = Vec::new();
 
-    if info.clang_19.is_none() {
+    if info.clang_pp_19.is_none() {
         missing.push(
             "preflight: missing `clang++-19` on PATH; install apt packages: clang-19 lld-19 \
              (or run scripts/provision.sh --full)"
@@ -355,10 +362,7 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
         );
     }
 
-    if find_on_path("clang-19", path_env.as_deref())
-        .and_then(|p| first_version_line(&p, path_env.as_deref()))
-        .is_none()
-    {
+    if info.clang_19.is_none() {
         missing.push(
             "preflight: missing `clang-19` on PATH; install apt packages: clang-19 lld-19 \
              (or run scripts/provision.sh --full)"
@@ -456,14 +460,14 @@ fn probe_rustc(rustc_env: Option<&OsStr>, path_env: Option<&OsStr>) -> Option<St
     first_version_line(&resolved, path_env)
 }
 
-/// Resolves `clang++-19` on `PATH` and checks `--version` succeeds. C++ tests
-/// look up `clang++-19` (or `clang++`) on `PATH` — never `clang-19` alone and
-/// never `/usr/lib/llvm-19/bin` directly — so `probe_clang_19` strictly
-/// requires `clang++-19` on `PATH` (WP-240 SF-1), while `check_preflight`
-/// separately requires `clang-19` on `PATH` for `xtask/tests/corpus.rs`
-/// (WP-240 N-B).
-fn probe_clang_19(path_env: Option<&OsStr>) -> Option<String> {
-    let prog = find_on_path("clang++-19", path_env)?;
+/// Resolves `name` on `PATH` and returns the first line of a successful
+/// `--version`. C++ tests look up `clang++-19` (or `clang++`) on `PATH` —
+/// never `/usr/lib/llvm-19/bin` directly — so `preflight` requires
+/// `clang++-19` on `PATH` (WP-240 SF-1), and `clang-19` on `PATH` for
+/// `xtask/tests/corpus.rs` (WP-240 N-B); each has its own probe and its own
+/// field of the `host:` line (WP-240 N-F).
+fn probe_on_path(name: &str, path_env: Option<&OsStr>) -> Option<String> {
+    let prog = find_on_path(name, path_env)?;
     first_version_line(&prog, path_env)
 }
 
@@ -1146,7 +1150,9 @@ fn cargo_ok_with_env(
 /// Runs `cargo` through [`slip_exec::process::Child`] while forwarding its
 /// stdout to `out` (stderr inherited so cargo progress streams live) and
 /// extracting any skip lines (`SKIP …` / `skipped: …`) for the gate's `skips:`
-/// summary and `--require-no-skips` (WP-240 N-1).
+/// summary and `--require-no-skips` (WP-240 N-1). Only the `transform` and
+/// `clang-lint` steps use it, and it removes `SLIP_REQUIRE_ALL` from the
+/// command's environment.
 fn cargo_ok_collect_skips(
     step_name: &str,
     cargo: &OsStr,
@@ -1155,7 +1161,11 @@ fn cargo_ok_collect_skips(
     out: &mut dyn Write,
 ) -> (bool, Vec<test_runner::SkipEvent>) {
     let _ = out.flush();
-    let cmd = cargo_command(cargo, root, args);
+    let mut cmd = cargo_command(cargo, root, args);
+    // spec/harness.md §1 principle 3, §2, §6.3: `transform` and `clang-lint`
+    // run without `SLIP_REQUIRE_ALL`, whatever the caller exports, so a
+    // `require:` host-capability skip stays a skip in the gate (WP-240 SF-B).
+    cmd.env_remove(REQUIRE_ALL);
     let io = Io { stdin: Stdio::inherit(), stdout: Stdio::piped(), stderr: Stdio::inherit() };
     let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
         Ok(c) => c,

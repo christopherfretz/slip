@@ -29,15 +29,16 @@ tests are specified in `spec/pitfalls.md` §1.
 3. **Nothing is skipped silently.** `cargo xtask ci` sets `SLIP_REQUIRE_ALL=1`
    on every `test`, `kiln`, and doc-test (`cargo test --doc`) run, and checks
    host toolchain and tool prerequisites in `preflight` before running tests.
-   Gate prerequisites — the tools and corpora `preflight` checks, plus
+   Gate prerequisites — the tools and headers `preflight` checks, plus
    build-order requirements such as the `slip` binary in `verify_cli_part2` —
    fail or become `ERROR` under `SLIP_REQUIRE_ALL=1` rather than skipping.
    Host properties (volume case folding, mount trust such as `/dev/shm` and
    `/tmp`, uid 0) and the fixed item-7 clang AST dump-size limit stay `SKIP`,
    are always surfaced in the gate log, and are counted in the `skips:` summary
    (where `--require-no-skips <reason>` / `SLIP_CI_REQUIRE_NO_SKIPS` can fail
-   the gate on any named reason). The `transform` and `clang-lint` steps run
-   without `SLIP_REQUIRE_ALL=1` from `ci` because `transform`'s `require:`
+   the gate on any named reason). `ci` removes `SLIP_REQUIRE_ALL` from the
+   environment of the `transform` and `clang-lint` steps, whatever the
+   caller exports, because `transform`'s `require:`
    directive only checks host properties (`case-insensitive`), while
    `clang++-19` is already gated by `preflight` (and missing clang already
    fails `transform` without `--no-clang` and fails `clang-lint` outright);
@@ -92,7 +93,8 @@ nothing runs.
 
 - Before any step runs (after rejecting `SLIP_BLESS`), the gate prints its
   first line naming the host's toolchain versions and pinned Kiln commit:
-  `host: rustc=<ver>; clang-19=<ver>; libc++=<ver>; libstdc++=<ver>; kiln=<pin>`.
+  `host: rustc=<ver>; clang++-19=<ver>; clang-19=<ver>; libc++=<ver>; libstdc++=<ver>; kiln=<pin>`
+  (`clang++-19=` and `clang-19=` from `--version` of each on `PATH`).
 - `preflight` checks every gate prerequisite before `lint` on full runs:
   `clang++-19` and `clang-19` on `PATH`, libc++ 19 headers
   (`/usr/lib/llvm-19/include/c++/v1/ranges`), libstdc++ C++ standard library
@@ -130,7 +132,9 @@ nothing runs.
   workspace (including tests and benchmarks) fail the gate.
 
 Cargo is `$CARGO` if set and non-empty, else `cargo` on `PATH`, run in the
-repository root with the inherited environment and output. A cargo that
+repository root with the inherited environment and output, less the
+variables the gate removes (`SLIP_REQUIRE_ALL` for `transform` and
+`clang-lint`, below; the pair tests' variables, §6.1). A cargo that
 cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
 
@@ -143,8 +147,10 @@ discovered executables against `cargo metadata --no-deps --format-version 1`
 printing a note naming them), run the binaries concurrently with
 `--show-output` and `SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose
 passing-test output while surfacing every skip line into the gate log), and
-run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1`. The
-`transform` and `clang-lint` steps run without `SLIP_REQUIRE_ALL=1` (their
+run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1`, whatever
+the caller exports. The `transform` and `clang-lint` steps run with
+`SLIP_REQUIRE_ALL` removed from their environment, whatever the caller
+exports (their
 `require:` checks are host properties such as `case-insensitive`, while
 `clang++-19` is already enforced by `preflight` and by `transform`/`clang-lint`
 themselves), and any emitted `SKIP …` lines still feed into the gate's skip
@@ -641,12 +647,13 @@ off|skipped: <reason>` for each. Exit status 1 if the gate would fail.
 
 **`SLIP_REQUIRE_ALL=1`** (§1 principle 3): `cargo xtask ci` sets
 `SLIP_REQUIRE_ALL=1` on every `test`, `kiln`, and doc-test (`--doc`) run to
-enforce gate prerequisites (the tools and corpora `preflight` checks, plus
+enforce gate prerequisites (the tools and headers `preflight` checks, plus
 build-order requirements such as the `slip` binary in `verify_cli_part2`).
 Host properties (volume case folding, mount trust, uid 0) and the fixed
 item-7 dump-size limit stay `SKIP` and are surfaced and counted in the
-`skips:` summary. `cargo xtask ci` deliberately runs `transform` and
-`clang-lint` without `SLIP_REQUIRE_ALL=1` because `transform`'s `require:`
+`skips:` summary. `cargo xtask ci` deliberately removes `SLIP_REQUIRE_ALL`
+from the environment of `transform` and `clang-lint`, whatever the caller
+exports, because `transform`'s `require:`
 directive checks host properties (`case-insensitive`, §6.2), while
 `clang++-19` is already gated by `preflight` (and missing clang fails
 `transform` without `--no-clang` and fails `clang-lint` outright); any
