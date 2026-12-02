@@ -5940,6 +5940,89 @@ fn fold_name_target_block_scope_extern() {
     }
 }
 
+/// Ruling on P-b's stop (bug class: a policy target bound by matching printed names
+/// instead of by the structured designator): a namespace-scope using-declarator has the
+/// designator (its namespace, the name it introduces, `using_decl`), so a name target
+/// binds it with every other unit of that name (`stay legacy::g`: the using-declaration
+/// and `g(int)`), with or without an inline segment; each declarator of `using dep::f,
+/// dep::h;` is its own unit (Kiln records one using-declaration per declarator) with its
+/// own designator, the second one too (keeping one keeps the other through the render's
+/// refusal to split their declaration, a pin of the next round:
+/// `policy_stay_name_target_binds_using_declarations`); an operator's. `using enum` introduces no
+/// designator: `stay legacy::Red` names nothing and fails closed.
+#[test]
+fn fold_name_target_using_declarations() {
+    let fx = Fixture::build(
+        "pb_using_declarations",
+        &[
+            (
+                "d.h",
+                "namespace dep { inline int f(double) { return 1; } inline int g(double) { return 1; }\n\
+                 struct O {}; inline int operator<<(O, int) { return 7; } enum class E { Red = 5 };\n\
+                 inline int operator>>(O, int) { return 8; }\n\
+                 inline int h(double) { return 2; } }\n",
+            ),
+            (
+                "h.h",
+                "#include \"d.h\"\n\
+                 namespace legacy {\n\
+                 using dep::g; inline int g(int) { return 0; }\n\
+                 using dep::f, dep::h;\n\
+                 using dep::operator<<;\n\
+                 using dep::operator>>;\n\
+                 using enum dep::E;\n\
+                 inline namespace v1 { using dep::g; }\n\
+                 }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"h.h\"\nint call() { return legacy::g(1) + legacy::g(1.5) + legacy::f(1.5)\n\
+                 + legacy::h(1.5) + (dep::O{} << 1) + (dep::O{} >> 1) + int(legacy::Red); }\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let run = |pol: &str| {
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse(pol).unwrap();
+        fx.fold_with(&mut opts)
+    };
+    let bound = |pol: &str| {
+        let out = run(pol).unwrap_or_else(|e| panic!("{pol}: {e:?}"));
+        assert_eq!(out.bindings.len(), 1, "{pol}");
+        (out.bindings[0].form, out.bindings[0].units.clone())
+    };
+    // `legacy::g`: the using-declaration, `g(int)` and the inline namespace's
+    // using-declaration (its rendering with `v1` elided).
+    let (form, g) = bound("stay legacy::g\n");
+    assert_eq!((form, g.len()), (PolicyTargetForm::Name, 3), "{g:?}");
+    // `legacy::v1::g`: the inline namespace's using-declaration alone, one of them.
+    let (form, v1) = bound("stay legacy::v1::g\n");
+    assert_eq!((form, v1.len()), (PolicyTargetForm::Name, 1));
+    assert!(g.contains(&v1[0]), "{g:?} {v1:?}");
+    // Each declarator of `using dep::f, dep::h;`: its own unit, by its own name.
+    let (form, f) = bound("stay legacy::f\n");
+    assert_eq!((form, f.len()), (PolicyTargetForm::Name, 1));
+    let (form, h) = bound("stay legacy::h\n");
+    assert_eq!((form, h.len()), (PolicyTargetForm::Name, 1));
+    assert_ne!(f, h);
+    let (form, shl) = bound("stay legacy::operator<<\n");
+    assert_eq!((form, shl.len()), (PolicyTargetForm::Name, 1));
+    // A spelling that ends in `>` (its label `legacy::<using dep::operator>>>` read back
+    // would lose it).
+    let (form, shr) = bound("stay legacy::operator>>\n");
+    assert_eq!((form, shr.len()), (PolicyTargetForm::Name, 1));
+    assert_ne!(shl, shr);
+    // The fold's label of a using-declaration is Kiln's display name (`legacy::g`, the
+    // name step's), not `slip units`' `legacy::<using dep::g>` (the harness's label arm,
+    // ledger row 83): that names nothing here, and fails closed.
+    let err = run("stay legacy::<using dep::g>\n").unwrap_err();
+    assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{err:?}");
+    // `using enum`: no designator; `legacy::Red` names nothing.
+    let err = run("stay legacy::Red\n").unwrap_err();
+    assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{err:?}");
+}
+
 /// Row 100 (`224r` §1.3 & §6): hidden friend (`how == FriendFirst`) binds by name target
 /// `stay legacy::tget` and pulls its befriending class into the stay set via S7.
 #[test]

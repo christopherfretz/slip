@@ -153,33 +153,71 @@ within a format version.
 
 Every namespace-scope unit has a 32-byte **unit id** (`Digest`) that identifies
 it across the fold, policies (`migrate.md` §4.2, §7) and `slip declare` /
-`slip units` (P-b; not yet implemented):
+`slip units` (design 224r §2):
 
 - **Program-wide unit:** its `KeyId` (`digest.md` §3).
 - **TU-local unit declared in `file`:** `local_unit_key(KeyId, file) =
   H("slip.migrate.local_unit.v1", encode(KeyId, file))`, where `file` is the
-  canonical byte path of its declaring file.
+  canonical byte path of the expansion file of its **first declaration in
+  its translation unit** (Kiln's declaration order; for a declaration a
+  macro writes, the file of the macro's invocation). Later declarations in
+  other files do not change it: a `static` declared in a header and
+  defined in `a.cpp` and in `b.cpp` is one unit id, the header's, in both
+  translation units (the header's declaration is one text, shared); one
+  declared in `a.cpp` before the header redeclares it has `a.cpp`'s there
+  and the header's elsewhere. A unit is TU-local when its entity has
+  internal linkage or is inside an unnamed namespace (Kiln's
+  `Ast::linkage`, `Ast::in_anonymous_namespace`); a using-declaration in an
+  unnamed namespace, with no linkage of its own, is TU-local by the
+  second clause. A TU-local unit whose first declaration is in no file has
+  no unit id.
+- **Any other unit** (a part unit, a namespace-scope using-declaration or
+  namespace alias outside unnamed namespaces): its `KeyId`.
+
+**One function.** `slip_digest::query::unit_id_of` gives every unit id,
+with the predicate `query::is_tu_local`: the fold's unit keys
+(`Keys::unit_id`) and `slip declare` / `slip units` (`Record::unit_id`)
+both take theirs from it, never working one out apart (review of P-b,
+finding 1). The ownership extract files a TU-local entity under the file
+`unit_id_of` scopes its id by (`Keys::unit_id_and_file`), and the fold's
+`local_unit_key(KeyId, file)` over that blob's file is that id: the blob
+carries the one function's file, not a file the extract chose (re-check
+b of P-b, SF-1).
+
+**Ids are per checkout.** A TU-local unit id hashes the file's absolute
+path, so it differs from one checkout (or build tree) to the next: a
+policy that carries `@<hex>` of a TU-local unit is not portable. In
+another checkout it names nothing and fails closed (`PolicyNamesNothing`,
+`NoUnit`), with the hint below when the digits start its `KeyId`.
+
+A name target (`stay legacy::g`) binds the unit ids of every unit whose
+designator renders as it (`spec/migrate.md` §2.2, §7). A using-declarator
+at namespace scope is one such unit: its designator is the namespace that
+holds it and the name it introduces (`using_decl`), so `legacy::g` names
+`using dep::g;` in `legacy` with `legacy::g(int)`. A using-directive,
+`using enum`, a shadow and a using-declaration at class or block scope
+have no designator.
 
 **`@<hex>` prefix references (`slip_model::unit_ref`).** A key reference has the
 form `@` followed by **16 to 64 lower-case hexadecimal digits**, matching the
 leading hex digits of a unit id. One resolver (`unit_ref::resolve(hex, ids)`)
-decides every `@<hex>` reference in policies (and in `slip declare`, P-b; not
-yet implemented):
+decides every `@<hex>` reference in policies and in `slip declare`
+(`spec/verify.md` §2.3):
 
 - **One** unit id starts with `hex`: binds that unit.
 - **Two or more** unit ids start with `hex`: fails closed as ambiguous, listing
   every matching unit's full 64-digit unit id.
 - **Zero** unit ids start with `hex`: fails closed as unknown (`PolicyNamesNothing`,
-  and `NoUnit` in `slip declare`, P-b; not yet implemented). If `hex` prefixes
+  and `NoUnit` in `slip declare`). If `hex` prefixes
   the raw `KeyId` of one or more TU-local units, the diagnostic lists their unit
   ids and declaring files as a hint; `@<raw KeyId>` never binds a TU-local unit.
 
 **Printing.** Every listing (`FoldOutput::notes`, `slip migrate survey`, and
-`slip units`, P-b; not yet implemented) prints the first 16 lower-case hex
+`slip units`, `spec/exec.md` §8.9) prints the first 16 lower-case hex
 digits of each unit id (`unit_ref::short_labels`); whenever two unit ids in the
 same listing share their first 16 digits, both are printed in full (64 digits).
 Any diagnostic asking the user to disambiguate (`PolicyAmbiguous`, and
-`Ambiguous` in `slip declare`, P-b; not yet implemented) prints full 64-digit
+`Ambiguous` in `slip declare`, and `slip units --fields`) prints full 64-digit
 unit ids.
 
 ## 4. JSON

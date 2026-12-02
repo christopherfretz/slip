@@ -647,17 +647,27 @@ void* operator new[](decltype(sizeof(0)), legacy::Tag) noexcept;
         });
         assert_eq!(keys.designator(e_closure), None, "closure type has no designator");
 
-        // Content-keyed `static_assert`, `using`-declaration, `using`-shadow, `using`-directive,
-        // decomposition & binding.
+        // Content-keyed `static_assert`, `using`-shadow, `using`-directive, decomposition &
+        // binding (and the namespace-scope `using`-declaration, which has one).
         let e_sa = find_entity("static_assert", input, &mut keys, |i, _, e, _| {
             i.ast.decls.get(e).kind() == DeclKind::StaticAssert
         });
         assert_eq!(keys.designator(e_sa), None, "static_assert has no designator");
 
+        // A namespace-scope using-declarator is designated by its namespace and the
+        // name it introduces, `using_decl` (ruling on P-b's stop;
+        // `designator_using_declarations` has the other shapes).
         let e_using_decl = find_entity("using_decl", input, &mut keys, |i, _, e, _| {
             i.ast.decls.get(e).kind() == DeclKind::Using
         });
-        assert_eq!(keys.designator(e_using_decl), None, "using-declaration has no designator");
+        assert_desig(
+            keys.designator(e_using_decl),
+            &leg,
+            "U",
+            DesignatorHow::UsingDecl,
+            |n| matches!(n, Name::Identifier(b) if b == b"U"),
+            "using ::other::U",
+        );
 
         let e_using_shadow = find_entity("using_shadow", input, &mut keys, |i, _, e, _| {
             i.ast.decls.get(e).kind() == DeclKind::UsingShadow
@@ -684,6 +694,103 @@ void* operator new[](decltype(sizeof(0)), legacy::Tag) noexcept;
         });
         assert_eq!(keys.designator(e_binding), None, "structured binding has no designator");
     });
+}
+
+/// Ruling on P-b's stop (bug class: a policy target bound by matching printed names
+/// instead of by the structured designator): every namespace-scope using-declarator has
+/// the designator (its namespace, the name it introduces, `using_decl`), the name from
+/// Kiln's record of the using-declaration, never from its label (`legacy::<using
+/// dep::g>`): each declarator of `using dep::f, dep::g;` (Kiln records one
+/// using-declaration per declarator), operators (`>>`, whose label ends `>>>`), a
+/// type, a member of an inline namespace. A using-declaration at class or block scope, `using enum`, a
+/// using-directive and a shadow have none.
+#[test]
+fn designator_using_declarations() {
+    let src = r"
+namespace dep {
+    int f(double);
+    int g(double);
+    struct T {};
+    struct O {};
+    int operator<<(O, int);
+    int operator>>(O, int);
+    enum class E { Red };
+    struct B { int mb(); };
+}
+namespace legacy {
+    using dep::f, dep::g;
+    using dep::T;
+    using dep::operator<<;
+    using dep::operator>>;
+    using enum dep::E;
+    using namespace dep;
+    inline namespace v1 { using dep::g; }
+    struct D : dep::B { using dep::B::mb; };
+    inline int blk() { using dep::f; return f(1.5); }
+}
+";
+    snippet(src, |input| {
+        let mut keys = Keys::new(input);
+        let ast = input.ast;
+        // Per using-declaration (`DeclKind::Using`), its designator; every other shape
+        // must have none.
+        let mut using = Vec::new();
+        let mut others = 0usize;
+        for d in ast.decls.ids() {
+            let kind = ast.decls.get(d).kind();
+            let e = keys.entity(d);
+            match kind {
+                DeclKind::Using => using.push(keys.designator(e).map(|des| {
+                    des.validate().unwrap();
+                    (String::from_utf8(des.full_rendering()).unwrap(), des.how, des.name)
+                })),
+                DeclKind::UsingShadow | DeclKind::UsingEnum | DeclKind::UsingDirective => {
+                    assert_eq!(keys.designator(e), None, "{kind:?}");
+                    others += 1;
+                }
+                _ => {}
+            }
+        }
+        // Six shadows (f, g, T, operator<<, v1's g, the member's mb; the block's f, if
+        // Kiln lists it), `using enum` and its enumerator's shadow, the directive.
+        assert!(others >= 8, "{others}");
+        using.sort();
+        let shl = op_name(input, b"operator<<").expect("`dep::operator<<`");
+        let shr = op_name(input, b"operator>>").expect("`dep::operator>>`");
+        let des = |r: &str, n: Name| Some((r.to_owned(), DesignatorHow::UsingDecl, n));
+        let id = |s: &str| Name::Identifier(s.as_bytes().to_vec());
+        let mut want = vec![
+            // The member's `using dep::B::mb;` and the block's `using dep::f;`.
+            None,
+            None,
+            des("legacy::T", id("T")),
+            des("legacy::f", id("f")),
+            // The second declarator of `using dep::f, dep::g;`.
+            des("legacy::g", id("g")),
+            des("legacy::operator<<", shl),
+            // A spelling that ends in `>`: the label `legacy::<using dep::operator>>>`
+            // read back would lose it.
+            des("legacy::operator>>", shr),
+            des("legacy::v1::g", id("g")),
+        ];
+        want.sort();
+        assert_eq!(using, want);
+    });
+}
+
+/// The structured name of `dep`'s operator function spelt `spelling`, from Kiln's record
+/// (`Keys::designator` of the function).
+fn op_name(input: &Input<'_>, spelling: &[u8]) -> Option<Name> {
+    let mut keys = Keys::new(input);
+    let ast = input.ast;
+    ast.decls.ids().find_map(|d| {
+        if ast.decls.get(d).kind() != DeclKind::Function {
+            return None;
+        }
+        let e = keys.entity(d);
+        let des = keys.designator(e)?;
+        (des.spelling == spelling).then_some(des.name)
+    })
 }
 
 /// WP-224 closing MF (kills mutant `X4`: `block_first` taking the outermost enclosing
