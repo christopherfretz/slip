@@ -117,8 +117,14 @@ fn zz_images(tag: &str, done: &Done, obs: &[(&str, &[&str])]) {
 /// One unit id (the header's) for the two TUs' `hs`; `stay @<it>` = `stay legacy::hs`.
 #[test]
 fn zz_review224pbb_hdr_static_used_by_inline() {
-    let h = "#pragma once\nnamespace legacy { static int hs() { return 4; }\n\
-             inline int user() { return $(hs|legacy::hs)(); } inline int m() { return 2; } }\n";
+    let hdr = |q: &str| {
+        format!(
+            "#pragma once\nnamespace legacy {{ static int hs() {{ return 4; }}\n\
+             inline int user() {{ return $(hs|={q}::hs)(); }} inline int m() {{ return 2; }} }}\n"
+        )
+    };
+    let (h, h_moved) = (hdr("::legacy"), hdr("::acme"));
+    let h = h.as_str();
     let a = "#include \"h.h\"\nint fb();\n\
              int main() { return $(legacy::user)() + fb() + $(legacy::m)() == 10 ? 0 : 1; }\n";
     let b = "#include \"h.h\"\nint fb() { return $(legacy::user)(); }\n";
@@ -145,6 +151,7 @@ fn zz_review224pbb_hdr_static_used_by_inline() {
     same(tag, &done, "h.h", "legacy::hs() * 10 + 1");
     // `stay legacy::user`: `hs` moves, the user stays and calls it qualified.
     let tag = "zz_rb_hs_user";
+    let files = [("h.h", h_moved.as_str()), ("a.cpp", a), ("b.cpp", b)];
     let r = run(tag, &files, &obs, "stay legacy::user\n");
     link_run(tag, &r, &["a.cpp", "b.cpp"]);
     same(tag, &r, "h.h", "legacy::user()");
