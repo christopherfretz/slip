@@ -531,6 +531,29 @@ struct Designation {
     unit_file: Option<Vec<u8>>,
 }
 
+/// `Record::local` and `Record::files` of `u`: whether its entity is not
+/// program-wide, and then the files of its redeclaration chain (none when
+/// a declaration is in no file or the chain is too long).
+fn local_files(w: &mut Walk<'_>, u: &Written) -> (bool, Vec<Vec<u8>>) {
+    match u.entity {
+        Some(e) if u.kind != KeyKind::Namespace && !w.is_program_wide(e, u.kind) => {
+            let chain = w.chain(e);
+            let mut files = BTreeSet::new();
+            if !chain.is_empty() && chain.len() <= crate::units::REDECL_LIMIT {
+                for decl in chain {
+                    let Some(path) = w.decl_file(decl) else {
+                        files.clear();
+                        break;
+                    };
+                    files.insert(path);
+                }
+            }
+            (true, files.into_iter().collect())
+        }
+        _ => (false, Vec::new()),
+    }
+}
+
 fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec<Record>, String> {
     let mut out = Vec::with_capacity(written.len());
     let mut ns_segs = crate::query::NsSegs::new();
@@ -575,23 +598,7 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
                 ));
             }
         }
-        let (local, files) = match u.entity {
-            Some(e) if u.kind != KeyKind::Namespace && !w.is_program_wide(e, u.kind) => {
-                let chain = w.chain(e);
-                let mut files = BTreeSet::new();
-                if !chain.is_empty() && chain.len() <= crate::units::REDECL_LIMIT {
-                    for decl in chain {
-                        let Some(path) = w.decl_file(decl) else {
-                            files.clear();
-                            break;
-                        };
-                        files.insert(path);
-                    }
-                }
-                (true, files.into_iter().collect())
-            }
-            _ => (false, Vec::new()),
-        };
+        let (local, files) = local_files(w, u);
         let Designation { designator, tu_local, unit_id, unit_file } =
             designation(w, &mut ns_segs, u);
         out.push(Record {

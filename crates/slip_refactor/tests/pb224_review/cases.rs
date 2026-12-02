@@ -50,12 +50,10 @@ fn post_text(done: &Done, rel: &str) -> String {
 
 fn same(tag: &str, done: &Done, inc: &str, expr: &str) {
     let [pre, post] = checker(done, inc, expr);
-    let posts: String = done
-        .fx
-        .sources
-        .iter()
-        .map(|(rel, _, _)| format!("--- {rel}\n{}", post_text(done, rel)))
-        .collect();
+    let mut posts = String::new();
+    for (rel, _, _) in &done.fx.sources {
+        let _ = write!(posts, "--- {rel}\n{}", post_text(done, rel));
+    }
     eprintln!("pb-review {tag}: `{expr}`: pre {pre:?} post {post:?}\n{posts}");
     assert_eq!(pre, post, "{tag}: `{expr}` differs:\n{posts}\n{}", done.summary());
 }
@@ -240,7 +238,7 @@ fn pb_review_e2e_tu_local_at() {
     let r = fold_with(&format!("stay @{}\n", &raw.to_string()[..16]));
     eprintln!(
         "pb-review {tag}: raw KeyId @: {:?}",
-        r.as_ref().map(|o| locals(o)).map_err(|e| e.to_string())
+        r.as_ref().map(&locals).map_err(ToString::to_string)
     );
     assert!(r.is_err() || locals(r.as_ref().unwrap()).is_empty());
 }
