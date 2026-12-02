@@ -1,0 +1,4 @@
+spec: edits.md §9.2; WP-237 FR1 variant (member implicitly instantiated before class explicit instantiation, so POIs differ)
+from: n::S::f
+to: g
+kind: function
