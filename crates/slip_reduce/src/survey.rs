@@ -28,7 +28,10 @@ use slip_model::unit_ref;
 use slip_model::{Shard, Status};
 
 use crate::Shards;
-use crate::fold::{EntityInfo, FoldContext, FoldOutput, FoldRule, PolicyBinding, PolicyTargetForm};
+use crate::fold::{
+    ContentKeyCollision, EntityInfo, FoldContext, FoldOutput, FoldRule, PolicyBinding,
+    PolicyTargetForm,
+};
 
 /// JSON format identifier for `slip migrate survey --format json`.
 pub const SURVEY_JSON_FORMAT: &str = "slip.survey.v1";
@@ -1361,8 +1364,45 @@ pub fn build_report(
         census,
         estimate,
         policy_bindings: fold_out.bindings.clone(),
-        notes: fold_out.notes.clone(),
+        notes: survey_notes(fold_out, relative_to),
     }
+}
+
+/// How many provisional collisions the survey's note names (`spec/migrate.md` §10).
+const PROVISIONAL_COLLISIONS_NAMED: usize = 5;
+
+/// The report's notes: the fold's notes, then (review 243 SF-2) one line for the
+/// content-key collisions read in a refused round 0, if any
+/// (`FoldOutput::provisional_collisions`): their count and the first
+/// [`PROVISIONAL_COLLISIONS_NAMED`] staying and moving copies. They are not errors (the
+/// round applies nothing and its sides are provisional), but each may be a true
+/// collision the first round with no refusal fails on (design 232r §5.4, CS-1).
+fn survey_notes(fold_out: &FoldOutput, relative_to: Option<&[u8]>) -> Vec<String> {
+    let mut notes = fold_out.notes.clone();
+    let all = &fold_out.provisional_collisions;
+    if all.is_empty() {
+        return notes;
+    }
+    let at = |(file, offset): &(Vec<u8>, u64)| format!("{}@{offset}", rel_path(file, relative_to));
+    let named: Vec<String> = all
+        .iter()
+        .take(PROVISIONAL_COLLISIONS_NAMED)
+        .map(|c: &ContentKeyCollision| {
+            format!("unit {} stays at {} and moves at {}", c.id, at(&c.staying), at(&c.moving))
+        })
+        .collect();
+    let more = all.len().saturating_sub(named.len());
+    let mut line = format!(
+        "content_key_split provisional: {} in a refused round (not an error; read again once \
+         its refusals' pins are added): {}",
+        all.len(),
+        named.join("; ")
+    );
+    if more > 0 {
+        let _ = write!(line, "; and {more} more");
+    }
+    notes.push(line);
+    notes
 }
 
 impl SurveyReport {

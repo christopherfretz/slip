@@ -2483,3 +2483,126 @@ int main_use() { return legacy::frag_fn() + req_fn() + legacy::opened_fn(); }
     let opens = fx.generated(0, "gen/opens.h");
     assert!(opens.opens_root);
 }
+
+/// Review 243 SF-2: the survey folds round 0 once, with no pins. WP-243 reads content-key
+/// collisions only in a round with no block refusal, so on a tree where round 0 refuses
+/// anywhere the survey saw no collision at all (design 232r §5.4's CS-1 trigger could
+/// never fire). The refused round now records the collisions it reads
+/// (`FoldOutput::provisional_collisions`) and the report notes them, without an error.
+/// `x.h` holds a true collision (block 1's `static_assert` stays beside `S`, block 3's
+/// moves with `k`) behind block 2's `macro_body` refusal at `SM`: the survey's round 0
+/// returns `Ok`, refuses, and reports the pair with both offsets. The control (no copy
+/// in block 3) refuses the same way and notes nothing.
+#[test]
+fn survey_reports_provisional_collision_behind_round0_refusal() {
+    let x = "#pragma once\n\
+             #define SM struct P { int p; }; struct Q { int q; };\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(long) >= 4); }\n\
+             namespace legacy { SM }\n\
+             namespace legacy { static_assert(sizeof(long) >= 4); constexpr int k() { return 1; } }\n";
+    let x_ctl = "#pragma once\n\
+                 #define SM struct P { int p; }; struct Q { int q; };\n\
+                 namespace legacy { struct S { int s; }; static_assert(sizeof(long) >= 4); }\n\
+                 namespace legacy { SM }\n\
+                 namespace legacy { constexpr int k() { return 1; } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return legacy::S{1}.s + legacy::P{2}.p + legacy::Q{3}.q + legacy::k(); }\n";
+    for (tag, xh) in [("collision", x), ("control", x_ctl)] {
+        let files: &[(&str, &str)] = &[("x.h", xh), ("m.cpp", m)];
+        let fx =
+            SurveyFixture::build(&format!("review243-sf2-{tag}"), files, &[("m.cpp", &[])], false);
+        let census = collect_census(&fx.shards, None).unwrap();
+        let handle = SurveyHandle::new();
+        let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
+        opts.policy = Policy::parse("stay legacy::S\nstay legacy::P\n").unwrap();
+        opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
+        let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts)
+            .unwrap_or_else(|e| panic!("{tag}: the survey's round 0 must not fail: {e}"));
+        let kinds: Vec<_> = out
+            .file_parts
+            .values()
+            .flat_map(|p| &p.blocks)
+            .flat_map(|b| &b.refusals)
+            .map(|r| r.kind)
+            .collect();
+        assert_eq!(kinds, [slip_model::migrate::BlockRefusalKind::MacroBody], "{tag}: round 0");
+        let snap = handle.take().unwrap();
+        let root = fx.tree.root().to_string_lossy().into_owned();
+        let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
+        let text = report.render_text();
+        let json = report.render_json().unwrap();
+        let at = |n| xh.match_indices("static_assert(").nth(n).unwrap().0 as u64;
+        if tag == "control" {
+            assert!(
+                out.provisional_collisions.is_empty(),
+                "{tag}: {:?}",
+                out.provisional_collisions
+            );
+            assert!(!text.contains("content_key_split"), "{tag}:\n{text}");
+            continue;
+        }
+        let c = match out.provisional_collisions.as_slice() {
+            [c] => c,
+            other => panic!("{tag}: one provisional collision: {other:?}"),
+        };
+        let x_path = format!("{root}/x.h").into_bytes();
+        assert_eq!(c.staying, (x_path.clone(), at(0)), "{tag}: the staying copy");
+        assert_eq!(c.moving, (x_path, at(1)), "{tag}: the moving copy");
+        let note = format!(
+            "content_key_split provisional: 1 in a refused round (not an error; read again \
+             once its refusals' pins are added): unit {} stays at x.h@{} and moves at x.h@{}",
+            c.id,
+            at(0),
+            at(1)
+        );
+        assert!(report.notes.contains(&note), "{tag}: {:?}", report.notes);
+        assert!(text.contains(&format!("notes:\n  {note}\n")), "{tag}:\n{text}");
+        assert!(json.contains(&note), "{tag}:\n{json}");
+    }
+}
+
+/// Review 243 SF-2, the note's bound: seven true collisions behind round 0's refusal
+/// (seven distinct `static_assert`s, each beside the staying `S` and again in the moving
+/// block 3). The fold records all seven, in id order; the note counts seven, names the
+/// first five and ends `; and 2 more`.
+#[test]
+fn survey_provisional_collision_note_names_first_five() {
+    let asserts: String = (1..=7)
+        .map(|n| format!("static_assert(sizeof(long) >= {n});"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let x = format!(
+        "#pragma once\n\
+         #define SM struct P {{ int p; }}; struct Q {{ int q; }};\n\
+         namespace legacy {{ struct S {{ int s; }}; {asserts} }}\n\
+         namespace legacy {{ SM }}\n\
+         namespace legacy {{ {asserts} constexpr int k() {{ return 1; }} }}\n"
+    );
+    let m = "#include \"x.h\"\n\
+             int use() { return legacy::S{1}.s + legacy::P{2}.p + legacy::Q{3}.q + legacy::k(); }\n";
+    let files: &[(&str, &str)] = &[("x.h", &x), ("m.cpp", m)];
+    let fx = SurveyFixture::build("review243-sf2-bound", files, &[("m.cpp", &[])], false);
+    let census = collect_census(&fx.shards, None).unwrap();
+    let handle = SurveyHandle::new();
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
+    opts.policy = Policy::parse("stay legacy::S\nstay legacy::P\n").unwrap();
+    opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
+    let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
+    let all = &out.provisional_collisions;
+    assert_eq!(all.len(), 7, "{all:?}");
+    assert!(all.windows(2).all(|w| w[0].id < w[1].id), "id order: {all:?}");
+    let snap = handle.take().unwrap();
+    let root = fx.tree.root().to_string_lossy().into_owned();
+    let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
+    let note = report
+        .notes
+        .iter()
+        .find(|n| n.starts_with("content_key_split provisional: 7 in a refused round"))
+        .unwrap_or_else(|| panic!("{:?}", report.notes));
+    assert_eq!(note.matches(" stays at x.h@").count(), 5, "{note}");
+    assert!(note.ends_with("; and 2 more"), "{note}");
+    for c in &all[..5] {
+        assert!(note.contains(&format!("unit {} stays at", c.id)), "{note}");
+    }
+    assert!(!note.contains(&all[5].id.to_string()), "{note}");
+}
