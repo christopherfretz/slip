@@ -560,3 +560,39 @@ fn pb_recheck_b_e2e_static_template_hdr() {
     check_images(tag, &done, &obs, &pre_pol);
     link_run(tag, &done, &["a.cpp", "b.cpp"]);
 }
+
+/// Re-check b of P-b, SF-1 (mutant Y2, "`relocate::is_internal_linkage` by linkage only"):
+/// the ownership extract lists every TU-local namespace-scope unit under `--from` in
+/// its file's `local` entries (W3), by the one TU-local predicate (`spec/model.md`
+/// §3.1), with its file from the one function. A using-declaration in an unnamed
+/// namespace has no linkage of its own: in a dependency's header (not owned, so no
+/// "plain unit" either) only the TU-local test lists it, as a dependency entry under
+/// that header.
+#[test]
+fn pb_recheck_b_dependency_unnamed_using_decl_is_local() {
+    let dep = "#pragma once\nnamespace dep2 { inline int ud() { return 4; } }\n\
+               namespace legacy { namespace { using dep2::ud; } }\n";
+    let a = "#include \"d.h\"\nnamespace legacy { inline int m() { return 2; } }\n\
+             int main() { return legacy::ud() + $(legacy::m)() == 6 ? 0 : 1; }\n";
+    let files = [("dep/d.h", dep), ("a.cpp", a)];
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[])];
+    let tag = "pb_rb_dep_unnamed_ud";
+    let fx = Fixture::build(tag, &files, &obs);
+    let mut locals = Vec::new();
+    for o in &fx.extracted {
+        for (blob, _) in o.blobs.values() {
+            if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
+                for ent in OwnershipFact::from_bytes(pl).unwrap().local {
+                    locals.push((String::from_utf8_lossy(&blob.file).into_owned(), ent));
+                }
+            }
+        }
+    }
+    let ud: Vec<_> = locals.iter().filter(|(_, e)| e.name.ends_with("::ud")).collect();
+    eprintln!("pb-recheck-b {tag}: {ud:?}");
+    assert_eq!(ud.len(), 1, "{locals:?}");
+    assert!(ud[0].0.ends_with("/dep/d.h"), "{ud:?}");
+    assert!(ud[0].1.dependency, "{ud:?}");
+    let r = run(tag, &files, &obs, "");
+    link_run(tag, &r, &["a.cpp"]);
+}
