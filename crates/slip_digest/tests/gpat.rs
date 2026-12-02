@@ -2482,21 +2482,27 @@ fn wd1_fold_arrow_star_without_a_set_is_indeterminate() {
             "lib::f(",
         ),
     ];
+    // Kiln WP-3842 (pin 7445c40de): binary `->*` folds now record their
+    // definition-context `operator->*` set even when neither written operand
+    // can overload, so all 7 cases become `Changed` with no indeterminate
+    // `kiln/fold-arrow-star-no-oper-set` refusal (ledger row 2 trigger met;
+    // row 2's guard stays until its follow-up deletion WP).
     for (tag, body, op, call, name) in refused {
         let res = wd1_order_pair(body, op, call);
-        let keys = keys_named(&res, name);
-        assert!(!keys.is_empty(), "{tag}: no pattern key");
         assert!(
-            res.findings().iter().any(|f| f.kind == FindingKind::Indeterminate
-                && f.key.is_some_and(|k| keys.contains(&k))),
-            "{tag}: the pattern MUST be indeterminate (Kiln records no `operator->*` set for the \
-             fold), never equal: {:?}",
+            changed_named(&res, name),
+            "{tag}: Kiln WP-3842 records the `operator->*` set: the pattern MUST be Changed: {:?}",
+            res.findings()
+        );
+        assert!(
+            !res.has_finding(FindingKind::Indeterminate),
+            "{tag}: with Kiln WP-3842's set recorded, the pattern MUST NOT be indeterminate: {:?}",
             res.findings()
         );
         for (side, out) in [("pre", &res.pre_out), ("post", &res.post_out)] {
             assert!(
-                out.causes.iter().any(|(k, c)| keys.contains(k) && *c == FOLD_ARROW_STAR_NO_SET),
-                "{tag}: {side}'s pattern MUST name `kiln/fold-arrow-star-no-oper-set`: {:?}",
+                !out.causes.iter().any(|(_, c)| *c == FOLD_ARROW_STAR_NO_SET),
+                "{tag}: {side} unexpectedly raised `kiln/fold-arrow-star-no-oper-set`: {:?}",
                 out.causes
             );
         }
@@ -7806,8 +7812,10 @@ fn fr4_arrow_star_fold_without_a_set_never_equal_in_any_context() {
         }
     }
     assert!(bad.is_empty(), "wrong equal (clang differs): {bad:?}");
-    // Only the rebuilt member template keeps the pattern's set (`Changed`).
-    assert_eq!(unrefused, ["rebuilt-member-template"]);
+    // Kiln WP-3842 (pin 7445c40de): every context now records the `operator->*`
+    // set, so all 20 cases report `Changed` without `kiln/fold-arrow-star-no-oper-set`.
+    let all_tags: Vec<&str> = FR4_CASES.iter().map(|(t, ..)| *t).collect();
+    assert_eq!(unrefused, all_tags);
 }
 
 /// PR #61 re-check e (SF-E2): an `->*` fold whose operands can overload but where no

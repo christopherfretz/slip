@@ -423,10 +423,8 @@ fn signature_refuses_an_unknown_report_member() {
 /// Re-check b Q4 (`zz_r220b_q4_c1v_friend_spec_right_image_verifies`), the right image
 /// of `c1v_friend_spec_stay_a` (`A`, `MB` stay; `fs`, `Other` move). clang 19 and gcc:
 /// `struct MB` in `friend int ::acme::fs<>(struct MB *);` inside `legacy::A` is
-/// `legacy::MB`. Kiln declares a class `acme::MB` there, so verify finds the kept
-/// `legacy::MB` moved: a false rejection from a Kiln defect (class K).
+/// `legacy::MB`. Un-ignored in WP-233: fixed by Kiln WP-3868 (pin 7445c40de).
 #[test]
-#[ignore = "Kiln: WP-3868 (a friend's elaborated type declared in the wrong scope)"]
 fn c1v_friend_spec_right_image_verifies() {
     let pre_h = "namespace legacy {\ntemplate <class T> int fs(T *) { return 1; }\n\
                  struct A { friend struct MB; friend int fs<>(struct MB *); };\n\

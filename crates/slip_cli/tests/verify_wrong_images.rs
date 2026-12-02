@@ -604,15 +604,15 @@ wrong_images! {
     wp193_c_wc1_macro_acme_cmdline => "wp193/c-wc1-macro-acme-cmdline";
     wp193_c_wc1_macro_acme_dep => "wp193/c-wc1-macro-acme-dep";
     wp193_c_wc1_macro_acme_empty => "wp193/c-wc1-macro-acme-empty";
-    #[ignore = "Kiln accepts-invalid: void g() { extern int acme; } namespace acme {} (WP-220 V1)"]
+    // Un-ignored in WP-233: fixed by Kiln WP-3856.
     wp193_c_wc2_block_extern => "wp193/c-wc2-block-extern";
-    #[ignore = "Kiln accepts-invalid: #define ATTR [[deprecated]] namespace ATTR acme::v2 {} (WP-220 V4)"]
+    // Un-ignored in WP-233: fixed by Kiln WP-3856.
     wp193_c_wc3_attr_one_view => "wp193/c-wc3-attr-one-view";
     wp193_c_wc3_attr_one_view_right => "wp193/c-wc3-attr-one-view-right";
-    #[ignore = "Kiln accepts-invalid: namespace acme { int g(); } inline namespace outer { namespace acme {} } int u() { return acme::g(); } (WP-220 V2)"]
+    // Un-ignored in WP-233: fixed by Kiln WP-3856.
     wp193_d_wd1_inline_parent_sibling => "wp193/d-wd1-inline-parent-sibling";
     wp193_d_wd2_inline_renamed_away => "wp193/d-wd2-inline-renamed-away";
-    #[ignore = "Kiln accepts-invalid: #define ATTR [[]] namespace ATTR acme::v2 {} (WP-220 V5)"]
+    // Un-ignored in WP-233: fixed by Kiln WP-3856.
     wp193_d_wd3_attr_macro_empty => "wp193/d-wd3-attr-macro-empty";
     wp193_d_wd3_attr_macro_empty_right => "wp193/d-wd3-attr-macro-empty-right";
     wp193_e_we1_root_dep_directive => "wp193/e-we1-root-dep-directive";
@@ -641,9 +641,9 @@ wrong_images! {
     wp193_f_hfg_values => "wp193/f-hfg-values";
     wp193_f_ue => "wp193/f-ue";
     wp193_f_ue_values => "wp193/f-ue-values";
-    #[ignore = "Kiln accepts-invalid: namespace other { enum E { v2 = 1 }; } namespace acme { using enum other::E; } namespace acme { namespace v2 {} } (WP-220 V3)"]
+    // Un-ignored in WP-233: fixed by Kiln WP-3856.
     wp193_f_uem => "wp193/f-uem";
-    #[ignore = "Kiln accepts-invalid: namespace other { enum E { v2 = 1 }; } namespace acme { using enum other::E; } namespace acme { namespace v2 {} } (WP-220 V3)"]
+    // Un-ignored in WP-233: fixed by Kiln WP-3856.
     wp193_f_uem_values => "wp193/f-uem-values";
     wp193_f_ueu => "wp193/f-ueu";
     wp193_f_ueu_values => "wp193/f-ueu-values";

@@ -8329,28 +8329,22 @@ fn render_wp221_kiln_km1_fails_closed() {
             ],
         ),
     ];
+    // Kiln WP-3874 (pin 7445c40de, ledger row 46): KM1 is fixed; every case now
+    // extracts cleanly without tripping Pass 3b's `member_outside_its_declaration`
+    // invariant (the check itself stays in `members.rs`).
     for (t, files) in &cases {
         let m = "#include \"x.h\"\nint main() { return 0; }\n";
         let mut fs: Vec<(&str, &str)> = files.iter().map(|(a, b)| (*a, b.as_str())).collect();
         fs.push(("m.cpp", m));
-        let Err(e) = Fixture::try_build(&format!("wp221_km1_{t}"), &fs, &one("m.cpp")) else {
-            panic!("{t}: the extract did not fail closed");
-        };
-        assert!(
-            e.starts_with("unit_unknown: member_outside_its_declaration: ")
-                && e.contains("legacy::C<char>::f()")
-                && e.contains(
-                    "is written inside legacy::C<char>, which is no member of this opening"
-                ),
-            "{t}: {e}"
-        );
+        Fixture::try_build(&format!("wp221_km1_{t}"), &fs, &one("m.cpp"))
+            .unwrap_or_else(|e| panic!("{t}: extract failed after Kiln WP-3874: {e}"));
     }
 }
 
-/// The outcome Kiln request KM1 is for: with `C<char>` and `g` listed in the opening that
-/// writes them, every policy renders and compiles.
+/// The outcome Kiln request KM1 is for (un-ignored in WP-233, fixed by Kiln
+/// WP-3874, pin 7445c40de): with `C<char>` and `g` listed in the opening that
+/// writes them, every policy renders, compiles, and verifies.
 #[test]
-#[ignore = "Kiln request KM1: a declaration after a specialisation's definition is listed in an earlier opening"]
 fn render_wp221_kiln_km1_renders() {
     for (t, files) in [
         ("one_file", vec![("x.h".to_owned(), format!("{KM1_FWD}{KM1_DEF}"))]),

@@ -2052,24 +2052,27 @@ const WP230_EXTERN_C_COLLISION_CASES: &[(&str, &str, &str)] = &[
 
 #[test]
 fn wp230_record_extern_c_fail_closed() {
-    // k1 (`internal_linkage` fn pair in `extern "C"`) and variant k1_var:
-    // Kiln diagnoses a false redefinition, so Slip fails closed with `Cause::Error`.
+    // Kiln WP-3921 (pin 7445c40de): internal-linkage functions and variables
+    // inside `extern "C"` blocks no longer populate or match `Sema::extern_c`,
+    // so both k1 and k1_var parse cleanly with zero errors and stay distinct
+    // internal entities (no `Cause::Error` or `Cause::Collision`).
     for &(tag, src) in WP230_EXTERN_C_ERROR_CASES {
         let (causes, errors) = with_input(&[("main.cpp", src)], "c++20", &[], &[], None, |input| {
             let out = digest(input, &RuleTable::empty());
             out.causes.into_iter().map(|(_, c)| c).collect::<Vec<_>>()
         })
         .unwrap_or_else(|e| panic!("{tag}: parse harness failed: {e}"));
+        assert_eq!(errors, 0, "{tag}: expected 0 errors after Kiln WP-3921");
         assert!(
-            errors > 0,
-            "{tag}: expected Kiln redefinition error (flips when Kiln fixes record_extern_c)"
+            !causes.contains(&Cause::Error) && !causes.contains(&Cause::Collision),
+            "{tag}: expected neither Cause::Error nor Cause::Collision, got {causes:?}"
         );
-        assert!(causes.contains(&Cause::Error), "{tag}: expected Cause::Error, got {causes:?}");
     }
 
-    // k2, k3, p5_lv2, p9_anonblk (from review-probes/230) plus variants k2_def_in_class,
-    // k3_fn, and k3_plain_fn: Kiln leaves the cross-namespace `extern "C"` declarations
-    // unchained, so Slip fails closed with `Cause::Collision` on their shared C-linkage key.
+    // Kiln WP-3922 (friends inside `extern "C"` blocks: k2, k2_def_in_class)
+    // and WP-3923 (block-scope `extern` inside `extern "C"` blocks: k3, k3_fn,
+    // k3_plain_fn, p5_lv2, p9_anonblk): all cross-namespace `extern "C"`
+    // declarations now chain into a single entity with zero `Cause::Collision`.
     for &(tag, src, needle) in WP230_EXTERN_C_COLLISION_CASES {
         let collisions: Vec<String> = snippet(src, |input| {
             let out = digest(input, &RuleTable::empty());
@@ -2081,8 +2084,8 @@ fn wp230_record_extern_c_fail_closed() {
                 .collect()
         });
         assert!(
-            collisions.iter().any(|n| n.contains(needle)),
-            "{tag}: expected Cause::Collision on `{needle}` (flips when Kiln fixes record_extern_c), \
+            collisions.is_empty(),
+            "{tag}: expected 0 Cause::Collision on `{needle}` after Kiln WP-3922/WP-3923, \
              got {collisions:?}"
         );
     }

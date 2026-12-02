@@ -5484,7 +5484,7 @@ fn fold_wp224_spec_pin_same_stay_set_as_template_pin() {
             &[("a.cpp", &[]), ("b.cpp", &[])],
         );
 
-        let all_f: Vec<(Digest, String)> = fx
+        let all_f_public: Vec<(Digest, String)> = fx
             .extracted
             .iter()
             .flat_map(|o| o.blobs.values())
@@ -5495,15 +5495,39 @@ fn fold_wp224_spec_pin_same_stay_set_as_template_pin() {
             .collect::<BTreeMap<_, _>>()
             .into_iter()
             .collect();
-        let (k_spec, spec_label) = all_f
+        // Kiln WP-3899 (pin 7445c40de): `Ast::linkage` now reports `Internal`
+        // for an explicit specialization on TU-local `(anonymous namespace)::X`,
+        // so `ownership::collect` records it in `OwnershipFact::local` rather
+        // than `entities`. (Both TUs still hash under `h.h` until the K-1
+        // follow-up fixes `ownership.rs` / `unit_key_why` to key explicit
+        // specializations by their written declaration's file, ledger row 74.)
+        let all_f_local: Vec<(Digest, String)> = fx
+            .extracted
+            .iter()
+            .flat_map(|o| o.blobs.values())
+            .filter_map(|(b, _)| b.row(FACT_KIND_OWNERSHIP).map(|p| (b.file.as_slice(), p)))
+            .flat_map(|(file, p)| {
+                OwnershipFact::from_bytes(p)
+                    .unwrap()
+                    .local
+                    .into_iter()
+                    .map(move |e| (local_unit_key(&e.key, file), e.name))
+            })
+            .filter(|(_, n)| n.starts_with("legacy::f"))
+            .collect::<BTreeMap<_, _>>()
+            .into_iter()
+            .collect();
+        let (k_spec, spec_label) = all_f_local
             .iter()
             .find(|(_, n)| n.contains("anonymous namespace"))
-            .unwrap_or_else(|| panic!("{tag}: spec not found in {all_f:?}"))
+            .unwrap_or_else(|| {
+                panic!("{tag}: spec not found in local {all_f_local:?} (public {all_f_public:?})")
+            })
             .clone();
-        let k_tpl = all_f
-            .iter()
-            .find(|(k, _)| *k != k_spec)
-            .map_or_else(|| panic!("{tag}: primary template not found in {all_f:?}"), |(k, _)| *k);
+        let k_tpl = all_f_public.iter().find(|(k, _)| *k != k_spec).map_or_else(
+            || panic!("{tag}: primary template not found in {all_f_public:?}"),
+            |(k, _)| *k,
+        );
 
         let run = |pol: &str| {
             let mut opts = fx.opts();
@@ -5535,11 +5559,14 @@ fn fold_wp224_spec_pin_same_stay_set_as_template_pin() {
     }
 }
 
-/// F3 identity test (`224r` §4, Kiln WP-3899): once Kiln gives a template specialisation on a
-/// TU-local template argument internal linkage ([basic.link]/15), `a.cpp` and `b.cpp` produce
-/// two distinct TU-local unit ids under `OwnershipFact::local`.
+/// F3 identity test (`224r` §4, Kiln WP-3899 + Slip K-1 follow-up): Kiln WP-3899
+/// (pin 7445c40de) now gives `legacy::f<X>` `Linkage::Internal`, moving it into
+/// `OwnershipFact::local`. Slip's `ownership.rs` / `unit_key_why` still hash
+/// `ast.decls.get(e).loc()`, which for a function-template explicit specialization
+/// is the synthetic first decl in `h.h`, collapsing `a.cpp` and `b.cpp` to one
+/// unit id until the K-1 follow-up (ledger row 74) uses the written decl's file.
 #[test]
-#[ignore = "Kiln WP-3899: linkage of a template specialisation ignores TU-local template arguments"]
+#[ignore = "Slip K-1 follow-up (ledger row 74): Kiln WP-3899 landed, but ownership.rs/unit_key_why key explicit spec by ast.first(d).loc() in h.h instead of a.cpp/b.cpp"]
 fn fold_tu_local_spec_on_unnamed_arg_two_tus_two_units() {
     let fx = Fixture::build(
         "wp224_f3_tu_local_spec_identity",

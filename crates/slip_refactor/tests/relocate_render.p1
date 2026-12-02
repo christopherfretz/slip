@@ -11,7 +11,6 @@
 # indeterminate findings and keyless `left -` stale lines (`Pin::check_class`).
 # `SLIP_P1_LIST=1` (with `--nocapture`) prints every rejection's signature instead of
 # failing, to regenerate this file; the regenerated diff is read by the reviewer.
-c1v_friend_spec_stay_a kiln_friend_elaborated_scope | finding derived_indeterminate 1 legacy::fs<legacy::MB>(legacy::MB *) | finding derived_indeterminate 1 legacy::fs<legacy::MB>(legacy::MB *)::<definition> | finding indeterminate 1 legacy::MB | observers mismatch=1 indeterminate_only=1 | stale 0 c.cpp moved fa74ee9f8e41de1c acme::MB | verdict not_verified
 c1v_local_class_none I_class | finding indeterminate 1 legacy::lf() | observers mismatch=1 indeterminate_only=1 | verdict not_verified
 c1v_local_class_stay_a I_class | finding indeterminate 1 legacy::lf() | observers mismatch=1 indeterminate_only=1 | verdict not_verified
 c2v_friend_fn_template_owned_stay_friend stay_target_unnamed | observers verified=1 | unbound no_unit legacy::fget

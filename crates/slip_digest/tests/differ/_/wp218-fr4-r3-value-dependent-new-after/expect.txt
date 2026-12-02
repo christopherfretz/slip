@@ -1,7 +1,3 @@
-# pending
-# needs: kiln
-# WP-218 fix round 4, SF-1 (re-check d R3): ledger row 81. Kiln is right
-# here at the pin (it binds `pick` at the definition), but the allocated
-# type is undeduced and row 81's guard refuses the TU. Remove `# pending`
-# with the Kiln fix of batch item 31: then `use` must not change.
+# WP-218 fix round 4, SF-1 (re-check d R3, ledger row 81); live in WP-233
+# after Kiln WP-3880 (pin 7445c40de): `use` stays unchanged (deduced at definition).
 added pick(H2<int> *)

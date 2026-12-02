@@ -1700,9 +1700,12 @@ template <> struct Q<int> {};
         kept("; class K;\nstruct U", "K");
         named("friend class K", "K");
         kept("template <> struct Q<int>;", "Q");
+        // Kiln WP-3874 (pin 7445c40de): explicit specialization definitions now
+        // create their own redeclaration `DeclId` with their own `loc` rather
+        // than reusing the forward declaration's `DeclId`.
         assert_eq!(
             decl_loc("template <> struct Q<int> {}", "Q"),
-            at(src, "template <> struct Q<int>;", "Q").0
+            at(src, "template <> struct Q<int> {}", "Q").0
         );
     });
 }
@@ -2290,16 +2293,11 @@ fn c_linkage_chain_variants() {
     );
 }
 
-/// Review 220e N2 (Kiln defect, requested through the coordinator): a block-scope
+/// Review 220e N2 (fixed by Kiln WP-3923, pin 7445c40de): a block-scope
 /// `extern int f(double);` lexically inside `extern "C" {}` has C language linkage
 /// ([dcl.link]/7: a linkage specification applies to the block-scope declaration within
-/// it) and is the function `a::f` declares (clang 19 `nm`: one symbol, `U f`). Kiln does
-/// not join it to that chain today (chain `[78]` against `83` at this pin). Slip is not
-/// hurt: `slip units` keys the block declaration `c_linkage f`, and the wrong image that
-/// moves the block out of `extern "C"` is rejected (`verify_wrong_images`,
-/// `unobserved/c-linkage-block-extern-moved-out`). Live once Kiln lands the fix.
+/// it) and chains with `a::f` (clang 19 `nm`: one symbol, `U f`).
 #[test]
-#[ignore = "Kiln: block-scope extern in linkage-spec not chained (request pending)"]
 fn c_linkage_block_scope_extern_in_a_linkage_specification_is_one_chain() {
     assert_one_chain(
         "c-linkage-block",
