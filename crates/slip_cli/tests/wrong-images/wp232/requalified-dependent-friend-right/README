@@ -1,0 +1,7 @@
+Right image of c2v_friend_spec_owned_stay_class (WP-232 requalified_dependent_friend):
+legacy::FS stays while legacy::fsp moves to acme::fsp. clang++-19 compiles pre and post
+cleanly and requires `friend constexpr int ::acme::fsp<>(FS);` (nm: _ZN6legacy2FSIiEC2Ev /
+_ZN6legacy3fspINS_2FSIiEEEEiT_ -> _ZN6legacy2FSIiEC2Ev / _ZN4acme3fspIN6legacy2FSIiEEEEiT_).
+Verify currently rejects this right image because slip_digest writes a dependent friend
+function template specialization by its written qualifier instead of the befriended
+template Kiln already records on FriendForm.{entity,found}.

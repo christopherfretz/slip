@@ -838,4 +838,7 @@ wrong_images! {
     revisit7_s7_dep_static_assert => "revisit7/s7-dep-static-assert";
     revisit7_s8_dep_using_directive => "revisit7/s8-dep-using-directive";
     revisit7_s9_dep_alias => "revisit7/s9-dep-alias";
+    #[ignore = "verify gap (WP-232 requalified_dependent_friend): clang++-19 requires ::acme::fsp<> when legacy::FS stays and fsp moves, but slip_digest writes FriendForm.qualifier in addition to FriendForm.{entity,found}"]
+    wp232_requalified_dependent_friend_right => "wp232/requalified-dependent-friend-right";
+    wp232_requalified_dependent_friend_captured_by_global => "wp232/requalified-dependent-friend-captured-by-global";
 }

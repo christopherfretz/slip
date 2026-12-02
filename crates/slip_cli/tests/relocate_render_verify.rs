@@ -1180,6 +1180,45 @@ fn units_name_lists_what_the_fold_binds() {
     }
 }
 
+/// PR #83 (WP-233) re-check b, MF-1 (bug class: a target bound by something other than
+/// the one structured unit-id source; a parity test that never reads the second source):
+/// `slip units --name legacy::f` (the records) lists exactly the unit ids the fold binds
+/// `stay legacy::f` to, for an explicit function template specialisation:
+/// - TU-local, `legacy::f<X>` with `X` in an unnamed namespace, in a.cpp and in b.cpp:
+///   the template and ONE `f<X>` id, both TUs' hashed under h.h (Kiln WP-3996, ledger
+///   row 74: `ast.first` of the specialisation sits at the primary template in h.h).
+///   Pinned at 2: when WP-3996 lands, a.cpp's and b.cpp's are two ids (3);
+/// - public, `legacy::f<Y>` in a.cpp: the template and `f<Y>`'s `KeyId`.
+///
+/// Mutant M1 (`slip_digest` `records.rs` `designation`: a TU-local record with
+/// `spec_info` gets the local unit key of another file) fails the TU-local case.
+#[test]
+fn units_name_parity_explicit_fn_spec() {
+    let h = "namespace legacy { template <class T> int f(T) { return 0; } inline int m() { return 2; } }\n";
+    let count = |fold: &[(String, Vec<slip_model::Digest>)]| {
+        fold.iter().find(|(f, _)| f == "legacy::f").map_or(0, |(_, u)| u.len())
+    };
+    let a = "#include \"h.h\"\nnamespace { struct X {}; }\n\
+             template <> int legacy::f<X>(X) { return 10; }\n\
+             int ca() { return legacy::f(X{}) + legacy::m(); }\n";
+    let b = "#include \"h.h\"\nnamespace { struct X {}; }\n\
+             template <> int legacy::f<X>(X) { return 2; }\n\
+             int cb() { return legacy::f(X{}); }\n";
+    let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b)];
+    let obs: [(&str, &[&str]); 2] = [("a.cpp", &[]), ("b.cpp", &[])];
+    let fold =
+        assert_units_name_parity("wp233_units_tu_local_fn_spec", &files, &obs, &["legacy::f"]);
+    assert_eq!(count(&fold), 2, "the template and one f<X> (WP-3996 pin): {fold:?}");
+
+    let a = "#include \"h.h\"\nstruct Y {};\n\
+             template <> int legacy::f<Y>(Y) { return 10; }\n\
+             int ca() { return legacy::f(Y{}) + legacy::m(); }\n";
+    let files = [("h.h", h), ("a.cpp", a)];
+    let obs: [(&str, &[&str]); 1] = [("a.cpp", &[])];
+    let fold = assert_units_name_parity("wp233_units_public_fn_spec", &files, &obs, &["legacy::f"]);
+    assert_eq!(count(&fold), 2, "the template and f<Y>: {fold:?}");
+}
+
 /// Asserts that `slip units --name <t>` over the pre-image of `files` lists exactly the
 /// unit ids the fold binds `stay <t>` to, for each of `targets` (design 224r §5, "one
 /// source"), and gives the fold's bindings. The post-image given to `slip units` has
@@ -1370,6 +1409,135 @@ fn slip_is_never_taken_from_path() {
     assert!(text.contains("1 passed"), "the case did not run: {text}");
     assert!(!marker.exists(), "the hook ran the `slip` it found on PATH or in SLIP_BIN");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+fn wp232_verify_with_kept(
+    name: &str,
+    pre: &str,
+    post: &str,
+    kept: &dyn Fn(&Path) -> Vec<slip_model::Digest>,
+    stays: &[&str],
+) -> Outcome {
+    let root = tree(name, pre, post);
+    let (p, q, work) = (root.join("pre"), root.join("post"), root.join("work"));
+    let kept = kept(&p);
+    let img = Image { kept_keys: &kept, ..image(&p, &q, stays) };
+    let o = verify_cli::try_verify(&verify_cli::slip_bin(), &work, &img)
+        .unwrap_or_else(Outcome::Failed);
+    let _ = std::fs::remove_dir_all(&root);
+    o
+}
+
+/// WP-232 FR1 (port of review-232 probe `zz232_anon_union_wrong_images`): hand-made
+/// right and wrong images of a staying anonymous union verified under the planner's
+/// own kept export (`cases::planner_kept_for`: the union's object is TU-local, so its
+/// unit id is of the image's own `a.cpp`). Right verifies; moving the union, changing
+/// its field type, naming the union object, or adding an extra anonymous union are all
+/// rejected.
+#[test]
+fn wp232_anon_union_wrong_images() {
+    const PRE: &str = "namespace legacy { static union { int au; float af; }; inline int mv() { return 7; } }\n\
+                       int u() { return legacy::au + legacy::mv(); }\n";
+    let kept = cases::planner_kept_for(
+        "wp232_au",
+        &[("a.cpp", PRE)],
+        &[("a.cpp", &[])],
+        "stay legacy::au\n",
+    );
+    let right = "namespace legacy { static union { int au; float af; }; }\n\
+                 namespace acme { inline int mv() { return 7; } }\n\
+                 int u() { return legacy::au + acme::mv(); }\n";
+    let wrong_moved = "namespace acme { static union { int au; float af; }; inline int mv() { return 7; } }\n\
+                       int u() { return acme::au + acme::mv(); }\n";
+    let wrong_type = "namespace legacy { static union { int au; double af; }; }\n\
+                      namespace acme { inline int mv() { return 7; } }\n\
+                      int u() { return legacy::au + acme::mv(); }\n";
+    let wrong_named = "namespace legacy { static union { int au; float af; } obj; }\n\
+                       namespace acme { inline int mv() { return 7; } }\n\
+                       int u() { return legacy::obj.au + acme::mv(); }\n";
+    let wrong_extra = "namespace legacy { static union { int au; float af; }; static union { int au2; float af2; }; }\n\
+                       namespace acme { inline int mv() { return 7; } }\n\
+                       int u() { return legacy::au + acme::mv(); }\n";
+    assert_eq!(
+        wp232_verify_with_kept("wp232-au-right", PRE, right, &kept, &["legacy::au"]),
+        Outcome::Verified
+    );
+    for (n, post) in [
+        ("moved", wrong_moved),
+        ("type", wrong_type),
+        ("named", wrong_named),
+        ("extra", wrong_extra),
+    ] {
+        let o = wp232_verify_with_kept(&format!("wp232-au-{n}"), PRE, post, &kept, &["legacy::au"]);
+        assert_ne!(o, Outcome::Verified, "wrong anonymous-union image `{n}` unexpectedly VERIFIED");
+    }
+}
+
+/// WP-232 FR1 (R6 — port of review-232 probe `zz232_udir_wrong_images`, with verify
+/// multiplicity pinned): hand-made right and wrong images of a staying using-directive
+/// verified under the planner's own kept export (`cases::planner_kept`).
+///
+/// Note on multiplicity (`twice`): writing `using namespace ::ext;` twice in `legacy`
+/// is accepted (`Outcome::Verified`) by `slip verify`. Content-keyed units are keyed by
+/// `(kind, parent, content hash)` as a set, not a multiset, and repeating an identical
+/// using-directive in the same namespace is semantically idempotent in C++.
+#[test]
+fn wp232_udir_wrong_images() {
+    const PRE: &str = "namespace ext { struct E { int e; }; }\n\
+                       namespace ext2 { struct E { int e; }; }\n\
+                       namespace legacy { using namespace ::ext; struct S { E x; }; }\n\
+                       namespace legacy { inline int mv() { return 1; } }\n\
+                       int u() { return legacy::S{{1}}.x.e + legacy::mv(); }\n";
+    let kept = cases::planner_kept_for(
+        "wp232_ud",
+        &[("a.cpp", PRE)],
+        &[("a.cpp", &[])],
+        "stay legacy::S\n",
+    );
+    let head = "namespace ext { struct E { int e; }; }\nnamespace ext2 { struct E { int e; }; }\n";
+    let tail = "namespace acme { inline int mv() { return 1; } }\n\
+                int u() { return legacy::S{{1}}.x.e + acme::mv(); }\n";
+    let right =
+        format!("{head}namespace legacy {{ using namespace ::ext; struct S {{ E x; }}; }}\n{tail}");
+    let removed = format!("{head}namespace legacy {{ struct S {{ ::ext::E x; }}; }}\n{tail}");
+    let moved = format!(
+        "{head}namespace acme {{ using namespace ::ext; }}\nnamespace legacy {{ struct S {{ ::ext::E x; }}; }}\n{tail}"
+    );
+    let retarget = format!(
+        "{head}namespace legacy {{ using namespace ::ext2; struct S {{ ::ext::E x; }}; }}\n{tail}"
+    );
+    let semantic = format!(
+        "{head}namespace legacy {{ using namespace ::ext2; struct S {{ E x; }}; }}\n{tail}"
+    );
+    let dup = format!(
+        "{head}namespace legacy {{ using namespace ::ext; struct S {{ E x; }}; }}\n\
+         namespace acme {{ using namespace ::ext; }}\n{tail}"
+    );
+    // Verify multiplicity pin (WP-232 FR1 R6): repeating `using namespace ::ext;` in
+    // `legacy` has the exact same content key `(UsingDirective, legacy, ::ext)` and is
+    // semantically idempotent in C++, so verify's key-set comparison accepts it.
+    let twice = format!(
+        "{head}namespace legacy {{ using namespace ::ext; using namespace ::ext; struct S {{ E x; }}; }}\n{tail}"
+    );
+    assert_eq!(
+        wp232_verify_with_kept("wp232-ud-right", PRE, &right, &kept, &["legacy::S"]),
+        Outcome::Verified
+    );
+    assert_eq!(
+        wp232_verify_with_kept("wp232-ud-twice", PRE, &twice, &kept, &["legacy::S"]),
+        Outcome::Verified,
+        "duplicate identical using-directive in `legacy` is pinned accepted (set-keyed, idempotent)"
+    );
+    for (n, post) in [
+        ("removed", &removed),
+        ("moved", &moved),
+        ("retarget", &retarget),
+        ("semantic", &semantic),
+        ("dup", &dup),
+    ] {
+        let o = wp232_verify_with_kept(&format!("wp232-ud-{n}"), PRE, post, &kept, &["legacy::S"]);
+        assert_ne!(o, Outcome::Verified, "wrong using-directive image `{n}` unexpectedly VERIFIED");
+    }
 }
 
 /// The review of P-b, landed as permanent tests (its fix round).

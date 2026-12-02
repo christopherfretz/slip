@@ -5560,11 +5560,14 @@ fn fold_wp224_spec_pin_same_stay_set_as_template_pin() {
     }
 }
 
-/// PR #83 FR1 item 1 (ledger row 74, Kiln WP-3996): verifies that for a TU-local
-/// explicit function template specialization (`legacy::f<X>` in `a.cpp` and `b.cpp`),
-/// the records' unit id (`OwnershipFact::local` blob file + `local_unit_key`) and the
-/// fold's unit id (`stay_set` / policy resolution / S7 ties) strictly AGREE today
-/// (both hash under `h.h` because Kiln WP-3996 puts `ast.first(spec)` at `h.h`).
+/// PR #83 FR1 item 1 (ledger row 74, Kiln WP-3996): for a TU-local explicit function
+/// template specialization (`legacy::f<X>` in `a.cpp` and `b.cpp`), the fold's extract
+/// input (the `OwnershipFact::local` rows' blob file + `local_unit_key`) and the fold's
+/// unit id (`stay_set` and `bindings`, by name, `@<key>` and label) agree today (both
+/// hash under `h.h` because Kiln WP-3996 puts `ast.first(spec)` at `h.h`). This reads
+/// only the fold's side; the records' side (`Record::unit_id`, `slip units`) is
+/// `slip_digest --test records` `unit_id_explicit_fn_spec` and `slip_cli --test
+/// relocate_render_verify` `units_name_parity_explicit_fn_spec` (PR #83 re-check b).
 #[test]
 fn fold_wp233_row74_tu_local_fn_spec_fold_and_records_unit_ids_agree() {
     let fx = Fixture::build(

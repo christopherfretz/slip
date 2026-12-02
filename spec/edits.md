@@ -518,6 +518,7 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | unsupported_role = 15 | outcome_only = 16
         | include_split = 24 | nested_opening = 25 | unkeyed_unit = 26
         | inline_mismatch = 27 | to_ambiguous = 28 | inline_unknown = 29
+          30 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -568,7 +569,12 @@ name or macro definition bearing a component the rename writes.
 `inline_unknown` = 29 (WP-193 package K1): an opening of an inline namespace
 being renamed that is not its first declaration; no Kiln record tells whether
 it is written `inline` (cause `kiln/written-inline`, until Kiln WP-3850), so it
-refuses (`migrate.md` §9). From package K1 `inline_mismatch` compares entity
+refuses (`migrate.md` §9). 30 (`content_key_split`) is retired and
+reserved: WP-232's fix rounds 1 and 2 refused a content-key collision with it;
+design 232r §5.5 makes every such collision a fold error
+(`FoldError::ContentKeySplit`, `migrate.md` §2.2), so it is no longer emitted,
+and the number is not reused. A reader rejects reason 30 as a bad reason (the shard is
+malformed), as it does any unlisted reason. From package K1 `inline_mismatch` compares entity
 flags only, and `nested_opening` is no longer produced (a `--to` tail of more
 than one component is refused at the rule, `to_tail`). All were added without
 a change of shard format version, as `instantiated`, `rebuilt` and

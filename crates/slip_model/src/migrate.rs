@@ -1303,6 +1303,44 @@ pub struct MemberUnit {
     pub key: Digest,
 }
 
+/// One keyed unit of an opening that is never a stayer by itself (`09` M6; WP-232,
+/// design 232r §3.1): a namespace-scope using-directive, `static_assert`, file-scope
+/// `asm`, consteval block, or the unnamed object of an anonymous union.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnnamedUnit {
+    /// File byte offset of the start of the member span that writes it.
+    pub lo: u64,
+    /// File byte offset immediately after that span (`lo < hi`).
+    pub hi: u64,
+    /// The unit's raw pre-image `KeyId` (for a TU-local unit, before
+    /// `local_unit_key(key, file)` scopes it by this blob's file).
+    pub key: Digest,
+    /// [`UnnamedUnit::USING_DIRECTIVE`] | [`UnnamedUnit::TU_LOCAL`]; bits 2..7 zero.
+    pub flags: u8,
+}
+
+impl UnnamedUnit {
+    /// Bit 0: Kiln's declaration kind is a using-directive.
+    pub const USING_DIRECTIVE: u8 = 1;
+    /// Bit 1: `slip_digest::query::is_tu_local` of the unit: its unit id is
+    /// `local_unit_key(key, file)`, `file` this blob's file.
+    pub const TU_LOCAL: u8 = 2;
+    /// Every flag bit defined; any other bit set is malformed.
+    pub const KNOWN: u8 = Self::USING_DIRECTIVE | Self::TU_LOCAL;
+
+    /// Whether Kiln's declaration kind is a using-directive.
+    #[must_use]
+    pub fn using_directive(&self) -> bool {
+        self.flags & Self::USING_DIRECTIVE != 0
+    }
+
+    /// Whether the unit is TU-local (its unit id is scoped by the blob's file).
+    #[must_use]
+    pub fn tu_local(&self) -> bool {
+        self.flags & Self::TU_LOCAL != 0
+    }
+}
+
 /// One run-ending barrier inside a namespace opening (`body_lo <= lo <= hi <= body_hi`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MemberBarrier {
@@ -1371,6 +1409,20 @@ pub struct NamespaceOpening {
     /// Units with no unit key written at member level, strictly ascending (WP-175 fix
     /// round 10). Each span also carries an `unrecognised` barrier.
     pub unkeyed: Vec<UnkeyedUnit>,
+    /// Keyed units written at member level that are never stayers by themselves (`09`
+    /// M6: a namespace-scope using-directive, `static_assert`, file-scope `asm`,
+    /// consteval block, the unnamed object of an anonymous union), strictly ascending by
+    /// `(lo, hi, key)` (WP-232, design 232r §3.1). They change no disposition; a unit
+    /// stays iff its text stays, and the fold exports a staying one (`StaySetPart.kept`
+    /// by key, or `local_kept` by `(key, file)` when TU-local). Encoded after `unkeyed`
+    /// when bit 3 of the flags byte is set (empty in blobs written before WP-232).
+    pub unnamed: Vec<UnnamedUnit>,
+}
+
+/// The order of [`NamespaceOpening::unnamed`]: `(lo, hi, key)`; two entries equal in
+/// it (whatever their flags) are malformed.
+fn unnamed_order(u: &UnnamedUnit) -> (u64, u64, &Digest) {
+    (u.lo, u.hi, &u.key)
 }
 
 /// Built-in fact kind 3 (`FACT_KIND_MEMBERS`): namespace openings and members.
@@ -1459,6 +1511,19 @@ impl MembersFact {
                     return Err("NamespaceOpening unkeyed units are not strictly ascending");
                 }
             }
+            for (j, u) in op.unnamed.iter().enumerate() {
+                if !(op.body_lo <= u.lo && u.lo < u.hi && u.hi <= op.body_hi) {
+                    return Err(
+                        "NamespaceOpening unnamed unit range is empty or outside opening body",
+                    );
+                }
+                if u.flags & !UnnamedUnit::KNOWN != 0 {
+                    return Err("NamespaceOpening unnamed unit flags have a bit above 1 set");
+                }
+                if j > 0 && unnamed_order(&op.unnamed[j - 1]) >= unnamed_order(u) {
+                    return Err("NamespaceOpening unnamed units are not strictly ascending");
+                }
+            }
         }
         Ok(())
     }
@@ -1475,7 +1540,8 @@ impl MembersFact {
             }
             e.u8(u8::from(op.is_inline)
                 | (u8::from(op.owned_macro) << 1)
-                | (u8::from(op.name.is_some()) << 2))
+                | (u8::from(op.name.is_some()) << 2)
+                | (u8::from(!op.unnamed.is_empty()) << 3))
                 .uv(op.open_offset)
                 .uv(op.body_lo)
                 .uv(op.body_hi)
@@ -1495,6 +1561,12 @@ impl MembersFact {
             e.count(op.unkeyed.len());
             for u in &op.unkeyed {
                 e.uv(u.lo).uv(u.hi).str(&u.name).str(&u.cause);
+            }
+            if !op.unnamed.is_empty() {
+                e.count(op.unnamed.len());
+                for u in &op.unnamed {
+                    e.uv(u.lo).uv(u.hi).digest(&u.key).u8(u.flags);
+                }
             }
         }
         e.count(self.outside.len());
@@ -1534,11 +1606,12 @@ impl MembersFact {
             }
             let inl_at = d.offset();
             let opening_flags = d.u8()?;
-            if opening_flags > 7 {
-                return Err(malformed(inl_at, "NamespaceOpening flags byte has a bit above 2 set"));
+            if opening_flags > 15 {
+                return Err(malformed(inl_at, "NamespaceOpening flags byte has a bit above 3 set"));
             }
             let is_inline = opening_flags & 1 != 0;
             let owned_macro = opening_flags & 2 != 0;
+            let has_unnamed = opening_flags & 8 != 0;
             let open_offset = d.uv()?;
             let body_lo = d.uv()?;
             let body_hi = d.uv()?;
@@ -1637,6 +1710,48 @@ impl MembersFact {
                 }
                 unkeyed.push(u);
             }
+            let unnamed = if has_unnamed {
+                let u_list_at = d.offset();
+                let u_len = d.count()?;
+                if u_len == 0 {
+                    return Err(malformed(
+                        u_list_at,
+                        "NamespaceOpening has unnamed flag set with empty unnamed list",
+                    ));
+                }
+                let mut list = Vec::with_capacity(u_len.min(256));
+                for j in 0..u_len {
+                    let u_at = d.offset();
+                    let lo = d.uv()?;
+                    let hi = d.uv()?;
+                    let key = d.digest()?;
+                    let flags_at = d.offset();
+                    let flags = d.u8()?;
+                    if !(body_lo <= lo && lo < hi && hi <= body_hi) {
+                        return Err(malformed(
+                            u_at,
+                            "NamespaceOpening unnamed unit range is empty or outside opening body",
+                        ));
+                    }
+                    if flags & !UnnamedUnit::KNOWN != 0 {
+                        return Err(malformed(
+                            flags_at,
+                            "NamespaceOpening unnamed unit flags have a bit above 1 set",
+                        ));
+                    }
+                    let unit = UnnamedUnit { lo, hi, key, flags };
+                    if j > 0 && unnamed_order(&list[j - 1]) >= unnamed_order(&unit) {
+                        return Err(malformed(
+                            u_at,
+                            "NamespaceOpening unnamed units are not strictly ascending",
+                        ));
+                    }
+                    list.push(unit);
+                }
+                list
+            } else {
+                Vec::new()
+            };
             let op = NamespaceOpening {
                 namespace_path,
                 is_inline,
@@ -1651,6 +1766,7 @@ impl MembersFact {
                 has_skipped_group,
                 in_included_root,
                 unkeyed,
+                unnamed,
             };
             if i > 0 && opening_order(&openings[i - 1]) >= opening_order(&op) {
                 return Err(malformed(
@@ -3597,6 +3713,8 @@ pub enum BlockRefusalKind {
     /// pinning its subtree's movers across every observer (WP-193 fix round 4,
     /// WD1, `to_ambiguous`).
     ToAmbiguous = 5,
+    // 6 is reserved (`content_key_split`, WP-232 fix rounds 1 and 2): a content-key
+    // collision is a fold error now (design 232r §5.5), never a refusal. Not reused.
 }
 
 impl BlockRefusalKind {

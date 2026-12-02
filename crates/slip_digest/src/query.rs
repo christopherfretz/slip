@@ -266,6 +266,41 @@ impl<'a> Keys<'a> {
         {
             return Err(NoKey::ContentKeyed);
         }
+        self.key_id_raw(e)
+    }
+
+    /// The key id of a content-keyed unit `e` (`Role::Content`, digest §3.3:
+    /// a using-directive, `static_assert`, file-scope `asm`, etc.) whose
+    /// bytes stay unchanged in place (WP-232, `spec/verify.md` §9.2).
+    ///
+    /// Unlike [`Keys::key_id`] (which refuses content-keyed units with
+    /// [`NoKey::ContentKeyed`] per `spec/api.md` §7.5 rule 2 because no
+    /// declaration can name one across a change), this returns the unit's
+    /// exact pre-image `KeyId` from `Walk::key` when its content hash carries
+    /// no indeterminate cause, so the planner can export it in `kept` when
+    /// its block stays in place. Returns [`NoKey::NotAUnit`] for non-content
+    /// kinds and [`NoKey::Indeterminate`] when the key carries a cause.
+    pub fn content_key_id(&mut self, e: DeclId) -> Result<Digest, NoKey> {
+        let e = self.w.entity(e);
+        if !matches!(info(self.w.ast.decls.get(e).kind()).role, Role::Content(_)) {
+            return Err(NoKey::NotAUnit);
+        }
+        self.key_id_raw(e)
+    }
+
+    /// [`Keys::unit_id_and_file`] for a content-keyed unit ([`Keys::content_key_id`]),
+    /// scoped by the same one function ([`unit_id_of`]: [`is_tu_local`] and the file of
+    /// its first declaration in this translation unit) and nothing else (design 232r
+    /// §3.1): a content unit in an unnamed namespace is `local_unit_key(KeyId, file)`.
+    pub fn content_unit_id_and_file(
+        &mut self,
+        e: DeclId,
+    ) -> Result<(Digest, Option<Vec<u8>>), NoUnitId> {
+        let raw = self.content_key_id(e).map_err(NoUnitId::Key)?;
+        unit_id_of(&self.w, e, raw).ok_or(NoUnitId::NoFile)
+    }
+
+    fn key_id_raw(&mut self, e: DeclId) -> Result<Digest, NoKey> {
         self.w.ensure_ns_table();
         match self.w.key(e) {
             KeyRes::Key { id, cause: None, .. } => Ok(id),

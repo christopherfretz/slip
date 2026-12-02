@@ -7,8 +7,8 @@
 // braces, and libc++ 19's `ranges::to` `_Deducer` shape. Clang 19 and
 // Kiln agree on every type (`-DPROOF` fails on both). None is refused
 // `kiln/var-template-ctad-undeduced`. Same file on both sides: equal.
-// `new TT(i)` moved to `indeterminate/_/wp218-fr3-new-ttp-over-refused` in
-// fix round 3: ledger row 81 refuses it, though Kiln is right there.
+// `new TT(i)` is in `equal/_/wp218-fr3-new-ttp-over-refused` (former row 81
+// refused it in fix round 3; Kiln WP-3880 at pin 7445c40de made it equal).
 template <class T> struct H2 { T t; constexpr H2(T x) : t(x) {} };
 template <template <class> class TT> auto k(int i) -> decltype(TT(i)) requires (sizeof(decltype(TT(i))) > 0) { return TT(i); }
 auto kk = k<H2>(1);
