@@ -319,6 +319,10 @@ which is keyed in its namespace (§2.4): `tag 1538`, then
      are at file scope; `enclosing/implicit-align-val-t-beside-written`),
      and one would make the unit indeterminate, never a wrong equal.
 
+An opening's `visibility` and `type_visibility` are written by this
+row, in the unit of each declaration they apply to, and by no
+namespace's unit (§10.1, "A namespace"; WP-261).
+
 A namespace's unit has no such row: a namespace has no symbol, its own
 linkage is read by reflection alone (`has_internal_linkage(^^n)`), whose
 result is a value of the unit that asks, and its unit is one for every
@@ -5770,7 +5774,7 @@ The encoding `attrs` writes an attribute list: a count, then each node as
   `definition`'s: for a class every node, for a function the nodes of
   kinds `WEAK` and `PRAGMA_CLANG_SECTION`; and the annotations of a
   class's declaration made by instantiation are `definition`'s too.
-- For a declaration other than a parameter, `attrs` is three parts:
+- For a declaration other than a parameter or a namespace, `attrs` is three parts:
   the own lists of the declarations before the defining one (all of them
   when there is none), empty lists left out, preceded by their count;
   `opt`, present when there is a defining declaration, with its own
@@ -5800,6 +5804,36 @@ The encoding `attrs` writes an attribute list: a count, then each node as
   reads, which makes a move between declarations a reported difference.
   Within a list the order is kept: Kiln mangles the `enable_if`
   conditions of a function in it (kiln_abi `mangle.rs:1904`).
+- **A namespace** (WP-261, `docs/design/notes/261-view-attributes.md`):
+  its chain is its openings, first opening first, and each opening's
+  own list is sorted by the node's kind into three classes, which
+  replace the three parts above:
+  1. **opening-scoped**, kinds `VISIBILITY` and `TYPE_VISIBILITY`: not
+     written. They apply to the declarations of their own opening (and
+     of the openings nested in it), whose units write the visibility
+     pair they take (row `enclosing`, §1.7), never to the namespace,
+     which has no symbol. Each node is still read as `record AttrNode`
+     is, and a cause it raises (an unchecked node, a visibility word
+     outside 0–2) is the unit's;
+  2. **availability**, kinds `DEPRECATED` and `UNAVAILABLE`: a set,
+     `count` then each distinct node over every opening, each encoded
+     alone as `record AttrNode`, sorted by its encoded bytes, equal
+     encodings written once. clang reads them as a fact of the
+     namespace where it is named; which opening holds one is not read;
+  3. **every other kind** Kiln attaches (`ABI_TAG`, `ANNOTATE`, and any
+     kind added later, unless a design names it for class 1 or 2): the
+     openings whose list of these nodes is not empty, preceded by their
+     count, each written as `bool` (the opening is the namespace's
+     first declaration, `Ast::first`), then the list (`count`, then
+     each node as `record AttrNode`, in stored order). The mark is
+     read: clang and Kiln's mangler take an inline namespace's
+     `abi_tag` from its first opening only (`kiln_abi` `mangle.rs`
+     `write_abi_tags`), so a tag moved between the first opening and a
+     reopening is a difference.
+
+  Then the annotations of the chain, as one list (§10.5). With no node
+  and no annotation on any opening the stream is `count 0`, `count 0`,
+  `count 0`.
 - For a parameter of a function, the lists are those of parameter *i*
   (its `ParamData` `index`) of the declarations of the function's chain
   except those at block scope (`decl_func::param_decls`), instantiated

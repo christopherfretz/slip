@@ -1,0 +1,2 @@
+Design 261 w04: the moved part of a tagged inline namespace loses the tag (the dependency's
+first opening has it). clang++-19: _ZN6legacy2v14mineEv -> _ZN4acme2v14mineB2T1Ev.

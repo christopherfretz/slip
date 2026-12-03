@@ -1,0 +1,17 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+3:30-3:31  type  'T' -> T@3:17 in=PS@3:27
+3:49-3:50  nns  'T' -> T@3:17 in=PS@3:27
+3:52-3:53  type  'X' -> (dependent) q=3:49 in=PS@3:27
+3:52-3:53  type  'X' -> n::S::X@head.h:4:10 key=partial:PS@3:27<n::S, void>
+3:33-3:39  template  'void_t' -> void_t@head.h:9:27 in=PS@3:27
+3:27-3:29  spec-target  'PS' -> PS@2:41 in=PS@3:27
+4:40-4:41  type  'U' -> U@4:17 in=f@4:24
+4:37-4:39  nns  'PS' -> PS@2:41 in=f@4:24
+4:44-4:45  expr  'v' -> (dependent) q=4:37 in=f@4:24
+4:44-4:45  expr  'v' -> PS<n::S>::v@3:79 spec=f<n::S>@4:24
+5:11-5:12  nns  'n' -> n@head.h:2:11 in=u@5:5 routes=ord(::->n@head.h:2:11)
+5:14-5:15  type  'S' -> n::S@head.h:2:22 q=5:11 in=u@5:5 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+5:9-5:10  expr  'f' -> f<n::S>@4:24 found=f@4:24 in=u@5:5 adl-ns= routes=ord(::->f@4:24)
+keys  key=partial:PS@3:27<n::S, void> rows=1
+keys  key=partial:PS@3:27<n::S, void> root[0]=n::S
+keys  key=partial:PS@3:27<n::S, void> root[1]=void_t<typename n::S::X>
