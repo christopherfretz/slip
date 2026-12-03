@@ -6995,6 +6995,10 @@ fn as_refs<'a>(files: &'a [(&'a str, String)]) -> Vec<(&'a str, &'a str)> {
 /// is rejected by clang (the dependency names the stayer by its old path); and in
 /// both wraps modes round 1 refuses exactly `refused`, round 2 converges with every
 /// file as written, and that image compiles.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one WP-250 shape, its stayer and its expected refusal"
+)]
 fn wp250_h_f_kept(
     name: &str,
     r: &MigrateRule,
