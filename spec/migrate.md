@@ -2962,7 +2962,8 @@ cur := Out if the leader follows `::`, else π(holder)
 static check: any component with an Unseen event (its cause)               → Unseen
 for each component c, leader through anchor:
     R := c's routes to read:  a step: every route;
-                              an anchor: the selected routes, or every route when none is selected
+                              an anchor: the selected routes, or every route when none is selected;
+                                         a using-declarator (role using-decl): every route
     each route in R is run from the same cur and gives Alive(view), Dead or Unseen(cause):
         c is exposed and cur == M                                          → Unseen (its cause)
         for each step:
@@ -3004,7 +3005,22 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   `rq_step_disagreement_inline_alias_twin_is_unseen`); an anchor's are not compared (its found
   declaration is one entity wherever it moves, RQ-21). A step reads every
   route, never only the selected one: for two aliases of one namespace
-  "selected" would hide the second.
+  "selected" would hide the second. Rule 1 precedes rule 2: a step with an
+  unseen route is unseen by that route's cause even when its alive routes
+  disagree (`rq_walk_route_agreement_two_aliases`: `Q::L` from a moving `h`
+  stays `step_paths`, its exposed route's cause, not `step_disagree` as design
+  253r3 §9 expected).
+- **A using-declarator reads every route** (coordinator ruling on WP-253 fix
+  round 3, 2026-12-03). It introduces every declaration its lookup found
+  ([namespace.udecl]/1), so all of them are its anchor's found declarations:
+  two sides give `split`, and `carried` (§11.1) is false for its shadows. The
+  test is the row's recorded role; Kiln marks one route selected on such a row
+  today (ledger row 96, Kiln WP-4236), and when it marks every route or none
+  the plain anchor rule covers it
+  (`rq_shadow_split_declarator_overload_bound_by_call_not_keep`,
+  `rq_shadow_split_declarator_sides_swapped`,
+  `rq_shadow_split_declarator_template_set`). A declarator whose found
+  declarations are on one side (`using std::swap;`) is unaffected.
 - W is a pure function of hand-buildable events (`need`, `udir`, `enter`,
   `root`, `unseen(cause)`, `exposed(cause)`, `shift`), unit-tested without a
   parse (`rq_walk_keep_reroot_spell`, `rq_walk_need_out_always_alive`,

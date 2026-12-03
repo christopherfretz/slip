@@ -754,7 +754,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         let set = wr.routes(id);
         if state == RouteState::Complete && !set.is_empty() {
-            let selected: Vec<&Route> = if anchor {
+            // A using-declarator introduces every declaration its lookup found
+            // ([namespace.udecl]/1), so its row reads every route: Kiln marks
+            // one route selected there today (ledger row 96,
+            // `docs/requests/kiln-workarounds.md`; deleted when Kiln WP-4236 is
+            // on the pin; `rq_shadow_split_declarator_overload_bound_by_call_not_keep`).
+            let selected: Vec<&Route> = if anchor && r.role != RefRole::UsingDecl {
                 set.iter().filter(|rt| wr.route_selected(id, rt)).collect()
             } else {
                 Vec::new()
@@ -918,7 +923,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
         self.need_checked(f, side, cx)
     }
 
-    fn need_checked(&self, d: DeclId, side: Option<Side>, cx: &mut WalkCx<'_, '_, '_, '_>) -> Event {
+    fn need_checked(
+        &self,
+        d: DeclId,
+        side: Option<Side>,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Event {
         let under = holding_namespace(self.ast, d)
             .is_some_and(|v| cx.ns_cache.path_with_anon(self.ast, v).starts_with(&self.rule.from));
         match side {
@@ -1491,7 +1501,8 @@ pub(super) fn combine(results: &[RouteResult], step: bool, cur: Option<Side>) ->
         RouteResult::Dead(_) | RouteResult::Unseen(_) => None,
     });
     let first_view = views.next();
-    if step && let Some(v) = first_view
+    if step
+        && let Some(v) = first_view
         && views.any(|w| w != v)
     {
         return RouteResult::Unseen(Cause::StepDisagree);
@@ -2369,7 +2380,7 @@ mod tests {
     /// routes are not compared (mutants X1, X2, X3).
     #[test]
     fn rq_walk_step_combination_is_total() {
-        use Event::{Exposed, Need, Udir};
+        use Event::{Exposed, Need};
         use Side::{M, Out, S};
         // Design 253r3 §6: each route is run from the same `cur` (here `M`) and
         // the component takes the first row that matches. Every list of one to
@@ -2435,12 +2446,23 @@ mod tests {
                     Walk::Alive { used_root: false, cur: Some(views[0]) }
                 };
                 assert_eq!(
-                    walk(&[component.clone()], h, S, anchored),
+                    walk(std::slice::from_ref(&component), h, S, anchored),
                     Ok(want),
                     "{list:?} anchored {anchored}"
                 );
             }
         }
+    }
+
+    /// The order inside the total combination (design 253r3 §6): the first
+    /// unseen route's cause and the first dead route's death, in Kiln's route
+    /// order; a disagreement beside a dead route; a step before an anchor, the
+    /// view restored between routes, the root and `Enter` (mutants X2, X3).
+    #[test]
+    fn rq_walk_step_combination_order() {
+        use Event::{Exposed, Need, Udir};
+        use Side::{M, Out, S};
+        let h = Start::Holder(Some(M));
         // Rule 1 reads the first unseen route's cause, rule 3 the first dead
         // route's death, in Kiln's route order.
         let two_unseen =
@@ -3008,11 +3030,7 @@ mod tests {
         let opening = |y: DeclId| y == n_l1 || y == l2 || y == tu;
         let enclosing = |global: bool| {
             move |y: DeclId| {
-                if y == tu || (y == d && global) {
-                    tu
-                } else {
-                    n_l1
-                }
+                if y == tu || (y == d && global) { tu } else { n_l1 }
             }
         };
         let own = |of: &[(DeclId, DeclId)], global: bool| {
