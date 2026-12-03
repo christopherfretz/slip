@@ -2772,11 +2772,13 @@ fn rq_contest_compares_path_and_side() {
 }
 
 /// `m4.rq.contested_side` (design 195-Ka §3.3): one C-linkage entity declared on
-/// two sides (`::cf`, `Out`; `legacy::cf` in a read-only dependency, `S`); a
-/// shared header's unqualified `cf(1)`, in a moving opening of `legacy`, finds
-/// the first in one observer (`keep`: `need(Out)`) and the second, a member of
-/// `legacy`, in the other (`spell_s legacy`: `need(S)` from `M`). The contest
-/// is the same entity on two sides, not two overload sets.
+/// two sides (`::cf`, `Out`; `legacy::cf` in an owned header the policy keeps,
+/// `S`); a shared header's unqualified `cf(1)`, in a moving opening of `legacy`,
+/// finds the first in one observer (`keep`: `need(Out)`) and the second, a
+/// member of `legacy`, in the other (`spell_s legacy`: `need(S)` from `M`). The
+/// contest is the same entity on two sides, not two overload sets. (Not a
+/// read-only dependency's `legacy::cf`: since WP-234 a call to it holds the
+/// caller, so `u` would stay and both observers keep.)
 ///
 /// FR1's shape (`cf(1)` at file scope, the second found through `using
 /// namespace legacy;` at file scope) keeps in both observers since phase B
@@ -2786,12 +2788,12 @@ fn rq_contest_compares_path_and_side() {
 fn rq_contest_c_linkage_is_contested_side() {
     let files = [
         ("c.h", "#pragma once\nextern \"C\" int cf(int);\n"),
-        ("dep/d.h", "#pragma once\nnamespace legacy { extern \"C\" int cf(int); }\n"),
+        ("d.h", "#pragma once\nnamespace legacy { extern \"C\" int cf(int); }\n"),
         ("s.h", "#pragma once\nnamespace legacy { inline int u() { return cf(1); } }\n"),
         ("a.cpp", "#include \"c.h\"\n#include \"s.h\"\nint a() { return legacy::u(); }\n"),
-        ("b.cpp", "#include \"dep/d.h\"\n#include \"s.h\"\nint b() { return legacy::u(); }\n"),
+        ("b.cpp", "#include \"d.h\"\n#include \"s.h\"\nint b() { return legacy::u(); }\n"),
     ];
-    let seen = many("rq-contest-side", &files, Some("dep"), "", &["a.cpp", "b.cpp"]);
+    let seen = many("rq-contest-side", &files, None, "stay legacy::cf(int)\n", &["a.cpp", "b.cpp"]);
     let d = dumps(&seen);
     let t = tally(&seen);
     assert_eq!(seen[0].row(2, "cf").proposal_text, "keep", "{d}");
@@ -3838,9 +3840,10 @@ fn rq_rooted_alias_through_moving_alias_not_reroot() {
 ///   them, and their `need(Out)` is a demanded side (253r §3, `Out` counts), so
 ///   the walks demand `{Out, M}`: `contested_split`. (The design's table gives
 ///   `contested_view`; it read FR1's walk, which skipped a directive at `Out`.)
-/// - The same with the directives in a moving opening and `u` staying: each
-///   walk dies at its directive (`need(M)` from `S`) and demands `{M}` only:
-///   `contested_view`, same side, different view (SF-1).
+/// - `ck-view`: the directives in a moving opening of `legacy`, `u` in another
+///   opening the policy keeps: each walk dies at its directive (`need(M)` from
+///   `S`) and demands `{M}` only: `contested_view`, same side, different view
+///   (SF-1).
 #[test]
 fn rq_contest_same_side_different_view_has_a_kind() {
     let six = [
@@ -3851,33 +3854,37 @@ fn rq_contest_same_side_different_view_has_a_kind() {
         "m4.rq.contested_split",
         "m4.rq.contested_view",
     ];
-    let units = |u: &'static str| {
+    let units = |u: &'static str, m1: &'static str, m2: &'static str| {
         [
             ("u.h", u),
             ("fa.h", "#pragma once\nnamespace legacy::a { inline int f(int) { return 1; } }\n"),
             ("fb.h", "#pragma once\nnamespace legacy::b { inline int f(long) { return 2; } }\n"),
-            ("m1.cpp", "#include \"fa.h\"\n#include \"u.h\"\nint m1() { return u(); }\n"),
-            ("m2.cpp", "#include \"fb.h\"\n#include \"u.h\"\nint m2() { return u(); }\n"),
+            ("m1.cpp", m1),
+            ("m2.cpp", m2),
         ]
     };
-    let cases: [(&str, &str, &str, u32, &str); 2] = [
+    let cases: [(&str, &str, &str, &str, &str, u32, &str); 2] = [
         (
             "rq-ck",
             "#pragma once\nnamespace legacy { namespace a {} namespace b {} }\nusing namespace legacy::a;\nusing namespace legacy::b;\ninline int u() { return f(1); }\n",
+            "#include \"fa.h\"\n#include \"u.h\"\nint m1() { return u(); }\n",
+            "#include \"fb.h\"\n#include \"u.h\"\nint m2() { return u(); }\n",
             "",
             5,
             "m4.rq.contested_split",
         ),
         (
             "rq-ck-view",
-            "#pragma once\nnamespace legacy { namespace a {} namespace b {} using namespace a; using namespace b; }\nnamespace legacy { inline int s() { return 0; } }\ninline int u() { return f(1); }\n",
-            "stay legacy::s\n",
-            4,
+            "#pragma once\nnamespace legacy { namespace a {} namespace b {} using namespace a; using namespace b; }\nnamespace legacy { inline int u() { return f(1); } }\n",
+            "#include \"fa.h\"\n#include \"u.h\"\nint m1() { return legacy::u(); }\n",
+            "#include \"fb.h\"\n#include \"u.h\"\nint m2() { return legacy::u(); }\n",
+            "stay legacy::u\n",
+            3,
             "m4.rq.contested_view",
         ),
     ];
-    for (name, u, policy, line, kind) in cases {
-        let files = units(u);
+    for (name, u, m1, m2, policy, line, kind) in cases {
+        let files = units(u, m1, m2);
         let seen = many(name, &files, None, policy, &["m1.cpp", "m2.cpp"]);
         let d = dumps(&seen);
         assert_eq!(seen[0].row(line, "f").proposal_text, "spell_m legacy::a", "{name}: {d}");
