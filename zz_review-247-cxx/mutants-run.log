@@ -1,0 +1,8 @@
+test result: ok. 99 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 46.01s
+=== baseline done
+RoGateGuard: FAILED ['wp247_row89_once_skip_owned_ctx_or_influenced_pragma_refused', 'wp247_once_and_guard_skip_variants_refused'] | ['test result: FAILED. 97 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 41.03s']
+NoOnceMark: FAILED ['wp247_once_and_guard_skip_variants_refused', 'wp247_row89_once_skip_owned_ctx_or_influenced_pragma_refused', 'wp247_once_and_guard_skip_controls'] | ['test result: FAILED. 96 passed; 3 failed; 1 ignored; 0 measured; 0 filtered out; finished in 45.78s']
+OnceMarkAlways: FAILED ['known_limit_wp247_once_record_at_expansion_location', 'known_limit_wp247_skipped_or_cmdline_pragma_once', 'wp180r3_once_or_import_skip_after_influenced_entry_refused', 'wp247_once_and_guard_skip_controls', 'rules'] | ['test result: FAILED. 94 passed; 5 failed; 1 ignored; 0 measured; 0 filtered out; finished in 37.48s']
+OnceOrdered: FAILED ['inclusions::fr4_tests::the_unknown_slot_is_unordered_by_its_stack_and_undef_events'] | ['test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.00s']
+G3Ungated: FAILED ['wp180r3_computed_include_controls'] | ['test result: FAILED. 98 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 30.32s']
+GuardOwnedTarget: FAILED ['wp180r3_guard_skip_of_disturbed_guard_refused', 'rules'] | ['test result: FAILED. 97 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 33.90s']
