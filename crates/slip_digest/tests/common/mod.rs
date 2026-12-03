@@ -62,6 +62,8 @@ pub struct UnitInfo {
 #[derive(Debug)]
 pub struct Digested {
     pub output: Output,
+    /// Exact per-subsystem walk work counters (WP-235).
+    pub work: slip_digest::DigestWork,
     /// Every unit by key; a key with several units has all of them.
     pub units: BTreeMap<Digest, Vec<UnitInfo>>,
     pub errors: u32,
@@ -498,13 +500,13 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
                 reach_net: false,
                 owned_lists: false,
             };
-            Ok::<_, String>(slip_digest::digest(&input, &options))
+            Ok::<_, String>(slip_digest::digest_counted(&input, &options))
         });
         (output, p.errors, p.diagnostics.clone())
     })
     .map_err(|e| format!("side {side:?} (`kiln {}`): {e}", head.line()))?;
     let (output, errors, diagnostics) = out;
-    let output = output?;
+    let (output, work) = output?;
     if errors > 0 && !head.errors {
         return Err(format!(
             "side {side:?} (`kiln {}`) has {errors} error(s):\n{diagnostics}",
@@ -535,7 +537,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
             eprintln!("  counter {c:?}");
         }
     }
-    Ok(Digested { output, units, errors, diagnostics })
+    Ok(Digested { output, work, units, errors, diagnostics })
 }
 
 fn check_invariant_counters(side: Side, errors: u32, output: &Output) -> Result<(), String> {
@@ -663,7 +665,13 @@ pub fn skip_unparsed<T>(r: Result<T, String>) -> Result<Option<T>, String> {
 /// [`with_side`] made.
 pub fn digested(output: Output) -> Digested {
     let units = index(&output);
-    Digested { output, units, errors: 0, diagnostics: String::new() }
+    Digested {
+        output,
+        work: slip_digest::DigestWork::default(),
+        units,
+        errors: 0,
+        diagnostics: String::new(),
+    }
 }
 
 /// The files of `tests/support/`, by name: files of every snippet whose

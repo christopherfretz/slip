@@ -13,15 +13,25 @@ fn equal() {
 /// WP-126 fix round 3 (SF1): the review's `fpow` shape at n = 22
 /// (`equal/_/wp126-fr3-fpow-22`: a non-dependent function pointer type that
 /// holds 2^22 uses of `int`, in a friend class template's head) is equal and
-/// fast. Writing every type of the head without the memos took 143 s at this
-/// size (16 times more per 4 more levels); with the memos for a type that
-/// holds no template parameter it takes a fraction of a second. The bound is
-/// generous for a loaded host and far below the unmemoised time.
+/// takes O(n) type-walk steps (exact work counter, WP-235; without the memos
+/// it visits > 2^22 types and took 143 s).
 #[test]
 fn wp126_fr3_fpow_22_is_fast() {
     let dir = common::manifest().join("tests/equal/_/wp126-fr3-fpow-22");
-    let start = std::time::Instant::now();
-    common::pairs::equal(&dir).unwrap_or_else(|e| panic!("{e}"));
-    let took = start.elapsed();
-    assert!(took < std::time::Duration::from_secs(30), "the fpow pair took {took:?}");
+    let (wa, wb) = common::pairs::equal_counted(&dir).unwrap_or_else(|e| panic!("{e}"));
+    eprintln!("wp126_fr3_fpow_22 work: side_a={wa:?}, side_b={wb:?}");
+    for (side, w) in [("A", wa), ("B", wb)] {
+        assert!(
+            w.type_steps > 0 && w.type_steps <= 450,
+            "side {side}: fpow(22) type_steps={} exceeded linear budget <= 450 \
+             (measured ~142; unmemoised is > 2^22)",
+            w.type_steps
+        );
+        assert!(
+            w.total() <= 5_000,
+            "side {side}: fpow(22) total work {} exceeded budget <= 5,000 \
+             (measured ~1,583; {w:?})",
+            w.total()
+        );
+    }
 }

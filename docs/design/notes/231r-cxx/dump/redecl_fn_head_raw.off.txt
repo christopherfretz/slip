@@ -1,0 +1,12 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+2:29-2:30  nns  'T' -> T@2:17 in=rf@2:51
+2:32-2:33  type  'X' -> (dependent) q=2:29 in=rf@2:51
+2:32-2:33  type  'X' -> n::S::X@head.h:4:10 spec=rf<n::S, nullptr>@3:41
+2:54-2:55  type  'T' -> T@2:17 in=(anonymous)@2:55
+3:29-3:30  nns  'T' -> T@3:17 in=rf@3:41
+3:32-3:33  type  'X' -> (dependent) q=3:29 in=rf@3:41
+3:44-3:45  type  'T' -> T@3:17 in=(anonymous)@3:45
+4:9-4:11  expr  'rf' -> rf<n::S, nullptr>@3:41 found=rf@3:41 in=u@4:5 how=both adl-ns=n@head.h:2:11,:: adl-cls=n::S@head.h:2:22,Base@head.h:1:8 adl-bring=n@head.h:2:11<-n::S@head.h:2:22;::<-Base@head.h:1:8 routes=ord(::->rf@3:41),adl-ns(::->rf@3:41)
+4:12-4:13  nns  'n' -> n@head.h:2:11 in=u@4:5 routes=ord(::->n@head.h:2:11)
+4:15-4:16  type  'S' -> n::S@head.h:2:22 q=4:12 in=u@4:5 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+token-less  2:38  builtin-conversion -> (builtin) in=rf@2:51 spec=rf<n::S, nullptr>@3:41 how=builtin
