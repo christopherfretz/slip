@@ -48,6 +48,17 @@ pub fn digest_unit(
     with_input(unit, subject, |input| digest(input, options))
 }
 
+/// [`digest_unit`] together with exact [`crate::DigestWork`] counters
+/// (test and diagnostic use only, WP-235).
+#[doc(hidden)]
+pub fn digest_unit_counted(
+    unit: &Unit<'_>,
+    options: &Options<'_>,
+    subject: &dyn Fn(&[u8]) -> Vec<u8>,
+) -> Result<(Output, crate::DigestWork), String> {
+    with_input(unit, subject, |input| crate::digest_counted(input, options))
+}
+
 /// The map task's walk over a finished unit (`spec/model.md` §8.5 "The
 /// shard"): `None` when the unit has errors (the walk's precondition,
 /// `digest.md` §1; the shard is then the parse task's), else

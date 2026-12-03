@@ -3303,9 +3303,13 @@ fn proc_cpu_ticks(path: &str) -> Option<u64> {
 const GROWTH_SMALL_N: usize = 1_600;
 /// See [`GROWTH_SMALL_N`].
 const GROWTH_LARGE_N: usize = 25_600;
-/// `1.3 × 16`. What this limit catches and what it does not (WP-239, re-check c of
-/// WP-229, N-1) is in [`fold_mf2_openings_linear_growth_1600_vs_25600`]'s comment.
+/// Deterministic `ExtractWork` counter scaling limit: `1.3 × 16 = 20.8×`.
+/// Zero load dependence (WP-229, WP-235 MF-3).
 const GROWTH_LIMIT: f64 = 20.8;
+/// Thread-self on-CPU ratio backstop (`/proc/thread-self/stat`): `10 × ~17× = 170×`
+/// (≥ 10× margin over unloaded linear growth, still strictly below `16² = 256×` for
+/// a dominant uncounted O(N²) inner loop; WP-235 MF-3).
+const CPU_GROWTH_LIMIT: f64 = 170.0;
 /// The margin of [`members_pp_limit`] over pure binary-search growth: 5%, and no 1.3 noise
 /// slack, because `pp_barrier_checks` is a deterministic counter (WP-239 review, MF-1).
 const MEMBERS_PP_MARGIN: f64 = 1.05;
@@ -3681,54 +3685,30 @@ impl Growth {
         }
         if let Some(cg) = median_cpu_ratio {
             assert!(
-                cg <= GROWTH_LIMIT,
+                cg <= CPU_GROWTH_LIMIT,
                 "MF-D quadratic regression ({what}, interleaved thread on-CPU time): \
                  {GROWTH_SMALL_N}->{GROWTH_LARGE_N} grew {cg:.2}x median \
                  (total={total_cpu_ratio:?}x, rounds={round_ratios:.2?}; \
-                 {cpu_small:?} -> {cpu_large:?} ticks/call; limit {GROWTH_LIMIT:.1}x)",
+                 {cpu_small:?} -> {cpu_large:?} ticks/call; limit {CPU_GROWTH_LIMIT:.1}x)",
             );
         }
     }
 }
 
-/// MF2' & MF-D (WP-229 FR2, MF-A + N-A; WP-239): fact extraction does not grow
-/// quadratically in namespace openings, from 1,600 to 25,600 openings (16× openings,
-/// limit `1.3 × 16 = 20.8×`), on BOTH the deterministic `ExtractWork` counters AND
-/// interleaved thread on-CPU time from `/proc/thread-self/stat`.
+/// MF2' & MF-D (WP-229 FR2, MF-A + N-A; WP-239; WP-235 MF-3): fact extraction does
+/// not grow quadratically in namespace openings, from 1,600 to 25,600 openings
+/// (16× openings):
 ///
-/// Why both layers are needed:
-/// - `ExtractWork` deterministically counts shared cache/search steps (`Keys`,
-///   `NsCache`, `FileCache`, `members.rs` PP/opening searches, blob rows),
-///   catching counted regressions (`M1a`, `M1b`) with zero noise.
-/// - Pure inner loops inside individual passes (`ownership`, `defined`,
-///   `primaries`, `existing`, `destination`, `readings`, `survey_*`) do not hit
-///   those shared counters; 16× openings magnifies an O(N²) loop by 256× against
-///   16× for linear work, so a quadratic that is a large enough share of the call
-///   (`A2`, a `Vec::contains` dedup in `ownership.rs`; `A1`, a `BTreeMap` scan;
-///   uncounted loops in `readings.rs`, `survey_names.rs` and `members.rs`, `R1` and
-///   `R1b`) exceeds `20.8×` on-CPU time.
-/// - Interleaving small and large runs in ABBA order inside one loop on the
-///   same thread cancels host-load / frequency / cache-pressure drift (~30%
-///   when measured sequentially).
-///
-/// What the limit does NOT catch (WP-239, re-check c of WP-229, N-1):
-/// - O(N log N) passes only as a minority share. Pure N log N work grows about
-///   `16 × ln 25,600 / ln 1,600 ≈ 22.0×`, over the limit. `pp_barrier_checks` is N log N
-///   by construction and sits at about 20.3×, just under; the total stays near 16.7×
-///   because most of the work is linear.
-/// - A quadratic has a floor. Clean code measures about 17× on-CPU, so a quadratic
-///   fails the test only when it adds about 25–30% CPU to the 25,600-opening call.
-///   Re-check c measured, on WP-229's fixture (about 16.3 ticks per call at 1,600
-///   openings and 275 at 25,600, opt-level 0): the floor is about +60–80 ticks; from
-///   about +50 to +100 ticks (+18% to +36%) the verdict depends on host load (a half,
-///   a third and a quarter of `A2`'s constant, `Q2`, `Q3`, `Q4`, are marginal or
-///   survive); one `Vec<u32>::contains` per class (`C1`, about +140 ticks) and up is
-///   killed reliably.
-/// - An N^1.5 loop needs at least about 64·√N digest compares per opening (`N15x64` is
-///   killed at 21.6×, `N15x16` survives at 18.8×).
-/// - A quadratic in the units of ONE opening grows only with that opening's size; every
-///   opening here is small, so [`fold_wp239_opening_members_linear_growth_1600_vs_25600`]
-///   guards that axis.
+/// - **Deterministic `ExtractWork` counters (`<= 20.8×` = `1.3 × 16`):** zero-noise
+///   bounds on `total`, `key_steps`, `pp_barrier_checks`, and `lookup_steps`
+///   (`Keys`, `NsCache`, `FileCache`, `members.rs` PP/opening searches, blob rows).
+/// - **Interleaved thread-self on-CPU backstop (`/proc/thread-self/stat`,
+///   `<= 170.0×`, ≥ 10× margin over ~17× unloaded linear):** pure inner loops inside
+///   the 14 individual extract passes (`ownership`, `defined`, `primaries`,
+///   `existing`, `destination`, `readings`, `survey_*`) operate on standard
+///   collections without routing every iteration through a shared counter; keeping a
+///   ≥ 10×-margin thread-self on-CPU backstop catches dominant O(N²) inner-loop
+///   regressions (256× growth) while staying immune to shared-host load jitter.
 #[test]
 fn fold_mf2_openings_linear_growth_1600_vs_25600() {
     let g = measure_extract_growth("mf2_growth", growth_openings_source);

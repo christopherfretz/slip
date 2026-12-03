@@ -2007,7 +2007,7 @@ fn s6_killed() {
 #[test]
 fn s6_timeout() {
     let txt = format!("{TEST_TXT}timeout: 1\nxfail: known\n");
-    let (c, _) = standard("sleeps", &txt, |_| "== rename *\nout plan x\nsleep 30\n".into());
+    let (c, _) = standard("sleeps", &txt, |_| "== rename *\nout plan x\nsleep 120\n".into());
     let start = std::time::Instant::now();
     match c.run() {
         Outcome::Killed(m) => assert!(
@@ -2017,17 +2017,20 @@ fn s6_timeout() {
         ),
         o => panic!("{o:?}"),
     }
-    assert!(start.elapsed() < std::time::Duration::from_mins(1), "hung");
+    assert!(start.elapsed() < std::time::Duration::from_mins(1), "s6_timeout hung (60s backstop)");
     // The fake ends at once; its grandchild keeps standard output open.
     // KILLED whether or not the deadline came before the fake reached
     // `spawn-sleep`; that the group kill takes the grandchild is shown
     // below, with the kill held until the grandchild runs.
     let (c, _) = standard("grandchild", &txt, |_| {
-        "== rename *\nout plan x\nspawn-sleep 30 pid.txt\nexit 0\n".into()
+        "== rename *\nout plan x\nspawn-sleep 120 pid.txt\nexit 0\n".into()
     });
     let start = std::time::Instant::now();
     assert!(matches!(c.run(), Outcome::Killed(m) if m.ends_with("its process group was killed")));
-    assert!(start.elapsed() < std::time::Duration::from_mins(1), "hung");
+    assert!(
+        start.elapsed() < std::time::Duration::from_mins(1),
+        "s6_timeout grandchild hung (60s backstop)"
+    );
     // WP-262: the kill at the deadline takes the whole group, including a
     // grandchild that holds standard output open after the fake ended. The
     // verdict must not depend on how fast the fake reaches `spawn-sleep`
@@ -2083,7 +2086,10 @@ fn held_group_kill(c: &Case, k: usize, script: &str) {
     let start = std::time::Instant::now();
     let got = run_bounded_with(cmd, std::time::Duration::from_secs(1), &kill);
     assert!(matches!(got, Err(Bounded::TimedOut { group: true })), "{k}: {got:?}");
-    assert!(start.elapsed() < std::time::Duration::from_mins(2), "{k}: hung");
+    assert!(
+        start.elapsed() < std::time::Duration::from_mins(2),
+        "{k}: held run hung (120s backstop)"
+    );
     assert!(held.exists(), "{k}: the kill was not held for an ended fake and a live grandchild");
     let pid = std::fs::read_to_string(&pid_file).unwrap();
     // The grandchild was in the group: it is gone, or a zombie no one has
@@ -2113,18 +2119,20 @@ fn s6_timeout_without_a_kill_program() {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut cmd = Command::new("sleep");
-            cmd.arg("30");
+            cmd.arg("120");
             let _ = tx.send(run_bounded_with(
                 cmd,
                 std::time::Duration::from_millis(200),
                 Path::new(kill),
             ));
         });
-        let got = rx.recv_timeout(std::time::Duration::from_mins(1)).expect("the wait hung");
+        let got = rx
+            .recv_timeout(std::time::Duration::from_mins(1))
+            .expect("run_bounded_with hung (60s backstop)");
         assert!(matches!(got, Err(Bounded::TimedOut { group: false })), "{kill}: {got:?}");
     }
     let mut cmd = Command::new("sleep");
-    cmd.arg("30");
+    cmd.arg("120");
     let got = run_bounded_with(cmd, std::time::Duration::from_millis(200), Path::new("/bin/kill"));
     assert!(matches!(got, Err(Bounded::TimedOut { group: true })), "{got:?}");
 }

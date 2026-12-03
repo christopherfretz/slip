@@ -1,0 +1,3 @@
+# WP-261 r5 (design t01): the read-only opening of legacy carries visibility("default"), the owned one
+# nothing. Before WP-261 the view unit held every opening's attributes: added legacy. Equal now.
+use 1 via 1 direct 0

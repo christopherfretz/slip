@@ -1,0 +1,16 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+2:59-2:60  nns  'T' -> T@2:47 in=C::g@2:82
+2:62-2:63  type  'X' -> (dependent) q=2:59 in=C::g@2:82
+2:62-2:63  type  'X' -> n::S::X@head.h:4:10 spec=C<int>::g<n::S, nullptr>@3:67
+2:84-2:85  type  'T' -> T@2:47 in=(anonymous)@2:85
+3:48-3:49  nns  'T' -> T@3:36 in=C::g@3:67
+3:51-3:52  type  'X' -> (dependent) q=3:48 in=C::g@3:67
+3:63-3:64  type  'P' -> P@3:17 in=C::g@3:67
+3:61-3:62  nns  'C' -> C@2:27 in=C::g@3:67
+3:69-3:70  type  'T' -> T@3:36 in=(anonymous)@3:70
+3:67-3:68  redecl  'g' -> C::g@2:82 q=3:61 in=C::g@3:67
+4:9-4:10  template  'C' -> C@2:27 in=u@4:5
+4:18-4:19  member  'g' -> C<int>::g<n::S, nullptr>@3:67 found=C<int>::g@2:82 in=u@4:5
+4:20-4:21  nns  'n' -> n@head.h:2:11 in=u@4:5 routes=ord(::->n@head.h:2:11)
+4:23-4:24  type  'S' -> n::S@head.h:2:22 q=4:20 in=u@4:5 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+token-less  2:69  builtin-conversion -> (builtin) in=C<int>::g@2:82 spec=C<int>::g<n::S, nullptr>@3:67 how=builtin

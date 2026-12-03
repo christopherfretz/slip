@@ -43,3 +43,9 @@ which verify must accept (`expect`: `accept`). Each wrong image whose rule asks 
 namespace no pre-image has, or whose only finding is a namespace's, has one, so that
 its expected finding is about the image and not about the rule (review-220 V4/V5: a
 rule without `created acme` rejected the right image too, with the same finding).
+- wp261: namespace opening attributes in a split namespace (design
+  docs/design/notes/261-view-attributes.md §2.3, probes w01 to w11 of its 261-cxx/). Each
+  README gives clang++-19's symbols. w03 was a false acceptance before WP-261 (an abi_tag
+  moved to an inline namespace's first opening changes mangling). w01, w02, w08 to w11
+  assert that the members' rows reject, not the namespace's unit (`no finding`,
+  `findings <n>`). `-right` controls: w03 (tags in place), w04 (design t04), w05 (t05).
