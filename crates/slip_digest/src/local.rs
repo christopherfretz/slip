@@ -44,8 +44,9 @@ use crate::stream::{FlagWord, Stream};
 use crate::tables::{capture_default, capture_kind};
 use crate::walk::{TOO_DEEP, Walk, WorkStack};
 
-/// A closure whose owner is a namespace, a class or the translation
-/// unit: no stream numbers it (digest-kinds §10.4).
+/// A closure whose owner is a namespace, a class, an enumeration, the
+/// translation unit, or a parameter linked to no function: no stream
+/// numbers it (digest-kinds §10.4).
 pub(crate) const CLOSURE_OWNER: Cause = Cause::Unsupported("local/closure-owner");
 /// A declaration `Ast::closure_owner` answers, or a scope a local entity
 /// is declared in, that §10.4 does not name.
@@ -284,7 +285,7 @@ fn closure_owner(w: &Walk<'_>, r: DeclId, o: DeclId) -> Result<DeclId, Cause> {
     match kind {
         DeclKind::ParmVar => match ast.decls.get(o).ctx() {
             Some(f) if info(ast.decls.get(f).kind()).function => Ok(w.entity(f)),
-            Some(_) | None => Err(BAD_OWNER),
+            Some(_) | None => Err(CLOSURE_OWNER),
         },
         DeclKind::TemplateTypeParm
         | DeclKind::NonTypeTemplateParm
@@ -2802,6 +2803,34 @@ mod tests {
         });
         assert!(!has_failed, "number_all must not number failed specialisation");
         assert!(!has_closure_op, "number_all must not number closure call_op of failed signature");
+    }
+
+    // WP-260 (WP-241 re-check b SF; digest-kinds §10.4): a closure owned by a
+    // `ParmVar` linked to no function (a friend specialisation's prototype
+    // parameter, or a parameter of a function-pointer type) has no stream that
+    // numbers it and reports `Unsupported("local/closure-owner")`, not
+    // `Unaccounted("local/owner")`.
+    #[test]
+    fn wp260_parm_var_without_function_owner_is_closure_owner() {
+        let src = "struct X { int a; };\n\
+                   template <class T> void ftn(T) {}\n\
+                   struct FL { friend void ftn<>(int (*)[sizeof([] { return X{}; }())]); };\n\
+                   void (*fp)(int (*)[sizeof([] { return X{}; }())]);\n";
+        let got: Vec<Result<DeclId, Cause>> = run(src, |w, _, _| {
+            let ast = w.ast;
+            let mut out = Vec::new();
+            for i in 1..=ast.exprs.lambdas.len() {
+                let l = ast.exprs.lambdas.get(LambdaId::new(u32::try_from(i).expect("an index")));
+                let owner = ast.closure_owner(ast.first(l.closure));
+                assert!(
+                    owner.is_some_and(|o| ast.decls.get(o).kind() == DeclKind::ParmVar),
+                    "expected ParmVar closure_owner, got {owner:?}"
+                );
+                out.push(super::owner_res(w, l.closure));
+            }
+            out
+        });
+        assert_eq!(got, vec![Err(super::CLOSURE_OWNER), Err(super::CLOSURE_OWNER)]);
     }
 
     thread_local! {
