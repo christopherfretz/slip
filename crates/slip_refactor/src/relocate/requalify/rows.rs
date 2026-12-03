@@ -710,6 +710,7 @@ mod tests {
     /// rather than read a silent `Out` (WP-248 FR3 N6; FR4 N2).
     #[test]
     fn rq_holder_side_none_fails_closed() {
+        const V: DeclId = DeclId::new(70);
         let mut r = WrittenRef {
             range: Span::new(Loc::INVALID, Loc::INVALID),
             entity: None,
@@ -722,7 +723,6 @@ mod tests {
         };
         assert_eq!(holder_side(&r, |_| Side::S), None);
         assert_eq!(holder_side(&r, |_| Side::Out), None);
-        const V: DeclId = DeclId::new(70);
         // P0 needs `side_text` when the found side is `M` or `S`: it fails.
         for side in [Side::M, Side::S] {
             assert_eq!(p0(&[side], || holder_side(&r, |_| Side::Out), [Some(V)]), Err(NoHolder));
