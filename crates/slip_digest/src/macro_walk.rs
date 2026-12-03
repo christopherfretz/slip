@@ -37,8 +37,8 @@
 //! judged skipped group and makes a taken group in a read-only context
 //! influenced. (g) and (h) are decided without positions: (h) reads no
 //! context of the skipping directive, since a skip's effect is decided by
-//! the file's state, which read-only text set (ledger row 89, closed by
-//! WP-247).
+//! the file's state, which read-only text set (ledger row 89, narrowed by
+//! WP-247 to a `_Pragma("once")` Kiln records at its expansion location).
 //!
 //! One pass over [`PpStream`] (the translation unit's conditionals and the
 //! `#define`s, `#undef`s and stack events of every name a condition reads

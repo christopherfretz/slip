@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use crate::kiln::lex::{Interner, Symbol};
 use crate::kiln::pp::{
     Builtin, CondIx, CondKind, CondOutcome, DefEnd, DefIx, DefSource, Definition, IncContext,
-    IncIx, IncKind, IncOutcome, PpRecord, ReadKind, RecordFlags,
+    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags,
 };
 use crate::kiln::source::{FileId, Loc, SourceManager};
 
@@ -164,6 +164,13 @@ pub struct PpInc {
     pub computed: bool,
     /// What the directive did with its file.
     pub outcome: PpIncOutcome,
+    /// Kiln's `Inclusion::provenance` has `Provenance::CMDLINE`: the row is
+    /// governed by a command-line `-D`/`-U` or a forced include, directly
+    /// or through a conditional, a macro in its operand, or (for a guard or
+    /// once skip) the definition or `#pragma once` that decided the skip
+    /// (WP-3963/3971). WP-247 fix round 1 counts such guard and once skips
+    /// (`spec/verify.md` §2.1 limit (iii)).
+    pub cmdline: bool,
 }
 
 /// [`PpInc::outcome`]: the part of Kiln's `IncOutcome` the walk reads.
@@ -1078,6 +1085,7 @@ fn inc_facts(
                 file: inc.file,
                 computed,
                 outcome,
+                cmdline: inc.provenance.contains(Provenance::CMDLINE),
             }
         })
         .collect()

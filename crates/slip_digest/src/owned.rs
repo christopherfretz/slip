@@ -364,6 +364,10 @@ pub(crate) struct OwnedState {
     /// bound, until Kiln WP-3865 resolves the file a skipped `#include`
     /// would name.
     predefine_skipped_includes: u64,
+    /// WP-247 fix round 1 (limit (iii)): guard and once skips of read-only
+    /// files whose Kiln provenance has `CMDLINE`, not the rule (2) opener:
+    /// counted, not refused.
+    cmdline_skips: u64,
     /// The sets of `rebuilt` entries of the chains (WP-118).
     pub(crate) sets: Sets,
     /// The read-only files that cut a chain (WP-118 R1.3 rule 3): the
@@ -1799,6 +1803,7 @@ impl Walk<'_> {
         if first.owned.is_none() {
             first.owned = self.inclusion_hit(&mut walk, inc, row_sites, tainted);
         }
+        self.count_cmdline_skips(inc, first.owned);
         if let Some(loc) = first.owned {
             self.owned_state.pending.push(SKIPPED_GROUP_READS_OWNED_MACRO);
             self.record_skipped_group_opener(loc);
@@ -1835,6 +1840,30 @@ impl Walk<'_> {
         };
         let row = res.computed_include.or(res.disturbed_guard).or(res.once_skip)?;
         inc.rows.get(row as usize).map(|r| r.hash)
+    }
+
+    /// Limit (iii), WP-247 fix round 1: counts every guard or once skip
+    /// (`SkippedGuard`, `SkippedOnce`) of a read-only file, in any context,
+    /// whose row Kiln's provenance marks `CMDLINE` (a `-D`, `-U` or forced
+    /// include decided it: `Inclusion::provenance`, which a skip inherits
+    /// from the guard definition or the `#pragma once`/`#import` that
+    /// marked the file). Another build's flags may enter the file. Read
+    /// from Kiln's record alone; counted, not refused; the row rule (2)
+    /// refused with (`refused`) is not counted.
+    fn count_cmdline_skips(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        refused: Option<Loc>,
+    ) {
+        for (x, row) in inc.stream.incs.iter().zip(&inc.rows) {
+            if x.cmdline
+                && x.outcome.is_skip()
+                && refused != Some(row.hash)
+                && x.file.is_some_and(|f| self.file_class(f) == Class::ReadOnly)
+            {
+                self.owned_state.cmdline_skips += 1;
+            }
+        }
     }
 
     /// Records a read-only skipped conditional group that was not refused by
@@ -2032,6 +2061,13 @@ impl Walk<'_> {
     /// (`spec/verify.md` §2.1 limit (iii); WP-216 round 4, ledger row 86).
     pub(crate) fn predefine_skipped_includes(&self) -> u64 {
         self.owned_state.predefine_skipped_includes
+    }
+
+    /// Guard and once skips of read-only files that a command-line macro or
+    /// forced include decided (`spec/verify.md` §2.1 limit (iii); WP-247
+    /// fix round 1).
+    pub(crate) fn cmdline_skips(&self) -> u64 {
+        self.owned_state.cmdline_skips
     }
 
     /// Read-only skipped conditional groups hidden by a command-line `-D`
