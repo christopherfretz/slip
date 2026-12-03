@@ -195,6 +195,7 @@ pub struct TargetMeta {
     pub kind: Vec<String>,
     pub src_path: PathBuf,
     pub test: bool,
+    pub doctest: bool,
     pub required_features: Vec<String>,
 }
 
@@ -210,6 +211,9 @@ pub struct PackageMeta {
     pub homepage: Option<String>,
     pub repository: Option<String>,
     pub license: Option<String>,
+    pub license_file: Option<String>,
+    pub readme: Option<String>,
+    pub rust_version: Option<String>,
     pub features: BTreeMap<String, Vec<String>>,
     pub targets: Vec<TargetMeta>,
 }
@@ -610,6 +614,9 @@ fn parse_package_meta(pkg: &Value) -> Result<PackageMeta, String> {
         homepage: pkg.get("homepage").and_then(Value::as_str).map(str::to_owned),
         repository: pkg.get("repository").and_then(Value::as_str).map(str::to_owned),
         license: pkg.get("license").and_then(Value::as_str).map(str::to_owned),
+        license_file: pkg.get("license_file").and_then(Value::as_str).map(str::to_owned),
+        readme: pkg.get("readme").and_then(Value::as_str).map(str::to_owned),
+        rust_version: pkg.get("rust_version").and_then(Value::as_str).map(str::to_owned),
         features,
         targets,
     })
@@ -670,6 +677,12 @@ fn parse_target_meta(t: &Value, pkg_name: &str) -> Result<TargetMeta, String> {
         };
         kind.push(k.to_owned());
     }
+    let doctest = match t.get("doctest") {
+        Some(v) => v.as_bool().ok_or_else(|| {
+            format!("cargo metadata: package `{pkg_name}` target `{tname}` non-boolean `doctest`")
+        })?,
+        None => false,
+    };
     let required_features = match t.get("required-features") {
         Some(v) => {
             let Some(rf_arr) = v.as_array() else {
@@ -695,6 +708,7 @@ fn parse_target_meta(t: &Value, pkg_name: &str) -> Result<TargetMeta, String> {
         kind,
         src_path: PathBuf::from(src_path),
         test: test_flag,
+        doctest,
         required_features,
     })
 }
@@ -898,6 +912,33 @@ pub fn verify_specs_match_metadata(
     Ok(expected_targets)
 }
 
+/// Whether any selected package in `meta` (`selected_packages` empty means
+/// `workspace_default_members`, matching `cargo test` with no `-p`) has a
+/// target with `doctest == true` (`docs/wp/WP-258.md`).
+///
+/// Used so `ci` skips `cargo test --doc` when no selected package has a
+/// doctestable library target (where `cargo test` succeeds but `cargo test
+/// --doc` exits with `no library targets found`).
+pub fn has_doctest_targets(meta: &WorkspaceMeta, selected_packages: &[&str]) -> bool {
+    let mut selected: Vec<&PackageMeta> = Vec::new();
+    if selected_packages.is_empty() {
+        if meta.workspace_default_members.is_empty() {
+            selected.extend(meta.packages.values());
+        } else {
+            for id in &meta.workspace_default_members {
+                if let Some(pkg) = meta.packages.get(id) {
+                    selected.push(pkg);
+                }
+            }
+        }
+    } else {
+        for &pkg_name in selected_packages {
+            selected.extend(meta.packages.values().filter(|p| p.name == pkg_name));
+        }
+    }
+    selected.into_iter().any(|pkg| pkg.targets.iter().any(|t| t.doctest))
+}
+
 /// Verifies after execution that every expected test target ran exactly once.
 pub fn verify_results_match_expected(
     summary: &RunSummary,
@@ -1006,6 +1047,15 @@ pub fn build_specs(
                 env.push((
                     "CARGO_PKG_LICENSE".into(),
                     p.license.clone().unwrap_or_default().into(),
+                ));
+                env.push((
+                    "CARGO_PKG_LICENSE_FILE".into(),
+                    p.license_file.clone().unwrap_or_default().into(),
+                ));
+                env.push(("CARGO_PKG_README".into(), p.readme.clone().unwrap_or_default().into()));
+                env.push((
+                    "CARGO_PKG_RUST_VERSION".into(),
+                    p.rust_version.clone().unwrap_or_default().into(),
                 ));
             } else {
                 env.push(("CARGO_PKG_NAME".into(), pkg_name.into()));
@@ -1264,15 +1314,28 @@ pub fn target_triple_with_env(env_vars: &[(OsString, OsString)]) -> Option<Strin
 }
 
 /// Resolves the configured runner command (`[program, args...]`) from the
-/// environment (`CARGO_TARGET_<TRIPLE>_RUNNER`) and `.cargo/config.toml` /
-/// `.cargo/config` (walking upward from `root`, plus `cargo_home` if given).
+/// active target triple's `CARGO_TARGET_<TRIPLE>_RUNNER` environment variable
+/// (`spec/harness.md` §2, `docs/wp/WP-258.md`).
+///
+/// The gate never reads target runners from Cargo configuration files
+/// (`.cargo/config.toml`, `.cargo/config`, `$CARGO_HOME/config.toml`,
+/// `$CARGO_HOME/config`): Cargo's target-selection, `cfg(...)` evaluation, and
+/// relative-path rules belong to Cargo alone. When `CARGO_TARGET_<TRIPLE>_RUNNER`
+/// is set for the active target triple it takes precedence over every config
+/// file (matching Cargo). Otherwise, any `[target.*].runner` key (or unreadable
+/// / malformed TOML) in any config file Cargo would read fails closed so the
+/// gate never silently disagrees with Cargo.
 ///
 /// Fails closed if:
-/// - a runner variable or matching config entry is set but empty/malformed;
-/// - `rustc -vV` cannot determine the target triple while a runner is configured;
+/// - `CARGO_TARGET_<TRIPLE>_RUNNER` is set but non-UTF-8, empty, or names an
+///   executable that does not exist or is not executable;
+/// - `CARGO_TARGET_<TRIPLE>_RUNNER` is unset and any Cargo config file in the
+///   ancestor `.cargo/` chain or `cargo_home` cannot be read, cannot be parsed
+///   as TOML, or defines a `target.<spec>.runner` key;
+/// - `rustc -vV` cannot determine the target triple while a runner env var or
+///   config-file runner is configured;
 /// - some `CARGO_TARGET_*_RUNNER` env var is set but none matches the active
-///   target triple;
-/// - the resolved runner executable does not exist or is not executable.
+///   target triple.
 pub fn resolve_runner(
     root: &Path,
     cargo_home: Option<&Path>,
@@ -1302,11 +1365,14 @@ pub fn resolve_runner(
             ));
         }
         for path in &config_files {
-            if let Ok(text) = std::fs::read_to_string(path)
-                && config_mentions_any_runner(&text)
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("cannot read cargo config {}: {e}", path.display()))?;
+            if let Some(spec) = config_has_target_runner(&text)
+                .map_err(|e| format!("cannot parse cargo config {}: {e}", path.display()))?
             {
                 return Err(format!(
-                    "{} configures a target runner, but could not determine target triple via `rustc -vV`",
+                    "{} defines `[target.{spec}].runner`, and could not determine target triple \
+                     via `rustc -vV`: export CARGO_TARGET_<TRIPLE>_RUNNER (or remove the config entry)",
                     path.display()
                 ));
             }
@@ -1315,430 +1381,646 @@ pub fn resolve_runner(
     };
 
     let expected_var = runner_env_var(&triple);
-    let candidate = if let Some(raw_val) = lookup(&expected_var) {
+    if let Some(raw_val) = lookup(&expected_var) {
         let s = raw_val.into_string().map_err(|_| format!("{expected_var} is not valid UTF-8"))?;
-        let parts = parse_runner(&s).ok_or_else(|| format!("{expected_var} is set but empty"))?;
-        Some((expected_var, parts))
-    } else if let Some((source, parts)) = resolve_runner_from_configs(&config_files, &triple)? {
-        Some((source, parts))
-    } else if !runner_env_keys.is_empty() {
+        let mut parts =
+            parse_runner(&s).ok_or_else(|| format!("{expected_var} is set but empty"))?;
+        let path_env = lookup("PATH");
+        return match resolve_executable(&parts[0], root, path_env.as_deref()) {
+            Some(resolved) => {
+                parts[0] = resolved;
+                Ok(Some(parts))
+            }
+            None => Err(format!(
+                "runner `{}` (from {expected_var}) not found or not executable",
+                parts[0].to_string_lossy()
+            )),
+        };
+    }
+
+    for path in &config_files {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read cargo config {}: {e}", path.display()))?;
+        if let Some(spec) = config_has_target_runner(&text)
+            .map_err(|e| format!("cannot parse cargo config {}: {e}", path.display()))?
+        {
+            return Err(format!(
+                "{} defines `[target.{spec}].runner`; the gate does not read target runners from \
+                 cargo config files: export {expected_var} (or remove the config entry)",
+                path.display()
+            ));
+        }
+    }
+
+    if !runner_env_keys.is_empty() {
         return Err(format!(
             "runner env var(s) {} set, but none matches target triple `{triple}` (expected `{expected_var}`)",
             runner_env_keys.join(", ")
         ));
-    } else {
-        None
-    };
-
-    if let Some((source, mut parts)) = candidate {
-        let path_env = lookup("PATH");
-        match resolve_executable(&parts[0], root, path_env.as_deref()) {
-            Some(resolved) => {
-                parts[0] = resolved;
-                return Ok(Some(parts));
-            }
-            None => {
-                return Err(format!(
-                    "runner `{}` (from {source}) not found or not executable",
-                    parts[0].to_string_lossy()
-                ));
-            }
-        }
     }
+
     Ok(None)
 }
 
+fn is_config_candidate(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.is_dir() {
+                false
+            } else if meta.file_type().is_symlink() {
+                !std::fs::metadata(path).is_ok_and(|m| m.is_dir())
+            } else {
+                true
+            }
+        }
+        Err(_) => false,
+    }
+}
+
+fn push_unique_config(files: &mut Vec<PathBuf>, cand: PathBuf) {
+    if !is_config_candidate(&cand) {
+        return;
+    }
+    if files.contains(&cand) {
+        return;
+    }
+    if let Ok(canon) = std::fs::canonicalize(&cand)
+        && files
+            .iter()
+            .any(|existing| std::fs::canonicalize(existing).ok().as_ref() == Some(&canon))
+    {
+        return;
+    }
+    files.push(cand);
+}
+
 fn find_cargo_configs(root: &Path, cargo_home: Option<&Path>) -> Vec<PathBuf> {
+    let abs_root = if root.is_relative() {
+        std::env::current_dir().map_or_else(|_| root.to_path_buf(), |cwd| cwd.join(root))
+    } else {
+        root.to_path_buf()
+    };
     let mut files = Vec::new();
-    let mut dir = Some(root);
+    let mut dir = Some(abs_root.as_path());
     while let Some(d) = dir {
         let dot_cargo = d.join(".cargo");
-        let toml = dot_cargo.join("config.toml");
-        let legacy = dot_cargo.join("config");
-        if toml.is_file() {
-            files.push(toml);
-        } else if legacy.is_file() {
-            files.push(legacy);
-        }
+        push_unique_config(&mut files, dot_cargo.join("config.toml"));
+        push_unique_config(&mut files, dot_cargo.join("config"));
         dir = d.parent();
     }
     if let Some(home) = cargo_home {
-        let toml = home.join("config.toml");
-        let legacy = home.join("config");
-        if toml.is_file() && !files.contains(&toml) {
-            files.push(toml);
-        } else if legacy.is_file() && !files.contains(&legacy) {
-            files.push(legacy);
-        }
+        let abs_home = if home.is_relative() { abs_root.join(home) } else { home.to_path_buf() };
+        push_unique_config(&mut files, abs_home.join("config.toml"));
+        push_unique_config(&mut files, abs_home.join("config"));
     }
     files
 }
 
-fn config_mentions_any_runner(text: &str) -> bool {
-    text.lines().any(|line| {
-        let trimmed = strip_toml_comment(line).trim();
-        trimmed.starts_with("runner") && trimmed.contains('=')
-            || trimmed.starts_with("target.")
-                && trimmed.contains(".runner")
-                && trimmed.contains('=')
-    })
+/// Scans a Cargo configuration file's TOML text and returns `Ok(Some(spec))` if
+/// any `target.<spec>.runner` key is defined (via `[target.<spec>]`,
+/// `[target] <spec>.runner = ...`, dotted top-level `target.<spec>.runner = ...`,
+/// or inline tables), `Ok(None)` if valid TOML with no target runner, or `Err`
+/// on malformed TOML (fail closed).
+pub fn config_has_target_runner(text: &str) -> Result<Option<String>, String> {
+    let mut scanner = TomlScanner::new(text);
+    scanner.scan_document()?;
+    Ok(scanner.found_target_runner)
 }
 
-fn resolve_runner_from_configs(
-    configs: &[PathBuf],
-    triple: &str,
-) -> Result<Option<(String, Vec<OsString>)>, String> {
-    for path in configs {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        if let Some(parts) = parse_config_runner(&text, triple, path)? {
-            return Ok(Some((path.display().to_string(), parts)));
+struct TomlScanner<'a> {
+    bytes: &'a [u8],
+    src: &'a str,
+    pos: usize,
+    line: usize,
+    found_target_runner: Option<String>,
+}
+
+impl<'a> TomlScanner<'a> {
+    fn new(src: &'a str) -> Self {
+        Self { bytes: src.as_bytes(), src, pos: 0, line: 1, found_target_runner: None }
+    }
+
+    fn err(&self, msg: impl fmt::Display) -> String {
+        format!("line {}: {msg}", self.line)
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn starts_with(&self, s: &str) -> bool {
+        self.src[self.pos..].starts_with(s)
+    }
+
+    fn advance_byte(&mut self) -> Option<u8> {
+        let b = self.peek()?;
+        self.pos += 1;
+        if b == b'\n' {
+            self.line += 1;
+        }
+        Some(b)
+    }
+
+    fn skip_hws(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t')) {
+            self.pos += 1;
         }
     }
-    Ok(None)
-}
 
-/// Parses `[target.<triple>]` / `[target.'cfg(...)']` `runner = ...` entries
-/// from a `.cargo/config.toml` file. Exact triple matches take precedence over
-/// `cfg(...)` matches within the same file.
-pub fn parse_config_runner(
-    text: &str,
-    triple: &str,
-    source: &Path,
-) -> Result<Option<Vec<OsString>>, String> {
-    let mut exact_match: Option<Vec<OsString>> = None;
-    let mut cfg_match: Option<Vec<OsString>> = None;
-    let mut current_target: Option<String> = None;
-    let mut in_target_root = false;
-
-    let lines: Vec<&str> = text.lines().collect();
-    let mut i = 0;
-    while i < lines.len() {
-        let stripped = strip_toml_comment(lines[i]).trim();
-        i += 1;
-        if stripped.is_empty() {
-            continue;
-        }
-        if stripped.starts_with('[') && !stripped.starts_with("[[") {
-            let Some(inner) = stripped.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
-                continue;
-            };
-            let header = inner.trim();
-            if header == "target" {
-                in_target_root = true;
-                current_target = None;
-            } else if let Some(rest) = header.strip_prefix("target.") {
-                in_target_root = false;
-                current_target = Some(unquote_toml_key(rest.trim())?);
-            } else {
-                in_target_root = false;
-                current_target = None;
-            }
-            continue;
-        }
-
-        let Some((lhs_raw, rhs_first)) = stripped.split_once('=') else {
-            continue;
-        };
-        let lhs = lhs_raw.trim();
-
-        // Determine if this key defines a target runner and for which target spec.
-        let target_spec = if lhs == "runner" {
-            current_target.clone()
-        } else if in_target_root && let Some(spec) = lhs.strip_suffix(".runner") {
-            Some(unquote_toml_key(spec.trim())?)
-        } else if let Some(rest) = lhs.strip_prefix("target.")
-            && let Some(spec) = rest.strip_suffix(".runner")
-        {
-            Some(unquote_toml_key(spec.trim())?)
-        } else {
-            None
-        };
-
-        let Some(spec) = target_spec else {
-            continue;
-        };
-
-        // Accumulate multiline array value if needed.
-        let mut rhs = rhs_first.trim().to_owned();
-        if rhs.starts_with('[') && !bracket_balanced(&rhs) {
-            while i < lines.len() {
-                let next_part = strip_toml_comment(lines[i]).trim();
-                i += 1;
-                if !next_part.is_empty() {
-                    rhs.push(' ');
-                    rhs.push_str(next_part);
+    fn skip_comment(&mut self) {
+        if self.peek() == Some(b'#') {
+            while let Some(b) = self.peek() {
+                if b == b'\n' || b == b'\r' {
+                    break;
                 }
-                if bracket_balanced(&rhs) {
+                self.pos += 1;
+            }
+        }
+    }
+
+    fn skip_ws_and_comments(&mut self) -> Result<(), String> {
+        loop {
+            match self.peek() {
+                Some(b' ' | b'\t') => self.pos += 1,
+                Some(b'\n') => {
+                    self.pos += 1;
+                    self.line += 1;
+                }
+                Some(b'\r') => {
+                    self.pos += 1;
+                    if self.peek() != Some(b'\n') {
+                        return Err(self.err("bare CR without LF"));
+                    }
+                    self.pos += 1;
+                    self.line += 1;
+                }
+                Some(b'#') => self.skip_comment(),
+                _ => return Ok(()),
+            }
+        }
+    }
+
+    fn expect_eol(&mut self) -> Result<(), String> {
+        self.skip_hws();
+        self.skip_comment();
+        match self.peek() {
+            None => Ok(()),
+            Some(b'\n') => {
+                self.pos += 1;
+                self.line += 1;
+                Ok(())
+            }
+            Some(b'\r') => {
+                self.pos += 1;
+                if self.peek() != Some(b'\n') {
+                    return Err(self.err("bare CR without LF"));
+                }
+                self.pos += 1;
+                self.line += 1;
+                Ok(())
+            }
+            Some(_) => Err(self.err("unexpected trailing token")),
+        }
+    }
+
+    fn record_path(&mut self, path: &[String]) {
+        if self.found_target_runner.is_none()
+            && path.len() >= 3
+            && path[0] == "target"
+            && path[2] == "runner"
+        {
+            self.found_target_runner = Some(path[1].clone());
+        }
+    }
+
+    fn scan_document(&mut self) -> Result<(), String> {
+        let mut current_table: Vec<String> = Vec::new();
+        loop {
+            self.skip_ws_and_comments()?;
+            let Some(b) = self.peek() else {
+                return Ok(());
+            };
+            if b == b'[' {
+                let is_array = self.starts_with("[[");
+                self.pos += if is_array { 2 } else { 1 };
+                self.skip_hws();
+                let header = self.parse_key_path()?;
+                self.skip_hws();
+                if is_array {
+                    if !self.starts_with("]]") {
+                        return Err(self.err("expected `]]` closing array table header"));
+                    }
+                    self.pos += 2;
+                } else {
+                    if self.peek() != Some(b']') {
+                        return Err(self.err("expected `]` closing table header"));
+                    }
+                    self.pos += 1;
+                }
+                self.expect_eol()?;
+                self.record_path(&header);
+                current_table = header;
+            } else {
+                let key_path = self.parse_key_path()?;
+                self.skip_hws();
+                if self.peek() != Some(b'=') {
+                    return Err(self.err("expected `=` after key"));
+                }
+                self.pos += 1;
+                self.skip_hws();
+                let mut full_path = Vec::with_capacity(current_table.len() + key_path.len());
+                full_path.extend_from_slice(&current_table);
+                full_path.extend(key_path);
+                self.record_path(&full_path);
+                self.parse_value(&full_path)?;
+                self.expect_eol()?;
+            }
+        }
+    }
+
+    fn parse_key_path(&mut self) -> Result<Vec<String>, String> {
+        let mut parts = Vec::new();
+        loop {
+            self.skip_hws();
+            parts.push(self.parse_key()?);
+            self.skip_hws();
+            if self.peek() == Some(b'.') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        Ok(parts)
+    }
+
+    fn parse_key(&mut self) -> Result<String, String> {
+        match self.peek() {
+            Some(b'"') => self.parse_basic_string(),
+            Some(b'\'') => self.parse_literal_string(),
+            Some(b) if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' => {
+                let start = self.pos;
+                while let Some(c) = self.peek() {
+                    if c.is_ascii_alphanumeric() || c == b'_' || c == b'-' {
+                        self.pos += 1;
+                    } else {
+                        break;
+                    }
+                }
+                Ok(self.src[start..self.pos].to_owned())
+            }
+            _ => Err(self.err("expected TOML key")),
+        }
+    }
+
+    fn parse_basic_string(&mut self) -> Result<String, String> {
+        if self.peek() != Some(b'"') {
+            return Err(self.err("expected `\"`"));
+        }
+        self.pos += 1;
+        let mut out = String::new();
+        loop {
+            let Some(ch) = self.src[self.pos..].chars().next() else {
+                return Err(self.err("unterminated basic string"));
+            };
+            match ch {
+                '"' => {
+                    self.pos += 1;
+                    return Ok(out);
+                }
+                '\n' | '\r' => return Err(self.err("unterminated basic string")),
+                '\\' => {
+                    self.pos += 1;
+                    out.push(self.parse_escape()?);
+                }
+                c if c.is_control() && c != '\t' => {
+                    return Err(self.err("unescaped control character in basic string"));
+                }
+                c => {
+                    self.pos += c.len_utf8();
+                    out.push(c);
+                }
+            }
+        }
+    }
+
+    fn parse_literal_string(&mut self) -> Result<String, String> {
+        if self.peek() != Some(b'\'') {
+            return Err(self.err("expected `'`"));
+        }
+        self.pos += 1;
+        let start = self.pos;
+        loop {
+            let Some(ch) = self.src[self.pos..].chars().next() else {
+                return Err(self.err("unterminated literal string"));
+            };
+            match ch {
+                '\'' => {
+                    let s = self.src[start..self.pos].to_owned();
+                    self.pos += 1;
+                    return Ok(s);
+                }
+                '\n' | '\r' => return Err(self.err("unterminated literal string")),
+                c if c.is_control() && c != '\t' => {
+                    return Err(self.err("unescaped control character in literal string"));
+                }
+                c => self.pos += c.len_utf8(),
+            }
+        }
+    }
+
+    fn parse_escape(&mut self) -> Result<char, String> {
+        let Some(b) = self.advance_byte() else {
+            return Err(self.err("unterminated escape sequence"));
+        };
+        match b {
+            b'"' => Ok('"'),
+            b'\\' => Ok('\\'),
+            b'b' => Ok('\u{0008}'),
+            b'e' => Ok('\u{001B}'),
+            b'f' => Ok('\u{000C}'),
+            b'n' => Ok('\n'),
+            b'r' => Ok('\r'),
+            b't' => Ok('\t'),
+            b'u' => self.parse_hex_scalar(4),
+            b'U' => self.parse_hex_scalar(8),
+            other => Err(self.err(format!("invalid escape `\\{}`", other as char))),
+        }
+    }
+
+    fn parse_hex_scalar(&mut self, len: usize) -> Result<char, String> {
+        if self.pos + len > self.bytes.len() {
+            return Err(self.err("truncated unicode escape"));
+        }
+        let hex = &self.src[self.pos..self.pos + len];
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(self.err(format!("invalid unicode escape `{hex}`")));
+        }
+        self.pos += len;
+        let code = u32::from_str_radix(hex, 16)
+            .map_err(|_| self.err(format!("invalid unicode escape `{hex}`")))?;
+        char::from_u32(code).ok_or_else(|| self.err(format!("invalid unicode scalar `{hex}`")))
+    }
+
+    fn parse_multiline_basic_string(&mut self) -> Result<(), String> {
+        self.pos += 3;
+        if self.peek() == Some(b'\r') && self.bytes.get(self.pos + 1) == Some(&b'\n') {
+            self.pos += 2;
+            self.line += 1;
+        } else if self.peek() == Some(b'\n') {
+            self.pos += 1;
+            self.line += 1;
+        }
+        loop {
+            let Some(ch) = self.src[self.pos..].chars().next() else {
+                return Err(self.err("unterminated multiline basic string"));
+            };
+            match ch {
+                '"' => {
+                    let mut count = 0usize;
+                    while self.peek() == Some(b'"') {
+                        self.pos += 1;
+                        count += 1;
+                    }
+                    if (3..=5).contains(&count) {
+                        return Ok(());
+                    }
+                    if count >= 6 {
+                        return Err(self.err("too many consecutive quotes in multiline string"));
+                    }
+                }
+                '\\' => {
+                    self.pos += 1;
+                    // Line-ending backslash trims trailing horizontal whitespace + newlines.
+                    let saved = self.pos;
+                    self.skip_hws();
+                    if matches!(self.peek(), Some(b'\n' | b'\r')) {
+                        while let Some(b) = self.peek() {
+                            match b {
+                                b' ' | b'\t' => self.pos += 1,
+                                b'\n' => {
+                                    self.pos += 1;
+                                    self.line += 1;
+                                }
+                                b'\r' => {
+                                    self.pos += 1;
+                                    if self.peek() != Some(b'\n') {
+                                        return Err(self.err("bare CR without LF"));
+                                    }
+                                    self.pos += 1;
+                                    self.line += 1;
+                                }
+                                _ => break,
+                            }
+                        }
+                    } else {
+                        self.pos = saved;
+                        let _ = self.parse_escape()?;
+                    }
+                }
+                '\n' => {
+                    self.pos += 1;
+                    self.line += 1;
+                }
+                '\r' => {
+                    self.pos += 1;
+                    if self.peek() != Some(b'\n') {
+                        return Err(self.err("bare CR without LF"));
+                    }
+                    self.pos += 1;
+                    self.line += 1;
+                }
+                c if c.is_control() && c != '\t' => {
+                    return Err(self.err("unescaped control character in multiline basic string"));
+                }
+                c => self.pos += c.len_utf8(),
+            }
+        }
+    }
+
+    fn parse_multiline_literal_string(&mut self) -> Result<(), String> {
+        self.pos += 3;
+        if self.peek() == Some(b'\r') && self.bytes.get(self.pos + 1) == Some(&b'\n') {
+            self.pos += 2;
+            self.line += 1;
+        } else if self.peek() == Some(b'\n') {
+            self.pos += 1;
+            self.line += 1;
+        }
+        loop {
+            let Some(ch) = self.src[self.pos..].chars().next() else {
+                return Err(self.err("unterminated multiline literal string"));
+            };
+            match ch {
+                '\'' => {
+                    let mut count = 0usize;
+                    while self.peek() == Some(b'\'') {
+                        self.pos += 1;
+                        count += 1;
+                    }
+                    if (3..=5).contains(&count) {
+                        return Ok(());
+                    }
+                    if count >= 6 {
+                        return Err(self.err("too many consecutive quotes in multiline string"));
+                    }
+                }
+                '\n' => {
+                    self.pos += 1;
+                    self.line += 1;
+                }
+                '\r' => {
+                    self.pos += 1;
+                    if self.peek() != Some(b'\n') {
+                        return Err(self.err("bare CR without LF"));
+                    }
+                    self.pos += 1;
+                    self.line += 1;
+                }
+                c if c.is_control() && c != '\t' => {
+                    return Err(self.err("unescaped control character in multiline literal string"));
+                }
+                c => self.pos += c.len_utf8(),
+            }
+        }
+    }
+
+    fn parse_value(&mut self, prefix: &[String]) -> Result<(), String> {
+        if self.starts_with("\"\"\"") {
+            return self.parse_multiline_basic_string();
+        }
+        if self.starts_with("'''") {
+            return self.parse_multiline_literal_string();
+        }
+        match self.peek() {
+            Some(b'"') => {
+                let _ = self.parse_basic_string()?;
+                Ok(())
+            }
+            Some(b'\'') => {
+                let _ = self.parse_literal_string()?;
+                Ok(())
+            }
+            Some(b'[') => self.parse_array(),
+            Some(b'{') => self.parse_inline_table(prefix),
+            Some(_) => self.parse_bare_scalar(),
+            None => Err(self.err("expected TOML value")),
+        }
+    }
+
+    fn parse_array(&mut self) -> Result<(), String> {
+        self.pos += 1;
+        loop {
+            self.skip_ws_and_comments()?;
+            if self.peek() == Some(b']') {
+                self.pos += 1;
+                return Ok(());
+            }
+            self.parse_value(&[])?;
+            self.skip_ws_and_comments()?;
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(());
+                }
+                _ => return Err(self.err("expected `,` or `]` in array")),
+            }
+        }
+    }
+
+    fn parse_inline_table(&mut self, prefix: &[String]) -> Result<(), String> {
+        self.pos += 1;
+        loop {
+            self.skip_ws_and_comments()?;
+            if self.peek() == Some(b'}') {
+                self.pos += 1;
+                return Ok(());
+            }
+            let key_path = self.parse_key_path()?;
+            self.skip_hws();
+            if self.peek() != Some(b'=') {
+                return Err(self.err("expected `=` in inline table"));
+            }
+            self.pos += 1;
+            self.skip_hws();
+            let mut full_path = Vec::with_capacity(prefix.len() + key_path.len());
+            full_path.extend_from_slice(prefix);
+            full_path.extend(key_path);
+            self.record_path(&full_path);
+            self.parse_value(&full_path)?;
+            self.skip_ws_and_comments()?;
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(());
+                }
+                _ => return Err(self.err("expected `,` or `}` in inline table")),
+            }
+        }
+    }
+
+    fn parse_bare_scalar(&mut self) -> Result<(), String> {
+        let start = self.pos;
+        while let Some(b) = self.peek() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'+' | b'-') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        // RFC 3339 datetime with a space separator (e.g. `1979-05-27 07:32:00Z`).
+        if self.peek() == Some(b' ')
+            && self.bytes.get(self.pos + 1).is_some_and(u8::is_ascii_digit)
+            && self.src[start..self.pos].contains('-')
+        {
+            self.pos += 1;
+            while let Some(b) = self.peek() {
+                if b.is_ascii_alphanumeric() || matches!(b, b'.' | b':' | b'+' | b'-') {
+                    self.pos += 1;
+                } else {
                     break;
                 }
             }
         }
-
-        let is_exact = spec == triple;
-        let is_cfg = !is_exact && spec.starts_with("cfg(") && eval_target_cfg(&spec, triple);
-        if !is_exact && !is_cfg {
-            continue;
+        let token = &self.src[start..self.pos];
+        if token.is_empty() || !is_valid_toml_bare_scalar(token) {
+            return Err(self.err(format!("invalid TOML value `{token}`")));
         }
-
-        let parts = parse_toml_runner_value(&rhs)
-            .map_err(|e| format!("{} ([target.{spec}].runner): {e}", source.display()))?;
-        if is_exact {
-            exact_match = Some(parts);
-        } else if cfg_match.is_none() {
-            cfg_match = Some(parts);
-        }
-    }
-
-    Ok(exact_match.or(cfg_match))
-}
-
-fn strip_toml_comment(line: &str) -> &str {
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    for (idx, ch) in line.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if in_double && ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if ch == '"' && !in_single {
-            in_double = !in_double;
-        } else if ch == '\'' && !in_double {
-            in_single = !in_single;
-        } else if ch == '#' && !in_single && !in_double {
-            return &line[..idx];
-        }
-    }
-    line
-}
-
-fn bracket_balanced(s: &str) -> bool {
-    let mut depth: i32 = 0;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    for ch in s.chars() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if in_double && ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if ch == '"' && !in_single {
-            in_double = !in_double;
-        } else if ch == '\'' && !in_double {
-            in_single = !in_single;
-        } else if !in_single && !in_double {
-            if ch == '[' {
-                depth += 1;
-            } else if ch == ']' {
-                depth -= 1;
-            }
-        }
-    }
-    depth <= 0
-}
-
-fn unquote_toml_key(raw: &str) -> Result<String, String> {
-    if raw.starts_with('"') || raw.starts_with('\'') {
-        parse_toml_string(raw)
-    } else {
-        Ok(raw.to_owned())
+        Ok(())
     }
 }
 
-fn parse_toml_string(raw: &str) -> Result<String, String> {
-    if let Some(inner) = raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
-        return Ok(inner.to_owned());
+fn is_valid_toml_bare_scalar(token: &str) -> bool {
+    if matches!(token, "true" | "false" | "inf" | "+inf" | "-inf" | "nan" | "+nan" | "-nan") {
+        return true;
     }
-    if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        let mut out = String::with_capacity(inner.len());
-        let mut chars = inner.chars();
-        while let Some(c) = chars.next() {
-            if c == '\\' {
-                match chars.next() {
-                    Some('"') => out.push('"'),
-                    Some('\\') => out.push('\\'),
-                    Some('n') => out.push('\n'),
-                    Some('t') => out.push('\t'),
-                    Some('r') => out.push('\r'),
-                    Some(other) => return Err(format!("unsupported escape `\\{other}`")),
-                    None => return Err("unterminated escape sequence".into()),
-                }
-            } else {
-                out.push(c);
-            }
-        }
-        return Ok(out);
+    if let Some(hex) = token.strip_prefix("0x") {
+        return !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit() || b == b'_');
     }
-    Err(format!("expected quoted string, got `{raw}`"))
-}
-
-fn parse_toml_runner_value(rhs: &str) -> Result<Vec<OsString>, String> {
-    let trimmed = rhs.trim();
-    if trimmed.starts_with('[') {
-        let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
-            return Err("unterminated runner array".into());
-        };
-        let mut parts = Vec::new();
-        let mut cur = String::new();
-        let mut in_single = false;
-        let mut in_double = false;
-        let mut escaped = false;
-        for ch in inner.chars() {
-            if escaped {
-                cur.push(ch);
-                escaped = false;
-                continue;
-            }
-            if in_double && ch == '\\' {
-                cur.push(ch);
-                escaped = true;
-                continue;
-            }
-            if ch == '"' && !in_single {
-                in_double = !in_double;
-                cur.push(ch);
-            } else if ch == '\'' && !in_double {
-                in_single = !in_single;
-                cur.push(ch);
-            } else if ch == ',' && !in_single && !in_double {
-                let item = cur.trim();
-                if !item.is_empty() {
-                    let s = parse_toml_string(item)?;
-                    if s.is_empty() && parts.is_empty() {
-                        return Err("runner program must not be empty".into());
-                    }
-                    parts.push(OsString::from(s));
-                }
-                cur.clear();
-            } else {
-                cur.push(ch);
-            }
-        }
-        let tail = cur.trim();
-        if !tail.is_empty() {
-            let s = parse_toml_string(tail)?;
-            if s.is_empty() && parts.is_empty() {
-                return Err("runner program must not be empty".into());
-            }
-            parts.push(OsString::from(s));
-        }
-        if parts.is_empty() {
-            return Err("runner array is empty".into());
-        }
-        Ok(parts)
-    } else {
-        let s = parse_toml_string(trimmed)?;
-        parse_runner(&s).ok_or_else(|| "runner string is empty".into())
+    if let Some(oct) = token.strip_prefix("0o") {
+        return !oct.is_empty() && oct.bytes().all(|b| matches!(b, b'0'..=b'7' | b'_'));
     }
-}
-
-/// Evaluates common `cfg(...)` target predicates from `.cargo/config.toml`
-/// against `triple`.
-fn eval_target_cfg(spec: &str, triple: &str) -> bool {
-    let Some(inner) = spec.strip_prefix("cfg(").and_then(|s| s.strip_suffix(')')) else {
+    if let Some(bin) = token.strip_prefix("0b") {
+        return !bin.is_empty() && bin.bytes().all(|b| matches!(b, b'0' | b'1' | b'_'));
+    }
+    // Date / time / datetime literal (contains `-` after digits or `:`).
+    if token.as_bytes()[0].is_ascii_digit()
+        && (token.contains(':') || token[1..].contains('-'))
+        && token.bytes().all(|b| {
+            b.is_ascii_digit()
+                || matches!(b, b'-' | b':' | b'.' | b'T' | b't' | b'Z' | b'z' | b'+' | b' ')
+        })
+    {
+        return true;
+    }
+    // Decimal integer or float.
+    let s = token.strip_prefix(['+', '-']).unwrap_or(token);
+    if s.is_empty() || !s.as_bytes()[0].is_ascii_digit() {
         return false;
-    };
-    let parts: Vec<&str> = triple.split('-').collect();
-    let arch = parts.first().copied().unwrap_or("");
-    let os = if parts.contains(&"linux") {
-        "linux"
-    } else if parts.contains(&"darwin") {
-        "macos"
-    } else if parts.contains(&"windows") {
-        "windows"
-    } else if parts.contains(&"freebsd") {
-        "freebsd"
-    } else if parts.contains(&"netbsd") {
-        "netbsd"
-    } else if parts.contains(&"openbsd") {
-        "openbsd"
-    } else if parts.contains(&"android") {
-        "android"
-    } else if parts.contains(&"ios") {
-        "ios"
-    } else {
-        ""
-    };
-    let env = if parts.iter().any(|&p| p.starts_with("gnu")) {
-        "gnu"
-    } else if parts.iter().any(|&p| p.starts_with("musl")) {
-        "musl"
-    } else if parts.contains(&"msvc") {
-        "msvc"
-    } else {
-        ""
-    };
-    let is_unix =
-        matches!(os, "linux" | "macos" | "freebsd" | "netbsd" | "openbsd" | "android" | "ios");
-    eval_cfg_expr(inner.trim(), arch, os, env, is_unix)
-}
-
-fn eval_cfg_expr(expr: &str, arch: &str, os: &str, env: &str, is_unix: bool) -> bool {
-    let expr = expr.trim();
-    if let Some(rest) = expr.strip_prefix("all(").and_then(|s| s.strip_suffix(')')) {
-        return split_cfg_args(rest)
-            .into_iter()
-            .all(|sub| eval_cfg_expr(sub, arch, os, env, is_unix));
     }
-    if let Some(rest) = expr.strip_prefix("any(").and_then(|s| s.strip_suffix(')')) {
-        return split_cfg_args(rest)
-            .into_iter()
-            .any(|sub| eval_cfg_expr(sub, arch, os, env, is_unix));
-    }
-    if let Some(rest) = expr.strip_prefix("not(").and_then(|s| s.strip_suffix(')')) {
-        return !eval_cfg_expr(rest, arch, os, env, is_unix);
-    }
-    if let Some((k, v)) = expr.split_once('=') {
-        let key = k.trim();
-        let val = v.trim().trim_matches('"');
-        return match key {
-            "target_arch" => arch == val,
-            "target_os" => os == val,
-            "target_env" => env == val,
-            "target_family" => (val == "unix" && is_unix) || (val == "windows" && os == "windows"),
-            _ => false,
-        };
-    }
-    match expr {
-        "unix" => is_unix,
-        "windows" => os == "windows",
-        "true" => true,
-        _ => false,
-    }
-}
-
-fn split_cfg_args(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    for (idx, ch) in s.char_indices() {
-        match ch {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                let part = s[start..idx].trim();
-                if !part.is_empty() {
-                    out.push(part);
-                }
-                start = idx + 1;
-            }
-            _ => {}
-        }
-    }
-    let tail = s[start..].trim();
-    if !tail.is_empty() {
-        out.push(tail);
-    }
-    out
+    let clean: String = s.chars().filter(|&c| c != '_').collect();
+    clean.parse::<i64>().is_ok() || clean.parse::<u64>().is_ok() || clean.parse::<f64>().is_ok()
 }
 
 fn resolve_executable(program: &OsStr, root: &Path, path_env: Option<&OsStr>) -> Option<OsString> {
@@ -1748,17 +2030,7 @@ fn resolve_executable(program: &OsStr, root: &Path, path_env: Option<&OsStr>) ->
     }
     if p.components().count() > 1 {
         let joined = root.join(p);
-        if is_executable_file(&joined) {
-            return Some(joined.into_os_string());
-        }
-        if is_executable_file(p) {
-            return Some(
-                std::env::current_dir()
-                    .map_or_else(|_| p.to_path_buf(), |cwd| cwd.join(p))
-                    .into_os_string(),
-            );
-        }
-        return None;
+        return is_executable_file(&joined).then(|| joined.into_os_string());
     }
     let paths = path_env?;
     std::env::split_paths(paths)
@@ -2347,14 +2619,30 @@ fn execute_one(
         }
     };
 
+    // Strip any package-specific variables inherited from the gate's own
+    // `cargo run --package xtask` invocation (`CARGO_PKG_*`, `CARGO_MANIFEST_*`,
+    // `CARGO_BIN_EXE_*`) so only the tested package's own `spec.env` values
+    // reach the child (`docs/wp/WP-258.md` VPA).
+    let child_base_env: Vec<(OsString, OsString)> = base_env
+        .iter()
+        .filter(|(k, _)| {
+            !k.to_str().is_some_and(|ks| {
+                ks.starts_with("CARGO_PKG_")
+                    || ks.starts_with("CARGO_MANIFEST_")
+                    || ks.starts_with("CARGO_BIN_EXE_")
+            })
+        })
+        .cloned()
+        .collect();
+
     let has_runner = runner.is_some_and(|r| !r.is_empty());
     let mut cmd = match runner {
         Some([program, args @ ..]) => {
-            let mut c = command_with_env(program, base_env);
+            let mut c = command_with_env(program, &child_base_env);
             c.args(args).arg(&spec.executable);
             c
         }
-        _ => command_with_env(&spec.executable, base_env),
+        _ => command_with_env(&spec.executable, &child_base_env),
     };
     cmd.args(&spec.args);
     if let Some(cwd) = &spec.cwd {

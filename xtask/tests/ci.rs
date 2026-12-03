@@ -139,7 +139,11 @@ impl FakeEnv {
 
         let def_id = "path+file:///fake/crates/fake_default#0.0.0";
         let def_manifest = f.path("crates/fake_default/Cargo.toml");
-        let mut def_targets_json = Vec::new();
+        let def_lib_src = f.path("crates/fake_default/src/lib.rs");
+        let mut def_targets_json = vec![format!(
+            r#"{{"name":"fake_default","kind":["lib"],"src_path":"{}","test":false,"doctest":true}}"#,
+            json_escape(&def_lib_src.to_string_lossy())
+        )];
         let mut test_lines = Vec::new();
         for (tname, extra_body) in test_targets {
             let exe = write_script(
@@ -192,8 +196,10 @@ impl FakeEnv {
             let cid = format!("path+file:///fake/crates/{crate_name}#0.0.0");
             let cmanifest = f.path(&format!("crates/{crate_name}/Cargo.toml"));
             let targets = if crate_name == "slip_kiln" {
+                let kiln_lib_src = f.path("crates/slip_kiln/src/lib.rs");
                 format!(
-                    r#"{{"name":"kiln_check","kind":["test"],"src_path":"{}","test":true}}"#,
+                    r#"{{"name":"slip_kiln","kind":["lib"],"src_path":"{}","test":false,"doctest":true}},{{"name":"kiln_check","kind":["test"],"src_path":"{}","test":true}}"#,
+                    json_escape(&kiln_lib_src.to_string_lossy()),
                     json_escape(&kiln_src.to_string_lossy())
                 )
             } else {
@@ -798,9 +804,10 @@ fn wp206_m6_and_m10_all_binaries_run_even_with_partial_times_file() {
     assert!(stdout.contains("2 binaries"), "{stdout}");
 }
 
-// SF1 (kills M12): `CARGO_TARGET_<TRIPLE>_RUNNER` and `.cargo/config.toml`
-// runner wrap test binaries, env overrides config, step header names the
-// runner, and an unresolvable runner fails the step.
+// SF1 / WP-258 (kills M12): `CARGO_TARGET_<TRIPLE>_RUNNER` wraps test binaries
+// and appears in the step header; a `.cargo/config.toml` runner without the
+// env var fails closed with `ci: FAILED (runner)` without executing it; an
+// unresolvable env runner fails closed with `ci: FAILED (runner)`.
 #[test]
 fn wp206_m12_runner_env_and_config_wrap_binaries() {
     let host_triple = host_target_triple();
@@ -824,7 +831,8 @@ fn wp206_m12_runner_env_and_config_wrap_binaries() {
         "runner did not wrap test binary: {logged}"
     );
 
-    // 2. `.cargo/config.toml` runner wraps binaries when env var is absent,
+    // 2. `.cargo/config.toml` runner without env var fails closed (`ci: FAILED (runner)`),
+    //    naming the config file and advising export of `CARGO_TARGET_<T>_RUNNER`,
     //    using an isolated `StepEnv` (MF-A: unaffected by ambient process env).
     let env2 = FakeEnv::new("m12-cfg", &[("alpha", "echo alpha-ok")]);
     let cfg_log = env2.f.path("cfg.log");
@@ -847,12 +855,24 @@ fn wp206_m12_runner_env_and_config_wrap_binaries() {
     let mut buf = Vec::new();
     let ok = ci::run(&opts, env2.f.root(), wrap2.as_os_str(), &xtask2, &step_env2, &mut buf);
     let text = String::from_utf8(buf).unwrap();
-    assert!(ok, "{text}");
-    assert!(text.contains(&format!("runner={}", cfg_wrapper.display())), "{text}");
-    let cfg_logged = std::fs::read_to_string(&cfg_log).unwrap_or_default();
-    assert!(cfg_logged.contains("CFG_WRAP:"), "config runner did not run: {cfg_logged}");
+    assert!(!ok, "config-file runner without env var must fail closed:\n{text}");
+    assert!(text.contains("ci: FAILED (runner)\n"), "{text}");
+    assert!(text.contains(".cargo/config.toml"), "{text}");
+    assert!(text.contains(&runner_var), "{text}");
+    assert!(!text.contains("==> test"), "test step must not run on runner failure:\n{text}");
+    assert!(!cfg_log.exists(), "config runner must never execute");
 
-    // 3. Unresolvable runner (missing executable) fails closed.
+    // 2b. `--step kiln` also fails closed with `ci: FAILED (runner)` before clippy/tests.
+    let kiln_opts = Options { steps: vec!["kiln"], keep_going: false, ..Options::default() };
+    let mut kiln_buf = Vec::new();
+    let kiln_ok =
+        ci::run(&kiln_opts, env2.f.root(), wrap2.as_os_str(), &xtask2, &step_env2, &mut kiln_buf);
+    let kiln_text = String::from_utf8(kiln_buf).unwrap();
+    assert!(!kiln_ok, "kiln step must fail closed on config-file runner:\n{kiln_text}");
+    assert!(kiln_text.contains("ci: FAILED (runner)\n"), "{kiln_text}");
+    assert!(!kiln_text.contains("==> kiln"), "{kiln_text}");
+
+    // 3. Unresolvable runner (missing executable) fails closed with `ci: FAILED (runner)`.
     let env3 = FakeEnv::new("m12-bad", &[("alpha", "echo alpha-ok")]);
     let out3 = env3
         .xtask_cmd(&["--step", "test"], "")
@@ -862,6 +882,7 @@ fn wp206_m12_runner_env_and_config_wrap_binaries() {
     let stdout3 = String::from_utf8(out3.stdout).unwrap();
     assert_eq!(out3.status.code(), Some(1), "{stdout3}");
     assert!(stdout3.contains("not found or not executable"), "{stdout3}");
+    assert!(stdout3.contains("ci: FAILED (runner)\n"), "{stdout3}");
 }
 
 // SF2 (kills M13): `SLIP_DIGEST_ONLY`, `SLIP_TEST_THREADS`,
@@ -4334,4 +4355,686 @@ fn wp246_residue_host_libcxx_is_probed() {
     assert_eq!(info.libcxx_19.as_deref(), Some("19.1.7"));
     let line = ci::format_host_line(&info);
     assert!(line.contains("libc++=19.1.7"), "expected fixed-path probe on host line: {line}");
+}
+
+/// WP-258 Items 1–2 (kills mutants M1, M2, M3): real-cargo tests proving R1, R2,
+/// and R3 all fail closed with `ci: FAILED (runner)`, naming the config file
+/// and telling the user to export `CARGO_TARGET_<T>_RUNNER`, while setting
+/// `CARGO_TARGET_<T>_RUNNER` beats every config file (`ci: ok`, header names
+/// the variable's runner). Passes whether caller's runner env var is set or
+/// unset.
+#[test]
+#[allow(clippy::too_many_lines, reason = "real-cargo R1/R2/R3 and env-beats-config matrix")]
+fn wp258_runner_config_r1_r2_r3_fail_closed_and_env_beats_config() {
+    let f = Fixture::empty("wp258-r123");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    let empty_home = outer.join("empty_home");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    std::fs::create_dir_all(&empty_home).unwrap();
+    write_fr3_real_cargo_workspace(&repo);
+
+    let triple = host_target_triple();
+    let runner_var = test_runner::runner_env_var(&triple);
+    let real_cargo = ci::cargo();
+
+    let make_runner = |rel: &str, tag: &str| -> (PathBuf, PathBuf) {
+        let log = outer.join(format!("{tag}.log"));
+        let path = outer.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"{tag}:$*\" >> '{}'\nexec \"$@\"\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::wait_executable(&path);
+        (path, log)
+    };
+
+    let (run_a, log_a) = make_runner("bin/runA", "A");
+    let (run_b, log_b) = make_runner("bin/runB", "B");
+    let (run_w, log_w) = make_runner("bin/runW", "W");
+    let (run_rel, log_rel) = make_runner("rel/runA", "REL");
+    let (run_env, log_env) = make_runner("bin/runEnv", "ENV");
+    let _ = &run_rel;
+
+    let run_ci = |env_runner: Option<&Path>| {
+        let mut cmd = Command::new(&real_cargo);
+        cmd.args(["xtask", "ci", "--step", "test"])
+            .current_dir(&repo)
+            .env("CARGO", &real_cargo)
+            .env("CARGO_HOME", &cargo_home)
+            .env("HOME", &empty_home)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("SLIP_TEST_ROOT", &outer)
+            .env_remove("CARGO_BUILD_TARGET")
+            .env_remove("SLIP_BLESS")
+            .env_remove("SLIP_CI_HOST_ROOT")
+            .env_remove("SLIP_CI_REQUIRE_NO_SKIPS")
+            .env_remove("MAKEFLAGS");
+        for (k, _) in std::env::vars_os() {
+            if let Some(ks) = k.to_str()
+                && ks.starts_with("CARGO_TARGET_")
+                && ks.ends_with("_RUNNER")
+            {
+                cmd.env_remove(&k);
+            }
+        }
+        if let Some(r) = env_runner {
+            cmd.env(&runner_var, r);
+        }
+        cmd.output().unwrap()
+    };
+
+    let alias_hdr = "[alias]\nxtask = \"run --quiet --package xtask --\"\n";
+    let parent_cfg = outer.join(".cargo/config.toml");
+    let repo_cfg = repo.join(".cargo/config.toml");
+    let home_cfg = cargo_home.join("config.toml");
+    let reset_configs = || {
+        let _ = std::fs::remove_file(&parent_cfg);
+        let _ = std::fs::remove_file(&home_cfg);
+        for log in [&log_a, &log_b, &log_w, &log_rel, &log_env] {
+            let _ = std::fs::remove_file(log);
+        }
+        std::fs::write(&repo_cfg, alias_hdr).unwrap();
+    };
+    let ran_test_binary =
+        |log: &Path| std::fs::read_to_string(log).unwrap_or_default().contains("tiny");
+
+    // R1: home `[target.<triple>] runner = A`, repo `[target.'cfg(all())'] runner = B`
+    // -> `ci: FAILED (runner)`, names the config file, advises exporting variable.
+    reset_configs();
+    std::fs::write(
+        &home_cfg,
+        format!("[target.{triple}]\nrunner = \"{}\"\n", json_escape(&run_a.to_string_lossy())),
+    )
+    .unwrap();
+    std::fs::write(
+        &repo_cfg,
+        format!(
+            "{alias_hdr}[target.'cfg(all())']\nrunner = \"{}\"\n",
+            json_escape(&run_b.to_string_lossy())
+        ),
+    )
+    .unwrap();
+    let out_r1 = run_ci(None);
+    let stdout_r1 = String::from_utf8_lossy(&out_r1.stdout);
+    assert_eq!(out_r1.status.code(), Some(1), "R1 must fail:\n{stdout_r1}");
+    assert!(stdout_r1.contains("ci: FAILED (runner)\n"), "R1:\n{stdout_r1}");
+    assert!(
+        stdout_r1.contains(&repo_cfg.display().to_string())
+            || stdout_r1.contains(&home_cfg.display().to_string()),
+        "R1 must name the config file:\n{stdout_r1}"
+    );
+    assert!(stdout_r1.contains(&runner_var), "R1 must name env var:\n{stdout_r1}");
+    assert!(!stdout_r1.contains("==> test"), "R1 must not run test step:\n{stdout_r1}");
+    assert!(
+        !ran_test_binary(&log_a) && !ran_test_binary(&log_b),
+        "R1: neither config runner may execute test binaries"
+    );
+
+    // R2: home `[target.'cfg(target_pointer_width = "64")'] runner = W`
+    // -> `ci: FAILED (runner)`, names `$CARGO_HOME/config.toml`.
+    reset_configs();
+    std::fs::write(
+        &home_cfg,
+        format!(
+            "[target.'cfg(target_pointer_width = \"64\")']\nrunner = \"{}\"\n",
+            json_escape(&run_w.to_string_lossy())
+        ),
+    )
+    .unwrap();
+    let out_r2 = run_ci(None);
+    let stdout_r2 = String::from_utf8_lossy(&out_r2.stdout);
+    assert_eq!(out_r2.status.code(), Some(1), "R2 must fail:\n{stdout_r2}");
+    assert!(stdout_r2.contains("ci: FAILED (runner)\n"), "R2:\n{stdout_r2}");
+    assert!(
+        stdout_r2.contains(&home_cfg.display().to_string()),
+        "R2 must name home config:\n{stdout_r2}"
+    );
+    assert!(stdout_r2.contains(&runner_var), "R2 must name env var:\n{stdout_r2}");
+    assert!(!stdout_r2.contains("==> test"), "R2 must not run test step:\n{stdout_r2}");
+    assert!(!ran_test_binary(&log_w), "R2: home cfg runner must not execute test binaries");
+
+    // R3: parent-directory `.cargo/config.toml` with relative `runner = "rel/runA"`
+    // -> `ci: FAILED (runner)`, names parent `.cargo/config.toml`.
+    reset_configs();
+    std::fs::create_dir_all(outer.join(".cargo")).unwrap();
+    std::fs::write(&parent_cfg, format!("[target.{triple}]\nrunner = \"rel/runA\"\n")).unwrap();
+    let out_r3 = run_ci(None);
+    let stdout_r3 = String::from_utf8_lossy(&out_r3.stdout);
+    assert_eq!(out_r3.status.code(), Some(1), "R3 must fail:\n{stdout_r3}");
+    assert!(stdout_r3.contains("ci: FAILED (runner)\n"), "R3:\n{stdout_r3}");
+    assert!(
+        stdout_r3.contains(&parent_cfg.display().to_string()),
+        "R3 must name parent config:\n{stdout_r3}"
+    );
+    assert!(stdout_r3.contains(&runner_var), "R3 must name env var:\n{stdout_r3}");
+    assert!(!stdout_r3.contains("==> test"), "R3 must not run test step:\n{stdout_r3}");
+    assert!(
+        !ran_test_binary(&log_rel),
+        "R3: parent relative runner must not execute test binaries"
+    );
+
+    // R4 (carried from WP-256 FR1): home `[target.'cfg(debug_assertions)'] runner`
+    // and `[target.'cfg(target_feature = "neon")'] runner` -> `ci: FAILED (runner)`.
+    for (tag, cfg_expr) in [
+        ("R4-debug_assertions", "cfg(debug_assertions)"),
+        ("R4-neon", "cfg(target_feature = \"neon\")"),
+    ] {
+        reset_configs();
+        std::fs::write(
+            &home_cfg,
+            format!(
+                "[target.'{cfg_expr}']\nrunner = \"{}\"\n",
+                json_escape(&run_w.to_string_lossy())
+            ),
+        )
+        .unwrap();
+        let out_r4 = run_ci(None);
+        let stdout_r4 = String::from_utf8_lossy(&out_r4.stdout);
+        assert_eq!(out_r4.status.code(), Some(1), "{tag} must fail:\n{stdout_r4}");
+        assert!(stdout_r4.contains("ci: FAILED (runner)\n"), "{tag}:\n{stdout_r4}");
+        assert!(
+            stdout_r4.contains(&home_cfg.display().to_string()),
+            "{tag} must name home config:\n{stdout_r4}"
+        );
+        assert!(stdout_r4.contains(&runner_var), "{tag} must name env var:\n{stdout_r4}");
+        assert!(!stdout_r4.contains("==> test"), "{tag} must not run test step:\n{stdout_r4}");
+        assert!(!ran_test_binary(&log_w), "{tag}: home cfg runner must not execute test binaries");
+    }
+
+    // Env beats config: with ALL config files defining runners, setting
+    // `CARGO_TARGET_<T>_RUNNER` gives `ci: ok` and the header names the env runner.
+    reset_configs();
+    std::fs::create_dir_all(outer.join(".cargo")).unwrap();
+    std::fs::write(&parent_cfg, format!("[target.{triple}]\nrunner = \"rel/runA\"\n")).unwrap();
+    std::fs::write(
+        &home_cfg,
+        format!("[target.{triple}]\nrunner = \"{}\"\n", json_escape(&run_a.to_string_lossy())),
+    )
+    .unwrap();
+    std::fs::write(
+        &repo_cfg,
+        format!(
+            "{alias_hdr}[target.'cfg(all())']\nrunner = \"{}\"\n",
+            json_escape(&run_b.to_string_lossy())
+        ),
+    )
+    .unwrap();
+    let out_env = run_ci(Some(&run_env));
+    let stdout_env = String::from_utf8_lossy(&out_env.stdout);
+    let stderr_env = String::from_utf8_lossy(&out_env.stderr);
+    assert_eq!(
+        out_env.status.code(),
+        Some(0),
+        "env runner must beat config runners:\nstdout:\n{stdout_env}\nstderr:\n{stderr_env}"
+    );
+    assert!(stdout_env.contains("ci: ok\n"), "env beats config:\n{stdout_env}");
+    assert!(
+        stdout_env.contains(&format!("runner={}", run_env.display())),
+        "step header must name env runner:\n{stdout_env}"
+    );
+    assert!(ran_test_binary(&log_env), "env runner must wrap test binaries");
+    assert!(!log_a.exists() && !log_b.exists() && !log_rel.exists(), "no config runner may run");
+}
+
+/// WP-258 Item 4 (kills mutant M4): real-cargo variant probes for the bug class
+/// "a tool's decision the gate re-derives instead of asking the tool":
+/// - legacy `.cargo/config` and `$CARGO_HOME/config` (no `.toml`), including
+///   when a clean sibling `config.toml` also exists;
+/// - dotted TOML key forms (`target.<triple>.runner`, `target.'cfg(all())'.runner`,
+///   inline tables);
+/// - non-matching triple `[target.wasm32-unknown-unknown] runner = ...` still fails closed;
+/// - non-runner `[target.*]` keys (`rustflags`), comments, `[alias] runner`, and
+///   multiline strings do NOT cause false positives (`ci: ok`);
+/// - malformed TOML in a cargo config file fails closed (never silently ignored).
+#[test]
+#[allow(clippy::too_many_lines, reason = "adversarial variant matrix over real cargo configs")]
+fn wp258_variant_config_runner_shapes_and_no_false_positives() {
+    let f = Fixture::empty("wp258-variants");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    let empty_home = outer.join("empty_home");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    std::fs::create_dir_all(&empty_home).unwrap();
+    write_fr3_real_cargo_workspace(&repo);
+
+    let triple = host_target_triple();
+    let runner_var = test_runner::runner_env_var(&triple);
+    let real_cargo = ci::cargo();
+    let dummy_runner = outer.join("bin/dummy-runner");
+    std::fs::create_dir_all(dummy_runner.parent().unwrap()).unwrap();
+    std::fs::write(&dummy_runner, "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexec \"$@\"\n")
+        .unwrap();
+    std::fs::set_permissions(&dummy_runner, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&dummy_runner);
+    let dummy_esc = json_escape(&dummy_runner.to_string_lossy());
+
+    let run_ci = || {
+        let mut cmd = Command::new(&real_cargo);
+        cmd.args(["xtask", "ci", "--step", "test"])
+            .current_dir(&repo)
+            .env("CARGO", &real_cargo)
+            .env("CARGO_HOME", &cargo_home)
+            .env("HOME", &empty_home)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("SLIP_TEST_ROOT", &outer)
+            .env_remove("CARGO_BUILD_TARGET")
+            .env_remove("SLIP_BLESS")
+            .env_remove("SLIP_CI_HOST_ROOT")
+            .env_remove("SLIP_CI_REQUIRE_NO_SKIPS")
+            .env_remove("MAKEFLAGS");
+        for (k, _) in std::env::vars_os() {
+            if let Some(ks) = k.to_str()
+                && ks.starts_with("CARGO_TARGET_")
+                && ks.ends_with("_RUNNER")
+            {
+                cmd.env_remove(&k);
+            }
+        }
+        cmd.output().unwrap()
+    };
+
+    let alias_hdr = "[alias]\nxtask = \"run --quiet --package xtask --\"\n";
+    let repo_toml = repo.join(".cargo/config.toml");
+    let repo_legacy = repo.join(".cargo/config");
+    let home_toml = cargo_home.join("config.toml");
+    let home_legacy = cargo_home.join("config");
+    let clear_all = || {
+        let _ = std::fs::remove_file(&repo_legacy);
+        let _ = std::fs::remove_file(&home_toml);
+        let _ = std::fs::remove_file(&home_legacy);
+        std::fs::write(&repo_toml, alias_hdr).unwrap();
+    };
+
+    // V1a: legacy `.cargo/config` (no `.toml` extension) in repo.
+    clear_all();
+    let _ = std::fs::remove_file(&repo_toml);
+    std::fs::write(
+        &repo_legacy,
+        format!("{alias_hdr}[target.{triple}]\nrunner = \"{dummy_esc}\"\n"),
+    )
+    .unwrap();
+    let out = run_ci();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "V1a legacy repo config:\n{stdout}");
+    assert!(stdout.contains("ci: FAILED (runner)\n"), "V1a:\n{stdout}");
+    assert!(stdout.contains(&repo_legacy.display().to_string()), "V1a:\n{stdout}");
+    assert!(stdout.contains(&runner_var), "V1a:\n{stdout}");
+
+    // V1b: legacy `$CARGO_HOME/config` (no `.toml`).
+    clear_all();
+    std::fs::write(&home_legacy, format!("[target.'cfg(all())']\nrunner = \"{dummy_esc}\"\n"))
+        .unwrap();
+    let out = run_ci();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "V1b legacy home config:\n{stdout}");
+    assert!(stdout.contains("ci: FAILED (runner)\n"), "V1b:\n{stdout}");
+    assert!(stdout.contains(&home_legacy.display().to_string()), "V1b:\n{stdout}");
+
+    // V2: clean `config.toml` alongside legacy `config` with runner in `$CARGO_HOME`.
+    clear_all();
+    std::fs::write(&home_toml, "[build]\n# clean\n").unwrap();
+    std::fs::write(&home_legacy, format!("[target.{triple}]\nrunner = \"{dummy_esc}\"\n")).unwrap();
+    let out = run_ci();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "V2 sibling config + config.toml:\n{stdout}");
+    assert!(stdout.contains("ci: FAILED (runner)\n"), "V2:\n{stdout}");
+    assert!(stdout.contains(&home_legacy.display().to_string()), "V2:\n{stdout}");
+
+    // V3: dotted TOML keys and inline tables.
+    let dotted_cases = [
+        ("dotted-triple", format!("target.{triple}.runner = \"{dummy_esc}\"\n")),
+        ("dotted-cfg", format!("target.'cfg(all())'.runner = [\"{dummy_esc}\"]\n")),
+        ("target-table-dotted", format!("[target]\n'cfg(all())'.runner = \"{dummy_esc}\"\n")),
+        (
+            "target-inline-table",
+            format!("[target]\n'cfg(all())' = {{ runner = \"{dummy_esc}\" }}\n"),
+        ),
+        (
+            "top-inline-table",
+            format!("target = {{ 'cfg(all())' = {{ runner = \"{dummy_esc}\" }} }}\n"),
+        ),
+        ("other-triple", format!("[target.wasm32-unknown-unknown]\nrunner = \"{dummy_esc}\"\n")),
+    ];
+    for (tag, cfg) in dotted_cases {
+        clear_all();
+        std::fs::write(&home_toml, &cfg).unwrap();
+        let out = run_ci();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{tag} must fail closed:\n{stdout}");
+        assert!(stdout.contains("ci: FAILED (runner)\n"), "{tag}:\n{stdout}");
+        assert!(stdout.contains(&home_toml.display().to_string()), "{tag}:\n{stdout}");
+        assert!(stdout.contains(&runner_var), "{tag}:\n{stdout}");
+    }
+
+    // V4 & V5: non-runner `[target.*]` keys, comments, `[alias] runner`, and
+    // multiline string containing a fake `[target.*] runner` -> `ci: ok` (zero false positives).
+    clear_all();
+    std::fs::write(
+        &home_toml,
+        format!(
+            "# [target.'cfg(all())']\n\
+             # runner = \"{dummy_esc}\"\n\
+             [target.{triple}]\n\
+             rustflags = []\n\
+             # runner = \"commented\"\n\
+             [alias]\n\
+             runner = \"check\"\n\
+             note = \"\"\"\n\
+             [target.'cfg(all())']\n\
+             runner = \"inside-multiline-string\"\n\
+             \"\"\"\n"
+        ),
+    )
+    .unwrap();
+    let out = run_ci();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "non-runner target keys / comments must not false-positive:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(stdout.contains("ci: ok\n"), "{stdout}");
+    assert!(stdout.contains("runner=none"), "{stdout}");
+
+    // V6: malformed TOML in a config file fails closed in `ci::run` (`FakeEnv`).
+    let bad_env = FakeEnv::new("wp258-malformed-toml", &[("alpha", "echo ok")]);
+    bad_env.f.write(".cargo/config.toml", "[target.broken\nrunner = \"x\"\n");
+    let wrap = bad_env.wrapped("");
+    let fake_xtask = bad_env.fake_xtask("");
+    let step_env = bad_env.step_env();
+    let opts = Options { steps: vec!["test"], keep_going: false, ..Options::default() };
+    let mut buf = Vec::new();
+    let ok = ci::run(&opts, bad_env.f.root(), wrap.as_os_str(), &fake_xtask, &step_env, &mut buf);
+    let text = String::from_utf8(buf).unwrap();
+    assert!(!ok, "malformed TOML must fail closed:\n{text}");
+    assert!(text.contains("ci: FAILED (runner)\n"), "{text}");
+    assert!(text.contains("cannot parse cargo config"), "{text}");
+}
+
+/// WP-258 carried VPA (kills mutants M6a/M6b): `build_specs` sets every
+/// `CARGO_PKG_*` from `cargo metadata` (including `CARGO_PKG_RUST_VERSION`,
+/// `CARGO_PKG_README`, and `CARGO_PKG_LICENSE_FILE`), and `execute_one` strips
+/// inherited `CARGO_PKG_*` and `CARGO_MANIFEST_*` (from `cargo run --package
+/// xtask` or the caller) so `xtask`'s own metadata never leaks into tested
+/// packages.
+#[test]
+#[allow(clippy::too_many_lines, reason = "real-cargo VPA repro plus xtask-leak negative check")]
+fn wp258_vpa_cargo_pkg_metadata_and_no_xtask_leak() {
+    let f = Fixture::empty("wp258-vpa");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    let empty_home = outer.join("empty_home");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    std::fs::create_dir_all(&empty_home).unwrap();
+
+    let repo_write = |rel: &str, text: &str| {
+        let p = repo.join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&p, text).unwrap();
+    };
+    repo_write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"xtask\", \"p\", \"q\"]\ndefault-members = [\"p\", \"q\"]\nresolver = \"2\"\n",
+    );
+    repo_write(".cargo/config.toml", "[alias]\nxtask = \"run --quiet --package xtask --\"\n");
+    // Give `xtask` its own rust-version, readme, and license-file so any leak
+    // into `q` (which sets none of them) is caught immediately.
+    repo_write(
+        "xtask/Cargo.toml",
+        "[package]\nname = \"xtask\"\nversion = \"9.9.9\"\nedition = \"2024\"\n\
+         rust-version = \"1.86\"\nreadme = \"XTASK_README.md\"\nlicense-file = \"XTASK_LICENSE\"\n",
+    );
+    repo_write("xtask/XTASK_README.md", "xr\n");
+    repo_write("xtask/XTASK_LICENSE", "xl\n");
+    let real_xtask = env!("CARGO_BIN_EXE_xtask").replace('\\', "\\\\").replace('"', "\\\"");
+    repo_write(
+        "xtask/src/main.rs",
+        &format!(
+            "fn main() {{\n\
+                 let status = std::process::Command::new(\"{real_xtask}\")\n\
+                     .args(std::env::args_os().skip(1))\n\
+                     .status()\n\
+                     .expect(\"spawn real xtask\");\n\
+                 std::process::exit(status.code().unwrap_or(1));\n\
+             }}\n"
+        ),
+    );
+    // Exact VPA shape: package `p` has rust-version, readme, license-file.
+    repo_write(
+        "p/Cargo.toml",
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         rust-version = \"1.85\"\nreadme = \"README.md\"\nlicense-file = \"LICENSE\"\n",
+    );
+    repo_write("p/README.md", "r\n");
+    repo_write("p/LICENSE", "l\n");
+    repo_write(
+        "p/src/lib.rs",
+        "#[test]\nfn rv() {\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_RUST_VERSION\").ok().as_deref(), Some(env!(\"CARGO_PKG_RUST_VERSION\")));\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_RUST_VERSION\").unwrap(), \"1.85\");\n\
+         }\n\
+         #[test]\nfn readme() {\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_README\").ok().as_deref(), Some(env!(\"CARGO_PKG_README\")));\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_README\").unwrap(), \"README.md\");\n\
+         }\n\
+         #[test]\nfn lf() {\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_LICENSE_FILE\").ok().as_deref(), Some(env!(\"CARGO_PKG_LICENSE_FILE\")));\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_LICENSE_FILE\").unwrap(), \"LICENSE\");\n\
+         }\n\
+         #[test]\nfn no_inherited_extra() {\n\
+             assert!(std::env::var_os(\"CARGO_PKG_EXTRA_LEAK\").is_none());\n\
+             assert!(std::env::var_os(\"CARGO_MANIFEST_LINKS\").is_none());\n\
+         }\n",
+    );
+    // Package `q` has NO rust-version, readme, or license-file: must see `""`
+    // (matching `env!`), NEVER `xtask`'s `"1.80"` / `"XTASK_README.md"` / `"XTASK_LICENSE"`.
+    repo_write(
+        "q/Cargo.toml",
+        "[package]\nname = \"q\"\nversion = \"0.2.0\"\nedition = \"2024\"\n",
+    );
+    repo_write(
+        "q/src/lib.rs",
+        "#[test]\nfn empty_fields_do_not_inherit_xtask() {\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_RUST_VERSION\").ok().as_deref(), Some(env!(\"CARGO_PKG_RUST_VERSION\")));\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_RUST_VERSION\").unwrap(), \"\");\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_README\").ok().as_deref(), Some(env!(\"CARGO_PKG_README\")));\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_README\").unwrap(), \"\");\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_LICENSE_FILE\").ok().as_deref(), Some(env!(\"CARGO_PKG_LICENSE_FILE\")));\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_LICENSE_FILE\").unwrap(), \"\");\n\
+             assert!(std::env::var_os(\"CARGO_PKG_EXTRA_LEAK\").is_none());\n\
+             assert!(std::env::var_os(\"CARGO_MANIFEST_LINKS\").is_none());\n\
+         }\n",
+    );
+
+    let real_cargo = ci::cargo();
+    let mut cmd = Command::new(&real_cargo);
+    cmd.args(["xtask", "ci", "--step", "test"])
+        .current_dir(&repo)
+        .env("CARGO", &real_cargo)
+        .env("CARGO_HOME", &cargo_home)
+        .env("HOME", &empty_home)
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .env("SLIP_TEST_ROOT", &outer)
+        .env("CARGO_PKG_EXTRA_LEAK", "must-not-leak")
+        .env("CARGO_MANIFEST_LINKS", "xtask-native-leak")
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove("SLIP_BLESS")
+        .env_remove("SLIP_CI_HOST_ROOT")
+        .env_remove("SLIP_CI_REQUIRE_NO_SKIPS")
+        .env_remove("MAKEFLAGS");
+    for (k, _) in std::env::vars_os() {
+        if let Some(ks) = k.to_str()
+            && ks.starts_with("CARGO_TARGET_")
+            && ks.ends_with("_RUNNER")
+        {
+            cmd.env_remove(&k);
+        }
+    }
+    let out = cmd.output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "VPA must pass with ci: ok:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(stdout.contains("ci: ok\n"), "{stdout}");
+}
+
+/// WP-258 carried `--doc` no-lib (kills mutant M7): when no selected package
+/// has a doctestable library target, `ci` skips `cargo test --doc` so bin-only
+/// workspaces match `cargo test` (`ci: ok`), while workspaces that DO have a
+/// library target still run doc-tests (and fail on a failing doc-test).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "real-cargo bin-only, default-members, and lib-doctest cases"
+)]
+fn wp258_doc_tests_skipped_when_no_lib_target() {
+    let f = Fixture::empty("wp258-doc-nolib");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    let empty_home = outer.join("empty_home");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    std::fs::create_dir_all(&empty_home).unwrap();
+
+    let repo_write = |rel: &str, text: &str| {
+        let p = repo.join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&p, text).unwrap();
+    };
+    repo_write(".cargo/config.toml", "[alias]\nxtask = \"run --quiet --package xtask --\"\n");
+    repo_write(
+        "xtask/Cargo.toml",
+        "[package]\nname = \"xtask\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    let real_xtask = env!("CARGO_BIN_EXE_xtask").replace('\\', "\\\\").replace('"', "\\\"");
+    repo_write(
+        "xtask/src/main.rs",
+        &format!(
+            "fn main() {{\n\
+                 let status = std::process::Command::new(\"{real_xtask}\")\n\
+                     .args(std::env::args_os().skip(1))\n\
+                     .status()\n\
+                     .expect(\"spawn real xtask\");\n\
+                 std::process::exit(status.code().unwrap_or(1));\n\
+             }}\n"
+        ),
+    );
+    // Bin-only package `p` (no `src/lib.rs`) with a unit test and integration test.
+    repo_write(
+        "p/Cargo.toml",
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         [[bin]]\nname = \"tool\"\npath = \"src/main.rs\"\n",
+    );
+    repo_write(
+        "p/src/main.rs",
+        "fn main() {}\n#[test] fn bin_unit_ok() { assert_eq!(2, 1 + 1); }\n",
+    );
+    repo_write(
+        "p/tests/it.rs",
+        "#[test] fn bin_exe_ok() { assert!(std::path::Path::new(env!(\"CARGO_BIN_EXE_tool\")).is_file()); }\n",
+    );
+
+    let real_cargo = ci::cargo();
+    let run_ci = || {
+        let mut cmd = Command::new(&real_cargo);
+        cmd.args(["xtask", "ci", "--step", "test"])
+            .current_dir(&repo)
+            .env("CARGO", &real_cargo)
+            .env("CARGO_HOME", &cargo_home)
+            .env("HOME", &empty_home)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("SLIP_TEST_ROOT", &outer)
+            .env_remove("CARGO_BUILD_TARGET")
+            .env_remove("SLIP_BLESS")
+            .env_remove("SLIP_CI_HOST_ROOT")
+            .env_remove("SLIP_CI_REQUIRE_NO_SKIPS")
+            .env_remove("MAKEFLAGS");
+        for (k, _) in std::env::vars_os() {
+            if let Some(ks) = k.to_str()
+                && ks.starts_with("CARGO_TARGET_")
+                && ks.ends_with("_RUNNER")
+            {
+                cmd.env_remove(&k);
+            }
+        }
+        cmd.output().unwrap()
+    };
+
+    // 1. Bin-only workspace (no lib target anywhere): `ci: ok`.
+    repo_write("Cargo.toml", "[workspace]\nmembers = [\"xtask\", \"p\"]\nresolver = \"2\"\n");
+    let out1 = run_ci();
+    let stdout1 = String::from_utf8_lossy(&out1.stdout);
+    let stderr1 = String::from_utf8_lossy(&out1.stderr);
+    assert_eq!(
+        out1.status.code(),
+        Some(0),
+        "bin-only workspace must give ci: ok:\nstdout:\n{stdout1}\nstderr:\n{stderr1}"
+    );
+    assert!(stdout1.contains("ci: ok\n"), "{stdout1}");
+
+    // 2. Bin-only `default-members = ["p"]` while an unselected workspace
+    //    member `other_lib` HAS a lib target: still skips `--doc` -> `ci: ok`.
+    repo_write(
+        "other_lib/Cargo.toml",
+        "[package]\nname = \"other_lib\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    repo_write("other_lib/src/lib.rs", "/// ```\n/// assert!(false);\n/// ```\npub fn boom() {}\n");
+    repo_write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"xtask\", \"p\", \"other_lib\"]\n\
+         default-members = [\"p\"]\nresolver = \"2\"\n",
+    );
+    let out2 = run_ci();
+    let stdout2 = String::from_utf8_lossy(&out2.stdout);
+    let stderr2 = String::from_utf8_lossy(&out2.stderr);
+    assert_eq!(
+        out2.status.code(),
+        Some(0),
+        "bin-only default-members must skip --doc:\nstdout:\n{stdout2}\nstderr:\n{stderr2}"
+    );
+    assert!(stdout2.contains("ci: ok\n"), "{stdout2}");
+
+    // 3. When `other_lib` IS in default-members, `--doc` runs and catches its failing doctest.
+    repo_write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"xtask\", \"p\", \"other_lib\"]\n\
+         default-members = [\"p\", \"other_lib\"]\nresolver = \"2\"\n",
+    );
+    let out3 = run_ci();
+    let stdout3 = String::from_utf8_lossy(&out3.stdout);
+    assert_eq!(out3.status.code(), Some(1), "failing doctest in lib member must fail:\n{stdout3}");
+    assert!(stdout3.contains("ci: FAILED (test)\n"), "{stdout3}");
+    assert!(stdout3.contains("doc tests failed"), "{stdout3}");
 }

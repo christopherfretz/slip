@@ -20,7 +20,7 @@
 //! <name>: ok (<seconds>s; <n> binaries, longest <name> <seconds>s) for `test` and `kiln`
 //! <name>: FAILED
 //! skips: none | skips: <n> total
-//! ci: ok | ci: FAILED (<step>, <step>) | ci: FAILED (cargo-env) | ci: FAILED (SLIP_BLESS is set)
+//! ci: ok | ci: FAILED (<step>, <step>) | ci: FAILED (cargo-env) | ci: FAILED (runner) | ci: FAILED (SLIP_BLESS is set)
 //! ```
 //!
 //! Exit status: 0 if every step that ran passed, 1 if one failed, 2 for a
@@ -1017,13 +1017,38 @@ pub fn run(
         return false;
     }
 
+    let needs_test_runner = opts.steps.iter().any(|&s| matches!(s, "test" | "kiln"));
+    let resolved_runner = if needs_test_runner {
+        match test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.gate_env) {
+            Ok(runner) => runner,
+            Err(e) => {
+                let _ = writeln!(out, "ci: {e}");
+                let _ = writeln!(out, "ci: FAILED (runner)");
+                let _ = out.flush();
+                return false;
+            }
+        }
+    } else {
+        None
+    };
+
     let mut failed: Vec<&str> = Vec::new();
     let mut all_skips: Vec<test_runner::SkipEvent> = Vec::new();
     for &name in &opts.steps {
         let _ = writeln!(out, "==> {name}");
         let _ = out.flush();
         let start = Instant::now();
-        let outcome = run_step(name, root, cargo, xtask, env, &host_info, &host_line, out);
+        let outcome = run_step(
+            name,
+            root,
+            cargo,
+            xtask,
+            env,
+            resolved_runner.as_deref(),
+            &host_info,
+            &host_line,
+            out,
+        );
         all_skips.extend(outcome.skips);
         if outcome.ok {
             let secs = start.elapsed().as_secs_f64();
@@ -1143,6 +1168,7 @@ fn run_step(
     cargo: &OsStr,
     xtask: &Path,
     env: &StepEnv,
+    runner: Option<&[OsString]>,
     host_info: &HostInfo,
     host_line: &str,
     out: &mut dyn Write,
@@ -1180,13 +1206,13 @@ fn run_step(
             env,
             out,
         )),
-        "test" => run_test_step("test", root, cargo, &[], env, out),
+        "test" => run_test_step("test", root, cargo, &[], env, runner, out),
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
             if !cargo_ok(cargo, root, &clippy, env, out) {
                 return StepOutcome::failed();
             }
-            run_test_step("kiln", root, cargo, KILN_CRATES, env, out)
+            run_test_step("kiln", root, cargo, KILN_CRATES, env, runner, out)
         }
         // spec/harness.md §2: direct spawn of `<xtask> transform` over the
         // tests of `tests/transform/`, and today's line while there are none.
@@ -1245,6 +1271,7 @@ fn run_test_step(
     cargo: &OsStr,
     selected_packages: &[&str],
     env: &StepEnv,
+    runner: Option<&[OsString]>,
     out: &mut dyn Write,
 ) -> StepOutcome {
     let pkg_args: Vec<&str> = selected_packages.iter().flat_map(|c| ["-p", c]).collect();
@@ -1314,7 +1341,7 @@ fn run_test_step(
         let _ = out.flush();
     }
 
-    let (pool, max_parallel, limit, runner) = match resolve_step_runtime(root, env) {
+    let (pool, max_parallel, limit) = match resolve_step_runtime(env) {
         Ok(rt) => rt,
         Err(e) => {
             let _ = writeln!(out, "error: {e}");
@@ -1323,13 +1350,12 @@ fn run_test_step(
         }
     };
 
-    let header =
-        test_runner::format_step_header(step_name, specs.len(), limit, &pool, runner.as_deref());
+    let header = test_runner::format_step_header(step_name, specs.len(), limit, &pool, runner);
     let _ = writeln!(out, "{header}");
     let _ = out.flush();
 
     let scratch_base = env.test_root.clone().unwrap_or_else(|| target_dir.clone());
-    let mut run_opts = test_runner::RunOptions::new(max_parallel, runner.as_deref());
+    let mut run_opts = test_runner::RunOptions::new(max_parallel, runner);
     run_opts.scratch_base = Some(&scratch_base);
     run_opts.filter_show_output = true;
     run_opts.base_env = &env.gate_env;
@@ -1345,12 +1371,17 @@ fn run_test_step(
 
     save_step_times(&summary, &target_dir, &times_path);
 
-    let doc_args = [&["test", "--doc"][..], &pkg_args].concat();
-    let doc_ok = cargo_ok_with_env(cargo, root, &doc_args, env, &[(REQUIRE_ALL, "1")], out);
-    if !doc_ok {
-        let _ = writeln!(out, "error: doc tests failed");
-        let _ = out.flush();
-    }
+    let doc_ok = if test_runner::has_doctest_targets(&meta, selected_packages) {
+        let doc_args = [&["test", "--doc"][..], &pkg_args].concat();
+        let ok = cargo_ok_with_env(cargo, root, &doc_args, env, &[(REQUIRE_ALL, "1")], out);
+        if !ok {
+            let _ = writeln!(out, "error: doc tests failed");
+            let _ = out.flush();
+        }
+        ok
+    } else {
+        true
+    };
 
     StepOutcome {
         ok: summary.ok && count_ok && doc_ok,
@@ -1370,9 +1401,9 @@ fn save_step_times(summary: &test_runner::RunSummary, target_dir: &Path, times_p
     }
 }
 
-type StepRuntime = (jobserver::Pool, usize, test_runner::ConcurrencyLimit, Option<Vec<OsString>>);
+type StepRuntime = (jobserver::Pool, usize, test_runner::ConcurrencyLimit);
 
-fn resolve_step_runtime(root: &Path, env: &StepEnv) -> Result<StepRuntime, String> {
+fn resolve_step_runtime(env: &StepEnv) -> Result<StepRuntime, String> {
     let limit = test_runner::resolve_concurrency(
         env.ci_jobs.as_deref(),
         env.est_rss_kb.as_deref(),
@@ -1382,8 +1413,7 @@ fn resolve_step_runtime(root: &Path, env: &StepEnv) -> Result<StepRuntime, Strin
     )?;
     let (pool, max_parallel) =
         test_runner::resolve_pool(env.makeflags.as_deref(), limit.max_parallel);
-    let runner = test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.gate_env)?;
-    Ok((pool, max_parallel, limit, runner))
+    Ok((pool, max_parallel, limit))
 }
 
 fn query_metadata(cargo: &OsStr, root: &Path, env: &StepEnv) -> Result<WorkspaceMeta, String> {

@@ -130,6 +130,18 @@ nothing runs.
   already first on `PATH`. The gate then prints
   `ci: cargo adds <NAME> to what it runs (an [env] entry of a cargo configuration file); the gate runs only in its own environment: remove the entry`
   for each, then `ci: FAILED (cargo-env)`, and no step runs.
+- Before any step runs, when `test` or `kiln` is among the selected steps, the
+  gate resolves the test runner (`docs/wp/WP-258.md`). If the active target
+  triple's `CARGO_TARGET_<TRIPLE>_RUNNER` is set in the gate environment, the
+  gate uses it (beating every cargo configuration file, matching cargo) and
+  verifies that its executable exists and is executable. Otherwise, if any
+  cargo configuration file cargo would read (ancestor `.cargo/config.toml` and
+  legacy `.cargo/config` from the repository root to `/`, plus
+  `$CARGO_HOME/config.toml` and `$CARGO_HOME/config`) defines any
+  `target.<spec>.runner` key or cannot be read or parsed as TOML, or if an
+  unmatched `CARGO_TARGET_*_RUNNER` variable is set, the gate prints a message
+  naming the file and advising the user to export `CARGO_TARGET_<TRIPLE>_RUNNER`,
+  then prints `ci: FAILED (runner)`, and no step runs.
 - `preflight` checks every gate prerequisite before `lint` on full runs:
   `clang++-19` and `clang-19` on `PATH`, libc++ 19 headers
   (`/usr/lib/llvm-19/include/c++/v1/ranges`), libstdc++ C++ standard library
@@ -230,7 +242,15 @@ rather than Kiln's own toolchain selection (`llvm-config` on `PATH` and
 `/usr/lib/llvm-22` before `/usr/lib/llvm-19`), so `slip` can parse
 against a different libc++ than both the `host:` line and the
 `clang++-19` oracle (`docs/wp/WP-257.md`, pinned by
-`wp246_residue_host_libcxx_is_probed`).
+`wp246_residue_host_libcxx_is_probed`). (7) Because `cargo config get` is
+unstable on the pinned `rustc 1.95.0` / `cargo 1.95.0` stable toolchain, the
+runner gate discovers cargo configuration files itself (walking ancestor
+`.cargo/config.toml` and `.cargo/config` plus `$CARGO_HOME/config.toml` and
+`$CARGO_HOME/config`) and determines the active triple from
+`CARGO_BUILD_TARGET` or `rustc -vV` rather than `[build] target` in a cargo
+config file; any `target.<spec>.runner` key or malformed TOML in those files
+fails closed (`ci: FAILED (runner)`) unless `CARGO_TARGET_<TRIPLE>_RUNNER` is
+exported (`docs/wp/WP-258.md`).
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
@@ -243,8 +263,12 @@ discovered executables against `cargo metadata --no-deps --format-version 1`
 (skipping `test: true` targets whose `required-features` are not enabled and
 printing a note naming them), run the binaries concurrently with
 `--show-output` and `SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose
-passing-test output while surfacing every skip line into the gate log), and
-run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1`. The `transform` and `clang-lint` steps run without `SLIP_REQUIRE_ALL` (their
+passing-test output while surfacing every skip line into the gate log, setting
+every `CARGO_PKG_*` from `cargo metadata` and stripping inherited `CARGO_PKG_*`,
+`CARGO_MANIFEST_*`, and `CARGO_BIN_EXE_*` from the child's base environment),
+and run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1` whenever at
+least one selected package has a target with `doctest: true` in `cargo metadata`
+(skipping `cargo test --doc` on bin-only selections, matching `cargo test`). The `transform` and `clang-lint` steps run without `SLIP_REQUIRE_ALL` (their
 `require:` checks are host properties such as `case-insensitive`, while
 `clang++-19` is already enforced by `preflight` and by `transform`/`clang-lint`
 themselves), and any emitted `SKIP …` lines still feed into the gate's skip
@@ -1631,10 +1655,12 @@ cargo xtask invariants b <corpus> [--slip <path>] [--only <substring>]… [--lim
 
 - The corpus must be configured (§8.3); otherwise the command fails with
   one line saying to run `cargo xtask corpus configure <corpus>`.
-- `--slip` is the `slip` executable. Without it: `$CARGO_TARGET_DIR`, or
-  `target` in the repository, then `release/slip`; if that file does not
-  exist the command fails saying to run `cargo build --release -p
-  slip_cli`. xtask does not build it.
+- `--slip` is the `slip` executable. Without it, xtask runs
+  `cargo build --release --package slip_cli --bin slip --message-format=json-render-diagnostics`
+  (passing `$CARGO_TARGET_DIR` when set and non-empty, else unsetting it so
+  cargo's own configuration decides the target directory) and uses the
+  canonicalized `executable` path reported by cargo's `compiler-artifact` JSON
+  message (`docs/wp/WP-258.md`).
 - `--only`, `--limit` and `-j` are passed to `slip` unchanged. A run over
   a selection says so in its last line (`… (selection)`), and is not the
   invariant on the corpus.

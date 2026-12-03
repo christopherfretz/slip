@@ -81,6 +81,9 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
             homepage: None,
             repository: Some("https://example.invalid/slip".to_owned()),
             license: Some("MIT OR Apache-2.0".to_owned()),
+            license_file: Some("LICENSE".to_owned()),
+            readme: Some("README.md".to_owned()),
+            rust_version: Some("1.85".to_owned()),
             features: BTreeMap::new(),
             targets: vec![
                 TargetMeta {
@@ -88,6 +91,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
                     kind: vec!["custom-build".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_kiln/build.rs"),
                     test: false,
+                    doctest: false,
                     required_features: Vec::new(),
                 },
                 TargetMeta {
@@ -95,6 +99,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
                     kind: vec!["lib".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_kiln/src/lib.rs"),
                     test: true,
+                    doctest: true,
                     required_features: Vec::new(),
                 },
                 TargetMeta {
@@ -102,6 +107,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
                     kind: vec!["test".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_kiln/tests/ranges.rs"),
                     test: true,
+                    doctest: false,
                     required_features: Vec::new(),
                 },
             ],
@@ -119,6 +125,9 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
             homepage: None,
             repository: None,
             license: None,
+            license_file: None,
+            readme: None,
+            rust_version: None,
             features: BTreeMap::new(),
             targets: vec![
                 TargetMeta {
@@ -126,6 +135,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
                     kind: vec!["bin".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_cli/src/main.rs"),
                     test: true,
+                    doctest: false,
                     required_features: Vec::new(),
                 },
                 TargetMeta {
@@ -133,6 +143,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
                     kind: vec!["test".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_cli/tests/cli.rs"),
                     test: true,
+                    doctest: false,
                     required_features: Vec::new(),
                 },
             ],
@@ -205,6 +216,9 @@ fn wp206_artifact_parser_picks_exact_test_executables() {
     assert_eq!(env_map.get(OsStr::new("CARGO_PKG_VERSION_PATCH")), Some(&OsString::from("2")));
     assert_eq!(env_map.get(OsStr::new("CARGO_PKG_VERSION_PRE")), Some(&OsString::from("alpha.1")));
     assert_eq!(env_map.get(OsStr::new("CARGO_PKG_AUTHORS")), Some(&OsString::from("Alice:Bob")));
+    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_LICENSE_FILE")), Some(&OsString::from("LICENSE")));
+    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_README")), Some(&OsString::from("README.md")));
+    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_RUST_VERSION")), Some(&OsString::from("1.85")));
     assert_eq!(
         env_map.get(OsStr::new("OUT_DIR")),
         Some(&OsString::from("/build/target/debug/build/slip_kiln-2222/out"))
@@ -1100,9 +1114,10 @@ fn wp206_spawn_failures_fail_and_are_named() {
     }
 }
 
-/// SF1: runner resolution honours `CARGO_TARGET_<TRIPLE>_RUNNER`,
-/// `.cargo/config.toml` (string, array, `cfg(...)`, exact-over-cfg), env
-/// precedence over config, and fails closed on empty/missing/mismatched runners.
+/// SF1 / WP-258: runner resolution honours `CARGO_TARGET_<TRIPLE>_RUNNER`,
+/// beats `.cargo/config.toml` when set, fails closed on any target runner in
+/// Cargo config files (and on malformed TOML), and fails closed on
+/// empty/missing/mismatched env runners.
 #[test]
 fn wp206_runner_resolution_config_and_errors() {
     let f = Fixture::new("runner-res");
@@ -1133,17 +1148,15 @@ fn wp206_runner_resolution_config_and_errors() {
     // 1. No env, no config -> Ok(None).
     assert_eq!(test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap(), None);
 
-    // 2. `.cargo/config.toml` string form + cfg(...) form.
+    // 2. `.cargo/config.toml` `cfg(...)` runner fails closed when env var is unset (WP-258).
     f.write(
         ".cargo/config.toml",
         &format!("[target.'cfg(target_os = \"linux\")']\nrunner = \"{} --cfg\"\n", w1.display()),
     );
-    assert_eq!(
-        test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap(),
-        Some(vec![w1.clone().into_os_string(), OsString::from("--cfg")])
-    );
+    let err = test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap_err();
+    assert!(err.contains(".cargo/config.toml") && err.contains(&var), "{err}");
 
-    // 3. Exact triple array form overrides `cfg(...)` in the same file.
+    // 3. `.cargo/config.toml` exact triple + cfg(...) fails closed when env var is unset (WP-258).
     f.write(
         ".cargo/config.toml",
         &format!(
@@ -1155,12 +1168,10 @@ fn wp206_runner_resolution_config_and_errors() {
             w2.display()
         ),
     );
-    assert_eq!(
-        test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap(),
-        Some(vec![w2.clone().into_os_string(), OsString::from("--exact")])
-    );
+    let err = test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap_err();
+    assert!(err.contains(".cargo/config.toml") && err.contains(&var), "{err}");
 
-    // 4. Env var overrides `.cargo/config.toml`.
+    // 4. Env var overrides `.cargo/config.toml` (env beats config).
     let env_with_runner = base_env(&[(&var, format!("{} --from-env", w1.display()))]);
     assert_eq!(
         test_runner::resolve_runner(f.root(), None, &env_with_runner).unwrap(),
@@ -1208,9 +1219,110 @@ fn wp206_runner_resolution_config_and_errors() {
     let err = test_runner::resolve_runner(f.root(), None, &bad_env).unwrap_err();
     assert!(err.contains("target triple"), "{err}");
 
-    // 10. Empty array in `.cargo/config.toml` fails closed.
+    // 10. Empty array in `.cargo/config.toml` fails closed naming the config file and env var.
     f.write(".cargo/config.toml", &format!("[target.{triple}]\nrunner = []\n"));
-    assert!(test_runner::resolve_runner(f.root(), None, &base_env(&[])).is_err());
+    let err = test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap_err();
+    assert!(err.contains(".cargo/config.toml") && err.contains(&var), "{err}");
+
+    // 11. Malformed TOML in `.cargo/config.toml` fails closed (never silently ignored).
+    f.write(".cargo/config.toml", "[target.broken\nrunner = \"x\"\n");
+    let err = test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap_err();
+    assert!(
+        err.contains("cannot parse cargo config") && err.contains(".cargo/config.toml"),
+        "{err}"
+    );
+
+    // 12. Broken rustc while a config file defines a runner also fails closed.
+    f.write(".cargo/config.toml", "[target.'cfg(all())']\nrunner = \"x\"\n");
+    let no_rustc_env = vec![(OsString::from("RUSTC"), OsString::from("/nonexistent/rustc"))];
+    let err = test_runner::resolve_runner(f.root(), None, &no_rustc_env).unwrap_err();
+    assert!(err.contains(".cargo/config.toml") && err.contains("CARGO_TARGET_"), "{err}");
+}
+
+/// WP-258: unit tests for `config_has_target_runner` covering every TOML form
+/// (tables, dotted keys, inline tables, comments, multiline strings, non-runner
+/// target keys, and malformed TOML).
+#[test]
+fn wp258_config_has_target_runner_toml_forms() {
+    // Positive shapes -> Some(spec).
+    assert_eq!(
+        test_runner::config_has_target_runner(
+            "[target.x86_64-unknown-linux-gnu]\nrunner = \"runA\"\n"
+        ),
+        Ok(Some("x86_64-unknown-linux-gnu".to_owned()))
+    );
+    assert_eq!(
+        test_runner::config_has_target_runner(
+            "[target.'cfg(target_pointer_width = \"64\")']\nrunner = [\"runW\", \"--flag\"]\n"
+        ),
+        Ok(Some("cfg(target_pointer_width = \"64\")".to_owned()))
+    );
+    assert_eq!(
+        test_runner::config_has_target_runner(
+            "target.x86_64-unknown-linux-gnu.runner = \"runA\"\n"
+        ),
+        Ok(Some("x86_64-unknown-linux-gnu".to_owned()))
+    );
+    assert_eq!(
+        test_runner::config_has_target_runner("target.'cfg(all())'.runner = [\"runB\"]\n"),
+        Ok(Some("cfg(all())".to_owned()))
+    );
+    assert_eq!(
+        test_runner::config_has_target_runner("[target]\n'cfg(all())'.runner = \"runB\"\n"),
+        Ok(Some("cfg(all())".to_owned()))
+    );
+    assert_eq!(
+        test_runner::config_has_target_runner("[target]\n'cfg(all())' = { runner = \"runB\" }\n"),
+        Ok(Some("cfg(all())".to_owned()))
+    );
+    assert_eq!(
+        test_runner::config_has_target_runner(
+            "target = { 'cfg(unix)' = { runner = [\"runU\"] } }\n"
+        ),
+        Ok(Some("cfg(unix)".to_owned()))
+    );
+
+    // Negative shapes (no false positives) -> Ok(None).
+    assert_eq!(
+        test_runner::config_has_target_runner(
+            "[alias]\nxtask = \"run --quiet --package xtask --\"\nrunner = \"test\"\n\
+             [build]\njobs = 4\nincremental = false\n\
+             [target.x86_64-unknown-linux-gnu]\nlinker = \"clang\"\n\
+             rustflags = [\"-C\", \"link-arg=-fuse-ld=lld\"]\n\
+             # runner = \"commented-out\"\n\
+             [env]\nrunner = \"not-a-target-runner\"\n\
+             [alias.extra]\ndoc = \"\"\"\n[target.'cfg(all())']\nrunner = \"in-multiline-str\"\n\"\"\"\n"
+        ),
+        Ok(None)
+    );
+
+    // Malformed TOML -> Err (fail closed).
+    for bad in [
+        "[target.unclosed\nrunner = \"x\"\n",
+        "not a valid line\n",
+        "[target.x]\nlinker = unquoted_bad\n",
+        "[target.x]\nlinker = \"unterminated\n",
+        "[build]\nrustflags = [\"a\", \"b\"\n",
+        "[target]\na = { linker = \"x\"\n",
+    ] {
+        assert!(
+            test_runner::config_has_target_runner(bad).is_err(),
+            "malformed TOML must fail closed: {bad:?}"
+        );
+    }
+}
+
+/// WP-258 carried `--doc` no-lib: `has_doctest_targets` reports `true` iff any
+/// selected package has a target with `doctest == true`.
+#[test]
+fn wp258_has_doctest_targets_unit() {
+    let (meta, _) = fixture_workspace_meta();
+    // Default members include `slip_kiln` (has `lib` with `doctest: true`).
+    assert!(test_runner::has_doctest_targets(&meta, &[]));
+    assert!(test_runner::has_doctest_targets(&meta, &["slip_kiln"]));
+    assert!(test_runner::has_doctest_targets(&meta, &["slip_cli", "slip_kiln"]));
+    // `slip_cli` alone is bin-only (`doctest: false`).
+    assert!(!test_runner::has_doctest_targets(&meta, &["slip_cli"]));
 }
 
 /// SF3: exits > 128 under a runner wrapper (such as `capped-run.sh`) decode as
