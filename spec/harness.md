@@ -98,9 +98,11 @@ nothing runs.
   `host: rustc=<ver>; clang++-19=<ver>; clang++-19.path=<path>; clang-19=<ver>; clang-19.path=<path>; kiln=<pin>`
   followed, whenever a selected step queries or runs Kiln (`preflight`,
   `kiln` or `transform`), by the toolchain Kiln selected for the host
-  (queried via `cargo run --quiet --package slip_cli --bin slip -- toolchain --json`
-  in the gate environment, `spec/exec.md` §8.15; `kiln=<pin>` is then
-  taken directly from the built `slip`'s `kiln_pin`):
+  (built with `cargo build -p slip_cli --message-format=json-render-diagnostics`
+  and queried by spawning the reported `slip` executable directly with
+  `toolchain --json` in the gate environment — no `cargo run`, no target
+  runner, matching how `transform` runs `slip`, `spec/exec.md` §8.15;
+  `kiln=<pin>` is then taken directly from the built `slip`'s `kiln_pin`):
   `; kiln.clang_compat=<major>; kiln.llvm_dir=<path>; kiln.llvm_major=<major>; kiln.libcxx=<path>; kiln.gcc=<path>; kiln.resource_dir=<path>`.
   `<ver>` is the first line of `--version`; `<path>` is the first
   executable of that name on `PATH`, with its directory made canonical
@@ -144,8 +146,10 @@ nothing runs.
   `ci: cargo adds <NAME> to what it runs (an [env] entry of a cargo configuration file); the gate runs only in its own environment: remove the entry`
   for each, then `ci: FAILED (cargo-env)`, and no step runs.
 - `preflight` checks every gate prerequisite before `lint` on full runs:
-  `clang++-19` and `clang-19` on `PATH`, Kiln's own host toolchain
-  reported by building `slip` with
+  every `PATH` entry must be an absolute path (any relative or empty
+  `PATH` entry fails closed so Kiln's toolchain selection cannot depend
+  on working directory), `clang++-19` and `clang-19` on `PATH`, Kiln's
+  own host toolchain reported by building `slip` with
   `cargo build -p slip_cli --message-format=json-render-diagnostics`
   and spawning the reported `slip` executable directly (no `cargo run`,
   no target runner, matching how `transform` runs `slip`) with
@@ -159,7 +163,11 @@ nothing runs.
   whole ordered `-stdlib=libc++` include directory list, including any
   per-target directory, must exist, contain `<ranges>`, and match
   `clang++-19 -stdlib=libc++ -E -x c++ - -v` diffed against
-  `-nostdinc++`; Kiln's GCC installation and libstdc++ headers must
+  `-nostdinc++`; `clang++-19`'s `#include "..."` quote search list must
+  be empty, and its full ordered `<...>` system include directory list
+  (excluding clang's own `<resource-dir>/include`) must match Kiln's
+  whole ordered system include list for both the default invocation and
+  `-stdlib=libc++`; Kiln's GCC installation and libstdc++ headers must
   exist and match `clang++-19`'s `Selected GCC installation:`, failing
   closed when either side has a GCC installation and the other reports
   none; its resource directory must be non-empty; a failing, non-zero,
@@ -896,9 +904,13 @@ if the first is rejected, with
 no test is judged either way. In the gate, `SLIP_CLANG` is not part of
 the gate environment and `xtask transform` is started directly (§2), so
 the compiler is the `clang++-19` on `PATH`; `preflight` verifies that
-Kiln's selected LLVM major, libc++ include base, and GCC installation
-(`slip toolchain --json`) agree with that `clang++-19` oracle (§2), and
-`ci` fails the `transform` and `clang-lint` steps unless each printed
+every `PATH` entry is absolute and that Kiln's selected LLVM major,
+default C++ standard library include list, whole ordered `-stdlib=libc++`
+include list, full ordered `<...>` system include list (excluding
+builtin resource headers), empty `#include "..."` quote search list, and
+GCC installation (`slip toolchain --json`) agree with that `clang++-19`
+oracle (§2), and `ci` fails the `transform` and `clang-lint` steps
+unless each printed
 exactly one `clang:` line whose path and version are the `host:` line's
 `clang++-19.path` and `clang++-19`. If there is no compiler the oracle is skipped, the runner
 counts it (`clang oracle skipped: <n>`), and `cargo xtask ci` fails

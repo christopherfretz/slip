@@ -455,6 +455,7 @@ pub struct KilnToolchain {
     pub libcxx_include_dirs: Vec<PathBuf>,
     pub gcc: Option<KilnGccInstall>,
     pub libstdcxx_include_dirs: Vec<PathBuf>,
+    pub system_include_dirs: Vec<PathBuf>,
     pub resource_dir: PathBuf,
 }
 
@@ -467,6 +468,22 @@ impl KilnToolchain {
         } else {
             &self.libstdcxx_include_dirs
         }
+    }
+
+    /// Whole ordered `<...>` system include directory list (excluding builtin
+    /// resource headers) for Kiln's default C++ standard library.
+    pub fn default_full_system_include_dirs(&self) -> Vec<PathBuf> {
+        let mut out = self.default_cxx_include_dirs().to_vec();
+        out.extend(self.system_include_dirs.iter().cloned());
+        out
+    }
+
+    /// Whole ordered `<...>` system include directory list (excluding builtin
+    /// resource headers) for Kiln with `-stdlib=libc++`.
+    pub fn libcxx_full_system_include_dirs(&self) -> Vec<PathBuf> {
+        let mut out = self.libcxx_include_dirs.clone();
+        out.extend(self.system_include_dirs.iter().cloned());
+        out
     }
 }
 
@@ -507,10 +524,24 @@ pub struct HostInfo {
     /// `clang++-19 -stdlib=libc++ -E -x c++ - -v` diffed against `-nostdinc++`),
     /// canonicalized.
     pub oracle_libcxx_dirs: Option<Vec<PathBuf>>,
+    /// Oracle `clang++-19`'s `#include "..."` quote search directories (from
+    /// default and `-stdlib=libc++` invocations), canonicalized. Must be empty.
+    pub oracle_quote_dirs: Option<Vec<PathBuf>>,
+    /// Oracle `clang++-19`'s whole ordered `<...>` system include directory
+    /// list from its default invocation (minus clang's own `<resource-dir>/include`),
+    /// canonicalized (WP-257 FR2 SF-3).
+    pub oracle_default_system_dirs: Option<Vec<PathBuf>>,
+    /// Oracle `clang++-19`'s whole ordered `<...>` system include directory
+    /// list from `-stdlib=libc++` (minus clang's own `<resource-dir>/include`),
+    /// canonicalized (WP-257 FR2 SF-3).
+    pub oracle_libcxx_system_dirs: Option<Vec<PathBuf>>,
     /// Oracle `clang++-19`'s `Selected GCC installation:` path from its default
     /// invocation, if reported.
     pub oracle_gcc: Option<PathBuf>,
     pub kiln_pin: Option<String>,
+    /// Exact `slip` executable path built via [`crate::transform::BUILD_SLIP_ARGS`]
+    /// and directly spawned for `slip toolchain --json` (WP-257 MF-1 / N-e).
+    pub slip_exe: Option<PathBuf>,
     /// Kiln's own host toolchain selection (`slip toolchain --json`).
     pub kiln_toolchain: KilnToolchainProbe,
 }
@@ -535,8 +566,9 @@ pub fn probe_host(root: &Path, env: &StepEnv) -> HostInfo {
 
 /// Probes the host's toolchain versions, resolved clang paths, `clang++-19`
 /// oracle include/GCC selection, and Kiln's own host toolchain (including its
-/// compiled-in `kiln_pin` and `clang_compat`) via `slip toolchain --json`
-/// through `cargo`, all in `env.gate_env` (WP-257).
+/// compiled-in `kiln_pin` and `clang_compat`) by building `slip` with
+/// [`crate::transform::BUILD_SLIP_ARGS`] and spawning the reported executable
+/// directly with `toolchain --json`, all in `env.gate_env` (WP-257).
 pub fn probe_host_with_cargo(root: &Path, cargo: &OsStr, env: &StepEnv) -> HostInfo {
     probe_host_inner(root, Some(cargo), env)
 }
@@ -545,38 +577,39 @@ fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostIn
     let rustc = probe_rustc(env.lookup_env("RUSTC").as_deref(), env);
     let (clang_pp_19_path, clang_pp_19) = probe_on_path_with_resolved("clang++-19", root, env);
     let (clang_19_path, clang_19) = probe_on_path_with_resolved("clang-19", root, env);
-    let (oracle_default_cxx_dirs, oracle_libcxx_dirs, oracle_gcc, kiln_pin, kiln_toolchain) =
-        match cargo {
-            Some(cargo) => {
-                let oracle =
-                    clang_pp_19_path.as_deref().map_or_else(OracleToolchain::default, |p| {
-                        probe_clang_oracle_toolchain(p, env)
-                    });
-                let ktc = probe_kiln_toolchain(cargo, root, env);
-                let pin = match &ktc {
-                    KilnToolchainProbe::Ok(tc) => Some(tc.kiln_pin.clone()),
-                    KilnToolchainProbe::Failed(_) | KilnToolchainProbe::NotQueried => None,
-                };
-                (oracle.default_cxx_dirs, oracle.libcxx_dirs, oracle.gcc, pin, ktc)
-            }
-            None => (
-                None,
-                None,
-                None,
-                probe_kiln_pin(root, env.lookup_env("SLIP_KILN_PIN").as_deref(), env),
-                KilnToolchainProbe::NotQueried,
-            ),
-        };
+    let (oracle, slip_exe, kiln_pin, kiln_toolchain) = match cargo {
+        Some(cargo) => {
+            let oracle = clang_pp_19_path
+                .as_deref()
+                .map_or_else(OracleToolchain::default, |p| probe_clang_oracle_toolchain(p, env));
+            let (slip_exe, ktc) = probe_kiln_toolchain(cargo, root, env);
+            let pin = match &ktc {
+                KilnToolchainProbe::Ok(tc) => Some(tc.kiln_pin.clone()),
+                KilnToolchainProbe::Failed(_) | KilnToolchainProbe::NotQueried => None,
+            };
+            (oracle, slip_exe, pin, ktc)
+        }
+        None => (
+            OracleToolchain::default(),
+            None,
+            probe_kiln_pin(root, env.lookup_env("SLIP_KILN_PIN").as_deref(), env),
+            KilnToolchainProbe::NotQueried,
+        ),
+    };
     HostInfo {
         rustc,
         clang_pp_19,
         clang_pp_19_path,
         clang_19,
         clang_19_path,
-        oracle_default_cxx_dirs,
-        oracle_libcxx_dirs,
-        oracle_gcc,
+        oracle_default_cxx_dirs: oracle.default_cxx_dirs,
+        oracle_libcxx_dirs: oracle.libcxx_dirs,
+        oracle_quote_dirs: oracle.quote_dirs,
+        oracle_default_system_dirs: oracle.default_system_dirs,
+        oracle_libcxx_system_dirs: oracle.libcxx_system_dirs,
+        oracle_gcc: oracle.gcc,
         kiln_pin,
+        slip_exe,
         kiln_toolchain,
     }
 }
@@ -782,6 +815,8 @@ pub fn parse_clang_major(version_line: &str) -> Option<u32> {
 pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
     let path_env = env.lookup_env("PATH");
     let mut missing = Vec::new();
+
+    check_preflight_path_entries(path_env.as_deref(), &mut missing);
 
     if info.clang_pp_19.is_none() {
         missing.push(
@@ -1043,6 +1078,101 @@ fn check_preflight_kiln_gcc(
     }
 }
 
+fn check_preflight_path_entries(path_env: Option<&OsStr>, missing: &mut Vec<String>) {
+    let Some(raw) = path_env else {
+        return;
+    };
+    let bad: Vec<String> =
+        std::env::split_paths(raw)
+            .filter(|p| !p.is_absolute())
+            .map(|p| {
+                if p.as_os_str().is_empty() {
+                    "<empty>".to_owned()
+                } else {
+                    p.display().to_string()
+                }
+            })
+            .collect();
+    if !bad.is_empty() {
+        missing.push(format!(
+            "preflight: PATH contains relative or empty entries [{}]; every PATH entry must be \
+             an absolute path so Kiln's toolchain selection does not depend on working directory",
+            bad.join(", ")
+        ));
+    }
+}
+
+fn check_preflight_kiln_system_includes(
+    info: &HostInfo,
+    tc: &KilnToolchain,
+    clang_desc: &str,
+    missing: &mut Vec<String>,
+) {
+    if info.clang_pp_19.is_none() {
+        return;
+    }
+    // 1. `#include "..."` quote search list must be empty (catches `-iquote`).
+    match &info.oracle_quote_dirs {
+        None => {
+            missing.push(format!(
+                "preflight: clang oracle ({clang_desc}) `#include \"...\"` quote search list \
+                 could not be parsed"
+            ));
+        }
+        Some(q) if !q.is_empty() => {
+            let q_canon = canonicalize_paths(q);
+            missing.push(format!(
+                "preflight: clang oracle ({clang_desc}) searches `#include \"...\"` quote \
+                 directories [{}] that Kiln does not search; Slip and the oracle must search \
+                 the same include directories",
+                format_path_list(&q_canon),
+            ));
+        }
+        Some(_) => {}
+    }
+    // 2. Full ordered `<...>` system include directory list (excluding builtin
+    //    resource headers) for the default invocation (catches `-idirafter`,
+    //    trailing/middle system dirs, duplicates, and C system dir reordering).
+    let kiln_default_sys = canonicalize_paths(&tc.default_full_system_include_dirs());
+    match &info.oracle_default_system_dirs {
+        None => {
+            missing.push(format!(
+                "preflight: clang oracle ({clang_desc}) full `<...>` system include search list \
+                 could not be parsed while Kiln default uses [{}]",
+                format_path_list(&kiln_default_sys),
+            ));
+        }
+        Some(oracle_sys) => {
+            let oracle_canon = canonicalize_paths(oracle_sys);
+            if oracle_canon != kiln_default_sys {
+                missing.push(format!(
+                    "preflight: Kiln default system include directories [{}] differ from the \
+                     clang oracle ({clang_desc}) system include directories [{}]; Slip and the \
+                     oracle must search the same system include directories",
+                    format_path_list(&kiln_default_sys),
+                    format_path_list(&oracle_canon),
+                ));
+            }
+        }
+    }
+    // 3. Full ordered `<...>` system include directory list for `-stdlib=libc++`.
+    if tc.libcxx_include_base.is_some()
+        && let Some(oracle_lc_sys) = &info.oracle_libcxx_system_dirs
+    {
+        let kiln_lc_sys = canonicalize_paths(&tc.libcxx_full_system_include_dirs());
+        let oracle_canon = canonicalize_paths(oracle_lc_sys);
+        if oracle_canon != kiln_lc_sys {
+            missing.push(format!(
+                "preflight: Kiln libc++ system include directories [{}] differ from the clang \
+                 oracle ({clang_desc}) `-stdlib=libc++` system include directories [{}]; Slip \
+                 and the oracle must search the same system include directories",
+                format_path_list(&kiln_lc_sys),
+                format_path_list(&oracle_canon),
+            ));
+        }
+    }
+}
+
 fn check_preflight_kiln_toolchain(
     info: &HostInfo,
     tc: &KilnToolchain,
@@ -1077,10 +1207,12 @@ fn check_preflight_kiln_toolchain(
     check_preflight_kiln_default_stdlib(info, tc, &clang_desc, missing);
     // 3. Explicit `-stdlib=libc++` whole directory list (N-2).
     check_preflight_kiln_libcxx(info, tc, &clang_desc, missing);
-    // 4. Kiln's GCC installation & libstdc++ headers (V-2).
+    // 4. Whole `<...>` system include list & empty `"..."` quote list (SF-3).
+    check_preflight_kiln_system_includes(info, tc, &clang_desc, missing);
+    // 5. Kiln's GCC installation & libstdc++ headers (V-2).
     check_preflight_kiln_gcc(info, tc, &clang_desc, missing);
 
-    // 5. Kiln's resource directory must be non-empty.
+    // 6. Kiln's resource directory must be non-empty.
     if tc.resource_dir.as_os_str().is_empty() {
         missing.push("preflight: Kiln reported an empty resource directory".to_owned());
     }
@@ -1159,6 +1291,89 @@ fn parse_clang_search_list(stderr: &str) -> Option<Vec<String>> {
     None
 }
 
+/// Parses `#include "..." search starts here:` directories (before
+/// `#include <...> search starts here:`) from clang `-v` stderr output.
+///
+/// Returns `Some(vec![])` when `#include "..."` is empty (or omitted before
+/// `#include <...>` in minimal test stubs), `Some(non_empty)` when `-iquote`
+/// added quote-search directories, and `None` when no `#include <...>` header
+/// follows.
+fn parse_clang_quote_search_list(stderr: &str) -> Option<Vec<PathBuf>> {
+    let mut in_quote = false;
+    let mut dirs = Vec::new();
+    for line in stderr.lines() {
+        let trimmed = line.trim();
+        if trimmed == r#"#include "..." search starts here:"# {
+            in_quote = true;
+            continue;
+        }
+        if trimmed == "#include <...> search starts here:" {
+            return Some(dirs);
+        }
+        if in_quote {
+            if trimmed == "End of search list." {
+                return None;
+            }
+            if !trimmed.is_empty() {
+                let dir = trimmed.strip_suffix(" (framework directory)").unwrap_or(trimmed);
+                dirs.push(canonical_or_owned(Path::new(dir)));
+            }
+        }
+    }
+    None
+}
+
+/// Parses clang's `-resource-dir <dir>` argument from `-v` stderr and returns
+/// the canonicalized `<dir>/include` path (stripped from `<...>` when comparing
+/// against Kiln's non-builtin system include list, WP-257 FR2 SF-3).
+fn parse_clang_resource_include_dir(stderr: &str) -> Option<PathBuf> {
+    for line in stderr.lines() {
+        let Some(idx) = line.find(" -resource-dir ") else {
+            continue;
+        };
+        let rest = line[idx + " -resource-dir ".len()..].trim_start();
+        let raw = if let Some(after_quote) = rest.strip_prefix('"') {
+            let mut out = String::new();
+            let mut chars = after_quote.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => {
+                        if let Some(esc) = chars.next() {
+                            out.push(esc);
+                        }
+                    }
+                    '"' => break,
+                    _ => out.push(c),
+                }
+            }
+            out
+        } else {
+            rest.split_ascii_whitespace().next().unwrap_or("").to_owned()
+        };
+        if !raw.is_empty() {
+            return Some(canonical_or_owned(&Path::new(&raw).join("include")));
+        }
+    }
+    None
+}
+
+/// Canonicalizes clang's `<...>` search list and strips at most one entry equal
+/// to clang's own `<resource-dir>/include` (keeping any duplicate or extra
+/// entries visible to preflight).
+fn strip_clang_resource_include(dirs: &[String], resource_inc: Option<&Path>) -> Vec<PathBuf> {
+    let mut removed = false;
+    let mut out = Vec::with_capacity(dirs.len());
+    for d in dirs {
+        let canon = canonical_or_owned(Path::new(d));
+        if !removed && resource_inc.is_some_and(|res| res == canon) {
+            removed = true;
+            continue;
+        }
+        out.push(canon);
+    }
+    out
+}
+
 /// Parses `Selected GCC installation: <path>` from clang `-v` stderr output.
 fn parse_clang_selected_gcc(stderr: &str) -> Option<PathBuf> {
     for line in stderr.lines() {
@@ -1176,6 +1391,9 @@ fn parse_clang_selected_gcc(stderr: &str) -> Option<PathBuf> {
 struct OracleToolchain {
     default_cxx_dirs: Option<Vec<PathBuf>>,
     libcxx_dirs: Option<Vec<PathBuf>>,
+    quote_dirs: Option<Vec<PathBuf>>,
+    default_system_dirs: Option<Vec<PathBuf>>,
+    libcxx_system_dirs: Option<Vec<PathBuf>>,
     gcc: Option<PathBuf>,
 }
 
@@ -1194,12 +1412,14 @@ fn extract_leading_cxx_dirs(with_cxx: &[String], without_cxx: &[String]) -> Opti
 }
 
 /// Queries the `clang++-19` oracle directly in `env.gate_env` for:
-/// 1. its default C++ standard library include directory list and `Selected GCC
-///    installation:` (invoked with NO `-stdlib=`, matching `transform` and
-///    `clang-lint`, V-1);
-/// 2. its `-stdlib=libc++` include directory list (whole ordered list, N-2).
+/// 1. its default C++ standard library include list, full `<...>` system
+///    include list (minus clang's `<resource-dir>/include`), `#include "..."`
+///    quote search list, and `Selected GCC installation:` (invoked with NO
+///    `-stdlib=`, matching `transform` and `clang-lint`, V-1 / SF-3);
+/// 2. its `-stdlib=libc++` include directory list, full `<...>` system include
+///    list, and `#include "..."` quote search list (N-2 / SF-3).
 ///
-/// Both lists are diffed against `-nostdinc++`.
+/// Leading C++ stdlib lists are diffed against `-nostdinc++`.
 fn probe_clang_oracle_toolchain(clang_pp_19: &Path, env: &StepEnv) -> OracleToolchain {
     let run_v = |extra_args: &[&str]| -> Option<String> {
         let mut cmd = test_runner::command_with_env(clang_pp_19, &env.gate_env);
@@ -1214,18 +1434,48 @@ fn probe_clang_oracle_toolchain(clang_pp_19: &Path, env: &StepEnv) -> OracleTool
         return OracleToolchain::default();
     };
     let gcc = parse_clang_selected_gcc(&default_stderr);
-    let Some(nostdincxx_stderr) = run_v(&["-nostdinc++"]) else {
-        return OracleToolchain { default_cxx_dirs: None, libcxx_dirs: None, gcc };
+    let def_quote = parse_clang_quote_search_list(&default_stderr);
+    let def_res = parse_clang_resource_include_dir(&default_stderr);
+    let def_list = parse_clang_search_list(&default_stderr);
+    let default_system_dirs =
+        def_list.as_ref().map(|d| strip_clang_resource_include(d, def_res.as_deref()));
+
+    let without_cxx = run_v(&["-nostdinc++"]).and_then(|stderr| parse_clang_search_list(&stderr));
+    let default_cxx_dirs = def_list
+        .as_deref()
+        .and_then(|d| without_cxx.as_deref().and_then(|w| extract_leading_cxx_dirs(d, w)));
+
+    let libcxx_stderr = run_v(&["-stdlib=libc++"]);
+    let lc_quote = libcxx_stderr.as_deref().and_then(parse_clang_quote_search_list);
+    let lc_res = libcxx_stderr.as_deref().and_then(parse_clang_resource_include_dir);
+    let lc_list = libcxx_stderr.as_deref().and_then(parse_clang_search_list);
+    let libcxx_system_dirs =
+        lc_list.as_ref().map(|d| strip_clang_resource_include(d, lc_res.as_deref()));
+    let libcxx_dirs = lc_list
+        .as_deref()
+        .and_then(|d| without_cxx.as_deref().and_then(|w| extract_leading_cxx_dirs(d, w)));
+
+    let quote_dirs = match (def_quote, lc_quote) {
+        (Some(mut dq), Some(lq)) => {
+            for d in lq {
+                if !dq.contains(&d) {
+                    dq.push(d);
+                }
+            }
+            Some(dq)
+        }
+        (Some(dq), None) if libcxx_stderr.is_none() => Some(dq),
+        _ => None,
     };
-    let Some(without_cxx) = parse_clang_search_list(&nostdincxx_stderr) else {
-        return OracleToolchain { default_cxx_dirs: None, libcxx_dirs: None, gcc };
-    };
-    let default_cxx_dirs = parse_clang_search_list(&default_stderr)
-        .and_then(|with_def| extract_leading_cxx_dirs(&with_def, &without_cxx));
-    let libcxx_dirs = run_v(&["-stdlib=libc++"])
-        .and_then(|stderr| parse_clang_search_list(&stderr))
-        .and_then(|with_libcxx| extract_leading_cxx_dirs(&with_libcxx, &without_cxx));
-    OracleToolchain { default_cxx_dirs, libcxx_dirs, gcc }
+
+    OracleToolchain {
+        default_cxx_dirs,
+        libcxx_dirs,
+        quote_dirs,
+        default_system_dirs,
+        libcxx_system_dirs,
+        gcc,
+    }
 }
 
 fn json_req_str(obj: &slip_model::json::Value, key: &str) -> Result<String, String> {
@@ -1332,6 +1582,7 @@ pub fn parse_kiln_toolchain_json(bytes: &[u8]) -> Result<KilnToolchain, String> 
         Some(_) => return Err("field `gcc` must be null or an object".into()),
     };
     let libstdcxx_include_dirs = json_req_path_array(&val, "libstdcxx_include_dirs")?;
+    let system_include_dirs = json_req_path_array(&val, "system_include_dirs")?;
     let resource_dir = PathBuf::from(json_req_str(&val, "resource_dir")?);
     Ok(KilnToolchain {
         target,
@@ -1344,6 +1595,7 @@ pub fn parse_kiln_toolchain_json(bytes: &[u8]) -> Result<KilnToolchain, String> 
         libcxx_include_dirs,
         gcc,
         libstdcxx_include_dirs,
+        system_include_dirs,
         resource_dir,
     })
 }
@@ -1411,28 +1663,36 @@ fn build_slip_for_probe(cargo: &OsStr, root: &Path, env: &StepEnv) -> Result<Pat
 /// reported executable directly in `env.gate_env` (no `cargo run`, no target
 /// runner — matching how `transform` spawns `slip`, WP-257 MF-1) with
 /// `toolchain --json`, parsing Kiln's resolved host toolchain.
-fn probe_kiln_toolchain(cargo: &OsStr, root: &Path, env: &StepEnv) -> KilnToolchainProbe {
+fn probe_kiln_toolchain(
+    cargo: &OsStr,
+    root: &Path,
+    env: &StepEnv,
+) -> (Option<PathBuf>, KilnToolchainProbe) {
     let slip_exe = match build_slip_for_probe(cargo, root, env) {
         Ok(p) => p,
-        Err(e) => return KilnToolchainProbe::Failed(e),
+        Err(e) => return (None, KilnToolchainProbe::Failed(e)),
     };
     let desc = format!("{} toolchain --json", slip_exe.display());
     let mut cmd = test_runner::command_with_env(&slip_exe, &env.gate_env);
     cmd.args(["toolchain", "--json"]).current_dir(root);
     let (stdout, stderr_bytes, status) = match run_cmd_capture(&cmd, &desc) {
         Ok(res) => res,
-        Err(e) => return KilnToolchainProbe::Failed(e),
+        Err(e) => return (Some(slip_exe), KilnToolchainProbe::Failed(e)),
     };
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr_bytes);
         let detail =
             if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
-        return KilnToolchainProbe::Failed(format!("`{desc}` failed ({status}){detail}"));
+        return (
+            Some(slip_exe),
+            KilnToolchainProbe::Failed(format!("`{desc}` failed ({status}){detail}")),
+        );
     }
-    match parse_kiln_toolchain_json(&stdout) {
+    let probe = match parse_kiln_toolchain_json(&stdout) {
         Ok(tc) => KilnToolchainProbe::Ok(Box::new(tc)),
         Err(e) => KilnToolchainProbe::Failed(format!("malformed toolchain JSON: {e}")),
-    }
+    };
+    (Some(slip_exe), probe)
 }
 
 fn short_hex_pin(raw: &str) -> Option<String> {
@@ -1554,7 +1814,7 @@ pub fn run(
         opts.steps.iter().any(|&s| matches!(s, "preflight" | "kiln" | "transform"));
     let needs_cargo_probe = opts.steps.iter().any(|&s| s != "lint");
 
-    // Check cargo `[env]` BEFORE invoking `cargo run ... slip toolchain --json`
+    // Check cargo `[env]` BEFORE building and spawning `slip toolchain --json`
     // so a poisoned `[env]` (such as `KILN_LLVM_DIR` or `KILN_DEFAULT_GCC`)
     // never runs or rebuilds `slip_cli` and fails fast with `cargo-env`.
     let mut cargo_env_buf = Vec::new();

@@ -422,17 +422,7 @@ fn main() -> ExitCode {
     }
 
     let is_slip_toolchain =
-        (str_args.len() == 2 && str_args[0] == "toolchain" && str_args[1] == "--json")
-            || (str_args.len() == 9
-                && str_args[0] == "run"
-                && str_args[1] == "--quiet"
-                && str_args[2] == "--package"
-                && str_args[3] == "slip_cli"
-                && str_args[4] == "--bin"
-                && str_args[5] == "slip"
-                && str_args[6] == "--"
-                && str_args[7] == "toolchain"
-                && str_args[8] == "--json");
+        str_args.len() == 2 && str_args[0] == "toolchain" && str_args[1] == "--json";
     if is_slip_toolchain {
         return run_slip_toolchain(&cfg);
     }

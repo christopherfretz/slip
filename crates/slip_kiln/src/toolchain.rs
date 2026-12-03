@@ -53,6 +53,10 @@ pub struct HostToolchain {
     /// `Toolchain::system_include_specs` with `StdLib::LibStdCxx`
     /// (canonicalized).
     pub libstdcxx_include_dirs: Vec<String>,
+    /// Whole ordered list of existing non-C++, non-builtin system include
+    /// directories from `Toolchain::system_include_specs` with
+    /// `nostdincxx: true, nobuiltininc: true` (canonicalized).
+    pub system_include_dirs: Vec<String>,
     /// Selected resource directory (`Toolchain::resource_dir`).
     pub resource_dir: String,
 }
@@ -131,6 +135,13 @@ fn from_kiln_toolchain(tc: &Toolchain) -> HostToolchain {
         .map(|d| normalize_dir(&d.path))
         .collect();
 
+    let system_include_dirs: Vec<String> = tc
+        .system_include_specs(&SystemIncludes { nobuiltininc: true, ..base_opts }, true)
+        .into_iter()
+        .filter(|d| Path::new(&d.path).is_dir())
+        .map(|d| normalize_dir(&d.path))
+        .collect();
+
     let gcc = tc.gcc.as_ref().map(|g| GccInstallInfo {
         path: g.path.clone(),
         triple: g.triple.clone(),
@@ -148,6 +159,7 @@ fn from_kiln_toolchain(tc: &Toolchain) -> HostToolchain {
         libcxx_include_dirs,
         gcc,
         libstdcxx_include_dirs,
+        system_include_dirs,
         resource_dir: tc.resource_dir.clone(),
     }
 }
@@ -242,5 +254,10 @@ mod tests {
         assert_eq!(info.llvm_major, direct.llvm_dir().map(|_| direct.llvm_major()));
         assert_eq!(info.resource_dir, direct.resource_dir);
         assert_eq!(info.gcc.as_ref().map(|g| &g.path), direct.gcc.as_ref().map(|g| &g.path));
+        assert!(
+            info.system_include_dirs.iter().any(|d| d.ends_with("/include")),
+            "expected host system_include_dirs to contain a standard include dir: {:?}",
+            info.system_include_dirs
+        );
     }
 }

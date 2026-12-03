@@ -644,6 +644,8 @@ fn toolchain_to_json(tc: &HostToolchain) -> json::Value {
     let libstdcxx_dirs = json::Value::Array(
         tc.libstdcxx_include_dirs.iter().cloned().map(json::Value::Str).collect(),
     );
+    let system_dirs =
+        json::Value::Array(tc.system_include_dirs.iter().cloned().map(json::Value::Str).collect());
     json::Value::Object(vec![
         ("target".to_owned(), json::Value::Str(tc.target.clone())),
         ("kiln_pin".to_owned(), json::Value::Str(tc.kiln_pin.clone())),
@@ -658,6 +660,7 @@ fn toolchain_to_json(tc: &HostToolchain) -> json::Value {
         ("libcxx_include_dirs".to_owned(), libcxx_dirs),
         ("gcc".to_owned(), gcc),
         ("libstdcxx_include_dirs".to_owned(), libstdcxx_dirs),
+        ("system_include_dirs".to_owned(), system_dirs),
         ("resource_dir".to_owned(), json::Value::Str(tc.resource_dir.clone())),
     ])
 }

@@ -2033,7 +2033,10 @@ to standard output, exiting with status 0.
   canonicalized existing libc++ include directories, including any
   per-target directory), `gcc` (null or object with `path`, `triple`,
   `version`), `libstdcxx_include_dirs` (ordered array of canonicalized
-  existing libstdc++ include directories), and `resource_dir` (string).
+  existing libstdc++ include directories), `system_include_dirs`
+  (ordered array of canonicalized existing non-C++, non-builtin system
+  include directories from `system_include_specs`), and `resource_dir`
+  (string).
 - Without `--json`, standard output is one `<key> <value>` line per
   field (`target`, `kiln_pin`, `clang_compat`, `default_stdlib`,
   `llvm_dir`, `llvm_major`, `libcxx_include_base`, `gcc`,

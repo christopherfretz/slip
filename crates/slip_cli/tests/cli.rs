@@ -886,11 +886,10 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     let default_stdlib =
         val.get("default_stdlib").and_then(json::Value::as_str).expect("default_stdlib");
     let res_dir = val.get("resource_dir").and_then(json::Value::as_str).expect("resource_dir");
-    assert!(!target.is_empty());
-    assert_eq!(kiln_pin.len(), 9);
-    assert!(clang_compat >= 19);
+    let sys_dirs = val.get("system_include_dirs").and_then(json::Value::as_array).expect("sys");
+    assert!(!target.is_empty() && kiln_pin.len() == 9 && clang_compat >= 19 && !res_dir.is_empty());
     assert!(matches!(default_stdlib, "libstdc++" | "libc++"));
-    assert!(!res_dir.is_empty());
+    assert!(sys_dirs.iter().any(|v| v.as_str().is_some_and(|s| s.ends_with("/include"))));
 
     let mut cmd_text = Command::new(SLIP);
     cmd_text.args(["toolchain"]).current_dir(&root);
