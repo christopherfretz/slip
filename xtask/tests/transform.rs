@@ -2045,13 +2045,27 @@ fn within_backstop<T: Send + 'static>(
     }
 }
 
-fn proc_state(pid: &str) -> Option<char> {
+fn proc_state_and_pgrp(pid: &str) -> Option<(char, String)> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(") ")?.1.chars().next()
+    let rest = stat.rsplit_once(") ")?.1;
+    let mut fields = rest.split_ascii_whitespace();
+    let state = fields.next()?.chars().next()?;
+    let _ppid = fields.next()?;
+    let pgrp = fields.next()?.to_owned();
+    Some((state, pgrp))
+}
+
+fn proc_state(pid: &str) -> Option<char> {
+    proc_state_and_pgrp(pid).map(|(st, _)| st)
 }
 
 fn proc_is_dead(pid: &str) -> bool {
     proc_state(pid).is_none_or(|c| matches!(c, 'Z' | 'X' | 'x'))
+}
+
+fn proc_cmdline_contains(pid: &str, needle: &[u8]) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline"))
+        .is_ok_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle))
 }
 
 fn wait_proc_dead(pid: &str, label: &str) {
@@ -2073,35 +2087,101 @@ fn force_kill_group(pgid: &str) {
         .status();
 }
 
-/// RAII cleanup so a stopped or surviving process group is always killed on
-/// unwind (e.g. when a backstop fires or an assertion fails).
+fn force_kill_pid(pid: &str) {
+    let _ = Command::new(xtask::transform::run::kill_program())
+        .args(["-KILL", pid])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// RAII cleanup so a stopped or surviving process group (or grandchild) is
+/// always killed on unwind (e.g. when a backstop fires or an assertion fails).
+///
+/// WP-263 N-1: verifies each target is still alive AND still belongs to the
+/// expected process group (or matches `grandchild_cmdline` when no group leader
+/// file is present) before sending any signal, so passing paths send zero
+/// signals and an unrelated recycled PID is never signalled.
 struct GroupCleanup {
-    pgid_file: PathBuf,
+    pgid_file: Option<PathBuf>,
     pid_file: Option<PathBuf>,
+    grandchild_cmdline: Option<&'static [u8]>,
+}
+
+impl GroupCleanup {
+    fn group(group_file: PathBuf, grandchild_file: Option<PathBuf>) -> Self {
+        Self { pgid_file: Some(group_file), pid_file: grandchild_file, grandchild_cmdline: None }
+    }
+
+    fn grandchild_only(grandchild_file: PathBuf, cmdline_needle: &'static [u8]) -> Self {
+        Self {
+            pgid_file: None,
+            pid_file: Some(grandchild_file),
+            grandchild_cmdline: Some(cmdline_needle),
+        }
+    }
 }
 
 impl Drop for GroupCleanup {
     fn drop(&mut self) {
-        if let Ok(pg) = std::fs::read_to_string(&self.pgid_file) {
-            let pg = pg.trim();
-            if !pg.is_empty() {
-                force_kill_group(pg);
-            }
-        }
-        if let Some(pf) = &self.pid_file
-            && let Ok(pid) = std::fs::read_to_string(pf)
+        let recorded_pg = self
+            .pgid_file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+
+        if let Some(pg) = &recorded_pg
+            && let Some((st, pgrp)) = proc_state_and_pgrp(pg)
+            && !matches!(st, 'Z' | 'X' | 'x')
+            && pgrp == *pg
         {
-            let pid = pid.trim();
-            if !pid.is_empty() {
-                let _ = Command::new(xtask::transform::run::kill_program())
-                    .args(["-KILL", pid])
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status();
+            force_kill_group(pg);
+        }
+
+        if let Some(pf) = &self.pid_file
+            && let Ok(raw) = std::fs::read_to_string(pf)
+        {
+            let pid = raw.trim();
+            if !pid.is_empty()
+                && let Some((st, pgrp)) = proc_state_and_pgrp(pid)
+                && !matches!(st, 'Z' | 'X' | 'x')
+            {
+                let belongs = match (&recorded_pg, self.grandchild_cmdline) {
+                    (Some(pg), _) => pgrp == *pg,
+                    (None, Some(needle)) => proc_cmdline_contains(pid, needle),
+                    (None, None) => false,
+                };
+                if belongs {
+                    force_kill_pid(pid);
+                }
             }
         }
     }
+}
+
+/// A kill program that stops the process group (`-STOP`) instead of killing it,
+/// recording the group id to `pgid_file` and exiting 0.
+fn make_stop_kill_program(f: &Fixture, name: &str, pgid_file: &Path) -> PathBuf {
+    let p = f.path(name);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n\
+             pg=${{3#-}}\n\
+             '{kill}' -STOP -- \"-$pg\"\n\
+             printf '%s' \"$pg\" > '{pg}'\n\
+             exit 0\n",
+            kill = xtask::transform::run::kill_program(),
+            pg = pgid_file.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&p);
+    p
 }
 
 #[derive(Clone, Copy)]
@@ -2132,16 +2212,20 @@ fn s6_timeout() {
     // KILLED whether or not the deadline came before the fake reached
     // `spawn-sleep`; that the group kill takes the grandchild is shown
     // below, with the kill held until the grandchild runs.
+    // WP-263 SF-2b: `_grandchild_cleanup` is declared AFTER `c` so on failure
+    // (e.g. mutant M4 leaving `sleep 120` alive) it reads `pid.txt` and kills
+    // the grandchild BEFORE `c`'s `Fixture::drop` removes the tree.
     let (c, _) = standard("grandchild", &txt, |_| {
         "== rename *\nout plan x\nspawn-sleep 120 pid.txt\nexit 0\n".into()
     });
-    let (c, outcome) = within_backstop(
+    let _grandchild_cleanup =
+        GroupCleanup::grandchild_only(c.tree().join("pid.txt"), b"sleep\x00120\0");
+    let test = c.test();
+    let work = c.work();
+    let outcome = within_backstop(
         std::time::Duration::from_mins(1),
         "s6_timeout grandchild hung (60s backstop)",
-        move || {
-            let o = c.run();
-            (c, o)
-        },
+        move || run_one(&test, Path::new(FAKE), &work, None, false),
     );
     assert!(matches!(outcome, Outcome::Killed(m) if m.ends_with("its process group was killed")));
     // WP-262: the kill at the deadline takes the whole group, including a
@@ -2192,8 +2276,7 @@ fn held_group_kill(c: &Case, k: usize, script: &str, fake_state: FakeState) {
     let grandchild_file = dir.join("pid.txt");
     let group_file = dir.join("pgid.txt");
     let held = dir.join("held");
-    let _cleanup =
-        GroupCleanup { pgid_file: group_file.clone(), pid_file: Some(grandchild_file.clone()) };
+    let _cleanup = GroupCleanup::group(group_file.clone(), Some(grandchild_file.clone()));
     let kill = c.root.join(format!("bin/held-kill-{k}"));
     std::fs::create_dir_all(kill.parent().unwrap()).unwrap();
     let fake_cond = match fake_state {
@@ -2246,33 +2329,13 @@ fn held_group_kill(c: &Case, k: usize, script: &str, fake_state: FakeState) {
 #[test]
 fn s6_timeout_backstop_fires_when_kill_stops_instead_of_killing() {
     let f = Fixture::empty("transform-stop-kill");
-    let make_stop_kill = |name: &str, pgid_file: &Path| {
-        let p = f.path(name);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(
-            &p,
-            format!(
-                "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n\
-                 pg=${{3#-}}\n\
-                 '{kill}' -STOP -- \"-$pg\"\n\
-                 printf '%s' \"$pg\" > '{pg}'\n\
-                 exit 0\n",
-                kill = xtask::transform::run::kill_program(),
-                pg = pgid_file.display(),
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        common::wait_executable(&p);
-        p
-    };
 
     // Part 1: verify `run_with_backstop` returns `Hung` while `run_bounded_with`
     // is blocked on the stopped group, then kill the stopped group and verify
     // `run_bounded_with` unblocks cleanly.
     let pgid_file = f.path("stopped1.pid");
-    let _cleanup1 = GroupCleanup { pgid_file: pgid_file.clone(), pid_file: None };
-    let stop_kill = make_stop_kill("bin/stop-kill-1", &pgid_file);
+    let _cleanup1 = GroupCleanup::group(pgid_file.clone(), None);
+    let stop_kill = make_stop_kill_program(&f, "bin/stop-kill-1", &pgid_file);
     let (handle, rx) = match run_with_backstop(std::time::Duration::from_secs(1), move || {
         let mut cmd = Command::new("sleep");
         cmd.arg("300");
@@ -2310,8 +2373,8 @@ fn s6_timeout_backstop_fires_when_kill_stops_instead_of_killing() {
     // Part 2: verify `within_backstop` (the exact helper used by `s6_timeout`)
     // fails cleanly by panicking instead of hanging.
     let pgid_file2 = f.path("stopped2.pid");
-    let _cleanup2 = GroupCleanup { pgid_file: pgid_file2.clone(), pid_file: None };
-    let stop_kill2 = make_stop_kill("bin/stop-kill-2", &pgid_file2);
+    let _cleanup2 = GroupCleanup::group(pgid_file2.clone(), None);
+    let stop_kill2 = make_stop_kill_program(&f, "bin/stop-kill-2", &pgid_file2);
     let panicked = std::panic::catch_unwind(move || {
         within_backstop(std::time::Duration::from_secs(1), "stop-kill backstop fired", move || {
             let mut cmd = Command::new("sleep");
@@ -2341,6 +2404,128 @@ fn s6_timeout_backstop_fires_when_kill_stops_instead_of_killing() {
     let pg2 = std::fs::read_to_string(&pgid_file2).unwrap();
     force_kill_group(pg2.trim());
     wait_proc_dead(pg2.trim(), "stopped group leader 2");
+}
+
+// WP-263 FR1 MF-1 (kills mutant R2): `GroupCleanup` alone (no explicit
+// `force_kill_group`) MUST kill a stopped process group when the scope unwinds
+// on panic, and `GroupCleanup::grandchild_only` MUST kill a live grandchild on
+// unwind while leaving an unrelated PID (mismatched cmdline) untouched (N-1).
+#[test]
+fn s6_timeout_group_cleanup_kills_on_unwind() {
+    // 1. Stopped group leader killed solely by `GroupCleanup::drop` on unwind.
+    let f = Fixture::empty("transform-group-cleanup");
+    let pgid_file = f.path("stopped.pid");
+    let kill = make_stop_kill_program(&f, "bin/stop-kill", &pgid_file);
+    let pf = pgid_file.clone();
+    let unwound = std::panic::catch_unwind(move || {
+        let _cleanup = GroupCleanup::group(pf.clone(), None);
+        let hung = run_with_backstop(std::time::Duration::from_secs(1), move || {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("300");
+            run_bounded_with(cmd, std::time::Duration::from_millis(200), &kill)
+        });
+        assert!(matches!(hung, Backstop::Hung { .. }), "the -STOP kill must hang the call");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+        loop {
+            let s = std::fs::read_to_string(&pf).unwrap_or_default();
+            if !s.trim().is_empty() && proc_state(s.trim()) == Some('T') {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the group never stopped");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the backstop fired");
+    });
+    assert!(unwound.is_err());
+    let pg = std::fs::read_to_string(&pgid_file).unwrap();
+    wait_proc_dead(pg.trim(), "GroupCleanup left the stopped group leader");
+
+    // 2. SF-2b shape: `GroupCleanup::grandchild_only` kills a matching live
+    // grandchild on unwind. Wait for `execve` to populate `/proc/<pid>/cmdline`
+    // before unwinding (immediately after `spawn`, `cmdline` can transiently
+    // read empty while the kernel finishes setting up the new `mm`).
+    let wait_cmdline = |pid: &str, needle: &[u8]| {
+        let dl = std::time::Instant::now() + std::time::Duration::from_mins(1);
+        while !proc_cmdline_contains(pid, needle) {
+            assert!(
+                std::time::Instant::now() < dl,
+                "hung waiting for /proc/{pid}/cmdline to populate"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let gc_pid_file = f.path("gc.pid");
+    let mut gc_child = Command::new("sleep").arg("300").spawn().unwrap();
+    let gc_pid = gc_child.id().to_string();
+    wait_cmdline(&gc_pid, b"sleep\x00300\0");
+    std::fs::write(&gc_pid_file, &gc_pid).unwrap();
+    let gc_pf = gc_pid_file.clone();
+    let unwound_gc = std::panic::catch_unwind(move || {
+        let _cleanup = GroupCleanup::grandchild_only(gc_pf, b"sleep\x00300\0");
+        panic!("simulated assertion failure");
+    });
+    assert!(unwound_gc.is_err());
+    wait_proc_dead(&gc_pid, "GroupCleanup::grandchild_only left grandchild alive");
+    let _ = gc_child.wait();
+
+    // 3. N-1 safety: a mismatched cmdline (simulating a recycled PID) is NOT
+    // killed by `GroupCleanup::grandchild_only`.
+    let other_pid_file = f.path("other.pid");
+    let mut other_child = Command::new("sleep").arg("300").spawn().unwrap();
+    let other_pid = other_child.id().to_string();
+    wait_cmdline(&other_pid, b"sleep\x00300\0");
+    std::fs::write(&other_pid_file, &other_pid).unwrap();
+    {
+        let _cleanup = GroupCleanup::grandchild_only(other_pid_file, b"sleep\x00120\0");
+    }
+    assert!(!proc_is_dead(&other_pid), "GroupCleanup killed a process with mismatched cmdline");
+    let _ = other_child.kill();
+    let _ = other_child.wait();
+}
+
+// WP-263 FR1 SF-3 (kills mutant R1): `run_with_backstop` and `within_backstop`
+// MUST fire *while* the call is still blocked. The closure here can only return
+// after we release it, so a correct helper returns `Hung` / panics promptly
+// (zero clock verdict); a broken helper that joins the worker before timing out
+// returns `Done` only when the independent 60 s watchdog releases the call, and
+// fails cleanly at 60 s instead of hanging forever.
+#[test]
+fn s6_timeout_backstop_fires_before_the_call_returns() {
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let watchdog_tx = release_tx.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_mins(1));
+        let _ = watchdog_tx.send(());
+    });
+    let got = run_with_backstop(std::time::Duration::from_millis(100), move || {
+        let _ = release_rx.recv();
+        "released"
+    });
+    let _ = release_tx.send(());
+    match got {
+        Backstop::Hung { handle, rx } => {
+            assert_eq!(rx.recv_timeout(std::time::Duration::from_mins(1)), Ok("released"));
+            handle.join().unwrap();
+        }
+        Backstop::Done(v) => panic!("the backstop did not fire while the call blocked: {v}"),
+    }
+
+    // Same check for `within_backstop`: must panic while the call is blocked,
+    // not return `Ok("released")` when the 60 s watchdog fires.
+    let (send_unblock, recv_unblock) = std::sync::mpsc::channel::<()>();
+    let watchdog_unblock = send_unblock.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_mins(1));
+        let _ = watchdog_unblock.send(());
+    });
+    let res = std::panic::catch_unwind(move || {
+        within_backstop(std::time::Duration::from_millis(100), "within_backstop fired", move || {
+            let _ = recv_unblock.recv();
+            "released"
+        })
+    });
+    let _ = send_unblock.send(());
+    assert!(res.is_err(), "within_backstop did not fire while the call blocked");
 }
 
 // 4(a) of the second review: with no `kill` program (or one that fails),
