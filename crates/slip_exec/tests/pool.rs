@@ -1153,7 +1153,7 @@ fn s6_sampler_reads_follow_the_exec() {
     let mut child = Command::new("sh")
         .arg("-c")
         .arg(format!(
-            "read -r line < \"$1\" || exit 125; shift; ulimit -v {} || exit 125; exec \"$@\"",
+            "printf w; read -r line < \"$1\" || exit 125; shift; ulimit -v {} || exit 125; exec \"$@\"",
             cap / 1024
         ))
         .arg("slip-mem-limit")
@@ -1168,6 +1168,13 @@ fn s6_sampler_reads_follow_the_exec() {
     let pid = child.id();
     let mut stdout = child.stdout.take().unwrap();
     let _child = Probe(Some(child));
+    // Wait until `sh` has finished `exec` and entered user space before
+    // inspecting `/proc/<pid>` (WP-273: `Command::spawn` returns as soon as
+    // `fork`/`vfork`+`begin_new_exec` unblocks the parent, before the kernel
+    // finishes populating `/proc/<pid>/cmdline`).
+    let mut ready = [0u8; 1];
+    stdout.read_exact(&mut ready).expect("the wrapper starts and signals readiness");
+    assert_eq!(ready, *b"w");
     let sampler = FakeSampler::new(Mode::ReleaseAfterSamples {
         gates: vec![gate.clone()],
         rss: Some(MIB),
@@ -1181,7 +1188,11 @@ fn s6_sampler_reads_follow_the_exec() {
 
     // The wrapper, held before its `ulimit -v`: its cmdline names the worker.
     let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap();
-    assert!(String::from_utf8_lossy(&cmdline).contains("slip-fake-worker"));
+    assert!(
+        String::from_utf8_lossy(&cmdline).contains("slip-fake-worker"),
+        "wrapper cmdline did not name slip-fake-worker: {:?}",
+        String::from_utf8_lossy(&cmdline)
+    );
     sampler.sample(pid);
     assert_eq!(sampler.pids(), 0, "a sample of the wrapper was recorded");
     assert!(!gate.exists(), "a sample of the wrapper released the gate");
