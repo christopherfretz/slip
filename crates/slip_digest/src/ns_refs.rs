@@ -748,6 +748,21 @@ impl Walk<'_> {
             if info_of.contains_key(&e) {
                 continue;
             }
+            // WP-251: skip namespace entities whose every declaration is
+            // implicit (Kiln's `hidden_namespace` around `AArch64`'s
+            // `std::__va_list`, or an unextended `implicit_std` for
+            // `std::align_val_t`). Even when a directive nominates an
+            // implicitly-defined `std` (which clang accepts with a warning) or
+            // a rule targets its key (`relocate std => …`, moving only owned
+            // entities), an all-implicit namespace holds no owned entities and
+            // is never split, so references to it are `Plain` on both sides;
+            // keeping it out of `info_of` and `E(k)` prevents it from
+            // polluting `E(K_std)` for a separate written `namespace std`.
+            // Once any written opening extends it, `all_implicit` is `false`
+            // and it stays in `E(k)`.
+            if crate::units::all_implicit(self, e) {
+                continue;
+            }
             let owned = self.owned(e);
             let (listed, listed_cause) = self.listed_res(e);
             let (has_opening, opening_cause) = if listed {
