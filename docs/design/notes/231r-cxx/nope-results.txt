@@ -1,0 +1,32 @@
+inst_class_default           clang=rejects kiln=rejects 
+inst_alias_explicit_ag8      clang=rejects kiln=rejects 
+ps_class                     clang=accepts kiln=accepts 
+ps_var                       clang=accepts kiln=accepts 
+ps_member                    clang=accepts kiln=accepts 
+ps_in_fn                     clang=accepts kiln=accepts 
+ps_macro                     clang=accepts kiln=accepts 
+dc_nttp_default              clang=rejects kiln=accepts <== DIVERGES
+dc_ttp_default               clang=rejects kiln=rejects 
+ttp_head                     clang=rejects kiln=rejects 
+ttp_arg_default              clang=rejects kiln=rejects 
+bg_alias_default             clang=rejects kiln=accepts <== DIVERGES
+bg_ag1_requires              clang=rejects kiln=accepts <== DIVERGES
+bg_ag2_nttp_default          clang=rejects kiln=accepts <== DIVERGES
+bg_ag4_alias_of_alias        clang=rejects kiln=accepts <== DIVERGES
+bg_ag6_rhs                   clang=rejects kiln=accepts <== DIVERGES
+bg_alias_concrete_guide      clang=rejects kiln=rejects 
+bg_member_guide_outer        clang=rejects kiln=rejects 
+bg_nested_implicit_outer     clang=rejects kiln=rejects 
+bg_implicit_default          clang=rejects kiln=rejects 
+bg_gic2                      clang=rejects kiln=rejects 
+alias_reused                 clang=rejects kiln=rejects 
+redecl_class_head            clang=rejects kiln=rejects 
+redecl_fn_head               clang=rejects kiln=accepts <== DIVERGES
+r3a_macro_explicit           clang=rejects kiln=rejects 
+dc_nttp_default_raw          clang=rejects kiln=rejects 
+redecl_fn_head_raw           clang=rejects kiln=rejects 
+redecl_member_tmpl_head      clang=rejects kiln=rejects 
+redecl_noexcept              clang=rejects kiln=accepts <== DIVERGES
+friend_fn_template           clang=rejects kiln=rejects 
+friend_fn_plain              clang=rejects kiln=rejects 
+ps_macro_twice               clang=accepts kiln=accepts 
