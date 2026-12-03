@@ -46,6 +46,7 @@ fn spec_for(name: &str, exe: PathBuf) -> BinarySpec {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
+        replace_env: false,
     }
 }
 
@@ -74,16 +75,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
         PackageMeta {
             id: kiln_id,
             name: "slip_kiln".to_owned(),
-            version: "0.1.2-alpha.1+build".to_owned(),
             manifest_path: PathBuf::from("/workspace/slip/crates/slip_kiln/Cargo.toml"),
-            authors: vec!["Alice".to_owned(), "Bob".to_owned()],
-            description: Some("Kiln bridge".to_owned()),
-            homepage: None,
-            repository: Some("https://example.invalid/slip".to_owned()),
-            license: Some("MIT OR Apache-2.0".to_owned()),
-            license_file: Some("LICENSE".to_owned()),
-            readme: Some("README.md".to_owned()),
-            rust_version: Some("1.85".to_owned()),
             features: BTreeMap::new(),
             targets: vec![
                 TargetMeta {
@@ -118,16 +110,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
         PackageMeta {
             id: cli_id.clone(),
             name: "slip_cli".to_owned(),
-            version: "0.0.0".to_owned(),
             manifest_path: PathBuf::from("/workspace/slip/crates/slip_cli/Cargo.toml"),
-            authors: Vec::new(),
-            description: None,
-            homepage: None,
-            repository: None,
-            license: None,
-            license_file: None,
-            readme: None,
-            rust_version: None,
             features: BTreeMap::new(),
             targets: vec![
                 TargetMeta {
@@ -152,11 +135,33 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
     (meta, cli_id)
 }
 
-/// WP-206 Tests item 1 & SF5 & MF3: the artifact parser picks exactly the test
-/// executables (`profile.test == true` and non-null `executable`) out of a
-/// recorded Cargo JSON stream fixture, propagates `build-script-executed` `env`
-/// (`SLIP_KILN_PIN`), omits compile-time-only `CARGO_*` vars, restricts
-/// `CARGO_BIN_EXE_*` to integration tests, and cross-checks against metadata.
+fn synthetic_captures_for(
+    parsed: &test_runner::ParsedBuild,
+) -> Vec<test_runner::CapturedInvocation> {
+    parsed
+        .tests
+        .iter()
+        .map(|art| test_runner::CapturedInvocation {
+            executable: art.executable.clone(),
+            args: Vec::new(),
+            cwd: art.manifest_path.parent().unwrap().to_path_buf(),
+            env: vec![
+                (OsString::from("CARGO_PKG_NAME"), OsString::from(&art.target_name)),
+                (OsString::from("SLIP_CI_CAPTURE_DIR"), OsString::from("/tmp/cap")),
+                (
+                    OsString::from("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER"),
+                    OsString::from("/xtask ci-capture-test"),
+                ),
+            ],
+        })
+        .collect()
+}
+
+/// WP-206 Tests item 1 & WP-258 Ruling A: the artifact parser picks exactly
+/// the test executables (`profile.test == true` and non-null `executable`) out
+/// of a recorded Cargo JSON stream fixture, `build_captured_specs` pairs them
+/// 1-to-1 with captured Cargo invocations (stripping `SLIP_CI_CAPTURE_DIR` and
+/// restoring/removing the runner var), and cross-checks against metadata.
 #[test]
 fn wp206_artifact_parser_picks_exact_test_executables() {
     let fixture = include_str!("fixtures/cargo_test_no_run.jsonl");
@@ -181,76 +186,48 @@ fn wp206_artifact_parser_picks_exact_test_executables() {
         Some(&PathBuf::from("/build/target/debug/slip"))
     );
     assert_eq!(parsed.bin_exes.len(), 1, "example binaries are not bin_exes");
-    assert_eq!(
-        parsed.build_runs.get("path+file:///workspace/slip/crates/slip_kiln#0.0.0"),
-        Some(&vec![test_runner::BuildScriptRun {
-            out_dir: Some(PathBuf::from("/build/target/debug/build/slip_kiln-2222/out")),
-            env: vec![("SLIP_KILN_PIN".to_owned(), "040bc36bf".to_owned())],
-            linked_paths: Vec::new(),
-        }])
-    );
 
     let (meta, _) = fixture_workspace_meta();
-
-    let specs = test_runner::build_specs(
+    let captures = synthetic_captures_for(&parsed);
+    let specs = test_runner::build_captured_specs(
         &parsed,
+        captures,
         &meta,
-        OsStr::new("/usr/bin/cargo"),
         Path::new("/workspace/slip"),
+        "SLIP_CI_CAPTURE_DIR",
+        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER",
+        None,
     )
     .unwrap();
     assert_eq!(specs.len(), 4);
 
-    // SF5: check exact Cargo runtime environment.
     let ranges = &specs[1];
     assert_eq!(ranges.name, "ranges");
     assert_eq!(ranges.timing_key, "slip_kiln::test::ranges");
     assert_eq!(ranges.cwd, Some(PathBuf::from("/workspace/slip/crates/slip_kiln")));
+    assert!(ranges.replace_env);
     let env_map: BTreeMap<OsString, OsString> = ranges.env.iter().cloned().collect();
-    assert_eq!(
-        env_map.get(OsStr::new("CARGO_MANIFEST_DIR")),
-        Some(&OsString::from("/workspace/slip/crates/slip_kiln"))
-    );
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_NAME")), Some(&OsString::from("slip_kiln")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_VERSION_MAJOR")), Some(&OsString::from("0")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_VERSION_MINOR")), Some(&OsString::from("1")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_VERSION_PATCH")), Some(&OsString::from("2")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_VERSION_PRE")), Some(&OsString::from("alpha.1")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_AUTHORS")), Some(&OsString::from("Alice:Bob")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_LICENSE_FILE")), Some(&OsString::from("LICENSE")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_README")), Some(&OsString::from("README.md")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_RUST_VERSION")), Some(&OsString::from("1.85")));
-    assert_eq!(
-        env_map.get(OsStr::new("OUT_DIR")),
-        Some(&OsString::from("/build/target/debug/build/slip_kiln-2222/out"))
-    );
-    assert_eq!(
-        env_map.get(OsStr::new("SLIP_KILN_PIN")),
-        Some(&OsString::from("040bc36bf")),
-        "build-script rustc-env must be propagated"
-    );
-    assert!(
-        !env_map.contains_key(OsStr::new("CARGO_CRATE_NAME")),
-        "CARGO_CRATE_NAME is compile-time only"
-    );
-    assert!(
-        !env_map.contains_key(OsStr::new("CARGO_TARGET_TMPDIR")),
-        "CARGO_TARGET_TMPDIR is compile-time only"
-    );
+    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_NAME")), Some(&OsString::from("ranges")));
+    assert!(!env_map.contains_key(OsStr::new("SLIP_CI_CAPTURE_DIR")));
+    assert!(!env_map.contains_key(OsStr::new("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER")));
 
-    // SF5: CARGO_BIN_EXE_* is set on integration test `cli` and absent on unit-test `slip`.
-    let slip_unit = &specs[2];
-    let slip_unit_env: BTreeMap<OsString, OsString> = slip_unit.env.iter().cloned().collect();
-    assert!(
-        !slip_unit_env.contains_key(OsStr::new("CARGO_BIN_EXE_slip")),
-        "CARGO_BIN_EXE_* must not be set on unit-test binaries"
-    );
-    let cli = &specs[3];
-    let cli_env: BTreeMap<OsString, OsString> = cli.env.iter().cloned().collect();
+    // Restoring an original runner var preserves the user's original value.
+    let specs_with_runner = test_runner::build_captured_specs(
+        &parsed,
+        synthetic_captures_for(&parsed),
+        &meta,
+        Path::new("/workspace/slip"),
+        "SLIP_CI_CAPTURE_DIR",
+        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER",
+        Some(OsStr::new("/usr/local/bin/capped-run.sh")),
+    )
+    .unwrap();
+    let env_map2: BTreeMap<OsString, OsString> = specs_with_runner[0].env.iter().cloned().collect();
     assert_eq!(
-        cli_env.get(OsStr::new("CARGO_BIN_EXE_slip")),
-        Some(&OsString::from("/build/target/debug/slip"))
+        env_map2.get(OsStr::new("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER")),
+        Some(&OsString::from("/usr/local/bin/capped-run.sh"))
     );
+    assert!(!env_map2.contains_key(OsStr::new("SLIP_CI_CAPTURE_DIR")));
 }
 
 /// MF3: metadata cross-check requires exact 1:1 match against `test: true`
@@ -260,11 +237,14 @@ fn wp206_metadata_cross_check_rejects_missing_duplicate_and_extra() {
     let fixture = include_str!("fixtures/cargo_test_no_run.jsonl");
     let parsed = test_runner::parse_cargo_messages(fixture).expect("fixture must parse");
     let (meta, cli_id) = fixture_workspace_meta();
-    let specs = test_runner::build_specs(
+    let specs = test_runner::build_captured_specs(
         &parsed,
+        synthetic_captures_for(&parsed),
         &meta,
-        OsStr::new("/usr/bin/cargo"),
         Path::new("/workspace/slip"),
+        "SLIP_CI_CAPTURE_DIR",
+        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER",
+        None,
     )
     .unwrap();
 
@@ -1253,6 +1233,7 @@ fn wp206_spawn_failures_fail_and_are_named() {
 /// Cargo config files (and on malformed TOML), and fails closed on
 /// empty/missing/mismatched env runners.
 #[test]
+#[allow(clippy::too_many_lines, reason = "runner resolution config and error matrix")]
 fn wp206_runner_resolution_config_and_errors() {
     let f = Fixture::new("runner-res");
     let w1 = script(&f, "bin/w1", "exec \"$@\"\n");
@@ -1279,15 +1260,25 @@ fn wp206_runner_resolution_config_and_errors() {
         e
     };
 
+    let empty_home = f.path("empty-home");
+    std::fs::create_dir_all(&empty_home).unwrap();
+
+    // 0. Unknown CARGO_HOME (cargo_home=None and neither CARGO_HOME nor HOME in env) fails closed.
+    let err = test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap_err();
+    assert!(err.contains("CARGO_HOME"), "{err}");
+
     // 1. No env, no config -> Ok(None).
-    assert_eq!(test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap(), None);
+    assert_eq!(
+        test_runner::resolve_runner(f.root(), Some(&empty_home), &base_env(&[])).unwrap(),
+        None
+    );
 
     // 2. `.cargo/config.toml` `cfg(...)` runner fails closed when env var is unset (WP-258).
     f.write(
         ".cargo/config.toml",
         &format!("[target.'cfg(target_os = \"linux\")']\nrunner = \"{} --cfg\"\n", w1.display()),
     );
-    let err = test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap_err();
+    let err = test_runner::resolve_runner(f.root(), Some(&empty_home), &base_env(&[])).unwrap_err();
     assert!(err.contains(".cargo/config.toml") && err.contains(&var), "{err}");
 
     // 3. `.cargo/config.toml` exact triple + cfg(...) fails closed when env var is unset (WP-258).
@@ -1302,25 +1293,29 @@ fn wp206_runner_resolution_config_and_errors() {
             w2.display()
         ),
     );
-    let err = test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap_err();
+    let err = test_runner::resolve_runner(f.root(), Some(&empty_home), &base_env(&[])).unwrap_err();
     assert!(err.contains(".cargo/config.toml") && err.contains(&var), "{err}");
 
     // 4. Env var overrides `.cargo/config.toml` (env beats config).
     let env_with_runner = base_env(&[(&var, format!("{} --from-env", w1.display()))]);
     assert_eq!(
-        test_runner::resolve_runner(f.root(), None, &env_with_runner).unwrap(),
+        test_runner::resolve_runner(f.root(), Some(&empty_home), &env_with_runner).unwrap(),
         Some(vec![w1.clone().into_os_string(), OsString::from("--from-env")])
     );
 
     // 5. Empty env var fails closed.
-    let err = test_runner::resolve_runner(f.root(), None, &base_env(&[(&var, "   ".into())]))
-        .unwrap_err();
+    let err = test_runner::resolve_runner(
+        f.root(),
+        Some(&empty_home),
+        &base_env(&[(&var, "   ".into())]),
+    )
+    .unwrap_err();
     assert!(err.contains("empty"), "{err}");
 
     // 6. Missing executable fails closed.
     let err = test_runner::resolve_runner(
         f.root(),
-        None,
+        Some(&empty_home),
         &base_env(&[(&var, "/nonexistent/runner-xyz".into())]),
     )
     .unwrap_err();
@@ -1329,7 +1324,7 @@ fn wp206_runner_resolution_config_and_errors() {
     // 7. Non-executable file fails closed.
     let err = test_runner::resolve_runner(
         f.root(),
-        None,
+        Some(&empty_home),
         &base_env(&[(&var, nonexec.display().to_string())]),
     )
     .unwrap_err();
@@ -1339,7 +1334,7 @@ fn wp206_runner_resolution_config_and_errors() {
     std::fs::remove_file(f.path(".cargo/config.toml")).unwrap();
     let err = test_runner::resolve_runner(
         f.root(),
-        None,
+        Some(&empty_home),
         &base_env(&[("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER", w1.display().to_string())]),
     )
     .unwrap_err();
@@ -1350,17 +1345,17 @@ fn wp206_runner_resolution_config_and_errors() {
         (OsString::from("RUSTC"), OsString::from("/nonexistent/rustc")),
         (OsString::from(&var), w1.as_os_str().to_os_string()),
     ];
-    let err = test_runner::resolve_runner(f.root(), None, &bad_env).unwrap_err();
+    let err = test_runner::resolve_runner(f.root(), Some(&empty_home), &bad_env).unwrap_err();
     assert!(err.contains("target triple"), "{err}");
 
     // 10. Empty array in `.cargo/config.toml` fails closed naming the config file and env var.
     f.write(".cargo/config.toml", &format!("[target.{triple}]\nrunner = []\n"));
-    let err = test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap_err();
+    let err = test_runner::resolve_runner(f.root(), Some(&empty_home), &base_env(&[])).unwrap_err();
     assert!(err.contains(".cargo/config.toml") && err.contains(&var), "{err}");
 
     // 11. Malformed TOML in `.cargo/config.toml` fails closed (never silently ignored).
     f.write(".cargo/config.toml", "[target.broken\nrunner = \"x\"\n");
-    let err = test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap_err();
+    let err = test_runner::resolve_runner(f.root(), Some(&empty_home), &base_env(&[])).unwrap_err();
     assert!(
         err.contains("cannot parse cargo config") && err.contains(".cargo/config.toml"),
         "{err}"
@@ -1369,7 +1364,7 @@ fn wp206_runner_resolution_config_and_errors() {
     // 12. Broken rustc while a config file defines a runner also fails closed.
     f.write(".cargo/config.toml", "[target.'cfg(all())']\nrunner = \"x\"\n");
     let no_rustc_env = vec![(OsString::from("RUSTC"), OsString::from("/nonexistent/rustc"))];
-    let err = test_runner::resolve_runner(f.root(), None, &no_rustc_env).unwrap_err();
+    let err = test_runner::resolve_runner(f.root(), Some(&empty_home), &no_rustc_env).unwrap_err();
     assert!(err.contains(".cargo/config.toml") && err.contains("CARGO_TARGET_"), "{err}");
 }
 
@@ -2230,6 +2225,7 @@ fn wp229_f1_probe_entry() {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
+        replace_env: false,
     };
     let mut out = Vec::new();
     let mut opts = RunOptions::new(1, None);
@@ -2373,149 +2369,216 @@ fn wp256_parser_refuses_a_second_bin_artifact_of_one_package() {
     );
 }
 
-/// WP-256 fix round 2, review 256r1 finding 1 (`spec/harness.md` §2
-/// residue (7)). Bug class: uniqueness counted over a de-duplicated map.
-/// Cargo runs one package's build script twice when that package is also a
-/// build dependency with other features (resolver 2), or for host and target
-/// under an explicit build target, and its messages do not say which run a
-/// test belongs to; their order varies run to run. The parser keeps every
-/// run, in message order, and the step (`build_specs`) refuses a tested
-/// package with two distinct runs, with the same error in either order. Was
-/// the residue pin `wp256_residue_two_build_script_runs_of_one_package_collapse`.
+/// WP-258 Ruling A: capture record wire format (`encode`/`write`/`parse`/`read`)
+/// and `build_captured_specs` fail closed on truncation, bad magic, trailing
+/// bytes, unexpected files, count mismatches, duplicate captures, or missing
+/// artifacts, while preserving exact argv/cwd/env (including non-UTF-8 bytes).
 #[test]
-fn wp256_two_build_script_runs_of_a_tested_package_are_refused() {
-    let id = "path+file:///w/p#0.1.0";
-    let run = |hash: &str, feat: &str| {
-        format!(
-            r#"{{"reason":"build-script-executed","package_id":"{id}","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["PFEAT","{feat}"]],"out_dir":"/t/debug/build/p-{hash}/out"}}"#
-        )
+fn wp258_capture_record_and_specs_fail_closed() {
+    let f = Fixture::new("wp258-capture-unit");
+    let cap_dir = f.path("caps");
+    std::fs::create_dir_all(&cap_dir).unwrap();
+
+    let inv_a = test_runner::CapturedInvocation {
+        executable: PathBuf::from("/t/debug/deps/a-1111"),
+        args: vec![OsString::from("--exact"), OsString::from("foo")],
+        cwd: PathBuf::from("/w/a"),
+        env: vec![
+            (OsString::from("CARGO_PKG_NAME"), OsString::from("a")),
+            (OsString::from("OUT_DIR"), OsString::from("/t/build/a-1/out")),
+            (OsString::from("SLIP_CI_CAPTURE_DIR"), OsString::from(cap_dir.as_os_str())),
+            (
+                OsString::from("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER"),
+                OsString::from("/xtask ci-capture-test"),
+            ),
+        ],
     };
-    let test_art = format!(
-        r#"{{"reason":"compiler-artifact","package_id":"{id}","manifest_path":"/w/p/Cargo.toml","target":{{"kind":["lib"],"name":"p","src_path":"/w/p/src/lib.rs"}},"profile":{{"test":true}},"executable":"/t/debug/deps/p-dae6","fresh":false}}"#
-    );
-    let meta = WorkspaceMeta::default();
-    let (a, b) = (run("aaaa", "false"), run("bbbb", "true"));
-    let want = format!(
-        "package `{id}` ran its build script 2 times; cargo's messages do not say which run its tests belong to"
-    );
-    for stream in [format!("{a}\n{b}\n{test_art}\n"), format!("{b}\n{test_art}\n{a}\n")] {
-        let parsed = test_runner::parse_cargo_messages(&stream).unwrap();
-        assert_eq!(parsed.build_runs.get(id).map(Vec::len), Some(2), "every run is kept");
-        let got = test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w"));
-        assert_eq!(got.map(|s| s.len()), Err(want.clone()), "{stream}");
-    }
-    // WP-258 N1 (kills mutant ME): same env, different `OUT_DIR`s -> refused
-    // in either message order.
-    let same_env_other_out = run("bbbb", "false");
-    for stream in [
-        format!("{a}\n{same_env_other_out}\n{test_art}\n"),
-        format!("{same_env_other_out}\n{test_art}\n{a}\n"),
+    let inv_b = test_runner::CapturedInvocation {
+        executable: PathBuf::from("/t/debug/deps/b-2222"),
+        args: Vec::new(),
+        cwd: PathBuf::from("/w/b"),
+        env: vec![
+            (OsString::from("CARGO_PKG_NAME"), OsString::from("b")),
+            (OsString::from("OUT_DIR"), OsString::from("/t/build/b-2/out")),
+        ],
+    };
+    let p0 = test_runner::write_capture_record(&cap_dir, &inv_a).unwrap();
+    let p1 = test_runner::write_capture_record(&cap_dir, &inv_b).unwrap();
+    assert!(p0.file_name().unwrap().to_str().unwrap() < p1.file_name().unwrap().to_str().unwrap());
+    let read_back = test_runner::read_capture_dir(&cap_dir).unwrap();
+    assert_eq!(read_back, vec![inv_a.clone(), inv_b.clone()]);
+
+    // Corrupt / truncated / trailing-byte records fail closed.
+    let valid_bytes = test_runner::encode_capture_record(&inv_a).unwrap();
+    assert!(test_runner::parse_capture_record(b"BADMAGIC").is_err());
+    assert!(test_runner::parse_capture_record(&valid_bytes[..valid_bytes.len() - 1]).is_err());
+    let mut with_trailing = valid_bytes;
+    with_trailing.push(0x42);
+    assert!(test_runner::parse_capture_record(&with_trailing).is_err());
+
+    // Unexpected file in capture dir fails closed.
+    let stray = cap_dir.join("stray.txt");
+    std::fs::write(&stray, "oops").unwrap();
+    assert!(test_runner::read_capture_dir(&cap_dir).is_err());
+    std::fs::remove_file(&stray).unwrap();
+
+    // `build_captured_specs` fails closed on missing capture, duplicate capture,
+    // or mismatched executable.
+    let fixture = include_str!("fixtures/cargo_test_no_run.jsonl");
+    let parsed = test_runner::parse_cargo_messages(fixture).unwrap();
+    let (meta, _) = fixture_workspace_meta();
+    let mut caps = synthetic_captures_for(&parsed);
+    caps.pop();
+    let err = test_runner::build_captured_specs(
+        &parsed,
+        caps,
+        &meta,
+        Path::new("/workspace/slip"),
+        "SLIP_CI_CAPTURE_DIR",
+        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER",
+        None,
+    )
+    .unwrap_err();
+    assert!(err.contains("captured 3") && err.contains("reported 4"), "{err}");
+
+    // Duplicate capture replacing one artifact fails closed.
+    let mut dup_caps = synthetic_captures_for(&parsed);
+    dup_caps[3].executable = dup_caps[0].executable.clone();
+    let err = test_runner::build_captured_specs(
+        &parsed,
+        dup_caps,
+        &meta,
+        Path::new("/workspace/slip"),
+        "SLIP_CI_CAPTURE_DIR",
+        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER",
+        None,
+    )
+    .unwrap_err();
+    assert!(err.contains("not captured"), "{err}");
+}
+
+/// WP-258 Ruling B: scanner hardening — escaped keys (killing MR1), UTF-8 BOM
+/// and `\xHH` valid TOML 1.1 shapes, `include` refusal, `build.target` refusal
+/// (with/without `CARGO_BUILD_TARGET`), and inline tables inside arrays.
+#[test]
+fn wp258_ruling_b_scanner_escaped_keys_bom_hex_include_and_build_target() {
+    // 1. Escaped-key shapes (kills MR1) and BOM + runner shapes: never Ok(None).
+    for s in [
+        "\"\\u0074arget\".x.runner = \"r\"\n",
+        "\"\\x74arget\".x.runner = \"r\"\n",
+        "\"target\".x.\"\\x72unner\" = \"r\"\n",
+        "[ target . \"aarch64-unknown-linux-gnu\" ] # c\nrunner = [\n \"a\", # c\n \"b\",\n]\n",
+        "target = {\n  x = { runner = \"r\" },\n}\n",
+        "[target]\nx = { runner = [\"a\", \"b\"] }\n",
+        "[target.x]\nrunner\t=\t'r'\n",
+        "[target.\"cfg(all())\"]\r\nrunner = \"r\"\r\n",
+        "[target.'cfg(unix)'.runner]\n",
+        "[target]\n\"cfg(unix)\".\"runner\" = 'r'\n",
+        "\u{feff}[target.x]\nrunner = \"r\"\n",
+        "[build]\njobs = 2\n[target.x]\nrunner = \"\"\"r\"\"\"\n",
+        "target.x.runner = '''r'''\n",
     ] {
-        let parsed = test_runner::parse_cargo_messages(&stream).unwrap();
-        assert_eq!(parsed.build_runs.get(id).map(Vec::len), Some(2));
-        let got = test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w"));
-        assert_eq!(
-            got.map(|s| s.len()),
-            Err(want.clone()),
-            "same env, different out_dir:\n{stream}"
+        let got = test_runner::scan_cargo_config(s);
+        assert!(
+            got.as_ref().is_ok_and(|scan| scan.target_runner.is_some()),
+            "missed runner in {s:?}: {got:?}"
         );
     }
-    // The same run reported twice is one run: its OUT_DIR and variables.
-    let parsed = test_runner::parse_cargo_messages(&format!("{a}\n{a}\n{test_art}\n")).unwrap();
-    let specs =
-        test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w")).unwrap();
-    let env: BTreeMap<OsString, OsString> = specs[0].env.iter().cloned().collect();
-    assert_eq!(env.get(OsStr::new("OUT_DIR")), Some(&OsString::from("/t/debug/build/p-aaaa/out")));
-    assert_eq!(env.get(OsStr::new("PFEAT")), Some(&OsString::from("false")));
-    // A dependency (no test of its own) whose build script ran twice: not
-    // refused, and the tested package sees none of its runs.
-    let dep = |hash: &str| {
-        format!(
-            r#"{{"reason":"build-script-executed","package_id":"path+file:///w/d#0.1.0","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["DFEAT","{hash}"]],"out_dir":"/t/debug/build/d-{hash}/out"}}"#
-        )
-    };
-    let parsed = test_runner::parse_cargo_messages(&format!(
-        "{}\n{}\n{test_art}\n",
-        dep("cccc"),
-        dep("dddd")
-    ))
-    .unwrap();
-    let specs =
-        test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w")).unwrap();
-    let env: BTreeMap<OsString, OsString> = specs[0].env.iter().cloned().collect();
-    assert!(!env.contains_key(OsStr::new("OUT_DIR")), "{env:?}");
-    assert!(!env.contains_key(OsStr::new("DFEAT")), "{env:?}");
-}
 
-/// WP-256 fix round 2, review 256r1's order-dependence probe
-/// (`zz_review_256r1_two_build_script_runs_are_order_dependent`), landed:
-/// the parser's result for one package's two build-script runs is the same
-/// set of runs in either message order, and the run a test would see is the
-/// same answer (a refusal) in either order.
-#[test]
-fn wp256_two_build_script_runs_do_not_depend_on_message_order() {
-    let run = |hash: &str, feat: &str| {
-        format!(
-            r#"{{"reason":"build-script-executed","package_id":"path+file:///w/p#0.1.0","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["PFEAT","{feat}"]],"out_dir":"/t/debug/build/p-{hash}/out"}}"#
-        )
-    };
-    let test_art = r#"{"reason":"compiler-artifact","package_id":"path+file:///w/p#0.1.0","manifest_path":"/w/p/Cargo.toml","target":{"kind":["lib"],"name":"p","src_path":"/w/p/src/lib.rs"},"profile":{"test":true},"executable":"/t/debug/deps/p-dae6","fresh":false}"#;
-    let (a, b) = (run("aaaa", "false"), run("bbbb", "true"));
-    let one = test_runner::parse_cargo_messages(&format!("{a}\n{b}\n{test_art}\n")).unwrap();
-    let two = test_runner::parse_cargo_messages(&format!("{b}\n{a}\n{test_art}\n")).unwrap();
-    let as_set = |p: &test_runner::ParsedBuild| {
-        let mut runs = p.build_runs.get("path+file:///w/p#0.1.0").cloned().unwrap_or_default();
-        runs.sort_by(|x, y| x.out_dir.cmp(&y.out_dir));
-        runs
-    };
-    assert_eq!(as_set(&one), as_set(&two));
-    assert_eq!(as_set(&one).len(), 2);
-    let seen = |p: &test_runner::ParsedBuild| {
-        test_runner::tested_build_run(p, "path+file:///w/p#0.1.0")
-            .map(Option::<&test_runner::BuildScriptRun>::cloned)
-    };
-    assert_eq!(seen(&one), seen(&two));
-    assert!(seen(&one).is_err());
-}
+    // 2. Valid TOML 1.1 Cargo 1.95 accepts with no runner / include / build.target:
+    //    must parse cleanly with zero hazards (fixes Finding 6: BOM + `\xHH`).
+    for s in [
+        "[build]\njobs = 1_000\n",
+        "a = 1979-05-27T07:32:00Z\n",
+        "a = 1979-05-27 07:32:00Z\n",
+        "a = 07:32:00\n",
+        "a = 07:32\n",
+        "a = 1979-05-27T07:32\n",
+        "a = 0x1F\n",
+        "a = 1e10\n",
+        "a = -0.0\n",
+        "a = [ ]\n",
+        "a.b = { }\n",
+        "a = { b = 1, }\n",
+        "a = { b = 1,\n c = 2 }\n",
+        "\u{feff}[build]\njobs = 1\n",
+        "[profile.dev]\nopt-level = 's'\n",
+        "a = \"\\x41\"\n",
+        "[[a.b]]\nc = 1\n",
+        "a = \"tab\there\"\n",
+        "other = [{ include = \"not-top-level\", target = { x = { runner = \"no\" } } }]\n",
+    ] {
+        let got = test_runner::scan_cargo_config(s);
+        assert_eq!(
+            got,
+            Ok(test_runner::ConfigScan::default()),
+            "valid benign TOML wrongly flagged: {s:?}"
+        );
+    }
 
-/// WP-258 N2: `build_dylib_path` parses `linked_paths` from `build-script-executed`
-/// (stripping Cargo's kind prefix without mangling `=` in paths, skipping
-/// `framework=`, failing closed on malformed `linked_paths`) and prepends them
-/// ahead of Cargo's base dynamic library search path.
-#[test]
-fn wp258_n2_build_dylib_path_and_linked_paths() {
-    let stream = concat!(
-        r#"{"reason":"build-script-executed","package_id":"path+file:///w/a#0.1.0","linked_paths":["native=/w/tgt=1/out","dependency=/w/dep","framework=/System/Library","all=/w/all","/w/bare=dir"],"env":[],"out_dir":"/w/tgt=1/out"}"#,
-        "\n",
+    // 3. `include` shapes (including escaped key & array of tables) -> valid TOML with has_include=true.
+    for s in [
+        "include = [\"extra.toml\"]\n",
+        "include = [{ path = \"extra.toml\", optional = true }]\n",
+        "include = \"extra.toml\"\n",
+        "\"\\x69nclude\" = [\"extra.toml\"]\n",
+        "[[include]]\npath = \"extra.toml\"\n",
+    ] {
+        let got = test_runner::scan_cargo_config(s).unwrap_or_else(|e| panic!("{s:?}: {e}"));
+        assert!(got.has_include, "missed include in {s:?}: {got:?}");
+    }
+
+    // 4. `build.target` shapes (including dotted, inline table, array, escaped key) -> has_build_target=true.
+    for s in [
+        "[build]\ntarget = \"x86_64-unknown-linux-musl\"\n",
+        "[build]\ntarget = [\"x86_64-unknown-linux-musl\"]\n",
+        "build.target = \"x86_64-unknown-linux-musl\"\n",
+        "build = { target = \"x86_64-unknown-linux-musl\" }\n",
+        "\"\\u0062uild\".\"\\x74arget\" = \"x86_64-unknown-linux-musl\"\n",
+    ] {
+        let got = test_runner::scan_cargo_config(s).unwrap_or_else(|e| panic!("{s:?}: {e}"));
+        assert!(got.has_build_target, "missed build.target in {s:?}: {got:?}");
+    }
+
+    // 5. `resolve_runner` refuses `include` (even with runner env var set!) and
+    //    refuses `build.target` when `CARGO_BUILD_TARGET` is unset (even with
+    //    host runner env var set!), while allowing `build.target` when
+    //    `CARGO_BUILD_TARGET` IS exported.
+    let f = Fixture::new("wp258-ruling-b-unit");
+    let root = f.root().canonicalize().unwrap();
+    let home = root.join("empty-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let w1 = script(&f, "bin/w1", "exec \"$@\"\n");
+    let base_host_env: Vec<(OsString, OsString)> =
+        ["PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN"]
+            .iter()
+            .filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v)))
+            .collect();
+    let triple = test_runner::target_triple_with_env(&base_host_env).unwrap();
+    let runner_var = test_runner::runner_env_var(&triple);
+
+    // 5a. `include` refused with runner env unset AND set.
+    f.write(".cargo/config.toml", "include = [\"extra.toml\"]\n");
+    f.write(".cargo/extra.toml", "[target.'cfg(all())']\nrunner = \"/bin/true\"\n");
+    let err = test_runner::resolve_runner(&root, Some(&home), &base_host_env).unwrap_err();
+    assert!(err.contains("include") && err.contains(".cargo/config.toml"), "{err}");
+    let mut env_with_runner = base_host_env.clone();
+    env_with_runner.push((OsString::from(&runner_var), w1.as_os_str().to_os_string()));
+    let err2 = test_runner::resolve_runner(&root, Some(&home), &env_with_runner).unwrap_err();
+    assert!(err2.contains("include") && err2.contains(".cargo/config.toml"), "{err2}");
+
+    // 5b. `[build] target = musl` + host runner env var exported (CARGO_BUILD_TARGET unset) -> refused!
+    f.write(
+        ".cargo/config.toml",
+        "[build]\ntarget = \"x86_64-unknown-linux-musl\"\n\
+         [target.x86_64-unknown-linux-musl]\nrunner = \"/bin/false\"\n",
     );
-    let parsed = test_runner::parse_cargo_messages(stream).unwrap();
-    let base = std::env::join_paths([
-        PathBuf::from("/w/tgt=1/debug"),
-        PathBuf::from("/w/tgt=1/out"),
-        PathBuf::from("/sysroot/lib"),
-    ])
-    .unwrap();
-    let joined = test_runner::build_dylib_path(&parsed, Some(&base)).unwrap();
-    let dirs: Vec<PathBuf> = std::env::split_paths(&joined).collect();
-    assert_eq!(
-        dirs,
-        vec![
-            PathBuf::from("/w/tgt=1/out"),
-            PathBuf::from("/w/dep"),
-            PathBuf::from("/w/all"),
-            PathBuf::from("/w/bare=dir"),
-            PathBuf::from("/w/tgt=1/debug"),
-            PathBuf::from("/sysroot/lib"),
-        ]
-    );
+    let err3 = test_runner::resolve_runner(&root, Some(&home), &env_with_runner).unwrap_err();
+    assert!(err3.contains("build.target") && err3.contains("CARGO_BUILD_TARGET"), "{err3}");
 
-    // Neither linked_paths nor base -> None.
-    assert_eq!(test_runner::build_dylib_path(&test_runner::ParsedBuild::default(), None), None);
-
-    // Malformed `linked_paths` fails closed.
-    let bad =
-        r#"{"reason":"build-script-executed","package_id":"p#0","linked_paths":"not-an-array"}"#;
-    assert!(test_runner::parse_cargo_messages(bad).is_err());
-    let bad_elem = r#"{"reason":"build-script-executed","package_id":"p#0","linked_paths":[123]}"#;
-    assert!(test_runner::parse_cargo_messages(bad_elem).is_err());
+    // 5c. Exporting `CARGO_BUILD_TARGET=<host>` overrides `[build] target` -> host runner wins!
+    let mut env_with_target = env_with_runner.clone();
+    env_with_target.push((OsString::from("CARGO_BUILD_TARGET"), OsString::from(&triple)));
+    let ok = test_runner::resolve_runner(&root, Some(&home), &env_with_target).unwrap();
+    assert_eq!(ok, Some(vec![w1.into_os_string()]));
 }

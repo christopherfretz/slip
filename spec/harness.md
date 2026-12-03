@@ -136,17 +136,24 @@ nothing runs.
   `ci: cargo adds <NAME> to what it runs (an [env] entry of a cargo configuration file); the gate runs only in its own environment: remove the entry`
   for each, then `ci: FAILED (cargo-env)`, and no step runs.
 - Before any step runs, when `test` or `kiln` is among the selected steps, the
-  gate resolves the test runner (`docs/wp/WP-258.md`). If the active target
-  triple's `CARGO_TARGET_<TRIPLE>_RUNNER` is set in the gate environment, the
-  gate uses it (beating every cargo configuration file, matching cargo) and
-  verifies that its executable exists and is executable. Otherwise, if any
-  cargo configuration file cargo would read (ancestor `.cargo/config.toml` and
-  legacy `.cargo/config` from the repository root to `/`, plus
-  `$CARGO_HOME/config.toml` and `$CARGO_HOME/config`) defines any
-  `target.<spec>.runner` key or cannot be read or parsed as TOML, or if an
-  unmatched `CARGO_TARGET_*_RUNNER` variable is set, the gate prints a message
-  naming the file and advising the user to export `CARGO_TARGET_<TRIPLE>_RUNNER`,
-  then prints `ci: FAILED (runner)`, and no step runs.
+  gate resolves the test runner (`docs/wp/WP-258.md`). Using the `CARGO_HOME`
+  reported by the `ci-env` entry probe (falling back to `$CARGO_HOME` or
+  `$HOME/.cargo`, and failing closed if none can be determined), the gate scans
+  every cargo configuration file cargo would read (ancestor `.cargo/config.toml`
+  and legacy `.cargo/config` from the repository root to `/`, plus
+  `$CARGO_HOME/config.toml` and `$CARGO_HOME/config`, accepting a leading UTF-8
+  BOM and TOML 1.1 escapes such as `\xHH` and `\e`). If any file cannot be read
+  or parsed as TOML, defines top-level `include`, or defines `build.target`
+  while `CARGO_BUILD_TARGET` is unset or empty, the gate fails closed
+  unconditionally with `ci: FAILED (runner)`, naming the file, and no step runs.
+  Otherwise, if the active target triple's `CARGO_TARGET_<TRIPLE>_RUNNER` is set
+  in the gate environment, the gate uses it (beating `target.<spec>.runner`
+  entries in cargo configuration files, matching cargo) and verifies that its
+  executable exists and is executable. Otherwise, if any scanned configuration
+  file defines any `target.<spec>.runner` key, or if an unmatched
+  `CARGO_TARGET_*_RUNNER` variable is set, the gate prints a message naming the
+  file and advising the user to export `CARGO_TARGET_<TRIPLE>_RUNNER`, then
+  prints `ci: FAILED (runner)`, and no step runs.
 - `preflight` checks every gate prerequisite before `lint` on full runs:
   `clang++-19` and `clang-19` on `PATH`, libc++ 19 headers
   (`/usr/lib/llvm-19/include/c++/v1/ranges`), libstdc++ C++ standard library
@@ -202,8 +209,10 @@ runs, whatever the caller exports and whatever value it has.
 | work directories | `SLIP_TEST_ROOT` |
 
 The gate itself sets `SLIP_REQUIRE_ALL=1` for the test binaries and the
-doc tests (the `transform` and `clang-lint` steps run without it), the
-`CARGO_*` and `OUT_DIR` values cargo would give each test binary, and
+doc tests (the `transform` and `clang-lint` steps run without it), runs each
+test binary with the exact `(argv, cwd, env)` captured directly from cargo via
+`xtask ci-capture-test` (stripping the private `SLIP_CI_CAPTURE_DIR` plumbing
+variable and restoring or omitting `CARGO_TARGET_<TRIPLE>_RUNNER`), and sets
 `CARGO_MANIFEST_DIR` for the `xtask` it starts. So the tool overrides
 (`SLIP_CLANG`, `SLIP_CLANGXX`, `SLIP_BIN`, `KILN_RESOURCE_DIR`,
 `CCC_OVERRIDE_OPTIONS`), the compile-time defaults (`KILN_DEFAULT_GCC`,
@@ -255,42 +264,34 @@ against a different libc++ than both the `host:` line and the
 `wp246_residue_host_libcxx_is_probed`). (6) Because `cargo config get` is
 unstable on the pinned `rustc 1.95.0` / `cargo 1.95.0` stable toolchain, the
 runner gate discovers cargo configuration files itself (walking ancestor
-`.cargo/config.toml` and `.cargo/config` plus `$CARGO_HOME/config.toml` and
-`$CARGO_HOME/config`) and determines the active triple from
-`CARGO_BUILD_TARGET` or `rustc -vV` rather than `[build] target` in a cargo
-config file; any `target.<spec>.runner` key or malformed TOML in those files
-fails closed (`ci: FAILED (runner)`) unless `CARGO_TARGET_<TRIPLE>_RUNNER` is
-exported (`docs/wp/WP-258.md`; pinned by
-`wp258_test_runner_refuses_cargo_config_runners`). (7) The gate does
-not guess which build-script run a test belongs to: when cargo runs the
-build script of a package with a test binary more than once
-(resolver 2: the package is also a build dependency with
-other features; an explicit `build.target`: once for host and once for
-the target), cargo's messages do not say which run its tests belong to,
-and their order varies from run to run. The `test` step then fails with
-``error: package `<id>` ran its build script <n> times; cargo's messages
-do not say which run its tests belong to`` before any test runs; a
-dependency with no test binary may have several (pinned by
-`wp256_real_cargo_two_build_script_runs_fail_the_test_step` and
-`wp256_two_build_script_runs_of_a_tested_package_are_refused`).
+`.cargo/config.toml` and `.cargo/config` plus the `CARGO_HOME` reported by the
+`ci-env` probe's `config.toml` and `config`) and scans them with a fail-closed
+TOML scanner; any `include`, any `build.target` (when `CARGO_BUILD_TARGET` is
+unset), any malformed TOML, or any `target.<spec>.runner` key (when
+`CARGO_TARGET_<TRIPLE>_RUNNER` is unset) fails closed (`ci: FAILED (runner)`)
+before any step runs (`docs/wp/WP-258.md`; pinned by
+`wp258_test_runner_refuses_cargo_config_runners`,
+`wp258_include_runner_fails_closed`, and
+`wp258_build_target_bom_hex_and_home_unset_ruling_b`).
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
 
 Each step prints `==> <name>` when it starts and `<name>: ok (<seconds>s)`
 (seconds with one decimal, `fmt: ok (8.4s)`) or `<name>: FAILED` when it
-ends. The `test` and `kiln` steps build with
-`cargo test --no-run --message-format=json-render-diagnostics`, cross-check
-discovered executables against `cargo metadata --no-deps --format-version 1`
-(skipping `test: true` targets whose `required-features` are not enabled and
-printing a note naming them), run the binaries concurrently with
-`--show-output` and `SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose
-passing-test output while surfacing every skip line into the gate log, setting
-every `CARGO_PKG_*` from `cargo metadata`, stripping inherited `CARGO_PKG_*`,
-`CARGO_MANIFEST_*`, and `CARGO_BIN_EXE_*` from the child's base environment,
-and setting Cargo's dynamic library search path (`LD_LIBRARY_PATH` /
-`DYLD_FALLBACK_LIBRARY_PATH`) from `build-script-executed` `linked_paths` plus
-the `ci-env` probe's library path),
+ends. The `test` and `kiln` steps build and capture every test binary by
+running `cargo test --no-fail-fast --tests --message-format=json-render-diagnostics`
+with `CARGO_TARGET_<TRIPLE>_RUNNER=<xtask> ci-capture-test` and
+`SLIP_CI_CAPTURE_DIR=<scratch>` (and `xtask`'s own `CARGO_PKG_*`,
+`CARGO_MANIFEST_*`, and `CARGO_BIN_EXE_*` stripped before spawning cargo),
+pair the captured `(argv, cwd, env)` records 1-to-1 with cargo's
+`compiler-artifact` test executables, cross-check discovered executables
+against `cargo metadata --no-deps --format-version 1` (skipping `test: true`
+targets whose `required-features` are not enabled and printing a note naming
+them), run the binaries concurrently under the user's configured runner with
+cargo's exact captured `(argv, cwd, env)` plus `--show-output` and
+`SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose passing-test output
+while surfacing every skip line into the gate log),
 and run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1` whenever at
 least one selected package has a target with `doctest: true` in `cargo metadata`
 (skipping `cargo test --doc` on bin-only selections, matching `cargo test`). The `transform` and `clang-lint` steps run without `SLIP_REQUIRE_ALL` (their

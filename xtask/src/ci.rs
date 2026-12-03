@@ -33,10 +33,11 @@
 //! through [`test_runner::command_with_env`], which calls `env_clear()` and
 //! populates only that gate environment. `ci` reads its own settings from the
 //! same set. The gate itself sets `SLIP_REQUIRE_ALL=1` on test binaries and
-//! doc tests (absent on `transform` and `clang-lint`), the per-binary
-//! `CARGO_*` and `OUT_DIR` values `build_specs` computes, and
-//! `CARGO_MANIFEST_DIR=<root>/xtask` on the directly spawned `xtask` for
-//! `transform` and `clang-lint` (started directly, not through cargo). Before
+//! doc tests (absent on `transform` and `clang-lint`), runs each test binary
+//! with the exact `(argv, cwd, env)` captured from Cargo via `ci-capture-test`
+//! (`docs/wp/WP-258.md` Ruling A), and sets `CARGO_MANIFEST_DIR=<root>/xtask`
+//! on the directly spawned `xtask` for `transform` and `clang-lint` (started
+//! directly, not through cargo). Before
 //! the first step that runs cargo, `ci` runs
 //! `cargo run --quiet --package xtask -- ci-env` in the gate environment with
 //! `CARGO_TARGET_<TRIPLE>_RUNNER` overridden for that one command to a
@@ -1019,20 +1020,21 @@ pub fn run(
     let _ = out.flush();
 
     let needs_cargo_probe = opts.steps.iter().any(|&s| !matches!(s, "preflight" | "lint"));
-    let cargo_dylib_path = if needs_cargo_probe {
-        let Ok(dylib) = probe_cargo_env(cargo, root, env, out) else {
+    let probed_cargo_home = if needs_cargo_probe {
+        let Ok(cargo_home) = probe_cargo_env(cargo, root, env, out) else {
             let _ = writeln!(out, "ci: FAILED (cargo-env)");
             let _ = out.flush();
             return false;
         };
-        dylib
+        cargo_home
     } else {
         None
     };
 
     let needs_test_runner = opts.steps.iter().any(|&s| matches!(s, "test" | "kiln"));
     let resolved_runner = if needs_test_runner {
-        match test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.gate_env) {
+        let effective_cargo_home = probed_cargo_home.as_deref().or(env.cargo_home.as_deref());
+        match test_runner::resolve_runner(root, effective_cargo_home, &env.gate_env) {
             Ok(runner) => runner,
             Err(e) => {
                 let _ = writeln!(out, "ci: {e}");
@@ -1058,7 +1060,6 @@ pub fn run(
             xtask,
             env,
             resolved_runner.as_deref(),
-            cargo_dylib_path.as_deref(),
             &host_info,
             &host_line,
             out,
@@ -1192,7 +1193,6 @@ fn run_step(
     xtask: &Path,
     env: &StepEnv,
     runner: Option<&[OsString]>,
-    cargo_dylib_path: Option<&OsStr>,
     host_info: &HostInfo,
     host_line: &str,
     out: &mut dyn Write,
@@ -1230,13 +1230,13 @@ fn run_step(
             env,
             out,
         )),
-        "test" => run_test_step("test", root, cargo, &[], env, runner, cargo_dylib_path, out),
+        "test" => run_test_step("test", root, cargo, xtask, &[], env, runner, out),
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
             if !cargo_ok(cargo, root, &clippy, env, out) {
                 return StepOutcome::failed();
             }
-            run_test_step("kiln", root, cargo, KILN_CRATES, env, runner, cargo_dylib_path, out)
+            run_test_step("kiln", root, cargo, xtask, KILN_CRATES, env, runner, out)
         }
         // spec/harness.md §2: direct spawn of `<xtask> transform` over the
         // tests of `tests/transform/`, and today's line while there are none.
@@ -1292,31 +1292,108 @@ fn step_error(out: &mut dyn Write, e: &str) -> StepOutcome {
     StepOutcome::failed()
 }
 
-/// Builds the test binaries with `cargo test --no-run --message-format=json-render-diagnostics`,
+/// Builds the test binaries and captures Cargo's exact `(argv, cwd, env)` for
+/// each one via `cargo test --no-fail-fast --tests --message-format=json-render-diagnostics`
+/// with `CARGO_TARGET_<TRIPLE>_RUNNER=<xtask> ci-capture-test`
+/// (`docs/wp/WP-258.md` Ruling A).
+struct CapturedTestBuild {
+    parsed: test_runner::ParsedBuild,
+    captures: Vec<test_runner::CapturedInvocation>,
+    runner_var: String,
+    orig_runner_val: Option<OsString>,
+}
+
+fn capture_test_invocations(
+    root: &Path,
+    cargo: &OsStr,
+    xtask: &Path,
+    pkg_args: &[&str],
+    env: &StepEnv,
+    out: &mut dyn Write,
+) -> Result<CapturedTestBuild, Option<String>> {
+    let capture_bin = env
+        .probe_runner
+        .as_deref()
+        .or_else(|| (!xtask.as_os_str().is_empty()).then_some(xtask))
+        .ok_or_else(|| Some("cannot build test capture runner: xtask path unavailable".into()))?;
+    let Some(capture_bin_str) = capture_bin.to_str() else {
+        return Err(Some("cannot build test capture runner: xtask path is not UTF-8".into()));
+    };
+    if capture_bin_str.is_empty() || capture_bin_str.chars().any(char::is_whitespace) {
+        return Err(Some(format!(
+            "cannot build test capture runner: xtask path `{capture_bin_str}` contains whitespace"
+        )));
+    }
+    let Some(triple) = test_runner::target_triple_with_env(&env.gate_env) else {
+        return Err(Some("cannot determine target triple via `rustc -vV` for test capture".into()));
+    };
+    let runner_var = test_runner::runner_env_var(&triple);
+    let orig_runner_val = env.lookup_env(&runner_var);
+    let capture_runner = OsString::from(format!("{capture_bin_str} {CI_CAPTURE_TEST}"));
+
+    let capture_scratch_base = env
+        .test_root
+        .clone()
+        .or_else(|| env.cargo_target_dir.clone())
+        .unwrap_or_else(|| root.join("target"));
+    let capture_dir =
+        test_runner::CaptureDirGuard::create(Some(&capture_scratch_base), &env.gate_env)
+            .map_err(|e| Some(format!("cannot create test capture directory: {e}")))?;
+
+    let mut capture_env: Vec<(OsString, OsString)> = env
+        .gate_env
+        .iter()
+        .filter(|(k, _)| {
+            k.as_os_str() != OsStr::new(&runner_var)
+                && k.as_os_str() != OsStr::new(CI_CAPTURE_DIR_ENV)
+                && !k.to_str().is_some_and(|ks| {
+                    ks.starts_with("CARGO_PKG_")
+                        || ks.starts_with("CARGO_MANIFEST_")
+                        || ks.starts_with("CARGO_BIN_EXE_")
+                })
+        })
+        .cloned()
+        .collect();
+    capture_env.push((OsString::from(&runner_var), capture_runner));
+    capture_env
+        .push((OsString::from(CI_CAPTURE_DIR_ENV), capture_dir.path().as_os_str().to_os_string()));
+
+    let build_args = [
+        &["test", "--no-fail-fast", "--tests", "--message-format=json-render-diagnostics"][..],
+        pkg_args,
+    ]
+    .concat();
+    let Some(json_stdout) = cargo_stdout_with_env(cargo, root, &build_args, &capture_env, out)
+    else {
+        return Err(None);
+    };
+    let parsed = test_runner::parse_cargo_messages(&json_stdout).map_err(Some)?;
+    let captures = test_runner::read_capture_dir(capture_dir.path()).map_err(Some)?;
+    drop(capture_dir);
+    Ok(CapturedTestBuild { parsed, captures, runner_var, orig_runner_val })
+}
+
+/// Builds and captures the test binaries directly from Cargo via
+/// `cargo test --no-fail-fast --tests --message-format=json-render-diagnostics`,
 /// verifies them against `cargo metadata`, runs the collected executables
-/// concurrently, writes `<target>/slip-ci-times.json`, and runs doc tests via
-/// `cargo test --doc`.
-#[allow(clippy::too_many_arguments, reason = "explicit step inputs including cargo dylib path")]
+/// concurrently with Cargo's captured `(argv, cwd, env)`, writes
+/// `<target>/slip-ci-times.json`, and runs doc tests via `cargo test --doc`.
+#[allow(clippy::too_many_arguments, reason = "explicit step inputs with no ambient env reads")]
 fn run_test_step(
     step_name: &str,
     root: &Path,
     cargo: &OsStr,
+    xtask: &Path,
     selected_packages: &[&str],
     env: &StepEnv,
     runner: Option<&[OsString]>,
-    cargo_dylib_path: Option<&OsStr>,
     out: &mut dyn Write,
 ) -> StepOutcome {
     let pkg_args: Vec<&str> = selected_packages.iter().flat_map(|c| ["-p", c]).collect();
-    let build_args =
-        [&["test", "--no-run", "--message-format=json-render-diagnostics"][..], &pkg_args].concat();
-    let Some(json_stdout) = cargo_stdout(cargo, root, &build_args, env, out) else {
-        return StepOutcome::failed();
-    };
-
-    let parsed = match test_runner::parse_cargo_messages(&json_stdout) {
-        Ok(p) => p,
-        Err(e) => return step_error(out, &e),
+    let captured = match capture_test_invocations(root, cargo, xtask, &pkg_args, env, out) {
+        Ok(c) => c,
+        Err(Some(e)) => return step_error(out, &e),
+        Err(None) => return StepOutcome::failed(),
     };
 
     let meta = match query_metadata(cargo, root, env) {
@@ -1331,18 +1408,23 @@ fn run_test_step(
         .unwrap_or_else(|| root.join("target"));
     let times_path = target_dir.join(test_runner::TIMES_FILE);
 
-    let mut specs = match test_runner::build_specs(&parsed, &meta, cargo, root) {
+    let mut specs = match test_runner::build_captured_specs(
+        &captured.parsed,
+        captured.captures,
+        &meta,
+        root,
+        CI_CAPTURE_DIR_ENV,
+        &captured.runner_var,
+        captured.orig_runner_val.as_deref(),
+    ) {
         Ok(s) => s,
         Err(e) => return step_error(out, &e),
     };
-    let dylib_path = test_runner::build_dylib_path(&parsed, cargo_dylib_path);
-    let dylib_var = test_runner::dylib_path_envvar();
+    let require_all_key = OsStr::new(REQUIRE_ALL);
     for spec in &mut specs {
         spec.args.push(OsString::from("--show-output"));
+        spec.env.retain(|(k, _)| k.as_os_str() != require_all_key);
         spec.env.push((OsString::from(REQUIRE_ALL), OsString::from("1")));
-        if let Some(ref lp) = dylib_path {
-            spec.env.push((OsString::from(dylib_var), lp.clone()));
-        }
     }
     let prev_times = test_runner::load_times(&times_path);
     test_runner::order_longest_first(&mut specs, &prev_times);
@@ -1350,11 +1432,7 @@ fn run_test_step(
     let mut expected_targets =
         match test_runner::verify_specs_match_metadata(&specs, &meta, selected_packages) {
             Ok(exp) => exp,
-            Err(e) => {
-                let _ = writeln!(out, "error: {e}");
-                let _ = out.flush();
-                return StepOutcome::failed();
-            }
+            Err(e) => return step_error(out, &e),
         };
 
     let dropped = drop_not_in_gate(&mut specs, &mut expected_targets.expected, &meta);
@@ -1376,11 +1454,7 @@ fn run_test_step(
 
     let (pool, max_parallel, limit) = match resolve_step_runtime(env) {
         Ok(rt) => rt,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
+        Err(e) => return step_error(out, &e),
     };
 
     let header = test_runner::format_step_header(step_name, specs.len(), limit, &pool, runner);
@@ -1673,6 +1747,14 @@ pub fn find_cargo_env_injections(
 /// (`spec/harness.md` §2, WP-256 N-a).
 pub const CI_ENV_EXEC: &str = "ci-env-exec";
 
+/// The hidden command that captures each test binary's `(argv, cwd, env)`
+/// directly from Cargo (`docs/wp/WP-258.md` Ruling A).
+pub const CI_CAPTURE_TEST: &str = "ci-capture-test";
+
+/// Private environment variable carrying the scratch capture directory to
+/// `xtask ci-capture-test`; stripped before test binaries execute.
+pub const CI_CAPTURE_DIR_ENV: &str = "SLIP_CI_CAPTURE_DIR";
+
 /// The target runner of the `ci-env` entry probe, as the value of
 /// `CARGO_TARGET_<TRIPLE>_RUNNER` (cargo splits it at whitespace): a
 /// pass-through that neither alters the environment nor parses the
@@ -1740,14 +1822,14 @@ fn ci_env_probe_env(env: &StepEnv) -> Vec<(OsString, OsString)> {
 /// `env.gate_env` and a pass-through runner (bypassing any configured target
 /// runner), failing closed on non-zero exit, malformed/empty output, or any
 /// added/modified non-exempt variable (from `[env]`). On success, returns
-/// Cargo's own dynamic library search path (`LD_LIBRARY_PATH` /
-/// `DYLD_FALLBACK_LIBRARY_PATH`) from `child_env` (`docs/wp/WP-258.md` N2).
+/// Cargo's own `CARGO_HOME` from `child_env` (which Cargo resolves via passwd
+/// even when `HOME` and `CARGO_HOME` are unset, `docs/wp/WP-258.md` Ruling B).
 fn probe_cargo_env(
     cargo: &OsStr,
     root: &Path,
     env: &StepEnv,
     out: &mut dyn Write,
-) -> Result<Option<OsString>, ()> {
+) -> Result<Option<PathBuf>, ()> {
     let args = ["run", "--quiet", "--package", "xtask", "--", "ci-env"];
     let probe_env = ci_env_probe_env(env);
     let mut cmd = test_runner::command_with_env(cargo, &probe_env);
@@ -1846,8 +1928,7 @@ fn probe_cargo_env(
         }
         return Err(());
     }
-    let dylib_var = OsStr::new(test_runner::dylib_path_envvar());
-    Ok(child_env.get(dylib_var).filter(|v| !v.is_empty()).cloned())
+    Ok(child_env.get(OsStr::new("CARGO_HOME")).filter(|v| !v.is_empty()).map(PathBuf::from))
 }
 
 fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str], env: &StepEnv) -> Command {
@@ -2033,19 +2114,20 @@ fn xtask_ok_collect_skips(
     (ok, skips)
 }
 
-/// Runs `cargo` through [`slip_exec::process::Child`] with inherited stderr
-/// (so compiler progress and rendered diagnostics stream normally) and
-/// captures stdout, returning `Some(stdout)` only on exit status 0 with valid
-/// UTF-8 and no pipe-read error.
-fn cargo_stdout(
+/// Runs `cargo` through [`slip_exec::process::Child`] with explicit `env_vars`,
+/// inherited stderr (so compiler progress and rendered diagnostics stream
+/// normally), and captured stdout, returning `Some(stdout)` only on exit status
+/// 0 with valid UTF-8 and no pipe-read error.
+fn cargo_stdout_with_env(
     cargo: &OsStr,
     root: &Path,
     args: &[&str],
-    env: &StepEnv,
+    env_vars: &[(OsString, OsString)],
     out: &mut dyn Write,
 ) -> Option<String> {
     let _ = out.flush();
-    let cmd = cargo_command(cargo, root, args, env);
+    let mut cmd = test_runner::command_with_env(cargo, env_vars);
+    cmd.args(args).current_dir(root);
     let io = Io { stdin: Stdio::inherit(), stdout: Stdio::piped(), stderr: Stdio::inherit() };
     let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
         Ok(c) => c,

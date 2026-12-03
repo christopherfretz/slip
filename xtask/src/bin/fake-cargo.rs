@@ -22,10 +22,12 @@
 
 #![forbid(unsafe_code)]
 
+use slip_model::json::{self, Value};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 fn write_nul_env(out: &mut dyn std::io::Write) -> std::io::Result<()> {
     for (k, v) in std::env::vars_os() {
@@ -157,6 +159,7 @@ struct Config {
     dump_env_default: Option<(PathBuf, String)>,
     exec_path: Option<PathBuf>,
     exec_argv: bool,
+    capture_test_runner: bool,
     extra_env: Vec<(String, String)>,
 }
 
@@ -193,6 +196,7 @@ impl Config {
                 }
                 "exec" => cfg.exec_path = Some(PathBuf::from(v)),
                 "exec_argv" => cfg.exec_argv = v == "1",
+                "capture_test_runner" => cfg.capture_test_runner = v == "1",
                 other if other.starts_with("env.") => {
                     cfg.extra_env.push((other["env.".len()..].to_owned(), v.to_owned()));
                 }
@@ -229,6 +233,135 @@ fn maybe_dump_envs(cfg: &Config, str_args: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+struct FakeCapturedTests {
+    build_out_dir: BTreeMap<String, String>,
+    build_env: BTreeMap<String, Vec<(String, String)>>,
+    tests: Vec<(String, String, String)>,
+}
+
+fn parse_fake_test_jsonl(text: &str) -> Option<FakeCapturedTests> {
+    let mut out = FakeCapturedTests {
+        build_out_dir: BTreeMap::new(),
+        build_env: BTreeMap::new(),
+        tests: Vec::new(),
+    };
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let val = json::parse(trimmed.as_bytes()).ok()?;
+        let reason = val.get("reason").and_then(Value::as_str)?;
+        match reason {
+            "build-script-executed" => {
+                if let Some(pkg) = val.get("package_id").and_then(Value::as_str) {
+                    if let Some(od) =
+                        val.get("out_dir").and_then(Value::as_str).filter(|s| !s.is_empty())
+                    {
+                        out.build_out_dir.insert(pkg.to_owned(), od.to_owned());
+                    }
+                    if let Some(arr) = val.get("env").and_then(Value::as_array) {
+                        let pairs: Vec<(String, String)> = arr
+                            .iter()
+                            .filter_map(|e| {
+                                let a = e.as_array()?;
+                                if a.len() == 2 {
+                                    Some((a[0].as_str()?.to_owned(), a[1].as_str()?.to_owned()))
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect();
+                        out.build_env.insert(pkg.to_owned(), pairs);
+                    }
+                }
+            }
+            "compiler-artifact" => {
+                if val.get("profile").and_then(|p| p.get("test")).and_then(Value::as_bool)
+                    == Some(true)
+                    && let (Some(exe), Some(manifest), Some(pkg)) = (
+                        val.get("executable").and_then(Value::as_str).filter(|s| !s.is_empty()),
+                        val.get("manifest_path").and_then(Value::as_str),
+                        val.get("package_id").and_then(Value::as_str),
+                    )
+                {
+                    out.tests.push((exe.to_owned(), manifest.to_owned(), pkg.to_owned()));
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
+fn run_captured_test_exec(
+    prog: &Path,
+    args: &[OsString],
+    extra_env: &[(String, String)],
+) -> ExitCode {
+    let mut cmd = Command::new(prog);
+    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let out = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("fake-cargo: cannot exec {}: {e}", prog.display());
+            return ExitCode::from(1);
+        }
+    };
+    let stdout = std::io::stdout();
+    let mut handle = stdout.lock();
+    if handle.write_all(&out.stdout).is_err() || handle.flush().is_err() {
+        return ExitCode::from(1);
+    }
+    drop(handle);
+    if !out.status.success() {
+        return ExitCode::from(u8::try_from(out.status.code().unwrap_or(1)).unwrap_or(1));
+    }
+    let Some(runner) = find_runner_env() else {
+        return ExitCode::SUCCESS;
+    };
+    let parts: Vec<&str> = runner.split_ascii_whitespace().collect();
+    if parts.is_empty() {
+        eprintln!("fake-cargo: empty CARGO_TARGET_*_RUNNER");
+        return ExitCode::from(1);
+    }
+    let Ok(text) = std::str::from_utf8(&out.stdout) else {
+        return ExitCode::SUCCESS;
+    };
+    let Some(parsed) = parse_fake_test_jsonl(text) else {
+        return ExitCode::SUCCESS;
+    };
+    for (exe, manifest, pkg) in parsed.tests {
+        let mut rcmd = Command::new(parts[0]);
+        rcmd.args(&parts[1..]).arg(&exe);
+        if let Some(dir) = Path::new(&manifest).parent()
+            && dir.is_dir()
+        {
+            rcmd.current_dir(dir);
+        }
+        if let Some(od) = parsed.build_out_dir.get(&pkg) {
+            rcmd.env("OUT_DIR", od);
+        }
+        if let Some(pairs) = parsed.build_env.get(&pkg) {
+            for (k, v) in pairs {
+                rcmd.env(k, v);
+            }
+        }
+        match rcmd.status() {
+            Ok(s) if s.success() => {}
+            Ok(s) => return ExitCode::from(u8::try_from(s.code().unwrap_or(1)).unwrap_or(1)),
+            Err(e) => {
+                eprintln!("fake-cargo: cannot run test capture runner `{}`: {e}", parts[0]);
+                return ExitCode::from(1);
+            }
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn spawn_with_env(prog: &Path, args: &[OsString], extra_env: &[(String, String)]) -> ExitCode {
@@ -299,5 +432,11 @@ fn main() -> ExitCode {
     let Some(ref exec) = cfg.exec_path else {
         return ExitCode::SUCCESS;
     };
+    if cfg.capture_test_runner
+        && str_args.first().map(String::as_str) == Some("test")
+        && str_args.get(1).map(String::as_str) == Some("--no-fail-fast")
+    {
+        return run_captured_test_exec(exec, &args, &cfg.extra_env);
+    }
     spawn_with_env(exec, &args, &cfg.extra_env)
 }

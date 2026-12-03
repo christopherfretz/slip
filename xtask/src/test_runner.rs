@@ -1,13 +1,14 @@
-//! Parallel runner for test binaries built by `cargo test --no-run`
-//! (`docs/wp/WP-206.md`).
+//! Parallel runner for test binaries built and captured from `cargo test`
+//! (`docs/wp/WP-206.md`, `docs/wp/WP-258.md`).
 //!
-//! Parses Cargo's `--message-format=json-render-diagnostics` stream strictly
-//! (failing closed on malformed JSON or incomplete test artifacts), cross-checks
-//! discovered test targets against `cargo metadata --no-deps --format-version 1`,
-//! enriches each binary with Cargo's runtime environment (including
-//! `build-script-executed` `env` pairs such as `SLIP_KILN_PIN`), orders them
-//! longest-first using `<target>/slip-ci-times.json`, and executes them
-//! concurrently through [`slip_exec::process::Child`] under
+//! Runs `cargo test --no-fail-fast --tests --message-format=json-render-diagnostics`
+//! with a capture runner (`xtask ci-capture-test`) that records Cargo's exact
+//! `(executable, args, cwd, env)` for every test binary without executing it,
+//! parses Cargo's JSON stream strictly (failing closed on malformed JSON or
+//! incomplete test artifacts), cross-checks discovered test targets against
+//! `cargo metadata --no-deps --format-version 1`, orders them longest-first
+//! using `<target>/slip-ci-times.json`, and executes them concurrently through
+//! [`slip_exec::process::Child`] under
 //! `N = min(SLIP_CI_JOBS (default 4), memory.max / SLIP_CI_EST_RSS_KB)` with the
 //! make FIFO jobserver as an additional bound and [`slip_exec::signals`]
 //! cleanup on `SIGINT`/`SIGTERM`/`SIGHUP`/`SIGQUIT`.
@@ -174,30 +175,24 @@ impl TestArtifact {
     }
 }
 
-/// All relevant artifacts extracted from one `cargo test --no-run` JSON
-/// message stream.
+/// All relevant artifacts extracted from one Cargo JSON message stream.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedBuild {
     pub tests: Vec<TestArtifact>,
-    /// `(package_id, bin_name) -> executable`, used to populate
-    /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package. A
+    /// `(package_id, bin_name) -> executable`, used by `transform` and
+    /// `slip_run::find_slip` to take Cargo's reported `slip` executable. A
     /// second artifact for one key is an error of [`parse_cargo_messages`].
     pub bin_exes: BTreeMap<(String, String), PathBuf>,
-    /// `package_id -> runs` from `build-script-executed` messages, every
-    /// run in message order. Cargo runs one package's build script more
-    /// than once (for host and target, or with other features) and its
-    /// messages do not say which run a test belongs to, so [`build_specs`]
-    /// refuses a tested package with more than one distinct run.
-    pub build_runs: BTreeMap<String, Vec<BuildScriptRun>>,
 }
 
-/// One `build-script-executed` message: its `out_dir`, its `env` entries, and
-/// its native library search directories (`linked_paths`, `docs/wp/WP-258.md` N2).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct BuildScriptRun {
-    pub out_dir: Option<PathBuf>,
-    pub env: Vec<(String, String)>,
-    pub linked_paths: Vec<PathBuf>,
+/// One test binary invocation captured directly from Cargo via
+/// `xtask ci-capture-test` (`docs/wp/WP-258.md` Ruling A).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapturedInvocation {
+    pub executable: PathBuf,
+    pub args: Vec<OsString>,
+    pub cwd: PathBuf,
+    pub env: Vec<(OsString, OsString)>,
 }
 
 /// Target metadata extracted from `cargo metadata --no-deps --format-version 1`.
@@ -216,16 +211,7 @@ pub struct TargetMeta {
 pub struct PackageMeta {
     pub id: String,
     pub name: String,
-    pub version: String,
     pub manifest_path: PathBuf,
-    pub authors: Vec<String>,
-    pub description: Option<String>,
-    pub homepage: Option<String>,
-    pub repository: Option<String>,
-    pub license: Option<String>,
-    pub license_file: Option<String>,
-    pub readme: Option<String>,
-    pub rust_version: Option<String>,
     pub features: BTreeMap<String, Vec<String>>,
     pub targets: Vec<TargetMeta>,
 }
@@ -247,7 +233,7 @@ pub struct ExpectedTargets {
     pub skipped_by_features: Vec<SkippedTarget>,
 }
 
-/// Workspace metadata used to populate `CARGO_PKG_*`, locate `<target>`, and
+/// Workspace metadata used to locate `<target>`, check doctest targets, and
 /// cross-check discovered test targets.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkspaceMeta {
@@ -271,6 +257,10 @@ pub struct BinarySpec {
     pub args: Vec<OsString>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(OsString, OsString)>,
+    /// When `true` (every spec captured from Cargo), `env` is the complete
+    /// environment for the child process (`RunOptions::base_env` is ignored).
+    /// When `false`, `env` is layered on top of `RunOptions::base_env`.
+    pub replace_env: bool,
 }
 
 /// Why a test binary failed.
@@ -380,7 +370,8 @@ impl<'a> RunOptions<'a> {
 }
 
 /// Parses Cargo's newline-delimited JSON output from
-/// `cargo test --no-run --message-format=json-render-diagnostics`.
+/// `cargo test --no-fail-fast --tests --message-format=json-render-diagnostics`
+/// (or `cargo build --message-format=json-render-diagnostics`).
 ///
 /// Fails closed on:
 /// - any non-empty line that is not a valid JSON object with a string `reason`;
@@ -388,8 +379,6 @@ impl<'a> RunOptions<'a> {
 ///   `manifest_path`, `target.name`, or `target.kind`;
 /// - any `profile.test == true` artifact missing a non-empty `executable` or
 ///   `target.src_path`;
-/// - any `build-script-executed` missing `package_id` or containing a
-///   malformed `env` entry;
 /// - any `build-finished` with `success == false`.
 pub fn parse_cargo_messages(stream: &str) -> Result<ParsedBuild, String> {
     let mut parsed = ParsedBuild::default();
@@ -409,7 +398,6 @@ pub fn parse_cargo_messages(stream: &str) -> Result<ParsedBuild, String> {
             return Err(format!("cargo JSON stream line {lineno}: missing string `reason`"));
         };
         match reason {
-            "build-script-executed" => parse_build_script_message(&value, lineno, &mut parsed)?,
             "compiler-artifact" => parse_compiler_artifact_message(&value, lineno, &mut parsed)?,
             "build-finished" => {
                 if value.get("success").and_then(Value::as_bool) == Some(false) {
@@ -423,157 +411,6 @@ pub fn parse_cargo_messages(stream: &str) -> Result<ParsedBuild, String> {
     }
 
     Ok(parsed)
-}
-
-fn parse_build_script_message(
-    value: &Value,
-    lineno: usize,
-    parsed: &mut ParsedBuild,
-) -> Result<(), String> {
-    let Some(pkg_id) = value.get("package_id").and_then(Value::as_str).filter(|s| !s.is_empty())
-    else {
-        return Err(format!(
-            "cargo JSON stream line {lineno}: build-script-executed missing `package_id`"
-        ));
-    };
-    let mut run = BuildScriptRun {
-        out_dir: value
-            .get("out_dir")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from),
-        env: Vec::new(),
-        linked_paths: Vec::new(),
-    };
-    if let Some(paths_val) = value.get("linked_paths") {
-        let Some(entries) = paths_val.as_array() else {
-            return Err(format!(
-                "cargo JSON stream line {lineno}: build-script-executed `linked_paths` is not an array"
-            ));
-        };
-        let mut paths = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let Some(raw) = entry.as_str() else {
-                return Err(format!(
-                    "cargo JSON stream line {lineno}: build-script-executed `linked_paths` entry must be a string"
-                ));
-            };
-            if let Some(path) = strip_link_search_kind(raw) {
-                paths.push(PathBuf::from(path));
-            }
-        }
-        run.linked_paths = paths;
-    }
-    if let Some(env_val) = value.get("env") {
-        let Some(entries) = env_val.as_array() else {
-            return Err(format!(
-                "cargo JSON stream line {lineno}: build-script-executed `env` is not an array"
-            ));
-        };
-        let mut pairs = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let Some(pair) = entry.as_array() else {
-                return Err(format!(
-                    "cargo JSON stream line {lineno}: build-script-executed `env` entry is not a pair"
-                ));
-            };
-            if pair.len() != 2 {
-                return Err(format!(
-                    "cargo JSON stream line {lineno}: build-script-executed `env` entry must have 2 elements"
-                ));
-            }
-            let (Some(k), Some(v)) = (pair[0].as_str(), pair[1].as_str()) else {
-                return Err(format!(
-                    "cargo JSON stream line {lineno}: build-script-executed `env` pair must be strings"
-                ));
-            };
-            pairs.push((k.to_owned(), v.to_owned()));
-        }
-        run.env = pairs;
-    }
-    parsed.build_runs.entry(pkg_id.to_owned()).or_default().push(run);
-    Ok(())
-}
-
-/// Strips Cargo's optional `rustc-link-search` kind prefix (`native=`,
-/// `dependency=`, `crate=`, `all=`) from a `build-script-executed`
-/// `linked_paths` entry without mangling `=` inside directory names. Skips
-/// `framework=` entries (not dynamic-linker library search paths).
-fn strip_link_search_kind(raw: &str) -> Option<&str> {
-    if raw.starts_with("framework=") {
-        return None;
-    }
-    let path = raw
-        .strip_prefix("native=")
-        .or_else(|| raw.strip_prefix("dependency="))
-        .or_else(|| raw.strip_prefix("crate="))
-        .or_else(|| raw.strip_prefix("all="))
-        .unwrap_or(raw);
-    (!path.is_empty()).then_some(path)
-}
-
-/// Platform dynamic-linker library search path variable set by Cargo
-/// (`LD_LIBRARY_PATH` on Linux/Unix, `DYLD_FALLBACK_LIBRARY_PATH` on macOS).
-pub fn dylib_path_envvar() -> &'static str {
-    if cfg!(target_os = "macos") { "DYLD_FALLBACK_LIBRARY_PATH" } else { "LD_LIBRARY_PATH" }
-}
-
-/// Builds Cargo's dynamic library search path for test binaries by prepending
-/// every `build-script-executed` `linked_paths` directory ahead of Cargo's own
-/// base search path reported by the `ci-env` probe (`docs/wp/WP-258.md` N2).
-/// Returns `None` when both are empty.
-pub fn build_dylib_path(
-    parsed: &ParsedBuild,
-    cargo_dylib_path: Option<&OsStr>,
-) -> Option<OsString> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut push_unique = |p: PathBuf| {
-        if !p.as_os_str().is_empty() && !dirs.contains(&p) {
-            dirs.push(p);
-        }
-    };
-    for runs in parsed.build_runs.values() {
-        for run in runs {
-            for p in &run.linked_paths {
-                push_unique(p.clone());
-            }
-        }
-    }
-    if let Some(base) = cargo_dylib_path {
-        for p in std::env::split_paths(base) {
-            push_unique(p);
-        }
-    }
-    if dirs.is_empty() {
-        return None;
-    }
-    std::env::join_paths(&dirs).ok()
-}
-
-/// The one build-script run of `package_id` its tests see, if it has one
-/// (`spec/harness.md` §2 residue (7)): runs that are equal count once; two
-/// distinct runs are an error, whatever their order in cargo's messages.
-pub fn tested_build_run<'a>(
-    parsed: &'a ParsedBuild,
-    package_id: &str,
-) -> Result<Option<&'a BuildScriptRun>, String> {
-    let Some(runs) = parsed.build_runs.get(package_id) else {
-        return Ok(None);
-    };
-    let mut distinct: Vec<&BuildScriptRun> = Vec::new();
-    for run in runs {
-        if !distinct.contains(&run) {
-            distinct.push(run);
-        }
-    }
-    match distinct.as_slice() {
-        [] => Ok(None),
-        [one] => Ok(Some(one)),
-        many => Err(format!(
-            "package `{package_id}` ran its build script {} times; cargo's messages do not say which run its tests belong to",
-            many.len()
-        )),
-    }
 }
 
 fn parse_compiler_artifact_message(
@@ -708,7 +545,7 @@ pub fn parse_metadata(text: &str) -> Result<WorkspaceMeta, String> {
 }
 
 fn parse_package_meta(pkg: &Value) -> Result<PackageMeta, String> {
-    let (Some(id), Some(name), Some(version), Some(manifest_path)) = (
+    let (Some(id), Some(name), Some(_version), Some(manifest_path)) = (
         pkg.get("id").and_then(Value::as_str),
         pkg.get("name").and_then(Value::as_str),
         pkg.get("version").and_then(Value::as_str),
@@ -718,11 +555,6 @@ fn parse_package_meta(pkg: &Value) -> Result<PackageMeta, String> {
             "cargo metadata: package missing `id`, `name`, `version`, or `manifest_path`".into()
         );
     };
-    let authors = pkg
-        .get("authors")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-        .unwrap_or_default();
     let features = parse_package_features(pkg, name)?;
     let Some(targets_arr) = pkg.get("targets").and_then(Value::as_array) else {
         return Err(format!("cargo metadata: package `{name}` missing `targets` array"));
@@ -734,16 +566,7 @@ fn parse_package_meta(pkg: &Value) -> Result<PackageMeta, String> {
     Ok(PackageMeta {
         id: id.to_owned(),
         name: name.to_owned(),
-        version: version.to_owned(),
         manifest_path: PathBuf::from(manifest_path),
-        authors,
-        description: pkg.get("description").and_then(Value::as_str).map(str::to_owned),
-        homepage: pkg.get("homepage").and_then(Value::as_str).map(str::to_owned),
-        repository: pkg.get("repository").and_then(Value::as_str).map(str::to_owned),
-        license: pkg.get("license").and_then(Value::as_str).map(str::to_owned),
-        license_file: pkg.get("license_file").and_then(Value::as_str).map(str::to_owned),
-        readme: pkg.get("readme").and_then(Value::as_str).map(str::to_owned),
-        rust_version: pkg.get("rust_version").and_then(Value::as_str).map(str::to_owned),
         features,
         targets,
     })
@@ -1104,130 +927,290 @@ pub fn verify_results_match_expected(
     Ok(())
 }
 
-/// Builds runnable [`BinarySpec`] entries from parsed Cargo artifacts and
-/// workspace metadata.
-///
-/// Sets the exact runtime environment Cargo passes to test binaries:
-/// `CARGO`, `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH`, `CARGO_PKG_*`,
-/// `OUT_DIR`, build-script `cargo:rustc-env` entries, and `CARGO_BIN_EXE_*`
-/// (on integration tests only). Does not set compile-time-only variables
-/// (`CARGO_CRATE_NAME`, `CARGO_TARGET_TMPDIR`).
-///
-/// A package with a test binary whose build script ran more than once
-/// ([`tested_build_run`]) is an error: the first such package in
-/// `package_id` order, whatever the order of cargo's messages.
-pub fn build_specs(
-    parsed: &ParsedBuild,
-    meta: &WorkspaceMeta,
-    cargo: &OsStr,
-    root: &Path,
-) -> Result<Vec<BinarySpec>, String> {
-    let tested: BTreeSet<&str> = parsed.tests.iter().map(|art| art.package_id.as_str()).collect();
-    for package_id in tested {
-        tested_build_run(parsed, package_id)?;
+const CAPTURE_MAGIC: &[u8] = b"SLIPCAP1\0";
+
+fn os_to_bytes(s: &OsStr) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        s.as_bytes().to_vec()
     }
-    Ok(parsed
-        .tests
-        .iter()
-        .map(|art| {
-            let pkg = meta
-                .packages
-                .get(&art.package_id)
-                .or_else(|| meta.packages.values().find(|p| p.manifest_path == art.manifest_path));
-            let manifest_dir = art.manifest_path.parent().map(Path::to_path_buf);
-            let pkg_name = pkg.map_or_else(
-                || {
-                    manifest_dir
-                        .as_deref()
-                        .and_then(Path::file_name)
-                        .and_then(OsStr::to_str)
-                        .unwrap_or(&art.target_name)
-                        .to_owned()
-                },
-                |p| p.name.clone(),
-            );
-            let kind_tag = art.target_kind.first().map_or("test", String::as_str);
-            let timing_key = format!("{pkg_name}::{kind_tag}::{}", art.target_name);
-            let rel = art.src_path.strip_prefix(root).unwrap_or(&art.src_path);
-            let display_path = format!("{} ({})", rel.display(), art.executable.display());
-
-            let mut env: Vec<(OsString, OsString)> = Vec::new();
-            env.push(("CARGO".into(), cargo.to_os_string()));
-            if let Some(dir) = &manifest_dir {
-                env.push(("CARGO_MANIFEST_DIR".into(), dir.as_os_str().to_os_string()));
-            }
-            env.push(("CARGO_MANIFEST_PATH".into(), art.manifest_path.as_os_str().to_os_string()));
-
-            if let Some(p) = pkg {
-                push_package_env(&mut env, p);
-            } else {
-                env.push(("CARGO_PKG_NAME".into(), pkg_name.into()));
-            }
-
-            // Checked above: at most one distinct run.
-            if let Ok(Some(run)) = tested_build_run(parsed, &art.package_id) {
-                if let Some(out_dir) = &run.out_dir {
-                    env.push(("OUT_DIR".into(), out_dir.as_os_str().to_os_string()));
-                }
-                for (k, v) in &run.env {
-                    env.push((OsString::from(k), OsString::from(v)));
-                }
-            }
-            // Cargo exposes `CARGO_BIN_EXE_<name>` only to integration tests
-            // (`target.kind` contains `"test"`), not unit-test binaries.
-            if art.target_kind.iter().any(|k| k == "test") {
-                for ((bin_pkg, bin_name), exe) in &parsed.bin_exes {
-                    if bin_pkg == &art.package_id {
-                        env.push((
-                            format!("CARGO_BIN_EXE_{bin_name}").into(),
-                            exe.as_os_str().to_os_string(),
-                        ));
-                    }
-                }
-            }
-
-            BinarySpec {
-                name: art.target_name.clone(),
-                timing_key,
-                display_path,
-                target_key: Some(art.target_key()),
-                executable: art.executable.clone(),
-                args: Vec::new(),
-                cwd: manifest_dir,
-                env,
-            }
-        })
-        .collect())
+    #[cfg(not(unix))]
+    {
+        s.to_string_lossy().as_bytes().to_vec()
+    }
 }
 
-fn push_package_env(env: &mut Vec<(OsString, OsString)>, p: &PackageMeta) {
-    env.push(("CARGO_PKG_NAME".into(), p.name.clone().into()));
-    env.push(("CARGO_PKG_VERSION".into(), p.version.clone().into()));
-    let (major, minor, patch, pre) = split_semver(&p.version);
-    env.push(("CARGO_PKG_VERSION_MAJOR".into(), major.into()));
-    env.push(("CARGO_PKG_VERSION_MINOR".into(), minor.into()));
-    env.push(("CARGO_PKG_VERSION_PATCH".into(), patch.into()));
-    env.push(("CARGO_PKG_VERSION_PRE".into(), pre.into()));
-    env.push(("CARGO_PKG_AUTHORS".into(), p.authors.join(":").into()));
-    env.push(("CARGO_PKG_DESCRIPTION".into(), p.description.clone().unwrap_or_default().into()));
-    env.push(("CARGO_PKG_HOMEPAGE".into(), p.homepage.clone().unwrap_or_default().into()));
-    env.push(("CARGO_PKG_REPOSITORY".into(), p.repository.clone().unwrap_or_default().into()));
-    env.push(("CARGO_PKG_LICENSE".into(), p.license.clone().unwrap_or_default().into()));
-    env.push(("CARGO_PKG_LICENSE_FILE".into(), p.license_file.clone().unwrap_or_default().into()));
-    env.push(("CARGO_PKG_README".into(), p.readme.clone().unwrap_or_default().into()));
-    env.push(("CARGO_PKG_RUST_VERSION".into(), p.rust_version.clone().unwrap_or_default().into()));
+fn bytes_to_os(bytes: Vec<u8>) -> OsString {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt as _;
+        OsString::from_vec(bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        OsString::from(String::from_utf8_lossy(&bytes).into_owned())
+    }
 }
 
-/// Splits a semver string (`major.minor.patch[-pre][+build]`) into Cargo's
-/// four `CARGO_PKG_VERSION_*` fields.
-fn split_semver(version: &str) -> (&str, &str, &str, &str) {
-    let without_build = version.split_once('+').map_or(version, |(v, _)| v);
-    let (core, pre) = without_build.split_once('-').map_or((without_build, ""), |(c, p)| (c, p));
-    let mut parts = core.split('.');
-    let major = parts.next().unwrap_or("");
-    let minor = parts.next().unwrap_or("");
-    let patch = parts.next().unwrap_or("");
-    (major, minor, patch, pre)
+fn push_len_bytes(buf: &mut Vec<u8>, bytes: &[u8]) -> Result<(), String> {
+    let len =
+        u32::try_from(bytes.len()).map_err(|_| "capture field exceeds u32::MAX".to_owned())?;
+    buf.extend_from_slice(&len.to_le_bytes());
+    buf.extend_from_slice(bytes);
+    Ok(())
+}
+
+/// Encodes one [`CapturedInvocation`] into the binary wire format written by
+/// `xtask ci-capture-test` (`docs/wp/WP-258.md` Ruling A).
+pub fn encode_capture_record(inv: &CapturedInvocation) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::new();
+    buf.extend_from_slice(CAPTURE_MAGIC);
+    push_len_bytes(&mut buf, &os_to_bytes(inv.cwd.as_os_str()))?;
+    let argv_len = u32::try_from(inv.args.len() + 1)
+        .map_err(|_| "capture argv exceeds u32::MAX".to_owned())?;
+    buf.extend_from_slice(&argv_len.to_le_bytes());
+    push_len_bytes(&mut buf, &os_to_bytes(inv.executable.as_os_str()))?;
+    for arg in &inv.args {
+        push_len_bytes(&mut buf, &os_to_bytes(arg))?;
+    }
+    let env_len =
+        u32::try_from(inv.env.len()).map_err(|_| "capture env exceeds u32::MAX".to_owned())?;
+    buf.extend_from_slice(&env_len.to_le_bytes());
+    for (k, v) in &inv.env {
+        push_len_bytes(&mut buf, &os_to_bytes(k))?;
+        push_len_bytes(&mut buf, &os_to_bytes(v))?;
+    }
+    Ok(buf)
+}
+
+/// Writes one [`CapturedInvocation`] into a uniquely named `cap-NNNNNN.rec`
+/// file inside `dir` (using `create_new(true)` so sequential captures never
+/// collide and sort in exact invocation order).
+pub fn write_capture_record(dir: &Path, inv: &CapturedInvocation) -> Result<PathBuf, String> {
+    let bytes = encode_capture_record(inv)?;
+    for idx in 0u64..100_000 {
+        let path = dir.join(format!("cap-{idx:06}.rec"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                file.write_all(&bytes)
+                    .and_then(|()| file.flush())
+                    .map_err(|e| format!("cannot write capture {}: {e}", path.display()))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("cannot create capture {}: {e}", path.display())),
+        }
+    }
+    Err(format!("capture directory {} exceeded maximum record slots", dir.display()))
+}
+
+fn take_u32(slice: &mut &[u8], what: &str) -> Result<usize, String> {
+    if slice.len() < 4 {
+        return Err(format!("truncated capture record while reading {what}"));
+    }
+    let (head, tail) = slice.split_at(4);
+    *slice = tail;
+    let n = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+    usize::try_from(n).map_err(|_| format!("capture record {what} overflows usize"))
+}
+
+fn take_bytes(slice: &mut &[u8], what: &str) -> Result<Vec<u8>, String> {
+    let len = take_u32(slice, what)?;
+    if slice.len() < len {
+        return Err(format!("truncated capture record while reading {what} bytes"));
+    }
+    let (head, tail) = slice.split_at(len);
+    *slice = tail;
+    Ok(head.to_vec())
+}
+
+/// Parses one binary capture record written by `xtask ci-capture-test`,
+/// failing closed on wrong magic, truncation, empty argv, or trailing bytes.
+pub fn parse_capture_record(bytes: &[u8]) -> Result<CapturedInvocation, String> {
+    let Some(mut rest) = bytes.strip_prefix(CAPTURE_MAGIC) else {
+        return Err("malformed capture record: missing magic header".into());
+    };
+    let cwd_bytes = take_bytes(&mut rest, "cwd")?;
+    if cwd_bytes.is_empty() {
+        return Err("malformed capture record: empty cwd".into());
+    }
+    let cwd = PathBuf::from(bytes_to_os(cwd_bytes));
+    let argv_len = take_u32(&mut rest, "argv length")?;
+    if argv_len == 0 {
+        return Err("malformed capture record: empty argv".into());
+    }
+    let exe_bytes = take_bytes(&mut rest, "executable")?;
+    if exe_bytes.is_empty() {
+        return Err("malformed capture record: empty executable".into());
+    }
+    let executable = PathBuf::from(bytes_to_os(exe_bytes));
+    let mut args = Vec::with_capacity(argv_len - 1);
+    for _ in 1..argv_len {
+        args.push(bytes_to_os(take_bytes(&mut rest, "arg")?));
+    }
+    let env_len = take_u32(&mut rest, "env length")?;
+    let mut env = Vec::with_capacity(env_len);
+    for _ in 0..env_len {
+        let k = take_bytes(&mut rest, "env key")?;
+        if k.is_empty() {
+            return Err("malformed capture record: empty env key".into());
+        }
+        let v = take_bytes(&mut rest, "env value")?;
+        env.push((bytes_to_os(k), bytes_to_os(v)));
+    }
+    if !rest.is_empty() {
+        return Err(format!("malformed capture record: {} trailing byte(s)", rest.len()));
+    }
+    Ok(CapturedInvocation { executable, args, cwd, env })
+}
+
+/// Reads and parses all `cap-*.rec` files in `dir` in sorted filename order.
+/// Fails closed on unreadable entries, unexpected files, or malformed records.
+pub fn read_capture_dir(dir: &Path) -> Result<Vec<CapturedInvocation>, String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("cannot read capture directory {}: {e}", dir.display()))?;
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("capture directory entry error: {e}"))?;
+        let path = entry.path();
+        let name = entry.file_name();
+        let Some(ns) = name.to_str() else {
+            return Err(format!("unexpected non-UTF-8 file in capture dir: {}", path.display()));
+        };
+        if !ns.starts_with("cap-")
+            || !Path::new(ns).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("rec"))
+        {
+            return Err(format!("unexpected file in capture dir: {}", path.display()));
+        }
+        paths.push(path);
+    }
+    paths.sort();
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        let bytes = std::fs::read(&path)
+            .map_err(|e| format!("cannot read capture record {}: {e}", path.display()))?;
+        let inv = parse_capture_record(&bytes)
+            .map_err(|e| format!("capture record {}: {e}", path.display()))?;
+        out.push(inv);
+    }
+    Ok(out)
+}
+
+/// Signal-safe temporary directory guard for `xtask ci-capture-test` records
+/// (registered in [`SCRATCH_REGISTRY`] so `SIGINT`/`SIGTERM` removes it).
+#[derive(Debug)]
+pub struct CaptureDirGuard {
+    inner: ScratchDirGuard,
+}
+
+impl CaptureDirGuard {
+    pub fn create(base: Option<&Path>, base_env: &[(OsString, OsString)]) -> std::io::Result<Self> {
+        Ok(Self { inner: ScratchDirGuard::create(base, base_env)? })
+    }
+
+    pub fn path(&self) -> &Path {
+        self.inner.path()
+    }
+}
+
+/// Pairs Cargo's `compiler-artifact` test binaries (`parsed.tests`) 1-to-1
+/// with the invocations captured from Cargo (`captures`), producing runnable
+/// [`BinarySpec`] entries whose `cwd`, `args`, and `env` come verbatim from
+/// Cargo (`docs/wp/WP-258.md` Ruling A).
+///
+/// Strips `capture_dir_var` from each captured environment and restores
+/// `runner_var` to `orig_runner_val` (or removes it when `orig_runner_val` is
+/// `None`) so the child sees Cargo's exact runtime environment without our
+/// capture plumbing.
+///
+/// Fails closed if capture count != artifact count, if any executable is
+/// captured more than once, or if any artifact lacks a matching capture.
+pub fn build_captured_specs(
+    parsed: &ParsedBuild,
+    captures: Vec<CapturedInvocation>,
+    meta: &WorkspaceMeta,
+    root: &Path,
+    capture_dir_var: &str,
+    runner_var: &str,
+    orig_runner_val: Option<&OsStr>,
+) -> Result<Vec<BinarySpec>, String> {
+    if captures.len() != parsed.tests.len() {
+        return Err(format!(
+            "captured {} test invocation(s) from cargo, but cargo reported {} test artifact(s)",
+            captures.len(),
+            parsed.tests.len()
+        ));
+    }
+
+    let mut remaining: Vec<Option<CapturedInvocation>> = captures.into_iter().map(Some).collect();
+    let mut specs = Vec::with_capacity(parsed.tests.len());
+    for art in &parsed.tests {
+        let art_canon = std::fs::canonicalize(&art.executable).ok();
+        let matched_idx = remaining
+            .iter()
+            .position(|slot| {
+                slot.as_ref().is_some_and(|inv| {
+                    inv.executable == art.executable
+                        || art_canon.as_ref().is_some_and(|ac| {
+                            std::fs::canonicalize(&inv.executable).ok().as_ref() == Some(ac)
+                        })
+                })
+            })
+            .ok_or_else(|| {
+                format!(
+                    "test artifact `{}` ({}) was built by cargo but not captured by the test capture runner",
+                    art.target_name,
+                    art.executable.display()
+                )
+            })?;
+        let inv = remaining[matched_idx].take().expect("matched slot is Some");
+
+        let pkg = meta
+            .packages
+            .get(&art.package_id)
+            .or_else(|| meta.packages.values().find(|p| p.manifest_path == art.manifest_path));
+        let manifest_dir = art.manifest_path.parent().map(Path::to_path_buf);
+        let pkg_name = pkg.map_or_else(
+            || {
+                manifest_dir
+                    .as_deref()
+                    .and_then(Path::file_name)
+                    .and_then(OsStr::to_str)
+                    .unwrap_or(&art.target_name)
+                    .to_owned()
+            },
+            |p| p.name.clone(),
+        );
+        let kind_tag = art.target_kind.first().map_or("test", String::as_str);
+        let timing_key = format!("{pkg_name}::{kind_tag}::{}", art.target_name);
+        let rel = art.src_path.strip_prefix(root).unwrap_or(&art.src_path);
+        let display_path = format!("{} ({})", rel.display(), art.executable.display());
+
+        let capture_key = OsStr::new(capture_dir_var);
+        let runner_key = OsStr::new(runner_var);
+        let mut env: Vec<(OsString, OsString)> = inv
+            .env
+            .into_iter()
+            .filter(|(k, _)| k.as_os_str() != capture_key && k.as_os_str() != runner_key)
+            .collect();
+        if let Some(orig) = orig_runner_val {
+            env.push((OsString::from(runner_var), orig.to_os_string()));
+        }
+
+        specs.push(BinarySpec {
+            name: art.target_name.clone(),
+            timing_key,
+            display_path,
+            target_key: Some(art.target_key()),
+            executable: inv.executable,
+            args: inv.args,
+            cwd: Some(inv.cwd),
+            env,
+            replace_env: true,
+        });
+    }
+    Ok(specs)
 }
 
 /// Reads the effective cgroup memory limit in bytes: cgroup v2 `memory.max`
@@ -1437,27 +1420,26 @@ pub fn target_triple_with_env(env_vars: &[(OsString, OsString)]) -> Option<Strin
 
 /// Resolves the configured runner command (`[program, args...]`) from the
 /// active target triple's `CARGO_TARGET_<TRIPLE>_RUNNER` environment variable
-/// (`spec/harness.md` §2, `docs/wp/WP-258.md`).
+/// (`spec/harness.md` §2, `docs/wp/WP-258.md` Ruling B).
 ///
-/// The gate never reads target runners from Cargo configuration files
-/// (`.cargo/config.toml`, `.cargo/config`, `$CARGO_HOME/config.toml`,
-/// `$CARGO_HOME/config`): Cargo's target-selection, `cfg(...)` evaluation, and
-/// relative-path rules belong to Cargo alone. When `CARGO_TARGET_<TRIPLE>_RUNNER`
-/// is set for the active target triple it takes precedence over every config
-/// file (matching Cargo). Otherwise, any `[target.*].runner` key (or unreadable
-/// / malformed TOML) in any config file Cargo would read fails closed so the
-/// gate never silently disagrees with Cargo.
+/// The gate never reads target runners, config includes, or cross-compilation
+/// targets from Cargo configuration files (`.cargo/config.toml`, `.cargo/config`,
+/// `$CARGO_HOME/config.toml`, `$CARGO_HOME/config`). Any config file Cargo
+/// would read that:
+/// - cannot be read or parsed as TOML,
+/// - defines `include`, or
+/// - defines `build.target` while `CARGO_BUILD_TARGET` is unset/empty
 ///
-/// Fails closed if:
-/// - `CARGO_TARGET_<TRIPLE>_RUNNER` is set but non-UTF-8, empty, or names an
-///   executable that does not exist or is not executable;
-/// - `CARGO_TARGET_<TRIPLE>_RUNNER` is unset and any Cargo config file in the
-///   ancestor `.cargo/` chain or `cargo_home` cannot be read, cannot be parsed
-///   as TOML, or defines a `target.<spec>.runner` key;
-/// - `rustc -vV` cannot determine the target triple while a runner env var or
-///   config-file runner is configured;
-/// - some `CARGO_TARGET_*_RUNNER` env var is set but none matches the active
-///   target triple.
+/// fails closed unconditionally (even when a host runner env var is set).
+///
+/// When `CARGO_TARGET_<TRIPLE>_RUNNER` is set for the active target triple it
+/// takes precedence over `target.<spec>.runner` entries in config files
+/// (matching Cargo). Otherwise, any `target.<spec>.runner` key fails closed so
+/// the gate never silently disagrees with Cargo.
+///
+/// Fails closed if `cargo_home` cannot be determined from `cargo_home` or
+/// `env_vars` (`CARGO_HOME` / `HOME`), so a missing `HOME` never silently
+/// skips `$CARGO_HOME` config scanning.
 pub fn resolve_runner(
     root: &Path,
     cargo_home: Option<&Path>,
@@ -1466,6 +1448,18 @@ pub fn resolve_runner(
     let lookup = |name: &str| -> Option<OsString> {
         env_vars.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
     };
+    let effective_cargo_home: PathBuf = cargo_home
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .or_else(|| lookup("CARGO_HOME").filter(|v| !v.is_empty()).map(PathBuf::from))
+        .or_else(|| {
+            lookup("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".cargo"))
+        })
+        .ok_or_else(|| {
+            "cannot determine CARGO_HOME to scan cargo config files: set CARGO_HOME or HOME"
+                .to_owned()
+        })?;
+
     let runner_env_keys: Vec<String> = env_vars
         .iter()
         .filter_map(|(k, _)| {
@@ -1477,7 +1471,35 @@ pub fn resolve_runner(
             }
         })
         .collect();
-    let config_files = find_cargo_configs(root, cargo_home);
+    let has_env_build_target = lookup("CARGO_BUILD_TARGET").is_some_and(|v| !v.is_empty());
+    let config_files = find_cargo_configs(root, Some(&effective_cargo_home));
+
+    let mut first_config_runner: Option<(PathBuf, String)> = None;
+    for path in &config_files {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read cargo config {}: {e}", path.display()))?;
+        let scan = scan_cargo_config(&text)
+            .map_err(|e| format!("cannot parse cargo config {}: {e}", path.display()))?;
+        if scan.has_include {
+            return Err(format!(
+                "{} defines `include`; the gate does not follow cargo config includes: \
+                 remove `include` (or move settings to environment variables)",
+                path.display()
+            ));
+        }
+        if scan.has_build_target && !has_env_build_target {
+            return Err(format!(
+                "{} defines `build.target`; the gate does not read the build target from \
+                 cargo config files: export CARGO_BUILD_TARGET (or remove `build.target`)",
+                path.display()
+            ));
+        }
+        if first_config_runner.is_none()
+            && let Some(spec) = scan.target_runner
+        {
+            first_config_runner = Some((path.clone(), spec));
+        }
+    }
 
     let Some(triple) = target_triple_with_env(env_vars) else {
         if !runner_env_keys.is_empty() {
@@ -1486,18 +1508,12 @@ pub fn resolve_runner(
                 runner_env_keys.join(", ")
             ));
         }
-        for path in &config_files {
-            let text = std::fs::read_to_string(path)
-                .map_err(|e| format!("cannot read cargo config {}: {e}", path.display()))?;
-            if let Some(spec) = config_has_target_runner(&text)
-                .map_err(|e| format!("cannot parse cargo config {}: {e}", path.display()))?
-            {
-                return Err(format!(
-                    "{} defines `[target.{spec}].runner`, and could not determine target triple \
-                     via `rustc -vV`: export CARGO_TARGET_<TRIPLE>_RUNNER (or remove the config entry)",
-                    path.display()
-                ));
-            }
+        if let Some((path, spec)) = first_config_runner {
+            return Err(format!(
+                "{} defines `[target.{spec}].runner`, and could not determine target triple \
+                 via `rustc -vV`: export CARGO_TARGET_<TRIPLE>_RUNNER (or remove the config entry)",
+                path.display()
+            ));
         }
         return Ok(None);
     };
@@ -1520,18 +1536,12 @@ pub fn resolve_runner(
         };
     }
 
-    for path in &config_files {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("cannot read cargo config {}: {e}", path.display()))?;
-        if let Some(spec) = config_has_target_runner(&text)
-            .map_err(|e| format!("cannot parse cargo config {}: {e}", path.display()))?
-        {
-            return Err(format!(
-                "{} defines `[target.{spec}].runner`; the gate does not read target runners from \
-                 cargo config files: export {expected_var} (or remove the config entry)",
-                path.display()
-            ));
-        }
+    if let Some((path, spec)) = first_config_runner {
+        return Err(format!(
+            "{} defines `[target.{spec}].runner`; the gate does not read target runners from \
+             cargo config files: export {expected_var} (or remove the config entry)",
+            path.display()
+        ));
     }
 
     if !runner_env_keys.is_empty() {
@@ -1598,15 +1608,31 @@ fn find_cargo_configs(root: &Path, cargo_home: Option<&Path>) -> Vec<PathBuf> {
     files
 }
 
-/// Scans a Cargo configuration file's TOML text and returns `Ok(Some(spec))` if
-/// any `target.<spec>.runner` key is defined (via `[target.<spec>]`,
-/// `[target] <spec>.runner = ...`, dotted top-level `target.<spec>.runner = ...`,
-/// or inline tables), `Ok(None)` if valid TOML with no target runner, or `Err`
-/// on malformed TOML (fail closed).
-pub fn config_has_target_runner(text: &str) -> Result<Option<String>, String> {
+/// Findings reported by [`scan_cargo_config`] for a single Cargo config file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConfigScan {
+    /// First `<spec>` found under `target.<spec>.runner`, if any.
+    pub target_runner: Option<String>,
+    /// Whether the config defines top-level `include`.
+    pub has_include: bool,
+    /// Whether the config defines `build.target`.
+    pub has_build_target: bool,
+}
+
+/// Scans a Cargo configuration file's TOML text (accepting UTF-8 BOM and TOML
+/// 1.1 escapes such as `\xHH` and `\e` accepted by Cargo 1.95) and reports any
+/// `target.<spec>.runner`, top-level `include`, or `build.target` keys, or
+/// returns `Err` on malformed TOML (fail closed).
+pub fn scan_cargo_config(text: &str) -> Result<ConfigScan, String> {
     let mut scanner = TomlScanner::new(text);
     scanner.scan_document()?;
-    Ok(scanner.found_target_runner)
+    Ok(scanner.scan)
+}
+
+/// Convenience wrapper returning [`ConfigScan::target_runner`] from
+/// [`scan_cargo_config`].
+pub fn config_has_target_runner(text: &str) -> Result<Option<String>, String> {
+    scan_cargo_config(text).map(|s| s.target_runner)
 }
 
 struct TomlScanner<'a> {
@@ -1614,12 +1640,14 @@ struct TomlScanner<'a> {
     src: &'a str,
     pos: usize,
     line: usize,
-    found_target_runner: Option<String>,
+    scan: ConfigScan,
 }
 
 impl<'a> TomlScanner<'a> {
     fn new(src: &'a str) -> Self {
-        Self { bytes: src.as_bytes(), src, pos: 0, line: 1, found_target_runner: None }
+        // Cargo 1.95 (toml 0.9+) accepts a leading UTF-8 BOM.
+        let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+        Self { bytes: src.as_bytes(), src, pos: 0, line: 1, scan: ConfigScan::default() }
     }
 
     fn err(&self, msg: impl fmt::Display) -> String {
@@ -1706,12 +1734,18 @@ impl<'a> TomlScanner<'a> {
     }
 
     fn record_path(&mut self, path: &[String]) {
-        if self.found_target_runner.is_none()
+        if path.first().is_some_and(|p| p == "include") {
+            self.scan.has_include = true;
+        }
+        if path.len() >= 2 && path[0] == "build" && path[1] == "target" {
+            self.scan.has_build_target = true;
+        }
+        if self.scan.target_runner.is_none()
             && path.len() >= 3
             && path[0] == "target"
             && path[2] == "runner"
         {
-            self.found_target_runner = Some(path[1].clone());
+            self.scan.target_runner = Some(path[1].clone());
         }
     }
 
@@ -1754,7 +1788,7 @@ impl<'a> TomlScanner<'a> {
                 full_path.extend_from_slice(&current_table);
                 full_path.extend(key_path);
                 self.record_path(&full_path);
-                self.parse_value(&full_path)?;
+                self.parse_value(Some(&full_path))?;
                 self.expect_eol()?;
             }
         }
@@ -1863,6 +1897,7 @@ impl<'a> TomlScanner<'a> {
             b'n' => Ok('\n'),
             b'r' => Ok('\r'),
             b't' => Ok('\t'),
+            b'x' => self.parse_hex_scalar(2),
             b'u' => self.parse_hex_scalar(4),
             b'U' => self.parse_hex_scalar(8),
             other => Err(self.err(format!("invalid escape `\\{}`", other as char))),
@@ -2006,7 +2041,7 @@ impl<'a> TomlScanner<'a> {
         }
     }
 
-    fn parse_value(&mut self, prefix: &[String]) -> Result<(), String> {
+    fn parse_value(&mut self, prefix: Option<&[String]>) -> Result<(), String> {
         if self.starts_with("\"\"\"") {
             return self.parse_multiline_basic_string();
         }
@@ -2037,7 +2072,7 @@ impl<'a> TomlScanner<'a> {
                 self.pos += 1;
                 return Ok(());
             }
-            self.parse_value(&[])?;
+            self.parse_value(None)?;
             self.skip_ws_and_comments()?;
             match self.peek() {
                 Some(b',') => self.pos += 1,
@@ -2050,7 +2085,7 @@ impl<'a> TomlScanner<'a> {
         }
     }
 
-    fn parse_inline_table(&mut self, prefix: &[String]) -> Result<(), String> {
+    fn parse_inline_table(&mut self, prefix: Option<&[String]>) -> Result<(), String> {
         self.pos += 1;
         loop {
             self.skip_ws_and_comments()?;
@@ -2065,11 +2100,15 @@ impl<'a> TomlScanner<'a> {
             }
             self.pos += 1;
             self.skip_hws();
-            let mut full_path = Vec::with_capacity(prefix.len() + key_path.len());
-            full_path.extend_from_slice(prefix);
-            full_path.extend(key_path);
-            self.record_path(&full_path);
-            self.parse_value(&full_path)?;
+            if let Some(pfx) = prefix {
+                let mut full_path = Vec::with_capacity(pfx.len() + key_path.len());
+                full_path.extend_from_slice(pfx);
+                full_path.extend(key_path);
+                self.record_path(&full_path);
+                self.parse_value(Some(&full_path))?;
+            } else {
+                self.parse_value(None)?;
+            }
             self.skip_ws_and_comments()?;
             match self.peek() {
                 Some(b',') => self.pos += 1,
@@ -2330,6 +2369,7 @@ pub fn sweep_stale_scratch_dirs(base: &Path) -> usize {
     removed
 }
 
+#[derive(Debug)]
 struct ScratchDirGuard {
     dir: PathBuf,
 }
@@ -2741,37 +2781,24 @@ fn execute_one(
         }
     };
 
-    // Strip any package-specific variables inherited from the gate's own
-    // `cargo run --package xtask` invocation (`CARGO_PKG_*`, `CARGO_MANIFEST_*`,
-    // `CARGO_BIN_EXE_*`) so only the tested package's own `spec.env` values
-    // reach the child (`docs/wp/WP-258.md` VPA).
-    let child_base_env: Vec<(OsString, OsString)> = base_env
-        .iter()
-        .filter(|(k, _)| {
-            !k.to_str().is_some_and(|ks| {
-                ks.starts_with("CARGO_PKG_")
-                    || ks.starts_with("CARGO_MANIFEST_")
-                    || ks.starts_with("CARGO_BIN_EXE_")
-            })
-        })
-        .cloned()
-        .collect();
-
     let has_runner = runner.is_some_and(|r| !r.is_empty());
+    let initial_env: &[(OsString, OsString)] = if spec.replace_env { &spec.env } else { base_env };
     let mut cmd = match runner {
         Some([program, args @ ..]) => {
-            let mut c = command_with_env(program, &child_base_env);
+            let mut c = command_with_env(program, initial_env);
             c.args(args).arg(&spec.executable);
             c
         }
-        _ => command_with_env(&spec.executable, &child_base_env),
+        _ => command_with_env(&spec.executable, initial_env),
     };
     cmd.args(&spec.args);
     if let Some(cwd) = &spec.cwd {
         cmd.current_dir(cwd);
     }
-    for (k, v) in &spec.env {
-        cmd.env(k, v);
+    if !spec.replace_env {
+        for (k, v) in &spec.env {
+            cmd.env(k, v);
+        }
     }
 
     let io =

@@ -29,7 +29,7 @@ const FAKE: &str = "#!/bin/sh\n\
       fi\n\
       exit 1\n\
     fi\n\
-    if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
+    if [ \"$1\" = test ] && [ \"$2\" = --no-fail-fast ]; then\n\
       case \" $* \" in\n\
         *\" -p slip_kiln \"*)\n\
           [ -n \"$FAKE_CARGO_KILN_JSON\" ] && [ -f \"$FAKE_CARGO_KILN_JSON\" ] && dump_file \"$FAKE_CARGO_KILN_JSON\"\n\
@@ -93,7 +93,11 @@ fn write_cargo_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
     write_fake_cargo(
         f,
         rel,
-        &format!("real_xtask={}\nexec={}\n", env!("CARGO_BIN_EXE_xtask"), inner.display()),
+        &format!(
+            "real_xtask={}\ncapture_test_runner=1\nexec={}\n",
+            env!("CARGO_BIN_EXE_xtask"),
+            inner.display()
+        ),
     )
 }
 
@@ -252,6 +256,7 @@ impl FakeEnv {
         env.test_root = Some(self.f.root().to_path_buf());
         env.cargo_target_dir = Some(self.target_dir.clone());
         env.cargo_home = Some(self.cargo_home.clone());
+        env.probe_runner = Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask")));
         env
     }
 
@@ -286,6 +291,7 @@ impl FakeEnv {
             "bin/wrap",
             &format!(
                 "real_xtask={}\n\
+                 capture_test_runner=1\n\
                  exec={}\n\
                  env.FAKE_CARGO_LOG={}\n\
                  env.FAKE_CARGO_FAIL={fail}\n\
@@ -454,7 +460,7 @@ fn s2_binary_runs_cargo_steps() {
         log,
         "fmt --all --check\n\
          clippy --all-targets -- -D warnings\n\
-         test --no-run --message-format=json-render-diagnostics\n\
+         test --no-fail-fast --tests --message-format=json-render-diagnostics\n\
          metadata --no-deps --format-version 1\n\
          test --doc\n"
     );
@@ -468,7 +474,7 @@ fn wp206_doc_tests_are_run_and_failure_fails_step() {
     assert_eq!(code, Some(1), "{out}");
     assert_eq!(
         log,
-        "test --no-run --message-format=json-render-diagnostics\n\
+        "test --no-fail-fast --tests --message-format=json-render-diagnostics\n\
          metadata --no-deps --format-version 1\n\
          test --doc\n"
     );
@@ -571,11 +577,11 @@ fn s2_full_gate_order() {
         format!(
             "fmt --all --check\n\
              clippy --all-targets -- -D warnings\n\
-             test --no-run --message-format=json-render-diagnostics\n\
+             test --no-fail-fast --tests --message-format=json-render-diagnostics\n\
              metadata --no-deps --format-version 1\n\
              test --doc\n\
              clippy {k} --all-targets -- -D warnings\n\
-             test --no-run --message-format=json-render-diagnostics {k}\n\
+             test --no-fail-fast --tests --message-format=json-render-diagnostics {k}\n\
              metadata --no-deps --format-version 1\n\
              test --doc {k}\n\
              check --workspace --release --all-targets\n"
@@ -1047,6 +1053,7 @@ fn wp220_not_in_gate_drops_relocate_render_only() {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
+        replace_env: false,
     };
     let mut meta = test_runner::WorkspaceMeta::default();
     for pkg in ["slip_refactor", "slip_cli", "other"] {
@@ -1397,9 +1404,13 @@ fn wp240_quick_does_not_run_preflight() {
     std::fs::create_dir_all(&empty_root).unwrap();
     let mut step_env = env.step_env();
     step_env.host_root = empty_root;
-    // Strip clang/patch/df from PATH while keeping rustc absent too — `--quick`
-    // must still skip preflight completely.
-    step_env.gate_env = vec![(OsString::from("PATH"), env.f.path("empty_bin").into_os_string())];
+    // Strip clang/patch/df/rustc from PATH — `--quick` must still skip
+    // preflight completely (provide `CARGO_BUILD_TARGET` so the test step can
+    // name its capture runner env var without `rustc` on PATH).
+    step_env.gate_env = vec![
+        (OsString::from("PATH"), env.f.path("empty_bin").into_os_string()),
+        (OsString::from("CARGO_BUILD_TARGET"), OsString::from(host_target_triple())),
+    ];
     std::fs::create_dir_all(env.f.path("empty_bin")).unwrap();
 
     let opts = ci::parse_args(&args(&["--quick"])).unwrap();
@@ -1839,7 +1850,7 @@ fn doc_tests_get_slip_require_all(caller: Option<&str>) {
         "bin/cargo-doc-env",
         &format!(
             "if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
-             if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
+             if [ \"$1\" = test ] && [ \"$2\" = --no-fail-fast ]; then\n\
                case \" $* \" in\n\
                  *\" -p slip_kiln \"*) cat '{kiln}' ;;\n\
                  *) cat '{test}' ;;\n\
@@ -1995,7 +2006,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
              done\n\
              echo \"$*\" >> '{seen}'\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
-             if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
+             if [ \"$1\" = test ] && [ \"$2\" = --no-fail-fast ]; then\n\
                case \" $* \" in\n\
                  *\" -p slip_kiln \"*) cat '{kiln}' ;;\n\
                  *) cat '{test}' ;;\n\
@@ -2033,7 +2044,8 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
         (OsString::from("SLIP_DIGEST_DERIVED"), OsString::from("1")),
         (OsString::from("SLIP_DIGEST_TIMES"), OsString::from("1")),
     ];
-    let step_env = ci::StepEnv::from_vars(vars, None, 4);
+    let mut step_env = ci::StepEnv::from_vars(vars, None, 4);
+    step_env.probe_runner = Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask")));
     let opts = Options {
         steps: vec!["fmt", "clippy", "test", "kiln", "transform", "clang-lint", "release"],
         keep_going: false,
@@ -2223,7 +2235,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
             &format!(
                 "echo \"$1 $2 {WP246_SEEN}\" >> '{seen}'\n\
                  if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
-                 if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
+                 if [ \"$1\" = test ] && [ \"$2\" = --no-fail-fast ]; then\n\
                    case \" $* \" in\n\
                      *\" -p slip_kiln \"*) cat '{kiln}' ;;\n\
                      *) cat '{test}' ;;\n\
@@ -2265,7 +2277,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
         for want in [
             "fmt --all",
             "clippy --all-targets",
-            "test --no-run",
+            "test --no-fail-fast",
             "metadata --no-deps",
             "test --doc",
             "clippy -p",
@@ -2459,7 +2471,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
         &format!(
             "echo \"$*\" >> '{seq}'\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
-             if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
+             if [ \"$1\" = test ] && [ \"$2\" = --no-fail-fast ]; then\n\
                case \" $* \" in\n\
                  *\" -p slip_kiln \"*) cat '{kiln}' ;;\n\
                  *) cat '{test}' ;;\n\
@@ -2477,6 +2489,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "bin/cargo-dump-all",
         &format!(
             "real_xtask={}\n\
+             capture_test_runner=1\n\
              dump_env_cargo_dir={}\n\
              exec={}\n",
             env!("CARGO_BIN_EXE_xtask"),
@@ -2605,11 +2618,11 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "probe-git.env",
         "cargo-fmt---all.env",
         "cargo-clippy---all-targets.env",
-        "cargo-test---no-run.env",
+        "cargo-test---no-fail-fast.env",
         "cargo-metadata---no-deps.env",
         "cargo-test---doc.env",
         "cargo-clippy--p-kiln.env",
-        "cargo-test---no-run-kiln.env",
+        "cargo-test---no-fail-fast-kiln.env",
         "cargo-test---doc-kiln.env",
         "cargo-check---workspace.env",
         "bin-alpha.env",
@@ -2622,17 +2635,25 @@ fn wp246_only_the_gate_environment_reaches_children() {
         let raw = std::fs::read(&p).unwrap();
         let seen = ci::parse_nul_env(&raw).unwrap_or_else(|e| panic!("{file}: {e}"));
         let is_test_bin = file.starts_with("bin-");
+        let is_test_capture = file.starts_with("cargo-test---no-fail-fast");
         let is_doc_test = file.contains("---doc");
         let is_clang_compile = file == "xtask-clangpp-compile.env";
 
         for k in seen.keys() {
             let ks = k.to_string_lossy();
             let gate_set = (is_test_bin && (ks == "SLIP_REQUIRE_ALL" || ks == "OUT_DIR"))
+                || (is_test_capture && ks == ci::CI_CAPTURE_DIR_ENV)
                 || (is_doc_test && ks == "SLIP_REQUIRE_ALL")
                 || (is_clang_compile && ks == "TMPDIR");
             assert!(
                 ci::is_gate_env_var(k) || gate_set,
                 "{file}: unlisted variable `{ks}` leaked into child environment! seen={seen:?}"
+            );
+        }
+        if !is_test_capture {
+            assert!(
+                !seen.contains_key(std::ffi::OsStr::new(ci::CI_CAPTURE_DIR_ENV)),
+                "{file}: capture plumbing var leaked outside capture cargo!"
             );
         }
         for &(unlisted_k, _) in unlisted {
@@ -3260,7 +3281,7 @@ fn wp246_g4_kiln_default_gcc_never_reaches_the_build() {
                  done\n\
                  echo \"$1 $2\" >> '{log}'\n\
                  if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
-                 if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
+                 if [ \"$1\" = test ] && [ \"$2\" = --no-fail-fast ]; then\n\
                    case \" $* \" in\n\
                      *\" -p slip_kiln \"*) cat '{kiln}' ;;\n\
                      *) cat '{test}' ;;\n\
@@ -3291,7 +3312,9 @@ fn wp246_g4_kiln_default_gcc_never_reaches_the_build() {
             "{tag}: KILN_DEFAULT_GCC/LLVM_DIR leaked into build:\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
         let logged = std::fs::read_to_string(&build_log).unwrap_or_default();
-        for want in ["clippy --all-targets", "test --no-run", "test --doc", "check --workspace"] {
+        for want in
+            ["clippy --all-targets", "test --no-fail-fast", "test --doc", "check --workspace"]
+        {
             assert!(logged.contains(want), "{tag}: missing `{want}` in:\n{logged}");
         }
         assert!(
@@ -3506,7 +3529,7 @@ fn wp246_host_line_records_non_default_host_root_and_no_include_env() {
             &format!(
                 "{check_no_inc}\
                  if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
-                 if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then cat '{test}'; exit 0; fi\n\
+                 if [ \"$1\" = test ] && [ \"$2\" = --no-fail-fast ]; then cat '{test}'; exit 0; fi\n\
                  exit 0\n",
                 meta = env.meta.display(),
                 test = env.test_json.display(),
@@ -3548,7 +3571,7 @@ fn wp246_residue_cargo_configuration_passes_through() {
         &format!(
             "echo \"$1 RUSTFLAGS=${{RUSTFLAGS-unset}} DEV_DEBUG=${{CARGO_PROFILE_DEV_DEBUG-unset}}\" >> '{seen}'\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
-             if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then cat '{test}'; exit 0; fi\n\
+             if [ \"$1\" = test ] && [ \"$2\" = --no-fail-fast ]; then cat '{test}'; exit 0; fi\n\
              exit 0\n",
             seen = seen.display(),
             meta = env.meta.display(),
@@ -3622,7 +3645,7 @@ fn wp246_variant_one_unlisted_var_per_sweep_reader() {
         &format!(
             "{check_script}\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
-             if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then cat '{test}'; exit 0; fi\n\
+             if [ \"$1\" = test ] && [ \"$2\" = --no-fail-fast ]; then cat '{test}'; exit 0; fi\n\
              exit 0\n",
             meta = env.meta.display(),
             test = env.test_json.display(),
@@ -4688,31 +4711,32 @@ fn write_wp256_build_dep_workspace(repo: &Path, default_members: &str, extra_on_
     );
 }
 
-/// WP-256 fix round 2, review 256r1 finding 1 (`spec/harness.md` §2 residue
-/// (7)), real cargo, every runner variable removed. A tested package whose
-/// build script cargo ran twice fails the `test` step with the refusal,
-/// whatever the order of cargo's messages (it varied run to run and the
-/// verdict flipped):
-/// - R7: `p` is also `q`'s build dependency with feature `extra`
-///   (resolver 2 runs `p`'s build script for each feature set);
-/// - S2: the same features, an explicit `build.target` of the host (the
-///   build script runs for host and for target).
-///
-/// And a doubled build script of a package with no test binary (`p`
-/// not a default member) gives `ci: ok`.
+/// WP-258 Ruling A + Ruling B (supersedes WP-256 residue (7) refusal):
+/// capturing each test binary's invocation directly from Cargo gives every
+/// test its own `OUT_DIR` and build-script env even when Cargo runs a
+/// package's build script twice:
+/// - `R7`: `p` is both a default member and a build-dependency of `q` with
+///   feature `extra` (resolver 2) -> `p`'s `own_run` test passes with its own
+///   `OUT_DIR` and `PFEAT=false` (`ci: ok`);
+/// - `S2-config`: `[build] target = "<triple>"` in `.cargo/config.toml` with
+///   `CARGO_BUILD_TARGET` unset -> refused before any step runs with
+///   `ci: FAILED (runner)` (Ruling B);
+/// - `S2-env`: `CARGO_BUILD_TARGET=<triple>` exported -> Cargo runs `p`'s
+///   build script twice (host + target), capture gives `p`'s test its own
+///   target-side `OUT_DIR` and env -> `ci: ok`;
+/// - `untested-dep`: `p` not a default member -> `ci: ok`.
 #[test]
-fn wp256_real_cargo_two_build_script_runs_fail_the_test_step() {
-    let f = Fixture::empty("wp256-two-build-runs");
+fn wp258_two_build_script_runs_receive_cargos_exact_env() {
+    let f = Fixture::empty("wp258-two-build-runs");
     let outer = f.root().canonicalize().unwrap();
     let target_dir = outer.join("target");
     std::fs::create_dir_all(&target_dir).unwrap();
     let triple = host_target_triple();
-    let refusal =
-        "ran its build script 2 times; cargo's messages do not say which run its tests belong to";
-    for (case, default_members, extra, build_target, refused) in [
-        ("R7", "\"tiny\", \"p\", \"q\"", true, false, true),
-        ("S2", "\"tiny\", \"p\", \"q\"", false, true, true),
-        ("untested-dep", "\"tiny\", \"q\"", true, false, false),
+    for (case, default_members, extra, build_target_cfg, build_target_env, expect_runner_fail) in [
+        ("R7", "\"tiny\", \"p\", \"q\"", true, false, false, false),
+        ("S2-config", "\"tiny\", \"p\", \"q\"", false, true, false, true),
+        ("S2-env", "\"tiny\", \"p\", \"q\"", false, true, true, false),
+        ("untested-dep", "\"tiny\", \"q\"", true, false, false, false),
     ] {
         let dir = outer.join(case);
         let repo = dir.join("repo");
@@ -4720,7 +4744,7 @@ fn wp256_real_cargo_two_build_script_runs_fail_the_test_step() {
         std::fs::create_dir_all(&cargo_home).unwrap();
         std::fs::write(cargo_home.join("config.toml"), "").unwrap();
         write_wp256_build_dep_workspace(&repo, default_members, extra);
-        if build_target {
+        if build_target_cfg {
             let cfg = repo.join(".cargo/config.toml");
             let text = format!(
                 "{}\n[build]\ntarget = \"{triple}\"\n",
@@ -4728,22 +4752,45 @@ fn wp256_real_cargo_two_build_script_runs_fail_the_test_step() {
             );
             std::fs::write(&cfg, text).unwrap();
         }
-        let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &dir, &["test"], true);
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
+        cmd.args(["ci", "--step", "test"])
+            .current_dir(&repo)
+            .env("CARGO_MANIFEST_DIR", repo.join("xtask"))
+            .env("CARGO", ci::cargo())
+            .env("CARGO_HOME", &cargo_home)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("SLIP_TEST_ROOT", &dir)
+            .env_remove("SLIP_BLESS")
+            .env_remove("SLIP_CI_JOBS")
+            .env_remove("SLIP_CI_EST_RSS_KB")
+            .env_remove("SLIP_TEST_RSS_CAP_KB")
+            .env_remove("SLIP_CI_REQUIRE_NO_SKIPS")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .env_remove("MAKEFLAGS")
+            .env_remove("LD_LIBRARY_PATH");
+        for (k, _) in std::env::vars_os() {
+            if let Some(ks) = k.to_str()
+                && ((ks.starts_with("CARGO_TARGET_") && ks.ends_with("_RUNNER"))
+                    || ks.starts_with("CARGO_BIN_EXE_"))
+            {
+                cmd.env_remove(&k);
+            }
+        }
+        if build_target_env {
+            cmd.env("CARGO_BUILD_TARGET", &triple);
+        } else {
+            cmd.env_remove("CARGO_BUILD_TARGET");
+        }
+        let out = cmd.output().unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        if refused {
+        if expect_runner_fail {
             assert_eq!(out.status.code(), Some(1), "{case}:\nstdout:\n{stdout}\nstderr:\n{stderr}");
-            let line = stdout
-                .lines()
-                .find(|l| l.starts_with("error: package `") && l.ends_with(refusal))
-                .unwrap_or_else(|| panic!("{case}: no refusal:\n{stdout}"));
-            assert!(line.contains("/p#0.1.0`"), "{case}: {line}");
-            assert!(stdout.contains("ci: FAILED (test)\n"), "{case}:\n{stdout}");
-            assert!(!stdout.contains("own_run"), "{case}: no test runs:\n{stdout}");
+            assert!(stdout.contains("build.target"), "{case}:\n{stdout}");
+            assert!(stdout.contains("ci: FAILED (runner)\n"), "{case}:\n{stdout}");
         } else {
             assert_eq!(out.status.code(), Some(0), "{case}:\nstdout:\n{stdout}\nstderr:\n{stderr}");
             assert!(stdout.contains("ci: ok\n"), "{case}: {stdout}");
-            assert!(!stdout.contains(refusal), "{case}:\n{stdout}");
         }
     }
 }
@@ -5548,4 +5595,497 @@ fn wp258_n2_library_search_path_native_dylib_and_proc_macro() {
         );
         assert!(stdout.contains("ci: ok\n"), "{tag}:\n{stdout}");
     }
+}
+
+/// Writes a real-cargo test workspace with an `xtask` shim and the given
+/// members plus `.cargo/config.toml` preamble.
+fn wp258_real_workspace(repo: &Path, members: &[(&str, &[(&str, &str)])], config: &str) {
+    let repo_write = |rel: &str, text: &str| {
+        let p = repo.join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&p, text).unwrap();
+    };
+    let names: Vec<String> = members.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+    repo_write(
+        "Cargo.toml",
+        &format!(
+            "[workspace]\nmembers = [\"xtask\", {0}]\ndefault-members = [{0}]\nresolver = \"2\"\n",
+            names.join(", ")
+        ),
+    );
+    repo_write(
+        ".cargo/config.toml",
+        &format!("{config}[alias]\nxtask = \"run --quiet --package xtask --\"\n"),
+    );
+    repo_write(
+        "xtask/Cargo.toml",
+        "[package]\nname = \"xtask\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    let real_xtask = env!("CARGO_BIN_EXE_xtask").replace('\\', "\\\\").replace('"', "\\\"");
+    repo_write(
+        "xtask/src/main.rs",
+        &format!(
+            "fn main() {{\n\
+                 let status = std::process::Command::new(\"{real_xtask}\")\n\
+                     .args(std::env::args_os().skip(1))\n\
+                     .status()\n\
+                     .expect(\"spawn real xtask\");\n\
+                 std::process::exit(status.code().unwrap_or(1));\n\
+             }}\n"
+        ),
+    );
+    for (name, files) in members {
+        for (rel, text) in *files {
+            repo_write(&format!("{name}/{rel}"), text);
+        }
+    }
+}
+
+/// Runs plain `cargo test` (real cargo) in `repo` with every caller runner
+/// variable removed.
+fn wp258_plain_cargo_test(
+    repo: &Path,
+    cargo_home: &Path,
+    target_dir: &Path,
+) -> std::process::Output {
+    let mut cmd = Command::new(ci::cargo());
+    cmd.arg("test")
+        .current_dir(repo)
+        .env("CARGO_HOME", cargo_home)
+        .env("CARGO_TARGET_DIR", target_dir)
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .env_remove("MAKEFLAGS")
+        .env_remove("LD_LIBRARY_PATH");
+    for (k, _) in std::env::vars_os() {
+        if let Some(ks) = k.to_str()
+            && ((ks.starts_with("CARGO_TARGET_") && ks.ends_with("_RUNNER"))
+                || ks.starts_with("CARGO_BIN_EXE_"))
+        {
+            cmd.env_remove(&k);
+        }
+    }
+    cmd.output().unwrap()
+}
+
+/// WP-258 Ruling B (Finding 1, `include`): stable Cargo 1.95 honours
+/// `include = ["extra.toml"]` in `.cargo/config.toml` and runs a runner defined
+/// in `extra.toml`. The gate fails closed with `ci: FAILED (runner)`, naming
+/// `.cargo/config.toml` and `include`, and runs zero test binaries.
+#[test]
+fn wp258_include_runner_fails_closed() {
+    let f = Fixture::empty("wp258-include-runner");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    let marker_log = outer.join("marker.log");
+    let marker = outer.join("marker.sh");
+    std::fs::write(
+        &marker,
+        format!("#!/bin/sh\necho \"$1\" >> {}\nexec \"$@\"\n", marker_log.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let triple = host_target_triple();
+    wp258_real_workspace(
+        &repo,
+        &[(
+            "tiny",
+            &[
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                ),
+                (
+                    "src/lib.rs",
+                    "#[test]\nfn ok() {\n\
+                         assert!(std::env::var_os(\"SLIP_CI_CAPTURE_DIR\").is_none());\n\
+                         for (k, v) in std::env::vars() {\n\
+                             if k.starts_with(\"CARGO_TARGET_\") && k.ends_with(\"_RUNNER\") {\n\
+                                 assert!(!v.contains(\"ci-capture-test\"), \"capture runner leaked: {k}={v}\");\n\
+                             }\n\
+                         }\n\
+                     }\n",
+                ),
+            ],
+        )],
+        "include = [\"extra.toml\"]\n",
+    );
+    std::fs::write(
+        repo.join(".cargo/extra.toml"),
+        format!("[target.{triple}]\nrunner = \"{}\"\n", marker.display()),
+    )
+    .unwrap();
+
+    // Confirm real Cargo honours the included runner.
+    let ct = wp258_plain_cargo_test(&repo, &cargo_home, &target_dir);
+    assert!(ct.status.success(), "{}", String::from_utf8_lossy(&ct.stderr));
+    let ran = std::fs::read_to_string(&marker_log).unwrap_or_default();
+    assert!(!ran.is_empty(), "cargo must run the included runner");
+    std::fs::remove_file(&marker_log).unwrap();
+
+    // Gate fails closed with `ci: FAILED (runner)` naming `.cargo/config.toml`
+    // and `include`, whether or not a runner env var is set.
+    let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &outer, &["test"], true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("ci: FAILED (runner)"), "{stdout}");
+    assert!(stdout.contains(".cargo/config.toml") && stdout.contains("include"), "{stdout}");
+    let after_log = std::fs::read_to_string(&marker_log).unwrap_or_default();
+    assert!(
+        !after_log.contains("/deps/tiny-"),
+        "no test binary should run under refused include:\n{after_log}"
+    );
+}
+
+/// WP-258 Ruling A (Finding 2, N2 library search path): when a build script
+/// emits `rustc-link-search` for a directory outside Cargo's target directory,
+/// Cargo omits that directory from the test binary's dynamic library search
+/// path (`filter_dynamic_search_path`) so `cargo test` fails (exit 127). Because
+/// the gate captures Cargo's exact runtime environment directly, the gate fails
+/// identically instead of giving a wrong `ci: ok`.
+#[test]
+fn wp258_n2_link_search_outside_target_dir_is_not_on_library_path() {
+    let f = Fixture::empty("wp258-n2-outside-target");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    let libdir = outer.join("outside-lib");
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    std::fs::create_dir_all(&libdir).unwrap();
+    std::fs::write(libdir.join("pl.c"), "int pl_val(void) { return 42; }\n").unwrap();
+    assert!(
+        Command::new("cc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(libdir.join("libpl.so"))
+            .arg(libdir.join("pl.c"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let build_rs = format!(
+        "fn main() {{\n\
+             println!(\"cargo:rustc-link-search=native={}\");\n\
+             println!(\"cargo:rustc-link-lib=dylib=pl\");\n\
+         }}\n",
+        libdir.display()
+    );
+    wp258_real_workspace(
+        &repo,
+        &[(
+            "p",
+            &[
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                ),
+                ("build.rs", &build_rs),
+                (
+                    "src/lib.rs",
+                    "unsafe extern \"C\" { fn pl_val() -> i32; }\n\
+                     #[test]\nfn links() { assert_eq!(unsafe { pl_val() }, 42); }\n",
+                ),
+            ],
+        )],
+        "",
+    );
+    let ct = wp258_plain_cargo_test(&repo, &cargo_home, &target_dir);
+    assert!(!ct.status.success(), "cargo test must fail (library outside target dir)");
+
+    let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &outer, &["test"], true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(!stdout.contains("ci: ok"), "cargo test fails; the gate must not pass:\n{stdout}");
+    assert!(stdout.contains("ci: FAILED (test)"), "{stdout}");
+}
+
+/// WP-258 Ruling A (Finding 3, full env diff against Cargo + VPA precedence):
+/// a package with `links = "zzl"`, auto-detected `README.md`, `rust-version`,
+/// and a build script emitting both `FROM_BUILD=1` and
+/// `CARGO_PKG_NAME=overridden`. Asserts that EVERY `CARGO*`, `*LIBRARY_PATH*`,
+/// `OUT_DIR`, `FROM_BUILD*`, and `_CWD` seen by both the unit test (`p`) and
+/// the integration test (`it`) under the gate matches plain `cargo test`
+/// 1-for-1 (including Cargo's precedence where `CARGO_PKG_NAME` stays `"p"`
+/// rather than `"overridden"`, and `CARGO_MANIFEST_LINKS=zzl`).
+#[test]
+fn wp258_vpa_build_script_env_does_not_override_cargo_pkg() {
+    let f = Fixture::empty("wp258-env-diff");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    let dump = outer.join("dump");
+    let lib_rs = format!(
+        "#[test]\nfn dump() {{\n\
+             assert_eq!(std::env::var(\"CARGO_PKG_NAME\").unwrap(), \"p\");\n\
+             assert_eq!(std::env::var(\"FROM_BUILD\").unwrap(), \"1\");\n\
+             assert!(std::env::var_os(\"SLIP_CI_CAPTURE_DIR\").is_none());\n\
+             let mut v: Vec<(String, String)> = std::env::vars()\n\
+                 .filter(|(k, _)| k.starts_with(\"CARGO\") || k.contains(\"LIBRARY_PATH\") || k == \"OUT_DIR\" || k.starts_with(\"FROM_BUILD\"))\n\
+                 .collect();\n\
+             v.sort();\n\
+             let s: String = v.iter().map(|(k, x)| format!(\"{{k}}={{x}}\\n\")).collect();\n\
+             let s = format!(\"{{s}}_CWD={{}}\\n_CT_PKG_NAME={{}}\\n\", std::env::current_dir().unwrap().display(), env!(\"CARGO_PKG_NAME\"));\n\
+             std::fs::write(format!(\"{}-{{}}.txt\", env!(\"CARGO_CRATE_NAME\")), s).unwrap();\n\
+         }}\n",
+        dump.display()
+    );
+    wp258_real_workspace(
+        &repo,
+        &[(
+            "p",
+            &[
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"p\"\nversion = \"1.2.3-beta.1+b7\"\nedition = \"2024\"\n\
+                     authors = [\"A <a@x>\", \"B\"]\ndescription = \"line1\\nline2\"\n\
+                     homepage = \"https://h\"\nrepository = \"https://r\"\nlicense = \"MIT\"\n\
+                     rust-version = \"1.85\"\nkeywords = [\"k\"]\nlinks = \"zzl\"\n",
+                ),
+                ("README.md", "auto-detected readme\n"),
+                (
+                    "build.rs",
+                    "fn main() {\n\
+                         println!(\"cargo:rustc-env=FROM_BUILD=1\");\n\
+                         println!(\"cargo:rustc-env=CARGO_PKG_NAME=overridden\");\n\
+                     }\n",
+                ),
+                ("src/lib.rs", &lib_rs),
+                ("src/main.rs", "fn main() {}\n"),
+                ("tests/it.rs", &lib_rs),
+            ],
+        )],
+        "",
+    );
+    let ct = wp258_plain_cargo_test(&repo, &cargo_home, &target_dir);
+    assert!(ct.status.success(), "{}", String::from_utf8_lossy(&ct.stderr));
+    let read = |crate_name: &str| {
+        let p = PathBuf::from(format!("{}-{crate_name}.txt", dump.display()));
+        let s = std::fs::read_to_string(&p).unwrap_or_default();
+        let _ = std::fs::remove_file(&p);
+        let mut out = String::new();
+        for l in s.lines() {
+            out.push_str(crate_name);
+            out.push(':');
+            out.push_str(l);
+            out.push('\n');
+        }
+        out
+    };
+    let cargo_dump = read("p") + &read("it");
+    let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &outer, &["test"], true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("ci: ok\n"), "{stdout}");
+    let gate_dump = read("p") + &read("it");
+    let parse = |s: &str| -> BTreeMap<String, String> {
+        s.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.into(), v.into())).collect()
+    };
+    let (c, g) = (parse(&cargo_dump), parse(&gate_dump));
+    let ignore = [
+        "CARGO_HOME",
+        "CARGO_MAKEFLAGS",
+        "CARGO_TARGET_DIR",
+        "CARGO_INCREMENTAL",
+        "CARGO_BUILD_PIPELINING",
+        "CARGO_PROFILE_DEV_DEBUG",
+    ];
+    let mut diffs = Vec::new();
+    for k in c.keys().chain(g.keys()).collect::<std::collections::BTreeSet<_>>() {
+        let name = k.split_once(':').map_or(k.as_str(), |(_, n)| n);
+        if ignore.contains(&name) || k.ends_with("_RUNNER") {
+            continue;
+        }
+        if c.get(k) != g.get(k) {
+            diffs.push(format!("{k}: cargo={:?} gate={:?}", c.get(k), g.get(k)));
+        }
+    }
+    assert!(diffs.is_empty(), "env differs from cargo's:\n{}", diffs.join("\n"));
+}
+
+/// WP-258 Ruling B (Findings 5, 6, 7 end-to-end):
+/// - Finding 5: `[build] target = "x86_64-unknown-linux-musl"` in
+///   `.cargo/config.toml` WITH host runner var exported and `CARGO_BUILD_TARGET`
+///   unset -> `ci: FAILED (runner)` naming `.cargo/config.toml` and
+///   `CARGO_BUILD_TARGET`; exporting `CARGO_BUILD_TARGET=<host>` overrides it
+///   (`ci: ok`);
+/// - Finding 6: UTF-8 BOM + `\x41` valid TOML 1.1 in `.cargo/config.toml` ->
+///   `ci: ok`;
+/// - Finding 7: with BOTH `HOME` and `CARGO_HOME` unset, `probe_cargo_env`
+///   obtains Cargo's actual `CARGO_HOME` from `ci-env` (which Cargo resolves
+///   via passwd) and scans it: a runner in that probed home fails closed with
+///   `ci: FAILED (runner)`, and an absent `CARGO_HOME` from `ci-env` also
+///   fails closed with `ci: FAILED (runner)`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end Ruling B matrix covering Findings 5, 6, 7")]
+fn wp258_build_target_bom_hex_and_home_unset_ruling_b() {
+    let f = Fixture::empty("wp258-ruling-b-e2e");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    let triple = host_target_triple();
+    let runner_var = test_runner::runner_env_var(&triple);
+    let host_runner = outer.join("host-runner.sh");
+    std::fs::write(&host_runner, "#!/bin/sh\nexec \"$@\"\n").unwrap();
+    std::fs::set_permissions(&host_runner, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // 1. Finding 5: `[build] target = <triple>` + host runner exported, CARGO_BUILD_TARGET unset -> FAILED (runner).
+    wp258_real_workspace(
+        &repo,
+        &[(
+            "tiny",
+            &[
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                ),
+                (
+                    "src/lib.rs",
+                    "#[test]\nfn ok() {\n\
+                         assert!(std::env::var_os(\"SLIP_CI_CAPTURE_DIR\").is_none());\n\
+                         for (k, v) in std::env::vars() {\n\
+                             if k.starts_with(\"CARGO_TARGET_\") && k.ends_with(\"_RUNNER\") {\n\
+                                 assert!(!v.contains(\"ci-capture-test\"), \"capture runner leaked: {k}={v}\");\n\
+                             }\n\
+                         }\n\
+                     }\n",
+                ),
+            ],
+        )],
+        &format!(
+            "[build]\ntarget = \"{triple}\"\n\
+             [target.{triple}]\nrunner = \"/bin/false\"\n"
+        ),
+    );
+    let run_ci = |build_target: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
+        cmd.args(["ci", "--step", "test"])
+            .current_dir(&repo)
+            .env("CARGO_MANIFEST_DIR", repo.join("xtask"))
+            .env("CARGO", ci::cargo())
+            .env("CARGO_HOME", &cargo_home)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("SLIP_TEST_ROOT", &outer)
+            .env(&runner_var, &host_runner)
+            .env_remove("SLIP_BLESS")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .env_remove("MAKEFLAGS");
+        if let Some(t) = build_target {
+            cmd.env("CARGO_BUILD_TARGET", t);
+        } else {
+            cmd.env_remove("CARGO_BUILD_TARGET");
+        }
+        cmd.output().unwrap()
+    };
+    let out_refused = run_ci(None);
+    let stdout_refused = String::from_utf8_lossy(&out_refused.stdout);
+    assert_eq!(out_refused.status.code(), Some(1), "{stdout_refused}");
+    assert!(stdout_refused.contains("ci: FAILED (runner)"), "{stdout_refused}");
+    assert!(
+        stdout_refused.contains("build.target") && stdout_refused.contains("CARGO_BUILD_TARGET"),
+        "{stdout_refused}"
+    );
+
+    // Exporting CARGO_BUILD_TARGET=<host> overrides `[build] target` -> `ci: ok`.
+    let out_override = run_ci(Some(&triple));
+    let stdout_override = String::from_utf8_lossy(&out_override.stdout);
+    assert_eq!(out_override.status.code(), Some(0), "{stdout_override}");
+    assert!(stdout_override.contains("ci: ok\n"), "{stdout_override}");
+
+    // 2. Finding 6: UTF-8 BOM + `\x41` escape in `.cargo/config.toml` -> `ci: ok`.
+    std::fs::write(
+        repo.join(".cargo/config.toml"),
+        "\u{feff}[alias]\nxtask = \"run --quiet --package xtask --\"\n\
+         [net]\ngit-fetch-with-cli = true\n\
+         [profile.dev]\n# \\x41 in string\nopt-level = 0\n\
+         [xtask_note]\nv = \"\\x41\"\n",
+    )
+    .unwrap();
+    let out_bom = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &outer, &["test"], true);
+    let stdout_bom = String::from_utf8_lossy(&out_bom.stdout);
+    assert_eq!(out_bom.status.code(), Some(0), "{stdout_bom}");
+    assert!(stdout_bom.contains("ci: ok\n"), "{stdout_bom}");
+
+    // 3. Finding 7: HOME unset AND CARGO_HOME unset.
+    // (a) `probe_cargo_env` returns `CARGO_HOME=<passwd_home>` from Cargo's `ci-env`,
+    //     and a runner configured in `<passwd_home>/config.toml` is refused!
+    let fe = FakeEnv::new("wp258-home-unset", &[("alpha", "echo ok")]);
+    let passwd_cargo_home = fe.f.path("passwd-cargo-home");
+    std::fs::create_dir_all(&passwd_cargo_home).unwrap();
+    std::fs::write(
+        passwd_cargo_home.join("config.toml"),
+        format!("[target.{triple}]\nrunner = \"/bin/false\"\n"),
+    )
+    .unwrap();
+    let path_val = std::env::var("PATH").unwrap_or_default();
+    let ci_env_with_passwd_home = format!(
+        "PATH={path_val}\\0CARGO_HOME={}\\0SLIP_TEST_ROOT={}\\0CARGO_TARGET_DIR={}\\0",
+        passwd_cargo_home.display(),
+        fe.f.root().display(),
+        fe.target_dir.display()
+    );
+    let cargo_passwd = write_fake_cargo(
+        &fe.f,
+        "bin/cargo-passwd",
+        &format!("ci_env_stdout={ci_env_with_passwd_home}\nexec={}\n", fe.cargo.display()),
+    );
+    let mut step_env = ci::StepEnv::from_vars(
+        vec![
+            (OsString::from("PATH"), OsString::from(&path_val)),
+            (OsString::from("SLIP_TEST_ROOT"), fe.f.root().as_os_str().to_os_string()),
+            (OsString::from("CARGO_TARGET_DIR"), fe.target_dir.as_os_str().to_os_string()),
+        ],
+        None,
+        4,
+    );
+    step_env.probe_runner = Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask")));
+    assert!(step_env.cargo_home.is_none(), "HOME and CARGO_HOME are both unset");
+    let opts = Options { steps: vec!["test"], keep_going: false, require_no_skips: Vec::new() };
+    let mut out_passwd = Vec::new();
+    let ok_passwd = ci::run(
+        &opts,
+        fe.f.root(),
+        cargo_passwd.as_os_str(),
+        Path::new(env!("CARGO_BIN_EXE_xtask")),
+        &step_env,
+        &mut out_passwd,
+    );
+    let s_passwd = String::from_utf8(out_passwd).unwrap();
+    assert!(!ok_passwd, "{s_passwd}");
+    assert!(s_passwd.contains("ci: FAILED (runner)"), "{s_passwd}");
+    assert!(s_passwd.contains("passwd-cargo-home/config.toml"), "{s_passwd}");
+
+    // (b) If `ci-env` omits `CARGO_HOME` while both `HOME` and `CARGO_HOME` are
+    //     unset -> still fails closed with `ci: FAILED (runner)`!
+    let ci_env_no_home = format!(
+        "PATH={path_val}\\0SLIP_TEST_ROOT={}\\0CARGO_TARGET_DIR={}\\0",
+        fe.f.root().display(),
+        fe.target_dir.display()
+    );
+    let cargo_no_home = write_fake_cargo(
+        &fe.f,
+        "bin/cargo-no-home",
+        &format!("ci_env_stdout={ci_env_no_home}\nexec={}\n", fe.cargo.display()),
+    );
+    let mut out_no_home = Vec::new();
+    let ok_no_home = ci::run(
+        &opts,
+        fe.f.root(),
+        cargo_no_home.as_os_str(),
+        Path::new(env!("CARGO_BIN_EXE_xtask")),
+        &step_env,
+        &mut out_no_home,
+    );
+    let s_no_home = String::from_utf8(out_no_home).unwrap();
+    assert!(!ok_no_home, "{s_no_home}");
+    assert!(s_no_home.contains("ci: FAILED (runner)"), "{s_no_home}");
+    assert!(s_no_home.contains("CARGO_HOME"), "{s_no_home}");
 }
