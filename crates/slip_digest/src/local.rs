@@ -42,10 +42,11 @@ use crate::Cause;
 use crate::keys::{KeyRes, Role, info};
 use crate::stream::{FlagWord, Stream};
 use crate::tables::{capture_default, capture_kind};
-use crate::walk::{TOO_DEEP, Walk};
+use crate::walk::{TOO_DEEP, Walk, WorkStack};
 
-/// A closure whose owner is a namespace, a class or the translation
-/// unit: no stream numbers it (digest-kinds §10.4).
+/// A closure whose owner is a namespace, a class, an enumeration, the
+/// translation unit, or a parameter linked to no function: no stream
+/// numbers it (digest-kinds §10.4).
 pub(crate) const CLOSURE_OWNER: Cause = Cause::Unsupported("local/closure-owner");
 /// A declaration `Ast::closure_owner` answers, or a scope a local entity
 /// is declared in, that §10.4 does not name.
@@ -127,10 +128,10 @@ impl Numbering {
 #[derive(Debug, Default)]
 struct Record {
     owner: Option<DeclId>,
-    types: Vec<DeclId>,
+    types: WorkStack<DeclId>,
     seen: HashSet<DeclId>,
-    params: Vec<DeclId>,
-    others: Vec<DeclId>,
+    params: WorkStack<DeclId>,
+    others: WorkStack<DeclId>,
     objects_seen: HashSet<DeclId>,
 }
 
@@ -185,7 +186,7 @@ pub(crate) struct UnitLocals {
     next: crate::walk::FastMap<DeclId, u64>,
     /// The named local types whose streams are being written in place,
     /// outermost first ([`write_scope_names`]).
-    pub(crate) scopes: Vec<DeclId>,
+    pub(crate) scopes: WorkStack<DeclId>,
     /// How many generic lambdas' closure types are being written in
     /// place ([`lambda_expr`]): their bodies are templated whatever the
     /// holder is (`own_spelling::templated_at`).
@@ -213,7 +214,7 @@ impl UnitLocals {
             next.clear();
         }
         if scopes.capacity() > 64 {
-            *scopes = Vec::new();
+            *scopes = WorkStack::empty();
         } else {
             scopes.clear();
         }
@@ -284,7 +285,7 @@ fn closure_owner(w: &Walk<'_>, r: DeclId, o: DeclId) -> Result<DeclId, Cause> {
     match kind {
         DeclKind::ParmVar => match ast.decls.get(o).ctx() {
             Some(f) if info(ast.decls.get(f).kind()).function => Ok(w.entity(f)),
-            Some(_) | None => Err(BAD_OWNER),
+            Some(_) | None => Err(CLOSURE_OWNER),
         },
         DeclKind::TemplateTypeParm
         | DeclKind::NonTypeTemplateParm
@@ -692,8 +693,16 @@ fn compute(w: &mut Walk<'_>, owner: DeclId) -> Numbering {
     for (i, &t) in record.types.iter().enumerate() {
         n.type_index.insert(t, i as u64);
     }
-    n.types = record.types;
-    for d in inits.into_iter().chain(record.params).chain(record.others) {
+    w.bump_local_steps(
+        record
+            .types
+            .take_visits()
+            .saturating_add(record.params.take_visits())
+            .saturating_add(record.others.take_visits()),
+    );
+    n.types = record.types.into_vec();
+    for d in inits.into_iter().chain(record.params.into_vec()).chain(record.others.into_vec()) {
+        w.bump_local_steps(1);
         if let std::collections::hash_map::Entry::Vacant(v) = n.object_index.entry(d) {
             v.insert(n.objects.len() as u64);
             n.objects.push(d);
@@ -984,8 +993,14 @@ fn record_object(w: &mut Walk<'_>, d: DeclId, param: bool) {
     reason = "the names of digest-kinds: s stream, d declaration, e entity, n number, o owner, t type"
 )]
 fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    w.bump_local_steps(1);
     let t = w.ast.first(d);
     if numbering_mode(w) {
+        #[cfg(test)]
+        if tests::RESCAN_TYPES.with(std::cell::Cell::get) {
+            std::hint::black_box(w.local.record.types.iter().any(|&x| x == t));
+        }
+        w.bump_local_steps(w.local.record.types.take_visits());
         if !w.local.record.seen.insert(t) {
             return;
         }
@@ -1039,6 +1054,7 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     w.in_constant = in_constant;
     if named {
         w.unit.local.scopes.pop();
+        w.bump_local_steps(w.unit.local.scopes.take_visits());
     }
 }
 
@@ -1092,6 +1108,7 @@ pub(crate) fn write_scope_names(w: &mut Walk<'_>, s: &mut Stream) {
     }
     around.reverse();
     let all: Vec<DeclId> = around.into_iter().chain(w.unit.local.scopes.iter().copied()).collect();
+    w.bump_local_steps(w.unit.local.scopes.take_visits());
     s.count(all.len());
     for t in all {
         w.write_name(s, t);
@@ -2786,5 +2803,120 @@ mod tests {
         });
         assert!(!has_failed, "number_all must not number failed specialisation");
         assert!(!has_closure_op, "number_all must not number closure call_op of failed signature");
+    }
+
+    // WP-260 (WP-241 re-check b SF; digest-kinds §10.4): a closure owned by a
+    // `ParmVar` linked to no function (a friend specialisation's prototype
+    // parameter, or a parameter of a function-pointer type) has no stream that
+    // numbers it and reports `Unsupported("local/closure-owner")`, not
+    // `Unaccounted("local/owner")`.
+    #[test]
+    fn wp260_parm_var_without_function_owner_is_closure_owner() {
+        let src = "struct X { int a; };\n\
+                   template <class T> void ftn(T) {}\n\
+                   struct FL { friend void ftn<>(int (*)[sizeof([] { return X{}; }())]); };\n\
+                   void (*fp)(int (*)[sizeof([] { return X{}; }())]);\n";
+        let got: Vec<Result<DeclId, Cause>> = run(src, |w, _, _| {
+            let ast = w.ast;
+            let mut out = Vec::new();
+            for i in 1..=ast.exprs.lambdas.len() {
+                let l = ast.exprs.lambdas.get(LambdaId::new(u32::try_from(i).expect("an index")));
+                let owner = ast.closure_owner(ast.first(l.closure));
+                assert!(
+                    owner.is_some_and(|o| ast.decls.get(o).kind() == DeclKind::ParmVar),
+                    "expected ParmVar closure_owner, got {owner:?}"
+                );
+                out.push(super::owner_res(w, l.closure));
+            }
+            out
+        });
+        assert_eq!(got, vec![Err(super::CLOSURE_OWNER), Err(super::CLOSURE_OWNER)]);
+    }
+
+    thread_local! {
+        /// Test-only seam for WP-235 MF-1 (local variant of mutant X2): rescans
+        /// `w.local.record.types.iter()` per local type in `local_type`.
+        pub(super) static RESCAN_TYPES: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
+
+    /// WP-235 MF-1 permanent kill test (local variant of mutant X2): scanning
+    /// `record.types.iter()` per local type in `local::local_type` must be
+    /// metered by `WorkStack` so `local_steps` grows quadratically and fails
+    /// the linear bound.
+    #[test]
+    fn wp235_mf1_local_types_rescan_is_killed_by_counter() {
+        use std::fmt::Write as _;
+
+        let make = |n: usize| {
+            let mut s = String::from("int f() {\n  auto l0 = [] { return 0; };\n");
+            for i in 1..n {
+                let _ = writeln!(s, "  auto l{i} = [&] {{ return l{}() + 1; }};", i - 1);
+            }
+            let _ = write!(s, "  return l{}();\n}}\n", n - 1);
+            s
+        };
+        let measure = |n: usize, rescan: bool| -> crate::DigestWork {
+            struct Reset;
+            impl Drop for Reset {
+                fn drop(&mut self) {
+                    RESCAN_TYPES.with(|c| c.set(false));
+                }
+            }
+            let src = make(n);
+            let files = [("main.cpp", src.as_str())];
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &files,
+                main: "main.cpp",
+                include: &[""],
+                std: "c++20",
+            };
+            slip_kiln::snippet::parse_with_tables(
+                &snippet,
+                &slip_kiln::snippet::Extra::default(),
+                |p| {
+                    assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                    let path = |_| Vec::new();
+                    let input =
+                        Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: None };
+                    let rules = RuleTable::empty();
+                    let opts = Options {
+                        rules: &rules,
+                        read_only: crate::ReadOnly::NO_FILE,
+                        existing: &[],
+                        existing_local: &[],
+                        existing_openings: &[],
+                        detail: Detail::All,
+                        names: true,
+                        rule_use: false,
+                        reach_net: false,
+                        owned_lists: false,
+                    };
+                    RESCAN_TYPES.with(|c| c.set(rescan));
+                    let _guard = Reset;
+                    crate::digest_counted(&input, &opts).1
+                },
+            )
+            .expect("parses")
+        };
+
+        let clean_small = measure(50, false);
+        let clean_large = measure(500, false);
+        assert!(clean_small.local_steps > 0);
+        assert!(
+            clean_large.local_steps <= clean_small.local_steps * 25,
+            "clean local_steps must be linear: {} -> {}",
+            clean_small.local_steps,
+            clean_large.local_steps,
+        );
+
+        let x2_small = measure(50, true);
+        let x2_large = measure(500, true);
+        assert!(
+            x2_large.local_steps > x2_small.local_steps * 25,
+            "X2-local rescan must exceed 25x linear ratio: {} -> {}",
+            x2_small.local_steps,
+            x2_large.local_steps,
+        );
     }
 }

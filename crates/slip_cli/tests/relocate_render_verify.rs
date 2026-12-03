@@ -1185,9 +1185,9 @@ fn units_name_lists_what_the_fold_binds() {
 /// `slip units --name legacy::f` (the records) lists exactly the unit ids the fold binds
 /// `stay legacy::f` to, for an explicit function template specialisation:
 /// - TU-local, `legacy::f<X>` with `X` in an unnamed namespace, in a.cpp and in b.cpp:
-///   the template and ONE `f<X>` id, both TUs' hashed under h.h (Kiln WP-3996, ledger
-///   row 74: `ast.first` of the specialisation sits at the primary template in h.h).
-///   Pinned at 2: when WP-3996 lands, a.cpp's and b.cpp's are two ids (3);
+///   the template and TWO `f<X>` ids, a.cpp's and b.cpp's (Kiln WP-3996, #1072
+///   `0225e8e62`, ledger row 74: `ast.first` of the specialisation is its own written
+///   declaration; it was 2, both hashed under h.h, before WP-241);
 /// - public, `legacy::f<Y>` in a.cpp: the template and `f<Y>`'s `KeyId`.
 ///
 /// Mutant M1 (`slip_digest` `records.rs` `designation`: a TU-local record with
@@ -1208,7 +1208,7 @@ fn units_name_parity_explicit_fn_spec() {
     let obs: [(&str, &[&str]); 2] = [("a.cpp", &[]), ("b.cpp", &[])];
     let fold =
         assert_units_name_parity("wp233_units_tu_local_fn_spec", &files, &obs, &["legacy::f"]);
-    assert_eq!(count(&fold), 2, "the template and one f<X> (WP-3996 pin): {fold:?}");
+    assert_eq!(count(&fold), 3, "the template and a.cpp's and b.cpp's f<X> (WP-3996): {fold:?}");
 
     let a = "#include \"h.h\"\nstruct Y {};\n\
              template <> int legacy::f<Y>(Y) { return 10; }\n\

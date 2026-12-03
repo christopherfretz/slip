@@ -2000,11 +2000,14 @@ fn s6_killed() {
 
 // F6 of the review: each invocation has a timeout (600 s, or `timeout:`);
 // at its end the process group is killed and the test is KILLED, also
-// when a grandchild holds the output open.
+// when a grandchild holds the output open. The `elapsed` bounds are hang
+// backstops only (WP-235's rule, at least 60 s): beside each, the outcome
+// is the check (a run that waited for the fake's or the grandchild's
+// `sleep` would not be KILLED).
 #[test]
 fn s6_timeout() {
     let txt = format!("{TEST_TXT}timeout: 1\nxfail: known\n");
-    let (c, _) = standard("sleeps", &txt, |_| "== rename *\nout plan x\nsleep 30\n".into());
+    let (c, _) = standard("sleeps", &txt, |_| "== rename *\nout plan x\nsleep 120\n".into());
     let start = std::time::Instant::now();
     match c.run() {
         Outcome::Killed(m) => assert!(
@@ -2014,15 +2017,81 @@ fn s6_timeout() {
         ),
         o => panic!("{o:?}"),
     }
-    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+    assert!(start.elapsed() < std::time::Duration::from_mins(1), "s6_timeout hung (60s backstop)");
     // The fake ends at once; its grandchild keeps standard output open.
+    // KILLED whether or not the deadline came before the fake reached
+    // `spawn-sleep`; that the group kill takes the grandchild is shown
+    // below, with the kill held until the grandchild runs.
     let (c, _) = standard("grandchild", &txt, |_| {
-        "== rename *\nout plan x\nspawn-sleep 30 pid.txt\nexit 0\n".into()
+        "== rename *\nout plan x\nspawn-sleep 120 pid.txt\nexit 0\n".into()
     });
     let start = std::time::Instant::now();
     assert!(matches!(c.run(), Outcome::Killed(m) if m.ends_with("its process group was killed")));
-    assert!(start.elapsed() < std::time::Duration::from_secs(20));
-    let pid = std::fs::read_to_string(c.tree().join("pid.txt")).unwrap();
+    assert!(
+        start.elapsed() < std::time::Duration::from_mins(1),
+        "s6_timeout grandchild hung (60s backstop)"
+    );
+    // WP-262: the kill at the deadline takes the whole group, including a
+    // grandchild that holds standard output open after the fake ended. The
+    // verdict must not depend on how fast the fake reaches `spawn-sleep`
+    // (under load the deadline came first, and there was no `pid.txt`), so
+    // the kill program the run is given holds the kill until the fake has
+    // written the grandchild's pid and ended. A fake slow before or after
+    // `spawn-sleep` (2 s, past the 1 s timeout) shows it.
+    for (k, (before, after)) in [("", ""), ("sleep 2\n", ""), ("", "sleep 2\n")].iter().enumerate()
+    {
+        let script =
+            format!("== rename *\nout plan x\n{before}spawn-sleep 300 pid.txt\n{after}exit 0\n");
+        held_group_kill(&c, k, &script);
+    }
+    // The default.
+    assert_eq!(standard("default-timeout", TEST_TXT, |g| g).0.test().timeout, 600);
+}
+
+/// Runs the fake with `script` under [`run_bounded_with`] (1 s), its kill
+/// program a wrapper of the real one that waits (a hang backstop of 60 s)
+/// until the fake has written its grandchild's pid to `pid.txt` and ended
+/// while the grandchild runs; then asserts that the group was killed with
+/// the grandchild in it. The grandchild sleeps 300 s, longer than every
+/// backstop here, so one the kill missed is seen running.
+fn held_group_kill(c: &Case, k: usize, script: &str) {
+    let dir = c.root.join(format!("held-{k}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fake.txt"), script).unwrap();
+    let pid_file = dir.join("pid.txt");
+    let held = dir.join("held");
+    let kill = c.root.join(format!("bin/held-kill-{k}"));
+    std::fs::create_dir_all(kill.parent().unwrap()).unwrap();
+    std::fs::write(
+        &kill,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n\
+             dead() {{ case \"$(cat /proc/$1/stat 2>/dev/null)\" in\n\
+             ''|*') Z '*|*') X '*|*') x '*) return 0;; esac; return 1; }}\n\
+             pg=${{3#-}}\ni=0\n\
+             while [ $i -lt 6000 ]; do\n\
+             if [ -s '{p}' ] && dead \"$pg\" && ! dead \"$(cat '{p}')\"; then : > '{h}'; break; fi\n\
+             i=$((i+1)); sleep 0.01\n\
+             done\nexec '{kill}' \"$@\"\n",
+            p = pid_file.display(),
+            h = held.display(),
+            kill = xtask::transform::run::kill_program(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&kill, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&kill);
+    let mut cmd = Command::new(FAKE);
+    cmd.args(["rename", "--store"]).arg(dir.join("store")).current_dir(&dir);
+    let start = std::time::Instant::now();
+    let got = run_bounded_with(cmd, std::time::Duration::from_secs(1), &kill);
+    assert!(matches!(got, Err(Bounded::TimedOut { group: true })), "{k}: {got:?}");
+    assert!(
+        start.elapsed() < std::time::Duration::from_mins(2),
+        "{k}: held run hung (120s backstop)"
+    );
+    assert!(held.exists(), "{k}: the kill was not held for an ended fake and a live grandchild");
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
     // The grandchild was in the group: it is gone, or a zombie no one has
     // reaped yet (`Z`), or one being reaped (`X`: the kernel's dead state,
     // seen between a zombie and no entry at all). The answer that ends the
@@ -2032,15 +2101,13 @@ fn s6_timeout() {
             s.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with(['Z', 'X', 'x']))
         })
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
     let mut ended = gone();
     while !ended && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));
         ended = gone();
     }
-    assert!(ended, "the grandchild {pid} still runs");
-    // The default.
-    assert_eq!(standard("default-timeout", TEST_TXT, |g| g).0.test().timeout, 600);
+    assert!(ended, "{k}: the grandchild {pid} still runs");
 }
 
 // 4(a) of the second review: with no `kill` program (or one that fails),
@@ -2052,18 +2119,20 @@ fn s6_timeout_without_a_kill_program() {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut cmd = Command::new("sleep");
-            cmd.arg("30");
+            cmd.arg("120");
             let _ = tx.send(run_bounded_with(
                 cmd,
                 std::time::Duration::from_millis(200),
                 Path::new(kill),
             ));
         });
-        let got = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("the wait ended");
+        let got = rx
+            .recv_timeout(std::time::Duration::from_mins(1))
+            .expect("run_bounded_with hung (60s backstop)");
         assert!(matches!(got, Err(Bounded::TimedOut { group: false })), "{kill}: {got:?}");
     }
     let mut cmd = Command::new("sleep");
-    cmd.arg("30");
+    cmd.arg("120");
     let got = run_bounded_with(cmd, std::time::Duration::from_millis(200), Path::new("/bin/kill"));
     assert!(matches!(got, Err(Bounded::TimedOut { group: true })), "{got:?}");
 }
@@ -2511,6 +2580,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
         &clang_ok,
         "#!/bin/sh\n\
          [ \"$1\" = --probe ] && exit 0\n\
+         [ \"$1\" = --version ] && { echo 'fake clang 19'; exit 0; }\n\
          no_crash=; prev=; mf=; f=\n\
          for a in \"$@\"; do\n\
            [ \"$a\" = -fno-crash-diagnostics ] && no_crash=1\n\
@@ -2519,6 +2589,11 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
            prev=$a\n\
          done\n\
          [ -n \"$no_crash\" ] || { echo 'missing -fno-crash-diagnostics' >&2; exit 99; }\n\
+         if [ -n \"$f\" ] && [ -f \"$f\" ]; then\n\
+           while IFS= read -r line; do\n\
+             case \"$line\" in *'not an int'*) exit 1 ;; esac\n\
+           done < \"$f\"\n\
+         fi\n\
          : > \"$TMPDIR/main-deadbe.cpp\"\n\
          [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
          exit 0\n",
@@ -2549,6 +2624,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
             &p,
             "#!/bin/sh\n\
              [ \"$1\" = --probe ] && exit 0\n\
+             [ \"$1\" = --version ] && { echo 'fake clang 19'; exit 0; }\n\
              prev=; mf=; f=\n\
              for a in \"$@\"; do\n\
                [ \"$prev\" = -c ] && f=$a\n\
@@ -2557,6 +2633,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
              done\n\
              crash=\n\
              while IFS= read -r line; do\n\
+               case \"$line\" in *'not an int'*) exit 1 ;; esac\n\
                case \"$line\" in *CLANG_CRASH*) crash=1 ;; esac\n\
              done < \"$f\"\n\
              if [ -n \"$crash\" ]; then\n\
@@ -3924,9 +4001,14 @@ fn s6_4_clang_lint() {
     );
 
     // End-to-end CLI invocation of `cargo xtask transform --clang-lint --only migrate/ok`.
+    let path_env = std::env::var_os("PATH");
+    let resolved_clang = xtask::transform::resolve_clang_path(&clang, &root, path_env.as_deref());
+    let clang_ver =
+        xtask::transform::probe_clang_version(&resolved_clang, path_env.as_deref()).unwrap();
+    let expected_oracle = xtask::transform::format_clang_oracle(&resolved_clang, &clang_ver);
     let (code, out, err) = xtask_env(&root, &["--clang-lint", "--only", "migrate/ok"], &clang_env);
     assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
-    assert_eq!(out, "clang-lint: 1 passed, 0 failed\n");
+    assert_eq!(out, format!("{expected_oracle}\nclang-lint: 1 passed, 0 failed\n"));
     let (code, out, _) =
         xtask_env(&root, &["--clang-lint", "--only", "migrate/bad-post"], &clang_env);
     assert_eq!(code, Some(1), "out={out}");
@@ -3957,7 +4039,7 @@ fn s6_4_clang_lint() {
     std::fs::write(r_dir.join("pre/a.cpp"), "not valid c++ at all {\n").unwrap();
     let (code, out, err) = xtask_env(&def_root, &["--clang-lint"], &clang_env);
     assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
-    assert_eq!(out, "clang-lint: 1 passed, 0 failed\n");
+    assert_eq!(out, format!("{expected_oracle}\nclang-lint: 1 passed, 0 failed\n"));
 }
 
 // WP-177 FR1 (MF-1, SF-2, SF-3): migrate `expect.txt` set-matching and
@@ -5065,4 +5147,499 @@ fn wp178_fr2_variant_both_orders() {
         run_test(&bb_t, Path::new(FAKE), &bb_work, Some(&clang), false).outcome,
         Outcome::Error(m) if m.contains("the pre-image is not accepted by clang")
     ));
+}
+
+// WP-246 FR1 F0: both `xtask transform` and `xtask transform --clang-lint`
+// print a deterministic `clang: <resolved-abs-path> (<--version first line>)`
+// oracle line naming the exact compiler they used, and `parse_clang_oracle`
+// round-trips valid lines (including nested parens in clang's version string)
+// while rejecting malformed lines.
+#[test]
+fn wp246_transform_prints_resolved_clang_oracle_line() {
+    let clang = require_clang("wp246_transform_prints_resolved_clang_oracle_line");
+    let path_env = std::env::var_os("PATH");
+    let resolved =
+        xtask::transform::resolve_clang_path(&clang, Path::new("/"), path_env.as_deref());
+    let ver = xtask::transform::probe_clang_version(&resolved, path_env.as_deref())
+        .expect("clang --version");
+    let expected = xtask::transform::format_clang_oracle(&resolved, &ver);
+
+    // Round-trip including nested parens in Debian/Ubuntu clang versions.
+    assert_eq!(
+        xtask::transform::parse_clang_oracle(&expected),
+        Some((resolved.to_string_lossy().as_ref(), ver.as_str()))
+    );
+    for bad in [
+        "",
+        "clang: /usr/bin/clang++-19",
+        "clang: /usr/bin/clang++-19 ()",
+        "clang:  (19.1.7)",
+        "not-clang: /usr/bin/clang++-19 (19.1.7)",
+    ] {
+        assert_eq!(xtask::transform::parse_clang_oracle(bad), None, "{bad:?}");
+    }
+
+    // `xtask transform` prints the oracle line when clang is enabled.
+    let (c, _) = standard("wp246-oracle-line", TEST_TXT, |g| g);
+    let (code, out, err) =
+        xtask_env(&c.root, &["--slip", FAKE], &[("SLIP_CLANG", clang.to_str().unwrap())]);
+    assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
+    assert_eq!(
+        out.lines().next(),
+        Some(expected.as_str()),
+        "first line of `xtask transform` must be the clang oracle line:\n{out}"
+    );
+
+    // Wrapper script with identical `--version` reports its OWN resolved path,
+    // never the underlying `clang++-19` path.
+    let wrap = c.root.join("wrap/decoy-clang++");
+    std::fs::create_dir_all(wrap.parent().unwrap()).unwrap();
+    std::fs::write(
+        &wrap,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexec '{}' \"$@\"\n",
+            resolved.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&wrap);
+    let (code_w, out_w, err_w) =
+        xtask_env(&c.root, &["--slip", FAKE], &[("SLIP_CLANG", wrap.to_str().unwrap())]);
+    assert_eq!((code_w, err_w.as_str()), (Some(0), ""), "out={out_w}");
+    let expected_wrap = xtask::transform::format_clang_oracle(&wrap, &ver);
+    assert_eq!(
+        out_w.lines().next(),
+        Some(expected_wrap.as_str()),
+        "wrapper must report its own resolved path:\n{out_w}"
+    );
+    assert_ne!(expected_wrap, expected);
+
+    // A symlink directly to `clang++-19` (or `clang-19`, which shares the same
+    // canonical LLVM binary on Debian/Ubuntu) stays distinct from `clang++-19`.
+    let link = c.root.join("wrap/link-clang++");
+    std::os::unix::fs::symlink(&resolved, &link).unwrap();
+    let resolved_link = xtask::transform::resolve_clang_path(&link, &c.root, path_env.as_deref());
+    assert_eq!(resolved_link, link);
+    assert_ne!(resolved_link, resolved);
+}
+
+// WP-246 FR2 G1 (Design 246r §2.5 & §4): the oracle canary catches an oracle
+// that accepts everything (whether via `CCC_OVERRIDE_OPTIONS="# +-E"` or an
+// accept-all `SLIP_CLANG` wrapper) AND an oracle that rejects everything
+// (reject-all wrapper), in BOTH normal `xtask transform` runs AND
+// `xtask transform --clang-lint`, failing before any test is judged.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests canary across transform and clang-lint modes")]
+fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
+    let clang = require_clang("wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything");
+    let path_env = std::env::var_os("PATH");
+    let resolved =
+        xtask::transform::resolve_clang_path(&clang, Path::new("/"), path_env.as_deref());
+
+    // Normal `xtask transform` fixture (standard valid case).
+    let (c, _) = standard("wp246-canary-run", TEST_TXT, |g| g);
+    // Add a `migrate` fixture under the same root for `--clang-lint`, with a
+    // deliberately BROKEN post-image so an unguarded accept-all oracle would
+    // falsely pass it.
+    let _mig = make_migrate_case(
+        &c.root,
+        "broken-post",
+        "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
+         state: verified\nxfail: fixture only\n",
+        "state verified\n",
+        &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")],
+        &[("a.cpp", "namespace acme { int f() { int bad = \"not an int\"; return bad; } }\n")],
+    );
+
+    let accept_all = c.root.join("wrap/accept-all-clang++");
+    let reject_all = c.root.join("wrap/reject-all-clang++");
+    std::fs::create_dir_all(accept_all.parent().unwrap()).unwrap();
+    std::fs::write(
+        &accept_all,
+        "#!/bin/sh\n\
+         [ \"$1\" = --probe ] && exit 0\n\
+         [ \"$1\" = --version ] && { echo 'fake accept-all 19'; exit 0; }\n\
+         prev=; mf=; f=\n\
+         for a in \"$@\"; do [ \"$prev\" = -c ] && f=$a; [ \"$prev\" = -MF ] && mf=$a; prev=$a; done\n\
+         [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
+         exit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&accept_all, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&accept_all);
+
+    std::fs::write(
+        &reject_all,
+        "#!/bin/sh\n\
+         [ \"$1\" = --probe ] && exit 0\n\
+         [ \"$1\" = --version ] && { echo 'fake reject-all 19'; exit 0; }\n\
+         exit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&reject_all, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&reject_all);
+
+    let modes: &[(&str, &[&str], &str)] = &[
+        ("transform", &["--slip", FAKE], "transform: "),
+        ("clang-lint", &["--clang-lint"], "clang-lint: "),
+    ];
+
+    for &(step, args, summary_prefix) in modes {
+        // (a) `CCC_OVERRIDE_OPTIONS="# +-E"` exported -> real clang stops checking.
+        let (code, out, err) = xtask_env(
+            &c.root,
+            args,
+            &[
+                ("SLIP_CLANG", resolved.to_str().unwrap()),
+                ("CCC_OVERRIDE_OPTIONS", "# +-E +-Wno-unused-command-line-argument"),
+            ],
+        );
+        assert_eq!(code, Some(1), "{step}/ccc: expected failure:\nout={out}\nerr={err}");
+        let want_not_checking = format!(
+            "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed program",
+            resolved.display()
+        );
+        assert!(
+            out.contains(&want_not_checking),
+            "{step}/ccc: missing `{want_not_checking}` in:\n{out}"
+        );
+        assert!(
+            !out.contains(&format!("{summary_prefix}0 passed"))
+                && !out.contains(&format!("{summary_prefix}1 passed")),
+            "{step}/ccc: no test may be judged:\n{out}"
+        );
+
+        // (b) `SLIP_CLANG` pointing to an accept-all wrapper.
+        let (code_a, out_a, err_a) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", accept_all.to_str().unwrap())]);
+        assert_eq!(
+            code_a,
+            Some(1),
+            "{step}/accept-all: expected failure:\nout={out_a}\nerr={err_a}"
+        );
+        let want_accept = format!(
+            "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed program",
+            accept_all.display()
+        );
+        assert!(
+            out_a.contains(&want_accept),
+            "{step}/accept-all: missing `{want_accept}` in:\n{out_a}"
+        );
+        assert!(
+            !out_a.contains(&format!("{summary_prefix}0 passed"))
+                && !out_a.contains(&format!("{summary_prefix}1 passed")),
+            "{step}/accept-all: no test may be judged:\n{out_a}"
+        );
+
+        // (c) `SLIP_CLANG` pointing to a reject-all wrapper -> "cannot run" line.
+        let (code_r, out_r, err_r) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", reject_all.to_str().unwrap())]);
+        assert_eq!(
+            code_r,
+            Some(1),
+            "{step}/reject-all: expected failure:\nout={out_r}\nerr={err_r}"
+        );
+        let want_reject = format!(
+            "{step}: ERROR the clang oracle cannot run: {} rejected `int slip_canary = 0;`",
+            reject_all.display()
+        );
+        assert!(
+            out_r.contains(&want_reject),
+            "{step}/reject-all: missing `{want_reject}` in:\n{out_r}"
+        );
+        assert!(
+            !out_r.contains(&format!("{summary_prefix}0 passed"))
+                && !out_r.contains(&format!("{summary_prefix}1 passed")),
+            "{step}/reject-all: no test may be judged:\n{out_r}"
+        );
+    }
+}
+
+/// WP-246 FR3 N1 (kills mutant N1-M): a clang wrapper that injects
+/// `-fdelayed-template-parsing` passes the well-formed canary AND still
+/// rejects the top-level ill-formed canary, but accepts uninstantiated
+/// template bodies — caught by the template-body canary in both `transform`
+/// and `transform --clang-lint` before any test is judged.
+#[test]
+fn wp246_fr3_n1_template_body_canary_catches_delayed_template_parsing() {
+    let clang = require_clang("wp246_fr3_n1_template_body_canary_catches_delayed_template_parsing");
+    let resolved = xtask::transform::resolve_clang_path(
+        &clang,
+        Path::new("/"),
+        std::env::var_os("PATH").as_deref(),
+    );
+
+    let (c, _) = standard("wp246-n1-tpl-run", TEST_TXT, |g| g);
+    let _mig = make_migrate_case(
+        &c.root,
+        "one",
+        "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
+         state: verified\nxfail: fixture only\n",
+        "state verified\n",
+        &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")],
+        &[("a.cpp", "namespace acme { int f() { return 1; } }\n")],
+    );
+
+    let delayed_wrap = c.root.join("delayed-clang++");
+    std::fs::write(
+        &delayed_wrap,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexec '{}' -fdelayed-template-parsing \"$@\"\n",
+            resolved.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&delayed_wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&delayed_wrap);
+
+    for (step, args, summary_prefix) in [
+        ("transform", &["--slip", FAKE][..], "transform: "),
+        ("clang-lint", &["--clang-lint"][..], "clang-lint: "),
+    ] {
+        let (code, out, err) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", delayed_wrap.to_str().unwrap())]);
+        assert_eq!(
+            code,
+            Some(1),
+            "{step}: -fdelayed-template-parsing must fail:\nout={out}\nerr={err}"
+        );
+        let want = format!(
+            "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed template body",
+            delayed_wrap.display()
+        );
+        assert!(out.contains(&want), "{step}: missing `{want}` in:\n{out}");
+        assert!(
+            !out.contains(&format!("{summary_prefix}0 passed"))
+                && !out.contains(&format!("{summary_prefix}1 passed")),
+            "{step}: no test may be judged:\n{out}"
+        );
+    }
+}
+
+/// The host triple, from `rustc -vV` with the test's own environment.
+fn host_triple() -> String {
+    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    xtask::test_runner::target_triple_with_env(&env).expect("rustc -vV names the host triple")
+}
+
+/// WP-256 Scope 1 and 2 (`spec/landed/harness/WP-256.md`; flips WP-246's
+/// residue pin `wp246_residue_transform_slip_path_is_derived`): with real
+/// cargo and a planted `<root>/target/debug/slip` that exits 99, every cargo
+/// configuration that builds `slip_cli` somewhere else makes `xtask
+/// transform` run the `slip` cargo reports, never the planted one:
+/// `[build] target-dir`, `CARGO_BUILD_TARGET_DIR`, `[build] target` and
+/// `CARGO_BUILD_TARGET` (a triple subdirectory of `<root>/target`).
+/// `CARGO_TARGET_DIR` is unset in every case, so the old derivation
+/// (`$CARGO_TARGET_DIR`, else `<root>/target`, then `debug/slip`) names the
+/// planted binary each time. Kills the mutant that derives the path again.
+#[test]
+fn wp256_transform_runs_the_slip_cargo_reports() {
+    // (tag, cargo config text, extra env, where cargo puts `slip`).
+    type Variant = (&'static str, String, Vec<(&'static str, String)>, PathBuf);
+    let triple = host_triple();
+    let f = Fixture::empty("wp256-slip-from-cargo");
+    let outer = f.root().canonicalize().unwrap();
+    let toml_esc = |p: &Path| p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let mut variants: Vec<Variant> = Vec::new();
+    for tag in
+        ["config-target-dir", "env-build-target-dir", "config-build-target", "env-build-target"]
+    {
+        let v = outer.join(tag);
+        let other = v.join("other-target");
+        let (cfg, env, built) = match tag {
+            "config-target-dir" => (
+                format!("[build]\ntarget-dir = \"{}\"\n", toml_esc(&other)),
+                vec![],
+                other.join("debug/slip"),
+            ),
+            "env-build-target-dir" => (
+                String::new(),
+                vec![("CARGO_BUILD_TARGET_DIR", other.to_string_lossy().into_owned())],
+                other.join("debug/slip"),
+            ),
+            "config-build-target" => (
+                format!("[build]\ntarget = \"{triple}\"\n"),
+                vec![],
+                v.join("repo/target").join(&triple).join("debug/slip"),
+            ),
+            _ => (
+                String::new(),
+                vec![("CARGO_BUILD_TARGET", triple.clone())],
+                v.join("repo/target").join(&triple).join("debug/slip"),
+            ),
+        };
+        variants.push((tag, cfg, env, built));
+    }
+
+    for (tag, cfg, extra_env, built) in variants {
+        let v = outer.join(tag);
+        let repo = v.join("repo");
+        let cargo_home = v.join("cargo-home");
+        std::fs::create_dir_all(repo.join("crates/slip_cli/src")).unwrap();
+        std::fs::create_dir_all(repo.join("target/debug")).unwrap();
+        std::fs::create_dir_all(&cargo_home).unwrap();
+        std::fs::write(cargo_home.join("config.toml"), &cfg).unwrap();
+        std::fs::write(
+            repo.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/slip_cli\"]\nresolver = \"2\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("crates/slip_cli/Cargo.toml"),
+            "[package]\nname = \"slip_cli\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [[bin]]\nname = \"slip\"\npath = \"src/main.rs\"\n",
+        )
+        .unwrap();
+        // The real `slip`: satisfies the `state: usage` test (exit 2, no
+        // output) and leaves a marker.
+        let real_marker = v.join("real-slip.ran");
+        std::fs::write(
+            repo.join("crates/slip_cli/src/main.rs"),
+            format!(
+                "fn main() {{\n\
+                     if std::env::args().nth(1).as_deref() == Some(\"--probe\") {{ return; }}\n\
+                     let _ = std::fs::write(\"{}\", \"real\");\n\
+                     std::process::exit(2);\n\
+                 }}\n",
+                toml_esc(&real_marker)
+            ),
+        )
+        .unwrap();
+        let case_dir = repo.join("tests/transform/rename/one");
+        std::fs::create_dir_all(case_dir.join("pre")).unwrap();
+        std::fs::write(
+            case_dir.join("test.txt"),
+            "spec: harness §6.2\nrun: rename --from a::f --to g\nstate: usage\nexit: 2\n",
+        )
+        .unwrap();
+        std::fs::write(case_dir.join("pre/a.cpp"), "namespace a { int f() { return 1; } }\n")
+            .unwrap();
+        std::fs::write(case_dir.join("expect.txt"), "").unwrap();
+
+        // The planted `slip` at the derived path: logs and exits 99.
+        let stale_log = v.join("stale.log");
+        let stale_slip = repo.join("target/debug/slip");
+        std::fs::write(
+            &stale_slip,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"$*\" >> '{}'\nexit 99\n",
+                stale_log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stale_slip, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::wait_executable(&stale_slip);
+
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
+        cmd.args(["transform", "--no-clang"])
+            .current_dir(&repo)
+            .env("CARGO", xtask::ci::cargo())
+            .env("CARGO_MANIFEST_DIR", repo.join("xtask"))
+            .env("CARGO_HOME", &cargo_home)
+            .env("SLIP_TEST_ROOT", &v)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET")
+            .env_remove("MAKEFLAGS");
+        for (k, val) in &extra_env {
+            cmd.env(k, val);
+        }
+        let out = cmd.output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(built.is_file(), "{tag}: cargo must have built {}:\n{stderr}", built.display());
+        assert_ne!(built, stale_slip, "{tag}: the variant must build away from the derived path");
+        assert!(
+            !stale_log.exists(),
+            "{tag}: the planted <root>/target/debug/slip ran:\n{stdout}\n{stderr}"
+        );
+        assert!(real_marker.is_file(), "{tag}: the slip cargo built never ran:\n{stdout}");
+        assert_eq!(out.status.code(), Some(0), "{tag}:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        assert!(stdout.contains("transform: 1 passed"), "{tag}:\n{stdout}");
+    }
+}
+
+/// WP-256 Scope 1 (`spec/landed/harness/WP-256.md` item 2 and 3): the `slip`
+/// is the `executable` of the one `bin` artifact named `slip` in cargo's
+/// messages; no such artifact, two, a failed build or a malformed stream is
+/// an error, and a fresh artifact counts like a built one.
+#[test]
+fn wp256_slip_from_cargo_messages_takes_the_reported_executable() {
+    use xtask::transform::slip_from_cargo_messages;
+    let art = |name: &str, kind: &str, exe: &str, fresh: bool| {
+        format!(
+            r#"{{"reason":"compiler-artifact","package_id":"path+file:///w/crates/{name}#0.1.0","manifest_path":"/w/crates/{name}/Cargo.toml","target":{{"kind":["{kind}"],"name":"{name}","src_path":"/w/src/main.rs"}},"profile":{{"test":false}},"executable":{exe},"fresh":{fresh}}}"#
+        )
+    };
+    let lib = art("slip_model", "lib", "null", true);
+    let slip = art("slip", "bin", r#""/elsewhere/x86/debug/slip""#, true);
+    let other_bin = art("other", "bin", r#""/elsewhere/debug/other""#, false);
+    let done = r#"{"reason":"build-finished","success":true}"#;
+    let stream = format!("{lib}\n{other_bin}\n{slip}\n{done}\n");
+    assert_eq!(slip_from_cargo_messages(&stream), Ok(PathBuf::from("/elsewhere/x86/debug/slip")));
+
+    let none = format!("{lib}\n{other_bin}\n{done}\n");
+    let e = slip_from_cargo_messages(&none).unwrap_err();
+    assert!(e.contains("reported no `slip` executable"), "{e}");
+
+    let slip2 = art("slip", "bin", r#""/other/debug/slip""#, false)
+        .replace("crates/slip\"", "crates/slip2\"")
+        .replace("crates/slip#", "crates/slip2#");
+    let two = format!("{slip}\n{slip2}\n{done}\n");
+    let e = slip_from_cargo_messages(&two).unwrap_err();
+    assert!(e.contains("more than one `slip` executable"), "{e}");
+
+    let failed = format!("{slip}\n{{\"reason\":\"build-finished\",\"success\":false}}\n");
+    assert!(slip_from_cargo_messages(&failed).is_err());
+    assert!(slip_from_cargo_messages("not json\n").is_err());
+    // A `slip` library (no executable) is not the executable.
+    let slip_lib = art("slip", "lib", "null", false);
+    assert!(slip_from_cargo_messages(&format!("{slip_lib}\n{done}\n")).is_err());
+    // A `slip` example has an executable but is not the `bin` (review 256
+    // N): alone it is "no `slip`", beside the bin the bin is taken.
+    let slip_example = art("slip", "example", r#""/elsewhere/debug/examples/slip""#, false);
+    let e = slip_from_cargo_messages(&format!("{slip_example}\n{done}\n")).unwrap_err();
+    assert!(e.contains("reported no `slip` executable"), "{e}");
+    for stream in
+        [format!("{slip_example}\n{slip}\n{done}\n"), format!("{slip}\n{slip_example}\n{done}\n")]
+    {
+        assert_eq!(
+            slip_from_cargo_messages(&stream),
+            Ok(PathBuf::from("/elsewhere/x86/debug/slip")),
+            "{stream}"
+        );
+    }
+}
+
+/// WP-256 fix round 1, review 256 SF (`spec/landed/harness/WP-256.md`, "The
+/// build of `slip`" item 3): two `bin` artifacts named `slip` of ONE package
+/// (cargo's shape for `build.target = [a, b]`) are "more than one", an
+/// error, not collapsed onto the last by the parser's map. Bug class:
+/// uniqueness counted over a de-duplicated map.
+#[test]
+fn wp256_slip_from_cargo_messages_refuses_two_slips_of_one_package() {
+    use xtask::transform::slip_from_cargo_messages;
+    let art = |exe: &str| {
+        format!(
+            r#"{{"reason":"compiler-artifact","package_id":"path+file:///w/crates/slip_cli#0.1.0","manifest_path":"/w/crates/slip_cli/Cargo.toml","target":{{"kind":["bin"],"name":"slip","src_path":"/w/src/main.rs"}},"profile":{{"test":false}},"executable":"{exe}","fresh":true}}"#
+        )
+    };
+    let done = r#"{"reason":"build-finished","success":true}"#;
+    let a = art("/t/x86_64-unknown-linux-gnu/debug/slip");
+    let b = art("/t/aarch64-unknown-linux-gnu/debug/slip");
+    // Different executables, either order, and the same one twice: each is
+    // two artifacts.
+    for stream in [
+        format!("{a}\n{b}\n{done}\n"),
+        format!("{b}\n{a}\n{done}\n"),
+        format!("{a}\n{a}\n{done}\n"),
+    ] {
+        let e = slip_from_cargo_messages(&stream).unwrap_err();
+        assert!(e.contains("a second `bin` artifact `slip` of package"), "{e}");
+    }
+    assert_eq!(
+        slip_from_cargo_messages(&format!("{a}\n{done}\n")),
+        Ok(PathBuf::from("/t/x86_64-unknown-linux-gnu/debug/slip"))
+    );
 }

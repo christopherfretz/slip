@@ -1543,14 +1543,20 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         | FriendFormFlags::TEMPLATE_KW
         | FriendFormFlags::EVERY_SPEC
         | FriendFormFlags::DEPENDENT
-        | FriendFormFlags::UNSUPPORTED;
+        | FriendFormFlags::UNSUPPORTED
+        | FriendFormFlags::FOUND_COMPLETE;
     if flags.bits() & !known.bits() != 0 {
         s.indeterminate(Cause::Unaccounted("FriendFormFlags/0"));
     }
     if kind == FriendFormKind::Class && requires.is_some() {
         s.indeterminate(Cause::Unaccounted("FriendForm/class-requires"));
     }
-    let unresolved = flags.contains(FriendFormFlags::DEPENDENT)
+    let unqualified_fn_lookup_row = kind == FriendFormKind::Function
+        && qualifier.is_none()
+        && args.is_none()
+        && !flags.contains(FriendFormFlags::EVERY_SPEC)
+        && matches!(target, FriendTarget::Decl(_));
+    let unresolved = (flags.contains(FriendFormFlags::DEPENDENT) && !unqualified_fn_lookup_row)
         || matches!(target, FriendTarget::Type { ty, .. } if ast.types.is_function(ty));
     let head_list: Vec<TemplateParamListId> =
         ast.lists.iter::<TemplateParamListId>(heads).collect();

@@ -28,6 +28,29 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
+/// Builds a [`Command`] with a cleared environment populated solely with `env`
+/// (`spec/harness.md` §2, Design 246r §2.1).
+///
+/// Every process started by `ci` and `test_runner` goes through this single
+/// constructor so no ambient environment variable can ever leak to a child.
+///
+/// Note on [`slip_exec::process::Child::spawn`]: `Child::spawn` clones the
+/// [`Command`] via [`Command::get_envs`], and Rust's stdlib does not expose
+/// whether `Command::env_clear` was called (in fact `env_clear` discards
+/// `env_remove` tombstones from `get_envs`). Because `xtask` is
+/// `#![forbid(unsafe_code)]`, this process's environment is immutable, so
+/// issuing `cmd.env_remove(k)` for every key in `std::env::vars_os()` before
+/// applying `env` clears the child environment identically for both direct
+/// [`Command`] spawns and [`slip_exec::process::Child::spawn`].
+pub fn command_with_env(program: impl AsRef<OsStr>, env: &[(OsString, OsString)]) -> Command {
+    let mut cmd = Command::new(program);
+    for (k, _) in std::env::vars_os() {
+        cmd.env_remove(k);
+    }
+    cmd.envs(env.iter().map(|(k, v)| (k.as_os_str(), v.as_os_str())));
+    cmd
+}
+
 /// Name of the per-binary duration cache written under the Cargo target
 /// directory. Never affects a step's verdict.
 pub const TIMES_FILE: &str = "slip-ci-times.json";
@@ -157,12 +180,22 @@ impl TestArtifact {
 pub struct ParsedBuild {
     pub tests: Vec<TestArtifact>,
     /// `(package_id, bin_name) -> executable`, used to populate
-    /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package.
+    /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package. A
+    /// second artifact for one key is an error of [`parse_cargo_messages`].
     pub bin_exes: BTreeMap<(String, String), PathBuf>,
-    /// `package_id -> out_dir` from `build-script-executed` messages.
-    pub out_dirs: BTreeMap<String, PathBuf>,
-    /// `package_id -> [(key, value)]` from `build-script-executed` `env` entries.
-    pub build_env: BTreeMap<String, Vec<(String, String)>>,
+    /// `package_id -> runs` from `build-script-executed` messages, every
+    /// run in message order. Cargo runs one package's build script more
+    /// than once (for host and target, or with other features) and its
+    /// messages do not say which run a test belongs to, so [`build_specs`]
+    /// refuses a tested package with more than one distinct run.
+    pub build_runs: BTreeMap<String, Vec<BuildScriptRun>>,
+}
+
+/// One `build-script-executed` message: its `out_dir` and its `env` entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuildScriptRun {
+    pub out_dir: Option<PathBuf>,
+    pub env: Vec<(String, String)>,
 }
 
 /// Target metadata extracted from `cargo metadata --no-deps --format-version 1`.
@@ -232,7 +265,6 @@ pub struct BinarySpec {
     pub args: Vec<OsString>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(OsString, OsString)>,
-    pub env_remove: Vec<OsString>,
 }
 
 /// Why a test binary failed.
@@ -322,6 +354,10 @@ pub struct RunOptions<'a> {
     /// When `true`, strips verbose passing-test `--show-output` blocks while
     /// surfacing and recording every skip line (WP-240).
     pub filter_show_output: bool,
+    /// Base allow-listed environment passed to every child binary after
+    /// `env_clear()` (WP-246 FR2 / Design 246r §2.1). Per-binary [`BinarySpec::env`]
+    /// entries are layered on top.
+    pub base_env: &'a [(OsString, OsString)],
 }
 
 impl<'a> RunOptions<'a> {
@@ -332,6 +368,7 @@ impl<'a> RunOptions<'a> {
             scratch_base: None,
             heartbeat: DEFAULT_HEARTBEAT,
             filter_show_output: false,
+            base_env: &[],
         }
     }
 }
@@ -393,9 +430,14 @@ fn parse_build_script_message(
             "cargo JSON stream line {lineno}: build-script-executed missing `package_id`"
         ));
     };
-    if let Some(out_dir) = value.get("out_dir").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        parsed.out_dirs.insert(pkg_id.to_owned(), PathBuf::from(out_dir));
-    }
+    let mut run = BuildScriptRun {
+        out_dir: value
+            .get("out_dir")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
+        env: Vec::new(),
+    };
     if let Some(env_val) = value.get("env") {
         let Some(entries) = env_val.as_array() else {
             return Err(format!(
@@ -421,11 +463,36 @@ fn parse_build_script_message(
             };
             pairs.push((k.to_owned(), v.to_owned()));
         }
-        if !pairs.is_empty() {
-            parsed.build_env.entry(pkg_id.to_owned()).or_default().extend(pairs);
+        run.env = pairs;
+    }
+    parsed.build_runs.entry(pkg_id.to_owned()).or_default().push(run);
+    Ok(())
+}
+
+/// The one build-script run of `package_id` its tests see, if it has one
+/// (`spec/harness.md` §2 residue (7)): runs that are equal count once; two
+/// distinct runs are an error, whatever their order in cargo's messages.
+pub fn tested_build_run<'a>(
+    parsed: &'a ParsedBuild,
+    package_id: &str,
+) -> Result<Option<&'a BuildScriptRun>, String> {
+    let Some(runs) = parsed.build_runs.get(package_id) else {
+        return Ok(None);
+    };
+    let mut distinct: Vec<&BuildScriptRun> = Vec::new();
+    for run in runs {
+        if !distinct.contains(&run) {
+            distinct.push(run);
         }
     }
-    Ok(())
+    match distinct.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        many => Err(format!(
+            "package `{package_id}` ran its build script {} times; cargo's messages do not say which run its tests belong to",
+            many.len()
+        )),
+    }
 }
 
 fn parse_compiler_artifact_message(
@@ -503,7 +570,17 @@ fn parse_compiler_artifact_message(
     } else if let Some(exe) = exe
         && target_kind.iter().any(|k| k == "bin")
     {
-        parsed.bin_exes.insert((package_id.to_owned(), target_name.to_owned()), PathBuf::from(exe));
+        // A second `bin` artifact of one package and name (cargo's shape for
+        // a build for two targets) is refused, not collapsed onto the last:
+        // which executable is meant is not the parser's to pick
+        // (`spec/landed/harness/WP-256.md`, "The build of `slip`" item 3).
+        let key = (package_id.to_owned(), target_name.to_owned());
+        if parsed.bin_exes.contains_key(&key) {
+            return Err(format!(
+                "cargo JSON stream line {lineno}: a second `bin` artifact `{target_name}` of package `{package_id}`"
+            ));
+        }
+        parsed.bin_exes.insert(key, PathBuf::from(exe));
     }
     Ok(())
 }
@@ -917,15 +994,21 @@ pub fn verify_results_match_expected(
 /// `OUT_DIR`, build-script `cargo:rustc-env` entries, and `CARGO_BIN_EXE_*`
 /// (on integration tests only). Does not set compile-time-only variables
 /// (`CARGO_CRATE_NAME`, `CARGO_TARGET_TMPDIR`).
+///
+/// A package with a test binary whose build script ran more than once
+/// ([`tested_build_run`]) is an error: the first such package in
+/// `package_id` order, whatever the order of cargo's messages.
 pub fn build_specs(
     parsed: &ParsedBuild,
     meta: &WorkspaceMeta,
     cargo: &OsStr,
     root: &Path,
-    env_remove: &[&str],
-) -> Vec<BinarySpec> {
-    let remove: Vec<OsString> = env_remove.iter().map(OsString::from).collect();
-    parsed
+) -> Result<Vec<BinarySpec>, String> {
+    let tested: BTreeSet<&str> = parsed.tests.iter().map(|art| art.package_id.as_str()).collect();
+    for package_id in tested {
+        tested_build_run(parsed, package_id)?;
+    }
+    Ok(parsed
         .tests
         .iter()
         .map(|art| {
@@ -986,11 +1069,12 @@ pub fn build_specs(
                 env.push(("CARGO_PKG_NAME".into(), pkg_name.into()));
             }
 
-            if let Some(out_dir) = parsed.out_dirs.get(&art.package_id) {
-                env.push(("OUT_DIR".into(), out_dir.as_os_str().to_os_string()));
-            }
-            if let Some(build_vars) = parsed.build_env.get(&art.package_id) {
-                for (k, v) in build_vars {
+            // Checked above: at most one distinct run.
+            if let Ok(Some(run)) = tested_build_run(parsed, &art.package_id) {
+                if let Some(out_dir) = &run.out_dir {
+                    env.push(("OUT_DIR".into(), out_dir.as_os_str().to_os_string()));
+                }
+                for (k, v) in &run.env {
                     env.push((OsString::from(k), OsString::from(v)));
                 }
             }
@@ -1016,10 +1100,9 @@ pub fn build_specs(
                 args: Vec::new(),
                 cwd: manifest_dir,
                 env,
-                env_remove: remove.clone(),
             }
         })
-        .collect()
+        .collect())
 }
 
 /// Splits a semver string (`major.minor.patch[-pre][+build]`) into Cargo's
@@ -1189,14 +1272,37 @@ pub fn parse_runner(value: &str) -> Option<Vec<OsString>> {
 /// `host:` line), consulting only `env` (never leaking ambient `PATH` or
 /// `RUSTC` when `env` provides explicit values).
 pub fn target_triple(env: &dyn Fn(&str) -> Option<OsString>) -> Option<String> {
+    let mut pairs = Vec::new();
+    for key in [
+        "CARGO_BUILD_TARGET",
+        "RUSTC",
+        "PATH",
+        "HOME",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "RUSTUP_TOOLCHAIN",
+    ] {
+        if let Some(v) = env(key) {
+            pairs.push((OsString::from(key), v));
+        }
+    }
+    target_triple_with_env(&pairs)
+}
+
+/// Resolves the target triple using `env_vars` directly, running `rustc -vV`
+/// through [`command_with_env`] (cleared environment).
+pub fn target_triple_with_env(env_vars: &[(OsString, OsString)]) -> Option<String> {
+    let lookup = |name: &str| -> Option<OsString> {
+        env_vars.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
+    };
     if let Some(target) =
-        env("CARGO_BUILD_TARGET").and_then(|v| v.into_string().ok()).filter(|s| !s.is_empty())
+        lookup("CARGO_BUILD_TARGET").and_then(|v| v.into_string().ok()).filter(|s| !s.is_empty())
     {
         return Some(target);
     }
     let rustc_raw =
-        env("RUSTC").filter(|v| !v.is_empty()).unwrap_or_else(|| OsString::from("rustc"));
-    let path_env = env("PATH");
+        lookup("RUSTC").filter(|v| !v.is_empty()).unwrap_or_else(|| OsString::from("rustc"));
+    let path_env = lookup("PATH");
     let rustc_prog = if Path::new(&rustc_raw).components().count() == 1 {
         let paths = path_env.as_deref()?;
         std::env::split_paths(paths)
@@ -1206,11 +1312,8 @@ pub fn target_triple(env: &dyn Fn(&str) -> Option<OsString>) -> Option<String> {
     } else {
         rustc_raw
     };
-    let mut cmd = Command::new(rustc_prog);
-    cmd.arg("-vV");
-    if let Some(path) = path_env {
-        cmd.env("PATH", path);
-    }
+    let mut cmd = command_with_env(rustc_prog, env_vars);
+    cmd.arg("-vV").stdin(Stdio::null());
     let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;
@@ -1250,7 +1353,7 @@ pub fn resolve_runner(
         .collect();
     let config_files = find_cargo_configs(root, cargo_home);
 
-    let Some(triple) = target_triple(&lookup) else {
+    let Some(triple) = target_triple_with_env(env_vars) else {
         if !runner_env_keys.is_empty() {
             return Err(format!(
                 "runner env var(s) {} set, but could not determine target triple via `rustc -vV`",
@@ -1840,7 +1943,7 @@ fn pid_is_alive(pid: u32) -> bool {
     }
     #[cfg(unix)]
     {
-        match Command::new("kill")
+        match command_with_env("kill", &[])
             .args(["-0", &pid.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1897,15 +2000,20 @@ struct ScratchDirGuard {
 }
 
 impl ScratchDirGuard {
-    fn create(base: Option<&Path>) -> std::io::Result<Self> {
+    fn create(base: Option<&Path>, base_env: &[(OsString, OsString)]) -> std::io::Result<Self> {
+        let lookup = |name: &str| {
+            base_env
+                .iter()
+                .rev()
+                .find(|(k, _)| k == OsStr::new(name))
+                .map(|(_, v)| v)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
         let root = base
             .map(Path::to_path_buf)
-            .or_else(|| {
-                std::env::var_os("SLIP_TEST_ROOT").filter(|v| !v.is_empty()).map(PathBuf::from)
-            })
-            .or_else(|| {
-                std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
-            })
+            .or_else(|| lookup("SLIP_TEST_ROOT"))
+            .or_else(|| lookup("CARGO_TARGET_DIR"))
             .unwrap_or_else(|| {
                 std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join("target")
             });
@@ -2031,7 +2139,7 @@ pub fn run_binaries_with_options(
         };
     }
 
-    let scratch = match ScratchDirGuard::create(opts.scratch_base) {
+    let scratch = match ScratchDirGuard::create(opts.scratch_base, opts.base_env) {
         Ok(g) => g,
         Err(e) => {
             let msg = format!("cannot create scratch directory for test output: {e}");
@@ -2157,33 +2265,19 @@ fn run_scheduler_loop(
                         let started = Instant::now();
                         active.insert(job_id, (spec.name.clone(), started));
                         let tx_done = tx.clone();
-                        let runner_owned: Option<Vec<OsString>> =
-                            opts.runner.map(<[OsString]>::to_vec);
-                        let scratch_dir = scratch_path.to_path_buf();
+                        let runner = opts.runner;
+                        let base_env = opts.base_env;
                         scope.spawn(move || {
-                            let guard = WorkerGuard {
+                            run_worker(
                                 job_id,
-                                token: Some(tok),
-                                tx: tx_done,
-                                fallback: Some((
-                                    spec.name.clone(),
-                                    spec.timing_key.clone(),
-                                    spec.display_path.clone(),
-                                    spec.target_key.clone(),
-                                    started,
-                                )),
-                            };
-                            let (stdout, stderr, failure) =
-                                execute_one(&spec, runner_owned.as_deref(), &scratch_dir, job_id);
-                            let result = BinaryResult {
-                                name: spec.name,
-                                timing_key: spec.timing_key,
-                                display_path: spec.display_path,
-                                target_key: spec.target_key,
-                                duration: started.elapsed(),
-                                failure,
-                            };
-                            guard.finish(result, stdout, stderr);
+                                tok,
+                                spec,
+                                started,
+                                tx_done,
+                                runner,
+                                base_env,
+                                scratch_path,
+                            );
                         });
                     }
                     Event::Done(done) => {
@@ -2207,6 +2301,41 @@ fn run_scheduler_loop(
         }
         drop(token_req);
     });
+}
+
+#[allow(clippy::too_many_arguments, reason = "worker thread payload from run_scheduler_loop")]
+fn run_worker(
+    job_id: usize,
+    tok: Token,
+    spec: BinarySpec,
+    started: Instant,
+    tx_done: mpsc::Sender<Event>,
+    runner: Option<&[OsString]>,
+    base_env: &[(OsString, OsString)],
+    scratch_path: &Path,
+) {
+    let guard = WorkerGuard {
+        job_id,
+        token: Some(tok),
+        tx: tx_done,
+        fallback: Some((
+            spec.name.clone(),
+            spec.timing_key.clone(),
+            spec.display_path.clone(),
+            spec.target_key.clone(),
+            started,
+        )),
+    };
+    let (stdout, stderr, failure) = execute_one(&spec, runner, base_env, scratch_path, job_id);
+    let result = BinaryResult {
+        name: spec.name,
+        timing_key: spec.timing_key,
+        display_path: spec.display_path,
+        target_key: spec.target_key,
+        duration: started.elapsed(),
+        failure,
+    };
+    guard.finish(result, stdout, stderr);
 }
 
 fn record_completed(
@@ -2260,6 +2389,7 @@ fn write_heartbeat(
 fn execute_one(
     spec: &BinarySpec,
     runner: Option<&[OsString]>,
+    base_env: &[(OsString, OsString)],
     scratch_dir: &Path,
     job_id: usize,
 ) -> (Vec<u8>, Vec<u8>, Option<FailureReason>) {
@@ -2279,18 +2409,15 @@ fn execute_one(
     let has_runner = runner.is_some_and(|r| !r.is_empty());
     let mut cmd = match runner {
         Some([program, args @ ..]) => {
-            let mut c = Command::new(program);
+            let mut c = command_with_env(program, base_env);
             c.args(args).arg(&spec.executable);
             c
         }
-        _ => Command::new(&spec.executable),
+        _ => command_with_env(&spec.executable, base_env),
     };
     cmd.args(&spec.args);
     if let Some(cwd) = &spec.cwd {
         cmd.current_dir(cwd);
-    }
-    for var in &spec.env_remove {
-        cmd.env_remove(var);
     }
     for (k, v) in &spec.env {
         cmd.env(k, v);

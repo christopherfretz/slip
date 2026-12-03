@@ -46,7 +46,6 @@ fn spec_for(name: &str, exe: PathBuf) -> BinarySpec {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
-        env_remove: Vec::new(),
     }
 }
 
@@ -172,12 +171,11 @@ fn wp206_artifact_parser_picks_exact_test_executables() {
     );
     assert_eq!(parsed.bin_exes.len(), 1, "example binaries are not bin_exes");
     assert_eq!(
-        parsed.out_dirs.get("path+file:///workspace/slip/crates/slip_kiln#0.0.0"),
-        Some(&PathBuf::from("/build/target/debug/build/slip_kiln-2222/out"))
-    );
-    assert_eq!(
-        parsed.build_env.get("path+file:///workspace/slip/crates/slip_kiln#0.0.0"),
-        Some(&vec![("SLIP_KILN_PIN".to_owned(), "040bc36bf".to_owned())])
+        parsed.build_runs.get("path+file:///workspace/slip/crates/slip_kiln#0.0.0"),
+        Some(&vec![test_runner::BuildScriptRun {
+            out_dir: Some(PathBuf::from("/build/target/debug/build/slip_kiln-2222/out")),
+            env: vec![("SLIP_KILN_PIN".to_owned(), "040bc36bf".to_owned())],
+        }])
     );
 
     let (meta, _) = fixture_workspace_meta();
@@ -187,8 +185,8 @@ fn wp206_artifact_parser_picks_exact_test_executables() {
         &meta,
         OsStr::new("/usr/bin/cargo"),
         Path::new("/workspace/slip"),
-        &["SLIP_DIGEST_ONLY"],
-    );
+    )
+    .unwrap();
     assert_eq!(specs.len(), 4);
 
     // SF5: check exact Cargo runtime environment.
@@ -252,8 +250,8 @@ fn wp206_metadata_cross_check_rejects_missing_duplicate_and_extra() {
         &meta,
         OsStr::new("/usr/bin/cargo"),
         Path::new("/workspace/slip"),
-        &[],
-    );
+    )
+    .unwrap();
 
     let expected = test_runner::verify_specs_match_metadata(&specs, &meta, &[]).unwrap();
     assert_eq!(expected.expected.len(), 4);
@@ -437,72 +435,204 @@ fn wp206_concurrency_formula_and_variants() {
     }
 }
 
+/// Shared explicit per-job FIFO barrier harness (WP-229 / WP-235): guarantees
+/// exact concurrent overlap up to `expected_cap` and exposes any scheduler
+/// exceeding `expected_cap`, with zero wall-clock overlap sleeps.
+#[allow(clippy::too_many_lines, reason = "explicit FIFO barrier watcher and RAII release guard")]
+fn run_gated_concurrency(
+    f: &Fixture,
+    tag: &str,
+    ids: &[String],
+    expected_cap: usize,
+    pool: &Pool,
+    max_parallel: usize,
+) -> (RunSummary, usize, usize) {
+    use std::collections::BTreeSet;
+
+    let active = f.path(&format!("{tag}-active"));
+    let peaks = f.path(&format!("{tag}-peaks"));
+    let release = f.path(&format!("{tag}-release"));
+    std::fs::create_dir_all(&active).unwrap();
+    std::fs::create_dir_all(&peaks).unwrap();
+    std::fs::create_dir_all(&release).unwrap();
+
+    for id in ids {
+        let p = release.join(id);
+        let st = Command::new("mkfifo").arg(&p).status().unwrap();
+        assert!(st.success(), "mkfifo {}", p.display());
+    }
+
+    let probe = script(
+        f,
+        &format!("bin/probe-{tag}"),
+        &format!(
+            "set -eu\n\
+             id=\"$1\"\n\
+             mark=\"{active}/$id\"\n\
+             : > \"$mark\"\n\
+             read -r _ < \"{release}/$id\"\n\
+             n=$(ls -1 \"{active}\" | wc -l | tr -d ' ')\n\
+             echo \"$n\" > \"{peaks}/$id\"\n\
+             rm -f \"$mark\"\n\
+             echo \"ok $id\"\n",
+            active = active.display(),
+            peaks = peaks.display(),
+            release = release.display(),
+        ),
+    );
+
+    let specs: Vec<BinarySpec> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let mut s = spec_for(&format!("{tag}{i}"), probe.clone());
+            s.args = vec![OsString::from(id)];
+            s
+        })
+        .collect();
+
+    let active_dir = active.clone();
+    let release_dir = release.clone();
+    let ids_owned = ids.to_vec();
+    let watcher = std::thread::spawn(move || {
+        // N-2 (WP-229 FR1): RAII guard ensures every remaining per-job FIFO is
+        // opened and released if the watcher unwinds on panic, so
+        // `run_binaries_with_options` can never hang on a failed assertion.
+        struct GateReleaseGuard {
+            release_dir: PathBuf,
+            ids: Vec<String>,
+            released: BTreeSet<String>,
+        }
+        impl Drop for GateReleaseGuard {
+            fn drop(&mut self) {
+                for id in &self.ids {
+                    if self.released.contains(id) {
+                        continue;
+                    }
+                    let path = self.release_dir.join(id);
+                    let _ = std::thread::spawn(move || {
+                        if let Ok(mut w) = OpenOptions::new().write(true).open(&path) {
+                            let _ = w.write_all(b"go\n");
+                        }
+                    });
+                }
+            }
+        }
+
+        let total = ids_owned.len();
+        let mut guard = GateReleaseGuard { release_dir, ids: ids_owned, released: BTreeSet::new() };
+        let mut peak_observed = 0usize;
+
+        let active_ids = || -> Vec<String> {
+            let mut list: Vec<String> = std::fs::read_dir(&active_dir)
+                .unwrap()
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect();
+            list.sort();
+            list
+        };
+
+        while guard.released.len() < total {
+            let remaining = total - guard.released.len();
+            let want = expected_cap.min(remaining);
+            // Wait up to 60s for `want` concurrent binaries to enter `active/`.
+            let fill_deadline = Instant::now() + Duration::from_mins(1);
+            let mut unreleased_active: Vec<String>;
+            loop {
+                let cur = active_ids();
+                peak_observed = peak_observed.max(cur.len());
+                unreleased_active =
+                    cur.into_iter().filter(|id| !guard.released.contains(id)).collect();
+                if unreleased_active.len() >= want || Instant::now() >= fill_deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(
+                !unreleased_active.is_empty(),
+                "hung waiting for any gated job to become active (released={:?})",
+                guard.released
+            );
+            // While `want == expected_cap` jobs are held and more are queued,
+            // observe briefly so a scheduler ignoring the concurrency cap has
+            // time to illegally launch a (cap + 1)th binary.
+            if unreleased_active.len() >= expected_cap && remaining > expected_cap {
+                let hold_until = Instant::now() + Duration::from_millis(80);
+                while Instant::now() < hold_until {
+                    peak_observed = peak_observed.max(active_ids().len());
+                    if peak_observed > expected_cap {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let victim = unreleased_active[0].clone();
+            guard.released.insert(victim.clone());
+            let mut w =
+                OpenOptions::new().write(true).open(guard.release_dir.join(&victim)).unwrap();
+            w.write_all(b"go\n").unwrap();
+            drop(w);
+            let exit_deadline = Instant::now() + Duration::from_mins(1);
+            while active_dir.join(&victim).exists() {
+                peak_observed = peak_observed.max(active_ids().len());
+                assert!(
+                    Instant::now() < exit_deadline,
+                    "hung waiting for released job {victim} to clear active mark (60s backstop)"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        peak_observed
+    });
+
+    let mut out = Vec::new();
+    let mut opts = RunOptions::new(max_parallel, None);
+    opts.scratch_base = Some(f.root());
+    let summary = test_runner::run_binaries_with_options(specs, pool, &opts, &mut out);
+    let watcher_peak = watcher.join().unwrap();
+    let probe_peak: usize = ids
+        .iter()
+        .map(|id| std::fs::read_to_string(peaks.join(id)).unwrap().trim().parse().unwrap())
+        .max()
+        .unwrap();
+    (summary, probe_peak, watcher_peak)
+}
+
 /// MF1 critical regression test (Probe P7): 16-token FIFO with `max_parallel=4`
 /// MUST NEVER exceed 4 concurrent binaries (previously ran 17!), and a 0-token
-/// FIFO completes sequentially using the implicit token.
+/// FIFO completes sequentially using the implicit token. Uses explicit per-job
+/// FIFO barriers (WP-235: no ordering sleeps).
 #[test]
 fn wp206_mf1_fifo_16_and_0_tokens_respect_n() {
     let f = Fixture::new("mf1-16tok");
-    let active = f.path("active");
-    let peaks = f.path("peaks");
-    std::fs::create_dir_all(&active).unwrap();
-    std::fs::create_dir_all(&peaks).unwrap();
-    let probe = script(
-        &f,
-        "bin/probe",
-        &format!(
-            "id=\"$1\"\n: > \"{a}/$id\"\nsleep 0.15\nn=$(ls -1 \"{a}\" | wc -l | tr -d ' ')\necho \"$n\" > \"{p}/$id\"\nsleep 0.1\nrm -f \"{a}/$id\"\n",
-            a = active.display(),
-            p = peaks.display()
-        ),
-    );
     let (fifo, _hold) = mkfifo(&f, "js16.fifo", 16);
     let (pool, cap) =
         test_runner::resolve_pool(Some(&format!("--jobserver-auth=fifo:{}", fifo.display())), 4);
     assert_eq!(cap, 4);
-    let specs: Vec<BinarySpec> = (0..12)
-        .map(|i| {
-            let mut s = spec_for(&format!("p{i}"), probe.clone());
-            s.args = vec![OsString::from(format!("p{i}"))];
-            s
-        })
-        .collect();
-    let mut out = Vec::new();
-    let mut opts = RunOptions::new(cap, None);
-    opts.scratch_base = Some(f.root());
-    let summary = test_runner::run_binaries_with_options(specs, &pool, &opts, &mut out);
+    let ids16: Vec<String> = (0..12).map(|i| format!("p{i}")).collect();
+    let (summary, probe_peak, watcher_peak) =
+        run_gated_concurrency(&f, "tok16", &ids16, 4, &pool, cap);
     assert!(summary.ok);
     assert_eq!(summary.binaries_run, 12);
     assert_eq!(jobserver::status(&fifo).unwrap(), 16, "all 16 tokens returned");
-    let max_seen: usize = (0..12)
-        .map(|i| {
-            std::fs::read_to_string(peaks.join(format!("p{i}"))).unwrap().trim().parse().unwrap()
-        })
-        .max()
-        .unwrap();
+    let max_seen = probe_peak.max(watcher_peak);
     assert!(
         max_seen <= 4,
         "16-token FIFO with N=4 must never exceed 4 concurrent binaries, saw {max_seen}"
     );
-    assert!(max_seen >= 2, "expected parallel execution, saw {max_seen}");
+    assert_eq!(max_seen, 4, "expected 4-way parallel execution, saw {max_seen}");
 
     // 0-token FIFO still completes sequentially using implicit token.
     let (fifo0, _hold0) = mkfifo(&f, "js0.fifo", 0);
     let (pool0, cap0) =
         test_runner::resolve_pool(Some(&format!("--jobserver-auth=fifo:{}", fifo0.display())), 4);
-    let specs0: Vec<BinarySpec> = (0..3)
-        .map(|i| {
-            let mut s = spec_for(&format!("z{i}"), probe.clone());
-            s.args = vec![OsString::from(format!("z{i}"))];
-            s
-        })
-        .collect();
-    let mut out0 = Vec::new();
-    let mut opts0 = RunOptions::new(cap0, None);
-    opts0.scratch_base = Some(f.root());
-    let s0 = test_runner::run_binaries_with_options(specs0, &pool0, &opts0, &mut out0);
+    let ids0: Vec<String> = (0..3).map(|i| format!("z{i}")).collect();
+    let (s0, probe_peak0, watcher_peak0) =
+        run_gated_concurrency(&f, "tok0", &ids0, 1, &pool0, cap0);
     assert!(s0.ok);
     assert_eq!(s0.binaries_run, 3);
+    assert_eq!(probe_peak0.max(watcher_peak0), 1, "0-token FIFO must run sequentially");
     assert_eq!(jobserver::status(&fifo0).unwrap(), 0);
 }
 
@@ -598,7 +728,7 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
             // Wait up to 10s for `want` concurrent binaries to enter `active/`.
             // If a sequential mutant caps concurrency at 1, this times out and
             // releases the single active job so `peak_observed == 1` fails cleanly.
-            let fill_deadline = Instant::now() + Duration::from_secs(10);
+            let fill_deadline = Instant::now() + Duration::from_mins(1);
             let mut unreleased_active: Vec<String>;
             loop {
                 let cur = active_ids();
@@ -634,7 +764,7 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
                 OpenOptions::new().write(true).open(guard.release_dir.join(&victim)).unwrap();
             w.write_all(b"go\n").unwrap();
             drop(w);
-            let exit_deadline = Instant::now() + Duration::from_secs(30);
+            let exit_deadline = Instant::now() + Duration::from_mins(1);
             while active_dir.join(&victim).exists() {
                 peak_observed = peak_observed.max(active_ids().len());
                 assert!(
@@ -880,7 +1010,7 @@ fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
     // Wait until all required binaries have explicitly signalled readiness
     // (and in race-finish mode, the anchor is live while fast jobs have begun
     // churning through spawns/completions, so the probe cannot finish early).
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_mins(1);
     loop {
         if let Some(st) = child.try_wait().unwrap() {
             panic!("{tag}: probe exited prematurely with {st}");
@@ -945,7 +1075,7 @@ fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
 }
 
 fn assert_no_survivors(tag: &str, sig: i32, pids_dir: &Path, marker: &str) {
-    let reap_deadline = Instant::now() + Duration::from_secs(5);
+    let reap_deadline = Instant::now() + Duration::from_mins(1);
     loop {
         let mut still_alive = Vec::new();
         for entry in std::fs::read_dir(pids_dir).unwrap().flatten() {
@@ -1006,7 +1136,7 @@ fn wp206_failing_binary_fails_step_and_runs_remaining() {
     let ok_slow = script(
         &f,
         "bin/ok_slow",
-        &format!("sleep 0.1\necho 'slow passed'\n: > '{}/ok_slow'\n", markers.display()),
+        &format!("echo 'slow passed'\n: > '{}/ok_slow'\n", markers.display()),
     );
 
     let specs = vec![
@@ -1292,33 +1422,145 @@ fn wp206_runner_decodes_signal_exits_above_128() {
 /// SF4: file-backed stdout/stderr does not stall on orphaned grandchildren
 /// holding fds, handles large (>256 KiB) output without pipe deadlock, cleans
 /// up scratch files, and prints periodic heartbeats.
+///
+/// WP-235: structural liveness + explicit FIFO gate synchronisation (zero
+/// wall-clock timing assertions or ordering sleeps).
 #[test]
+#[allow(clippy::too_many_lines, reason = "four sequential SF4 checks with RAII gate cleanup")]
 fn wp206_file_output_no_pipe_stall_large_output_and_heartbeat() {
+    struct OrphanCleanup {
+        gate: PathBuf,
+        pid_file: PathBuf,
+        released: bool,
+    }
+    impl OrphanCleanup {
+        fn release(&mut self) {
+            if !self.released {
+                self.released = true;
+                let gate = self.gate.clone();
+                let _ = std::thread::spawn(move || {
+                    if let Ok(mut w) = OpenOptions::new().write(true).open(&gate) {
+                        let _ = w.write_all(b"go\n");
+                    }
+                });
+            }
+        }
+    }
+    impl Drop for OrphanCleanup {
+        fn drop(&mut self) {
+            self.release();
+            if let Ok(text) = std::fs::read_to_string(&self.pid_file)
+                && let Ok(pid) = text.trim().parse::<u32>()
+            {
+                let _ = Command::new("kill")
+                    .args(["-9", &pid.to_string()])
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+    }
+
+    struct HeartbeatGateWriter {
+        buf: Vec<u8>,
+        gate: Option<PathBuf>,
+    }
+    impl HeartbeatGateWriter {
+        fn release(&mut self) {
+            if let Some(gate) = self.gate.take() {
+                let _ = std::thread::spawn(move || {
+                    if let Ok(mut w) = OpenOptions::new().write(true).open(&gate) {
+                        let _ = w.write_all(b"go\n");
+                    }
+                });
+            }
+        }
+    }
+    impl std::io::Write for HeartbeatGateWriter {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.buf.extend_from_slice(data);
+            if self.gate.is_some() && String::from_utf8_lossy(&self.buf).contains("still running (")
+            {
+                self.release();
+            }
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Drop for HeartbeatGateWriter {
+        fn drop(&mut self) {
+            self.release();
+        }
+    }
+
     let f = Fixture::new("sf4-files");
     let scratch = f.path("scratch");
     std::fs::create_dir_all(&scratch).unwrap();
 
     // 1. Orphaned grandchild holding stdout/stderr must NOT delay completion.
-    let orphan = script(&f, "bin/orphan", "sleep 6 &\necho parent-done\nexit 0\n");
-    let start = Instant::now();
-    let mut out = Vec::new();
-    let mut opts = RunOptions::new(1, None);
-    opts.scratch_base = Some(&scratch);
-    let s = test_runner::run_binaries_with_options(
-        vec![spec_for("orphan", orphan)],
-        &Pool::none(),
-        &opts,
-        &mut out,
+    // The grandchild blocks on `orphan.gate` while holding inherited stdout/stderr;
+    // the parent waits until the grandchild records its PID and exits 0.
+    // `run_binaries_with_options` MUST return while the grandchild is STILL ALIVE.
+    let orphan_gate = f.path("orphan.gate");
+    let orphan_pid_file = f.path("orphan.pid");
+    let st = Command::new("mkfifo").arg(&orphan_gate).status().unwrap();
+    assert!(st.success(), "mkfifo orphan.gate");
+    let mut orphan_guard = OrphanCleanup {
+        gate: orphan_gate.clone(),
+        pid_file: orphan_pid_file.clone(),
+        released: false,
+    };
+    let orphan_marker = format!("sf4-orphan-{}", std::process::id());
+    let orphan = script(
+        &f,
+        "bin/orphan",
+        &format!(
+            "sh -c 'echo $$ > \"{pid}\"; read -r _ < \"{gate}\"' \"{marker}\" &\n\
+             while [ ! -s \"{pid}\" ]; do :; done\n\
+             echo parent-done\n\
+             exit 0\n",
+            pid = orphan_pid_file.display(),
+            gate = orphan_gate.display(),
+            marker = orphan_marker,
+        ),
     );
-    let elapsed = start.elapsed();
+    let scratch_for_thread = scratch.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut opts = RunOptions::new(1, None);
+        opts.scratch_base = Some(&scratch_for_thread);
+        let s = test_runner::run_binaries_with_options(
+            vec![spec_for("orphan", orphan)],
+            &Pool::none(),
+            &opts,
+            &mut out,
+        );
+        let _ = tx.send((s, out));
+    });
+    let (s, out) = rx
+        .recv_timeout(Duration::from_mins(1))
+        .expect("runner hung waiting for orphaned grandchild holding stdout/stderr (60s backstop)");
     let text = String::from_utf8(out).unwrap();
     assert!(s.ok, "{text}");
     assert!(text.contains("parent-done"), "{text}");
+    // Structural proof: the grandchild is STILL alive and blocked on `orphan_gate`
+    // after `run_binaries_with_options` already returned!
+    let gpid: u32 = std::fs::read_to_string(&orphan_pid_file).unwrap().trim().parse().unwrap();
     assert!(
-        elapsed < Duration::from_secs(3),
-        "orphaned grandchild stalled runner for {:.2}s (expected < 3s)",
-        elapsed.as_secs_f64()
+        pid_alive_with_marker(gpid, &orphan_marker),
+        "orphaned grandchild {gpid} should still be alive and blocked on gate when runner returned"
     );
+    orphan_guard.release();
+    let g_deadline = Instant::now() + Duration::from_mins(1);
+    while pid_alive_with_marker(gpid, &orphan_marker) {
+        assert!(Instant::now() < g_deadline, "released orphan grandchild {gpid} hung");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let mut opts = RunOptions::new(1, None);
+    opts.scratch_base = Some(&scratch);
 
     // 2. Large (> 256 KiB each on stdout and stderr) output never deadlocks.
     let big = script(
@@ -1339,17 +1581,34 @@ fn wp206_file_output_no_pipe_stall_large_output_and_heartbeat() {
     assert!(text_big.len() > 500_000);
 
     // 3. Periodic heartbeat prints elapsed and active binary names.
-    let slow = script(&f, "bin/slow", "sleep 0.4\necho slow-ok\n");
-    let mut out_hb = Vec::new();
-    let mut opts_hb = RunOptions::new(1, None);
-    opts_hb.scratch_base = Some(&scratch);
-    opts_hb.heartbeat = Duration::from_millis(120);
-    let s_hb = test_runner::run_binaries_with_options(
-        vec![spec_for("slow", slow)],
-        &Pool::none(),
-        &opts_hb,
-        &mut out_hb,
-    );
+    // `slow` waits on `hb.gate`, which `HeartbeatGateWriter` releases as soon
+    // as the runner writes `"still running ("` — guaranteeing a heartbeat fires
+    // regardless of host load (WP-235: no ordering sleep).
+    let hb_gate = f.path("hb.gate");
+    let st = Command::new("mkfifo").arg(&hb_gate).status().unwrap();
+    assert!(st.success(), "mkfifo hb.gate");
+    let slow =
+        script(&f, "bin/slow", &format!("read -r _ < \"{}\"\necho slow-ok\n", hb_gate.display()));
+    let scratch_hb = scratch.clone();
+    let hb_gate_for_thread = hb_gate.clone();
+    let (tx_hb, rx_hb) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut writer = HeartbeatGateWriter { buf: Vec::new(), gate: Some(hb_gate_for_thread) };
+        let mut opts_hb = RunOptions::new(1, None);
+        opts_hb.scratch_base = Some(&scratch_hb);
+        opts_hb.heartbeat = Duration::from_millis(50);
+        let s_hb = test_runner::run_binaries_with_options(
+            vec![spec_for("slow", slow)],
+            &Pool::none(),
+            &opts_hb,
+            &mut writer,
+        );
+        let buf = std::mem::take(&mut writer.buf);
+        let _ = tx_hb.send((s_hb, buf));
+    });
+    let (s_hb, out_hb) = rx_hb
+        .recv_timeout(Duration::from_mins(1))
+        .expect("heartbeat sub-test hung (heartbeat never fired within 60s)");
     let text_hb = String::from_utf8(out_hb).unwrap();
     assert!(s_hb.ok, "{text_hb}");
     assert!(
@@ -1858,7 +2117,6 @@ fn wp229_f1_probe_entry() {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
-        env_remove: Vec::new(),
     };
     let mut out = Vec::new();
     let mut opts = RunOptions::new(1, None);
@@ -1969,4 +2227,124 @@ fn wp229_f1_sigint_mkdir_vs_registration_leaves_no_scratch() {
         p.is_dir()
             && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("xtask-ci-out-"))
     });
+}
+
+/// WP-256 fix round 1, review 256 SF, its variant for the `test` step
+/// (`spec/landed/harness/WP-256.md`, "The build of `slip`" item 3): a second
+/// `bin` artifact of one package and name is refused by the parser, so the
+/// `test` step's `CARGO_BIN_EXE_<name>` is never the last of two. Other
+/// packages' bins of the same name and `example` artifacts stay apart.
+#[test]
+fn wp256_parser_refuses_a_second_bin_artifact_of_one_package() {
+    let art = |pkg: &str, kind: &str, exe: &str| {
+        format!(
+            r#"{{"reason":"compiler-artifact","package_id":"path+file:///w/{pkg}#0.1.0","manifest_path":"/w/{pkg}/Cargo.toml","target":{{"kind":["{kind}"],"name":"tool","src_path":"/w/src/main.rs"}},"profile":{{"test":false}},"executable":"{exe}","fresh":false}}"#
+        )
+    };
+    let a = art("p", "bin", "/t/a/debug/tool");
+    let b = art("p", "bin", "/t/b/debug/tool");
+    let e = test_runner::parse_cargo_messages(&format!("{a}\n{b}\n")).unwrap_err();
+    assert_eq!(
+        e,
+        "cargo JSON stream line 2: a second `bin` artifact `tool` of package `path+file:///w/p#0.1.0`"
+    );
+    assert!(test_runner::parse_cargo_messages(&format!("{a}\n{a}\n")).is_err());
+
+    let other = art("q", "bin", "/t/q/debug/tool");
+    let example = art("p", "example", "/t/a/debug/examples/tool");
+    let parsed = test_runner::parse_cargo_messages(&format!("{a}\n{other}\n{example}\n")).unwrap();
+    assert_eq!(parsed.bin_exes.len(), 2);
+    assert_eq!(
+        parsed.bin_exes.get(&("path+file:///w/p#0.1.0".to_owned(), "tool".to_owned())),
+        Some(&PathBuf::from("/t/a/debug/tool"))
+    );
+}
+
+/// WP-256 fix round 2, review 256r1 finding 1 (`spec/harness.md` §2
+/// residue (7)). Bug class: uniqueness counted over a de-duplicated map.
+/// Cargo runs one package's build script twice when that package is also a
+/// build dependency with other features (resolver 2), or for host and target
+/// under an explicit build target, and its messages do not say which run a
+/// test belongs to; their order varies run to run. The parser keeps every
+/// run, in message order, and the step (`build_specs`) refuses a tested
+/// package with two distinct runs, with the same error in either order. Was
+/// the residue pin `wp256_residue_two_build_script_runs_of_one_package_collapse`.
+#[test]
+fn wp256_two_build_script_runs_of_a_tested_package_are_refused() {
+    let id = "path+file:///w/p#0.1.0";
+    let run = |hash: &str, feat: &str| {
+        format!(
+            r#"{{"reason":"build-script-executed","package_id":"{id}","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["PFEAT","{feat}"]],"out_dir":"/t/debug/build/p-{hash}/out"}}"#
+        )
+    };
+    let test_art = format!(
+        r#"{{"reason":"compiler-artifact","package_id":"{id}","manifest_path":"/w/p/Cargo.toml","target":{{"kind":["lib"],"name":"p","src_path":"/w/p/src/lib.rs"}},"profile":{{"test":true}},"executable":"/t/debug/deps/p-dae6","fresh":false}}"#
+    );
+    let meta = WorkspaceMeta::default();
+    let (a, b) = (run("aaaa", "false"), run("bbbb", "true"));
+    let want = format!(
+        "package `{id}` ran its build script 2 times; cargo's messages do not say which run its tests belong to"
+    );
+    for stream in [format!("{a}\n{b}\n{test_art}\n"), format!("{b}\n{test_art}\n{a}\n")] {
+        let parsed = test_runner::parse_cargo_messages(&stream).unwrap();
+        assert_eq!(parsed.build_runs.get(id).map(Vec::len), Some(2), "every run is kept");
+        let got = test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w"));
+        assert_eq!(got.map(|s| s.len()), Err(want.clone()), "{stream}");
+    }
+    // The same run reported twice is one run: its OUT_DIR and variables.
+    let parsed = test_runner::parse_cargo_messages(&format!("{a}\n{a}\n{test_art}\n")).unwrap();
+    let specs =
+        test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w")).unwrap();
+    let env: BTreeMap<OsString, OsString> = specs[0].env.iter().cloned().collect();
+    assert_eq!(env.get(OsStr::new("OUT_DIR")), Some(&OsString::from("/t/debug/build/p-aaaa/out")));
+    assert_eq!(env.get(OsStr::new("PFEAT")), Some(&OsString::from("false")));
+    // A dependency (no test of its own) whose build script ran twice: not
+    // refused, and the tested package sees none of its runs.
+    let dep = |hash: &str| {
+        format!(
+            r#"{{"reason":"build-script-executed","package_id":"path+file:///w/d#0.1.0","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["DFEAT","{hash}"]],"out_dir":"/t/debug/build/d-{hash}/out"}}"#
+        )
+    };
+    let parsed = test_runner::parse_cargo_messages(&format!(
+        "{}\n{}\n{test_art}\n",
+        dep("cccc"),
+        dep("dddd")
+    ))
+    .unwrap();
+    let specs =
+        test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w")).unwrap();
+    let env: BTreeMap<OsString, OsString> = specs[0].env.iter().cloned().collect();
+    assert!(!env.contains_key(OsStr::new("OUT_DIR")), "{env:?}");
+    assert!(!env.contains_key(OsStr::new("DFEAT")), "{env:?}");
+}
+
+/// WP-256 fix round 2, review 256r1's order-dependence probe
+/// (`zz_review_256r1_two_build_script_runs_are_order_dependent`), landed:
+/// the parser's result for one package's two build-script runs is the same
+/// set of runs in either message order, and the run a test would see is the
+/// same answer (a refusal) in either order.
+#[test]
+fn wp256_two_build_script_runs_do_not_depend_on_message_order() {
+    let run = |hash: &str, feat: &str| {
+        format!(
+            r#"{{"reason":"build-script-executed","package_id":"path+file:///w/p#0.1.0","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["PFEAT","{feat}"]],"out_dir":"/t/debug/build/p-{hash}/out"}}"#
+        )
+    };
+    let test_art = r#"{"reason":"compiler-artifact","package_id":"path+file:///w/p#0.1.0","manifest_path":"/w/p/Cargo.toml","target":{"kind":["lib"],"name":"p","src_path":"/w/p/src/lib.rs"},"profile":{"test":true},"executable":"/t/debug/deps/p-dae6","fresh":false}"#;
+    let (a, b) = (run("aaaa", "false"), run("bbbb", "true"));
+    let one = test_runner::parse_cargo_messages(&format!("{a}\n{b}\n{test_art}\n")).unwrap();
+    let two = test_runner::parse_cargo_messages(&format!("{b}\n{a}\n{test_art}\n")).unwrap();
+    let as_set = |p: &test_runner::ParsedBuild| {
+        let mut runs = p.build_runs.get("path+file:///w/p#0.1.0").cloned().unwrap_or_default();
+        runs.sort_by(|x, y| x.out_dir.cmp(&y.out_dir));
+        runs
+    };
+    assert_eq!(as_set(&one), as_set(&two));
+    assert_eq!(as_set(&one).len(), 2);
+    let seen = |p: &test_runner::ParsedBuild| {
+        test_runner::tested_build_run(p, "path+file:///w/p#0.1.0")
+            .map(Option::<&test_runner::BuildScriptRun>::cloned)
+    };
+    assert_eq!(seen(&one), seen(&two));
+    assert!(seen(&one).is_err());
 }

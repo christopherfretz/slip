@@ -295,6 +295,20 @@ impl Pool {
         })
     }
 
+    /// Whether the helper thread is currently inside (or just returning from)
+    /// its blocking FIFO `read` (test synchronisation only, WP-235).
+    #[doc(hidden)]
+    pub fn helper_is_reading(&self) -> bool {
+        self.shared.as_ref().is_some_and(|sh| sh.lock().reading)
+    }
+
+    /// Number of currently queued pending requests (test synchronisation only,
+    /// WP-235).
+    #[doc(hidden)]
+    pub fn pending_count(&self) -> usize {
+        self.shared.as_ref().map_or(0, |sh| sh.lock().pending.len())
+    }
+
     /// Blocks until a slot is available: the implicit token if it is free,
     /// else one byte from the pool. Without a jobserver it returns at once.
     pub fn acquire(&self) -> Token {

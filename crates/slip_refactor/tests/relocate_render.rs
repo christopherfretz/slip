@@ -1054,21 +1054,14 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // were retired by WP-238 / FD-1, design 232r §2.3 & §6.4: friend-form rows now write
         // by referent rather than qualifier spelling. The 3 same-namespace images
         // (`c2v_friend_spec_owned_none`, `wp232_friend_both_move`, `wp232b_friend_tmpl_cap`)
-        // now verify, each checked with clang 19 + `nm`. The 3 cross-namespace split images
+        // verify, each checked with clang 19 + `nm`. The 3 cross-namespace split images
         // (`c2v_friend_spec_owned_stay_class`, `wp232b_friend_split`,
-        // `wp232r_var_friend_fn_stays`) narrow to `kiln_wp4018_friend_parmvar_ctx` below.)
-        //
-        // WP-238 / Kiln WP-4018: a qualified friend with a non-enclosing namespace qualifier
-        // (`friend constexpr int ::acme::fsp<>(FS);` in `legacy::FS`, or `::acme::g<>(C)` in
-        // `legacy::C`, or `::legacy::g<>(C)` in `acme::C`) leaves its prototype `ParmVar`
-        // ownerless with `ctx = qualifier namespace`, moving the parameter type's
-        // `written_ref` into `<qualifier>::<operands>` (`derived_changed`). Fails closed;
-        // removed when Kiln WP-4018 lands at the pin (also pinned directly on Kiln's AST by
-        // `slip_digest --test ledger_facts wp238_kiln_wp4018_friend_prototype_parmvar_holder`).
-        "kiln_wp4018_friend_parmvar_ctx" => (
-            K,
-            "K: Kiln WP-4018: qualified friend leaves prototype ParmVar ctx = qualifier namespace",
-        ),
+        // `wp232r_var_friend_fn_stays`) narrowed to `kiln_wp4018_friend_parmvar_ctx`, which
+        // WP-241 retired: since Kiln WP-4018 (#1079, pin `647e2d61f`) the friend owns the
+        // prototype `ParmVar`s of a qualified friend with a non-enclosing namespace qualifier,
+        // so no `<qualifier>::<operands>` is `derived_changed` and all 3 right images verify.
+        // Kiln's record is pinned by `slip_digest --test ledger_facts`
+        // `wp241_kiln_wp4018_friend_prototype_parmvar_holder_is_the_friend`.)
         // (`friend_requalified` (2 pins) and `render_edits_readonly` (2 pins) were retired
         // by WP-232: the reference render edits owned files only. `c2v_friend_spec_readonly`
         // and `wp220_r1` verify; the friend images are `requalified_dependent_friend`.)
@@ -1129,21 +1122,10 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "tu_local_one_key" => {
             (P1, "P1: verify's stated limit: two TU-local units of one key, one moves")
         }
-        // Kiln request KM2 (`docs/requests/KM2-file-scope-asm-extent.md`):
-        // `parse_file_scope_asm` records no declaration extent, so a direct file-scope
-        // `asm` of `legacy` is no unit of the extract and in no `kept` list when it
-        // stays: verify reports it `stale … left … legacy::(unnamed)`. Fails closed.
-        "kiln_km2_asm_extent" => {
-            (K, "K: Kiln KM2: a file-scope `asm` records no declaration extent")
-        }
-        // Review 232c N 2: `friend class Y;` with `using namespace impl;` in the enclosing
-        // namespace. Clang binds the friend to `impl::Y`; Kiln declares a new `legacy::Y`
-        // (Kiln WP-4009, sema, bundled with WP-4003; ledger row 93). Verify rejects the
-        // right image (`added … <friend acme::impl::Y>`, `removed legacy::Y`). Fails
-        // closed; removed when WP-4009 lands at the pin.
-        "kiln_wp4009_friend_class_through_directive" => {
-            (K, "K: Kiln WP-4009: `friend class X;` ignores a using-directive's X")
-        }
+        // (`kiln_km2_asm_extent` (3 pins) and `kiln_wp4009_friend_class_through_directive`
+        // (1 pin) were retired by WP-241: Kiln WP-4000 records a direct file-scope `asm`'s
+        // declaration extent, and Kiln WP-4009 binds `friend class Y;` through a
+        // using-directive in the innermost namespace, as clang 19 does. All 4 verify.)
         // Review 232c N 1, design 09's S5 arrival: a dependency's more constrained
         // `acme::g` arrives at a call of the moved `g` (a template-id), and the fold pins
         // nothing for an arrival. Verify reports `changed`. Fails closed, a wrong image
@@ -9757,16 +9739,14 @@ fn render_wp232_collision_asm_split_blocks() {
     assert_eq!((staying, moving), (at(0), at(1)));
 }
 
-/// Direct-member sibling of `render_wp232_collision_asm_split_blocks`, live for Kiln
-/// request KM2 (`docs/requests/KM2-file-scope-asm-extent.md`: `parse_file_scope_asm`
-/// records no `decl_extents`). Today the extract records no unit for a direct `asm`, so
-/// the fold sees no collision and each copy goes with its block; the image compiles and
-/// verify rejects it (`stale … left … legacy::(unnamed)`, the staying `asm` is in no
-/// `kept` list: pin `wp232_km2_coll_direct_asm`, class `kiln_km2_asm_extent`). Fails
-/// closed. When KM2 lands the `asm` is recorded and this test flips: it becomes
-/// `render_wp232_collision_asm_split_blocks` without `extern "C++"`.
+/// Direct-member sibling of `render_wp232_collision_asm_split_blocks` (Kiln request
+/// KM2, `docs/requests/KM2-file-scope-asm-extent.md`). Since Kiln WP-4000 (#1075,
+/// `9ba2e8364`) a direct `asm` has its declaration extent, so the extract records its
+/// unit and the collision fails the fold (design 232r §5.5), naming both copies at the
+/// `asm` itself. Before WP-241's pin the extract recorded no unit, each copy went with
+/// its block and verify rejected the image (pin `wp232_km2_coll_direct_asm`, removed).
 #[test]
-fn render_wp232_km2_collision_direct_asm_left_stale() {
+fn render_wp232_km2_collision_direct_asm_split_blocks() {
     let x = "#pragma once\n\
              namespace legacy { asm(\"\"); struct S { int x; }; }\n\
              namespace legacy { asm(\"\"); struct M { int y; }; }\n\
@@ -9774,14 +9754,14 @@ fn render_wp232_km2_collision_direct_asm_left_stale() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){1}.x + $(legacy::M){2}.y + $(legacy::moved_fn)(); }\n";
     let files = [("x.h", x), ("m.cpp", m)];
-    let r = run("wp232_km2_coll_direct_asm", &files, &one("m.cpp"), "stay legacy::S\n");
-    assert!(
-        extracted_unnamed_keys(&r.fx).is_empty(),
-        "KM2 landed: a direct `asm` is recorded now; make this the direct-member \
-         `render_wp232_collision_asm_split_blocks`"
+    let (staying, moving) = content_key_split_error(
+        "wp232_km2_coll_direct_asm",
+        &files,
+        &one("m.cpp"),
+        "stay legacy::S\n",
     );
-    assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
-    assert!(r.stays("legacy::S") && !r.stays("legacy::M"), "{}", r.summary());
+    let at = |n| ("x.h".to_owned(), nth_offset(x, "asm", n));
+    assert_eq!((staying, moving), (at(0), at(1)));
 }
 
 /// WP-232 FR1 (R3 variant 2 — Bug class 2): the same C++26 `consteval { ... }` block
@@ -9926,13 +9906,13 @@ fn render_wp232_staying_file_scope_asm_verifies() {
     }
 }
 
-/// Direct-member sibling of `render_wp232_staying_file_scope_asm_verifies`, live for
-/// Kiln request KM2 (`docs/requests/KM2-file-scope-asm-extent.md`). Today the staying
-/// direct `asm` is recorded as no unit and exported in no `kept` list: verify rejects
-/// the image (`stale … left … legacy::(unnamed)`, pin `wp232_km2_direct_asm`, class
-/// `kiln_km2_asm_extent`). Fails closed; flips when KM2 lands.
+/// Direct-member sibling of `render_wp232_staying_file_scope_asm_verifies` (Kiln
+/// request KM2, `docs/requests/KM2-file-scope-asm-extent.md`). Since Kiln WP-4000
+/// (#1075, `9ba2e8364`) the staying direct `asm` has its declaration extent: the extract
+/// records its content key, the fold exports it in `kept`, and verify accepts the image
+/// (pin `wp232_km2_direct_asm`, removed by WP-241).
 #[test]
-fn render_wp232_km2_staying_direct_asm_left_stale() {
+fn render_wp232_km2_staying_direct_asm_verifies() {
     let x = "#pragma once\n\
              namespace legacy { asm(\"\"); struct S { int x; }; }\n\
              namespace legacy { inline int moved_fn() { return 12; } }\n";
@@ -9941,11 +9921,11 @@ fn render_wp232_km2_staying_direct_asm_left_stale() {
     let r =
         run("wp232_km2_direct_asm", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::S\n");
     assert!(r.stays("legacy::S") && !r.stays("legacy::moved_fn()"), "{}", r.summary());
-    assert!(
-        extracted_unnamed_keys(&r.fx).is_empty(),
-        "KM2 landed: a direct `asm` is recorded now; make this the direct-member \
-         `render_wp232_staying_file_scope_asm_verifies`"
-    );
+    let unnamed = extracted_unnamed_keys(&r.fx);
+    assert_eq!(unnamed.len(), 1, "expected 1 direct file-scope asm content key: {unnamed:?}");
+    for k in &unnamed {
+        assert!(r.out.stay_set.kept.contains(k), "direct asm key {k} missing from kept");
+    }
 }
 
 /// WP-232 FR1 (R4(b) — kills mutant K3 for `DeclKind::ConstevalBlock`): a C++26
@@ -11067,16 +11047,16 @@ fn render_wp232r_tu_local_include_in_unnamed_fails_closed() {
     assert!(e.contains("unit_unknown: unnamed_scope"), "{e}");
 }
 
-/// Review 232c N 2, Kiln WP-4009 (sema; bundled with WP-4003): `friend class Y;` inside
-/// `legacy::C`, with `using namespace impl;` in `legacy`. Clang 19 binds the friend to
-/// `legacy::impl::Y` (`[namespace.memdef]`: ordinary lookup through the directive finds
-/// it), so `Y::peek(C{})` reads `p` and returns 1 in both images (the post image is
-/// right; `link_run` runs both). Kiln declares a new `legacy::Y` instead, so verify
-/// rejects the right image (`added acme::C::<friend acme::impl::Y>`, `removed
-/// legacy::Y`): pinned `kiln_wp4009_friend_class_through_directive`, ledger row 93.
-/// Fails closed. When WP-4009 lands at the pin, the pin is removed and this verifies.
+/// Review 232c N 2, Kiln WP-4009 (sema; #1075 `9ba2e8364`): `friend class Y;` inside
+/// `legacy::C`, with `using namespace impl;` in `legacy` (the innermost enclosing
+/// namespace). Clang 19 binds the friend to `legacy::impl::Y` (`[namespace.memdef]`:
+/// ordinary lookup through the directive finds it), so `Y::peek(C{})` reads `p` and
+/// returns 1 in both images (`link_run` runs both). Since WP-4009 Kiln binds it too, and
+/// verify accepts the right image (pin `wp232r_kiln_wp4009_friend_udir`, class
+/// `kiln_wp4009_friend_class_through_directive`, removed by WP-241; ledger row 93).
+/// gcc declares a new `legacy::Y` here; clang 19 and Kiln agree.
 #[test]
-fn known_limit_kiln_wp4009_friend_class_through_directive() {
+fn render_wp232r_wp4009_friend_class_through_directive_verifies() {
     let x = "#pragma once\n\
              namespace legacy {\n\
              namespace impl { struct Y { static constexpr int peek(auto t) { return requires { t.p; } ? 1 : 3; } }; }\n\
@@ -11622,8 +11602,10 @@ fn render_wp232r_tu_local_static_assert_two_files_no_collision() {
     assert!(r.stays("legacy::S") && !r.stays("legacy::M"), "{}", r.summary());
 }
 
-/// KM2 variant: a staying `asm` in a nested opening (no `extern "C++"`). Today the
-/// extract records it as no unit (no declaration extent), as for a direct `asm`.
+/// KM2 variant: a staying `asm` in a nested opening (no `extern "C++"`). Since Kiln
+/// WP-4000 (#1075, `9ba2e8364`) it has its declaration extent: its content key is
+/// recorded and kept, and verify accepts the image (pin `wp232_km2_nested_asm`, removed
+/// by WP-241).
 #[test]
 fn render_wp232r_km2_nested_opening_asm() {
     let x = "#pragma once\n\
@@ -11638,10 +11620,11 @@ fn render_wp232r_km2_nested_opening_asm() {
         "stay legacy::in::S\n",
     );
     assert!(r.stays("legacy::in::S") && !r.stays("legacy::moved_fn()"), "{}", r.summary());
-    assert!(
-        extracted_unnamed_keys(&r.fx).is_empty(),
-        "KM2 landed: a nested `asm` is recorded now; assert it is in `kept`"
-    );
+    let unnamed = extracted_unnamed_keys(&r.fx);
+    assert_eq!(unnamed.len(), 1, "expected 1 nested file-scope asm content key: {unnamed:?}");
+    for k in &unnamed {
+        assert!(r.out.stay_set.kept.contains(k), "nested asm key {k} missing from kept");
+    }
 }
 
 /// The review of P-b, landed as permanent tests (its fix round).

@@ -3,8 +3,8 @@
 # -fvisibility=hidden): GLOBAL DEFAULT UND _ZN1n1hEi and _ZN1n2fdIiEEiT_ on both sides; with the plain declaration in a
 # hidden opening and the class in a plain one, UND HIDDEN: the instantiated friend declaration does
 # not count beside a declaration at namespace scope. n::h's unit is determinate and equal; the class
-# template, its instantiation, its friend declaration and the namespace (its attribute) differ.
-changed n
+# template, its instantiation and its friend declaration differ (the namespace's unit holds no
+# visibility since WP-261).
 changed n::S
 changed n::S<int>
 changed n::S::friend n::h(int)

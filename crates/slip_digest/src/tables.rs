@@ -2136,6 +2136,41 @@ pub(crate) mod friend_form_kind {
     }
 }
 
+/// `kiln_ast::friend_form::FriendBinding`.
+pub(crate) mod friend_binding {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("rule", Decision::Out),
+        ("bound", Decision::Out),
+        ("via", Decision::Out),
+        ("introduces", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::friend_form::FriendBindingRule`.
+pub(crate) mod friend_binding_rule {
+    use super::{Decision, Row, kiln};
+
+    pub(crate) const INNERMOST_NAMESPACE: Row = Row { tag: 1, decision: Decision::Out };
+    pub(crate) const ORDINARY: Row = Row { tag: 2, decision: Decision::Out };
+    pub(crate) const QUALIFIED: Row = Row { tag: 3, decision: Decision::Out };
+    pub(crate) const ENCLOSING_CLASS: Row = Row { tag: 4, decision: Decision::Out };
+    pub(crate) const IMPLICIT: Row = Row { tag: 5, decision: Decision::Out };
+    pub(crate) const INNERMOST_NAMESPACE_SUBTREE: Row = Row { tag: 6, decision: Decision::Out };
+
+    pub(crate) fn row(v: &kiln::ast::friend_form::FriendBindingRule) -> Row {
+        match v {
+            kiln::ast::friend_form::FriendBindingRule::InnermostNamespace => INNERMOST_NAMESPACE,
+            kiln::ast::friend_form::FriendBindingRule::Ordinary => ORDINARY,
+            kiln::ast::friend_form::FriendBindingRule::Qualified => QUALIFIED,
+            kiln::ast::friend_form::FriendBindingRule::EnclosingClass => ENCLOSING_CLASS,
+            kiln::ast::friend_form::FriendBindingRule::Implicit => IMPLICIT,
+            kiln::ast::friend_form::FriendBindingRule::InnermostNamespaceSubtree => INNERMOST_NAMESPACE_SUBTREE,
+        }
+    }
+}
+
 /// `kiln_ast::slot::ColdMap`.
 pub(crate) mod cold_map {
     use super::Decision;
@@ -2193,6 +2228,8 @@ pub(crate) mod cold_decl_data {
         ("written_decl_type", Decision::Unsupported),
         ("decl_qualifier", Decision::Unsupported),
         ("friend_spec_locs", Decision::Out),
+        ("friend_bindings", Decision::Out),
+        ("friend_spec_using_candidates", Decision::Out),
     ];
 }
 
@@ -6420,9 +6457,12 @@ pin!(kiln::ast::friend_form::FriendFormFlags, 0x2ffe_cd5b_196a_975a);
 pin!(kiln::ast::friend_form::FriendDeclSpecBits, 0x9fcd_2d3e_3b7c_0bd2);
 pin!(kiln::ast::friend_form::FriendDeclSpecLocs, 0xcff2_2741_049d_5abb);
 pin!(kiln::ast::friend_form::FriendFormKind, 0x829f_9123_bf69_76d1);
+pin!(kiln::ast::friend_form::FriendBinding, 0xa440_c3c2_b576_8ad3);
+pin!(kiln::ast::friend_form::FriendBindingRule, 0x2ff2_8ba3_7594_05a3);
 pin!(kiln::ast::slot::ColdMap<(kiln::ast::ids::DeclId, u32), kiln::ast::ids::ListId>, 0xbf76_87a6_006c_ff25);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::decl::SubstFailedKind>, 0x3efa_6000_5e22_97f8);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::fp::FpOverride>, 0x506e_4417_765e_75d6);
+pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::friend_form::FriendBinding>, 0x4b5b_f577_dac8_1ed4);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::friend_form::FriendDeclSpecLocs>, 0x4a6f_70bf_9668_a665);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::ids::DeclId>, 0xa7c2_3046_f96d_5571);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::ids::ExprId>, 0x5f56_c961_1b2a_8341);
@@ -6460,9 +6500,9 @@ pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::ExprId, kiln::source::Loc>, 0x961f
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::ExprId, kiln::source::symbol::Symbol>, 0x606a_dfbd_bb9a_cf74);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::StmtId, kiln::ast::oper_lookup::OperSetId>, 0x546e_0ae1_32fc_5262);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::StmtId, kiln::ast::stmt::ContractSite>, 0x9dfd_ba51_15ad_9f92);
-pin!(kiln::ast::decl::ColdDeclData, 0x086d_387c_a30c_d45a);
+pin!(kiln::ast::decl::ColdDeclData, 0xa126_ab48_28f8_d16f);
 pin!(kiln::ast::decl::SubstFailedKind, 0x0f5d_3a9f_227b_348b);
-pin!(kiln::ast::decl::DeclArena, 0xfbe9_b74d_6ef4_d0a7);
+pin!(kiln::ast::decl::DeclArena, 0xbc3f_edcd_4c3d_91c1);
 pin!(kiln::ast::journal::Journal<(u32, u32)>, 0x8477_87e4_b631_299d);
 pin!(kiln::ast::journal::Journal<kiln::ast::ids::DeclId>, 0x1664_736a_fc45_fedd);
 pin!(kiln::ast::redecl::RedeclGroup, 0xdcb6_beb1_06bc_57f4);
@@ -6617,7 +6657,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0x15df_375d_fd9a_6af8);
+pin!(kiln::ast::ast::Ast, 0xbc36_6f11_12ea_0481);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x87ee_ca39_3a9c_50e6);
 pin!(kiln::ast::decl_extents::DeclExtent, 0xcb1f_faf8_1d30_8082);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);

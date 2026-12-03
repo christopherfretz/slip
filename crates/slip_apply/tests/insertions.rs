@@ -6888,22 +6888,57 @@ fn fr13_header_name_after_a_number_still_refused() {
 /// directive to its far `>`, so a directive of many `<` cost its length
 /// squared (2.57 s for 10,000 characters in a debug build). Header-name
 /// scans are now shared, and 40,000 characters of `<1` (a header name
-/// from each `<` to the `>`), and of `<'"` in a `#define`, take well under
-/// the bound here (about 0.3 s; squared, about 40 s).
+/// from each `<` to the `>`), and of `<'"` in a `#define`, take linear
+/// directive-scan work (exact work counter, WP-235; squared would be
+/// ~400,000,000 header-name character steps).
 #[test]
 fn fr13_many_angles_in_a_directive_cost_linear_time() {
     let path: &[u8] = b"/src/a.cc";
     let lt_many = format!("#if 1{} > 0\nint a = 1;\n#endif\nint z = 0;\n", "<1".repeat(20_000));
     let lt_quotes = format!("#define X {}>\nint a = 1;\nint z = 0;\n", "<'\"".repeat(13_334));
-    for (name, pre) in [("lt-many", lt_many), ("lt-quotes", lt_quotes)] {
+    for (name, pre, max_pops_mult, max_hdr_mult) in [
+        // Measured: lt-many len=40039 -> directive_pops=160036 (~4*len),
+        // header_name_chars=160004 (~4*len); tighten to ~2.5x measured (WP-235 N-8).
+        ("lt-many", lt_many, 10u64, Some(10u64)),
+        // Measured: lt-quotes len=40036 -> directive_pops=53356 (~1.33*len),
+        // header_name_chars=0; tighten to ~3x measured (WP-235 N-8).
+        ("lt-quotes", lt_quotes, 4u64, None),
+    ] {
         let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
         let z = fr3_find(&pre, "int z");
         let ie = ins(z, Side::Before, 0, (z, z + 3), lit("int INSM = 7;"));
-        let t0 = std::time::Instant::now();
+        let _ = slip_apply::take_directive_scan_work();
         let r = fr3_image(f, vec![], vec![ie], 0);
-        let dt = t0.elapsed();
+        let work = slip_apply::take_directive_scan_work();
         assert!(r.is_ok(), "{name}: {:?}", r.err());
-        assert!(dt < std::time::Duration::from_secs(10), "{name}: {dt:?}");
+        let len = pre.len() as u64;
+        eprintln!(
+            "fr13 {name}: len={len} directive_pops={} header_name_chars={}",
+            work.directive_pops, work.header_name_chars
+        );
+        // `compose::scan` evaluates each file under the fixed set of readings
+        // (<= 8 dialects), so linear work is bounded by a small constant * len.
+        let pop_budget = len * max_pops_mult;
+        assert!(
+            work.directive_pops > 0 && work.directive_pops <= pop_budget,
+            "{name}: directive_pops={} exceeds linear budget <= {pop_budget} (len={len})",
+            work.directive_pops,
+        );
+        if let Some(hdr_mult) = max_hdr_mult {
+            let hdr_budget = len * hdr_mult;
+            assert!(
+                work.header_name_chars > 0 && work.header_name_chars <= hdr_budget,
+                "{name}: header_name_chars={} exceeds linear budget <= {hdr_budget} (len={len}; \
+                 unshared scan is quadratic ~len^2/4)",
+                work.header_name_chars,
+            );
+        } else {
+            assert_eq!(
+                work.header_name_chars, 0,
+                "{name}: #define must not scan header names, got {}",
+                work.header_name_chars,
+            );
+        }
     }
 }
 

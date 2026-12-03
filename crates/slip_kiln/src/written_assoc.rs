@@ -218,6 +218,7 @@ impl AssocSetResult {
 #[derive(Default)]
 pub(crate) struct AssocCache {
     types: FxHashMap<TypeId, Result<Rc<CachedAssoc>, AssocUnknown>>,
+    pub(crate) work_steps: u64,
 }
 
 struct CachedAssoc {
@@ -239,6 +240,15 @@ struct CachedAssoc {
 #[doc(hidden)]
 pub fn associated_set(unit: &Unit<'_>, types: &[QualType]) -> AssocSetResult {
     associated_set_of_types(unit.ast(), types)
+}
+
+/// [`associated_set`] together with the exact count of `expand_type_cached`
+/// visits (`work_steps`). Test and diagnostic use only (WP-235).
+#[doc(hidden)]
+pub fn associated_set_counted(unit: &Unit<'_>, types: &[QualType]) -> (AssocSetResult, u64) {
+    let mut cache = AssocCache::default();
+    let res = associated_set_of_types_cached(unit.ast(), types, &mut cache);
+    (res, cache.work_steps)
 }
 
 /// [`associated_set`] directly over an [`Ast`]. Test and diagnostic use
@@ -509,6 +519,7 @@ fn expand_type_cached(
     cache: &mut AssocCache,
     in_progress: &mut FxHashSet<TypeId>,
 ) -> Result<Rc<CachedAssoc>, AssocUnknown> {
+    cache.work_steps += 1;
     if depth > MAX_DEPTH {
         return Err(AssocUnknown::DepthLimit);
     }

@@ -1,0 +1,4 @@
+# WP-241 FR1 (review-241 M3, Kiln WP-4018): a friend that is not a specialisation owns its prototype `ParmVar` but T5 does not apply; the entry stays unread, as a plain function's parameter's does (no `derived-changed`). Kills a T5 that takes the parameters of any friend.
+exact derived
+removed n::X
+removed n::X::a

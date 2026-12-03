@@ -32,6 +32,9 @@
 //! - `states <state>…`: the report's observer states, other than `plan`
 //!   and `selected`;
 //! - `finding <kind> <name>`: a finding group of the report;
+//! - `no finding <kind> <name>` (WP-261): no finding group of the report is
+//!   that one;
+//! - `findings <n>` (WP-261): the report has exactly `n` finding groups;
 //! - `stale kept_via` or `stale direct`: an observer the report finds stale
 //!   (`agreement.stale`, `spec/verify.md` §9.2) by that count;
 //! - `stale observers <n>`: the report has exactly `n` stale entries;
@@ -486,6 +489,16 @@ fn check(rel: &str) {
                     _ => panic!("{rel}: expect: {l}"),
                 };
                 assert!(r.stale.iter().any(by), "{rel}: no observer stale by {c}: {r:?}");
+            } else if let Some(f) = l.strip_prefix("no finding ") {
+                let (kind, name) =
+                    f.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
+                assert!(
+                    !r.findings.iter().any(|(k, n)| k == kind && n == name),
+                    "{rel}: a finding `{kind} {name}`: {r:?}"
+                );
+            } else if let Some(n) = l.strip_prefix("findings ") {
+                let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+                assert_eq!(r.findings.len(), n, "{rel}: the finding groups: {r:?}");
             } else if let Some(f) = l.strip_prefix("finding ") {
                 let (kind, name) =
                     f.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
@@ -838,11 +851,10 @@ wrong_images! {
     revisit7_s7_dep_static_assert => "revisit7/s7-dep-static-assert";
     revisit7_s8_dep_using_directive => "revisit7/s8-dep-using-directive";
     revisit7_s9_dep_alias => "revisit7/s9-dep-alias";
-    // WP-238 (FD-1) retired the `FriendForm.qualifier` mismatch on this right image:
-    // only `derived_changed acme::<operands>` remains due to Kiln WP-4018 ("a qualified
-    // friend with a non-enclosing namespace qualifier leaves the prototype ParmVar
-    // ownerless"). Live pin asserts today's fail-closed outcome and flips loudly when
-    // Kiln WP-4018 lands.
+    // WP-238 (FD-1) retired the `FriendForm.qualifier` mismatch on this right image, and
+    // WP-241's pin (Kiln WP-4018, #1079: the friend owns the prototype `ParmVar` of a
+    // qualified friend with a non-enclosing namespace qualifier) retired the remaining
+    // `derived_changed acme::<operands>`: it is accepted.
     wp232_requalified_dependent_friend_right => "wp232/requalified-dependent-friend-right";
     wp232_requalified_dependent_friend_captured_by_global => "wp232/requalified-dependent-friend-captured-by-global";
     wp238_a1_friend_spec_captured_by_dest => "wp238/a1-friend-spec-captured-by-dest";
@@ -867,25 +879,33 @@ wrong_images! {
     wp238_close_two_view_fn_dep_split_inst => "wp238/two-view-fn-dep-split-inst";
     wp238_close_fn_dep_all_move_right => "wp238/fn-dep-all-move-right";
     wp238_close_a2_same_sig_no_call => "wp238/a2-same-sig-no-call";
+    wp261_w01_hidden_dropped => "wp261/w01-hidden-dropped";
+    wp261_w02_hidden_swapped => "wp261/w02-hidden-swapped";
+    wp261_w03_abi_tag_first => "wp261/w03-abi-tag-first";
+    wp261_w03_abi_tag_first_right => "wp261/w03-abi-tag-first-right";
+    wp261_w04_abi_tag_lost => "wp261/w04-abi-tag-lost";
+    wp261_w04_abi_tag_lost_right => "wp261/w04-abi-tag-lost-right";
+    wp261_w05_deprecated_lost => "wp261/w05-deprecated-lost";
+    wp261_w05_deprecated_lost_right => "wp261/w05-deprecated-lost-right";
+    wp261_w06_inline_lost => "wp261/w06-inline-lost";
+    wp261_w07_extern_c_lost => "wp261/w07-extern-c-lost";
+    wp261_w08_pragma_vis_suspended => "wp261/w08-pragma-vis-suspended";
+    wp261_w09_hidden_swapped_kinds => "wp261/w09-hidden-swapped-kinds";
+    wp261_w10_type_visibility_swapped => "wp261/w10-type-visibility-swapped";
+    wp261_w11_hidden_outer_swapped => "wp261/w11-hidden-outer-swapped";
 }
 
-/// WP-238 (FD-1): `wp232/requalified-dependent-friend-right` must have ONLY
-/// `derived_changed acme::<operands>` (Kiln WP-4018) and ZERO `legacy::FS` or
-/// `<friend ...>` findings (pinning both FD-1's referent fix and Kiln WP-4018).
+/// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):
+/// `wp232/requalified-dependent-friend-right` is accepted with ZERO findings: no
+/// `legacy::FS` or `<friend ...>` finding (FD-1's referent fix) and no
+/// `derived_changed acme::<operands>` (the friend owns its prototype `ParmVar`).
 #[test]
-fn wp238_requalified_dependent_friend_right_only_kiln_wp4018_operands() {
+fn wp241_requalified_dependent_friend_right_accepted_since_kiln_wp4018() {
     let rel = "wp232/requalified-dependent-friend-right";
     let work = common::work_root().join("verify-wrong-images").join("wp238-wp4018-exact");
     let _ = std::fs::remove_dir_all(&work);
     let r = run(rel, &work);
-    assert!(
-        !r.accepted(),
-        "Kiln WP-4018 fixed! Flip wp232/requalified-dependent-friend-right to accept: {r:?}"
-    );
-    assert_eq!(
-        r.findings,
-        vec![("derived_changed".to_owned(), "acme::<operands>".to_owned())],
-        "expected only Kiln WP-4018's `derived_changed acme::<operands>` (no friend-form findings): {r:?}"
-    );
+    assert!(r.accepted(), "the right image is accepted since Kiln WP-4018: {r:?}");
+    assert!(r.findings.is_empty(), "no finding since Kiln WP-4018 and FD-1: {r:?}");
     let _ = std::fs::remove_dir_all(&work);
 }

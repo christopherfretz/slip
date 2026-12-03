@@ -127,6 +127,8 @@ pub(crate) struct WalkResult {
     /// `#pragma once` of it took effect under influence (or the stream
     /// could not be ordered).
     pub once_skip: Option<u32>,
+    /// Exact work steps recorded during `macro_walk::run` (WP-235).
+    pub work_steps: u64,
 }
 
 /// What the walk is told of the translation unit's files and instances.
@@ -186,8 +188,9 @@ struct Name {
 }
 
 /// Inserts every element of `src` into sorted, deduplicated `dst`.
-fn merge_sorted(dst: &mut Vec<u32>, src: &[u32]) {
+fn merge_sorted(dst: &mut Vec<u32>, src: &[u32], work_steps: &mut u64) {
     for &x in src {
+        *work_steps += 1;
         if let Err(pos) = dst.binary_search(&x) {
             dst.insert(pos, x);
         }
@@ -230,9 +233,11 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
     // restored) is read-only: its chain holds a read-only definition.
     let mut chain_ro: Vec<bool> = vec![true; stream.defs.len()];
     let mut names: Vec<Name> = vec![Name::default(); stream.names as usize];
+    let mut work_steps = 0u64;
     // G1's pre-pass: the evented names. Only the name of a stack event is
     // read; never its kind, pairing, order or depth.
     for ev in &stream.events {
+        work_steps += 1;
         if let PpEventKind::Stack { name } = ev.kind
             && let Some(n) = names.get_mut(name as usize)
         {
@@ -251,6 +256,7 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
     };
 
     for ev in &stream.events {
+        work_steps += 1;
         let file_nonro = ev.file.is_some_and(|f| (classes.file_nonro)(f));
         let here = infl(&stack);
         let nonro = file_nonro || here;
@@ -282,6 +288,7 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
             }
             PpEventKind::Leave => {
                 while let Some(f) = stack.pop() {
+                    work_steps += 1;
                     if matches!(f, Frame::Inst { .. }) {
                         break;
                     }
@@ -295,12 +302,22 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                     &def_cmdline,
                     reads_lo..reads_hi,
                     ev.file,
+                    &mut work_steps,
                 );
                 let taken = outcome == CondOutcome::Taken;
                 let skipped = matches!(outcome, CondOutcome::NotTaken | CondOutcome::NotEvaluated);
                 let here_cmd = cur_cmd(&stack).to_vec();
                 let Reads { own: acc, own_exempt: acc_exempt, cmdline: acc_cmdline, predef } =
-                    step_group(&mut stack, kind, here, &here_cmd, taken, ro_ctx, reads);
+                    step_group(
+                        &mut stack,
+                        kind,
+                        here,
+                        &here_cmd,
+                        taken,
+                        ro_ctx,
+                        reads,
+                        &mut work_steps,
+                    );
                 if skipped && let Some(slot) = bits.get_mut(cond as usize) {
                     let has_cmd = !acc_cmdline.is_empty();
                     *slot = EVALUATED
@@ -323,7 +340,7 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                 if !here_cmd.is_empty()
                     && let Some(x) = def_cmdline.get_mut(d)
                 {
-                    merge_sorted(x, here_cmd);
+                    merge_sorted(x, here_cmd, &mut work_steps);
                 }
                 let prev_ro =
                     pd.prev.is_some_and(|p| chain_ro.get(p as usize).copied().unwrap_or(true));
@@ -360,9 +377,9 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                 } else if !here_cmd.is_empty() {
                     // SF-F1: `#undef` inside a cmdline-influenced taken group.
                     if let Some(e) = ended {
-                        merge_sorted(&mut n.cmdline_undef, here_cmd);
+                        merge_sorted(&mut n.cmdline_undef, here_cmd, &mut work_steps);
                         if let Some(ec) = def_cmdline.get(e as usize) {
-                            merge_sorted(&mut n.cmdline_undef, ec);
+                            merge_sorted(&mut n.cmdline_undef, ec, &mut work_steps);
                         }
                     }
                 } else {
@@ -374,8 +391,8 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
         }
     }
     let (computed_include, disturbed_guard, once_skip) =
-        inclusion_hits(stream, classes, &names, &entered_infl);
-    WalkResult { bits, cmdline_macros, computed_include, disturbed_guard, once_skip }
+        inclusion_hits(stream, classes, &names, &entered_infl, &mut work_steps);
+    WalkResult { bits, cmdline_macros, computed_include, disturbed_guard, once_skip, work_steps }
 }
 
 /// Rule (2)(g) and (h), G3 and G4 of design 180r3: the first inclusion row
@@ -398,11 +415,13 @@ fn inclusion_hits(
     classes: &mut Classes<'_>,
     names: &[Name],
     entered_infl: &HashSet<FileId>,
+    work_steps: &mut u64,
 ) -> (Option<u32>, Option<u32>, Option<u32>) {
     let mut computed = None;
     let mut guard = None;
     let mut once = None;
     for (i, inc) in stream.incs.iter().enumerate() {
+        *work_steps += 1;
         if computed.is_some() && guard.is_some() && once.is_some() {
             break;
         }
@@ -453,6 +472,7 @@ struct Reads {
 /// distinct root command-line macro name indices read (empty when none),
 /// and whether one bound a compiler predefine. A read of an evented name
 /// (G1) or of a state builtin (G2) is a hit, and never exempt.
+#[allow(clippy::too_many_arguments, reason = "internal read-hit helper with loop work counter")]
 fn read_hits(
     stream: &PpStream,
     names: &[Name],
@@ -460,6 +480,7 @@ fn read_hits(
     def_cmdline: &[Vec<u32>],
     range: std::ops::Range<u32>,
     file: Option<FileId>,
+    work_steps: &mut u64,
 ) -> Reads {
     let mut own = false;
     let mut own_exempt = false;
@@ -467,6 +488,7 @@ fn read_hits(
     let mut predef = false;
     let reads = stream.reads.get(range.start as usize..range.end as usize).unwrap_or(&[]);
     for r in reads {
+        *work_steps += 1;
         let Some(n) = names.get(r.name as usize) else { continue };
         if n.evented || r.state {
             own = true;
@@ -479,12 +501,12 @@ fn read_hits(
             let own_file = def.is_some_and(|x| x.file.is_some() && x.file == file);
             predef |= def.is_some_and(|x| x.predefined);
             if let Some(dc) = def_cmdline.get(d) {
-                merge_sorted(&mut cmdline, dc);
+                merge_sorted(&mut cmdline, dc, work_steps);
             }
             (owned_def, owned_def && !own_file)
         } else {
             if !n.cmdline_undef.is_empty() {
-                merge_sorted(&mut cmdline, &n.cmdline_undef);
+                merge_sorted(&mut cmdline, &n.cmdline_undef, work_steps);
             }
             (n.cleared, n.cleared)
         };
@@ -498,6 +520,7 @@ fn read_hits(
 /// `taken`, in a read-only context `ro_ctx`) whose own `reads` are given;
 /// `here` and `here_cmd` are the influence and command-line provenance
 /// before it. Returns what the conditional and its earlier branches read.
+#[allow(clippy::too_many_arguments, reason = "internal group-step helper with loop work counter")]
 fn step_group(
     stack: &mut Vec<Frame>,
     kind: CondKind,
@@ -506,13 +529,14 @@ fn step_group(
     taken: bool,
     ro_ctx: bool,
     reads: Reads,
+    work_steps: &mut u64,
 ) -> Reads {
     let Reads { own, own_exempt, cmdline, predef } = reads;
     if kind.is_opener() {
         let ret_cmd = cmdline.clone();
         let mut inner_cmd = here_cmd.to_vec();
         if taken && ro_ctx && !cmdline.is_empty() {
-            merge_sorted(&mut inner_cmd, &cmdline);
+            merge_sorted(&mut inner_cmd, &cmdline, work_steps);
         }
         stack.push(Frame::Group {
             outer: here,
@@ -546,12 +570,12 @@ fn step_group(
         *acc |= own;
         *acc_exempt |= own_exempt;
         *acc_predef |= predef;
-        merge_sorted(acc_cmdline, &cmdline);
+        merge_sorted(acc_cmdline, &cmdline, work_steps);
         *infl = *outer || (taken && *ro && *acc);
         cmd.clear();
         cmd.extend_from_slice(outer_cmd);
         if taken && *ro && !acc_cmdline.is_empty() {
-            merge_sorted(cmd, acc_cmdline);
+            merge_sorted(cmd, acc_cmdline, work_steps);
         }
         Reads {
             own: *acc,
@@ -561,5 +585,94 @@ fn step_group(
         }
     } else {
         Reads { own, own_exempt, cmdline, predef }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::inclusions::{
+        PpCtx, PpEvent, PpEventKind, PpInc, PpIncOutcome, PpRead, PpStream,
+    };
+    use slip_kiln::kiln::pp::{CondKind, CondOutcome};
+    use slip_kiln::kiln::source::FileId;
+
+    use super::{Classes, run};
+
+    /// WP-235 MF-2 permanent regression test: `macro_walk::run` counts inside
+    /// `inclusion_hits` and `read_hits` (never adding `stream.incs.len()` in
+    /// bulk). When `inclusion_hits` breaks early after finding all three hit
+    /// classes, `work_steps` reflects the loop iterations executed rather than
+    /// the full `incs.len()`; conversely, `read_hits` counts every read inside
+    /// each conditional.
+    #[test]
+    fn wp235_mf2_macro_walk_counts_inside_inclusion_and_read_loops() {
+        let sm = slip_kiln::kiln::source::SourceManager::new();
+        let f_ro = sm.add_virtual("ro.h", String::new()).expect("virtual file");
+        let mk_inc = |computed: bool, outcome: PpIncOutcome| PpInc {
+            ctx: PpCtx::Main,
+            at: Some(f_ro),
+            file: Some(f_ro),
+            computed,
+            outcome,
+            cmdline: false,
+        };
+        // 1,000 inclusions where the first 3 already saturate computed, guard,
+        // and once hits (on an unordered stream).
+        let mut incs = Vec::with_capacity(1_000);
+        incs.push(mk_inc(true, PpIncOutcome::Other));
+        incs.push(mk_inc(false, PpIncOutcome::SkippedGuard(None)));
+        incs.push(mk_inc(false, PpIncOutcome::SkippedOnce));
+        for _ in 3..1_000 {
+            incs.push(mk_inc(false, PpIncOutcome::Entered));
+        }
+        let early_stream = PpStream { incs: incs.clone(), unordered: true, ..PpStream::default() };
+        let mut nonro = |_: FileId| false;
+        let mut cls = Classes { file_nonro: &mut nonro, row_ro: &[], main_ro: true };
+        let early_res = run(&early_stream, &mut cls);
+        assert!(early_res.computed_include.is_some());
+        assert!(early_res.disturbed_guard.is_some());
+        assert!(early_res.once_skip.is_some());
+        // Early break at index 3: loop runs 4 iterations, far below incs.len() = 1000.
+        assert_eq!(
+            early_res.work_steps, 4,
+            "inclusion_hits must count loop iterations (4), not bulk stream.incs.len() (1000)"
+        );
+
+        // Without early break (all Entered), loop scans all 1,000 entries.
+        let full_incs = vec![mk_inc(false, PpIncOutcome::Entered); 1_000];
+        let full_stream = PpStream { incs: full_incs, ..PpStream::default() };
+        let mut nonro2 = |_: FileId| false;
+        let mut cls2 = Classes { file_nonro: &mut nonro2, row_ro: &[], main_ro: true };
+        let full_res = run(&full_stream, &mut cls2);
+        assert_eq!(full_res.work_steps, 1_000);
+
+        // Conditional reads are counted inside `read_hits` per read (not just
+        // per event): a conditional reading 500 macros counts >= 500 extra steps
+        // compared to one reading 1 macro.
+        let run_reads = |n_reads: u32| -> u64 {
+            let stream = PpStream {
+                events: vec![PpEvent {
+                    ctx: PpCtx::Main,
+                    file: Some(f_ro),
+                    kind: PpEventKind::Cond {
+                        cond: 0,
+                        kind: CondKind::If,
+                        outcome: CondOutcome::NotTaken,
+                        reads_lo: 0,
+                        reads_hi: n_reads,
+                    },
+                }],
+                reads: vec![PpRead { name: 0, def: None, state: false }; n_reads as usize],
+                names: 1,
+                conds: 1,
+                ..PpStream::default()
+            };
+            let mut f = |_: FileId| false;
+            let mut c = Classes { file_nonro: &mut f, row_ro: &[], main_ro: true };
+            run(&stream, &mut c).work_steps
+        };
+        let r1 = run_reads(1);
+        let r500 = run_reads(500);
+        assert_eq!(r500 - r1, 499, "read_hits must count every read visited inside the loop");
     }
 }

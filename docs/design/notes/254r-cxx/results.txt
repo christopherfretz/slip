@@ -1,0 +1,73 @@
+c01_rebuilt_macro_whole_definition/post_move: REJECTED
+    a.cpp:3:1: error: use of undeclared identifier 'legacy'
+c01_rebuilt_macro_whole_definition/post_stay: compiles
+c01_rebuilt_macro_whole_definition/pre: compiles
+c02_rebuilt_macro_qualifier_only/post_move: REJECTED
+    a.cpp:3:5: error: use of undeclared identifier 'legacy'
+c02_rebuilt_macro_qualifier_only/post_stay: compiles
+c02_rebuilt_macro_qualifier_only/pre: compiles
+c03_rebuilt_fnlike_qualifier_in_body_name_from_arg/post_move: REJECTED
+    a.cpp:3:1: error: use of undeclared identifier 'legacy'
+c03_rebuilt_fnlike_qualifier_in_body_name_from_arg/post_stay: compiles
+c03_rebuilt_fnlike_qualifier_in_body_name_from_arg/pre: compiles
+c04_rebuilt_fnlike_name_in_body_qualifier_from_arg/post_move: REJECTED
+    a.cpp:3:6: error: use of undeclared identifier 'legacy'
+c04_rebuilt_fnlike_name_in_body_qualifier_from_arg/post_other: compiles
+c04_rebuilt_fnlike_name_in_body_qualifier_from_arg/post_stay: compiles
+c04_rebuilt_fnlike_name_in_body_qualifier_from_arg/pre: compiles
+c05_forced_include_rebuilt_macro/post_move: REJECTED
+    a.cpp:2:1: error: use of undeclared identifier 'legacy'
+c05_forced_include_rebuilt_macro/post_stay: compiles
+c05_forced_include_rebuilt_macro/pre: compiles
+c06a_nested_rebuilt_in_rebuilt/post_move: REJECTED
+    a.cpp:3:1: error: use of undeclared identifier 'legacy'
+c06a_nested_rebuilt_in_rebuilt/post_stay: compiles
+c06a_nested_rebuilt_in_rebuilt/pre: compiles
+c06b_nested_owned_wraps_rebuilt/post_move: REJECTED
+    a.cpp:4:1: error: use of undeclared identifier 'legacy'
+c06b_nested_owned_wraps_rebuilt/post_stay: compiles
+c06b_nested_owned_wraps_rebuilt/pre: compiles
+c06c_rebuilt_passthrough_owned_argument/post_move: REJECTED
+    a.cpp:3:9: error: use of undeclared identifier 'legacy'
+c06c_rebuilt_passthrough_owned_argument/post_other: compiles
+c06c_rebuilt_passthrough_owned_argument/pre: compiles
+c07a_rebuilt_paste_makes_qualifier/post_move: REJECTED
+    a.cpp:3:1: error: use of undeclared identifier 'legacy'
+c07a_rebuilt_paste_makes_qualifier/post_stay: compiles
+c07a_rebuilt_paste_makes_qualifier/pre: compiles
+c07b_owned_paste_makes_qualifier/post_move: REJECTED
+    a.cpp:3:1: error: use of undeclared identifier 'legacy'
+c07b_owned_paste_makes_qualifier/post_stay: compiles
+c07b_owned_paste_makes_qualifier/pre: compiles
+c07c_rebuilt_paste_makes_name_in_owned_opening/post_move: compiles
+c07c_rebuilt_paste_makes_name_in_owned_opening/pre: compiles
+c08_stringised_name_is_no_declaration/post_move: compiles
+c08_stringised_name_is_no_declaration/pre: compiles
+c09_readonly_macro_whole_definition/post_move: REJECTED
+    a.cpp:3:1: error: use of undeclared identifier 'legacy'
+c09_readonly_macro_whole_definition/post_stay: compiles
+c09_readonly_macro_whole_definition/pre: compiles
+c10_readonly_macro_qualifier_only/post_move: REJECTED
+    a.cpp:3:5: error: use of undeclared identifier 'legacy'
+c10_readonly_macro_qualifier_only/post_stay: compiles
+c10_readonly_macro_qualifier_only/pre: compiles
+c10b_readonly_fnlike_qualifier_in_body/post_move: REJECTED
+    a.cpp:3:1: error: use of undeclared identifier 'legacy'
+c10b_readonly_fnlike_qualifier_in_body/post_stay: compiles
+c10b_readonly_fnlike_qualifier_in_body/pre: compiles
+c10c_readonly_paste_makes_qualifier/post_move: REJECTED
+    a.cpp:3:1: error: use of undeclared identifier 'legacy'
+c10c_readonly_paste_makes_qualifier/post_stay: compiles
+c10c_readonly_paste_makes_qualifier/pre: compiles
+c11_rebuilt_macro_spells_the_opening/post_move: REJECTED
+    ./a.h:4:54: error: use of undeclared identifier 'g'; did you mean 'legacy::g'?
+c11_rebuilt_macro_spells_the_opening/post_stay: compiles
+c11_rebuilt_macro_spells_the_opening/pre: compiles
+c12_kept_shapes_in_rebuilt_root/post_stay: compiles
+c12_kept_shapes_in_rebuilt_root/pre: compiles
+c13_owned_header_only_through_readonly/post_move: REJECTED
+    ./dep/ro.h:2:26: error: use of undeclared identifier 'legacy'
+c13_owned_header_only_through_readonly/post_stay: compiles
+c13_owned_header_only_through_readonly/pre: compiles
+
+unexpected: 0

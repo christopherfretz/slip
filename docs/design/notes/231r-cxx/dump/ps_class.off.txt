@@ -1,0 +1,10 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+3:30-3:31  type  'T' -> T@3:17 in=PS@3:27
+3:49-3:50  nns  'T' -> T@3:17 in=PS@3:27
+3:52-3:53  type  'X' -> (dependent) q=3:49 in=PS@3:27
+3:33-3:39  template  'void_t' -> void_t@head.h:9:27 in=PS@3:27
+3:27-3:29  spec-target  'PS' -> PS@2:41 in=PS@3:27
+4:12-4:13  nns  'n' -> n@head.h:2:11 in=u@4:5 routes=ord(::->n@head.h:2:11)
+4:15-4:16  type  'S' -> n::S@head.h:2:22 q=4:12 in=u@4:5 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+4:9-4:11  nns  'PS' -> PS@2:41 in=u@4:5
+4:19-4:20  expr  'v' -> PS<n::S>::v@3:79 q=4:9 in=u@4:5
