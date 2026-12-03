@@ -6525,3 +6525,34 @@ fn zz_review258b_capture_matches_cargo_test() {
     }
     assert!(diffs.is_empty(), "gate differs from cargo test:\n{}", diffs.join("\n"));
 }
+
+/// `cargo test` (no target flags) builds examples; the capture build's
+/// `--tests` does not (origin/main's `cargo test --no-run` did). An example
+/// that fails only at link time fails `cargo test`; the gate must not pass.
+#[test]
+fn zz_review258b_example_link_failure_is_not_ok() {
+    let f = Fixture::empty("zz-r258b-example");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    zz_review258_workspace(
+        &repo,
+        &[("p", &[
+            ("Cargo.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+            ("src/lib.rs", "#[test]\nfn t() {}\n"),
+            (
+                "examples/ex.rs",
+                "unsafe extern \"C\" { fn zz_review258b_no_such_symbol(); }\n\
+                 fn main() { unsafe { zz_review258b_no_such_symbol() } }\n",
+            ),
+        ])],
+        "",
+    );
+    let ct = zz_review258_cargo_test(&repo, &cargo_home, &target_dir);
+    assert!(!ct.status.success(), "cargo test must fail to link the example");
+    let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &outer, &["test"], true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("ci: ok"), "cargo test fails; the gate must not pass:\n{stdout}");
+}
