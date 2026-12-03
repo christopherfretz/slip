@@ -1,0 +1,5 @@
+#include "d.h"
+static_assert(sizeof(__builtin_va_list) == 24);
+using namespace std;
+namespace s = std;
+namespace acme { int g() { return abs(-1) + s::abs(1); } }

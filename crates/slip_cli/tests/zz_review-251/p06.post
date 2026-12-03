@@ -1,0 +1,2 @@
+namespace acme { int g(__builtin_va_list ap) { (void)ap; int *p = new int; delete p; return 0; } }
+int c(__builtin_va_list a) { return acme::g(a); }

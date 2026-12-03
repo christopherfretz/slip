@@ -1,0 +1,3 @@
+#include <cstdlib>
+using namespace std;
+namespace legacy { int g() { return abs(-1); } }

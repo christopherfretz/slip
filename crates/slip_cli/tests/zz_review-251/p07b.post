@@ -1,0 +1,3 @@
+int *p = new int;
+using namespace std;
+namespace acme { int g() { return 1; } }

@@ -1,0 +1,2 @@
+namespace legacy { int old(); }
+namespace std { int abs(int); }

@@ -1,0 +1,5 @@
+int *p = new int;
+#include "d.h"
+namespace acme { int mine(); int f(int); }
+using namespace std;
+int u() { return acme::mine() + abs2(1) + acme::f(1); }

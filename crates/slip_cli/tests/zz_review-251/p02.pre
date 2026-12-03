@@ -1,0 +1,12 @@
+#include <new>
+#include <typeinfo>
+#include <initializer_list>
+#include <coroutine>
+#include <cstdarg>
+using namespace std;
+namespace legacy {
+struct D { int v; void operator delete(D*, destroying_delete_t) noexcept; };
+struct T { struct promise_type { T get_return_object() { return {}; } suspend_never initial_suspend() noexcept { return {}; } suspend_never final_suspend() noexcept { return {}; } void return_void() {} void unhandled_exception() {} }; };
+T co() { co_return; }
+int g(va_list ap) { (void)ap; int *p = new (nothrow) int; void *q = ::operator new(16, align_val_t(32)); ::operator delete(q, align_val_t(32)); delete p; initializer_list<int> l = {1,2}; try { throw bad_alloc(); } catch (bad_alloc &) {} return (int)l.size() + (typeid(int) == typeid(long)); }
+}

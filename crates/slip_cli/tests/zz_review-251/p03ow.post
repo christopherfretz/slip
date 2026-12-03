@@ -1,0 +1,4 @@
+namespace acme { int mine(); }
+namespace std {}
+using namespace std;
+int u() { return acme::mine(); }

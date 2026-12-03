@@ -1,0 +1,4 @@
+#include "d.h"
+using namespace std;
+using namespace legacy;
+namespace acme { int g() { return abs(-1); } }

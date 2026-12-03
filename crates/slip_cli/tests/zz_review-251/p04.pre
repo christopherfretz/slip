@@ -1,0 +1,4 @@
+namespace std { namespace mine { int f(); } }
+using namespace std::mine;
+namespace m2 = std::mine;
+int u() { return f() + m2::f() + std::mine::f(); }

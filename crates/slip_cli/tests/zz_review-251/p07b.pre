@@ -1,0 +1,3 @@
+int *p = new int;
+using namespace std;
+namespace legacy { int g() { return 1; } }

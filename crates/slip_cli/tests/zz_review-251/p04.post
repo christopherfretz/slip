@@ -1,0 +1,4 @@
+namespace acme { int f(); }
+using namespace ::acme;
+namespace m2 = ::acme;
+int u() { return f() + m2::f() + ::acme::f(); }

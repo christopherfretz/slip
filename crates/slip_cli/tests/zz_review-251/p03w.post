@@ -1,0 +1,4 @@
+#include "d.h"
+namespace acme { int mine(); }
+using namespace std;
+int u() { return acme::mine() + abs2(1); }
