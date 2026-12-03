@@ -1390,6 +1390,100 @@ fn own_g_two_component_from_mixed_binding_stays_s1g() {
     }
 }
 
+/// Fix round 3, own variant of SF-5 for B-qual (design 254r2 §2.2; kills "a row holds
+/// only if every qualifier token is rebuilt"): a qualified definition at TU scope under
+/// a two-component `--from` (`a::legacy`) whose qualifier is written half by a rebuilt
+/// macro, half in the owned file, with no enclosing opening. Any rebuilt binding token
+/// holds: `S1g`.
+#[test]
+fn own_g_two_component_from_mixed_qualifier_stays_s1g() {
+    let rule = MigrateRule::parse("a::legacy", "acme").unwrap();
+    let shapes = [
+        ("inner_rebuilt", "#pragma once\n#define LEG legacy\n", "int a::LEG::g() { return 1; }\n"),
+        (
+            "outer_rebuilt",
+            "#pragma once\n#define OUTA a\n",
+            "int OUTA::legacy::g() { return 1; }\n",
+        ),
+    ];
+    let a_h = "#pragma once\nnamespace a { namespace legacy { int g(); inline int mv() { return 2; } } }\n";
+    for (tag, gtxt, def) in shapes {
+        let a_cpp = format!(
+            "#include \"gen/m.h\"\n#include \"a.h\"\n{def}\
+             int main() {{ return $(a::legacy::g|a::legacy::g)() + $(a::legacy::mv|a::legacy::mv)(); }}\n"
+        );
+        let files = [("gen/m.h", gtxt), ("a.h", a_h), ("a.cpp", a_cpp.as_str())];
+        let t = format!("own_g_fr3_twoq_{tag}");
+        let obs = one("a.cpp");
+        let r = converge_fx(&t, Fixture::build_rule(&t, &rule, &files, &obs), "");
+        assert_no_refusal(&r);
+        assert!(
+            r.reasons("a::legacy::g()").contains(&StayReason::S1gGenerated),
+            "{tag}: {}",
+            r.summary()
+        );
+        assert!(!r.stays("a::legacy::mv()"), "{tag}: {}", r.summary());
+    }
+}
+
+/// Fix round 3 (design 254r2 §3, M31 per call site): an anonymous union's object is a
+/// unit `member_units` writes at every traversal site that can see one. A
+/// namespace-scope anonymous union is always TU-local.
+///
+/// - Pass 3a's `#include` site (the union in a file included inside the opening) and
+///   Pass 3b's foreign site (the union's two ends in different files, MF-G1: recorded
+///   at its home in `x.h`): the unit's id is scoped by another file than the opening's,
+///   so the extract fails closed (`unnamed_scope`, design 232r §3.1, pre-existing).
+///   Without the object's unit nothing is recorded there and the extract would go on.
+/// - Pass 3a's direct site with the union's members in an included file (both ends in
+///   `x.h`): the object stays by policy, is extracted as one TU-local unnamed unit, and
+///   is exported to `local_kept`, never to `kept`; the image is checked (`run`).
+#[test]
+fn own_g_anon_union_object_unit_at_include_and_foreign_sites() {
+    let m = "#include \"x.h\"\nint use() { return $(legacy::au) + $(legacy::moved_fn)(); }\n";
+    let tail = "inline int moved_fn() { return 7; }\n}\n";
+
+    let x = format!("#pragma once\nnamespace legacy {{\n#include \"u.inc\"\n{tail}");
+    let include = vec![("x.h", x), ("u.inc", "static union { int au; float af; };\n".to_owned())];
+    let x = format!(
+        "#pragma once\nnamespace legacy {{\n#include \"u_open.inc\"\nint au; float af;\n\
+         #include \"u_close.inc\"\n{tail}"
+    );
+    let foreign = vec![
+        ("x.h", x),
+        ("u_open.inc", "static union {\n".to_owned()),
+        ("u_close.inc", "};\n".to_owned()),
+    ];
+    for (tag, mut files) in [("include", include), ("foreign", foreign)] {
+        files.push(("m.cpp", m.to_owned()));
+        let refs: Vec<(&str, &str)> =
+            files.iter().map(|(rel, text)| (*rel, text.as_str())).collect();
+        let err = Fixture::try_build(&format!("own_g_fr3_au_{tag}"), &refs, &one("m.cpp"))
+            .err()
+            .unwrap_or_else(|| {
+                panic!("{tag}: a TU-local unnamed unit of another file fails closed")
+            });
+        assert!(err.contains("unnamed_scope"), "{tag}: {err}");
+    }
+
+    let x = format!(
+        "#pragma once\nnamespace legacy {{\nstatic union {{\n#include \"u.inc\"\n}};\n{tail}"
+    );
+    let files = [("x.h", x.as_str()), ("u.inc", "int au; float af;\n"), ("m.cpp", m)];
+    let r = run("own_g_fr3_au_direct_inc_members", &files, &one("m.cpp"), "stay legacy::au\n");
+    assert!(r.stays("legacy::au"), "{}", r.summary());
+    let units = extracted_unnamed_units(&r.fx);
+    let local: Vec<Digest> =
+        units.iter().filter(|u| u.1 & UnnamedUnit::TU_LOCAL != 0).map(|u| u.0).collect();
+    assert_eq!(local.len(), 1, "{units:?}");
+    assert!(!r.out.stay_set.kept.contains(&local[0]), "{}", r.summary());
+    assert!(
+        r.out.stay_set.local_kept.iter().any(|lr| lr.key == local[0]),
+        "{:?}",
+        r.out.stay_set.local_kept
+    );
+}
+
 /// `plan_unit` (the map, with H-M on every rebuilt root, `check_rebuilt_root_h`) for the
 /// observer `main` under the fold output `out`.
 fn plan(fx: &Fixture, main: &str, args: &[&str], out: &FoldOutput) -> Result<(), String> {
