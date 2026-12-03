@@ -4683,8 +4683,11 @@ fn wp256_residue_test_runner_diverges_from_cargo() {
                 )
                 .unwrap();
                 let cfg = repo.join(".cargo/config.toml");
-                let mut text = std::fs::read_to_string(&cfg).unwrap();
-                text.push_str(&format!("\n[target.'cfg(all())']\nrunner = \"{}\"\n", b.display()));
+                let text = format!(
+                    "{}\n[target.'cfg(all())']\nrunner = \"{}\"\n",
+                    std::fs::read_to_string(&cfg).unwrap(),
+                    b.display()
+                );
                 std::fs::write(&cfg, text).unwrap();
                 ("A", Some("B"), b.display().to_string())
             }
