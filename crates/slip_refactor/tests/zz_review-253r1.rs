@@ -819,3 +819,19 @@ fn zz_r1_ck_contest_of_no_kind() {
     let kinds = c["m4.rq.contested_refused"] + c["m4.rq.contested_h"] + c["m4.rq.contested_unseen"] + c["m4.rq.contested_side"] + c["m4.rq.contested_split"];
     assert_eq!(c["m4.rq.contested"], kinds, "a contest of no kind");
 }
+
+/// More walk shapes: a using-shadow in a moving opening that names a stayer;
+/// a block-scope alias of the root; an alias in the root whose rooted target
+/// passes through a moving alias (A1's class inside the root).
+#[test]
+fn zz_r1_more_walk() {
+    let shadow_dep = "#pragma once\nnamespace legacy::s { inline int g() { return 1; } }\n";
+    let shadow = "#include \"dep/s.h\"\nnamespace legacy { using legacy::s::g; inline int mv() { return 0; } }\nnamespace legacy { inline int k() { return g(); } }\nint u() { return legacy::g() + legacy::k() + legacy::mv(); }\n";
+    let block_alias = "namespace legacy { inline int f() { return 1; } }\nint u() { namespace L = legacy; return L::f(); }\n";
+    let a1b = "namespace legacy { namespace a { inline int ga() { return 0; } } }\nnamespace legacy { namespace a { inline int gm() { return 1; } } namespace L = a; namespace L2 = ::legacy::L; }\nint u() { return legacy::L2::ga() + legacy::L2::gm(); }\n";
+    probe(&[
+        ("zz-shadow-mv", &[("dep/s.h", shadow_dep), ("a.cpp", shadow)], Some("dep"), "stay legacy::k\n", &[(2, "legacy::s::g", "keep"), (3, "g", "spell_m legacy"), (4, "legacy::g", "reroot")]),
+        ("zz-block-alias", &[("a.cpp", block_alias)], None, "", &[(2, "L::f", "spell_m legacy")]),
+        ("zz-a1b", &[("a.cpp", a1b)], None, "stay legacy::a::ga\n", &[(3, "legacy::L2::ga", "!reroot")]),
+    ]);
+}
