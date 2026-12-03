@@ -802,6 +802,9 @@ pub struct StringsRttiRow {
 pub struct OperatorBridgeRow {
     pub enum_name: String,
     pub operators: Vec<String>,
+    /// `true` when the enumeration did not move solely because `StayReason::S4Adl` held it
+    /// (WP-234 Ruling #3: a pre-image bridge would let it move); `false` when it moves.
+    pub held_by_adl: bool,
 }
 
 /// An operator use whose associated set is unknown (`assoc_unknown`) and whose callee
@@ -899,6 +902,13 @@ pub fn build_report(
     let is_stayer = |key: &Digest| -> bool { snap.stay_set.contains_key(key) };
     let is_mover = |key: &Digest| -> bool {
         !snap.stay_set.contains_key(key) && snap.entities.get(key).is_some_and(|e| e.ever_owned)
+    };
+    let is_held_only_by_adl = |key: &Digest| -> bool {
+        snap.entities.get(key).is_some_and(|e| e.ever_owned)
+            && snap
+                .stay_set
+                .get(key)
+                .is_some_and(|reasons| reasons.len() == 1 && reasons.contains(&StayReason::S4Adl))
     };
 
     // --- Section 1: closure ---
@@ -1208,7 +1218,7 @@ pub fn build_report(
     });
 
     // --- Section 9: operator bridges ---
-    let mut bridge_by_enum: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut bridge_by_enum: BTreeMap<String, (bool, BTreeSet<String>)> = BTreeMap::new();
     let mut all_bridge_ops: BTreeSet<String> = BTreeSet::new();
     let mut bridge_refusals_by_dir: BTreeMap<String, u64> = BTreeMap::new();
     let mut bridge_unknown: BTreeSet<OperatorUnknownRow> = BTreeSet::new();
@@ -1232,28 +1242,43 @@ pub fn build_report(
             continue;
         }
         for assoc_key in &u.assoc_entities {
-            // Moving owned enumeration under `--from`.
-            let is_moving_enum = is_mover(assoc_key)
-                && (snap.entities.get(assoc_key).is_some_and(|e| e.kind == KeyKind::Enumeration)
+            // Owned enumeration under `--from` that either moves or stayed solely due to
+            // `StayReason::S4Adl` (WP-234 Ruling #3: a bridge would let an S4Adl-only enum move,
+            // whereas an enum with S4Adl plus another stay reason is excluded).
+            let is_enum =
+                snap.entities.get(assoc_key).is_some_and(|e| e.kind == KeyKind::Enumeration)
                     || snap
                         .root_entities
                         .get(assoc_key)
-                        .is_some_and(|e| e.kind == KeyKind::Enumeration));
-            if is_moving_enum {
+                        .is_some_and(|e| e.kind == KeyKind::Enumeration);
+            let held_by_adl = if is_mover(assoc_key) {
+                Some(false)
+            } else if is_held_only_by_adl(assoc_key) {
+                Some(true)
+            } else {
+                None
+            };
+            if let (true, Some(held)) = (is_enum, held_by_adl) {
                 let enum_name = name_of(assoc_key);
-                bridge_by_enum.entry(enum_name).or_default().insert(u.op_spelling.clone());
+                let entry =
+                    bridge_by_enum.entry(enum_name).or_insert_with(|| (held, BTreeSet::new()));
+                entry.0 = held;
+                entry.1.insert(u.op_spelling.clone());
                 all_bridge_ops.insert(u.op_spelling.clone());
-                let rel = rel_path(file, relative_to);
-                *bridge_refusals_by_dir.entry(dir_of(&rel)).or_default() += 1;
+                if !held {
+                    let rel = rel_path(file, relative_to);
+                    *bridge_refusals_by_dir.entry(dir_of(&rel)).or_default() += 1;
+                }
             }
         }
     }
 
     let bridge_enums: Vec<OperatorBridgeRow> = bridge_by_enum
         .into_iter()
-        .map(|(enum_name, ops)| OperatorBridgeRow {
+        .map(|(enum_name, (held_by_adl, ops))| OperatorBridgeRow {
             enum_name,
             operators: ops.into_iter().collect(),
+            held_by_adl,
         })
         .collect();
     let suggested_bridge_lines = if all_bridge_ops.is_empty() {
@@ -1663,7 +1688,16 @@ impl SurveyReport {
         } else {
             let _ = writeln!(s, "bridges: {} enums", self.operator_bridges.enums.len());
             for b in &self.operator_bridges.enums {
-                let _ = writeln!(s, "  enum {}: {}", b.enum_name, b.operators.join(", "));
+                if b.held_by_adl {
+                    let _ = writeln!(
+                        s,
+                        "  enum {} (held by ADL): {}",
+                        b.enum_name,
+                        b.operators.join(", ")
+                    );
+                } else {
+                    let _ = writeln!(s, "  enum {}: {}", b.enum_name, b.operators.join(", "));
+                }
             }
             let _ = writeln!(s, "suggested bridge:");
             for line in &self.operator_bridges.suggested_bridge_lines {
@@ -1950,6 +1984,7 @@ impl SurveyReport {
                             Value::Object(vec![
                                 ("enum".to_owned(), Value::Str(b.enum_name.clone())),
                                 ("operators".to_owned(), str_arr(&b.operators)),
+                                ("held_by_adl".to_owned(), Value::Bool(b.held_by_adl)),
                             ])
                         })
                         .collect(),

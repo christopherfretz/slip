@@ -351,22 +351,7 @@ no file (`unit_unknown: … is declared at block scope, and {cause}, so its tie 
 the unit whose text writes the declaration cannot be recorded …`); none is a
 silent skip.
 
-**Using-declarations of functions (interim, WP-221 fix round 1, ledger row 45).** A using-declaration under `from` at namespace scope that brings a function or
-function template into namespace `N` holds, at each of its spans, the unit of
-every class and enumeration whose innermost enclosing namespace has `N`'s inline
-root (a closure type's: the declaration owning its lambda), as a friend-first
-entity is held at its class's spans; a keyless using-declaration holds them as
-a keyless unit holds its partners, and a keyless class or enumeration holds the
-using-declaration. Argument-dependent lookup on such a class finds the function
-through the using-declaration from `N`: under `stay legacy::F`, `using
-detail::operator|;` beside `enum F` stays with `F` or the fold refuses and
-pins. It reads only Kiln's using-declaration targets (their kinds) and
-declaration contexts, no associated or overload set, so it is coarse: one
-staying class pins the using-declaration and every class recorded with it,
-whatever keeps it (S2 included: with no policy, a class with a member declared
-only stays, so every class of its namespace that such a using-declaration
-reaches stays too). A using-declaration of a type or a variable holds nothing. It is removed by the
-design that reads Kiln's `AdlSet::namespaces()` for it.
+**Using-declarations and lookup (WP-P1, design 227r).** A namespace-scope using-declaration is tied to nothing by its position. What must stay on its side is decided per use, from the route by which lookup found it: fact kind 7 (`lookup_holds`), below.
 
 **Elaborated-type-specifier first declarations (WP-175 fix round 9, MF-I2).** A
 class first declared by an elaborated-type-specifier inside another declaration
@@ -642,20 +627,7 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   lookup (alone or with ordinary lookup), or qualified with a relative
   outermost component (unresolved, a namespace strictly inside `from`, or a
   namespace alias declared under `from`; a leading `::`, a class or the
-  `from` root itself finds the same entity from anywhere). Also: for
-  argument-dependent lookup (`how` `Adl` or `Both`), the unit holding each
-  associated class or enumeration under `from` that brings a **reached**
-  namespace, read from Kiln's associated set (`AdlSet`: its namespaces,
-  classes and enumerations; WP-217). A namespace is reached when the set's
-  namespaces hold the namespace of the declaration lookup found (a
-  using-declaration in an associated namespace) or that of the entity. A
-  class or enumeration brings every namespace with the same inline root as
-  its innermost enclosing namespace ([basic.lookup.argdep]/3: an inline
-  namespace brings its enclosing namespace, and a namespace its inline
-  namespaces), so a class in `legacy::v1` brings `legacy` and a class in an
-  enclosing namespace brings only its own. Kiln's set does not say which
-  entity brought each namespace; that attribution is Slip's (ledger row
-  42). A closure type, which is no unit, is held by the declaration
+  `from` root itself finds the same entity from anywhere). A use whose Kiln row has a lookup-route set (`spec/ast.md` §18.16: an unqualified call, an operator, a literal operator, a token-less selection) is **not** tied here: its hold row (kind 7) names the keyless unit as `found: pinned`, and the fold keeps one bringer or the holder with it. WJ2 ties the holders of the other uses (names that are not functions, relatively qualified names) as before. A closure type, which is no unit, is held by the declaration
   owning its lambda (`inline auto mk = [] {...};`, `using L =
   decltype([] {...});`: fix round 12, WK1), through closure owners as for a
   reference's holder (past a requires-expression's body at namespace scope,
@@ -736,24 +708,14 @@ would a file-scope `namespace GL = legacy::in;` used as `GL::rf(0)` and
 only use of `rf` and `L::P{}` is `L`'s own.
 
 The extract fails closed (`unit_unknown`) when such a tie cannot be
-recorded: argument-dependent lookup (`Adl` or `Both`) found the keyless unit
-and Kiln recorded no associated set for the use; or the set reaches no
-namespace (it holds neither the namespace of the declaration lookup found
-nor that of the entity), **which is an error for `Both` as for `Adl`**: a
-`Both` use whose set does not reach it is not a silent non-tie (WP-217);
-or no recorded associated class or enumeration brings a reached namespace
-(a template template argument's namespace, which the set does not
-attribute). A known over-refusal: a use that ordinary lookup finds through
-a using-directive of the keyless unit's namespace while ADL finds it
-through a using-declaration in an associated namespace is `Unreached`
-(WP-217 fix round 1, N-3). Also when argument-dependent lookup found it
-through a
-closure type (or a qualifying namespace alias) that no declaration holds (a
-lambda owned by a namespace's own text or by a parameter of no function);
-a keyed partner
-is written outside every opening (its text stays while its name would
-move); a content-keyed partner in an owned file, or a reference in an
-opening's own text, is at no member span.
+recorded: a qualifying namespace alias is held by no declaration; a keyed
+partner is written outside every opening (its text stays while its name
+would move); or a content-keyed partner in an owned file, or a reference in
+an opening's own text, is at no member span. The extract fails closed
+(`lookup_unknown`) under the six rules of kind 7's "Extraction" (including
+an ADL bringer such as a closure type that no declaration holds). The N-3
+over-refusal is gone: a use found both through a using-directive and by ADL
+has both routes.
 
 **Completeness (WP-175 fix round 7, SF-G2).** Every declaration under
 `from` written in an owned file is recorded, per translation unit, in one
@@ -961,6 +923,14 @@ Invariants checked by `LookupHoldsFact::from_bytes` and `LookupHoldsFact::valida
   or `ord_udir`; an ADL-only row carries `holder = None`.
 - Wire tags outside the listed values (`HoldClass` `1..=6`, `UnitRef` `1..=3`,
   `RouteKind` `1..=3`, `holder` flag `0..=1`) fail decoding with `Malformed`.
+
+**Extraction (WP-P1, design 227r).** The extract writes kind 7 from Kiln's written-reference tables only: entries, per-specialisation rows (`specs()`), substitution rows and token-less selections, each with its route set (`routes`, `spec_routes`, `subst_routes`, `token_less_routes`; `spec/ast.md` §18.16) and its ADL set's bringers. It performs no lookup and reads no definition-context found set.
+
+- *Rows.* A row whose route set is complete and non-empty gets a hold unless it is a named call in editable text outside a macro body, `how` `Unqualified` or `Both`, every route's `found` a declaration of the entity itself (otherwise failing closed with `lookup_unknown`), and the entity a keyed fold unit under `from` (`09` R2–R6a and R9 decide it). A `c_linkage`-keyed entity under `from` that is not owned has no fold entity (and no requalifier currently rewrites calls to it), so `uref` treats it as `pinned` and the row is classified `h_ent` (fail closed; narrowed back when the requalification engine handles `c_linkage` rows). Classes: `h_op` (role `Operator`, `UdSuffix`), `h_imp` (token-less), `h_ro` (read-only text or a macro body), `h_ent` (a route found a using-shadow, or the entity is keyless, a hidden friend, an unowned `c_linkage` entity, or outside `from`), `h_dep` (a per-specialisation or substitution row found by `Adl` alone), `h_named` (an entry found by `Adl` alone); the first that applies.
+- *Units.* `found` is the unit of the declaration lookup returned (a using-shadow's using-declaration); bringers are `AdlSet::bringers(ns)`; the holder is the entry's (`holders`, `enclosing`), the pattern entry's for a per-specialisation or substitution row, and the token-less row's `holder`. A declaration outside `from` is `fixed`, a keyless unit or an unowned declaration under `from` with no fold entity (a dependency `c_linkage` entity, using-declaration, or namespace alias) is `pinned`, a content-keyed holder `pinned` with an `unkeyed` entry at the site (when the row has an `adl_ns` route its ordinary routes are dropped instead and it has no holder). An explicit namespace-scope using-directive under `from` is content-keyed and recorded `pinned` with an `unkeyed` entry at its span (dropping its ordinary route when an `adl_ns` route is present); an implicit using-directive of an unnamed namespace (`DeclFlags::IMPLICIT`) has no separate declaration and is translated as `ord_ns`.
+- *Routes.* `AdlFriend` and a block-scope `Ordinary` route are always alive. `AdlNamespace { ns }` is `adl_ns(found, bringers)`. `Ordinary { scope, udir }` is `ord_ns(found, holder)` or `ord_udir(found, directive, holder)`; when `found` is `fixed` it is always alive iff `scope` is the translation unit or a namespace whose path is `to` or a proper prefix of it, and with a directive it is then `ord_ns(directive, holder)`. A route whose units are all constant (`fixed`, `pinned`) or all one unit is always alive, as is an `adl_ns` route whose `found` is one of its bringers. A row with an always-alive route is not written.
+- *Fail closed* (`lookup_unknown`): (1) a route set that is not complete; (2) `how` `Adl` or `Both` with no route set; (3) a call (an ADL set is recorded) not found as a member or by a qualified name, with no route set; (4) an `Operator` or `UdSuffix` row selecting a non-member function, not qualified, with no route set; (5) a token-less row needing a holder that Kiln does not give; (6) an associated namespace with no bringer, or a bringer, found declaration or directive that no declaration holds; (7) a non-shadow route `found` that is not a declaration of the row's `entity`.
+- *Boundary.* A template that no observer instantiates (or whose only instantiations select built-ins) has no row; because `slip_digest` digests the pattern's definition-context found set, verify reports `changed` on the template pattern when a declaration in that found set moves away from the staying pattern.
 
 *Version rule (WP-226).* Kind 7 is added under `FACT_BLOB_FORMAT = 1` via
 §2.1 rule 7 with no format version bump.
@@ -2616,7 +2586,7 @@ The report prints 12 sections in fixed order and headings (`09` §11.1):
 | 6 | `## 6. generated` | `generated` | complete (`fragment`, `requalify`, `opens_root` for `--rebuilt` files) |
 | 7 | `## 7. uncovered` | `uncovered` | complete (per-file intersection across observers, directory byte/range totals, raw-token affected identifiers, unread owned files on disk) |
 | 8 | `## 8. strings, RTTI, symbols` | `strings_rtti_symbols` | complete (`string_literal`, `typeid_name`, `pretty_function`, `symbol_lookup`) |
-| 9 | `## 9. operator bridges` | `operator_bridges` | complete (moving owned enums used with staying dependency operators + suggested `using` bridge; an operator use with a staying callee whose associated set is unknown, which may hold a moving enum, is listed once per operator and file as `operator, file: set unknown, check by hand` under `unknown: N uses`, JSON `unknown: [{operator, file}]`, never dropped: WP-192 re-check c, SF-c2) |
+| 9 | `## 9. operator bridges` | `operator_bridges` | complete (owned `--from` enums used with staying dependency operators + suggested `using` bridge; lists both movers [`enum <name>: <ops>`, JSON `held_by_adl: false`] and enums whose **only** fold stay reason is `StayReason::S4Adl` [`enum <name> (held by ADL): <ops>`, JSON `held_by_adl: true`], since a pre-image bridge would let an `S4Adl`-only enum move, while enums with `S4Adl` plus any other stay reason are omitted because a bridge alone would not free them [WP-234 Ruling #3]; an operator use with a staying callee whose associated set is unknown, which may hold a moving enum, is listed once per operator and file as `operator, file: set unknown, check by hand` under `unknown: N uses`, JSON `unknown: [{operator, file}]`, never dropped: WP-192 re-check c, SF-c2) |
 | 10 | `## 10. ADL watch list` | `adl_watch_list` | `pending WP-196` |
 | 11 | `## 11. census` | `census` | complete (WP-166 census summary + `m4.s0.fact_bytes` and `m4.s0.directive_table_passes` totals in text and JSON; SF4) |
 | 12 | `## 12. estimate` | `estimate` | complete (per-directory and total movers, stayers, rough `edits_expected` omitting R4 requalifications — N4, expected refusals) |
