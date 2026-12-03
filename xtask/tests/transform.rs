@@ -5654,3 +5654,24 @@ fn zz_review262_slow_on_both_sides() {
     held_group_kill(&c, 0, "== rename *\nout plan x\nsleep 2\nspawn-sleep 300 pid.txt\nsleep 2\nexit 0\n");
     held_group_kill(&c, 1, "== rename *\nsleep 3\nout plan x\nspawn-sleep 300 pid.txt\nexit 0\n");
 }
+
+// zz review-262: each variant alone, so a mutant's kill is per variant.
+fn zz_review262_variant(k: usize) {
+    let txt = format!("{TEST_TXT}timeout: 1\nxfail: known\n");
+    let (c, _) = standard(&format!("zz262v{k}"), &txt, |g| g);
+    let (before, after) = [("", ""), ("sleep 2\n", ""), ("", "sleep 2\n")][k];
+    let script = format!("== rename *\nout plan x\n{before}spawn-sleep 300 pid.txt\n{after}exit 0\n");
+    held_group_kill(&c, k, &script);
+}
+#[test]
+fn zz_review262_v0() {
+    zz_review262_variant(0);
+}
+#[test]
+fn zz_review262_v1() {
+    zz_review262_variant(1);
+}
+#[test]
+fn zz_review262_v2() {
+    zz_review262_variant(2);
+}
