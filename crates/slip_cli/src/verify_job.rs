@@ -1117,6 +1117,10 @@ struct Post {
     /// B): predefine-only read-only skipped groups that hold a skipped
     /// inclusion, counted under a non-empty rule table.
     predefine_skipped_count: u64,
+    /// `verify.ownership.cmdline_once_guard_skips` (WP-247 fix round 1,
+    /// limit (iii)): command-line-decided guard and once skips of read-only
+    /// files, counted under a non-empty rule table.
+    cmdline_once_guard_count: u64,
     /// Section 64 (ignorable): read-only files that cut an include chain to
     /// owned or rebuilt code (entered directly or WP-180 guard-skip tainted),
     /// regardless of `cmd.directory` or `--readonly`.
@@ -1144,6 +1148,7 @@ impl Post {
         let cmdline_skipped_count: u64 =
             cmdline_skipped.as_ref().map_or(0, |v| v.iter().map(|c| c.count).sum());
         let predefine_skipped_count = if counted { output.predefine_skipped_includes } else { 0 };
+        let cmdline_once_guard_count = if counted { output.cmdline_once_guard_skips } else { 0 };
         Post {
             counters,
             rule_use: counted.then_some(RuleUse {
@@ -1183,6 +1188,7 @@ impl Post {
             cmdline_skipped,
             cmdline_skipped_count,
             predefine_skipped_count,
+            cmdline_once_guard_count,
             read_only_cuts: None,
         }
     }
@@ -1231,6 +1237,7 @@ impl Post {
             cmdline_skipped,
             cmdline_skipped_count,
             predefine_skipped_count,
+            cmdline_once_guard_count,
             read_only_cuts,
         } = self;
         let by_name = [
@@ -1256,6 +1263,7 @@ impl Post {
             ("verify.relaxed.refused", relaxed_stats.refused),
             (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
             (slip_verify::run::PREDEFINE_SKIPPED_COUNTER, predefine_skipped_count),
+            (slip_verify::run::CMDLINE_ONCE_GUARD_COUNTER, cmdline_once_guard_count),
         ] {
             if value > 0 {
                 counters.push(Counter { name: name.to_owned(), value });
