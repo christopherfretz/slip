@@ -23,7 +23,7 @@ use slip_model::migrate::{
 };
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
-use slip_reduce::fold::{FoldError, FoldOptions, NoFiles, fold};
+use slip_reduce::fold::{FoldError, FoldOptions, NoFiles, Wraps, fold};
 use slip_reduce::survey::{
     CENSUS_JSON_FORMAT, GeneratedKind, MacroVoteStatus, SURVEY_JSON_FORMAT, SurveyCollector,
     SurveyHandle, build_report, collect_census,
@@ -290,7 +290,7 @@ fn closure_reports_readonly_user_of_mover_not_stayer() {
     files.insert(b"/proj/b.cpp".to_vec(), vec![b' '; 100]);
     let census = collect_census(&shards, Some(b"/proj")).unwrap();
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), no_owned());
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired);
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&shards, &blobs, &files, &mut opts).unwrap();
     let snap = handle.take().unwrap();
@@ -427,7 +427,7 @@ fn s2_defined_in_another_observer_is_not_listed() {
     files.insert(b"/proj/b.cpp".to_vec(), vec![b' '; 100]);
     let census = collect_census(&shards, Some(b"/proj")).unwrap();
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), no_owned());
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired);
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&shards, &blobs, &files, &mut opts).unwrap();
     let snap = handle.take().unwrap();
@@ -566,7 +566,7 @@ fn uncovered_range_parsed_by_one_observer_is_not_reported() {
     files.insert(b"/proj/b.cpp".to_vec(), vec![b' '; 100]);
     let census = collect_census(&shards, Some(b"/proj")).unwrap();
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), no_owned());
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired);
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&shards, &blobs, &files, &mut opts).unwrap();
     let snap = handle.take().unwrap();
@@ -621,7 +621,7 @@ fn survey_fact_blob_named_by_wrong_digest_is_rejected() {
     };
 
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), no_owned());
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired);
     opts.rules.push(Box::new(SurveyCollector::new(handle)));
     let err = fold(&shards, &blobs, &NoFiles, &mut opts).unwrap_err();
     match err {
@@ -877,7 +877,7 @@ fn full_12_section_report_text_and_json() {
     let mut files = BTreeMap::new();
     files.insert(b"/proj/src/flags.h".to_vec(), vec![b' '; 256]);
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), no_owned());
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired);
     opts.policy = Policy::parse("stay legacy::pinned()\n").unwrap();
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&shards, &blobs, &files, &mut opts).unwrap();
