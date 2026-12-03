@@ -193,6 +193,7 @@ fn differences(got: &Output, want: &Output) -> Vec<String> {
         ownership_pending: None,
         cmdline_skipped_groups: Vec::new(),
         predefine_skipped_includes: 0,
+        cmdline_once_guard_skips: 0,
         ..o.clone()
     };
     let (got, want) = (&strip(got), &strip(want));
