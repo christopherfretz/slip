@@ -41,7 +41,7 @@ fn main() -> ExitCode {
     // taken before anything requires them to be UTF-8.
     let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if raw.first().is_some_and(|a| a == xtask::ci::CI_ENV_EXEC) {
-        return xtask::ci::exec_main(&raw[1..]);
+        return xtask::ci_env_exec::main(&raw[1..]);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = xtask::repo_root();

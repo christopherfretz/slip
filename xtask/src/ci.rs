@@ -41,7 +41,7 @@
 //! `cargo run --quiet --package xtask -- ci-env` in the gate environment with
 //! `CARGO_TARGET_<TRIPLE>_RUNNER` overridden for that one command to a
 //! pass-through that parses no arguments (this `xtask`, `ci-env-exec`:
-//! [`ci_env_passthrough_runner`]) so no configured target runner alters the
+//! [`ci_env_passthrough_runner`], [`crate::ci_env_exec`]) so no configured target runner alters the
 //! environment, and fails with `ci: FAILED (cargo-env)` if the
 //! probe exits non-zero, produces malformed/empty output, or cargo injects any
 //! variable outside [`CARGO_ENV_EXEMPT_EXACT`] / [`CARGO_ENV_EXEMPT_PREFIXES`]
@@ -1625,7 +1625,7 @@ pub const CI_ENV_EXEC: &str = "ci-env-exec";
 /// wrappers) neither add `PWD`/`SHLVL` nor strip `[env]` injections
 /// (WP-246 FR3 H1).
 ///
-/// It is `<xtask> ci-env-exec` ([`exec_main`]) when `xtask` is given and its
+/// It is `<xtask> ci-env-exec` ([`crate::ci_env_exec::main`]) when `xtask` is given and its
 /// path is UTF-8 without whitespace. `env` is not used then because it reads
 /// every leading `NAME=VALUE` operand as an assignment, so a target directory
 /// holding `=` turned the probed binary's path into one (WP-256 N-a). Without
@@ -1650,32 +1650,6 @@ pub fn ci_env_passthrough_runner(xtask: Option<&Path>, path_env: Option<&OsStr>)
         return OsString::from(format!("{s} --"));
     }
     OsString::from("env --")
-}
-
-/// Hidden `xtask ci-env-exec <program> [<arg>…]` (WP-256 N-a): replaces this
-/// process with `<program>` and its arguments, every one passed unchanged
-/// and none interpreted, in this process's environment. It is the entry
-/// probe's target runner ([`ci_env_passthrough_runner`]). Status 2 without
-/// a program, 127 when the program cannot be started.
-pub fn exec_main(args: &[OsString]) -> ExitCode {
-    let Some((program, rest)) = args.split_first() else {
-        eprintln!("xtask {CI_ENV_EXEC}: missing program");
-        return ExitCode::from(2);
-    };
-    let mut cmd = Command::new(program);
-    cmd.args(rest);
-    #[cfg(unix)]
-    let err = {
-        use std::os::unix::process::CommandExt as _;
-        cmd.exec()
-    };
-    #[cfg(not(unix))]
-    let err = match cmd.status() {
-        Ok(s) => return ExitCode::from(u8::try_from(s.code().unwrap_or(1)).unwrap_or(1)),
-        Err(e) => e,
-    };
-    eprintln!("xtask {CI_ENV_EXEC}: cannot run {}: {err}", program.to_string_lossy());
-    ExitCode::from(127)
 }
 
 /// Builds the environment for the `ci-env` entry probe: `env.gate_env` with

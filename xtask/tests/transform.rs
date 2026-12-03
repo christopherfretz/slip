@@ -5366,13 +5366,12 @@ fn host_triple() -> String {
 /// planted binary each time. Kills the mutant that derives the path again.
 #[test]
 fn wp256_transform_runs_the_slip_cargo_reports() {
+    // (tag, cargo config text, extra env, where cargo puts `slip`).
+    type Variant = (&'static str, String, Vec<(&'static str, String)>, PathBuf);
     let triple = host_triple();
     let f = Fixture::empty("wp256-slip-from-cargo");
     let outer = f.root().canonicalize().unwrap();
     let toml_esc = |p: &Path| p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
-    // (tag, cargo config text, extra env, where cargo puts `slip` under the
-    // variant's directory `v`).
-    type Variant = (&'static str, String, Vec<(&'static str, String)>, PathBuf);
     let mut variants: Vec<Variant> = Vec::new();
     for tag in
         ["config-target-dir", "env-build-target-dir", "config-build-target", "env-build-target"]
