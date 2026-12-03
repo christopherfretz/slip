@@ -1,17 +1,16 @@
-//! WP-208 FR1: MF1 shared-DAG regression tests (with wall-clock guards) and
-//! order-/warmth-independence across own variants (base classes, default
-//! template arguments, `decltype`, NTTP class types, function types, member
-//! pointers, and type+value mixes), at `limit - 1`, at the limit, and past it,
-//! with both `names: false` and `names: true`.
+//! WP-208 FR1: MF1 shared-DAG regression tests (with exact walk work guards,
+//! WP-235) and order-/warmth-independence across own variants (base classes,
+//! default template arguments, `decltype`, NTTP class types, function types,
+//! member pointers, and type+value mixes), at `limit - 1`, at the limit, and
+//! past it, with both `names: false` and `names: true`.
 
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
 
 use slip_digest::query::{Keys, NoKey};
-use slip_digest::{Cause, Detail, Input, Options, ReadOnly};
+use slip_digest::{Cause, Detail, DigestWork, Input, Options, ReadOnly};
 use slip_kiln::kiln::ast::DeclId;
 use slip_model::Digest;
 use slip_model::keys::RuleTable;
@@ -29,7 +28,7 @@ fn shuffle<T: Clone>(v: &[T], seed: u64) -> Vec<T> {
     out
 }
 
-fn digest_timed(label: &str, src: &str, names: bool, max_dur: Duration) -> (usize, Duration) {
+fn digest_counted(label: &str, src: &str, names: bool, max_steps: u64) -> (usize, DigestWork) {
     let src = src.to_owned();
     let label = label.to_owned();
     common::on_walk_stack(move || {
@@ -65,21 +64,18 @@ fn digest_timed(label: &str, src: &str, names: bool, max_dur: Duration) -> (usiz
                     owned_lists: false,
                     reach_net: false,
                 };
-                let t0 = Instant::now();
-                let out = slip_digest::digest(&input, &opts);
-                let dt = t0.elapsed();
+                let (out, work) = slip_digest::digest_counted(&input, &opts);
                 let deep = out.causes.iter().filter(|(_, c)| *c == TOO_DEEP).count();
                 eprintln!(
-                    "MF1 {label}: names={names} elapsed={:.3}s walk/depth={deep}",
-                    dt.as_secs_f64()
+                    "MF1 {label}: names={names} work={} ({work:?}) walk/depth={deep}",
+                    work.total()
                 );
                 assert!(
-                    dt <= max_dur,
-                    "{label}: took {:.3}s > guard {:.3}s (exponential blowup?)",
-                    dt.as_secs_f64(),
-                    max_dur.as_secs_f64()
+                    work.total() <= max_steps,
+                    "{label}: work {} > guard {max_steps} (exponential/unmemoised blowup? {work:?})",
+                    work.total(),
                 );
-                (deep, dt)
+                (deep, work)
             },
         )
         .expect("parses")
@@ -95,8 +91,8 @@ fn mf1_typedef_dag_symmetric() {
             writeln!(s, "typedef P<T{0}, T{0}> T{k};", k - 1).unwrap();
         }
         writeln!(s, "void f(T{n});").unwrap();
-        let (deep, _) =
-            digest_timed(&format!("typedef_sym_{n}"), &s, false, Duration::from_secs(10));
+        let budget = if n == 600 { 1_000_000 } else { 100_000 };
+        let (deep, _) = digest_counted(&format!("typedef_sym_{n}"), &s, false, budget);
         assert!(deep > 0, "typedef_sym_{n} must produce walk/depth");
     }
 }
@@ -110,7 +106,8 @@ fn mf1_value_dag() {
         for k in 1..=n {
             writeln!(s, "constexpr int* v{k} = &g<v{0}, v{0}>;", k - 1).unwrap();
         }
-        let (deep, _) = digest_timed(&format!("value_dag_{n}"), &s, false, Duration::from_secs(10));
+        let budget = if n == 600 { 1_500_000 } else { 100_000 };
+        let (deep, _) = digest_counted(&format!("value_dag_{n}"), &s, false, budget);
         assert!(deep > 0, "value_dag_{n} must produce walk/depth");
     }
 }
@@ -126,7 +123,7 @@ fn mf1_alias_cold_first() {
         t = format!("D<{t}>");
     }
     writeln!(s, "void f({t});").unwrap();
-    let (deep, _) = digest_timed("alias_cold_66", &s, false, Duration::from_secs(10));
+    let (deep, _) = digest_counted("alias_cold_66", &s, false, 50_000);
     assert!(deep > 0, "alias_cold_66 must produce walk/depth");
 }
 
@@ -142,14 +139,15 @@ fn mf1_typedef_dag_asymmetric() {
             writeln!(s, "typedef P<T{0}, Q<Q<T{0}>>> T{k};", k - 1).unwrap();
         }
         writeln!(s, "void f(T{n});").unwrap();
-        let (deep, _) =
-            digest_timed(&format!("typedef_asym_{n}"), &s, false, Duration::from_secs(10));
+        let budget = if n == 600 { 1_000_000 } else { 100_000 };
+        let (deep, _) = digest_counted(&format!("typedef_asym_{n}"), &s, false, budget);
         assert!(deep > 0, "typedef_asym_{n} must produce walk/depth");
     }
 }
 
 /// MF1 linear slowdown regression: 3000 uses of `W^66<int>` (just over
-/// `DEPTH_LIMIT` in a function parameter) must finish quickly (~0.3s, not 10s).
+/// `DEPTH_LIMIT` in a function parameter) must hit the abort memo in O(1)
+/// per use rather than re-walking 66 levels 3000 times.
 #[test]
 fn mf1_linear_3000_uses_w66() {
     let mut s = String::from("template <class T> struct W {};\n");
@@ -161,7 +159,13 @@ fn mf1_linear_3000_uses_w66() {
     for i in 0..3000 {
         writeln!(s, "void f{i}(W66);").unwrap();
     }
-    let (deep, _) = digest_timed("linear_3000_w66", &s, false, Duration::from_secs(3));
+    let (deep, work) = digest_counted("linear_3000_w66", &s, false, 500_000);
+    assert!(
+        work.type_steps <= 40_000,
+        "linear_3000_w66 type_steps={} exceeded memoised budget <= 40,000 \
+         (unmemoised re-walk is > 200,000)",
+        work.type_steps
+    );
     assert!(deep >= 3000, "expected >= 3000 walk/depth units, got {deep}");
 }
 
@@ -182,7 +186,7 @@ struct VariantSnap {
     /// Cold `query::Keys` result multiset.
     cold_keys: Vec<String>,
     problems: Vec<String>,
-    elapsed: Duration,
+    work: DigestWork,
 }
 
 fn fmt_key_res(r: &Result<Digest, NoKey>) -> String {
@@ -274,9 +278,7 @@ fn run_variant_snap(files: &[(&str, String)], names: bool) -> VariantSnap {
                     owned_lists: false,
                     reach_net: false,
                 };
-                let t0 = Instant::now();
-                let out = slip_digest::digest(&input, &opts);
-                let elapsed = t0.elapsed();
+                let (out, work) = slip_digest::digest_counted(&input, &opts);
                 let causes: BTreeMap<Digest, Cause> = out.causes.iter().copied().collect();
                 let name_map: BTreeMap<Digest, &str> =
                     out.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
@@ -307,7 +309,7 @@ fn run_variant_snap(files: &[(&str, String)], names: bool) -> VariantSnap {
                 ents.sort_by_key(|d| d.index());
                 ents.dedup();
                 let (cold_keys, problems) = check_query_keys(&input, &ents, names, &by_name);
-                VariantSnap { units, by_name, cold_keys, problems, elapsed }
+                VariantSnap { units, by_name, cold_keys, problems, work }
             },
         )
         .expect("parses")
@@ -331,7 +333,7 @@ fn check_variant_4_orders(
         [idx.clone(), idx.iter().rev().copied().collect(), shuffle(&idx, 3), shuffle(&idx, 11)];
     for names in [false, true] {
         let mut first: Option<VariantSnap> = None;
-        let mut max_dt = Duration::ZERO;
+        let mut max_work = 0u64;
         let mut failures = Vec::new();
         for (pi, perm) in perms.iter().enumerate() {
             let mut files: Vec<(&str, String)> = vec![("prefix.h", prefix.to_owned())];
@@ -345,7 +347,7 @@ fn check_variant_4_orders(
             }
             files.push(("main.cpp", main));
             let s = run_variant_snap(&files, names);
-            max_dt = max_dt.max(s.elapsed);
+            max_work = max_work.max(s.work.total());
             for p in &s.problems {
                 failures.push(format!("{label} names={names} order={pi}: {p}"));
             }
@@ -366,15 +368,10 @@ fn check_variant_4_orders(
         let first = first.unwrap();
         let deep = first.units.values().filter(|(_, c)| *c == Some(TOO_DEEP)).count();
         eprintln!(
-            "VARIANT {label}: names={names} max_elapsed={:.3}s units={} walk/depth={deep}",
-            max_dt.as_secs_f64(),
+            "VARIANT {label}: names={names} max_work={max_work} units={} walk/depth={deep}",
             first.units.len()
         );
-        assert!(
-            max_dt <= Duration::from_secs(10),
-            "{label} names={names}: took {:.3}s > 10s",
-            max_dt.as_secs_f64()
-        );
+        assert!(max_work <= 50_000, "{label} names={names}: max_work={max_work} > 50,000");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
         assert!(deep > 0, "{label} names={names}: expected at least one walk/depth unit");
         if names {
@@ -467,7 +464,7 @@ fn variant_1_base_classes_dag() {
         writeln!(dag, "typedef Der<L<B{0}>, R<B{0}>> B{k};", k - 1).unwrap();
     }
     dag.push_str("struct Leaf : B66 {};\n");
-    let (deep, _) = digest_timed("variant1_base_dag_66", &dag, false, Duration::from_secs(10));
+    let (deep, _) = digest_counted("variant1_base_dag_66", &dag, false, 200_000);
     assert!(deep > 0);
 }
 
@@ -515,7 +512,7 @@ fn variant_2_default_template_args_dag() {
         .unwrap();
     }
     dag.push_str("void use_da(T66);\n");
-    let (deep, _) = digest_timed("variant2_defarg_dag_66", &dag, false, Duration::from_secs(10));
+    let (deep, _) = digest_counted("variant2_defarg_dag_66", &dag, false, 200_000);
     assert!(deep > 0);
 }
 
@@ -554,7 +551,7 @@ fn variant_3_decltype_dag() {
         writeln!(dag, "using T{k} = decltype(mk(T{0}{{}}, T{0}{{}}));", k - 1).unwrap();
     }
     dag.push_str("void use_dt(T66);\n");
-    let (deep, _) = digest_timed("variant3_decltype_dag_66", &dag, false, Duration::from_secs(10));
+    let (deep, _) = digest_counted("variant3_decltype_dag_66", &dag, false, 200_000);
     assert!(deep > 0);
 }
 
@@ -600,7 +597,7 @@ fn variant_4_nttp_class_types_dag() {
         writeln!(dag, "using N{k} = NB<N{0}{{}}, N{0}{{}}>;", k - 1).unwrap();
     }
     dag.push_str("void use_nb(N66);\n");
-    let (deep, _) = digest_timed("variant4_nttp_dag_66", &dag, false, Duration::from_secs(10));
+    let (deep, _) = digest_counted("variant4_nttp_dag_66", &dag, false, 200_000);
     assert!(deep > 0);
 }
 
@@ -640,7 +637,7 @@ fn variant_5_function_types_dag() {
         writeln!(dag, "using F{k} = void(F{0}*, F{0}*);", k - 1).unwrap();
     }
     dag.push_str("F110* use_f;\n");
-    let (deep, _) = digest_timed("variant5_fntype_dag_110", &dag, false, Duration::from_secs(10));
+    let (deep, _) = digest_counted("variant5_fntype_dag_110", &dag, false, 200_000);
     assert!(deep > 0);
 }
 
@@ -674,7 +671,7 @@ fn variant_6_member_pointers_dag() {
         writeln!(dag, "using M{k} = M{0} (H::*)(M{0});", k - 1).unwrap();
     }
     dag.push_str("M110 use_mp;\n");
-    let (deep, _) = digest_timed("variant6_memptr_dag_110", &dag, false, Duration::from_secs(10));
+    let (deep, _) = digest_counted("variant6_memptr_dag_110", &dag, false, 200_000);
     assert!(deep > 0);
 }
 
@@ -724,7 +721,7 @@ fn variant_7_mixed_types_and_values_dag() {
         writeln!(dag, "constexpr int* mv{k} = &mg<MT{0}, mv{0}>;", k - 1).unwrap();
     }
     dag.push_str("void use_mix(MT70);\n");
-    let (deep, _) = digest_timed("variant7_mixed_dag_70", &dag, false, Duration::from_secs(10));
+    let (deep, _) = digest_counted("variant7_mixed_dag_70", &dag, false, 200_000);
     assert!(deep > 0);
 }
 

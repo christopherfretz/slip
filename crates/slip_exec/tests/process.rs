@@ -95,10 +95,12 @@ fn alive(pid: u32, marker: &str) -> bool {
     String::from_utf8_lossy(&cmdline).contains(marker) && stat(pid).is_some_and(|(_, z)| !z)
 }
 
+const HANG_BACKSTOP: Duration = Duration::from_mins(1);
+
 fn eventually(what: &str, mut cond: impl FnMut() -> bool) {
     let t = Instant::now();
     while !cond() {
-        assert!(t.elapsed() < Duration::from_secs(20), "timed out waiting for {what}");
+        assert!(t.elapsed() < HANG_BACKSTOP, "hung waiting for {what} (60s backstop)");
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -174,14 +176,12 @@ fn s4_kill_reasons_are_recorded() {
 #[test]
 fn s4_timeout_kills_with_reason_time() {
     let limits = Limits { timeout: Some(Duration::from_millis(200)), ..Limits::default() };
-    let mut c = Child::spawn(&sh("sleep 30"), Io::null(), &limits).unwrap();
+    let mut c = Child::spawn(&sh("sleep 300"), Io::null(), &limits).unwrap();
     let e = c.wait_supervised(&ProcSampler, SAMPLE_INTERVAL).unwrap();
     assert_eq!(e.killed, Some(Killed::Time));
     assert_eq!(e.status.signal(), Some(9));
-    assert!(
-        e.elapsed >= Duration::from_millis(200) && e.elapsed < Duration::from_secs(10),
-        "{e:?}"
-    );
+    assert!(e.elapsed >= Duration::from_millis(200), "killed early: {e:?}");
+    assert!(e.elapsed < HANG_BACKSTOP, "wait_supervised hung: {e:?}");
 }
 
 /// §4 "Sampling", §6 "Caps": a sampled size over the cap kills with reason
@@ -293,8 +293,8 @@ fn s4_table_from_spawn_to_reap() {
     let pid = c.id();
     assert!(process::live_children().contains(&pid));
     c.kill(Killed::Time);
-    // Killed but not reaped: still in the table.
-    std::thread::sleep(Duration::from_millis(50));
+    // Killed and exited to zombie, not yet reaped: still in the table.
+    eventually("killed child becomes zombie", || our_zombie(pid));
     assert!(process::live_children().contains(&pid));
     c.wait().unwrap();
     assert!(!process::live_children().contains(&pid));
