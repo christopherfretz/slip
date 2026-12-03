@@ -12,7 +12,8 @@ use std::hash::BuildHasherDefault;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendTarget, VarPlaceholder};
 use slip_kiln::kiln::ast::expr::ExprKind as K;
 use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormFlags, FriendFormKind};
-use slip_kiln::kiln::ast::types::{TemplateName, TypeView};
+use slip_kiln::kiln::ast::ids::TypeId;
+use slip_kiln::kiln::ast::types::{TemplateName, TypeKind, TypeView};
 use slip_kiln::kiln::ast::written_refs::{
     REF_DEPENDENT, REF_UNRESOLVED, RefRole, SPEC_BUILTIN, SpecRef, SpecRefId, WrittenRef,
     WrittenRefId,
@@ -233,8 +234,9 @@ impl UnitSlice {
 
 /// The index of the translation unit, built once ([`build`]): its rows
 /// sorted by unit, then entry (table order); an O(1) per-unit slice index;
-/// L4's ranges per holder; the units that fail closed, with their cause
-/// ([`super::SPEC_MISS`], [`super::ALIAS_GUIDE_EXPLICIT`]).
+/// L4's ranges per holder; the Kiln misses each unit owes
+/// ([`super::SPEC_MISS`]) and the `<order>` guards (G1,
+/// [`super::ALIAS_CTAD`]).
 #[derive(Debug, Default)]
 pub(crate) struct Ledger {
     pub rows: Vec<Row>,
@@ -249,17 +251,21 @@ pub(crate) struct Ledger {
     /// table, so that a specialisation's own row is decided on its pattern
     /// entry's holder (WP-156 fix round 5, the coordinator's ruling 2).
     pub ranges: FastMap<DeclId, Range>,
-    /// The units that fail closed because Kiln recorded a
-    /// [`WrittenRefs::spec_misses`] entry for them ([`super::SPEC_MISS`])
-    /// or because they are a synthesized deduction guide whose dependent
-    /// `explicit(expr)` became non-dependent during synthesis
-    /// ([`super::ALIAS_GUIDE_EXPLICIT`], ledger row 78).
-    pub gaps: FastMap<DeclId, Cause>,
-    /// Fail-closed cause for `<order>`'s operand unit when a `spec_misses()`
-    /// entry or a row-78 synthesized guide belongs to no written unit (for
-    /// instance, an implicit synthesized guide filtered by
-    /// [`synthesized_guide`]).
-    pub order_gap: Option<Cause>,
+    /// Miss conservation (design 231r §4): the units some
+    /// [`WrittenRefs::spec_misses`] entry maps to, every entry and no
+    /// filter, each with whether it is paid. [`Ledger::pay_gap`] pays one
+    /// when the unit's `decide` emits [`super::SPEC_MISS`];
+    /// [`Ledger::order_gaps`] pays every one left at `<order>`.
+    gaps: FastMap<DeclId, bool>,
+    /// A miss that maps to no unit: `<order>`'s from the start.
+    order_miss: bool,
+    /// G1 (design 231r §5.1, ledger row 78): the translation unit deduces
+    /// class template arguments through an alias template.
+    alias_ctad: bool,
+    /// `<order>`'s gap causes, computed once by [`Ledger::order_gaps`]
+    /// after every unit is decided, so that the second writing
+    /// (`operands::order_again`) reads the same answer.
+    order_gaps: Option<Vec<Cause>>,
 }
 
 /// L4 trigger tag (1 byte; WP-210).
@@ -545,73 +551,53 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     rows.shrink_to_fit();
     let (order_end, by_unit) = index_units(&rows);
     let ranges = holder_ranges(ast);
+    // Design 231r §4: every miss is owed, by the unit it maps to or by
+    // `<order>`. No filter decides whether a miss counts.
     let mut gaps = FastMap::default();
-    let mut order_gap = None;
+    let mut order_miss = false;
     for miss in refs.spec_misses() {
-        match unit_of(w, miss.spec).filter(|&u| !synthesized_guide(ast, u)) {
+        match unit_of(w, miss.spec) {
             Some(u) => {
-                gaps.entry(u).or_insert(super::SPEC_MISS);
+                gaps.entry(u).or_insert(false);
             }
-            None => {
-                order_gap.get_or_insert(super::SPEC_MISS);
-            }
+            None => order_miss = true,
         }
     }
-    record_alias_guide_explicit_gaps(ast, &mut |decl| unit_of(w, decl), &mut gaps, &mut order_gap);
-    Ledger { rows, order_end, by_unit, ranges, gaps, order_gap }
+    let alias_ctad = alias_ctad(ast);
+    Ledger { rows, order_end, by_unit, ranges, gaps, order_miss, alias_ctad, order_gaps: None }
 }
 
-/// Narrow fail-closed guard for Kiln ledger row 78
-/// (`docs/requests/kiln-workarounds.md` row 78): when Kiln synthesizes a
-/// deduction guide (e.g. for an alias template) under
-/// `BuildingDeductionGuides`, its `written_spec_key()` is `None`, so a
-/// source dependent `explicit(expr)` that becomes non-dependent during
-/// synthesis gets no `SpecRef` row (and `explicit_expr` is dropped when
-/// it evaluates to `false`). Skips the declaration scan completely when
-/// the TU has no dependent `explicit(expr)`.
-fn record_alias_guide_explicit_gaps(
-    ast: &Ast,
-    unit_of: &mut impl FnMut(DeclId) -> Option<DeclId>,
-    gaps: &mut FastMap<DeclId, Cause>,
-    order_gap: &mut Option<Cause>,
-) {
-    if !ast.decls.cold.explicit_expr.iter().any(|(_, &e)| is_dependent_explicit(ast, e)) {
-        return;
-    }
-    for d in ast.decls.ids() {
-        if ast.decls.get(d).kind() != DeclKind::CXXDeductionGuide || ast.spec_info(d).is_some() {
-            continue;
-        }
-        let Some(src) = ast.instantiated_from(d) else { continue };
-        let Some(&src_e) = ast.decls.cold.explicit_expr.get(src) else { continue };
-        if !is_dependent_explicit(ast, src_e) {
-            continue;
-        }
-        if ast.decls.cold.explicit_expr.get(d).is_some_and(|&e| is_dependent_explicit(ast, e)) {
-            continue;
-        }
-        let mut mark = |decl: DeclId| match unit_of(decl).filter(|&u| !synthesized_guide(ast, u)) {
-            Some(u) => {
-                gaps.entry(u).or_insert(super::ALIAS_GUIDE_EXPLICIT);
-            }
-            None => {
-                order_gap.get_or_insert(super::ALIAS_GUIDE_EXPLICIT);
-            }
+/// G1 (design 231r §5.1; `docs/requests/kiln-workarounds.md` row 78):
+/// whether the translation unit deduces class template arguments through
+/// an alias template. Kiln's deducibility check for such a deduction
+/// never substitutes the alias's defaults, requires-clause or right-hand
+/// side, and building the alias's guides records no row and no miss
+/// (Kiln WP-4189 removes both). Read from Kiln's records only, per use of
+/// the feature, never from what the alias's head holds: a
+/// `DeducedTemplateSpecialization` type whose template name is an alias
+/// template. The type table holds every one the parse formed, whatever
+/// the placeholder site (a variable, `new`, a functional cast, a
+/// non-type template parameter, a pattern never instantiated).
+///
+/// The design's second half (a deduction guide named for an alias
+/// template) is subsumed and not read: Kiln forms such a guide only in
+/// `ctad_guides` of an alias template, reached only from
+/// `deduce_ctad_from` on a placeholder of that alias (or of an alias
+/// naming it, which is itself such a placeholder), and the placeholder is
+/// interned in the type table. `head_coverage::g1_guide_implies_placeholder`
+/// holds this on every fixture.
+fn alias_ctad(ast: &Ast) -> bool {
+    let types = &ast.types;
+    (1..=types.len()).filter_map(|i| u32::try_from(i).ok()).any(|i| {
+        let Some(TypeView::DeducedTemplateSpecialization { name, .. }) =
+            types.view_if(TypeId::new(i), TypeKind::DeducedTemplateSpecialization)
+        else {
+            return false;
         };
-        mark(d);
-        if let Some(t) = ast.described_template(d) {
-            for &s in ast.templates.specs_of(t) {
-                mark(s);
-            }
-        }
-    }
-}
-
-/// Whether `explicit(e)` is still dependent (`ctad_guide_explicit`, Kiln
-/// `kiln_sema/src/templ/ctad.rs`).
-fn is_dependent_explicit(ast: &Ast, e: ExprId) -> bool {
-    let x = ast.exprs.get(e);
-    x.is_value_dependent() || x.is_type_dependent()
+        types
+            .template_decl(name)
+            .is_some_and(|d| ast.decls.get(d).kind() == DeclKind::TypeAliasTemplate)
+    })
 }
 
 /// Builds the O(1) per-unit slice index over sorted `rows` (WP-210).
@@ -923,7 +909,41 @@ impl Ledger {
         self.rows.capacity() * size_of::<Row>()
             + self.by_unit.capacity() * (size_of::<DeclId>() + size_of::<UnitSlice>() + 1)
             + self.ranges.capacity() * (size_of::<DeclId>() + size_of::<Range>() + 1)
-            + self.gaps.capacity() * (size_of::<DeclId>() + size_of::<Cause>() + 1)
+            + self.gaps.capacity() * (size_of::<DeclId>() + size_of::<bool>() + 1)
+    }
+
+    /// The miss unit `unit` owes, paid: [`super::SPEC_MISS`] once its
+    /// `decide` reads it (design 231r §4 point 2); `None` when no miss
+    /// maps to it.
+    pub(crate) fn pay_gap(&mut self, unit: DeclId) -> Option<Cause> {
+        let paid = self.gaps.get_mut(&unit)?;
+        *paid = true;
+        Some(super::SPEC_MISS)
+    }
+
+    /// `<order>`'s gap causes (design 231r §4 point 3, §5.1): G1's
+    /// [`super::ALIAS_CTAD`], then [`super::SPEC_MISS`] when a miss maps
+    /// to no unit or its unit never paid it. Computed on the first call,
+    /// after every unit is decided, paying every miss left; later calls
+    /// return the stored answer.
+    pub(crate) fn order_gaps(&mut self) -> Vec<Cause> {
+        if let Some(c) = &self.order_gaps {
+            return c.clone();
+        }
+        let mut unpaid = self.order_miss;
+        for paid in self.gaps.values_mut() {
+            unpaid |= !*paid;
+            *paid = true;
+        }
+        let mut c = Vec::new();
+        if self.alias_ctad {
+            c.push(super::ALIAS_CTAD);
+        }
+        if unpaid {
+            c.push(super::SPEC_MISS);
+        }
+        self.order_gaps = Some(c.clone());
+        c
     }
 
     /// L6: the rows no unit decided (`unclaimed`: their unit was never
