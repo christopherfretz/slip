@@ -704,47 +704,61 @@ mod tests {
     /// `sts.iter()` per statement in `stmt::children` must be metered by
     /// `WorkStack` so `stmt_steps` grows quadratically and fails the linear
     /// bound.
-    #[test]
-    fn wp235_mf1_stmt_rescan_is_killed_by_counter() {
+    /// The digest work of `void f(int &x) { x = 0; ... x = n - 1; }`, with
+    /// the `RESCAN_STMTS` seam on or off.
+    fn measure_block(n: usize, rescan: bool) -> crate::DigestWork {
         use std::fmt::Write as _;
 
-        let make = |n: usize| {
-            let mut s = String::from("void f(int &x) {\n");
-            for i in 0..n {
-                let _ = writeln!(s, "x = {i};");
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                RESCAN_STMTS.with(|c| c.set(false));
             }
-            s.push_str("}\n");
-            s
-        };
-        let measure = |n: usize, rescan: bool| -> crate::DigestWork {
-            struct Reset;
-            impl Drop for Reset {
-                fn drop(&mut self) {
-                    RESCAN_STMTS.with(|c| c.set(false));
-                }
-            }
-            let src = make(n);
-            parse(&src, "c++20", |p| {
-                let path = |_| Vec::new();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: None };
-                let rules = RuleTable::empty();
-                let opts = crate::Options {
-                    rules: &rules,
-                    read_only: crate::ReadOnly::NO_FILE,
-                    existing: &[],
-                    existing_local: &[],
-                    existing_openings: &[],
-                    detail: crate::Detail::All,
-                    names: true,
-                    rule_use: false,
-                    reach_net: false,
-                    owned_lists: false,
-                };
-                RESCAN_STMTS.with(|c| c.set(rescan));
-                let _guard = Reset;
-                crate::digest_counted(&input, &opts).1
-            })
-        };
+        }
+        let mut src = String::from("void f(int &x) {\n");
+        for i in 0..n {
+            let _ = writeln!(src, "x = {i};");
+        }
+        src.push_str("}\n");
+        parse(&src, "c++20", |p| {
+            let path = |_| Vec::new();
+            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: None };
+            let rules = RuleTable::empty();
+            let opts = crate::Options {
+                rules: &rules,
+                read_only: crate::ReadOnly::NO_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+                detail: crate::Detail::All,
+                names: true,
+                rule_use: false,
+                reach_net: false,
+                owned_lists: false,
+            };
+            RESCAN_STMTS.with(|c| c.set(rescan));
+            let _guard = Reset;
+            crate::digest_counted(&input, &opts).1
+        })
+    }
+
+    /// WP-235 FR2 N-5: `child` counts one step per statement it walks, now
+    /// without a metered stack. A block of `n` statements costs exactly
+    /// `PER_STMT` steps a statement more (each is visited once in the
+    /// block's list and walked once by `child`), so a `child` that stops
+    /// counting (or counts twice) changes the increment.
+    #[test]
+    fn wp235_fr2_child_counts_each_statement() {
+        const PER_STMT: u64 = 2;
+        let steps = |n: usize| measure_block(n, false).stmt_steps;
+        let (s100, s200, s400) = (steps(100), steps(200), steps(400));
+        assert_eq!(s200 - s100, PER_STMT * 100, "stmt_steps {s100} -> {s200}");
+        assert_eq!(s400 - s200, PER_STMT * 200, "stmt_steps {s200} -> {s400}");
+    }
+
+    #[test]
+    fn wp235_mf1_stmt_rescan_is_killed_by_counter() {
+        let measure = measure_block;
 
         let clean_small = measure(100, false);
         let clean_large = measure(1_000, false);
