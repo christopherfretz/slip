@@ -1,5 +1,4 @@
 # The moved opening carries a visibility attribute, which applies to its own declarations only.
-# WP-140: changed acme, a stated limit that fails closed: the namespace's one digest holds the
-# attribute, which the members' own rows hold already (option B+ was not taken).
-changed acme
+# WP-261: the namespace's unit does not hold it (the members' rows do): equal. Before WP-261
+# it was changed acme, WP-140's stated limit.
 use 1 via 1 direct 0

@@ -32,6 +32,9 @@
 //! - `states <state>…`: the report's observer states, other than `plan`
 //!   and `selected`;
 //! - `finding <kind> <name>`: a finding group of the report;
+//! - `no finding <kind> <name>` (WP-261): no finding group of the report is
+//!   that one;
+//! - `findings <n>` (WP-261): the report has exactly `n` finding groups;
 //! - `stale kept_via` or `stale direct`: an observer the report finds stale
 //!   (`agreement.stale`, `spec/verify.md` §9.2) by that count;
 //! - `stale observers <n>`: the report has exactly `n` stale entries;
@@ -486,6 +489,16 @@ fn check(rel: &str) {
                     _ => panic!("{rel}: expect: {l}"),
                 };
                 assert!(r.stale.iter().any(by), "{rel}: no observer stale by {c}: {r:?}");
+            } else if let Some(f) = l.strip_prefix("no finding ") {
+                let (kind, name) =
+                    f.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
+                assert!(
+                    !r.findings.iter().any(|(k, n)| k == kind && n == name),
+                    "{rel}: a finding `{kind} {name}`: {r:?}"
+                );
+            } else if let Some(n) = l.strip_prefix("findings ") {
+                let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+                assert_eq!(r.findings.len(), n, "{rel}: the finding groups: {r:?}");
             } else if let Some(f) = l.strip_prefix("finding ") {
                 let (kind, name) =
                     f.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
@@ -866,6 +879,20 @@ wrong_images! {
     wp238_close_two_view_fn_dep_split_inst => "wp238/two-view-fn-dep-split-inst";
     wp238_close_fn_dep_all_move_right => "wp238/fn-dep-all-move-right";
     wp238_close_a2_same_sig_no_call => "wp238/a2-same-sig-no-call";
+    wp261_w01_hidden_dropped => "wp261/w01-hidden-dropped";
+    wp261_w02_hidden_swapped => "wp261/w02-hidden-swapped";
+    wp261_w03_abi_tag_first => "wp261/w03-abi-tag-first";
+    wp261_w03_abi_tag_first_right => "wp261/w03-abi-tag-first-right";
+    wp261_w04_abi_tag_lost => "wp261/w04-abi-tag-lost";
+    wp261_w04_abi_tag_lost_right => "wp261/w04-abi-tag-lost-right";
+    wp261_w05_deprecated_lost => "wp261/w05-deprecated-lost";
+    wp261_w05_deprecated_lost_right => "wp261/w05-deprecated-lost-right";
+    wp261_w06_inline_lost => "wp261/w06-inline-lost";
+    wp261_w07_extern_c_lost => "wp261/w07-extern-c-lost";
+    wp261_w08_pragma_vis_suspended => "wp261/w08-pragma-vis-suspended";
+    wp261_w09_hidden_swapped_kinds => "wp261/w09-hidden-swapped-kinds";
+    wp261_w10_type_visibility_swapped => "wp261/w10-type-visibility-swapped";
+    wp261_w11_hidden_outer_swapped => "wp261/w11-hidden-outer-swapped";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):

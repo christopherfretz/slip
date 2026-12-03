@@ -1,0 +1,6 @@
+Design 261 w05: the moved opening loses [[deprecated("old")]] which the dependency's
+opening has too. clang++-19: one -Wdeprecated-declarations warning fewer (1 -> 0).
+
+WP-261: availability is a set over the openings. The dependency's part ({deprecated})
+equals the pre-image's set; the moved part ({}) does not: `added legacy`, one finding (was
+`changed legacy` when every opening's list was written in order).
