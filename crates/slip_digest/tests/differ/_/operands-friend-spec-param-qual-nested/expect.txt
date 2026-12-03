@@ -1,0 +1,5 @@
+# WP-241 FR1 (review-241, Kiln WP-4018 variant): in a qualified friend specialisation, the nested function type's prototype `ParmVar` is the friend's (Kiln spec/ast.md §18.3, unlike the unqualified `operands-friend-spec-param-nested`); T5 writes the entry in the friend's unit.
+exact derived
+removed n::X
+removed n::X::a
+derived-changed m::FQ::<friend n::ftn<void (*)(int (*)[4])>(void (*)(int (*)[4]))>::<operands>

@@ -2479,3 +2479,128 @@ fn wp233_row74_explicit_spec_first_decl_controls() {
     assert!(fn_pub[0].0.ends_with("a.cpp") && !fn_pub[0].1, "WP-3996 (public): {fn_pub:?}");
     assert_eq!(fn_pub[0].2, Linkage::External, "fn_spec_pub linkage: {fn_pub:?}");
 }
+
+// ---------------------------------------------------------------------
+// WP-241 fix round 1 (review-241 finding 4): Kiln records that ledger rows
+// 90 and 92 (`docs/requests/kiln-workarounds.md`) wait on, pinned at the
+// pin `647e2d61f`. Each test fails the day Kiln stops writing the record
+// as Slip's follow-up (FD-2, DU-1) will read it.
+
+/// The one declaration of kind `kind` whose location is in bytes
+/// `[lo, hi)` of the main file.
+fn decl_of_kind_in(u: &Unit<'_>, kind: DeclKind, lo: usize, hi: usize) -> DeclId {
+    let ast = u.ast();
+    let found: Vec<DeclId> = ast
+        .decls
+        .ids()
+        .filter(|&d| ast.decls.get(d).kind() == kind)
+        .filter(|&d| {
+            let sm = u.sm();
+            sm.offset_of(sm.spelling_loc(ast.decls.get(d).loc()))
+                .is_some_and(|(f, o)| Some(f) == u.main_file() && (lo..hi).contains(&(o as usize)))
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "one {kind:?} in bytes {lo}..{hi}: {found:?}");
+    found[0]
+}
+
+/// Ledger row 90 (Kiln WP-4003 #1075, WP-4009, Kiln `spec/ast.md` §23.7):
+/// every `Friend` declaration carries the rule its declarator binds by,
+/// the entity bound and whether it introduces one. The row's two
+/// unqualified forms that `FriendForm` cannot tell apart (a plain
+/// function friend, the innermost-namespace rule; a template-id friend,
+/// ordinary lookup) answer differently; a qualified friend is
+/// `Qualified`; `friend class Y;` with `Y` reachable through a directive
+/// in the innermost namespace binds `impl::Y` (WP-4009,
+/// `InnermostNamespaceSubtree`, nothing introduced).
+#[test]
+fn wp241_row90_friend_binding_rule_at_the_pin() {
+    use slip_kiln::kiln::ast::friend_form::FriendBindingRule as Rule;
+    let src = "namespace n {\n\
+               template <class T> void ft(T) {}\n\
+               void q(int);\n\
+               namespace impl { struct Y; }\n\
+               using namespace impl;\n\
+               struct C {\n\
+               friend void fresh();\n\
+               friend void ft<>(int);\n\
+               friend void ::n::q(int);\n\
+               friend class Y;\n\
+               };\n\
+               }\n";
+    with_unit("wp241_row90_friend_binding", src, |u| {
+        let ast = u.ast();
+        let friend_at = |ctx: &str| {
+            let c = src.find(ctx).unwrap_or_else(|| panic!("`{ctx}` not in the source"));
+            decl_of_kind_in(u, DeclKind::Friend, c, c + ctx.len())
+        };
+        let name_of = |d: Option<DeclId>| d.and_then(|d| ident_of(u, d));
+        let cases = [
+            ("friend void fresh();", Rule::InnermostNamespace, "fresh", true),
+            ("friend void ft<>(int);", Rule::Ordinary, "ft", false),
+            ("friend void ::n::q(int);", Rule::Qualified, "q", false),
+            ("friend class Y;", Rule::InnermostNamespaceSubtree, "Y", false),
+        ];
+        for (ctx, rule, bound, introduces) in cases {
+            let b = ast.friend_binding(friend_at(ctx));
+            assert_eq!(b.rule, rule, "`{ctx}`: {b:?}");
+            assert_eq!(name_of(b.bound).as_deref(), Some(bound), "`{ctx}`: {b:?}");
+            assert_eq!(b.introduces, introduces, "`{ctx}`: {b:?}");
+            assert_eq!(b.via, None, "`{ctx}`: {b:?}");
+        }
+        // `ft<>(int)` binds the specialisation, whose primary is `ft`.
+        let ft = ast.friend_binding(friend_at("friend void ft<>(int);")).bound.unwrap();
+        assert!(ast.spec_info(ft).is_some(), "the template-id friend binds a specialisation");
+        // `Y` is `impl::Y`: its context is the namespace `impl`.
+        let y = ast.friend_binding(friend_at("friend class Y;")).bound.unwrap();
+        let ctx = ast.decls.get(y).ctx().expect("Y has a context");
+        assert_eq!(ident_of(u, ctx).as_deref(), Some("impl"), "WP-4009: Y is impl::Y");
+    });
+}
+
+/// Ledger row 92 (Kiln WP-4004 #1078, Kiln `spec/ast.md` §18.16.4): every
+/// written-reference row found through using-directives carries its first
+/// complete directive path, not only call rows. A type name and a
+/// variable name found through a chain of two directives (`c` names `b`,
+/// `b` names `a`) each have the whole path, the directive active at the
+/// lookup site first; before WP-4004 such a row named one link only.
+#[test]
+fn wp241_row92_udir_path_on_rows_that_are_not_calls() {
+    use slip_kiln::kiln::ast::written_refs::{RefUdirPath, UdirPath};
+    let src = "namespace a { struct T {}; int k = 1; }\n\
+               namespace b { using namespace a; }\n\
+               namespace c { using namespace b; T t; int w = k; }\n";
+    with_unit("wp241_row92_udir_path", src, |u| {
+        let ast = u.ast();
+        let dir_of = |ctx: &str| {
+            let c = src.find(ctx).unwrap_or_else(|| panic!("`{ctx}` not in the source"));
+            decl_of_kind_in(u, DeclKind::UsingDirective, c, c + ctx.len())
+        };
+        let (first, second) = (dir_of("using namespace b;"), dir_of("using namespace a;"));
+        assert_eq!(ast.using_target(first).and_then(|n| ident_of(u, n)).as_deref(), Some("b"));
+        assert_eq!(ast.using_target(second).and_then(|n| ident_of(u, n)).as_deref(), Some("a"));
+        assert_ne!(first, second);
+        let row_at = |ctx: &str, word: &str| {
+            let span = at(src, ctx, word);
+            let found: Vec<_> = ast
+                .written_refs
+                .iter()
+                .filter(|(_, r)| bytes(u, r.range) == span)
+                .map(|(id, r)| (id, r.role))
+                .collect();
+            assert_eq!(found.len(), 1, "one row for `{word}` in `{ctx}`: {found:?}");
+            found[0]
+        };
+        for (ctx, word, role) in [("T t;", "T", RefRole::Type), ("int w = k;", "k", RefRole::Expr)]
+        {
+            let (id, r) = row_at(ctx, word);
+            assert_eq!(r, role, "`{word}`");
+            assert_eq!(ast.udir_path(id), &[first, second], "`{word}`: the whole chain");
+            assert!(
+                matches!(ast.udir_path_status(id), RefUdirPath::Complete(UdirPath::Chain(_))),
+                "`{word}`: {:?}",
+                ast.udir_path_status(id)
+            );
+        }
+    });
+}
