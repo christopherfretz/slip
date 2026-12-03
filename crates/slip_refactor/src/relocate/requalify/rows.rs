@@ -11,6 +11,16 @@
 //! directive, a hiding relation or an overload.
 //!
 //! **RQ-4.** A side is taken from the found declaration, not from its entity.
+//!
+//! **RQ-14** (design 195-Ka §3.1, WP-253). P0 is evaluated once per written
+//! name, at its anchor: a written name is one qualifier chain of Kiln's rows
+//! (leader to terminal, `qualifier` entry links), and its anchor is the first
+//! component, from the leader, whose found declaration is not a namespace (an
+//! alias is an anchor). A row before the anchor names a namespace and proposes
+//! nothing (`Proposal::Prefix`): a namespace has openings on both sides, so it
+//! is never asked for a side. A row after the anchor is found in the anchor's
+//! scope and proposes nothing either (`Proposal::Tail`). Only the anchor has a
+//! claim site. A chain that forks is unclassified (RQ-2).
 
 use std::collections::HashSet;
 
@@ -101,8 +111,18 @@ pub enum Proposal {
     /// nothing is proposed (WP-248 FR3, F2). WP-249 refuses or holds it.
     ViewSplit,
     /// Nothing found (an unresolved or dependent row with no found set, routes
-    /// Kiln marks incomplete): nothing is proposed.
+    /// Kiln marks incomplete), or a found declaration that is a namespace at an
+    /// anchor: nothing is proposed.
     None,
+    /// A component of a written name before its anchor (it names a namespace),
+    /// or any component of a name with no anchor (a using-directive or alias
+    /// target, which the fold decides): no proposal, no site, never a contest
+    /// (RQ-14).
+    Prefix,
+    /// A component of a written name after its anchor (found in the anchor's
+    /// scope): the name proposes at the anchor; no proposal here, no site
+    /// (RQ-14).
+    Tail,
 }
 
 impl Proposal {
@@ -116,6 +136,8 @@ impl Proposal {
             Proposal::Split => "split",
             Proposal::ViewSplit => "view_split",
             Proposal::None => "none",
+            Proposal::Prefix => "prefix",
+            Proposal::Tail => "tail",
         }
     }
 }
@@ -132,8 +154,9 @@ pub struct Row {
     /// The file the written name is in (its expansion file for a macro), and
     /// its byte offset there; `None` for a row in no file.
     pub at: Option<(FileId, u32)>,
-    /// The whole written name's file range at tier 0 in an owned file, when it
-    /// has one (the site a claim would be written at).
+    /// The claim site, for the anchor of a class D or N written name only
+    /// (RQ-14): the anchor's whole written name (its qualifier included), plain
+    /// tier-0 text of an owned file.
     pub site: Option<Site>,
 }
 
@@ -170,29 +193,154 @@ impl<'u, 'c> Classifier<'u, 'c> {
         Classifier { unit, ast, rule, tokens: unit.tokens(), spec_adl }
     }
 
-    /// Every row of the unit, in `WrittenRefId` order, classified and proposed.
+    /// Every row of the unit, in `WrittenRefId` order, classified and proposed,
+    /// and the number of written names (RQ-14).
     ///
     /// # Errors
     ///
-    /// The first row that fits no class (RQ-2), or whose P0 needs a holder it
-    /// does not have ([`NoHolder`]).
+    /// The first written name (by its terminal's id) with a row that fits no
+    /// class (RQ-2), or whose P0 needs a holder its anchor does not have
+    /// ([`NoHolder`]); a qualifier chain that forks or never ends (RQ-2).
     pub(in crate::relocate) fn rows(
         &self,
         world: &mut World<'_>,
         file_cache: &mut FileCache<'_>,
         ns_cache: &mut NsCache<'_>,
+    ) -> Result<(Vec<Row>, u64), RowsError> {
+        let wr = &self.ast.written_refs;
+        let n = wr.len();
+        // Each row's successors: the rows whose `qualifier` is an entry link to it.
+        // A row with two is a fork (§11.3: a written name is one chain).
+        let mut succ = vec![0u8; n];
+        for (_, r) in wr.iter() {
+            if let QualLink::Entry(q) = r.qualifier.link() {
+                let s = &mut succ[q.index()];
+                if *s != 0 {
+                    return Err(RowsError::Chain {
+                        id: q,
+                        at: self.describe(wr.get(q)),
+                        why: "the qualifier chain forks",
+                    });
+                }
+                *s = 1;
+            }
+        }
+        let mut slots: Vec<Option<Row>> = vec![None; n];
+        let mut names = 0u64;
+        let mut chain = Vec::new();
+        for (terminal, r) in wr.iter() {
+            if succ[terminal.index()] != 0 {
+                continue;
+            }
+            names += 1;
+            chain.clear();
+            let mut cur = terminal;
+            for _ in 0..MAX_CHAIN {
+                chain.push(cur);
+                match wr.get(cur).qualifier.link() {
+                    QualLink::Entry(q) => cur = q,
+                    QualLink::None | QualLink::Global | QualLink::Specifier => break,
+                }
+            }
+            if let QualLink::Entry(_) = wr.get(cur).qualifier.link() {
+                return Err(RowsError::Chain {
+                    id: terminal,
+                    at: self.describe(r),
+                    why: "the qualifier chain has no leader",
+                });
+            }
+            chain.reverse();
+            for row in self.name(&chain, world, file_cache, ns_cache)? {
+                let slot = row.id.index();
+                slots[slot] = Some(row);
+            }
+        }
+        let mut out = Vec::with_capacity(n);
+        for (id, r) in wr.iter() {
+            // A row on no chain that ends in a name (a cycle of qualifier links).
+            let Some(row) = slots[id.index()].take() else {
+                return Err(RowsError::Chain {
+                    id,
+                    at: self.describe(r),
+                    why: "the row is on no qualifier chain that ends in a name",
+                });
+            };
+            out.push(row);
+        }
+        Ok((out, names))
+    }
+
+    /// The rows of one written name, `chain` from its leader to its terminal
+    /// (RQ-14, `spec/migrate.md` §11.3).
+    fn name(
+        &self,
+        chain: &[WrittenRefId],
+        world: &mut World<'_>,
+        file_cache: &mut FileCache<'_>,
+        ns_cache: &mut NsCache<'_>,
     ) -> Result<Vec<Row>, RowsError> {
         let wr = &self.ast.written_refs;
-        let mut out = Vec::with_capacity(wr.len());
-        for (id, r) in wr.iter() {
-            let (class, site) =
-                self.classify(id, r, file_cache).map_err(RowsError::Unclassified)?;
-            let proposal = self
-                .propose(id, r, world, ns_cache)
-                .map_err(|NoHolder| RowsError::NoHolder { id, at: self.describe(r) })?;
-            out.push(Row { id, class, proposal, at: self.at(r), site });
+        let mut classes = Vec::with_capacity(chain.len());
+        let mut namespaces = Vec::with_capacity(chain.len());
+        for &id in chain {
+            let r = wr.get(id);
+            classes.push(self.classify(id, r, file_cache).map_err(RowsError::Unclassified)?);
+            namespaces.push(names_namespace(self.ast, self.found(id, r).as_deref()));
         }
-        Ok(out)
+        let terminal = chain[chain.len() - 1];
+        let tr = wr.get(terminal);
+        let Some(a) = anchor_of(&namespaces) else {
+            // No anchor: the name ends in a namespace, a using-directive's or an
+            // alias's target, which the fold decides (class D); any other role
+            // there stops the work (RQ-2).
+            if !matches!(tr.role, RefRole::UsingDirective | RefRole::NamespaceAlias) {
+                return Err(RowsError::Unclassified(Unclassified {
+                    id: terminal,
+                    role: tr.role,
+                    at: self.describe(tr),
+                }));
+            }
+            return Ok(chain
+                .iter()
+                .zip(&classes)
+                .map(|(&id, &(class, _))| Row {
+                    id,
+                    class,
+                    proposal: Proposal::Prefix,
+                    at: self.at(wr.get(id)),
+                    site: None,
+                })
+                .collect());
+        };
+        let anchor = chain[a];
+        let ar = wr.get(anchor);
+        let uneditable = classes[..=a].iter().any(|&(c, _)| c == RowClass::X)
+            || self.editable(terminal, tr, file_cache).is_none();
+        let class = name_class(classes[a].0, uneditable, self.is_d_terminal(tr));
+        let proposal = self
+            .propose(anchor, ar, world, ns_cache)
+            .map_err(|NoHolder| RowsError::NoHolder { id: anchor, at: self.describe(ar) })?;
+        let site = match class {
+            RowClass::D | RowClass::N => classes[a].1,
+            RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T => None,
+        };
+        Ok(chain
+            .iter()
+            .zip(&classes)
+            .enumerate()
+            .map(|(i, (&id, &(row_class, _)))| {
+                let at = self.at(wr.get(id));
+                match i.cmp(&a) {
+                    std::cmp::Ordering::Less => {
+                        Row { id, class: row_class, proposal: Proposal::Prefix, at, site: None }
+                    }
+                    std::cmp::Ordering::Equal => Row { id, class, proposal, at, site },
+                    std::cmp::Ordering::Greater => {
+                        Row { id, class: row_class, proposal: Proposal::Tail, at, site: None }
+                    }
+                }
+            })
+            .collect())
     }
 
     /// The file and offset of the expansion location of the row's start.
@@ -210,8 +358,29 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
     }
 
-    /// The first class of §11.3 the row is in, and its claim site (class D and N
-    /// rows only).
+    /// The row's whole written name (its qualifier included) as plain tier-0
+    /// text of an owned file with an exact range, or `None` (§11.3 X).
+    fn editable(
+        &self,
+        id: WrittenRefId,
+        r: &WrittenRef,
+        file_cache: &mut FileCache<'_>,
+    ) -> Option<Site> {
+        let whole = Span::new(self.ast.written_refs.qualified_lo(id), r.range.hi);
+        if r.flags & REF_INEXACT != 0 || whole.lo.is_macro() || whole.hi.is_macro() {
+            return None;
+        }
+        match ranges::file_range_or_why_in(&self.tokens, whole) {
+            Ok(fr) if fr.tier == Tier::File && file_cache.class(fr.file) == FileClass::Owned => {
+                Some((fr.file, fr.lo, fr.hi))
+            }
+            Ok(_) | Err(_) => None,
+        }
+    }
+
+    /// The row's own class (§11.3, first match L, X, O, A, T, D, N) and, unless
+    /// it is L or X, its whole written name's editable range ([`Self::editable`]),
+    /// which is the name's claim site when the row is its anchor.
     fn classify(
         &self,
         id: WrittenRefId,
@@ -238,26 +407,15 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         // X: the whole written name (qualifier included) is plain tier-0 text of
         // an owned file, with an exact range; otherwise read-only or uneditable.
-        let whole = Span::new(wr.qualified_lo(id), r.range.hi);
-        let site = if r.flags & REF_INEXACT != 0 || whole.lo.is_macro() || whole.hi.is_macro() {
-            None
-        } else {
-            match ranges::file_range_or_why_in(&self.tokens, whole) {
-                Ok(fr)
-                    if fr.tier == Tier::File && file_cache.class(fr.file) == FileClass::Owned =>
-                {
-                    Some((fr.file, fr.lo, fr.hi))
-                }
-                Ok(_) | Err(_) => None,
-            }
+        let Some(site) = self.editable(id, r, file_cache) else {
+            return Ok((RowClass::X, None));
         };
-        let Some(site) = site else { return Ok((RowClass::X, None)) };
         // O, A, T, D, N by Kiln's role and lookup kind; no default arm (RQ-2).
         if matches!(r.role, RefRole::Operator | RefRole::UdSuffix) {
-            return Ok((RowClass::O, None));
+            return Ok((RowClass::O, Some(site)));
         }
         if is_adl(wr, id, r, &self.spec_adl) {
-            return Ok((RowClass::A, None));
+            return Ok((RowClass::A, Some(site)));
         }
         let class = match r.role {
             RefRole::Elaborated => {
@@ -287,11 +445,32 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 return Err(Unclassified { id, role: r.role, at: self.describe(r) });
             }
         };
-        match class {
-            RowClass::D | RowClass::N => Ok((class, Some(site))),
-            RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T => {
-                Ok((class, None))
-            }
+        Ok((class, Some(site)))
+    }
+
+    /// Whether a name's terminal row makes the name class D (§11.3, RQ-14): a
+    /// declarative role (a declarator-id, a base, a specialisation target, a
+    /// using-declarator, a directive or alias target), or a friend declarator.
+    fn is_d_terminal(&self, r: &WrittenRef) -> bool {
+        match r.role {
+            RefRole::UsingDecl
+            | RefRole::UsingDirective
+            | RefRole::NamespaceAlias
+            | RefRole::Redecl
+            | RefRole::SpecTarget
+            | RefRole::Base => true,
+            RefRole::Elaborated => is_friend_declarator(self.ast, r),
+            RefRole::Expr
+            | RefRole::Member
+            | RefRole::Type
+            | RefRole::Template
+            | RefRole::Nns
+            | RefRole::MemInit
+            | RefRole::Concept
+            | RefRole::Operator
+            | RefRole::UdSuffix
+            | RefRole::Designator
+            | RefRole::Label => false,
         }
     }
 
@@ -307,7 +486,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
         found_decls(&self.ast.written_refs, id, r)
     }
 
-    /// P0 (`spec/migrate.md` §11.3; design §2.5).
+    /// P0 of a written name, at its anchor (`spec/migrate.md` §11.3, RQ-14;
+    /// design §2.5). A found declaration that is a namespace has no side
+    /// (`None`): the anchor rule never asks one.
     ///
     /// # Errors
     ///
@@ -320,7 +501,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
         ns_cache: &mut NsCache<'_>,
     ) -> Result<Proposal, NoHolder> {
         let Some(found) = self.found(id, r) else { return Ok(Proposal::None) };
-        let sides: Vec<Side> = found.iter().map(|&d| world.side(d)).collect();
+        let sides: Vec<Option<Side>> = found
+            .iter()
+            .map(|&d| (self.ast.decls.get(d).kind() != DeclKind::Namespace).then(|| world.side(d)))
+            .collect();
         p0(
             &sides,
             || self.side_text(id, r, world, ns_cache),
@@ -328,24 +512,17 @@ impl<'u, 'c> Classifier<'u, 'c> {
         )
     }
 
-    /// `side_text`: `S` when the written name starts at the root's own name or
-    /// above it (`::…`, `legacy::…`, `outer::legacy::…`), else π of the
-    /// declaration that holds the row; `None` when that is asked of a row with no
-    /// holder ([`holder_side`]).
-    fn side_text(
-        &self,
-        id: WrittenRefId,
-        r: &WrittenRef,
-        world: &mut World<'_>,
-        ns_cache: &mut NsCache<'_>,
-    ) -> Option<Side> {
+    /// Whether a written name is rooted by its spelling (§11.3 `side_text`): its
+    /// leader is `::`, or names a namespace whose path is a prefix of `--from`
+    /// (`::…`, `legacy::…`, `outer::legacy::…`).
+    pub(in crate::relocate) fn rooted(&self, id: WrittenRefId, ns_cache: &mut NsCache<'_>) -> bool {
         let ast = self.ast;
         let wr = &ast.written_refs;
         let mut leader = id;
         for _ in 0..MAX_CHAIN {
             match wr.get(leader).qualifier.link() {
                 QualLink::Entry(q) => leader = q,
-                QualLink::Global => return Some(Side::S),
+                QualLink::Global => return true,
                 QualLink::None | QualLink::Specifier => break,
             }
         }
@@ -354,11 +531,59 @@ impl<'u, 'c> Classifier<'u, 'c> {
             && ast.decls.get(d).kind() == DeclKind::Namespace
         {
             let path = ns_cache.path_with_anon(ast, d);
-            if self.rule.from.starts_with(&path) {
-                return Some(Side::S);
-            }
+            return self.rule.from.starts_with(&path);
+        }
+        false
+    }
+
+    /// `side_text`: `S` when the written name is rooted ([`Self::rooted`]), else
+    /// π of the declaration that holds the row; `None` when that is asked of a
+    /// row with no holder ([`holder_side`]).
+    fn side_text(
+        &self,
+        id: WrittenRefId,
+        r: &WrittenRef,
+        world: &mut World<'_>,
+        ns_cache: &mut NsCache<'_>,
+    ) -> Option<Side> {
+        if self.rooted(id, ns_cache) {
+            return Some(Side::S);
         }
         holder_side(r, |h| world.side(h))
+    }
+}
+
+/// Whether a component's found declarations name a namespace (RQ-14): every
+/// one of them is a `Namespace` declaration. A namespace alias is not (it is a
+/// declaration with a placement: an anchor); nothing found is not.
+fn names_namespace(ast: &Ast, found: Option<&[DeclId]>) -> bool {
+    found.is_some_and(|set| {
+        !set.is_empty() && set.iter().all(|&d| ast.decls.get(d).kind() == DeclKind::Namespace)
+    })
+}
+
+/// A written name's anchor (RQ-14): the first component, from the leader, that
+/// does not name a namespace (`namespaces[i]`); `None` when every one does.
+fn anchor_of(namespaces: &[bool]) -> Option<usize> {
+    namespaces.iter().position(|&ns| !ns)
+}
+
+/// A written name's class (§11.3, RQ-14) from its anchor row's own class, whether
+/// a component from the leader through the anchor, or the whole name, is not
+/// plain editable text (`uneditable`), and whether its terminal row is
+/// declarative (`terminal_d`). In the row order: L when the anchor is local
+/// (nothing of it is written), X when the name cannot be edited, D when the
+/// terminal declares, else the anchor's class. Rows after the anchor do not
+/// decide, except that a declarative terminal makes the name D.
+fn name_class(anchor: RowClass, uneditable: bool, terminal_d: bool) -> RowClass {
+    if anchor == RowClass::L {
+        RowClass::L
+    } else if uneditable {
+        RowClass::X
+    } else if terminal_d {
+        RowClass::D
+    } else {
+        anchor
     }
 }
 
@@ -379,24 +604,40 @@ pub(in crate::relocate) enum RowsError {
         /// Where it is, for a person.
         at: String,
     },
+    /// The written names are not chains (RQ-2, RQ-14): a row two rows name as
+    /// their qualifier (a fork), or a chain with no leader.
+    Chain {
+        /// Kiln's id of the row.
+        id: WrittenRefId,
+        /// Where it is, for a person.
+        at: String,
+        /// What is wrong.
+        why: &'static str,
+    },
 }
 
-/// P0's outcome (§11.3) from the π of each found declaration (`sides`),
-/// `side_text` (asked only when the outcome depends on it) and the namespace
-/// holding each found declaration (`views`). Every input is read as a set: no
-/// order of the found declarations changes the answer.
+/// P0's outcome (§11.3) from the π of each found declaration (`sides`; `None`
+/// for a namespace, which has no side: RQ-14), `side_text` (asked only when the
+/// outcome depends on it) and the namespace holding each found declaration
+/// (`views`). Every input is read as a set: no order of the found declarations
+/// changes the answer.
 ///
 /// # Errors
 ///
 /// [`NoHolder`] when `side_text` is asked and has no answer.
 fn p0(
-    sides: &[Side],
+    sides: &[Option<Side>],
     side_text: impl FnOnce() -> Option<Side>,
     views: impl IntoIterator<Item = Option<DeclId>>,
 ) -> Result<Proposal, NoHolder> {
+    // A namespace among the found declarations: no side is read from it, so
+    // nothing is proposed (whatever else was found, in any order).
+    if sides.iter().any(Option::is_none) {
+        return Ok(Proposal::None);
+    }
     // side_found: the common π of the found declarations, or Split.
-    let Some(&side_found) = sides.first() else { return Ok(Proposal::None) };
-    if sides.iter().any(|&s| s != side_found) {
+    let Some(&Some(side_found)) = sides.first() else { return Ok(Proposal::None) };
+    if sides.iter().any(|&s| s != Some(side_found)) {
         return Ok(Proposal::Split);
     }
     if side_found == Side::Out {
@@ -561,9 +802,21 @@ mod tests {
     use slip_kiln::kiln::source::{Loc, Span};
 
     use super::super::world::Side;
+    use super::RowClass;
     use super::{
-        NoHolder, Proposal, found_decls, holder_side, is_adl, p0, spec_adl_entries, spell_toward,
+        NoHolder, Proposal, anchor_of, found_decls, holder_side, is_adl, name_class, p0,
+        spec_adl_entries, spell_toward,
     };
+
+    /// [`p0`] over found declarations that are not namespaces.
+    fn p0s(
+        sides: &[Side],
+        side_text: impl FnOnce() -> Option<Side>,
+        views: impl IntoIterator<Item = Option<DeclId>>,
+    ) -> Result<Proposal, NoHolder> {
+        let sides: Vec<Option<Side>> = sides.iter().map(|&s| Some(s)).collect();
+        p0(&sides, side_text, views)
+    }
 
     const ROUTED: DeclId = DeclId::new(10);
     const DEFINED: DeclId = DeclId::new(20);
@@ -725,12 +978,12 @@ mod tests {
         assert_eq!(holder_side(&r, |_| Side::Out), None);
         // P0 needs `side_text` when the found side is `M` or `S`: it fails.
         for side in [Side::M, Side::S] {
-            assert_eq!(p0(&[side], || holder_side(&r, |_| Side::Out), [Some(V)]), Err(NoHolder));
+            assert_eq!(p0s(&[side], || holder_side(&r, |_| Side::Out), [Some(V)]), Err(NoHolder));
         }
         // It does not when the found side is `Out` or split: no side is guessed.
-        assert_eq!(p0(&[Side::Out], || holder_side(&r, |_| Side::S), [None]), Ok(Proposal::Keep));
+        assert_eq!(p0s(&[Side::Out], || holder_side(&r, |_| Side::S), [None]), Ok(Proposal::Keep));
         assert_eq!(
-            p0(&[Side::M, Side::S], || holder_side(&r, |_| Side::S), [Some(V), Some(V)]),
+            p0s(&[Side::M, Side::S], || holder_side(&r, |_| Side::S), [Some(V), Some(V)]),
             Ok(Proposal::Split)
         );
         r.enclosing = Some(DEFINED);
@@ -739,7 +992,7 @@ mod tests {
             Some(Side::M)
         );
         assert_eq!(
-            p0(&[Side::S], || holder_side(&r, |_| Side::M), [Some(V)]),
+            p0s(&[Side::S], || holder_side(&r, |_| Side::M), [Some(V)]),
             Ok(Proposal::Spell { side: Side::S, view: V })
         );
     }
@@ -762,13 +1015,13 @@ mod tests {
             &[Side::S, Side::M, Side::M],
             &[Side::Out, Side::Out, Side::S],
         ] {
-            assert_eq!(p0(sides, never, [Some(V); 3]), Ok(Proposal::Split), "{sides:?}");
+            assert_eq!(p0s(sides, never, [Some(V); 3]), Ok(Proposal::Split), "{sides:?}");
         }
-        assert_eq!(p0(&[], never, []), Ok(Proposal::None));
-        assert_eq!(p0(&[Side::Out, Side::Out], never, [None, None]), Ok(Proposal::Keep));
-        assert_eq!(p0(&[Side::M, Side::M], || Some(Side::M), [Some(V)]), Ok(Proposal::Keep));
+        assert_eq!(p0s(&[], never, []), Ok(Proposal::None));
+        assert_eq!(p0s(&[Side::Out, Side::Out], never, [None, None]), Ok(Proposal::Keep));
+        assert_eq!(p0s(&[Side::M, Side::M], || Some(Side::M), [Some(V)]), Ok(Proposal::Keep));
         assert_eq!(
-            p0(&[Side::M, Side::M], || Some(Side::Out), [Some(V), Some(V)]),
+            p0s(&[Side::M, Side::M], || Some(Side::Out), [Some(V), Some(V)]),
             Ok(Proposal::Spell { side: Side::M, view: V })
         );
     }
@@ -814,5 +1067,58 @@ mod tests {
         assert_eq!(spell_toward(Side::S, [Some(A), Some(A), Some(B)]), Proposal::ViewSplit);
         assert_eq!(spell_toward(Side::M, [Some(A), None]), Proposal::None);
         assert_eq!(spell_toward(Side::M, []), Proposal::None);
+    }
+
+    /// RQ-14: the anchor is the first component, from the leader, that does not
+    /// name a namespace; a name whose every component does has none (195-Ka §3.1).
+    /// Mutants: the anchor at the leader (the old rule), at the terminal.
+    #[test]
+    fn rq_name_anchor_of() {
+        assert_eq!(anchor_of(&[false]), Some(0));
+        assert_eq!(anchor_of(&[true, false]), Some(1));
+        assert_eq!(anchor_of(&[true, true, false, false]), Some(2));
+        assert_eq!(anchor_of(&[false, false, false]), Some(0));
+        assert_eq!(anchor_of(&[true, false, true]), Some(1));
+        assert_eq!(anchor_of(&[true]), None);
+        assert_eq!(anchor_of(&[true, true]), None);
+        assert_eq!(anchor_of(&[]), None);
+    }
+
+    /// RQ-14: a name's class, in the row order. L when the anchor is local, X
+    /// when the name cannot be edited, D when the terminal declares, else the
+    /// anchor's class (never the terminal's own: a member after the anchor is L
+    /// and does not decide).
+    #[test]
+    fn rq_name_class_rules() {
+        use RowClass::{A, D, L, N, O, T, X};
+        for c in RowClass::ALL {
+            assert_eq!(name_class(L, c == X, c == D), L, "{c:?}");
+        }
+        for anchor in [X, O, A, T, D, N] {
+            assert_eq!(name_class(anchor, true, true), X, "{anchor:?}");
+            assert_eq!(name_class(anchor, true, false), X, "{anchor:?}");
+        }
+        for anchor in [O, A, T, D, N] {
+            assert_eq!(name_class(anchor, false, true), D, "{anchor:?}");
+            assert_eq!(name_class(anchor, false, false), anchor, "{anchor:?}");
+        }
+    }
+
+    /// RQ-14: a namespace among the found declarations has no side, so P0
+    /// proposes nothing at it, whatever the other sides and their order; it never
+    /// asks `side_text`.
+    #[test]
+    fn rq_p0_namespace_has_no_side() {
+        const V: DeclId = DeclId::new(70);
+        let never = || -> Option<Side> { panic!("side_text is not asked") };
+        for sides in [
+            &[None][..],
+            &[None, Some(Side::M)],
+            &[Some(Side::M), None],
+            &[Some(Side::S), Some(Side::M), None],
+            &[Some(Side::Out), None],
+        ] {
+            assert_eq!(p0(sides, never, [Some(V); 3]), Ok(Proposal::None), "{sides:?}");
+        }
     }
 }

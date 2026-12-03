@@ -9,22 +9,25 @@
 pub mod rows;
 pub mod world;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::source::FileId;
+use slip_kiln::kiln::ast::written_refs::QualLink;
+use slip_kiln::kiln::source::{FileId, Span};
+use slip_kiln::ranges;
+use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
-use slip_model::transform::Ownership;
-use slip_model::{Counter, FileRef};
+use slip_model::transform::{FileClass, Ownership};
+use slip_model::{Counter, Digest, FileRef};
 
 use rows::{Classifier, RowsError};
 pub use rows::{Proposal, Row, RowClass, Site, Unclassified};
-pub use world::{HViolation, Side, World};
+pub use world::{HViolation, RefusedRoot, Side, World};
 
 use super::blocks::{MigrateClaimBuilder, plan_blocks};
-use super::{FileCache, NsCache, namespace_scope_unit};
+use super::{FileCache, NsCache, namespace_scope_unit, unit_key};
 
 /// What K1 learns about one unit: its rows, the breaks of H, and the counters.
 #[derive(Clone, Debug, Default)]
@@ -35,9 +38,17 @@ pub struct Survey {
     pub h_violations: Vec<HViolation>,
     /// Kiln's token-less selections (class O, never a written name).
     pub token_less: u64,
-    /// The claim sites of class D and N rows (owned, tier 0) with P0's proposal,
-    /// for [`ContestTally`].
+    /// The claim sites of class D and N written names (owned, tier 0, at their
+    /// anchors: RQ-14) with P0's proposal, for [`ContestTally`].
     pub sites: Vec<SiteProposal>,
+    /// The owned macro-body sites whose P0 is `Spell` (design 195-Ka §4), for
+    /// [`ContestTally::add_body`].
+    pub body_sites: Vec<BodySite>,
+    /// Whether the unit's plan holds a `refuse` claim: its round is not
+    /// refusal-free (WP-253, `m4.rq.round.refused_tus`).
+    pub refused: bool,
+    /// The root openings the plan refuses (WP-253, `m4.rq.round.refused_roots`).
+    pub refused_roots: Vec<RefusedRoot>,
     /// `m4.rq.*`, sorted by name.
     pub counters: Vec<Counter>,
 }
@@ -58,6 +69,33 @@ pub struct SiteProposal {
     /// not its unit's σ): a contest at such a site is a broken basis, counted as
     /// `m4.rq.contested_h`.
     pub found_breaks_h: bool,
+    /// The found declarations at the anchor, observer-independent: each one's
+    /// entity key (`Keys::key_id`; `None` when it has none) and π, sorted,
+    /// without duplicates. [`ContestTally`] reads them to tell a contest between
+    /// overload sets on two sides (`contested_split`) from one entity with a
+    /// declaration on each side (`contested_side`).
+    pub found: Vec<(Option<Digest>, Side)>,
+    /// Some found declaration lies in an opening the plan refuses (WP-253): π read
+    /// there (`S`) is not the round's answer, and a contest at such a site is
+    /// counted as `m4.rq.contested_refused` only.
+    pub found_refused: bool,
+}
+
+/// An owned macro-body site whose P0 is `Spell` (design 195-Ka §4, the K2 shape):
+/// a class X written name spelled wholly in one replacement list of an owned
+/// file, as one observer sees one expansion of it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BodySite {
+    /// The canonical path of the file the macro is defined in.
+    pub path: Vec<u8>,
+    /// The written name's bytes in the replacement list (`ranges::spelled_range`).
+    pub lo: u32,
+    /// End of the range.
+    pub hi: u32,
+    /// The units a refusal would pin (§4): the movers among the found
+    /// declarations' units, and the holder's unit when the name is not rooted
+    /// by its spelling; unit ids, sorted, without duplicates.
+    pub pins: Vec<Digest>,
 }
 
 /// K1 over a unit whose plan `builder` already holds (`plan_blocks`' output).
@@ -80,7 +118,7 @@ pub fn survey<L: BasisPartLoader>(
     let h_violations = world.h_violations(unit, keys, basis, &mut file_cache)?;
     let mut ns_cache = NsCache::new(rule);
     let classifier = Classifier::new(unit, rule);
-    let rows =
+    let (rows, names) =
         classifier.rows(&mut world, &mut file_cache, &mut ns_cache).map_err(|e| match e {
             RowsError::Unclassified(u) => format!(
                 "unclassified row (RQ-2): role `{}` at {} (row {:?})",
@@ -92,39 +130,59 @@ pub fn survey<L: BasisPartLoader>(
                 "requalify: row {id:?} at {at} has no holder (Kiln spec/ast.md §18.2); its \
              side_text is undefined (§11.3)"
             ),
+            RowsError::Chain { id, at, why } => {
+                format!("unclassified row (RQ-2): {why} at {at} (row {id:?}; RQ-14)")
+            }
         })?;
     let token_less = unit.ast().written_refs.token_less_selections().count() as u64;
 
     // σ of every unit that breaks H: a found declaration breaks H when its unit is
     // one of them and its π is not that σ (WP-248 FR1, F6).
     let h_units: HashMap<DeclId, Side> = h_violations.iter().map(|v| (v.entity, v.sigma)).collect();
+    let ast = unit.ast();
     let mut sites = Vec::new();
     for row in &rows {
         let Some((file, lo, hi)) = row.site else { continue };
-        let Some(path) = file_cache.path(file).map(<[u8]>::to_vec) else { continue };
-        let proposal = match row.proposal {
-            Proposal::Spell { side, view } => {
-                let p = ns_cache.path_with_anon(unit.ast(), view);
-                let p: Vec<String> =
-                    p.iter().map(|c| String::from_utf8_lossy(c).into_owned()).collect();
-                format!("spell_{} {}", side.name(), p.join("::"))
-            }
-            Proposal::Keep | Proposal::Split | Proposal::ViewSplit | Proposal::None => {
-                row.proposal.name().to_owned()
-            }
+        // A site is given in an owned file only, and a file without a path is
+        // read-only (`FileCache`): fail closed rather than drop it.
+        let Some(path) = file_cache.path(file).map(<[u8]>::to_vec) else {
+            return Err(format!(
+                "requalify: row {:?} has a claim site in a file with no path",
+                row.id
+            ));
         };
+        let proposal = site_text(row.proposal, |view| ns_cache.path_with_anon(ast, view));
+        let found_decls =
+            classifier.found(row.id, ast.written_refs.get(row.id)).unwrap_or_default();
         let found_breaks_h = !h_units.is_empty()
-            && classifier.found(row.id, unit.ast().written_refs.get(row.id)).is_some_and(|found| {
-                found.iter().any(|&d| {
-                    let e = namespace_scope_unit(unit.ast(), keys, d);
-                    h_units.get(&e).is_some_and(|&sigma| world.side(d) != sigma)
-                })
+            && found_decls.iter().any(|&d| {
+                let e = namespace_scope_unit(ast, keys, d);
+                h_units.get(&e).is_some_and(|&sigma| world.side(d) != sigma)
             });
-        sites.push(SiteProposal { path, lo, hi, proposal, found_breaks_h });
+        let mut found: Vec<(Option<Digest>, Side)> =
+            found_decls.iter().map(|&d| (keys.key_id(d).ok(), world.side(d))).collect();
+        found.sort_unstable();
+        found.dedup();
+        let found_refused = found_decls.iter().any(|&d| world.in_refused(d));
+        sites.push(SiteProposal { path, lo, hi, proposal, found_breaks_h, found, found_refused });
     }
+    let refused = builder.refuse_sites().next().is_some();
+    let refused_roots = world.refused_roots(unit, &mut file_cache);
+    let body_sites = body_sites(
+        unit,
+        ownership,
+        &rows,
+        &classifier,
+        &mut world,
+        keys,
+        basis,
+        &mut file_cache,
+        &mut ns_cache,
+    )?;
 
     let mut c: BTreeMap<String, u64> = BTreeMap::new();
     c.insert("m4.rq.rows".to_owned(), rows.len() as u64);
+    c.insert("m4.rq.names".to_owned(), names);
     for class in RowClass::ALL {
         c.insert(format!("m4.rq.rows.{}", class.name()), 0);
     }
@@ -139,8 +197,7 @@ pub fn survey<L: BasisPartLoader>(
     // Spells whose view is undefined (WP-248 FR3, F2): WP-249 refuses or holds them.
     let view_split = rows.iter().filter(|row| row.proposal == Proposal::ViewSplit).count();
     c.insert("m4.rq.view_split".to_owned(), view_split as u64);
-    // Rows naming a namespace: their side is the found opening's (design §9).
-    let ast = unit.ast();
+    // Rows whose found declaration is a namespace (RQ-14: each is a `Prefix`).
     let names_namespace = rows
         .iter()
         .filter(|row| {
@@ -151,8 +208,126 @@ pub fn survey<L: BasisPartLoader>(
         })
         .count();
     c.insert("m4.rq.names_namespace".to_owned(), names_namespace as u64);
+    // The round this unit measured (WP-253; design 195-Ka §3.3): with a refusal in
+    // the plan, H is not checked at the refused openings and π there is not the
+    // round's answer.
+    c.insert("m4.rq.round.refused_tus".to_owned(), u64::from(refused));
+    c.insert("m4.rq.round.refused_roots".to_owned(), refused_roots.len() as u64);
     let counters = c.into_iter().map(|(name, value)| Counter { name, value }).collect();
-    Ok(Survey { rows, h_violations, token_less, sites, counters })
+    Ok(Survey {
+        rows,
+        h_violations,
+        token_less,
+        sites,
+        body_sites,
+        refused,
+        refused_roots,
+        counters,
+    })
+}
+
+/// A site's proposal in its observer-independent text form (§11.3): `keep`,
+/// `split`, `view_split`, `none`, or `spell_<side> <namespace path>` with the
+/// view's path, unnamed components included (`path`). Contests compare this
+/// text, so they compare (outcome, side, namespace path), never a `DeclId`
+/// (RQ-14). `prefix` and `tail` rows have no site.
+fn site_text(proposal: Proposal, path: impl FnOnce(DeclId) -> Vec<Vec<u8>>) -> String {
+    match proposal {
+        Proposal::Spell { side, view } => {
+            let p: Vec<String> =
+                path(view).iter().map(|c| String::from_utf8_lossy(c).into_owned()).collect();
+            format!("spell_{} {}", side.name(), p.join("::"))
+        }
+        Proposal::Keep
+        | Proposal::Split
+        | Proposal::ViewSplit
+        | Proposal::None
+        | Proposal::Prefix
+        | Proposal::Tail => proposal.name().to_owned(),
+    }
+}
+
+/// The owned macro-body sites of a unit whose P0 is `Spell` (design 195-Ka §4,
+/// counters `m4.rq.x.body_sites` and `m4.rq.x.body_pins`): every anchor row of a
+/// class X written name whose components, from the leader through the anchor,
+/// are each written in a macro's replacement list (`Sites::name_token`'s rule
+/// 1, `macro_body`), and whose bytes there (`ranges::spelled_range`) are in an
+/// owned file. Its pins (§4): the movers among the units of the found
+/// declarations, and the holder's unit when the name is not rooted by its
+/// spelling.
+#[allow(clippy::too_many_arguments)]
+fn body_sites<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    ownership: &Ownership,
+    rows: &[Row],
+    classifier: &Classifier<'_, '_>,
+    world: &mut World<'_>,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    file_cache: &mut FileCache<'_>,
+    ns_cache: &mut NsCache<'_>,
+) -> Result<Vec<BodySite>, String> {
+    let ast = unit.ast();
+    let wr = &ast.written_refs;
+    let sm = unit.sm();
+    let sites = Sites::new(unit, ownership);
+    let mut out = Vec::new();
+    for row in rows {
+        if row.class != RowClass::X || !matches!(row.proposal, Proposal::Spell { .. }) {
+            continue;
+        }
+        let r = wr.get(row.id);
+        let mut in_body = true;
+        let mut cur = row.id;
+        for _ in 0..rows.len() {
+            let c = wr.get(cur);
+            if !matches!(
+                sites.name_token(c.range, b""),
+                Located::Refused { reason: SiteReason::MacroBody, .. }
+            ) {
+                in_body = false;
+                break;
+            }
+            match c.qualifier.link() {
+                QualLink::Entry(q) => cur = q,
+                QualLink::None | QualLink::Global | QualLink::Specifier => break,
+            }
+        }
+        if !in_body {
+            continue;
+        }
+        let whole = Span::new(wr.qualified_lo(row.id), r.range.hi);
+        let Some((file, lo, hi)) = ranges::spelled_range(sm, whole) else { continue };
+        if file_cache.class(file) != FileClass::Owned {
+            continue;
+        }
+        let Some(path) = file_cache.path(file).map(<[u8]>::to_vec) else { continue };
+        let mut units: Vec<DeclId> = classifier
+            .found(row.id, r)
+            .unwrap_or_default()
+            .iter()
+            .map(|&d| namespace_scope_unit(ast, keys, d))
+            .collect();
+        if !classifier.rooted(row.id, ns_cache)
+            && let Some(h) = r.enclosing
+        {
+            units.push(namespace_scope_unit(ast, keys, h));
+        }
+        let mut pins = Vec::new();
+        for e in units {
+            if world.side(e) == Side::Out {
+                continue;
+            }
+            let Some(k) = unit_key(ast, sm, keys, file_cache, e) else { continue };
+            if !basis.is_stay(&k)? {
+                pins.push(k);
+            }
+        }
+        pins.sort_unstable();
+        pins.dedup();
+        out.push(BodySite { path, lo, hi, pins });
+    }
+    Ok(out)
 }
 
 /// [`survey`] after `plan_blocks` (the plan K2 will extend): the census of one
@@ -251,14 +426,36 @@ pub fn census_unit<L: BasisPartLoader>(
 /// a site is shared when two or more observers propose at it, and contested when
 /// their proposals differ. Fed one observer at a time; order-independent.
 ///
+/// A contested site is in at most one of four kinds, first match (§11.3,
+/// design 195-Ka §3.3, WP-253 item 6): `contested_refused` (some observer's found
+/// declaration lies in an opening its plan refuses: π there is not the round's
+/// answer); `contested_h` (some observer's found declaration breaks H);
+/// `contested_side` (one entity, by its key, is found on two sides: the C-linkage
+/// shape); `contested_split` (the found declarations, over every observer, are on
+/// two sides: observers see different overload sets). It also counts the
+/// distinct owned macro-body sites whose P0 is `Spell` and their pin closure
+/// ([`ContestTally::add_body`]), and labels the round with its refusals
+/// ([`ContestTally::add_round`]): `m4.rq.round.refused_tus` (observers whose plan
+/// refuses something) and `m4.rq.round.refused_roots` (distinct refused root
+/// openings).
+///
 /// K1 writes no claims, so reduce has nothing of this to compare; the tally sits
 /// with the census tool until package K5 designs the wire form (design §2.9).
 #[derive(Debug, Default)]
 pub struct ContestTally {
     paths: HashMap<Vec<u8>, u32>,
     proposals: HashMap<String, u32>,
+    entities: HashMap<Digest, u32>,
     /// (path, lo, hi) → what the observers proposed there.
     sites: HashMap<(u32, u32, u32), TallySite>,
+    /// Distinct macro-body sites: (path, lo, hi).
+    body_sites: HashSet<(u32, u32, u32)>,
+    /// The union of the body sites' pins.
+    body_pins: HashSet<Digest>,
+    /// Observers whose plan refuses something.
+    refused_tus: u64,
+    /// Distinct refused root openings: (path, offset).
+    refused_roots: HashSet<(u32, u64)>,
 }
 
 /// One site of a [`ContestTally`].
@@ -272,11 +469,48 @@ struct TallySite {
     contested: bool,
     /// Some observer's found declaration here breaks H.
     breaks_h: bool,
+    /// Some observer's found declaration here lies in a refused opening.
+    refused: bool,
+    /// The sides of every found declaration seen here (bits of [`side_bit`]).
+    sides: u8,
+    /// Each keyed entity found here, with the sides it was found on.
+    entity_sides: Vec<(u32, u8)>,
 }
 
 impl TallySite {
     fn new(proposal: u32) -> TallySite {
-        TallySite { proposal, observers: 0, contested: false, breaks_h: false }
+        TallySite {
+            proposal,
+            observers: 0,
+            contested: false,
+            breaks_h: false,
+            refused: false,
+            sides: 0,
+            entity_sides: Vec::new(),
+        }
+    }
+
+    fn is_contested(&self) -> bool {
+        self.observers >= 2 && self.contested
+    }
+
+    /// Contested, and neither `contested_refused` nor `contested_h`.
+    fn is_contested_on_honest_round(&self) -> bool {
+        self.is_contested() && !self.refused && !self.breaks_h
+    }
+
+    /// One entity found here on two sides.
+    fn one_entity_two_sides(&self) -> bool {
+        self.entity_sides.iter().any(|&(_, s)| s.count_ones() >= 2)
+    }
+}
+
+/// The bit of a side in [`TallySite::sides`].
+fn side_bit(s: Side) -> u8 {
+    match s {
+        Side::M => 1,
+        Side::S => 2,
+        Side::Out => 4,
     }
 }
 
@@ -290,15 +524,29 @@ impl ContestTally {
             let n = self.proposals.len() as u32;
             let q = *self.proposals.entry(s.proposal.clone()).or_insert(n);
             let key = (p, s.lo, s.hi);
-            if s.found_breaks_h {
-                self.sites.entry(key).or_insert_with(|| TallySite::new(q)).breaks_h = true;
+            let mut found = Vec::with_capacity(s.found.len());
+            for &(entity, side) in &s.found {
+                let e = entity.map(|d| {
+                    let n = self.entities.len() as u32;
+                    *self.entities.entry(d).or_insert(n)
+                });
+                found.push((e, side_bit(side)));
+            }
+            let e = self.sites.entry(key).or_insert_with(|| TallySite::new(q));
+            e.breaks_h |= s.found_breaks_h;
+            e.refused |= s.found_refused;
+            for (entity, bit) in found {
+                e.sides |= bit;
+                let Some(entity) = entity else { continue };
+                match e.entity_sides.iter_mut().find(|(x, _)| *x == entity) {
+                    Some((_, b)) => *b |= bit,
+                    None => e.entity_sides.push((entity, bit)),
+                }
             }
             match mine.get(&key) {
                 // One observer, two proposals at one site: contested on its own.
                 Some(&prev) if prev != q => {
-                    if let Some(e) = self.sites.get_mut(&key) {
-                        e.contested = true;
-                    }
+                    e.contested = true;
                     continue;
                 }
                 Some(_) => continue,
@@ -306,12 +554,40 @@ impl ContestTally {
                     mine.insert(key, q);
                 }
             }
-            let e = self.sites.entry(key).or_insert_with(|| TallySite::new(q));
             e.observers += 1;
             if e.proposal != q {
                 e.contested = true;
             }
         }
+    }
+
+    /// Adds one observer's macro-body sites.
+    pub fn add_body(&mut self, sites: &[BodySite]) {
+        for s in sites {
+            let n = self.paths.len() as u32;
+            let p = *self.paths.entry(s.path.clone()).or_insert(n);
+            self.body_sites.insert((p, s.lo, s.hi));
+            self.body_pins.extend(s.pins.iter().copied());
+        }
+    }
+
+    /// Adds one observer's round label: whether its plan refuses something, and
+    /// the root openings it refuses.
+    pub fn add_round(&mut self, refused: bool, roots: &[RefusedRoot]) {
+        self.refused_tus += u64::from(refused);
+        for r in roots {
+            let n = self.paths.len() as u32;
+            let p = *self.paths.entry(r.path.clone()).or_insert(n);
+            self.refused_roots.insert((p, r.offset));
+        }
+    }
+
+    /// [`ContestTally::add`], [`ContestTally::add_body`] and
+    /// [`ContestTally::add_round`] of one observer's survey.
+    pub fn add_survey(&mut self, s: &Survey) {
+        self.add(&s.sites);
+        self.add_body(&s.body_sites);
+        self.add_round(s.refused, &s.refused_roots);
     }
 
     /// Sites two or more observers proposed at.
@@ -321,21 +597,78 @@ impl ContestTally {
 
     /// Shared sites where the observers' proposals differ.
     pub fn contested(&self) -> u64 {
-        self.sites.values().filter(|e| e.observers >= 2 && e.contested).count() as u64
+        self.sites.values().filter(|e| e.is_contested()).count() as u64
     }
 
-    /// Contested sites where some observer's found declaration breaks H (the
-    /// contest is a broken basis, not a requalification question).
+    /// Contested sites where some observer's found declaration lies in an opening
+    /// its plan refuses (WP-253 item 6): the contest is the refused round's, not a
+    /// requalification question; it is in no other kind.
+    pub fn contested_refused(&self) -> u64 {
+        self.sites.values().filter(|e| e.is_contested() && e.refused).count() as u64
+    }
+
+    /// Contested sites, not `contested_refused`, where some observer's found
+    /// declaration breaks H (the contest is a broken basis, not a requalification
+    /// question).
     pub fn contested_h(&self) -> u64 {
-        self.sites.values().filter(|e| e.observers >= 2 && e.contested && e.breaks_h).count() as u64
+        self.sites.values().filter(|e| e.is_contested() && !e.refused && e.breaks_h).count() as u64
     }
 
-    /// `m4.rq.contested`, `m4.rq.contested_h` and `m4.rq.shared_sites`.
+    /// Contested sites, neither `contested_refused` nor `contested_h`, where one
+    /// entity is found on two sides (design 195-Ka §3.3, the C-linkage shape of
+    /// 195-K §4.4).
+    pub fn contested_side(&self) -> u64 {
+        self.sites
+            .values()
+            .filter(|e| e.is_contested_on_honest_round() && e.one_entity_two_sides())
+            .count() as u64
+    }
+
+    /// Contested sites, none of `contested_refused`, `contested_h` or
+    /// `contested_side`, whose found declarations over every observer are on two
+    /// sides (observers see different overload sets; design 195-Ka §3.3: E2 by
+    /// class).
+    pub fn contested_split(&self) -> u64 {
+        self.sites
+            .values()
+            .filter(|e| {
+                e.is_contested_on_honest_round()
+                    && !e.one_entity_two_sides()
+                    && e.sides.count_ones() >= 2
+            })
+            .count() as u64
+    }
+
+    /// Distinct owned macro-body sites whose P0 is `Spell`.
+    pub fn body_sites(&self) -> u64 {
+        self.body_sites.len() as u64
+    }
+
+    /// Distinct units the body sites' refusals would pin.
+    pub fn body_pins(&self) -> u64 {
+        self.body_pins.len() as u64
+    }
+
+    /// `m4.rq.contested`, `m4.rq.contested_h`, `m4.rq.contested_refused`,
+    /// `m4.rq.contested_side`, `m4.rq.contested_split`,
+    /// `m4.rq.round.refused_roots`, `m4.rq.round.refused_tus`,
+    /// `m4.rq.shared_sites`, `m4.rq.x.body_pins` and `m4.rq.x.body_sites`, sorted
+    /// by name.
     pub fn counters(&self) -> Vec<Counter> {
         vec![
             Counter { name: "m4.rq.contested".to_owned(), value: self.contested() },
             Counter { name: "m4.rq.contested_h".to_owned(), value: self.contested_h() },
+            Counter { name: "m4.rq.contested_refused".to_owned(), value: self.contested_refused() },
+            Counter { name: "m4.rq.contested_side".to_owned(), value: self.contested_side() },
+            Counter { name: "m4.rq.contested_split".to_owned(), value: self.contested_split() },
+            Counter {
+                name: "m4.rq.round.refused_roots".to_owned(),
+                value: self.refused_roots.len() as u64,
+            },
+            Counter { name: "m4.rq.round.refused_tus".to_owned(), value: self.refused_tus },
             Counter { name: "m4.rq.shared_sites".to_owned(), value: self.shared() },
+            Counter { name: "m4.rq.x.body_pins".to_owned(), value: self.body_pins() },
+            Counter { name: "m4.rq.x.body_sites".to_owned(), value: self.body_sites() },
         ]
     }
 }
@@ -344,7 +677,9 @@ impl ContestTally {
 mod tests {
     //! [`ContestTally`]'s rules (§11.3 counters) on hand-built sites.
 
-    use super::{ContestTally, SiteProposal};
+    use slip_model::Digest;
+
+    use super::{BodySite, ContestTally, RefusedRoot, Side, SiteProposal};
 
     fn site(lo: u32, proposal: &str, found_breaks_h: bool) -> SiteProposal {
         SiteProposal {
@@ -353,6 +688,8 @@ mod tests {
             hi: lo + 1,
             proposal: proposal.to_owned(),
             found_breaks_h,
+            found: Vec::new(),
+            found_refused: false,
         }
     }
 
@@ -381,5 +718,147 @@ mod tests {
         assert_eq!(counts(&[&one, &broken]), (1, 1, 1));
         assert_eq!(counts(&[&broken, &one]), (1, 1, 1));
         assert_eq!(counts(&[&broken, &broken]), (1, 0, 0));
+    }
+
+    fn found_site(lo: u32, proposal: &str, found: &[(Option<u8>, Side)]) -> SiteProposal {
+        let mut s = site(lo, proposal, false);
+        s.found = found.iter().map(|&(e, side)| (e.map(|b| Digest([b; 32])), side)).collect();
+        s
+    }
+
+    fn kinds(observers: &[&[SiteProposal]]) -> (u64, u64, u64, u64) {
+        let mut t = ContestTally::default();
+        for o in observers {
+            t.add(o);
+        }
+        (t.contested(), t.contested_h(), t.contested_side(), t.contested_split())
+    }
+
+    /// Design 195-Ka §3.3: a contested site is `contested_h`, else
+    /// `contested_side` (one entity found on two sides, by its key), else
+    /// `contested_split` (the found declarations over every observer are on two
+    /// sides), else none of them (the same side, two namespace paths), in every
+    /// observer order.
+    #[test]
+    fn rq_tally_contest_kinds() {
+        use Side::{M, Out, S};
+        let cases: [(&[SiteProposal], &[SiteProposal], (u64, u64, u64, u64)); 7] = [
+            // The C-linkage shape: one entity, a declaration on each side.
+            (
+                &[found_site(0, "spell_s legacy", &[(Some(1), S)])],
+                &[found_site(0, "keep", &[(Some(1), M)])],
+                (1, 0, 1, 0),
+            ),
+            // Different overload sets on two sides.
+            (
+                &[found_site(0, "spell_s legacy", &[(Some(1), S)])],
+                &[found_site(0, "keep", &[(Some(2), M)])],
+                (1, 0, 0, 1),
+            ),
+            // Entities without a key are never one entity.
+            (
+                &[found_site(0, "spell_s legacy", &[(None, S)])],
+                &[found_site(0, "keep", &[(None, M)])],
+                (1, 0, 0, 1),
+            ),
+            // `Out` is a side.
+            (
+                &[found_site(0, "keep", &[(Some(1), Out)])],
+                &[found_site(0, "spell_m legacy", &[(Some(2), M)])],
+                (1, 0, 0, 1),
+            ),
+            // One side, two namespace paths: a contest of no kind.
+            (
+                &[found_site(0, "spell_m legacy::a", &[(Some(1), M)])],
+                &[found_site(0, "spell_m legacy::b", &[(Some(2), M)])],
+                (1, 0, 0, 0),
+            ),
+            // Two sides but one proposal: no contest.
+            (
+                &[found_site(0, "keep", &[(Some(1), S)])],
+                &[found_site(0, "keep", &[(Some(1), M)])],
+                (0, 0, 0, 0),
+            ),
+            // One observer's own two sides, the other agreeing with it on one.
+            (
+                &[found_site(0, "split", &[(Some(1), S), (Some(2), M)])],
+                &[found_site(0, "keep", &[(Some(2), M)])],
+                (1, 0, 0, 1),
+            ),
+        ];
+        for (a, b, want) in cases {
+            assert_eq!(kinds(&[a, b]), want, "{a:?} {b:?}");
+            assert_eq!(kinds(&[b, a]), want, "{b:?} {a:?}");
+        }
+        // H first: the same C-linkage contest with an H break is `contested_h` only.
+        let mut broken = found_site(0, "keep", &[(Some(1), M)]);
+        broken.found_breaks_h = true;
+        let other = [found_site(0, "spell_s legacy", &[(Some(1), S)])];
+        assert_eq!(kinds(&[&other, &[broken.clone()]]), (1, 1, 0, 0));
+        assert_eq!(kinds(&[&[broken.clone()], &other]), (1, 1, 0, 0));
+        // Refused before everything (WP-253 item 6): a found declaration in a
+        // refused opening makes the contest `contested_refused` only, H break or
+        // not, in either order; an uncontested site is never counted.
+        let mut refused = found_site(0, "keep", &[(Some(1), S)]);
+        refused.found_refused = true;
+        let mover = [found_site(0, "spell_m legacy", &[(Some(1), M)])];
+        let mut refused_h = refused.clone();
+        refused_h.found_breaks_h = true;
+        for r in [refused.clone(), refused_h] {
+            for order in [[&mover[..], &[r.clone()][..]], [&[r.clone()][..], &mover[..]]] {
+                let mut t = ContestTally::default();
+                for o in order {
+                    t.add(o);
+                }
+                let got = (
+                    t.contested(),
+                    t.contested_refused(),
+                    t.contested_h(),
+                    t.contested_side(),
+                    t.contested_split(),
+                );
+                assert_eq!(got, (1, 1, 0, 0, 0), "{r:?}");
+            }
+        }
+        let mut t = ContestTally::default();
+        t.add(&[refused.clone()]);
+        t.add(&[found_site(0, "keep", &[(Some(1), S)])]);
+        assert_eq!((t.contested(), t.contested_refused()), (0, 0));
+    }
+
+    /// `m4.rq.round.refused_tus` counts observers whose plan refuses something;
+    /// `m4.rq.round.refused_roots` the distinct refused root openings (WP-253
+    /// item 6).
+    #[test]
+    fn rq_tally_round_labels() {
+        let root = |path: &[u8], offset: u64| RefusedRoot { path: path.to_vec(), offset };
+        let mut t = ContestTally::default();
+        t.add_round(true, &[root(b"/s.h", 0), root(b"/t.h", 4)]);
+        t.add_round(true, &[root(b"/s.h", 0)]);
+        t.add_round(false, &[]);
+        let c: Vec<(String, u64)> = t.counters().into_iter().map(|c| (c.name, c.value)).collect();
+        assert!(c.contains(&("m4.rq.round.refused_tus".to_owned(), 2)), "{c:?}");
+        assert!(c.contains(&("m4.rq.round.refused_roots".to_owned(), 2)), "{c:?}");
+        assert!(c.windows(2).all(|w| w[0].0 < w[1].0), "sorted: {c:?}");
+    }
+
+    /// `m4.rq.x.body_sites` counts distinct body sites over observers, and
+    /// `m4.rq.x.body_pins` the union of their pins (design 195-Ka §4).
+    #[test]
+    fn rq_tally_body_sites_are_distinct() {
+        let body = |lo: u32, pins: &[u8]| BodySite {
+            path: b"/m.h".to_vec(),
+            lo,
+            hi: lo + 4,
+            pins: pins.iter().map(|&b| Digest([b; 32])).collect(),
+        };
+        let mut t = ContestTally::default();
+        t.add_body(&[body(0, &[1, 2])]);
+        t.add_body(&[body(0, &[2, 3]), body(9, &[])]);
+        assert_eq!((t.body_sites(), t.body_pins()), (2, 3));
+        let c: Vec<(String, u64)> = t.counters().into_iter().map(|c| (c.name, c.value)).collect();
+        assert!(c.contains(&("m4.rq.x.body_sites".to_owned(), 2)), "{c:?}");
+        assert!(c.contains(&("m4.rq.x.body_pins".to_owned(), 3)), "{c:?}");
+        assert!(c.windows(2).all(|w| w[0].0 < w[1].0), "sorted: {c:?}");
     }
 }

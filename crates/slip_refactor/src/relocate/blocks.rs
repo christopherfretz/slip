@@ -300,6 +300,14 @@ impl MigrateClaimBuilder {
         self.claims.iter().filter(|c| c.stance == Stance::Replace).map(|c| (c.file, c.lo, c.hi))
     }
 
+    /// The sites `(file, lo, hi)` of every `refuse` claim recorded so far, in the
+    /// order they were recorded (WP-253: the requalification world tells a refused
+    /// opening from a kept one, and the census labels a round with its refusals,
+    /// `spec/migrate.md` §11.3).
+    pub fn refuse_sites(&self) -> impl Iterator<Item = (FileId, u64, u64)> + '_ {
+        self.claims.iter().filter(|c| c.stance == Stance::Refuse).map(|c| (c.file, c.lo, c.hi))
+    }
+
     /// Whether any insertion claim (a wrap, WP-194) has been recorded.
     pub fn has_insertions(&self) -> bool {
         !self.insertions.is_empty()
@@ -1104,7 +1112,7 @@ pub(super) fn opening_start(sm: &SourceManager, span: Span) -> Option<(FileId, u
 /// Refusal anchor `(file, lo, hi, tier, macro_site)` for a block-level refusal
 /// at opening `open_loc` (`09` §11.2): outermost macro invocation when expanded
 /// from a macro, otherwise the opening's first token in `open_file`.
-fn opening_anchor(
+pub(in crate::relocate) fn opening_anchor(
     unit: &Unit<'_>,
     open_loc: Loc,
     open_file: FileId,
@@ -1125,7 +1133,10 @@ fn opening_anchor(
 
 /// File span `(file, open_offset, close_offset)` of a namespace opening's `ext.full`,
 /// matching `members.rs`'s `file_span_offsets`.
-fn opening_file_span(sm: &SourceManager, span: Span) -> Option<(FileId, u64, u64)> {
+pub(in crate::relocate) fn opening_file_span(
+    sm: &SourceManager,
+    span: Span,
+) -> Option<(FileId, u64, u64)> {
     if !span.lo.is_valid() || !span.hi.is_valid() {
         return None;
     }
