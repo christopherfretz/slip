@@ -1,0 +1,22 @@
+P1-parent-config: exit=0 planted_ran=no real_ran=yes summary=transform: 1 passed, 0 failed
+P2-parent-relative: exit=0 planted_ran=no real_ran=yes summary=transform: 1 passed, 0 failed
+P3-plant-at-uplift: exit=0 planted_ran=no real_ran=yes summary=transform: 1 passed, 0 failed
+P4-uplift-deleted: cargo says "executable":"/build/slip-helper/zz-review-256/p/p4-uplift-deleted/repo/target/debug/slip","fresh":true; exists=yes
+P5-env-relative: exit=0 planted_ran=no real_ran=yes summary=transform: 1 passed, 0 failed
+P6-target-list: exit=0 planted_ran=no real_ran=yes summary=transform: 1 passed, 0 failed
+P7: see the ci probe (run separately)
+R1: cargo-test runs [A ] | gate exit=0 runs [A B ] header runner=/build/slip-helper/zz-review-256/r/R1/runB) | ci: note: not in the gate environment: SLIP_BUILD_ROOT, SLIP_CARGO_SLOTS, SLIP_CORPUS_DIR, SLIP_TARGET_AUTO, SLIP_WORKSPACE_ROOT
+R2: cargo-test runs [W ] | gate exit=0 runs [W ] header runner=none) | ci: note: not in the gate environment: SLIP_BUILD_ROOT, SLIP_CARGO_SLOTS, SLIP_CORPUS_DIR, SLIP_TARGET_AUTO, SLIP_WORKSPACE_ROOT
+R3: cargo-test runs [A-parent ] | gate exit=0 runs [A-parent A-repo ] header runner=/build/slip-helper/zz-review-256/r/R3/repo/rel/runA) | ci: note: not in the gate environment: SLIP_BUILD_ROOT, SLIP_CARGO_SLOTS, SLIP_CORPUS_DIR, SLIP_TARGET_AUTO, SLIP_WORKSPACE_ROOT
+Q2-ws: exit=1 ci: FAILED (clang-lint) 
+Q2-ws-eq: exit=1 ci: FAILED (cargo-env) ci: `/Volumes/AgentWork/slip-helper/.toolchain/rustup/toolchains/1.95.0-aarch64-unknown-linux-gnu/bin/cargo run --quiet --package xtask -- ci-env` failed (exit status: 127): env: 'ci-env': No such fil
+zz-probes exit=0
+M1 xtask/src/transform.rs f8187d19c14a8d56 -> 6beebd3ddbf704b7 test-exit=101 test wp256_transform_runs_the_slip_cargo_reports ... FAILED thread 'wp256_transform_runs_the_slip_cargo_reports' (2908772) panicked at xtask/tests/transform.rs:5484:9: 
+M3 xtask/src/ci.rs f84439b2328abe31 -> bfe65c756a3add5d test-exit=101 test wp256_na_target_dir_with_equals_passes_the_probe ... FAILED thread 'wp256_na_target_dir_with_equals_passes_the_probe' (2909101) panicked at xtask/tests/ci.rs:4441:9: 
+M5 xtask/src/ci.rs f84439b2328abe31 -> 288e5f35deb252bd test-exit=101 test wp246_fr3_mf1_ci_env_nonzero_or_malformed_fails_cargo_env ... FAILED thread 'wp246_fr3_mf1_ci_env_nonzero_or_malformed_fails_cargo_env' (2909374) panicked at xtask/tests/ci.rs:4097:49: 
+M7 xtask/src/ci_env_exec.rs 7a5fb4ea7902ffdf -> e4632c2bfb8012d6 test-exit=101 test wp256_na_ci_env_exec_passes_arguments_and_environment_unchanged ... FAILED thread 'wp256_na_ci_env_exec_passes_arguments_and_environment_unchanged' (2909579) panicked at xtask/tests/ci.rs:4509:5: 
+MB xtask/src/ci.rs f84439b2328abe31 -> ba696e04519e44bf test-exit=101 test wp256_na_probe_runner_choice ... FAILED thread 'wp256_na_probe_runner_choice' (2909810) panicked at xtask/tests/ci.rs:4464:9: 
+MA xtask/src/test_runner.rs fd33dcf76a24bbb0 -> 21b74ad87b5495f6 test-exit=101 test wp206_artifact_parser_picks_exact_test_executables ... FAILED thread 'wp206_artifact_parser_picks_exact_test_executables' (2917832) panicked at xtask/tests/test_runner.rs:172:5: 
+?? xtask/tests/zz_review-256-probes.sh
+?? xtask/tests/zz_review-256-runner.sh
+?? xtask/tests/zz_review-256.rs
