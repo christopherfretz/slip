@@ -5635,3 +5635,22 @@ fn wp256_slip_from_cargo_messages_refuses_two_slips_of_one_package() {
         Ok(PathBuf::from("/t/x86_64-unknown-linux-gnu/debug/slip"))
     );
 }
+
+// zz review-262 probes (not to land).
+#[test]
+#[should_panic(expected = "the kill was not held")]
+fn zz_review262_wrapper_backstop_fails_loudly() {
+    // No grandchild ever: the wrapper's 60 s loop ends without the hold;
+    // the test must fail, not pass.
+    let txt = format!("{TEST_TXT}timeout: 1\nxfail: known\n");
+    let (c, _) = standard("zz262a", &txt, |g| g);
+    held_group_kill(&c, 0, "== rename *\nout plan x\nsleep 3\nexit 0\n");
+}
+
+#[test]
+fn zz_review262_slow_on_both_sides() {
+    let txt = format!("{TEST_TXT}timeout: 1\nxfail: known\n");
+    let (c, _) = standard("zz262b", &txt, |g| g);
+    held_group_kill(&c, 0, "== rename *\nout plan x\nsleep 2\nspawn-sleep 300 pid.txt\nsleep 2\nexit 0\n");
+    held_group_kill(&c, 1, "== rename *\nsleep 3\nout plan x\nspawn-sleep 300 pid.txt\nexit 0\n");
+}
