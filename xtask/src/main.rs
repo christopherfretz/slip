@@ -43,6 +43,8 @@ fn main() -> ExitCode {
         Some("lint") => xtask::lint::main(&root, rest),
         Some("wp") => xtask::wp::main(&root, rest),
         Some("ci") => xtask::ci::main(&root, rest),
+        // Hidden entry probe for `ci` (`spec/harness.md` §2, Design 246r §2.3).
+        Some("ci-env") => xtask::ci::print_env_main(rest),
         Some("corpus") => xtask::corpus::main(&root, rest),
         Some("jobserver") => xtask::jobserver::main(rest, &|name| std::env::var_os(name)),
         Some("perf") => xtask::perf::main(&root, rest),
