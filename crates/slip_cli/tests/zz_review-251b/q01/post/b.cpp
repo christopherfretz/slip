@@ -1,0 +1,5 @@
+#include "d.h"
+#include "o.h"
+using namespace std;
+using namespace acme;
+int ub() { return mine() + abs2(2); }
