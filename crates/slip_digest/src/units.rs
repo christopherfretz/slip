@@ -1343,13 +1343,17 @@ pub(crate) fn fallback_key(
 /// review F3). An opening alone holds nothing. The unit is written when
 /// its key differs from `N`'s own
 /// key (equal keys would be one unit; the dedup of `groups::build` is not
-/// relied on). Its digest is `N`'s own unit's, made of every opening (the
-/// inline bit and the attributes of the whole chain): the digest is not
-/// per view, or a fact one view's openings hold would be lost in the
-/// other's unit (`spec/landed/digest/WP-140.md`, why option A was
-/// rejected). Its cause is the own unit's, merged with the view key's. A
-/// view whose key cannot be formed makes the own unit indeterminate with
-/// its cause.
+/// relied on). Its digest is `N`'s own unit's, which holds the facts of
+/// the namespace over every opening and no fact of one opening's
+/// declarations (WP-261): the inline bit, the availability attributes as a
+/// set, every other attribute per opening with the first-opening mark,
+/// and not `visibility` or `type_visibility`, which each declaration's
+/// row `enclosing` holds (`attrs::namespace_attrs`, `spec/digest-kinds.md`
+/// §10.1 "A namespace"). The digest is not per view, or a fact one view's
+/// openings hold would be lost in the other's unit
+/// (`spec/landed/digest/WP-140.md`, why option A was rejected). Its cause
+/// is the own unit's, merged with the view key's. A view whose key cannot
+/// be formed makes the own unit indeterminate with its cause.
 ///
 /// A reference to `N` (an alias's target, a using-directive, a qualifier,
 /// a reflection) still writes `N`'s own key (`spec/verify.md` "Open

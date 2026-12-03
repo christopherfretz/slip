@@ -48,7 +48,7 @@ def one(e):
     open(f'{OUT}/{name}.miss.txt','w').write('\n'.join(l for l in out.splitlines() if l.startswith('spec-miss')))
     return r
 with ThreadPoolExecutor(4) as ex: rs=list(ex.map(one,tus))
-json.dump(rs,open('/Volumes/AgentWork/slip-helper/.build/fable-231r/measure.json','w'),indent=1)
+json.dump(rs,open(f'{OUT}/measure.json','w'),indent=1)
 ok=[r for r in rs if r['rc']==0]
 S=lambda k: sum(r[k] for r in ok)
 print('TUs',len(rs),'parsed ok',len(ok))
