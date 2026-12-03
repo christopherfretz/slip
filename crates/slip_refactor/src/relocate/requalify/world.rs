@@ -237,7 +237,9 @@ impl<'u> World<'u> {
 
     /// Whether `d` lies under an opening the plan refuses (WP-253, §11.3
     /// `contested_refused`, coordinator's ruling 3): any opening on the lexical
-    /// chain from the one that holds `d` up to its root, the root included.
+    /// chain from the one that holds `d` up to its root, the root included. The
+    /// chain runs through linkage and `export` blocks between openings, as
+    /// [`World::root_of`] does (WP-253 F2).
     pub(in crate::relocate) fn in_refused(&self, d: DeclId) -> bool {
         if self.refused.is_empty() {
             return false;
@@ -249,7 +251,7 @@ impl<'u> World<'u> {
             if self.refused.contains(&x) {
                 return true;
             }
-            if self.roots.contains_key(&x) || ast.decls.get(x).kind() != DeclKind::Namespace {
+            if self.roots.contains_key(&x) || ast.decls.get(x).kind() == DeclKind::TranslationUnit {
                 return false;
             }
             cur = ast.decls.lexical_ctx(x);

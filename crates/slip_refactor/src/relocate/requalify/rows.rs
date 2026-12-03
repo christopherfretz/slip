@@ -1,33 +1,42 @@
 //! The row classes and the proposer's outcome P0 (`spec/migrate.md` §11.3;
-//! design 195-K §2.3, §2.5; WP-248).
+//! design 195-K §2.3, §2.5; WP-248; design 253r §2).
 //!
 //! **RQ-2.** Every written-reference row is in exactly one class, by the first
 //! that matches in the order L, X, O, A, T, D, N; the role match has no default
 //! arm, and a row that fits no class is an error that stops the work.
 //!
-//! **RQ-3.** P0 reads placements (π) and Kiln's `found` only: the found
-//! declarations of the row's routes, else the declaration the row records; the
-//! qualifier chain's leader; the holder (`enclosing`). It never reads a scope, a
-//! directive, a hiding relation or an overload.
+//! **RQ-3** (replaced by design 253r §2.6). P0 reads placements (π); the
+//! declarations on Kiln's recorded route of each walked component (the found
+//! declaration, a using-shadow, a namespace alias; a using-directive only as
+//! Kiln's `using_directive` link, which on today's pin makes the component
+//! `unseen`); and the written form of an alias's target. It computes no lookup
+//! set, decides for no declaration off the recorded route whether it is visible
+//! or hides another, and reads no overload.
 //!
 //! **RQ-4.** A side is taken from the found declaration, not from its entity.
 //!
-//! **RQ-14** (design 195-Ka §3.1, WP-253). P0 is evaluated once per written
-//! name, at its anchor: a written name is one qualifier chain of Kiln's rows
-//! (leader to terminal, `qualifier` entry links), and its anchor is the first
-//! component, from the leader, whose found declaration is not a namespace (an
-//! alias is an anchor). A row before the anchor names a namespace and proposes
-//! nothing (`Proposal::Prefix`): a namespace has openings on both sides, so it
-//! is never asked for a side. A row after the anchor is found in the anchor's
-//! scope and proposes nothing either (`Proposal::Tail`). Only the anchor has a
-//! claim site. A chain that forks is unclassified (RQ-2).
+//! **RQ-14** (design 195-Ka §3.1, amended by 253r §2.6). A written name is one
+//! qualifier chain of Kiln's rows (leader to terminal, `qualifier` entry links),
+//! and its anchor is the first component, from the leader, whose found
+//! declarations are neither all namespaces nor all namespace aliases (an alias
+//! is a step, not an anchor). A row before the anchor proposes nothing
+//! (`Proposal::Prefix`): a namespace has openings on both sides, so it is never
+//! asked for a side. A row after the anchor is found in the anchor's scope and
+//! proposes nothing either (`Proposal::Tail`). Only the anchor has a claim site.
+//! A chain that forks is unclassified (RQ-2).
+//!
+//! **RQ-15, RQ-16** (253r §2.2, §2.3). P0 is the outcome of the route walk W
+//! ([`walk`]) over every component from the leader through the anchor: `keep`
+//! when the walk is alive as written, `reroot` when it is alive with the root's
+//! own name respelled, else the direct spelling of the anchor's found view. A
+//! route Kiln does not show is `unseen`, never `keep`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use slip_kiln::Tokens;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, RefLookup, RefRole, RouteState, WrittenRef, WrittenRefId,
@@ -89,21 +98,32 @@ impl RowClass {
     }
 }
 
-/// What P0 proposes for a row (`spec/migrate.md` §11.3, design §2.5). Computed and
-/// counted; K1 writes nothing.
+/// What P0 proposes for a row (`spec/migrate.md` §11.3, design 253r §2.3).
+/// Computed and counted; K1 writes nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Proposal {
-    /// `side_found ∈ {Out, side_text}`: the written name stays as it is.
+    /// The walk is alive as written (`W(name, S)`): the written name stays as it
+    /// is.
     Keep,
-    /// Respell toward the namespace view holding the found declarations: the
-    /// side (`M` or `S`) and that namespace (its first `Namespace` declaration,
-    /// Kiln's `Ast::enclosing_namespace`), held by every found declaration.
+    /// The walk is alive once the root's own components are respelled under
+    /// `--to` (`W(name, M)`, through the root's name): rung 1, nothing else of
+    /// the name changes (253r §2.3 row 3, RQ-17).
+    Reroot,
+    /// Respell toward the namespace view holding the anchor's found declarations
+    /// (the direct spelling, 253r §2.3 row 4): the side and that namespace (its
+    /// first `Namespace` declaration, Kiln's `Ast::enclosing_namespace`), held by
+    /// every found declaration. With side `Out` the view is not under the root.
     Spell {
         /// The side of the found declarations.
         side: Side,
         /// The namespace that holds them.
         view: DeclId,
     },
+    /// Some walked component's route is one Kiln's record does not show (a
+    /// using-directive on a qualified route, routes Kiln marks incomplete, an
+    /// alias whose target cannot be walked): never `keep`, never an edit (RQ-16;
+    /// K2 refuses it).
+    Unseen,
     /// The found declarations are on more than one side: nothing is proposed.
     Split,
     /// The found declarations are on one side, which differs from the written
@@ -130,6 +150,8 @@ impl Proposal {
     pub fn name(self) -> &'static str {
         match self {
             Proposal::Keep => "keep",
+            Proposal::Reroot => "reroot",
+            Proposal::Unseen => "unseen",
             Proposal::Spell { side: Side::M, .. } => "spell_m",
             Proposal::Spell { side: Side::S, .. } => "spell_s",
             Proposal::Spell { side: Side::Out, .. } => "spell_out",
@@ -158,6 +180,23 @@ pub struct Row {
     /// (RQ-14): the anchor's whole written name (its qualifier included), plain
     /// tier-0 text of an owned file.
     pub site: Option<Site>,
+    /// On the row that carries its name's outcome: the sides of every `need` of
+    /// its walk, `Out` included (design 253r §3, `contested_split`; WP-253 FR1
+    /// ruling 2), sorted, each once; empty on every other row.
+    pub demanded: Vec<Side>,
+}
+
+/// What [`Classifier::rows`] returns.
+#[derive(Clone, Debug, Default)]
+pub(in crate::relocate) struct RowsOut {
+    /// Every row, in `WrittenRefId` order.
+    pub(in crate::relocate) rows: Vec<Row>,
+    /// Written names (one per terminal row).
+    pub(in crate::relocate) names: u64,
+    /// Written names with an unqualified component whose using-directive link
+    /// lies under the root on a side other than its holder's
+    /// (`m4.rq.hold_gap_udir`, design 253r §4).
+    pub(in crate::relocate) hold_gap_udir: u64,
 }
 
 /// A row that fits no class (RQ-2): the work stops.
@@ -180,6 +219,65 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// Pattern entries with a `SpecRef` whose lookup was argument-dependent
     /// (built once).
     spec_adl: HashSet<WrittenRefId>,
+    /// Each namespace alias's target name: the terminal row of role `ns-alias`
+    /// the alias holds (`enclosing`, Kiln §18.3), built once.
+    alias_targets: HashMap<DeclId, WrittenRefId>,
+}
+
+/// One event of a component's route (design 253r §2.2), hand-buildable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Event {
+    /// `need(p)`: alive iff `p` is `Out` or the current view's side.
+    Need(Side),
+    /// `cur := s`: what an alias denotes, or `Out` for one whose target is
+    /// outside the root.
+    Enter(Side),
+    /// The root namespace: `cur := root_side`, and the walk used the root.
+    Root,
+    /// Kiln's record does not show the route.
+    Unseen,
+}
+
+/// The selected routes of one walked component, each its events in order.
+pub(super) type Component = Vec<Vec<Event>>;
+
+/// Where a walk starts (design 253r §2.2): at the global scope (`Out`) when the
+/// leader follows `::`, else at the holder's side (`None`: no holder, asked only
+/// when a `need` reads it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Start {
+    /// The leader follows `::`.
+    Global,
+    /// π of the holder.
+    Holder(Option<Side>),
+}
+
+/// The result of the walk W (design 253r §2.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Walk {
+    /// Every `need` held. `used_root`: some component was the root's own name;
+    /// `cur`: the side of the view the walk ended in (`None`: the holder's,
+    /// never read).
+    Alive {
+        /// The root's own name was walked.
+        used_root: bool,
+        /// The view the walk ended in.
+        cur: Option<Side>,
+    },
+    /// Some `need` failed, or two routes of one component left different views.
+    Dead,
+    /// Some walked component is unseen.
+    Unseen,
+}
+
+/// The anchor's selected found declarations, for P0's direct spelling (design
+/// 253r §2.3 row 4): each one's π (`None` for a namespace or an alias) and the
+/// namespace that holds it.
+pub(super) struct AnchorFound {
+    /// π of each found declaration.
+    pub(super) sides: Vec<Option<Side>>,
+    /// The namespace holding each found declaration.
+    pub(super) views: Vec<Option<DeclId>>,
 }
 
 impl<'u, 'c> Classifier<'u, 'c> {
@@ -190,11 +288,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
     ) -> Classifier<'u, 'c> {
         let ast = unit.ast();
         let spec_adl = spec_adl_entries(&ast.written_refs);
-        Classifier { unit, ast, rule, tokens: unit.tokens(), spec_adl }
+        let alias_targets = alias_targets(ast);
+        Classifier { unit, ast, rule, tokens: unit.tokens(), spec_adl, alias_targets }
     }
 
     /// Every row of the unit, in `WrittenRefId` order, classified and proposed,
-    /// and the number of written names (RQ-14).
+    /// the number of written names (RQ-14) and of hold gaps (253r §4).
     ///
     /// # Errors
     ///
@@ -206,7 +305,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         world: &mut World<'_>,
         file_cache: &mut FileCache<'_>,
         ns_cache: &mut NsCache<'_>,
-    ) -> Result<(Vec<Row>, u64), RowsError> {
+    ) -> Result<RowsOut, RowsError> {
         let wr = &self.ast.written_refs;
         let n = wr.len();
         // Each row's successors: the rows whose `qualifier` is an entry link to it.
@@ -227,30 +326,17 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         let mut slots: Vec<Option<Row>> = vec![None; n];
         let mut names = 0u64;
-        let mut chain = Vec::new();
-        for (terminal, r) in wr.iter() {
+        let mut hold_gap_udir = 0u64;
+        let mut cx = WalkCx { world, ns_cache, denotes: HashMap::new() };
+        for (terminal, _) in wr.iter() {
             if succ[terminal.index()] != 0 {
                 continue;
             }
             names += 1;
-            chain.clear();
-            let mut cur = terminal;
-            for _ in 0..MAX_CHAIN {
-                chain.push(cur);
-                match wr.get(cur).qualifier.link() {
-                    QualLink::Entry(q) => cur = q,
-                    QualLink::None | QualLink::Global | QualLink::Specifier => break,
-                }
-            }
-            if let QualLink::Entry(_) = wr.get(cur).qualifier.link() {
-                return Err(RowsError::Chain {
-                    id: terminal,
-                    at: self.describe(r),
-                    why: "the qualifier chain has no leader",
-                });
-            }
-            chain.reverse();
-            for row in self.name(&chain, world, file_cache, ns_cache)? {
+            let chain = self.chain_of(terminal)?;
+            let (rows, hold_gap) = self.name(&chain, &mut cx, file_cache)?;
+            hold_gap_udir += u64::from(hold_gap);
+            for row in rows {
                 let slot = row.id.index();
                 slots[slot] = Some(row);
             }
@@ -267,80 +353,254 @@ impl<'u, 'c> Classifier<'u, 'c> {
             };
             out.push(row);
         }
-        Ok((out, names))
+        Ok(RowsOut { rows: out, names, hold_gap_udir })
+    }
+
+    /// The written name ending at `terminal`, from its leader (RQ-14).
+    fn chain_of(&self, terminal: WrittenRefId) -> Result<Vec<WrittenRefId>, RowsError> {
+        let wr = &self.ast.written_refs;
+        let mut chain = Vec::new();
+        let mut cur = terminal;
+        for _ in 0..MAX_CHAIN {
+            chain.push(cur);
+            match wr.get(cur).qualifier.link() {
+                QualLink::Entry(q) => cur = q,
+                QualLink::None | QualLink::Global | QualLink::Specifier => break,
+            }
+        }
+        if let QualLink::Entry(_) = wr.get(cur).qualifier.link() {
+            return Err(RowsError::Chain {
+                id: terminal,
+                at: self.describe(wr.get(terminal)),
+                why: "the qualifier chain has no leader",
+            });
+        }
+        chain.reverse();
+        Ok(chain)
     }
 
     /// The rows of one written name, `chain` from its leader to its terminal
-    /// (RQ-14, `spec/migrate.md` §11.3).
+    /// (RQ-14, RQ-15, `spec/migrate.md` §11.3), and whether it has a hold gap
+    /// (253r §4).
     fn name(
         &self,
         chain: &[WrittenRefId],
-        world: &mut World<'_>,
+        cx: &mut WalkCx<'_, '_, '_>,
         file_cache: &mut FileCache<'_>,
-        ns_cache: &mut NsCache<'_>,
-    ) -> Result<Vec<Row>, RowsError> {
+    ) -> Result<(Vec<Row>, bool), RowsError> {
         let wr = &self.ast.written_refs;
         let mut classes = Vec::with_capacity(chain.len());
-        let mut namespaces = Vec::with_capacity(chain.len());
+        let mut steps = Vec::with_capacity(chain.len());
         for &id in chain {
             let r = wr.get(id);
             classes.push(self.classify(id, r, file_cache).map_err(RowsError::Unclassified)?);
-            namespaces.push(names_namespace(self.ast, self.found(id, r).as_deref()));
+            steps.push(is_step(self.ast, self.found(id, r).as_deref()));
         }
         let terminal = chain[chain.len() - 1];
         let tr = wr.get(terminal);
-        let Some(a) = anchor_of(&namespaces) else {
+        let anchor = anchor_of(&steps);
+        if anchor.is_none() && !ends_in_namespace_target(tr.role) {
             // No anchor: the name ends in a namespace, a using-directive's or an
             // alias's target, which the fold decides (class D); any other role
             // there stops the work (RQ-2).
-            if !ends_in_namespace_target(tr.role) {
-                return Err(RowsError::Unclassified(Unclassified {
-                    id: terminal,
-                    role: tr.role,
-                    at: self.describe(tr),
-                }));
+            return Err(RowsError::Unclassified(Unclassified {
+                id: terminal,
+                role: tr.role,
+                at: self.describe(tr),
+            }));
+        }
+        // The row that carries the name's outcome: its anchor, or the terminal of
+        // a name with no anchor (253r §2.3: it has an outcome only when its walk
+        // has a `need`).
+        let last = anchor.unwrap_or(chain.len() - 1);
+        let or = wr.get(chain[last]);
+        let fail = |NoHolder| RowsError::NoHolder { id: chain[last], at: self.describe(or) };
+        let start = match wr.get(chain[0]).qualifier.link() {
+            QualLink::Global => Start::Global,
+            QualLink::None | QualLink::Specifier | QualLink::Entry(_) => {
+                Start::Holder(or.enclosing.map(|h| cx.world.side(h)))
             }
-            return Ok(chain
-                .iter()
-                .zip(&classes)
-                .map(|(&id, &(class, _))| Row {
-                    id,
-                    class,
-                    proposal: Proposal::Prefix,
-                    at: self.at(wr.get(id)),
-                    site: None,
-                })
-                .collect());
         };
-        let anchor = chain[a];
-        let ar = wr.get(anchor);
-        let uneditable = classes[..=a].iter().any(|&(c, _)| c == RowClass::X)
+        let mut components = Vec::with_capacity(last + 1);
+        let mut hold_gap = false;
+        for &id in &chain[..=last] {
+            let (c, gap) = self.component(id, start, cx).map_err(fail)?;
+            hold_gap |= gap;
+            components.push(c);
+        }
+        let (demanded, has_need) = demanded(&components);
+        let found_set = anchor.map(|a| {
+            let found = self.found(chain[a], wr.get(chain[a])).unwrap_or_default();
+            AnchorFound {
+                sides: found
+                    .iter()
+                    .map(|&d| (!is_step_decl(self.ast, d)).then(|| cx.world.side(d)))
+                    .collect(),
+                views: found.iter().map(|&d| holding_namespace(self.ast, d)).collect(),
+            }
+        });
+        let proposal = if anchor.is_none() && !has_need {
+            Proposal::Prefix
+        } else {
+            let ast = self.ast;
+            let from = &self.rule.from;
+            let ns_cache = &mut *cx.ns_cache;
+            p0(&components, start, found_set.as_ref(), |v| {
+                ns_cache.path_with_anon(ast, v).starts_with(from)
+            })
+            .map_err(fail)?
+        };
+        let uneditable = classes[..=last].iter().any(|&(c, _)| c == RowClass::X)
             || self.editable(terminal, tr, file_cache).is_none();
-        let class = name_class(classes[a].0, uneditable, self.is_d_terminal(tr));
-        let proposal = self
-            .propose(anchor, ar, world, ns_cache)
-            .map_err(|NoHolder| RowsError::NoHolder { id: anchor, at: self.describe(ar) })?;
-        let site = match class {
-            RowClass::D | RowClass::N => classes[a].1,
-            RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T => None,
+        let class = name_class(classes[last].0, uneditable, self.is_d_terminal(tr));
+        let site = match (proposal, class) {
+            (Proposal::Prefix, _)
+            | (_, RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T) => None,
+            (_, RowClass::D | RowClass::N) => classes[last].1,
         };
-        Ok(chain
+        let rows = chain
             .iter()
             .zip(&classes)
             .enumerate()
             .map(|(i, (&id, &(row_class, _)))| {
                 let at = self.at(wr.get(id));
-                match i.cmp(&a) {
-                    std::cmp::Ordering::Less => {
-                        Row { id, class: row_class, proposal: Proposal::Prefix, at, site: None }
+                let other = |proposal| Row {
+                    id,
+                    class: row_class,
+                    proposal,
+                    at,
+                    site: None,
+                    demanded: Vec::new(),
+                };
+                match i.cmp(&last) {
+                    std::cmp::Ordering::Less => other(Proposal::Prefix),
+                    std::cmp::Ordering::Equal if proposal == Proposal::Prefix => {
+                        other(Proposal::Prefix)
                     }
-                    std::cmp::Ordering::Equal => Row { id, class, proposal, at, site },
-                    std::cmp::Ordering::Greater => {
-                        Row { id, class: row_class, proposal: Proposal::Tail, at, site: None }
+                    std::cmp::Ordering::Equal => {
+                        Row { id, class, proposal, at, site, demanded: demanded.clone() }
                     }
+                    std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
             })
-            .collect())
+            .collect();
+        Ok((rows, hold_gap))
+    }
+
+    /// The selected routes of one walked component as events (design 253r §2.2,
+    /// §7 FR1 item 2), and whether it is a hold gap (§4). On today's pin a route
+    /// is read from the found declarations alone (Kiln records no route steps for
+    /// a qualified lookup); a component Kiln says it found through a
+    /// using-directive (`using_directive`, Kiln §18.7.3) is unseen when its
+    /// lookup is qualified or global, and, when it is unqualified, when the
+    /// directive lies under the root on a side other than the holder's (a hold
+    /// gap). The implicit directive of an unnamed namespace is not a link.
+    ///
+    /// # Errors
+    ///
+    /// [`NoHolder`] when the unqualified rule needs the holder's side and the row
+    /// has none.
+    fn component(
+        &self,
+        id: WrittenRefId,
+        start: Start,
+        cx: &mut WalkCx<'_, '_, '_>,
+    ) -> Result<(Component, bool), NoHolder> {
+        let ast = self.ast;
+        let wr = &ast.written_refs;
+        let r = wr.get(id);
+        if wr.route_state(id) == RouteState::Incomplete {
+            return Ok((vec![vec![Event::Unseen]], false));
+        }
+        if let Some(d) = wr.using_directive(id)
+            && !is_unnamed_namespace_directive(ast, d)
+        {
+            let qualified = !matches!(r.qualifier.link(), QualLink::None);
+            if let Some(gap) = directive_link(qualified, cx.world.side(d), start)? {
+                return Ok((vec![vec![Event::Unseen]], gap));
+            }
+        }
+        let found = self.found(id, r).unwrap_or_default();
+        let mut routes = Vec::with_capacity(found.len());
+        for f in found {
+            let route = match ast.decls.get(f).kind() {
+                DeclKind::Namespace => {
+                    if cx.ns_cache.path_with_anon(ast, f) == self.rule.from {
+                        vec![Event::Root]
+                    } else {
+                        Vec::new()
+                    }
+                }
+                DeclKind::NamespaceAlias => {
+                    let need = Event::Need(cx.world.side(f));
+                    match self.alias_enters(f, cx) {
+                        Some(side) => vec![need, Event::Enter(side)],
+                        None => vec![need, Event::Unseen],
+                    }
+                }
+                _ => vec![Event::Need(cx.world.side(f))],
+            };
+            routes.push(route);
+        }
+        Ok((routes, false))
+    }
+
+    /// The view a walk enters through namespace alias `f` (design 253r §2.2):
+    /// `Out` when its target is outside the root, else [`Self::denotes`];
+    /// `None` when that is unseen.
+    fn alias_enters(&self, f: DeclId, cx: &mut WalkCx<'_, '_, '_>) -> Option<Side> {
+        let ast = self.ast;
+        let target = ast.using_target(f).map(|t| ast.resolve_alias(t))?;
+        if ast.decls.get(target).kind() != DeclKind::Namespace {
+            return None;
+        }
+        if !cx.ns_cache.path_with_anon(ast, target).starts_with(&self.rule.from) {
+            return Some(Side::Out);
+        }
+        self.denotes(f, cx)
+    }
+
+    /// `denotes(d)` for a namespace alias `d` whose target is under the root
+    /// (design 253r §2.1): the side on which the walk of `d`'s own target name
+    /// ends, as written (`S` when it passes through the root's name, else the
+    /// side the walk reaches; for a relative target, π(`d`)). `None` (unseen)
+    /// for a target with no rows, a cycle, a target walk that is unseen, or one
+    /// that is dead and does not pass through the root's name. Memoised.
+    fn denotes(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_>) -> Option<Side> {
+        if let Some(&memo) = cx.denotes.get(&d) {
+            return memo;
+        }
+        // A cycle reads the mark as unseen.
+        cx.denotes.insert(d, None);
+        let answer = self.denotes_walk(d, cx);
+        cx.denotes.insert(d, answer);
+        answer
+    }
+
+    fn denotes_walk(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_>) -> Option<Side> {
+        let wr = &self.ast.written_refs;
+        let &terminal = self.alias_targets.get(&d)?;
+        let chain = self.chain_of(terminal).ok()?;
+        let start = match wr.get(chain[0]).qualifier.link() {
+            QualLink::Global => Start::Global,
+            QualLink::None | QualLink::Specifier | QualLink::Entry(_) => {
+                Start::Holder(Some(cx.world.side(d)))
+            }
+        };
+        let mut components = Vec::with_capacity(chain.len());
+        for &id in &chain {
+            components.push(self.component(id, start, cx).ok()?.0);
+        }
+        match walk(&components, start, Side::S) {
+            Ok(Walk::Unseen) | Err(NoHolder) => None,
+            // As written: a target through the root's own name stands on `S`
+            // (until WP-245 gives the fold's decision), whatever its later hops.
+            Ok(_) if components.iter().flatten().flatten().any(|&e| e == Event::Root) => {
+                Some(Side::S)
+            }
+            Ok(Walk::Alive { cur, .. }) => cur,
+            Ok(Walk::Dead) => None,
+        }
     }
 
     /// The file and offset of the expansion location of the row's start.
@@ -486,35 +746,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
         found_decls(&self.ast.written_refs, id, r)
     }
 
-    /// P0 of a written name, at its anchor (`spec/migrate.md` §11.3, RQ-14;
-    /// design §2.5). A found declaration that is a namespace has no side
-    /// (`None`): the anchor rule never asks one.
-    ///
-    /// # Errors
-    ///
-    /// [`NoHolder`] when the outcome needs `side_text` and the row has no holder.
-    fn propose(
-        &self,
-        id: WrittenRefId,
-        r: &WrittenRef,
-        world: &mut World<'_>,
-        ns_cache: &mut NsCache<'_>,
-    ) -> Result<Proposal, NoHolder> {
-        let Some(found) = self.found(id, r) else { return Ok(Proposal::None) };
-        let sides: Vec<Option<Side>> = found
-            .iter()
-            .map(|&d| (self.ast.decls.get(d).kind() != DeclKind::Namespace).then(|| world.side(d)))
-            .collect();
-        p0(
-            &sides,
-            || self.side_text(id, r, world, ns_cache),
-            found.iter().map(|&d| holding_namespace(self.ast, d)),
-        )
-    }
-
-    /// Whether a written name is rooted by its spelling (§11.3 `side_text`): its
-    /// leader is `::`, or names a namespace whose path is a prefix of `--from`
-    /// (`::…`, `legacy::…`, `outer::legacy::…`).
+    /// Whether a written name is rooted by its spelling (§11.3, the macro-body
+    /// pins of 195-Ka §4): its leader is `::`, or names a namespace whose path is
+    /// a prefix of `--from` (`::…`, `legacy::…`, `outer::legacy::…`).
     pub(in crate::relocate) fn rooted(&self, id: WrittenRefId, ns_cache: &mut NsCache<'_>) -> bool {
         let ast = self.ast;
         let wr = &ast.written_refs;
@@ -535,31 +769,58 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         false
     }
-
-    /// `side_text`: `S` when the written name is rooted ([`Self::rooted`]), else
-    /// π of the declaration that holds the row; `None` when that is asked of a
-    /// row with no holder ([`holder_side`]).
-    fn side_text(
-        &self,
-        id: WrittenRefId,
-        r: &WrittenRef,
-        world: &mut World<'_>,
-        ns_cache: &mut NsCache<'_>,
-    ) -> Option<Side> {
-        if self.rooted(id, ns_cache) {
-            return Some(Side::S);
-        }
-        holder_side(r, |h| world.side(h))
-    }
 }
 
-/// Whether a component's found declarations name a namespace (RQ-14): every
-/// one of them is a `Namespace` declaration. A namespace alias is not (it is a
-/// declaration with a placement: an anchor); nothing found is not.
-fn names_namespace(ast: &Ast, found: Option<&[DeclId]>) -> bool {
+/// The mutable state of one unit's walks: π, namespace paths, and the memo of
+/// `denotes`.
+struct WalkCx<'w, 'u, 'n> {
+    world: &'w mut World<'u>,
+    ns_cache: &'w mut NsCache<'n>,
+    /// `denotes` of each alias asked; `None` is unseen (also the mark of a walk in
+    /// progress, so a cycle is unseen).
+    denotes: HashMap<DeclId, Option<Side>>,
+}
+
+/// Each namespace alias's target name (design 253r §2.1): the terminal row of
+/// role `ns-alias` held by the alias (`enclosing == d`, Kiln §18.3).
+fn alias_targets(ast: &Ast) -> HashMap<DeclId, WrittenRefId> {
+    let wr = &ast.written_refs;
+    let mut out = HashMap::new();
+    for (id, r) in wr.iter() {
+        if r.role == RefRole::NamespaceAlias
+            && let Some(h) = r.enclosing
+            && ast.decls.get(h).kind() == DeclKind::NamespaceAlias
+        {
+            out.insert(h, id);
+        }
+    }
+    out
+}
+
+/// Whether using-directive `d` is the implicit directive of an unnamed
+/// namespace (Kiln marks it `IMPLICIT`; its nominee is unnamed): not a link the
+/// walk reads (design 253r §2.1, `Udir` of an unnamed namespace is transparent).
+fn is_unnamed_namespace_directive(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.get(d).has(DeclFlags::IMPLICIT)
+        && ast.using_target(d).is_some_and(|n| ast.is_anonymous_namespace(n))
+}
+
+/// Whether a component is a step, not an anchor (RQ-14 as amended by 253r
+/// §2.1): its found declarations are all namespaces, or all namespace aliases.
+/// Nothing found is not a step.
+fn is_step(ast: &Ast, found: Option<&[DeclId]>) -> bool {
+    let kind = |d: DeclId| ast.decls.get(d).kind();
     found.is_some_and(|set| {
-        !set.is_empty() && set.iter().all(|&d| ast.decls.get(d).kind() == DeclKind::Namespace)
+        !set.is_empty()
+            && (set.iter().all(|&d| kind(d) == DeclKind::Namespace)
+                || set.iter().all(|&d| kind(d) == DeclKind::NamespaceAlias))
     })
+}
+
+/// Whether a found declaration is a namespace or a namespace alias: it has no
+/// side at an anchor (RQ-14).
+fn is_step_decl(ast: &Ast, d: DeclId) -> bool {
+    matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
 }
 
 /// Whether a written name with no anchor may end in a row of `role` (RQ-14): a
@@ -574,9 +835,9 @@ fn ends_in_namespace_target(role: RefRole) -> bool {
 }
 
 /// A written name's anchor (RQ-14): the first component, from the leader, that
-/// does not name a namespace (`namespaces[i]`); `None` when every one does.
-fn anchor_of(namespaces: &[bool]) -> Option<usize> {
-    namespaces.iter().position(|&ns| !ns)
+/// is not a step (`steps[i]`, [`is_step`]); `None` when every one is.
+fn anchor_of(steps: &[bool]) -> Option<usize> {
+    steps.iter().position(|&step| !step)
 }
 
 /// A written name's class (§11.3, RQ-14) from its anchor row's own class, whether
@@ -598,8 +859,8 @@ fn name_class(anchor: RowClass, uneditable: bool, terminal_d: bool) -> RowClass 
     }
 }
 
-/// A row whose P0 needs `side_text` has no holder (`spec/migrate.md` §11.3): the
-/// census fails closed (WP-248 FR4, N2).
+/// A row whose P0 needs its holder's side has no holder (`spec/migrate.md`
+/// §11.3): the census fails closed (WP-248 FR4, N2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::relocate) struct NoHolder;
 
@@ -608,7 +869,7 @@ pub(in crate::relocate) struct NoHolder;
 pub(in crate::relocate) enum RowsError {
     /// A row that fits no class (RQ-2).
     Unclassified(Unclassified),
-    /// A row whose P0 needs `side_text` has no holder ([`NoHolder`]).
+    /// A row whose P0 needs its holder's side has no holder ([`NoHolder`]).
     NoHolder {
         /// Kiln's id of the row.
         id: WrittenRefId,
@@ -627,45 +888,155 @@ pub(in crate::relocate) enum RowsError {
     },
 }
 
-/// P0's outcome (§11.3) from the π of each found declaration (`sides`; `None`
-/// for a namespace, which has no side: RQ-14), `side_text` (asked only when the
-/// outcome depends on it) and the namespace holding each found declaration
-/// (`views`). Every input is read as a set: no order of the found declarations
-/// changes the answer.
+/// Whether a component Kiln found through a written using-directive placed on
+/// `link` is unseen on today's pin (design 253r §7 FR1 item 2), and if so
+/// whether it is a hold gap (§4): `Some(false)` when its lookup is `qualified`
+/// (in a namespace, or global: Kiln records no route steps there); for an
+/// unqualified lookup, `Some(true)` when the directive is under the root
+/// (`link` not `Out`) on a side other than the holder's (`start`), else `None`
+/// (the walk goes on from the found declarations). Reads one record and
+/// assumes nothing about the length of the directive path.
 ///
 /// # Errors
 ///
-/// [`NoHolder`] when `side_text` is asked and has no answer.
-fn p0(
-    sides: &[Option<Side>],
-    side_text: impl FnOnce() -> Option<Side>,
-    views: impl IntoIterator<Item = Option<DeclId>>,
-) -> Result<Proposal, NoHolder> {
-    // A namespace among the found declarations: no side is read from it, so
-    // nothing is proposed (whatever else was found, in any order).
-    if sides.iter().any(Option::is_none) {
-        return Ok(Proposal::None);
+/// [`NoHolder`] when an unqualified lookup's directive is under the root and the
+/// row has no holder.
+pub(super) fn directive_link(
+    qualified: bool,
+    link: Side,
+    start: Start,
+) -> Result<Option<bool>, NoHolder> {
+    if qualified {
+        return Ok(Some(false));
     }
-    // side_found: the common π of the found declarations, or Split.
-    let Some(&Some(side_found)) = sides.first() else { return Ok(Proposal::None) };
-    if sides.iter().any(|&s| s != Some(side_found)) {
-        return Ok(Proposal::Split);
+    if link == Side::Out {
+        return Ok(None);
     }
-    if side_found == Side::Out {
-        return Ok(Proposal::Keep);
-    }
-    if side_text().ok_or(NoHolder)? == side_found {
-        return Ok(Proposal::Keep);
-    }
-    Ok(spell_toward(side_found, views))
+    let holder = match start {
+        Start::Holder(h) => h.ok_or(NoHolder)?,
+        Start::Global => Side::Out,
+    };
+    Ok((link != holder).then_some(true))
 }
 
-/// π of the declaration that holds a row (§11.3 `side_text`). Kiln gives every
-/// row of a parsed unit a holder (`spec/ast.md` §18.2: `enclosing` is "`None` only
-/// when the table was filled without a TU"); a row without one has no
-/// `side_text`, and P0 fails closed rather than guess a side (WP-248 FR4, N2).
-fn holder_side(r: &WrittenRef, mut side: impl FnMut(DeclId) -> Side) -> Option<Side> {
-    r.enclosing.map(&mut side)
+/// The sides a walk's `need`s demand, `Out` included (design 253r §3, WP-253
+/// FR1 ruling 2), sorted, each once; and whether the walk has a `need` or an
+/// `unseen` (253r §2.3: a name with no anchor has an outcome only then).
+fn demanded(components: &[Component]) -> (Vec<Side>, bool) {
+    let events = || components.iter().flatten().flatten();
+    let mut sides: Vec<Side> = events()
+        .filter_map(|e| match e {
+            Event::Need(p) => Some(*p),
+            Event::Enter(_) | Event::Root | Event::Unseen => None,
+        })
+        .collect();
+    sides.sort_unstable();
+    sides.dedup();
+    (sides, events().any(|e| matches!(e, Event::Need(_) | Event::Unseen)))
+}
+
+/// The walk W (design 253r §2.2) over the components of a written name, leader
+/// through anchor: `cur` starts at `start`; each component's selected routes
+/// must each hold, and all must leave the same view (`cur` is restored between
+/// routes); `need(p)` is alive iff `p` is `Out` or `cur`; the root's own name
+/// sets `cur` to `root_side`. Any `Unseen` event, anywhere, makes the walk
+/// unseen. A pure function of hand-buildable events.
+///
+/// # Errors
+///
+/// [`NoHolder`] when a `need` of `S` or `M` reads the holder's side and there
+/// is none.
+pub(super) fn walk(
+    components: &[Component],
+    start: Start,
+    root_side: Side,
+) -> Result<Walk, NoHolder> {
+    if components.iter().flatten().flatten().any(|&e| e == Event::Unseen) {
+        return Ok(Walk::Unseen);
+    }
+    let mut cur = match start {
+        Start::Global => Some(Side::Out),
+        Start::Holder(h) => h,
+    };
+    let mut used_root = false;
+    for component in components {
+        let mut after: Option<Option<Side>> = None;
+        for route in component {
+            let mut c = cur;
+            for &event in route {
+                match event {
+                    Event::Need(Side::Out) => {}
+                    Event::Need(p) => {
+                        if c.ok_or(NoHolder)? != p {
+                            return Ok(Walk::Dead);
+                        }
+                    }
+                    Event::Enter(side) => c = Some(side),
+                    Event::Root => {
+                        c = Some(root_side);
+                        used_root = true;
+                    }
+                    Event::Unseen => return Ok(Walk::Unseen),
+                }
+            }
+            match after {
+                None => after = Some(c),
+                Some(a) if a != c => return Ok(Walk::Dead),
+                Some(_) => {}
+            }
+        }
+        if let Some(a) = after {
+            cur = a;
+        }
+    }
+    Ok(Walk::Alive { used_root, cur })
+}
+
+/// P0 (design 253r §2.3) from the walk of a written name and its anchor's
+/// found declarations (`None` for a name with no anchor), in the table's order:
+/// `Unseen` when some walked component is; `None` when the anchor found nothing
+/// or found a namespace or alias among other declarations; `Keep` when
+/// `W(name, S)` is alive; `Reroot` when `W(name, M)` is alive through the root's
+/// name; else the direct spelling of the anchor's found declarations (one side
+/// `s` and one view `V`, `V` not under the root (`under_root`) when `s` is
+/// `Out`), `Split` when they are on two sides, `ViewSplit` or `None` as
+/// [`spell_toward`] says. Every input is read as a set: no order of the found
+/// declarations changes the answer.
+///
+/// # Errors
+///
+/// [`NoHolder`] when the walk needs the holder's side and there is none.
+pub(super) fn p0(
+    components: &[Component],
+    start: Start,
+    anchor: Option<&AnchorFound>,
+    mut under_root: impl FnMut(DeclId) -> bool,
+) -> Result<Proposal, NoHolder> {
+    if walk(components, start, Side::S)? == Walk::Unseen {
+        return Ok(Proposal::Unseen);
+    }
+    if let Some(a) = anchor
+        && (a.sides.is_empty() || a.sides.iter().any(Option::is_none))
+    {
+        // Nothing found, or a namespace among the found declarations: it has no
+        // side, so nothing is proposed (whatever else was found, in any order).
+        return Ok(Proposal::None);
+    }
+    if let Walk::Alive { .. } = walk(components, start, Side::S)? {
+        return Ok(Proposal::Keep);
+    }
+    if let Walk::Alive { used_root: true, .. } = walk(components, start, Side::M)? {
+        return Ok(Proposal::Reroot);
+    }
+    let Some(a) = anchor else { return Ok(Proposal::None) };
+    let Some(&Some(side)) = a.sides.first() else { return Ok(Proposal::None) };
+    if a.sides.iter().any(|&s| s != Some(side)) {
+        return Ok(Proposal::Split);
+    }
+    match spell_toward(side, a.views.iter().copied()) {
+        Proposal::Spell { side: Side::Out, view } if under_root(view) => Ok(Proposal::None),
+        p => Ok(p),
+    }
 }
 
 /// The spell P0 proposes toward `side` (§11.3) given the namespace that holds
@@ -815,18 +1186,31 @@ mod tests {
     use super::super::world::Side;
     use super::RowClass;
     use super::{
-        NoHolder, Proposal, anchor_of, ends_in_namespace_target, found_decls, holder_side, is_adl,
-        name_class, p0, spec_adl_entries, spell_toward,
+        AnchorFound, Component, Event, NoHolder, Proposal, Start, Walk, anchor_of, directive_link,
+        ends_in_namespace_target, found_decls, is_adl, name_class, p0, spec_adl_entries,
+        spell_toward, walk,
     };
 
-    /// [`p0`] over found declarations that are not namespaces.
+    /// The anchor's component and found set for found declarations of `sides`
+    /// (`None`: a namespace) held by `views`: one route per declaration, a
+    /// `need` of its side.
+    fn anchor(sides: &[Option<Side>], views: &[Option<DeclId>]) -> (Component, AnchorFound) {
+        let routes =
+            sides.iter().map(|s| s.map(|s| vec![Event::Need(s)]).unwrap_or_default()).collect();
+        (routes, AnchorFound { sides: sides.to_vec(), views: views.to_vec() })
+    }
+
+    /// [`p0`] of an unrooted name whose only component is its anchor, held on
+    /// side `holder`, over found declarations that are not namespaces.
     fn p0s(
         sides: &[Side],
-        side_text: impl FnOnce() -> Option<Side>,
+        holder: Option<Side>,
         views: impl IntoIterator<Item = Option<DeclId>>,
     ) -> Result<Proposal, NoHolder> {
         let sides: Vec<Option<Side>> = sides.iter().map(|&s| Some(s)).collect();
-        p0(&sides, side_text, views)
+        let views: Vec<Option<DeclId>> = views.into_iter().collect();
+        let (c, a) = anchor(&sides, &views);
+        p0(&[c], Start::Holder(holder), Some(&a), |_| false)
     }
 
     const ROUTED: DeclId = DeclId::new(10);
@@ -968,71 +1352,59 @@ mod tests {
         assert!(!adl(REF_DEPENDENT, NoLookup, Some(0), Some(Unqualified)));
     }
 
-    /// `side_text`'s holder rule: π of the holder; without one, no side. Kiln gives
-    /// every row of a parsed unit a holder (§18.2), so only a hand-built row
-    /// reaches that arm, and P0 fails closed there whenever it needs `side_text`,
-    /// rather than read a silent `Out` (WP-248 FR3 N6; FR4 N2).
+    /// The holder rule: the walk of an unrooted name starts at π of the holder;
+    /// without one it fails closed as soon as a `need` of `S` or `M` reads it,
+    /// rather than guess a side. Kiln gives every row of a parsed unit a holder
+    /// (§18.2), so only a hand-built row reaches that arm (WP-248 FR3 N6; FR4
+    /// N2).
     #[test]
     fn rq_holder_side_none_fails_closed() {
         const V: DeclId = DeclId::new(70);
-        let mut r = WrittenRef {
-            range: Span::new(Loc::INVALID, Loc::INVALID),
-            entity: None,
-            found: None,
-            enclosing: None,
-            qualifier: RefQualifier::NONE,
-            role: RefRole::Expr,
-            flags: 0,
-            how: RefLookup::Unqualified,
-        };
-        assert_eq!(holder_side(&r, |_| Side::S), None);
-        assert_eq!(holder_side(&r, |_| Side::Out), None);
-        // P0 needs `side_text` when the found side is `M` or `S`: it fails.
         for side in [Side::M, Side::S] {
-            assert_eq!(p0s(&[side], || holder_side(&r, |_| Side::Out), [Some(V)]), Err(NoHolder));
+            assert_eq!(p0s(&[side], None, [Some(V)]), Err(NoHolder));
+            assert_eq!(p0s(&[Side::Out, side], None, [Some(V); 2]), Err(NoHolder));
         }
-        // It does not when the found side is `Out` or split: no side is guessed.
-        assert_eq!(p0s(&[Side::Out], || holder_side(&r, |_| Side::S), [None]), Ok(Proposal::Keep));
+        // `need(Out)` never reads it: no side is guessed.
+        assert_eq!(p0s(&[Side::Out], None, [None]), Ok(Proposal::Keep));
+        // A rooted name reads the root's side, not the holder's.
+        let (c, a) = anchor(&[Some(Side::M)], &[Some(V)]);
         assert_eq!(
-            p0s(&[Side::M, Side::S], || holder_side(&r, |_| Side::S), [Some(V), Some(V)]),
-            Ok(Proposal::Split)
-        );
-        r.enclosing = Some(DEFINED);
-        assert_eq!(
-            holder_side(&r, |h| if h == DEFINED { Side::M } else { Side::S }),
-            Some(Side::M)
+            p0(&[vec![vec![Event::Root]], c], Start::Holder(None), Some(&a), |_| false),
+            Ok(Proposal::Reroot)
         );
         assert_eq!(
-            p0s(&[Side::S], || holder_side(&r, |_| Side::M), [Some(V)]),
+            p0s(&[Side::S], Some(Side::M), [Some(V)]),
             Ok(Proposal::Spell { side: Side::S, view: V })
         );
     }
 
-    /// P0's outcome (§11.3) reads its found declarations as a set: `Split` for two
-    /// sides in either order (`Out` included), `Keep` when the found side is `Out`
-    /// or equals `side_text`, and `side_text` is asked only when the outcome
-    /// depends on it (WP-248 FR4, the bug class).
+    /// P0's outcome reads its found declarations as a set: `Split` for two sides
+    /// the walk cannot both hold, in either order (`Out` included when the holder
+    /// is on neither of the others' sides), `Keep` when every found side is `Out`
+    /// or the holder's (design 253r §2.3 rows 2 and 5).
     #[test]
     fn rq_p0_found_sides_are_a_set() {
         const V: DeclId = DeclId::new(70);
-        let never = || -> Option<Side> { panic!("side_text is not asked") };
-        for sides in [
-            &[Side::M, Side::S][..],
-            &[Side::S, Side::M],
-            &[Side::Out, Side::M],
-            &[Side::M, Side::Out],
-            &[Side::S, Side::Out],
-            &[Side::M, Side::M, Side::S],
-            &[Side::S, Side::M, Side::M],
-            &[Side::Out, Side::Out, Side::S],
+        for (sides, holder) in [
+            (&[Side::M, Side::S][..], Side::S),
+            (&[Side::S, Side::M], Side::M),
+            (&[Side::Out, Side::M], Side::S),
+            (&[Side::M, Side::Out], Side::S),
+            (&[Side::S, Side::Out], Side::M),
+            (&[Side::M, Side::M, Side::S], Side::Out),
+            (&[Side::S, Side::M, Side::M], Side::S),
+            (&[Side::Out, Side::Out, Side::S], Side::M),
         ] {
-            assert_eq!(p0s(sides, never, [Some(V); 3]), Ok(Proposal::Split), "{sides:?}");
+            assert_eq!(p0s(sides, Some(holder), [Some(V); 3]), Ok(Proposal::Split), "{sides:?}");
         }
-        assert_eq!(p0s(&[], never, []), Ok(Proposal::None));
-        assert_eq!(p0s(&[Side::Out, Side::Out], never, [None, None]), Ok(Proposal::Keep));
-        assert_eq!(p0s(&[Side::M, Side::M], || Some(Side::M), [Some(V)]), Ok(Proposal::Keep));
+        assert_eq!(p0s(&[], Some(Side::S), []), Ok(Proposal::None));
+        assert_eq!(p0s(&[Side::Out, Side::Out], Some(Side::M), [None, None]), Ok(Proposal::Keep));
+        assert_eq!(p0s(&[Side::M, Side::M], Some(Side::M), [Some(V)]), Ok(Proposal::Keep));
+        // Every need holds: `Out` beside the holder's side keeps, in either order.
+        assert_eq!(p0s(&[Side::Out, Side::M], Some(Side::M), [Some(V); 2]), Ok(Proposal::Keep));
+        assert_eq!(p0s(&[Side::S, Side::Out], Some(Side::S), [Some(V); 2]), Ok(Proposal::Keep));
         assert_eq!(
-            p0s(&[Side::M, Side::M], || Some(Side::Out), [Some(V), Some(V)]),
+            p0s(&[Side::M, Side::M], Some(Side::Out), [Some(V), Some(V)]),
             Ok(Proposal::Spell { side: Side::M, view: V })
         );
     }
@@ -1137,12 +1509,10 @@ mod tests {
     }
 
     /// RQ-14: a namespace among the found declarations has no side, so P0
-    /// proposes nothing at it, whatever the other sides and their order; it never
-    /// asks `side_text`.
+    /// proposes nothing at it, whatever the other sides and their order.
     #[test]
     fn rq_p0_namespace_has_no_side() {
         const V: DeclId = DeclId::new(70);
-        let never = || -> Option<Side> { panic!("side_text is not asked") };
         for sides in [
             &[None][..],
             &[None, Some(Side::M)],
@@ -1150,7 +1520,187 @@ mod tests {
             &[Some(Side::S), Some(Side::M), None],
             &[Some(Side::Out), None],
         ] {
-            assert_eq!(p0(sides, never, [Some(V); 3]), Ok(Proposal::None), "{sides:?}");
+            let (c, a) = anchor(sides, &[Some(V); 3][..sides.len()]);
+            for holder in [Side::M, Side::S, Side::Out] {
+                assert_eq!(
+                    p0(std::slice::from_ref(&c), Start::Holder(Some(holder)), Some(&a), |_| false),
+                    Ok(Proposal::None),
+                    "{sides:?}"
+                );
+            }
         }
+    }
+
+    /// [`p0`] over hand-built components (the last one the anchor, whose found
+    /// declarations are the `need`s of its routes, all held by `V`).
+    fn p0e(components: &[Component], start: Start) -> Proposal {
+        use Event::Need;
+        const V: DeclId = DeclId::new(70);
+        let last = components.last().expect("an anchor");
+        let sides: Vec<Option<Side>> = last
+            .iter()
+            .map(|r| match r.last() {
+                Some(&Need(s)) => Some(s),
+                _ => None,
+            })
+            .collect();
+        let a = AnchorFound { views: vec![Some(V); sides.len()], sides };
+        p0(components, start, Some(&a), |_| false).expect("a holder")
+    }
+
+    fn spell(side: Side) -> Proposal {
+        Proposal::Spell { side, view: DeclId::new(70) }
+    }
+
+    /// Design 253r §2.3 and §2.4, row by row, on hand-built events. `legacy::…`
+    /// starts with the root's name (`Root`); a directive or alias is `Need(π)`
+    /// then `Enter(denotes)`. Mutants W5 (an alias does not reset `cur`), W6
+    /// (`denotes` always `S`) and W11 are killed here too, on events.
+    #[test]
+    fn rq_walk_keep_reroot_spell() {
+        use Event::{Enter, Need, Root, Unseen};
+        use Side::{M, Out, S};
+        let h = |s| Start::Holder(Some(s));
+        let root = || vec![vec![Root]];
+        let need = |s| vec![vec![Need(s)]];
+        let hop = |at, then| vec![vec![Need(at), Enter(then)]];
+        // §2.3 row 1: some component unseen, whatever else holds.
+        assert_eq!(p0e(&[root(), vec![vec![Unseen]], need(S)], h(S)), Proposal::Unseen);
+        assert_eq!(p0e(&[vec![vec![Unseen]], need(Out)], h(Out)), Proposal::Unseen);
+        // Row 2: alive as written. `legacy::f` with `f` staying or outside.
+        assert_eq!(p0e(&[root(), need(S)], h(M)), Proposal::Keep);
+        assert_eq!(p0e(&[root(), need(Out)], h(M)), Proposal::Keep);
+        // Row 3: alive with the root respelled. `legacy::f`, `f` moving.
+        assert_eq!(p0e(&[root(), need(M)], h(S)), Proposal::Reroot);
+        // Row 4: the direct spelling. Unrooted `f` moving, held by a stayer.
+        assert_eq!(p0e(&[need(M)], h(S)), spell(M));
+        assert_eq!(p0e(&[need(S)], h(M)), spell(S));
+        // §2.4 first hop stays, alive as written: keep (`p5`), wherever the found
+        // declaration lives.
+        assert_eq!(p0e(&[root(), hop(S, S), need(Out)], h(Out)), Proposal::Keep);
+        // First hop moves, the rest alive: reroot (F1, `p2`, `p6`, `p11`).
+        assert_eq!(p0e(&[root(), hop(M, Out), need(Out)], h(Out)), Proposal::Reroot);
+        assert_eq!(p0e(&[root(), hop(M, M), need(M)], h(S)), Proposal::Reroot);
+        assert_eq!(p0e(&[root(), hop(M, M), hop(M, M), need(M)], h(S)), Proposal::Reroot);
+        // First hop stays, a later hop on the other side of what it denotes:
+        // the direct name (`p4`, `p12`, `p7`).
+        assert_eq!(p0e(&[root(), hop(S, S), need(M)], h(Out)), spell(M));
+        assert_eq!(p0e(&[hop(Out, S), need(M)], h(Out)), spell(M));
+        // First hop moves and the same: the direct name.
+        assert_eq!(p0e(&[root(), hop(M, S), need(M)], h(Out)), spell(M));
+        // An alias of the root's name denotes `S` as written: a mover through
+        // it is spelled directly, never rerooted (no root on the walked name).
+        assert_eq!(p0e(&[hop(Out, S), need(M)], h(M)), spell(M));
+        // An unrooted name never reroots (§2.4 last line), even when `M` holds.
+        assert_eq!(p0e(&[hop(M, M), need(M)], h(M)), Proposal::Keep);
+        assert_eq!(p0e(&[hop(M, M), need(M)], h(S)), spell(M));
+        // `spell_out` (`p8`, `p9`): a found declaration outside the root reached
+        // through a hop on the other side.
+        assert_eq!(p0e(&[hop(M, Out), need(Out)], h(S)), spell(Out));
+        // Two selected declarations that demand two sides: split.
+        assert_eq!(p0e(&[root(), vec![vec![Need(S)], vec![Need(M)]]], h(S)), Proposal::Split);
+        // `::f` starts outside: a mover there is spelled.
+        assert_eq!(p0e(&[need(M)], Start::Global), spell(M));
+        assert_eq!(p0e(&[need(Out)], Start::Global), Proposal::Keep);
+    }
+
+    /// `need(Out)` is alive whatever the view (mutant W11), and never reads the
+    /// holder.
+    #[test]
+    fn rq_walk_need_out_always_alive() {
+        use Event::{Need, Root};
+        use Side::{M, Out, S};
+        for start in [
+            Start::Holder(Some(M)),
+            Start::Holder(Some(S)),
+            Start::Holder(Some(Out)),
+            Start::Holder(None),
+            Start::Global,
+        ] {
+            assert_eq!(
+                walk(&[vec![vec![Need(Out)]]], start, S),
+                Ok(Walk::Alive {
+                    used_root: false,
+                    cur: match start {
+                        Start::Holder(h) => h,
+                        Start::Global => Some(Out),
+                    }
+                }),
+                "{start:?}"
+            );
+        }
+        for rs in [M, S] {
+            assert!(matches!(
+                walk(&[vec![vec![Root]], vec![vec![Need(Out)]]], Start::Global, rs),
+                Ok(Walk::Alive { used_root: true, .. })
+            ));
+        }
+    }
+
+    /// Each selected route of a component must hold, and all must leave the same
+    /// view (`cur` restored between routes); otherwise the walk is dead.
+    #[test]
+    fn rq_walk_two_routes_must_agree() {
+        use Event::{Enter, Need, Root};
+        use Side::{M, Out, S};
+        let h = Start::Holder(Some(S));
+        // Two routes, the second dead.
+        assert_eq!(walk(&[vec![vec![Need(S)], vec![Need(M)]]], h, S), Ok(Walk::Dead));
+        // Two routes alive, leaving two views.
+        assert_eq!(
+            walk(&[vec![vec![Need(S), Enter(M)], vec![Need(S), Enter(S)]]], h, S),
+            Ok(Walk::Dead)
+        );
+        // `cur` is restored between routes: the first route's `Enter(M)` does not
+        // decide the second's `need`.
+        assert_eq!(
+            walk(&[vec![vec![Need(S), Enter(M)], vec![Need(S), Enter(M)]]], h, S),
+            Ok(Walk::Alive { used_root: false, cur: Some(M) })
+        );
+        // Alive and agreeing.
+        assert_eq!(
+            walk(&[vec![vec![Need(S)], vec![Need(Out)]], vec![vec![Need(S)]]], h, S),
+            Ok(Walk::Alive { used_root: false, cur: Some(S) })
+        );
+        // The root sets the view for what follows; an `Enter` then resets it.
+        assert_eq!(
+            walk(&[vec![vec![Root]], vec![vec![Need(M), Enter(S)]], vec![vec![Need(S)]]], h, M),
+            Ok(Walk::Alive { used_root: true, cur: Some(S) })
+        );
+        assert_eq!(
+            walk(&[vec![vec![Root]], vec![vec![Need(M), Enter(S)]], vec![vec![Need(M)]]], h, M),
+            Ok(Walk::Dead)
+        );
+    }
+    /// Design 253r §6, §7 FR1 item 2 (hand-built world, §4: no fold basis makes
+    /// one today): an unqualified row whose using-directive link is under the
+    /// root on the other side from its holder is `unseen` and a hold gap; on
+    /// the holder's side, or outside the root, the walk goes on; a qualified or
+    /// global lookup through a directive is `unseen` whatever the sides; with no
+    /// holder the rule fails closed.
+    #[test]
+    fn rq_unqualified_udir_other_side_is_unseen() {
+        use Side::{M, Out, S};
+        let h = |s| Start::Holder(Some(s));
+        assert_eq!(directive_link(false, S, h(M)), Ok(Some(true)));
+        assert_eq!(directive_link(false, M, h(S)), Ok(Some(true)));
+        assert_eq!(directive_link(false, M, h(Out)), Ok(Some(true)));
+        assert_eq!(directive_link(false, S, h(S)), Ok(None));
+        assert_eq!(directive_link(false, M, h(M)), Ok(None));
+        assert_eq!(directive_link(false, Out, h(M)), Ok(None));
+        assert_eq!(directive_link(false, Out, Start::Holder(None)), Ok(None));
+        assert_eq!(directive_link(false, S, Start::Holder(None)), Err(NoHolder));
+        for link in [M, S, Out] {
+            assert_eq!(directive_link(true, link, h(link)), Ok(Some(false)));
+            assert_eq!(directive_link(true, link, Start::Global), Ok(Some(false)));
+        }
+        // The unseen component makes the name `unseen`, never `keep`, though the
+        // found declaration is on the holder's side.
+        let (c, a) = anchor(&[Some(M)], &[Some(DeclId::new(7))]);
+        assert_eq!(
+            p0(&[vec![vec![Event::Unseen]]], h(M), Some(&a), |_| false),
+            Ok(Proposal::Unseen)
+        );
+        assert_eq!(p0(&[c], h(M), Some(&a), |_| false), Ok(Proposal::Keep));
     }
 }
