@@ -55,7 +55,7 @@ pub use plan::{
 };
 pub use result::TransformResult;
 pub use run::{End, Job, Run, RunRecord};
-pub use shard::{Counter, Found, FoundPlace, Outcome, Phase, Shard, Status};
+pub use shard::{Counter, Found, FoundPlace, MadeBy, Outcome, Phase, Shard, Status};
 pub use spellings::Spellings;
 pub use token_use::TokenUse;
 pub use transform::Transform;

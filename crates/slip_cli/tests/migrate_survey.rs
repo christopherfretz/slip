@@ -760,211 +760,433 @@ fn own_g_longest_entry_readonly_inside_rebuilt() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// A seeded `survey-store` for the round-0 reuse tests (WP-254 FR1 WA1, design 254r
-/// §7.4): one rebuilt header with two `legacy` entities (S1g on a fresh map), the
-/// arguments, the store, its `survey.<plan>.meta` and the meta the seed run wrote.
-struct SeededStore {
+// ---------------------------------------------------------------------------
+// The round-0 key (design 254r2 §1, class D): a key inside every shard
+
+/// A three-observer survey tree for the round-0 key tests (WP-254 FR3, design 254r2
+/// §1): one rebuilt header declaring `ga`, `gb`, `gc` under `legacy` (S1g on a fresh
+/// map), and `a.cpp`, `b.cpp`, `c.cpp`, each including it and its own owned header
+/// `<x>.h` (an input that is not the main file, whose content is in the plan), defining
+/// one of them and probing an absent `neg_<x>.h` (a negative input).
+struct KeyTree {
     root: PathBuf,
-    args: Vec<OsString>,
-    store_dir: PathBuf,
-    meta_path: PathBuf,
-    orig_meta: String,
+    db: PathBuf,
+    src: PathBuf,
+    build: PathBuf,
 }
 
-impl SeededStore {
-    fn new(tag: &str) -> SeededStore {
+impl KeyTree {
+    fn new(tag: &str, names: &[&str]) -> KeyTree {
         let root = test_root(tag);
         let src = root.join("src");
         let build = root.join("build");
-        let store_dir = root.join("survey-store");
         fs::create_dir_all(&src).unwrap();
         fs::create_dir_all(&build).unwrap();
+        let decls: String = names.iter().map(|n| format!("int g{n}(); ")).collect();
+        fs::write(build.join("g.h"), format!("#pragma once\nnamespace legacy {{ {decls}}}\n"))
+            .unwrap();
+        let mut cpps = Vec::new();
+        for n in names {
+            fs::write(src.join(format!("{n}.cpp")), Self::cpp(n)).unwrap();
+            fs::write(src.join(format!("{n}.h")), Self::header(n, "")).unwrap();
+            cpps.push(format!("src/{n}.cpp"));
+        }
+        let refs: Vec<&str> = cpps.iter().map(String::as_str).collect();
+        let db = write_cdb(&root, &refs);
+        KeyTree { root, db, src, build }
+    }
 
-        fs::write(
-            build.join("abi-breaking.h"),
-            "namespace legacy {\n\
-             extern int DisableABIBreakingChecks;\n\
-             __attribute__((visibility(\"hidden\"))) inline int *VerifyDisableABIBreakingChecks = &DisableABIBreakingChecks;\n\
-             }\n",
+    fn cpp(n: &str) -> String {
+        format!(
+            "#include \"build/g.h\"\n#include \"src/{n}.h\"\n#if __has_include(\"neg_{n}.h\")\n#include \"neg_{n}.h\"\n#endif\n\
+             namespace legacy {{ int g{n}() {{ return 1; }} }}\n"
         )
-        .unwrap();
-        fs::write(
-            src.join("ABIBreak.cpp"),
-            "#include \"build/abi-breaking.h\"\n\
-             namespace legacy { int DisableABIBreakingChecks = 0; }\n",
-        )
-        .unwrap();
-        let db = write_cdb(&root, &["src/ABIBreak.cpp"]);
-        let args: Vec<OsString> = vec![
+    }
+
+    fn header(n: &str, extra: &str) -> String {
+        format!("#pragma once\nnamespace legacy {{ int h{n}(); {extra}}}\n")
+    }
+
+    fn store(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+
+    fn args(&self, store: &Path, extra: &[&str]) -> Vec<OsString> {
+        let mut a: Vec<OsString> = vec![
             "migrate".into(),
             "survey".into(),
             "--db".into(),
-            db.into(),
+            self.db.clone().into(),
             "--from".into(),
             "legacy".into(),
             "--to".into(),
             "acme".into(),
             "--owned".into(),
-            src.into(),
+            self.src.clone().into(),
             "--rebuilt".into(),
-            build.into(),
+            self.build.clone().into(),
             "--store".into(),
-            store_dir.clone().into(),
+            store.into(),
             "--format".into(),
             "json".into(),
         ];
-
-        // Seed the store with a current run so we have real round-0 shard + blob files on
-        // disk.
-        let (code0, out0, err0) = run_slip(&args);
-        assert_eq!(code0, 0, "seed run failed:\n{err0}\n{out0}");
-        let meta_path = fs::read_dir(&store_dir)
-            .unwrap()
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .find(|p| {
-                p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("survey."))
-                    && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("meta"))
-            })
-            .expect("survey.<plan>.meta");
-        let orig_meta = fs::read_to_string(&meta_path).unwrap();
-        assert!(
-            orig_meta
-                .contains(&format!("fact_epoch={}", slip_model::migrate::FACT_EXTRACTOR_EPOCH)),
-            "expected current fact_epoch in survey meta:\n{orig_meta}"
-        );
-        SeededStore { root, args, store_dir, meta_path, orig_meta }
+        a.extend(extra.iter().map(OsString::from));
+        a
     }
 
-    /// Corrupts the stored `OwnershipFact` blobs to have bit 5 = 0 and bit 0 = 1 (a
-    /// pre-WP-254 extractor's output: the rebuilt root's entities read as dependencies),
-    /// points the round-0 shards at those stale blobs, and writes `meta_text` into
-    /// `survey.<plan>.meta`. A run that reuses round 0 then reports `S1 == 2`; one that
-    /// re-maps reports `S1g == 2`.
-    fn poison_with_meta(&self, meta_text: &str) {
-        let store = Store::open(&self.store_dir, Access::Exclusive).expect("open store");
-        let plan_hex =
-            self.orig_meta.lines().find_map(|l| l.strip_prefix("plan=")).expect("plan= line");
-        let plan_id = slip_model::Digest::from_hex(plan_hex).expect("plan digest");
-        let plan_bytes = store.read_plan(&plan_id).unwrap().expect("plan bytes");
-        let plan = Plan::from_bytes(&plan_bytes).expect("decode plan");
-        for obs in &plan.observers {
-            let sbytes =
-                store.read_shard(&plan_id, Phase::Map, 0, &obs.id).unwrap().expect("round-0 shard");
-            let mut shard = Shard::from_bytes(&sbytes).expect("decode shard");
-            let facts = shard.facts.as_mut().expect("shard facts");
-            let mut new_blobs = Vec::with_capacity(facts.blobs.len());
-            for bid in &facts.blobs {
-                let bbytes = fs::read(store.blob_path(bid)).expect("read blob");
-                let mut blob = slip_model::migrate::FactBlob::from_bytes(&bbytes).expect("blob");
-                let mut changed = false;
-                for row in &mut blob.rows {
-                    if row.kind == slip_model::migrate::FACT_KIND_OWNERSHIP {
-                        let mut own =
-                            slip_model::migrate::OwnershipFact::from_bytes(&row.payload).unwrap();
-                        for e in own.entities.iter_mut().chain(own.local.iter_mut()) {
-                            if e.rebuilt_opening {
-                                e.rebuilt_opening = false;
-                                e.dependency = true;
-                                changed = true;
-                            }
-                        }
-                        if changed {
-                            row.payload = own.to_bytes();
-                        }
-                    }
-                }
-                if changed {
-                    let nb = blob.to_bytes();
-                    let nid = store.publish_blob(&nb).expect("publish stale blob");
-                    new_blobs.push(nid);
-                } else {
-                    new_blobs.push(*bid);
-                }
-            }
-            new_blobs.sort();
-            new_blobs.dedup();
-            facts.blobs = new_blobs;
-            let spath = store.shard_path(&plan_id, Phase::Map, 0, &obs.id);
-            fs::write(spath, shard.to_bytes()).expect("overwrite shard");
-        }
-        fs::write(&self.meta_path, meta_text).expect("write stale meta");
+    /// The JSON report of a survey on `store`.
+    fn report(&self, store: &Path, extra: &[&str]) -> String {
+        let (code, out, err) = run_slip(&self.args(store, extra));
+        assert_eq!(code, 0, "stderr:\n{err}\nstdout:\n{out}");
+        out
     }
 
-    /// Re-runs the survey; returns `(S1, S1g)` from its JSON report.
-    fn rerun(&self) -> (u64, u64) {
-        let (code, out, err) = run_slip(&self.args);
-        assert_eq!(code, 0, "stderr:\n{err}");
-        let report = json::parse(out.as_bytes()).expect("valid JSON");
-        let count = |k: &str| {
-            report.get("stay_set").and_then(|s| s.get(k)).and_then(json::Value::as_u64).unwrap()
-        };
-        (count("s1_dependency"), count("s1g_generated"))
-    }
-
-    /// `orig_meta` with the `key=` line replaced by `line` (or dropped when `None`).
-    fn meta_with(&self, key: &str, line: Option<&str>) -> String {
-        let mut text = String::new();
-        let mut seen = false;
-        for l in self.orig_meta.lines() {
-            if l.starts_with(&format!("{key}=")) {
-                seen = true;
-                if let Some(r) = line {
-                    text.push_str(r);
-                    text.push('\n');
-                }
-            } else {
-                text.push_str(l);
-                text.push('\n');
-            }
-        }
-        assert!(seen, "no {key}= line in the seed meta:\n{}", self.orig_meta);
-        text
+    /// The report of a survey on a new, empty store.
+    fn cold(&self) -> String {
+        let cold = self.store("cold-store");
+        let _ = fs::remove_dir_all(&cold);
+        let out = self.report(&cold, &[]);
+        fs::remove_dir_all(&cold).unwrap();
+        out
     }
 }
 
-impl Drop for SeededStore {
+impl Drop for KeyTree {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
 }
 
-/// WP-254 FR1 (WA1): a `survey-store` written at an older `fact_epoch` (or without
-/// `fact_epoch`, as before WP-254, where bit 5 `rebuilt_opening` is clear and a rebuilt
-/// root opening was mis-recorded as `dependency = true`) MUST NOT be reused by
-/// `can_reuse_round0`; running `slip migrate survey` must re-map and report `S1g == 2`,
-/// `S1 == 0`.
-#[test]
-fn own_g_survey_store_from_older_fact_epoch_is_remapped() {
-    let st = SeededStore::new("own-g-wa1-epoch");
-    // Case 1: pre-WP-254 meta file with NO `fact_epoch=` line at all.
-    st.poison_with_meta(&st.meta_with("fact_epoch", None));
-    assert_eq!(st.rerun(), (0, 2), "missing fact_epoch must trigger re-map, not reuse");
-    // Case 2: explicit older `fact_epoch=1`.
-    st.poison_with_meta(&st.meta_with("fact_epoch", Some("fact_epoch=1")));
-    assert_eq!(st.rerun(), (0, 2), "older fact_epoch=1 must trigger re-map, not reuse");
+/// `(S1, S1g)` of a JSON survey report.
+fn stay_counts(report: &str) -> (u64, u64) {
+    let v = json::parse(report.as_bytes()).expect("valid JSON");
+    let n = |k: &str| v.get("stay_set").and_then(|s| s.get(k)).and_then(json::Value::as_u64).unwrap();
+    (n("s1_dependency"), n("s1g_generated"))
 }
 
-/// Design 254r §4, §7.4 (class D): the round-0 cache key is the running binary's content
-/// digest. The positive control first: the poisoned store under its own meta is reused
-/// (`S1 == 2`, so the poison reaches the report). Then a meta naming another binary's
-/// digest re-maps (`S1g == 2`), as a rebuilt binary with an unchanged `fact_epoch` must.
-#[test]
-fn survey_store_reuse_rejects_other_tool_digest() {
-    let st = SeededStore::new("own-g-tool-digest-other");
-    assert!(st.orig_meta.contains("tool_digest="), "{}", st.orig_meta);
-    st.poison_with_meta(&st.orig_meta);
-    assert_eq!(st.rerun(), (2, 0), "control: the same binary reuses round 0");
-    let other = format!("tool_digest={}", slip_model::hash::content_digest(b"another slip"));
-    st.poison_with_meta(&st.meta_with("tool_digest", Some(&other)));
-    assert_eq!(st.rerun(), (0, 2), "another binary's digest must re-map, not reuse");
+/// The only plan of `store` and its observers in plan order (id, main file).
+fn plan_of(store_dir: &Path) -> (slip_model::Digest, Vec<(slip_model::Digest, Vec<u8>)>) {
+    let mut plans: Vec<PathBuf> = fs::read_dir(store_dir.join("plans"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .collect();
+    assert_eq!(plans.len(), 1, "{plans:?}");
+    let path = plans.pop().unwrap();
+    let plan = Plan::from_bytes(&fs::read(&path).unwrap()).unwrap();
+    let id = slip_model::formats::content_id(&fs::read(&path).unwrap()).unwrap();
+    (id, plan.observers.iter().map(|o| (o.id, o.main.path.clone())).collect())
 }
 
-/// Design 254r §4, §7.4 (class D): a meta without `tool_digest` (written before it
-/// existed) is never reused.
+/// Rewrites the round-0 shard of `observer` with `edit` (no validation beyond the
+/// encoder's: the bytes are what another binary, or a damaged store, would leave).
+fn edit_shard(
+    store_dir: &Path,
+    plan: &slip_model::Digest,
+    observer: &slip_model::Digest,
+    edit: impl FnOnce(&mut Shard, &Store),
+) {
+    let store = Store::open(store_dir, Access::Exclusive).expect("open store");
+    let bytes = store.read_shard(plan, Phase::Map, 0, observer).unwrap().expect("round-0 shard");
+    let mut shard = Shard::from_bytes(&bytes).expect("decode shard");
+    edit(&mut shard, &store);
+    fs::write(store.shard_path(plan, Phase::Map, 0, observer), shard.to_bytes())
+        .expect("overwrite shard");
+}
+
+/// Replaces the shard's ownership facts with those a pre-WP-254 extractor wrote (a
+/// rebuilt root's entities as dependencies): a run that reads them reports S1, one
+/// that maps again reports S1g. "Another binary's output."
+fn poison_facts(shard: &mut Shard, store: &Store) {
+    let facts = shard.facts.as_mut().expect("shard facts");
+    let mut blobs = Vec::with_capacity(facts.blobs.len());
+    for id in &facts.blobs {
+        let mut blob =
+            slip_model::migrate::FactBlob::from_bytes(&fs::read(store.blob_path(id)).unwrap())
+                .unwrap();
+        let mut changed = false;
+        for row in &mut blob.rows {
+            if row.kind == slip_model::migrate::FACT_KIND_OWNERSHIP {
+                let mut own = slip_model::migrate::OwnershipFact::from_bytes(&row.payload).unwrap();
+                for e in own.entities.iter_mut().chain(own.local.iter_mut()) {
+                    if e.rebuilt_opening {
+                        e.rebuilt_opening = false;
+                        e.dependency = true;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    row.payload = own.to_bytes();
+                }
+            }
+        }
+        blobs.push(if changed { store.publish_blob(&blob.to_bytes()).unwrap() } else { *id });
+    }
+    blobs.sort();
+    blobs.dedup();
+    facts.blobs = blobs;
+}
+
+/// Stamps the shard as another slip binary's.
+fn restamp_other_tool(shard: &mut Shard) {
+    shard.made_by.as_mut().expect("made_by").tool =
+        slip_model::hash::content_digest(b"another slip binary");
+}
+
+/// The number of round-0 map run records of `plan` in `store_dir`.
+fn map_runs(store_dir: &Path, plan: &slip_model::Digest) -> usize {
+    let Ok(dir) = fs::read_dir(store_dir.join("runs").join(plan.to_string())) else { return 0 };
+    dir.filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("map.0."))
+        .count()
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let ty = e.file_type().unwrap();
+        let dst = to.join(e.file_name());
+        if ty.is_dir() {
+            copy_dir(&e.path(), &dst);
+        } else if ty.is_file() {
+            fs::copy(e.path(), &dst).unwrap();
+        }
+    }
+}
+
+/// Review 254c WA-1 (class D; design 254r2 §1): another binary's shards stay in the
+/// store, a run of this binary maps only `a.cpp`, then a full run. The shards the
+/// partial run did not map were made by another binary, so the full run maps again:
+/// `(S1, S1g) == (0, 2)`, never the reused `(2, 0)`.
 #[test]
-fn survey_store_reuse_rejects_missing_tool_digest() {
-    let st = SeededStore::new("own-g-tool-digest-missing");
-    st.poison_with_meta(&st.meta_with("tool_digest", None));
-    assert_eq!(st.rerun(), (0, 2), "a meta without tool_digest must re-map, not reuse");
+fn survey_store_partial_remap_does_not_reuse_other_binary_shards() {
+    let t = KeyTree::new("key-partial", &["a", "b"]);
+    let store = t.store("store");
+    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "seed");
+    let (plan, observers) = plan_of(&store);
+    for (o, _) in &observers {
+        edit_shard(&store, &plan, o, |s, st| {
+            poison_facts(s, st);
+            restamp_other_tool(s);
+        });
+    }
+    let _ = t.report(&store, &["--only", "a.cpp"]);
+    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "b.cpp's shard is another binary's");
+}
+
+/// Design 254r2 §1.1 (lifetime): an interrupted map of another binary replaced half
+/// the shards and left no other trace. The full run maps again.
+#[test]
+fn survey_store_interrupted_remap_does_not_reuse_other_binary_shards() {
+    let t = KeyTree::new("key-interrupted", &["a", "b"]);
+    let store = t.store("store");
+    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "seed");
+    let (plan, observers) = plan_of(&store);
+    let (o, _) = &observers[0];
+    edit_shard(&store, &plan, o, |s, st| {
+        poison_facts(s, st);
+        restamp_other_tool(s);
+    });
+    let runs = map_runs(&store, &plan);
+    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "the half another binary wrote");
+    assert_eq!(map_runs(&store, &plan), runs + 1, "round 0 was mapped again");
+}
+
+/// Design 254r2 §6 R1 (positive control): the same key reuses round 0; no map run
+/// record is added, and a poisoned store under this binary's own key is read as is
+/// (the poison reaches the report, so the other tests see a reuse when one happens).
+#[test]
+fn survey_store_same_key_reuses() {
+    let t = KeyTree::new("key-same", &["a", "b"]);
+    let store = t.store("store");
+    let seed = t.report(&store, &[]);
+    let (plan, observers) = plan_of(&store);
+    let runs = map_runs(&store, &plan);
+    assert_eq!(runs, 1);
+    assert_eq!(t.report(&store, &[]), seed, "reuse gives the same report");
+    assert_eq!(map_runs(&store, &plan), runs, "no map run record is added");
+    for (o, _) in &observers {
+        edit_shard(&store, &plan, o, |s, st| poison_facts(s, st));
+    }
+    assert_eq!(stay_counts(&t.report(&store, &[])), (2, 0), "the reused facts are read");
+    assert_eq!(map_runs(&store, &plan), runs);
+}
+
+/// Design 254r2 §1.2: `survey.<plan>.meta` is never read. Absent, in fix round 2's
+/// format with a matching digest, or garbage: the same behaviour (a store whose
+/// shards another binary made is mapped again; one of this binary's is reused), and
+/// the file is gone afterwards.
+#[test]
+fn survey_store_ignores_meta_file() {
+    let t = KeyTree::new("key-meta", &["a", "b"]);
+    let store = t.store("store");
+    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "seed");
+    let (plan, observers) = plan_of(&store);
+    let meta = store.join(format!("survey.{plan}.meta"));
+    assert!(!meta.exists(), "a survey writes no meta file");
+    let exe = fs::read(slip_bin()).unwrap();
+    let fr2 = format!(
+        "plan={plan}\nfiles={}\nfrom=legacy\nto=acme\nslip=0\nkiln=0\nfact_epoch=2\ntool_digest={}\n",
+        slip_model::hash::content_digest(b"files"),
+        slip_model::hash::content_digest(&exe)
+    );
+    for text in [None, Some(fr2.as_str()), Some("\u{0}garbage\nplan=zz\n")] {
+        // Another binary's shards: mapped again whatever the meta says.
+        for (o, _) in &observers {
+            edit_shard(&store, &plan, o, |s, st| {
+                poison_facts(s, st);
+                restamp_other_tool(s);
+            });
+        }
+        if let Some(text) = text {
+            fs::write(&meta, text).unwrap();
+        }
+        assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "meta {text:?}");
+        assert!(!meta.exists(), "the meta file is removed ({text:?})");
+        // This binary's shards: reused whatever the meta says.
+        if let Some(text) = text {
+            fs::write(&meta, text).unwrap();
+        }
+        let runs = map_runs(&store, &plan);
+        assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2));
+        assert_eq!(map_runs(&store, &plan), runs, "reused ({text:?})");
+        assert!(!meta.exists());
+    }
+}
+
+/// One way a stored shard's key can stop matching the run (design 254r2 §6 R1).
+#[derive(Clone, Copy, Debug)]
+enum KeyPart {
+    Tool,
+    Files,
+    From,
+    To,
+    InputContent,
+    NegativeNowExists,
+    MissingBlob,
+    StatusNotOk,
+    NoMadeBy,
+    NoFacts,
+    NoDigests,
+}
+
+/// Design 254r2 §1.3, §6 R1 (class D): every key part × the poisoned observer (first,
+/// middle, last of three). Every shard of the store carries poisoned facts under
+/// this binary's key (a reuse reports S1), and one observer's key is broken in one
+/// part: the run maps round 0 again, and its report equals a cold store's byte for
+/// byte. The positive control first: the poisoned store alone is reused.
+#[test]
+fn survey_store_key_matrix() {
+    let t = KeyTree::new("key-matrix", &["a", "b", "c"]);
+    let seeded = t.store("seeded");
+    let cold = t.report(&seeded, &[]);
+    assert_eq!(stay_counts(&cold), (0, 3), "seed");
+    let (plan, observers) = plan_of(&seeded);
+    for (o, _) in &observers {
+        edit_shard(&seeded, &plan, o, |s, st| poison_facts(s, st));
+    }
+    let control = t.store("control");
+    copy_dir(&seeded, &control);
+    assert_eq!(stay_counts(&t.report(&control, &[])), (3, 0), "control: the poison is reused");
+    fs::remove_dir_all(&control).unwrap();
+
+    let parts = [
+        KeyPart::Tool,
+        KeyPart::Files,
+        KeyPart::From,
+        KeyPart::To,
+        KeyPart::InputContent,
+        KeyPart::NegativeNowExists,
+        KeyPart::MissingBlob,
+        KeyPart::StatusNotOk,
+        KeyPart::NoMadeBy,
+        KeyPart::NoFacts,
+        KeyPart::NoDigests,
+    ];
+    for part in parts {
+        for (pos, (o, main)) in observers.iter().enumerate() {
+            let case = format!("{part:?} at observer {pos}");
+            let store = t.store("case");
+            let _ = fs::remove_dir_all(&store);
+            copy_dir(&seeded, &store);
+            let stem = Path::new(std::ffi::OsStr::new(std::str::from_utf8(main).unwrap()))
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let mut created: Option<PathBuf> = None;
+            match part {
+                KeyPart::Tool => edit_shard(&store, &plan, o, |s, _| restamp_other_tool(s)),
+                KeyPart::Files => edit_shard(&store, &plan, o, |s, _| {
+                    s.made_by.as_mut().unwrap().files =
+                        slip_model::hash::content_digest(b"other lists");
+                }),
+                KeyPart::From => edit_shard(&store, &plan, o, |s, _| {
+                    s.facts.as_mut().unwrap().rule.from = vec![b"older".to_vec()];
+                }),
+                KeyPart::To => edit_shard(&store, &plan, o, |s, _| {
+                    s.facts.as_mut().unwrap().rule.to = vec![b"newer".to_vec()];
+                }),
+                KeyPart::InputContent => {
+                    let extra = format!("int x{stem}(); ");
+                    fs::write(t.src.join(format!("{stem}.h")), KeyTree::header(&stem, &extra))
+                        .unwrap();
+                }
+                KeyPart::NegativeNowExists => {
+                    let store_h = Store::open(&store, Access::Exclusive).unwrap();
+                    let bytes = store_h.read_shard(&plan, Phase::Map, 0, o).unwrap().unwrap();
+                    let shard = Shard::from_bytes(&bytes).unwrap();
+                    let want = t.src.join(format!("neg_{stem}.h"));
+                    let negs = shard.negatives.expect("negatives");
+                    assert!(
+                        negs.iter().any(|n| n.as_slice() == want.as_os_str().as_encoded_bytes()),
+                        "{case}: {want:?} is a negative input: {negs:?}"
+                    );
+                    fs::write(&want, format!("namespace legacy {{ int n{stem}(); }}\n")).unwrap();
+                    created = Some(want);
+                }
+                KeyPart::MissingBlob => {
+                    let store_h = Store::open(&store, Access::Exclusive).unwrap();
+                    let bytes = store_h.read_shard(&plan, Phase::Map, 0, o).unwrap().unwrap();
+                    let shard = Shard::from_bytes(&bytes).unwrap();
+                    let blob = shard.facts.unwrap().blobs[0];
+                    fs::remove_file(store_h.blob_path(&blob)).unwrap();
+                }
+                KeyPart::StatusNotOk => edit_shard(&store, &plan, o, |s, _| {
+                    s.outcome = slip_model::Outcome {
+                        status: slip_model::Status::Diagnosed,
+                        errors: 1,
+                        warnings: 0,
+                        message: "poisoned".to_owned(),
+                    };
+                    s.digests = None;
+                    s.names = None;
+                }),
+                KeyPart::NoMadeBy => edit_shard(&store, &plan, o, |s, _| s.made_by = None),
+                KeyPart::NoFacts => edit_shard(&store, &plan, o, |s, _| {
+                    s.facts = None;
+                    s.made_by = None;
+                }),
+                KeyPart::NoDigests => edit_shard(&store, &plan, o, |s, _| {
+                    s.digests = None;
+                    s.names = None;
+                }),
+            }
+            let want = t.cold();
+            let got = t.report(&store, &[]);
+            assert_eq!(got, want, "{case}: the run must equal a cold store's");
+            if matches!(part, KeyPart::InputContent | KeyPart::NegativeNowExists) {
+                assert_ne!(want, cold, "{case}: the change reaches the report");
+            }
+            // Restore the tree.
+            if let Some(p) = created {
+                fs::remove_file(p).unwrap();
+            }
+            if matches!(part, KeyPart::InputContent) {
+                fs::write(t.src.join(format!("{stem}.h")), KeyTree::header(&stem, "")).unwrap();
+            }
+            fs::remove_dir_all(&store).unwrap();
+        }
+    }
 }

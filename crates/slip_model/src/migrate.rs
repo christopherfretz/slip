@@ -44,18 +44,6 @@ pub const CONSULT_ROOT_EXT_TAG: &str = "slip.migrate.consult.root_ext.v1";
 
 /// The encoding format version of a [`FactBlob`].
 pub const FACT_BLOB_FORMAT: u64 = 1;
-/// Monotonic epoch identifying what raw migration [`FactBlob`] extractors record
-/// (WP-254 FR1, WA1).
-///
-/// Bump whenever an extractor adds or changes the meaning of fact bits or rows
-/// while `FACT_BLOB_FORMAT` and `CARGO_PKG_VERSION` (`"0.0.0"`) remain unchanged,
-/// so persistent caches of extracted round-0 shards (`SurveyMeta` in
-/// `slip migrate survey`) re-map instead of reusing stale blobs.
-///
-/// - `1` (implicit / absent in pre-WP-254 `survey.<plan>.meta`): pre-WP-254.
-/// - `2`: WP-254 (`OwnershipEntry.rebuilt_opening` bit 5, OWN-G2 unlisted declaring
-///   rows, and SF1 rebuilt-root keepable units).
-pub const FACT_EXTRACTOR_EPOCH: u32 = 2;
 /// The encoding format version of each basis part blob.
 pub const BASIS_PART_FORMAT: u64 = 1;
 

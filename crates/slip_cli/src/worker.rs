@@ -254,7 +254,7 @@ impl Task for MapTask {
             if transform.is_some() {
                 return Err("a survey map job with a transform".to_owned());
             }
-            let Some((_, ownership)) = &files else {
+            let Some((files_id, ownership)) = &files else {
                 return Err("a survey map job without files".to_owned());
             };
             return map_shard_survey(
@@ -262,7 +262,7 @@ impl Task for MapTask {
                 job.round,
                 true,
                 rule,
-                ownership,
+                (*files_id, ownership),
                 store,
                 &mut self.published,
             );
@@ -515,13 +515,15 @@ impl BlobSink for StoreBlobSink<'_> {
 /// once under `rule` and `ownership`, extracts all raw facts (`1..=6`,
 /// `16..=28`, `32`, `33`) reusing that digest output, publishes content-addressed
 /// `FactBlob`s to `store`, and writes section 40 (`facts`), `digests`,
-/// `names`, and `m4.s0.*` counters on an `ok` shard.
+/// `names`, and `m4.s0.*` counters on an `ok` shard, with section 65 (`made_by`):
+/// this process's own image and the job's `Ownership` blob `files_id` (design 254r2
+/// §1.2; no `made_by` when the image cannot be read, and such a shard is never reused).
 fn map_shard_survey(
     observer: &Observer,
     round: u64,
     negatives: bool,
     rule: &MigrateRule,
-    ownership: &Ownership,
+    (files_id, ownership): (Digest, &Ownership),
     store: &Store,
     published: &mut HashSet<Digest>,
 ) -> Result<Shard, String> {
@@ -587,6 +589,8 @@ fn map_shard_survey(
         let mut sink = StoreBlobSink { store, published };
         let facts_section = slip_refactor::relocate::publish_facts(&obs_facts, &mut sink)?;
         shard.facts = Some(facts_section);
+        shard.made_by = crate::survey_key::running_image()
+            .map(|tool| slip_model::MadeBy { tool, files: files_id });
         shard.counters.push(Counter {
             name: "m4.s0.fact_bytes".to_owned(),
             value: obs_facts.survey_fact_bytes,
@@ -778,6 +782,10 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if survey_rule.is_some() {
+        // Design 254r2 §1.2: the image is read once, at process start.
+        let _ = crate::survey_key::running_image();
+    }
     let task = PhaseTask::with_survey(args.findings, args.locate, survey_rule);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,

@@ -1422,6 +1422,7 @@ fn verify_shard_with_relaxed(
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
+        made_by: None,
     };
     shard.validate().expect("valid shard");
     (header, shard, pre_id)
