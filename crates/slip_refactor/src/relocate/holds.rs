@@ -404,9 +404,10 @@ fn process_row(
 
     for route in routes {
         match route.kind {
-            KilnRouteKind::AdlFriend { .. } => {
-                // Always alive: the class is associated wherever it is, and the friend's text
-                // is the class's.
+            KilnRouteKind::AdlFriend { .. } | KilnRouteKind::Qualified { .. } => {
+                // AdlFriend: always alive (the class is associated wherever it is, and the
+                // friend's text is the class's).
+                // Qualified (Kiln WP-4142): outside Design 227r kind 7.
                 return Ok(());
             }
             KilnRouteKind::AdlNamespace { ns } => {
@@ -442,10 +443,6 @@ fn process_row(
                     return Ok(());
                 }
                 adl_routes.push(HoldRoute { found: f, kind: ModelRouteKind::AdlNs { bringers } });
-            }
-            KilnRouteKind::Qualified { .. } => {
-                // Qualified namespace lookup route (Kiln WP-4142): outside Design 227r kind 7.
-                return Ok(());
             }
             KilnRouteKind::Ordinary { scope, udir: _, path: _ } => {
                 // WP-3961 (`refs.route_udirs(route)`): collect explicit using-directives on
@@ -1210,35 +1207,29 @@ mod tests {
                     how: RefLookup::Unqualified,
                 })
                 .expect("push written ref");
+            let ord =
+                KilnRouteKind::Ordinary { scope: legacy_ns, udir: None, path: QualPath::EMPTY };
             let rs = refs.intern_routes(
                 &[],
-                &[KilnRoute {
-                    kind: KilnRouteKind::Ordinary {
-                        scope: legacy_ns,
-                        udir: None,
-                        path: QualPath::EMPTY,
-                    },
-                    found: found_decl,
-                }],
+                &[KilnRoute { kind: ord, found: found_decl }],
                 ROUTES_COMPLETE,
             );
             refs.set_routes(id, rs);
 
             let pb = path_bytes.clone();
             let sp = move |f: FileId| if f == fid { pb.clone() } else { Vec::new() };
-            let ownership = Ownership {
-                owned: vec![path_bytes.clone()],
-                readonly: Vec::new(),
-                rebuilt: Vec::new(),
-            };
+            let ownership =
+                Ownership { owned: vec![path_bytes.clone()], readonly: vec![], rebuilt: vec![] };
             let ro_files = slip_digest::ReadOnlyFiles::new(Some(&ownership), &sm, &sp);
             let input =
                 slip_digest::Input { ast: &ast, sm: &sm, subject_path: &sp, inclusions: None };
             let mut keys = Keys::with_read_only(&input, slip_digest::ReadOnly::files(&ro_files));
             let migrate_rule = MigrateRule::parse("legacy", "acme").unwrap();
-            let mut ns_cache = NsCache::new(&migrate_rule);
-            let mut file_cache = FileCache::new(&ownership, &sp);
-            let mut ties = FriendTies::default();
+            let (mut ns_cache, mut file_cache, mut ties) = (
+                NsCache::new(&migrate_rule),
+                FileCache::new(&ownership, &sp),
+                FriendTies::default(),
+            );
             collect_from_refs(
                 &ast,
                 &sm,
