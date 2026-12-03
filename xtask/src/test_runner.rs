@@ -180,7 +180,8 @@ impl TestArtifact {
 pub struct ParsedBuild {
     pub tests: Vec<TestArtifact>,
     /// `(package_id, bin_name) -> executable`, used to populate
-    /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package.
+    /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package. A
+    /// second artifact for one key is an error of [`parse_cargo_messages`].
     pub bin_exes: BTreeMap<(String, String), PathBuf>,
     /// `package_id -> out_dir` from `build-script-executed` messages.
     pub out_dirs: BTreeMap<String, PathBuf>,
@@ -530,7 +531,17 @@ fn parse_compiler_artifact_message(
     } else if let Some(exe) = exe
         && target_kind.iter().any(|k| k == "bin")
     {
-        parsed.bin_exes.insert((package_id.to_owned(), target_name.to_owned()), PathBuf::from(exe));
+        // A second `bin` artifact of one package and name (cargo's shape for
+        // a build for two targets) is refused, not collapsed onto the last:
+        // which executable is meant is not the parser's to pick
+        // (`spec/landed/harness/WP-256.md`, "The build of `slip`" item 3).
+        let key = (package_id.to_owned(), target_name.to_owned());
+        if parsed.bin_exes.contains_key(&key) {
+            return Err(format!(
+                "cargo JSON stream line {lineno}: a second `bin` artifact `{target_name}` of package `{package_id}`"
+            ));
+        }
+        parsed.bin_exes.insert(key, PathBuf::from(exe));
     }
     Ok(())
 }

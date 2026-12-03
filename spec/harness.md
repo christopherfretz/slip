@@ -240,7 +240,18 @@ rather than Kiln's own toolchain selection (`llvm-config` on `PATH` and
 `/usr/lib/llvm-22` before `/usr/lib/llvm-19`), so `slip` can parse
 against a different libc++ than both the `host:` line and the
 `clang++-19` oracle (`docs/wp/WP-257.md`, pinned by
-`wp246_residue_host_libcxx_is_probed`).
+`wp246_residue_host_libcxx_is_probed`). (6) Unless the target triple's
+`CARGO_TARGET_<TRIPLE>_RUNNER` is set, the `test` step's runner is
+resolved from cargo's configuration files by xtask itself, not asked of
+cargo, and can differ from the one cargo uses: a home
+`[target.<triple>]` runner against the repository's
+`[target.'cfg(all())']` one (cargo takes the first, the gate the
+second), a `cfg(target_pointer_width = …)` runner (the gate runs
+none), a relative runner path in a parent directory's configuration
+(cargo resolves it against that directory, the gate against the
+repository). The step's header names the gate's runner, and the binaries
+are still the ones cargo built (`docs/wp/WP-258.md`; pinned by
+`wp256_residue_test_runner_diverges_from_cargo`).
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.

@@ -4615,3 +4615,142 @@ fn wp256_nc_path_cargo_children_see_is_not_recorded() {
     let host = stdout.lines().find(|l| l.starts_with("host: ")).expect("host: line");
     assert!(!host.contains(&*evil.to_string_lossy()), "the host: line names <evil>: {host}");
 }
+
+/// WP-256 fix round 1, review 256 SR (`spec/harness.md` §2 residue (6),
+/// `docs/wp/WP-258.md`): the `test` step's runner is resolved from cargo's
+/// configuration files by xtask itself and can differ from the one cargo
+/// uses. A residue pin, real cargo, every `CARGO_TARGET_*_RUNNER` removed:
+/// - R1: home `[target.<triple>] runner = A`, repo `cfg(all())` runner B:
+///   cargo runs A, the gate B;
+/// - R2: home `cfg(target_pointer_width = "64")` runner W: cargo runs W, the
+///   gate none;
+/// - R3: a parent directory's `[target.<triple>] runner = "rel/runA"`: cargo
+///   runs `<parent>/rel/runA`, the gate `<repo>/rel/runA`.
+///
+/// Each gives `ci: ok`. The gate's runner is read from the lines that run
+/// `tiny`'s test binary (`cargo xtask` itself runs under cargo's runner).
+/// WP-258 flips it: R1–R3 must fail closed.
+#[test]
+#[allow(clippy::too_many_lines, reason = "three real-cargo cases, each checked on both sides")]
+fn wp256_residue_test_runner_diverges_from_cargo() {
+    let f = Fixture::empty("wp256-residue-runner");
+    let outer = f.root().canonicalize().unwrap();
+    let target_dir = outer.join("target");
+    std::fs::create_dir_all(&target_dir).unwrap();
+    let triple = host_target_triple();
+    let real_cargo = ci::cargo();
+
+    let runner = |path: &Path, tag: &str, log: &Path| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"{tag} $*\" >> '{}'\nexec \"$@\"\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::wait_executable(path);
+    };
+    // The tags of the runners that ran `tiny`'s test binary, in order.
+    let tiny_tags = |log: &Path| -> Vec<String> {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.contains("/deps/tiny-"))
+            .map(|l| l.split(' ').next().unwrap_or_default().to_owned())
+            .collect()
+    };
+
+    // Each case: (cargo's tag, the gate's tag or none, the gate's header runner).
+    let cases = ["R1", "R2", "R3"];
+    for case in cases {
+        let dir = outer.join(case);
+        let repo = dir.join("repo");
+        let cargo_home = dir.join("cargo_home");
+        let log = dir.join("runner.log");
+        std::fs::create_dir_all(&cargo_home).unwrap();
+        write_fr3_real_cargo_workspace(&repo);
+        let (cargo_tag, gate_tag, header): (&str, Option<&str>, String) = match case {
+            "R1" => {
+                let (a, b) = (dir.join("runA"), dir.join("runB"));
+                runner(&a, "A", &log);
+                runner(&b, "B", &log);
+                std::fs::write(
+                    cargo_home.join("config.toml"),
+                    format!("[target.{triple}]\nrunner = \"{}\"\n", a.display()),
+                )
+                .unwrap();
+                let cfg = repo.join(".cargo/config.toml");
+                let mut text = std::fs::read_to_string(&cfg).unwrap();
+                text.push_str(&format!("\n[target.'cfg(all())']\nrunner = \"{}\"\n", b.display()));
+                std::fs::write(&cfg, text).unwrap();
+                ("A", Some("B"), b.display().to_string())
+            }
+            "R2" => {
+                let w = dir.join("runW");
+                runner(&w, "W", &log);
+                std::fs::write(
+                    cargo_home.join("config.toml"),
+                    format!(
+                        "[target.'cfg(target_pointer_width = \"64\")']\nrunner = \"{}\"\n",
+                        w.display()
+                    ),
+                )
+                .unwrap();
+                ("W", None, "none".to_owned())
+            }
+            _ => {
+                std::fs::write(cargo_home.join("config.toml"), "").unwrap();
+                runner(&dir.join("rel/runA"), "A-parent", &log);
+                runner(&repo.join("rel/runA"), "A-repo", &log);
+                std::fs::create_dir_all(dir.join(".cargo")).unwrap();
+                std::fs::write(
+                    dir.join(".cargo/config.toml"),
+                    format!("[target.{triple}]\nrunner = \"rel/runA\"\n"),
+                )
+                .unwrap();
+                ("A-parent", Some("A-repo"), repo.join("rel/runA").display().to_string())
+            }
+        };
+
+        // Cargo's choice: `cargo test -p tiny`.
+        let _ = std::fs::remove_file(&log);
+        let mut cmd = Command::new(&real_cargo);
+        cmd.args(["test", "-q", "-p", "tiny"])
+            .current_dir(&repo)
+            .env("CARGO_HOME", &cargo_home)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env_remove("CARGO_BUILD_TARGET")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .env_remove("MAKEFLAGS");
+        for (k, _) in std::env::vars_os() {
+            if let Some(ks) = k.to_str()
+                && ks.starts_with("CARGO_TARGET_")
+                && ks.ends_with("_RUNNER")
+            {
+                cmd.env_remove(&k);
+            }
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{case}: cargo test:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(tiny_tags(&log), [cargo_tag], "{case}: cargo's runner");
+
+        // The gate's: `cargo xtask ci --step test`.
+        let _ = std::fs::remove_file(&log);
+        let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &dir, &["test"], true);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{case}:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        assert!(stdout.contains("ci: ok\n"), "{case}: {stdout}");
+        assert!(stdout.contains(&format!("runner={header})")), "{case}: header:\n{stdout}");
+        let want: Vec<&str> = gate_tag.into_iter().collect();
+        assert_eq!(tiny_tags(&log), want, "{case}: the gate's runner");
+        assert_ne!(gate_tag, Some(cargo_tag), "{case}: the residue is a divergence");
+    }
+}

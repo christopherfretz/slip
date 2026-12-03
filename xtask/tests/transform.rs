@@ -5527,4 +5527,50 @@ fn wp256_slip_from_cargo_messages_takes_the_reported_executable() {
     // A `slip` library (no executable) is not the executable.
     let slip_lib = art("slip", "lib", "null", false);
     assert!(slip_from_cargo_messages(&format!("{slip_lib}\n{done}\n")).is_err());
+    // A `slip` example has an executable but is not the `bin` (review 256
+    // N): alone it is "no `slip`", beside the bin the bin is taken.
+    let slip_example = art("slip", "example", r#""/elsewhere/debug/examples/slip""#, false);
+    let e = slip_from_cargo_messages(&format!("{slip_example}\n{done}\n")).unwrap_err();
+    assert!(e.contains("reported no `slip` executable"), "{e}");
+    for stream in
+        [format!("{slip_example}\n{slip}\n{done}\n"), format!("{slip}\n{slip_example}\n{done}\n")]
+    {
+        assert_eq!(
+            slip_from_cargo_messages(&stream),
+            Ok(PathBuf::from("/elsewhere/x86/debug/slip")),
+            "{stream}"
+        );
+    }
+}
+
+/// WP-256 fix round 1, review 256 SF (`spec/landed/harness/WP-256.md`, "The
+/// build of `slip`" item 3): two `bin` artifacts named `slip` of ONE package
+/// (cargo's shape for `build.target = [a, b]`) are "more than one", an
+/// error, not collapsed onto the last by the parser's map. Bug class:
+/// uniqueness counted over a de-duplicated map.
+#[test]
+fn wp256_slip_from_cargo_messages_refuses_two_slips_of_one_package() {
+    use xtask::transform::slip_from_cargo_messages;
+    let art = |exe: &str| {
+        format!(
+            r#"{{"reason":"compiler-artifact","package_id":"path+file:///w/crates/slip_cli#0.1.0","manifest_path":"/w/crates/slip_cli/Cargo.toml","target":{{"kind":["bin"],"name":"slip","src_path":"/w/src/main.rs"}},"profile":{{"test":false}},"executable":"{exe}","fresh":true}}"#
+        )
+    };
+    let done = r#"{"reason":"build-finished","success":true}"#;
+    let a = art("/t/x86_64-unknown-linux-gnu/debug/slip");
+    let b = art("/t/aarch64-unknown-linux-gnu/debug/slip");
+    // Different executables, either order, and the same one twice: each is
+    // two artifacts.
+    for stream in [
+        format!("{a}\n{b}\n{done}\n"),
+        format!("{b}\n{a}\n{done}\n"),
+        format!("{a}\n{a}\n{done}\n"),
+    ] {
+        let e = slip_from_cargo_messages(&stream).unwrap_err();
+        assert!(e.contains("a second `bin` artifact `slip` of package"), "{e}");
+    }
+    assert_eq!(
+        slip_from_cargo_messages(&format!("{a}\n{done}\n")),
+        Ok(PathBuf::from("/t/x86_64-unknown-linux-gnu/debug/slip"))
+    );
 }

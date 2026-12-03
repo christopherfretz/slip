@@ -1966,3 +1966,34 @@ fn wp229_f1_sigint_mkdir_vs_registration_leaves_no_scratch() {
             && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("xtask-ci-out-"))
     });
 }
+
+/// WP-256 fix round 1, review 256 SF, its variant for the `test` step
+/// (`spec/landed/harness/WP-256.md`, "The build of `slip`" item 3): a second
+/// `bin` artifact of one package and name is refused by the parser, so the
+/// `test` step's `CARGO_BIN_EXE_<name>` is never the last of two. Other
+/// packages' bins of the same name and `example` artifacts stay apart.
+#[test]
+fn wp256_parser_refuses_a_second_bin_artifact_of_one_package() {
+    let art = |pkg: &str, kind: &str, exe: &str| {
+        format!(
+            r#"{{"reason":"compiler-artifact","package_id":"path+file:///w/{pkg}#0.1.0","manifest_path":"/w/{pkg}/Cargo.toml","target":{{"kind":["{kind}"],"name":"tool","src_path":"/w/src/main.rs"}},"profile":{{"test":false}},"executable":"{exe}","fresh":false}}"#
+        )
+    };
+    let a = art("p", "bin", "/t/a/debug/tool");
+    let b = art("p", "bin", "/t/b/debug/tool");
+    let e = test_runner::parse_cargo_messages(&format!("{a}\n{b}\n")).unwrap_err();
+    assert_eq!(
+        e,
+        "cargo JSON stream line 2: a second `bin` artifact `tool` of package `path+file:///w/p#0.1.0`"
+    );
+    assert!(test_runner::parse_cargo_messages(&format!("{a}\n{a}\n")).is_err());
+
+    let other = art("q", "bin", "/t/q/debug/tool");
+    let example = art("p", "example", "/t/a/debug/examples/tool");
+    let parsed = test_runner::parse_cargo_messages(&format!("{a}\n{other}\n{example}\n")).unwrap();
+    assert_eq!(parsed.bin_exes.len(), 2);
+    assert_eq!(
+        parsed.bin_exes.get(&("path+file:///w/p#0.1.0".to_owned(), "tool".to_owned())),
+        Some(&PathBuf::from("/t/a/debug/tool"))
+    );
+}
