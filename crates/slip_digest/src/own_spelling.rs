@@ -1451,16 +1451,25 @@ pub(crate) const FRIEND_NAME: Cause = Cause::Unaccounted("spelling/friend-name")
 ///   - When the friend is **unresolved** (`FriendFormFlags::DEPENDENT`, or a
 ///     function type target whose specialisation/member is matched per
 ///     specialisation), `FriendTarget` alone does not hold the friend's
-///     meaning (its dependent qualifier, template arguments, template heads,
-///     trailing requires-clause, or candidate/found templates): the row's
-///     semantic parts are written into `s` (using `write_written_nns` and
-///     `write_args`, which also record own-spelling facts).
+///     meaning (its qualifier, template arguments, template heads, trailing
+///     requires-clause, or candidate/found templates): the row's semantic parts
+///     are written into `s` by referent (FD-1, design 232r §2.3 & §6.4; WP-238
+///     FR1 V1). For `FriendFormKind::Specialization` rows (always a non-empty
+///     `found`), only the type components of `qualifier` are written (whether a
+///     qualifier is written, its namespace components, and `GLOBAL` are
+///     spelling). For every other `FriendFormKind` (e.g. dependent `Function`
+///     or function-template rows), clang binds each specialisation by qualified
+///     lookup in that namespace, so the canonical `qualifier` is written.
 ///   - When the friend is **resolved** (`FriendTarget::Decl` and not
 ///     `DEPENDENT`), `FriendTarget` holds the entity, and the row's written
 ///     `qualifier` and `args` are read into the unit's own-spelling list (or
 ///     raise the mark off unit level), so requalification or writing vs
 ///     deducing non-dependent arguments does not change the digest while any
-///     instantiation-dependent operand or found set is captured. `EVERY_SPEC`
+///     instantiation-dependent operand or found set is captured. Per design
+///     232r §2.3 (WP-238 FR1 N1), `found` is not written on the resolved path:
+///     deduction has already selected the winning `FriendTarget::Decl`, so any
+///     arrival that changes the winner changes the target, while a losing
+///     candidate has no effect. `EVERY_SPEC`
 ///     without `DEPENDENT` is unexpected and emits
 ///     `Unaccounted("FriendFormFlags/every-spec-resolved")`. For a resolved
 ///     friend **class template** (`FriendFormKind::Class`, whose
@@ -1745,6 +1754,21 @@ fn fn_template_relative_sig(w: &mut Walk<'_>, t: DeclId) -> Option<Vec<u8>> {
     s.cause().is_none().then(|| s.as_bytes().to_vec())
 }
 
+/// Whether nested-name-specifier `n` carries any type, dependent-identifier, or
+/// splice component (anything beyond namespace, namespace-alias, and `::`).
+///
+/// `TypeContext::canonical_nns` strips namespace and `::` prefixes from
+/// `Nns::Namespace` / `Nns::NamespaceAlias` and from `Nns::Type`, so checking
+/// the canonical component decides this in O(1): only a pure namespace or
+/// global qualifier canonicalizes to `Nns::Global`, `Nns::Namespace`, or
+/// `Nns::NamespaceAlias` (FD-1, design 232r §2.3 & §6.4).
+pub(crate) fn nns_has_type_component(ast: &Ast, n: NnsId) -> bool {
+    !matches!(
+        ast.types.nns_view(ast.types.canonical_nns(n)),
+        Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. }
+    )
+}
+
 fn write_unresolved_friend_form(
     w: &mut Walk<'_>,
     s: &mut Stream,
@@ -1771,8 +1795,23 @@ fn write_unresolved_friend_form(
             .bit(flags.contains(FriendFormFlags::EVERY_SPEC))
             .bit(flags.contains(FriendFormFlags::DEPENDENT)),
     );
-    s.opt(qualifier.is_some());
-    if let Some(qual) = qualifier {
+    // FD-1 (design 232r §2.3, §6.4; WP-238 FR1 V1 & N2): for `Specialization`
+    // rows (always a non-empty `found`), drop pure-namespace/`::` qualifiers —
+    // whether a qualifier is written, its namespace components, and `GLOBAL`
+    // are spelling, and a pure-namespace NNS carries no own-spelling facts so
+    // no fallback walk is needed. For every other `FriendFormKind` (e.g.
+    // dependent `Function` and function-template rows), clang binds each
+    // specialisation by qualified lookup in that namespace, so the canonical
+    // qualifier is the referent and must be written. `write_written_nns`
+    // canonicalizes away leading namespace/`::` prefixes of a type qualifier
+    // while recording any written type's own-spelling facts.
+    let qual = if kind == FriendFormKind::Specialization {
+        qualifier.filter(|&q| nns_has_type_component(w.ast, q))
+    } else {
+        qualifier
+    };
+    s.opt(qual.is_some());
+    if let Some(qual) = qual {
         w.write_written_nns(s, qual);
     }
     s.opt(args.is_some());

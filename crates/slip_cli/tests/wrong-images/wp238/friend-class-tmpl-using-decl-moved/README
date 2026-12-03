@@ -1,0 +1,5 @@
+WP-238: moving a using-declaration `using sub::X;` out of `legacy` while `legacy::C`
+and `legacy::sub::X` stay changes `template <class T> friend class X;` from binding
+`legacy::sub::X` to introducing a new `legacy::X`.
+clang++-19 -std=c++20: pre exits 1; post exits 3.
+slip verify must reject because the digest writes the friend's referent.

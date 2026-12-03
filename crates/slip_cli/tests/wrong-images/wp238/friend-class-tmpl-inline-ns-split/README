@@ -1,0 +1,4 @@
+WP-238: friend class template bound through inline namespace `legacy::I::X` moves to
+`acme::I::X` while `legacy::C` stays with unqualified `template <class T> friend class X;`.
+clang++-19 -std=c++20: pre exits 1; post exits 3 (friend now declares a new `legacy::X`).
+slip verify must reject because the digest writes the friend's referent.
