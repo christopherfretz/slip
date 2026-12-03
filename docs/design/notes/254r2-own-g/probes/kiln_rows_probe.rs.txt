@@ -1,0 +1,120 @@
+//! zz probe (Fable design 254r2; not for merge): which declarative written-ref rows Kiln
+//! records for qualified declarators, friends, explicit instantiations.
+mod common;
+use std::path::{Path, PathBuf};
+use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, REF_INEXACT};
+use slip_kiln::{ParseOptions, Unit, parse_observer_with};
+use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
+
+fn tree(name: &str) -> PathBuf {
+    let dir = common::work_root().join("zzf254r2").join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::canonicalize(&dir).unwrap()
+}
+fn observer(dir: &Path, argv: &[String]) -> Observer {
+    Observer {
+        id: Digest([7; 32]),
+        command: Command { directory: dir.to_str().unwrap().as_bytes().to_vec(), argv: argv.iter().map(|a| a.as_bytes().to_vec()).collect(), env: Vec::new() },
+        language: Language::Cxx,
+        main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
+        cost_hint: 1,
+        origins: vec![Origin { configuration: 0, entry: 0 }],
+    }
+}
+fn with_unit<R: Send>(name: &str, src: &str, f: impl FnOnce(&Unit<'_>) -> R + Send) -> R {
+    let dir = tree(name);
+    std::fs::write(dir.join("main.cpp"), src).unwrap();
+    let argv: Vec<String> = ["clang++", "-std=c++20", "main.cpp"].iter().map(|s| (*s).to_owned()).collect();
+    let mut o = ParseOptions::default();
+    o.written = true;
+    let (shard, r) = parse_observer_with(&observer(&dir, &argv), Phase::Map, 1, o, f).unwrap();
+    if shard.outcome.status != Status::Ok { eprintln!("ZZF {name}: NOT OK {:?}", shard.outcome); }
+    r.expect("a parse happened")
+}
+fn text(u: &Unit<'_>, src: &str, sp: slip_kiln::kiln::source::Span) -> String {
+    let sm = u.sm();
+    let lo = sm.offset_of(sm.spelling_loc(sp.lo)).map(|x| x.1 as usize);
+    let hi = sm.offset_of(sm.spelling_loc(sp.hi)).map(|x| x.1 as usize);
+    match (lo, hi) { (Some(l), Some(h)) if l <= h && h <= src.len() => src[l..h].to_owned(), _ => format!("?{lo:?}..{hi:?}") }
+}
+fn dump(name: &str, src: &str) {
+    with_unit(name, src, |u| {
+        let ast = u.ast();
+        let refs = &ast.written_refs;
+        let dk = |d: Option<slip_kiln::kiln::ast::DeclId>| match d { Some(d) => format!("{:?}#{}", ast.decls.get(d).kind(), d.index()), None => "None".to_owned() };
+        let mut n = 0;
+        for (id, r) in refs.iter() {
+            if !matches!(r.role, RefRole::Redecl | RefRole::SpecTarget | RefRole::Elaborated) { continue; }
+            n += 1;
+            let mut chain = Vec::new();
+            let mut link = r.qualifier.link();
+            for _ in 0..16 {
+                match link {
+                    QualLink::Entry(q) => { let qr = refs.get(q); chain.push(format!("[{} ent={} found={} inexact={}]", text(u, src, qr.range), dk(qr.entity), dk(qr.found), qr.flags & REF_INEXACT != 0)); link = qr.qualifier.link(); }
+                    QualLink::Global => { chain.push("::".into()); break; }
+                    QualLink::Specifier => { chain.push("<specifier>".into()); break; }
+                    QualLink::None => break,
+                }
+            }
+            let holders: Vec<String> = refs.holders(id).iter().map(|&h| dk(Some(h))).collect();
+            eprintln!("ZZF {name}: {} `{}` ent={} found={} flags={:#x} holders={holders:?} chain={chain:?}", r.role.spelling(), text(u, src, r.range), dk(r.entity), dk(r.found), r.flags);
+        }
+        let mut ei = 0;
+        for d in ast.decls.ids() {
+            if ast.first(d) != d { continue; }
+            for (_loc, q) in ast.explicit_inst_qualifiers(d) { ei += 1; eprintln!("ZZF {name}: explicit_inst_qualifiers on {} nns={}", dk(Some(d)), q.is_some()); }
+        }
+        let mut dq = 0;
+        for d in ast.decls.ids() { if ast.decls.decl_qualifier(d).is_some() { dq += 1; eprintln!("ZZF {name}: decl_qualifier on {}", dk(Some(d))); } }
+        eprintln!("ZZF {name}: declarative rows={n} explicit_inst={ei} decl_qualifier={dq}");
+    });
+}
+const API: &str = "namespace legacy { int q(); int fr(int); struct S { int m(); static int sm; template <class T> int mt(); struct In; };\n template <class T> struct KT { int m() { return 0; } int m2(); template <class U> int mt() { return 0; } };\n template <class T> int kf(T) { return 2; } template <class T> T kv = T();\n struct X; enum class E : int; enum OE : int; extern int v; namespace sub { int sq(); struct SS { int m(); }; } }\nnamespace L = legacy;\n";
+#[test]
+fn zz_fable254r2_rows() {
+    for (name, body) in [
+        ("fn_def", "int legacy::q() { return 1; }"),
+        ("fn_inst", "template int legacy::kf<int>(int);"),
+        ("fn_inst_deduced", "template int legacy::kf(long);"),
+        ("fn_inst_extern", "extern template int legacy::kf<char>(char);"),
+        ("var_inst", "template int legacy::kv<int>;"),
+        ("class_inst", "template struct legacy::KT<int>;"),
+        ("member_inst", "template int legacy::KT<long>::m();"),
+        ("class_spec", "template <> struct legacy::KT<char> { };"),
+        ("class_pspec", "template <class T> struct legacy::KT<T*> { };"),
+        ("fn_spec", "template <> int legacy::kf<short>(short) { return 1; }"),
+        ("friend_fn", "struct G { friend int legacy::fr(int); };"),
+        ("friend_fn_global", "namespace other { struct G { friend int ::legacy::fr(int); }; }"),
+        ("friend_fn_tmpl_class", "template <class T> struct GT { friend int legacy::fr(int); };"),
+        ("friend_class", "struct G { friend struct legacy::S; };"),
+        ("friend_member", "struct G { friend int legacy::S::m(); };"),
+        ("friend_dep_member", "template <class T> struct G { friend int legacy::KT<T>::m(); };"),
+        ("friend_tmpl_spec", "struct G { friend int legacy::kf<int>(int); };"),
+        ("friend_tmpl", "struct G { template <class T> friend int legacy::kf(T); };"),
+        ("ool_member", "int legacy::S::m() { return 1; }"),
+        ("ool_tmpl_member", "template <class T> int legacy::KT<T>::m2() { return 1; }"),
+        ("static_member", "int legacy::S::sm = 1;"),
+        ("class_head", "struct legacy::X { int x = 1; };"),
+        ("nested_class_head", "struct legacy::S::In { };"),
+        ("enum_head", "enum class legacy::E : int { e1 };"),
+        ("opaque_enum", "enum legacy::OE : int;"),
+        ("variable", "int legacy::v = 1;"),
+        ("member_tmpl_spec", "template <> int legacy::S::mt<int>() { return 1; }"),
+        ("alias_def", "int L::q() { return 1; }"),
+        ("using_dir_found", "using namespace legacy; int S::m() { return 1; }"),
+        ("sub_def", "int legacy::sub::sq() { return 1; }"),
+        ("in_opening_extra_qual", "namespace legacy { int sub::sq() { return 1; } int sub::SS::m() { return 2; } }"),
+        ("in_opening_full_qual", "namespace legacy { int legacy::S::m() { return 2; } }"),
+        ("friend_dep_fn", "template <class T> struct G { friend int legacy::fr(T); };"),
+        ("friend_dep_tmpl_fn", "template <class T> struct G { friend int legacy::kf<T>(T); };"),
+        ("in_root_inst", "namespace legacy { template int kf<int>(int); template struct KT<int>; extern template struct KT<long>; template int kv<int>; }"),
+        ("in_root_spec", "namespace legacy { template <> int kf<short>(short) { return 1; } template <> struct KT<char> {}; }"),
+        ("in_root_friend", "namespace legacy { struct G { friend struct S; friend int fr(int); friend int kf<int>(int); }; }"),
+        ("in_root_redecl", "namespace legacy { int q(); struct X; }"),
+        ("two_from", "namespace a { namespace legacy2 { int z(); struct Z { int m(); }; } } int a::legacy2::z() { return 1; } int a::legacy2::Z::m() { return 2; }"),
+        ("elab_ref", "struct legacy::S *p; legacy::S *p2;"),
+    ] {
+        dump(name, &format!("{API}{body}\n"));
+    }
+}

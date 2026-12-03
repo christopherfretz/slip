@@ -3124,7 +3124,7 @@ target), the row's semantic parts are written into the friend unit's stream.
 | `qualifier_loc` | location | out | - |  |
 | `args` | written | out | - | a template-id's arguments as written; the target, a specialisation, holds the converted ones |
 | `entity` | entity | out | - | what the written name refers to, when it is not the target: a candidate per specialisation; the friend declaration and its target are written |
-| `found` | entity | out | - | the function templates lookup of a template-id's name found ([temp.friend]/1.3): the target is the specialisation chosen |
+| `found` | entity | out | - | the first declarations lookup of the written name found: function templates for a specialisation ([temp.friend]/1.3; the target is the specialisation chosen) and functions and function templates for a dependent function friend (Kiln WP-4058) |
 | `heads` | written | out | - | the friend's own template-heads, which the friend declaration holds and its unit writes |
 | `requires` | child | out | - | the friend's trailing requires-clause, which the friend declaration holds (`TemplateTables` `trailing_requires`) |
 
@@ -3134,7 +3134,7 @@ target), the row's semantic parts are written into the friend unit's stream.
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `0` | written | out | - | a leading `::`, a `template` keyword, a friend of every specialisation (its own head deduces the qualifier's arguments, which the friend declaration's head holds), matched per specialisation, accepted with clang's `-Wunsupported-friend` warning: the form, read with `FriendForm` |
+| `0` | written | out | - | a leading `::`, a `template` keyword, a friend of every specialisation (its own head deduces the qualifier's arguments, which the friend declaration's head holds), matched per specialisation, accepted with clang's `-Wunsupported-friend` warning, or whether a dependent function friend's definition-time `found` set is complete (Kiln WP-4058): the form, read with `FriendForm` |
 
 ### `kiln_ast::friend_form::FriendDeclSpecBits`
 
@@ -6415,10 +6415,13 @@ field as owner, and the field's stream walks the width). A consteval
 block's synthesized lambda is the block's (digest §4.3 "An owner keyed
 by its content"). An owner that is a namespace, a class, an
 enumeration or the translation unit (a lambda-expression in a
-`static_assert`, in a base-specifier, in an enumerator's initialiser)
-has no stream that numbers the closure: the closure has no key, and
-what refers to it is indeterminate
-(`Unsupported("local/closure-owner")`).
+`static_assert`, in a base-specifier, in an enumerator's initialiser),
+or a parameter linked to no function (a prototype parameter of a friend
+specialisation such as
+`struct FL { friend void ftn<>(int (*)[sizeof([] { return X{}; }())]); };`,
+or a parameter of a function-pointer type), has no stream that numbers
+the closure: the closure has no key, and what refers to it is
+indeterminate (`Unsupported("local/closure-owner")`).
 
 A capture's `var` is `Ref::local` in the stream that holds the
 lambda-expression. An init-capture declares its variable: the variable
