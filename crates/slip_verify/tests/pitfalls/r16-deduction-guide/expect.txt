@@ -14,3 +14,9 @@ bad:  not_parsed
 # while good was xfail: Box(T x) : v(x) {} was indeterminate until WP-214
 # digested a pattern's mem-initializers).
 good-2: verified
+# WP-231 (design 231r G1, ledger row 78): caller() deduces through the alias
+# template Alias, whose deducibility Kiln does not substitute or record, so
+# <order> is indeterminate (kiln/alias-ctad-deducibility) in both good trees
+# until Kiln WP-4189 records it and G1 is removed.
+xfail good: G1, kiln/alias-ctad-deducibility at <order>::<operands> until Kiln WP-4189 (ledger row 78)
+xfail good-2: G1, kiln/alias-ctad-deducibility at <order>::<operands> until Kiln WP-4189 (ledger row 78)

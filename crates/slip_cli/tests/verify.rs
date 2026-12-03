@@ -4121,8 +4121,10 @@ fn wp261_libstdcxx_relocate_std_initializer_list() {
 }
 
 /// WP-261 r2 (design s-r2): the same with `<compare>`. No finding on a namespace: what is
-/// left is exactly libstdc++'s four known indeterminates (`spelling/using-enum`), named,
-/// so that a new one fails. Was `added std` besides them.
+/// left is exactly libstdc++'s known indeterminates (`spelling/using-enum`), named, so
+/// that a new one fails. Was `added std` besides them. WP-231 removed a fourth,
+/// `std::aligned_storage_t::<operands>` (the retired template-head guard on the unused
+/// alias template's dependent default, WP-231's own `<type_traits>` repro).
 #[test]
 fn wp261_libstdcxx_relocate_std_compare() {
     let pre = "#include <compare>\nnamespace std { int mine(); }\nusing namespace std;\n\
@@ -4139,7 +4141,6 @@ fn wp261_libstdcxx_relocate_std_compare() {
     let mut got = groups(&report);
     got.sort();
     let want: Vec<(String, String)> = [
-        ("derived_indeterminate", "std::aligned_storage_t::<operands>"),
         (
             "indeterminate",
             "template <class> auto std::__compare::_Strong_order::_S_fp_bits(type-parameter-0-0)",
