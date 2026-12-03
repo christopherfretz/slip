@@ -1,0 +1,2 @@
+review-238: a dependency keeps a losing legacy::g in the old root; the
+friend's own legacy::g moves with C. Right image (clang 19: pre 1, post 1).

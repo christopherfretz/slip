@@ -1,0 +1,3 @@
+changed S
+added S::<friend Outer::Other::f()>
+removed S::<friend Outer::Inner::f()>

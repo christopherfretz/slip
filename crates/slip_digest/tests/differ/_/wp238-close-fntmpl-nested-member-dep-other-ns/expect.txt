@@ -1,0 +1,3 @@
+changed legacy::S
+added legacy::S::<friend template <class> int other::Outer::In::m(type-parameter-1-0, type-parameter-0-0)>
+removed legacy::S::<friend template <class> int acme::Outer::In::m(type-parameter-1-0, type-parameter-0-0)>

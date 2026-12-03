@@ -5950,8 +5950,12 @@ is pending, until Kiln records a range for it
   `# needs: kiln (found shadows)`); a name reached through an owned and a
   read-only directive both (`views/a1-owned-and-read-only-directive`); a
   dependent destructor name (`views/a2-dependent-destructor`); a
-  qualifier in a type; and a namespace named by its bytes in a signature
-  (`views/q12-member-qualifier-in-signature`).
+  qualifier in a type; a namespace named by its bytes in a signature
+  (`views/q12-member-qualifier-in-signature`); and an unresolved
+  `FriendFormKind::Specialization` row in a class template whose `found` set
+  includes a staying old-root dependency candidate that never wins
+  (`digest.md` §2.4, WP-238 re-check b SF2;
+  `wp238_fr1_two_view_dep_loser_tmpl_overrefuse`).
 
   What a user can declare today: `changed L` for the alias, and a
   declared removal with `created` for a unit keyed by content

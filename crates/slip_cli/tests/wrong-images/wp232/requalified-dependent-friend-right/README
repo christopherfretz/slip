@@ -1,7 +1,11 @@
-Right image of c2v_friend_spec_owned_stay_class (WP-232 requalified_dependent_friend):
+Right image of c2v_friend_spec_owned_stay_class (WP-232 / WP-238):
 legacy::FS stays while legacy::fsp moves to acme::fsp. clang++-19 compiles pre and post
 cleanly and requires `friend constexpr int ::acme::fsp<>(FS);` (nm: _ZN6legacy2FSIiEC2Ev /
 _ZN6legacy3fspINS_2FSIiEEEEiT_ -> _ZN6legacy2FSIiEC2Ev / _ZN4acme3fspIN6legacy2FSIiEEEEiT_).
-Verify currently rejects this right image because slip_digest writes a dependent friend
-function template specialization by its written qualifier instead of the befriended
-template Kiln already records on FriendForm.{entity,found}.
+
+Under WP-238 (FD-1), the `legacy::FS` and `<friend ...>` findings are gone; only
+`derived_changed acme::<operands>` remains due to Kiln WP-4018 ("a qualified friend with a
+non-enclosing namespace qualifier leaves the prototype ParmVar ownerless", so `ParmVar` for
+`(FS)` has `ctx = acme` instead of `legacy::FS`). This pin asserts today's fail-closed
+outcome (`states mismatch` + `finding derived_changed acme::<operands>`) and will flip
+loudly as soon as Kiln WP-4018 lands — at which point `expect` becomes `accept`.

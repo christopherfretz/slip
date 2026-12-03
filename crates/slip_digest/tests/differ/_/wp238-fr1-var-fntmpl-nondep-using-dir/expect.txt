@@ -1,0 +1,5 @@
+changed legacy::C
+changed template <class> int acme::h2(type-parameter-0-0)
+added legacy::C::<friend template <class> int acme::h2(type-parameter-0-0)>
+removed legacy::C::<friend template <class> int legacy::h2(type-parameter-0-0)>
+removed template <class> int legacy::h2(type-parameter-0-0)

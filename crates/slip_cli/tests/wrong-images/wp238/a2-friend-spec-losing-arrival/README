@@ -1,0 +1,5 @@
+Design 232r §2.3 (WP-238 FR1 N1): dependency declares a less-constrained (requires false)
+acme::g that loses deduction for non-template struct C, so the chosen specialization target
+is unchanged (clang 19: pre exits 1, post exits 1). Per the 232r §2.3 ruling (no found on
+the resolved path), verify accepts this right image; the class-template counterpart
+(a2-friend-spec-losing-arrival-tmpl) rejects via unresolved found.

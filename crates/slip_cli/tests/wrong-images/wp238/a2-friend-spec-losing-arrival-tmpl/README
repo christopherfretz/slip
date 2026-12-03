@@ -1,0 +1,4 @@
+Design 232r §2.3 (WP-238 FR1): class-template counterpart of a2-friend-spec-losing-arrival.
+Dependency declares a less-constrained (requires false) acme::g that loses deduction, yet
+because C is a class template (unresolved Specialization row), FD-1 writes found by referent
+and verify intentionally over-refuses (clang 19: pre exits 1, post exits 1).
