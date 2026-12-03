@@ -755,17 +755,17 @@ fn bad() {
     );
 }
 
-// §3 `metered` (WP-235 FR2 FU-3): the metered views behind the digest and
-// inclusion cost guards cannot be bypassed. The violations are re-check b's
+// §3 `metered` (WP-235 FR2 FU-3, WP-265): the metered views behind the digest
+// and inclusion cost guards cannot be bypassed. The violations are re-check b's
 // mutants Y5 (X1's undef scan through `record.inner`) and Y1 (a new
 // `WorkStack::as_slice`), a borrowing impl, and a file that lost its module.
-// (A listed file naming none of its lists is skipped: `s3_kiln_boundary_kiln_modules`'s
-// stub `walk.rs`.)
+// (A listed file naming none of its types is skipped:
+// `s3_kiln_boundary_kiln_modules`'s stub `walk.rs`.)
 #[test]
 fn s3_metered() {
     let f = Fixture::new("metered");
-    // Accepted: fields read inside the module, method calls named like a
-    // field, and the metered `Index` of `MeteredSlice` (not a list).
+    // Accepted: fields read inside allowlisted methods, method calls named like
+    // a field, and the metered `Index<usize>` of `MeteredSlice`.
     f.write(
         "crates/slip_kiln/src/inclusions.rs",
         "mod metered {\n    pub(super) struct MeteredRecord<'a> { inner: &'a PpRecord }\n\
@@ -789,12 +789,382 @@ fn s3_metered() {
         [
             "crates/slip_digest/src/units.rs: metered: has no `mod chain_list`, which holds its \
              metered views (WP-235 FR2 FU-3)",
-            "crates/slip_digest/src/walk.rs:4: metered: defines `as_slice`: a metered list is read \
-             only through its metered iterator",
-            "crates/slip_digest/src/walk.rs:8: metered: implements `Deref` for `WorkStack`: a \
-             metered list is read only through its metered iterator",
+            "crates/slip_digest/src/walk.rs:4: metered: method `as_slice` on `WorkStack` names \
+             guarded field `buf`: only allowlisted methods may access guarded fields",
+            "crates/slip_digest/src/walk.rs:8: metered: disallowed `impl std::ops::Deref for \
+             &a WorkStack<T>` in `mod metered`: not in the metered allowlist",
             "crates/slip_kiln/src/inclusions.rs:11: metered: reads `.inner` outside `mod metered`: \
              read the record through its metered view",
         ]
     );
+}
+
+fn assert_metered_refused(name: &str, path: &str, text: &str, expected_substr: &str) {
+    let f = Fixture::new(name);
+    f.write(path, text);
+    let got: Vec<String> = lint(&f).into_iter().filter(|l| l.contains("metered:")).collect();
+    assert_eq!(
+        got.len(),
+        1,
+        "{name}: expected 1 metered violation containing {expected_substr:?}, got {got:?}"
+    );
+    assert!(
+        got[0].contains(expected_substr),
+        "{name}: expected {expected_substr:?} in {:?}",
+        got[0]
+    );
+}
+
+struct EvasionCase {
+    name: &'static str,
+    files: &'static [(&'static str, &'static str)],
+    expected: &'static [&'static str],
+}
+
+const WALK_RS: &str = "crates/slip_digest/src/walk.rs";
+const INC_RS: &str = "crates/slip_kiln/src/inclusions.rs";
+const UNITS_RS: &str = "crates/slip_digest/src/units.rs";
+
+const REVIEW_235C_EVASIONS: &[EvasionCase] = &[
+    // R1: the trait under a `use` alias.
+    EvasionCase {
+        name: "r1-use-alias",
+        files: &[(
+            WALK_RS,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             use std::ops::Deref as Dr;\n\
+             impl<T> Dr for WorkStack<T> { type Target = [T]; fn deref(&self) -> &[T] { &self.buf } }\n}\n",
+        )],
+        expected: &[
+            "crates/slip_digest/src/walk.rs:3: metered: disallowed `use … as` alias inside `mod metered`",
+            "crates/slip_digest/src/walk.rs:4: metered: disallowed `impl Dr for WorkStack<T>` in `mod metered`: not in the metered allowlist",
+        ],
+    },
+    // E1b: the list under a type alias.
+    EvasionCase {
+        name: "e1b-type-alias",
+        files: &[(
+            WALK_RS,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             type Ws<T> = WorkStack<T>;\n\
+             impl<T> std::ops::Deref for Ws<T> { type Target = [T]; fn deref(&self) -> &[T] { &self.buf } }\n}\n",
+        )],
+        expected: &[
+            "crates/slip_digest/src/walk.rs:3: metered: disallowed `type` alias inside `mod metered`",
+            "crates/slip_digest/src/walk.rs:4: metered: disallowed `impl std::ops::Deref for Ws<T>` in `mod metered`: not in the metered allowlist",
+        ],
+    },
+    // E2: a method returning `&Vec`.
+    EvasionCase {
+        name: "e2-ref-vec",
+        files: &[(
+            WALK_RS,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             impl<T> WorkStack<T> { pub(crate) fn raw(&self) -> &Vec<T> { &self.buf } }\n}\n",
+        )],
+        expected: &[
+            "crates/slip_digest/src/walk.rs:3: metered: method `raw` on `WorkStack` names guarded field `buf`: only allowlisted methods may access guarded fields",
+        ],
+    },
+    // E3: `IntoIterator for &WorkStack` yielding the slice iterator.
+    EvasionCase {
+        name: "e3-into-iter",
+        files: &[(
+            WALK_RS,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             impl<'a, T> IntoIterator for &'a WorkStack<T> { type Item = &'a T; \
+             type IntoIter = std::slice::Iter<'a, T>; fn into_iter(self) -> Self::IntoIter { self.buf.iter() } }\n}\n",
+        )],
+        expected: &[
+            "crates/slip_digest/src/walk.rs:3: metered: `IntoIterator` for `WorkStack` must set `type IntoIter` to `WorkIter` (got `std::slice::Iter<a, T>`)",
+            "crates/slip_digest/src/walk.rs:3: metered: method `into_iter` on `WorkStack` names guarded field `buf`: only allowlisted methods may access guarded fields",
+        ],
+    },
+    // E5b: `pub(super)` field read through a field-name macro.
+    EvasionCase {
+        name: "e5b-macro",
+        files: &[(
+            INC_RS,
+            "mod metered {\n    pub(super) struct MeteredRecord<'a> { pub(super) inner: &'a PpRecord }\n}\n\
+             macro_rules! fld { ($r:expr, $f:ident) => { $r.$f } }\n\
+             fn compact(record: &MeteredRecord<'_>) { fld!(record, inner).undefs(); }\n",
+        )],
+        expected: &[
+            "crates/slip_kiln/src/inclusions.rs:2: metered: field `inner` of `MeteredRecord` in `mod metered` must be private (no visibility modifier)",
+        ],
+    },
+    // E5c: `pub(super)` field read by destructuring.
+    EvasionCase {
+        name: "e5c-destructure",
+        files: &[(
+            INC_RS,
+            "mod metered {\n    pub(super) struct MeteredRecord<'a> { pub(super) inner: &'a PpRecord }\n}\n\
+             fn compact(record: &MeteredRecord<'_>) { let MeteredRecord { inner: raw, .. } = *record; raw.undefs(); }\n",
+        )],
+        expected: &[
+            "crates/slip_kiln/src/inclusions.rs:2: metered: field `inner` of `MeteredRecord` in `mod metered` must be private (no visibility modifier)",
+        ],
+    },
+    // E6: `Deref` for `MeteredSlice`.
+    EvasionCase {
+        name: "e6-metered-slice",
+        files: &[(
+            INC_RS,
+            "mod metered {\n    pub(super) struct MeteredRecord<'a> { inner: &'a PpRecord }\n\
+             pub(super) struct MeteredSlice<'a, T> { slice: &'a [T] }\n\
+             impl<T> std::ops::Deref for MeteredSlice<'_, T> { type Target = [T]; fn deref(&self) -> &[T] { self.slice } }\n}\n",
+        )],
+        expected: &[
+            "crates/slip_kiln/src/inclusions.rs:4: metered: disallowed `impl std::ops::Deref for MeteredSlice<_, T>` in `mod metered`: not in the metered allowlist",
+        ],
+    },
+    // E7: `pub(crate)` field read from another file the lint never scans.
+    EvasionCase {
+        name: "e7-other-file",
+        files: &[
+            (
+                WALK_RS,
+                "mod metered {\n    pub(crate) struct WorkStack<T> { pub(crate) buf: Vec<T> }\n}\n",
+            ),
+            (
+                "crates/slip_digest/src/expr.rs",
+                "fn walk_items(stack: &WorkStack<Item>) { stack.buf.iter().any(|_| true); }\n",
+            ),
+        ],
+        expected: &[
+            "crates/slip_digest/src/walk.rs:2: metered: field `buf` of `WorkStack` in `mod metered` must be private (no visibility modifier)",
+        ],
+    },
+    // R2: an unmetered `contains` on `ChainList`.
+    EvasionCase {
+        name: "r2-chain-contains",
+        files: &[(
+            UNITS_RS,
+            "mod chain_list {\n    pub(crate) struct ChainList { items: SmallDecls }\n\
+             impl ChainList { pub(crate) fn contains(&self, d: DeclId) -> bool { self.items.as_ref().contains(&d) } }\n}\n",
+        )],
+        expected: &[
+            "crates/slip_digest/src/units.rs:3: metered: method `contains` on `ChainList` names guarded field `items`: only allowlisted methods may access guarded fields",
+        ],
+    },
+];
+
+// §3 `metered` (WP-265 SF-1): permanent inversion of WP-235 re-check c's nine
+// evasion fixtures (`zz_review-235c_lint.rs`: R1, E1b, E2, E3, E5b, E5c, E6,
+// E7, R2). Every fixture is refused (E2, E5b, E5c, E6, E7, R2 produce one
+// violation; R1, E1b and E3 violate two independent allowlist rules each and
+// report both).
+#[test]
+fn s3_metered_review_235c_evasions_refused() {
+    for case in REVIEW_235C_EVASIONS {
+        let f = Fixture::new(case.name);
+        for &(p, t) in case.files {
+            f.write(p, t);
+        }
+        let got: Vec<String> = lint(&f).into_iter().filter(|l| l.contains("metered:")).collect();
+        assert_eq!(got, case.expected, "fixture {}", case.name);
+    }
+}
+
+// §3 `metered` (WP-265 SF-1): adversarial Class 1 variant probes (aliases,
+// iterators, visibility, traits, cross-type collisions).
+#[test]
+fn s3_metered_variant_probes_types_and_impls() {
+    let walk = "crates/slip_digest/src/walk.rs";
+    let inc = "crates/slip_kiln/src/inclusions.rs";
+    let cases: &[(&str, &str, &str, &str)] = &[
+        (
+            "v1-grouped-use-as",
+            walk,
+            "mod metered {\n    use std::slice::{self, Iter as WorkIter};\n\
+             pub(crate) struct WorkStack<T> { buf: Vec<T> }\n}\n",
+            "use … as",
+        ),
+        (
+            "v2-type-alias-only",
+            walk,
+            "mod metered {\n    type WorkIter<'a, T> = std::slice::Iter<'a, T>;\n\
+             pub(crate) struct WorkStack<T> { buf: Vec<T> }\n}\n",
+            "`type` alias",
+        ),
+        (
+            "v3a-into-iter-only",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             impl<'a, T> IntoIterator for &'a WorkStack<T> {\n\
+             type Item = &'a T; type IntoIter = std::slice::Iter<'a, T>;\n\
+             fn into_iter(self) -> Self::IntoIter { self.iter() }\n    }\n}\n",
+            "must set `type IntoIter` to `WorkIter`",
+        ),
+        (
+            "v3b-iter-return-type",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             impl<T> WorkStack<T> { pub(crate) fn iter(&self) -> std::slice::Iter<'_, T> { self.buf.iter() } }\n}\n",
+            "must return metered iterator `WorkIter`",
+        ),
+        (
+            "v3c-into-iter-by-val",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             impl<T> IntoIterator for WorkStack<T> {\n\
+             type Item = T; type IntoIter = std::vec::IntoIter<T>;\n\
+             fn into_iter(self) -> Self::IntoIter { self.into_vec().into_iter() }\n    }\n}\n",
+            "disallowed `impl IntoIterator for WorkStack<T>`",
+        ),
+        (
+            "v4a-pub-in-path",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { pub(in crate::walk) buf: Vec<T> }\n}\n",
+            "must be private",
+        ),
+        (
+            "v4b-tuple-struct-pub",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T>(pub Vec<T>);\n}\n",
+            "must be private",
+        ),
+        (
+            "v6a-as-ref",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             impl<T> AsRef<[T]> for WorkStack<T> { fn as_ref(&self) -> &[T] { &self.buf } }\n}\n",
+            "disallowed `impl AsRef<[T]> for WorkStack<T>`",
+        ),
+        (
+            "v6b-borrow",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             impl<T> std::borrow::Borrow<[T]> for WorkStack<T> { fn borrow(&self) -> &[T] { &self.buf } }\n}\n",
+            "disallowed `impl std::borrow::Borrow<[T]> for WorkStack<T>`",
+        ),
+        (
+            "v6c-index-range-full",
+            inc,
+            "mod metered {\n    pub(super) struct MeteredSlice<'a, T> { slice: &'a [T] }\n\
+             impl<T> Index<std::ops::RangeFull> for MeteredSlice<'_, T> {\n\
+             type Output = [T]; fn index(&self, _: std::ops::RangeFull) -> &[T] { self.slice }\n    }\n}\n",
+            "disallowed `impl Index<std::ops::RangeFull> for MeteredSlice<_, T>`",
+        ),
+        (
+            "v7a-cross-type-method",
+            inc,
+            "mod metered {\n    pub(super) struct MeteredSlice<'a, T> { slice: &'a [T] }\n\
+             impl<'a, T> MeteredSlice<'a, T> { pub(super) fn slice(&self) -> &'a [T] { self.slice } }\n}\n",
+            "method `slice` on `MeteredSlice` names guarded field `slice`",
+        ),
+        (
+            "v7b-metered-iter-as-slice",
+            inc,
+            "mod metered {\n    pub(super) struct MeteredIter<'a, T> { inner: std::slice::Iter<'a, T> }\n\
+             impl<'a, T> MeteredIter<'a, T> { pub(super) fn as_slice(&self) -> &'a [T] { self.inner.as_slice() } }\n}\n",
+            "disallowed `impl MeteredIter<a, T>`",
+        ),
+    ];
+    for &(name, path, text, substr) in cases {
+        assert_metered_refused(name, path, text, substr);
+    }
+}
+
+// §3 `metered` (WP-265 SF-1): adversarial Class 1 variant probes (macros,
+// parameter destructuring, nested items in fns, module hygiene, raw idents).
+#[test]
+fn s3_metered_variant_probes_nesting_and_hygiene() {
+    let walk = "crates/slip_digest/src/walk.rs";
+    let inc = "crates/slip_kiln/src/inclusions.rs";
+    let cases: &[(&str, &str, &str, &str)] = &[
+        (
+            "v5-macro-rules",
+            inc,
+            "mod metered {\n    macro_rules! raw_record { ($r:expr) => { $r.inner } }\n\
+             pub(super) struct MeteredRecord<'a> { inner: &'a PpRecord }\n}\n",
+            "disallowed item `macro_rules`",
+        ),
+        (
+            "v8-param-destructure",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             impl<T> WorkStack<T> { pub(crate) fn leak(&Self { buf: ref x, .. }: &Self) -> &Vec<T> { x } }\n}\n",
+            "method `leak` on `WorkStack` names guarded field `buf`",
+        ),
+        (
+            "v9a-nested-impl-in-fn",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             impl<T> WorkStack<T> {\n        pub(crate) fn len(&self) -> usize {\n\
+             impl<T> std::ops::Deref for WorkStack<T> { type Target = [T]; fn deref(&self) -> &[T] { &self.buf } }\n\
+             self.buf.len()\n        }\n    }\n}\n",
+            "disallowed nested `impl` inside `len`",
+        ),
+        (
+            "v9b-macro-in-fn",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             impl<T> WorkStack<T> { pub(crate) fn len(&self) -> usize { include!(\"bypass.rs\"); self.buf.len() } }\n}\n",
+            "disallowed macro `include!` inside `len`",
+        ),
+        (
+            "v10-nested-mod",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             #[path = \"evil.rs\"] mod sub;\n}\n",
+            "disallowed item `mod`",
+        ),
+        (
+            "v11-free-fn",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             pub(crate) fn raw<T>(w: &WorkStack<T>) -> &Vec<T> { &w.buf }\n}\n",
+            "disallowed free function `raw`",
+        ),
+        (
+            "v12a-pub-mod",
+            walk,
+            "pub(crate) mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n}\n",
+            "`mod metered` must be private",
+        ),
+        (
+            "v12b-duplicate-mod",
+            walk,
+            "mod metered {}\nmod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n}\n",
+            "duplicate `mod metered`",
+        ),
+        (
+            "v13a-impl-outside-mod",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n}\n\
+             impl<T> WorkStack<T> { fn evil(&self) {} }\n",
+            "implements for `WorkStack` outside `mod metered`",
+        ),
+        (
+            "v13b-derive-macro",
+            walk,
+            "mod metered {\n    #[derive(Deref)]\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n}\n",
+            "disallowed `#[derive(Deref)]`",
+        ),
+        (
+            "v14-raw-ident",
+            walk,
+            "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+             impl<T> WorkStack<T> { pub(crate) fn raw(&self) -> &Vec<T> { &self.r#buf } }\n}\n",
+            "method `raw` on `WorkStack` names guarded field `buf`",
+        ),
+    ];
+    for &(name, path, text, substr) in cases {
+        assert_metered_refused(name, path, text, substr);
+    }
+}
+
+// §3 `metered` (WP-265 SF-1): the real workspace sources produce zero
+// `metered:` violations under the allowlist.
+#[test]
+fn s3_metered_real_sources_clean() {
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let got: Vec<String> = xtask::lint::run(repo_root)
+        .unwrap()
+        .into_iter()
+        .map(|v| v.to_string())
+        .filter(|l| l.contains("metered:"))
+        .collect();
+    assert!(got.is_empty(), "real sources produced metered violations: {got:?}");
 }

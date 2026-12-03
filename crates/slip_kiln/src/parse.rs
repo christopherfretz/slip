@@ -697,8 +697,10 @@ fn main_exposure_of(
 
 /// [`parse_observer_with`] with a hook run on the finished front end
 /// immediately before [`collect_inputs`] (used by tests to mutate a file
-/// between parsing and input collection).
-fn parse_observer_hooked<R: Send>(
+/// between parsing and input collection, and by CPU-backstop tests to burn
+/// pre-callback CPU on the front-end thread; WP-265).
+#[doc(hidden)]
+pub fn parse_observer_hooked<R: Send>(
     observer: &Observer,
     phase: Phase,
     round: u64,

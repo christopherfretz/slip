@@ -971,24 +971,66 @@ fn driver_runs_assigned_cases() {
     }
 }
 
-/// WP-235 FR2 MF-1 (re-check b's `zz_review-235b_thread` probe, inverted): the
-/// driver's CPU backstop sees the thread Kiln parses and calls back on. Kiln's
-/// `run_front_end` runs the parse and the callback (digest, extract, plan) on
-/// its own `kiln-front-end` thread, which exits before the worker reads its
-/// ticks; a backstop summing only the coordinator and the workers read about 2
-/// ticks whatever the parse cost. Here every callback burns `BURN` ticks of its
-/// own thread's CPU time, so the driver's total is at least `BURN` per parse,
-/// by construction and whatever the host's load (CPU time, not wall clock).
+/// WP-235 FR2 MF-1 & WP-265 SF-2 (re-check b's `zz_review-235b_thread` and
+/// re-check c's `zz_review-235c_z6` probes, inverted): the driver's CPU
+/// backstop sees both the pre-callback work (parse + `before_collect`) and the
+/// callback work (digest, extract, plan) on Kiln's `kiln-front-end` thread.
+/// Kiln's `run_front_end` runs the parse, `before_collect`, and the callback on
+/// its own thread, which exits before the worker reads its ticks; a backstop
+/// summing only the coordinator and workers misses all of it, and a callback-
+/// start-to-end delta (Z6) misses `PRE`. Here every parse burns `PRE` ticks in
+/// `before_collect` and `BURN` ticks in the callback, so the driver's total is
+/// at least `(PRE + BURN) * parse_runs`, by construction and whatever the
+/// host's load (CPU time, not wall clock).
 #[test]
 fn driver_cpu_backstop_counts_the_front_end_thread() {
+    const PRE: u64 = 50;
     const BURN: u64 = 25;
-    let res = run_case_burning(&migrate_fixtures_dir().join("move-block-renamed"), BURN).unwrap();
+    let res =
+        run_case_burning(&migrate_fixtures_dir().join("move-block-renamed"), PRE, BURN).unwrap();
+    assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
+    let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
+    assert!(
+        ticks >= (PRE + BURN) * res.parse_runs,
+        "thread_cpu_ticks {ticks} misses the CPU burnt on the front-end thread \
+         (({PRE} pre + {BURN} callback) ticks x {} parses)",
+        res.parse_runs
+    );
+}
+
+/// WP-265 SF-2 Class 2 variant probe (pre-callback burn only, `BURN = 0`):
+/// verifies that CPU spent on `kiln-front-end` before the callback begins is
+/// counted even when the callback itself burns nothing extra (kills Z6 even
+/// without callback burn).
+#[test]
+fn driver_cpu_backstop_counts_pre_callback_only() {
+    const PRE: u64 = 50;
+    let res = run_case_burning(&migrate_fixtures_dir().join("move-block-renamed"), PRE, 0).unwrap();
+    assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
+    let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
+    assert!(
+        ticks >= PRE * res.parse_runs,
+        "thread_cpu_ticks {ticks} misses pre-callback CPU burnt on the front-end thread \
+         ({PRE} ticks x {} parses)",
+        res.parse_runs
+    );
+}
+
+/// WP-265 SF-2 Class 2 variant probe (callback burn only, `PRE = 0`):
+/// verifies that CPU spent inside the callback is counted even with zero
+/// pre-callback burn (kills a regression that snapshots `thread_cpu_ticks` at
+/// callback entry instead of callback exit).
+#[test]
+fn driver_cpu_backstop_counts_callback_only() {
+    const BURN: u64 = 25;
+    let res =
+        run_case_burning(&migrate_fixtures_dir().join("move-block-renamed"), 0, BURN).unwrap();
     assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
     let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
     assert!(
         ticks >= BURN * res.parse_runs,
-        "thread_cpu_ticks {ticks} misses the CPU burnt inside the parse callbacks \
-         ({BURN} ticks x {} parses): the front-end thread is not counted",
+        "thread_cpu_ticks {ticks} misses callback CPU burnt on the front-end thread \
+         ({BURN} ticks x {} parses)",
         res.parse_runs
     );
 }

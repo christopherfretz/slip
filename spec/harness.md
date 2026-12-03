@@ -334,7 +334,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `api-tests` | Every directory under `crates/slip_script/tests/api/` with a `transform.cpp` has `t.cpp` and `expect.txt`, lies in no other, and its `// spec:` line names a heading of `spec/api.md`; no other file lies there (`spec/api.md` §11). |
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
-| `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed: `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) keep their module, read none of its guarded fields outside it, implement no borrowing trait for a metered list and define no `as_slice` (WP-235). |
+| `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed (WP-235, WP-265): `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) enforce an allowlist over their private inline module (strictly private struct fields, no `use … as` / `pub use` / `type` aliases, only allowlisted `impl`s, methods naming guarded fields, free functions and `#[derive]`s, `IntoIterator`/`iter` naming the metered iterator, and no `.field` reads or `struct`/`impl` for metered types outside the module). |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -460,22 +460,33 @@ in both places.
   on the call or tracked binding.
 
 - **`metered`.** For each file in the table of `xtask/src/lint/metered.rs`
-  (the three of §3), lexed with the textual Rust tokeniser: the file must
-  have `mod <module> {` (else one violation without a line, ``has no `mod
-  <module>`, which holds its metered views (WP-235 FR2 FU-3)``); outside
-  that module's braces, a `.` followed by one of the module's guarded field
-  names (`items`, `visits` in `units.rs`; `buf`, `visits`, `inner` in
-  `walk.rs`; `inner`, `slice`, `steps` in `inclusions.rs`) and not by `(`
-  is a field read past the meter (``reads `.<field>` outside `mod
-  <module>`: read the record through its metered view``); anywhere in the
-  file, `fn as_slice` or `fn as_mut_slice` (``defines `<fn>`: a metered
-  list is read only through its metered iterator``), and an `impl` header
-  (to its `{` or `;`) naming `Deref`, `DerefMut`, `Index`, `IndexMut`,
-  `AsRef`, `AsMut`, `Borrow` or `BorrowMut` before its `for` and one of the
-  file's metered lists (`ChainList`; `WorkStack`, `WorkIter`;
-  `MeteredRecord`) after it (``implements `<trait>` for `<list>`: a
-  metered list is read only through its metered iterator``). A file not
-  listed in the repository, or naming none of its metered lists, is
+  (the three of §3: `units.rs` / `mod chain_list`, `walk.rs` / `mod metered`,
+  `inclusions.rs` / `mod metered`), lexed with the textual Rust tokeniser
+  (`rust_tokens`, WP-265 allowlist): the file must have exactly one private
+  inline `mod <module> { … }` (else a violation without a line, ``has no `mod
+  <module>`, which holds its metered views (WP-235 FR2 FU-3)``, or a duplicate
+  / visibility violation). Inside `mod <module>`:
+  - every `struct` must be one of the module's listed types (`ChainList`;
+    `WorkStack`, `WorkIter`; `MeteredSlice`, `MeteredIter`, `MeteredRecord`),
+    and every field of every `struct` must carry no visibility modifier;
+  - `use … as` renames, `pub use` re-exports, standalone `type` aliases,
+    nested `mod` / `macro_rules!` / `trait` / `enum` / `union` / `const` /
+    `static` / `extern` / `unsafe` items, unlisted free functions, unlisted
+    `#[derive(…)]` traits (outside `Debug`, `Clone`, `Copy`, `PartialEq`,
+    `Eq`), and nested items or non-`vec!` macro invocations inside function
+    bodies are refused;
+  - every `impl` must match an allowlisted `(trait, type)` pair in the table
+    (only `Default`, `Iterator`, `IntoIterator`, `Index<usize>` on
+    `MeteredSlice`, and inherent impls on listed types);
+  - every `IntoIterator` impl must set `type IntoIter` to the module's
+    metered iterator (`WorkIter` or `MeteredIter`), and every `fn iter` /
+    `fn metered_iter` must return it;
+  - a guarded field (`items`, `visits`; `buf`, `visits`, `inner`; `inner`,
+    `slice`, `steps`) may be named inside an `impl` only by that `impl`'s
+    allowlisted methods (checked across parameters and body).
+  Outside `mod <module>`, reading `.field` (not followed by `(`) or defining
+  a `struct` or `impl` for any of the module's listed types is refused. A
+  file not listed in the repository, or naming none of its listed types, is
   skipped.
 
 ## 4. Work packages
