@@ -578,14 +578,14 @@ fn default_argument() {
     make_held_by(&f, "ParmVar a");
 }
 
-/// Kiln WP-4018 (WP-238 / FD-1): a qualified friend with a non-enclosing
-/// namespace qualifier leaves its prototype `ParmVar` ownerless with
-/// `ctx = qualifier namespace` (`acme`), so the parameter type's `written_ref`
-/// (`C`) is held by `ParmVar` under `acme` instead of `legacy::C` (or the
-/// `Friend` declaration). This pins today's Kiln behavior loudly so the Kiln
-/// pin move that fixes WP-4018 flips it immediately.
+/// Kiln WP-4018 (WP-238 / FD-1; flipped by WP-241's pin `647e2d61f`): a
+/// qualified friend with a non-enclosing namespace qualifier gives its
+/// prototype `ParmVar` the `Friend` declaration as its context (Kiln
+/// `spec/ast.md` §18.3), so the parameter type's `written_ref` (`C`) is held by
+/// a `ParmVar` the friend owns. Before WP-4018 the context was the
+/// qualifier's namespace (`acme`).
 #[test]
-fn wp238_kiln_wp4018_friend_prototype_parmvar_holder() {
+fn wp241_kiln_wp4018_friend_prototype_parmvar_holder_is_the_friend() {
     let src = "\
 namespace acme { template <class U> constexpr int g(U u) { return u.p; } }
 namespace legacy {
@@ -625,10 +625,8 @@ struct C { friend constexpr int ::acme::g<>(C); private: int p = 1; };
     })
     .expect("parse");
     assert_eq!(errors, 0, "unexpected parse errors");
-    assert_eq!(
-        holder_ctx, "Namespace acme",
-        "Kiln WP-4018 fixed! Prototype ParmVar ctx is no longer the qualifier namespace `acme` \
-         (update WP-4018 pins: wp232_requalified_dependent_friend_right, \
-         c2v_friend_spec_owned_stay_class, wp232b_friend_split, wp232r_var_friend_fn_stays)"
+    assert!(
+        holder_ctx.starts_with("Friend "),
+        "since Kiln WP-4018 the friend owns its prototype ParmVar, got `{holder_ctx}`"
     );
 }

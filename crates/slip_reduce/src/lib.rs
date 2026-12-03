@@ -235,6 +235,17 @@ fn pool(
     }
 }
 
+/// Snapshot of the first-pass window state reported to a test phase hook (WP-235).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowState {
+    pub started: usize,
+    pub folded: usize,
+    pub waiting: usize,
+    pub parked_workers: usize,
+    pub stopped: bool,
+}
+
 /// The state the workers of the first pass share (see [`first_pass`]).
 struct Fold {
     /// The next run to start: runs `..started` have been handed out.
@@ -245,11 +256,25 @@ struct Fold {
     /// `folded + 1 .. folded + window`.
     waiting: BTreeMap<usize, Joined>,
     joined: Joined,
+    /// Workers currently parked on the window condvar.
+    parked_workers: usize,
     /// No more runs are handed out: a run failed, or a worker panicked.
     stop: bool,
     failed: Option<String>,
     /// The payload of the first run that panicked, resumed in the caller.
     panic: Option<Payload>,
+}
+
+impl Fold {
+    fn snapshot(&self) -> WindowState {
+        WindowState {
+            started: self.started,
+            folded: self.folded,
+            waiting: self.waiting.len(),
+            parked_workers: self.parked_workers,
+            stopped: self.stop,
+        }
+    }
 }
 
 fn lock(m: &Mutex<Fold>) -> MutexGuard<'_, Fold> {
@@ -314,6 +339,7 @@ fn first_pass(
     threads: usize,
     count: usize,
     meter: &Meter,
+    on_window: Option<&(dyn Fn(WindowState) + Sync)>,
     job: &(dyn Fn(usize) -> Result<Joined, String> + Sync),
 ) -> Result<Joined, String> {
     let window = WINDOW_PER_THREAD.saturating_mul(threads.max(1));
@@ -322,11 +348,17 @@ fn first_pass(
         folded: 0,
         waiting: BTreeMap::new(),
         joined: Joined::default(),
+        parked_workers: 0,
         stop: false,
         failed: None,
         panic: None,
     });
     let wake = Condvar::new();
+    let notify = |s: &Fold| {
+        if let Some(h) = on_window {
+            h(s.snapshot());
+        }
+    };
     let work = || {
         let _wake = WakeOnPanic { state: &state, wake: &wake };
         let mut s = lock(&state);
@@ -335,7 +367,10 @@ fn first_pass(
                 break;
             }
             if s.started >= s.folded.saturating_add(window) {
+                s.parked_workers += 1;
+                notify(&s);
                 s = wake.wait(s).unwrap_or_else(std::sync::PoisonError::into_inner);
+                s.parked_workers -= 1;
                 continue;
             }
             let r = s.started;
@@ -353,6 +388,7 @@ fn first_pass(
                         f.joined.join(p);
                         f.folded += 1;
                     }
+                    notify(f);
                     if f.folded != before {
                         wake.notify_all();
                     }
@@ -360,11 +396,13 @@ fn first_pass(
                 Ok(Err(e)) => {
                     f.stop = true;
                     f.failed.get_or_insert(e);
+                    notify(f);
                     wake.notify_all();
                 }
                 Err(payload) => {
                     f.stop = true;
                     f.panic.get_or_insert(payload);
+                    notify(f);
                     wake.notify_all();
                 }
             }
@@ -579,6 +617,53 @@ pub fn reduce_guarded(
     options: &Options,
     header_units: Option<&HeaderUnits>,
 ) -> Result<Reduced, ReduceError> {
+    reduce_with_window_hook_inner(
+        request,
+        request_id,
+        plan,
+        round,
+        shards,
+        options,
+        header_units,
+        None,
+    )
+}
+
+/// [`reduce`] with a first-pass window state hook for deterministic test
+/// synchronisation (test use only, WP-235).
+#[doc(hidden)]
+pub fn reduce_with_window_hook(
+    request: &Transform,
+    request_id: Digest,
+    plan: Digest,
+    round: u64,
+    shards: &dyn Shards,
+    options: &Options,
+    on_window: &(dyn Fn(WindowState) + Sync),
+) -> Result<Reduced, ReduceError> {
+    reduce_with_window_hook_inner(
+        request,
+        request_id,
+        plan,
+        round,
+        shards,
+        options,
+        None,
+        Some(on_window),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reduce_with_window_hook_inner(
+    request: &Transform,
+    request_id: Digest,
+    plan: Digest,
+    round: u64,
+    shards: &dyn Shards,
+    options: &Options,
+    header_units: Option<&HeaderUnits>,
+    on_window: Option<&(dyn Fn(WindowState) + Sync)>,
+) -> Result<Reduced, ReduceError> {
     if options.fan_in < 2 {
         return Err(ReduceError::Options(format!("fan_in is {}, not at least 2", options.fan_in)));
     }
@@ -599,6 +684,7 @@ pub fn reduce_guarded(
         &scratch,
         &mut cleanup,
         &meter,
+        on_window,
     );
     drop(cleanup);
     r
@@ -616,6 +702,7 @@ fn run(
     scratch: &Scratch,
     cleanup: &mut Cleanup<'_>,
     meter: &Meter,
+    on_window: Option<&(dyn Fn(WindowState) + Sync)>,
 ) -> Result<Reduced, ReduceError> {
     let fan_in = options.fan_in;
     let n = shards.len();
@@ -634,7 +721,7 @@ fn run(
     // The runs' states are joined in run order as they finish; the runs
     // that finish before an earlier one wait, at most a window of them
     // (§5.6, [`first_pass`]).
-    let mut joined = first_pass(options.threads, n_runs, meter, &|r| {
+    let mut joined = first_pass(options.threads, n_runs, meter, on_window, &|r| {
         first_pass_run(&ctx, scratch, fan_in, r, &least)
     })
     .map_err(ReduceError::Io)?;

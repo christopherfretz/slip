@@ -1622,6 +1622,14 @@ impl ExprOwnerMap {
 /// than an implicit instantiation or a member instantiated by its enclosing
 /// class's explicit instantiation (WP-122 FR2 S3; Kiln
 /// `Ast::explicit_inst_qualifiers`, WP-3721).
+///
+/// An explicit instantiation that has no effect because an explicit
+/// specialization precedes it (`template <> void S<int>::f() {}` then
+/// `template void S<int>::f();`, or the `extern` form) still answers `true`:
+/// Kiln lists the written directive in `explicit_inst_qualifiers`. The choice
+/// is deliberate (WP-237 FR1, WP-241 item 8): the declaration is named by a
+/// directive of its own, which is what this predicate asks, and it is never a
+/// member instantiated by an enclosing class's directive.
 fn is_own_explicit_instantiation(w: &Walk<'_>, d: DeclId) -> bool {
     w.ast.explicit_inst_qualifiers(d).next().is_some()
 }
@@ -6290,14 +6298,13 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
     /// template, requested 2026-11-30): pins Kiln's record at the pin. The
     /// in-class (CWG727) explicit specialization of a constructor template
     /// has an `ExplicitSpecialization` record in a non-template class (Q6)
-    /// and in the out-of-class `template <> template <>` form (Q7), and
-    /// none in a class template (Q1, Q3, Q4 of
-    /// `.build/review-218/clang/kf1v.cpp`): there it is a plain constructor,
-    /// so nothing in the records tells the shape and no guard can classify
-    /// it. When Kiln records it, this test fails: then drop `# pending`
-    /// from `differ/_/kf1-class-template-cwg727` and `-nondep`.
+    /// and in the out-of-class `template <> template <>` form (Q7). In a
+    /// class template (Q1, Q3, Q4 of `.build/review-218/clang/kf1v.cpp`) it
+    /// was a plain constructor until Kiln WP-3861 (#1028, pin `647e2d61f`,
+    /// WP-241): now the pattern's specialization and the instantiated
+    /// class's each have the record (two per shape).
     #[test]
-    fn wp218_fr1_cwg727_class_template_has_no_spec_record() {
+    fn wp218_fr1_cwg727_class_template_spec_record() {
         use slip_kiln::kiln::ast::decl::DeclKind;
         use slip_kiln::kiln::ast::templates::SpecKind;
         let explicit_spec_ctors = |src: &str| {
@@ -6333,8 +6340,8 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         ] {
             assert_eq!(
                 explicit_spec_ctors(src),
-                0,
-                "{name}: Kiln now records the specialization (ledger row 79)"
+                2,
+                "{name}: the pattern's and `W<int>`'s specialization (Kiln WP-3861, row 79)"
             );
         }
     }
@@ -6501,5 +6508,34 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                 assert!(decl_within_owner(w, g, s));
             },
         );
+    }
+
+    /// WP-241 item 8 (re-check 237b N1; case 5 of
+    /// `wp237_fr1_own_explicit_instantiation_and_decl_within_owner`, split out
+    /// for length — kills O1): an explicit specialization followed by an
+    /// explicit instantiation that has no effect ([temp.expl.spec]/7,
+    /// [temp.explicit]/12), both the definition and the `extern` form. Kiln
+    /// lists the no-effect directive in `explicit_inst_qualifiers`, so `f`
+    /// counts as its own explicit instantiation, deliberately (see
+    /// `is_own_explicit_instantiation`).
+    #[test]
+    fn wp241_n1_no_effect_explicit_inst_of_explicit_spec_is_own() {
+        for inst in ["template void S<int>::f();", "extern template void S<int>::f();"] {
+            wp237_check_reach(
+                &format!(
+                    "template <class T> struct S {{ void f() {{}} }};\n\
+                     template <> void S<int>::f() {{}}\n\
+                     {inst}\n"
+                ),
+                |w| {
+                    let f = wp237_find_inst_method(w, "f");
+                    assert!(
+                        is_own_explicit_instantiation(w, f),
+                        "{inst}: a no-effect explicit instantiation of an explicit \
+                         specialization is its own"
+                    );
+                },
+            );
+        }
     }
 }

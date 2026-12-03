@@ -110,8 +110,13 @@ nothing runs.
   `cargo run --quiet --package xtask -- ci-env` in the gate environment
   with `CARGO_TARGET_<TRIPLE>_RUNNER` (and any other
   `CARGO_TARGET_*_RUNNER` in the gate environment) overridden for that
-  one command to a pass-through executable (`/usr/bin/env --`, or
-  `env --`) that cannot alter the environment, so a configured target
+  one command to a pass-through that cannot alter the environment and
+  parses none of the arguments cargo gives it: `<xtask> ci-env-exec`,
+  where `<xtask>` is the gate's own executable, which starts its first
+  argument with the others, unchanged (`/usr/bin/env --`, `/bin/env --`
+  or `env --` when that path is not UTF-8 or holds whitespace; `env`
+  reads a leading `NAME=VALUE` argument as an assignment, so it fails
+  when cargo's target directory holds `=`). So a configured target
   runner (such as a shell wrapper) neither injects variables like `PWD`
   or `SHLVL` nor strips `[env]` injections before `ci-env` runs. The
   gate compares the environment that command reports with the probe
@@ -203,7 +208,13 @@ POSIX locale. Cargo is `$CARGO` if set and non-empty, else `cargo` on
 configuration a host happens to have, not against one made to fool it.
 (1) It records the path of `clang++-19` and `clang-19`; it does not
 show that the program there is the real compiler (a wrapper earlier on
-`PATH` is recorded, not refused). (2) It builds as cargo is configured:
+`PATH` is recorded, not refused). Nor does it record what else the
+`PATH` that cargo's children see selects: the linker (`cc`) rustc runs
+and the programs a build script runs (`git`, a compiler) are found on
+that `PATH`, whether it is the caller's, a forced `[env] PATH` (which
+`cargo xtask` gives `ci` itself, so it is the gate's value), or one with
+the leading entries rustup adds (above); pinned by
+`wp256_nc_path_cargo_children_see_is_not_recorded`. (2) It builds as cargo is configured:
 `build.rustc` / `CARGO_BUILD_RUSTC`, the target directory
 (`build.target-dir` / `CARGO_BUILD_TARGET_DIR` / `CARGO_TARGET_DIR`),
 rustflags, wrappers, profiles, patches and the test runner, from a
@@ -212,25 +223,48 @@ the `host:` line (the runner is in each step's header); the `host:`
 line's `rustc=` field names `$RUSTC` or the `rustc` on `PATH`, not
 necessarily the compiler cargo uses. (3) An `[env]`
 entry named like a variable cargo or rustup sets itself is not seen by
-the entry check. (4) Files are not environment: the contents of the
+the entry check, and neither is a plain (not forced) `[env]` entry
+`CARGO_TARGET_<TRIPLE>_RUNNER`, because the check sets that variable
+itself for its one command. Cargo chooses its runner from its own
+configuration, not from `[env]`, and no program the gate starts reads
+the variable; when `cargo xtask` gives it to `ci` itself (the caller has
+none), it is the gate's value, which the `test` and `kiln` steps name in
+their header (pinned by `wp256_nb_plain_env_runner_entry_is_not_seen`; a
+forced entry is seen and fails the gate). (4) Files are not environment: the contents of the
 named tools, files under `$HOME`, and the versions of `patch`, `git`,
 `python3`, `cmake`, `make` and `df` are not recorded; for clang, the
-canary of §6.4 fails an oracle that cannot reject. (5) `xtask transform`
-builds `slip_cli` with cargo and then runs
-`$CARGO_TARGET_DIR/debug/slip` (else `<root>/target/debug/slip`) rather
-than the artifact path cargo reports, so a cargo configuration that
-places the build elsewhere (`build.target-dir`,
-`CARGO_BUILD_TARGET_DIR`, `build.target` / `CARGO_BUILD_TARGET`) can
-leave `transform` running a stale binary at the derived path
-(`docs/wp/WP-256.md`, pinned by
-`wp246_residue_transform_slip_path_is_derived`). (6) The `host:` line's
+canary of §6.4 fails an oracle that cannot reject. (5) The `host:` line's
 `libc++=` and `libstdc++=` fields come from fixed-path probes of
 `/usr/lib/llvm-19/include/c++/v1` and `/usr/include/c++/<version>`
 rather than Kiln's own toolchain selection (`llvm-config` on `PATH` and
 `/usr/lib/llvm-22` before `/usr/lib/llvm-19`), so `slip` can parse
 against a different libc++ than both the `host:` line and the
 `clang++-19` oracle (`docs/wp/WP-257.md`, pinned by
-`wp246_residue_host_libcxx_is_probed`).
+`wp246_residue_host_libcxx_is_probed`). (6) Unless the target triple's
+`CARGO_TARGET_<TRIPLE>_RUNNER` is set, the `test` step's runner is
+resolved from cargo's configuration files by xtask itself, not asked of
+cargo, and can differ from the one cargo uses: a home
+`[target.<triple>]` runner against the repository's
+`[target.'cfg(all())']` one (cargo takes the first, the gate the
+second), a `cfg(target_pointer_width = …)` runner (the gate runs
+none), a relative runner path in a parent directory's configuration
+(cargo resolves it against that directory, the gate against the
+repository), a `cfg` predicate the gate does not evaluate
+(`debug_assertions`, `target_feature`: the gate runs none). The step's
+header names the gate's runner, and the binaries are still the ones
+cargo built (`docs/wp/WP-258.md`; pinned by
+`wp256_residue_test_runner_diverges_from_cargo`). (7) The gate does
+not guess which build-script run a test belongs to: when cargo runs the
+build script of a package whose tests the step runs more than once
+(resolver 2: the package is also a build dependency with
+other features; an explicit `build.target`: once for host and once for
+the target), cargo's messages do not say which run its tests belong to,
+and their order varies from run to run. The `test` step then fails with
+``error: package `<id>` ran its build script <n> times; cargo's messages
+do not say which run its tests belong to`` before any test runs; a
+dependency whose tests are not run may have several (pinned by
+`wp256_real_cargo_two_build_script_runs_fail_the_test_step` and
+`wp256_two_build_script_runs_of_a_tested_package_are_refused`).
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
@@ -300,6 +334,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `api-tests` | Every directory under `crates/slip_script/tests/api/` with a `transform.cpp` has `t.cpp` and `expect.txt`, lies in no other, and its `// spec:` line names a heading of `spec/api.md`; no other file lies there (`spec/api.md` §11). |
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
+| `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed: `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) keep their module, read none of its guarded fields outside it, implement no borrowing trait for a metered list and define no `as_slice` (WP-235). |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -423,6 +458,25 @@ in both places.
   and `.ok()`, `.unwrap_or_default()`, `.unwrap_or(...)`, `.is_ok()`, or
   a discarding `.unwrap_or_else(|_| ...)` / `.unwrap_or_else(|...| ())`
   on the call or tracked binding.
+
+- **`metered`.** For each file in the table of `xtask/src/lint/metered.rs`
+  (the three of §3), lexed with the textual Rust tokeniser: the file must
+  have `mod <module> {` (else one violation without a line, ``has no `mod
+  <module>`, which holds its metered views (WP-235 FR2 FU-3)``); outside
+  that module's braces, a `.` followed by one of the module's guarded field
+  names (`items`, `visits` in `units.rs`; `buf`, `visits`, `inner` in
+  `walk.rs`; `inner`, `slice`, `steps` in `inclusions.rs`) and not by `(`
+  is a field read past the meter (``reads `.<field>` outside `mod
+  <module>`: read the record through its metered view``); anywhere in the
+  file, `fn as_slice` or `fn as_mut_slice` (``defines `<fn>`: a metered
+  list is read only through its metered iterator``), and an `impl` header
+  (to its `{` or `;`) naming `Deref`, `DerefMut`, `Index`, `IndexMut`,
+  `AsRef`, `AsMut`, `Borrow` or `BorrowMut` before its `for` and one of the
+  file's metered lists (`ChainList`; `WorkStack`, `WorkIter`;
+  `MeteredRecord`) after it (``implements `<trait>` for `<list>`: a
+  metered list is read only through its metered iterator``). A file not
+  listed in the repository, or naming none of its metered lists, is
+  skipped.
 
 ## 4. Work packages
 

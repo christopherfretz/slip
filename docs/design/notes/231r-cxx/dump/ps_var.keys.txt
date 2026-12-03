@@ -1,0 +1,13 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+3:37-3:38  type  'T' -> T@3:17 in=pv@3:34
+3:56-3:57  nns  'T' -> T@3:17 in=pv@3:34
+3:59-3:60  type  'X' -> (dependent) q=3:56 in=pv@3:34
+3:59-3:60  type  'X' -> n::S::X@head.h:4:10 key=partial:pv@3:34<n::S, void>
+3:40-3:46  template  'void_t' -> void_t@head.h:9:27 in=pv@3:34
+3:34-3:36  spec-target  'pv' -> pv@2:48 in=pv@3:34
+4:12-4:13  nns  'n' -> n@head.h:2:11 in=u@4:5 routes=ord(::->n@head.h:2:11)
+4:15-4:16  type  'S' -> n::S@head.h:2:22 q=4:12 in=u@4:5 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+4:9-4:11  expr  'pv' -> pv@3:34 found=pv@2:48 in=u@4:5
+keys  key=partial:pv@3:34<n::S, void> rows=1
+keys  key=partial:pv@3:34<n::S, void> root[0]=n::S
+keys  key=partial:pv@3:34<n::S, void> root[1]=void_t<typename n::S::X>

@@ -42,6 +42,8 @@ instantiation_copy pattern_copy_same_loc differ/_/operands-spec-new-bound (B) ma
 instantiation_copy pattern_copy_same_loc differ/_/operands-spec-param-bound (A) main.cpp:12:51 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/operands-spec-param-bound (B) main.cpp:12:51 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/operands-spec-variable-template (A) main.cpp:12:36 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/operands-spec-variable-template (A) main.cpp:12:36 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/operands-spec-variable-template (B) main.cpp:12:36 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/operands-spec-variable-template (B) main.cpp:12:36 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/operands-spec-vector-size (A) main.cpp:12:80 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/operands-spec-vector-size (B) main.cpp:12:80 UnresolvedLookupExpr
@@ -187,6 +189,8 @@ instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/FnParam.0 (B) m
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/FnParam.1 (A) meta.h:34:63 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/FnParam.1 (B) meta.h:34:63 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc indeterminate/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
+instantiation_copy pattern_copy_same_loc indeterminate/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
+instantiation_copy pattern_copy_same_loc indeterminate/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
 instantiation_copy pattern_copy_same_loc indeterminate/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
 instantiation_copy pattern_copy_same_loc indeterminate/_/wp218-r78-alias (A) main.cpp:16:61 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc rules/owned/n06-good (A) dep.h:4:20 UnresolvedLookupExpr
@@ -349,6 +353,8 @@ read_elsewhere sema_resolved_lookup differ/RangeForData/end (B) main.cpp:8:27 Un
 read_elsewhere sema_resolved_lookup differ/Scalar/Pointer.base (B) main.cpp:13:14 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/Scalar/Pointer.base (B) main.cpp:13:45 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/StorageDuration/FullExpression (A) main.cpp:11:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/TemplateTables/pack_index_origin (A) main.cpp:10:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/TemplateTables/pack_index_origin (B) main.cpp:7:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/TemplateTables/size_of_pack_origin (A) main.cpp:10:11 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/TemplateTables/size_of_pack_origin (B) main.cpp:7:11 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/backref-destructuring-after (A) main.cpp:9:79 UnresolvedLookupExpr
@@ -2136,6 +2142,10 @@ read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (A) main.cpp
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (A) meta.h:33:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (B) main.cpp:6:31 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (B) meta.h:33:69 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/header-unit-import (A) main.cpp:4:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/header-unit-import (B) main.cpp:4:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/kf1-class-template-cwg727 (A) main.cpp:17:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/kf1-class-template-cwg727 (B) main.cpp:17:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/local-class-reflected (A) meta.h:33:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/local-class-reflected (B) meta.h:33:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-spec-a3-bitint-macro (A) main.cpp:14:11 UnresolvedLookupExpr
@@ -2561,6 +2571,14 @@ read_elsewhere sema_resolved_lookup rules/views/v3-header-central-o0 (A) main.cp
 read_elsewhere sema_resolved_lookup rules/views/v3-header-central-o0 (B) main.cpp:4:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/v3-header-central-o2 (A) main.cpp:5:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/v3-header-central-o2 (B) main.cpp:5:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/visibility-both-openings (A) main.cpp:4:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/visibility-both-openings (A) main.cpp:4:27 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/visibility-both-openings (B) main.cpp:5:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/visibility-both-openings (B) main.cpp:5:27 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/visibility-readonly-opening (A) main.cpp:4:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/visibility-readonly-opening (A) main.cpp:4:27 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/visibility-readonly-opening (B) main.cpp:5:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/visibility-readonly-opening (B) main.cpp:5:27 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/wp144-directive-in-owned-header-ro-first (A) main.cpp:8:46 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/wp144-directive-in-owned-header-ro-first (B) main.cpp:6:44 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/wp144-directive-in-owned-header-ro-first-two-views (A) main.cpp:10:46 UnresolvedLookupExpr

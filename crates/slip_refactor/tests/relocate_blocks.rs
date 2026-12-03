@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use common::migrate_driver::{
     CaseResult, cases_assigned_to_merged, cases_for_package, migrate_fixtures_dir, parse_index,
-    run_case, run_inline_case,
+    run_case, run_case_burning, run_inline_case,
 };
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
@@ -770,59 +770,45 @@ fn move_basis_lookups_recorded_as_consulted() {
     assert_eq!(to_remap, vec![obs.id], "pinning m() must trigger remap via negative consulted key");
 }
 
-/// Reads process-wide on-CPU `utime + stime` ticks across all threads from
-/// `/proc/self/stat` (1 tick = 10 ms on Linux `USER_HZ = 100`; immune to
-/// host-load wall-clock preemption, zero `unsafe`; WP-229 FR1/FR2).
-///
-/// Process-wide accounting (rather than `/proc/thread-self/stat`) is required
-/// because `migrate_driver::run_case` spawns per-observer parse/extract worker
-/// threads. Consequently, when this test binary runs multiple tests in parallel,
-/// the delta also includes on-CPU ticks from sibling tests executing concurrently
-/// in the same process (observed 51–92 ticks unfiltered vs 4–15 ticks isolated,
-/// well inside the 1,000-tick / 10 s CPU budget; WP-229 FR2 N-C).
-fn process_cpu_ticks() -> Option<u64> {
-    let text = std::fs::read_to_string("/proc/self/stat").ok()?;
-    let rest = text.rsplit_once(')')?.1;
-    let mut fields = rest.split_whitespace().skip(11);
-    let utime: u64 = fields.next()?.parse().ok()?;
-    let stime: u64 = fields.next()?.parse().ok()?;
-    Some(utime.saturating_add(stime))
-}
-
 struct DriverTotals {
-    cpu_ticks: Option<u64>,
+    thread_cpu_ticks: Option<u64>,
     cases: u64,
     parse_runs: u64,
     extract_work: u64,
+    fold_work: slip_reduce::fold::FoldWork,
     verify_basis_observers: u64,
     reduce_bytes: u64,
     applied_files: u64,
 }
 
-/// Whole-driver load-independent cost guard (WP-229 FR1/FR2, MF-2, N-B, N-C):
-/// 1. Process-wide on-CPU time (`< 10s` = 1,000 ticks at 100 Hz; baseline
-///    ~4–15 ticks isolated even under 48 spinners, and ~51–92 ticks when
-///    sibling tests run in parallel inside the same test binary process) covers
-///    the entire pipeline (parse + extract + fold + `verify_basis` + reduce +
-///    apply) while excluding host-load scheduler preemption.
-/// 2. Deterministic pipeline counters bound parse rounds, extract work,
-///    round-1 observers verified by `verify_basis`, reduced EDTS bytes, and
-///    applied overlay files.
+/// Whole-driver load-independent cost guard (WP-229 FR1/FR2, WP-235 MF-3):
+/// 1. Deterministic pipeline counters bound parse rounds, extract work,
+///    `FoldWork` (`shard_opens`, `blob_decodes`, `row_visits` across `fold`
+///    and `verify_basis`), round-1 observers verified by `verify_basis`,
+///    reduced EDTS bytes, and applied overlay files.
+/// 2. Thread-self on-CPU backstop (`/proc/thread-self/stat` summed across the
+///    driver's own coordinator and worker threads and the Kiln front-end
+///    thread each parse calls back on, never `/proc/self/stat`): `< 1_000`
+///    ticks (10 s CPU at 100 Hz; 4 ticks measured over the 18 parses, so a
+///    250x margin, immune to both host preemption and sibling test threads).
+///    [`driver_cpu_backstop_counts_the_front_end_thread`] shows it sees the
+///    front-end thread (WP-235 FR2 MF-1).
 fn assert_driver_cost_budget(t: &DriverTotals) {
     eprintln!(
-        "driver over M4-M1a cases: cpu_ticks={:?}, parse_runs={}, extract_work={}, \
-         verify_basis_observers={}, reduce_edts_bytes={}, applied_files={}",
-        t.cpu_ticks,
+        "driver over M4-M1a cases: thread_cpu_ticks={:?}, parse_runs={}, extract_work={}, \
+         fold_work={:?}, verify_basis_observers={}, reduce_edts_bytes={}, applied_files={}",
+        t.thread_cpu_ticks,
         t.parse_runs,
         t.extract_work,
+        t.fold_work,
         t.verify_basis_observers,
         t.reduce_bytes,
         t.applied_files
     );
-    if let Some(ticks) = t.cpu_ticks {
+    if let Some(ticks) = t.thread_cpu_ticks {
         assert!(
             ticks < 1_000,
-            "driver over M4-M1a cases consumed {ticks} on-CPU ticks (~{}.{:02}s; CPU budget: < 10s)",
+            "driver over M4-M1a cases consumed {ticks} thread-self on-CPU ticks (~{}.{:02}s; CPU budget: < 10s)",
             ticks / 100,
             ticks % 100
         );
@@ -836,6 +822,22 @@ fn assert_driver_cost_budget(t: &DriverTotals) {
         t.extract_work > 0 && t.extract_work <= 10_000,
         "driver over M4-M1a cases exceeded deterministic extract_work budget: {}",
         t.extract_work
+    );
+    assert_eq!(
+        t.fold_work.shard_opens, t.parse_runs,
+        "fold + verify_basis must open each round-0/1 shard exactly once: \
+         shard_opens={}, parse_runs={}",
+        t.fold_work.shard_opens, t.parse_runs
+    );
+    assert!(
+        t.fold_work.blob_decodes > 0 && t.fold_work.blob_decodes <= 256,
+        "driver over M4-M1a cases exceeded deterministic fold blob_decodes budget: {}",
+        t.fold_work.blob_decodes
+    );
+    assert!(
+        t.fold_work.row_visits > 0 && t.fold_work.row_visits <= 2_048,
+        "driver over M4-M1a cases exceeded deterministic fold row_visits budget: {}",
+        t.fold_work.row_visits
     );
     assert!(
         t.verify_basis_observers >= t.cases && t.verify_basis_observers * 2 == t.parse_runs,
@@ -878,18 +880,26 @@ fn driver_runs_assigned_cases() {
         "INDEX.md M4-M1a assignment changed"
     );
 
-    let cpu_before = process_cpu_ticks();
     let mut passed_cases = Vec::new();
     let mut waiting_r3 = Vec::new();
+    let mut total_thread_cpu_ticks: Option<u64> = Some(0);
     let mut total_parse_runs = 0u64;
     let mut total_extract_work = 0u64;
+    let mut total_fold_work = slip_reduce::fold::FoldWork::default();
     let mut total_verify_basis_observers = 0u64;
     let mut total_reduce_bytes = 0u64;
     let mut total_applied_files = 0u64;
     for case in &assigned {
         let res = run_case(&fixtures_dir.join(case)).unwrap();
+        total_thread_cpu_ticks = match (total_thread_cpu_ticks, res.thread_cpu_ticks) {
+            (Some(a), Some(b)) => Some(a.saturating_add(b)),
+            _ => None,
+        };
         total_parse_runs += res.parse_runs;
         total_extract_work += res.extract_work;
+        total_fold_work.shard_opens += res.fold_work.shard_opens;
+        total_fold_work.blob_decodes += res.fold_work.blob_decodes;
+        total_fold_work.row_visits += res.fold_work.row_visits;
         total_verify_basis_observers += res.verify_basis_observers;
         total_reduce_bytes += res.reduce_edts_bytes;
         total_applied_files += res.applied_files;
@@ -901,12 +911,12 @@ fn driver_runs_assigned_cases() {
             waiting_r3.push(case.clone());
         }
     }
-    let cpu_ticks = cpu_before.zip(process_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
     assert_driver_cost_budget(&DriverTotals {
-        cpu_ticks,
+        thread_cpu_ticks: total_thread_cpu_ticks,
         cases: assigned.len() as u64,
         parse_runs: total_parse_runs,
         extract_work: total_extract_work,
+        fold_work: total_fold_work,
         verify_basis_observers: total_verify_basis_observers,
         reduce_bytes: total_reduce_bytes,
         applied_files: total_applied_files,
@@ -959,6 +969,28 @@ fn driver_runs_assigned_cases() {
             eprintln!("  - {c} (assigned to {pkgs:?})");
         }
     }
+}
+
+/// WP-235 FR2 MF-1 (re-check b's `zz_review-235b_thread` probe, inverted): the
+/// driver's CPU backstop sees the thread Kiln parses and calls back on. Kiln's
+/// `run_front_end` runs the parse and the callback (digest, extract, plan) on
+/// its own `kiln-front-end` thread, which exits before the worker reads its
+/// ticks; a backstop summing only the coordinator and the workers read about 2
+/// ticks whatever the parse cost. Here every callback burns `BURN` ticks of its
+/// own thread's CPU time, so the driver's total is at least `BURN` per parse,
+/// by construction and whatever the host's load (CPU time, not wall clock).
+#[test]
+fn driver_cpu_backstop_counts_the_front_end_thread() {
+    const BURN: u64 = 25;
+    let res = run_case_burning(&migrate_fixtures_dir().join("move-block-renamed"), BURN).unwrap();
+    assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
+    let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
+    assert!(
+        ticks >= BURN * res.parse_runs,
+        "thread_cpu_ticks {ticks} misses the CPU burnt inside the parse callbacks \
+         ({BURN} ticks x {} parses): the front-end thread is not counted",
+        res.parse_runs
+    );
 }
 
 // ---------------------------------------------------------------------------

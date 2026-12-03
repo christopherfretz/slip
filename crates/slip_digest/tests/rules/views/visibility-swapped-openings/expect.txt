@@ -1,0 +1,5 @@
+# WP-261 w02: visibility("hidden") moves between two owned openings. The namespace's unit holds no
+# visibility: the members' rows (enclosing) reject.
+changed legacy::mine()
+changed legacy::other()
+use 1 via 1 direct 0

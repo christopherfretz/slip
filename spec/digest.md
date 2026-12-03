@@ -775,7 +775,7 @@ no location):
 | T2 | a declaration whose qualified declarator-id (`Redecl` entry) has a qualifier component that is not a namespace, a class that is no specialisation or an enumeration (a template-id, an alias or typedef, a `decltype`) | the declaration's entries through the last of its qualifier's |
 | T3 | the unit read a value Kiln folded (a `_BitInt` width, a vector's count, an address space) | every entry |
 | T4 | a declaration whose type a placeholder deduced, or a unit with a `new`, that holds a concept name | the declaration's entries through its last concept name (for `new`, every entry) |
-| T5 | a friend function template specialisation | every entry it holds, and every entry of the befriending class's unit (a parameter written in the friend's declarator is held by a `ParmVar` of the class, linked to no function: KT1 2.9 (f)) |
+| T5 | a friend function template specialisation | every entry it holds or a prototype parameter it owns holds, and every entry of the befriending class's unit (a parameter written in the friend's declarator is a `ParmVar` linked to no function, KT1 2.9 (f); since Kiln WP-4018 the friend owns its own prototype parameters, and only *qualified* friends adopt nested prototype parameters, Kiln `spec/ast.md` §18.3 — in an unqualified friend specialisation a nested prototype parameter stays with the class, as on error recovery; `operands-friend-spec-param-nested` proves it) |
 
 In a trigger's range a name of the unit is written by its entity, so
 a transform that changes which names are written there (a typedef
@@ -1196,8 +1196,11 @@ otherwise its own unit is keyed in the unmapped (dependency) view. It has
 a unit in the **other** view too when that view exists. **A view of a
 namespace exists iff a member of that view exists in it**, where a member
 is (a) an entity whose semantic parent is the namespace, declared by the
-source or made by the compiler (`std::__va_list`, the implicit
-`std::align_val_t`); an entity with C language linkage, which is keyed
+source or made by the compiler inside a written namespace (the implicit
+`std::align_val_t` when `std` is opened in source; a namespace whose every
+opening is compiler-implicit, such as `AArch64`'s hidden `std` around
+`std::__va_list`, has no owned entities and is omitted from namespace
+views and `E(k)` below, WP-251); an entity with C language linkage, which is keyed
 under `c_linkage`, is a member of every namespace one of its declarations
 is in, through linkage specifications, as lookup finds it there (WP-141
 second review F1; mapped iff the declaration is in an owned file and the
@@ -1226,18 +1229,35 @@ A4; fixtures `tests/rules/views/untouched-*`). The unit in the other view
 is written only when its key differs from the namespace's own key, so
 that a table that maps nothing adds none (and the dedup below is not
 relied on). It has the namespace's **one digest**, the digest of its own
-unit (every opening: the `inline` bit and the attributes of the whole
-chain), and the own unit's cause. The digest is not per view: a fact that
-one view's openings hold (an `inline` written only by the dependency, a
-`[[deprecated]]` added by an owned opening) changes what the other view's
-members mean (`spec/landed/digest/WP-140.md`, why option A, a digest per
-view, was rejected; fixtures `tests/rules/views/inline-reopened-plain`,
-`deprecated-owned-opening`, `deprecated-dependency-opening`,
+unit, and the own unit's cause. That digest holds the facts of the
+namespace over every opening, and no fact of one opening's declarations
+(WP-261, `docs/design/notes/261-view-attributes.md`): the `inline` bit
+(set if any opening says `inline`) and the namespace's attributes by
+class (`spec/digest-kinds.md` §10.1, "A namespace"): `visibility` and
+`type_visibility` are not written, since they apply to the declarations
+of their own opening and each such declaration's unit writes the pair
+it takes (row `enclosing`, `spec/digest-kinds.md` §1.7); `deprecated`
+and `unavailable` are a set over the openings; every other attribute is
+written per opening, marked by whether that opening is the namespace's
+first (an `abi_tag` is read on the first opening only). The digest is not
+per view: a fact that one view's openings hold (an `inline` written only
+by the dependency, a `[[deprecated]]` added by an owned opening) changes
+what the other view's members mean (`spec/landed/digest/WP-140.md`, why
+option A, a digest per view, was rejected; fixtures
+`tests/rules/views/inline-reopened-plain`, `deprecated-owned-opening`,
+`deprecated-dependency-opening`,
 `existing/shared-detail-deprecated-opening`,
-`existing/shared-detail-inline-opening`). Its cost: an attribute that
-applies only to the declarations of its own opening (`visibility`)
-changes both views' units, and fails closed
-(`views/visibility-owned-opening`). So a move into a namespace that a
+`existing/shared-detail-inline-opening`). So a `visibility` on a
+dependency's opening, on the moved opening, or on both, kept as it was
+for each declaration, leaves the views' units equal
+(`views/visibility-readonly-opening`, `visibility-both-openings`,
+`visibility-owned-opening`), and a declaration whose opening's
+visibility changes is changed itself (`views/visibility-swapped-openings`).
+Stated limits (all fail closed): a `deprecated` on one side of a split
+only is a difference; an attribute of the third class on a dependency's
+opening rejects a split unless the moved part's openings carry the same
+groups; a tag written on a reopening (which clang ignores) still has to
+match by position. So a move into a namespace that a
 dependency also opens or that already holds existing owned code compares
 the mapped view's unit with the pre-image's namespace (`verify.md` §2.1).
 A view unit is **named** by the name its key denotes and the namespace it
@@ -1297,7 +1317,16 @@ exists, by the definition of the paragraph above (the same predicate). An
 owned opening with nothing in it holds nothing (it enters no `E(k)` and
 writes no view unit), yet gives the namespace its mapped view key for
 references (WP-143 F3). `E(k)` is the set of namespaces of the image that
-hold something under `k`. The reference is **whole for `k`** if every
+hold something under `k`, omitting any namespace whose every opening is
+compiler-implicit (such as `AArch64`'s implicit `std` around
+`std::__va_list`, or an unextended implicit `std` for `std::align_val_t`,
+which are derived on demand in §2.2). Even when a directive nominates an
+implicitly-defined `std` or a rule targets `std` (affecting only owned
+entities), an all-implicit namespace holds no owned entities and is never
+split, so any reference to it is plain in any image where it is
+all-implicit; once a written
+opening extends it, it is no longer all-implicit and remains in `E(k)`
+(WP-251). The reference is **whole for `k`** if every
 namespace of `E(k)` is named: by this alias; or, for a using-directive,
 by the using-directives of the same enclosing namespace **entity** in the
 same file, taken together (never by those of another namespace that has
@@ -3068,6 +3097,15 @@ qualifier; a resolved row reads `qualifier` and `args` into own-spelling and
 does not write `found` (design 232r §2.3: target selection already happened);
 and `operands::friend_form` gates pure-namespace qualifier skipping to
 `Specialization` rows. `scheme` stays `3` for the same reason.
+
+WP-261 (`docs/design/notes/261-view-attributes.md`) writes a namespace's
+attributes by class (`spec/digest-kinds.md` §10.1, "A namespace"), so
+every namespace unit's bytes change (the empty form included), and it
+closes a wrong equal: an `abi_tag` moved from a reopening of an inline
+namespace to its first opening changes mangling and compared equal
+(`wrong-images/wp261/w03-abi-tag-first`). By the rule above that would
+move the number if a baseline of scheme 3 were recorded; none is
+(`bench/baselines` dates from WP-050), so WP-261 shares `scheme = 3`.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

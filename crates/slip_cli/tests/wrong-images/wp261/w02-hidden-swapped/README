@@ -1,0 +1,3 @@
+Design 261 w02: visibility("hidden") moves between two owned openings of legacy.
+clang++-19: mine HIDDEN -> DEFAULT, other DEFAULT -> HIDDEN. The namespace's attribute list is the
+same in both images: the members alone reject (mutant M4 of design 261).

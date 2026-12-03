@@ -8,5 +8,4 @@
 # declaration's DeclId. On side A, std::align_val_t's redeclaration chain now holds the implicit
 # declaration in the plain opening AND the written redeclaration in the hidden opening, so
 # enclosing::chain_pair_with marks std::align_val_t indeterminate (`VisibilityByUse`).
-changed std
 indeterminate std::align_val_t

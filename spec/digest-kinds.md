@@ -319,6 +319,10 @@ which is keyed in its namespace (§2.4): `tag 1538`, then
      are at file scope; `enclosing/implicit-align-val-t-beside-written`),
      and one would make the unit indeterminate, never a wrong equal.
 
+An opening's `visibility` and `type_visibility` are written by this
+row, in the unit of each declaration they apply to, and by no
+namespace's unit (§10.1, "A namespace"; WP-261).
+
 A namespace's unit has no such row: a namespace has no symbol, its own
 linkage is read by reflection alone (`has_internal_linkage(^^n)`), whose
 result is a value of the unit that asks, and its unit is one for every
@@ -3120,7 +3124,7 @@ target), the row's semantic parts are written into the friend unit's stream.
 | `qualifier_loc` | location | out | - |  |
 | `args` | written | out | - | a template-id's arguments as written; the target, a specialisation, holds the converted ones |
 | `entity` | entity | out | - | what the written name refers to, when it is not the target: a candidate per specialisation; the friend declaration and its target are written |
-| `found` | entity | out | - | the function templates lookup of a template-id's name found ([temp.friend]/1.3): the target is the specialisation chosen |
+| `found` | entity | out | - | the first declarations lookup of the written name found: function templates for a specialisation ([temp.friend]/1.3; the target is the specialisation chosen) and functions and function templates for a dependent function friend (Kiln WP-4058) |
 | `heads` | written | out | - | the friend's own template-heads, which the friend declaration holds and its unit writes |
 | `requires` | child | out | - | the friend's trailing requires-clause, which the friend declaration holds (`TemplateTables` `trailing_requires`) |
 
@@ -3130,7 +3134,7 @@ target), the row's semantic parts are written into the friend unit's stream.
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `0` | written | out | - | a leading `::`, a `template` keyword, a friend of every specialisation (its own head deduces the qualifier's arguments, which the friend declaration's head holds), matched per specialisation, accepted with clang's `-Wunsupported-friend` warning: the form, read with `FriendForm` |
+| `0` | written | out | - | a leading `::`, a `template` keyword, a friend of every specialisation (its own head deduces the qualifier's arguments, which the friend declaration's head holds), matched per specialisation, accepted with clang's `-Wunsupported-friend` warning, or whether a dependent function friend's definition-time `found` set is complete (Kiln WP-4058): the form, read with `FriendForm` |
 
 ### `kiln_ast::friend_form::FriendDeclSpecBits`
 
@@ -3162,6 +3166,36 @@ target), the row's semantic parts are written into the friend unit's stream.
 | `Destructor` | flag | out | - | read with `FriendForm` |
 | `Conversion` | flag | out | - | read with `FriendForm` |
 | `Class` | flag | out | - | read with `FriendForm` |
+
+### `kiln_ast::friend_form::FriendBinding`
+
+`kind=struct; pin=schema`
+
+How a friend declaration's name was looked up and what it bound (Kiln
+WP-4003, WP-4009, `kiln_ast/src/friend_form.rs:46`, Kiln `spec/ast.md`
+§23.7). What a friend declares is the friend declaration, its target
+(`FriendTarget`) and its redeclaration chain; the binding records how lookup
+reached them, so its rows are `out` (parity with the old pin).
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `rule` | flag | out | - | `FriendBindingRule`: which lookup the friend's name took |
+| `bound` | entity | out | - | the first declaration of the entity bound (a candidate in a dependent pattern); the friend's target and chain are the facts |
+| `via` | entity | out | - | the using-declaration whose shadow lookup went through: how the name was reached (digest §1 rule 2), as `shadow_named` |
+| `introduces` | flag | out | - | whether the friend introduced a new entity in the innermost scope; the friend's chain says the same |
+
+### `kiln_ast::friend_form::FriendBindingRule`
+
+`kind=enum; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `InnermostNamespace` | flag | out | - | read with `FriendBinding` |
+| `Ordinary` | flag | out | - | read with `FriendBinding` |
+| `Qualified` | flag | out | - | read with `FriendBinding` |
+| `EnclosingClass` | flag | out | - | read with `FriendBinding` |
+| `Implicit` | flag | out | - | read with `FriendBinding` |
+| `InnermostNamespaceSubtree` | flag | out | - | read with `FriendBinding` |
 
 ### 5.7 Cold maps and the arena
 
@@ -3225,6 +3259,8 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `written_decl_type` | written | unsupported | - | the declared type as written (sugar and placeholder included) of a deduced-placeholder variable or deduced-return function when the deduced part contains a written expression (Kiln WP-3640, `kiln_ast/src/decl.rs:1945`): read by `docs/wp/WP-156.md` (not read here; parity with the old pin) |
 | `decl_qualifier` | written | unsupported | - | the nested-name-specifier written on a declaration's declarator-id, tag head, `using enum`, or qualified friend (Kiln WP-3690, WP-3721, `kiln_ast/src/decl.rs:1952`): read by `docs/wp/WP-126.md` and `docs/wp/WP-156.md` (not read here; parity with the old pin) |
 | `friend_spec_locs` | location | out | - | token locations of the decl-specifiers recorded in `FriendForm::specs` (Kiln WP-3732) |
+| `friend_bindings` | entity | out | - | a friend's lookup rule, bound entity and using-declaration `via` (Kiln WP-4003, WP-4009, `kiln_ast/src/decl.rs:1952`); the rows are `FriendBinding`'s |
+| `friend_spec_using_candidates` | entity | out | - | the using-declarations, parallel to `FriendForm::found`, along a dependent friend template-id's candidates (Kiln WP-4003, `kiln_ast/src/decl.rs:1955`): how the candidates were reached, as `shadow_named` |
 
 `lexical_ctx` is written as `ref*sorted`: for each declaration counted,
 a `Ref` to the nearest context that encloses the place it was written
@@ -5738,7 +5774,7 @@ The encoding `attrs` writes an attribute list: a count, then each node as
   `definition`'s: for a class every node, for a function the nodes of
   kinds `WEAK` and `PRAGMA_CLANG_SECTION`; and the annotations of a
   class's declaration made by instantiation are `definition`'s too.
-- For a declaration other than a parameter, `attrs` is three parts:
+- For a declaration other than a parameter or a namespace, `attrs` is three parts:
   the own lists of the declarations before the defining one (all of them
   when there is none), empty lists left out, preceded by their count;
   `opt`, present when there is a defining declaration, with its own
@@ -5768,6 +5804,36 @@ The encoding `attrs` writes an attribute list: a count, then each node as
   reads, which makes a move between declarations a reported difference.
   Within a list the order is kept: Kiln mangles the `enable_if`
   conditions of a function in it (kiln_abi `mangle.rs:1904`).
+- **A namespace** (WP-261, `docs/design/notes/261-view-attributes.md`):
+  its chain is its openings, first opening first, and each opening's
+  own list is sorted by the node's kind into three classes, which
+  replace the three parts above:
+  1. **opening-scoped**, kinds `VISIBILITY` and `TYPE_VISIBILITY`: not
+     written. They apply to the declarations of their own opening (and
+     of the openings nested in it), whose units write the visibility
+     pair they take (row `enclosing`, §1.7), never to the namespace,
+     which has no symbol. Each node is still read as `record AttrNode`
+     is, and a cause it raises (an unchecked node, a visibility word
+     outside 0–2) is the unit's;
+  2. **availability**, kinds `DEPRECATED` and `UNAVAILABLE`: a set,
+     `count` then each distinct node over every opening, each encoded
+     alone as `record AttrNode`, sorted by its encoded bytes, equal
+     encodings written once. clang reads them as a fact of the
+     namespace where it is named; which opening holds one is not read;
+  3. **every other kind** Kiln attaches (`ABI_TAG`, `ANNOTATE`, and any
+     kind added later, unless a design names it for class 1 or 2): the
+     openings whose list of these nodes is not empty, preceded by their
+     count, each written as `bool` (the opening is the namespace's
+     first declaration, `Ast::first`), then the list (`count`, then
+     each node as `record AttrNode`, in stored order). The mark is
+     read: clang and Kiln's mangler take an inline namespace's
+     `abi_tag` from its first opening only (`kiln_abi` `mangle.rs`
+     `write_abi_tags`), so a tag moved between the first opening and a
+     reopening is a difference.
+
+  Then the annotations of the chain, as one list (§10.5). With no node
+  and no annotation on any opening the stream is `count 0`, `count 0`,
+  `count 0`.
 - For a parameter of a function, the lists are those of parameter *i*
   (its `ParamData` `index`) of the declarations of the function's chain
   except those at block scope (`decl_func::param_decls`), instantiated
@@ -6349,10 +6415,13 @@ field as owner, and the field's stream walks the width). A consteval
 block's synthesized lambda is the block's (digest §4.3 "An owner keyed
 by its content"). An owner that is a namespace, a class, an
 enumeration or the translation unit (a lambda-expression in a
-`static_assert`, in a base-specifier, in an enumerator's initialiser)
-has no stream that numbers the closure: the closure has no key, and
-what refers to it is indeterminate
-(`Unsupported("local/closure-owner")`).
+`static_assert`, in a base-specifier, in an enumerator's initialiser),
+or a parameter linked to no function (a prototype parameter of a friend
+specialisation such as
+`struct FL { friend void ftn<>(int (*)[sizeof([] { return X{}; }())]); };`,
+or a parameter of a function-pointer type), has no stream that numbers
+the closure: the closure has no key, and what refers to it is
+indeterminate (`Unsupported("local/closure-owner")`).
 
 A capture's `var` is `Ref::local` in the stream that holds the
 lambda-expression. An init-capture declares its variable: the variable

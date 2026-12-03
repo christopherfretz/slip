@@ -246,3 +246,8 @@ Every parsed fixture carries its clang 19 status (the proof named). All are perm
 - **That removing losing candidates never changes a winner** is the usual overload argument (a best viable function stays best in a subset holding it); it is why K-a is safe to rely on, and the judge covers the converse.
 - **`p8`/`p9` on a real basis:** I assert the fold's holds make them unreachable today; I did not build a basis to check.
 - **The 0.5 % stop threshold** is my choice.
+
+## Errata (coordinator, 2026-12-03, from WP-253 fix round 1)
+- **§6 `rq_name_anchor_alias`, leader position:** `NA::f()` with a file-scope `namespace NA = legacy;` follows §2.1–§2.2: `spell_m legacy` at `f`, not `keep`. A kept `NA::f()` is right only if the fold also retargets `NA` (WP-245); `acme::f()` is right either way.
+- **§3, `contested_split`:** for contest classification only, `Out` counts as a demanded side, so an `Out`-vs-`M` contest is `contested_split` (the "covers the old meaning" intent). No contest is of no kind. Test `rq_contest_out_vs_m_is_split`.
+- **§4, `m4.rq.hold_gap_udir`:** reachable on a parsed unit when the holder is a file-scope function (no hold can tie it); counted and tested.

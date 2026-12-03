@@ -489,8 +489,10 @@ fn digest_filtered(
     digest_all(src).into_iter().filter(|(_, n, _)| keep(n)).map(|(k, _, c)| (k, c)).collect()
 }
 
-/// Digests `src` with names: each unit's key, name and causes.
-fn digest_all(src: &str) -> Vec<(slip_model::Digest, String, Vec<crate::Cause>)> {
+/// Digests `src` with names: each unit's key, name, causes, and exact [`crate::DigestWork`].
+fn digest_all_counted(
+    src: &str,
+) -> (Vec<(slip_model::Digest, String, Vec<crate::Cause>)>, crate::DigestWork) {
     let files = [("main.cpp", src)];
     let snippet = slip_kiln::snippet::Snippet {
         files: &files,
@@ -504,7 +506,7 @@ fn digest_all(src: &str) -> Vec<(slip_model::Digest, String, Vec<crate::Cause>)>
         let input =
             Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let rules = RuleTable::empty();
-        let o = crate::digest(
+        let (o, work) = crate::digest_counted(
             &input,
             &crate::Options {
                 rules: &rules,
@@ -519,15 +521,22 @@ fn digest_all(src: &str) -> Vec<(slip_model::Digest, String, Vec<crate::Cause>)>
                 owned_lists: false,
             },
         );
-        o.names
+        let units = o
+            .names
             .iter()
             .map(|(k, n)| {
                 let causes = o.causes.iter().filter(|(c, _)| c == k).map(|(_, c)| *c).collect();
                 (*k, n.clone(), causes)
             })
-            .collect()
+            .collect();
+        (units, work)
     })
     .expect("the snippet parses")
+}
+
+/// Digests `src` with names: each unit's key, name and causes.
+fn digest_all(src: &str) -> Vec<(slip_model::Digest, String, Vec<crate::Cause>)> {
+    digest_all_counted(src).0
 }
 
 /// F1: `h`'s found set is left out of its profile, so its key is the
@@ -604,26 +613,41 @@ fn chain(n: usize) -> String {
 }
 
 /// F4: a type met again below a depth-limit hit is not walked again
-/// within one outermost type digest: each chain is digested in a bounded
-/// time, and the ones deeper than `DEPTH_LIMIT` are too deep.
+/// within one outermost type digest: each chain is digested in linear
+/// walk steps (exact work counter, WP-235; plus 60 s hang backstop), and
+/// the ones deeper than `DEPTH_LIMIT` are too deep.
 #[test]
 fn a_chain_at_the_depth_limit_is_linear() {
-    for (n, deep) in [(190, false), (205, true), (400, true)] {
+    // Tightened to ~2.4-3.3x over measured type_steps (n=190: 955, n=205: 4590,
+    // n=400: 82785; WP-235 N-8).
+    for (n, deep, budget) in [(190, false, 3_000u64), (205, true, 15_000), (400, true, 200_000)] {
         let src = chain(n);
-        // On a thread of its own, so that a walk that does not end fails
-        // the test instead of hanging it.
+        // On a thread of its own with a 60 s hang backstop, so an exponential
+        // regression fails cleanly instead of hanging the test binary.
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .stack_size(crate::STACK_SIZE)
             .spawn(move || {
-                let _ = tx.send(digest_named(&src, "f("));
+                let (units, work) = digest_all_counted(&src);
+                let f: Vec<_> = units
+                    .into_iter()
+                    .filter(|(_, nm, _)| names(nm, "f(") && !nm.ends_with("::<operands>"))
+                    .map(|(k, _, c)| (k, c))
+                    .collect();
+                let _ = tx.send((f, work));
             })
             .expect("a thread");
-        let f = rx
+        let (f, work) = rx
             .recv_timeout(std::time::Duration::from_mins(1))
-            .unwrap_or_else(|_| panic!("n = {n}: not done in 60 s"));
+            .unwrap_or_else(|_| panic!("n = {n}: hung (not done in 60 s)"));
         assert_eq!(f.len(), 1, "n = {n}");
         assert_eq!(f[0].1.contains(&crate::walk::TOO_DEEP), deep, "n = {n}: {:?}", f[0].1);
+        eprintln!("expr_profile n={n}: type_steps={} work={work:?}", work.type_steps);
+        assert!(
+            work.type_steps > 0 && work.type_steps <= budget,
+            "n = {n}: type_steps={} exceeded budget <= {budget} ({work:?})",
+            work.type_steps
+        );
     }
 }
 
@@ -910,7 +934,10 @@ const SAMPLES: &[(&str, &str)] = &[
     ("CXXOperatorCallExpr", "template<class T> auto f(T t) -> decltype(t + (S() + 1));"),
     ("CXXRewrittenBinaryOperator", "template<class T> auto f(T t) -> decltype(t + (S() != S()));"),
     ("BinaryConditionalOperator", "template<class T> auto f(T t) -> decltype(t ?: 1);"),
-    ("ParenListExpr", "template<class T> auto f(T t) -> decltype(new (t) S());"),
+    // A type-dependent initializer: since Kiln WP-3902 (#1073 `0225e8e62`) a
+    // non-dependent allocated type builds a non-dependent `()` initializer in the
+    // pattern, so `new (t) S()` no longer keeps a `ParenListExpr`.
+    ("ParenListExpr", "template<class T> auto f(T t) -> decltype(new (t) S(t));"),
     ("InitListExpr", "template<class T> auto f(T t) -> decltype(T{t, 1});"),
     (
         "DesignatedInitExpr",

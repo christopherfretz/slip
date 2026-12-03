@@ -2137,9 +2137,9 @@ auto dep_only(T a, T b, T* p, Ts... ts) {
 fn assoc_set_nested_function_types_memoised() {
     // Notes: nested binary-branching function types `F_k = void(*)(F_{k-1}, F_{k-1})`
     // have `2^25` syntactic paths (depth 50 <= MAX_DEPTH 64). With per-type
-    // memoisation and set deduplication, `associated_set` finishes in < 1 ms.
+    // memoisation and set deduplication, `associated_set` visits each canonical
+    // type O(1) times (exact work counter, WP-235).
     use std::fmt::Write as _;
-    use std::time::Instant;
 
     let mut src = String::from(
         "namespace leaf { struct L {}; }\n\
@@ -2154,18 +2154,16 @@ fn assoc_set_nested_function_types_memoised() {
         let ns_leaf = find_ns(u, "leaf");
         let rec_l = find_decl(u, DeclKind::CXXRecord, "L");
         let t = var_type(u, "f25");
-        let t0 = Instant::now();
-        let res = associated_set(u, &[t]);
-        let dt = t0.elapsed();
-        eprintln!("associated_set(F25) took {:.6}s", dt.as_secs_f64());
+        let (res, work_steps) = slip_kiln::written::associated_set_counted(u, &[t]);
+        eprintln!("associated_set(F25) work_steps={work_steps}");
         let set = res.as_known().expect("F25 (depth 50 <= 64) must succeed");
         assert_eq!(set.namespaces, vec![ns_leaf]);
         assert_eq!(set.classes, vec![rec_l]);
         assert!(set.enums.is_empty());
         assert!(
-            dt.as_secs_f64() < 0.5,
-            "nested function type F25 took {:.4}s (memoisation regression)",
-            dt.as_secs_f64()
+            work_steps <= 220,
+            "nested function type F25 took {work_steps} expand_type_cached visits \
+             (memoisation regression; expected linear <= 220, measured ~102, unmemoised is > 2^25)"
         );
     });
 }
@@ -5790,7 +5788,10 @@ C3 c3 = lib::A{};
 /// same-result variant (the alias guide's `==` at 320 has its pattern
 /// entry only: no row, open in `operator_exprs`) and K-f1 in a class
 /// template (ledger row 79; 482: the dependent `==` of the constructor
-/// template's `explicit` fails closed on its specialization).
+/// template's `explicit` fails closed on its specialization). Since Kiln
+/// WP-3861 (#1028, pin `647e2d61f`, WP-241) the in-class specialization
+/// `template <> W(lib::A)` keeps the template's explicit-specifier, so 482
+/// has a spec row for it as well as for `W<int>`'s: both fail closed.
 #[test]
 fn wp218_fr1_r78_and_kf1_class_template_entries() {
     let src = r"namespace lib {
@@ -5815,7 +5816,10 @@ int v = f(lib::A{});
             (154, vec!["dep"]),
             (185, vec![]),
             (320, vec!["dep"]),
-            (482, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (
+                482,
+                vec!["dep", "spec:operator/unwalked-spec-row", "spec:operator/unwalked-spec-row"],
+            ),
         ];
         let want: Vec<(usize, Vec<String>)> = want
             .into_iter()

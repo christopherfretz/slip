@@ -151,25 +151,46 @@ enum Mode {
     /// `max_overlap_samples` overlapping samples elapse, so a broken pressure
     /// killer fails cleanly instead of hanging).
     AfterScratchBarrier { tmp: PathBuf, rss: u64, gate: PathBuf, max_overlap_samples: usize },
+    /// Deterministic concurrency barrier (WP-235): writes `gate` once `want`
+    /// distinct fake-worker PIDs are simultaneously alive.
+    ReleaseAfterConcurrent { want: usize, gate: PathBuf },
+    /// Deterministic sample barrier (WP-235): writes `gates[k]` once `k + 1`
+    /// distinct worker PIDs have been sampled (after `sh` has exec'd
+    /// `slip-fake-worker` when `want_worker_exec` is true).
+    ReleaseAfterSamples { gates: Vec<PathBuf>, rss: Option<u64>, want_worker_exec: bool },
+    /// Deterministic pressure-overlap barrier without scratch dirs (WP-235):
+    /// holds two workers on `gate` until both are observed alive simultaneously
+    /// and one is subsequently killed for pressure (or `max_overlap_samples`).
+    ReleaseAfterPressure { rss: u64, gate: PathBuf, max_overlap_samples: usize },
 }
 
 #[derive(Debug, Default)]
 struct BarrierState {
     scratched: HashSet<u32>,
+    seen_pids: HashSet<u32>,
     seen_both: bool,
     overlap_samples: usize,
     released: bool,
+    released_gates: usize,
 }
 
-/// A sampler that reports [`Mode`] and remembers, per pid sampled, the
-/// process's `limits` and `environ` as of its latest sample at which both
-/// could be read: the first sample can land in the `sh` wrapper of §4
-/// before its `ulimit -v` has run.
-#[derive(Debug)]
+/// What [`FakeSampler`] runs once, inside its next sample, between its
+/// reads of `limits` and `environ` and its second look at the process image.
+type BetweenReads = Box<dyn FnOnce(u32) + Send>;
+
+/// A sampler that reports [`Mode`] and remembers, per fake worker sampled,
+/// the process's `limits` and `environ` as of its latest sample whose reads
+/// all describe the worker's own image (WP-266). A sample can land in the
+/// `sh` wrapper of §4 before its `ulimit -v` and `exec`, so a sample counts
+/// as the worker's only when [`worker_image`] found the worker before the
+/// reads (`exec` is one-way) and the same process after them; the barrier
+/// modes then use that one decision for the sampled pid, so a gate is never
+/// released by a sample whose recorded facts are the wrapper's.
 struct FakeSampler {
     mode: Mode,
     seen: Mutex<HashMap<u32, (String, Vec<u8>)>>,
     barrier: Mutex<BarrierState>,
+    between_reads: Mutex<Option<BetweenReads>>,
 }
 
 impl FakeSampler {
@@ -178,9 +199,18 @@ impl FakeSampler {
             mode,
             seen: Mutex::new(HashMap::new()),
             barrier: Mutex::new(BarrierState::default()),
+            between_reads: Mutex::new(None),
         })
     }
 
+    /// Runs `hook` inside the next sample, between its reads and its second
+    /// look at the image (the regression test of WP-266 makes the wrapper
+    /// `exec` there).
+    fn between_reads(&self, hook: impl FnOnce(u32) + Send + 'static) {
+        *self.between_reads.lock().unwrap() = Some(Box::new(hook));
+    }
+
+    /// The fake workers with a recorded sample.
     fn pids(&self) -> usize {
         self.seen.lock().unwrap().len()
     }
@@ -188,15 +218,23 @@ impl FakeSampler {
 
 impl Sampler for FakeSampler {
     fn sample(&self, pid: u32) -> Sample {
+        // The image first, then the reads, then the same image again: a check
+        // made after the reads could vouch for an `exec` that happened
+        // between them (WP-266).
+        let image = worker_image(pid);
         let limits = fs::read_to_string(format!("/proc/{pid}/limits")).unwrap_or_default();
         let environ = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
-        let mut seen = self.seen.lock().unwrap();
-        if !limits.is_empty() && !environ.is_empty() {
-            seen.insert(pid, (limits, environ));
-        } else {
-            seen.entry(pid).or_insert((limits, environ));
+        let hook = self.between_reads.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook(pid);
         }
-        drop(seen);
+        let worker = image.is_some()
+            && worker_image(pid) == image
+            && !limits.is_empty()
+            && !environ.is_empty();
+        if worker {
+            self.seen.lock().unwrap().insert(pid, (limits, environ));
+        }
         match &self.mode {
             Mode::Real => slip_exec::process::ProcSampler.sample(pid),
             Mode::Constant(v) => Sample { rss: *v, hwm: *v },
@@ -230,6 +268,56 @@ impl Sampler for FakeSampler {
                 drop(st);
                 let v = if has_scratch { *rss } else { MIB };
                 Sample { rss: v, hwm: v }
+            }
+            Mode::ReleaseAfterConcurrent { want, gate } => {
+                let mut st = self.barrier.lock().unwrap();
+                if worker {
+                    st.seen_pids.insert(pid);
+                }
+                if !st.released {
+                    let live = st.seen_pids.iter().filter(|&&p| worker_alive(p)).count();
+                    if live >= *want {
+                        st.released = true;
+                        let _ = fs::write(gate, b"go");
+                    }
+                }
+                drop(st);
+                slip_exec::process::ProcSampler.sample(pid)
+            }
+            Mode::ReleaseAfterSamples { gates, rss, want_worker_exec } => {
+                let ready = !*want_worker_exec || worker;
+                if ready {
+                    let mut st = self.barrier.lock().unwrap();
+                    st.seen_pids.insert(pid);
+                    while st.released_gates < gates.len() && st.seen_pids.len() > st.released_gates
+                    {
+                        let _ = fs::write(&gates[st.released_gates], b"go");
+                        st.released_gates += 1;
+                    }
+                }
+                match rss {
+                    Some(v) => Sample { rss: *v, hwm: *v },
+                    None => slip_exec::process::ProcSampler.sample(pid),
+                }
+            }
+            Mode::ReleaseAfterPressure { rss, gate, max_overlap_samples } => {
+                let mut st = self.barrier.lock().unwrap();
+                if worker {
+                    st.seen_pids.insert(pid);
+                }
+                if !st.released {
+                    let live = st.seen_pids.iter().filter(|&&p| worker_alive(p)).count();
+                    if live >= 2 {
+                        st.seen_both = true;
+                        st.overlap_samples += 1;
+                    }
+                    if (st.seen_both && live < 2) || st.overlap_samples >= *max_overlap_samples {
+                        st.released = true;
+                        let _ = fs::write(gate, b"go");
+                    }
+                }
+                drop(st);
+                Sample { rss: *rss, hwm: *rss }
             }
         }
     }
@@ -730,8 +818,10 @@ fn s5_3_jobs_bound_implicit_token_and_tokens_returned() {
         let dir = scratch("tokens");
         let (path, holder) = fifo(&dir, tokens);
         let pool = Pool::from_fifo(&path).unwrap().with_jobs(8);
-        let obs = observers(&["sleep:1000"; 5]);
-        let sampler = FakeSampler::new(Mode::Real);
+        let gate = dir.join("release.gate");
+        let wait_arg = format!("wait:{}", gate.display());
+        let obs = observers(&[wait_arg.as_str(); 5]);
+        let sampler = FakeSampler::new(Mode::ReleaseAfterConcurrent { want: most, gate });
         let r = run_bounded(
             open(&dir),
             &obs,
@@ -742,7 +832,7 @@ fn s5_3_jobs_bound_implicit_token_and_tokens_returned() {
         );
         let s = r.result.unwrap();
         check_run(&s, &r.store, &obs, jobs);
-        assert_eq!(s.run.run.workers_max, most, "{tokens} tokens, -j {jobs}");
+        assert_eq!(s.run.run.workers_max, most as u64, "{tokens} tokens, -j {jobs}");
         assert_eq!(s.statuses[Status::Ok as usize], 5);
         assert_eq!(jobserver::status(&path).unwrap(), tokens, "every token is back");
         drop(holder);
@@ -795,17 +885,29 @@ fn s5_3_plan_order() {
 #[test]
 fn s5_2_worker_jobs_above_one() {
     let dir = scratch("reuse");
-    let obs = observers(&["sleep:300"; 7]);
+    let g0 = dir.join("g0.gate");
+    let g1 = dir.join("g1.gate");
+    let g2 = dir.join("g2.gate");
+    let w0 = format!("wait:{}", g0.display());
+    let w1 = format!("wait:{}", g1.display());
+    let w2 = format!("wait:{}", g2.display());
+    // First job of each 3-job worker process waits until its PID is sampled
+    // (WP-235: no ordering sleep).
+    let obs = observers(&[&w0, "ok", "ok", &w1, "ok", "ok", &w2]);
     let mut opts = options(1, config(0, None));
     opts.worker_jobs = 3;
-    let sampler = FakeSampler::new(Mode::Real);
+    let sampler = FakeSampler::new(Mode::ReleaseAfterSamples {
+        gates: vec![g0, g1, g2],
+        rss: None,
+        want_worker_exec: true,
+    });
     let r = run_bounded(open(&dir), &obs, &fake_worker(3), &opts, &Pool::none(), &sampler);
     let s = r.result.unwrap();
     check_run(&s, &r.store, &obs, 1);
     assert_eq!(s.statuses[Status::Ok as usize], 7);
     assert_eq!(sampler.pids(), 3, "7 jobs, 3 per process");
 
-    let obs = observers(&["ok", "fail:once", "ok", "ok", "sleep:10", "ok"]);
+    let obs = observers(&["ok", "fail:once", "ok", "ok", "ok", "ok"]);
     let sampler = FakeSampler::new(Mode::Real);
     let r = run_bounded(r.store, &obs, &fake_worker(3), &opts, &Pool::none(), &sampler);
     let s = r.result.unwrap();
@@ -881,8 +983,14 @@ fn s6_cap_retry_alone() {
 #[test]
 fn s6_pressure_requeues_newest() {
     let dir = scratch("pressure");
-    let obs = observers(&["sleep:1500", "sleep:300"]);
-    let sampler = FakeSampler::new(Mode::Constant(200 * MIB));
+    let gate = dir.join("release.gate");
+    let wait_arg = format!("wait:{}", gate.display());
+    let obs = observers(&[&wait_arg, &wait_arg]);
+    let sampler = FakeSampler::new(Mode::ReleaseAfterPressure {
+        rss: 200 * MIB,
+        gate,
+        max_overlap_samples: 60,
+    });
     let opts = options(2, config(300 * MIB, Some(GIB)));
     let r = run_bounded(open(&dir), &obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
     let s = r.result.unwrap();
@@ -908,8 +1016,14 @@ fn s6_pressure_requeues_newest() {
 #[test]
 fn s6_budget_zero_never_kills() {
     let dir = scratch("budget0");
-    let obs = observers(&["sleep:200", "sleep:200", "sleep:200"]);
-    let sampler = FakeSampler::new(Mode::Constant(1 << 50));
+    let gate = dir.join("release.gate");
+    let wait_arg = format!("wait:{}", gate.display());
+    let obs = observers(&[&wait_arg, &wait_arg, &wait_arg]);
+    // Hold workers until at least two overlap under `rss = 1 << 50` across
+    // multiple sample rounds so a regression in `budget == 0` pressure
+    // disabling (mutant X5) deterministically triggers a kill (WP-235 N-9).
+    let sampler =
+        FakeSampler::new(Mode::ReleaseAfterPressure { rss: 1 << 50, gate, max_overlap_samples: 6 });
     let r = run_bounded(
         open(&dir),
         &obs,
@@ -921,6 +1035,8 @@ fn s6_budget_zero_never_kills() {
     let s = r.result.unwrap();
     check_run(&s, &r.store, &obs, 3);
     assert_eq!(s.statuses, [3, 0, 0, 0]);
+    assert_eq!(s.ends, [3, 0, 0, 0, 0], "budget 0 must never kill any worker: {:?}", s.ends);
+    assert_eq!(s.run.jobs.len(), 3, "budget 0 must not requeue any worker");
     // No address-space cap either: the worker has this process's limit.
     let address_space = |limits: &str| -> String {
         limits.lines().find(|l| l.starts_with("Max address space")).unwrap().to_owned()
@@ -977,8 +1093,14 @@ fn s2_run_record_carries_its_round() {
 #[test]
 fn s6_address_space_cap_and_env_remove() {
     let dir = scratch("limits");
-    let obs = observers(&["sleep:400"]);
-    let sampler = FakeSampler::new(Mode::Constant(MIB));
+    let gate = dir.join("release.gate");
+    let wait_arg = format!("wait:{}", gate.display());
+    let obs = observers(&[&wait_arg]);
+    let sampler = FakeSampler::new(Mode::ReleaseAfterSamples {
+        gates: vec![gate],
+        rss: Some(MIB),
+        want_worker_exec: true,
+    });
     let mut worker = fake_worker(1);
     let var = "CARGO_MANIFEST_DIR";
     assert!(std::env::var_os(var).is_some(), "cargo sets {var} for tests");
@@ -1005,6 +1127,85 @@ fn s6_address_space_cap_and_env_remove() {
         !vars.iter().any(|v| v.starts_with(format!("{var}=").as_bytes())),
         "{var} was inherited"
     );
+}
+
+/// WP-266: [`FakeSampler`] records a process's `limits` and `environ`, and
+/// releases a barrier, only from a sample whose reads all follow the
+/// worker's `exec`. The worker runs under a wrapper shaped like §4's (`sh`,
+/// the worker's path among its arguments, `ulimit -v` then `exec`) that
+/// first blocks on a fifo, so each step happens exactly where the test puts
+/// it: a sample of the waiting wrapper records and releases nothing; a
+/// sample during which the wrapper is let go and `exec`s (the hook runs
+/// between the reads and the second look, and returns once the worker has
+/// sent `Ready`) records and releases nothing either; the next sample
+/// records the worker's capped limits and releases the gate.
+#[test]
+fn s6_sampler_reads_follow_the_exec() {
+    let dir = scratch("exec-race");
+    let hold = dir.join("hold.fifo");
+    assert!(Command::new("mkfifo").arg(&hold).status().unwrap().success(), "mkfifo");
+    // Held open both ways by the test, so neither the wrapper's open nor the
+    // test's write ever blocks: the wrapper waits in `read` alone.
+    let mut holder = fs::OpenOptions::new().read(true).write(true).open(&hold).unwrap();
+    let gate = dir.join("release.gate");
+    let cap = 2 * 100 * MIB + STACK + GIB;
+    let worker = fake_worker(1);
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "read -r line < \"$1\" || exit 125; shift; ulimit -v {} || exit 125; exec \"$@\"",
+            cap / 1024
+        ))
+        .arg("slip-mem-limit")
+        .arg(&hold)
+        .arg(&worker.program)
+        .args(&worker.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let mut stdout = child.stdout.take().unwrap();
+    let _child = Probe(Some(child));
+    let sampler = FakeSampler::new(Mode::ReleaseAfterSamples {
+        gates: vec![gate.clone()],
+        rss: Some(MIB),
+        want_worker_exec: true,
+    });
+    let address_space = |limits: &str| -> String {
+        limits.lines().find(|l| l.starts_with("Max address space")).unwrap().to_owned()
+    };
+    let ours = address_space(&fs::read_to_string("/proc/self/limits").unwrap());
+    assert_eq!(address_space(&fs::read_to_string(format!("/proc/{pid}/limits")).unwrap()), ours);
+
+    // The wrapper, held before its `ulimit -v`: its cmdline names the worker.
+    let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap();
+    assert!(String::from_utf8_lossy(&cmdline).contains("slip-fake-worker"));
+    sampler.sample(pid);
+    assert_eq!(sampler.pids(), 0, "a sample of the wrapper was recorded");
+    assert!(!gate.exists(), "a sample of the wrapper released the gate");
+
+    // The wrapper applies its cap and `exec`s between the reads and the
+    // second look at the image.
+    sampler.between_reads(move |_| {
+        holder.write_all(b"go\n").unwrap();
+        let mut first = [0u8; 1];
+        stdout.read_exact(&mut first).expect("the worker starts and sends Ready");
+    });
+    sampler.sample(pid);
+    assert_eq!(sampler.pids(), 0, "reads made before the exec were recorded");
+    assert!(!gate.exists(), "the gate was released on reads made before the exec");
+
+    // After the exec: the worker's own limits, and the gate.
+    sampler.sample(pid);
+    assert_eq!(sampler.pids(), 1);
+    assert!(gate.exists());
+    let seen = sampler.seen.lock().unwrap();
+    let (limits, environ) = &seen[&pid];
+    let line = address_space(limits);
+    assert!(line.contains(&format!(" {cap} ")), "{line} (want {cap})");
+    assert!(!environ.is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -1151,13 +1352,30 @@ fn probe() {
     unreachable!("finish ends an interrupted process");
 }
 
-/// Our fake worker with that pid is alive (not gone, not a zombie).
+/// Our fake worker with that pid is alive (not gone, not a zombie, past the
+/// wrapper's `exec`).
 fn worker_alive(pid: u32) -> bool {
+    worker_image(pid).is_some()
+}
+
+/// The start time (`stat` field 22) of the process with that pid, if it is
+/// running the `slip-fake-worker` image and is not a zombie. The image is
+/// its `exe`, not its `cmdline`: the address-space wrapper of §4 is `sh`
+/// with the worker's path among its arguments until it `exec`s (WP-266).
+/// The start time tells a later look whether it is the same process.
+fn worker_image(pid: u32) -> Option<u64> {
     let proc = PathBuf::from(format!("/proc/{pid}"));
-    let stat = fs::read_to_string(proc.join("stat")).unwrap_or_default();
-    let zombie = stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'));
-    let cmdline = fs::read(proc.join("cmdline")).unwrap_or_default();
-    !zombie && String::from_utf8_lossy(&cmdline).contains("slip-fake-worker")
+    let stat = fs::read_to_string(proc.join("stat")).ok()?;
+    let exe = fs::read_link(proc.join("exe")).ok()?;
+    if !exe.file_name()?.to_string_lossy().starts_with("slip-fake-worker") {
+        return None;
+    }
+    let (_, rest) = stat.rsplit_once(')')?;
+    let mut fields = rest.split_whitespace();
+    if fields.next()? == "Z" {
+        return None;
+    }
+    fields.nth(18)?.parse().ok()
 }
 
 /// The fake workers whose parent is `parent`.

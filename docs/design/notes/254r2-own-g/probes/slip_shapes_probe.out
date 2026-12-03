@@ -1,0 +1,20 @@
+ZZF254R2 d03_in_root_inst: legacy::kf [S1gGenerated]
+ZZF254R2 d03_in_root_inst: legacy::KT [S1gGenerated]
+ZZF254R2 d03_in_root_inst: legacy::mv() []
+ZZF254R2 d03_in_root_inst: completed=true
+ZZF254R2 d06_frag_full_qual: legacy::S []
+ZZF254R2 d06_frag_full_qual: legacy::mv() []
+ZZF254R2 d06_frag_full_qual: completed=true
+ZZF254R2 d09_friend_class: legacy::S []
+ZZF254R2 d09_friend_class: legacy::mv() []
+ZZF254R2 d09_friend_class: completed=true
+ZZF254R2 d08_dep_friend_member: legacy::KT []
+ZZF254R2 d08_dep_friend_member: legacy::mv() []
+ZZF254R2 d08_dep_friend_member: completed=true
+ZZF254R2 d10_unqual_friend_in_root: legacy::fr(int) [S1gGenerated]
+ZZF254R2 d10_unqual_friend_in_root: legacy::G [S1gGenerated]
+ZZF254R2 d10_unqual_friend_in_root: legacy::mv() []
+ZZF254R2 d10_unqual_friend_in_root: completed=true
+ZZF254R2 ro_file_opening_owned_fragment: legacy::of() [S1Dependency]
+ZZF254R2 ro_file_opening_owned_fragment: legacy::mv() []
+ZZF254R2 ro_file_opening_owned_fragment: completed=true
