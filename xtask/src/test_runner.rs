@@ -28,6 +28,29 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
+/// Builds a [`Command`] with a cleared environment populated solely with `env`
+/// (`spec/harness.md` §2, Design 246r §2.1).
+///
+/// Every process started by `ci` and `test_runner` goes through this single
+/// constructor so no ambient environment variable can ever leak to a child.
+///
+/// Note on [`slip_exec::process::Child::spawn`]: `Child::spawn` clones the
+/// [`Command`] via [`Command::get_envs`], and Rust's stdlib does not expose
+/// whether `Command::env_clear` was called (in fact `env_clear` discards
+/// `env_remove` tombstones from `get_envs`). Because `xtask` is
+/// `#![forbid(unsafe_code)]`, this process's environment is immutable, so
+/// issuing `cmd.env_remove(k)` for every key in `std::env::vars_os()` before
+/// applying `env` clears the child environment identically for both direct
+/// [`Command`] spawns and [`slip_exec::process::Child::spawn`].
+pub fn command_with_env(program: impl AsRef<OsStr>, env: &[(OsString, OsString)]) -> Command {
+    let mut cmd = Command::new(program);
+    for (k, _) in std::env::vars_os() {
+        cmd.env_remove(k);
+    }
+    cmd.envs(env.iter().map(|(k, v)| (k.as_os_str(), v.as_os_str())));
+    cmd
+}
+
 /// Name of the per-binary duration cache written under the Cargo target
 /// directory. Never affects a step's verdict.
 pub const TIMES_FILE: &str = "slip-ci-times.json";
@@ -232,7 +255,6 @@ pub struct BinarySpec {
     pub args: Vec<OsString>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(OsString, OsString)>,
-    pub env_remove: Vec<OsString>,
 }
 
 /// Why a test binary failed.
@@ -322,6 +344,10 @@ pub struct RunOptions<'a> {
     /// When `true`, strips verbose passing-test `--show-output` blocks while
     /// surfacing and recording every skip line (WP-240).
     pub filter_show_output: bool,
+    /// Base allow-listed environment passed to every child binary after
+    /// `env_clear()` (WP-246 FR2 / Design 246r §2.1). Per-binary [`BinarySpec::env`]
+    /// entries are layered on top.
+    pub base_env: &'a [(OsString, OsString)],
 }
 
 impl<'a> RunOptions<'a> {
@@ -332,6 +358,7 @@ impl<'a> RunOptions<'a> {
             scratch_base: None,
             heartbeat: DEFAULT_HEARTBEAT,
             filter_show_output: false,
+            base_env: &[],
         }
     }
 }
@@ -922,9 +949,7 @@ pub fn build_specs(
     meta: &WorkspaceMeta,
     cargo: &OsStr,
     root: &Path,
-    env_remove: &[&str],
 ) -> Vec<BinarySpec> {
-    let remove: Vec<OsString> = env_remove.iter().map(OsString::from).collect();
     parsed
         .tests
         .iter()
@@ -1016,7 +1041,6 @@ pub fn build_specs(
                 args: Vec::new(),
                 cwd: manifest_dir,
                 env,
-                env_remove: remove.clone(),
             }
         })
         .collect()
@@ -1189,14 +1213,37 @@ pub fn parse_runner(value: &str) -> Option<Vec<OsString>> {
 /// `host:` line), consulting only `env` (never leaking ambient `PATH` or
 /// `RUSTC` when `env` provides explicit values).
 pub fn target_triple(env: &dyn Fn(&str) -> Option<OsString>) -> Option<String> {
+    let mut pairs = Vec::new();
+    for key in [
+        "CARGO_BUILD_TARGET",
+        "RUSTC",
+        "PATH",
+        "HOME",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "RUSTUP_TOOLCHAIN",
+    ] {
+        if let Some(v) = env(key) {
+            pairs.push((OsString::from(key), v));
+        }
+    }
+    target_triple_with_env(&pairs)
+}
+
+/// Resolves the target triple using `env_vars` directly, running `rustc -vV`
+/// through [`command_with_env`] (cleared environment).
+pub fn target_triple_with_env(env_vars: &[(OsString, OsString)]) -> Option<String> {
+    let lookup = |name: &str| -> Option<OsString> {
+        env_vars.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
+    };
     if let Some(target) =
-        env("CARGO_BUILD_TARGET").and_then(|v| v.into_string().ok()).filter(|s| !s.is_empty())
+        lookup("CARGO_BUILD_TARGET").and_then(|v| v.into_string().ok()).filter(|s| !s.is_empty())
     {
         return Some(target);
     }
     let rustc_raw =
-        env("RUSTC").filter(|v| !v.is_empty()).unwrap_or_else(|| OsString::from("rustc"));
-    let path_env = env("PATH");
+        lookup("RUSTC").filter(|v| !v.is_empty()).unwrap_or_else(|| OsString::from("rustc"));
+    let path_env = lookup("PATH");
     let rustc_prog = if Path::new(&rustc_raw).components().count() == 1 {
         let paths = path_env.as_deref()?;
         std::env::split_paths(paths)
@@ -1206,11 +1253,8 @@ pub fn target_triple(env: &dyn Fn(&str) -> Option<OsString>) -> Option<String> {
     } else {
         rustc_raw
     };
-    let mut cmd = Command::new(rustc_prog);
-    cmd.arg("-vV");
-    if let Some(path) = path_env {
-        cmd.env("PATH", path);
-    }
+    let mut cmd = command_with_env(rustc_prog, env_vars);
+    cmd.arg("-vV").stdin(Stdio::null());
     let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;
@@ -1250,7 +1294,7 @@ pub fn resolve_runner(
         .collect();
     let config_files = find_cargo_configs(root, cargo_home);
 
-    let Some(triple) = target_triple(&lookup) else {
+    let Some(triple) = target_triple_with_env(env_vars) else {
         if !runner_env_keys.is_empty() {
             return Err(format!(
                 "runner env var(s) {} set, but could not determine target triple via `rustc -vV`",
@@ -1840,7 +1884,7 @@ fn pid_is_alive(pid: u32) -> bool {
     }
     #[cfg(unix)]
     {
-        match Command::new("kill")
+        match command_with_env("kill", &[])
             .args(["-0", &pid.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1897,15 +1941,20 @@ struct ScratchDirGuard {
 }
 
 impl ScratchDirGuard {
-    fn create(base: Option<&Path>) -> std::io::Result<Self> {
+    fn create(base: Option<&Path>, base_env: &[(OsString, OsString)]) -> std::io::Result<Self> {
+        let lookup = |name: &str| {
+            base_env
+                .iter()
+                .rev()
+                .find(|(k, _)| k == OsStr::new(name))
+                .map(|(_, v)| v)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
         let root = base
             .map(Path::to_path_buf)
-            .or_else(|| {
-                std::env::var_os("SLIP_TEST_ROOT").filter(|v| !v.is_empty()).map(PathBuf::from)
-            })
-            .or_else(|| {
-                std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
-            })
+            .or_else(|| lookup("SLIP_TEST_ROOT"))
+            .or_else(|| lookup("CARGO_TARGET_DIR"))
             .unwrap_or_else(|| {
                 std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join("target")
             });
@@ -2031,7 +2080,7 @@ pub fn run_binaries_with_options(
         };
     }
 
-    let scratch = match ScratchDirGuard::create(opts.scratch_base) {
+    let scratch = match ScratchDirGuard::create(opts.scratch_base, opts.base_env) {
         Ok(g) => g,
         Err(e) => {
             let msg = format!("cannot create scratch directory for test output: {e}");
@@ -2157,33 +2206,19 @@ fn run_scheduler_loop(
                         let started = Instant::now();
                         active.insert(job_id, (spec.name.clone(), started));
                         let tx_done = tx.clone();
-                        let runner_owned: Option<Vec<OsString>> =
-                            opts.runner.map(<[OsString]>::to_vec);
-                        let scratch_dir = scratch_path.to_path_buf();
+                        let runner = opts.runner;
+                        let base_env = opts.base_env;
                         scope.spawn(move || {
-                            let guard = WorkerGuard {
+                            run_worker(
                                 job_id,
-                                token: Some(tok),
-                                tx: tx_done,
-                                fallback: Some((
-                                    spec.name.clone(),
-                                    spec.timing_key.clone(),
-                                    spec.display_path.clone(),
-                                    spec.target_key.clone(),
-                                    started,
-                                )),
-                            };
-                            let (stdout, stderr, failure) =
-                                execute_one(&spec, runner_owned.as_deref(), &scratch_dir, job_id);
-                            let result = BinaryResult {
-                                name: spec.name,
-                                timing_key: spec.timing_key,
-                                display_path: spec.display_path,
-                                target_key: spec.target_key,
-                                duration: started.elapsed(),
-                                failure,
-                            };
-                            guard.finish(result, stdout, stderr);
+                                tok,
+                                spec,
+                                started,
+                                tx_done,
+                                runner,
+                                base_env,
+                                scratch_path,
+                            );
                         });
                     }
                     Event::Done(done) => {
@@ -2207,6 +2242,41 @@ fn run_scheduler_loop(
         }
         drop(token_req);
     });
+}
+
+#[allow(clippy::too_many_arguments, reason = "worker thread payload from run_scheduler_loop")]
+fn run_worker(
+    job_id: usize,
+    tok: Token,
+    spec: BinarySpec,
+    started: Instant,
+    tx_done: mpsc::Sender<Event>,
+    runner: Option<&[OsString]>,
+    base_env: &[(OsString, OsString)],
+    scratch_path: &Path,
+) {
+    let guard = WorkerGuard {
+        job_id,
+        token: Some(tok),
+        tx: tx_done,
+        fallback: Some((
+            spec.name.clone(),
+            spec.timing_key.clone(),
+            spec.display_path.clone(),
+            spec.target_key.clone(),
+            started,
+        )),
+    };
+    let (stdout, stderr, failure) = execute_one(&spec, runner, base_env, scratch_path, job_id);
+    let result = BinaryResult {
+        name: spec.name,
+        timing_key: spec.timing_key,
+        display_path: spec.display_path,
+        target_key: spec.target_key,
+        duration: started.elapsed(),
+        failure,
+    };
+    guard.finish(result, stdout, stderr);
 }
 
 fn record_completed(
@@ -2260,6 +2330,7 @@ fn write_heartbeat(
 fn execute_one(
     spec: &BinarySpec,
     runner: Option<&[OsString]>,
+    base_env: &[(OsString, OsString)],
     scratch_dir: &Path,
     job_id: usize,
 ) -> (Vec<u8>, Vec<u8>, Option<FailureReason>) {
@@ -2279,18 +2350,15 @@ fn execute_one(
     let has_runner = runner.is_some_and(|r| !r.is_empty());
     let mut cmd = match runner {
         Some([program, args @ ..]) => {
-            let mut c = Command::new(program);
+            let mut c = command_with_env(program, base_env);
             c.args(args).arg(&spec.executable);
             c
         }
-        _ => Command::new(&spec.executable),
+        _ => command_with_env(&spec.executable, base_env),
     };
     cmd.args(&spec.args);
     if let Some(cwd) = &spec.cwd {
         cmd.current_dir(cwd);
-    }
-    for var in &spec.env_remove {
-        cmd.env_remove(var);
     }
     for (k, v) in &spec.env {
         cmd.env(k, v);
