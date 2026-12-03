@@ -2738,7 +2738,10 @@ Normative rules of this section:
 owned file at which the plan holds a `replace` or a `keep`, every member of the
 opening (recursively through nested openings, linkage specifications and
 `export` blocks; the units of §9 M1), whose unit key exists, has σ(unit) =
-π(member). σ is read through `BasisLookup::is_stay`, which records the
+π(member). Implicit and invalid members are not checked (Kiln
+`DeclFlags::IMPLICIT`, `INVALID`): a namespace-scope anonymous union's
+variable and `IndirectField`s are written by the union's text and share its
+unit, so they would only repeat its break (`rq_world_h_skips_implicit_members`). σ is read through `BasisLookup::is_stay`, which records the
 consulted entry. A unit with σ ≠ π fails the map as a broken basis (RQ-1),
 with the error `h_violation: broken basis (RQ-1): <unit> (π <side>, σ
 <side>), …`. On `main`, where the fold does not yet refuse a mixed block
@@ -3032,7 +3035,8 @@ them to compare until package K5 designs a wire form (design §2.9).
   (owned openings included, a mixed opening beside one of all movers);
   contest kinds (`rq_contest_*`, `rq_contested_refused_round_redeclaration`),
   body sites (`rq_x_body_site_counters`), a dependent designator, a macro in
-  the middle of a qualifier, and H skipping implicit members. The order
+  the middle of a qualifier, and H skipping implicit members (a CTAD, a
+  namespace-scope anonymous union). The order
   of `found()`'s sources (complete routes, the definition's set, the row's
   record; incomplete routes unknown), class A's three sources, the holder rule
   and the view rule are pinned on hand-built rows in `requalify/rows.rs`, since

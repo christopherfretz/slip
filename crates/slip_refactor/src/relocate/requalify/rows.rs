@@ -293,7 +293,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             // No anchor: the name ends in a namespace, a using-directive's or an
             // alias's target, which the fold decides (class D); any other role
             // there stops the work (RQ-2).
-            if !matches!(tr.role, RefRole::UsingDirective | RefRole::NamespaceAlias) {
+            if !ends_in_namespace_target(tr.role) {
                 return Err(RowsError::Unclassified(Unclassified {
                     id: terminal,
                     role: tr.role,
@@ -562,6 +562,17 @@ fn names_namespace(ast: &Ast, found: Option<&[DeclId]>) -> bool {
     })
 }
 
+/// Whether a written name with no anchor may end in a row of `role` (RQ-14): a
+/// using-directive's or a namespace alias's target, a namespace the fold
+/// decides (class D). Any other role is unclassified (RQ-2). No parsed name
+/// reaches the other arm (WP-253 probes: qualified operators, literal operators,
+/// constructors, destructors, conversions, `template` and concept names,
+/// `decltype` qualifiers, friend and using declarations, `using enum`), so it is
+/// pinned here.
+fn ends_in_namespace_target(role: RefRole) -> bool {
+    matches!(role, RefRole::UsingDirective | RefRole::NamespaceAlias)
+}
+
 /// A written name's anchor (RQ-14): the first component, from the leader, that
 /// does not name a namespace (`namespaces[i]`); `None` when every one does.
 fn anchor_of(namespaces: &[bool]) -> Option<usize> {
@@ -804,8 +815,8 @@ mod tests {
     use super::super::world::Side;
     use super::RowClass;
     use super::{
-        NoHolder, Proposal, anchor_of, found_decls, holder_side, is_adl, name_class, p0,
-        spec_adl_entries, spell_toward,
+        NoHolder, Proposal, anchor_of, ends_in_namespace_target, found_decls, holder_side, is_adl,
+        name_class, p0, spec_adl_entries, spell_toward,
     };
 
     /// [`p0`] over found declarations that are not namespaces.
@@ -1082,6 +1093,27 @@ mod tests {
         assert_eq!(anchor_of(&[true]), None);
         assert_eq!(anchor_of(&[true, true]), None);
         assert_eq!(anchor_of(&[]), None);
+    }
+
+    /// RQ-14 (§11.1 "Anchor"): a name with no anchor ends in a using-directive's
+    /// or a namespace alias's target; any other role there is unclassified
+    /// (RQ-2), never a default. Mutant W9: the check removed.
+    #[test]
+    fn rq_name_no_anchor_roles() {
+        assert!(ends_in_namespace_target(RefRole::UsingDirective));
+        assert!(ends_in_namespace_target(RefRole::NamespaceAlias));
+        for role in [
+            RefRole::Nns,
+            RefRole::Expr,
+            RefRole::Type,
+            RefRole::Template,
+            RefRole::UsingDecl,
+            RefRole::Redecl,
+            RefRole::Member,
+            RefRole::Elaborated,
+        ] {
+            assert!(!ends_in_namespace_target(role), "{role:?}");
+        }
     }
 
     /// RQ-14: a name's class, in the row order. L when the anchor is local, X

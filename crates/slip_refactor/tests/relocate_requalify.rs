@@ -2808,12 +2808,26 @@ fn rq_row_class_x_macro_mid_qualifier() {
 }
 
 /// WP-248 re-check e N2 (E12): H skips implicit and invalid members
-/// (`is_synthetic_or_invalid`, §11.2). Class template argument deduction makes
-/// implicit deduction guides in the template's namespace, whose unit is the
-/// template (`slip_digest`): with `Box` held in a root renamed whole (π `M`, σ
-/// `S`) each guide would break H again for the same unit. One violation, `Box`'s.
+/// (`is_synthetic_or_invalid`, §11.2). A class template argument deduction in a
+/// root renamed whole (π `M`) whose `Box` stays (σ `S`): one violation, `Box`'s.
+/// A namespace-scope anonymous union puts implicit members in the namespace:
+/// its variable and an `IndirectField` per member, whose unit is the union's
+/// (`namespace_scope_unit`). With the union staying (`stay legacy::au`) in a
+/// root renamed whole, each of them would break H again for the same unit: one
+/// violation, not four (the mutant E12 gives four).
 #[test]
 fn rq_world_h_skips_implicit_members() {
+    let u = one(
+        "rq-h-implicit-union",
+        &[(
+            "a.cpp",
+            "namespace legacy { static union { int au; float bu; }; inline int m() { return 1; } }\nint u() { return legacy::au + legacy::m(); }\n",
+        )],
+        None,
+        "stay legacy::au\n",
+    );
+    assert_eq!(u.h_violations, ["legacy::(anonymous union)"], "{}", dump(&u));
+    assert_eq!(u.counters["m4.rq.h_violation"], 1);
     let s = one(
         "rq-h-implicit",
         &[(
