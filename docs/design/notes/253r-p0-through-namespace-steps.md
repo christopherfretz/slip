@@ -2,7 +2,7 @@
 
 Read: the brief; 195-K whole; 195-Ka whole; `spec/migrate.md` §11, §2.2 kind 7, §4.3 S4, §2.2 WJ2 on `origin/wp/253-p0-per-name` (`d23bd18d5`); `requalify/rows.rs`, `mod.rs` on that branch; WP-253, WP-245; `.build/review-253/findings.md` and its clang sources; design 09 §7 (U1, U2, U3, M6); Kiln `origin/main` `f132b8581` (`spec/ast.md` §18.7.3, §18.16) and the WP-4142 checkpoint `ext/wp-4142` `fd06a8525` (`RouteKind::Qualified`, `QualStep`, `qual_steps`, `using_directive_scopes`; routes not populated).
 
-Ran: 13 clang++-19 proof sets, `.build/fable-253r/cxx/` (`sh run.sh` rewrites `RESULTS.txt`), plus the reviewer's four in `.build/review-253/clang/cl/`. Built nothing; ran no Slip or Kiln code. What I say about Kiln's answers is read from its spec text (§9).
+Ran: 13 clang++-19 proof sets, `docs/design/notes/253r-cxx/` (`sh run.sh` rewrites `RESULTS.txt`), plus the reviewer's four in `review-probes/253` (clang sources kept in the coordinator workspace). Built nothing; ran no Slip or Kiln code. What I say about Kiln's answers is read from its spec text (§9).
 
 ## 0. Decisions
 
