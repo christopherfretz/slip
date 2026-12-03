@@ -2516,6 +2516,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
         &clang_ok,
         "#!/bin/sh\n\
          [ \"$1\" = --probe ] && exit 0\n\
+         [ \"$1\" = --version ] && { echo 'fake clang 19'; exit 0; }\n\
          no_crash=; prev=; mf=; f=\n\
          for a in \"$@\"; do\n\
            [ \"$a\" = -fno-crash-diagnostics ] && no_crash=1\n\
@@ -2524,6 +2525,11 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
            prev=$a\n\
          done\n\
          [ -n \"$no_crash\" ] || { echo 'missing -fno-crash-diagnostics' >&2; exit 99; }\n\
+         if [ -n \"$f\" ] && [ -f \"$f\" ]; then\n\
+           while IFS= read -r line; do\n\
+             case \"$line\" in *'not an int'*) exit 1 ;; esac\n\
+           done < \"$f\"\n\
+         fi\n\
          : > \"$TMPDIR/main-deadbe.cpp\"\n\
          [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
          exit 0\n",
@@ -2554,6 +2560,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
             &p,
             "#!/bin/sh\n\
              [ \"$1\" = --probe ] && exit 0\n\
+             [ \"$1\" = --version ] && { echo 'fake clang 19'; exit 0; }\n\
              prev=; mf=; f=\n\
              for a in \"$@\"; do\n\
                [ \"$prev\" = -c ] && f=$a\n\
@@ -2562,6 +2569,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
              done\n\
              crash=\n\
              while IFS= read -r line; do\n\
+               case \"$line\" in *'not an int'*) exit 1 ;; esac\n\
                case \"$line\" in *CLANG_CRASH*) crash=1 ;; esac\n\
              done < \"$f\"\n\
              if [ -n \"$crash\" ]; then\n\
@@ -3929,9 +3937,14 @@ fn s6_4_clang_lint() {
     );
 
     // End-to-end CLI invocation of `cargo xtask transform --clang-lint --only migrate/ok`.
+    let path_env = std::env::var_os("PATH");
+    let resolved_clang = xtask::transform::resolve_clang_path(&clang, &root, path_env.as_deref());
+    let clang_ver =
+        xtask::transform::probe_clang_version(&resolved_clang, path_env.as_deref()).unwrap();
+    let expected_oracle = xtask::transform::format_clang_oracle(&resolved_clang, &clang_ver);
     let (code, out, err) = xtask_env(&root, &["--clang-lint", "--only", "migrate/ok"], &clang_env);
     assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
-    assert_eq!(out, "clang-lint: 1 passed, 0 failed\n");
+    assert_eq!(out, format!("{expected_oracle}\nclang-lint: 1 passed, 0 failed\n"));
     let (code, out, _) =
         xtask_env(&root, &["--clang-lint", "--only", "migrate/bad-post"], &clang_env);
     assert_eq!(code, Some(1), "out={out}");
@@ -3962,7 +3975,7 @@ fn s6_4_clang_lint() {
     std::fs::write(r_dir.join("pre/a.cpp"), "not valid c++ at all {\n").unwrap();
     let (code, out, err) = xtask_env(&def_root, &["--clang-lint"], &clang_env);
     assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
-    assert_eq!(out, "clang-lint: 1 passed, 0 failed\n");
+    assert_eq!(out, format!("{expected_oracle}\nclang-lint: 1 passed, 0 failed\n"));
 }
 
 // WP-177 FR1 (MF-1, SF-2, SF-3): migrate `expect.txt` set-matching and
@@ -5070,4 +5083,382 @@ fn wp178_fr2_variant_both_orders() {
         run_test(&bb_t, Path::new(FAKE), &bb_work, Some(&clang), false).outcome,
         Outcome::Error(m) if m.contains("the pre-image is not accepted by clang")
     ));
+}
+
+// WP-246 FR1 F0: both `xtask transform` and `xtask transform --clang-lint`
+// print a deterministic `clang: <resolved-abs-path> (<--version first line>)`
+// oracle line naming the exact compiler they used, and `parse_clang_oracle`
+// round-trips valid lines (including nested parens in clang's version string)
+// while rejecting malformed lines.
+#[test]
+fn wp246_transform_prints_resolved_clang_oracle_line() {
+    let clang = require_clang("wp246_transform_prints_resolved_clang_oracle_line");
+    let path_env = std::env::var_os("PATH");
+    let resolved =
+        xtask::transform::resolve_clang_path(&clang, Path::new("/"), path_env.as_deref());
+    let ver = xtask::transform::probe_clang_version(&resolved, path_env.as_deref())
+        .expect("clang --version");
+    let expected = xtask::transform::format_clang_oracle(&resolved, &ver);
+
+    // Round-trip including nested parens in Debian/Ubuntu clang versions.
+    assert_eq!(
+        xtask::transform::parse_clang_oracle(&expected),
+        Some((resolved.to_string_lossy().as_ref(), ver.as_str()))
+    );
+    for bad in [
+        "",
+        "clang: /usr/bin/clang++-19",
+        "clang: /usr/bin/clang++-19 ()",
+        "clang:  (19.1.7)",
+        "not-clang: /usr/bin/clang++-19 (19.1.7)",
+    ] {
+        assert_eq!(xtask::transform::parse_clang_oracle(bad), None, "{bad:?}");
+    }
+
+    // `xtask transform` prints the oracle line when clang is enabled.
+    let (c, _) = standard("wp246-oracle-line", TEST_TXT, |g| g);
+    let (code, out, err) =
+        xtask_env(&c.root, &["--slip", FAKE], &[("SLIP_CLANG", clang.to_str().unwrap())]);
+    assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
+    assert_eq!(
+        out.lines().next(),
+        Some(expected.as_str()),
+        "first line of `xtask transform` must be the clang oracle line:\n{out}"
+    );
+
+    // Wrapper script with identical `--version` reports its OWN resolved path,
+    // never the underlying `clang++-19` path.
+    let wrap = c.root.join("wrap/decoy-clang++");
+    std::fs::create_dir_all(wrap.parent().unwrap()).unwrap();
+    std::fs::write(
+        &wrap,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexec '{}' \"$@\"\n",
+            resolved.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&wrap);
+    let (code_w, out_w, err_w) =
+        xtask_env(&c.root, &["--slip", FAKE], &[("SLIP_CLANG", wrap.to_str().unwrap())]);
+    assert_eq!((code_w, err_w.as_str()), (Some(0), ""), "out={out_w}");
+    let expected_wrap = xtask::transform::format_clang_oracle(&wrap, &ver);
+    assert_eq!(
+        out_w.lines().next(),
+        Some(expected_wrap.as_str()),
+        "wrapper must report its own resolved path:\n{out_w}"
+    );
+    assert_ne!(expected_wrap, expected);
+
+    // A symlink directly to `clang++-19` (or `clang-19`, which shares the same
+    // canonical LLVM binary on Debian/Ubuntu) stays distinct from `clang++-19`.
+    let link = c.root.join("wrap/link-clang++");
+    std::os::unix::fs::symlink(&resolved, &link).unwrap();
+    let resolved_link = xtask::transform::resolve_clang_path(&link, &c.root, path_env.as_deref());
+    assert_eq!(resolved_link, link);
+    assert_ne!(resolved_link, resolved);
+}
+
+// WP-246 FR2 G1 (Design 246r §2.5 & §4): the oracle canary catches an oracle
+// that accepts everything (whether via `CCC_OVERRIDE_OPTIONS="# +-E"` or an
+// accept-all `SLIP_CLANG` wrapper) AND an oracle that rejects everything
+// (reject-all wrapper), in BOTH normal `xtask transform` runs AND
+// `xtask transform --clang-lint`, failing before any test is judged.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests canary across transform and clang-lint modes")]
+fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
+    let clang = require_clang("wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything");
+    let path_env = std::env::var_os("PATH");
+    let resolved =
+        xtask::transform::resolve_clang_path(&clang, Path::new("/"), path_env.as_deref());
+
+    // Normal `xtask transform` fixture (standard valid case).
+    let (c, _) = standard("wp246-canary-run", TEST_TXT, |g| g);
+    // Add a `migrate` fixture under the same root for `--clang-lint`, with a
+    // deliberately BROKEN post-image so an unguarded accept-all oracle would
+    // falsely pass it.
+    let _mig = make_migrate_case(
+        &c.root,
+        "broken-post",
+        "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
+         state: verified\nxfail: fixture only\n",
+        "state verified\n",
+        &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")],
+        &[("a.cpp", "namespace acme { int f() { int bad = \"not an int\"; return bad; } }\n")],
+    );
+
+    let accept_all = c.root.join("wrap/accept-all-clang++");
+    let reject_all = c.root.join("wrap/reject-all-clang++");
+    std::fs::create_dir_all(accept_all.parent().unwrap()).unwrap();
+    std::fs::write(
+        &accept_all,
+        "#!/bin/sh\n\
+         [ \"$1\" = --probe ] && exit 0\n\
+         [ \"$1\" = --version ] && { echo 'fake accept-all 19'; exit 0; }\n\
+         prev=; mf=; f=\n\
+         for a in \"$@\"; do [ \"$prev\" = -c ] && f=$a; [ \"$prev\" = -MF ] && mf=$a; prev=$a; done\n\
+         [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
+         exit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&accept_all, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&accept_all);
+
+    std::fs::write(
+        &reject_all,
+        "#!/bin/sh\n\
+         [ \"$1\" = --probe ] && exit 0\n\
+         [ \"$1\" = --version ] && { echo 'fake reject-all 19'; exit 0; }\n\
+         exit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&reject_all, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&reject_all);
+
+    let modes: &[(&str, &[&str], &str)] = &[
+        ("transform", &["--slip", FAKE], "transform: "),
+        ("clang-lint", &["--clang-lint"], "clang-lint: "),
+    ];
+
+    for &(step, args, summary_prefix) in modes {
+        // (a) `CCC_OVERRIDE_OPTIONS="# +-E"` exported -> real clang stops checking.
+        let (code, out, err) = xtask_env(
+            &c.root,
+            args,
+            &[
+                ("SLIP_CLANG", resolved.to_str().unwrap()),
+                ("CCC_OVERRIDE_OPTIONS", "# +-E +-Wno-unused-command-line-argument"),
+            ],
+        );
+        assert_eq!(code, Some(1), "{step}/ccc: expected failure:\nout={out}\nerr={err}");
+        let want_not_checking = format!(
+            "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed program",
+            resolved.display()
+        );
+        assert!(
+            out.contains(&want_not_checking),
+            "{step}/ccc: missing `{want_not_checking}` in:\n{out}"
+        );
+        assert!(
+            !out.contains(&format!("{summary_prefix}0 passed"))
+                && !out.contains(&format!("{summary_prefix}1 passed")),
+            "{step}/ccc: no test may be judged:\n{out}"
+        );
+
+        // (b) `SLIP_CLANG` pointing to an accept-all wrapper.
+        let (code_a, out_a, err_a) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", accept_all.to_str().unwrap())]);
+        assert_eq!(
+            code_a,
+            Some(1),
+            "{step}/accept-all: expected failure:\nout={out_a}\nerr={err_a}"
+        );
+        let want_accept = format!(
+            "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed program",
+            accept_all.display()
+        );
+        assert!(
+            out_a.contains(&want_accept),
+            "{step}/accept-all: missing `{want_accept}` in:\n{out_a}"
+        );
+        assert!(
+            !out_a.contains(&format!("{summary_prefix}0 passed"))
+                && !out_a.contains(&format!("{summary_prefix}1 passed")),
+            "{step}/accept-all: no test may be judged:\n{out_a}"
+        );
+
+        // (c) `SLIP_CLANG` pointing to a reject-all wrapper -> "cannot run" line.
+        let (code_r, out_r, err_r) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", reject_all.to_str().unwrap())]);
+        assert_eq!(
+            code_r,
+            Some(1),
+            "{step}/reject-all: expected failure:\nout={out_r}\nerr={err_r}"
+        );
+        let want_reject = format!(
+            "{step}: ERROR the clang oracle cannot run: {} rejected `int slip_canary = 0;`",
+            reject_all.display()
+        );
+        assert!(
+            out_r.contains(&want_reject),
+            "{step}/reject-all: missing `{want_reject}` in:\n{out_r}"
+        );
+        assert!(
+            !out_r.contains(&format!("{summary_prefix}0 passed"))
+                && !out_r.contains(&format!("{summary_prefix}1 passed")),
+            "{step}/reject-all: no test may be judged:\n{out_r}"
+        );
+    }
+}
+
+/// WP-246 FR3 N1 (kills mutant N1-M): a clang wrapper that injects
+/// `-fdelayed-template-parsing` passes the well-formed canary AND still
+/// rejects the top-level ill-formed canary, but accepts uninstantiated
+/// template bodies — caught by the template-body canary in both `transform`
+/// and `transform --clang-lint` before any test is judged.
+#[test]
+fn wp246_fr3_n1_template_body_canary_catches_delayed_template_parsing() {
+    let clang = require_clang("wp246_fr3_n1_template_body_canary_catches_delayed_template_parsing");
+    let resolved = xtask::transform::resolve_clang_path(
+        &clang,
+        Path::new("/"),
+        std::env::var_os("PATH").as_deref(),
+    );
+
+    let (c, _) = standard("wp246-n1-tpl-run", TEST_TXT, |g| g);
+    let _mig = make_migrate_case(
+        &c.root,
+        "one",
+        "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
+         state: verified\nxfail: fixture only\n",
+        "state verified\n",
+        &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")],
+        &[("a.cpp", "namespace acme { int f() { return 1; } }\n")],
+    );
+
+    let delayed_wrap = c.root.join("delayed-clang++");
+    std::fs::write(
+        &delayed_wrap,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexec '{}' -fdelayed-template-parsing \"$@\"\n",
+            resolved.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&delayed_wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&delayed_wrap);
+
+    for (step, args, summary_prefix) in [
+        ("transform", &["--slip", FAKE][..], "transform: "),
+        ("clang-lint", &["--clang-lint"][..], "clang-lint: "),
+    ] {
+        let (code, out, err) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", delayed_wrap.to_str().unwrap())]);
+        assert_eq!(
+            code,
+            Some(1),
+            "{step}: -fdelayed-template-parsing must fail:\nout={out}\nerr={err}"
+        );
+        let want = format!(
+            "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed template body",
+            delayed_wrap.display()
+        );
+        assert!(out.contains(&want), "{step}: missing `{want}` in:\n{out}");
+        assert!(
+            !out.contains(&format!("{summary_prefix}0 passed"))
+                && !out.contains(&format!("{summary_prefix}1 passed")),
+            "{step}: no test may be judged:\n{out}"
+        );
+    }
+}
+
+/// WP-246 FR3 residue pin for H3 (`docs/wp/WP-256.md`, `spec/harness.md` §2 (5)):
+/// pins today's derived-path behaviour: when cargo config sets
+/// `[build] target-dir = "<other>"` and `CARGO_TARGET_DIR` is unset,
+/// `xtask transform` builds `slip_cli` into `<other>/debug/slip` yet runs the
+/// stale `<root>/target/debug/slip` instead. WP-256 flips this pin.
+#[test]
+fn wp246_residue_transform_slip_path_is_derived() {
+    let f = Fixture::empty("wp246-residue-stale-slip");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let other_target = outer.join("other-target");
+    let cargo_home = outer.join("cargo-home");
+    std::fs::create_dir_all(repo.join("crates/slip_cli/src")).unwrap();
+    std::fs::create_dir_all(repo.join("target/debug")).unwrap();
+    std::fs::create_dir_all(&other_target).unwrap();
+    std::fs::create_dir_all(&cargo_home).unwrap();
+
+    std::fs::write(
+        repo.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/slip_cli\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("crates/slip_cli/Cargo.toml"),
+        "[package]\nname = \"slip_cli\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+         [[bin]]\nname = \"slip\"\npath = \"src/main.rs\"\n",
+    )
+    .unwrap();
+    let real_marker = outer.join("real-slip.ran");
+    let real_marker_esc = real_marker.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    std::fs::write(
+        repo.join("crates/slip_cli/src/main.rs"),
+        format!(
+            "fn main() {{\n\
+                 let _ = std::fs::write(\"{real_marker_esc}\", \"real\");\n\
+                 std::process::exit(99);\n\
+             }}\n"
+        ),
+    )
+    .unwrap();
+
+    // Minimal `state: usage` transform test (expects exit 2, no store/writes).
+    let case_dir = repo.join("tests/transform/rename/one");
+    std::fs::create_dir_all(case_dir.join("pre")).unwrap();
+    std::fs::write(
+        case_dir.join("test.txt"),
+        "spec: harness §6.2\nrun: rename --from a::f --to g\nstate: usage\nexit: 2\n",
+    )
+    .unwrap();
+    std::fs::write(case_dir.join("pre/a.cpp"), "namespace a { int f() { return 1; } }\n").unwrap();
+    std::fs::write(case_dir.join("expect.txt"), "").unwrap();
+
+    // Cargo config redirects build output to `other_target`.
+    let other_esc = other_target.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    std::fs::write(
+        cargo_home.join("config.toml"),
+        format!("[build]\ntarget-dir = \"{other_esc}\"\n"),
+    )
+    .unwrap();
+
+    // Plant a stale `<root>/target/debug/slip` that satisfies `state: usage`.
+    let stale_log = outer.join("stale.log");
+    let stale_slip = repo.join("target/debug/slip");
+    std::fs::write(
+        &stale_slip,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"$*\" >> '{}'\nexit 2\n",
+            stale_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stale_slip, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&stale_slip);
+
+    let real_cargo = xtask::ci::cargo();
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["transform", "--no-clang"])
+        .current_dir(&repo)
+        .env("CARGO", &real_cargo)
+        .env("CARGO_MANIFEST_DIR", repo.join("xtask"))
+        .env("CARGO_HOME", &cargo_home)
+        .env("SLIP_TEST_ROOT", &outer)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove("MAKEFLAGS")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "residue pin expects today's derived-path run to pass via stale slip:\n\
+         stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        other_target.join("debug/slip").is_file(),
+        "cargo must have built slip_cli into [build] target-dir"
+    );
+    assert!(
+        stale_log.is_file(),
+        "residue pin: today's xtask transform ran stale <root>/target/debug/slip (WP-256 will flip)"
+    );
+    assert!(
+        !real_marker.exists(),
+        "residue pin: today's xtask transform did not run [build] target-dir's slip (WP-256 will flip)"
+    );
 }

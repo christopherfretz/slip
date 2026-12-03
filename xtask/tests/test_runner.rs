@@ -46,7 +46,6 @@ fn spec_for(name: &str, exe: PathBuf) -> BinarySpec {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
-        env_remove: Vec::new(),
     }
 }
 
@@ -187,7 +186,6 @@ fn wp206_artifact_parser_picks_exact_test_executables() {
         &meta,
         OsStr::new("/usr/bin/cargo"),
         Path::new("/workspace/slip"),
-        &["SLIP_DIGEST_ONLY"],
     );
     assert_eq!(specs.len(), 4);
 
@@ -252,7 +250,6 @@ fn wp206_metadata_cross_check_rejects_missing_duplicate_and_extra() {
         &meta,
         OsStr::new("/usr/bin/cargo"),
         Path::new("/workspace/slip"),
-        &[],
     );
 
     let expected = test_runner::verify_specs_match_metadata(&specs, &meta, &[]).unwrap();
@@ -2119,7 +2116,6 @@ fn wp229_f1_probe_entry() {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
-        env_remove: Vec::new(),
     };
     let mut out = Vec::new();
     let mut opts = RunOptions::new(1, None);
