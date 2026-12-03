@@ -35,7 +35,7 @@ use slip_model::migrate::{
 };
 use slip_model::transform::Ownership;
 use slip_reduce::Shards;
-use slip_reduce::fold::{FoldOptions, FoldOutput, fold};
+use slip_reduce::fold::{FoldOptions, FoldOutput, Wraps, fold};
 use slip_refactor::relocate::{
     BlobSink, ObserverFacts, digest_options, extract_facts_from_digest, publish_facts,
 };
@@ -306,7 +306,10 @@ fn run_fold_case(
     for &(rel, src) in pre_files {
         files_map.insert(format!("{root_str}/{rel}").into_bytes(), src.as_bytes().to_vec());
     }
-    let mut opts = FoldOptions::new(rule, ownership);
+    // `Wired`: this harness renders the M3 stayer-run wraps from the fold's runs
+    // (`render_from_fold`), so it reads the fold as a renderer with wraps does
+    // (WP-252: under `Unwired` every `Mixed` root refuses and keeps no runs).
+    let mut opts = FoldOptions::new(rule, ownership, Wraps::Wired);
     opts.policy = policy;
     let fold_out = fold(&VecShards(shard_items), &store.0, &files_map, &mut opts)
         .unwrap_or_else(|e| panic!("{name}: fold failed: {e}"));

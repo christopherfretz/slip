@@ -1878,8 +1878,12 @@ fn adl_hold_closure_bringer_and_macro_using() {
         "{}",
         r2.summary()
     );
+    // WP-252 H-F (`hf_kept_whole`, carried): the staying bringers lie in the refused
+    // `macro_body` span with no run, so the root is kept whole and `Unrelated` and `Other`
+    // stay with it (was: moved; `MacroBody` itself still pins only the bringers).
+    assert!(hf_kept_whole(&r2, "x.h"), "{}", r2.summary());
     assert!(
-        !stays_either(&r2, "legacy::Unrelated") && !stays_either(&r2, "legacy::Other"),
+        stays_either(&r2, "legacy::Unrelated") && stays_either(&r2, "legacy::Other"),
         "{}",
         r2.summary()
     );
