@@ -651,7 +651,15 @@ dependent `Function` and function-template rows), clang binds each
 specialisation by qualified lookup in the named namespace, so the canonical
 qualifier is the referent and is written. `operands::friend_form` scans the
 qualifier's type components only for `Specialization` rows and scans the
-qualifier for all other non-`Class` rows.
+qualifier for all other non-`Class` rows. **Known over-refusal (two-view
+unresolved `Specialization` loser, WP-238 re-check b SF2):** an unresolved
+`Specialization` row inside a class template compares its `found` set by
+referent, so a two-view migration where a staying old-root dependency retains
+a losing candidate (e.g. a `requires false` overload) still rejects the
+template even though the candidate never wins
+(`verify_wrong_images::wp238_fr1_two_view_dep_loser_tmpl_overrefuse`; resolved
+non-template friends do not write `found` and verify,
+`wp238_fr1_two_view_dep_loser_right`).
 
 **A friend class template's own head** (WP-126 fix round 3, WP-211). An entry
 written in the template-head of a friend that names a class template of

@@ -862,6 +862,11 @@ wrong_images! {
     wp238_fr1_fn_dep_other_ns_inst_wrong => "wp238/fn-dep-other-ns-inst-wrong";
     wp238_fr1_two_view_dep_loser_right => "wp238/two-view-dep-loser-right";
     wp238_fr1_two_view_dep_loser_tmpl_overrefuse => "wp238/two-view-dep-loser-tmpl-overrefuse";
+    wp238_close_two_view_fn_dep_split => "wp238/two-view-fn-dep-split";
+    wp238_close_two_view_fn_dep_split_keep => "wp238/two-view-fn-dep-split-keep";
+    wp238_close_two_view_fn_dep_split_inst => "wp238/two-view-fn-dep-split-inst";
+    wp238_close_fn_dep_all_move_right => "wp238/fn-dep-all-move-right";
+    wp238_close_a2_same_sig_no_call => "wp238/a2-same-sig-no-call";
 }
 
 /// WP-238 (FD-1): `wp232/requalified-dependent-friend-right` must have ONLY
