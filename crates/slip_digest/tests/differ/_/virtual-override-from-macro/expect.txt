@@ -1,5 +1,5 @@
 # WP-207 adversarial variant: macro-expanded virtual and `final` methods.
-# WP-231: Kiln §18.9.4 macro-argument `SpecMiss` (ledger row 97): macro-expanded
+# WP-231: Kiln §18.9.4 macro-argument `SpecMiss` (ledger row 98): macro-expanded
 # `typename T::X` drops its SpecRef row and notes a miss on both sides.
 derived-changed VS<n::S>::<definition>
 derived-changed VSF<n::S>::<definition>

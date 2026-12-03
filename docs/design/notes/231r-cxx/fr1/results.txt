@@ -1,0 +1,81 @@
+# fr1.py (WP-231 fix round 1): every case of crates/slip_digest/tests/common/head231r_cases.rs on clang 19.
+# A, B: the images (void_t spelling); PROOF-B: the named proof under -DPROOF -DB (PROVED: static_assert on Base::X);
+# nope-clang: the twin (::X -> ::Nope); expected: the Nope verdict the case states (Kiln half checked by slip_kiln nope_twins).
+bg_gic2                          c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+r3a_macro_explicit               c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+pm3                              c++20 A=ok B=ok PROOF-A=ok PROOF-B=ok nope-clang=rejects expected=Rejects  <== CHECK
+bg_implicit_default              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+miss_other_file                  c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+miss_read_only_file              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+miss_fn_body                     c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+bg_alias_default                 c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+bg_ag1_requires                  c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+bg_ag2_nttp_default              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+bg_ag4_alias_of_alias            c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+bg_ag6_rhs                       c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+bg_alias_concrete_guide          c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+row78_alias_explicit             c++20 A=ok B=ok PROOF-A=ok PROOF-B=ok nope-clang=rejects expected=Rejects  <== CHECK
+g1_new                           c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+g1_functional_cast               c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+g1_return                        c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+g1_nttp                          c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+g1_local                         c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+g1_namespace                     c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+g1_static_member                 c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+g1_fn_template                   c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+g1_ttp                           c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+g1_member_alias                  c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+g1_user_guide                    c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+g1_cxx17_extension               c++17 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+g1_uninstantiated                c++20 A=ok B=ok PROOF-A=ok PROOF-B=ok nope-clang=accepts expected=Accepts  <== CHECK
+inst_alias_explicit_ag8          c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+bg_member_guide_outer            c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+bg_nested_implicit_outer         c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+ex1                              c++20 A=ERR:no viable constructor or deduction guide for deduc B=ERR:no viable constructor or deduction guide for deduc PROOF-A=ERR:no viable constructor or deduction guide for deduc PROOF-B=ERR:no viable constructor or deduction guide for deduc nope-clang=rejects expected=Rejects  <== CHECK
+ex2                              c++20 A=ok B=ok PROOF-A=ok PROOF-B=ok nope-clang=rejects expected=Rejects  <== CHECK
+ex4                              c++20 A=ok B=ok PROOF-A=ERR:too many arguments provided to function-like macro PROOF-B=ERR:too many arguments provided to function-like macro nope-clang=rejects expected=Rejects  <== CHECK
+g1_cxx17_none                    c++17 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+dc_nttp_default                  c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+redecl_noexcept                  c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+redecl_fn_head                   c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+nttp_type_alias                  c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+noexcept_member                  c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+explicit_ctor_tmpl               c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+noexcept_operand                 c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+nttp_type_class_explicit         c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+nttp_type_var                    c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+nttp_type_member_tmpl            c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+nttp_type_concept                c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+noexcept_fn                      c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+dc_nttp_default_raw              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+redecl_fn_head_raw               c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+ne5                              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+p_partial_spec_args              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+p_var_partial_spec_args          c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+c2_member_partial                c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+c3_partial_in_fn                 c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+ps_macro                         c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+ps_twice                         c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+f_class_instantiation            c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_member_class                   c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_member_function                c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_exception_spec                 c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_function_spec                  c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_static_data_member             c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_alias_template                 c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_enum                           c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_nsdmi                          c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_default_template_arg           c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_default_function_arg           c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_default_arg_checking           c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_var_template_instantiation     c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_var_template_init              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_deduced_arg_substitution       c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+f_explicit_arg_substitution      c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+f_constraints_check              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+f_concept_check                  c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+f_requirement                    c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+f_prior_arg_substitution         c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_building_guides_class          c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_partial_ordering_ttp           c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+f_lambda_substitution            c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects

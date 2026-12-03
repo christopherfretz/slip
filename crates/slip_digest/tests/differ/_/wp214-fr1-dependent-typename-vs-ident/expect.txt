@@ -1,6 +1,6 @@
 changed S::S<T>()
 derived-changed S<T1>::S()::<definition>
-# WP-231: Kiln WP-3919 bug K3 (ledger row 96): `ctor_initializer` has no written
+# WP-231: Kiln WP-3919 bug K3 (ledger row 97): `ctor_initializer` has no written
 # occurrence scope when `T::Bx` appears in both base-specifier and mem-initializer,
 # dropping the mem-init SpecRef row and noting a miss on side A only.
 indeterminate-a S<T1>::S()::<operands> (unsupported kiln/spec-row-miss)

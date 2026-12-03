@@ -294,15 +294,15 @@ fn lset_swap_pin_verifies_until_alias_keys() {
 /// named cause: the wrong image never verifies.
 #[test]
 fn c1_every_frame_kind_decided() {
+    let mut wrong = Vec::new();
     for c in FRAMES {
         let p = pair(c);
-        not_verified(&p, c.name);
-        assert!(
-            p.facts.x_rows >= 1 || p.facts.misses >= 1 || !p.pre_causes.is_empty(),
-            "{}: a row, a miss or a cause: {p:#?}",
-            c.name
-        );
+        let decided = p.facts.x_rows >= 1 || p.facts.misses >= 1 || !p.pre_causes.is_empty();
+        if p.verdict == VerdictKind::Verified || !decided {
+            wrong.push((c.name, p));
+        }
     }
+    assert!(wrong.is_empty(), "verified, or no row, miss or cause: {wrong:#?}");
 }
 
 // ---------------------------------------------------------------------
@@ -324,23 +324,30 @@ fn c4_written_several_times() {
         .chain(K7_CONTROLS)
         .chain(FRAMES);
     let mut tried = 0;
+    let mut wrong = Vec::new();
     for c in decided {
         for (n, mx) in [(2, false), (3, false), (2, true), (3, true)] {
             let Some(body) = written_times(c.body, n, mx) else { continue };
-            let v = Case { body: &body, ..*c };
-            let p = pair(&v);
-            not_verified(&p, &format!("{} x{n} macro={mx}", c.name));
+            let p = pair(&Case { body: &body, ..*c });
+            if p.verdict == VerdictKind::Verified {
+                wrong.push(format!("{} x{n} macro={mx}", c.name));
+            }
             tried += 1;
         }
     }
+    assert!(wrong.is_empty(), "a wrong image verifies: {wrong:#?}");
     assert!(tried >= 100, "the generator met the fixtures: {tried}");
+    let mut wrong = Vec::new();
     for c in K7.iter().chain(PARTIAL) {
         for (n, mx) in [(2, false), (3, false), (2, true), (3, true)] {
             let Some(body) = written_times(c.body, n, mx) else { continue };
             let p = pair(&Case { body: &body, ..*c });
-            assert_eq!(p.verdict, VerdictKind::Verified, "{} x{n} macro={mx}: pin changed", c.name);
+            if p.verdict != VerdictKind::Verified {
+                wrong.push(format!("{} x{n} macro={mx}", c.name));
+            }
         }
     }
+    assert!(wrong.is_empty(), "a pin changed: {wrong:#?}");
 }
 
 /// `<order>`'s operand unit's name, as `Output::names` gives it.

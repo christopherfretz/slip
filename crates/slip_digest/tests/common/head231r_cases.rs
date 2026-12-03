@@ -129,7 +129,11 @@ pub const ALIAS_CONTROLS: &[Case<'static>] = &[
 
 /// §10 item 4 (K7, class C2): constructs Kiln never substitutes
 /// (instantiation-dependent, not dependent). Expected-wrong pins: today
-/// the wrong image verifies (ledger row 100, Kiln WP-4191).
+/// the wrong image verifies (ledger row 100, Kiln WP-4191). The design's
+/// six, then the positions of the `k7sweep.py` sweep where clang rejects
+/// the twin and Kiln accepts it, as the C1 matrix met them
+/// (`noexcept_operand`, `nttp_type_class_explicit`) or the sweep lists
+/// them.
 pub const K7: &[Case<'static>] = &[
     Case::new("dc_nttp_default", "dc_nttp_default.cpp", KilnAccepts(KR_D), "template <class T, void_t<typename T::X> *P = nullptr> struct DN {};\nDN<n::S> x;\n"),
     Case::new("redecl_noexcept", "redecl_noexcept.cpp", KilnAccepts(KR_D), "template <class T> int rn(T) noexcept(sizeof(void_t<typename T::X> *) > 0);\ntemplate <class T> int rn(T) noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; }\nint u = rn(n::S{});\n"),
@@ -138,6 +142,11 @@ pub const K7: &[Case<'static>] = &[
     Case::new("noexcept_member", "k7/noexcept_member.cpp", KilnAccepts(KR_D), "template <class T> struct W { int m() noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; } };\nint u = W<n::S>{}.m();\n"),
     Case::new("explicit_ctor_tmpl", "k7/explicit_ctor_tmpl.cpp", KilnAccepts(KR_D), "struct W { template <class T> explicit(sizeof(void_t<typename T::X> *) > 0) W(T) {} };\nW w{n::S{}};\n"),
     Case::new("noexcept_operand", "fr1/noexcept_operand.cpp", KilnAccepts(KR_D), "template <class T> struct O { void f() noexcept(sizeof(void_t<typename T::X> *) > 0) {} };\nbool b = noexcept(O<n::S>{}.f());\n"),
+    Case::new("nttp_type_class_explicit", "fr1/nttp_type_class_explicit.cpp", KilnAccepts(KR_D), "template <class T, void_t<typename T::X> *P> struct C {};\nC<n::S, nullptr> c;\n"),
+    Case::new("nttp_type_var", "fr1/nttp_type_var.cpp", KilnAccepts(KR_D), "template <class T, void_t<typename T::X> *P = nullptr> int v = 0;\nint u = v<n::S>;\n"),
+    Case::new("nttp_type_member_tmpl", "fr1/nttp_type_member_tmpl.cpp", KilnAccepts(KR_D), "struct H { template <class T, void_t<typename T::X> *P = nullptr> int g(T) { return 0; } };\nint u = H{}.g(n::S{});\n"),
+    Case::new("nttp_type_concept", "fr1/nttp_type_concept.cpp", KilnAccepts(KR_D), "template <class T, void_t<typename T::X> *P = nullptr> concept C = true;\nstatic_assert(C<n::S>);\n"),
+    Case::new("noexcept_fn", "fr1/noexcept_fn.cpp", KilnAccepts(KR_D), "template <class T> int f(T) noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; }\nint u = f(n::S{});\n"),
 ];
 
 /// §10 item 4's raw-spelling controls: Mismatch by row.
@@ -186,7 +195,7 @@ pub const FRAMES: &[Case<'static>] = &[
     Case::new("f_constraints_check", "fr1/f_constraints_check.cpp", Accepts, "template <class T> requires (sizeof(void_t<typename T::X> *) > 0) constexpr int f(T) { return 1; }\nconstexpr int f(...) { return 2; }\nint u = f(n::S{});\n"),
     Case::new("f_concept_check", "fr1/f_concept_check.cpp", Accepts, "template <class T> concept C = sizeof(void_t<typename T::X> *) > 0;\nbool b = C<n::S>;\n"),
     Case::new("f_requirement", "fr1/f_requirement.cpp", Accepts, "template <class T> concept C = requires { sizeof(void_t<typename T::X> *); };\nbool b = C<n::S>;\n"),
-    Case::new("f_prior_arg_substitution", "fr1/f_prior_arg_substitution.cpp", Rejects, "template <class T, void_t<typename T::X> *P> struct C {};\nC<n::S, nullptr> c;\n"),
+    Case::new("f_prior_arg_substitution", "fr1/f_prior_arg_substitution.cpp", Rejects, "template <class T, typename T::X *P> struct C {};\nC<n::S, nullptr> c;\n"),
     Case::new("f_building_guides_class", "bg_member_guide_outer.cpp", Rejects, "template <class T> struct O {\n  template <class U> struct I { I(U, void *) {} };\n  template <class U> I(U, void_t<typename T::X> *) -> I<U>;\n};\nO<n::S>::I i{1, nullptr};\n"),
     Case::new("f_partial_ordering_ttp", "ttp_head.cpp", Rejects, "template <void *> struct Arg {};\ntemplate <class T, template <void_t<typename T::X> *> class TT> struct H {};\nH<n::S, Arg> h;\n"),
     Case::new("f_lambda_substitution", "fr1/f_lambda_substitution.cpp", Rejects, "template <class T> int f() { return [] { void_t<typename T::X> *p = nullptr; return p ? 1 : 0; }(); }\nint u = f<n::S>();\n"),

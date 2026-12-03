@@ -1,6 +1,6 @@
 # WP-218 fix round 4, SF-1 (re-check d R3, ledger row 81); live in WP-233
 # after Kiln WP-3880 (pin 7445c40de): `use` stays unchanged (deduced at definition).
-# Kiln WP-3933 (`647e2d61f`, ledger row 98): `written_refs_oper.rs:808-827`
+# Kiln WP-3933 (`647e2d61f`, ledger row 99): `written_refs_oper.rs:808-827`
 # emits a spurious `spec-miss` on the value-dependent `new H2(N)` whose
 # `operator new` was already resolved at definition time.
 added pick(H2<int> *)

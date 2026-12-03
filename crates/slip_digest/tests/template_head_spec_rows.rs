@@ -25,7 +25,7 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
-const ALIAS_GUIDE_EXPLICIT_CAUSE: Cause = Cause::Unsupported("kiln/alias-guide-explicit-spec-rows");
+const ALIAS_CTAD_CAUSE: Cause = Cause::Unsupported("kiln/alias-ctad-deducibility");
 const SPEC_MISS_CAUSE: Cause = Cause::Unsupported("kiln/spec-row-miss");
 
 fn rename_member_rule(ns: &str, cls: &str, post_member: &str, pre_member: &str) -> RuleTable {
@@ -622,7 +622,7 @@ fn wp231_probe_matrix_all_cases() {
              int u = fl<n::S>();\n",
             &[1, 1],
         ),
-        // Kiln WP-3920 bug K2 (ledger row 95): generic lambda deduced
+        // Kiln WP-3920 bug K2 (ledger row 96): generic lambda deduced
         // constrained trailing return type drops the SpecRef row for `X` and
         // emits 1 SpecMiss, which Slip fails closed on via `kiln/spec-row-miss`.
         (
@@ -1207,7 +1207,7 @@ fn wp231_wp3920_placeholder_constraint_and_generic_lambda() {
     }
     assert!(failures.is_empty(), "WP-3920 placeholder/lambda failures:\n{}", failures.join("\n"));
 
-    // Kiln WP-3920 bug K2 (ledger row 95): generic lambda with a deduced
+    // Kiln WP-3920 bug K2 (ledger row 96): generic lambda with a deduced
     // constrained trailing return type `-> C<typename T::X> auto` drops the
     // SpecRef row for `X` and notes a SpecMiss. With `AlwaysInt<...>::type`
     // (Wait: `C` constrains `auto` to `int` on both sides so ONLY
@@ -1263,12 +1263,13 @@ int u = fl<NS::S>();
     assert!(good.pre_causes.is_empty() && good.post_causes.is_empty(), "{good:?}");
 }
 
-/// Narrow fail-closed guard for Kiln ledger row 78 (synthesized alias
-/// deduction guide whose dependent `explicit(expr)` becomes non-dependent
-/// during `BuildingDeductionGuides` synthesis): BOTH user-written guide and
-/// constructor-synthesized implicit guide variants fail closed with
-/// `kiln/alias-guide-explicit-spec-rows`. Also verifies `kiln/spec-row-miss`
-/// fires when Kiln records a `WrittenRefs::spec_misses()` entry.
+/// Kiln ledger row 78 (an alias guide's dependent `explicit(expr)` decided
+/// during `BuildingDeductionGuides` synthesis has no row): BOTH the
+/// user-written guide and the constructor-synthesized implicit guide
+/// variants fail closed at `<order>` with `kiln/alias-ctad-deducibility`
+/// (design 231r G1: the TU deduces through an alias template). Also
+/// verifies `kiln/spec-row-miss` fires when Kiln records a
+/// `WrittenRefs::spec_misses()` entry.
 #[test]
 fn wp231_row78_alias_guide_and_spec_miss_fail_closed() {
     let empty = RuleTable::empty();
@@ -1306,8 +1307,8 @@ GA2 g2 = {1, lib::A{}};
     );
     assert_eq!(res_user.verdict_kind, VerdictKind::Mismatch, "row78 user: {res_user:?}");
     assert!(
-        res_user.pre_causes.iter().any(|(_, c)| *c == ALIAS_GUIDE_EXPLICIT_CAUSE),
-        "row78 user must fail closed with {ALIAS_GUIDE_EXPLICIT_CAUSE}: {res_user:?}"
+        res_user.pre_causes.iter().any(|(n, c)| n == "<order>::<operands>" && *c == ALIAS_CTAD_CAUSE),
+        "row78 user must fail closed at <order> with {ALIAS_CTAD_CAUSE}: {res_user:?}"
     );
 
     // 2. Constructor -> implicit synthesized alias guide collapsing `explicit(V{} == V{})` to false.
@@ -1341,8 +1342,8 @@ GA3 g3 = {1, lib::A{}};
     );
     assert_eq!(res_ctor.verdict_kind, VerdictKind::Mismatch, "row78 ctor: {res_ctor:?}");
     assert!(
-        res_ctor.pre_causes.iter().any(|(_, c)| *c == ALIAS_GUIDE_EXPLICIT_CAUSE),
-        "row78 ctor must fail closed with {ALIAS_GUIDE_EXPLICIT_CAUSE}: {res_ctor:?}"
+        res_ctor.pre_causes.iter().any(|(n, c)| n == "<order>::<operands>" && *c == ALIAS_CTAD_CAUSE),
+        "row78 ctor must fail closed at <order> with {ALIAS_CTAD_CAUSE}: {res_ctor:?}"
     );
 
     // 3. Macro-expanded dependent type where Kiln notes a SpecMiss fails closed with SPEC_MISS.
