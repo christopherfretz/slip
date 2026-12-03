@@ -2692,10 +2692,11 @@ Normative rules of this section:
   unqualified (the leader), global (`::` before the leader), in a namespace
   (the component before it denotes a namespace, by name or by alias), or in a
   class or enumeration. The walk W (§11.3) reads the first three.
-- **Anchor** (RQ-14, amended by design 253r §2.1). The first component of a
-  written name, from the leader, whose found declarations (below) are neither
-  all namespaces nor all namespace aliases; a component that found nothing is
-  an anchor. Components before it are **prefix** rows, aliases included; after
+- **Anchor** (RQ-14, amended by design 253r §2.1 and 253r2 §2.2). The first
+  component of a written name, from the leader, with a found declaration
+  (below) that is neither a namespace nor a namespace alias; a component that
+  found nothing is an anchor. (A lookup that retains a namespace and an alias
+  of it, Kiln K-g, is one step with two routes, which must agree.) Components before it are **prefix** rows, aliases included; after
   it **tail** rows. A name with no anchor ends in a namespace or an alias: its
   terminal's role must be `using-directive` or `ns-alias` (a target the fold
   decides), else it fits no class (RQ-2).

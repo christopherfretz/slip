@@ -40,8 +40,8 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
-    QualLink, REF_DEPENDENT, REF_INEXACT, RefLookup, RefRole, RouteState, WrittenRef, WrittenRefId,
-    WrittenRefs,
+    QualLink, QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole,
+    RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
@@ -219,17 +219,11 @@ pub enum Cause {
     /// view, through a qualified route set with a written directive step
     /// (exposure (b), 253r2 §2.4; Kiln K-h would end it).
     StepPaths,
-    /// Interim, until fix round 2 phase B's reader: Kiln's `using_directive` link
-    /// on a pin without the whole-route records (WP-4004, WP-4142): a qualified
-    /// or global lookup through a directive, or an unqualified one through a
-    /// directive under the root on a side other than the holder's. Removed with
-    /// `directive_link`.
-    UdirLink,
 }
 
 impl Cause {
     /// Every cause, in counter order.
-    pub const ALL: [Cause; 10] = [
+    pub const ALL: [Cause; 9] = [
         Cause::RouteIncomplete,
         Cause::RouteMissing,
         Cause::PathFailClosed,
@@ -239,7 +233,6 @@ impl Cause {
         Cause::AliasDead,
         Cause::StepMulti,
         Cause::StepPaths,
-        Cause::UdirLink,
     ];
 
     /// The lower-case name used in counters.
@@ -254,7 +247,6 @@ impl Cause {
             Cause::AliasDead => "alias_dead",
             Cause::StepMulti => "step_multi",
             Cause::StepPaths => "step_paths",
-            Cause::UdirLink => "udir_link",
         }
     }
 }
@@ -306,7 +298,6 @@ pub(super) enum Event {
     Need(Side),
     /// `need(π(d))` of a written using-directive `d` on the route: as `Need`,
     /// and a walk that dies here died at a directive (`m4.rq.hold_gap_udir`).
-    #[cfg_attr(not(test), allow(dead_code, reason = "emitted by WP-253 FR2 phase B's reader"))]
     Udir(Side),
     /// `cur := s`: what an alias or directive denotes, `Out` for one whose
     /// target is outside the root, or `Out` at a namespace outside the root.
@@ -322,7 +313,6 @@ pub(super) enum Event {
     /// C4 (253r2 §2.1): an unqualified component through a directive at `M`
     /// that denotes `S` (its names appear outside the root in the image): dead
     /// when reached, at a directive.
-    #[cfg_attr(not(test), allow(dead_code, reason = "emitted by WP-253 FR2 phase B's reader"))]
     Shift,
 }
 
@@ -392,6 +382,17 @@ pub(super) struct AnchorFound {
     pub(super) sides: Vec<Option<Side>>,
     /// The namespace holding each found declaration.
     pub(super) views: Vec<Option<DeclId>>,
+}
+
+/// The routes [`Classifier::routes_of`] reads for one component: each one's
+/// found declaration and namespace steps, and the exposure cause a step read
+/// from them carries (253r2 §2.4).
+struct Read {
+    /// Each route: its found declaration and its steps in path order.
+    routes: Vec<(DeclId, Vec<QualStep>)>,
+    /// `step_multi` for the first-path record, `step_paths` for a `Qualified`
+    /// set with a written directive step, else `None`.
+    exposure: Option<Cause>,
 }
 
 impl<'u, 'c> Classifier<'u, 'c> {
@@ -493,10 +494,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
         Ok(chain)
     }
 
-    /// The anchor's found declarations as P0 reads them: each one's π (`None` for
-    /// a namespace or an alias) and its holding namespace.
-    fn anchor_found(&self, id: WrittenRefId, cx: &mut WalkCx<'_, '_, '_>) -> AnchorFound {
-        let found = self.found(id, self.ast.written_refs.get(id)).unwrap_or_default();
+    /// The anchor's found declarations as P0 reads them (`found`: those of the
+    /// routes its component read, the selected ones when any is selected, 253r2
+    /// §2.2): each one's π (`None` for a namespace or an alias) and its holding
+    /// namespace.
+    fn anchor_found(&self, found: &[DeclId], cx: &mut WalkCx<'_, '_, '_>) -> AnchorFound {
         AnchorFound {
             sides: found
                 .iter()
@@ -549,14 +551,16 @@ impl<'u, 'c> Classifier<'u, 'c> {
             }
         };
         let mut components = Vec::with_capacity(last + 1);
-        let mut hold_gap = false;
-        for &id in &chain[..=last] {
-            let (c, gap) = self.component(id, start, cx).map_err(fail)?;
-            hold_gap |= gap;
+        let mut anchor_read = Vec::new();
+        for (i, &id) in chain[..=last].iter().enumerate() {
+            let (c, found) = self.component(id, anchor == Some(i), cx);
             components.push(c);
+            if anchor == Some(i) {
+                anchor_read = found;
+            }
         }
         let (demanded, has_need) = demanded(&components);
-        let found_set = anchor.map(|a| self.anchor_found(chain[a], cx));
+        let found_set = anchor.map(|_| self.anchor_found(&anchor_read, cx));
         let outcome = if anchor.is_none() && !has_need {
             Outcome { proposal: Proposal::Prefix, unseen: None, died_at_directive: None }
         } else {
@@ -573,7 +577,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
         // outcome is the direct spelling.
         let unqualified = matches!(wr.get(chain[0]).qualifier.link(), QualLink::None);
-        hold_gap |= unqualified && outcome.died_at_directive == Some(0) && outcome.unseen.is_none();
+        let hold_gap =
+            unqualified && outcome.died_at_directive == Some(0) && outcome.unseen.is_none();
         let uneditable = classes[..=last].iter().any(|&(c, _)| c == RowClass::X)
             || self.editable(terminal, tr, file_cache).is_none();
         let class = name_class(classes[last].0, uneditable, self.is_d_terminal(tr));
@@ -618,79 +623,193 @@ impl<'u, 'c> Classifier<'u, 'c> {
         Ok((rows, hold_gap))
     }
 
-    /// The routes of one walked component as events (design 253r §2.2, 253r2
-    /// §2.2, §2.4), and whether it is an FR1 hold gap. On today's pin a route is
-    /// read from the found declarations alone (Kiln records no route steps for a
-    /// qualified lookup); a component Kiln says it found through a
-    /// using-directive (`using_directive`, Kiln §18.7.3) is unseen (`udir_link`)
-    /// when its lookup is qualified or global, and, when it is unqualified, when
-    /// the directive lies under the root on a side other than the holder's (a
-    /// hold gap). The implicit directive of an unnamed namespace is not a link.
-    /// Fix round 2 phase B replaces this reading with 253r2 §2.3's.
-    ///
-    /// On every found declaration whose π the walk reads, π and the namespace
-    /// holding it must agree, else `unseen` (`placement`). A namespace outside the
-    /// root sets the view to `Out`. A step found by an unqualified lookup with no
-    /// route set whose found declaration denotes a non-root namespace under the
-    /// root carries `Exposed` (`step_multi`, 253r2 §2.4 (a)).
-    ///
-    /// # Errors
-    ///
-    /// [`NoHolder`] when the unqualified rule needs the holder's side and the row
-    /// has none.
+    /// The routes of one walked component as events, and the found declaration
+    /// of each route read (design 253r2 §2.2, §2.3): [`Self::routes_of`] reads
+    /// the routes from the one Kiln record that says it is whole; each route's
+    /// steps and found declaration become events ([`Self::route_events`]). An
+    /// anchor (`anchor`) reads its selected routes, or every route when none is
+    /// selected; a step reads every route. A record that does not show the
+    /// route is one `Unseen` event with its cause.
     fn component(
         &self,
         id: WrittenRefId,
-        start: Start,
+        anchor: bool,
         cx: &mut WalkCx<'_, '_, '_>,
-    ) -> Result<(Component, bool), NoHolder> {
+    ) -> (Component, Vec<DeclId>) {
+        let unqualified = matches!(self.ast.written_refs.get(id).qualifier.link(), QualLink::None);
+        let read = match self.routes_of(id, anchor) {
+            Ok(read) => read,
+            Err(cause) => return (vec![vec![Event::Unseen(cause)]], Vec::new()),
+        };
+        let step = is_step(self.ast, self.found(id, self.ast.written_refs.get(id)).as_deref());
+        let mut routes = Vec::with_capacity(read.routes.len());
+        let mut found = Vec::with_capacity(read.routes.len());
+        for (f, steps) in read.routes {
+            let exposed = if step { read.exposure } else { None };
+            routes.push(self.route_events(f, &steps, unqualified, exposed, cx));
+            found.push(f);
+        }
+        (routes, found)
+    }
+
+    /// The routes of a component as Kiln records them (design 253r2 §2.3, one
+    /// reader): a route set (`Complete`: each route's found declaration and
+    /// `qual_steps`, `Ordinary` and `Qualified` alike; at an anchor the selected
+    /// routes only, when any is selected); else, for an unqualified lookup, the
+    /// first-path record of each found declaration (the row's, or each candidate
+    /// of a dependent row's definition set), cross-checked by guards G1 and G2.
+    /// A route set Kiln marks incomplete or ambiguous, a namespace lookup that
+    /// found something with no set, a specifier whose anchor is not local, a
+    /// first path Kiln fails closed, or two records that disagree is `Err` with
+    /// its cause. A complete set with no route reads the found declarations
+    /// [`Self::found`] gives as a set with none (its fallback sources).
+    fn routes_of(&self, id: WrittenRefId, anchor: bool) -> Result<Read, Cause> {
         let ast = self.ast;
         let wr = &ast.written_refs;
         let r = wr.get(id);
         let state = wr.route_state(id);
-        if state == RouteState::Incomplete {
-            return Ok((vec![vec![Event::Unseen(Cause::RouteIncomplete)]], false));
+        if let Some(cause) = route_set_unseen(
+            state == RouteState::Incomplete,
+            wr.route_flags(id) & ROUTES_AMBIGUOUS != 0,
+        ) {
+            return Err(cause);
         }
-        let unqualified = matches!(r.qualifier.link(), QualLink::None);
-        if let Some(d) = wr.using_directive(id)
-            && !is_unnamed_namespace_directive(ast, d)
-            && let Some(gap) = directive_link(!unqualified, cx.world.side(d), start)?
-        {
-            return Ok((vec![vec![Event::Unseen(Cause::UdirLink)]], gap));
+        let set = wr.routes(id);
+        if state == RouteState::Complete && !set.is_empty() {
+            let selected: Vec<&Route> = if anchor {
+                set.iter().filter(|rt| wr.route_selected(id, rt)).collect()
+            } else {
+                Vec::new()
+            };
+            let read = if selected.is_empty() { set.iter().collect() } else { selected };
+            let paths = set.iter().any(|rt| {
+                matches!(rt.kind, RouteKind::Qualified { .. })
+                    && ast.qual_steps(rt).iter().any(|&s| self.written_udir(s).is_some())
+            });
+            return Ok(Read {
+                routes: read.into_iter().map(|rt| (rt.found, ast.qual_steps(rt).to_vec())).collect(),
+                exposure: exposure(false, paths),
+            });
         }
+        let lookup = match r.qualifier.link() {
+            QualLink::None => Lookup::Unqualified,
+            QualLink::Global | QualLink::Entry(_) => Lookup::Namespace,
+            QualLink::Specifier => Lookup::Specifier,
+        };
         let found = self.found(id, r).unwrap_or_default();
-        let step = is_step(ast, Some(&found));
-        let route_set = state != RouteState::NotInScope;
+        let local = found.iter().any(|&d| is_local(ast, d));
+        if let Some(cause) = not_in_scope_unseen(lookup, !found.is_empty(), local) {
+            return Err(cause);
+        }
+        if lookup != Lookup::Unqualified {
+            return Ok(Read {
+                routes: found.into_iter().map(|f| (f, Vec::new())).collect(),
+                exposure: None,
+            });
+        }
+        // Kiln gives a definition set to a dependent row only (§18.12), and keeps
+        // its candidates' first paths by canonical declaration (§18.16.4).
+        let candidates = wr.found_at_definition(id).is_some_and(|s| !s.decls.is_empty());
         let mut routes = Vec::with_capacity(found.len());
         for f in found {
-            let mut route = Vec::new();
-            if step
-                && self.denotes_inner_namespace(f, cx)
-                && let Some(cause) = exposure(unqualified, route_set)
-            {
-                route.push(Event::Exposed(cause));
-            }
-            match ast.decls.get(f).kind() {
-                DeclKind::Namespace => {
-                    let path = cx.ns_cache.path_with_anon(ast, f);
-                    if path == self.rule.from {
-                        route.push(Event::Root);
-                    } else if !path.starts_with(&self.rule.from) {
-                        route.push(Event::Enter(Side::Out));
-                    }
-                }
-                DeclKind::NamespaceAlias => {
-                    route.push(self.need(f, cx));
-                    route.push(match self.alias_enters(f, cx) {
-                        Some(side) => Event::Enter(side),
-                        None => Event::Unseen(Cause::AliasDead),
-                    });
-                }
-                _ => route.push(self.need(f, cx)),
-            }
-            routes.push(route);
+            let (status, path, link) = if candidates {
+                let key = ast.first(ast.strip_shadow(f));
+                (
+                    wr.pattern_udir_path_status(id, key),
+                    wr.pattern_udir_path(id, key),
+                    wr.pattern_udir(id, key),
+                )
+            } else {
+                (ast.udir_path_status(id), ast.udir_path(id), wr.using_directive(id))
+            };
+            let path = match status {
+                RefUdirPath::FailClosed => FirstPath::FailClosed,
+                RefUdirPath::Absent => FirstPath::Absent,
+                RefUdirPath::Complete(_) => FirstPath::Complete(path),
+            };
+            let link = link.filter(|&d| !is_unnamed_namespace_directive(ast, d));
+            let steps = first_path_steps(path, link)?;
+            routes.push((f, steps.into_iter().map(QualStep::Udir).collect()));
         }
-        Ok((routes, false))
+        Ok(Read { routes, exposure: exposure(true, false) })
+    }
+
+    /// A step's directive when it is a written using-directive (not an
+    /// `Inline` step, nor the implicit directive of an unnamed namespace: both
+    /// are transparent, 253r2 §2.2).
+    fn written_udir(&self, step: QualStep) -> Option<DeclId> {
+        match step {
+            QualStep::Udir(d) if !is_unnamed_namespace_directive(self.ast, d) => Some(d),
+            QualStep::Udir(_) | QualStep::Inline(_) => None,
+        }
+    }
+
+    /// One route's events (design 253r2 §2.2): `Exposed` first when the
+    /// component is an exposed step (`exposed`) and `f` denotes a non-root
+    /// namespace under the root (§2.4); then each written directive step
+    /// `Udir(d)`: `need(π(d))`, `Shift` when the lookup is `unqualified`, π(`d`)
+    /// is `M` and `d` denotes `S` (C4), and the view `d` enters (`Out` when its
+    /// nominee is outside the root, else `denotes(d)`); then the found
+    /// declaration: the root (`Root`), a namespace outside it (`Enter(Out)`),
+    /// another namespace (nothing), an alias (`need`, then the view it enters),
+    /// anything else (`need`).
+    fn route_events(
+        &self,
+        f: DeclId,
+        steps: &[QualStep],
+        unqualified: bool,
+        exposed: Option<Cause>,
+        cx: &mut WalkCx<'_, '_, '_>,
+    ) -> Vec<Event> {
+        let ast = self.ast;
+        let mut route = Vec::new();
+        if let Some(cause) = exposed
+            && self.denotes_inner_namespace(f, cx)
+        {
+            route.push(Event::Exposed(cause));
+        }
+        for &s in steps {
+            let Some(d) = self.written_udir(s) else { continue };
+            let side = match self.need(d, cx) {
+                Event::Need(side) => side,
+                other => {
+                    route.push(other);
+                    return route;
+                }
+            };
+            route.push(Event::Udir(side));
+            match self.enters(d, cx) {
+                Ok(t) => {
+                    if unqualified && side == Side::M && t == Side::S {
+                        route.push(Event::Shift);
+                    }
+                    route.push(Event::Enter(t));
+                }
+                Err(cause) => {
+                    route.push(Event::Unseen(cause));
+                    return route;
+                }
+            }
+        }
+        match ast.decls.get(f).kind() {
+            DeclKind::Namespace => {
+                let path = cx.ns_cache.path_with_anon(ast, f);
+                if path == self.rule.from {
+                    route.push(Event::Root);
+                } else if !path.starts_with(&self.rule.from) {
+                    route.push(Event::Enter(Side::Out));
+                }
+            }
+            DeclKind::NamespaceAlias => {
+                route.push(self.need(f, cx));
+                route.push(match self.enters(f, cx) {
+                    Ok(side) => Event::Enter(side),
+                    Err(cause) => Event::Unseen(cause),
+                });
+            }
+            _ => route.push(self.need(f, cx)),
+        }
+        route
     }
 
     /// `need(π(f))` for a declaration on the route, or `unseen` (`placement`)
@@ -724,49 +843,51 @@ impl<'u, 'c> Classifier<'u, 'c> {
         path != self.rule.from && path.starts_with(&self.rule.from)
     }
 
-    /// The view a walk enters through namespace alias `f` (design 253r §2.2):
-    /// `Out` when its target is outside the root, else [`Self::denotes`];
-    /// `None` when that is unseen.
-    fn alias_enters(&self, f: DeclId, cx: &mut WalkCx<'_, '_, '_>) -> Option<Side> {
+    /// The view a walk enters through namespace alias or written
+    /// using-directive `d` (design 253r2 §2.2): `Out` when its target is outside
+    /// the root, else [`Self::denotes`]. No target, or one that is not a
+    /// namespace, is `alias_dead`.
+    fn enters(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_>) -> Result<Side, Cause> {
         let ast = self.ast;
-        let target = ast.using_target(f).map(|t| ast.resolve_alias(t))?;
+        let target = ast.using_target(d).map(|t| ast.resolve_alias(t)).ok_or(Cause::AliasDead)?;
         if ast.decls.get(target).kind() != DeclKind::Namespace {
-            return None;
+            return Err(Cause::AliasDead);
         }
         if !cx.ns_cache.path_with_anon(ast, target).starts_with(&self.rule.from) {
-            return Some(Side::Out);
+            return Ok(Side::Out);
         }
-        self.denotes(f, cx)
+        self.denotes(d, cx)
     }
 
     /// `denotes(d)` for a namespace alias or a written using-directive `d` whose
-    /// target is under the root (design 253r2 §3): the view the walk of `d`'s own
-    /// target name, as written, ends in, `W(T, S)` started at `Out` when `T`
-    /// follows `::`, else at π(`d`). Only a target that is alive as written is
-    /// read: a dead or unseen target walk, no rows, a cycle, or a target that is
-    /// not a namespace gives `None` (`alias_dead`). There is no "passes through
-    /// the root" arm: such a target ends in `S` because the root's name sets the
-    /// view. Always with `root_side = S`. Memoised.
-    fn denotes(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_>) -> Option<Side> {
+    /// target is under the root (design 253r2 §3, as ruled for fix round 2
+    /// phase B): the view the walk of `d`'s own target name, as written, ends in,
+    /// `W(T, S)` started at `Out` when `T` follows `::`, else at π(`d`). Only a
+    /// target that is alive as written is read: a dead target walk, no rows, a
+    /// cycle, or a target that is not a namespace is `alias_dead`; an unseen
+    /// target walk passes its own cause. There is no "passes through the root"
+    /// arm: such a target ends in `S` because the root's name sets the view.
+    /// Always with `root_side = S`. Memoised.
+    fn denotes(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_>) -> Result<Side, Cause> {
         if let Some(&memo) = cx.denotes.get(&d) {
             return memo;
         }
-        // A cycle reads the mark as unseen.
-        cx.denotes.insert(d, None);
+        // A cycle reads the mark: dead.
+        cx.denotes.insert(d, Err(Cause::AliasDead));
         let answer = self.denotes_walk(d, cx);
         cx.denotes.insert(d, answer);
         answer
     }
 
-    fn denotes_walk(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_>) -> Option<Side> {
+    fn denotes_walk(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_>) -> Result<Side, Cause> {
         let ast = self.ast;
         let wr = &ast.written_refs;
-        let target = ast.using_target(d).map(|t| ast.resolve_alias(t))?;
+        let target = ast.using_target(d).map(|t| ast.resolve_alias(t)).ok_or(Cause::AliasDead)?;
         if ast.decls.get(target).kind() != DeclKind::Namespace {
-            return None;
+            return Err(Cause::AliasDead);
         }
-        let &terminal = self.targets.get(&d)?;
-        let chain = self.chain_of(terminal).ok()?;
+        let &terminal = self.targets.get(&d).ok_or(Cause::AliasDead)?;
+        let chain = self.chain_of(terminal).map_err(|_| Cause::AliasDead)?;
         let start = match wr.get(chain[0]).qualifier.link() {
             QualLink::Global => Start::Global,
             QualLink::None | QualLink::Specifier | QualLink::Entry(_) => {
@@ -775,7 +896,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         };
         let mut components = Vec::with_capacity(chain.len());
         for &id in &chain {
-            components.push(self.component(id, start, cx).ok()?.0);
+            components.push(self.component(id, false, cx).0);
         }
         denoted(walk(&components, start, Side::S, false))
     }
@@ -953,9 +1074,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
 struct WalkCx<'w, 'u, 'n> {
     world: &'w mut World<'u>,
     ns_cache: &'w mut NsCache<'n>,
-    /// `denotes` of each alias asked; `None` is unseen (also the mark of a walk in
-    /// progress, so a cycle is unseen).
-    denotes: HashMap<DeclId, Option<Side>>,
+    /// `denotes` of each alias or directive asked; `Err(alias_dead)` is also the
+    /// mark of a walk in progress, so a cycle is dead.
+    denotes: HashMap<DeclId, Result<Side, Cause>>,
 }
 
 /// Each namespace alias's and written using-directive's target name (design
@@ -988,15 +1109,12 @@ fn is_unnamed_namespace_directive(ast: &Ast, d: DeclId) -> bool {
 }
 
 /// Whether a component is a step, not an anchor (RQ-14 as amended by 253r
-/// §2.1): its found declarations are all namespaces, or all namespace aliases.
-/// Nothing found is not a step.
+/// §2.1 and 253r2 §2.2): every found declaration is a namespace or a namespace
+/// alias. With Kiln K-g one lookup can retain a namespace and an alias of it
+/// (`t2`): that is one step with two routes, which must agree. Nothing found is
+/// not a step.
 fn is_step(ast: &Ast, found: Option<&[DeclId]>) -> bool {
-    let kind = |d: DeclId| ast.decls.get(d).kind();
-    found.is_some_and(|set| {
-        !set.is_empty()
-            && (set.iter().all(|&d| kind(d) == DeclKind::Namespace)
-                || set.iter().all(|&d| kind(d) == DeclKind::NamespaceAlias))
-    })
+    found.is_some_and(|set| !set.is_empty() && set.iter().all(|&d| is_step_decl(ast, d)))
 }
 
 /// Whether a found declaration is a namespace or a namespace alias: it has no
@@ -1070,37 +1188,6 @@ pub(in crate::relocate) enum RowsError {
     },
 }
 
-/// Whether a component Kiln found through a written using-directive placed on
-/// `link` is unseen on today's pin (design 253r §7 FR1 item 2), and if so
-/// whether it is a hold gap (§4): `Some(false)` when its lookup is `qualified`
-/// (in a namespace, or global: Kiln records no route steps there); for an
-/// unqualified lookup, `Some(true)` when the directive is under the root
-/// (`link` not `Out`) on a side other than the holder's (`start`), else `None`
-/// (the walk goes on from the found declarations). Reads one record and
-/// assumes nothing about the length of the directive path.
-///
-/// # Errors
-///
-/// [`NoHolder`] when an unqualified lookup's directive is under the root and the
-/// row has no holder.
-pub(super) fn directive_link(
-    qualified: bool,
-    link: Side,
-    start: Start,
-) -> Result<Option<bool>, NoHolder> {
-    if qualified {
-        return Ok(Some(false));
-    }
-    if link == Side::Out {
-        return Ok(None);
-    }
-    let holder = match start {
-        Start::Holder(h) => h.ok_or(NoHolder)?,
-        Start::Global => Side::Out,
-    };
-    Ok((link != holder).then_some(true))
-}
-
 /// The sides a walk's `need`s demand, `Out` included (design 253r §3, WP-253
 /// FR1 ruling 2; a written directive's `need` too), sorted, each once; and
 /// whether the walk has a `need` or an `unseen` (253r §2.3: a name with no
@@ -1130,21 +1217,30 @@ pub(super) fn placement_agrees(side: Side, under_root: bool) -> bool {
 }
 
 /// Whether a step whose found declaration denotes a non-root namespace under
-/// the root is exposed (design 253r2 §2.4), and with which cause: an
-/// unqualified lookup with no route set is (a), `step_multi`. A step read from
-/// a route set is not, on this reader (exposure (b), a `Qualified` set with a
-/// written directive step, is read in fix round 2 phase B).
-pub(super) fn exposure(unqualified: bool, route_set: bool) -> Option<Cause> {
-    (unqualified && !route_set).then_some(Cause::StepMulti)
+/// the root is exposed (design 253r2 §2.4), and with which cause: routes read
+/// from the first-path record of an unqualified lookup (`first_path`) are (a),
+/// `step_multi`; a `Qualified` route set in which some route has a written
+/// directive step (`qualified_udir`) is (b), `step_paths`. An `Ordinary` set
+/// lists every distinct route (Kiln §18.16.4 C2), and a `Qualified` set with no
+/// written directive step every retained declaration: not exposed.
+pub(super) fn exposure(first_path: bool, qualified_udir: bool) -> Option<Cause> {
+    if first_path {
+        Some(Cause::StepMulti)
+    } else if qualified_udir {
+        Some(Cause::StepPaths)
+    } else {
+        None
+    }
 }
 
-/// The view `denotes` reads from the walk of a target name (design 253r2 §3):
-/// the walk's view when it is alive as written; `None` (`alias_dead`) when it is
-/// dead or unseen, whatever the target passes through.
-pub(super) fn denoted(w: Result<Walk, NoHolder>) -> Option<Side> {
+/// The view `denotes` reads from the walk of a target name (design 253r2 §3, as
+/// ruled for fix round 2 phase B): the walk's view when it is alive as written;
+/// `alias_dead` when it is dead; an unseen walk's own cause.
+pub(super) fn denoted(w: Result<Walk, NoHolder>) -> Result<Side, Cause> {
     match w {
-        Ok(Walk::Alive { cur, .. }) => cur,
-        Ok(Walk::Dead(_) | Walk::Unseen(_)) | Err(NoHolder) => None,
+        Ok(Walk::Alive { cur: Some(side), .. }) => Ok(side),
+        Ok(Walk::Unseen(cause)) => Err(cause),
+        Ok(Walk::Alive { cur: None, .. } | Walk::Dead(_)) | Err(NoHolder) => Err(Cause::AliasDead),
     }
 }
 
@@ -1442,21 +1538,18 @@ fn found_decls(wr: &WrittenRefs, id: WrittenRefId, r: &WrittenRef) -> Option<Vec
 }
 
 // Design 253r2 §2.3, the reader's rules that are independent of Kiln's record
-// types, kept pure so they are pinned on hand-built inputs. Fix round 2 phase B
-// wires them into `Classifier::component` on the pin that holds WP-4004 and
-// WP-4142 (`udir_path_status`, `qual_steps`, `route_selected`,
-// `ROUTES_AMBIGUOUS`); until then nothing in the library calls them.
+// types, kept pure so they are pinned on hand-built inputs; `Classifier::
+// routes_of` applies them to Kiln's records (`route_state`, `ROUTES_AMBIGUOUS`,
+// `udir_path_status`, `pattern_udir_path_status`, `using_directive`).
 
 /// A route set Kiln marks incomplete or ambiguous is `unseen`
 /// (`route_incomplete`, 253r2 §2.3; Kiln `RouteState::Incomplete`,
 /// `ROUTES_AMBIGUOUS`).
-#[cfg_attr(not(test), allow(dead_code, reason = "wired by WP-253 FR2 phase B"))]
 pub(super) fn route_set_unseen(incomplete: bool, ambiguous: bool) -> Option<Cause> {
     (incomplete || ambiguous).then_some(Cause::RouteIncomplete)
 }
 
 /// How a component with no route set (`NotInScope`) was looked up (§11.1).
-#[cfg_attr(not(test), allow(dead_code, reason = "wired by WP-253 FR2 phase B"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Lookup {
     /// The leader, with no `::` before it.
@@ -1472,7 +1565,6 @@ pub(super) enum Lookup {
 /// has no route set only by a Kiln defect (§18.16.1 presence), `route_missing`;
 /// one after a specifier whose anchor is not local is `specifier`; an
 /// unqualified one reads the first-path record ([`first_path_steps`]).
-#[cfg_attr(not(test), allow(dead_code, reason = "wired by WP-253 FR2 phase B"))]
 pub(super) fn not_in_scope_unseen(lookup: Lookup, found_any: bool, local: bool) -> Option<Cause> {
     match lookup {
         Lookup::Namespace if found_any => Some(Cause::RouteMissing),
@@ -1483,7 +1575,6 @@ pub(super) fn not_in_scope_unseen(lookup: Lookup, found_any: bool, local: bool) 
 
 /// Kiln's first-path record of an unqualified component (Kiln §18.16.4,
 /// `Ast::udir_path_status`), as 253r2 §2.3 reads it.
-#[cfg_attr(not(test), allow(dead_code, reason = "wired by WP-253 FR2 phase B"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum FirstPath<'a> {
     /// Kiln could not verify every directive of the path (`FailClosed`).
@@ -1503,7 +1594,6 @@ pub(super) enum FirstPath<'a> {
 /// directive the link names. Either is `record_disagree`, a Kiln defect to
 /// report, never a choice between the two records; a path Kiln fails closed is
 /// `path_fail_closed`.
-#[cfg_attr(not(test), allow(dead_code, reason = "wired by WP-253 FR2 phase B"))]
 pub(super) fn first_path_steps(
     path: FirstPath<'_>,
     written_link: Option<DeclId>,
@@ -1539,7 +1629,7 @@ mod tests {
     use super::RowClass;
     use super::{
         AnchorFound, Cause, Component, Death, Event, FirstPath, Lookup, NoHolder, Outcome,
-        Proposal, Start, Walk, anchor_of, denoted, directive_link, ends_in_namespace_target,
+        Proposal, Start, Walk, anchor_of, denoted, ends_in_namespace_target,
         exposure, first_path_steps, found_decls, is_adl, name_class, not_in_scope_unseen, outcome,
         p0, placement_agrees, route_set_unseen, spec_adl_entries, spell_toward, walk,
     };
@@ -2064,38 +2154,6 @@ mod tests {
         );
     }
 
-    /// Design 253r §6, §7 FR1 item 2 (hand-built world, §4: no fold basis makes
-    /// one today): an unqualified row whose using-directive link is under the
-    /// root on the other side from its holder is `unseen` and a hold gap; on
-    /// the holder's side, or outside the root, the walk goes on; a qualified or
-    /// global lookup through a directive is `unseen` whatever the sides; with no
-    /// holder the rule fails closed.
-    #[test]
-    fn rq_unqualified_udir_other_side_is_unseen() {
-        use Side::{M, Out, S};
-        let h = |s| Start::Holder(Some(s));
-        assert_eq!(directive_link(false, S, h(M)), Ok(Some(true)));
-        assert_eq!(directive_link(false, M, h(S)), Ok(Some(true)));
-        assert_eq!(directive_link(false, M, h(Out)), Ok(Some(true)));
-        assert_eq!(directive_link(false, S, h(S)), Ok(None));
-        assert_eq!(directive_link(false, M, h(M)), Ok(None));
-        assert_eq!(directive_link(false, Out, h(M)), Ok(None));
-        assert_eq!(directive_link(false, Out, Start::Holder(None)), Ok(None));
-        assert_eq!(directive_link(false, S, Start::Holder(None)), Err(NoHolder));
-        for link in [M, S, Out] {
-            assert_eq!(directive_link(true, link, h(link)), Ok(Some(false)));
-            assert_eq!(directive_link(true, link, Start::Global), Ok(Some(false)));
-        }
-        // The unseen component makes the name `unseen`, never `keep`, though the
-        // found declaration is on the holder's side.
-        let (c, a) = anchor(&[Some(M)], &[Some(DeclId::new(7))]);
-        assert_eq!(
-            p0(&[vec![vec![Event::Unseen(Cause::UdirLink)]]], h(M), Some(&a), |_| false),
-            Ok(Proposal::Unseen)
-        );
-        assert_eq!(p0(&[c], h(M), Some(&a), |_| false), Ok(Proposal::Keep));
-    }
-
     /// [`outcome`] over hand-built components, the last one the anchor (as
     /// [`p0e`]).
     fn oe(components: &[Component], start: Start) -> Outcome {
@@ -2113,47 +2171,52 @@ mod tests {
         outcome(components, start, Some(&a), |_| false).expect("a holder")
     }
 
-    /// Design 253r2 §3 (mutants M3, M4): `denotes` reads a target walk only
-    /// when it is alive as written, and then its view. A dead target is
-    /// `unseen` (`alias_dead`) in every position: through the root's name
-    /// (`M2 = legacy::L` with `L` a moving alias, `a1`; `L2 = ::legacy::L`,
-    /// `a1b`), relative, or an alias at `Out`/`S` naming an alias at `M`; an
-    /// unseen target (an exposed step, a static unseen) too. There is no
-    /// "passes through the root" arm: a target through the root is `S` because
-    /// the root's name sets the view. The rule's other rows (no rows, a cycle, a
-    /// target that is not a namespace) are the reader's and give `None` before
-    /// any walk.
+    /// Design 253r2 §3 (mutants M3, M4), as ruled for fix round 2 phase B:
+    /// `denotes` reads a target walk only when it is alive as written, and then
+    /// its view. A dead target is `unseen` (`alias_dead`) in every position:
+    /// through the root's name (`M2 = legacy::L` with `L` a moving alias, `a1`;
+    /// `L2 = ::legacy::L`, `a1b`), relative, or an alias at `Out`/`S` naming an
+    /// alias at `M`. An unseen target (an exposed step, a static unseen) passes
+    /// its own cause. There is no "passes through the root" arm: a target
+    /// through the root is `S` because the root's name sets the view. The rule's
+    /// other rows (no rows, a cycle, a target that is not a namespace) are the
+    /// reader's and give `alias_dead` before any walk.
     #[test]
     fn rq_denotes_dead_or_unseen_target_is_unseen() {
         use Event::{Enter, Exposed, Need, Root, Unseen};
         use Side::{M, Out, S};
         let at = |s| Start::Holder(Some(s));
         let d = |components: &[Component], start| denoted(walk(components, start, S, false));
+        const DEAD: Result<Side, Cause> = Err(Cause::AliasDead);
         // Alive as written: the view the walk ends in.
-        assert_eq!(d(&[vec![vec![Root]], vec![vec![]]], Start::Global), Some(S));
-        assert_eq!(d(&[vec![vec![Root]], vec![vec![]]], at(M)), Some(S));
-        assert_eq!(d(&[vec![vec![]]], at(M)), Some(M));
-        assert_eq!(d(&[vec![vec![Need(M), Enter(M)]]], at(M)), Some(M));
-        assert_eq!(d(&[vec![vec![Root]], vec![vec![Need(S), Enter(S)]]], at(Out)), Some(S));
+        assert_eq!(d(&[vec![vec![Root]], vec![vec![]]], Start::Global), Ok(S));
+        assert_eq!(d(&[vec![vec![Root]], vec![vec![]]], at(M)), Ok(S));
+        assert_eq!(d(&[vec![vec![]]], at(M)), Ok(M));
+        assert_eq!(d(&[vec![vec![Need(M), Enter(M)]]], at(M)), Ok(M));
+        assert_eq!(d(&[vec![vec![Root]], vec![vec![Need(S), Enter(S)]]], at(Out)), Ok(S));
         // `a1`: `M2 = legacy::L`, `L` an alias in a moving opening: dead through
         // the root (M3 returned `S`; M4 the dead walk's last view, `S`).
-        assert_eq!(d(&[vec![vec![Root]], vec![vec![Need(M), Enter(M)]]], at(Out)), None);
+        assert_eq!(d(&[vec![vec![Root]], vec![vec![Need(M), Enter(M)]]], at(Out)), DEAD);
         // `a1b`: `L2 = ::legacy::L` inside the moving opening: the same.
-        assert_eq!(d(&[vec![vec![Root]], vec![vec![Need(M), Enter(M)]]], Start::Global), None);
+        assert_eq!(d(&[vec![vec![Root]], vec![vec![Need(M), Enter(M)]]], Start::Global), DEAD);
         // A relative target whose hop is on the other side.
-        assert_eq!(d(&[vec![vec![Need(S), Enter(S)]]], at(M)), None);
+        assert_eq!(d(&[vec![vec![Need(S), Enter(S)]]], at(M)), DEAD);
         // An alias at `Out` or `S` naming an alias at `M`.
-        assert_eq!(d(&[vec![vec![Need(M), Enter(M)]]], at(Out)), None);
-        assert_eq!(d(&[vec![vec![Need(M), Enter(M)]]], at(S)), None);
+        assert_eq!(d(&[vec![vec![Need(M), Enter(M)]]], at(Out)), DEAD);
+        assert_eq!(d(&[vec![vec![Need(M), Enter(M)]]], at(S)), DEAD);
         // An alias at `M` naming `::legacy::X` with `X` staying denotes `S`.
-        assert_eq!(d(&[vec![vec![Root]], vec![vec![]]], at(M)), Some(S));
-        // Unseen: an exposed step from `M` (`namespace L = a;` in a moving
-        // opening), a static unseen; an exposed step from `S` is read.
+        assert_eq!(d(&[vec![vec![Root]], vec![vec![]]], at(M)), Ok(S));
+        // Unseen, with the target's own cause: an exposed step from `M`
+        // (`namespace L = a;` in a moving opening before Kiln K-g), a static
+        // unseen; an exposed step from `S` is read.
         let exposed = vec![vec![Exposed(Cause::StepMulti)]];
-        assert_eq!(d(std::slice::from_ref(&exposed), at(M)), None);
-        assert_eq!(d(std::slice::from_ref(&exposed), at(S)), Some(S));
-        assert_eq!(d(&[vec![vec![Unseen(Cause::RouteIncomplete)]]], at(S)), None);
-        assert_eq!(denoted(Err(NoHolder)), None);
+        assert_eq!(d(std::slice::from_ref(&exposed), at(M)), Err(Cause::StepMulti));
+        assert_eq!(d(std::slice::from_ref(&exposed), at(S)), Ok(S));
+        assert_eq!(
+            d(&[vec![vec![Unseen(Cause::RouteIncomplete)]]], at(S)),
+            Err(Cause::RouteIncomplete)
+        );
+        assert_eq!(denoted(Err(NoHolder)), DEAD);
         // Through a parsed alias: the name reading it is `unseen` with cause
         // `alias_dead` (the reader's `Need(π), Unseen(alias_dead)`).
         let o =
@@ -2306,15 +2369,16 @@ mod tests {
         assert_eq!(o.unseen, Some(Cause::AliasDead));
     }
 
-    /// Design 253r2 §2.4 (a): a step is exposed when its lookup is unqualified
-    /// and it has no route set; a qualified lookup, or one with a route set, is
-    /// not (on this reader; (b) is phase B's).
+    /// Design 253r2 §2.4 (mutant M9): a step is exposed when its routes are
+    /// not an exhaustive set: (a) read from the first-path record of an
+    /// unqualified lookup (`step_multi`); (b) a `Qualified` set with a written
+    /// directive step on some route (`step_paths`). A route set otherwise is
+    /// not.
     #[test]
     fn rq_step_exposure_rule() {
         assert_eq!(exposure(true, false), Some(Cause::StepMulti));
-        assert_eq!(exposure(true, true), None);
+        assert_eq!(exposure(false, true), Some(Cause::StepPaths));
         assert_eq!(exposure(false, false), None);
-        assert_eq!(exposure(false, true), None);
     }
 
     /// Design 253r2 §2.3: a route set Kiln marks incomplete or ambiguous is
