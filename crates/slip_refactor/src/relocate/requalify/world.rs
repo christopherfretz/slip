@@ -74,6 +74,8 @@ pub struct HViolation {
     pub unit: String,
     /// The member declaration of the root opening that carries it.
     pub decl: DeclId,
+    /// The unit's entity (the declaration its key is computed from).
+    pub entity: DeclId,
     /// π of the declaration.
     pub pi: Side,
     /// σ of its unit.
@@ -104,7 +106,9 @@ impl<'u> World<'u> {
     ///
     /// When `builder` holds an insertion claim: a wrap run is placed `S` inside a
     /// renamed opening, which this world does not read yet (WP-194 and package K6
-    /// wire it); failing closed is the only honest answer until then.
+    /// wire it); failing closed is the only honest answer until then. Likewise
+    /// when the plan renames a root opening whose name is not a tier-0 file token
+    /// (a `replace` in a macro body or at a macro argument).
     pub fn build(
         unit: &Unit<'u>,
         rule: &MigrateRule,
@@ -141,7 +145,31 @@ impl<'u> World<'u> {
                             Planned::Other
                         }
                     }
-                    Located::At { .. } | Located::Refused { .. } => Planned::Other,
+                    // Not a tier-0 file token: on `main` the plan never renames such an
+                    // opening (it is refused, `macro_body` or `crossing`,
+                    // `spec/migrate.md` §9), so π is `S`. A `replace` at its site (the
+                    // token's file range; for a refused token Kiln's `at`, which for
+                    // `macro_body` is the token as spelled in the macro body, where
+                    // 193-G2 will put a tier-2 `replace`) is a rename π cannot place
+                    // yet: fail closed (WP-248 FR1, F8).
+                    other => {
+                        let site = match other {
+                            Located::At { file, lo, hi, .. } => Some((file, lo, hi)),
+                            Located::Refused { at, .. } => at,
+                        };
+                        if site.is_some_and(|(f, lo, hi)| {
+                            builder.stances_at(f, lo, hi).contains(&Stance::Replace)
+                        }) {
+                            return Err(format!(
+                                "requalify world: the plan renames the root opening `{}` at a \
+                                 site that is not a tier-0 file token (a macro body or \
+                                 argument); π of its members is not read before that rename \
+                                 is wired",
+                                slip_digest::display_name(ast, d)
+                            ));
+                        }
+                        Planned::Other
+                    }
                 },
                 None => Planned::Other,
             };
@@ -263,6 +291,7 @@ impl<'u> World<'u> {
                         out.push(HViolation {
                             unit: slip_digest::display_name(ast, unit_ent),
                             decl: member,
+                            entity: unit_ent,
                             pi,
                             sigma,
                         });

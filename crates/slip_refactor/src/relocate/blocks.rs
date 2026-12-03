@@ -124,7 +124,9 @@ impl MigrateClaimBuilder {
     /// basis refusal `plan_blocks` does not plan (`unplanned_refusal`, SF-B2) leaves
     /// its block, or its nested opening, without a claim instead of failing the run,
     /// and is counted ([`Self::unplanned_waived`]). A block left so is not applied
-    /// this round, so π reads it as `S`. No product path sets this.
+    /// this round, so π reads it as `S`. No product path sets this: it is public,
+    /// and hidden, only because the requalification tests read π through it.
+    #[doc(hidden)]
     pub fn waive_unplanned(&mut self) {
         self.unplanned_waived = Some(0);
     }

@@ -2680,7 +2680,10 @@ Normative rules of this section:
    emitted for; otherwise `S`. (No wrap claim is emitted on `main` before
    WP-194: a mixed block is renamed whole, so all of its members are `M`. A
    plan that holds an insertion claim fails the census closed until package K6
-   reads wrap runs.)
+   reads wrap runs. So does a plan that renames a root opening whose name token
+   is not a tier-0 file token: a `replace` at its file range (tier 1), at its
+   refusal's anchor or at the token as spelled in a macro body (tier 2,
+   193-G2). On `main` such an opening is refused `macro_body` first, §9.)
 2. Any other `Namespace` declaration takes the side of the first root opening
    on its lexical context chain, and is `Out` if there is none.
 3. Any other declaration takes the side of the first `Namespace` declaration on
@@ -2748,8 +2751,20 @@ a moving owned declaration of the same C entity, `Keep` (`c1b`); a using-shadow
 in a moving opening found through `legacy::x` is `Spell(M)` although its entity
 is `Out`.
 
-A row whose found declaration is a namespace takes the side of the opening
-Kiln records as found; `m4.rq.names_namespace` counts these rows.
+**OPEN (F4, WP-248 fix round 1; escalated to design 195-K).** A row whose found
+declaration is a namespace takes the side of the opening Kiln records as found
+(the unit's first opening of that namespace); `m4.rq.names_namespace` counts
+these rows. π of a row naming a namespace that has openings on both sides (a
+read-only dependency's and an owned one) is undefined in 195-K (§2.2 and §2.5
+define π for declarations, not for a namespace): today's answer depends on
+include order, so two observers can propose differently at one site in a shared
+header (`rq_row_names_namespace_include_order` pins today's contest as a known
+limit). On LLVM `lib/Support` these are 349 of the 357 contests.
+
+RQ-4 holds except for dependent rows: their found declarations come from the
+definition's found set, whose `found` is the entity's first declaration when no
+using-shadow is involved (pending a Kiln request to record the visible
+redeclaration there, as routes do).
 
 **Counters** (`m4.rq.*`, registered here per `spec/model.md` §8; K1 reports them
 from the census entry points, a shard does not carry them yet):
@@ -2766,8 +2781,9 @@ from the census entry points, a shard does not carry them yet):
 | `m4.rq.unplanned_waived` | `survey_unit` only: unplanned basis refusals left unclaimed (§11.2) |
 | `m4.rq.shared_sites` | Across observers: claim sites two or more observers propose at |
 | `m4.rq.contested` | Across observers: shared sites where their P0 proposals differ |
+| `m4.rq.contested_h` | Across observers: contested sites where, in some observer, a found declaration breaks H (its π is not its unit's σ): the contest comes from a broken basis, not from requalification |
 
-The last two are the census tool's (`ContestTally`), fed one observer at a time
+The last three are the census tool's (`ContestTally`), fed one observer at a time
 and independent of their order; K1 writes no claim, so `reduce` has nothing of
 them to compare until package K5 designs a wire form (design §2.9).
 
@@ -2820,9 +2836,12 @@ them to compare until package K5 designs a wire form (design §2.9).
   driver (`tests/common/migrate_driver.rs`).
 - `crates/slip_refactor/tests/relocate_requalify.rs` — §11: the world
   (`rq_world_*`: all movers, an unwired mixed run, linkage blocks, nested
-  openings, out-of-line members and hidden friends, H failing the map), one
+  openings, out-of-line members and hidden friends, H failing the map, an
+  insertion claim and a macro-written opening failing the world closed), one
   `rq_row_class_*` per class of §11.3 with P0 outcomes (`c1`, `c1b`, a
-  using-shadow), counters and the shared-header contest tally.
+  using-shadow), the class order, the lexical holder of `side_text`, counters,
+  the shared-header contest tally, a contest from include order (OPEN, F4) and
+  one from a forward declaration breaking H (`contested_h`).
 
 ## Open questions
 

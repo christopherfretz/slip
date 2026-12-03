@@ -12,8 +12,10 @@ use slip_kiln::ParseOptions;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::written_refs::WrittenRefId;
 use slip_kiln::kiln::source::{FileId, Loc};
-use slip_kiln::sites::Sites;
+use slip_kiln::ranges;
+use slip_kiln::sites::{Located, Sites};
 use slip_kiln::tree::Tree;
+use slip_model::edits::{Stance, tiers};
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
     BasisLookup, BlockRefusal, BlockRefusalKind, FileBasisPart, MigrateRule, Policy,
@@ -104,6 +106,24 @@ struct Seen {
     counters: BTreeMap<String, u64>,
     census: Result<(), String>,
     sites: Vec<slip_refactor::relocate::requalify::SiteProposal>,
+    /// `World::build` on the plan plus one insertion claim (F2).
+    insertion_build: Result<(), String>,
+    /// Every root opening whose name is not a tier-0 file token (F8).
+    macro_roots: Vec<MacroRoot>,
+}
+
+/// A root opening whose name is not a tier-0 file token, as the plan and the world
+/// see it (WP-248 FR1, F8).
+#[derive(Debug)]
+struct MacroRoot {
+    /// How Kiln's sites locate its name token.
+    located: Located,
+    /// Every claim of the unit's plan (unwaived): stance and reason.
+    claims: Vec<(Stance, slip_model::edits::Reason)>,
+    /// `World::build` once a `replace` is planted where a rename of it would be
+    /// written: the token's file range (tier 1), or the token as spelled in the
+    /// macro body (tier 2, 193-G2).
+    planted: Result<(), String>,
 }
 
 impl Seen {
@@ -187,19 +207,11 @@ fn observe(unit: &Unit<'_>, own: &Ownership, basis: &Basis) -> Seen {
     let census = census_unit(unit, &r, own, &basis.0, &basis.1, &fref, &sp).map(|_| ());
 
     // π of every declaration with an extent, through the public world.
-    let input = slip_digest::Input {
-        ast: unit.ast(),
-        sm: unit.sm(),
-        subject_path: &sp,
-        inclusions: unit.inclusions(),
-    };
-    let mut keys = Keys::new(&input);
-    let mut lookup = BasisLookup::new(&basis.0, &basis.1);
-    let mut builder = MigrateClaimBuilder::new();
-    builder.waive_unplanned();
-    plan_blocks(unit, &r, own, &mut keys, &mut lookup, &fref, &sp, &mut builder).unwrap();
+    let builder = plan(unit, own, basis, &fref, &sp, true);
     let mut world = World::build(unit, &r, own, &builder).unwrap();
     let ast = unit.ast();
+    let insertion_build = insertion_build(unit, own, &fref);
+    let macro_roots = macro_roots(unit, own, basis, &fref, &sp);
     let mut decls = Vec::new();
     for d in ast.decls.ids() {
         let Some(ext) = ast.decl_extents.get(d) else { continue };
@@ -236,7 +248,98 @@ fn observe(unit: &Unit<'_>, own: &Ownership, basis: &Basis) -> Seen {
         counters: survey.counters.iter().map(|c| (c.name.clone(), c.value)).collect(),
         census,
         sites: survey.sites.clone(),
+        insertion_build,
+        macro_roots,
     }
+}
+
+type FileRefs<'a> = dyn Fn(FileId) -> Option<slip_model::FileRef> + 'a;
+
+/// `plan_blocks` for the unit into a fresh builder (waived when `waive`).
+fn plan(
+    unit: &Unit<'_>,
+    own: &Ownership,
+    basis: &Basis,
+    fref: &FileRefs<'_>,
+    sp: &dyn Fn(FileId) -> Vec<u8>,
+    waive: bool,
+) -> MigrateClaimBuilder {
+    let input = slip_digest::Input {
+        ast: unit.ast(),
+        sm: unit.sm(),
+        subject_path: sp,
+        inclusions: unit.inclusions(),
+    };
+    let mut keys = Keys::new(&input);
+    let mut lookup = BasisLookup::new(&basis.0, &basis.1);
+    let mut builder = MigrateClaimBuilder::new();
+    if waive {
+        builder.waive_unplanned();
+    }
+    plan_blocks(unit, &rule(), own, &mut keys, &mut lookup, fref, sp, &mut builder).unwrap();
+    builder
+}
+
+/// `World::build` on a builder holding one insertion claim (F2).
+fn insertion_build(unit: &Unit<'_>, own: &Ownership, fref: &FileRefs<'_>) -> Result<(), String> {
+    let mut b = MigrateClaimBuilder::new();
+    let claim = slip_model::edits::InsertClaim {
+        file: 0,
+        at: 0,
+        side: slip_model::edits::Side::Before,
+        rank: 0,
+        stance: slip_model::edits::InsertStance::Keep,
+        token: None,
+        pieces: Vec::new(),
+        subjects: Vec::new(),
+        reason: slip_model::edits::Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: Vec::new(),
+    };
+    b.push_insertion(unit.main_file().unwrap(), claim, None, fref).unwrap();
+    World::build(unit, &rule(), own, &b).map(|_| ())
+}
+
+/// Every root opening whose name is not a tier-0 file token (F8).
+fn macro_roots(
+    unit: &Unit<'_>,
+    own: &Ownership,
+    basis: &Basis,
+    fref: &FileRefs<'_>,
+    sp: &dyn Fn(FileId) -> Vec<u8>,
+) -> Vec<MacroRoot> {
+    let ast = unit.ast();
+    let sites = Sites::new(unit, own);
+    let mut out = Vec::new();
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() != slip_kiln::kiln::ast::decl::DeclKind::Namespace
+            || slip_digest::display_name(ast, d) != "legacy"
+        {
+            continue;
+        }
+        let Some(ext) = ast.decl_extents.get(d) else { continue };
+        let located = sites.name_token(ext.name, b"legacy");
+        let (plant, tier) = match located {
+            Located::At { tier: tiers::T0, macro_site: None, .. } => continue,
+            Located::At { file, lo, hi, tier, .. } => (Some((file, lo, hi)), tier),
+            Located::Refused { .. } => {
+                let spelled = ranges::spelled_range(unit.sm(), ext.name)
+                    .map(|(f, lo, hi)| (f, u64::from(lo), u64::from(hi)));
+                (spelled, tiers::T2)
+            }
+        };
+        let (pf, plo, phi) = plant.expect("a site to plant a replace at");
+        let mut planted = plan(unit, own, basis, fref, sp, true);
+        planted.push_replace(pf, plo, phi, Vec::new(), Vec::new(), tier, None, fref).unwrap();
+        let planted = World::build(unit, &rule(), own, &planted).map(|_| ());
+        // The plan as written (these fixtures hold one root opening).
+        let (edits, _, _) = plan(unit, own, basis, fref, sp, false).finish(content_digest(b"rq"));
+        let claims = edits.claims.iter().map(|c| (c.stance, c.reason)).collect();
+        out.push(MacroRoot { located, claims, planted });
+    }
+    out
 }
 
 /// Folds the case (round 0) and runs K1 on every main file (round 1).
@@ -799,4 +902,228 @@ fn rq_counters_and_shared_header_tally() {
     sites[0].proposal = "keep-but-different".to_owned();
     tally.add(&sites);
     assert_eq!(tally.contested(), 1, "{tally:?}");
+}
+
+// ---------------------------------------------------------------------------
+// WP-248 FR1: rules whose order or source no test pinned.
+
+/// F1: RQ-2 is first match in the order L, X, O, A. A local passed through a macro
+/// argument is L, not X; an operator in a read-only file is X, not O. Variants: a
+/// member operator is L, not O; an operator found by ADL is O, not A; an ADL call
+/// in a read-only file is X, not A.
+#[test]
+fn rq_row_class_order_l_x_o() {
+    let s = one(
+        "rq-order",
+        &[
+            (
+                "dep/dep.h",
+                "namespace legacy {\nstruct V {};\ninline V operator+(V, V) { return {}; }\ninline V w() { return V{} + V{}; }\ninline int h(V) { return 0; }\n}\ninline int q() { return h(legacy::V{}); }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/dep.h\"\n#define ID(x) (x)\nnamespace legacy {\ninline int k(int p) { return ID(p); }\nstruct W { W operator-(W) const { return {}; } };\ninline W n() { return W{} - W{}; }\nstruct U {};\ninline U operator*(U, U) { return {}; }\n}\ninline legacy::U z() { return legacy::U{} * legacy::U{}; }\ninline int y() { return h(legacy::V{}); }\n",
+            ),
+        ],
+        Some("dep"),
+        "",
+    );
+    let d = dump(&s);
+    let at = |file: &str, line: u32, role: &str| -> Vec<RowClass> {
+        s.rows
+            .iter()
+            .filter(|r| r.file == file && r.line == line && r.role == role)
+            .map(|r| r.class)
+            .collect()
+    };
+    // L before X: `p` in `ID(p)` is spelled in a macro argument.
+    let p = at("a.cpp", 4, "expr");
+    assert!(!p.is_empty() && p.iter().all(|&c| c == RowClass::L), "{d}");
+    // X before O: the operator in the read-only header.
+    let op = at("dep.h", 4, "operator");
+    assert!(!op.is_empty() && op.iter().all(|&c| c == RowClass::X), "{d}");
+    // L before O: a member operator is found in class scope.
+    let member_op = at("a.cpp", 6, "operator");
+    assert!(!member_op.is_empty() && member_op.iter().all(|&c| c == RowClass::L), "{d}");
+    // O before A: a free operator found by argument-dependent lookup.
+    let adl_op = at("a.cpp", 10, "operator");
+    assert!(!adl_op.is_empty() && adl_op.iter().all(|&c| c == RowClass::O), "{d}");
+    // X before A: an ADL call in the read-only header; the same call owned is A.
+    assert_eq!(s.row(7, "h").class, RowClass::X, "{d}");
+    assert_eq!(s.row(11, "h").class, RowClass::A, "{d}");
+}
+
+/// F2: an insertion claim (a wrap) fails `World::build` (§11.2).
+#[test]
+fn rq_world_insertion_fails_build() {
+    let s =
+        one("rq-insert", &[("a.cpp", "namespace legacy {\nint f() { return 1; }\n}\n")], None, "");
+    let e = s.insertion_build.expect_err("an insertion claim fails the world");
+    assert!(e.contains("insertion claim"), "{e}");
+}
+
+/// F3: the holder's side in `side_text` is lexical (§11.1). A definition written at
+/// file scope is `Out` whatever namespace its entity is in, so an unqualified name
+/// in it that finds a mover is spelled toward `M`. Variants: an out-of-line member
+/// function, and a lambda inside such a definition (a holder nested in a holder).
+#[test]
+fn rq_row_side_text_lexical_holder() {
+    let s = one(
+        "rq-holder",
+        &[(
+            "a.cpp",
+            "namespace legacy {\nint f() { return 1; }\nint k();\nstruct C { int m(); };\n}\nint legacy::k() { return f(); }\nint legacy::C::m() { return f(); }\nint g() { return legacy::k() + [] { return 0; }(); }\nnamespace legacy {\nint j();\n}\nint legacy::j() { return [] { return f(); }(); }\n",
+        )],
+        None,
+        "",
+    );
+    let d = dump(&s);
+    for line in [6, 7, 12] {
+        let r = s.row(line, "f");
+        assert_eq!(r.class, RowClass::N, "line {line}: {d}");
+        assert_eq!(r.proposal_text, "spell_m legacy", "line {line}: {d}");
+    }
+}
+
+/// F4 (known limit, OPEN in §11.3): a row naming a namespace takes π of the opening
+/// Kiln records as found, the unit's first opening of it, so with openings on both
+/// sides its P0 depends on include order: the `legacy` qualifier in the shared
+/// header is `keep` in one observer and `spell_m` in the other. Pinned as today's
+/// contest until design 195-K defines π for such a row. The contest is not an H
+/// break. Control: with every opening owned, there is no contest.
+#[test]
+fn rq_row_names_namespace_include_order() {
+    let files = [
+        ("dep/d.h", "#pragma once\nnamespace legacy { inline int dd() { return 0; } }\n"),
+        ("own.h", "#pragma once\nnamespace legacy { inline int g() { return 1; } }\n"),
+        ("s.h", "#pragma once\ninline int u() { return legacy::g(); }\n"),
+        (
+            "a.cpp",
+            "#include \"dep/d.h\"\n#include \"own.h\"\n#include \"s.h\"\nint a() { return u(); }\n",
+        ),
+        (
+            "b.cpp",
+            "#include \"own.h\"\n#include \"dep/d.h\"\n#include \"s.h\"\nint b() { return u(); }\n",
+        ),
+    ];
+    let tally_of = |name: &str, readonly: Option<&str>| {
+        let seen = run(&Case {
+            name,
+            files: &files,
+            readonly,
+            policy: "",
+            mains: &["a.cpp", "b.cpp"],
+            patch_a: None,
+        });
+        let mut tally = ContestTally::default();
+        for s in &seen {
+            tally.add(&s.sites);
+        }
+        tally
+    };
+    let t = tally_of("rq-nsorder", Some("dep"));
+    assert_eq!(t.contested(), 1, "{t:?}");
+    assert_eq!(t.contested_h(), 0, "{t:?}");
+    let t = tally_of("rq-nsorder-owned", None);
+    assert_eq!(t.contested(), 0, "{t:?}");
+}
+
+/// F6: the LLVM `SmallString` shape. A stayer defined in a kept opening and
+/// forward-declared in a renamed one breaks H at the forward declaration; which
+/// redeclaration lookup finds at a use in a shared header depends on include order,
+/// so observers' P0 differ there. The contest is counted as `contested_h`. Variant:
+/// a plain class.
+#[test]
+fn rq_contest_from_h_violating_forward_decl() {
+    for (name, def, fwd, use_) in [
+        (
+            "rq-fwd-contest",
+            "template <unsigned N> struct S { char b[N]; };",
+            "template <unsigned> struct S;",
+            "S<4> x;",
+        ),
+        ("rq-fwd-contest-class", "struct S { char b[4]; };", "struct S;", "S x;"),
+    ] {
+        let s_h = format!("#pragma once\nnamespace legacy {{ {def} }}\n");
+        let fwd_h =
+            format!("#pragma once\nnamespace legacy {{ {fwd} inline int m() {{ return 1; }} }}\n");
+        let use_h = format!(
+            "#pragma once\nnamespace legacy {{ inline int t() {{ {use_} return sizeof x + m(); }} }}\n"
+        );
+        let files = [
+            ("s.h", s_h.as_str()),
+            ("fwd.h", fwd_h.as_str()),
+            ("use.h", use_h.as_str()),
+            (
+                "a.cpp",
+                "#include \"s.h\"\n#include \"fwd.h\"\n#include \"use.h\"\nint a() { return legacy::t(); }\n",
+            ),
+            (
+                "b.cpp",
+                "#include \"fwd.h\"\n#include \"s.h\"\n#include \"use.h\"\nint b() { return legacy::t(); }\n",
+            ),
+        ];
+        let seen = run(&Case {
+            name,
+            files: &files,
+            readonly: None,
+            policy: "stay legacy::S\n",
+            mains: &["a.cpp", "b.cpp"],
+            patch_a: None,
+        });
+        let mut tally = ContestTally::default();
+        for s in &seen {
+            assert_eq!(s.h_violations, ["legacy::S"], "{name}: {}", dump(s));
+            tally.add(&s.sites);
+        }
+        assert_eq!(tally.contested(), 1, "{name}: {tally:?}");
+        assert_eq!(tally.contested_h(), 1, "{name}: {tally:?}");
+    }
+}
+
+/// F8: `World::build` fails closed when the plan renames a root opening whose name
+/// is not a tier-0 file token. On `main` the plan never does: each of these
+/// openings (a macro-spelled name, a macro writing the whole opening, a macro
+/// argument) is refused `macro_body` (`spec/migrate.md` §9, ledger row 49), so the
+/// refusal fires first and π reads `S`. A `replace` planted where the rename would
+/// be written (the body token, tier 2, as 193-G2 will; the argument's file range,
+/// tier 1) fails the world instead of reading `S`.
+#[test]
+fn rq_world_macro_opening_fails_closed() {
+    for (name, text, f_line, tier1) in [
+        (
+            "rq-macro-spelled",
+            "#define NSNAME legacy\nnamespace NSNAME {\ninline int f() { return 1; }\n}\nint u() { return legacy::f(); }\n",
+            3,
+            false,
+        ),
+        (
+            "rq-macro-begin",
+            "#define BEGIN_NS namespace legacy {\n#define END_NS }\nBEGIN_NS\ninline int f() { return 1; }\nEND_NS\nint u() { return legacy::f(); }\n",
+            4,
+            false,
+        ),
+        (
+            "rq-macro-arg",
+            "#define OPEN(N) namespace N {\nOPEN(legacy)\ninline int f() { return 1; }\n}\nint u() { return legacy::f(); }\n",
+            3,
+            true,
+        ),
+    ] {
+        let s = one(name, &[("a.cpp", text)], None, "");
+        let d = dump(&s);
+        assert_eq!(s.side("legacy::f()", f_line), Side::S, "{name}: {d}");
+        assert_eq!(s.row(f_line + 2, "legacy::f").proposal_text, "keep", "{name}: {d}");
+        assert_eq!(s.macro_roots.len(), 1, "{name}: {:?}", s.macro_roots);
+        let m = &s.macro_roots[0];
+        // Kiln's sites: a macro argument is a tier-1 file token, a macro body refused.
+        assert_eq!(matches!(m.located, Located::At { .. }), tier1, "{name}: {m:?}");
+        assert!(
+            m.claims.contains(&(Stance::Refuse, slip_model::edits::Reason::MacroBody)),
+            "{name}: the refusal fires first: {m:?}"
+        );
+        assert!(m.claims.iter().all(|&(st, _)| st != Stance::Replace), "{name}: {m:?}");
+        let e = m.planted.as_ref().expect_err("a planted replace fails the world");
+        assert!(e.contains("not a tier-0 file token"), "{name}: {e}");
+    }
 }

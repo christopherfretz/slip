@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
+use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::source::FileId;
 use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
 use slip_model::transform::Ownership;
@@ -23,7 +24,7 @@ pub use rows::{Proposal, Row, RowClass, Site, Unclassified};
 pub use world::{HViolation, Side, World};
 
 use super::blocks::{MigrateClaimBuilder, plan_blocks};
-use super::{FileCache, NsCache};
+use super::{FileCache, NsCache, namespace_scope_unit};
 
 /// What K1 learns about one unit: its rows, the breaks of H, and the counters.
 #[derive(Clone, Debug, Default)]
@@ -53,6 +54,10 @@ pub struct SiteProposal {
     /// The proposal, observer-independent: `keep`, `split`, `none`, or
     /// `spell_<side> <namespace path>`.
     pub proposal: String,
+    /// Whether a declaration P0 found here breaks H in this observer (its π is
+    /// not its unit's σ): a contest at such a site is a broken basis, counted as
+    /// `m4.rq.contested_h`.
+    pub found_breaks_h: bool,
 }
 
 /// K1 over a unit whose plan `builder` already holds (`plan_blocks`' output).
@@ -85,6 +90,9 @@ pub fn survey<L: BasisPartLoader>(
     })?;
     let token_less = unit.ast().written_refs.token_less_selections().count() as u64;
 
+    // σ of every unit that breaks H: a found declaration breaks H when its unit is
+    // one of them and its π is not that σ (WP-248 FR1, F6).
+    let h_units: HashMap<DeclId, Side> = h_violations.iter().map(|v| (v.entity, v.sigma)).collect();
     let mut sites = Vec::new();
     for row in &rows {
         let Some((file, lo, hi)) = row.site else { continue };
@@ -98,7 +106,14 @@ pub fn survey<L: BasisPartLoader>(
             }
             Proposal::Keep | Proposal::Split | Proposal::None => row.proposal.name().to_owned(),
         };
-        sites.push(SiteProposal { path, lo, hi, proposal });
+        let found_breaks_h = !h_units.is_empty()
+            && classifier.found(row.id, unit.ast().written_refs.get(row.id)).is_some_and(|found| {
+                found.iter().any(|&d| {
+                    let e = namespace_scope_unit(unit.ast(), keys, d);
+                    h_units.get(&e).is_some_and(|&sigma| world.side(d) != sigma)
+                })
+            });
+        sites.push(SiteProposal { path, lo, hi, proposal, found_breaks_h });
     }
 
     let mut c: BTreeMap<String, u64> = BTreeMap::new();
@@ -232,8 +247,27 @@ pub fn census_unit<L: BasisPartLoader>(
 pub struct ContestTally {
     paths: HashMap<Vec<u8>, u32>,
     proposals: HashMap<String, u32>,
-    /// (path, lo, hi) → (proposal, observers, contested).
-    sites: HashMap<(u32, u32, u32), (u32, u32, bool)>,
+    /// (path, lo, hi) → what the observers proposed there.
+    sites: HashMap<(u32, u32, u32), TallySite>,
+}
+
+/// One site of a [`ContestTally`].
+#[derive(Debug)]
+struct TallySite {
+    /// The first proposal seen.
+    proposal: u32,
+    /// Observers that proposed here.
+    observers: u32,
+    /// Two proposals differ here.
+    contested: bool,
+    /// Some observer's found declaration here breaks H.
+    breaks_h: bool,
+}
+
+impl TallySite {
+    fn new(proposal: u32) -> TallySite {
+        TallySite { proposal, observers: 0, contested: false, breaks_h: false }
+    }
 }
 
 impl ContestTally {
@@ -246,11 +280,14 @@ impl ContestTally {
             let n = self.proposals.len() as u32;
             let q = *self.proposals.entry(s.proposal.clone()).or_insert(n);
             let key = (p, s.lo, s.hi);
+            if s.found_breaks_h {
+                self.sites.entry(key).or_insert_with(|| TallySite::new(q)).breaks_h = true;
+            }
             match mine.get(&key) {
                 // One observer, two proposals at one site: contested on its own.
                 Some(&prev) if prev != q => {
                     if let Some(e) = self.sites.get_mut(&key) {
-                        e.2 = true;
+                        e.contested = true;
                     }
                     continue;
                 }
@@ -259,28 +296,35 @@ impl ContestTally {
                     mine.insert(key, q);
                 }
             }
-            let e = self.sites.entry(key).or_insert((q, 0, false));
-            e.1 += 1;
-            if e.0 != q {
-                e.2 = true;
+            let e = self.sites.entry(key).or_insert_with(|| TallySite::new(q));
+            e.observers += 1;
+            if e.proposal != q {
+                e.contested = true;
             }
         }
     }
 
     /// Sites two or more observers proposed at.
     pub fn shared(&self) -> u64 {
-        self.sites.values().filter(|e| e.1 >= 2).count() as u64
+        self.sites.values().filter(|e| e.observers >= 2).count() as u64
     }
 
     /// Shared sites where the observers' proposals differ.
     pub fn contested(&self) -> u64 {
-        self.sites.values().filter(|e| e.1 >= 2 && e.2).count() as u64
+        self.sites.values().filter(|e| e.observers >= 2 && e.contested).count() as u64
     }
 
-    /// `m4.rq.shared_sites` and `m4.rq.contested`.
+    /// Contested sites where some observer's found declaration breaks H (the
+    /// contest is a broken basis, not a requalification question).
+    pub fn contested_h(&self) -> u64 {
+        self.sites.values().filter(|e| e.observers >= 2 && e.contested && e.breaks_h).count() as u64
+    }
+
+    /// `m4.rq.contested`, `m4.rq.contested_h` and `m4.rq.shared_sites`.
     pub fn counters(&self) -> Vec<Counter> {
         vec![
             Counter { name: "m4.rq.contested".to_owned(), value: self.contested() },
+            Counter { name: "m4.rq.contested_h".to_owned(), value: self.contested_h() },
             Counter { name: "m4.rq.shared_sites".to_owned(), value: self.shared() },
         ]
     }

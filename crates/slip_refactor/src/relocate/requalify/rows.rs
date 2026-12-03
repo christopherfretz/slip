@@ -298,7 +298,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// complete, else the definition's found set of a dependent row, else the
     /// declaration the row records (a using-shadow counts as itself). `None` when
     /// nothing is known.
-    fn found(&self, id: WrittenRefId, r: &WrittenRef) -> Option<Vec<DeclId>> {
+    pub(in crate::relocate) fn found(
+        &self,
+        id: WrittenRefId,
+        r: &WrittenRef,
+    ) -> Option<Vec<DeclId>> {
         let wr = &self.ast.written_refs;
         match wr.route_state(id) {
             RouteState::Complete => {
