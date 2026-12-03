@@ -353,6 +353,8 @@ read_elsewhere sema_resolved_lookup differ/RangeForData/end (B) main.cpp:8:27 Un
 read_elsewhere sema_resolved_lookup differ/Scalar/Pointer.base (B) main.cpp:13:14 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/Scalar/Pointer.base (B) main.cpp:13:45 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/StorageDuration/FullExpression (A) main.cpp:11:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/TemplateTables/pack_index_origin (A) main.cpp:10:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/TemplateTables/pack_index_origin (B) main.cpp:7:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/TemplateTables/size_of_pack_origin (A) main.cpp:10:11 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/TemplateTables/size_of_pack_origin (B) main.cpp:7:11 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/backref-destructuring-after (A) main.cpp:9:79 UnresolvedLookupExpr
@@ -2140,6 +2142,8 @@ read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (A) main.cpp
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (A) meta.h:33:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (B) main.cpp:6:31 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (B) meta.h:33:69 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/header-unit-import (A) main.cpp:4:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/header-unit-import (B) main.cpp:4:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/kf1-class-template-cwg727 (A) main.cpp:17:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/kf1-class-template-cwg727 (B) main.cpp:17:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/local-class-reflected (A) meta.h:33:69 UnresolvedLookupExpr

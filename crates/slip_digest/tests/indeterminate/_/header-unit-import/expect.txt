@@ -1,4 +1,2 @@
-# pending
-# needs: kiln
-# runs at the pin (WP-048), but Kiln looks the header up on the host (header_unit_key): KF5 section 4
+# WP-260 (WP-241 re-check b N): stale `# pending` dropped; passes cleanly.
 indeterminate <order>
