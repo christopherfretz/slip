@@ -1997,3 +1997,35 @@ fn wp256_parser_refuses_a_second_bin_artifact_of_one_package() {
         Some(&PathBuf::from("/t/a/debug/tool"))
     );
 }
+
+/// WP-256 fix round 1, variant of review 256 SF (`spec/harness.md` §2
+/// residue (7)): cargo runs one package's build script twice when that
+/// package is also a build dependency with other features (resolver 2;
+/// real cargo emits two `build-script-executed` for one `package_id`, the
+/// probe `fr1-sf-outdir.sh`). The parser keys `out_dirs` and `build_env` by
+/// package, so the `test` step gives that package's tests the last run's
+/// `OUT_DIR` and both runs' variables, which need not be cargo's. A residue
+/// pin; the follow-up refuses or resolves it.
+#[test]
+fn wp256_residue_two_build_script_runs_of_one_package_collapse() {
+    let run = |hash: &str, feat: &str| {
+        format!(
+            r#"{{"reason":"build-script-executed","package_id":"path+file:///w/p#0.1.0","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["PFEAT","{feat}"]],"out_dir":"/t/debug/build/p-{hash}/out"}}"#
+        )
+    };
+    let stream = format!("{}\n{}\n", run("aaaa", "false"), run("bbbb", "true"));
+    let parsed = test_runner::parse_cargo_messages(&stream).unwrap();
+    assert_eq!(
+        parsed.out_dirs.get("path+file:///w/p#0.1.0"),
+        Some(&PathBuf::from("/t/debug/build/p-bbbb/out")),
+        "the last run's OUT_DIR, whichever unit the test belongs to"
+    );
+    assert_eq!(
+        parsed.build_env.get("path+file:///w/p#0.1.0"),
+        Some(&vec![
+            ("PFEAT".to_owned(), "false".to_owned()),
+            ("PFEAT".to_owned(), "true".to_owned())
+        ]),
+        "both runs' variables, merged"
+    );
+}

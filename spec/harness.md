@@ -249,9 +249,16 @@ cargo, and can differ from the one cargo uses: a home
 second), a `cfg(target_pointer_width = …)` runner (the gate runs
 none), a relative runner path in a parent directory's configuration
 (cargo resolves it against that directory, the gate against the
-repository). The step's header names the gate's runner, and the binaries
-are still the ones cargo built (`docs/wp/WP-258.md`; pinned by
-`wp256_residue_test_runner_diverges_from_cargo`).
+repository), a `cfg` predicate the gate does not evaluate
+(`debug_assertions`, `target_feature`: the gate runs none). The step's
+header names the gate's runner, and the binaries are still the ones
+cargo built (`docs/wp/WP-258.md`; pinned by
+`wp256_residue_test_runner_diverges_from_cargo`). (7) When cargo runs one
+package's build script twice (resolver 2: the package is also a build
+dependency with other features), the gate gives that package's tests
+the `OUT_DIR` of the run reported last and the build-script variables
+of both runs, which need not be the ones cargo gives them (pinned by
+`wp256_residue_two_build_script_runs_of_one_package_collapse`).
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.

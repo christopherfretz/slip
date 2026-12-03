@@ -4625,11 +4625,13 @@ fn wp256_nc_path_cargo_children_see_is_not_recorded() {
 /// - R2: home `cfg(target_pointer_width = "64")` runner W: cargo runs W, the
 ///   gate none;
 /// - R3: a parent directory's `[target.<triple>] runner = "rel/runA"`: cargo
-///   runs `<parent>/rel/runA`, the gate `<repo>/rel/runA`.
+///   runs `<parent>/rel/runA`, the gate `<repo>/rel/runA`;
+/// - R4 (WP-256 FR1 variant V7): home `cfg(debug_assertions)` runner D: cargo
+///   runs D, the gate none (it does not evaluate that predicate).
 ///
 /// Each gives `ci: ok`. The gate's runner is read from the lines that run
 /// `tiny`'s test binary (`cargo xtask` itself runs under cargo's runner).
-/// WP-258 flips it: R1–R3 must fail closed.
+/// WP-258 flips it: R1–R4 must fail closed.
 #[test]
 #[allow(clippy::too_many_lines, reason = "three real-cargo cases, each checked on both sides")]
 fn wp256_residue_test_runner_diverges_from_cargo() {
@@ -4664,7 +4666,7 @@ fn wp256_residue_test_runner_diverges_from_cargo() {
     };
 
     // Each case: (cargo's tag, the gate's tag or none, the gate's header runner).
-    let cases = ["R1", "R2", "R3"];
+    let cases = ["R1", "R2", "R3", "R4"];
     for case in cases {
         let dir = outer.join(case);
         let repo = dir.join("repo");
@@ -4703,6 +4705,16 @@ fn wp256_residue_test_runner_diverges_from_cargo() {
                 )
                 .unwrap();
                 ("W", None, "none".to_owned())
+            }
+            "R4" => {
+                let d = dir.join("runD");
+                runner(&d, "D", &log);
+                std::fs::write(
+                    cargo_home.join("config.toml"),
+                    format!("[target.'cfg(debug_assertions)']\nrunner = \"{}\"\n", d.display()),
+                )
+                .unwrap();
+                ("D", None, "none".to_owned())
             }
             _ => {
                 std::fs::write(cargo_home.join("config.toml"), "").unwrap();
