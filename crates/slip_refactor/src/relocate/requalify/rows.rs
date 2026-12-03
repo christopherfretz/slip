@@ -86,7 +86,8 @@ pub enum Proposal {
     /// `side_found ∈ {Out, side_text}`: the written name stays as it is.
     Keep,
     /// Respell toward the namespace view holding the found declarations: the
-    /// side (`M` or `S`) and that namespace (a `Namespace` declaration).
+    /// side (`M` or `S`) and that namespace (its first `Namespace` declaration,
+    /// Kiln's `Ast::enclosing_namespace`), held by every found declaration.
     Spell {
         /// The side of the found declarations.
         side: Side,
@@ -95,6 +96,10 @@ pub enum Proposal {
     },
     /// The found declarations are on more than one side: nothing is proposed.
     Split,
+    /// The found declarations are on one side, which differs from the written
+    /// side, but no one namespace holds them all: the view is undefined, and
+    /// nothing is proposed (WP-248 FR3, F2). WP-249 refuses or holds it.
+    ViewSplit,
     /// Nothing found (an unresolved or dependent row with no found set, routes
     /// Kiln marks incomplete): nothing is proposed.
     None,
@@ -109,6 +114,7 @@ impl Proposal {
             Proposal::Spell { side: Side::S, .. } => "spell_s",
             Proposal::Spell { side: Side::Out, .. } => "spell_out",
             Proposal::Split => "split",
+            Proposal::ViewSplit => "view_split",
             Proposal::None => "none",
         }
     }
@@ -148,9 +154,9 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     ast: &'u Ast,
     rule: &'c MigrateRule,
     tokens: Tokens<'u>,
-    /// Pattern entries with a `SpecRef` or `SubstRef` whose lookup was
-    /// argument-dependent (built once).
-    dep_adl: HashSet<WrittenRefId>,
+    /// Pattern entries with a `SpecRef` whose lookup was argument-dependent
+    /// (built once).
+    spec_adl: HashSet<WrittenRefId>,
 }
 
 impl<'u, 'c> Classifier<'u, 'c> {
@@ -160,21 +166,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         rule: &'c MigrateRule,
     ) -> Classifier<'u, 'c> {
         let ast = unit.ast();
-        let wr = &ast.written_refs;
-        let mut dep_adl = HashSet::new();
-        for (_, s) in wr.specs() {
-            if s.how == RefLookup::Adl {
-                dep_adl.insert(s.entry);
-            }
-        }
-        for (k, _) in wr.subst_keys() {
-            for s in wr.subst_rows(k) {
-                if s.how == RefLookup::Adl {
-                    dep_adl.insert(s.entry);
-                }
-            }
-        }
-        Classifier { unit, ast, rule, tokens: unit.tokens(), dep_adl }
+        let spec_adl = spec_adl_entries(&ast.written_refs);
+        Classifier { unit, ast, rule, tokens: unit.tokens(), spec_adl }
     }
 
     /// Every row of the unit, in `WrittenRefId` order, classified and proposed.
@@ -254,9 +247,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         if matches!(r.role, RefRole::Operator | RefRole::UdSuffix) {
             return Ok((RowClass::O, None));
         }
-        let dependent_adl =
-            r.flags & REF_DEPENDENT != 0 && wr.found_at_definition(id).is_some_and(|f| f.adl());
-        if r.how == RefLookup::Adl || dependent_adl || self.dep_adl.contains(&id) {
+        if is_adl(wr, id, r, &self.spec_adl) {
             return Ok((RowClass::A, None));
         }
         let class = match r.role {
@@ -334,10 +325,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         if side_found == side_text {
             return Proposal::Keep;
         }
-        match holding_namespace(self.ast, found[0]) {
-            Some(view) => Proposal::Spell { side: side_found, view },
-            None => Proposal::None,
-        }
+        spell_toward(side_found, found.iter().map(|&d| holding_namespace(self.ast, d)))
     }
 
     /// `side_text`: `S` when the written name starts at the root's own name or
@@ -369,11 +357,66 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 return Side::S;
             }
         }
-        match r.enclosing {
-            Some(h) => world.side(h),
-            None => Side::Out,
+        holder_side(r, |h| world.side(h))
+    }
+}
+
+/// π of the declaration that holds a row (§11.3 `side_text`), `Out` if it has
+/// none. Kiln gives every row of a parsed unit a holder (`spec/ast.md` §18.2:
+/// `enclosing` is "`None` only when the table was filled without a TU"), so the
+/// `Out` arm is pinned on a hand-built row.
+fn holder_side(r: &WrittenRef, mut side: impl FnMut(DeclId) -> Side) -> Side {
+    match r.enclosing {
+        Some(h) => side(h),
+        None => Side::Out,
+    }
+}
+
+/// The spell P0 proposes toward `side` (§11.3) given the namespace that holds
+/// each found declaration: `Spell` when one namespace holds them all,
+/// `ViewSplit` when two differ (the view is undefined; no order of the found
+/// declarations picks one), `None` when one is held by no namespace. Order-
+/// independent by construction.
+fn spell_toward(side: Side, views: impl IntoIterator<Item = Option<DeclId>>) -> Proposal {
+    let mut view = None;
+    for v in views {
+        let Some(v) = v else { return Proposal::None };
+        match view {
+            None => view = Some(v),
+            Some(w) if w == v => {}
+            Some(_) => return Proposal::ViewSplit,
         }
     }
+    match view {
+        Some(view) => Proposal::Spell { side, view },
+        None => Proposal::None,
+    }
+}
+
+/// Entries with a per-specialisation row (`SpecRef`, Kiln §18.9) whose lookup
+/// was argument-dependent.
+fn spec_adl_entries(wr: &WrittenRefs) -> HashSet<WrittenRefId> {
+    wr.specs().filter(|(_, s)| s.how == RefLookup::Adl).map(|(_, s)| s.entry).collect()
+}
+
+/// Class A's sources (§11.3): the row was found by argument-dependent lookup;
+/// it is dependent and its definition's found set allows it (Kiln §18.12.2);
+/// or a specialisation's row of it was found so (`spec_adl`, from
+/// [`spec_adl_entries`]). By Kiln §18.12.4 ("`r.how == Adl` implies `S` has
+/// `ADL`") the last source adds nothing to the second for an entry with a
+/// definition set; it is kept as the record Kiln gives, and pinned on hand-built
+/// rows. Keyed substitution rows (`SubstRef`, §18.14) are never recorded in a
+/// Slip parse: Slip does not turn `written_ref_keys` on and refuses
+/// `-fkiln-written-ref-keys` (`slip_kiln::check`).
+fn is_adl(
+    wr: &WrittenRefs,
+    id: WrittenRefId,
+    r: &WrittenRef,
+    spec_adl: &HashSet<WrittenRefId>,
+) -> bool {
+    r.how == RefLookup::Adl
+        || (r.flags & REF_DEPENDENT != 0 && wr.found_at_definition(id).is_some_and(|f| f.adl()))
+        || spec_adl.contains(&id)
 }
 
 /// True if `d` is bound in a local scope (§11.3 L): a template parameter, or a
@@ -424,18 +467,12 @@ fn is_friend_declarator(ast: &Ast, r: &WrittenRef) -> bool {
     })
 }
 
-/// The namespace that holds `d` semantically (its first `Namespace` context, past
-/// classes, functions and transparent blocks); `d` itself if it is one.
+/// The namespace that holds `d` semantically: Kiln's `Ast::enclosing_namespace`
+/// (the innermost enclosing namespace's first declaration, `d`'s own if it is
+/// one), `None` for the global namespace.
 fn holding_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
-    let mut cur = d;
-    for _ in 0..MAX_CHAIN {
-        match ast.decls.get(cur).kind() {
-            DeclKind::Namespace => return Some(cur),
-            DeclKind::TranslationUnit => return None,
-            _ => cur = ast.decls.get(cur).ctx()?,
-        }
-    }
-    None
+    let ns = ast.enclosing_namespace(d);
+    (ast.decls.get(ns).kind() == DeclKind::Namespace).then_some(ns)
 }
 
 /// [`Classifier::found`] over Kiln's table alone, so the order of its sources
@@ -462,7 +499,8 @@ fn found_decls(wr: &WrittenRefs, id: WrittenRefId, r: &WrittenRef) -> Option<Vec
 
 #[cfg(test)]
 mod tests {
-    //! The order of `found`'s sources (§11.3) on hand-built rows. Through the
+    //! The order of `found`'s sources, class A's sources, the holder rule and the
+    //! spell's view (§11.3) on hand-built rows. Through the
     //! pipeline a dependent pattern row never carries a route set (its
     //! definition-time routes are kept per candidate, Kiln spec/ast.md §18.16),
     //! and a row with an incomplete one fails the extract before the survey
@@ -470,12 +508,13 @@ mod tests {
 
     use slip_kiln::kiln::ast::ids::DeclId;
     use slip_kiln::kiln::ast::written_refs::{
-        FoundDecl, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, Route,
-        RouteKind, WrittenRef, WrittenRefs,
+        FOUND_ADL, FoundDecl, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole,
+        Route, RouteKind, SpecRef, WrittenRef, WrittenRefs,
     };
     use slip_kiln::kiln::source::{Loc, Span};
 
-    use super::found_decls;
+    use super::super::world::Side;
+    use super::{Proposal, found_decls, holder_side, is_adl, spec_adl_entries, spell_toward};
 
     const ROUTED: DeclId = DeclId::new(10);
     const DEFINED: DeclId = DeclId::new(20);
@@ -550,5 +589,109 @@ mod tests {
     #[test]
     fn rq_found_record_found_before_entity() {
         assert_eq!(row(0, None), Some(vec![RECORDED]));
+    }
+
+    /// Class A's three sources (§11.3) on hand-built rows: a call row of `flags`
+    /// and `how`, with a definition set of `set_flags` when given, and a
+    /// specialisation's row of lookup `spec_how` when given.
+    fn adl(flags: u8, how: RefLookup, set_flags: Option<u8>, spec_how: Option<RefLookup>) -> bool {
+        let mut wr = WrittenRefs::default();
+        wr.set_on(true);
+        let r = WrittenRef {
+            range: Span::new(Loc::INVALID, Loc::INVALID),
+            entity: None,
+            found: None,
+            enclosing: None,
+            qualifier: RefQualifier::NONE,
+            role: RefRole::Expr,
+            flags,
+            how,
+        };
+        let id = wr.push(r).expect("push written ref");
+        if let Some(set_flags) = set_flags {
+            let set = wr.intern_found(
+                &[FoundDecl { decl: DEFINED, found: DEFINED }],
+                RefLookup::Unqualified,
+                set_flags,
+            );
+            wr.set_found(id, set);
+        }
+        if let Some(how) = spec_how {
+            wr.push_spec(SpecRef {
+                entry: id,
+                spec: ENTITY,
+                entity: Some(ROUTED),
+                found: None,
+                adl: None,
+                udir: None,
+                naming_class: None,
+                routes: None,
+                flags: 0,
+                how,
+            });
+        }
+        is_adl(&wr, id, &r, &spec_adl_entries(&wr))
+    }
+
+    /// Each source alone makes a row class A; without them it is not. The
+    /// specialisation source is redundant on a parsed unit (Kiln §18.12.4:
+    /// `r.how == Adl` implies the definition set has `ADL`), so only a hand-built
+    /// row isolates it (WP-248 FR3, F1: N4).
+    #[test]
+    fn rq_class_a_sources() {
+        use RefLookup::{Adl, None as NoLookup, Unqualified};
+        // Found by argument-dependent lookup.
+        assert!(adl(0, Adl, None, None));
+        assert!(!adl(0, Unqualified, None, None));
+        // A dependent row whose definition set allows it (N3); a closed set does
+        // not, and a set on a row that is not dependent is not read.
+        assert!(adl(REF_DEPENDENT, NoLookup, Some(FOUND_ADL), None));
+        assert!(!adl(REF_DEPENDENT, NoLookup, Some(0), None));
+        assert!(!adl(0, Unqualified, Some(FOUND_ADL), None));
+        // A specialisation's row found by ADL (N4), alone; one found otherwise
+        // does not count.
+        assert!(adl(REF_DEPENDENT, NoLookup, Some(0), Some(Adl)));
+        assert!(adl(REF_DEPENDENT, NoLookup, None, Some(Adl)));
+        assert!(!adl(REF_DEPENDENT, NoLookup, Some(0), Some(Unqualified)));
+    }
+
+    /// `side_text`'s holder rule: π of the holder, `Out` without one. Kiln gives
+    /// every row of a parsed unit a holder (§18.2), so only a hand-built row
+    /// reaches the `Out` arm (WP-248 FR3, F1: N6).
+    #[test]
+    fn rq_holder_side_none_is_out() {
+        let mut r = WrittenRef {
+            range: Span::new(Loc::INVALID, Loc::INVALID),
+            entity: None,
+            found: None,
+            enclosing: None,
+            qualifier: RefQualifier::NONE,
+            role: RefRole::Expr,
+            flags: 0,
+            how: RefLookup::Unqualified,
+        };
+        assert_eq!(holder_side(&r, |_| Side::S), Side::Out);
+        assert_eq!(holder_side(&r, |_| Side::M), Side::Out);
+        r.enclosing = Some(DEFINED);
+        assert_eq!(holder_side(&r, |h| if h == DEFINED { Side::M } else { Side::S }), Side::M);
+    }
+
+    /// The spell's view (§11.3, WP-248 FR3 F2): defined only when one namespace
+    /// holds every found declaration, whatever their order; `ViewSplit` when two
+    /// differ; `None` when one is held by no namespace.
+    #[test]
+    fn rq_spell_view_needs_one_namespace() {
+        const A: DeclId = DeclId::new(50);
+        const B: DeclId = DeclId::new(60);
+        assert_eq!(
+            spell_toward(Side::M, [Some(A), Some(A)]),
+            Proposal::Spell { side: Side::M, view: A }
+        );
+        assert_eq!(spell_toward(Side::S, [Some(B)]), Proposal::Spell { side: Side::S, view: B });
+        assert_eq!(spell_toward(Side::S, [Some(A), Some(B)]), Proposal::ViewSplit);
+        assert_eq!(spell_toward(Side::S, [Some(B), Some(A)]), Proposal::ViewSplit);
+        assert_eq!(spell_toward(Side::S, [Some(A), Some(A), Some(B)]), Proposal::ViewSplit);
+        assert_eq!(spell_toward(Side::M, [Some(A), None]), Proposal::None);
+        assert_eq!(spell_toward(Side::M, []), Proposal::None);
     }
 }

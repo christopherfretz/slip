@@ -2697,12 +2697,23 @@ work with `unclassified row (RQ-2): role <role> at <file>+<offset>`.
 | L local | the row's `found` (else `entity`) is a template parameter, a function parameter, a structured binding or a label, or its semantic context, past linkage specifications, `export` blocks and unscoped enumerations, is neither a namespace nor the translation unit (a block, class or scoped enumeration scope); a row that found nothing and whose role is `member`, `designator` or `label` | `found`/`entity`, the declaration's kind and context |
 | X read-only / uneditable | the whole written name has no tier-0 file range in an owned file: either end is a macro location, Kiln marks the range inexact (`REF_INEXACT`), the range is refused, it is a macro argument's, or its file is not owned | file class; the tier of the tokens (R8, R12) |
 | O operators, literal suffixes | role `operator` or `ud-suffix` (token-less selections are class O too, and are not rows) | `RefRole` |
-| A ADL | `how == Adl`; a dependent row whose definition's found set allows ADL; a row with a `SpecRef` or `SubstRef` whose `how == Adl` | `how`, found set flags, specialisation and substitution rows |
+| A ADL | `how == Adl`; a dependent row whose definition's found set allows ADL; a row with a `SpecRef` whose `how == Adl` | `how`, found set flags, specialisation rows |
 | T declaring tags | role `elaborated` that is not a friend declarator (`struct S;` naming an existing `S`, an opaque enumeration redeclaration). Kiln's `ElaboratedOutcome` (`Found(E)` where every declaration of `E` is a moved elaborated use) is not readable yet: such a row is role `type` and is classed N (WP-248 handback) | `RefRole`, `enclosing` |
 | D declarative | roles `using-directive`, `ns-alias`, `using-decl`, `redecl` (qualified declarator-ids), `base`, `spec-target`; role `elaborated` held by the class granting friendship (Kiln §18.3) or by a friend declaration | `RefRole`, `enclosing` |
 | N named references | roles `expr`, `member`, `type`, `template`, `nns`, `mem-init`, `concept` | `RefRole` |
 
 A `designator` or `label` row that is not class L fits no class.
+
+Class A's third source adds nothing to its second on a parsed unit: Kiln
+§18.12.4 states, for a specialisation's row `r` of an entry with found set `S`,
+"`r.how == Adl` implies `S` has `ADL`", and a `SpecRef` is recorded only for a
+`DEPENDENT` entry or a member qualifier's component (§18.9.1), whose lookup is
+not argument-dependent. It is kept as the record Kiln gives and pinned on
+hand-built rows (`rq_class_a_sources`). Keyed substitution rows (`SubstRef`,
+§18.14) are not a source: they are recorded only under
+`ParseOptions::written_ref_keys` ("opt-in under the table"), which Slip never
+sets, and `slip_kiln` refuses `-fkiln-written-ref-keys` in a compilation
+command.
 
 **P0**, computed for every row and counted, never written by K1:
 
@@ -2710,11 +2721,23 @@ A `designator` or `label` row that is not class L fits no class.
   they differ; none if the row has none.
 - `side_text(r)`: `S` if the leader is `::`, or names a namespace whose path is
   a prefix of `--from` or `--from` itself (`::legacy::…`, `legacy::…`,
-  `outer::legacy::…`); else π of the row's holder (`Out` if it has none).
+  `outer::legacy::…`); else π of the row's holder (`Out` if it has none: Kiln
+  §18.2 gives `enclosing` "`None` only when the table was filled without a TU",
+  so no parsed row reaches that arm; `rq_holder_side_none_is_out` pins it on a
+  hand-built row).
+- `view(r)`: the namespace holding a found declaration semantically is Kiln's
+  `Ast::enclosing_namespace` (the innermost enclosing namespace's first
+  declaration, so every opening of one namespace is one view). The view of a
+  row is defined only when one namespace holds every found declaration. Kiln
+  does not specify the order of a found set ("clients treat them as a set",
+  §18.12.3), so no rule may read a "first" one.
 - The outcome: `None` without found declarations; `Split` if `side_found` is
   `Split`; `Keep` if `side_found` is `Out` or equals `side_text`; otherwise
-  `Spell(side_found, view)`, the target the namespace view holding the first
-  found declaration.
+  `Spell(side_found, view)` when the view is defined, and `ViewSplit` when it
+  is not (two found declarations held by different namespaces: a closed set
+  spanning `legacy::a` and `legacy::b`, where a spell toward either would drop
+  the other's candidates; `rq_spell_view_split_across_namespaces`). `ViewSplit`
+  proposes nothing; K2 (WP-249) refuses or holds such a row.
 
 P0 keys on the found declaration's placement (RQ-3, RQ-4): an `extern "C"`
 function declared in the old root by a read-only dependency and called
@@ -2722,6 +2745,16 @@ unqualified from moved code is `Spell(S)` (`195k-cxx/c1_pre`); when lookup finds
 a moving owned declaration of the same C entity, `Keep` (`c1b`); a using-shadow
 in a moving opening found through `legacy::x` is `Spell(M)` although its entity
 is `Out`.
+
+Since WP-234 holds the caller of a read-only dependency's declaration in the
+old root, `c1` and `c1b` as written above (no other declaration in `g`'s
+opening) plan `g` as staying: `c1` keeps (found `S`, holder `S`) and `c1b`
+spells toward the `M` view (found `M`, holder `S`), both in a basis the census
+accepts (`rq_row_class_c_linkage_held_caller`). The outcomes above are reached
+only when the opening also holds a mover, so that it is renamed whole and `g`
+breaks H (a broken basis; `rq_row_class_c_linkage_found_decl_side`). Their
+fixtures need that mover to stay reachable after WP-234 until a basis exists in
+which `g` moves and the found declaration stays.
 
 **OPEN (F4, WP-248 fix round 1; escalated to design 195-K).** A row whose found
 declaration is a namespace takes the side of the opening Kiln records as found
@@ -2747,7 +2780,8 @@ from the census entry points, a shard does not carry them yet):
 |---|---|
 | `m4.rq.rows` | Rows of the unit |
 | `m4.rq.rows.<class>` | Rows of class `l`, `x`, `o`, `a`, `t`, `d`, `n` (all seven always present) |
-| `m4.rq.p0.<class>.<outcome>` | Rows of a class by P0 outcome `keep`, `spell_m`, `spell_s`, `split`, `none` (present when non-zero) |
+| `m4.rq.p0.<class>.<outcome>` | Rows of a class by P0 outcome `keep`, `spell_m`, `spell_s`, `split`, `view_split`, `none` (present when non-zero) |
+| `m4.rq.view_split` | Rows whose P0 outcome is `ViewSplit` (no one namespace holds their found declarations) |
 | `m4.rq.token_less` | Kiln's token-less selections |
 | `m4.rq.h_violation` | Members breaking H (§11.2) |
 | `m4.rq.sites` | Class D and N rows with a claim site (tier 0, owned) |
@@ -2815,13 +2849,17 @@ them to compare until package K5 designs a wire form (design §2.9).
   root's tier-0 name token failing the world closed), one `rq_row_class_*` per
   class of §11.3 (a rebuilt file's rows included) with P0 outcomes (`c1`,
   `c1b`, a using-shadow), the class order, the lexical holder of `side_text`
-  and its leader rules (`::`, a two-component rule), an `Out` found side, the
-  spell's view, counters, the shared-header contest tally, contests from
+  and its leader rules (`::`, a two-component rule), an `Out` found side,
+  `Split`, the spell's view (`ViewSplit` across namespaces, one namespace over
+  two openings), the X, L and A rules on a macro-spelled qualifier, an
+  unresolved member and a definition set alone, a `keep` beside the root's
+  `replace`, the `c1` shapes without a mover, counters, the shared-header contest tally, contests from
   include order (OPEN, F4; owned openings included) and from a forward
   declaration breaking H, and `contested_h` as any observer's break. The order
   of `found()`'s sources (complete routes, the definition's set, the row's
-  record; incomplete routes unknown) is pinned on hand-built rows in
-  `requalify/rows.rs`, since no parsed row reaches the survey with both.
+  record; incomplete routes unknown), class A's three sources, the holder rule
+  and the view rule are pinned on hand-built rows in `requalify/rows.rs`, since
+  no parsed row isolates them.
 
 ## Open questions
 

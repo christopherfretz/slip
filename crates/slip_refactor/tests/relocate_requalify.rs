@@ -179,7 +179,8 @@ struct Case<'a> {
     /// A subdirectory of rebuilt files (`Ownership::rebuilt`), if any.
     rebuilt: Option<&'a str>,
     /// `replace` claims to plant in the main file, each alone on the waived plan:
-    /// at the first `sub` inside the first `needle` (FR2 R1).
+    /// at the first `sub` inside the first `needle` (FR2 R1). A needle written
+    /// `KEEP:<needle>` plants a `keep` there instead (FR3, M20).
     plants: &'a [(&'a str, &'a str)],
 }
 
@@ -239,11 +240,20 @@ fn observe(
         .map(|(needle, sub)| {
             let main = unit.main_file().unwrap();
             let text = unit.sm().text(main);
-            let at = text.find(needle.as_str()).expect("the needle is in the main file");
+            let (keep, needle) = match needle.strip_prefix("KEEP:") {
+                Some(n) => (true, n),
+                None => (false, needle.as_str()),
+            };
+            let at = text.find(needle).expect("the needle is in the main file");
             let lo = (at + needle.find(sub.as_str()).expect("sub is in the needle")) as u64;
             let hi = lo + sub.len() as u64;
             let mut b = plan(unit, own, basis, r, &fref, &sp, true);
-            b.push_replace(main, lo, hi, Vec::new(), Vec::new(), tiers::T0, None, &fref).unwrap();
+            if keep {
+                b.push_keep(main, lo, hi, tiers::T0, None, &fref).unwrap();
+            } else {
+                b.push_replace(main, lo, hi, Vec::new(), Vec::new(), tiers::T0, None, &fref)
+                    .unwrap();
+            }
             World::build(unit, r, own, &b).map(|_| ())
         })
         .collect();
@@ -275,7 +285,9 @@ fn observe(
                 proposal_text,
                 view: match row.proposal {
                     Proposal::Spell { view, .. } => slip_digest::display_name(ast, view),
-                    Proposal::Keep | Proposal::Split | Proposal::None => String::new(),
+                    Proposal::Keep | Proposal::Split | Proposal::ViewSplit | Proposal::None => {
+                        String::new()
+                    }
                 },
                 facts: facts(unit, row.id),
             }
@@ -946,6 +958,11 @@ fn rq_row_class_c_linkage_found_decl_side() {
     );
     let d = dump(&c1b);
     assert_eq!(c1b.side("legacy::g()", 4), Side::M, "{d}");
+    // The same broken basis as `c1`: `g` is held (σ S) and renamed with its
+    // block (π M). `rq_row_class_c_linkage_held_caller` pins both shapes without
+    // the mover, in a basis the census accepts.
+    assert_eq!(c1b.h_violations, ["legacy::g()"], "{d}");
+    assert!(c1b.census.is_err(), "{d}");
     let r = c1b.row(4, "cf");
     assert_eq!(r.class, RowClass::N, "{d}");
     assert_eq!(r.proposal, Proposal::Keep, "{d}");
@@ -1450,6 +1467,20 @@ fn rq_contested_h_is_any_observer() {
     assert!(!seen[0].h_violations.is_empty(), "a breaks H: {d}");
     let t = tally(&seen);
     assert_eq!((t.contested(), t.contested_h()), (1, 1), "{d}");
+    // FR3: the tally does not depend on the order observers are fed in (§11.3).
+    for order in [[2, 1, 0], [1, 0, 2], [2, 0, 1]] {
+        let mut t = ContestTally::default();
+        for i in order {
+            t.add(&seen[i].sites);
+        }
+        assert_eq!((t.shared(), t.contested(), t.contested_h()), t_ref(&seen), "{order:?}: {d}");
+    }
+}
+
+/// The tally's three counts in the observers' own order.
+fn t_ref(seen: &[Seen]) -> (u64, u64, u64) {
+    let t = tally(seen);
+    (t.shared(), t.contested(), t.contested_h())
 }
 
 /// FR2 R4 (M17): `::f` starts at the global namespace, so `side_text` is `S`
@@ -1629,22 +1660,260 @@ fn rq_row_class_rebuilt_file() {
     assert_eq!(r.class, RowClass::X, "{d}");
 }
 
-/// FR2 R4 (M21): a spell's view is the namespace holding the first found
-/// declaration, in Kiln's order (innermost scope first, newest first). A dependent
-/// call's definition set holds `legacy::b::f(long)` then `legacy::a::f(int)`.
+/// A case on `a.cpp` alone (or the last file as the main one), rule `from`, with
+/// planted claims.
+fn case(name: &str, files: &[(&str, &str)], from: &str, plants: &[(&str, &str)]) -> Seen {
+    let main = files[files.len() - 1].0;
+    run(&Case {
+        name,
+        files,
+        readonly: None,
+        policy: "",
+        mains: &[main],
+        patch_a: None,
+        from,
+        rebuilt: None,
+        plants,
+    })
+    .pop()
+    .unwrap()
+}
+
+/// FR3 F2: a spell's view is defined only when one namespace holds every found
+/// declaration (§11.3); no order of the found set picks one. A parenthesized
+/// dependent call (a closed set, no ADL: class N) whose set holds `legacy::a::f(int)`
+/// and `legacy::b::f(long)` is `ViewSplit`, whichever namespace is declared
+/// first: clang 19 binds `w<int>` to `legacy::a::f(int)`, and a spell toward
+/// `legacy::b` would bind `f(long)` (review-248 c, `cxx/view.cpp`).
 #[test]
-fn rq_spell_view_from_first_found() {
-    let s = one(
-        "rq-view-first",
+fn rq_spell_view_split_across_namespaces() {
+    for (name, first, second) in [
+        (
+            "rq-view-split-ab",
+            "a { inline int f(int) { return 1; } }",
+            "b { inline int f(long) { return 2; } }",
+        ),
+        (
+            "rq-view-split-ba",
+            "b { inline int f(long) { return 2; } }",
+            "a { inline int f(int) { return 1; } }",
+        ),
+    ] {
+        let text = format!(
+            "namespace legacy::{first}\nnamespace legacy::{second}\nusing namespace legacy::a;\nusing namespace legacy::b;\ntemplate <class T> int w(T x) {{ return (f)(x); }}\nint u() {{ return w(1); }}\n"
+        );
+        let s = case(name, &[("a.cpp", &text)], "legacy", &[]);
+        let d = dump(&s);
+        let r = s.row(5, "f");
+        assert_eq!(r.class, RowClass::N, "{name}: {d}");
+        assert!(
+            r.facts.contains("legacy::a::f(int)") && r.facts.contains("legacy::b::f(long)"),
+            "{name}: {d}"
+        );
+        assert_eq!(r.proposal, Proposal::ViewSplit, "{name}: {d}");
+        assert_eq!(r.proposal_text, "view_split", "{name}: {d}");
+        assert_eq!(s.counters["m4.rq.view_split"], 1, "{name}: {d}");
+    }
+}
+
+/// FR3 F2, the control: one namespace holds every found declaration, also when
+/// they sit in two openings of it, so the view is that namespace (Kiln's
+/// `enclosing_namespace`, a reopened namespace's first declaration).
+#[test]
+fn rq_spell_view_one_namespace() {
+    for (name, text) in [
+        (
+            "rq-view-one",
+            "namespace legacy::a { inline int f(int) { return 1; } inline int f(long) { return 2; } }\nnamespace legacy::b { inline int g() { return 3; } }\nusing namespace legacy::a;\nusing namespace legacy::b;\ntemplate <class T> int w(T x) { return (f)(x); }\nint u() { return w(1); }\n",
+        ),
+        (
+            "rq-view-one-reopened",
+            "namespace legacy::a { inline int f(int) { return 1; } }\nnamespace legacy::a { inline int f(long) { return 2; } }\nusing namespace legacy::a;\nnamespace legacy::b { inline int g() { return 3; } }\ntemplate <class T> int w(T x) { return (f)(x); }\nint u() { return w(1); }\n",
+        ),
+    ] {
+        let s = case(name, &[("a.cpp", text)], "legacy", &[]);
+        let d = dump(&s);
+        let r = s.row(5, "f");
+        assert_eq!(r.class, RowClass::N, "{name}: {d}");
+        assert!(
+            r.facts.contains("legacy::a::f(int)") && r.facts.contains("legacy::a::f(long)"),
+            "{name}: {d}"
+        );
+        assert_eq!(r.proposal_text, "spell_m legacy::a", "{name}: {d}");
+        assert_eq!(r.view, "legacy::a", "{name}: {d}");
+        assert_eq!(s.counters["m4.rq.view_split"], 0, "{name}: {d}");
+    }
+}
+
+/// FR3 F1 (N5): `Split` when the found declarations are on two sides. The
+/// definition set of `legacy::f(t)` holds a read-only `legacy::f(int)` (S) and an
+/// owned, renamed `legacy::f(long)` (M).
+#[test]
+fn rq_p0_split_two_sides() {
+    let files = [
+        ("dep/d.h", "#pragma once\nnamespace legacy { inline int f(int) { return 0; } }\n"),
+        (
+            "a.cpp",
+            "#include \"dep/d.h\"\nnamespace legacy { inline int f(long) { return 1; } }\ntemplate <class T> int h(T t) { return legacy::f(t); }\nint x = h(1);\n",
+        ),
+    ];
+    let s = one("rq-split", &files, Some("dep"), "");
+    let d = dump(&s);
+    assert_eq!(s.side("legacy::f(long)", 2), Side::M, "{d}");
+    let r = s.row(3, "legacy::f");
+    assert_eq!(r.class, RowClass::N, "{d}");
+    assert!(r.facts.contains("legacy::f(int)") && r.facts.contains("legacy::f(long)"), "{d}");
+    assert_eq!(r.proposal, Proposal::Split, "{d}");
+    assert_eq!(r.proposal_text, "split", "{d}");
+}
+
+/// FR3 F1 (N1): class X reads the whole written name. A qualifier spelled by a
+/// macro (`LG::f()`) makes the name's row X although `f` is file text, and the
+/// qualifier's row X too.
+#[test]
+fn rq_row_class_x_macro_qualifier() {
+    let s = case(
+        "rq-x-macro-qualifier",
         &[(
             "a.cpp",
-            "namespace legacy::a { inline int f(int) { return 1; } }\nnamespace legacy::b { inline int f(long) { return 2; } }\nusing namespace legacy::a;\nusing namespace legacy::b;\ntemplate <class T> int w(T x) { return f(x); }\nint u() { return w(1); }\n",
+            "#define LG legacy\nnamespace legacy { inline int f() { return 1; } }\nint u() { return LG::f(); }\n",
         )],
-        None,
-        "",
+        "legacy",
+        &[],
     );
     let d = dump(&s);
-    let r = s.row(5, "f");
-    assert!(r.facts.contains(r#"def=["legacy::b::f(long)", "legacy::a::f(int)"]"#), "{d}");
-    assert_eq!(r.view, "legacy::b", "{d}");
+    let on3: Vec<&RowView> = s.rows.iter().filter(|r| r.line == 3 && r.role != "redecl").collect();
+    assert!(on3.iter().any(|r| r.role == "expr"), "{d}");
+    assert!(on3.iter().any(|r| r.role == "nns"), "{d}");
+    assert!(
+        on3.iter().filter(|r| r.role == "expr" || r.role == "nns").all(|r| r.class == RowClass::X),
+        "{d}"
+    );
+    assert!(s.sites.is_empty(), "{d}\n{}", site_dump(&s));
+}
+
+/// FR3 F1 (N2): a member row that found nothing (a dependent `t.foo`) is local.
+#[test]
+fn rq_row_class_l_unresolved_member() {
+    let s = case(
+        "rq-l-unresolved-member",
+        &[("a.cpp", "namespace legacy { template <class T> int f(T t) { return t.foo; } }\n")],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    let r = s.row(1, "foo");
+    assert_eq!(r.role, "member", "{d}");
+    assert!(r.facts.contains("found=- entity=-"), "{d}");
+    assert_eq!(r.class, RowClass::L, "{d}");
+}
+
+/// FR3 F1 (N3): class A from the definition's found set alone. In a template no
+/// specialization of which is instantiated, `f(u)` has no `SpecRef` row; its set
+/// allows ADL.
+#[test]
+fn rq_row_class_a_definition_set_only() {
+    let s = case(
+        "rq-a-definition-set",
+        &[(
+            "a.cpp",
+            "namespace legacy { struct T {}; void f(T); }\ntemplate <class U> void h(U u) { f(u); }\n",
+        )],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    let r = s.row(2, "f");
+    assert!(r.facts.starts_with("dep=true"), "{d}");
+    assert_eq!(r.class, RowClass::A, "{d}");
+}
+
+/// FR3 F1 (M20): §11.2 rule 1 — a root opening is `M` if the plan holds a
+/// `replace` at its name token, whatever else is there. A `keep` planted beside the
+/// plan's `replace` leaves the opening renamed, so the world builds (read `keep`
+/// first, the `replace` would be unplaced and fail it).
+#[test]
+fn rq_world_keep_beside_replace_is_m() {
+    let s = case(
+        "rq-keep-beside-replace",
+        &[(
+            "a.cpp",
+            "namespace legacy {\ninline int f() { return 1; }\n}\nint u() { return legacy::f(); }\n",
+        )],
+        "legacy",
+        &[("KEEP:namespace legacy {", "legacy")],
+    );
+    let d = dump(&s);
+    assert_eq!(s.side("legacy::f()", 2), Side::M, "{d}");
+    assert_eq!(s.planted.len(), 1);
+    assert!(s.planted[0].is_ok(), "{:?}", s.planted[0]);
+}
+
+/// FR3 F3: the `c1`/`c1b` shapes without a mover, as `main` plans them since
+/// WP-234. `c1`: the call to the dependency's `extern "C"` `cf` holds `g` (σ S),
+/// so its opening is kept, `g` is `S` and the row keeps; the census holds. `c1b`:
+/// lookup finds the owned `cf`, whose opening moves (M), from the held `g` (S):
+/// spelled toward the M view; the census holds.
+#[test]
+fn rq_row_class_c_linkage_held_caller() {
+    let c1 = one(
+        "rq-c1-held",
+        &[
+            ("dep/dep.h", "namespace legacy { extern \"C\" int cf(int); }\n"),
+            (
+                "a.cpp",
+                "#include \"dep/dep.h\"\nint cf(long) { return 2; }\nnamespace legacy { int g() { return cf(1); } }\nint main() { return legacy::g(); }\n",
+            ),
+        ],
+        Some("dep"),
+        "",
+    );
+    let d = dump(&c1);
+    assert_eq!(c1.side("legacy::g()", 3), Side::S, "{d}");
+    assert!(c1.h_violations.is_empty(), "{d}");
+    assert!(c1.census.is_ok(), "{:?}\n{d}", c1.census);
+    let r = c1.row(3, "cf");
+    assert_eq!(r.class, RowClass::N, "{d}");
+    assert_eq!(r.proposal_text, "keep", "{d}");
+
+    let c1b = one(
+        "rq-c1b-held",
+        &[
+            ("dep/dep.h", "namespace legacy { extern \"C\" int cf(int); }\n"),
+            (
+                "a.cpp",
+                "#include \"dep/dep.h\"\nnamespace legacy { extern \"C\" { inline int cf(int) { return 0; } } }\nint cf(long) { return 2; }\nnamespace legacy { int g() { return cf(1); } }\nint main() { return legacy::g(); }\n",
+            ),
+        ],
+        Some("dep"),
+        "",
+    );
+    let d = dump(&c1b);
+    assert_eq!(c1b.side("legacy::g()", 4), Side::S, "{d}");
+    assert!(c1b.h_violations.is_empty(), "{d}");
+    assert!(c1b.census.is_ok(), "{:?}\n{d}", c1b.census);
+    let r = c1b.row(4, "cf");
+    assert_eq!(r.class, RowClass::N, "{d}");
+    assert_eq!(r.proposal_text, "spell_m legacy", "{d}");
+}
+
+/// FR3 F2, a variant: a using-shadow counts as itself (§11.1), so its view is the
+/// namespace of the using-declaration, not of what it names. `legacy::a::f(x)`
+/// finds `legacy::a::f(int)` and, through `using legacy::b::f;` in `legacy::a`,
+/// the shadow of `legacy::b::f(long)`: one namespace, `legacy::a`.
+#[test]
+fn rq_spell_view_using_shadow_is_its_own() {
+    let s = case(
+        "rq-view-shadow",
+        &[(
+            "a.cpp",
+            "namespace legacy::a { inline int f(int) { return 1; } }\nnamespace legacy::b { inline int f(long) { return 2; } }\nnamespace legacy::a { using legacy::b::f; }\ntemplate <class T> int w(T x) { return legacy::a::f(x); }\nint u() { return w(1); }\n",
+        )],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    let r = s.row(4, "legacy::a::f");
+    assert_eq!(r.class, RowClass::N, "{d}");
+    assert_eq!(r.proposal_text, "spell_m legacy::a", "{d}");
 }

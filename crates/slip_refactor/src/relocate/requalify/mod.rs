@@ -51,8 +51,8 @@ pub struct SiteProposal {
     pub lo: u32,
     /// End of the range.
     pub hi: u32,
-    /// The proposal, observer-independent: `keep`, `split`, `none`, or
-    /// `spell_<side> <namespace path>`.
+    /// The proposal, observer-independent: `keep`, `split`, `view_split`, `none`,
+    /// or `spell_<side> <namespace path>`.
     pub proposal: String,
     /// Whether a declaration P0 found here breaks H in this observer (its π is
     /// not its unit's σ): a contest at such a site is a broken basis, counted as
@@ -104,7 +104,9 @@ pub fn survey<L: BasisPartLoader>(
                     p.iter().map(|c| String::from_utf8_lossy(c).into_owned()).collect();
                 format!("spell_{} {}", side.name(), p.join("::"))
             }
-            Proposal::Keep | Proposal::Split | Proposal::None => row.proposal.name().to_owned(),
+            Proposal::Keep | Proposal::Split | Proposal::ViewSplit | Proposal::None => {
+                row.proposal.name().to_owned()
+            }
         };
         let found_breaks_h = !h_units.is_empty()
             && classifier.found(row.id, unit.ast().written_refs.get(row.id)).is_some_and(|found| {
@@ -129,6 +131,9 @@ pub fn survey<L: BasisPartLoader>(
     c.insert("m4.rq.token_less".to_owned(), token_less);
     c.insert("m4.rq.h_violation".to_owned(), h_violations.len() as u64);
     c.insert("m4.rq.sites".to_owned(), sites.len() as u64);
+    // Spells whose view is undefined (WP-248 FR3, F2): WP-249 refuses or holds them.
+    let view_split = rows.iter().filter(|row| row.proposal == Proposal::ViewSplit).count();
+    c.insert("m4.rq.view_split".to_owned(), view_split as u64);
     // Rows naming a namespace: their side is the found opening's (design §9).
     let ast = unit.ast();
     let names_namespace = rows
