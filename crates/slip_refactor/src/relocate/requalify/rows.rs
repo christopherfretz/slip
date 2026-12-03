@@ -690,7 +690,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     && ast.qual_steps(rt).iter().any(|&s| self.written_udir(s).is_some())
             });
             return Ok(Read {
-                routes: read.into_iter().map(|rt| (rt.found, ast.qual_steps(rt).to_vec())).collect(),
+                routes: read
+                    .into_iter()
+                    .map(|rt| (rt.found, ast.qual_steps(rt).to_vec()))
+                    .collect(),
                 exposure: exposure(false, paths),
             });
         }
@@ -1632,9 +1635,9 @@ mod tests {
     use super::RowClass;
     use super::{
         AnchorFound, Cause, Component, Death, Event, FirstPath, Lookup, NoHolder, Outcome,
-        Proposal, Start, Walk, anchor_of, denoted, ends_in_namespace_target,
-        exposure, first_path_steps, found_decls, is_adl, name_class, not_in_scope_unseen, outcome,
-        p0, placement_agrees, route_set_unseen, spec_adl_entries, spell_toward, walk,
+        Proposal, Start, Walk, anchor_of, denoted, ends_in_namespace_target, exposure,
+        first_path_steps, found_decls, is_adl, name_class, not_in_scope_unseen, outcome, p0,
+        placement_agrees, route_set_unseen, spec_adl_entries, spell_toward, walk,
     };
 
     /// The anchor's component and found set for found declarations of `sides`
@@ -2188,9 +2191,9 @@ mod tests {
     fn rq_denotes_dead_or_unseen_target_is_unseen() {
         use Event::{Enter, Exposed, Need, Root, Unseen};
         use Side::{M, Out, S};
+        const DEAD: Result<Side, Cause> = Err(Cause::AliasDead);
         let at = |s| Start::Holder(Some(s));
         let d = |components: &[Component], start| denoted(walk(components, start, S, false));
-        const DEAD: Result<Side, Cause> = Err(Cause::AliasDead);
         // Alive as written: the view the walk ends in.
         assert_eq!(d(&[vec![vec![Root]], vec![vec![]]], Start::Global), Ok(S));
         assert_eq!(d(&[vec![vec![Root]], vec![vec![]]], at(M)), Ok(S));

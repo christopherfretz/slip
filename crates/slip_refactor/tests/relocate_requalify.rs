@@ -480,8 +480,11 @@ fn facts(unit: &Unit<'_>, id: WrittenRefId) -> String {
             format!("@{file}:{line}")
         })
     };
-    let routes: Vec<String> =
-        wr.routes(id).iter().map(|rt| format!("{}{}", name(Some(rt.found)), at(rt.found))).collect();
+    let routes: Vec<String> = wr
+        .routes(id)
+        .iter()
+        .map(|rt| format!("{}{}", name(Some(rt.found)), at(rt.found)))
+        .collect();
     let def: Vec<String> = wr
         .found_at_definition(id)
         .map(|set| set.decls.iter().map(|f| name(Some(f.found))).collect())
@@ -4106,12 +4109,14 @@ fn rq_unqualified_udir_outer_link_calls_not_keep() {
     let dep = "#pragma once\nnamespace x { inline int f(int) { return 1; } }\nnamespace A2 { using namespace x; }\ninline int f(long) { return 2; }\nnamespace legacy { using namespace A2; }\n";
     let a = "#include \"dep/d.h\"\nnamespace legacy { inline int g() { return f(1); } }\nint main() { return legacy::g(); }\n";
     let a2 = "namespace x { inline int f(int) { return 1; } }\nnamespace A2 { using namespace x; }\ninline int f(long) { return 2; }\nnamespace legacy { using namespace A2; inline int mv() { return 0; } }\nnamespace legacy { inline int g() { return f(1); } }\nint main() { return legacy::g() + legacy::mv(); }\n";
-    let cases: [(&str, &[(&str, &str)], Option<&str>); 2] =
-        [("rq-g1", &[("dep/d.h", dep), ("a.cpp", a)], Some("dep")), ("rq-g2", &[("a.cpp", a2)], None)];
-    for (name, files, readonly) in cases {
+    let g1 = [("dep/d.h", dep), ("a.cpp", a)];
+    let g2 = [("a.cpp", a2)];
+    for (name, files, readonly) in [("rq-g1", &g1[..], Some("dep")), ("rq-g2", &g2[..], None)] {
         let e = extract_error(name, files, readonly).unwrap_or_default();
         assert!(
-            e.starts_with("lookup_unknown: x::f(int) is reached through a 2-hop using-directive chain"),
+            e.starts_with(
+                "lookup_unknown: x::f(int) is reached through a 2-hop using-directive chain"
+            ),
             "{name}: {e}"
         );
     }
@@ -4142,7 +4147,8 @@ fn rq_unqualified_udir_unnamed_inner_link_not_keep() {
 /// legacy::q::det` for the variable (`sv`).
 #[test]
 fn rq_udir_scope_shift_call_not_keep() {
-    let dep = "#pragma once\nnamespace legacy { namespace det { inline int f(long) { return 2; } } }\n";
+    let dep =
+        "#pragma once\nnamespace legacy { namespace det { inline int f(long) { return 2; } } }\n";
     let a = "#include \"dep/d.h\"\nnamespace legacy {\ninline int f(int) { return 1; }\nnamespace q { using namespace ::legacy::det; inline int g() { return f(1L); } }\n}\nint main() { return legacy::q::g(); }\n";
     let s = one("rq-sh", &[("dep/d.h", dep), ("a.cpp", a)], Some("dep"), "");
     let d = dump(&s);
@@ -4153,7 +4159,8 @@ fn rq_udir_scope_shift_call_not_keep() {
 /// See `rq_udir_scope_shift_call_not_keep`: the variable twin (`sv`).
 #[test]
 fn rq_udir_scope_shift_variable_not_keep() {
-    let dep = "#pragma once\nnamespace legacy { namespace q { namespace det { inline int v = 2; } } }\n";
+    let dep =
+        "#pragma once\nnamespace legacy { namespace q { namespace det { inline int v = 2; } } }\n";
     let a = "#include \"dep/d.h\"\nnamespace legacy {\ninline int v = 1;\nnamespace q { namespace r { using namespace ::legacy::q::det; inline int g() { return v; } } }\n}\nint main() { return legacy::q::r::g(); }\n";
     let s = one("rq-sv", &[("dep/d.h", dep), ("a.cpp", a)], Some("dep"), "");
     let d = dump(&s);
@@ -4167,7 +4174,8 @@ fn rq_udir_scope_shift_variable_not_keep() {
 /// is alive with the root respelled: `reroot`.
 #[test]
 fn rq_udir_cross_side_qualified_is_walked() {
-    let dep = "#pragma once\nnamespace legacy { namespace det { inline int f(long) { return 2; } } }\n";
+    let dep =
+        "#pragma once\nnamespace legacy { namespace det { inline int f(long) { return 2; } } }\n";
     let a = "#include \"dep/d.h\"\nnamespace legacy {\ninline int f(int) { return 1; }\nnamespace q { using namespace ::legacy::det; inline int g() { return 0; } }\n}\nint main() { return legacy::q::f(1L) + legacy::q::g(); }\n";
     let s = one("rq-shq", &[("dep/d.h", dep), ("a.cpp", a)], Some("dep"), "");
     let d = dump(&s);
@@ -4229,7 +4237,8 @@ fn rq_step_from_file_scope_directive() {
 fn rq_walk_every_selected_route_is_read() {
     let x = "namespace x { inline int f(int) { return 1; } }\n";
     let mv = "namespace legacy { using namespace x; inline int mv() { return 0; } }\n";
-    let st = "namespace legacy { namespace q { using namespace x; inline int h() { return f(1); } } }\n";
+    let st =
+        "namespace legacy { namespace q { using namespace x; inline int h() { return f(1); } } }\n";
     let tail = "int main() { return legacy::q::h() + legacy::mv(); }\n";
     let src = format!("{x}{mv}{st}{tail}");
     let s = one("rq-every-route", &[("a.cpp", src.as_str())], None, "stay legacy::q::h\n");
@@ -4271,7 +4280,11 @@ fn rq_walk_route_agreement_two_aliases() {
     let d = dump(&s);
     for text in ["Q::L::gm", "Q::L::ka"] {
         let r = s.row(7, text);
-        assert_eq!((r.proposal_text.as_str(), r.unseen), ("unseen", Some("step_paths")), "{text}: {d}");
+        assert_eq!(
+            (r.proposal_text.as_str(), r.unseen),
+            ("unseen", Some("step_paths")),
+            "{text}: {d}"
+        );
     }
 }
 
@@ -4499,11 +4512,70 @@ fn rq_route_unqualified_udir_held_caller_keeps() {
             "dep/d.h",
             "#pragma once\nnamespace x { inline int f(int) { return 1; } }\ninline int f(long) { return 2; }\nnamespace legacy { using namespace x; }\n",
         ),
-        ("a.cpp", "#include \"dep/d.h\"\nnamespace legacy { inline int u() { return f(1); } }\nint main() { return legacy::u(); }\n"),
+        (
+            "a.cpp",
+            "#include \"dep/d.h\"\nnamespace legacy { inline int u() { return f(1); } }\nint main() { return legacy::u(); }\n",
+        ),
     ];
     let s = one("rq-route-p8", &files, Some("dep"), "");
     let d = dump(&s);
     assert_eq!(s.side("legacy::u()", 2), Side::S, "{d}");
     let f = s.row(2, "f");
     assert_eq!((f.proposal_text.as_str(), f.unseen), ("keep", None), "{d}");
+}
+
+/// The coordinator's ruling (WP-253 fix round 2), on a parsed unit (mutant
+/// M4c): an unseen `denotes` target passes its own cause; `alias_dead` is only
+/// for a dead target. `L = q::a` in a moving opening, `q::a` found by
+/// qualified lookup in `q` through two written directives (proof `qp_pre`):
+/// from `M` the target walk is `unseen` (`step_paths`, exposure (b)), so
+/// `L::gm` is `unseen` (`step_paths`), not `alias_dead`.
+#[test]
+fn rq_denotes_unseen_target_passes_its_cause() {
+    let files = [(
+        "a.cpp",
+        "namespace legacy { namespace b { namespace a { inline int ka() { return 7; } } } }\nnamespace legacy {\nnamespace b { namespace a { inline int gm() { return 1; } } }\nnamespace q { using namespace b; using namespace ::legacy::b; }\nnamespace L = q::a;\ninline int h() { return L::gm(); }\n}\nint main() { return legacy::h(); }\n",
+    )];
+    let s = one("rq-denotes-cause", &files, None, "stay legacy::b::a::ka\n");
+    let d = dump(&s);
+    let r = s.row(6, "L::gm");
+    assert_eq!((r.proposal_text.as_str(), r.unseen), ("unseen", Some("step_paths")), "{d}");
+    assert_eq!(s.counters["m4.rq.unseen.alias_dead"], 0, "{d}");
+}
+
+/// Design 253r2 §2.2 (mutant N1 on a parsed unit): a namespace outside the
+/// root sets the view to `Out`. `x::a::gm()` in a moving `h`, `x` holding
+/// `using namespace ::legacy;`: `a` is found in `x` through that written
+/// directive (exposure (b)), but read from `Out`, not from `h`'s `M`, so it is
+/// walked: the directive enters `legacy` as written (`S`) and the moving `gm`
+/// is spelled directly, `spell_m legacy::a` (`keep` would name `legacy::a`,
+/// which the move empties).
+#[test]
+fn rq_step_after_namespace_outside_root_read_from_out() {
+    let files = [(
+        "a.cpp",
+        "namespace legacy { namespace a { inline int gm() { return 1; } } }\nnamespace x { using namespace ::legacy; }\nnamespace legacy { inline int h() { return x::a::gm(); } }\nint main() { return legacy::h(); }\n",
+    )];
+    let s = one("rq-out-step", &files, None, "");
+    let d = dump(&s);
+    let r = s.row(3, "x::a::gm");
+    assert_eq!((r.proposal_text.as_str(), r.unseen), ("spell_m legacy::a", None), "{d}");
+}
+
+/// Design 253r §2.1, 253r2 §2.2 (mutant M2's route-set half): a `Qualified`
+/// route whose path ends in the implicit directive of an unnamed namespace is
+/// read whole, the unnamed link transparent, not as "no path". `legacy::f(1)`
+/// finds `x::(unnamed)::f` through `legacy`'s moving `using namespace x;`:
+/// `W(S)` dies at that directive, `W(M)` holds: `reroot` (`keep` would lose
+/// the directive with the move).
+#[test]
+fn rq_route_unnamed_link_after_directive_reroot() {
+    let files = [(
+        "a.cpp",
+        "namespace x { namespace { inline int f(int) { return 1; } } }\nnamespace legacy { using namespace x; inline int k() { return 0; } }\nint u() { return legacy::f(1) + legacy::k(); }\n",
+    )];
+    let s = one("rq-route-unn-link", &files, None, "");
+    let d = dump(&s);
+    let r = s.row(3, "legacy::f");
+    assert_eq!((r.proposal_text.as_str(), r.unseen), ("reroot", None), "{d}");
 }
