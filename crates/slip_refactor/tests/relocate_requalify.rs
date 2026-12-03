@@ -23,7 +23,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold};
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
 use slip_refactor::relocate::blocks::{MigrateClaimBuilder, plan_blocks};
 use slip_refactor::relocate::requalify::{
     ContestTally, Proposal, RowClass, Side, World, census_unit, survey_unit,
@@ -184,6 +184,11 @@ struct Case<'a> {
     /// at the first `sub` inside the first `needle` (FR2 R1). A needle written
     /// `KEEP:<needle>` plants a `keep` there instead (FR3, M20).
     plants: &'a [(&'a str, &'a str)],
+    /// The fold's wraps mode (WP-252). Every K1 case folds `Wired` with no wrap writer:
+    /// a mixed root is renamed whole, the plan these tests were written against (design
+    /// 195-Ka §11 names `rq_world_mixed_run_unwired_is_m` and `rq_world_h_violation_fails_map`).
+    /// Production folds `Unwired` until K6a, where a mixed root refuses `stay_not_honoured`.
+    wraps: Wraps,
 }
 
 fn line_of(unit: &Unit<'_>, loc: Loc) -> (String, u32) {
@@ -482,7 +487,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
             .map(|&(k, v)| (format!("{root}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut opts = FoldOptions::new(rule_from(&from), ownership.clone());
+    let mut opts = FoldOptions::new(rule_from(&from), ownership.clone(), c.wraps);
     opts.policy = policy;
     let folded = fold(&TestShards(r0), &store, &mem_files, &mut opts).unwrap();
     let mut root_part = folded.basis.clone();
@@ -536,6 +541,7 @@ fn one(name: &str, files: &[(&str, &str)], readonly: Option<&str>, policy: &str)
         from: "legacy",
         rebuilt: None,
         plants: &[],
+        wraps: Wraps::Wired,
     })
     .pop()
     .unwrap()
@@ -559,6 +565,7 @@ fn many(
         from: "legacy",
         rebuilt: None,
         plants: &[],
+        wraps: Wraps::Wired,
     })
 }
 
@@ -1026,6 +1033,7 @@ fn rq_survey_waives_unplanned_refusal_census_does_not() {
         from: "legacy",
         rebuilt: None,
         plants: &[],
+        wraps: Wraps::Wired,
     })
     .pop()
     .unwrap();
@@ -1068,6 +1076,7 @@ fn rq_counters_and_shared_header_tally() {
         from: "legacy",
         rebuilt: None,
         plants: &[],
+        wraps: Wraps::Wired,
     });
     let mut tally = ContestTally::default();
     for s in &seen {
@@ -1206,6 +1215,7 @@ fn rq_row_names_namespace_include_order() {
             from: "legacy",
             rebuilt: None,
             plants: &[],
+            wraps: Wraps::Wired,
         });
         let mut tally = ContestTally::default();
         for s in &seen {
@@ -1265,6 +1275,7 @@ fn rq_contest_from_h_violating_forward_decl() {
             from: "legacy",
             rebuilt: None,
             plants: &[],
+            wraps: Wraps::Wired,
         });
         let mut tally = ContestTally::default();
         for s in &seen {
@@ -1348,6 +1359,7 @@ fn rq_world_unplaced_replace_fails_closed() {
         from: "legacy",
         rebuilt: None,
         plants: &[("namespace NSNAME {", "NSNAME")],
+        wraps: Wraps::Wired,
     })
     .pop()
     .unwrap();
@@ -1374,6 +1386,7 @@ fn rq_world_unplaced_replace_fails_closed() {
             ("int u()", "u"),
             ("namespace legacy {", "legacy"),
         ],
+        wraps: Wraps::Wired,
     })
     .pop()
     .unwrap();
@@ -1632,6 +1645,7 @@ fn rq_side_text_two_component_rule() {
         from: "outer::legacy",
         rebuilt: None,
         plants: &[],
+        wraps: Wraps::Wired,
     })
     .pop()
     .unwrap();
@@ -1662,6 +1676,7 @@ fn rq_row_class_rebuilt_file() {
         from: "legacy",
         rebuilt: Some("gen"),
         plants: &[],
+        wraps: Wraps::Wired,
     })
     .pop()
     .unwrap();
@@ -1685,6 +1700,7 @@ fn case(name: &str, files: &[(&str, &str)], from: &str, plants: &[(&str, &str)])
         from,
         rebuilt: None,
         plants,
+        wraps: Wraps::Wired,
     })
     .pop()
     .unwrap()
