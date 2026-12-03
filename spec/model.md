@@ -685,6 +685,7 @@ the same bytes.
 | 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D`, a definition-ending `-U`, or a derived command-line macro (and were not refused by rule (2), never counted); informational (does not refuse; each such group that holds a skipped inclusion directive is also a `kiln/skipped-include-rows` cause of `<order>`, WP-216; the count's contract, its named over- and under-counts, is `verify.md` §2.1 limit (iii)); the per-macro breakdown credits each macro of a site's union with the site's whole count, so the per-macro figures can sum to more than the total (U5); phase `verify`, status `ok` |
 | 48 | rule_use | no | `RuleUse` (`verify.md` §9.1), with `kept_via` and `kept` as one `KeptUse` per key some entity has, and `named`/`named_more`, the entities the counts stand for (WP-111; WP-220 fix round 2); phase `verify`, status `ok` |
 | 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
+| 65 | made_by | no | `MadeBy` (ignorable, `>= FIRST_IGNORABLE`; §8.13; `migrate.md` §10.1): `{ tool: digest, files: digest }`, the image of the process that wrote the shard and the `Ownership` blob id its map job carried (WP-254 fix round 3, design 254r2 §1.2); phase `map`, present only with `facts` (40) |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -1633,7 +1634,10 @@ OwnedLists := files: digest        content id of the encoded `Ownership` (v3 for
 
 An `ok` map shard carries section 43 **exactly when** the map job carried
 the run's files (`Job.files`, or a `script` transform's `ownership`; never
-a native `rename` transform). An observer with no candidate and no owned
+a native `rename` transform). The exception is a `slip migrate survey` round-0 shard
+(`migrate.md` §10): its job carries the run's files but writes no section
+43; the `Ownership` blob id it ran under is recorded in section 65
+(`made_by.files`, §8.13) instead. An observer with no candidate and no owned
 namespace opening still writes section 43 with `lists` empty (`[]`), so an
 absent section never reads as "nothing owned here".
 
@@ -1722,6 +1726,32 @@ counters carry `map.owned.incomplete > 0`, `map.owned.unkeyed > 0`, or any
 present (`spec/exec.md` §2, §8.7): raw wire-encoded record (`format: uv` =
 1, `map_run: digest`, `files: digest`, `whole: uv`, `keys: uv`, `local: uv`,
 `lists: uv`, `observers: uv`, `skipped: uv`).
+
+### 8.13 The `made_by` section
+
+Section **65, `made_by`** (WP-254 fix round 3, design 254r2 §1.2; the first
+free ignorable id): the producer's half of the round-0 reuse key of `slip
+migrate survey` (`migrate.md` §10.1), written by the **worker** in the same
+publish as section 40 (`facts`).
+
+```
+MadeBy := tool:  digest   content digest of the image of the process that wrote the shard
+          files: digest   content id of the `Ownership` blob the map job carried
+```
+
+- `tool` is read once per process from the running image: `/proc/self/exe`
+  where it exists (the running inode, even after its path was replaced),
+  else `std::env::current_exe()`. The coordinator never passes a digest to
+  a worker. A worker that cannot read its image writes no `made_by`, and
+  such a shard is never reused.
+- `files` records the run's files because a survey shard has no section 43
+  (§8.12).
+- **Invariants:** phase `map`, and section 40 (`facts`) present (`Malformed`
+  at the section's offset; JSON path `sections.made_by`). Only a survey
+  round-0 map shard with `facts` carries it today; no other writer does.
+- Because the id is ignorable, an older reader skips the section without
+  refusing the shard; such a reader never reuses a shard by it either.
+- JSON form: `"made_by": { "tool": <digest>, "files": <digest> }`.
 
 ## 9. The run record
 
@@ -1818,7 +1848,8 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `"found"`, `"edits"`, `"rebuilt_use"`, `"existing_use"`, `"ownership"`,
   `"token_use"`, `"watched_rows"`, `"insertions"`, `"facts"`, `"consulted"`,
   `"owned_lists"`, `"ownership_pending"`, `"relaxed"`, `"cmdline_skipped"`,
-  `"rule_use"` (48), `"read_only_cuts"` (64, ignorable). Their members are
+  `"rule_use"` (48), `"read_only_cuts"` (64, ignorable), `"made_by"` (65,
+  ignorable). Their members are
   named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,
   `edits.md` §4, and §8.6–§8.11 (`Finding.where` is `"where"`), in field
   order, all required. A group's members are `"class"`, `"file"`,

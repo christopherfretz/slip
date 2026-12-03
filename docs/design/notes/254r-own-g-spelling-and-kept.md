@@ -173,10 +173,16 @@ read-only-spelled opening is the existing `macro_body` block refusal.
 
 Change of behaviour to note for c11: today a rebuilt macro that spells a whole
 opening is refused with `macro_body` (fails closed, and blocks). Under this rule it
-is S1g, because the opening's name is rebuilt text. A rebuilt macro that spells only
-`namespace` or `{` while the name is an owned file token is still the `macro_body`
-refusal (row 3: the generator regenerating would not change it, and the block
-renderer cannot split an opening whose braces it cannot write).
+is S1g, because the opening's name is rebuilt text. *(Corrected by design 254r2 §5,
+WP-254 fix round 3:)* A macro that spells only the `namespace` keyword (also `inline
+namespace`, or `namespace` with attributes), whichever file defines it, does not bind
+anything: the binding token is the name. When the name is a plain token of an owned
+file the opening is `Owned(Editable)`: it is renamed, or split, like any other owned
+opening, and the keyword's macro is untouched. clang-19 accepts the renamed image
+(`254r2-own-g/cxx/d05`, two shapes; review 254c proved ten). What a `{` or `}` that
+comes from a macro means is the block renderer's question when it must split the
+opening (a brace it cannot write around); it is not an ownership question and this
+unit does not answer it.
 
 c04 is the one place the binding rule and "any token rebuilt" differ. The binding
 rule is right: regenerating `gen` would not change `DEFQ(legacy)`, so S1g ("held
@@ -412,8 +418,10 @@ that `Wired` releases it.
 - `own_g_stringised_name_is_no_declaration` (c08: no reason, no refusal, no edit).
 - `own_g_rebuilt_macro_spelled_opening_is_rebuilt_root` (c11, both `GEN_DECLS` and
   `LEGACY_NAME`: `g`, `h` S1g; H-M check sees the root).
-- `own_g_rebuilt_macro_keyword_only_opening_refuses_macro_body` (name token owned,
-  `namespace` from a rebuilt macro).
+- `own_g_rebuilt_macro_keyword_only_opening_is_owned_binding` (name token owned,
+  `namespace` from a rebuilt macro: the unit moves, no refusal, `gen` byte-identical,
+  the post verifies; variants `inline namespace`, an attribute, the macro reached by
+  `-include`, a read-only macro). *(Corrected by design 254r2 §5.)*
 - `own_g_readonly_macro_spelled_qualified_definition_is_s1` (c09), and
   `own_g_readonly_paste_name_in_body_is_s1` (c10c).
 - The existing `own_g_rebuilt_qualified_definition_at_tu_scope_stays_s1g`
