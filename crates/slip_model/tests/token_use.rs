@@ -61,6 +61,7 @@ fn shard_with(phase: Phase, status: Status, token_use: Option<TokenUse>) -> Shar
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
+        made_by: None,
     }
 }
 

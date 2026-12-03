@@ -46,7 +46,7 @@ pub(super) fn collect(
         }
         // MF3: residents must be owned (`09` §2) — reject declarations in read-only files
         // and any entity `verify.md` §2.1 classifies as a dependency entity.
-        let Some((file, class)) = file_cache.loc_file(sm, ast.decls.get(d).loc()) else {
+        let Some((file, class)) = file_cache.expansion_file(sm, ast.decls.get(d).loc()) else {
             continue;
         };
         if class == FileClass::ReadOnly {
