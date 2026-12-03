@@ -22,6 +22,8 @@ use slip_model::result::{Category, State};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 fn skip(report: &mut Report, oracle: Oracle, reason: impl Into<String>) {
     report.notes.push(Note { oracle, off: false, reason: reason.into() });
@@ -103,6 +105,109 @@ fn clang_written(ctx: &Ctx<'_>, clang: &Path, got: &Files) -> Vec<String> {
         .collect()
 }
 
+/// Builds the exact command line and environment used by the clang oracle
+/// (`-fsyntax-only`, `-fno-crash-diagnostics`, `TMPDIR`, optional `-MD -MF`).
+/// Shared between [`clang`] and [`check_clang_canary`] (Design 246r §2.5).
+pub(crate) fn clang_command<S: AsRef<std::ffi::OsStr>>(
+    clang: &Path,
+    args: &[S],
+    dir: &Path,
+    tmp: &Path,
+    depfile: Option<&Path>,
+) -> Command {
+    let mut cmd = Command::new(clang);
+    cmd.args(args)
+        .arg("-fsyntax-only")
+        .arg("-fno-crash-diagnostics")
+        .env("TMPDIR", tmp)
+        .current_dir(dir);
+    if let Some(f) = depfile {
+        cmd.arg("-MD").arg("-MF").arg(f).arg("-MT").arg("dep");
+    }
+    cmd
+}
+
+static CANARY_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct CanaryDirGuard(PathBuf);
+
+impl Drop for CanaryDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Oracle canary (`spec/harness.md` §6.4, Design 246r §2.5): compiles two
+/// built-in C++ sources with `clang` using [`clang_command`] before the first
+/// oracle compile of a run:
+/// - `int slip_canary = 0;` must exit 0;
+/// - `int slip_canary = "not an int";` must exit non-zero.
+///
+/// Fails closed if the oracle cannot accept the well-formed source or fails
+/// to reject the ill-formed one (e.g. an accept-all wrapper or
+/// `CCC_OVERRIDE_OPTIONS="# +-E"`).
+pub fn check_clang_canary(step_prefix: &str, clang: &Path, work_base: &Path) -> Result<(), String> {
+    let seq = CANARY_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = work_base.join(format!(".canary-{}-{seq}", std::process::id()));
+    let _guard = CanaryDirGuard(dir.clone());
+    let tmp = dir.join("tmp");
+    let deps = dir.join("deps");
+    std::fs::create_dir_all(&tmp).map_err(|e| {
+        format!("{step_prefix}: ERROR the clang oracle cannot run: {}: {e}", tmp.display())
+    })?;
+    std::fs::create_dir_all(&deps).map_err(|e| {
+        format!("{step_prefix}: ERROR the clang oracle cannot run: {}: {e}", deps.display())
+    })?;
+
+    let ok_src = dir.join("ok.cpp");
+    let bad_src = dir.join("bad.cpp");
+    std::fs::write(&ok_src, "int slip_canary = 0;\n").map_err(|e| {
+        format!("{step_prefix}: ERROR the clang oracle cannot run: {}: {e}", ok_src.display())
+    })?;
+    std::fs::write(&bad_src, "int slip_canary = \"not an int\";\n").map_err(|e| {
+        format!("{step_prefix}: ERROR the clang oracle cannot run: {}: {e}", bad_src.display())
+    })?;
+
+    let timeout = Duration::from_mins(1);
+
+    // 1. Well-formed canary must exit 0.
+    let ok_cmd =
+        clang_command(clang, &["-std=c++20", "-c", "ok.cpp"], &dir, &tmp, Some(&deps.join("ok.d")));
+    match run_bounded(ok_cmd, timeout) {
+        Ok(out) if out.status.success() => {}
+        Ok(_) | Err(_) => {
+            return Err(format!(
+                "{step_prefix}: ERROR the clang oracle cannot run: {} rejected `int slip_canary = 0;`",
+                clang.display()
+            ));
+        }
+    }
+
+    // 2. Ill-formed canary must exit non-zero.
+    let bad_cmd = clang_command(
+        clang,
+        &["-std=c++20", "-c", "bad.cpp"],
+        &dir,
+        &tmp,
+        Some(&deps.join("bad.d")),
+    );
+    match run_bounded(bad_cmd, timeout) {
+        Ok(out) if out.status.success() => Err(format!(
+            "{step_prefix}: ERROR the clang oracle is not checking: {} accepted an ill-formed program",
+            clang.display()
+        )),
+        Ok(_) => Ok(()),
+        Err(Bounded::Spawn(e)) => Err(format!(
+            "{step_prefix}: ERROR the clang oracle cannot run: cannot run `{}`: {e}",
+            clang.display()
+        )),
+        Err(Bounded::TimedOut { .. }) => Err(format!(
+            "{step_prefix}: ERROR the clang oracle cannot run: `{}` timed out on canary",
+            clang.display()
+        )),
+    }
+}
+
 /// `clang`: every command of the database, with its compiler replaced by
 /// `clang` and `-fsyntax-only` added, run in its directory, exits 0.
 /// `Err` names the first that does not. With `deps`, each also writes the
@@ -120,16 +225,8 @@ pub fn clang(ctx: &Ctx<'_>, clang: &Path, deps: Option<&Path>) -> Result<Vec<Pat
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
     for (i, (dir, argv)) in ctx.commands.iter().enumerate() {
-        let mut cmd = Command::new(clang);
-        cmd.args(&argv[1..])
-            .arg("-fsyntax-only")
-            .arg("-fno-crash-diagnostics")
-            .env("TMPDIR", &tmp)
-            .current_dir(dir);
         let depfile = deps.map(|d| d.join(format!("{i}.d")));
-        if let Some(f) = &depfile {
-            cmd.arg("-MD").arg("-MF").arg(f).arg("-MT").arg("dep");
-        }
+        let cmd = clang_command(clang, &argv[1..], dir, &tmp, depfile.as_deref());
         let shown = format!(
             "`{} {} -fsyntax-only -fno-crash-diagnostics`",
             clang.display(),

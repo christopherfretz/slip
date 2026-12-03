@@ -406,6 +406,10 @@ pub fn run_clang_lint(root: &Path, opts: &Options) -> bool {
     let clang = resolve_clang_path(&clang, &cwd, path_env.as_deref());
     let version = probe_clang_version(&clang, path_env.as_deref());
     println!("{}", format_clang_oracle(&clang, version.as_deref().unwrap_or("unknown")));
+    if let Err(msg) = oracles::check_clang_canary("clang-lint", &clang, &base) {
+        println!("{msg}");
+        return false;
+    }
     let pool = Pool::from_env();
     let jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).min(selected.len()).max(1);
     let next = AtomicUsize::new(0);
@@ -545,6 +549,10 @@ pub fn run_all(root: &Path, opts: &Options) -> bool {
     {
         let version = probe_clang_version(c, path_env.as_deref());
         println!("{}", format_clang_oracle(c, version.as_deref().unwrap_or("unknown")));
+        if let Err(msg) = oracles::check_clang_canary("transform", c, &base) {
+            println!("{msg}");
+            return false;
+        }
     }
 
     let pool = Pool::from_env();

@@ -2511,6 +2511,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
         &clang_ok,
         "#!/bin/sh\n\
          [ \"$1\" = --probe ] && exit 0\n\
+         [ \"$1\" = --version ] && { echo 'fake clang 19'; exit 0; }\n\
          no_crash=; prev=; mf=; f=\n\
          for a in \"$@\"; do\n\
            [ \"$a\" = -fno-crash-diagnostics ] && no_crash=1\n\
@@ -2519,6 +2520,11 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
            prev=$a\n\
          done\n\
          [ -n \"$no_crash\" ] || { echo 'missing -fno-crash-diagnostics' >&2; exit 99; }\n\
+         if [ -n \"$f\" ] && [ -f \"$f\" ]; then\n\
+           while IFS= read -r line; do\n\
+             case \"$line\" in *'not an int'*) exit 1 ;; esac\n\
+           done < \"$f\"\n\
+         fi\n\
          : > \"$TMPDIR/main-deadbe.cpp\"\n\
          [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
          exit 0\n",
@@ -2549,6 +2555,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
             &p,
             "#!/bin/sh\n\
              [ \"$1\" = --probe ] && exit 0\n\
+             [ \"$1\" = --version ] && { echo 'fake clang 19'; exit 0; }\n\
              prev=; mf=; f=\n\
              for a in \"$@\"; do\n\
                [ \"$prev\" = -c ] && f=$a\n\
@@ -2557,6 +2564,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
              done\n\
              crash=\n\
              while IFS= read -r line; do\n\
+               case \"$line\" in *'not an int'*) exit 1 ;; esac\n\
                case \"$line\" in *CLANG_CRASH*) crash=1 ;; esac\n\
              done < \"$f\"\n\
              if [ -n \"$crash\" ]; then\n\
@@ -5145,4 +5153,136 @@ fn wp246_transform_prints_resolved_clang_oracle_line() {
     let resolved_link = xtask::transform::resolve_clang_path(&link, &c.root, path_env.as_deref());
     assert_eq!(resolved_link, link);
     assert_ne!(resolved_link, resolved);
+}
+
+// WP-246 FR2 G1 (Design 246r §2.5 & §4): the oracle canary catches an oracle
+// that accepts everything (whether via `CCC_OVERRIDE_OPTIONS="# +-E"` or an
+// accept-all `SLIP_CLANG` wrapper) AND an oracle that rejects everything
+// (reject-all wrapper), in BOTH normal `xtask transform` runs AND
+// `xtask transform --clang-lint`, failing before any test is judged.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests canary across transform and clang-lint modes")]
+fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
+    let clang = require_clang("wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything");
+    let path_env = std::env::var_os("PATH");
+    let resolved =
+        xtask::transform::resolve_clang_path(&clang, Path::new("/"), path_env.as_deref());
+
+    // Normal `xtask transform` fixture (standard valid case).
+    let (c, _) = standard("wp246-canary-run", TEST_TXT, |g| g);
+    // Add a `migrate` fixture under the same root for `--clang-lint`, with a
+    // deliberately BROKEN post-image so an unguarded accept-all oracle would
+    // falsely pass it.
+    let _mig = make_migrate_case(
+        &c.root,
+        "broken-post",
+        "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
+         state: verified\nxfail: fixture only\n",
+        "state verified\n",
+        &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")],
+        &[("a.cpp", "namespace acme { int f() { int bad = \"not an int\"; return bad; } }\n")],
+    );
+
+    let accept_all = c.root.join("wrap/accept-all-clang++");
+    let reject_all = c.root.join("wrap/reject-all-clang++");
+    std::fs::create_dir_all(accept_all.parent().unwrap()).unwrap();
+    std::fs::write(
+        &accept_all,
+        "#!/bin/sh\n\
+         [ \"$1\" = --probe ] && exit 0\n\
+         [ \"$1\" = --version ] && { echo 'fake accept-all 19'; exit 0; }\n\
+         prev=; mf=; f=\n\
+         for a in \"$@\"; do [ \"$prev\" = -c ] && f=$a; [ \"$prev\" = -MF ] && mf=$a; prev=$a; done\n\
+         [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
+         exit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&accept_all, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&accept_all);
+
+    std::fs::write(
+        &reject_all,
+        "#!/bin/sh\n\
+         [ \"$1\" = --probe ] && exit 0\n\
+         [ \"$1\" = --version ] && { echo 'fake reject-all 19'; exit 0; }\n\
+         exit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&reject_all, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&reject_all);
+
+    let modes: &[(&str, &[&str], &str)] = &[
+        ("transform", &["--slip", FAKE], "transform: "),
+        ("clang-lint", &["--clang-lint"], "clang-lint: "),
+    ];
+
+    for &(step, args, summary_prefix) in modes {
+        // (a) `CCC_OVERRIDE_OPTIONS="# +-E"` exported -> real clang stops checking.
+        let (code, out, err) = xtask_env(
+            &c.root,
+            args,
+            &[
+                ("SLIP_CLANG", resolved.to_str().unwrap()),
+                ("CCC_OVERRIDE_OPTIONS", "# +-E +-Wno-unused-command-line-argument"),
+            ],
+        );
+        assert_eq!(code, Some(1), "{step}/ccc: expected failure:\nout={out}\nerr={err}");
+        let want_not_checking = format!(
+            "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed program",
+            resolved.display()
+        );
+        assert!(
+            out.contains(&want_not_checking),
+            "{step}/ccc: missing `{want_not_checking}` in:\n{out}"
+        );
+        assert!(
+            !out.contains(&format!("{summary_prefix}0 passed"))
+                && !out.contains(&format!("{summary_prefix}1 passed")),
+            "{step}/ccc: no test may be judged:\n{out}"
+        );
+
+        // (b) `SLIP_CLANG` pointing to an accept-all wrapper.
+        let (code_a, out_a, err_a) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", accept_all.to_str().unwrap())]);
+        assert_eq!(
+            code_a,
+            Some(1),
+            "{step}/accept-all: expected failure:\nout={out_a}\nerr={err_a}"
+        );
+        let want_accept = format!(
+            "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed program",
+            accept_all.display()
+        );
+        assert!(
+            out_a.contains(&want_accept),
+            "{step}/accept-all: missing `{want_accept}` in:\n{out_a}"
+        );
+        assert!(
+            !out_a.contains(&format!("{summary_prefix}0 passed"))
+                && !out_a.contains(&format!("{summary_prefix}1 passed")),
+            "{step}/accept-all: no test may be judged:\n{out_a}"
+        );
+
+        // (c) `SLIP_CLANG` pointing to a reject-all wrapper -> "cannot run" line.
+        let (code_r, out_r, err_r) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", reject_all.to_str().unwrap())]);
+        assert_eq!(
+            code_r,
+            Some(1),
+            "{step}/reject-all: expected failure:\nout={out_r}\nerr={err_r}"
+        );
+        let want_reject = format!(
+            "{step}: ERROR the clang oracle cannot run: {} rejected `int slip_canary = 0;`",
+            reject_all.display()
+        );
+        assert!(
+            out_r.contains(&want_reject),
+            "{step}/reject-all: missing `{want_reject}` in:\n{out_r}"
+        );
+        assert!(
+            !out_r.contains(&format!("{summary_prefix}0 passed"))
+                && !out_r.contains(&format!("{summary_prefix}1 passed")),
+            "{step}/reject-all: no test may be judged:\n{out_r}"
+        );
+    }
 }

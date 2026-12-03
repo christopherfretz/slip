@@ -13,42 +13,44 @@
 //! to the inherited stdout and stderr):
 //!
 //! ```text
-//! host: rustc=…; clang++-19=…; clang-19=…; libc++=…; libstdc++=…; kiln=…[; host_root=…][; CPATH=…]
+//! host: rustc=…; clang++-19=…; clang++-19.path=…; clang-19=…; clang-19.path=…; libc++=…; libstdc++=…; kiln=…[; host_root=…]
+//! [ci: note: not in the gate environment: <names>]
 //! ==> <name>
 //! <name>: ok (<seconds>s)                                          seconds with one decimal
 //! <name>: ok (<seconds>s; <n> binaries, longest <name> <seconds>s) for `test` and `kiln`
 //! <name>: FAILED
 //! skips: none | skips: <n> total
-//! ci: ok | ci: FAILED (<step>, <step>)
+//! ci: ok | ci: FAILED (<step>, <step>) | ci: FAILED (cargo-env) | ci: FAILED (SLIP_BLESS is set)
 //! ```
 //!
 //! Exit status: 0 if every step that ran passed, 1 if one failed, 2 for a
-//! usage error. Cargo is the `CARGO` environment variable (cargo sets it
-//! for `cargo run`), else `cargo` on `PATH`; each cargo command runs in
-//! the repository root, without `SLIP_DIGEST_ONLY`, `SLIP_TEST_THREADS`,
-//! `SLIP_DIGEST_DERIVED` or `SLIP_DIGEST_TIMES` in its environment; the
-//! `transform` and `clang-lint` steps also without `SLIP_REQUIRE_ALL`, and
-//! test binaries and doc tests with `SLIP_REQUIRE_ALL=1`. Every cargo
-//! command and test binary runs without the tool overrides
-//! ([`TOOL_OVERRIDE_VARS`]: `SLIP_CLANG`, `SLIP_CLANGXX`, `SLIP_BIN`,
-//! `KILN_RESOURCE_DIR`, `CCC_OVERRIDE_OPTIONS`; WP-246). Because cargo's
-//! `[env]` configuration can still re-inject `SLIP_CLANG` into `cargo xtask
-//! transform`, `transform` and `clang-lint` print a deterministic
-//! `clang: <abs-path> (<version>)` oracle line, and `ci` fails the step if
-//! that line is missing or does not match `preflight`'s `clang++-19`
-//! resolved path and `--version`. Non-default `SLIP_CI_HOST_ROOT` and any
-//! set `CPATH`/`CPLUS_INCLUDE_PATH`/`C_INCLUDE_PATH` are recorded on the
-//! `host:` line. With any variable of [`FORBIDDEN_GATE_VARS`] set (even
-//! empty) — `SLIP_BLESS`, `SLIP_P1_LIST`, `SLIP_CASE`, `SLIP_PITFALLS_ONLY`,
-//! `WP172_INSPECT_ITEM9`, or `SLIP_WP086_DUMP_LIMIT` — no step runs and the
-//! gate fails.
+//! usage error.
+//!
+//! **The gate environment** (`spec/harness.md` §2, WP-246 FR2): at entry, `ci`
+//! builds one allow-listed environment from the caller's variables
+//! ([`GATE_ENV_EXACT`] and [`GATE_ENV_PREFIXES`]). Every process the gate
+//! starts (cargo, the test binaries, `xtask transform`, the host probes) goes
+//! through [`test_runner::command_with_env`], which calls `env_clear()` and
+//! populates only that gate environment. `ci` reads its own settings from the
+//! same set. The gate itself sets `SLIP_REQUIRE_ALL=1` on test binaries and
+//! doc tests (absent on `transform` and `clang-lint`), the per-binary
+//! `CARGO_*` and `OUT_DIR` values `build_specs` computes, and
+//! `CARGO_MANIFEST_DIR=<root>/xtask` on the directly spawned `xtask` for
+//! `transform` and `clang-lint` (started directly, not through cargo). Before
+//! the first step that runs cargo, `ci` runs
+//! `cargo run --quiet --package xtask -- ci-env` in the gate environment and
+//! fails with `ci: FAILED (cargo-env)` if cargo injects any variable outside
+//! [`CARGO_ENV_EXEMPT_EXACT`] / [`CARGO_ENV_EXEMPT_PREFIXES`]. `transform`
+//! and `clang-lint` still print `clang: <abs-path> (<version>)`, verified
+//! against the `host:` line's `clang++-19.path` and `clang++-19` fields.
+//! With `SLIP_BLESS` set (even empty), no step runs and the gate fails.
 
 use crate::lint;
 use crate::test_runner::{self, WorkspaceMeta};
 use slip_exec::jobserver;
 use slip_exec::process::{Child, Io, Killed, Limits};
 use slip_exec::signals;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -76,7 +78,7 @@ pub const NOT_IN_GATE: &[(&str, &str)] = &[("slip_refactor", "relocate_render")]
 /// ones as `<package>/<target>`.
 pub fn drop_not_in_gate(
     specs: &mut Vec<test_runner::BinarySpec>,
-    expected: &mut std::collections::BTreeSet<test_runner::TargetKey>,
+    expected: &mut BTreeSet<test_runner::TargetKey>,
     meta: &WorkspaceMeta,
 ) -> Vec<String> {
     let skipped = |k: &test_runner::TargetKey| {
@@ -199,6 +201,86 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     Ok(Options { steps, keep_going, require_no_skips })
 }
 
+/// Exact environment variable names passed unchanged from the caller into the
+/// gate environment when set (`spec/harness.md` §2, Design 246r §2.1).
+pub const GATE_ENV_EXACT: &[&str] = &[
+    // Recorded on the `host:` line
+    "PATH",
+    "RUSTC",
+    "SLIP_KILN_PIN",
+    "SLIP_CI_HOST_ROOT",
+    // Process basics
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "TMPDIR",
+    "TERM",
+    "NO_COLOR",
+    // Cargo and rustup (plus prefixes `CARGO_` and `RUSTUP_`)
+    "CARGO",
+    "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "RUSTDOC",
+    "RUSTFLAGS",
+    "RUSTDOCFLAGS",
+    "RUST_BACKTRACE",
+    // Scheduling and limits
+    "MAKEFLAGS",
+    "SLIP_JOBSERVER_FIFO",
+    "KILN_JOBSERVER_FIFO",
+    "SLIP_JOBS",
+    "SLIP_CI_JOBS",
+    "SLIP_CI_EST_RSS_KB",
+    "SLIP_TEST_RSS_CAP_KB",
+    "RUST_TEST_THREADS",
+    // Can only add a failure
+    "SLIP_CI_REQUIRE_NO_SKIPS",
+    "SLIP_TEST_VOLUME",
+    // Work directories
+    "SLIP_TEST_ROOT",
+];
+
+/// Environment variable name prefixes passed unchanged from the caller into
+/// the gate environment when set (`spec/harness.md` §2, Design 246r §2.1).
+/// Never add `SLIP_` or `KILN_` here.
+pub const GATE_ENV_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_"];
+
+/// Whether `name` is on the gate environment's allow-list.
+pub fn is_gate_env_var(name: &OsStr) -> bool {
+    let Some(s) = name.to_str() else {
+        return false;
+    };
+    GATE_ENV_EXACT.contains(&s) || GATE_ENV_PREFIXES.iter().any(|p| s.starts_with(p))
+}
+
+/// Exact environment variable names cargo or rustup sets itself for processes
+/// it starts; exempt from the `ci-env` entry probe (`spec/harness.md` §2,
+/// Design 246r §2.3).
+pub const CARGO_ENV_EXEMPT_EXACT: &[&str] = &[
+    "CARGO",
+    "CARGO_HOME",
+    "CARGO_MAKEFLAGS",
+    "RUSTUP_HOME",
+    "LD_LIBRARY_PATH",
+    "RUST_RECURSION_COUNT",
+    "SSL_CERT_DIR",
+    "SSL_CERT_FILE",
+];
+
+/// Environment variable name prefixes cargo or rustup sets itself for
+/// processes it starts; exempt from the `ci-env` entry probe.
+pub const CARGO_ENV_EXEMPT_PREFIXES: &[&str] = &["CARGO_PKG_", "CARGO_MANIFEST_", "RUSTUP_"];
+
+/// Whether `name` is set by cargo or rustup itself and exempt from the
+/// `ci-env` entry probe.
+pub fn is_cargo_runtime_env_var(name: &OsStr) -> bool {
+    let Some(s) = name.to_str() else {
+        return false;
+    };
+    CARGO_ENV_EXEMPT_EXACT.contains(&s)
+        || CARGO_ENV_EXEMPT_PREFIXES.iter().any(|p| s.starts_with(p))
+}
+
 /// Explicit process environment inputs for [`run`], isolating the gate and
 /// its tests from ambient process state (environment variables, cgroup limits,
 /// `CARGO_TARGET_*_RUNNER`, `MAKEFLAGS`, `SLIP_TEST_ROOT`, `HOME`/`CARGO_HOME`,
@@ -225,10 +307,14 @@ pub struct StepEnv {
     pub cargo_target_dir: Option<PathBuf>,
     /// `CARGO_HOME` (or `$HOME/.cargo`) searched for `.cargo/config.toml`.
     pub cargo_home: Option<PathBuf>,
-    /// Environment entries consulted by runner resolution and host probes
-    /// (`CARGO_TARGET_*_RUNNER`, `CARGO_BUILD_TARGET`, `RUSTC`, `PATH`,
-    /// `SLIP_KILN_PIN`).
-    pub runner_env: Vec<(OsString, OsString)>,
+    /// The allow-listed gate environment passed to every process the gate
+    /// starts and consulted by runner resolution and host probes (Design 246r
+    /// §2.1).
+    pub gate_env: Vec<(OsString, OsString)>,
+    /// Sorted `SLIP_*` / `KILN_*` variable names from the caller's environment
+    /// that were excluded from `gate_env` (reported on the informational
+    /// `ci: note: not in the gate environment:` line).
+    pub dropped_slip_kiln_vars: Vec<String>,
     /// Root prefix for host filesystem probes (`/usr/lib/llvm-19/...`,
     /// `/usr/include/c++/...`), defaulting to `/`.
     pub host_root: PathBuf,
@@ -249,7 +335,8 @@ impl Default for StepEnv {
             test_root: None,
             cargo_target_dir: None,
             cargo_home: None,
-            runner_env: Vec::new(),
+            gate_env: Vec::new(),
+            dropped_slip_kiln_vars: Vec::new(),
             host_root: PathBuf::from("/"),
             require_no_skips: Vec::new(),
         }
@@ -265,84 +352,129 @@ pub fn parse_require_no_skips_env(raw: Option<&str>) -> Vec<String> {
 }
 
 impl StepEnv {
-    /// Captures all gate inputs from the current process environment and host
-    /// cgroup / CPU configuration.
-    pub fn from_process() -> Self {
-        let cargo_home = std::env::var_os("CARGO_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .filter(|v| !v.is_empty())
-                    .map(|h| PathBuf::from(h).join(".cargo"))
+    /// Builds [`StepEnv`] from an explicit iterator of caller environment
+    /// variables, applying the allow-list once and deriving every gate setting
+    /// strictly from the resulting allow-listed set.
+    pub fn from_vars<I>(vars: I, cgroup_memory_max: Option<u64>, available_cores: usize) -> Self
+    where
+        I: IntoIterator<Item = (OsString, OsString)>,
+    {
+        let mut bless: Option<OsString> = None;
+        let mut allowed: BTreeMap<OsString, OsString> = BTreeMap::new();
+        let mut dropped: BTreeSet<String> = BTreeSet::new();
+
+        for (k, v) in vars {
+            if k == OsStr::new(BLESS) {
+                bless = Some(v);
+                continue;
+            }
+            if is_gate_env_var(&k) {
+                allowed.insert(k, v);
+            } else if let Some(ks) = k.to_str()
+                && (ks.starts_with("SLIP_") || ks.starts_with("KILN_"))
+            {
+                dropped.insert(ks.to_owned());
+            }
+        }
+
+        let gate_env: Vec<(OsString, OsString)> = allowed.into_iter().collect();
+        let lookup_os = |name: &str| -> Option<OsString> {
+            gate_env.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
+        };
+        let lookup_str =
+            |name: &str| -> Option<String> { lookup_os(name).and_then(|v| v.into_string().ok()) };
+
+        let cargo_home =
+            lookup_os("CARGO_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
+                lookup_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".cargo"))
             });
-        let host_root = std::env::var_os(HOST_ROOT_ENV)
+        let host_root = lookup_os(HOST_ROOT_ENV)
             .filter(|v| !v.is_empty())
             .map_or_else(|| PathBuf::from("/"), PathBuf::from);
         let require_no_skips =
-            parse_require_no_skips_env(std::env::var(REQUIRE_NO_SKIPS_ENV).ok().as_deref());
+            parse_require_no_skips_env(lookup_str(REQUIRE_NO_SKIPS_ENV).as_deref());
+
         Self {
-            bless: std::env::var_os(BLESS),
-            ci_jobs: std::env::var("SLIP_CI_JOBS").ok(),
-            est_rss_kb: std::env::var("SLIP_CI_EST_RSS_KB").ok(),
-            rss_cap_kb: std::env::var("SLIP_TEST_RSS_CAP_KB").ok(),
-            cgroup_memory_max: test_runner::read_cgroup_memory_max(),
-            available_cores: jobserver::available_cores(),
-            makeflags: std::env::var("MAKEFLAGS").ok(),
-            test_root: std::env::var_os("SLIP_TEST_ROOT")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from),
-            cargo_target_dir: std::env::var_os("CARGO_TARGET_DIR")
+            bless,
+            ci_jobs: lookup_str("SLIP_CI_JOBS"),
+            est_rss_kb: lookup_str("SLIP_CI_EST_RSS_KB"),
+            rss_cap_kb: lookup_str("SLIP_TEST_RSS_CAP_KB"),
+            cgroup_memory_max,
+            available_cores,
+            makeflags: lookup_str("MAKEFLAGS"),
+            test_root: lookup_os("SLIP_TEST_ROOT").filter(|v| !v.is_empty()).map(PathBuf::from),
+            cargo_target_dir: lookup_os("CARGO_TARGET_DIR")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             cargo_home,
-            runner_env: std::env::vars_os().collect(),
+            gate_env,
+            dropped_slip_kiln_vars: dropped.into_iter().collect(),
             host_root,
             require_no_skips,
         }
+    }
+
+    /// Captures all gate inputs from the current process environment and host
+    /// cgroup / CPU configuration. This is the single place `ci` reads
+    /// `std::env::vars_os`.
+    pub fn from_process() -> Self {
+        Self::from_vars(
+            std::env::vars_os(),
+            test_runner::read_cgroup_memory_max(),
+            jobserver::available_cores(),
+        )
     }
 
     /// Constructs a clean environment with no ambient `SLIP_*`, `MAKEFLAGS`,
     /// `CARGO_TARGET_*_RUNNER`, `CARGO_HOME`, or cgroup limits, carrying only
     /// `path` (for locating `rustc` / runners) and `available_cores = 4`.
     pub fn isolated(path: Option<OsString>) -> Self {
-        let mut runner_env = Vec::new();
+        let mut gate_env = Vec::new();
         if let Some(p) = path {
-            runner_env.push((OsString::from("PATH"), p));
+            gate_env.push((OsString::from("PATH"), p));
         }
-        Self { available_cores: 4, runner_env, ..Self::default() }
+        Self { available_cores: 4, gate_env, ..Self::default() }
+    }
+
+    /// The cargo executable from the gate environment (`$CARGO` if set and
+    /// non-empty, else `cargo`).
+    pub fn cargo(&self) -> OsString {
+        self.lookup_env("CARGO").filter(|c| !c.is_empty()).unwrap_or_else(|| "cargo".into())
+    }
+
+    /// Sets or replaces a variable in `gate_env` (helper for tests).
+    pub fn set_gate_var(&mut self, name: impl Into<OsString>, value: impl Into<OsString>) {
+        let name = name.into();
+        self.gate_env.retain(|(k, _)| *k != name);
+        self.gate_env.push((name, value.into()));
     }
 
     fn lookup_env(&self, name: &str) -> Option<OsString> {
-        self.runner_env.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
+        self.gate_env.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
     }
 }
 
-/// Include-path environment variables that clang reads when compiling,
-/// recorded on the `host:` line in deterministic order whenever set
-/// (WP-246 FR1).
-pub const INCLUDE_PATH_ENV_VARS: [&str; 3] = ["CPATH", "CPLUS_INCLUDE_PATH", "C_INCLUDE_PATH"];
-
 /// Host toolchain and repository identity reported at the top of every `ci`
-/// log and verified by the `preflight` step (WP-240).
+/// log and verified by the `preflight` step (WP-240, WP-246 FR2).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HostInfo {
     pub rustc: Option<String>,
     /// `clang++-19 --version`'s first line (`clang++-19` on `PATH`).
     pub clang_pp_19: Option<String>,
-    /// Resolved absolute path of `clang++-19` on `PATH`, used to verify the
-    /// `transform` and `clang-lint` steps' oracle line (WP-246 FR1 F0).
+    /// Resolved absolute path of `clang++-19` on `PATH` (parent canonicalized,
+    /// file name kept; `resolve_clang_path`), recorded as `clang++-19.path=`
+    /// and used to verify the `transform` and `clang-lint` oracle line.
     pub clang_pp_19_path: Option<PathBuf>,
     /// `clang-19 --version`'s first line (`clang-19` on `PATH`).
     pub clang_19: Option<String>,
+    /// Resolved absolute path of `clang-19` on `PATH` (parent canonicalized,
+    /// file name kept; `resolve_clang_path`), recorded as `clang-19.path=`.
+    pub clang_19_path: Option<PathBuf>,
     pub libcxx_19: Option<String>,
     pub libstdcxx: Option<String>,
     pub kiln_pin: Option<String>,
     /// Non-default `SLIP_CI_HOST_ROOT` (present when `env.host_root != "/"`).
     pub host_root: Option<PathBuf>,
-    /// Any of [`INCLUDE_PATH_ENV_VARS`] set in the gate's environment, in
-    /// deterministic order.
-    pub include_env: Vec<(String, String)>,
 }
 
 impl HostInfo {
@@ -356,57 +488,186 @@ impl HostInfo {
 }
 
 /// Probes the host's toolchain versions (`rustc`, `clang++-19`, `clang-19`, `libc++`,
-/// `libstdc++`) and pinned `kiln` commit using only `root` and `env`.
+/// `libstdc++`), resolved clang paths, and pinned `kiln` commit using only
+/// `root` and `env` (every probe subprocess runs with `env.gate_env` via
+/// [`test_runner::command_with_env`]).
 pub fn probe_host(root: &Path, env: &StepEnv) -> HostInfo {
-    let path_env = env.lookup_env("PATH");
-    let rustc = probe_rustc(env.lookup_env("RUSTC").as_deref(), path_env.as_deref());
-    let (clang_pp_19_path, clang_pp_19) =
-        probe_on_path_with_resolved("clang++-19", root, path_env.as_deref());
-    let clang_19 = probe_on_path("clang-19", path_env.as_deref());
+    let rustc = probe_rustc(env.lookup_env("RUSTC").as_deref(), env);
+    let (clang_pp_19_path, clang_pp_19) = probe_on_path_with_resolved("clang++-19", root, env);
+    let (clang_19_path, clang_19) = probe_on_path_with_resolved("clang-19", root, env);
     let libcxx_19 = probe_libcxx_19(&env.host_root);
     let libstdcxx = probe_libstdcxx(&env.host_root);
-    let kiln_pin =
-        probe_kiln_pin(root, env.lookup_env("SLIP_KILN_PIN").as_deref(), path_env.as_deref());
+    let kiln_pin = probe_kiln_pin(root, env.lookup_env("SLIP_KILN_PIN").as_deref(), env);
     let host_root = (env.host_root != Path::new("/")).then(|| env.host_root.clone());
-    let include_env = INCLUDE_PATH_ENV_VARS
-        .iter()
-        .filter_map(|&name| {
-            env.lookup_env(name).map(|v| (name.to_owned(), v.to_string_lossy().into_owned()))
-        })
-        .collect();
     HostInfo {
         rustc,
         clang_pp_19,
         clang_pp_19_path,
         clang_19,
+        clang_19_path,
         libcxx_19,
         libstdcxx,
         kiln_pin,
         host_root,
-        include_env,
     }
 }
 
-/// Formats the `host: …` banner line printed at the start of every `ci` run.
+fn needs_host_quoting(s: &str) -> bool {
+    s.is_empty()
+        || s.starts_with(' ')
+        || s.ends_with(' ')
+        || s.chars().any(|c| matches!(c, ';' | '"' | '\\') || c.is_control())
+}
+
+fn format_host_str(s: &str) -> String {
+    if needs_host_quoting(s) { format!("\"{}\"", s.escape_debug()) } else { s.to_owned() }
+}
+
+fn format_host_os(v: &OsStr) -> String {
+    match v.to_str() {
+        Some(s) => format_host_str(s),
+        None => format!("\"{}\"", v.to_string_lossy().escape_debug()),
+    }
+}
+
+/// Formats the `host: …` banner line printed at the start of every `ci` run
+/// (`spec/harness.md` §2, Design 246r §3).
 pub fn format_host_line(info: &HostInfo) -> String {
+    let opt_str = |v: Option<&str>, fallback: &str| format_host_str(v.unwrap_or(fallback));
+    let opt_path = |v: Option<&Path>, fallback: &str| match v {
+        Some(p) => format_host_os(p.as_os_str()),
+        None => format_host_str(fallback),
+    };
     let mut line = format!(
-        "host: rustc={}; clang++-19={}; clang-19={}; libc++={}; libstdc++={}; kiln={}",
-        info.rustc.as_deref().unwrap_or("missing"),
-        info.clang_pp_19.as_deref().unwrap_or("missing"),
-        info.clang_19.as_deref().unwrap_or("missing"),
-        info.libcxx_19.as_deref().unwrap_or("missing"),
-        info.libstdcxx.as_deref().unwrap_or("missing"),
-        info.kiln_pin.as_deref().unwrap_or("unknown"),
+        "host: rustc={}; clang++-19={}; clang++-19.path={}; clang-19={}; clang-19.path={}; \
+         libc++={}; libstdc++={}; kiln={}",
+        opt_str(info.rustc.as_deref(), "missing"),
+        opt_str(info.clang_pp_19.as_deref(), "missing"),
+        opt_path(info.clang_pp_19_path.as_deref(), "missing"),
+        opt_str(info.clang_19.as_deref(), "missing"),
+        opt_path(info.clang_19_path.as_deref(), "missing"),
+        opt_str(info.libcxx_19.as_deref(), "missing"),
+        opt_str(info.libstdcxx.as_deref(), "missing"),
+        opt_str(info.kiln_pin.as_deref(), "unknown"),
     );
     if let Some(root) = &info.host_root {
         use std::fmt::Write as _;
-        let _ = write!(line, "; host_root={}", root.display());
-    }
-    for (name, val) in &info.include_env {
-        use std::fmt::Write as _;
-        let _ = write!(line, "; {name}={val}");
+        let _ = write!(line, "; host_root={}", format_host_os(root.as_os_str()));
     }
     line
+}
+
+/// Parses a `host: key=val; …` line formatted by [`format_host_line`],
+/// splitting on `; ` outside double quotes and unescaping Rust debug strings
+/// (`spec/harness.md` §2, Design 246r §3).
+pub fn parse_host_line(line: &str) -> Result<Vec<(String, String)>, String> {
+    if line.contains('\n') || line.contains('\r') {
+        return Err("host line contains a raw newline".into());
+    }
+    let Some(mut rest) = line.strip_prefix("host: ") else {
+        return Err("host line missing `host: ` prefix".into());
+    };
+    if rest.is_empty() {
+        return Err("host line has no fields".into());
+    }
+    let mut fields = Vec::new();
+    loop {
+        let Some(eq) = rest.find('=') else {
+            return Err(format!("host field missing `=`: `{rest}`"));
+        };
+        let key = &rest[..eq];
+        if key.is_empty()
+            || key.chars().any(|c| matches!(c, ';' | '"' | '\\' | ' ') || c.is_control())
+        {
+            return Err(format!("invalid host field key `{key}`"));
+        }
+        rest = &rest[eq + 1..];
+        let val = if let Some(after_open) = rest.strip_prefix('"') {
+            let (unescaped, after_close) = parse_debug_quoted(after_open)?;
+            rest = after_close;
+            unescaped
+        } else {
+            let end = rest.find("; ").unwrap_or(rest.len());
+            let bare = &rest[..end];
+            if bare.is_empty()
+                || bare.starts_with(' ')
+                || bare.ends_with(' ')
+                || bare.chars().any(|c| matches!(c, ';' | '"' | '\\') || c.is_control())
+            {
+                return Err(format!("invalid bare value for `{key}`: `{bare}`"));
+            }
+            rest = &rest[end..];
+            bare.to_owned()
+        };
+        fields.push((key.to_owned(), val));
+        if rest.is_empty() {
+            break;
+        }
+        let Some(next) = rest.strip_prefix("; ") else {
+            return Err(format!("expected `; ` separator after `{key}`, got `{rest}`"));
+        };
+        if next.is_empty() {
+            return Err("trailing `; ` in host line".into());
+        }
+        rest = next;
+    }
+    Ok(fields)
+}
+
+fn parse_debug_quoted(s: &str) -> Result<(String, &str), String> {
+    let mut out = String::new();
+    let mut chars = s.char_indices();
+    while let Some((idx, c)) = chars.next() {
+        match c {
+            '"' => return Ok((out, &s[idx + 1..])),
+            '\\' => {
+                let Some((_, esc)) = chars.next() else {
+                    return Err("unterminated escape in quoted host value".into());
+                };
+                match esc {
+                    '"' => out.push('"'),
+                    '\'' => out.push('\''),
+                    '\\' => out.push('\\'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    '0' => out.push('\0'),
+                    'u' => {
+                        let Some((_, '{')) = chars.next() else {
+                            return Err("expected `{` after `\\u` in quoted host value".into());
+                        };
+                        let mut hex = String::new();
+                        let mut closed = false;
+                        for (_, hc) in chars.by_ref() {
+                            if hc == '}' {
+                                closed = true;
+                                break;
+                            }
+                            hex.push(hc);
+                        }
+                        if !closed || hex.is_empty() {
+                            return Err(
+                                "unterminated `\\u{...}` escape in quoted host value".into()
+                            );
+                        }
+                        let code = u32::from_str_radix(&hex, 16)
+                            .map_err(|_| format!("invalid hex in `\\u{{{hex}}}`"))?;
+                        let ch = char::from_u32(code)
+                            .ok_or_else(|| format!("invalid unicode scalar `\\u{{{hex}}}`"))?;
+                        out.push(ch);
+                    }
+                    other => return Err(format!("unsupported escape `\\{other}` in host value")),
+                }
+            }
+            other if other.is_control() => {
+                return Err(format!(
+                    "unescaped control character `{other:?}` in quoted host value"
+                ));
+            }
+            other => out.push(other),
+        }
+    }
+    Err("unterminated quoted host value".into())
 }
 
 /// Checks every gate prerequisite (WP-240) and returns one actionable failure
@@ -494,12 +755,9 @@ fn find_on_path(name: &str, path_env: Option<&OsStr>) -> Option<PathBuf> {
     std::env::split_paths(paths).map(|d| d.join(name)).find(|p| test_runner::is_executable_file(p))
 }
 
-fn first_version_line(prog: &Path, path_env: Option<&OsStr>) -> Option<String> {
-    let mut cmd = Command::new(prog);
+fn first_version_line(prog: &Path, env: &StepEnv) -> Option<String> {
+    let mut cmd = test_runner::command_with_env(prog, &env.gate_env);
     cmd.arg("--version").stdin(Stdio::null());
-    if let Some(p) = path_env {
-        cmd.env("PATH", p);
-    }
     let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;
@@ -508,40 +766,36 @@ fn first_version_line(prog: &Path, path_env: Option<&OsStr>) -> Option<String> {
     stdout.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned)
 }
 
-fn probe_rustc(rustc_env: Option<&OsStr>, path_env: Option<&OsStr>) -> Option<String> {
+fn probe_rustc(rustc_env: Option<&OsStr>, env: &StepEnv) -> Option<String> {
+    let path_env = env.lookup_env("PATH");
     let raw = rustc_env.filter(|v| !v.is_empty()).unwrap_or_else(|| OsStr::new("rustc"));
     let p = Path::new(raw);
     let resolved = if p.components().count() == 1 {
-        find_on_path(p.to_str()?, path_env)?
+        find_on_path(p.to_str()?, path_env.as_deref())?
     } else if test_runner::is_executable_file(p) {
         p.to_path_buf()
     } else {
         return None;
     };
-    first_version_line(&resolved, path_env)
+    first_version_line(&resolved, env)
 }
 
-/// Resolves `name` on `PATH` and returns the first line of a successful
-/// `--version`. C++ tests look up `clang++-19` (or `clang++`) on `PATH` —
-/// never `/usr/lib/llvm-19/bin` directly — so `preflight` requires
-/// `clang++-19` on `PATH` (WP-240 SF-1), and `clang-19` on `PATH` for
-/// `xtask/tests/corpus.rs` (WP-240 N-B); each has its own probe and its own
-/// field of the `host:` line (WP-240 N-F).
-fn probe_on_path(name: &str, path_env: Option<&OsStr>) -> Option<String> {
-    let prog = find_on_path(name, path_env)?;
-    first_version_line(&prog, path_env)
-}
-
+/// Resolves `name` on `PATH` (first executable file, parent directory
+/// canonicalized, file name kept via `resolve_clang_path`) and returns both
+/// the resolved path and the first line of a successful `--version`.
+/// If `name` is absent or `--version` fails, both fields are `None` (`missing`
+/// on the `host:` line, `spec/harness.md` §2).
 fn probe_on_path_with_resolved(
     name: &str,
     root: &Path,
-    path_env: Option<&OsStr>,
+    env: &StepEnv,
 ) -> (Option<PathBuf>, Option<String>) {
-    let Some(prog) = find_on_path(name, path_env) else {
+    let path_env = env.lookup_env("PATH");
+    let Some(prog) = find_on_path(name, path_env.as_deref()) else {
         return (None, None);
     };
-    let resolved = crate::transform::resolve_clang_path(&prog, root, path_env);
-    let version = first_version_line(&resolved, path_env);
+    let resolved = crate::transform::resolve_clang_path(&prog, root, path_env.as_deref());
+    let version = first_version_line(&resolved, env);
     if version.is_some() { (Some(resolved), version) } else { (None, None) }
 }
 
@@ -634,11 +888,7 @@ fn short_hex_pin(raw: &str) -> Option<String> {
     }
 }
 
-fn probe_kiln_pin(
-    root: &Path,
-    env_pin: Option<&OsStr>,
-    path_env: Option<&OsStr>,
-) -> Option<String> {
+fn probe_kiln_pin(root: &Path, env_pin: Option<&OsStr>, env: &StepEnv) -> Option<String> {
     if let Some(raw) = env_pin.and_then(OsStr::to_str)
         && let Some(pin) = short_hex_pin(raw)
     {
@@ -648,9 +898,10 @@ fn probe_kiln_pin(
     if let Some(pin) = pin_via_git_files(&kiln) {
         return Some(pin);
     }
-    let git_prog = find_on_path("git", path_env)?;
+    let path_env = env.lookup_env("PATH");
+    let git_prog = find_on_path("git", path_env.as_deref())?;
     let run_git = |dir: &Path, args: &[&str]| -> Option<String> {
-        let out = Command::new(&git_prog)
+        let out = test_runner::command_with_env(&git_prog, &env.gate_env)
             .arg("-C")
             .arg(dir)
             .args(args)
@@ -724,24 +975,42 @@ pub fn cargo() -> OsString {
     std::env::var_os("CARGO").filter(|c| !c.is_empty()).unwrap_or_else(|| "cargo".into())
 }
 
-/// Runs the gate over the repository at `root` with `cargo` and explicit
+/// Runs the gate over the repository at `root` with `cargo`, `xtask` (the
+/// executable started directly for `transform` and `clang-lint`), and explicit
 /// [`StepEnv`], writing the gate's lines to `out`; returns whether every step
 /// passed.
-pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut dyn Write) -> bool {
-    let refusals = gate_entry_refusals(env);
-    if !refusals.is_empty() {
-        for (_, msg) in &refusals {
-            let _ = writeln!(out, "{msg}");
-        }
-        let names: Vec<&str> = refusals.iter().map(|(n, _)| *n).collect();
-        let verb = if names.len() == 1 { "is" } else { "are" };
-        let _ = writeln!(out, "ci: FAILED ({} {verb} set)", names.join(", "));
+pub fn run(
+    opts: &Options,
+    root: &Path,
+    cargo: &OsStr,
+    xtask: &Path,
+    env: &StepEnv,
+    out: &mut dyn Write,
+) -> bool {
+    if let Some(msg) = bless_refusal(env.bless.as_deref()) {
+        let _ = writeln!(out, "{msg}");
+        let _ = writeln!(out, "ci: FAILED ({BLESS} is set)");
         let _ = out.flush();
         return false;
     }
     let host_info = probe_host(root, env);
-    let _ = writeln!(out, "{}", format_host_line(&host_info));
+    let host_line = format_host_line(&host_info);
+    let _ = writeln!(out, "{host_line}");
+    if !env.dropped_slip_kiln_vars.is_empty() {
+        let _ = writeln!(
+            out,
+            "ci: note: not in the gate environment: {}",
+            env.dropped_slip_kiln_vars.join(", ")
+        );
+    }
     let _ = out.flush();
+
+    let needs_cargo_probe = opts.steps.iter().any(|&s| !matches!(s, "preflight" | "lint"));
+    if needs_cargo_probe && !probe_cargo_env(cargo, root, env, out) {
+        let _ = writeln!(out, "ci: FAILED (cargo-env)");
+        let _ = out.flush();
+        return false;
+    }
 
     let mut failed: Vec<&str> = Vec::new();
     let mut all_skips: Vec<test_runner::SkipEvent> = Vec::new();
@@ -749,7 +1018,7 @@ pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut 
         let _ = writeln!(out, "==> {name}");
         let _ = out.flush();
         let start = Instant::now();
-        let outcome = run_step(name, root, cargo, env, &host_info, out);
+        let outcome = run_step(name, root, cargo, xtask, env, &host_info, &host_line, out);
         all_skips.extend(outcome.skips);
         if outcome.ok {
             let secs = start.elapsed().as_secs_f64();
@@ -862,12 +1131,15 @@ impl StepOutcome {
     }
 }
 
+#[allow(clippy::too_many_arguments, reason = "explicit gate step inputs with no ambient env reads")]
 fn run_step(
     name: &str,
     root: &Path,
     cargo: &OsStr,
+    xtask: &Path,
     env: &StepEnv,
     host_info: &HostInfo,
+    host_line: &str,
     out: &mut dyn Write,
 ) -> StepOutcome {
     let clippy_tail = ["--all-targets", "--", "-D", "warnings"];
@@ -892,7 +1164,7 @@ fn run_step(
                 false
             }
         }),
-        "fmt" => StepOutcome::plain(cargo_ok(cargo, root, &["fmt", "--all", "--check"], out)),
+        "fmt" => StepOutcome::plain(cargo_ok(cargo, root, &["fmt", "--all", "--check"], env, out)),
         // Without `-p`, cargo uses the workspace's default members: the
         // crates that do not link Kiln. The `kiln` step runs the same clippy
         // over `KILN_CRATES` (including `slip_cli`).
@@ -900,30 +1172,32 @@ fn run_step(
             cargo,
             root,
             &[&["clippy"][..], &clippy_tail].concat(),
+            env,
             out,
         )),
         "test" => run_test_step("test", root, cargo, &[], env, out),
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
-            if !cargo_ok(cargo, root, &clippy, out) {
+            if !cargo_ok(cargo, root, &clippy, env, out) {
                 return StepOutcome::failed();
             }
             run_test_step("kiln", root, cargo, KILN_CRATES, env, out)
         }
-        // spec/harness.md §2: `cargo xtask transform` over the tests of
-        // `tests/transform/`, and today's line while there are none.
+        // spec/harness.md §2: direct spawn of `<xtask> transform` over the
+        // tests of `tests/transform/`, and today's line while there are none.
         "transform" => match crate::transform::discover(root) {
             Ok(tests) if tests.is_empty() => {
                 let _ = writeln!(out, "transform: no transform tests yet (spec/harness.md §6)");
                 StepOutcome::plain(true)
             }
             Ok(_) => {
-                let (ok, skips) = cargo_ok_collect_skips(
+                let (ok, skips) = xtask_ok_collect_skips(
                     "transform",
-                    cargo,
+                    xtask,
                     root,
-                    &["xtask", "transform"],
-                    host_info,
+                    &["transform"],
+                    env,
+                    host_line,
                     out,
                 );
                 StepOutcome { ok, test_stats: None, skips }
@@ -934,12 +1208,13 @@ fn run_step(
             }
         },
         "clang-lint" => {
-            let (ok, skips) = cargo_ok_collect_skips(
+            let (ok, skips) = xtask_ok_collect_skips(
                 "clang-lint",
-                cargo,
+                xtask,
                 root,
-                &["xtask", "transform", "--clang-lint"],
-                host_info,
+                &["transform", "--clang-lint"],
+                env,
+                host_line,
                 out,
             );
             StepOutcome { ok, test_stats: None, skips }
@@ -948,6 +1223,7 @@ fn run_step(
             cargo,
             root,
             &["check", "--workspace", "--release", "--all-targets"],
+            env,
             out,
         )),
         _ => unreachable!("parse_args admits only the steps of STEPS, not `{name}`"),
@@ -969,7 +1245,7 @@ fn run_test_step(
     let pkg_args: Vec<&str> = selected_packages.iter().flat_map(|c| ["-p", c]).collect();
     let build_args =
         [&["test", "--no-run", "--message-format=json-render-diagnostics"][..], &pkg_args].concat();
-    let Some(json_stdout) = cargo_stdout(cargo, root, &build_args, out) else {
+    let Some(json_stdout) = cargo_stdout(cargo, root, &build_args, env, out) else {
         return StepOutcome::failed();
     };
 
@@ -982,7 +1258,7 @@ fn run_test_step(
         }
     };
 
-    let meta = match query_metadata(cargo, root) {
+    let meta = match query_metadata(cargo, root, env) {
         Ok(m) => m,
         Err(e) => {
             let _ = writeln!(out, "error: {e}");
@@ -998,11 +1274,10 @@ fn run_test_step(
         .unwrap_or_else(|| root.join("target"));
     let times_path = target_dir.join(test_runner::TIMES_FILE);
 
-    let mut specs = test_runner::build_specs(&parsed, &meta, cargo, root, &PAIR_TEST_VARS);
+    let mut specs = test_runner::build_specs(&parsed, &meta, cargo, root);
     for spec in &mut specs {
         spec.args.push(OsString::from("--show-output"));
         spec.env.push((OsString::from(REQUIRE_ALL), OsString::from("1")));
-        spec.env_remove.extend(TOOL_OVERRIDE_VARS.map(OsString::from));
     }
     let prev_times = test_runner::load_times(&times_path);
     test_runner::order_longest_first(&mut specs, &prev_times);
@@ -1052,6 +1327,7 @@ fn run_test_step(
     let mut run_opts = test_runner::RunOptions::new(max_parallel, runner.as_deref());
     run_opts.scratch_base = Some(&scratch_base);
     run_opts.filter_show_output = true;
+    run_opts.base_env = &env.gate_env;
     let summary = test_runner::run_binaries_with_options(specs, &pool, &run_opts, out);
 
     let mut count_ok = true;
@@ -1065,7 +1341,7 @@ fn run_test_step(
     save_step_times(&summary, &target_dir, &times_path);
 
     let doc_args = [&["test", "--doc"][..], &pkg_args].concat();
-    let doc_ok = cargo_ok_with_env(cargo, root, &doc_args, &[(REQUIRE_ALL, "1")], out);
+    let doc_ok = cargo_ok_with_env(cargo, root, &doc_args, env, &[(REQUIRE_ALL, "1")], out);
     if !doc_ok {
         let _ = writeln!(out, "error: doc tests failed");
         let _ = out.flush();
@@ -1101,13 +1377,13 @@ fn resolve_step_runtime(root: &Path, env: &StepEnv) -> Result<StepRuntime, Strin
     )?;
     let (pool, max_parallel) =
         test_runner::resolve_pool(env.makeflags.as_deref(), limit.max_parallel);
-    let runner = test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.runner_env)?;
+    let runner = test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.gate_env)?;
     Ok((pool, max_parallel, limit, runner))
 }
 
-fn query_metadata(cargo: &OsStr, root: &Path) -> Result<WorkspaceMeta, String> {
+fn query_metadata(cargo: &OsStr, root: &Path, env: &StepEnv) -> Result<WorkspaceMeta, String> {
     let args = ["metadata", "--no-deps", "--format-version", "1"];
-    let cmd = cargo_command(cargo, root, &args);
+    let cmd = cargo_command(cargo, root, &args, env);
     let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
     let mut child = Child::spawn(&cmd, io, &Limits::default())
         .map_err(|e| format!("cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" ")))?;
@@ -1177,112 +1453,222 @@ pub fn bless_refusal(value: Option<&OsStr>) -> Option<String> {
     })
 }
 
-/// Environment variables that narrow the gate or soften its verdicts and are
-/// refused at gate entry before any step runs (any value, including empty, is
-/// refused — WP-246 FR1 F1).
-pub const FORBIDDEN_GATE_VARS: &[(&str, &str)] = &[
-    (
-        BLESS,
-        "the gate never blesses (spec/landed/api/WP-090.md): \
-         unset it, bless with `cargo test -p slip_script --test api`, review the files",
-    ),
-    (
-        "SLIP_P1_LIST",
-        "the gate never softens verify rejections into a P1 survey list \
-         (crates/slip_refactor/tests/common/verify_cli.rs): unset it before running `ci`",
-    ),
-    (
-        "SLIP_CASE",
-        "the gate never narrows `slip_refactor` rename tests to one case \
-         (crates/slip_refactor/tests/rename.rs): unset it before running `ci`",
-    ),
-    (
-        "SLIP_PITFALLS_ONLY",
-        "the gate never narrows the pitfalls catalogue \
-         (crates/slip_cli/tests/pitfalls.rs): unset it before running `ci`",
-    ),
-    (
-        "WP172_INSPECT_ITEM9",
-        "the gate never bypasses item-9 assertions in `slip_digest` \
-         (crates/slip_digest/tests/rules.rs): unset it before running `ci`",
-    ),
-    (
-        "SLIP_WP086_DUMP_LIMIT",
-        "the gate never overrides the item-7 clang AST dump-size limit \
-         (crates/slip_script/tests/subject_calls.rs): unset it before running `ci`",
-    ),
-];
-
-/// Returns `(var_name, refusal_message)` for every variable of
-/// [`FORBIDDEN_GATE_VARS`] that is set in `env` (including empty string `""`).
-pub fn gate_entry_refusals(env: &StepEnv) -> Vec<(&'static str, String)> {
-    let mut refused = Vec::new();
-    for &(name, why) in FORBIDDEN_GATE_VARS {
-        let val = if name == BLESS {
-            env.bless.clone().or_else(|| env.lookup_env(BLESS))
-        } else {
-            env.lookup_env(name)
+/// Hidden `xtask ci-env` subcommand (`spec/harness.md` §2, Design 246r §2.3):
+/// prints this process's environment as NUL-terminated `NAME=VALUE\0` records.
+pub fn print_env_main(args: &[String]) -> ExitCode {
+    if !args.is_empty() {
+        eprintln!("xtask ci-env: unexpected argument `{}`", args[0]);
+        return ExitCode::from(2);
+    }
+    let stdout = std::io::stdout();
+    let mut handle = stdout.lock();
+    for (k, v) in std::env::vars_os() {
+        #[cfg(unix)]
+        let (kb, vb) = {
+            use std::os::unix::ffi::OsStrExt as _;
+            (k.as_bytes(), v.as_bytes())
         };
-        if let Some(v) = val {
-            let msg = if name == BLESS {
-                bless_refusal(Some(&v)).unwrap()
-            } else {
-                format!("ci: {name}={} is set; {why}", v.to_string_lossy())
-            };
-            refused.push((name, msg));
+        #[cfg(not(unix))]
+        let (ks, vs) = (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned());
+        #[cfg(not(unix))]
+        let (kb, vb) = (ks.as_bytes(), vs.as_bytes());
+        if handle.write_all(kb).is_err()
+            || handle.write_all(b"=").is_err()
+            || handle.write_all(vb).is_err()
+            || handle.write_all(b"\0").is_err()
+        {
+            return ExitCode::from(1);
         }
     }
-    refused
+    if handle.flush().is_err() {
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
 }
 
-/// The variables of the digest's pair tests the gate removes from the
-/// environment of what it runs.
-const PAIR_TEST_VARS: [&str; 4] =
-    ["SLIP_DIGEST_ONLY", "SLIP_TEST_THREADS", "SLIP_DIGEST_DERIVED", "SLIP_DIGEST_TIMES"];
+/// Parses NUL-terminated `NAME=VALUE\0` records emitted by `xtask ci-env`.
+pub fn parse_nul_env(bytes: &[u8]) -> Result<BTreeMap<OsString, OsString>, String> {
+    let mut out = BTreeMap::new();
+    for record in bytes.split(|&b| b == 0) {
+        if record.is_empty() {
+            continue;
+        }
+        let Some(eq) = record.iter().position(|&b| b == b'=') else {
+            return Err(format!(
+                "malformed ci-env record (missing `=`): `{}`",
+                String::from_utf8_lossy(record)
+            ));
+        };
+        if eq == 0 {
+            return Err("malformed ci-env record (empty variable name)".into());
+        }
+        #[cfg(unix)]
+        let (k, v) = {
+            use std::os::unix::ffi::OsStringExt as _;
+            (
+                OsString::from_vec(record[..eq].to_vec()),
+                OsString::from_vec(record[eq + 1..].to_vec()),
+            )
+        };
+        #[cfg(not(unix))]
+        let (k, v) = (
+            OsString::from(String::from_utf8_lossy(&record[..eq]).into_owned()),
+            OsString::from(String::from_utf8_lossy(&record[eq + 1..]).into_owned()),
+        );
+        out.insert(k, v);
+    }
+    Ok(out)
+}
 
-/// The tool overrides the gate removes from the environment of every cargo
-/// command and every test binary (spec/harness.md §2, WP-246), so the tools
-/// and compiler oracles a green gate used are the ones `preflight` checked and
-/// the `host:` line names: `SLIP_CLANG` (the clang oracle's compiler, §6.4:
-/// `transform`, `clang-lint` and `xtask`'s tests), `SLIP_CLANGXX`
-/// (`slip_refactor`'s `relocate_survey`), `SLIP_BIN` (the `slip` that
-/// `slip_refactor`'s verify tests run), `KILN_RESOURCE_DIR` (Kiln's built-in
-/// header resource directory), and `CCC_OVERRIDE_OPTIONS` (clang driver flag
-/// rewrite). Each still works when a step or test is run directly.
-pub const TOOL_OVERRIDE_VARS: [&str; 5] =
-    ["SLIP_CLANG", "SLIP_CLANGXX", "SLIP_BIN", "KILN_RESOURCE_DIR", "CCC_OVERRIDE_OPTIONS"];
+/// Computes the sorted list of variable names that `cargo` added or modified
+/// relative to `gate_env`, excluding only variables cargo/rustup sets itself
+/// ([`is_cargo_runtime_env_var`]).
+pub fn find_cargo_env_injections(
+    gate_env: &[(OsString, OsString)],
+    child_env: &BTreeMap<OsString, OsString>,
+) -> Vec<String> {
+    let gate_map: BTreeMap<&OsStr, &OsStr> =
+        gate_env.iter().map(|(k, v)| (k.as_os_str(), v.as_os_str())).collect();
+    let mut injected = Vec::new();
+    for (k, v) in child_env {
+        if is_cargo_runtime_env_var(k) {
+            continue;
+        }
+        match gate_map.get(k.as_os_str()) {
+            Some(&gate_v) if gate_v == v.as_os_str() => {}
+            _ => injected.push(k.to_string_lossy().into_owned()),
+        }
+    }
+    injected.sort();
+    injected.dedup();
+    injected
+}
 
-fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str]) -> Command {
-    // A setting of the digest's pair tests left in the shell is never the
-    // gate's (spec/harness.md §6.1, spec/landed/harness/WP-047.md): a
-    // narrowed run, a pool size, the report of unnamed derived units, the
-    // times.
-    let mut cmd = Command::new(cargo);
+/// Entry probe (`spec/harness.md` §2, Design 246r §2.3): runs
+/// `$CARGO run --quiet --package xtask -- ci-env` in `root` with `env.gate_env`
+/// and fails if cargo adds or changes any non-exempt variable (from `[env]`).
+fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Write) -> bool {
+    let args = ["run", "--quiet", "--package", "xtask", "--", "ci-env"];
+    let cmd = cargo_command(cargo, root, &args, env);
+    let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
+    let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ =
+                writeln!(out, "cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" "));
+            return false;
+        }
+    };
+    let mut out_pipe = child.take_stdout();
+    let mut err_pipe = child.take_stderr();
+    let (out_res, err_res) = std::thread::scope(|s| {
+        let h_out = s.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut r) = out_pipe {
+                r.read_to_end(&mut buf)?;
+            }
+            Ok::<Vec<u8>, std::io::Error>(buf)
+        });
+        let h_err = s.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut r) = err_pipe {
+                r.read_to_end(&mut buf)?;
+            }
+            Ok::<Vec<u8>, std::io::Error>(buf)
+        });
+        (
+            h_out
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("stdout reader thread panicked"))),
+            h_err
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("stderr reader thread panicked"))),
+        )
+    });
+    let status = match child.wait() {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = writeln!(
+                out,
+                "cannot wait for `{} {}`: {e}",
+                cargo.to_string_lossy(),
+                args.join(" ")
+            );
+            return false;
+        }
+    };
+    let stdout = match out_res {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = writeln!(
+                out,
+                "error reading stdout from `{} {}`: {e}",
+                cargo.to_string_lossy(),
+                args.join(" ")
+            );
+            return false;
+        }
+    };
+    let stderr_bytes = err_res.unwrap_or_default();
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
+        let detail =
+            if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
+        let _ = writeln!(
+            out,
+            "ci: `{} {}` failed ({status}){detail}",
+            cargo.to_string_lossy(),
+            args.join(" ")
+        );
+        return false;
+    }
+    let child_env = match parse_nul_env(&stdout) {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = writeln!(out, "ci: {e}");
+            return false;
+        }
+    };
+    let injections = find_cargo_env_injections(&env.gate_env, &child_env);
+    if !injections.is_empty() {
+        for name in &injections {
+            let _ = writeln!(
+                out,
+                "ci: cargo adds {name} to what it runs (an [env] entry of a cargo \
+                 configuration file); the gate runs only in its own environment: remove the entry"
+            );
+        }
+        return false;
+    }
+    true
+}
+
+fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str], env: &StepEnv) -> Command {
+    let mut cmd = test_runner::command_with_env(cargo, &env.gate_env);
     cmd.args(args).current_dir(root);
-    for var in PAIR_TEST_VARS {
-        cmd.env_remove(var);
-    }
-    // Nor is a tool override: the gate's compiler is the one `preflight`
-    // checked, and its `slip` the one it built (WP-246).
-    for var in TOOL_OVERRIDE_VARS {
-        cmd.env_remove(var);
-    }
     cmd
 }
 
-fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> bool {
-    cargo_ok_with_env(cargo, root, args, &[], out)
+fn xtask_command(xtask: &Path, root: &Path, args: &[&str], env: &StepEnv) -> Command {
+    let mut cmd = test_runner::command_with_env(xtask, &env.gate_env);
+    cmd.args(args).current_dir(root).env("CARGO_MANIFEST_DIR", root.join("xtask"));
+    cmd
+}
+
+fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], env: &StepEnv, out: &mut dyn Write) -> bool {
+    cargo_ok_with_env(cargo, root, args, env, &[], out)
 }
 
 fn cargo_ok_with_env(
     cargo: &OsStr,
     root: &Path,
     args: &[&str],
+    env: &StepEnv,
     extra_env: &[(&str, &str)],
     out: &mut dyn Write,
 ) -> bool {
     let _ = out.flush();
-    let mut cmd = cargo_command(cargo, root, args);
+    let mut cmd = cargo_command(cargo, root, args, env);
     for &(k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -1311,24 +1697,29 @@ fn cargo_ok_with_env(
 
 /// Verifies that `transform` or `clang-lint` printed a single
 /// `clang: <resolved-abs-path> (<--version first line>)` oracle line whose
-/// path and version match `host_info`'s `clang++-19` (WP-246 FR1 F0).
+/// path and version match the `host:` line's `clang++-19.path` and
+/// `clang++-19` fields (`spec/harness.md` §6.4, Design 246r §2.6 & §3).
 pub fn verify_clang_oracle(
     step_name: &str,
     stdout: &str,
-    host_info: &HostInfo,
+    host_line: &str,
     out: &mut dyn Write,
 ) -> bool {
-    let (Some(exp_path), Some(exp_ver)) =
-        (host_info.clang_pp_19_path.as_deref(), host_info.clang_pp_19.as_deref())
-    else {
+    let Ok(fields) = parse_host_line(host_line) else {
+        let _ = writeln!(out, "{step_name}: cannot verify clang oracle: malformed host line");
+        return false;
+    };
+    let field = |key: &str| {
+        fields.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).filter(|&v| v != "missing")
+    };
+    let (Some(exp_path), Some(exp_ver)) = (field("clang++-19.path"), field("clang++-19")) else {
         let _ = writeln!(
             out,
             "{step_name}: cannot verify clang oracle: `clang++-19` is missing from PATH"
         );
         return false;
     };
-    let exp_path_str = exp_path.to_string_lossy();
-    let expected_line = crate::transform::format_clang_oracle(exp_path, exp_ver);
+    let expected_line = crate::transform::format_clang_oracle(Path::new(exp_path), exp_ver);
     let oracle_lines: Vec<&str> =
         stdout.lines().map(str::trim).filter(|l| l.starts_with("clang: ")).collect();
     let Some(&line) = oracle_lines.first() else {
@@ -1351,7 +1742,7 @@ pub fn verify_clang_oracle(
         );
         return false;
     };
-    if got_path != exp_path_str || got_ver != exp_ver {
+    if got_path != exp_path || got_ver != exp_ver {
         let _ = writeln!(
             out,
             "{step_name}: clang oracle mismatch: expected `{expected_line}`, got `{line}`"
@@ -1361,33 +1752,36 @@ pub fn verify_clang_oracle(
     true
 }
 
-/// Runs `cargo` through [`slip_exec::process::Child`] while forwarding its
-/// stdout to `out` (stderr inherited so cargo progress streams live),
-/// verifying the `clang: <abs-path> (<version>)` oracle line against
-/// `host_info` (WP-246 FR1 F0), and extracting any skip lines (`SKIP …` /
-/// `skipped: …`) for the gate's `skips:` summary and `--require-no-skips`
-/// (WP-240 N-1). Only the `transform` and `clang-lint` steps use it, and it
-/// removes `SLIP_REQUIRE_ALL` from the command's environment.
-fn cargo_ok_collect_skips(
+/// Runs `xtask` directly (not through cargo, Design 246r §2.2) in the gate
+/// environment with `CARGO_MANIFEST_DIR=<root>/xtask` while forwarding its
+/// stdout to `out` (stderr inherited), verifying the
+/// `clang: <abs-path> (<version>)` oracle line against the `host:` line's
+/// `clang++-19.path` and `clang++-19` fields, and extracting any skip lines
+/// for the gate's `skips:` summary and `--require-no-skips`.
+fn xtask_ok_collect_skips(
     step_name: &str,
-    cargo: &OsStr,
+    xtask: &Path,
     root: &Path,
     args: &[&str],
-    host_info: &HostInfo,
+    env: &StepEnv,
+    host_line: &str,
     out: &mut dyn Write,
 ) -> (bool, Vec<test_runner::SkipEvent>) {
     let _ = out.flush();
-    let mut cmd = cargo_command(cargo, root, args);
-    // spec/harness.md §1 principle 3, §2, §6.3: `transform` and `clang-lint`
-    // run without `SLIP_REQUIRE_ALL`, whatever the caller exports, so a
-    // `require:` host-capability skip stays a skip in the gate (WP-240 SF-B).
-    cmd.env_remove(REQUIRE_ALL);
+    if xtask.as_os_str().is_empty() {
+        let _ = writeln!(
+            out,
+            "cannot run `xtask {}`: current executable path unavailable",
+            args.join(" ")
+        );
+        return (false, Vec::new());
+    }
+    let cmd = xtask_command(xtask, root, args, env);
     let io = Io { stdin: Stdio::inherit(), stdout: Stdio::piped(), stderr: Stdio::inherit() };
     let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
         Ok(c) => c,
         Err(e) => {
-            let _ =
-                writeln!(out, "cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" "));
+            let _ = writeln!(out, "cannot run `{} {}`: {e}", xtask.display(), args.join(" "));
             return (false, Vec::new());
         }
     };
@@ -1403,7 +1797,7 @@ fn cargo_ok_collect_skips(
         let _ = writeln!(
             out,
             "error reading stdout from `{} {}`: {e}",
-            cargo.to_string_lossy(),
+            xtask.display(),
             args.join(" ")
         );
         return (false, Vec::new());
@@ -1411,12 +1805,7 @@ fn cargo_ok_collect_skips(
     let mut ok = match child.wait() {
         Ok(status) => status.success(),
         Err(e) => {
-            let _ = writeln!(
-                out,
-                "cannot wait for `{} {}`: {e}",
-                cargo.to_string_lossy(),
-                args.join(" ")
-            );
+            let _ = writeln!(out, "cannot wait for `{} {}`: {e}", xtask.display(), args.join(" "));
             false
         }
     };
@@ -1431,7 +1820,7 @@ fn cargo_ok_collect_skips(
             });
         }
     }
-    if ok && !verify_clang_oracle(step_name, &text, host_info, out) {
+    if ok && !verify_clang_oracle(step_name, &text, host_line, out) {
         ok = false;
     }
     (ok, skips)
@@ -1441,9 +1830,15 @@ fn cargo_ok_collect_skips(
 /// (so compiler progress and rendered diagnostics stream normally) and
 /// captures stdout, returning `Some(stdout)` only on exit status 0 with valid
 /// UTF-8 and no pipe-read error.
-fn cargo_stdout(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> Option<String> {
+fn cargo_stdout(
+    cargo: &OsStr,
+    root: &Path,
+    args: &[&str],
+    env: &StepEnv,
+    out: &mut dyn Write,
+) -> Option<String> {
     let _ = out.flush();
-    let cmd = cargo_command(cargo, root, args);
+    let cmd = cargo_command(cargo, root, args, env);
     let io = Io { stdin: Stdio::inherit(), stdout: Stdio::piped(), stderr: Stdio::inherit() };
     let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
         Ok(c) => c,
@@ -1506,8 +1901,10 @@ pub fn main(root: &Path, args: &[String]) -> ExitCode {
         }
     };
     let env = StepEnv::from_process();
+    let cargo = env.cargo();
+    let xtask = std::env::current_exe().unwrap_or_default();
     let mut stdout = std::io::stdout();
-    let code = if run(&opts, root, &cargo(), &env, &mut stdout) {
+    let code = if run(&opts, root, &cargo, &xtask, &env, &mut stdout) {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)

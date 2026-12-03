@@ -72,7 +72,7 @@ Steps, in order. A failing step stops the gate unless `--keep-going`.
 | `test` | `cargo test` over the selected crates | yes |
 | `kiln` | the same clippy and test over the crates that link Kiln | no |
 | `transform` | transform tests (§6) | no |
-| `clang-lint` | `cargo xtask transform --clang-lint` over `migrate` fixtures (§6.4) | no |
+| `clang-lint` | this `xtask` executable itself, `transform --clang-lint` over `migrate` fixtures (§6.4), started directly, not through cargo | no |
 | `release` | `cargo check --workspace --release --all-targets` | no |
 
 The *selected crates* are the workspace's default members (the crates that
@@ -91,16 +91,32 @@ without a non-empty reason, or an unknown option is a usage error:
 `xtask ci: <message>` and the usage text on standard error, exit status 2,
 nothing runs.
 
-- Before any step runs, the gate refuses to run if any forbidden
-  run-narrowing or verdict-softening variable (`SLIP_BLESS`, `SLIP_P1_LIST`,
-  `SLIP_CASE`, `SLIP_PITFALLS_ONLY`, `WP172_INSPECT_ITEM9`,
-  `SLIP_WP086_DUMP_LIMIT`) is set (even empty). Otherwise it prints its
-  first line naming the host's toolchain versions and pinned Kiln commit:
-  `host: rustc=<ver>; clang++-19=<ver>; clang-19=<ver>; libc++=<ver>; libstdc++=<ver>; kiln=<pin>`
-  (`clang++-19=` and `clang-19=` from `--version` of each on `PATH`),
-  followed by `; host_root=<path>` when `SLIP_CI_HOST_ROOT` is not `/`, and
-  `; <VAR>=<val>` for each of `CPATH`, `CPLUS_INCLUDE_PATH` and
-  `C_INCLUDE_PATH` that is set in the environment, in that order (WP-246).
+- Before any step runs, the gate refuses to run if `SLIP_BLESS` is set
+  (even empty; `spec/landed/api/WP-090.md`). Otherwise its first line
+  names the host's toolchain and the pinned Kiln commit, as fields
+  separated by `; `, in this order:
+  `host: rustc=<ver>; clang++-19=<ver>; clang++-19.path=<path>; clang-19=<ver>; clang-19.path=<path>; libc++=<ver>; libstdc++=<ver>; kiln=<pin>`
+  followed by `; host_root=<path>` when `SLIP_CI_HOST_ROOT` is not `/`.
+  `<ver>` is the first line of `--version`; `<path>` is the first
+  executable of that name on `PATH`, with its directory made canonical
+  and its file name kept. An absent tool is `missing` in both fields.
+  A value is written bare unless it is empty, has a `;`, `"`, `\` or
+  control character, or starts or ends with a space; then it is written
+  as a Rust debug string. `ci::parse_host_line` reads the line back.
+- When the caller's environment holds `SLIP_*` or `KILN_*` variables
+  that are not part of the gate environment (below), the next line is
+  `ci: note: not in the gate environment: <names>`, sorted.
+- Before the first step that runs cargo, the gate runs
+  `cargo run --quiet --package xtask -- ci-env` in the gate environment
+  and compares the environment that command reports with the gate
+  environment. A variable that is new or changed, and is not one cargo
+  or rustup sets itself (`CARGO`, `CARGO_HOME`, `CARGO_MAKEFLAGS`,
+  `RUSTUP_HOME`, `LD_LIBRARY_PATH`, `RUST_RECURSION_COUNT`,
+  `SSL_CERT_DIR`, `SSL_CERT_FILE`, and the prefixes `CARGO_PKG_`,
+  `CARGO_MANIFEST_`, `RUSTUP_`), comes from an `[env]` entry of a cargo configuration
+  file. The gate then prints
+  `ci: cargo adds <NAME> to what it runs (an [env] entry of a cargo configuration file); the gate runs only in its own environment: remove the entry`
+  for each, then `ci: FAILED (cargo-env)`, and no step runs.
 - `preflight` checks every gate prerequisite before `lint` on full runs:
   `clang++-19` and `clang-19` on `PATH`, libc++ 19 headers
   (`/usr/lib/llvm-19/include/c++/v1/ranges`), libstdc++ C++ standard library
@@ -125,11 +141,13 @@ nothing runs.
   (`cargo test -p <package> --test <target>`). Today:
   `slip_refactor/relocate_render`, whose every case `slip_cli`'s
   `relocate_render_verify` runs with `slip verify` added (WP-220).
-- `transform` runs `cargo xtask transform` (§6.3) over every transform
+- `transform` runs this `xtask` executable itself, `transform` (§6.3),
+  started directly, not through cargo, over every transform
   test and fails if any outcome is `FAIL`, `XPASS`, `ERROR` or `KILLED`.
   Until the runner exists it prints
   `transform: no transform tests yet (spec/harness.md §6)` and passes.
-- `clang-lint` runs `cargo xtask transform --clang-lint` (§6.3, §6.4)
+- `clang-lint` runs this `xtask` executable itself, `transform --clang-lint`
+  (§6.3, §6.4), started directly, not through cargo,
   over the `migrate` fixtures and fails if clang is absent, no `migrate`
   fixture is found, or any fixture's `pre/` or expected `post/` is
   rejected or uncompiled.
@@ -137,21 +155,52 @@ nothing runs.
   `#[cfg(debug_assertions)]` / release-only compilation breaks across the
   workspace (including tests and benchmarks) fail the gate.
 
-Cargo is `$CARGO` if set and non-empty, else `cargo` on `PATH`, run in the
-repository root with the inherited environment and output, less the
-variables the gate removes (`SLIP_REQUIRE_ALL` for `transform` and
-`clang-lint`, below; the pair tests' variables, §6.1).
-Every cargo command and every test binary also runs without the tool
-overrides `SLIP_CLANG` (§6.4), `SLIP_CLANGXX`, `SLIP_BIN`,
-`KILN_RESOURCE_DIR` and `CCC_OVERRIDE_OPTIONS`, whatever the caller exports
-(including empty values); they still work on a step or test run directly.
-Because Cargo's `[env]` configuration (`$CARGO_HOME/config.toml` or an
-ancestor `.cargo/config.toml`) can still re-inject `SLIP_CLANG` into `cargo
-run` even with `force = true`, `xtask transform` (both `transform` and
-`--clang-lint`) prints a `clang: <resolved-abs-path> (<--version>)` oracle
-line, and `ci` fails the step if that line is missing, malformed, repeated,
-or does not match `preflight`'s `clang++-19` resolved path and `--version`
-first line (WP-246). A cargo that cannot be started fails the step with
+**The gate environment.** Every process the gate starts (cargo, the
+test binaries, `xtask transform`, the host probes) runs with a cleared
+environment holding only the variables of this table, taken from the
+caller when set, and the gate reads its own settings from the same
+set. A variable that is not in the table reaches nothing the gate
+runs, whatever the caller exports and whatever value it has.
+
+| Group | Variables |
+|---|---|
+| recorded on the `host:` line | `PATH`, `RUSTC`, `SLIP_KILN_PIN`, `SLIP_CI_HOST_ROOT` |
+| process basics | `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `TERM`, `NO_COLOR` |
+| cargo and rustup | `CARGO`, every `CARGO_*`, every `RUSTUP_*`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, `RUST_BACKTRACE` |
+| scheduling and limits | `MAKEFLAGS`, `SLIP_JOBSERVER_FIFO`, `KILN_JOBSERVER_FIFO`, `SLIP_JOBS`, `SLIP_CI_JOBS`, `SLIP_CI_EST_RSS_KB`, `SLIP_TEST_RSS_CAP_KB`, `RUST_TEST_THREADS` |
+| can only add a failure | `SLIP_CI_REQUIRE_NO_SKIPS`, `SLIP_TEST_VOLUME` |
+| work directories | `SLIP_TEST_ROOT` |
+
+The gate itself sets `SLIP_REQUIRE_ALL=1` for the test binaries and the
+doc tests (the `transform` and `clang-lint` steps run without it), the
+`CARGO_*` and `OUT_DIR` values cargo would give each test binary, and
+`CARGO_MANIFEST_DIR` for the `xtask` it starts. So the tool overrides
+(`SLIP_CLANG`, `SLIP_CLANGXX`, `SLIP_BIN`, `KILN_RESOURCE_DIR`,
+`CCC_OVERRIDE_OPTIONS`), the compile-time defaults (`KILN_DEFAULT_GCC`,
+`KILN_DEFAULT_LLVM_DIR`), the include-path variables (`CPATH`,
+`CPLUS_INCLUDE_PATH`, `C_INCLUDE_PATH`), the seeds (`SLIP_VERIFY_SEED`,
+`SLIP_REDUCE_SEED`), the pair tests' variables (§6.1) and the
+run-narrowing ones (`SLIP_P1_LIST`, `SLIP_CASE`, `SLIP_PITFALLS_ONLY`,
+`WP172_INSPECT_ITEM9`, `SLIP_WP086_DUMP_LIMIT`) never reach the gate;
+each still works on a step or test run directly. The gate runs in the
+POSIX locale. Cargo is `$CARGO` if set and non-empty, else `cargo` on
+`PATH`, run in the repository root.
+
+**What a green gate does not show.** The gate is built against the
+configuration a host happens to have, not against one made to fool it.
+(1) It records the path of `clang++-19` and `clang-19`; it does not
+show that the program there is the real compiler (a wrapper earlier on
+`PATH` is recorded, not refused). (2) It builds as cargo is configured:
+rustflags, wrappers, profiles, patches and the test runner, from a
+configuration file or from `CARGO_*`/`RUSTFLAGS` variables, are not on
+the `host:` line (the runner is in each step's header). (3) An `[env]`
+entry named like a variable cargo or rustup sets itself is not seen by
+the entry check. (4) Files are not environment: the contents of the
+named tools, files under `$HOME`, and the versions of `patch`, `git`,
+`python3`, `cmake`, `make` and `df` are not recorded; for clang, the
+canary of §6.4 fails an oracle that cannot reject.
+
+A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
 
 Each step prints `==> <name>` when it starts and `<name>: ok (<seconds>s)`
@@ -163,10 +212,7 @@ discovered executables against `cargo metadata --no-deps --format-version 1`
 printing a note naming them), run the binaries concurrently with
 `--show-output` and `SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose
 passing-test output while surfacing every skip line into the gate log), and
-run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1`, whatever
-the caller exports. The `transform` and `clang-lint` steps run with
-`SLIP_REQUIRE_ALL` removed from their environment, whatever the caller
-exports (their
+run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1`. The `transform` and `clang-lint` steps run without `SLIP_REQUIRE_ALL` (their
 `require:` checks are host properties such as `case-insensitive`, while
 `clang++-19` is already enforced by `preflight` and by `transform`/`clang-lint`
 themselves), and any emitted `SKIP …` lines still feed into the gate's skip
@@ -726,13 +772,25 @@ rename is refused `name_taken`), a test turns the oracle off with
 `oracle: no-back <reason>` citing `spec/edits.md` §9.5.
 
 **Clang.** The compiler is `$SLIP_CLANG` if set, else `clang++-19`, else
-`clang++` on `PATH`. When a compiler is selected, `xtask transform` (both
-normal runs and `--clang-lint`) prints `clang: <resolved-abs-path>
-(<--version>)`. `cargo xtask ci` removes `SLIP_CLANG` and verifies that
-`transform` and `clang-lint` printed an oracle line matching `preflight`'s
-`clang++-19` resolved path and version (§2, WP-246). If there is none the
-oracle is skipped, the runner counts it (`clang oracle skipped: <n>`), and
-`cargo xtask ci` fails unless it was given `--no-clang`.
+`clang++` on `PATH`. When a compiler is selected, `xtask transform`
+(normal runs and `--clang-lint`) prints
+`clang: <resolved-abs-path> (<--version>)`, the path resolved as on the
+gate's `host:` line (§2). Before the first oracle compile it runs the
+compiler, exactly as the oracle will, on two sources of its own:
+`int slip_canary = 0;` must be accepted and
+`int slip_canary = "not an int";` must be rejected. If the second is
+accepted the run fails with
+`<step>: ERROR the clang oracle is not checking: <compiler> accepted an ill-formed program`;
+if the first is rejected, with
+`<step>: ERROR the clang oracle cannot run: <compiler> rejected …`;
+no test is judged either way. In the gate, `SLIP_CLANG` is not part of
+the gate environment and `xtask transform` is started directly (§2), so
+the compiler is the `clang++-19` on `PATH`; `ci` fails the `transform`
+and `clang-lint` steps unless each printed exactly one `clang:` line
+whose path and version are the `host:` line's `clang++-19.path` and
+`clang++-19`. If there is no compiler the oracle is skipped, the runner
+counts it (`clang oracle skipped: <n>`), and `cargo xtask ci` fails
+unless it was given `--no-clang`.
 
 **Mutation.** The trusted base must reject what the untrusted parts get
 wrong, so the harness gets it wrong on purpose. From the run's edit set
