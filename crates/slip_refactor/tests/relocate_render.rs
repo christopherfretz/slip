@@ -199,10 +199,15 @@ impl Fixture {
             sources.iter().map(|(p, s, _)| (p.as_str(), s.as_bytes())).collect();
         let tree = Tree::new(&common::work_root(), name, &owned_files).expect("create tree");
         let root_str = tree.root().to_string_lossy().into_owned();
+        let rebuilt = if tree.root().join("gen").is_dir() {
+            vec![format!("{root_str}/gen").into_bytes()]
+        } else {
+            Vec::new()
+        };
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
             readonly: vec![format!("{root_str}/dep").into_bytes()],
-            rebuilt: Vec::new(),
+            rebuilt,
         };
         let mut files_map = BTreeMap::new();
         for (rel, src, _) in &sources {
@@ -11750,3 +11755,102 @@ mod pb224_review_cases;
 /// WP-234 (Design 227r P1): lookup holds extracted from Kiln's lookup-route records.
 #[path = "wp234_holds/cases.rs"]
 mod wp234_holds;
+
+/// WP-254 FR1 (MF2 / M9): a qualified TU-scope definition written directly in a `--rebuilt`
+/// file (no enclosing `--from` opening, exercising the `!saw_from_opening` arm of
+/// `in_rebuilt_from_opening`) stays as `S1gGenerated` and verifies cleanly under
+/// `clang++-19` + `slip verify`.
+#[test]
+fn own_g_rebuilt_qualified_definition_at_tu_scope_stays_s1g() {
+    let files = [
+        ("api.h", "#pragma once\nnamespace legacy { int q(); int other(); }\n"),
+        ("gen/q.inc", "int legacy::q() { return 1; }\n"),
+        (
+            "a.cpp",
+            "#include \"api.h\"\n#include \"gen/q.inc\"\n\
+             namespace legacy { int other() { return 2; } }\n\
+             int main() { return $(legacy::q|legacy::q)() + $(legacy::other|legacy::other)(); }\n",
+        ),
+    ];
+    let r = run("own_g_qualdef", &files, &one("a.cpp"), "");
+    assert_eq!(r.reasons("legacy::q()"), vec![StayReason::S1gGenerated], "{}", r.summary());
+    assert!(!r.stays("legacy::other()"), "{}", r.summary());
+}
+
+/// WP-254 FR1 (SF1): `using ::other::o;` (`Using` + `UsingShadow`), `using namespace ::other;`
+/// (`UsingDirective`), and `static_assert(...)` (`StaticAssert`) inside a `--rebuilt` root
+/// opening all share `Keys::keepable_unit_key` with verify R7.3 and verify cleanly under
+/// `clang++-19` + `slip verify`.
+#[test]
+fn own_g_rebuilt_root_using_decl_directive_static_assert_verify() {
+    let files = [
+        ("dep/other.h", "#pragma once\nnamespace other { inline int o() { return 0; } }\n"),
+        (
+            "gen/k.h",
+            "#pragma once\n#include \"dep/other.h\"\n\
+             namespace legacy {\n\
+             using ::other::o;\n\
+             using namespace ::other;\n\
+             static_assert(sizeof(int) > 0);\n\
+             }\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"gen/k.h\"\n\
+             namespace legacy { int mv() { return 5; } }\n\
+             int main() { return $(legacy::mv|legacy::mv)(); }\n",
+        ),
+    ];
+    let r = run("own_g_sf1_udir_sa", &files, &one("a.cpp"), "");
+    assert!(!r.stays("legacy::mv()"), "{}", r.summary());
+    assert!(
+        r.out.stay_set.kept.len() >= 4,
+        "Using, UsingShadow, UsingDirective, and StaticAssert must all be exported in kept: {}",
+        r.summary()
+    );
+}
+
+/// WP-254 FR1 (SF1): all 17 constructs inside a `--rebuilt` root opening (`gen/sink.h`) stay
+/// as `S1g`, leave `legacy::mv` free to move, and verify cleanly under `clang++-19` +
+/// `slip verify` with zero `left` and zero `kept unfit`.
+#[test]
+fn own_g_rebuilt_root_kitchen_sink_verify() {
+    let files = [
+        ("dep/other.h", "#pragma once\nnamespace other { inline int o() { return 0; } }\n"),
+        (
+            "gen/sink.h",
+            "#pragma once\n#include \"dep/other.h\"\n\
+             namespace legacy {\n\
+             int kf();\n\
+             struct KS { int m(); friend int kfriend(KS) { return 0; } };\n\
+             template <class T> struct KT;\n\
+             template <class T> int ktf(T) { return 0; }\n\
+             template <class T> constexpr int kv = 1;\n\
+             template <class T> concept KC = true;\n\
+             enum class KE { a };\n\
+             typedef int KTd;\n\
+             using KU = int;\n\
+             namespace kalias = ::other;\n\
+             using ::other::o;\n\
+             using namespace ::other;\n\
+             inline namespace kin { inline int kinf() { return 0; } }\n\
+             namespace { inline int kanon() { return 0; } }\n\
+             extern \"C++\" { int kcpp(); }\n\
+             static_assert(sizeof(int) > 0);\n\
+             template <> int ktf<char>(char);\n\
+             template <class T> KT(T) -> KT<T>;\n\
+             }\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"gen/sink.h\"\n\
+             namespace legacy { int kf() { return 1; } template <class T> struct KT { KT(T) {} T t; };\n\
+             int KS::m() { return 2; } int kcpp() { return 3; } template <> int ktf<char>(char) { return 4; }\n\
+             int mv() { return 5; } }\n\
+             int main() { return $(legacy::kf|legacy::kf)() + $(legacy::mv|legacy::mv)(); }\n",
+        ),
+    ];
+    let r = run("own_g_sf1_sink", &files, &one("a.cpp"), "");
+    assert!(r.stays("legacy::kf()"), "{}", r.summary());
+    assert!(!r.stays("legacy::mv()"), "{}", r.summary());
+}

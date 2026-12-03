@@ -2424,9 +2424,8 @@ fn unnamed_content_key(ast: &Ast, keys: &mut Keys<'_>, unit_ent: DeclId) -> Opti
         DeclKind::StaticAssert | DeclKind::FileScopeAsm | DeclKind::ConstevalBlock => 0,
         _ => return None,
     };
-    let raw = keys.content_key_id(unit_ent).ok()?;
-    let (_, scoped) = keys.content_unit_id_and_file(unit_ent).ok()?;
-    Some(unnamed_key(raw, scoped, directive))
+    let ku = keys.keepable_unit_key(unit_ent).ok()??;
+    Some(unnamed_key(ku.id, ku.local_file, directive))
 }
 
 /// Recursively collects the namespace-scope unit keys of all declarations inside

@@ -1618,24 +1618,45 @@ fn fold_from_summary(
     }
     // S1g (WP-254, OWN-G3): while derived edits are unwired, any unit with a declaration
     // that is a member of a root opening written in a `--rebuilt` file stays, fixed in
-    // every observer like S1 (never overridden by policy `moves`).
+    // every observer like S1 (never overridden by policy `moves`). A non-unit member
+    // (`!info.ever_unit`, such as a class method `KS::m()`) is never itself a stay-set
+    // unit; its enclosing namespace-scope unit(s) in `info.units` stay instead (N2).
     let mut generated_held: u64 = 0;
     if options.derived == Derived::Unwired {
         for (key, info) in &entities {
-            if info.ever_rebuilt_opening
-                && stay_set.entry(*key).or_default().insert(StayReason::S1gGenerated)
-            {
-                generated_held += 1;
+            if !info.ever_rebuilt_opening {
+                continue;
+            }
+            if info.ever_unit {
+                if stay_set.entry(*key).or_default().insert(StayReason::S1gGenerated) {
+                    generated_held += 1;
+                }
+            } else {
+                for &u in &info.units {
+                    if stay_set.entry(u).or_default().insert(StayReason::S1gGenerated) {
+                        generated_held += 1;
+                    }
+                }
             }
         }
         for ((raw_key, file), info) in &local_entities {
-            if info.ever_rebuilt_opening
-                && stay_set
+            if !info.ever_rebuilt_opening {
+                continue;
+            }
+            if info.ever_unit {
+                if stay_set
                     .entry(local_unit_key(raw_key, file))
                     .or_default()
                     .insert(StayReason::S1gGenerated)
-            {
-                generated_held += 1;
+                {
+                    generated_held += 1;
+                }
+            } else {
+                for &u in &info.units {
+                    if stay_set.entry(u).or_default().insert(StayReason::S1gGenerated) {
+                        generated_held += 1;
+                    }
+                }
             }
         }
     }
@@ -1774,7 +1795,15 @@ fn fold_from_summary(
     if !all_lookup_holds.is_empty() {
         check_holds(&all_lookup_holds, &|k: &Digest| stay_set.contains_key(k))?;
     }
-    // The units check below takes such an entity through its units.
+    // The units check below takes such an entity through its units (including enclosing
+    // namespace-scope units held by S1g in a rebuilt root opening).
+    let is_held_rebuilt_unit = |k: &Digest| {
+        options.derived == Derived::Unwired
+            && entities
+                .get(k)
+                .or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)))
+                .is_some_and(|i| i.ever_rebuilt_opening && i.ever_unit)
+    };
     let units_known = |k: &Digest| {
         let info = entities
             .get(k)
@@ -1782,7 +1811,7 @@ fn fold_from_summary(
         info.is_some_and(|i| {
             !i.ever_unit
                 && !i.units.is_empty()
-                && i.units.iter().all(|u| all_member_units.contains(u))
+                && i.units.iter().all(|u| all_member_units.contains(u) || is_held_rebuilt_unit(u))
         })
     };
 
@@ -1802,8 +1831,10 @@ fn fold_from_summary(
             entities.get(key).or_else(|| local_pair.and_then(|lp| local_entities.get(lp)));
         let dep_in_every_observer =
             entity_info.is_some_and(|info| info.ever_dependency && !info.ever_owned);
-        let held_in_rebuilt_opening = options.derived == Derived::Unwired
-            && entity_info.is_some_and(|info| info.ever_rebuilt_opening);
+        // N2: restrict the `held_in_rebuilt_opening` bypass to real namespace-scope units
+        // (`info.ever_unit`) so non-unit class members are never exported to `kept` /
+        // `local_kept`.
+        let held_in_rebuilt_opening = is_held_rebuilt_unit(key);
         if !dep_in_every_observer {
             // WA3: an owned stay-set key that no `MembersFact` records as a unit is a
             // fail-closed error (`unit_unknown`), never a silent move. Units held by S1g
@@ -1817,10 +1848,14 @@ fn fold_from_summary(
                     name: entity_info.map(|info| info.name.clone()),
                 });
             }
-            if let Some((raw_key, file)) = local_pair {
-                local_kept_set.insert(LocalResident { key: *raw_key, file: file.clone() });
-            } else {
-                kept_set.insert(*key);
+            let non_unit_in_rebuilt =
+                entity_info.is_some_and(|info| info.ever_rebuilt_opening && !info.ever_unit);
+            if !non_unit_in_rebuilt {
+                if let Some((raw_key, file)) = local_pair {
+                    local_kept_set.insert(LocalResident { key: *raw_key, file: file.clone() });
+                } else {
+                    kept_set.insert(*key);
+                }
             }
         }
         entries_map.insert(*key, reasons_list);

@@ -492,6 +492,13 @@ pub fn plan_blocks<L: BasisPartLoader>(
     let mut nested_openings: Vec<DeclId> = Vec::new();
     let mut all_movers: BTreeMap<Digest, String> = BTreeMap::new();
 
+    // N1: build `ReadOnlyFiles` and `Keys::with_read_only` at most once per unit
+    // (lazily on the first rebuilt root opening) instead of per rebuilt root opening.
+    let rebuilt_ro = (!ownership.rebuilt.is_empty())
+        .then(|| ReadOnlyFiles::new(Some(ownership), sm, subject_path));
+    let rebuilt_input = slip_digest::Input { ast, sm, subject_path, inclusions: unit.inclusions() };
+    let mut rebuilt_keys: Option<Keys<'_>> = None;
+
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
             continue;
@@ -527,19 +534,24 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 let Some(file_path) = file_cache.path(open_file).map(<[u8]>::to_vec) else {
                     continue;
                 };
+                let owned_keys = rebuilt_keys.get_or_insert_with(|| {
+                    let ro = rebuilt_ro
+                        .as_ref()
+                        .expect("FileClass::Rebuilt implies non-empty ownership.rebuilt");
+                    Keys::with_read_only(&rebuilt_input, ReadOnly::files(ro))
+                });
                 check_rebuilt_root_h(
                     unit,
                     d,
                     open_file,
                     &file_path,
                     open_offset,
-                    ownership,
+                    owned_keys,
                     &mut file_cache,
                     &mut ns_cache,
                     rule,
                     &ties,
                     basis,
-                    subject_path,
                 )?;
                 continue;
             }
@@ -1242,30 +1254,17 @@ fn check_rebuilt_root_h<L: BasisPartLoader>(
     open_file: FileId,
     file_path: &[u8],
     open_offset: u64,
-    ownership: &Ownership,
+    owned_keys: &mut Keys<'_>,
     file_cache: &mut FileCache<'_>,
     ns_cache: &mut NsCache<'_>,
     rule: &MigrateRule,
     ties: &FriendTies,
     basis: &mut BasisLookup<'_, L>,
-    subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<(), String> {
     let ast = unit.ast();
     let sm = unit.sm();
-    let ro = ReadOnlyFiles::new(Some(ownership), sm, subject_path);
-    let input = slip_digest::Input { ast, sm, subject_path, inclusions: unit.inclusions() };
-    let mut owned_keys = Keys::with_read_only(&input, ReadOnly::files(&ro));
     let movers = collect_block_movers_filtered(
-        ast,
-        sm,
-        ns_decl,
-        &mut owned_keys,
-        file_cache,
-        ns_cache,
-        rule,
-        ties,
-        basis,
-        true,
+        ast, sm, ns_decl, owned_keys, file_cache, ns_cache, rule, ties, basis, true,
     )?;
     if !movers.is_empty() {
         let names: Vec<&str> = movers.values().map(String::as_str).collect();

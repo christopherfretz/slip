@@ -120,6 +120,9 @@ pub struct ObserverFacts {
     /// main file instead (ledger row 13). The stay decision is the same; a census reads
     /// how often the scan misses.
     pub used_attributed: u64,
+    /// WP-254 FR1 (N4): declarations under `--from` in unlisted files that could not be
+    /// keyed (counted rather than silently dropped in `ownership::collect`).
+    pub unlisted_unkeyed: u64,
     /// Exact deterministic work counters recorded during fact extraction (WP-229).
     pub work: ExtractWork,
 }
@@ -166,6 +169,10 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// it, and the unit has no main file to record the use in (WP-217, `defined.rs`), and
 /// `ownership_unkeyed` when a `made` or `fixed` (`FixedAs::M`) entity carried by
 /// `digest_out` has no pre-image key (WP-222 FR1, `ownership.rs`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "runs all extract passes over one unit and assembles per-file FactBlobs"
+)]
 pub fn extract_facts_from_digest(
     unit: &Unit<'_>,
     digest_out: &slip_digest::Output,
@@ -191,7 +198,7 @@ pub fn extract_facts_from_digest(
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
 
-    let mut own_rows =
+    let ownership::Collected { rows: mut own_rows, unlisted_unkeyed } =
         ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
     let defined::Collected {
         defined: def_rows,
@@ -278,6 +285,7 @@ pub fn extract_facts_from_digest(
         directive_table_passes,
         used_unconfirmed,
         used_attributed,
+        unlisted_unkeyed,
         work,
     })
 }

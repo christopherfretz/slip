@@ -759,3 +759,171 @@ fn own_g_longest_entry_readonly_inside_rebuilt() {
     assert_eq!(val.get("generated_held").and_then(json::Value::as_array).unwrap().len(), 1);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// WP-254 FR1 (WA1): a `survey-store` written at an older `fact_epoch` (or without
+/// `fact_epoch`, as before WP-254, where bit 5 `rebuilt_opening` is clear and a rebuilt
+/// root opening was mis-recorded as `dependency = true`) MUST NOT be reused by
+/// `can_reuse_round0`; running `slip migrate survey` must re-map and report `S1g == 2`,
+/// `S1 == 0`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end WA1 stale-store poison and remap test")]
+fn own_g_survey_store_from_older_fact_epoch_is_remapped() {
+    let root = test_root("own-g-wa1-epoch");
+    let src = root.join("src");
+    let build = root.join("build");
+    let store_dir = root.join("survey-store");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&build).unwrap();
+
+    fs::write(
+        build.join("abi-breaking.h"),
+        "namespace legacy {\n\
+         extern int DisableABIBreakingChecks;\n\
+         __attribute__((visibility(\"hidden\"))) inline int *VerifyDisableABIBreakingChecks = &DisableABIBreakingChecks;\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("ABIBreak.cpp"),
+        "#include \"build/abi-breaking.h\"\n\
+         namespace legacy { int DisableABIBreakingChecks = 0; }\n",
+    )
+    .unwrap();
+    let db = write_cdb(&root, &["src/ABIBreak.cpp"]);
+    let args: Vec<OsString> = vec![
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        src.into(),
+        "--rebuilt".into(),
+        build.into(),
+        "--store".into(),
+        store_dir.clone().into(),
+        "--format".into(),
+        "json".into(),
+    ];
+
+    // Seed the store with a current run so we have real round-0 shard + blob files on disk.
+    let (code0, out0, err0) = run_slip(&args);
+    assert_eq!(code0, 0, "seed run failed:\n{err0}\n{out0}");
+
+    // Locate `survey.<plan>.meta` and every round-0 FactBlob; rewrite every OwnershipFact
+    // blob to simulate a pre-WP-254 extractor (bit 5 `rebuilt_opening` cleared, bit 0
+    // `dependency` set on `abi-breaking.h`'s entries), re-point the shard's `facts.blobs`
+    // to the stale blob digests, and downgrade `survey.<plan>.meta` to omit `fact_epoch`
+    // (and then also test an explicit older `fact_epoch=1`).
+    let meta_path = fs::read_dir(&store_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("survey."))
+                && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("meta"))
+        })
+        .expect("survey.<plan>.meta");
+    let orig_meta = fs::read_to_string(&meta_path).unwrap();
+    assert!(
+        orig_meta.contains(&format!("fact_epoch={}", slip_model::migrate::FACT_EXTRACTOR_EPOCH)),
+        "expected current fact_epoch in survey meta:\n{orig_meta}"
+    );
+
+    // Helper that corrupts stored OwnershipFact blobs in `store_dir` to have bit 5 = 0 and
+    // bit 0 = 1 (pre-WP-254 extractor output), updates the round-0 shard to reference those
+    // stale blobs, and writes `meta_text` into `survey.<plan>.meta`.
+    let poison_store_with_meta = |meta_text: &str| {
+        let store = Store::open(&store_dir, Access::Exclusive).expect("open store");
+        let plan_hex = orig_meta.lines().find_map(|l| l.strip_prefix("plan=")).expect("plan= line");
+        let plan_id = slip_model::Digest::from_hex(plan_hex).expect("plan digest");
+        let plan_bytes = store.read_plan(&plan_id).unwrap().expect("plan bytes");
+        let plan = Plan::from_bytes(&plan_bytes).expect("decode plan");
+        for obs in &plan.observers {
+            let sbytes =
+                store.read_shard(&plan_id, Phase::Map, 0, &obs.id).unwrap().expect("round-0 shard");
+            let mut shard = Shard::from_bytes(&sbytes).expect("decode shard");
+            let facts = shard.facts.as_mut().expect("shard facts");
+            let mut new_blobs = Vec::with_capacity(facts.blobs.len());
+            for bid in &facts.blobs {
+                let bbytes = fs::read(store.blob_path(bid)).expect("read blob");
+                let mut blob = slip_model::migrate::FactBlob::from_bytes(&bbytes).expect("blob");
+                let mut changed = false;
+                for row in &mut blob.rows {
+                    if row.kind == slip_model::migrate::FACT_KIND_OWNERSHIP {
+                        let mut own =
+                            slip_model::migrate::OwnershipFact::from_bytes(&row.payload).unwrap();
+                        for e in own.entities.iter_mut().chain(own.local.iter_mut()) {
+                            if e.rebuilt_opening {
+                                e.rebuilt_opening = false;
+                                e.dependency = true;
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            row.payload = own.to_bytes();
+                        }
+                    }
+                }
+                if changed {
+                    let nb = blob.to_bytes();
+                    let nid = store.publish_blob(&nb).expect("publish stale blob");
+                    new_blobs.push(nid);
+                } else {
+                    new_blobs.push(*bid);
+                }
+            }
+            new_blobs.sort();
+            new_blobs.dedup();
+            facts.blobs = new_blobs;
+            let spath = store.shard_path(&plan_id, Phase::Map, 0, &obs.id);
+            fs::write(spath, shard.to_bytes()).expect("overwrite shard");
+        }
+        fs::write(&meta_path, meta_text).expect("write stale meta");
+    };
+
+    // Case 1: pre-WP-254 meta file with NO `fact_epoch=` line at all.
+    let mut no_epoch_meta = String::new();
+    for line in orig_meta.lines().filter(|l| !l.starts_with("fact_epoch=")) {
+        no_epoch_meta.push_str(line);
+        no_epoch_meta.push('\n');
+    }
+    poison_store_with_meta(&no_epoch_meta);
+    let (c1, o1, e1) = run_slip(&args);
+    assert_eq!(c1, 0, "stderr:\n{e1}");
+    let v1 = json::parse(o1.as_bytes()).expect("valid JSON");
+    assert_eq!(
+        v1.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
+        Some(0),
+        "missing fact_epoch must trigger re-map, not reuse stale S1 blob:\n{o1}"
+    );
+    assert_eq!(
+        v1.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
+        Some(2),
+        "missing fact_epoch must trigger re-map and report S1g == 2:\n{o1}"
+    );
+
+    // Case 2: explicit older `fact_epoch=1`.
+    let old_epoch_meta = orig_meta.replace(
+        &format!("fact_epoch={}", slip_model::migrate::FACT_EXTRACTOR_EPOCH),
+        "fact_epoch=1",
+    );
+    poison_store_with_meta(&old_epoch_meta);
+    let (c2, o2, e2) = run_slip(&args);
+    assert_eq!(c2, 0, "stderr:\n{e2}");
+    let v2 = json::parse(o2.as_bytes()).expect("valid JSON");
+    assert_eq!(
+        v2.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
+        Some(0),
+        "older fact_epoch=1 must trigger re-map, not reuse stale S1 blob:\n{o2}"
+    );
+    assert_eq!(
+        v2.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
+        Some(2),
+        "older fact_epoch=1 must trigger re-map and report S1g == 2:\n{o2}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

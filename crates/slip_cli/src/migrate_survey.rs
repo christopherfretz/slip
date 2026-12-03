@@ -24,7 +24,7 @@ use slip_exec::process::ProcSampler;
 use slip_exec::signals;
 use slip_exec::store::{Access, Store};
 use slip_model::hash::content_digest;
-use slip_model::migrate::{MigrateRule, Policy};
+use slip_model::migrate::{FACT_EXTRACTOR_EPOCH, MigrateRule, Policy};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
 use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
@@ -96,6 +96,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
         to: MigrateRule::format_path(&rule.to),
         tool_slip: tool.slip.clone(),
         tool_kiln: tool.kiln.clone(),
+        fact_epoch: FACT_EXTRACTOR_EPOCH,
     };
 
     let can_reuse = can_reuse_round0(&store, &plan_id, &selected, &rule, &meta);
@@ -242,13 +243,20 @@ struct SurveyMeta {
     to: String,
     tool_slip: String,
     tool_kiln: String,
+    fact_epoch: u32,
 }
 
 impl SurveyMeta {
     fn encode(&self) -> String {
         format!(
-            "plan={}\nfiles={}\nfrom={}\nto={}\nslip={}\nkiln={}\n",
-            self.plan_id, self.files_id, self.from, self.to, self.tool_slip, self.tool_kiln
+            "plan={}\nfiles={}\nfrom={}\nto={}\nslip={}\nkiln={}\nfact_epoch={}\n",
+            self.plan_id,
+            self.files_id,
+            self.from,
+            self.to,
+            self.tool_slip,
+            self.tool_kiln,
+            self.fact_epoch
         )
     }
 
@@ -265,6 +273,7 @@ impl SurveyMeta {
             to: (*map.get("to")?).to_owned(),
             tool_slip: (*map.get("slip")?).to_owned(),
             tool_kiln: (*map.get("kiln")?).to_owned(),
+            fact_epoch: map.get("fact_epoch")?.parse::<u32>().ok()?,
         })
     }
 

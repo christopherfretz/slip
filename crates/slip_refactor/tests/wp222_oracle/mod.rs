@@ -4,7 +4,9 @@
 //! Three checks over every `OwnershipFact` an extraction wrote:
 //! - **phantom:** every entry's key is the unmapped pre-image key of a real entity of
 //!   the translation unit;
-//! - **wrong:** with matching `KeyKind` and ownership (`owned == !entry.dependency`);
+//! - **wrong:** with matching `KeyKind`, ownership (`owned == !entry.dependency`),
+//!   rebuilt-root flag (`expected_rebuilt == entry.rebuilt_opening`), and mutual
+//!   exclusion (`!(entry.rebuilt_opening && entry.dependency)`);
 //! - **misbound** (review 222b N1, "a test oracle that shares code with what it
 //!   checks"): every entry written for a `made` or `fixed` (`FixedAs::M`) entry of the
 //!   digest is bound to an entity that has that entry's name and a declaration in that
@@ -16,7 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use slip_digest::query::Keys;
+use slip_digest::query::{Keys, NoKey};
 use slip_digest::{Class, DeclId, FixedAs, ReadOnly, ReadOnlyFiles};
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::types::TypeNames;
@@ -30,7 +32,8 @@ use slip_refactor::relocate::ObserverFacts;
 #[derive(Debug, Default)]
 pub struct Oracle {
     pub phantom: Vec<OwnershipEntry>,
-    pub wrong: Vec<(OwnershipEntry, KeyKind, bool)>,
+    /// `(entry, expected_kind, expected_owned, expected_rebuilt_opening)`.
+    pub wrong: Vec<(OwnershipEntry, KeyKind, bool, bool)>,
     pub misbound: Vec<Misbound>,
 }
 
@@ -50,7 +53,7 @@ struct Real {
     files: HashSet<Vec<u8>>,
 }
 
-fn ns_under_from(ast: &slip_kiln::kiln::ast::Ast, mut d: DeclId, from: &[Vec<u8>]) -> bool {
+fn ns_parts(ast: &slip_kiln::kiln::ast::Ast, mut d: DeclId) -> Option<Vec<Vec<u8>>> {
     let mut parts: Vec<Vec<u8>> = Vec::new();
     for _ in 0..64 {
         let node = ast.decls.get(d);
@@ -65,35 +68,81 @@ fn ns_under_from(ast: &slip_kiln::kiln::ast::Ast, mut d: DeclId, from: &[Vec<u8>
                     parts.push(s.into_bytes());
                 }
             }
-            _ => return false,
+            _ => return None,
         }
         let Some(p) = node.ctx() else { break };
         d = p;
     }
     parts.reverse();
-    parts.starts_with(from)
+    Some(parts)
 }
 
-fn decl_in_owned_from_opening(
+fn decl_under_from(ast: &slip_kiln::kiln::ast::Ast, dcl: DeclId, from: &[Vec<u8>]) -> bool {
+    let mut cur = ast.decls.get(dcl).ctx();
+    for _ in 0..64 {
+        let Some(p) = cur else { break };
+        if ast.decls.get(p).kind() == DeclKind::Namespace {
+            return ns_parts(ast, p).is_some_and(|parts| parts.starts_with(from));
+        }
+        cur = ast.decls.get(p).ctx();
+    }
+    false
+}
+
+/// Independent oracle computation of `rebuilt_opening` (MF1): `true` iff `dcl`
+/// lies inside a root `--from` namespace opening written in a `Class::Rebuilt`
+/// file, or is a qualified file-scope declaration under `--from` written directly
+/// in a `Class::Rebuilt` file with no enclosing `--from` opening. A rebuilt
+/// fragment included inside an owned `--from` opening returns `false`.
+fn decl_in_rebuilt_from_opening(
     ast: &slip_kiln::kiln::ast::Ast,
     sm: &slip_kiln::kiln::source::SourceManager,
     ro: &ReadOnlyFiles,
     dcl: DeclId,
     from: &[Vec<u8>],
 ) -> bool {
+    let loc_is_rebuilt = |loc: slip_kiln::kiln::source::Loc| -> bool {
+        let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+        sm.line_col(exp).is_some_and(|lc| matches!(ro.class(lc.file), Class::Rebuilt(_)))
+    };
     let mut cur = ast.decls.lexical_ctx(dcl);
+    let mut saw_from_opening = false;
     for _ in 0..64 {
         let Some(p) = cur else { break };
-        if ast.decls.get(p).kind() == DeclKind::Namespace && ns_under_from(ast, p, from) {
-            let loc = ast.decls.get(p).loc();
-            let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
-            if sm.line_col(exp).is_some_and(|lc| ro.class(lc.file) == Class::Owned) {
-                return true;
+        if ast.decls.get(p).kind() == DeclKind::Namespace
+            && let Some(parts) = ns_parts(ast, p)
+            && parts.starts_with(from)
+        {
+            saw_from_opening = true;
+            if parts == from {
+                return loc_is_rebuilt(ast.decls.get(p).loc());
             }
         }
         cur = ast.decls.lexical_ctx(p);
     }
+    if !saw_from_opening {
+        return loc_is_rebuilt(ast.decls.get(dcl).loc());
+    }
     false
+}
+
+/// Walks `dcl`'s semantic parent chain up to the enclosing namespace-scope entity
+/// (used by the oracle to propagate `rebuilt_opening` from a class member to its
+/// enclosing namespace-scope class/template).
+fn enclosing_ns_entity(ast: &slip_kiln::kiln::ast::Ast, keys: &Keys<'_>, dcl: DeclId) -> DeclId {
+    let mut cur = keys.entity(dcl);
+    for _ in 0..64 {
+        let Some(p) = ast.decls.get(cur).ctx() else { break };
+        let pe = keys.entity(p);
+        match ast.decls.get(pe).kind() {
+            DeclKind::Namespace
+            | DeclKind::TranslationUnit
+            | DeclKind::LinkageSpec
+            | DeclKind::Export => return cur,
+            _ => cur = pe,
+        }
+    }
+    cur
 }
 
 /// Runs the oracle over `facts`, extracted from `unit` with `digest_out`.
@@ -114,28 +163,41 @@ pub fn check(
     let mut real: HashMap<Digest, (KeyKind, bool)> = HashMap::new();
     // Per key, per entity: the names and files of all of the entity's declarations.
     let mut by_key: HashMap<Digest, HashMap<DeclId, Real>> = HashMap::new();
-    let mut rebuilt_files: HashSet<Vec<u8>> = HashSet::new();
-    let mut in_owned_opening: HashMap<Digest, bool> = HashMap::new();
+    // Keys with at least one declaration under `--from` in a rebuilt root opening
+    // (or qualified TU-scope declaration in a rebuilt file).
+    let mut in_rebuilt_opening: HashSet<Digest> = HashSet::new();
     for dcl in ast.decls.ids() {
         let e = keys.entity(dcl);
-        let Ok(k) = keys.key(e) else { continue };
+        let (id, kind) = match keys.key(e) {
+            Ok(k) => (k.id(), k.kind),
+            Err(NoKey::ContentKeyed) => match keys.keepable_unit_key(dcl) {
+                Ok(Some(ku)) => (ku.id, ku.kind),
+                _ => continue,
+            },
+            Err(_) => continue,
+        };
         let owned = keys.owned(e);
-        real.insert(k.id(), (k.kind, owned));
-        let r = by_key.entry(k.id()).or_default().entry(e).or_default();
+        real.insert(id, (kind, owned));
+        let r = by_key.entry(id).or_default().entry(e).or_default();
         r.names.insert(slip_digest::display_name(ast, dcl));
         r.names.insert(slip_digest::display_name(ast, e));
         let loc = ast.decls.get(dcl).loc();
         for l in [loc, sm.spelling_loc(loc), sm.expansion_loc(loc)] {
             if let Some(lc) = sm.line_col(l) {
                 let path = (input.subject_path)(lc.file);
-                if matches!(ro.class(lc.file), Class::Rebuilt(_)) {
-                    rebuilt_files.insert(path.clone());
-                }
                 r.files.insert(path);
             }
         }
-        if decl_in_owned_from_opening(ast, sm, ro, dcl, &facts.rule.from) {
-            in_owned_opening.insert(k.id(), true);
+        if decl_under_from(ast, dcl, &facts.rule.from)
+            && decl_in_rebuilt_from_opening(ast, sm, ro, dcl, &facts.rule.from)
+        {
+            in_rebuilt_opening.insert(id);
+            let enc = enclosing_ns_entity(ast, &keys, dcl);
+            if enc != e
+                && let Ok(ek) = keys.key(enc)
+            {
+                in_rebuilt_opening.insert(ek.id());
+            }
         }
     }
 
@@ -164,18 +226,24 @@ pub fn check(
     for (blob, _) in facts.blobs.values() {
         let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) else { continue };
         let fact = OwnershipFact::from_bytes(pl).unwrap();
-        let _ = &rebuilt_files;
-        let _ = &in_owned_opening;
         for e in fact.entities.iter().chain(fact.local.iter()) {
             match real.get(&e.key) {
                 None => o.phantom.push(e.clone()),
                 Some(&(k, owned)) => {
-                    // WP-254 (OWN-G3): `dependency` reflects true `slip_digest` ownership
-                    // (`!owned`); rebuilt root openings carry `rebuilt_opening: true`
-                    // rather than masquerading as `dependency: true`.
+                    // WP-254 (OWN-G3, MF1): `dependency` reflects true `slip_digest`
+                    // ownership (`!owned`); `rebuilt_opening` holds iff the entity is
+                    // owned and has a declaration in a rebuilt root `--from` opening
+                    // (never a rebuilt fragment inside an owned block), and the two bits
+                    // are mutually exclusive.
                     let expected_owned = owned;
-                    if k != e.kind || expected_owned == e.dependency {
-                        o.wrong.push((e.clone(), k, expected_owned));
+                    let expected_rebuilt = expected_owned && in_rebuilt_opening.contains(&e.key);
+                    let mutually_exclusive = !(e.rebuilt_opening && e.dependency);
+                    if k != e.kind
+                        || expected_owned == e.dependency
+                        || expected_rebuilt != e.rebuilt_opening
+                        || !mutually_exclusive
+                    {
+                        o.wrong.push((e.clone(), k, expected_owned, expected_rebuilt));
                     }
                 }
             }

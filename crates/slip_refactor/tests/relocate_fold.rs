@@ -7342,10 +7342,11 @@ fn own_g_probe_nested_rebuilt_fragment_and_tu_local_rebuilt_root() {
     );
 }
 
-/// Variant probe (OWN-G3): a reference in a `--rebuilt` file is classified `Reason::Rebuilt` by
-/// `slip_kiln::sites::Sites` (the class-X refusal reason).
+/// Variant probe (SF2): `slip_kiln::sites::Sites` classifies a reference written in a
+/// `--rebuilt` file as `Reason::Rebuilt` (non-claim on rebuilt references; the class-X
+/// refusal with pins belongs to Design 195-Ka K2 / WP-249, not WP-254).
 #[test]
-fn own_g_probe_rebuilt_reference_refuses_rebuilt_site() {
+fn own_g_probe_sites_classifies_rebuilt_reference_file() {
     let files: Vec<(&str, &[u8])> = vec![
         ("src/api.h", b"namespace legacy { int target(); }\n"),
         ("gen/req.inc", b"inline int call_target() { return legacy::target(); }\n"),
@@ -7387,4 +7388,158 @@ fn own_g_probe_rebuilt_reference_refuses_rebuilt_site() {
         .unwrap();
     let reason = reason.expect("callback").expect("gen/req.inc site");
     assert_eq!(reason, slip_kiln::sites::Reason::Rebuilt);
+}
+
+/// WP-254 FR1 (MF2 / kills M9): a qualified TU-scope definition written directly in a
+/// `--rebuilt` file (no enclosing `--from` opening, exercising the `!saw_from_opening` arm
+/// of `in_rebuilt_from_opening`) must stay as `S1gGenerated` and be exported in `kept`,
+/// while unrelated owned entities still move.
+#[test]
+fn own_g_rebuilt_qualified_definition_at_tu_scope_stays_s1g() {
+    let fx = Fixture::build_with_ownership(
+        "own_g_mf2_qualdef",
+        &[
+            ("src/api.h", "#pragma once\nnamespace legacy { int q(); int other(); }\n"),
+            ("gen/q.inc", "int legacy::q() { return 1; }\n"),
+            (
+                "src/a.cpp",
+                "#include \"src/api.h\"\n#include \"gen/q.inc\"\n\
+                 namespace legacy { int other() { return 2; } }\n\
+                 int main() { return legacy::q() + legacy::other(); }\n",
+            ),
+        ],
+        &[("src/a.cpp", &[])],
+        &["src"],
+        &[],
+        &["gen"],
+    );
+    let out = fx.fold_default();
+    let k_q = fx.key_named("legacy::q");
+    let k_other = fx.key_named("legacy::other");
+    assert_eq!(
+        own_g_reasons(&out, &k_q),
+        Some(&[StayReason::S1gGenerated][..]),
+        "qualified TU-scope def in rebuilt file must stay as S1g"
+    );
+    assert!(out.stay_set.kept.contains(&k_q), "legacy::q must be exported in kept");
+    assert_eq!(own_g_reasons(&out, &k_other), None, "legacy::other must still move");
+    assert_eq!(out.counters.iter().find(|c| c.name == "m4.fold.generated_held").unwrap().value, 1);
+}
+
+/// WP-254 FR1 (N2): a non-unit entry recorded in `OwnershipFact` (`is_unit == false`,
+/// `unit == Some(enclosing_unit)`) inside a `--rebuilt` root opening — here a member
+/// template explicit specialisation `KS<int>::mt<int>` — must NOT be seeded into
+/// `stay_set` or exported into `StaySetPart.kept` / `local_kept`; only its enclosing
+/// namespace-scope unit (`KS<int>`) is held by `S1g` and exported.
+#[test]
+fn own_g_non_unit_member_in_rebuilt_root_not_exported_to_kept() {
+    let fx = Fixture::build_with_ownership(
+        "own_g_n2_non_unit",
+        &[
+            (
+                "gen/ks.h",
+                "#pragma once\nnamespace legacy {\n\
+                 template <class T> struct KS { template <class U> int mt(U); };\n\
+                 template <> struct KS<int> { template <class U> int mt(U); };\n\
+                 template <> inline int KS<int>::mt<int>(int) { return 2; }\n\
+                 }\n",
+            ),
+            (
+                "src/a.cpp",
+                "#include \"gen/ks.h\"\nnamespace legacy { int mv() { return 1; } }\n\
+                 int main() { return legacy::KS<int>{}.mt(0) + legacy::mv(); }\n",
+            ),
+        ],
+        &[("src/a.cpp", &[])],
+        &["src"],
+        &[],
+        &["gen"],
+    );
+    let out = fx.fold_default();
+    let k_ks_spec = fx.key_named("legacy::KS<int>");
+    let k_mt = fx.key_named("legacy::KS<int>::mt<int>(int)");
+    assert_eq!(own_g_reasons(&out, &k_ks_spec), Some(&[StayReason::S1gGenerated][..]));
+    assert!(out.stay_set.kept.contains(&k_ks_spec), "enclosing unit KS<int> must be in kept");
+    assert_eq!(
+        own_g_reasons(&out, &k_mt),
+        Some(&[StayReason::S7Primary][..]),
+        "non-unit member specialisation KS<int>::mt<int> follows KS<int> via SF-I2 S7Primary (never S1g directly)"
+    );
+    assert!(
+        !out.stay_set.kept.contains(&k_mt),
+        "non-unit member specialisation KS<int>::mt<int> must NOT be exported to StaySetPart.kept"
+    );
+}
+
+/// WP-254 FR1 (N4): a declaration under `--from` in an unlisted file that cannot be keyed
+/// (here a constrained template with a lambda in its `requires` clause, which is keyless /
+/// indeterminate) is counted in `ObserverFacts.unlisted_unkeyed` rather than silently dropped.
+#[test]
+fn own_g_unlisted_unkeyed_counter_increments() {
+    let fx = Fixture::build_with_ownership(
+        "own_g_n4_unlisted_unkeyed",
+        &[
+            (
+                "ext/keyless.h",
+                "#pragma once\nnamespace legacy { template <class T> requires ([] { return true; }()) int rf(T x) { return x; } }\n",
+            ),
+            (
+                "src/a.cpp",
+                "#include \"ext/keyless.h\"\nnamespace legacy { int own() { return 1; } }\n\
+                 int main() { return legacy::rf(1) + legacy::own(); }\n",
+            ),
+        ],
+        &[("src/a.cpp", &[])],
+        &["src"],
+        &[],
+        &[],
+    );
+    assert!(
+        fx.extracted[0].unlisted_unkeyed >= 1,
+        "expected unlisted_unkeyed >= 1 for keyless unlisted decl, got {}",
+        fx.extracted[0].unlisted_unkeyed
+    );
+}
+
+/// WP-254 FR1 (N3 / OWN-G2): for a macro-made declaration under `--from`, OWN-G2 names the
+/// spelling file (so an unlisted macro-definition header expanded in an owned file is named
+/// alongside an unlisted header expanding an owned macro).
+#[test]
+fn own_g_unlisted_macro_made_decl_names_spelling_file() {
+    let fx = Fixture::build_with_ownership(
+        "own_g_n3_macro_spelling",
+        &[
+            (
+                "ext/mac.h",
+                "#pragma once\n#define DECLARE_IT namespace legacy { int by_macro(); }\n",
+            ),
+            ("src/own_mac.h", "#pragma once\n#define DECL2 namespace legacy { int m2(); }\n"),
+            ("ext/use.h", "#pragma once\n#include \"src/own_mac.h\"\nDECL2\n"),
+            (
+                "src/a.cpp",
+                "#include \"ext/mac.h\"\nDECLARE_IT\n#include \"ext/use.h\"\n\
+                 namespace legacy { int by_macro() { return 1; } int m2() { return 2; } }\n",
+            ),
+        ],
+        &[("src/a.cpp", &[])],
+        &["src"],
+        &[],
+        &[],
+    );
+    let mut opts = fx.opts();
+    let err = fx.fold_with(&mut opts).expect_err("unlisted declaring files must fail closed");
+    match err {
+        FoldError::UnlistedDeclaringFiles { files } => {
+            let names: Vec<String> = files
+                .iter()
+                .map(|f| {
+                    let s = String::from_utf8_lossy(f);
+                    let root = format!("{}/", fx.tree.root().display());
+                    s.trim_start_matches(&root).to_owned()
+                })
+                .collect();
+            assert_eq!(names, vec!["ext/mac.h".to_owned(), "ext/use.h".to_owned()]);
+        }
+        other => panic!("expected UnlistedDeclaringFiles, got {other:?}"),
+    }
 }

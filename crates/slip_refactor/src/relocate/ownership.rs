@@ -80,6 +80,13 @@ struct PerFileOwnership {
 /// carried by `slip_digest::Output` has no pre-image key (WP-222 FR1 F2).
 pub(super) const OWNERSHIP_UNKEYED: &str = "unit_unknown: ownership_unkeyed";
 
+/// Output of [`collect`]: per-file ownership facts plus the N4 counter of
+/// declarations in unlisted files that could not be keyed.
+pub(super) struct Collected {
+    pub(super) rows: BTreeMap<Vec<u8>, OwnershipFact>,
+    pub(super) unlisted_unkeyed: u64,
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "merges made/fixed lists with template specialisations, guides, and internal units"
@@ -91,7 +98,7 @@ pub(super) fn collect(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-) -> Result<BTreeMap<Vec<u8>, OwnershipFact>, String> {
+) -> Result<Collected, String> {
     let ast = unit.ast();
     let sm = unit.sm();
 
@@ -102,6 +109,10 @@ pub(super) fn collect(
     //   `e`) lies in a root `--from` opening written in a `FileClass::Rebuilt` file (or a
     //   file-scope declaration in a rebuilt file). A fragment included inside an owned
     //   `--from` opening has `in_rebuilt_opening == false` and still moves.
+    // - Record `rebuilt_keepable` for `UsingShadow`, `ConstructorUsingShadow`, and
+    //   `Role::Content` units (`UsingDirective`, `StaticAssert`, `FileScopeAsm`,
+    //   `ConstevalBlock`, `UsingEnum`) inside a rebuilt root opening so they share the exact
+    //   `Keys::keepable_unit_key` derivation with verify R7.3 (WP-254 FR1, SF1).
     // - Record `unlisted_decls` for any declaration under `--from` in a file covered by
     //   none of `--owned`, `--readonly`, or `--rebuilt` (OWN-G2), so unlisted declaring
     //   files are never hidden when another read-only file declared the same entity first.
@@ -109,6 +120,8 @@ pub(super) fn collect(
     //   guides (S1), internal-linkage namespace-scope entities (W3 & MF-B), and owned
     //   plain units (SF-D1) to merge after `made`/`fixed`.
     let mut in_rebuilt_opening: HashSet<DeclId> = HashSet::new();
+    let mut rebuilt_keepable: Vec<(DeclId, DeclId)> = Vec::new();
+    let mut seen_rebuilt_keepable: HashSet<DeclId> = HashSet::new();
     let mut extra_candidates: Vec<(DeclId, DeclId, bool, Option<DeclId>)> = Vec::new();
     let mut seen_extra: HashSet<DeclId> = HashSet::new();
     let mut unlisted_decls: Vec<(slip_kiln::kiln::source::FileId, DeclId, DeclId)> = Vec::new();
@@ -116,6 +129,32 @@ pub(super) fn collect(
 
     for d in ast.decls.ids() {
         let kind = ast.decls.get(d).kind();
+        // SF1: `UsingShadow` / `ConstructorUsingShadow` (marked `IMPLICIT` by Kiln) and
+        // `Role::Content` units (`UsingDirective`, `StaticAssert`, `FileScopeAsm`,
+        // `ConstevalBlock`, `UsingEnum`) written inside a rebuilt root `--from` opening
+        // are digest units that verify R7.3 requires in `kept` / `local_kept`. Capture
+        // them here and key them via the single shared `Keys::keepable_unit_key`.
+        if matches!(
+            kind,
+            DeclKind::UsingShadow
+                | DeclKind::ConstructorUsingShadow
+                | DeclKind::UsingDirective
+                | DeclKind::StaticAssert
+                | DeclKind::FileScopeAsm
+                | DeclKind::ConstevalBlock
+                | DeclKind::UsingEnum
+        ) {
+            if !ast.decls.get(d).has(DeclFlags::INVALID)
+                && ns_cache.under_from(ast, d)
+                && in_rebuilt_from_opening(ast, sm, d, ns_cache, file_cache)
+            {
+                let e = keys.entity(d);
+                if seen_rebuilt_keepable.insert(e) {
+                    rebuilt_keepable.push((d, e));
+                }
+            }
+            continue;
+        }
         if matches!(
             kind,
             DeclKind::Namespace
@@ -125,8 +164,6 @@ pub(super) fn collect(
                 | DeclKind::NonTypeTemplateParm
                 | DeclKind::TemplateTemplateParm
                 | DeclKind::AccessSpec
-                | DeclKind::StaticAssert
-                | DeclKind::UsingDirective
                 | DeclKind::LinkageSpec
         ) || is_skipped_row(ast, kind, d)
         {
@@ -414,15 +451,72 @@ pub(super) fn collect(
             .or_insert(ent);
     }
 
+    // SF1 (WP-254 FR1): record owned `UsingShadow`, `ConstructorUsingShadow`, and
+    // `Role::Content` units (`UsingDirective`, `StaticAssert`, `FileScopeAsm`,
+    // `ConstevalBlock`, `UsingEnum`) inside a rebuilt root `--from` opening via the
+    // single shared `Keys::keepable_unit_key` derivation so fold's S1g `kept` /
+    // `local_kept` export matches verify R7.3 identically.
+    for (d, e) in rebuilt_keepable {
+        if !keys.owned(e) {
+            continue;
+        }
+        let Ok(Some(ku)) = keys.keepable_unit_key(d) else {
+            continue;
+        };
+        let (id, key_kind, local_file) = (ku.id, ku.kind, ku.local_file);
+        let file = match &local_file {
+            Some(f) => Some(f.clone()),
+            None => file_cache.loc_file(sm, ast.decls.get(d).loc()).map(|(f, _)| f),
+        };
+        let Some(file) = file else { continue };
+        let bucket = by_file.entry(file).or_default();
+        if bucket.entities.contains_key(&id) || bucket.local.contains_key(&id) {
+            continue;
+        }
+        let ns = ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
+        let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+        let mut name = slip_digest::display_name(ast, e);
+        if name.is_empty() {
+            name = format!("{id}");
+        }
+        let designator = keys.designator(e);
+        let entry = OwnershipEntry {
+            key: id,
+            kind: key_kind,
+            dependency: false,
+            rebuilt_opening: true,
+            is_unit: true,
+            unit: None,
+            designator,
+            designator_known: true,
+            name,
+            namespace_path: ns,
+        };
+        if local_file.is_some() {
+            bucket.local.insert(id, entry);
+        } else {
+            bucket.entities.insert(id, entry);
+        }
+    }
+
     // OWN-G2: ensure every unlisted file declaring a keyed entity under `--from` carries
     // an `OwnershipFact` entry even when another read-only file declared the same entity
     // earlier (`first_read_only` filed `fixed(M)` there) or the entity is not in `fixed(M)`
     // (e.g. a namespace alias, using-declaration, or `extern "C"` function).
+    // N4: count declarations in unlisted files that cannot be keyed instead of dropping
+    // them silently.
+    let mut unlisted_unkeyed: u64 = 0;
     for (fid, d, e) in unlisted_decls {
         let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec) else { continue };
-        let Ok(key) = keys.key(e) else { continue };
+        let Ok(key) = keys.key(e) else {
+            unlisted_unkeyed = unlisted_unkeyed.saturating_add(1);
+            continue;
+        };
         let (id, key_kind) = (key.id(), key.kind);
-        let Ok((_, local_file)) = keys.unit_id_and_file(e) else { continue };
+        let Ok((_, local_file)) = keys.unit_id_and_file(e) else {
+            unlisted_unkeyed = unlisted_unkeyed.saturating_add(1);
+            continue;
+        };
         let bucket = by_file.entry(file).or_default();
         if bucket.entities.contains_key(&id) || bucket.local.contains_key(&id) {
             continue;
@@ -466,7 +560,7 @@ pub(super) fn collect(
             );
         }
     }
-    Ok(result)
+    Ok(Collected { rows: result, unlisted_unkeyed })
 }
 
 /// WP-192 review C2: every unit key a friend tie names (`FriendTies::endpoints`) gets an

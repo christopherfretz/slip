@@ -123,7 +123,7 @@ OwnershipEntry := key:            digest           pre-image KeyId under `from`
                                                    bit 2 `has_unit`: 1 iff `unit` follows (only with bit 1);
                                                    bit 3 `has_designator`: 1 iff `designator` follows `unit`;
                                                    bit 4 `no_designator`: 1 iff the extractor determined the entity has no designator;
-                                                   bit 5 `rebuilt_opening`: 1 iff an owned entity has a declaration in a root `--from` opening written in a `--rebuilt` file (WP-254, OWN-G3; forbidden with bit 0);
+                                                   bit 5 `rebuilt_opening`: 1 iff an owned entity has a declaration in a root `--from` opening written in a `--rebuilt` file, or a qualified file-scope declaration under `--from` written directly in a `--rebuilt` file with no enclosing `--from` opening (WP-254, OWN-G3; forbidden with bit 0);
                                                    bits 3 and 4 are mutually exclusive; bits 6..7 zero (malformed otherwise)
                   unit:           digest           present iff bit 2: the unit id of the unit whose text writes the entity
                   designator:     Designator       present iff bit 3 (`slip_model::designator`, below)
@@ -1550,16 +1550,20 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
 1. **S1 (`S1Dependency`)**: every entity with `ever_dependency == true` in any
    ownership fact stays.
 2. **S1g (`S1gGenerated`, WP-254 OWN-G3)**: under `Derived::Unwired`, every
-   owned entity (program-wide or TU-local) with `rebuilt_opening == true` in any
-   ownership fact — i.e. a unit with a declaration that is a member of a root
-   `--from` opening written in a `--rebuilt` file (or a file-scope declaration
-   in a rebuilt file) — stays with `StayReason::S1gGenerated` (never overridden
-   by policy `moves`), is counted in `m4.fold.generated_held`, and is exported
-   to `StaySetPart.kept` / `local_kept` so `slip verify` accepts the unchanged
-   rebuilt file and guard RB stays quiet. A rebuilt fragment included inside an
-   owned `--from` opening has `rebuilt_opening == false`, is not held by `S1g`,
-   and moves with its enclosing owned block (`09` §10 row 1). Under
-   `Derived::Wired`, `S1g` is not applied.
+   owned namespace-scope unit (program-wide or TU-local, including `UsingShadow`
+   and `Role::Content` units keyed by the shared `Keys::keepable_unit_key`
+   derivation with verify R7.3) with `rebuilt_opening == true` in any ownership
+   fact — i.e. a unit with a declaration that is a member of a root `--from`
+   opening written in a `--rebuilt` file (or a qualified file-scope declaration
+   written directly in a rebuilt file) — stays with `StayReason::S1gGenerated`
+   (never overridden by policy `moves`), is counted in `m4.fold.generated_held`,
+   and is exported to `StaySetPart.kept` / `local_kept` so `slip verify` accepts
+   the unchanged rebuilt file and guard RB stays quiet. Non-unit class members
+   (`!ever_unit`) are never seeded into the stay set or exported to `kept` /
+   `local_kept`; their enclosing namespace-scope unit(s) stay instead. A rebuilt
+   fragment included inside an owned `--from` opening has `rebuilt_opening ==
+   false`, is not held by `S1g`, and moves with its enclosing owned block (`09`
+   §10 row 1). Under `Derived::Wired`, `S1g` is not applied.
 3. **S2 (`S2DeclaredOnly`)**:
    - every namespace-scope entity in `union(declared_only) \ union(defined)`
      not matched by policy `moves` stays (`moves` overrides S2 only; never S1 or S1g);
@@ -2612,11 +2616,13 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    and, when `--policy` is given, parses the policy file before opening the
    store or parsing any observer (status 3, `slip: policy: <trimmed-line>: unknown entry`).
 2. Builds or loads the plan and checks whether round-0 shards in `--store` are
-   reusable (same `plan_id`, `files_id`, rule, tool versions, all selected
-   shards `Status::Ok` with all referenced blobs present and all recorded inputs
-   and negative inputs unchanged on disk). Because raw facts never depend on
-   the policy or stay set, editing `--policy` and re-running reuses round-0
-   shards without re-parsing.
+   reusable (same `plan_id`, `files_id`, rule, tool versions, and
+   `fact_epoch = FACT_EXTRACTOR_EPOCH` [WP-254 FR1, WA1: any missing or older
+   `fact_epoch` invalidates reuse and triggers a re-map], all selected shards
+   `Status::Ok` with all referenced blobs present and all recorded inputs and
+   negative inputs unchanged on disk). Because raw facts never depend on the
+   policy or stay set, editing `--policy` and re-running reuses round-0 shards
+   without re-parsing.
 3. Otherwise runs `Phase::Map` round 0 in parallel workers, extracting raw facts
    (`1..=6`, `16..=28`, `32` and `33`) in the same closure as the semantic digest walk,
    publishing content-addressed `FactBlob`s, and writing shard section 40
@@ -2630,8 +2636,10 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    `Derived::Unwired`) into `<store>/basis.0`
    (failing with status 3 on any unlisted declaring file under `--from` — a
    file in none of `--owned`, `--readonly`, or `--rebuilt` that declares an
-   entity under `--from`, unless `--unlisted-readonly` is given [WP-254,
-   OWN-G2] — or with `slip: policy: <directive> <target> names no entity`
+   entity under `--from`, naming the **spelling file** of a macro-made
+   declaration as well as any unlisted expansion file, unless
+   `--unlisted-readonly` is given [WP-254, OWN-G2 / N3] — or with
+   `slip: policy: <directive> <target> names no entity`
    if any policy entry matches nothing), scans owned roots on disk for C/C++
    files no observer read, and prints the 12-section report to stdout. The fold
    records `m4.fold.generated_held` (count of `S1g` units) and
