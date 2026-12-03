@@ -551,20 +551,27 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     rows.shrink_to_fit();
     let (order_end, by_unit) = index_units(&rows);
     let ranges = holder_ranges(ast);
-    // Design 231r §4: every miss is owed, by the unit it maps to or by
-    // `<order>`. No filter decides whether a miss counts.
+    let (gaps, order_miss) = owe_misses(refs.spec_misses().iter().map(|m| unit_of(w, m.spec)));
+    let alias_ctad = alias_ctad(ast);
+    Ledger { rows, order_end, by_unit, ranges, gaps, order_miss, alias_ctad, order_gaps: None }
+}
+
+/// Design 231r §4: every miss is owed, by the unit it maps to (unpaid
+/// until that unit's `decide` pays it) or, when it maps to none, by
+/// `<order>`. No filter decides whether a miss counts. `units` is the
+/// holding unit of each [`WrittenRefs::spec_misses`] entry.
+fn owe_misses(units: impl IntoIterator<Item = Option<DeclId>>) -> (FastMap<DeclId, bool>, bool) {
     let mut gaps = FastMap::default();
     let mut order_miss = false;
-    for miss in refs.spec_misses() {
-        match unit_of(w, miss.spec) {
+    for unit in units {
+        match unit {
             Some(u) => {
                 gaps.entry(u).or_insert(false);
             }
             None => order_miss = true,
         }
     }
-    let alias_ctad = alias_ctad(ast);
-    Ledger { rows, order_end, by_unit, ranges, gaps, order_miss, alias_ctad, order_gaps: None }
+    (gaps, order_miss)
 }
 
 /// G1 (design 231r §5.1; `docs/requests/kiln-workarounds.md` row 78):
@@ -1176,5 +1183,37 @@ mod tests {
             },
         )
         .expect("parses");
+    }
+
+    /// SF1 of WP-231 re-check c (class C3, a miss Slip drops): a
+    /// `spec_misses()` entry whose specialisation no unit holds is owed by
+    /// `<order>` (design 231r §4 point 3), never dropped, beside misses a
+    /// unit owes, paid or not. No Kiln record found reaches this branch
+    /// today (re-check c's m10 to m13 and this round's eleven shapes all
+    /// map to a unit), so the holding units are fed to the loop `build`
+    /// runs (`owe_misses`).
+    #[test]
+    fn sf1_a_miss_no_unit_holds_is_orders() {
+        use super::{Ledger, owe_misses};
+        use crate::operands::SPEC_MISS;
+        use slip_kiln::kiln::ast::DeclId;
+
+        let d = DeclId::try_new(7).expect("an id");
+        for units in [vec![None], vec![Some(d), None], vec![None, Some(d), None]] {
+            let (gaps, order_miss) = owe_misses(units.iter().copied());
+            assert!(order_miss, "{units:?}: the no-unit miss is kept");
+            let mut book = Ledger { gaps, order_miss, ..Ledger::default() };
+            if units.contains(&Some(d)) {
+                assert_eq!(book.pay_gap(d), Some(SPEC_MISS), "{units:?}: the unit pays its own");
+            }
+            assert_eq!(book.order_gaps(), [SPEC_MISS], "{units:?}: <order> pays the no-unit miss");
+            assert_eq!(book.order_gaps(), [SPEC_MISS], "{units:?}: stored");
+        }
+        // Control: misses every unit paid leave `<order>` nothing.
+        let (gaps, order_miss) = owe_misses([Some(d)]);
+        assert!(!order_miss);
+        let mut book = Ledger { gaps, order_miss, ..Ledger::default() };
+        assert_eq!(book.pay_gap(d), Some(SPEC_MISS));
+        assert!(book.order_gaps().is_empty(), "nothing left to sweep");
     }
 }
