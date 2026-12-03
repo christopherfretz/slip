@@ -2604,3 +2604,130 @@ fn wp241_row92_udir_path_on_rows_that_are_not_calls() {
         }
     });
 }
+
+const WP260_FRIEND_CTX_CASES: &[(&str, &str, bool)] = &[
+    (
+        "plain",
+        "namespace n { template <class T> void ftn(T) {}\n\
+         struct F { friend void ftn<>(int (*)[4]); }; }\n",
+        true,
+    ),
+    (
+        "lambda",
+        "namespace n { struct X {}; template <class T> void ftn(T) {}\n\
+         struct F { friend void ftn<>(int (*)[sizeof([] { return X{}; }())]); }; }\n",
+        true,
+    ),
+    (
+        "lambda-param",
+        "namespace n { template <class T> void ftn(T) {}\n\
+         struct F { friend void ftn<>(int (*)[sizeof([](int q) { return q; }(1))]); }; }\n",
+        true,
+    ),
+    (
+        "elab",
+        "namespace n { template <class T> void ftn(T) {}\n\
+         struct F { friend void ftn<>(struct Z *); }; }\n",
+        true,
+    ),
+    (
+        "trailing-lambda",
+        "namespace n { template <class T> auto ftn(T) -> int { return 0; }\n\
+         struct F { friend auto ftn<>(int) -> decltype([] { return 0; }()); }; }\n",
+        true,
+    ),
+    (
+        "fn-type",
+        "namespace n { template <class T> void ftn(T) {}\n\
+         struct F { friend void ftn<>(void (*)(int a, int (*b)[2])); }; }\n",
+        true,
+    ),
+    (
+        "qual-fn-type",
+        "namespace n { template <class T> void ftn(T) {} }\n\
+         namespace m { struct F { friend void ::n::ftn<>(void (*)(int a, int (*b)[2])); }; }\n",
+        true,
+    ),
+    (
+        "in-template",
+        "namespace n { template <class T, class V> void ftn(T, V) {}\n\
+         template <class U> struct F { friend void ftn<>(U *, int (*)[sizeof([] { return 1; }())]); };\n\
+         F<int> f; }\n",
+        true,
+    ),
+    (
+        "non-spec",
+        "namespace m { struct O { O(int); }; }\n\
+         namespace n { struct F { friend m::O::O(int k); }; }\n",
+        true,
+    ),
+    (
+        "plain-friend-fn",
+        "namespace n { struct F { friend void pf(int k, int (*)[sizeof([] { return 1; }())]); }; }\n",
+        false,
+    ),
+];
+
+/// WP-260 (WP-241 re-check b N, M8 premise): across every friend-declarator
+/// shape that can declare nested entities in its declarator (plain, lambda,
+/// lambda parameter, elaborated tag, trailing return lambda, unqualified and
+/// qualified function-pointer parameters, class template pattern +
+/// instantiation, qualified special member, plain unqualified friend), every
+/// declaration whose semantic context is a `DeclKind::Friend` has kind
+/// `DeclKind::ParmVar`.
+#[test]
+fn wp260_friend_context_holds_only_parm_vars() {
+    use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormKind};
+
+    for &(name, src, expect_friend_param) in WP260_FRIEND_CTX_CASES {
+        with_unit(&format!("wp260_friend_ctx_{name}"), src, |u| {
+            let ast = u.ast();
+            let mut friend_ctx_count = 0usize;
+            let mut spec_param_count = 0usize;
+            for d in ast.decls.ids() {
+                let n = ast.decls.get(d);
+                if let Some(c) = n.ctx()
+                    && ast.decls.get(c).kind() == DeclKind::Friend
+                {
+                    assert_eq!(
+                        n.kind(),
+                        DeclKind::ParmVar,
+                        "{name}: non-ParmVar {:?} ({:?}) has Friend context",
+                        n.kind(),
+                        ident_of(u, d)
+                    );
+                    friend_ctx_count += 1;
+                    if matches!(
+                        ast.friend_form(c),
+                        FriendFormAnswer::Row(v) if v.kind() == FriendFormKind::Specialization
+                    ) {
+                        spec_param_count += 1;
+                    }
+                }
+            }
+            if expect_friend_param {
+                assert!(
+                    friend_ctx_count > 0,
+                    "{name}: expected at least one ParmVar with Friend context"
+                );
+            } else {
+                assert_eq!(
+                    friend_ctx_count, 0,
+                    "{name}: plain unqualified friend should not own ParmVars"
+                );
+            }
+            if name == "qual-fn-type" {
+                // Qualified friend adopts both the outer parameter and the two
+                // nested function-pointer parameters (Kiln spec/ast.md §18.3).
+                assert_eq!(spec_param_count, 3, "{name}: qualified friend owns nested params");
+            } else if name == "fn-type" {
+                // Unqualified friend keeps only its own outer parameter; the
+                // nested prototype parameters stay with the befriending class.
+                assert_eq!(
+                    spec_param_count, 1,
+                    "{name}: unqualified friend keeps outer param only"
+                );
+            }
+        });
+    }
+}

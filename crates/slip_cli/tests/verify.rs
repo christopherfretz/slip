@@ -468,12 +468,39 @@ fn s7_unverifiable_without_a_map_shard() {
 
 // spec/verify.md §7 `failed`, spec/exec.md §5.4: a worker killed for its
 // memory cap leaves a `failed` shard; the run is incomplete, status 4.
+// Since Kiln WP-4077 (`be8f3b948`) shrinks `kiln-front-end`'s default stack
+// under `RLIMIT_AS`, the two-line `u1.cpp` no longer hits the 2 GiB
+// address-space cap on spawn and finishes faster than the 50 ms RSS sampler.
+// Give `post/u1.cpp` a macro expansion (`S5` = 2^32 statements) that can never
+// fit in the cap, so verify's worker is deterministically killed by the 1 MiB
+// RSS cap (or `RLIMIT_AS`) while `f.parse()` still succeeds on `s/u1.cpp`.
 #[test]
 fn s7_failed_by_the_memory_cap() {
     let f = two_units("failed");
     let plan = f.parse();
-    let (out, report) =
-        f.verify_report(&plan, &["--memory", "16G", "--observer-memory", "1M", "--only", "u1"]);
+    f.write(
+        "post/u1.cpp",
+        "#include \"a.h\"\n\
+         #define S1(x) x; x; x; x\n\
+         #define S2(x) S1(S1(x))\n\
+         #define S3(x) S2(S2(x))\n\
+         #define S4(x) S3(S3(x))\n\
+         #define S5(x) S4(S4(x))\n\
+         int f1() { int k = h(2) + old::e2; S5(k += 1); return k; }\n",
+    );
+    let mut s = Vec::new();
+    let mut args = image(&f, &mut s);
+    args.extend([
+        "--memory",
+        "16G",
+        "--observer-memory",
+        "1M",
+        "--worker-stack",
+        "4M",
+        "--only",
+        "u1",
+    ]);
+    let (out, report) = f.verify_report(&plan, &args);
     assert_verdict(&out, &report, "incomplete");
     assert_eq!(states(&report), [0, 0, 0, 0, 0, 0, 1]);
     let u1 = Fixture::text(&f.path("s/u1.cpp"));
