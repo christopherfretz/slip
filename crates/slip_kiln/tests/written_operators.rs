@@ -5687,7 +5687,8 @@ static_assert(__is_same(decltype(g2), G2<int, lib::A>));
         assert_eq!(at.len(), 2, "the pattern's entry and the row's: {at:#?}");
         assert!(at[0].spec.is_none() && at[0].callee == OperatorCallee::Dependent, "{at:#?}");
         assert!(
-            at[1].spec.is_some() && at[1].callee == OperatorCallee::Unknown(CAUSE_UNWALKED_SPEC_ROW),
+            at[1].spec.is_some()
+                && at[1].callee == OperatorCallee::Unknown(CAUSE_UNWALKED_SPEC_ROW),
             "{at:#?}"
         );
     });
