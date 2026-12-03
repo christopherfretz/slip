@@ -296,9 +296,38 @@ fn parse_fake_test_jsonl(text: &str) -> Option<FakeCapturedTests> {
     Some(out)
 }
 
+fn parse_config_runner(str_args: &[String]) -> Option<Vec<String>> {
+    for pair in str_args.windows(2) {
+        if pair[0] != "--config" {
+            continue;
+        }
+        let val = pair[1].as_str();
+        let Some((_, rhs)) = val.split_once(".runner=[") else {
+            continue;
+        };
+        let Some(inner) = rhs.strip_suffix(']') else {
+            continue;
+        };
+        let mut parts = Vec::new();
+        for item in inner.split(',') {
+            let trimmed = item.trim();
+            if let Some(s) = trimmed.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+                parts.push(s.to_owned());
+            } else if let Some(s) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                parts.push(s.to_owned());
+            }
+        }
+        if !parts.is_empty() {
+            return Some(parts);
+        }
+    }
+    None
+}
+
 fn run_captured_test_exec(
     prog: &Path,
     args: &[OsString],
+    str_args: &[String],
     extra_env: &[(String, String)],
 ) -> ExitCode {
     let mut cmd = Command::new(prog);
@@ -313,32 +342,52 @@ fn run_captured_test_exec(
             return ExitCode::from(1);
         }
     };
-    let stdout = std::io::stdout();
-    let mut handle = stdout.lock();
-    if handle.write_all(&out.stdout).is_err() || handle.flush().is_err() {
-        return ExitCode::from(1);
-    }
-    drop(handle);
     if !out.status.success() {
+        let stdout = std::io::stdout();
+        let mut handle = stdout.lock();
+        let _ = handle.write_all(&out.stdout);
+        let _ = handle.flush();
         return ExitCode::from(u8::try_from(out.status.code().unwrap_or(1)).unwrap_or(1));
     }
-    let Some(runner) = find_runner_env() else {
+    let parsed_opt = std::str::from_utf8(&out.stdout)
+        .ok()
+        .and_then(parse_fake_test_jsonl)
+        .filter(|p| !p.tests.is_empty());
+    let Some(parsed) = parsed_opt else {
+        let stdout = std::io::stdout();
+        let mut handle = stdout.lock();
+        if handle.write_all(&out.stdout).is_err() || handle.flush().is_err() {
+            return ExitCode::from(1);
+        }
         return ExitCode::SUCCESS;
     };
-    let parts: Vec<&str> = runner.split_ascii_whitespace().collect();
-    if parts.is_empty() {
-        eprintln!("fake-cargo: empty CARGO_TARGET_*_RUNNER");
-        return ExitCode::from(1);
-    }
-    let Ok(text) = std::str::from_utf8(&out.stdout) else {
-        return ExitCode::SUCCESS;
+
+    let runner_parts: Vec<String> = if let Some(runner) = find_runner_env() {
+        let parts: Vec<String> = runner.split_whitespace().map(str::to_owned).collect();
+        if parts.is_empty() {
+            eprintln!("fake-cargo: empty CARGO_TARGET_*_RUNNER");
+            return ExitCode::from(1);
+        }
+        parts
+    } else {
+        parse_config_runner(str_args).unwrap_or_default()
     };
-    let Some(parsed) = parse_fake_test_jsonl(text) else {
-        return ExitCode::SUCCESS;
+
+    let extra_args: &[OsString] = match args.iter().position(|a| a == "--") {
+        Some(idx) => &args[idx + 1..],
+        None => &[],
     };
+
+    let mut first_fail: Option<u8> = None;
     for (exe, manifest, pkg) in parsed.tests {
-        let mut rcmd = Command::new(parts[0]);
-        rcmd.args(&parts[1..]).arg(&exe);
+        let mut rcmd = if let Some((first, rest)) = runner_parts.split_first() {
+            let mut c = Command::new(first);
+            c.args(rest).arg(&exe);
+            c
+        } else {
+            Command::new(&exe)
+        };
+        rcmd.args(extra_args);
         if let Some(dir) = Path::new(&manifest).parent()
             && dir.is_dir()
         {
@@ -354,14 +403,19 @@ fn run_captured_test_exec(
         }
         match rcmd.status() {
             Ok(s) if s.success() => {}
-            Ok(s) => return ExitCode::from(u8::try_from(s.code().unwrap_or(1)).unwrap_or(1)),
+            Ok(s) => {
+                first_fail.get_or_insert_with(|| u8::try_from(s.code().unwrap_or(1)).unwrap_or(1));
+            }
             Err(e) => {
-                eprintln!("fake-cargo: cannot run test capture runner `{}`: {e}", parts[0]);
-                return ExitCode::from(1);
+                eprintln!("fake-cargo: cannot run test binary/runner: {e}");
+                first_fail.get_or_insert(1);
             }
         }
     }
-    ExitCode::SUCCESS
+    match first_fail {
+        Some(code) => ExitCode::from(code),
+        None => ExitCode::SUCCESS,
+    }
 }
 
 fn spawn_with_env(prog: &Path, args: &[OsString], extra_env: &[(String, String)]) -> ExitCode {
@@ -436,7 +490,7 @@ fn main() -> ExitCode {
         && str_args.first().map(String::as_str) == Some("test")
         && str_args.get(1).map(String::as_str) == Some("--no-fail-fast")
     {
-        return run_captured_test_exec(exec, &args, &cfg.extra_env);
+        return run_captured_test_exec(exec, &args, &str_args, &cfg.extra_env);
     }
     spawn_with_env(exec, &args, &cfg.extra_env)
 }

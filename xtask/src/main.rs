@@ -37,15 +37,15 @@ commands:
 
 fn main() -> ExitCode {
     // The entry probe's target runner (`spec/harness.md` §2, WP-256 N-a) and
-    // the test-step capture runner (`docs/wp/WP-258.md` Ruling A): their
-    // arguments are paths cargo gives, passed on or recorded unread, so they
-    // are taken before anything requires them to be UTF-8.
+    // the test-step postpone wrapper (`docs/design/notes/258r-test-step-from-cargo.md`):
+    // their arguments are paths cargo gives, passed on or recorded unread, so
+    // they are taken before anything requires them to be UTF-8.
     let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if raw.first().is_some_and(|a| a == xtask::ci::CI_ENV_EXEC) {
         return xtask::ci_env_exec::main(&raw[1..]);
     }
-    if raw.first().is_some_and(|a| a == xtask::ci::CI_CAPTURE_TEST) {
-        return xtask::ci_env_exec::capture_main(&raw[1..]);
+    if raw.first().is_some_and(|a| a == xtask::ci::CI_RUN_TEST) {
+        return xtask::ci_env_exec::run_test_main(&raw[1..]);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = xtask::repo_root();

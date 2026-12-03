@@ -27,7 +27,8 @@ tests are specified in `spec/pitfalls.md` §1.
    locally and in any CI system; CI configuration only chooses slices.
 2. **Lints run first** and need no build of anything but `xtask`.
 3. **Nothing is skipped silently.** `cargo xtask ci` sets `SLIP_REQUIRE_ALL=1`
-   on every `test`, `kiln`, and doc-test (`cargo test --doc`) run, and checks
+   in the environment of every `test` and `kiln` cargo invocation (reaching
+   every test binary and doc test), and checks
    host toolchain and tool prerequisites in `preflight` before running tests.
    Gate prerequisites — the tools and headers `preflight` checks, plus
    build-order requirements such as the `slip` binary in `verify_cli_part2` —
@@ -69,7 +70,7 @@ Steps, in order. A failing step stops the gate unless `--keep-going`.
 | `lint` | §3 | yes |
 | `fmt` | `cargo fmt --all --check` | yes |
 | `clippy` | `cargo clippy --all-targets -- -D warnings` over the selected crates | yes |
-| `test` | `cargo test` over the selected crates | yes |
+| `test` | `cargo test --no-fail-fast -- --show-output` over the selected crates | yes |
 | `kiln` | the same clippy and test over the crates that link Kiln | no |
 | `transform` | transform tests (§6) | no |
 | `clang-lint` | this `xtask` executable itself, `transform --clang-lint` over `migrate` fixtures (§6.4), started directly, not through cargo | no |
@@ -135,25 +136,6 @@ nothing runs.
   already first on `PATH`. The gate then prints
   `ci: cargo adds <NAME> to what it runs (an [env] entry of a cargo configuration file); the gate runs only in its own environment: remove the entry`
   for each, then `ci: FAILED (cargo-env)`, and no step runs.
-- Before any step runs, when `test` or `kiln` is among the selected steps, the
-  gate resolves the test runner (`docs/wp/WP-258.md`). Using the `CARGO_HOME`
-  reported by the `ci-env` entry probe (falling back to `$CARGO_HOME` or
-  `$HOME/.cargo`, and failing closed if none can be determined), the gate scans
-  every cargo configuration file cargo would read (ancestor `.cargo/config.toml`
-  and legacy `.cargo/config` from the repository root to `/`, plus
-  `$CARGO_HOME/config.toml` and `$CARGO_HOME/config`, accepting a leading UTF-8
-  BOM and TOML 1.1 escapes such as `\xHH` and `\e`). If any file cannot be read
-  or parsed as TOML, defines top-level `include`, or defines `build.target`
-  while `CARGO_BUILD_TARGET` is unset or empty, the gate fails closed
-  unconditionally with `ci: FAILED (runner)`, naming the file, and no step runs.
-  Otherwise, if the active target triple's `CARGO_TARGET_<TRIPLE>_RUNNER` is set
-  in the gate environment, the gate uses it (beating `target.<spec>.runner`
-  entries in cargo configuration files, matching cargo) and verifies that its
-  executable exists and is executable. Otherwise, if any scanned configuration
-  file defines any `target.<spec>.runner` key, or if an unmatched
-  `CARGO_TARGET_*_RUNNER` variable is set, the gate prints a message naming the
-  file and advising the user to export `CARGO_TARGET_<TRIPLE>_RUNNER`, then
-  prints `ci: FAILED (runner)`, and no step runs.
 - `preflight` checks every gate prerequisite before `lint` on full runs:
   `clang++-19` and `clang-19` on `PATH`, libc++ 19 headers
   (`/usr/lib/llvm-19/include/c++/v1/ranges`), libstdc++ C++ standard library
@@ -208,11 +190,12 @@ runs, whatever the caller exports and whatever value it has.
 | can only add a failure | `SLIP_CI_REQUIRE_NO_SKIPS`, `SLIP_TEST_VOLUME` |
 | work directories | `SLIP_TEST_ROOT` |
 
-The gate itself sets `SLIP_REQUIRE_ALL=1` for the test binaries and the
-doc tests (the `transform` and `clang-lint` steps run without it), runs each
-test binary with the exact `(argv, cwd, env)` captured directly from cargo via
-`xtask ci-capture-test` (stripping the private `SLIP_CI_CAPTURE_DIR` plumbing
-variable and restoring or omitting `CARGO_TARGET_<TRIPLE>_RUNNER`), and sets
+The gate itself sets `SLIP_REQUIRE_ALL=1` in the environment of every cargo
+command of the `test` and `kiln` steps (the `transform` and `clang-lint` steps
+run without it), runs postponed test binaries verbatim with cargo's exact
+`(argv, cwd, restored env)` captured via `xtask ci-run-test` (which removes
+`SLIP_CI_TEST_PLAN` and restores every rewritten `CARGO_TARGET_*_RUNNER`
+variable byte for byte before recording or `exec`ing), and sets
 `CARGO_MANIFEST_DIR` for the `xtask` it starts. So the tool overrides
 (`SLIP_CLANG`, `SLIP_CLANGXX`, `SLIP_BIN`, `KILN_RESOURCE_DIR`,
 `CCC_OVERRIDE_OPTIONS`), the compile-time defaults (`KILN_DEFAULT_GCC`,
@@ -261,40 +244,78 @@ rather than Kiln's own toolchain selection (`llvm-config` on `PATH` and
 `/usr/lib/llvm-22` before `/usr/lib/llvm-19`), so `slip` can parse
 against a different libc++ than both the `host:` line and the
 `clang++-19` oracle (`docs/wp/WP-257.md`, pinned by
-`wp246_residue_host_libcxx_is_probed`). (6) Because `cargo config get` is
-unstable on the pinned `rustc 1.95.0` / `cargo 1.95.0` stable toolchain, the
-runner gate discovers cargo configuration files itself (walking ancestor
-`.cargo/config.toml` and `.cargo/config` plus the `CARGO_HOME` reported by the
-`ci-env` probe's `config.toml` and `config`) and scans them with a fail-closed
-TOML scanner; any `include`, any `build.target` (when `CARGO_BUILD_TARGET` is
-unset), any malformed TOML, or any `target.<spec>.runner` key (when
-`CARGO_TARGET_<TRIPLE>_RUNNER` is unset) fails closed (`ci: FAILED (runner)`)
-before any step runs (`docs/wp/WP-258.md`; pinned by
-`wp258_test_runner_refuses_cargo_config_runners`,
-`wp258_include_runner_fails_closed`, and
-`wp258_build_target_bom_hex_and_home_unset_ruling_b`).
+`wp246_residue_host_libcxx_is_probed`). (6) The `test` and `kiln` steps run
+`SLIP_REQUIRE_ALL=1 cargo test --no-fail-fast [-p <crate>]… -- --show-output`
+and hold no model of cargo (no selection flags, no config files, no triple,
+no runner split, no environment construction); the only decisions remaining in
+the step are the postponement residue (`docs/design/notes/258r-test-step-from-cargo.md` §8):
+
+| # | Decision | Why it is safe |
+|---|---|---|
+| R1 | The command line: `--no-fail-fast`, `-- --show-output`, the `kiln` step's `-p` list. No selection flag. | It is the definition of the step; the differential compares against the same line. `--no-fail-fast` does not change the exit status. |
+| R2 | `SLIP_REQUIRE_ALL=1` in cargo's environment (so rustc and build scripts see it too). | Same in A0, A1, B and the reference; no Slip build reads it. |
+| R3 | A record is run later, by the gate: in parallel with other binaries, longest first, after the doc tests, with piped output, as a child of the gate rather than of cargo. | Argv, cwd and environment are cargo's. Tests that depend on the order of binaries or on their parent were already outside what the gate promises. |
+| R4 | A test binary is recognised by byte equality with an `executable` of A0. | A miss runs in place: right, only slower. |
+| R5 | The gate executable path `P` must be in the safe byte set (ASCII alphanumeric or `/ . _ - +`). | Otherwise plain mode. |
+| R6 | A relative runner program reaches the wrapper unresolved. | The wrapper asks for plain mode; it never resolves. |
+| R7 | `NOT_IN_GATE` records are not run (deferred mode only; in plain mode cargo runs them). | Deliberate and printed. The one place the gate can say `ok` where `cargo test` fails; the covering target runs in the same step. |
+| R8 | Add-only failures: `E` empty; a corrupt or duplicate record; a record that cannot be started; `--require-no-skips`. | They can only turn `ok` into `FAILED`. Each is pinned. |
+| R9 | Variables named `CARGO_TARGET_*_RUNNER` are rewritten whether or not cargo reads them, and restored before anything runs. | A variable cargo ignores is restored unseen. A runner cargo takes from elsewhere is used by cargo directly. |
+| R10 | The sentinel key holds a per-run nonce (`cfg(not(slip_ci_<nonce>))`). | A file cannot hold the same key; any other matching `cfg` runner makes cargo refuse, and the gate goes plain. |
+| R11 | Phase B rebuilds nothing (same command and environment as A0 but for runner settings, which are not in cargo's fingerprints). | If it did rebuild, the new binary is not in `E` and runs in place. |
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
 
 Each step prints `==> <name>` when it starts and `<name>: ok (<seconds>s)`
 (seconds with one decimal, `fmt: ok (8.4s)`) or `<name>: FAILED` when it
-ends. The `test` and `kiln` steps build and capture every test binary by
-running `cargo test --no-fail-fast --tests --message-format=json-render-diagnostics`
-with `CARGO_TARGET_<TRIPLE>_RUNNER=<xtask> ci-capture-test` and
-`SLIP_CI_CAPTURE_DIR=<scratch>` (and `xtask`'s own `CARGO_PKG_*`,
-`CARGO_MANIFEST_*`, and `CARGO_BIN_EXE_*` stripped before spawning cargo),
-pair the captured `(argv, cwd, env)` records 1-to-1 with cargo's
-`compiler-artifact` test executables, cross-check discovered executables
-against `cargo metadata --no-deps --format-version 1` (skipping `test: true`
-targets whose `required-features` are not enabled and printing a note naming
-them), run the binaries concurrently under the user's configured runner with
-cargo's exact captured `(argv, cwd, env)` plus `--show-output` and
-`SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose passing-test output
-while surfacing every skip line into the gate log),
-and run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1` whenever at
-least one selected package has a target with `doctest: true` in `cargo metadata`
-(skipping `cargo test --doc` on bin-only selections, matching `cargo test`). The `transform` and `clang-lint` steps run without `SLIP_REQUIRE_ALL` (their
+ends. For the `test` and `kiln` steps (`docs/design/notes/258r-test-step-from-cargo.md` §4),
+let `SEL` be the step's `-p` arguments (none for `test`), `ENV` be the gate
+environment plus `SLIP_REQUIRE_ALL=1`, and `P` be the gate's own executable
+path:
+- **A0, build.** Run `cargo test --no-run --message-format=json-render-diagnostics SEL`
+  in `ENV` with nothing overridden. Failure fails the step. `E` is the set of
+  `executable` paths of `compiler-artifact` messages with `profile.test == true`;
+  an empty `E` fails the step. `cargo metadata --no-deps --format-version 1`
+  is read only for `target_directory` and package-id-to-name lookup (timing
+  keys and `NOT_IN_GATE`).
+- **Mode choice.** Deferred mode requires: (1) `P` is non-empty UTF-8 whose
+  every byte is ASCII alphanumeric or one of `/ . _ - +`; (2) the signal-safe
+  plan directory (`executables`, `restore`, `records/`) is written; and (3) dry
+  run **A1** passes: `cargo test --no-run SEL --config "target.'cfg(not(slip_ci_<nonce>))'.runner=['<P>','ci-run-test']"`
+  in `ENV + OVERRIDE_ENV` (where `<nonce>` is 16 random hex digits per step run,
+  every non-empty UTF-8 `CARGO_TARGET_*_RUNNER` variable in `ENV` is prefixed
+  with `<P> ci-run-test `, and `SLIP_CI_TEST_PLAN=<plan>` is set). Otherwise the
+  step runs in **plain mode**, printing `<step>: note: running through cargo, serially (<reason>)`.
+- **B, run.** Deferred mode runs `cargo test --no-fail-fast SEL OVERRIDES -- --show-output`
+  in `ENV + OVERRIDE_ENV`; plain mode runs `cargo test --no-fail-fast SEL -- --show-output`
+  in `ENV`. Cargo's output streams to the gate log and every line goes through
+  the skip-line parser. `B_ok` is cargo's exit status. During deferred B,
+  `xtask ci-run-test <arg>…` reads `$SLIP_CI_TEST_PLAN`, restores the
+  environment (removing `SLIP_CI_TEST_PLAN` and restoring every variable in
+  `restore`), writes `fallback` (`"relative runner path"`) and exits 3 if
+  `<arg 1>` contains `/` without starting with `/`, postpones to an atomic
+  `SLIPCAP1` record in `records/` and exits 0 if exactly one `<arg>` is
+  byte-equal to an entry of `executables`, and otherwise `exec`s `<arg 1>` with
+  `<arg 2…>` in place (handling doc tests and any unrecognised invocations).
+- **Fallback.** If `<plan>/fallback` exists after deferred B, the gate prints
+  `<step>: note: running through cargo, serially (<reason>)`, discards the
+  records, and re-runs B in plain mode; only the plain run's status and skips
+  count.
+- **Replay & verdict.** After deferred B with no fallback, the gate reads
+  `<plan>/records/` (refusing corrupt/unmatched/ambiguous/duplicate records;
+  missing members of `E` are allowed because cargo ran them in place under a
+  config triple runner), drops `NOT_IN_GATE` records with the note above,
+  orders longest-first using `<target>/slip-ci-times.json`, prints the deferred
+  header (`runner=` from the words before the `E` element in the records:
+  `none`, exact joined words, or `mixed`), and runs every record verbatim
+  (`argv[0]`, `argv[1..]`, cwd, restored environment only, bare `argv[0]`
+  looked up on the record's `PATH`, stripping verbose passing-test
+  `--show-output` blocks while surfacing every skip line). The step passes iff
+  `B_ok ∧ R_ok` (and add-only checks pass). Deferred mode prints
+  `<step>: ok (<s>s; <n> binaries, longest <name> <s>s)`; plain mode prints
+  `<step>: ok (<s>s; cargo test)`.
+The `transform` and `clang-lint` steps run without `SLIP_REQUIRE_ALL` (their
 `require:` checks are host properties such as `case-insensitive`, while
 `clang++-19` is already enforced by `preflight` and by `transform`/`clang-lint`
 themselves), and any emitted `SKIP …` lines still feed into the gate's skip

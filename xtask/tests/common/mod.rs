@@ -4,8 +4,46 @@
 
 #![allow(dead_code)]
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Toolchain base environment for tests that start the gate or real `cargo`
+/// (`docs/design/notes/258r-test-step-from-cargo.md` §6).
+///
+/// Copies `PATH`, `HOME`, `CARGO`, `CARGO_HOME`, `RUSTUP_HOME`, and
+/// `RUSTUP_TOOLCHAIN` from the test process's environment when set. Cases
+/// override or remove entries of this base instead of starting from an empty
+/// list, so tests remain portable across hosts (including `scripts/env.sh`).
+pub fn gate_fixture_env() -> Vec<(OsString, OsString)> {
+    const KEYS: &[&str] =
+        &["PATH", "HOME", "CARGO", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN"];
+    let mut env = Vec::new();
+    for &key in KEYS {
+        if let Some(val) = std::env::var_os(key) {
+            env.push((OsString::from(key), val));
+        }
+    }
+    env
+}
+
+/// Inserts or replaces `key` in a mutable environment list built from
+/// [`gate_fixture_env`].
+pub fn set_fixture_env(
+    env: &mut Vec<(OsString, OsString)>,
+    key: impl AsRef<OsStr>,
+    val: impl AsRef<OsStr>,
+) {
+    let key = key.as_ref();
+    env.retain(|(k, _)| k.as_os_str() != key);
+    env.push((key.to_os_string(), val.as_ref().to_os_string()));
+}
+
+/// Removes `key` from a mutable environment list built from [`gate_fixture_env`].
+pub fn remove_fixture_env(env: &mut Vec<(OsString, OsString)>, key: impl AsRef<OsStr>) {
+    let key = key.as_ref();
+    env.retain(|(k, _)| k.as_os_str() != key);
+}
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
