@@ -1,0 +1,5 @@
+# WP-241 FR1 (review-241, Kiln WP-4018 variant): a friend specialisation with a parameter pack, in a class template; the friend owns its prototype `ParmVar`s and T5 writes the entry in the friend's unit.
+exact derived
+removed n::X
+removed n::X::a
+derived-changed n::FP::<friend void (int (*)[4], type-parameter-0-0...)>::<operands>
