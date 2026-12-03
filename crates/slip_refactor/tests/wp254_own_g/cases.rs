@@ -482,9 +482,10 @@ fn own_g_readonly_macro_spelled_opening() {
 /// `S1g` (Kiln's `SpecTarget` row names the primary template, not the specialization:
 /// found by this probe, fix round 2). Two shapes: a class explicit instantiation and a
 /// class explicit specialization (its own unit, `S1g`; the template follows it by
-/// `S7Primary`). (A function template's explicit instantiation has no
-/// declaration of its own in the ownership walk, here or in round 1: reported with fix
-/// round 2 as a pre-existing gap; its post fails to compile, so verify rejects it.)
+/// `S7Primary`, and from fix round 3 is also `S1g` itself: the specialization's
+/// `SpecTarget` row binds it). (A function template's explicit instantiation, a gap of
+/// fix round 2, is held from fix round 3 by the row walk:
+/// `own_g_rebuilt_fn_template_explicit_instantiation_stays_s1g`.)
 #[test]
 fn own_g_rebuilt_tu_scope_spec_target_stays_s1g() {
     let api = "#pragma once\nnamespace legacy {\n\
@@ -523,7 +524,14 @@ fn own_g_rebuilt_tu_scope_spec_target_stays_s1g() {
         // The specialization's template stays with it (`S7Primary`).
         assert!(r.stays("legacy::KT"), "{shape}: {}", r.summary());
         assert!(!r.stays("legacy::mv()"), "{shape}: {}", r.summary());
-        assert_eq!(count(&r.out, "m4.fold.generated_held"), 1, "{shape}");
+        // Fix round 3 (254r2 §2.2 rule (a)): the explicit specialization's `SpecTarget`
+        // row binds `legacy::KT` through the rebuilt `legacy::`, so the primary is held
+        // `S1g` as well (beside `S7Primary`): two held entities, not one.
+        let held_n = if shape == "spec" { 2 } else { 1 };
+        if shape == "spec" {
+            assert!(r.reasons("legacy::KT").contains(&StayReason::S1gGenerated), "{}", r.summary());
+        }
+        assert_eq!(count(&r.out, "m4.fold.generated_held"), held_n, "{shape}");
     }
 }
 
@@ -689,22 +697,45 @@ struct Differential {
 /// using-shadow exported to `kept` by its scoped key, a pre-existing owned-path defect
 /// reported with fix round 2.)
 fn differential(tag: &str, k_text: &str, a: &dyn Fn(&str) -> String) -> Differential {
+    differential_with(tag, k_text, &[], a)
+}
+
+/// [`differential`] with more files of the header's side: each `(name, text)` of
+/// `extra` is written as `gen/<name>` beside the rebuilt root and as `<name>` beside the
+/// owned twin, and `{D}` in `k_text` or in an extra text is `gen/` or empty
+/// accordingly. The owned twin pins every owned unit of `k.h` and of the extras.
+fn differential_with(
+    tag: &str,
+    k_text: &str,
+    extra: &[(&str, &str)],
+    a: &dyn Fn(&str) -> String,
+) -> Differential {
+    let side = |dir: &str| -> Vec<(String, String)> {
+        let mut v = vec![(format!("{dir}k.h"), k_text.replace("{D}", dir))];
+        v.extend(extra.iter().map(|(n, t)| (format!("{dir}{n}"), t.replace("{D}", dir))));
+        v
+    };
     let a_gen = a("gen/k.h");
-    let files = [("gen/k.h", k_text), ("a.cpp", a_gen.as_str())];
-    let rb = run(&format!("{tag}_rebuilt"), &files, &one("a.cpp"), "");
+    let mut files = side("gen/");
+    files.push(("a.cpp".to_owned(), a_gen));
+    let rb = run(&format!("{tag}_rebuilt"), &as_refs(&files), &one("a.cpp"), "");
     assert_no_refusal(&rb);
 
     let a_own = a("k.h");
-    let files = [("k.h", k_text), ("a.cpp", a_own.as_str())];
+    let mut files = side("");
+    let pinned: Vec<String> = files.iter().map(|(n, _)| n.clone()).collect();
+    files.push(("a.cpp".to_owned(), a_own));
+    let files = as_refs(&files);
     let obs = one("a.cpp");
     let owned_tag = format!("{tag}_owned");
     let fx = Fixture::build(&owned_tag, &files, &obs);
     let k_h = fx.path("k.h");
+    let pinned: Vec<_> = pinned.iter().map(|n| fx.path(n)).collect();
     let mut policy = String::new();
     for ex in &fx.extracted {
         for (blob, _) in ex.blobs.values() {
             let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) else { continue };
-            if blob.file != k_h {
+            if !pinned.contains(&blob.file) {
                 continue;
             }
             let fact = OwnershipFact::from_bytes(pl).unwrap();
@@ -788,6 +819,40 @@ fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
             local_only_rebuilt: vec!["legacy::(anonymous namespace)::o".into()],
         }
     );
+    // Fix round 3 (design 254r2 §3, T-B1): the matrix's other placements. Nested,
+    // unnamed and linkage-specification placements are
+    // `own_g_rebuilt_root_kept_differential_variants`; these are the rest, each with
+    // exactly the named differences of the direct placement (in the included file
+    // without the TU-local unnamed constructs, see `kept_matrix_more_placements`; an
+    // explicit instantiation writes only its template's unit: no difference).
+    let want = |p: &str| -> Differential {
+        let q = if p == "macro_nested" { "legacy::inner" } else { "legacy" };
+        match p {
+            "instantiation" => Differential {
+                only_rebuilt: vec![],
+                only_owned: BTreeSet::new(),
+                local_only_rebuilt: vec![],
+            },
+            "included" => Differential {
+                only_rebuilt: vec![format!("{q}::KE"), format!("{q}::ka"), format!("{q}::kb")],
+                only_owned: names(&["legacy::kc()"]),
+                local_only_rebuilt: vec![],
+            },
+            _ => Differential {
+                only_rebuilt: vec![format!("{q}::KE"), format!("{q}::ka"), format!("{q}::kb")],
+                only_owned: [
+                    format!("<scoped> {q}::(anonymous namespace)::o"),
+                    format!("{q}::kc()"),
+                ]
+                .into_iter()
+                .collect(),
+                local_only_rebuilt: vec![format!("{q}::(anonymous namespace)::o")],
+            },
+        }
+    };
+    for (placement, d) in kept_matrix_more_placements() {
+        assert_eq!(d, want(placement), "{placement}");
+    }
 }
 
 /// Class B variant probes (design 254r §6 B): `c12`'s constructs in a nested namespace,
@@ -873,5 +938,932 @@ fn own_g_rebuilt_root_kept_differential_variants() {
             ],
         },
         "unnamed namespace"
+    );
+}
+
+// ===================================================================================
+// Fix round 3 (design 254r2, `docs/design/notes/254r2-own-g.md`): bindings from Kiln's
+// declarative rows (§2.2, class A/E), one opening class (§2.3, class E), one derivation
+// of a member's units (§3, class B). The C++ of each shape is `254r2-own-g/cxx/`.
+
+/// What the real pipeline (`migrate_driver::run_case`: fold, plan with H-M, reduce,
+/// apply) did with a case, and clang's verdict on its applied post image.
+struct Pipeline {
+    post: BTreeMap<String, Vec<u8>>,
+    fold_error: Option<String>,
+    accepted: Option<bool>,
+    refusals: Vec<String>,
+    post_ok: bool,
+    report: String,
+}
+
+impl Pipeline {
+    /// Fails closed (review 254c's `ok_or_closed`): the run stops, the set is not
+    /// accepted, or the post does not compile, which `slip verify` rejects. (The driver's
+    /// `plan_unit` requalifies no use site, so a mover's outside uses alone make a post
+    /// that does not compile: this is the "never accepted" half only, and each such test
+    /// also asserts the fold's answer.)
+    fn closed(&self) -> bool {
+        self.fold_error.is_some() || self.accepted == Some(false) || !self.post_ok
+    }
+
+    /// The applied post image of `rel`.
+    fn post(&self, rel: &str) -> &str {
+        std::str::from_utf8(&self.post[rel]).unwrap()
+    }
+
+    fn why(&self) -> String {
+        format!(
+            "fold_error={:?} accepted={:?} refusals={:?} post_ok={}\n{}",
+            self.fold_error, self.accepted, self.refusals, self.post_ok, self.report
+        )
+    }
+}
+
+/// Runs `files` (no `$(…)` marks) through [`common::migrate_driver::run_case`] with the
+/// `test.txt` list lines `lists`, then has clang check each of `tus` on the pre image and
+/// on the applied post image.
+fn pipeline(tag: &str, files: &[(&str, &str)], lists: &str, tus: &[&str]) -> Pipeline {
+    pipeline_with(tag, files, lists, tus, &[], None)
+}
+
+/// [`pipeline`] with observer arguments and a policy.
+fn pipeline_with(
+    tag: &str,
+    files: &[(&str, &str)],
+    lists: &str,
+    tus: &[&str],
+    args: &[&str],
+    policy: Option<&str>,
+) -> Pipeline {
+    let case = common::work_root().join(format!("own-g-pipeline-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&case);
+    for (rel, text) in files {
+        let p = case.join("pre").join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, text).unwrap();
+    }
+    let mut t = String::from("run: migrate --from legacy --to acme\nstate: verified\n");
+    t.push_str(lists);
+    if !args.is_empty() {
+        let _ = writeln!(t, "args: {}", args.join(" "));
+    }
+    if let Some(p) = policy {
+        std::fs::write(case.join("policy.txt"), p).unwrap();
+        t.push_str("policy: policy.txt\n");
+    }
+    for tu in tus {
+        let _ = writeln!(t, "tu: {tu}");
+    }
+    std::fs::write(case.join("test.txt"), t).unwrap();
+    let r = common::migrate_driver::run_case(&case).unwrap_or_else(|e| panic!("{tag}: {e}"));
+    let post_dir = case.join("applied");
+    let mut report = String::new();
+    for (rel, bytes) in &r.actual_post {
+        let p = post_dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, bytes).unwrap();
+        let _ = writeln!(report, "--- {rel}\n{}", String::from_utf8_lossy(bytes));
+    }
+    let cc = compiler();
+    let mut post_ok = true;
+    for tu in tus {
+        let (ok, d) = clang(&cc, &case.join("pre"), tu, args);
+        assert!(ok, "{tag}: the pre image of {tu} does not compile: {d}");
+        let (ok, d) = clang(&cc, &post_dir, tu, args);
+        post_ok &= ok;
+        report.push_str(&d);
+    }
+    let p = Pipeline {
+        post: r.actual_post.clone(),
+        fold_error: r.fold_error.clone(),
+        accepted: r.edit_set.as_ref().map(|e| e.state == slip_model::editset::SetState::Accepted),
+        refusals: r.rendered_refusals.iter().cloned().collect(),
+        post_ok,
+        report,
+    };
+    let _ = std::fs::remove_dir_all(&case);
+    p
+}
+
+/// `files` with every `$(spelled|name)` mark replaced by its spelling, for
+/// [`pipeline`].
+fn plain(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    files.iter().map(|&(rel, text)| (rel.to_owned(), strip_marks(text).0)).collect()
+}
+
+fn as_refs(v: &[(String, String)]) -> Vec<(&str, &str)> {
+    v.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect()
+}
+
+const FR_API: &str = "#pragma once\nnamespace legacy { int fr(int); int mv(); }\n";
+const FR_A: &str = "#include \"gen/f.h\"\n\
+                    namespace legacy { int fr(int x) { return x; } int mv() { return 2; } }\n\
+                    int main() { return $(legacy::fr|legacy::fr)(1) + $(legacy::mv|legacy::mv)(); }\n";
+
+/// One friend shape of §2.2: `(tag, api.h, the befriending class text written in the
+/// rebuilt file, the entity held, a.cpp)`.
+type FriendShape = (&'static str, &'static str, &'static str, &'static str, &'static str);
+
+const T_API: &str = "#pragma once\nnamespace legacy { template <class T> int kf(T) { return 2; } \
+                     template <class T> struct KT { int m() { return 0; } }; \
+                     struct S { int m(); }; int mv(); }\n";
+const T_A_MID: &str = "namespace legacy { int S::m() { return 1; } int mv() { return 2; } }\n\
+                       int main() { return $(legacy::kf|legacy::kf)(1) + $(legacy::KT|legacy::KT)<int>{}.m() + \
+                       $(legacy::S|legacy::S){}.m() + $(legacy::mv|legacy::mv)(); }\n";
+
+fn t_a(header: &str) -> String {
+    format!("#include \"api.h\"\n#include \"{header}\"\n{T_A_MID}")
+}
+
+/// The friend shapes (design 254r2 §2.2's rows; `cxx/d01`, `d08`, `d09`, `d09b`).
+fn friend_shapes() -> Vec<(String, String, String, &'static str, String)> {
+    let rows: [FriendShape; 8] = [
+        ("tu_class", FR_API, "struct G { friend int legacy::fr(int); };", "legacy::fr(int)", FR_A),
+        (
+            "tu_class_template",
+            FR_API,
+            "template <class T> struct GT { friend int legacy::fr(int); };",
+            "legacy::fr(int)",
+            FR_A,
+        ),
+        (
+            "other_ns_class",
+            FR_API,
+            "namespace other { struct G { friend int ::legacy::fr(int); }; }",
+            "legacy::fr(int)",
+            FR_A,
+        ),
+        ("friend_class", T_API, "struct G { friend struct legacy::S; };", "legacy::S", ""),
+        ("friend_member", T_API, "struct G { friend int legacy::S::m(); };", "legacy::S", ""),
+        (
+            "dependent_friend_member",
+            T_API,
+            "template <class T> struct G { friend int legacy::KT<T>::m(); };",
+            "legacy::KT",
+            "",
+        ),
+        (
+            "dependent_friend_fn",
+            T_API,
+            "template <class T> struct G { friend int legacy::kf<T>(T); };",
+            "legacy::kf",
+            "",
+        ),
+        (
+            "friend_template_specialization",
+            T_API,
+            "struct G { friend int legacy::kf<int>(int); };",
+            "legacy::kf",
+            "",
+        ),
+    ];
+    rows.iter()
+        .map(|&(tag, api, class, held, a)| {
+            let a = if a.is_empty() { t_a("gen/f.h") } else { a.to_owned() };
+            let g = format!("#pragma once\n#include \"api.h\"\n{class}\n");
+            (tag.to_owned(), api.to_owned(), g, held, a)
+        })
+        .collect()
+}
+
+/// MF-1 (review 254c, class A/E) and its variants: a qualified friend written in a
+/// rebuilt file names an owned entity through `legacy::`; the binding token is the
+/// friend's qualifier, spelled in the rebuilt file, so the entity stays `S1g` (a move
+/// leaves `legacy::fr` undeclared in the untouched rebuilt text). Every shape: no
+/// refusal, the rebuilt file byte-identical, the post verified, `Wired` releases it.
+#[test]
+fn own_g_rebuilt_qualified_friend_stays_s1g() {
+    for (tag, api, g, held, a) in friend_shapes() {
+        let files = [("api.h", api.as_str()), ("gen/f.h", g.as_str()), ("a.cpp", a.as_str())];
+        let r = run(&format!("own_g_fr3_friend_{tag}"), &files, &one("a.cpp"), "");
+        assert_no_refusal(&r);
+        assert_s1g_released(&r, held);
+        assert!(!r.stays("legacy::mv()"), "{tag}: {}", r.summary());
+        assert_eq!(post(&r, "gen/f.h"), g, "{tag}: the rebuilt file is never edited");
+    }
+}
+
+/// The same friend shapes, each written by a rebuilt macro (`gen/m.h`) expanded in an
+/// owned class: the qualifier token is spelled in the rebuilt macro body.
+#[test]
+fn own_g_rebuilt_qualified_friend_by_rebuilt_macro_stays_s1g() {
+    for (tag, api, g, held, a) in friend_shapes() {
+        let class = g.lines().nth(2).unwrap();
+        // `struct G { friend …; };` -> `#define FRIEND friend …;` and `struct G { FRIEND };`
+        let open = class.find("friend").unwrap();
+        let close = class[open..].find(';').unwrap() + open + 1;
+        let m = format!("#pragma once\n#define FRIEND {}\n", &class[open..close]);
+        let owned = format!(
+            "#pragma once\n#include \"api.h\"\n#include \"gen/m.h\"\n{}FRIEND{}\n",
+            &class[..open],
+            &class[close..]
+        );
+        let a = a.replace("#include \"gen/f.h\"", "#include \"f.h\"");
+        let files = [
+            ("api.h", api.as_str()),
+            ("gen/m.h", m.as_str()),
+            ("f.h", owned.as_str()),
+            ("a.cpp", a.as_str()),
+        ];
+        let r = run(&format!("own_g_fr3_friend_mac_{tag}"), &files, &one("a.cpp"), "");
+        assert_no_refusal(&r);
+        assert_s1g_released(&r, held);
+        assert!(!r.stays("legacy::mv()"), "{tag}: {}", r.summary());
+        assert_eq!(post(&r, "gen/m.h"), m, "{tag}: the rebuilt file is never edited");
+    }
+}
+
+/// SF-3 (review 254c) and its variants: an explicit instantiation at TU scope in a
+/// rebuilt file, qualified through `legacy::` (`cxx/d02`, `d02b`, `d02c`). Kiln's
+/// `SpecTarget` row is held by the translation unit; the row walk sees it anyway.
+#[test]
+fn own_g_rebuilt_fn_template_explicit_instantiation_stays_s1g() {
+    let api_v = "#pragma once\nnamespace legacy { template <class T> int kf(T) { return 2; } \
+                 template <class T> struct KT { int m() { return 0; } }; \
+                 struct S { int m(); }; template <class T> T kv = T(1); int mv(); }\n";
+    let shapes: [(&str, &str, &str); 6] = [
+        ("explicit_args", "template int legacy::kf<int>(int);\n", "legacy::kf"),
+        ("deduced", "template int legacy::kf(int);\n", "legacy::kf"),
+        ("extern", "extern template int legacy::kf<long>(long);\n", "legacy::kf"),
+        ("variable_template", "template int legacy::kv<int>;\n", "legacy::kv"),
+        ("class_template", "template struct legacy::KT<int>;\n", "legacy::KT"),
+        ("member_of_class_template", "template int legacy::KT<long>::m();\n", "legacy::KT"),
+    ];
+    for (tag, inc, held) in shapes {
+        let a = t_a("gen/inst.inc");
+        let files = [("api.h", api_v), ("gen/inst.inc", inc), ("a.cpp", a.as_str())];
+        let r = run(&format!("own_g_fr3_inst_{tag}"), &files, &one("a.cpp"), "");
+        assert_no_refusal(&r);
+        assert_s1g_released(&r, held);
+        assert!(!r.stays("legacy::mv()"), "{tag}: {}", r.summary());
+        assert_eq!(post(&r, "gen/inst.inc"), inc, "{tag}: the rebuilt file is never edited");
+    }
+}
+
+/// `cxx/d03`: unqualified explicit instantiations inside a rebuilt root of templates
+/// declared in an owned opening (held before this round too; pinned).
+#[test]
+fn own_g_rebuilt_unqualified_instantiation_in_rebuilt_root_stays_s1g() {
+    let inc = "namespace legacy { template int kf<int>(int); template struct KT<int>; }\n";
+    let a = t_a("gen/inst.h");
+    let files = [("api.h", T_API), ("gen/inst.h", inc), ("a.cpp", a.as_str())];
+    let r = run("own_g_fr3_d03", &files, &one("a.cpp"), "");
+    assert_no_refusal(&r);
+    assert_s1g_released(&r, "legacy::kf");
+    assert_s1g_released(&r, "legacy::KT");
+    assert!(!r.stays("legacy::mv()"), "{}", r.summary());
+    assert_eq!(post(&r, "gen/inst.h"), inc);
+}
+
+/// `cxx/d06`: a rebuilt fragment `int legacy::S::m() {}` included inside an owned
+/// opening. The opening's name is owned, but the fragment's own `legacy::` is rebuilt
+/// text: `S` stays `S1g` (a move needs every binding token editable), `mv` moves, and
+/// the owned block splits around the `#include`.
+#[test]
+fn own_g_rebuilt_fragment_qualified_through_from_in_owned_opening_stays_s1g() {
+    let api = "#pragma once\nnamespace legacy { struct S { int m(); }; int mv(); }\n";
+    let frag = "int legacy::S::m() { return 2; }\n";
+    let a = "#include \"api.h\"\nnamespace legacy {\n#include \"gen/frag.inc\"\nint mv() { return 1; }\n}\n\
+             int main() { return $(legacy::S|legacy::S){}.m() + $(legacy::mv|legacy::mv)(); }\n";
+    let files = [("api.h", api), ("gen/frag.inc", frag), ("a.cpp", a)];
+    let r = run("own_g_fr3_d06", &files, &one("a.cpp"), "");
+    assert_no_refusal(&r);
+    assert_s1g_released(&r, "legacy::S");
+    assert!(!r.stays("legacy::mv()"), "{}", r.summary());
+    assert_eq!(post(&r, "gen/frag.inc"), frag);
+}
+
+/// `cxx/d07`: a definition in a rebuilt file qualified through a namespace alias
+/// (`int L::q() {}`, `namespace L = legacy;`). Its first component is a reference, not a
+/// binding token (K2, WP-249, owns it): nothing is `S1g`, and the run is never accepted
+/// with a broken post.
+#[test]
+fn own_g_alias_qualified_definition_is_not_bqual() {
+    let files = [
+        ("api.h", "#pragma once\nnamespace legacy { int q(); int mv(); }\nnamespace L = legacy;\n"),
+        ("gen/q.inc", "int L::q() { return 1; }\n"),
+        (
+            "a.cpp",
+            "#include \"api.h\"\n#include \"gen/q.inc\"\nnamespace legacy { int mv() { return 2; } }\n\
+             int main() { return $(legacy::q|legacy::q)() + $(legacy::mv|legacy::mv)(); }\n",
+        ),
+    ];
+    let r = converge("own_g_fr3_d07", &files, &one("a.cpp"), "");
+    assert!(!r.reasons("legacy::q()").contains(&StayReason::S1gGenerated), "{}", r.summary());
+    assert_eq!(count(&r.out, "m4.fold.generated_held"), 0, "{}", r.summary());
+    let p = plain(&files);
+    let d = pipeline("own_g_fr3_d07", &as_refs(&p), "rebuilt: gen\n", &["a.cpp"]);
+    assert!(d.closed(), "{}", d.why());
+}
+
+/// A definition in a rebuilt file whose qualifier is found through a using-directive
+/// (`using namespace legacy; int S::m() {}`): no `--from` component is written, so no
+/// row binds it (a reference, K2's): nothing is `S1g`, never accepted broken.
+#[test]
+fn own_g_using_directive_found_qualifier_is_not_bqual() {
+    let files = [
+        ("api.h", "#pragma once\nnamespace legacy { struct S { int m(); }; int mv(); }\n"),
+        ("gen/m.inc", "using namespace legacy;\nint S::m() { return 1; }\n"),
+        (
+            "a.cpp",
+            "#include \"api.h\"\n#include \"gen/m.inc\"\nnamespace legacy { int mv() { return 2; } }\n\
+             int main() { return $(legacy::S|legacy::S){}.m() + $(legacy::mv|legacy::mv)(); }\n",
+        ),
+    ];
+    let r = converge("own_g_fr3_usingdir", &files, &one("a.cpp"), "");
+    assert!(!r.reasons("legacy::S").contains(&StayReason::S1gGenerated), "{}", r.summary());
+    assert_eq!(count(&r.out, "m4.fold.generated_held"), 0, "{}", r.summary());
+    let p = plain(&files);
+    let d = pipeline("own_g_fr3_usingdir", &as_refs(&p), "rebuilt: gen\n", &["a.cpp"]);
+    assert!(d.closed(), "{}", d.why());
+}
+
+const Q_TAIL: &str = "namespace legacy { int mv() { return 2; } }\n\
+                      int main() { return $(legacy::q|legacy::q)() + $(legacy::mv|legacy::mv)(); }\n";
+
+/// SF-5 (review 254c's M18 probe): a qualifier that is a macro argument is spelled where
+/// the argument is written, through any number of macros: an owned argument through two
+/// rebuilt macros is owned text (not `S1g`; never accepted broken), an argument written
+/// in a rebuilt body and passed through owned macros is rebuilt text (`S1g`, the post
+/// compiles), and a token pasted by an owned macro from rebuilt arguments is the owned
+/// macro's (not `S1g`).
+#[test]
+fn own_g_arg_through_two_rebuilt_macros_spelled_at_spelling() {
+    let rows: [(&str, &str, &str, &str, bool); 4] = [
+        (
+            "two_rebuilt_owned_arg",
+            "#define INNER(n) int n::q() { return 1; }\n#define OUTER(n) INNER(n)\n",
+            "",
+            "OUTER(legacy)",
+            false,
+        ),
+        (
+            "arg_written_in_rebuilt_body",
+            "#define CALLQ DEFQ(legacy)\n",
+            "#define DEFQ(ns) int ns::q() { return 1; }\n",
+            "CALLQ",
+            true,
+        ),
+        (
+            "arg_in_rebuilt_body_two_owned",
+            "#define CALLQ OUT2(legacy)\n",
+            "#define IN2(ns) int ns::q() { return 1; }\n#define OUT2(ns) IN2(ns)\n",
+            "CALLQ",
+            true,
+        ),
+        (
+            "pasted_by_owned_from_rebuilt_args",
+            "#define CALLP CATQ(lega, cy)\n",
+            "#define CATQ(a, b) int a##b::q() { return 1; }\n",
+            "CALLP",
+            false,
+        ),
+    ];
+    for (tag, gtxt, owned, inv, s1g) in rows {
+        let m_h = format!("#pragma once\n{gtxt}");
+        let a_cpp = format!("#include \"api.h\"\n#include \"gen/m.h\"\n{owned}{inv}\n{Q_TAIL}");
+        let files = [("api.h", API), ("gen/m.h", m_h.as_str()), ("a.cpp", a_cpp.as_str())];
+        let t = format!("own_g_fr3_arg_{tag}");
+        if s1g {
+            // Rendered, clang-checked and (verify target) verified.
+            let r = run(&t, &files, &one("a.cpp"), "");
+            assert_no_refusal(&r);
+            assert_s1g_released(&r, "legacy::q()");
+            assert!(!r.stays("legacy::mv()"), "{tag}: {}", r.summary());
+            assert_eq!(post(&r, "gen/m.h"), m_h, "{tag}");
+        } else {
+            let r = converge(&t, &files, &one("a.cpp"), "");
+            let got = r.reasons("legacy::q()");
+            assert!(!got.contains(&StayReason::S1gGenerated), "{tag}: {}", r.summary());
+            let p = plain(&files);
+            let d = pipeline(&t, &as_refs(&p), "rebuilt: gen\n", &["a.cpp"]);
+            assert!(d.closed(), "{tag}: {}", d.why());
+        }
+    }
+}
+
+/// SF-5 (review 254c's M19 probe): a two-component `--from` (`a::legacy`) with one
+/// binding token rebuilt and one owned. Any rebuilt binding token holds: `S1g`.
+#[test]
+fn own_g_two_component_from_mixed_binding_stays_s1g() {
+    let rule = MigrateRule::parse("a::legacy", "acme").unwrap();
+    let shapes = [
+        (
+            "inner_rebuilt",
+            "#pragma once\n#define LEG legacy\n",
+            "#pragma once\n#include \"gen/m.h\"\nnamespace a { namespace LEG { inline int g() { return 1; } } }\n\
+             namespace a { namespace legacy { inline int mv() { return 2; } } }\n",
+        ),
+        (
+            "outer_rebuilt",
+            "#pragma once\n#define OUTA a\n",
+            "#pragma once\n#include \"gen/m.h\"\nnamespace OUTA { namespace legacy { inline int g() { return 1; } } }\n\
+             namespace a { namespace legacy { inline int mv() { return 2; } } }\n",
+        ),
+        (
+            "nested_def_rebuilt_inner",
+            "#pragma once\n#define LEG legacy\n",
+            "#pragma once\n#include \"gen/m.h\"\nnamespace a::LEG { inline int g() { return 1; } }\n\
+             namespace a { namespace legacy { inline int mv() { return 2; } } }\n",
+        ),
+    ];
+    for (tag, gtxt, a_h) in shapes {
+        let files = [
+            ("gen/m.h", gtxt),
+            ("a.h", a_h),
+            (
+                "a.cpp",
+                "#include \"a.h\"\nint main() { return $(a::legacy::g|a::legacy::g)() + $(a::legacy::mv|a::legacy::mv)(); }\n",
+            ),
+        ];
+        let t = format!("own_g_fr3_two_{tag}");
+        let obs = one("a.cpp");
+        let r = converge_fx(&t, Fixture::build_rule(&t, &rule, &files, &obs), "");
+        assert_no_refusal(&r);
+        assert!(
+            r.reasons("a::legacy::g()").contains(&StayReason::S1gGenerated),
+            "{tag}: {}",
+            r.summary()
+        );
+        assert!(!r.stays("a::legacy::mv()"), "{tag}: {}", r.summary());
+    }
+}
+
+/// `plan_unit` (the map, with H-M on every rebuilt root, `check_rebuilt_root_h`) for the
+/// observer `main` under the fold output `out`.
+fn plan(fx: &Fixture, main: &str, args: &[&str], out: &FoldOutput) -> Result<(), String> {
+    let obs = fx.tree.observer(main, "c++20", args);
+    let own = fx.ownership.clone();
+    let rule = fx.rule.clone();
+    let basis = out.basis.clone();
+    let parts = out.parts_bytes.clone();
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs, slip_model::Phase::Map, 1, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                let sites = slip_kiln::sites::Sites::new(unit, &own);
+                let fref = |f: FileId| sites.file_ref(f);
+                slip_refactor::relocate::plan_unit(
+                    unit,
+                    &rule,
+                    &own,
+                    slip_model::hash::content_digest(b"own-g-plan"),
+                    &basis,
+                    &parts,
+                    &fref,
+                    &sp,
+                )
+                .map(|_| ())
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .map_err(|e| format!("parse: {e}"))?
+        .1
+        .expect("unit callback")
+}
+
+/// MF-2 (review 254c): an opening written in a rebuilt FILE whose name comes from an
+/// owned or a read-only macro (`cxx/d04`). Class `W == Rebuilt` (design 254r2 §2.3):
+/// `RebuiltRoot`, so `h2` is `S1g` alone, the plan's H-M agrees with the fact (no
+/// `h_violation`), the real pipeline runs, and the rendered post verifies.
+fn rebuilt_file_opening_named_by(tag: &str, mac_file: &str, lists: &str) {
+    let macro_text = "#pragma once\n#define LNAME legacy\n";
+    let g = format!("#pragma once\n#include \"{mac_file}\"\nnamespace LNAME {{ int h2(); }}\n");
+    let files = [
+        (mac_file, macro_text),
+        ("gen/x.h", g.as_str()),
+        (
+            "a.cpp",
+            "#include \"gen/x.h\"\nnamespace legacy { int h2() { return 1; } int mv() { return 2; } }\n\
+             int main() { return $(legacy::h2|legacy::h2)() + $(legacy::mv|legacy::mv)(); }\n",
+        ),
+    ];
+    let r = run(tag, &files, &one("a.cpp"), "");
+    assert_no_refusal(&r);
+    assert_eq!(r.reasons("legacy::h2()"), vec![StayReason::S1gGenerated], "{}", r.summary());
+    assert_s1g_released(&r, "legacy::h2()");
+    assert!(!r.stays("legacy::mv()"), "{}", r.summary());
+    assert_eq!(post(&r, "gen/x.h"), g);
+    assert_eq!(post(&r, mac_file), macro_text);
+    plan(&r.fx, "a.cpp", &[], &r.out).unwrap_or_else(|e| panic!("{tag}: plan: {e}"));
+    let p = plain(&files);
+    let d = pipeline(tag, &as_refs(&p), lists, &["a.cpp"]);
+    assert!(d.fold_error.is_none(), "{tag}: {}", d.why());
+    assert_eq!(d.post("gen/x.h"), g, "{tag}");
+}
+
+#[test]
+fn own_g_rebuilt_file_opening_named_by_owned_macro_stays_s1g() {
+    rebuilt_file_opening_named_by("own_g_fr3_d04_owned", "n.h", "rebuilt: gen\n");
+}
+
+#[test]
+fn own_g_rebuilt_file_opening_named_by_readonly_macro_stays_s1g() {
+    rebuilt_file_opening_named_by("own_g_fr3_d04_ro", "dep/n.h", "rebuilt: gen\nreadonly: dep\n");
+}
+
+const OPEN_LEGACY: &str = "#pragma once\n#define OPEN_LEGACY namespace legacy {\n";
+
+/// Review 254b's driver probe: an owned macro writes a rebuilt file's opening and an
+/// owned file's (`RebuiltRoot` by `W` in `gen`, `Owned(Uneditable)` in `a.cpp`). Through
+/// the real pipeline: no `h_violation`, the post compiles.
+#[test]
+fn own_g_drv_owned_macro_opens_rebuilt_root() {
+    let files = [
+        ("own_mac.h", OPEN_LEGACY),
+        ("gen/g.h", "#pragma once\n#include \"own_mac.h\"\nOPEN_LEGACY int g(); }\n"),
+        (
+            "a.cpp",
+            "#include \"gen/g.h\"\nOPEN_LEGACY int g() { return 1; } int mv() { return 2; } }\n\
+             int main() { return legacy::g() + legacy::mv(); }\n",
+        ),
+    ];
+    let d = pipeline("own_g_fr3_drv_open", &files, "rebuilt: gen\n", &["a.cpp"]);
+    assert!(d.fold_error.is_none() && d.post_ok, "{}", d.why());
+    assert_eq!(d.post("gen/g.h"), files[1].1);
+}
+
+/// The same owned macro used by a mover-only owned block (`b.h`) and by the rebuilt
+/// root.
+#[test]
+fn own_g_drv_owned_macro_shared_with_rebuilt_root_movers_only() {
+    let files = [
+        ("own_mac.h", OPEN_LEGACY),
+        ("gen/g.h", "#pragma once\n#include \"own_mac.h\"\nOPEN_LEGACY int g(); }\n"),
+        (
+            "b.h",
+            "#pragma once\n#include \"own_mac.h\"\nOPEN_LEGACY inline int mv() { return 2; } }\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"gen/g.h\"\n#include \"b.h\"\nnamespace legacy { int g() { return 1; } }\n\
+             int main() { return legacy::g() + legacy::mv(); }\n",
+        ),
+    ];
+    let d = pipeline("own_g_fr3_drv_shared", &files, "rebuilt: gen\n", &["a.cpp"]);
+    assert!(d.fold_error.is_none() && d.post_ok, "{}", d.why());
+    assert_eq!(d.post("gen/g.h"), files[1].1);
+}
+
+/// What a cell of §2.3's table does to the unit `u` its opening declares.
+#[derive(Clone, Copy, Debug)]
+enum CellAnswer {
+    /// `RebuiltRoot`: `S1g` alone, released under `Wired`.
+    S1g,
+    /// A unit declared in a read-only file: `S1` (P1), whatever the opening's class.
+    S1,
+    /// `Owned(Editable)`: planned; `u` moves.
+    Moves,
+    /// `Owned(Uneditable)`: the `macro_body` block refusal on `h.h`, whose pin keeps `u`.
+    MacroBody,
+}
+
+/// `own_g_opening_class_table`'s fixtures: `(cell, its answer, files)`, the opening's
+/// file last; `u` is declared in the opening and defined in an owned opening of `a.cpp`
+/// (a unit whose only text is in a rebuilt file is MF-F1's `unit_unknown` under `Wired`
+/// until derived edits exist, so `Wired`'s release is asserted on this shape). `N` is
+/// the class of the name token (`legacy`, `LNAME` from `gen/m.h` = rebuilt, from `n.h`
+/// = an owned macro body, i.e. uneditable; `nm.inc` = an owned file token included
+/// between `namespace` and `{`); `W` is the class of the file holding the opening.
+/// One cell: its tag, its answer and its files.
+type Cell = (&'static str, CellAnswer, Vec<(&'static str, String)>);
+
+fn cells() -> Vec<Cell> {
+    const BODY: &str = "{ int u(); }\n";
+    let rb_mac = ("gen/m.h", "#pragma once\n#define LNAME legacy\n".to_owned());
+    let ow_mac = ("n.h", "#pragma once\n#define LNAME legacy\n".to_owned());
+    let nm = ("nm.inc", "legacy\n".to_owned());
+    let by_mac = |m: &str, at: &'static str| {
+        (at, format!("#pragma once\n#include \"{m}\"\nnamespace LNAME {BODY}"))
+    };
+    let by_inc =
+        |at: &'static str| (at, format!("#pragma once\nnamespace\n#include \"nm.inc\"\n{BODY}"));
+    let plain_at = |at: &'static str| (at, format!("#pragma once\nnamespace legacy {BODY}"));
+    vec![
+        ("rebuilt_owned", CellAnswer::S1g, vec![rb_mac.clone(), by_mac("gen/m.h", "h.h")]),
+        ("rebuilt_rebuilt", CellAnswer::S1g, vec![rb_mac.clone(), by_mac("gen/m.h", "gen/h.h")]),
+        ("rebuilt_readonly", CellAnswer::S1, vec![rb_mac, by_mac("gen/m.h", "dep/h.h")]),
+        ("editable_owned", CellAnswer::Moves, vec![plain_at("h.h")]),
+        ("editable_rebuilt", CellAnswer::S1g, vec![nm.clone(), by_inc("gen/h.h")]),
+        ("editable_readonly", CellAnswer::S1, vec![nm, by_inc("dep/h.h")]),
+        ("uneditable_owned", CellAnswer::MacroBody, vec![ow_mac.clone(), by_mac("n.h", "h.h")]),
+        ("uneditable_rebuilt", CellAnswer::S1g, vec![ow_mac.clone(), by_mac("n.h", "gen/h.h")]),
+        ("uneditable_readonly", CellAnswer::S1, vec![ow_mac, by_mac("n.h", "dep/h.h")]),
+    ]
+}
+
+/// Design 254r2 §2.3 (class E): one fixture per cell of the opening-class table (`N` ×
+/// `W`, the `Owned`, `Rebuilt` and `ReadOnly` columns; the `NoFile` column is the unit
+/// test `ownership::tests::opening_table_is_the_design_table`), each asserting the
+/// unit's reasons: `RebuiltRoot` → `S1g` (no refusal, the rebuilt file byte-identical, the
+/// plan's H-M agrees); `Owned(Editable)` → moves; `Owned(Uneditable)` → `macro_body`;
+/// Foreign or a read-only file → `S1` (a unit declared in a read-only file is P1's).
+#[test]
+fn own_g_opening_class_table() {
+    for (cell, answer, mut files) in cells() {
+        let hdr = files.last().unwrap().0;
+        let a = format!(
+            "#include \"{hdr}\"\nnamespace legacy {{ int u() {{ return 1; }} }}\n\
+             namespace legacy {{ int mv() {{ return 2; }} }}\n\
+             int main() {{ return $(legacy::u|legacy::u)() + $(legacy::mv|legacy::mv)(); }}\n"
+        );
+        files.push(("a.cpp", a));
+        let f: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        let tag = format!("own_g_fr3_cell_{cell}");
+        let r = run(&tag, &f, &one("a.cpp"), "");
+        assert!(!r.stays("legacy::mv()"), "{cell}: {}", r.summary());
+        match answer {
+            CellAnswer::S1g => {
+                assert_no_refusal(&r);
+                assert_eq!(
+                    r.reasons("legacy::u()"),
+                    vec![StayReason::S1gGenerated],
+                    "{cell}: {}",
+                    r.summary()
+                );
+                assert_s1g_released(&r, "legacy::u()");
+                for (rel, text) in &files {
+                    if rel.starts_with("gen/") {
+                        assert_eq!(&post(&r, rel), text, "{cell}: {rel}");
+                    }
+                }
+                plan(&r.fx, "a.cpp", &[], &r.out).unwrap_or_else(|e| panic!("{cell}: plan: {e}"));
+            }
+            CellAnswer::S1 => {
+                assert_no_refusal(&r);
+                assert_eq!(
+                    r.reasons("legacy::u()"),
+                    vec![StayReason::S1Dependency],
+                    "{cell}: {}",
+                    r.summary()
+                );
+            }
+            CellAnswer::Moves => {
+                assert_no_refusal(&r);
+                assert!(!r.stays("legacy::u()"), "{cell}: {}", r.summary());
+            }
+            CellAnswer::MacroBody => {
+                assert!(r.refused(0, hdr, BlockRefusalKind::MacroBody), "{cell}: {}", r.summary());
+                assert!(r.stays("legacy::u()"), "{cell}: {}", r.summary());
+                assert!(!r.reasons("legacy::u()").contains(&StayReason::S1gGenerated), "{cell}");
+            }
+        }
+        if !matches!(answer, CellAnswer::S1g) {
+            assert_eq!(count(&r.out, "m4.fold.generated_held"), 0, "{cell}");
+        }
+    }
+}
+
+/// §2.3's Foreign row, pinned (P1's answer, unchanged by this round): an owned fragment
+/// included inside a read-only opening is never planned and never `S1g`: the extract
+/// fails closed (`unit_unknown`: a unit under `--from` declared in an owned file that is
+/// no member of any opening; SF-G2, `render_sfg2_completeness_fails_closed`), whether
+/// or not the read-only file declares the unit too. (Design 254r2 §2.3 says
+/// `S1Dependency` here and names this test `…_is_s1`; the run says fail-closed, which
+/// the name says; reported with fix round 3.)
+#[test]
+fn own_g_readonly_file_opening_owned_fragment_fails_closed() {
+    let a = "#include \"dep/h.h\"\nnamespace legacy { int mv() { return 2; } }\n\
+             int main() { return legacy::u() + legacy::mv(); }\n";
+    for (shape, dep) in [
+        ("fragment_only", "#pragma once\nnamespace legacy {\n#include \"frag.inc\"\n}\n"),
+        (
+            "declared_in_dep",
+            "#pragma once\nnamespace legacy {\nint u();\n#include \"frag.inc\"\n}\n",
+        ),
+    ] {
+        let files =
+            [("frag.inc", "inline int u() { return 1; }\n"), ("dep/h.h", dep), ("a.cpp", a)];
+        let e = fold_error(&format!("own_g_fr3_foreign_{shape}"), &files, &one("a.cpp"), "");
+        assert!(e.contains("unit_unknown: unit legacy::u()"), "{shape}: {e}");
+        assert!(e.contains("recorded as no member of any opening"), "{shape}: {e}");
+    }
+}
+
+/// §5's variants of `own_g_rebuilt_macro_keyword_only_opening_is_owned_binding`: the
+/// keyword from a macro as `inline namespace`, with an attribute, reached by `-include`,
+/// and defined in a read-only file. The name token is owned: nothing is `S1g`, an
+/// all-movers block moves, a block split by a pin keeps the stayer, the macro's file is
+/// byte-identical; rendered and verified, and through the real pipeline (no fold
+/// error, the post compiles).
+#[test]
+fn own_g_keyword_only_opening_variants_are_owned_binding() {
+    // (tag, macro file, its definition, `#include` it from a.h, observer arguments)
+    let rows: [(&str, &str, &str, bool, &[&str]); 4] = [
+        ("inline", "gen/m.h", "#define NS inline namespace\n", true, &[]),
+        (
+            "attribute",
+            "gen/m.h",
+            "#define NS namespace __attribute__((visibility(\"default\")))\n",
+            true,
+            &[],
+        ),
+        ("forced", "gen/m.h", "#define NS namespace\n", false, &["-include", "gen/m.h"]),
+        ("readonly", "dep/m.h", "#define NS namespace\n", true, &[]),
+    ];
+    for (tag, mf, def, inc, args) in rows {
+        let mac = format!("#pragma once\n{def}");
+        let inc = if inc { format!("#include \"{mf}\"\n") } else { String::new() };
+        let a_h = format!(
+            "#pragma once\n{inc}NS legacy {{ inline int k() {{ return 1; }} inline int k2() {{ return 2; }} }}\n"
+        );
+        // An inline namespace's members are named without it (`k()`), as review 254c's
+        // probe found; a policy names them so.
+        let (a_cpp, k, k2, stay) = if tag == "inline" {
+            (
+                "#include \"a.h\"\nint main() { return $(legacy::k|k)() + $(legacy::k2|k2)(); }\n",
+                "k()",
+                "k2()",
+                "stay k\n",
+            )
+        } else {
+            (
+                "#include \"a.h\"\nint main() { return $(legacy::k|legacy::k)() + $(legacy::k2|legacy::k2)(); }\n",
+                "legacy::k()",
+                "legacy::k2()",
+                "stay legacy::k\n",
+            )
+        };
+        let files = [(mf, mac.as_str()), ("a.h", a_h.as_str()), ("a.cpp", a_cpp)];
+        let obs: &[(&str, &[&str])] = &[("a.cpp", args)];
+        let t = format!("own_g_fr3_kw_{tag}");
+        let r = run(&t, &files, obs, "");
+        assert_no_refusal(&r);
+        assert!(!r.stays(k) && !r.stays(k2), "{tag}: {}", r.summary());
+        assert_eq!(count(&r.out, "m4.fold.generated_held"), 0, "{tag}");
+        assert_eq!(post(&r, mf), mac, "{tag}");
+
+        let r = run(&format!("{t}_split"), &files, obs, stay);
+        assert_no_refusal(&r);
+        assert_eq!(r.reasons(k), vec![StayReason::S3Policy], "{tag}: {}", r.summary());
+        assert!(!r.stays(k2), "{tag}: {}", r.summary());
+        assert_eq!(post(&r, mf), mac, "{tag}");
+
+        let lists =
+            if mf.starts_with("dep/") { "rebuilt: gen\nreadonly: dep\n" } else { "rebuilt: gen\n" };
+        let owned_files = plain(&files);
+        for (sub, pol) in [("movers", None), ("split", Some(stay))] {
+            let d = pipeline_with(
+                &format!("{t}_{sub}"),
+                &as_refs(&owned_files),
+                lists,
+                &["a.cpp"],
+                args,
+                pol,
+            );
+            assert!(d.fold_error.is_none(), "{tag} {sub}: {}", d.why());
+            assert_eq!(d.post(mf), mac, "{tag} {sub}");
+        }
+    }
+}
+
+/// T-B1's placements beyond the direct one and those of
+/// `own_g_rebuilt_root_kept_differential_variants` (design 254r2 §3): `c12`'s
+/// constructs in a file included inside the opening, in a nested opening written by one
+/// macro call, and explicit instantiations (in the root) of templates declared in
+/// another opening; each as a rebuilt root and as an owned all-stayers opening.
+fn kept_matrix_more_placements() -> Vec<(&'static str, Differential)> {
+    let flat = |hdr: &str| {
+        format!(
+            "#include \"{hdr}\"\nnamespace legacy {{ int mv() {{ return $(kau|legacy::kau) + (int)$(KE|legacy::KE)::ka; }} }}\n\
+             int main() {{ return $(legacy::mv|legacy::mv)(); }}\n"
+        )
+    };
+    let nested = |hdr: &str| {
+        format!(
+            "#include \"{hdr}\"\nnamespace legacy {{ namespace inner {{ int mv() {{ return $(kau|legacy::inner::kau) + (int)$(KE|legacy::inner::KE)::ka; }} }} }}\n\
+             int main() {{ return $(legacy::inner::mv|legacy::inner::mv)(); }}\n"
+        )
+    };
+    let inst = |hdr: &str| {
+        format!(
+            "#include \"{hdr}\"\nnamespace legacy {{ int mv() {{ return $(KS|legacy::KS)<int>{{}}.mt<int>() + $(kf|legacy::kf)(1) + $(kv|legacy::kv)<int>; }} }}\n\
+             int main() {{ return $(legacy::mv|legacy::mv)(); }}\n"
+        )
+    };
+    let ke_only = |hdr: &str| {
+        format!(
+            "#include \"{hdr}\"\nnamespace legacy {{ int mv() {{ return (int)$(KE|legacy::KE)::ka; }} }}\n\
+             int main() {{ return $(legacy::mv|legacy::mv)(); }}\n"
+        )
+    };
+    let mut out = Vec::new();
+    // In a file included inside the opening, without `c12`'s TU-local unnamed units (the
+    // `static` anonymous union, the unnamed namespace): the owned twin of those fails
+    // closed (`unnamed_scope`, design 232r §3.1: a TU-local unit of an opening whose id
+    // is scoped by the included file), so they have no reference to compare with here;
+    // the rebuilt root with the whole `c12` body is rendered and verified below.
+    let body = C12_BODY.replace("static union { int kau; };\n", "").replace(
+        "namespace { union { int kau2; }; int kl; using namespace ::other; using ::other::o; }\n",
+        "",
+    );
+    let k = "#pragma once\nnamespace other { int o; }\nnamespace legacy {\n#include \"{D}body.inc\"\n}\n";
+    out.push((
+        "included",
+        differential_with("own_g_fr3_c12_inc", k, &[("body.inc", body.as_str())], &ke_only),
+    ));
+    let files = [
+        (
+            "gen/k.h",
+            "#pragma once\nnamespace other { int o; }\nnamespace legacy {\n#include \"gen/body.inc\"\n}\n",
+        ),
+        ("gen/body.inc", C12_BODY),
+        ("a.cpp", &flat("gen/k.h")),
+    ];
+    let r = run("own_g_fr3_c12_inc_whole", &files, &one("a.cpp"), "");
+    assert_no_refusal(&r);
+    let k = format!(
+        "#pragma once\nnamespace other {{ int o; }}\n#define OPEN_NESTED namespace legacy {{ namespace inner {{\nOPEN_NESTED\n{C12_BODY}}} }}\n"
+    );
+    out.push(("macro_nested", differential("own_g_fr3_c12_mac", &k, &nested)));
+    let t = "#pragma once\nnamespace legacy {\n\
+             template <class T> struct KS { template <class U> int mt() { return 0; } };\n\
+             template <class T> int kf(T) { return 1; }\n\
+             template <class T> T kv = T(1);\n}\n";
+    let k = "#pragma once\n#include \"{D}t.h\"\nnamespace legacy {\n\
+             template struct KS<int>;\ntemplate int KS<int>::mt<int>();\n\
+             template int kf<int>(int);\ntemplate int kv<int>;\n}\n";
+    out.push(("instantiation", differential_with("own_g_fr3_c12_inst", k, &[("t.h", t)], &inst)));
+    out
+}
+
+/// T-B2 (design 254r2 §3, §6): on the `c12` fixture as a rebuilt root, the units H-M's
+/// walk (`collect_block_movers_filtered`, at plan time) visits against the units the
+/// fact's enumerator (`rebuilt_root_units`) gives. The walk runs under the converged
+/// basis with its stay set emptied, so it returns every unit it visits.
+///
+/// **The two sets differ (a stop-rule finding of fix round 3, reported, not patched):**
+/// the walk visits no unit H could abort on that the fact does not hold (walk-only is
+/// empty, the direction `h_violation` depends on), but it never visits the units
+/// `member_units` adds beyond a member's own name key: the anonymous-union objects, the
+/// content-keyed units (the `using enum`, the using-directive) and the using-shadows. So
+/// H checks a subset of a rebuilt root's units. This test pins the difference by name
+/// until the walk is decided (design 254r2 §3 leaves it unrewritten this round).
+#[test]
+fn own_g_h_check_units_equal_rebuilt_root_units() {
+    let k = c12_text("namespace legacy {", "}");
+    let a = "#include \"gen/k.h\"\nnamespace legacy { int mv() { return $(kau|legacy::kau) + (int)$(KE|legacy::KE)::ka; } }\n\
+             int main() { return $(legacy::mv|legacy::mv)(); }\n";
+    let files = [("gen/k.h", k.as_str()), ("a.cpp", a)];
+    let r = converge("own_g_fr3_tb2", &files, &one("a.cpp"), "");
+    let empty =
+        slip_model::migrate::StaySetPart { entries: vec![], kept: vec![], local_kept: vec![] };
+    let bytes = empty.to_bytes();
+    let mut root = r.out.basis.clone();
+    root.stay_set = slip_model::hash::content_digest(&bytes);
+    let mut parts = r.out.parts_bytes.clone();
+    parts.insert(root.stay_set, bytes);
+
+    let obs = r.fx.tree.observer("a.cpp", "c++20", &[]);
+    let own = r.fx.ownership.clone();
+    let rule = r.fx.rule.clone();
+    let (walked, enumerated) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs, slip_model::Phase::Map, 1, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                let mut basis = slip_model::migrate::BasisLookup::new(&root, &parts);
+                slip_refactor::relocate::blocks::rebuilt_root_unit_sets(
+                    unit, &rule, &own, &mut basis, &sp,
+                )
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .expect("parse")
+        .1
+        .expect("unit callback")
+        .expect("unit sets");
+    let names = names_by_key(&r.fx);
+    let name = |k: &Digest| names.get(k).cloned().unwrap_or_else(|| "<no name>".to_owned());
+    let only_walked: Vec<String> = walked.difference(&enumerated).map(name).collect();
+    let mut only_enumerated: Vec<String> = enumerated.difference(&walked).map(name).collect();
+    only_enumerated.sort();
+    assert_eq!((walked.len(), enumerated.len()), (10, 18));
+    assert!(only_walked.is_empty(), "H-M walks units the fact does not hold: {only_walked:?}");
+    assert_eq!(
+        only_enumerated,
+        [
+            "<no name>",
+            "legacy::(anonymous namespace)::(unnamed)",
+            "legacy::(anonymous namespace)::(unnamed)",
+            "legacy::(anonymous namespace)::o",
+            "legacy::(unnamed)",
+            "legacy::KE",
+            "legacy::ka",
+            "legacy::kb",
+        ],
+        "the enumerator only"
     );
 }

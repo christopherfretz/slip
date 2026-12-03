@@ -464,6 +464,7 @@ mod tests {
     /// shard published there) read as no shard: the observer is unparsed.
     #[test]
     fn keyed_shards_open_only_expected_id() {
+        use slip_reduce::Shards as _;
         let t = TestStore::new("gate");
         let k = key(Digest([0xa1; 32]));
         let o = observer(1);
@@ -472,7 +473,6 @@ mod tests {
             t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &mine.to_bytes()).unwrap();
         let plan = plan_of(vec![o.clone()]);
         let gate = KeyedShards::new(&t.store, k.plan, &plan, &[0], vec![Some(mine_id)]);
-        use slip_reduce::Shards as _;
         assert_eq!(gate.open(0).unwrap(), Some(mine.to_bytes()), "the accepted bytes open");
 
         let other =
@@ -547,7 +547,10 @@ mod tests {
         );
         // The last attempt decides; one without a shard is no shard.
         let rec = record(vec![(o1.id, Some(good)), (o1.id, None)]);
-        assert_eq!(expected_after_map(&t.store, &k, &[o1.clone()], &rec).unwrap(), vec![None]);
+        assert_eq!(
+            expected_after_map(&t.store, &k, std::slice::from_ref(&o1), &rec).unwrap(),
+            vec![None]
+        );
 
         // Another image under this run: an error naming the observer.
         let other = put(&o2, &map_shard(o2.id, stamp(Digest([0xb2; 32])), 0x42));
@@ -562,19 +565,20 @@ mod tests {
     /// first failed condition is named).
     #[test]
     fn valid_names_the_first_failed_condition() {
+        type Poison = Box<dyn Fn(&mut Shard)>;
         let t = TestStore::new("valid");
         let k = key(Digest([0xa1; 32]));
         let o = observer(1);
         let mut memo = Memo::default();
         assert_eq!(valid(&t.store, &k, &o, &mut memo).unwrap_err(), Stale::Absent);
         let stamp = Some(MadeBy { tool: k.tool, files: k.files });
-        let cases: Vec<(Box<dyn Fn(&mut Shard)>, Stale)> = vec![
+        let cases: Vec<(Poison, Stale)> = vec![
             (Box::new(|s| s.outcome.warnings = 0), Stale::NoDigests),
             (Box::new(|s| s.made_by = None), Stale::NoMadeBy),
             (Box::new(|s| s.made_by.as_mut().unwrap().tool = Digest([0xb2; 32])), Stale::Tool),
             (
                 Box::new(|s| {
-                    s.facts.as_mut().unwrap().rule = MigrateRule::parse("legacy", "z").unwrap()
+                    s.facts.as_mut().unwrap().rule = MigrateRule::parse("legacy", "z").unwrap();
                 }),
                 Stale::Rule,
             ),

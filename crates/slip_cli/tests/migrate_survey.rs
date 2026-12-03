@@ -782,7 +782,11 @@ impl KeyTree {
         let build = root.join("build");
         fs::create_dir_all(&src).unwrap();
         fs::create_dir_all(&build).unwrap();
-        let decls: String = names.iter().map(|n| format!("int g{n}(); ")).collect();
+        let decls: String = names.iter().fold(String::new(), |mut d, n| {
+            use std::fmt::Write as _;
+            let _ = write!(d, "int g{n}(); ");
+            d
+        });
         fs::write(build.join("g.h"), format!("#pragma once\nnamespace legacy {{ {decls}}}\n"))
             .unwrap();
         let mut cpps = Vec::new();
@@ -860,7 +864,8 @@ impl Drop for KeyTree {
 /// `(S1, S1g)` of a JSON survey report.
 fn stay_counts(report: &str) -> (u64, u64) {
     let v = json::parse(report.as_bytes()).expect("valid JSON");
-    let n = |k: &str| v.get("stay_set").and_then(|s| s.get(k)).and_then(json::Value::as_u64).unwrap();
+    let n =
+        |k: &str| v.get("stay_set").and_then(|s| s.get(k)).and_then(json::Value::as_u64).unwrap();
     (n("s1_dependency"), n("s1g_generated"))
 }
 
@@ -1007,7 +1012,7 @@ fn survey_store_same_key_reuses() {
     assert_eq!(t.report(&store, &[]), seed, "reuse gives the same report");
     assert_eq!(map_runs(&store, &plan), runs, "no map run record is added");
     for (o, _) in &observers {
-        edit_shard(&store, &plan, o, |s, st| poison_facts(s, st));
+        edit_shard(&store, &plan, o, poison_facts);
     }
     assert_eq!(stay_counts(&t.report(&store, &[])), (2, 0), "the reused facts are read");
     assert_eq!(map_runs(&store, &plan), runs);
@@ -1077,6 +1082,7 @@ enum KeyPart {
 /// part: the run maps round 0 again, and its report equals a cold store's byte for
 /// byte. The positive control first: the poisoned store alone is reused.
 #[test]
+#[allow(clippy::too_many_lines, reason = "the key matrix: every key part at every position")]
 fn survey_store_key_matrix() {
     let t = KeyTree::new("key-matrix", &["a", "b", "c"]);
     let seeded = t.store("seeded");
@@ -1084,7 +1090,7 @@ fn survey_store_key_matrix() {
     assert_eq!(stay_counts(&cold), (0, 3), "seed");
     let (plan, observers) = plan_of(&seeded);
     for (o, _) in &observers {
-        edit_shard(&seeded, &plan, o, |s, st| poison_facts(s, st));
+        edit_shard(&seeded, &plan, o, poison_facts);
     }
     let control = t.store("control");
     copy_dir(&seeded, &control);

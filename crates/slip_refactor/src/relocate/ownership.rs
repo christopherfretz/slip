@@ -23,11 +23,9 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
-use slip_kiln::kiln::ast::written_refs::{
-    QualLink, REF_INEXACT, RefRole, WrittenRefId, range_fault,
-};
+use slip_kiln::kiln::ast::written_refs::{QualLink, REF_INEXACT, RefRole, range_fault};
 use slip_kiln::kiln::pp::PpRecord;
-use slip_kiln::kiln::source::{Loc, SourceManager};
+use slip_kiln::kiln::source::SourceManager;
 use slip_model::Digest;
 use slip_model::migrate::{MigrateRule, OwnershipEntry, OwnershipFact};
 use slip_model::transform::{FileClass, is_file_path};
@@ -52,69 +50,89 @@ pub(super) enum Binding {
     Uneditable,
 }
 
-/// One answer to P2 for every caller (design 254r §1.4: `binding_spelling`), with the
-/// two Kiln records it reads memoised per translation unit: the opening answer per root
-/// `--from` opening, and the written-ref rows that can carry a declarator's qualifier
-/// (built on the first declaration in no `--from` opening).
+/// Design 254r2 §2.3, `W`: the class of the file a root opening lies in, the expansion
+/// file of its start ([`super::blocks::opening_start`] over `decl_extents` `full`; P1's
+/// reading): the file's [`FileClass`] (an unlisted file is `ReadOnly`), or `NoFile`
+/// when the start has no file location. `ReadOnly` and `NoFile` are one column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OpeningFile {
+    Owned,
+    Rebuilt,
+    ReadOnly,
+    NoFile,
+}
+
+/// The name of an opening that is Slip's to edit (design 254r2 §2.3, `Owned(·)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OwnedName {
+    /// Every name token on the `--from` chain is a plain owned file token: planned,
+    /// renamed or split.
+    Editable,
+    /// Some name token is not: the owned path's `macro_body` block refusal.
+    Uneditable,
+}
+
+/// Design 254r2 §2.3: the one answer to "is this root `--from` opening Slip's to edit".
+/// The fact (`rebuilt_root_units`, the declaration loop), the H check and the block
+/// planner match on this and on nothing else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OpeningClass {
+    /// Slip edits no byte of it: every unit in it has bit 5 (`S1g` under `Unwired`) and
+    /// `check_rebuilt_root_h` runs on it.
+    RebuiltRoot,
+    /// The owned path, unchanged.
+    Owned(OwnedName),
+    /// Not planned and not `S1g`: its units are P1's.
+    Foreign,
+}
+
+/// Design 254r2 §2.3's table over `N` (the name tokens' [`Binding`]) × `W`
+/// ([`OpeningFile`]). Total: every cell is named.
+pub(super) fn opening_table(n: Binding, w: OpeningFile) -> OpeningClass {
+    match (n, w) {
+        (Binding::Rebuilt, _) | (_, OpeningFile::Rebuilt) => OpeningClass::RebuiltRoot,
+        (Binding::Editable, OpeningFile::Owned) => OpeningClass::Owned(OwnedName::Editable),
+        (Binding::Uneditable, OpeningFile::Owned) => OpeningClass::Owned(OwnedName::Uneditable),
+        (Binding::Editable | Binding::Uneditable, OpeningFile::ReadOnly | OpeningFile::NoFile) => {
+            OpeningClass::Foreign
+        }
+    }
+}
+
+/// One answer to P2 for every caller (design 254r2 §2.1): the opening class per root
+/// `--from` opening, memoised, and the B-qual walk over Kiln's written-ref table.
 pub(super) struct Bindings<'u> {
     pp: Option<&'u PpRecord>,
-    openings: HashMap<DeclId, Binding>,
-    rows: Option<HashMap<DeclId, Vec<WrittenRefId>>>,
+    openings: HashMap<DeclId, OpeningClass>,
+}
+
+/// What [`Bindings::bound_rows`] found (design 254r2 §2.2).
+#[derive(Default)]
+pub(super) struct BoundRows {
+    /// Every entity (and unit) a `Rebuilt` declarative row holds.
+    pub(super) held: HashSet<DeclId>,
+    /// `Rebuilt` rows whose held set is empty (`m4.own.bqual_unattributed`).
+    pub(super) unattributed: u64,
 }
 
 impl<'u> Bindings<'u> {
     pub(super) fn new(pp: Option<&'u PpRecord>) -> Self {
-        Bindings { pp, openings: HashMap::new(), rows: None }
+        Bindings { pp, openings: HashMap::new() }
     }
 
-    /// P2 of declaration `d` under `--from` (design 254r §1.2): B-open when `d` is
-    /// lexically inside a `--from` opening (the name tokens of the root opening that
-    /// encloses it), else B-qual (the `--from` chain components of its declarator's
-    /// qualifier, from Kiln's `Redecl` / `SpecTarget` / `Elaborated` row). A declaration
-    /// under `--from` with neither is `Uneditable` (no listed file is known to write
-    /// its binding; a Kiln record to ask for, never a guess).
-    pub(super) fn of_decl(
-        &mut self,
-        ast: &Ast,
-        sm: &SourceManager,
-        keys: &Keys<'_>,
-        d: DeclId,
-        ns_cache: &mut NsCache<'_>,
-        file_cache: &mut FileCache<'_>,
-    ) -> Binding {
-        let mut cur = ast.decls.lexical_ctx(d);
-        for _ in 0..64 {
-            let Some(p) = cur else { break };
-            if ast.decls.get(p).kind() == DeclKind::Namespace && ns_cache.under_from(ast, p) {
-                if ns_cache.is_from_root(ast, p) {
-                    return self.of_opening(ast, sm, p, ns_cache, file_cache);
-                }
-            } else if ast.decls.get(p).kind() == DeclKind::TranslationUnit {
-                break;
-            }
-            cur = ast.decls.lexical_ctx(p);
-        }
-        let tokens = self.qualifier_tokens(ast, sm, keys, d, ns_cache);
-        let pp = self.pp;
-        decide(tokens.into_iter().map(|t| match t {
-            Some(loc) => file_cache.spelled_class(sm, pp, loc),
-            None => Spelled::Outside,
-        }))
-    }
-
-    /// P2 of the root `--from` opening `root` (B-open): the name token of each opening
-    /// on the `--from` chain, from `root` outwards (`kiln_ast` `NamespaceDef.name`; one
-    /// per component of `--from`).
-    pub(super) fn of_opening(
+    /// Design 254r2 §2.3: the class of root `--from` opening `root`, from `N` (the name
+    /// token of each opening on the `--from` chain, from `root` outwards; `kiln_ast`
+    /// `NamespaceDef.name`) and `W` (the class of the expansion file of its start).
+    pub(super) fn opening_class(
         &mut self,
         ast: &Ast,
         sm: &SourceManager,
         root: DeclId,
         ns_cache: &mut NsCache<'_>,
         file_cache: &mut FileCache<'_>,
-    ) -> Binding {
-        if let Some(&b) = self.openings.get(&root) {
-            return b;
+    ) -> OpeningClass {
+        if let Some(&c) = self.openings.get(&root) {
+            return c;
         }
         let mut tokens: Vec<Spelled> = Vec::new();
         let mut cur = Some(root);
@@ -137,84 +155,173 @@ impl<'u> Bindings<'u> {
             }
             cur = up.filter(|&u| ast.decls.get(u).kind() == DeclKind::Namespace);
         }
-        let b = decide(tokens);
-        self.openings.insert(root, b);
-        b
+        let n = decide(tokens);
+        let w = match ast
+            .decl_extents
+            .get(root)
+            .and_then(|ext| super::blocks::opening_start(sm, ext.full))
+        {
+            None => OpeningFile::NoFile,
+            Some((f, _)) => match file_cache.class(f) {
+                FileClass::Owned => OpeningFile::Owned,
+                FileClass::Rebuilt => OpeningFile::Rebuilt,
+                FileClass::ReadOnly => OpeningFile::ReadOnly,
+            },
+        };
+        let c = opening_table(n, w);
+        self.openings.insert(root, c);
+        c
     }
 
-    /// B-qual: the range starts of the qualifier components of `d`'s declarator-id (or
-    /// class-head, specialization or instantiation target, qualified friend) that name a
-    /// namespace on the `--from` chain. The row is Kiln's written-ref entry held by `d`
-    /// (or by the template / pattern / friend declaration that holds it) whose entity is
-    /// `d`'s entity; its `qualifier` links lead to the `nns` entries. A component whose
-    /// row Kiln marks inexact (`REF_INEXACT`) or whose range is faulty (`range_fault`)
-    /// is `None`: no listed file is known to write it (design 254r §1.2, `Outside`).
-    fn qualifier_tokens(
+    /// The root `--from` opening that lexically encloses `start` (`start` itself when it
+    /// is one), through nested openings, classes, functions, linkage specifications.
+    pub(super) fn enclosing_root(
+        ast: &Ast,
+        start: DeclId,
+        ns_cache: &mut NsCache<'_>,
+    ) -> Option<DeclId> {
+        let mut cur = Some(start);
+        for _ in 0..256 {
+            let p = cur?;
+            match ast.decls.get(p).kind() {
+                DeclKind::Namespace if ns_cache.is_from_root(ast, p) => return Some(p),
+                DeclKind::TranslationUnit => return None,
+                _ => {}
+            }
+            cur = ast.decls.lexical_ctx(p);
+        }
+        None
+    }
+
+    /// Whether declaration `d` lies lexically inside a root `--from` opening of class
+    /// `RebuiltRoot` (design 254r2 §2.1, the second source).
+    pub(super) fn in_rebuilt_root(
+        &mut self,
+        ast: &Ast,
+        sm: &SourceManager,
+        d: DeclId,
+        ns_cache: &mut NsCache<'_>,
+        file_cache: &mut FileCache<'_>,
+    ) -> bool {
+        Self::enclosing_root(ast, d, ns_cache).is_some_and(|root| {
+            self.opening_class(ast, sm, root, ns_cache, file_cache) == OpeningClass::RebuiltRoot
+        })
+    }
+
+    /// Design 254r2 §2.2 (B-qual): every row of Kiln's written-ref table, once, classed
+    /// by an exhaustive match on its role. A declarative row (`Redecl`, `SpecTarget`,
+    /// `Elaborated`) binds its entity through its qualifier's `--from` chain components
+    /// and through the root `--from` opening that lexically encloses it; when any of
+    /// those is rebuilt, the row holds (a) its entity and that entity's unit, (b) the
+    /// unit of every non-namespace qualifier component under `--from`, (c) for a
+    /// `SpecTarget` row, each holder that specializes its entity (precision only). No
+    /// declaration is consulted to decide whether a row is seen.
+    pub(super) fn bound_rows(
         &mut self,
         ast: &Ast,
         sm: &SourceManager,
         keys: &Keys<'_>,
-        d: DeclId,
         ns_cache: &mut NsCache<'_>,
-    ) -> Vec<Option<Loc>> {
+        file_cache: &mut FileCache<'_>,
+    ) -> BoundRows {
         let refs = &ast.written_refs;
-        let rows = self.rows.get_or_insert_with(|| {
-            let mut m: HashMap<DeclId, Vec<WrittenRefId>> = HashMap::new();
-            for (id, r) in refs.iter() {
-                if matches!(r.role, RefRole::Redecl | RefRole::SpecTarget | RefRole::Elaborated) {
-                    for &h in refs.holders(id) {
-                        m.entry(h).or_default().push(id);
-                    }
-                }
+        let mut out = BoundRows::default();
+        for (id, r) in refs.iter() {
+            match r.role {
+                RefRole::Redecl | RefRole::SpecTarget | RefRole::Elaborated => {}
+                RefRole::Nns
+                | RefRole::Expr
+                | RefRole::Member
+                | RefRole::Type
+                | RefRole::Template
+                | RefRole::Base
+                | RefRole::MemInit
+                | RefRole::UsingDecl
+                | RefRole::UsingDirective
+                | RefRole::NamespaceAlias
+                | RefRole::Concept
+                | RefRole::Designator
+                | RefRole::Operator
+                | RefRole::UdSuffix
+                | RefRole::Label => continue,
             }
-            m
-        });
-        let ent = keys.entity(d);
-        // The target of an explicit specialization or instantiation's `SpecTarget` row is
-        // the primary template (Kiln `RefRole::SpecTarget`), not the specialization.
-        let target = ast
-            .spec_info(d)
-            .map(|(_, si)| si.template)
-            .or_else(|| ast.partial_spec_info(d).map(|(_, pi)| pi.template))
-            .map(|t| keys.entity(t));
-        let mut holders = vec![d];
-        if let Some(p) = ast.template_info(d).and_then(|i| i.pattern) {
-            holders.push(p);
-        }
-        if let Some(t) = ast.described_template(d) {
-            holders.push(t);
-        }
-        if let Some(f) =
-            ast.decls.lexical_ctx(d).filter(|&f| ast.decls.get(f).kind() == DeclKind::Friend)
-        {
-            holders.push(f);
-        }
-        let mut out: Vec<Option<Loc>> = Vec::new();
-        for h in holders {
-            for &id in rows.get(&h).map_or(&[][..], Vec::as_slice) {
-                let r = refs.get(id);
-                if r.entity.is_none_or(|e| {
-                    let e = keys.entity(e);
-                    e != ent && (r.role != RefRole::SpecTarget || Some(e) != target)
-                }) {
-                    continue;
-                }
-                let mut link = r.qualifier.link();
-                for _ in 0..64 {
-                    let QualLink::Entry(q) = link else { break };
-                    let qr = refs.get(q);
-                    if let Some(ns) = qr.entity
-                        && ns_cache.on_from_chain(ast, ns)
-                    {
+            // 1. Qualifier tokens: the components naming a namespace on the `--from`
+            // chain; they count only when one of them is the `--from` namespace itself.
+            let mut chain: Vec<Spelled> = Vec::new();
+            let mut names_from = false;
+            let mut classes: Vec<DeclId> = Vec::new();
+            let mut link = r.qualifier.link();
+            for _ in 0..64 {
+                let QualLink::Entry(q) = link else { break };
+                let qr = refs.get(q);
+                if let Some(c) = qr.entity {
+                    if ns_cache.on_from_chain(ast, c) {
+                        names_from |= ns_cache.is_from_root(ast, c);
                         let exact =
                             qr.flags & REF_INEXACT == 0 && range_fault(sm, qr.range).is_none();
-                        out.push(exact.then_some(qr.range.lo));
+                        chain.push(if exact {
+                            file_cache.spelled_class(sm, self.pp, qr.range.lo)
+                        } else {
+                            Spelled::Outside
+                        });
+                    } else if ast.decls.get(c).kind() != DeclKind::Namespace
+                        && ns_cache.under_from(ast, c)
+                    {
+                        classes.push(c);
                     }
-                    link = qr.qualifier.link();
                 }
+                link = qr.qualifier.link();
             }
-            if !out.is_empty() {
-                break;
+            if !names_from {
+                chain.clear();
+            }
+            // 2. The root `--from` opening that lexically encloses the row, when the
+            // row's entity is under `--from`.
+            let entity = r.entity.filter(|&e| ns_cache.under_from(ast, e));
+            let opening = match (entity, r.enclosing) {
+                (Some(_), Some(enc)) => Self::enclosing_root(ast, enc, ns_cache),
+                _ => None,
+            };
+            // 3. Neither: the row is not bound by this text.
+            if chain.is_empty() && opening.is_none() {
+                continue;
+            }
+            // 4. The class; only `Rebuilt` is consumed here (K2, WP-249, reads the rest).
+            let rebuilt = chain.iter().any(|t| matches!(t, Spelled::In(FileClass::Rebuilt, _)))
+                || opening.is_some_and(|o| {
+                    self.opening_class(ast, sm, o, ns_cache, file_cache)
+                        == OpeningClass::RebuiltRoot
+                });
+            if !rebuilt {
+                continue;
+            }
+            // 5. The held entities. None at all: the row names nothing under `--from`
+            // (a diagnosed declarator); counted, never guessed.
+            if entity.is_none() && classes.is_empty() {
+                out.unattributed = out.unattributed.saturating_add(1);
+                continue;
+            }
+            if let Some(e) = entity {
+                out.held.insert(keys.entity(e));
+                out.held.insert(namespace_scope_unit(ast, keys, e));
+            }
+            for c in classes {
+                out.held.insert(namespace_scope_unit(ast, keys, c));
+            }
+            if r.role == RefRole::SpecTarget
+                && let Some(t) = entity
+            {
+                let t = keys.entity(t);
+                for &h in refs.holders(id) {
+                    let template = ast
+                        .spec_info(h)
+                        .map(|(_, si)| si.template)
+                        .or_else(|| ast.partial_spec_info(h).map(|(_, pi)| pi.template));
+                    if template.is_some_and(|x| keys.entity(x) == t) {
+                        out.held.insert(keys.entity(h));
+                        out.held.insert(namespace_scope_unit(ast, keys, h));
+                    }
+                }
             }
         }
         out
@@ -253,6 +360,12 @@ pub(super) const OWNERSHIP_UNKEYED: &str = "unit_unknown: ownership_unkeyed";
 pub(super) struct Collected {
     pub(super) rows: BTreeMap<Vec<u8>, OwnershipFact>,
     pub(super) unlisted_unkeyed: u64,
+    /// Design 254r2 §2.1: every entity whose binding text is rebuilt, from the three
+    /// sources (a rebuilt root's units, the declarations lexically in one, the
+    /// declarative rows); read by every consumer of bit 5, [`add_link_endpoints`] too.
+    pub(super) rebuilt_bound: HashSet<DeclId>,
+    /// `m4.own.bqual_unattributed`: rebuilt declarative rows that hold nothing.
+    pub(super) bqual_unattributed: u64,
 }
 
 #[allow(
@@ -274,13 +387,11 @@ pub(super) fn collect(
 
     // Single fast pass over AST declarations filtered in O(1) by `ns_cache.under_from`:
     // - Skip `Namespace` and non-entity decl kinds (MF2': avoids O(openings^2) re-keying).
-    // - Record per-entity `in_rebuilt_opening` (OR over every declaration `d` of `e` under
-    //   `--from`; OWN-G3, design 254r §1.2): `true` iff the binding tokens of some
-    //   declaration of `e` (or of a member whose unit is `e`) are spelled in a
-    //   `FileClass::Rebuilt` file ([`Bindings::of_decl`]: the root opening's name, or the
-    //   `--from` components of a qualified declarator; never an expansion location). A
-    //   fragment included inside an owned `--from` opening is bound by that opening and
-    //   still moves.
+    // - Record per-entity `rebuilt_bound` (design 254r2 §2.1): the entity, and its unit,
+    //   of every declaration lexically inside a root `--from` opening whose class is
+    //   `RebuiltRoot` ([`Bindings::opening_class`]). The declarative rows (B-qual) are the
+    //   third source, walked over Kiln's written-ref table ([`Bindings::bound_rows`]), never
+    //   from a declaration.
     // - Content-keyed and using-shadow units are not keyed here: the units of a rebuilt
     //   root opening come from the one enumerator of an opening's units
     //   (`members::rebuilt_root_units`, design 254r §3.2) below.
@@ -290,18 +401,21 @@ pub(super) fn collect(
     // - Collect candidate explicit/partial specialisations (SF1), written deduction
     //   guides (S1), internal-linkage namespace-scope entities (W3 & MF-B), and owned
     //   plain units (SF-D1) to merge after `made`/`fixed`.
-    let mut in_rebuilt_opening: HashSet<DeclId> = HashSet::new();
+    let mut rebuilt_bound: HashSet<DeclId> = HashSet::new();
     let mut extra_candidates: Vec<(DeclId, DeclId, bool, Option<DeclId>)> = Vec::new();
     let mut seen_extra: HashSet<DeclId> = HashSet::new();
     let mut unlisted_decls: Vec<(slip_kiln::kiln::source::FileId, DeclId, DeclId)> = Vec::new();
     let mut seen_unlisted: HashSet<(slip_kiln::kiln::source::FileId, DeclId)> = HashSet::new();
 
-    // Design 254r §3.2: the units of every root `--from` opening whose binding is
-    // rebuilt, by the same enumerator as an owned opening's members.
+    // Design 254r §3.2: the units of every root `--from` opening of class `RebuiltRoot`,
+    // by the same enumerator as an owned opening's members (the first source).
     let rebuilt_units = members::rebuilt_root_units(ast, sm, keys, ns_cache, file_cache, bindings);
     for u in &rebuilt_units {
-        in_rebuilt_opening.insert(u.entity);
+        rebuilt_bound.insert(u.entity);
     }
+    // Design 254r2 §2.2: the declarative rows (the third source).
+    let bound = bindings.bound_rows(ast, sm, keys, ns_cache, file_cache);
+    rebuilt_bound.extend(bound.held);
 
     for d in ast.decls.ids() {
         let kind = ast.decls.get(d).kind();
@@ -341,10 +455,11 @@ pub(super) fn collect(
             continue;
         }
         let e = keys.entity(d);
-        if bindings.of_decl(ast, sm, keys, d, ns_cache, file_cache) == Binding::Rebuilt {
-            in_rebuilt_opening.insert(e);
+        // The second source: a declaration lexically inside a rebuilt root.
+        if bindings.in_rebuilt_root(ast, sm, d, ns_cache, file_cache) {
+            rebuilt_bound.insert(e);
             let u = namespace_scope_unit(ast, keys, d);
-            in_rebuilt_opening.insert(u);
+            rebuilt_bound.insert(u);
         }
         if let Some((fid, FileClass::ReadOnly)) =
             file_cache.expansion_class(sm, ast.decls.get(d).loc())
@@ -434,7 +549,7 @@ pub(super) fn collect(
         // holds as `S1g` while derived edits are unwired (and exports to `kept`
         // so verify accepts and guard RB stays quiet). A rebuilt fragment
         // included inside an owned block has `rebuilt_opening: false` and moves.
-        let rebuilt_opening = in_rebuilt_opening.contains(&e);
+        let rebuilt_opening = rebuilt_bound.contains(&e);
         let name = if m.name.is_empty() { format!("{pre_key}") } else { m.name.clone() };
         program_wide_keys.insert(pre_key);
         by_file.entry(file).or_default().entities.entry(pre_key).or_insert(OwnershipEntry {
@@ -537,7 +652,7 @@ pub(super) fn collect(
         };
         if let Some(file) = file {
             let dependency = !keys.owned(e) || guide_template.is_some_and(|t| !keys.owned(t));
-            let rebuilt_opening = !dependency && in_rebuilt_opening.contains(&e);
+            let rebuilt_opening = !dependency && rebuilt_bound.contains(&e);
             let ns =
                 ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
             let ns = if ns.is_empty() { rule.from.clone() } else { ns };
@@ -724,7 +839,12 @@ pub(super) fn collect(
             );
         }
     }
-    Ok(Collected { rows: result, unlisted_unkeyed })
+    Ok(Collected {
+        rows: result,
+        unlisted_unkeyed,
+        rebuilt_bound,
+        bqual_unattributed: bound.unattributed,
+    })
 }
 
 /// WP-192 review C2: every unit key a friend tie names (`FriendTies::endpoints`) gets an
@@ -737,6 +857,7 @@ pub(super) fn collect(
 /// from an owned one, and its WA3 guard fails the plan closed. The entry is a
 /// dependency iff the entity is not owned (`Keys::owned`), as for any other entity, and
 /// is filed under the file of its declaration.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn add_link_endpoints(
     unit: &Unit<'_>,
     rule: &MigrateRule,
@@ -744,6 +865,7 @@ pub(super) fn add_link_endpoints(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &FriendTies,
+    rebuilt_bound: &HashSet<DeclId>,
     rows: &mut BTreeMap<Vec<u8>, OwnershipFact>,
 ) {
     if ties.endpoints.is_empty() {
@@ -751,7 +873,6 @@ pub(super) fn add_link_endpoints(
     }
     let ast = unit.ast();
     let sm = unit.sm();
-    let mut bindings = Bindings::new(unit.pp_record());
     let present: HashSet<Digest> =
         rows.values().flat_map(|fact| fact.entities.iter().map(|e| e.key)).collect();
     let mut added: BTreeMap<Vec<u8>, Vec<OwnershipEntry>> = BTreeMap::new();
@@ -780,10 +901,7 @@ pub(super) fn add_link_endpoints(
         let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, e, e);
         let designator = keys.designator(e);
         let dependency = !keys.owned(e);
-        let rebuilt_opening = !dependency
-            && ast.redecls_of(e).any(|d| {
-                bindings.of_decl(ast, sm, keys, d, ns_cache, file_cache) == Binding::Rebuilt
-            });
+        let rebuilt_opening = !dependency && rebuilt_bound.contains(&keys.entity(e));
         let entry = OwnershipEntry {
             key: id,
             kind,
@@ -834,4 +952,36 @@ fn is_skipped_row(ast: &Ast, kind: DeclKind, d: DeclId) -> bool {
         return ast.decls.get(d).has(DeclFlags::INVALID);
     }
     is_synthetic_or_invalid(ast, d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Binding, OpeningClass, OpeningFile, OwnedName, opening_table};
+
+    /// Design 254r2 §2.3's table, every cell, the `NoFile` column included (no fixture
+    /// can place an opening's start in no file; `own_g_opening_class_table` covers the
+    /// other nine cells with fixtures).
+    #[test]
+    fn opening_table_is_the_design_table() {
+        use Binding as N;
+        use OpeningClass::{Foreign, Owned, RebuiltRoot};
+        use OpeningFile as W;
+        let want = [
+            (N::Rebuilt, W::Owned, RebuiltRoot),
+            (N::Rebuilt, W::Rebuilt, RebuiltRoot),
+            (N::Rebuilt, W::ReadOnly, RebuiltRoot),
+            (N::Rebuilt, W::NoFile, RebuiltRoot),
+            (N::Editable, W::Owned, Owned(OwnedName::Editable)),
+            (N::Editable, W::Rebuilt, RebuiltRoot),
+            (N::Editable, W::ReadOnly, Foreign),
+            (N::Editable, W::NoFile, Foreign),
+            (N::Uneditable, W::Owned, Owned(OwnedName::Uneditable)),
+            (N::Uneditable, W::Rebuilt, RebuiltRoot),
+            (N::Uneditable, W::ReadOnly, Foreign),
+            (N::Uneditable, W::NoFile, Foreign),
+        ];
+        for (n, w, class) in want {
+            assert_eq!(opening_table(n, w), class, "{n:?} x {w:?}");
+        }
+    }
 }

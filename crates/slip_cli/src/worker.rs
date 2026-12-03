@@ -599,6 +599,12 @@ fn map_shard_survey(
             name: "m4.s0.directive_table_passes".to_owned(),
             value: obs_facts.directive_table_passes,
         });
+        if obs_facts.bqual_unattributed > 0 {
+            shard.counters.push(Counter {
+                name: "m4.own.bqual_unattributed".to_owned(),
+                value: obs_facts.bqual_unattributed,
+            });
+        }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.digests = Some(output.digests);
         shard.names = Some(slip_model::names::Names {

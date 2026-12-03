@@ -123,6 +123,10 @@ pub struct ObserverFacts {
     /// WP-254 FR1 (N4): declarations under `--from` in unlisted files that could not be
     /// keyed (counted rather than silently dropped in `ownership::collect`).
     pub unlisted_unkeyed: u64,
+    /// Design 254r2 §2.2 (`m4.own.bqual_unattributed`): declarative written-ref rows
+    /// whose binding text is rebuilt and that name nothing under `--from` (a diagnosed
+    /// declarator), counted rather than guessed.
+    pub bqual_unattributed: u64,
     /// Exact deterministic work counters recorded during fact extraction (WP-229).
     pub work: ExtractWork,
 }
@@ -198,8 +202,12 @@ pub fn extract_facts_from_digest(
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
 
-    let ownership::Collected { rows: mut own_rows, unlisted_unkeyed } =
-        ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
+    let ownership::Collected {
+        rows: mut own_rows,
+        unlisted_unkeyed,
+        rebuilt_bound,
+        bqual_unattributed,
+    } = ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
     let defined::Collected {
         defined: def_rows,
         used: used_rows,
@@ -232,6 +240,7 @@ pub fn extract_facts_from_digest(
         &mut ns_cache,
         &mut file_cache,
         &ties,
+        &rebuilt_bound,
         &mut own_rows,
     );
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
@@ -286,6 +295,7 @@ pub fn extract_facts_from_digest(
         used_unconfirmed,
         used_attributed,
         unlisted_unkeyed,
+        bqual_unattributed,
         work,
     })
 }

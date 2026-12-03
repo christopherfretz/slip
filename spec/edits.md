@@ -94,10 +94,15 @@ about.
   **rebuilt root** is a root `--from` opening whose name token is spelled
   in a rebuilt file (a file token there, a token of a macro body defined
   there, or a token pasted by a macro defined there), wherever the opening
-  is expanded; its units stay until derived edits exist (`migrate.md` §4.3
-  S1g). An opening whose name token is an owned file token is no rebuilt
-  root, even inside a rebuilt fragment or with its `namespace` keyword
-  from a rebuilt macro (WP-254 FR2, design 254r §1.2). It is
+  is expanded, or which lies in a rebuilt file, whatever names it (WP-254
+  FR3, design 254r2 §2.3: one opening class, `migrate.md` §4.3 S1g); its
+  units stay until derived edits exist. So does an entity a declaration
+  names through a rebuilt-spelled `--from` qualifier (`friend int
+  legacy::f(int);`, `template int legacy::kf<int>(int);` in a rebuilt
+  file; `migrate.md` §2.2 bit 5, B-qual). An opening whose name token is an
+  owned file token and that lies in an owned file is no rebuilt root, even
+  around a rebuilt fragment or with its `namespace` keyword from a rebuilt
+  macro (WP-254 FR2, design 254r §1.2). It is
   the user's statement about a path, as the other two lists are:
   **nothing is detected and nothing is rebuilt by default**, the
   compilation database's directories included (they may hold fetched or

@@ -123,7 +123,7 @@ OwnershipEntry := key:            digest           pre-image KeyId under `from`
                                                    bit 2 `has_unit`: 1 iff `unit` follows (only with bit 1);
                                                    bit 3 `has_designator`: 1 iff `designator` follows `unit`;
                                                    bit 4 `no_designator`: 1 iff the extractor determined the entity has no designator;
-                                                   bit 5 `rebuilt_opening`: 1 iff an owned entity has a declaration (or a member whose unit it is) some of whose **binding tokens** are spelled in a `--rebuilt` file (WP-254, OWN-G3, design 254r §1.2; forbidden with bit 0). The binding tokens of a declaration `d` under `--from` are: (B-open) when `d` is lexically inside a `--from` opening, the name token of each opening on the `--from` chain of the root opening that encloses it (Kiln `NamespaceDef.name`); (B-qual) otherwise, the components of its declarator-id's (class-head's, specialization or instantiation target's) qualifier that name namespaces on the `--from` chain (Kiln's `Redecl` / `SpecTarget` / `Elaborated` written-ref row and its `Nns` qualifier rows). A token is spelled in a file when Kiln's `spelling_loc` of the token (a file token, a macro-body or macro-argument token) is in it, or, for a token made by `##`, when the `#define` of the pasting macro is spelled in it; a row Kiln marks `REF_INEXACT` or whose range is faulty, and any other origin, is spelled in no listed file. The expansion location never decides. A declaration with no binding token under `--from` (a friend in a TU-scope class that is not qualified, so N2 of review 254 b) never sets the bit;
+                                                   bit 5 `rebuilt_opening`: 1 iff the owned entity lies in a **rebuilt root** (it, or a member whose unit it is), or a declarative written name of the entity is qualified through `--from` with a rebuilt-spelled chain component (WP-254, OWN-G3; designs 254r §1.2 and 254r2 §2; forbidden with bit 0). A rebuilt root is a root `--from` opening whose name token is rebuilt-spelled or which lies in a rebuilt file: its opening class is `RebuiltRoot` (§4.3 S1g, the table there). The bit has three sources, each total over a Kiln table and none consulting another: (1) the units a rebuilt root's members write, by the one derivation of a member's units (`members.rs::member_units`) over the opening; (2) each declaration whose lexical context reaches a rebuilt root; (3) **B-qual**, every row of Kiln's written-ref table, once, classed by an exhaustive match on its role: a declarative row (`Redecl`, `SpecTarget`, `Elaborated`: a declarator-id, a class head, a friend, an explicit specialization's or instantiation's target, at any scope) binds its entity through the components of its qualifier (`Nns` rows) that name namespaces on the `--from` chain, which count only when one of them is the `--from` namespace itself, and through the root `--from` opening that lexically encloses the row; when any of those is rebuilt, the row holds its entity and that entity's unit, the unit of every non-namespace qualifier component under `--from`, and, for a `SpecTarget` row, each specialization of its entity. A row that holds nothing is counted (`m4.own.bqual_unattributed`). A qualifier reached through a namespace alias or a using-directive writes no `--from` component and binds nothing (a reference, WP-249's K2). A token is spelled in a file when Kiln's `spelling_loc` of the token (a file token, a macro-body or macro-argument token) is in it, or, for a token made by `##`, when the `#define` of the pasting macro is spelled in it; a row Kiln marks `REF_INEXACT` or whose range is faulty, and any other origin, is spelled in no listed file. No token's expansion location decides (an opening's file, `W` in §4.3, is the expansion file of its start, P1's reading). A declaration with no binding token under `--from` (a friend in a TU-scope class that is not qualified, so N2 of review 254 b) never sets the bit;
                                                    bits 3 and 4 are mutually exclusive; bits 6..7 zero (malformed otherwise)
                   unit:           digest           present iff bit 2: the unit id of the unit whose text writes the entity
                   designator:     Designator       present iff bit 3 (`slip_model::designator`, below)
@@ -1557,11 +1557,39 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    The decision per declaration is, first match wins: S1 (P1 says dependency)
    > S1g (some binding token is rebuilt-spelled) > a named refusal (some binding
    token is not a plain owned file token: `macro_body` on an opening; the
-   declarator's arm is WP-249) > moves. The units of a **rebuilt root** (a root
-   `--from` opening whose name token is rebuilt-spelled, wherever it is
-   expanded) are enumerated by the one enumerator of an opening's units, as an
-   owned opening's are (`members.rs::collect_subtree_units`), with one named
-   difference: a `using enum`'s own content key and its shadows are written for a
+   declarator's arm is WP-249) > moves. **One opening class** (design 254r2
+   §2.3) decides, for every root `--from` opening, whether Slip may edit it,
+   from two total inputs: `N`, `decide` over the name token of each opening on
+   its `--from` chain (`Rebuilt` when any is rebuilt-spelled, `Editable` when
+   every one is a plain owned file token, `Uneditable` otherwise, `Outside`
+   included), and `W`, the class of the file the opening lies in (the
+   expansion file of its start; `Owned`, `Rebuilt`, `ReadOnly` with unlisted
+   files, or `NoFile`):
+
+   | N \ W | `Owned` | `Rebuilt` | `ReadOnly`, `NoFile` |
+   |---|---|---|---|
+   | `Rebuilt` | RebuiltRoot | RebuiltRoot | RebuiltRoot |
+   | `Editable` | Owned(Editable): planned, renamed or split | RebuiltRoot | Foreign |
+   | `Uneditable` | Owned(Uneditable): the `macro_body` block refusal | RebuiltRoot | Foreign |
+
+   The ownership fact, H-M (§9) and the block planner match on this one class.
+   A RebuiltRoot is never edited: its units have bit 5 (`S1g` here) and H-M
+   runs on it; an opening that lies in a rebuilt file is one whatever names it
+   (`namespace LNAME {` in a rebuilt file, `LNAME` from an owned or read-only
+   macro: `S1g`, not a refusal, since the hold follows from the lists alone and
+   a move would leave the untouched rebuilt declaration undefined). Owned(·)
+   is the owned path. A Foreign opening is not planned and not `S1g`; its
+   units are P1's (an owned fragment included inside a read-only opening fails
+   the extract closed, `unit_unknown`, SF-G2). A macro that spells only the
+   `namespace` keyword (also `inline namespace`, or `namespace` with
+   attributes), whichever file defines it, binds nothing: the binding token is
+   the name. When the name is a plain token of an owned file the opening is
+   Owned(Editable): it is renamed, or split, like any other owned opening, and
+   the keyword's macro is untouched. What a `{` or `}` that comes from a macro
+   means is the block renderer's question when it must split the opening, not
+   an ownership question. The units of a **rebuilt root** are enumerated by the
+   one derivation of a member's units (`members.rs::member_units`), as an owned
+   opening's are, with one named difference: a `using enum`'s own content key and its shadows are written for a
    rebuilt root (ledger row 73). The kept export decides nothing about a key:
    every stayer whose text stays and that is not a dependency in every observer
    is exported to `StaySetPart.kept` / `local_kept`, a rebuilt root's as an owned
@@ -1571,8 +1599,10 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    the unchanged rebuilt file and guard RB stays quiet. A rebuilt fragment
    included inside an owned `--from` opening is bound by that opening's owned
    name token: `rebuilt_opening == false`, not held by `S1g`, and it moves with
-   its enclosing owned block (`09` §10 row 1). Under `Derived::Wired`, `S1g` is
-   not applied.
+   its enclosing owned block (`09` §10 row 1), unless a declaration in it
+   writes its own qualifier through `--from` (`int legacy::S::m() {}`): that
+   rebuilt qualifier binds by B-qual (§2.2 bit 5), so `S` stays `S1g` and the
+   owned block splits around it. Under `Derived::Wired`, `S1g` is not applied.
 3. **S2 (`S2DeclaredOnly`)**:
    - every namespace-scope entity in `union(declared_only) \ union(defined)`
      not matched by policy `moves` stays (`moves` overrides S2 only; never S1 or S1g);
@@ -2572,11 +2602,14 @@ lookup into shard section 41 (`consulted`):
   (their qualifier is rewritten by R3 / M4-R1a). Directives, using-declarations,
   using-directives, namespace aliases, unnamed namespaces, and `extern "C"`
   linkage specifications inside a renamed opening move with it as bytes.
-- **H-M on rebuilt root openings (WP-254, OWN-G3)**: `plan_blocks` also
-  inspects every rebuilt root (a root `--from` opening whose name token is
-  spelled in a `FileClass::Rebuilt` file, §4.3 S1g; the same binding function
-  as the ownership fact's bit 5), and every root opening written in a rebuilt
-  file (which Slip never edits, so its side is fixed to `S`). If any owned member
+- **H-M on rebuilt root openings (WP-254, OWN-G3; design 254r2 §2.3)**:
+  `plan_blocks` matches every root `--from` opening on the one opening class
+  of §4.3 S1g, the same the ownership fact reads, and on nothing else (no
+  file-class test of its own): `Foreign` is not planned, `Owned(·)` is the
+  owned path, and a `RebuiltRoot` (a rebuilt-spelled name token, or an
+  opening that lies in a rebuilt file; never edited, so its side is fixed to
+  `S`) is checked, not planned. One class means an opening cannot be in the
+  plan's rebuilt set and outside the fact's. If any owned member
   unit in that rebuilt root opening is not in the stay set (`!basis.is_stay`),
   the map fails closed with `h_violation: broken plan: rebuilt root opening …`
   so a mover left in an unedited generated opening can never pass. Non-owned
@@ -2626,18 +2659,40 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
 1. Parses `--from` and `--to` (`MigrateRule::parse`, status 2 on invalid names)
    and, when `--policy` is given, parses the policy file before opening the
    store or parsing any observer (status 3, `slip: policy: <trimmed-line>: unknown entry`).
-2. Builds or loads the plan and checks whether round-0 shards in `--store` are
-   reusable (same `plan_id`, `files_id`, rule, tool versions,
-   `fact_epoch = FACT_EXTRACTOR_EPOCH` [WP-254 FR1, WA1: any missing or older
-   `fact_epoch` invalidates reuse and triggers a re-map], and `tool_digest`,
-   the content digest of the running `slip` executable recorded in
-   `<store>/survey.<plan>.meta` [WP-254 FR2, design 254r §4: the cache key of
-   round 0's `FactBlob`s; a meta without it, or a binary that cannot be read,
-   means no reuse; there is no override], all selected shards
-   `Status::Ok` with all referenced blobs present and all recorded inputs and
-   negative inputs unchanged on disk). Because raw facts never depend on the
-   policy or stay set, editing `--policy` and re-running reuses round-0 shards
-   without re-parsing.
+2. Builds or loads the plan and decides whether round 0 can be reused (WP-254
+   fix round 3, design 254r2 §1). **A shard carries its own key**, written by
+   its producer in the same publish: the store address and header (plan,
+   observer, phase, round), section 40 `facts.rule`, `inputs` and `negatives`,
+   and section 65 `made_by` (`model.md` §8.13: the image the worker ran and the
+   `Ownership` blob its job carried). The coordinator's key is `(plan_id, rule,
+   files_id, tool)`, `tool` the content digest of its own running image. **The
+   reuse rule R** (`survey_key::valid`, the only reuse check): a stored shard is
+   valid iff
+   1. it decodes and names this observer, phase `map`, round 0;
+   2. `outcome.status == Ok` and `outcome.errors == 0`;
+   3. `made_by` is present and `made_by.tool == tool`;
+   4. `facts` is present and `facts.rule == rule`;
+   5. `made_by.files == files_id`;
+   6. `digests` is present, and every blob of `facts.blobs` is in the store;
+   7. every `inputs` entry has its recorded size and content on disk, and every
+      `negatives` path is still absent.
+
+   When every selected observer's shard is valid, round 0 is reused and not
+   re-parsed (raw facts never depend on the policy or stay set, so editing
+   `--policy` and re-running reuses them); otherwise every selected observer
+   is mapped (all or nothing), and stderr names the number of stale
+   observers. **The read gate:** the census and the fold open a shard only
+   through `KeyedShards`, which holds one expected content id per selected
+   observer (the one R accepted, or after a map the observer's last shard in
+   this run's record, then checked by conditions 1 and 3 to 5; one whose status
+   is not `ok` carries no `facts` and is checked by condition 1 only, so the
+   census keeps its status) and gives no
+   bytes whose content id differs: a shard this run did not write and R did not
+   accept is never read, whatever an interrupted, failed or partial map left at
+   its address. A mapped shard whose `made_by.tool` differs from the
+   coordinator's fails the run (`workers ran another slip binary`). There is
+   no store-level record, epoch or override: `survey.<plan>.meta` is neither
+   read nor written (a store that has one loses it, by its exact path).
 3. Otherwise runs `Phase::Map` round 0 in parallel workers, extracting raw facts
    (`1..=6`, `16..=28`, `32` and `33`) in the same closure as the semantic digest walk,
    publishing content-addressed `FactBlob`s, and writing shard section 40

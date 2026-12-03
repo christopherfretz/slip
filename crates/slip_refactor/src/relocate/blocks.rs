@@ -41,7 +41,7 @@ use slip_model::migrate::{
     BASIS_EXT_DESTINATION, BasisLookup, BasisPartLoader, BasisRoot, BlockDecision,
     BlockDisposition, BlockRefusalKind, Consulted, DestinationExtension, MigrateRule, policy_name,
 };
-use slip_model::transform::{FileClass, Ownership};
+use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
 
 use super::{
@@ -498,8 +498,8 @@ pub fn plan_blocks<L: BasisPartLoader>(
         .then(|| ReadOnlyFiles::new(Some(ownership), sm, subject_path));
     let rebuilt_input = slip_digest::Input { ast, sm, subject_path, inclusions: unit.inclusions() };
     let mut rebuilt_keys: Option<Keys<'_>> = None;
-    // Design 254r §1.2 (P2): whether a root opening's binding (its name tokens) can be
-    // rewritten is read from their spelling, never from the opening's expansion file.
+    // Design 254r2 §2.3: the one opening class (name tokens' spelling × the file the
+    // opening lies in), memoised per unit.
     let mut bindings = super::ownership::Bindings::new(unit.pp_record());
 
     for d in ast.decls.ids() {
@@ -528,25 +528,22 @@ pub fn plan_blocks<L: BasisPartLoader>(
             continue;
         };
         // OWN-G3 / H-M (`docs/design/notes/195ka-h-at-fold-names-macros.md` §2.4, §5;
-        // design 254r §1.2, §1.4): a root opening whose name token is spelled in a
-        // rebuilt file (a file token there, or a token of a macro defined there, wherever
-        // it is expanded) is a rebuilt root: Slip does not edit it (its placement side is
-        // S), so any owned member unit inside it that the stay set marks as moving
-        // (σ = M) violates H and fails the map closed. An opening written in a rebuilt
-        // file whose name token is not (a name from an owned macro, say) is not edited
-        // either: the same check holds it.
-        let binding = bindings.of_opening(ast, sm, d, &mut ns_cache, &mut file_cache);
-        let rebuilt_root = binding == super::ownership::Binding::Rebuilt;
-        match file_cache.class(open_file) {
-            FileClass::Owned if !rebuilt_root => {}
-            FileClass::Owned | FileClass::Rebuilt => {
+        // design 254r2 §2.3): one opening class decides, the same the fact reads. A
+        // `RebuiltRoot` (a rebuilt-spelled name token, or an opening that lies in a
+        // rebuilt file) is not edited (its placement side is S), so any owned member unit
+        // inside it that the stay set marks as moving (σ = M) violates H and fails the map
+        // closed. A `Foreign` opening is not planned. `Owned(·)` is the owned path.
+        match bindings.opening_class(ast, sm, d, &mut ns_cache, &mut file_cache) {
+            super::ownership::OpeningClass::Owned(_) => {}
+            super::ownership::OpeningClass::Foreign => continue,
+            super::ownership::OpeningClass::RebuiltRoot => {
                 let Some(file_path) = file_cache.path(open_file).map(<[u8]>::to_vec) else {
                     continue;
                 };
                 let owned_keys = rebuilt_keys.get_or_insert_with(|| {
                     let ro = rebuilt_ro
                         .as_ref()
-                        .expect("FileClass::Rebuilt implies non-empty ownership.rebuilt");
+                        .expect("a RebuiltRoot opening implies non-empty ownership.rebuilt");
                     Keys::with_read_only(&rebuilt_input, ReadOnly::files(ro))
                 });
                 check_rebuilt_root_h(
@@ -564,7 +561,6 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 )?;
                 continue;
             }
-            FileClass::ReadOnly => continue,
         }
         let Some(file_path) = file_cache.path(open_file).map(<[u8]>::to_vec) else {
             continue;
@@ -1286,6 +1282,75 @@ fn check_rebuilt_root_h<L: BasisPartLoader>(
         ));
     }
     Ok(())
+}
+
+/// Design 254r2 §6, T-B2 (a test hook: no product path calls it). Over every root
+/// `--from` opening of class `RebuiltRoot` in `unit`, the unit ids H-M's walk
+/// ([`collect_block_movers_filtered`], owned only, as [`check_rebuilt_root_h`] calls it)
+/// returns as movers under `basis`, and the unit ids [`super::members::rebuilt_root_units`]
+/// (the fact's enumerator) gives, a TU-local one scoped by its file as `unit_key` scopes
+/// it. Under a basis where nothing stays the first is every owned keyed unit the walk
+/// visits; the two sets must be equal.
+#[doc(hidden)]
+pub fn rebuilt_root_unit_sets<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    basis: &mut BasisLookup<'_, L>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<(BTreeSet<Digest>, BTreeSet<Digest>), String> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut ns_cache = NsCache::new(rule);
+    let mut file_cache = FileCache::new(ownership, subject_path);
+    let input = slip_digest::Input { ast, sm, subject_path, inclusions: unit.inclusions() };
+    let mut keys = Keys::new(&input);
+    let ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
+    let ro = ReadOnlyFiles::new(Some(ownership), sm, subject_path);
+    let mut owned_keys = Keys::with_read_only(&input, ReadOnly::files(&ro));
+    let mut bindings = super::ownership::Bindings::new(unit.pp_record());
+    let mut walked = BTreeSet::new();
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() != DeclKind::Namespace
+            || is_synthetic_or_invalid(ast, d)
+            || !ns_cache.is_from_root(ast, d)
+            || bindings.opening_class(ast, sm, d, &mut ns_cache, &mut file_cache)
+                != super::ownership::OpeningClass::RebuiltRoot
+        {
+            continue;
+        }
+        walked.extend(
+            collect_block_movers_filtered(
+                ast,
+                sm,
+                d,
+                &mut owned_keys,
+                &mut file_cache,
+                &mut ns_cache,
+                rule,
+                &ties,
+                basis,
+                true,
+            )?
+            .into_keys(),
+        );
+    }
+    let mut fact_keys = Keys::with_read_only(&input, ReadOnly::files(&ro));
+    let enumerated = super::members::rebuilt_root_units(
+        ast,
+        sm,
+        &mut fact_keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &mut bindings,
+    )
+    .into_iter()
+    .map(|u| match &u.local_file {
+        Some(f) => slip_model::migrate::local_unit_key(&u.raw, f),
+        None => u.raw,
+    })
+    .collect();
+    Ok((walked, enumerated))
 }
 
 /// Recursively collects every **mover** unit inside namespace opening `ns_decl`
