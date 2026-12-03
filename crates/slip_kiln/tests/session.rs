@@ -10,7 +10,7 @@ mod common;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::mpsc;
 
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::oven::{HostCalls, HostError, HostOut};
@@ -909,9 +909,24 @@ fn f7_an_entry_of_another_session_is_refused() {
 // `Cancel::reset` a run completes.
 #[test]
 fn s5_cancel_from_another_thread() {
+    struct SignalOnCall(Option<mpsc::Sender<()>>);
+    impl Handler for SignalOnCall {
+        fn call(&mut self, op: u32, _: &[u64], _: &[u8], _: &mut dyn Out) -> Result<u64, String> {
+            assert_eq!(op, 1);
+            if let Some(tx) = self.0.take() {
+                let _ = tx.send(());
+            }
+            Ok(0)
+        }
+    }
+
     let cmd = transform(
         "s5",
-        "consteval void forever() { for (u64 i = 0; i < (1ull << 62); ++i) {} }
+        "consteval void forever() {
+           for (u64 i = 0; i < 2000; ++i) {}
+           host(1, 0);
+           for (u64 i = 0; i < (1ull << 62); ++i) {}
+         }
          consteval void fine() {}",
     );
     let (during, again, reset) = with(&cmd, |s| {
@@ -919,13 +934,18 @@ fn s5_cancel_from_another_thread() {
         let fine = s.entry("fine").unwrap();
         let cancel = Cancel::new();
         let budget = Budget { steps: u64::MAX, ..BUDGET };
+        let (tx, rx) = mpsc::channel();
+        let mut handler = SignalOnCall(Some(tx));
         let during = std::thread::scope(|t| {
             let other = cancel.clone();
             t.spawn(move || {
-                std::thread::sleep(Duration::from_millis(200));
-                other.cancel();
+                // Wait until `forever` has run > 1000 steps and signalled us
+                // from inside the interpreter (WP-235: no ordering sleep).
+                if rx.recv().is_ok() {
+                    other.cancel();
+                }
             });
-            s.run(forever, &mut Failing, budget, &cancel)
+            s.run(forever, &mut handler, budget, &cancel)
         });
         let again = s.run(fine, &mut Failing, BUDGET, &cancel);
         cancel.reset();

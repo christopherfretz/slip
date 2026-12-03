@@ -666,6 +666,44 @@ pub(crate) struct Walk<'a> {
     /// Deterministic work-step counter (key queries and redeclaration-chain
     /// steps, WP-229): load-independent scaling metric for callers of [`Keys`].
     pub work_steps: std::cell::Cell<u64>,
+    /// Per-subsystem deterministic work counters for `digest_counted` (WP-235).
+    pub(crate) digest_work: std::cell::Cell<DigestWork>,
+}
+
+/// Exact per-subsystem work counters recorded during a digest walk
+/// (test and diagnostic use only, WP-235).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DigestWork {
+    /// Expression item pops (`expr.rs::walk_items`).
+    pub expr_steps: u64,
+    /// Statement node visits (`stmt.rs::child`).
+    pub stmt_steps: u64,
+    /// Type digest calls (`types.rs::type_digest`).
+    pub type_steps: u64,
+    /// Constant value visits (`value.rs::write_value` / `const_digest`).
+    pub value_steps: u64,
+    /// Redeclaration-chain visits (`units.rs::chain`).
+    pub chain_steps: u64,
+    /// Order-unit member visits (`order.rs::members`).
+    pub order_steps: u64,
+    /// Unit / canonical-candidate visits (`units.rs`).
+    pub unit_steps: u64,
+    /// Preprocessor macro-walk visits (`macro_walk.rs`).
+    pub macro_steps: u64,
+}
+
+impl DigestWork {
+    /// Total work steps across all subsystems.
+    pub fn total(self) -> u64 {
+        self.expr_steps
+            .saturating_add(self.stmt_steps)
+            .saturating_add(self.type_steps)
+            .saturating_add(self.value_steps)
+            .saturating_add(self.chain_steps)
+            .saturating_add(self.order_steps)
+            .saturating_add(self.unit_steps)
+            .saturating_add(self.macro_steps)
+    }
 }
 
 /// `H("slip.names.v1", entries)`: the names digest of a unit or a constant
@@ -825,6 +863,7 @@ impl<'a> Walk<'a> {
             relax: None,
             content_relaxed: FastMap::default(),
             work_steps: std::cell::Cell::new(0),
+            digest_work: std::cell::Cell::new(DigestWork::default()),
         }
     }
 
@@ -832,6 +871,62 @@ impl<'a> Walk<'a> {
     #[inline]
     pub(crate) fn count_work(&self, n: u64) {
         self.work_steps.set(self.work_steps.get().saturating_add(n));
+    }
+
+    #[inline]
+    pub(crate) fn bump_expr_steps(&self, n: u64) {
+        let mut w = self.digest_work.get();
+        w.expr_steps = w.expr_steps.saturating_add(n);
+        self.digest_work.set(w);
+    }
+
+    #[inline]
+    pub(crate) fn bump_stmt_steps(&self, n: u64) {
+        let mut w = self.digest_work.get();
+        w.stmt_steps = w.stmt_steps.saturating_add(n);
+        self.digest_work.set(w);
+    }
+
+    #[inline]
+    pub(crate) fn bump_type_steps(&self, n: u64) {
+        let mut w = self.digest_work.get();
+        w.type_steps = w.type_steps.saturating_add(n);
+        self.digest_work.set(w);
+    }
+
+    #[inline]
+    pub(crate) fn bump_value_steps(&self, n: u64) {
+        let mut w = self.digest_work.get();
+        w.value_steps = w.value_steps.saturating_add(n);
+        self.digest_work.set(w);
+    }
+
+    #[inline]
+    pub(crate) fn bump_chain_steps(&self, n: u64) {
+        let mut w = self.digest_work.get();
+        w.chain_steps = w.chain_steps.saturating_add(n);
+        self.digest_work.set(w);
+    }
+
+    #[inline]
+    pub(crate) fn bump_order_steps(&self, n: u64) {
+        let mut w = self.digest_work.get();
+        w.order_steps = w.order_steps.saturating_add(n);
+        self.digest_work.set(w);
+    }
+
+    #[inline]
+    pub(crate) fn bump_unit_steps(&self, n: u64) {
+        let mut w = self.digest_work.get();
+        w.unit_steps = w.unit_steps.saturating_add(n);
+        self.digest_work.set(w);
+    }
+
+    #[inline]
+    pub(crate) fn bump_macro_steps(&self, n: u64) {
+        let mut w = self.digest_work.get();
+        w.macro_steps = w.macro_steps.saturating_add(n);
+        self.digest_work.set(w);
     }
 
     /// Encodes `key` once into a reused scratch buffer, adds its byte length

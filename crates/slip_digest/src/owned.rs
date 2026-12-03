@@ -1946,7 +1946,9 @@ impl Walk<'_> {
         let mut file_nonro = |f: FileId| self.file_class(f) != Class::ReadOnly;
         let mut classes =
             crate::macro_walk::Classes { file_nonro: &mut file_nonro, row_ro: &row_ro, main_ro };
-        crate::macro_walk::run(&inc.stream, &mut classes)
+        let res = crate::macro_walk::run(&inc.stream, &mut classes);
+        self.bump_macro_steps(res.work_steps);
+        res
     }
 
     /// Whether an import site `import_at` lies on a read-only chain or in a

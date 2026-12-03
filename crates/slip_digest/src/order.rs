@@ -83,6 +83,7 @@ fn members(
     }
     let ast = w.ast;
     for m in ast.decls.members(ctx) {
+        w.bump_order_steps(1);
         match visit(s, ast.decls.get(m).kind()) {
             Visit::Enter => members(w, s, holding, m, depth + 1, out),
             Visit::Var => {
@@ -350,30 +351,25 @@ mod tests {
 
     // A variable declared many times costs one walk of its chain, not
     // one per declaration: 2,000 declarations against 200 take about
-    // ten times as long, not a hundred.
+    // ten times the work, not a hundred (exact work counter, WP-235).
     #[test]
     fn redeclarations_cost_linear_time() {
-        fn time(n: usize) -> std::time::Duration {
+        fn work(n: usize) -> u64 {
             let src = format!("{}int x = 1;\n", "extern int x;\n".repeat(n));
             with_walk(&src, |w| {
-                (0..5)
-                    .map(|_| {
-                        let start = std::time::Instant::now();
-                        for _ in 0..20 {
-                            let mut out = Vec::new();
-                            let mut s = Stream::new();
-                            super::collect(w, &mut s, w.ast.tu, 0, &mut out);
-                            assert_eq!(out.len(), 1);
-                        }
-                        start.elapsed()
-                    })
-                    .min()
-                    .expect("runs")
+                w.digest_work.set(crate::walk::DigestWork::default());
+                let mut out = Vec::new();
+                let mut s = Stream::new();
+                super::collect(w, &mut s, w.ast.tu, 0, &mut out);
+                assert_eq!(out.len(), 1);
+                let dw = w.digest_work.get();
+                dw.order_steps.saturating_add(dw.chain_steps)
             })
         }
-        let small = time(200);
-        let large = time(2_000);
-        assert!(large < small * 40, "200: {small:?}, 2000: {large:?}");
+        let small = work(200);
+        let large = work(2_000);
+        assert!(small > 0, "expected non-zero work for n=200");
+        assert!(large < small * 20, "200: {small} steps, 2000: {large} steps");
     }
 
     // digest §2.1: the imports of a translation unit without modules.

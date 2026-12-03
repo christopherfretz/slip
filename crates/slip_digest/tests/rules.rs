@@ -7341,9 +7341,9 @@ fn wp180_fr3_read_only_main_file_reads_owned_guard_u2() {
     );
 }
 
-/// The time `Inclusions::from_record` takes on `main_rel`, and the
-/// digest's (`ReadOnly::files`, dependency `dep/`).
-fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::time::Duration) {
+/// The exact work `Inclusions::from_record` and `digest_unit` take on
+/// `main_rel` (`ReadOnly::files`, dependency `dep/`; WP-235: no wall-clock).
+fn wp180_fr3_counted(root: &Path, main_rel: &str) -> (u64, slip_digest::DigestWork) {
     use slip_kiln::{ParseOptions, parse_observer_with};
     use slip_model::hash::content_digest;
     use slip_model::keys::{KeyKind, Name, Parent, Rule};
@@ -7392,14 +7392,12 @@ fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::ti
         assert_eq!(unit.errors(), 0);
         let inc = unit.inclusions().expect("pp_record");
         let rec = unit.pp_record().expect("pp_record");
-        let t = std::time::Instant::now();
-        let again = slip_kiln::inclusions::Inclusions::from_record(
+        let (again, from_steps) = slip_kiln::inclusions::Inclusions::from_record_counted(
             rec,
             unit.sm(),
             unit.interner(),
             inc.main_file,
         );
-        let from = t.elapsed();
         assert_eq!(again.rows.len(), inc.rows.len());
         let subject = |p: &[u8]| p.to_vec();
         let subj_id = |f: slip_kiln::kiln::source::FileId| {
@@ -7418,9 +7416,9 @@ fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::ti
             reach_net: false,
             owned_lists: false,
         };
-        let t = std::time::Instant::now();
-        slip_digest::map::digest_unit(unit, &d_opts, &subject).expect("digest");
-        (from, t.elapsed())
+        let (_out, digest_work) =
+            slip_digest::map::digest_unit_counted(unit, &d_opts, &subject).expect("digest");
+        (from_steps, digest_work)
     })
     .expect("parse");
     res.expect("ok parse")
@@ -7428,16 +7426,15 @@ fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::ti
 
 /// WP-180 fix round 3, MF-C1 (review C cost probes G2, G3): building
 /// the inclusions (`Inclusions::from_record`) is O(n log n) in the
-/// directives; it was quadratic (38 s at G2 n = 4000). The bound is
-/// generous for a debug build on a loaded host.
+/// directives; it was quadratic (38 s at G2 n = 4000). Verified with exact
+/// work counters (WP-235).
 #[test]
 fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
     use std::fmt::Write as _;
-    let bound = std::time::Duration::from_secs(3);
     // G2: n #define / #undef pairs of one macro, then n skipped #ifdef of
-    // it; at n = 4000 (the review's probe) and at n = 12000, where even a
-    // light quadratic term passes the bound.
-    for n in [4000, 12000] {
+    // it; at n = 4000 and n = 12000 (3x size -> ~3.3x O(n log n), vs 9x O(n^2)).
+    let mut g2_steps = Vec::new();
+    for n in [4000usize, 12000] {
         let mut g = String::new();
         for _ in 0..n {
             g += "#define ZZX 1\n#undef ZZX\n";
@@ -7449,17 +7446,38 @@ fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
             &format!("wp180-fr3-g2-{n}"),
             &[("dep/gen.h", &g), ("main.cpp", "#include \"dep/gen.h\"\nint main() {}\n")],
         );
-        let (from, digest) = wp180_fr3_timed(&root, "main.cpp");
-        eprintln!("G2 n={n}: from_record {from:?}, digest {digest:?}");
+        let (from_steps, digest_work) = wp180_fr3_counted(&root, "main.cpp");
+        eprintln!("G2 n={n}: from_record={from_steps} steps, digest={digest_work:?}");
+        let n64 = n as u64;
         assert!(
-            from < bound && digest < bound,
-            "G2 n={n}: from_record {from:?}, digest {digest:?}"
+            from_steps > 0 && from_steps <= n64 * 128,
+            "G2 n={n}: from_record={from_steps} exceeded O(n log n) budget <= {}",
+            n64 * 128
         );
+        assert!(
+            digest_work.total() <= n64 * 64,
+            "G2 n={n}: digest work {} exceeded linear budget <= {} ({digest_work:?})",
+            digest_work.total(),
+            n64 * 64
+        );
+        g2_steps.push((from_steps, digest_work.total()));
     }
+    assert!(
+        g2_steps[1].0 <= g2_steps[0].0 * 5,
+        "G2 from_record 4000->12000 grew super-linearly: {} -> {} (expected <= 5x; O(n^2) is ~9x)",
+        g2_steps[0].0,
+        g2_steps[1].0,
+    );
+    assert!(
+        g2_steps[1].1 <= g2_steps[0].1 * 5,
+        "G2 digest 4000->12000 grew super-linearly: {} -> {} (expected <= 5x)",
+        g2_steps[0].1,
+        g2_steps[1].1,
+    );
 
     // G3: an X-macro .def included 1000 times, alternately with an
     // optional macro defined.
-    let incs = 1000;
+    let incs = 1000usize;
     let mut m = String::new();
     for i in 0..incs {
         if i % 2 == 0 {
@@ -7475,9 +7493,17 @@ fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
             ("main.cpp", &m),
         ],
     );
-    let (from, digest) = wp180_fr3_timed(&root, "main.cpp");
-    eprintln!("G3 {incs} inclusions: from_record {from:?}, digest {digest:?}");
-    assert!(from < bound && digest < bound, "G3: from_record {from:?}, digest {digest:?}");
+    let (from_steps, digest_work) = wp180_fr3_counted(&root, "main.cpp");
+    eprintln!("G3 {incs} inclusions: from_record={from_steps} steps, digest={digest_work:?}");
+    assert!(
+        from_steps > 0 && from_steps <= 200_000,
+        "G3: from_record={from_steps} exceeded budget <= 200,000"
+    );
+    assert!(
+        digest_work.total() <= 200_000,
+        "G3: digest work {} exceeded budget <= 200,000 ({digest_work:?})",
+        digest_work.total()
+    );
 }
 
 /// Runs `slip_reduce::existing` on a single observer's pre-image `OwnedList`s.

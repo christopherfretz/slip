@@ -23,6 +23,8 @@ use slip_model::Digest;
 use slip_model::overlay::Overlay;
 
 pub use build::{POST_MAX, build, build_into, one_name_per_file, plan};
+#[doc(hidden)]
+pub use compose::{DirectiveScanWork, take_directive_scan_work};
 pub use patch::{CONTEXT, MYERS_CELLS, MYERS_WORK, patch};
 pub use splice::splice;
 pub use write::{

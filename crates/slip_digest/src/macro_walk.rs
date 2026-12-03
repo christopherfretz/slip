@@ -119,6 +119,8 @@ pub(crate) struct WalkResult {
     /// inclusion of that file entered it under influence (or the stream
     /// could not be ordered).
     pub once_skip: Option<u32>,
+    /// Exact work steps recorded during `macro_walk::run` (WP-235).
+    pub work_steps: u64,
 }
 
 /// What the walk is told of the translation unit's files and instances.
@@ -241,7 +243,9 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
         None => false,
     };
 
+    let mut work_steps = 0u64;
     for ev in &stream.events {
+        work_steps += 1;
         let file_nonro = ev.file.is_some_and(|f| (classes.file_nonro)(f));
         let here = infl(&stack);
         let nonro = file_nonro || here;
@@ -356,7 +360,8 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
     }
     let (computed_include, disturbed_guard, once_skip) =
         inclusion_hits(stream, classes, &names, &entered_infl);
-    WalkResult { bits, cmdline_macros, computed_include, disturbed_guard, once_skip }
+    work_steps += stream.incs.len() as u64;
+    WalkResult { bits, cmdline_macros, computed_include, disturbed_guard, once_skip, work_steps }
 }
 
 /// Rule (2)(g) and (h), G3 and G4 of design 180r3: the first inclusion row

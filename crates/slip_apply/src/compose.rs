@@ -2361,12 +2361,51 @@ fn directive_word(bytes: &[u8], p: usize, rd: Reading) -> Option<(Vec<u8>, usize
 /// round 12 mixed every dialect's element ends here). The paths are
 /// walked as a set of element ends, each read once; [`header_name_end`]'s
 /// scans are shared, so the walk is linear in the directive's length.
+/// Exact work counters for directive scanning (test and diagnostic use only, WP-235).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DirectiveScanWork {
+    /// Element-end pops in [`directive_paths`].
+    pub directive_pops: u64,
+    /// Character-scan iterations inside [`header_name_end`].
+    pub header_name_chars: u64,
+}
+
+thread_local! {
+    static DIRECTIVE_SCAN_WORK: std::cell::Cell<DirectiveScanWork> =
+        const { std::cell::Cell::new(DirectiveScanWork { directive_pops: 0, header_name_chars: 0 }) };
+}
+
+/// Resets and returns the calling thread's accumulated [`DirectiveScanWork`].
+#[doc(hidden)]
+pub fn take_directive_scan_work() -> DirectiveScanWork {
+    DIRECTIVE_SCAN_WORK.with(|c| c.replace(DirectiveScanWork::default()))
+}
+
+#[inline]
+fn count_directive_pop() {
+    DIRECTIVE_SCAN_WORK.with(|c| {
+        let mut w = c.get();
+        w.directive_pops = w.directive_pops.saturating_add(1);
+        c.set(w);
+    });
+}
+
+#[inline]
+fn count_header_name_char() {
+    DIRECTIVE_SCAN_WORK.with(|c| {
+        let mut w = c.get();
+        w.header_name_chars = w.header_name_chars.saturating_add(1);
+        c.set(w);
+    });
+}
+
 fn directive_paths(bytes: &[u8], i: usize, rd: Reading, out: &mut Vec<(usize, usize)>) {
     out.clear();
     let kind = directive_kind(bytes, i, rd);
     let mut todo = std::collections::BTreeSet::from([i]);
     let mut memo = None;
     while let Some(e) = todo.pop_first() {
+        count_directive_pop();
         if kind == DirKind::RawFrom(e) {
             out.push(raw_line_end(bytes, e, rd));
         }
@@ -2441,6 +2480,7 @@ fn header_name_end(
     }
     let mut j = i + 1;
     let (stop, end) = loop {
+        count_header_name_char();
         let Some((c, next)) = pchar(bytes, j, rd) else { break (j, None) };
         j = match c {
             b'>' => break (j, Some(next)),

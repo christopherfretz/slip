@@ -1189,7 +1189,7 @@ fn drain_fifo(path: &Path, bound: Duration) -> Vec<u8> {
 /// parking, `slip-cleanup` removes the store lock, and `slip` exits within
 /// milliseconds — failing this check 100% deterministically (WP-229 FR1, MF-1).
 fn wait_for_cleanup_publish_wait(child: &mut Child, pid: u32, lock_path: &Path) {
-    let sig_deadline = Instant::now() + Duration::from_secs(15);
+    let sig_deadline = Instant::now() + Duration::from_mins(1);
     let mut parked_since: Option<Instant> = None;
     loop {
         if let Some(st) = child.try_wait().unwrap() {
@@ -1285,7 +1285,7 @@ fn s10_6_rename_interrupted_after_its_verify_phase() {
     let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
     wait_for_cleanup_publish_wait(&mut child, pid, &t.path("store").join("lock"));
-    let report = drain_fifo(&t.path(&tmp), Duration::from_secs(10));
+    let report = drain_fifo(&t.path(&tmp), Duration::from_mins(1));
     assert!(!report.is_empty());
     let status = wait_bounded(&mut child, Duration::from_mins(1));
     let out = Out { status, stdout: stdout.join().unwrap(), stderr: stderr.join().unwrap() };

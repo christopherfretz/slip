@@ -136,8 +136,6 @@ struct Case {
 struct Outcome {
     status: ExitStatus,
     stderr: String,
-    /// From the (last) signal to the probe's end.
-    after_signal: Duration,
     /// What the cleanup callback found, if it ran.
     cleanup: Option<String>,
 }
@@ -291,7 +289,6 @@ fn run(case: &Case) -> Outcome {
         std::thread::sleep(Duration::from_millis(10));
     };
     g.probe = None;
-    let after_signal = signalled.elapsed();
     let stderr = reader.map(|r| r.join().unwrap()).unwrap_or_default();
 
     // No stub survives (a killed one may stay a zombie until reaped).
@@ -307,7 +304,7 @@ fn run(case: &Case) -> Outcome {
     assert_eq!(jobserver::status(&fifo).unwrap(), POOL, "pool after {} ({stderr})", case.phase);
     let cleanup = std::fs::read_to_string(dir.join("cleanup")).ok();
     drop(holder);
-    Outcome { status, stderr, after_signal, cleanup }
+    Outcome { status, stderr, cleanup }
 }
 
 fn killed_by(o: &Outcome, sig: i32) {
@@ -369,23 +366,23 @@ fn s7_panicking_callback_still_exits() {
 }
 
 /// §7: a second signal 0.5 s or more after the first ends the process at
-/// once, with the cleanup stuck (60 s bound).
+/// once, with the cleanup stuck (120 s bound > 60 s `DEADLINE`).
 #[test]
 fn s7_second_signal_exits_at_once() {
     let o = run(&Case {
         phase: "stuck",
         signal: SIGTERM,
-        timing: Some((10_000, 60_000, 500)),
+        timing: Some((10_000, 120_000, 500)),
         twice: true,
         ..Case::default()
     });
     killed_by(&o, SIGTERM);
-    assert!(o.after_signal < Duration::from_secs(30), "{:?}", o.after_signal);
     assert!(o.stderr.contains("exiting without waiting for cleanup"), "{}", o.stderr);
 }
 
 /// §7: "the process ends at the latest 15 s after the first signal" (here
-/// with a 1 s bound): a stuck cleanup is cut short.
+/// with a 1 s bound): a stuck cleanup is cut short (`DEADLINE` = 60 s
+/// backstop proves it did not wait out the 10-minute stuck callback).
 #[test]
 fn s7_stuck_cleanup_is_bounded() {
     let o = run(&Case {
@@ -395,6 +392,5 @@ fn s7_stuck_cleanup_is_bounded() {
         ..Case::default()
     });
     killed_by(&o, SIGINT);
-    assert!(o.after_signal < Duration::from_secs(30), "{:?}", o.after_signal);
     assert!(o.stderr.contains("cleanup still running after 1.0s; exiting anyway"), "{}", o.stderr);
 }

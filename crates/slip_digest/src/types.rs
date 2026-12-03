@@ -145,6 +145,7 @@ impl Walk<'_> {
         reason = "the names of digest-kinds: s stream, d declaration, e entity, n node, q type"
     )]
     pub(crate) fn type_digest(&mut self, q: QualType, no_exc: bool) -> TypeRef {
+        self.bump_type_steps(1);
         // Numbering an owner reads no type (`local.rs`).
         if crate::local::numbering_mode(self) {
             return TypeRef { digest: Digest([0; 32]), cause: None, spelling: false, refs: false };

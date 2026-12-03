@@ -650,6 +650,18 @@ pub fn digest(input: &Input<'_>, options: &Options<'_>) -> Output {
     walk::run(input, options)
 }
 
+/// [`digest`] together with exact per-subsystem walk work counters
+/// (test and diagnostic use only, WP-235).
+#[doc(hidden)]
+pub use walk::DigestWork;
+
+/// [`digest`] together with its exact [`DigestWork`] counters
+/// (test and diagnostic use only, WP-235).
+#[doc(hidden)]
+pub fn digest_counted(input: &Input<'_>, options: &Options<'_>) -> (Output, DigestWork) {
+    walk::run_kept(input, options, &[], |w, _, o| (o, w.digest_work.get()))
+}
+
 /// [`digest`], counting rule use (when `options.rule_use`) with
 /// `Declared.kept`: `kept` ascending, as `Declared::kept` gives it
 /// (`spec/verify.md` §9.2, §9.5). An entity whose key is in `kept` counts

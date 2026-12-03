@@ -1029,6 +1029,7 @@ pub(crate) fn canonical_decl(w: &mut Walk<'_>, e: DeclId) -> DeclId {
     let ast = w.ast;
     let mut best: Option<(Vec<u8>, Vec<DeclId>)> = None;
     for d in w.chain(e) {
+        w.bump_unit_steps(1);
         #[cfg(test)]
         tests::count_candidate(false);
         let class = ast.decls.lexical_ctx(d).and_then(|c| w.key_bytes(c)).unwrap_or_default();
@@ -1044,6 +1045,7 @@ pub(crate) fn canonical_decl(w: &mut Walk<'_>, e: DeclId) -> DeclId {
     }
     let mut least: Option<(Digest, DeclId)> = None;
     for d in tied {
+        w.bump_unit_steps(1);
         #[cfg(test)]
         tests::count_candidate(true);
         let saved = w.take_unit();
@@ -1766,6 +1768,7 @@ impl Walk<'_> {
         };
         if ast.decls.redecl(start).is_none() {
             self.count_work(1);
+            self.bump_chain_steps(1);
             return SmallDecls::one(e);
         }
         let mut out = SmallDecls::new();
@@ -1789,6 +1792,7 @@ impl Walk<'_> {
             out.push(e);
         }
         self.count_work(out.len() as u64);
+        self.bump_chain_steps(out.len() as u64);
         out
     }
 
@@ -1954,12 +1958,12 @@ mod tests {
             }
             s
         };
-        let run = |n: usize| -> std::time::Duration {
+        let run = |n: usize| -> crate::walk::DigestWork {
             let text = src(n);
             let j = with_walk(&text, |w| w.entity(named(w, "j", DeclKind::Function)[0]));
             READS.with(|r| r.borrow_mut().clear());
             CANDIDATES.with(|c| c.set((0, 0)));
-            let (all, took) = units_timed(&text);
+            let (all, work) = units_counted(&text);
             let derived = all
                 .into_iter()
                 .filter(|(class, name, _, _)| *class == GroupClass::Derived && name == "j(long)")
@@ -1969,11 +1973,29 @@ mod tests {
             let (keyed, read) = CANDIDATES.with(std::cell::Cell::get);
             assert_eq!(read, 0, "no tie, no candidate's stream read");
             assert_eq!(keyed, n as u64, "each candidate keyed once");
-            took
+            work
         };
         let small = run(200);
         let large = run(2000);
-        assert!(large < small * 30, "200: {small:?}, 2000: {large:?}");
+        assert!(small.total() > 0 && small.unit_steps > 0);
+        assert!(
+            large.total() < small.total() * 20,
+            "total work 200: {} ({small:?}), 2000: {} ({large:?})",
+            small.total(),
+            large.total(),
+        );
+        assert!(
+            large.unit_steps < small.unit_steps * 20,
+            "unit_steps 200: {}, 2000: {}",
+            small.unit_steps,
+            large.unit_steps,
+        );
+        assert!(
+            large.chain_steps < small.chain_steps * 20,
+            "chain_steps 200: {}, 2000: {}",
+            small.chain_steps,
+            large.chain_steps,
+        );
     }
 
     /// The kind of `d`'s lexical context's own `SpecInfo`, if any.
@@ -2171,11 +2193,13 @@ mod tests {
 
     /// The units of `src`: (class, name, key, digest).
     fn units(src: &str) -> Vec<(GroupClass, String, Digest, Digest)> {
-        units_timed(src).0
+        units_counted(src).0
     }
 
-    /// `units(src)`, and how long the digest took (not the parse).
-    fn units_timed(src: &str) -> (Vec<(GroupClass, String, Digest, Digest)>, std::time::Duration) {
+    /// `units(src)`, and the exact [`crate::walk::DigestWork`] of the walk (WP-235).
+    fn units_counted(
+        src: &str,
+    ) -> (Vec<(GroupClass, String, Digest, Digest)>, crate::walk::DigestWork) {
         let files = [("main.cpp", src)];
         let snippet = slip_kiln::snippet::Snippet {
             files: &files,
@@ -2208,9 +2232,7 @@ mod tests {
                     reach_net: false,
                     owned_lists: false,
                 };
-                let t = std::time::Instant::now();
-                let o = crate::digest(&input, &options);
-                let took = t.elapsed();
+                let (o, work) = crate::digest_counted(&input, &options);
                 let names: std::collections::BTreeMap<Digest, String> =
                     o.names.iter().cloned().collect();
                 let mut out = Vec::new();
@@ -2220,7 +2242,7 @@ mod tests {
                         out.push((g.class, name, u.key, u.digest));
                     }
                 }
-                (out, took)
+                (out, work)
             },
         )
         .expect("the snippet parses")

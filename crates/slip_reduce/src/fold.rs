@@ -500,6 +500,17 @@ impl fmt::Display for FoldError {
 
 impl std::error::Error for FoldError {}
 
+/// Exact work counters recorded during [`fold`] (test and diagnostic use only, WP-235).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FoldWork {
+    /// Number of `Shards::open` calls.
+    pub shard_opens: u64,
+    /// Number of `FactBlob::from_bytes` decodes (one per distinct blob, not per shard ref).
+    pub blob_decodes: u64,
+    /// Number of `FactRow` visits across decoded blobs.
+    pub row_visits: u64,
+}
+
 /// The complete output of [`fold`]: the basis root, its canonical parts, the
 /// encoded part blobs ready to publish, and accounting counters.
 #[derive(Clone, Debug)]
@@ -521,6 +532,9 @@ pub struct FoldOutput {
     pub total_blob_refs: u64,
     /// Number of fixed-point iterations executed.
     pub fixed_point_steps: u64,
+    /// Exact work counters recorded during `fold` (WP-235).
+    #[doc(hidden)]
+    pub work: FoldWork,
     /// What each `stay` / `moves` policy entry bound to, in policy order (`spec/migrate.md` §4.2).
     pub bindings: Vec<PolicyBinding>,
     /// What the fold did that the plan should say, in order: policy entries naming an
@@ -699,6 +713,7 @@ struct Pass1Summary {
     /// `observer_blobs` order.
     owned_inputs: Vec<Vec<Vec<u8>>>,
     total_blob_refs: u64,
+    shard_opens: u64,
 }
 
 /// True if `path` ends with a C/C++/ObjC/CUDA translation-unit source extension.
@@ -787,9 +802,11 @@ pub fn fold(
     let mut errored_observers: Vec<ObserverError> = Vec::new();
     let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
+    let mut shard_opens: u64 = 0;
 
     for i in 0..shards.len() {
         let expected_obs = shards.observer(i);
+        shard_opens += 1;
         let raw = shards
             .open(i)
             .map_err(|detail| FoldError::BadShard { observer: expected_obs, detail })?;
@@ -874,6 +891,7 @@ pub fn fold(
         observer_ids,
         owned_inputs,
         total_blob_refs,
+        shard_opens,
     };
     fold_from_summary(summary, blobs, files, options)
 }
@@ -942,6 +960,7 @@ fn fold_from_summary(
         observer_ids,
         owned_inputs,
         total_blob_refs,
+        shard_opens,
     } = summary;
 
     // Reset per-fold state on every registered rule so reusing `FoldOptions` never leaks rows.
@@ -998,6 +1017,8 @@ fn fold_from_summary(
     // blob that carries it, and the file of every blob that carries one.
     let mut file_readings: BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>> = BTreeMap::new();
     let mut reading_blob_file: HashMap<u32, Vec<u8>> = HashMap::new();
+    let mut blob_decodes: u64 = 0;
+    let mut row_visits: u64 = 0;
 
     for (&blob_id, &(multiplicity, blob_idx)) in &blob_counts {
         let bytes = blobs
@@ -1015,6 +1036,7 @@ fn fold_from_summary(
                 detail: format!("blob bytes hash to {actual}, not {blob_id}"),
             });
         }
+        blob_decodes += 1;
         let blob = FactBlob::from_bytes(&bytes)
             .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
         touched_files.insert(blob.file.clone());
@@ -1064,6 +1086,7 @@ fn fold_from_summary(
         }
 
         for row in &blob.rows {
+            row_visits += 1;
             match row.kind {
                 FACT_KIND_OWNERSHIP => {
                     let fact = OwnershipFact::from_bytes(&row.payload).map_err(|e| {
@@ -2542,6 +2565,7 @@ fn fold_from_summary(
         distinct_blobs: blob_counts.len() as u64,
         total_blob_refs,
         fixed_point_steps,
+        work: FoldWork { shard_opens, blob_decodes, row_visits },
         bindings,
         notes,
         unkeyed_blocks,
@@ -3835,6 +3859,7 @@ pub fn verify_basis_with_prior(
         observer_ids,
         owned_inputs,
         total_blob_refs,
+        shard_opens: 0,
     };
     let folded = fold_from_summary(summary, blobs, files, options)?;
 

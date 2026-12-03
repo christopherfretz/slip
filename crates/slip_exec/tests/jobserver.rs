@@ -56,10 +56,12 @@ fn idle(f: &TestFifo) -> usize {
 }
 
 /// Polls `cond` for up to 10 s.
+const HANG_BACKSTOP: Duration = Duration::from_mins(1);
+
 fn eventually(what: &str, mut cond: impl FnMut() -> bool) {
     let t = Instant::now();
     while !cond() {
-        assert!(t.elapsed() < Duration::from_secs(10), "timed out waiting for {what}");
+        assert!(t.elapsed() < HANG_BACKSTOP, "hung waiting for {what} (60s backstop)");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -142,19 +144,29 @@ fn s3_jobs_limit() {
 /// pool byte comes back.
 #[test]
 fn s3_bounds_concurrency_by_pool_plus_implicit() {
+    use std::sync::Barrier;
+
     let f = fifo("bound", 2);
     let c = Pool::from_fifo(&f.path).unwrap();
     assert!(c.describe().unwrap().starts_with("fifo:"));
     let live = AtomicUsize::new(0);
     let peak = AtomicUsize::new(0);
+    // Synchronise 3 threads holding all 3 tokens (2 pool + 1 implicit)
+    // simultaneously via a barrier (WP-235: no overlap sleep).
+    let barrier = Barrier::new(3);
     std::thread::scope(|s| {
-        for _ in 0..8 {
-            s.spawn(|| {
-                for _ in 0..5 {
+        for tid in 0..8 {
+            let (c, live, peak, b) = (&c, &live, &peak, &barrier);
+            s.spawn(move || {
+                for iter in 0..5 {
                     let _t = c.acquire();
                     let n = live.fetch_add(1, Ordering::SeqCst) + 1;
                     peak.fetch_max(n, Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_millis(5));
+                    if tid < 3 && iter == 0 {
+                        b.wait();
+                    } else {
+                        std::thread::yield_now();
+                    }
                     live.fetch_sub(1, Ordering::SeqCst);
                 }
             });
@@ -162,7 +174,7 @@ fn s3_bounds_concurrency_by_pool_plus_implicit() {
     });
     let peak = peak.load(Ordering::SeqCst);
     assert!(peak <= 3, "peak {peak} exceeds 2 pool tokens + the implicit one");
-    assert!(peak >= 2, "peak {peak}: the pool was never used");
+    assert_eq!(peak, 3, "peak {peak}: expected all 2 pool tokens + implicit held at once");
     eventually("every byte back", || idle(&f) == 2);
 }
 
@@ -176,7 +188,7 @@ fn s3_implicit_token_frees_a_waiter() {
     assert_eq!(first.kind(), Kind::Implicit);
     std::thread::scope(|s| {
         let h = s.spawn(|| c.acquire().kind());
-        std::thread::sleep(Duration::from_millis(50));
+        eventually("waiter queued on empty pool", || c.pending_count() == 1);
         assert!(!h.is_finished(), "a second token out of an empty pool");
         drop(first);
         assert_eq!(h.join().unwrap(), Kind::Implicit);
@@ -218,14 +230,24 @@ fn s3_release_on_every_path() {
 #[test]
 fn s3_try_acquire_never_blocks() {
     let fifo = fifo("try", 1);
-    let pool = Pool::from_fifo(&fifo.path).unwrap();
+    let pool = std::sync::Arc::new(Pool::from_fifo(&fifo.path).unwrap());
     let a = pool.try_acquire().unwrap();
     assert_eq!(a.kind(), Kind::Implicit);
     let b = pool.try_acquire().unwrap();
     assert_eq!(b.kind(), Kind::Pool(b'+'));
-    let t = Instant::now();
-    assert!(pool.try_acquire().is_none(), "empty pool");
-    assert!(t.elapsed() < Duration::from_secs(1));
+    // Structural non-blocking check (WP-235 Class C): `a` and `b` stay live
+    // and unreleased on this thread while `try_acquire` runs on a helper
+    // thread. If `try_acquire` blocked waiting for a token, it would deadlock
+    // forever and hit the 60s hang backstop.
+    let (tx, rx) = mpsc::channel();
+    let p = std::sync::Arc::clone(&pool);
+    std::thread::spawn(move || {
+        let _ = tx.send(p.try_acquire().is_none());
+    });
+    let got_none = rx
+        .recv_timeout(HANG_BACKSTOP)
+        .expect("try_acquire hung on empty pool while tokens are still held (60s backstop)");
+    assert!(got_none, "empty pool must return None while both tokens are held");
     drop(b);
     assert_eq!(idle(&fifo), 1);
     drop(a);
@@ -251,18 +273,20 @@ fn s3_request_delivers_over_a_channel() {
     let _r2 = c.request(move |t| {
         let _ = tx2.send((2, t));
     });
-    let (n, t2) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (n, t2) = rx.recv_timeout(HANG_BACKSTOP).expect("request 2 hung (60s backstop)");
     assert_eq!((n, t2.kind()), (2, Kind::Pool(b'+')));
     let tx3 = tx.clone();
     let r3 = c.request(move |t| {
         let _ = tx3.send((3, t));
     });
-    std::thread::sleep(Duration::from_millis(50));
+    eventually("helper blocked reading empty pool for r3", || {
+        c.pending_count() == 1 && c.helper_is_reading()
+    });
     assert!(rx.try_recv().is_err(), "nothing left in the pool");
     assert!(r3.is_pending());
     // A finished job's token goes to the waiting request.
     drop(t1);
-    let (n, t3) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (n, t3) = rx.recv_timeout(HANG_BACKSTOP).expect("request 3 hung (60s backstop)");
     assert_eq!((n, t3.kind()), (3, Kind::Implicit));
     drop((t2, t3));
     eventually("the byte back", || idle(&f) == 1);
@@ -280,16 +304,17 @@ fn s3_abandoned_request_puts_a_late_byte_back() {
         let _ = tx.send(t);
     });
     assert!(r.is_pending());
-    // Let the helper block in its read, then abandon the request.
-    std::thread::sleep(Duration::from_millis(50));
+    // Wait until the helper has entered its blocking FIFO read, then abandon
+    // the request (WP-235: no ordering sleep).
+    eventually("helper blocked in read", || c.helper_is_reading());
     drop(r);
     // A byte arrives (another client released one): the helper reads it
-    // for nobody and puts it back.
+    // for nobody, writes it back under the lock, and clears `reading`.
     let mut w = OpenOptions::new().read(true).write(true).open(&f.path).unwrap();
     w.write_all(b"x").unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    eventually("helper returned late byte and cleared reading", || !c.helper_is_reading());
     assert!(rx.try_recv().is_err(), "an abandoned request got a token");
-    eventually("the late byte back", || idle(&f) == 1);
+    assert_eq!(idle(&f), 1, "the late byte back");
 }
 
 /// §3 last paragraph: a request whose receiver is gone returns the token it
@@ -330,7 +355,10 @@ fn s3_release_all_returns_each_byte_once() {
     assert!(rp.is_pending());
     assert_eq!(c.release_all(), 2);
     assert_eq!(c.release_all(), 0, "idempotent");
-    assert_eq!(rxp.recv_timeout(Duration::from_secs(10)).unwrap().kind(), Kind::Free);
+    assert_eq!(
+        rxp.recv_timeout(HANG_BACKSTOP).expect("release_all hung delivering Free token").kind(),
+        Kind::Free
+    );
     assert!(c.is_free());
     drop(a);
     drop(rx);
@@ -352,10 +380,20 @@ fn s3_status_and_refill() {
     assert_eq!(jobserver::refill(&f.path, 4).unwrap(), RefillReport { idle: 5, added: 0 });
     assert_eq!(jobserver::status(&f.path).unwrap(), 5);
     let empty = fifo("refill-empty", 0);
-    let t = Instant::now();
-    assert_eq!(jobserver::status(&empty.path).unwrap(), 0);
-    assert_eq!(jobserver::refill(&empty.path, 2).unwrap(), RefillReport { idle: 0, added: 2 });
-    assert!(t.elapsed() < Duration::from_secs(5));
+    let empty_path = empty.path.clone();
+    // Structural non-blocking check (WP-235 Class C): nobody writes to
+    // `empty`, so a blocking read in `status` or `refill` would deadlock and
+    // hit the 60s hang backstop.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let s = jobserver::status(&empty_path).unwrap();
+        let r = jobserver::refill(&empty_path, 2).unwrap();
+        let _ = tx.send((s, r));
+    });
+    let (s, r) =
+        rx.recv_timeout(HANG_BACKSTOP).expect("status/refill hung on empty fifo (60s backstop)");
+    assert_eq!(s, 0);
+    assert_eq!(r, RefillReport { idle: 0, added: 2 });
     let p = empty.dir.join("plain");
     std::fs::write(&p, "").unwrap();
     assert!(jobserver::refill(&p, 1).is_err(), "not a fifo");

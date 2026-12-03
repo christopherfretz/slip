@@ -360,16 +360,32 @@ impl Inclusions {
         interner: &Interner,
         main_file: Option<FileId>,
     ) -> Inclusions {
-        let mut rows = inclusion_rows(record);
+        Self::from_record_counted(record, sm, interner, main_file).0
+    }
 
-        let (names, name_strs) = read_names(record, interner);
-        let def_origin = collect_def_origins(record, sm, main_file, &rows, &names);
+    /// [`Self::from_record`] together with an exact work-step counter
+    /// (directive placements, sort comparisons, def/read/walk visits).
+    /// Test and diagnostic use only (WP-235).
+    #[doc(hidden)]
+    pub fn from_record_counted(
+        record: &PpRecord,
+        sm: &SourceManager,
+        interner: &Interner,
+        main_file: Option<FileId>,
+    ) -> (Inclusions, u64) {
+        let mut work_steps = 0u64;
+        let mut rows = inclusion_rows(record);
+        work_steps += rows.len() as u64;
+
+        let (names, name_strs) = read_names(record, interner, &mut work_steps);
+        let def_origin = collect_def_origins(record, sm, main_file, &rows, &names, &mut work_steps);
 
         let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
-            skipped_conds(record, sm, &mut rows, &def_origin);
+            skipped_conds(record, sm, &mut rows, &def_origin, &mut work_steps);
 
         let tracked = Tracked { names: &names, name_strs, state: state_builtins(interner) };
-        let stream = build_stream(record, sm, main_file, &rows, tracked, &def_origin);
+        let stream =
+            build_stream(record, sm, main_file, &rows, tracked, &def_origin, &mut work_steps);
         // WP-180's `macro_walk` needs macro definitions, `#undef`s, push/pop
         // events, and condition reads, which `PpRecordScope::Structure` omits
         // (Kiln #976 / WP-3729): fail closed (`incomplete`) if a record was
@@ -377,7 +393,7 @@ impl Inclusions {
         // enclosing `CondIx`.
         let incomplete =
             record_incomplete(record.gaps(), record.scope().is_full(), unplaced_skipped_inc);
-        Inclusions {
+        let inc = Inclusions {
             main_file,
             main_skipped_conds,
             imported_skipped_conds,
@@ -385,14 +401,19 @@ impl Inclusions {
             incomplete,
             stream,
             cond_lines: crate::ranges::CondLines::of_record(record, sm),
-        }
+        };
+        (inc, work_steps)
     }
 }
 
 /// Every macro name some condition reads, then the guard macro of every
 /// inclusion skipped by its guard (design 180r3 G4), with a dense index and
 /// its spelling.
-fn read_names(record: &PpRecord, interner: &Interner) -> (HashMap<Symbol, u32>, Vec<Box<str>>) {
+fn read_names(
+    record: &PpRecord,
+    interner: &Interner,
+    work_steps: &mut u64,
+) -> (HashMap<Symbol, u32>, Vec<Box<str>>) {
     let mut names: HashMap<Symbol, u32> = HashMap::new();
     let mut name_strs: Vec<Box<str>> = Vec::new();
     let mut add = |name: Symbol| {
@@ -403,11 +424,14 @@ fn read_names(record: &PpRecord, interner: &Interner) -> (HashMap<Symbol, u32>, 
         }
     };
     for c in 0..record.conds().len() {
+        *work_steps += 1;
         for r in record.reads(CondIx::from_index(c)) {
+            *work_steps += 1;
             add(r.name);
         }
     }
     for inc in record.incs() {
+        *work_steps += 1;
         if let IncOutcome::SkippedGuard { def: Some(d) } = inc.outcome {
             add(record.def(d).def.name());
         }
@@ -463,9 +487,11 @@ fn collect_def_origins(
     main_file: Option<FileId>,
     rows: &[InclusionRow],
     names: &HashMap<Symbol, u32>,
+    work_steps: &mut u64,
 ) -> Vec<Option<DefOrigin>> {
     let mut def_origin: Vec<Option<DefOrigin>> = Vec::with_capacity(record.defs().len());
     for def in record.defs() {
+        *work_steps += 1;
         if !def.hash.is_valid() || !names.contains_key(&def.def.name()) {
             def_origin.push(None);
             continue;
@@ -654,6 +680,7 @@ fn skipped_conds(
     sm: &SourceManager,
     rows: &mut [InclusionRow],
     def_origin: &[Option<DefOrigin>],
+    work_steps: &mut u64,
 ) -> (Vec<SkippedCond>, Vec<ImportedSkippedCond>, bool) {
     // `reads_earlier_self` of every branch so far, by opener: an
     // earlier branch's read counts for every later branch.
@@ -662,6 +689,7 @@ fn skipped_conds(
     let mut main_skipped_conds: Vec<SkippedCond> = Vec::new();
     let mut imported_skipped_conds: Vec<ImportedSkippedCond> = Vec::new();
     for (c_idx, cond) in record.conds().iter().enumerate() {
+        *work_steps += 1;
         let c = CondIx::from_index(c_idx);
         let skipped = matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated);
         let ctx = record.inclusion_of(sm, cond.hash);
@@ -810,10 +838,12 @@ fn place_items(
     names: &HashMap<Symbol, u32>,
     def_map: &[u32],
     slots: Slots,
+    work_steps: &mut u64,
 ) -> Vec<Vec<(u32, u32, Item)>> {
     let mut per: Vec<Vec<(u32, u32, Item)>> = (0..slots.len()).map(|_| Vec::new()).collect();
     let mut seq: u32 = 0;
     let mut place = |per: &mut Vec<Vec<(u32, u32, Item)>>, loc: Loc, item: Item| {
+        *work_steps += 1;
         let at = sm.expansion_loc(loc);
         let slot =
             if at.is_valid() { slots.of(record.inclusion_of(sm, at)) } else { slots.unknown() };
@@ -845,7 +875,10 @@ fn place_items(
         place(&mut per, im.at, Item::Image(i as u32));
     }
     for v in &mut per {
-        v.sort_unstable_by_key(|&(at, seq, _)| (at, seq));
+        v.sort_unstable_by(|a, b| {
+            *work_steps += 1;
+            (a.0, a.1).cmp(&(b.0, b.1))
+        });
     }
     per
 }
@@ -913,18 +946,21 @@ fn build_stream(
     rows: &[InclusionRow],
     tracked: Tracked<'_>,
     def_origin: &[Option<DefOrigin>],
+    work_steps: &mut u64,
 ) -> PpStream {
     const NONE: u32 = NO_DEF;
     let Tracked { names, name_strs, state } = tracked;
     let (def_map, defs) = compact_defs(record, names, def_origin);
+    *work_steps += record.defs().len() as u64;
     let compact = |d: Option<DefIx>| -> Option<u32> {
         d.and_then(|d| def_map.get(d.index()).copied()).filter(|&x| x != NONE)
     };
 
     let (reads, read_lo) = compact_reads(record, names, &compact, &state);
+    *work_steps += reads.len() as u64;
 
     let slots = Slots { rows: rows.len(), images: record.images().len() };
-    let per = place_items(record, sm, rows, names, &def_map, slots);
+    let per = place_items(record, sm, rows, names, &def_map, slots, work_steps);
     let cx = EventCtx { names, def_map: &def_map, read_lo: &read_lo };
 
     let file_of = |slot: usize, at: u32| -> Option<FileId> {

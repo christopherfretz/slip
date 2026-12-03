@@ -296,6 +296,7 @@ fn walk_items(w: &mut Walk<'_>, s: &mut Stream, first: Item) {
     let mut stack: Vec<Item> = vec![first];
     let mut items: Vec<Item> = Vec::new();
     while let Some(item) = stack.pop() {
+        w.bump_expr_steps(1);
         match item {
             Item::Node(e, keep) => {
                 write_node(w, s, e, keep, false, &mut items);

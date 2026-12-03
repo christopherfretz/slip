@@ -38,6 +38,7 @@ pub(crate) fn child(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) {
     }
     let mut next = Some(st);
     while let Some(cur) = next {
+        w.bump_stmt_steps(1);
         next = node(w, s, cur);
     }
     w.leave_node();

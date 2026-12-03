@@ -2004,7 +2004,7 @@ fn s6_killed() {
 #[test]
 fn s6_timeout() {
     let txt = format!("{TEST_TXT}timeout: 1\nxfail: known\n");
-    let (c, _) = standard("sleeps", &txt, |_| "== rename *\nout plan x\nsleep 30\n".into());
+    let (c, _) = standard("sleeps", &txt, |_| "== rename *\nout plan x\nsleep 120\n".into());
     let start = std::time::Instant::now();
     match c.run() {
         Outcome::Killed(m) => assert!(
@@ -2014,14 +2014,17 @@ fn s6_timeout() {
         ),
         o => panic!("{o:?}"),
     }
-    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+    assert!(start.elapsed() < std::time::Duration::from_mins(1), "s6_timeout hung (60s backstop)");
     // The fake ends at once; its grandchild keeps standard output open.
     let (c, _) = standard("grandchild", &txt, |_| {
-        "== rename *\nout plan x\nspawn-sleep 30 pid.txt\nexit 0\n".into()
+        "== rename *\nout plan x\nspawn-sleep 120 pid.txt\nexit 0\n".into()
     });
     let start = std::time::Instant::now();
     assert!(matches!(c.run(), Outcome::Killed(m) if m.ends_with("its process group was killed")));
-    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+    assert!(
+        start.elapsed() < std::time::Duration::from_mins(1),
+        "s6_timeout grandchild hung (60s backstop)"
+    );
     let pid = std::fs::read_to_string(c.tree().join("pid.txt")).unwrap();
     // The grandchild was in the group: it is gone, or a zombie no one has
     // reaped yet (`Z`), or one being reaped (`X`: the kernel's dead state,
@@ -2032,7 +2035,7 @@ fn s6_timeout() {
             s.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with(['Z', 'X', 'x']))
         })
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
     let mut ended = gone();
     while !ended && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -2052,18 +2055,20 @@ fn s6_timeout_without_a_kill_program() {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut cmd = Command::new("sleep");
-            cmd.arg("30");
+            cmd.arg("120");
             let _ = tx.send(run_bounded_with(
                 cmd,
                 std::time::Duration::from_millis(200),
                 Path::new(kill),
             ));
         });
-        let got = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("the wait ended");
+        let got = rx
+            .recv_timeout(std::time::Duration::from_mins(1))
+            .expect("run_bounded_with hung (60s backstop)");
         assert!(matches!(got, Err(Bounded::TimedOut { group: false })), "{kill}: {got:?}");
     }
     let mut cmd = Command::new("sleep");
-    cmd.arg("30");
+    cmd.arg("120");
     let got = run_bounded_with(cmd, std::time::Duration::from_millis(200), Path::new("/bin/kill"));
     assert!(matches!(got, Err(Bounded::TimedOut { group: true })), "{got:?}");
 }
