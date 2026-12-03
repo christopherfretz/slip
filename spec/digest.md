@@ -958,12 +958,14 @@ the root is what the substitution built.
 stream := k: uv 1, form: uv 1 (the root), outcome: uv, deduced: list<ArgView>,
           slots: list<Slot>
 Slot   := 0 not reached | 1 failed | 2 list<Root>
-Root   := 1 expression: the expression as a child (§6), operands
-        | 2 type: the type's digest, operands
+Root   := 1 expression: the expression as a child (§6), operands, names
+        | 2 type: the type's digest, operands, names
         | 3 template: ArgView
         | 4 value: ArgView
-        | 5 pack: list<Root>
+        | 5 pack: indeterminate (substitution/pack-root)
 operands := count, then each entry as an operand unit writes it (§2.4)
+names  := list<ref>: the declarations the names written in the root's
+          types bind, in walk order
 ```
 
 A slot is one written argument of the partial specialisation; Kiln's
@@ -976,6 +978,40 @@ specialisation in a slot (`void_t<typename T::X>`) are read: the
 binding of `T::X` is in the unit even though the slot's canonical type
 is `void`.
 
+**The names a root's sugar binds (WP-267 fix round 1).** A root has no
+ledger rows, so §2.4's rule that the names in a type are the ledger's
+leaves them unread there. A canonical type can stay the same while a
+name in its sugar binds another declaration: in
+`typename E<typename T::X>::type`, the slot's canonical type is `void`
+on both sides, and `T::X` is only in the qualifier `E<…>::`, as the
+argument of a class template specialisation (not an alias's, which
+§2.4's site 8 reads). So each expression or type root ends with
+`names`. They are what Layer S gives as `Slot::Names` (a typedef-name's
+typedef, a using-declaration's shadow, a class or enumeration, a
+template parameter) for every written type the root's walk reads. That walk covers the root's
+type and the types its expressions hold, and through them every
+qualifier and every argument list written in that sugar. It stops where
+§2.4's walk stops: at a substituted parameter's replacement (the
+deduced arguments are written), at a typedef's or alias's underlying
+type (its own declaration's), and at a deduced type. Each name is
+written as a `ref` (§4), so a rule maps it as it maps any reference. A
+walk cut by the operand walk's depth bound is indeterminate
+(`substitution/sugar-depth`). The canonical type stays the type's
+digest; the names add what it does not say. A qualifier's namespace or
+namespace alias is not a name here: it binds nothing the type keeps,
+only scopes the lookup of the next component, whose binding is written.
+So `void_t<…>` and `::acme::void_t<…>` give the same names, as relocate
+needs when it requalifies a partial's arguments
+(`relocate_render.rs` `render_wp221_libcxx_class_traits_has_xxx`). An
+alias template's own name is not one either: its arguments are §2.4
+site 8's, and what it denotes is the canonical type.
+
+**What a slot holds (Kiln's limit).** An `Args` slot holds each
+argument as the substitution built it, before its conversion to the
+parameter's type (Kiln §18.14.10). A non-type argument is therefore the
+expression as substituted, not the converted value; the value is in
+`disc`, which holds the canonical, converted arguments.
+
 **What fails closed.** A sentinel is a derived unit, kind
 `substitution`, parent the root, name `substitution(7)`, indeterminate:
 
@@ -987,15 +1023,50 @@ is `void`.
 | `Unrecorded::ModuleKeysLeftOut` | `substitution/module-keys-left-out` | module |
 | `subst_keys_complete()` false and none of the three | `substitution/incomplete` | image |
 | a key of a kind this stage does not read (`Satisfaction`, `DefaultArg`, `Alias`, or one Kiln adds) | `substitution/kind` | kind |
+| a key whose `D` is local | `substitution/local` | image |
 
-Inside a unit, a root slot of a tag the walk does not know
-(`substitution/root-tag`) or an argument a root cannot hold
-(`substitution/root-argument`) makes the unit indeterminate. A key whose
-`D` is local has no parent and is counted, not written
-(`digest.substitution.local`, WP-153 §6.4); no partial specialisation
-can be local, so a `PartialMatch` key never is. A key whose `D` has no
-key otherwise is written under the root with cause
-`substitution/parent`.
+The `kind` sentinel is stricter than WP-153 §6.3. It fails the
+translation unit closed on a key of **any** kind but `PartialMatch`, and
+the kinds are not read one by one. At the pin, Kiln opens keys only in
+partial-specialisation matching (`templ/order.rs`, all `PartialMatch`),
+but its own tests already open `Alias` and `DefaultArg` scopes. A Kiln
+pin that ships those would fail every translation unit closed. So a pin
+move checks, before it lands, that no key of another kind is committed:
+`other_keys` in `slip_digest/tests/subst_partial_match.rs`, asserted 0
+for every case, and the counters `digest.substitution.unread.*` on the
+corpus.
+
+The rows of the other kinds are still in Kiln's table, and they make
+the table "not whole" for two other readers, a conservative direction
+(WP-267 review N-2):
+- `<order>`'s operand unit writes its `kiln/written-refs-not-recorded`
+  entry (§2.4, L0) when any gap is recorded, the keys' own gaps
+  included;
+- relaxation's `written_refs` and `pattern_nodes` checks (`relax.rs`)
+  require `unrecorded()` to be empty.
+
+A keys-only gap (`PrefixKeys`, `ModuleKeys`, `ModuleKeysLeftOut`) so
+refuses more than the substitution units alone would. No reader takes it
+for a whole table.
+
+A `PrefixKeys` gap names how many files the prefix holds (Kiln's file
+ids below that count): one sentinel per such file, by its path.
+
+Inside a unit, these make the unit indeterminate:
+- a root slot of a tag the walk does not know (`substitution/root-tag`);
+- an argument a root cannot hold (`substitution/root-argument`);
+- a root element that is a pack (`substitution/pack-root`). Kiln writes
+  a pack expansion's elements flat in the slot's list, so none occurs at
+  the pin.
+
+A key whose `D` is local (WP-153 §6.4) has no parent key. It is counted
+(`digest.substitution.local`) and fails the translation unit closed with
+one `substitution/local` sentinel. No partial specialisation can be
+local, so a `PartialMatch` key never is.
+
+A key whose `D` has no key otherwise (more than 200 enclosing scopes, a
+key cycle) is written under the root. It carries the cause of `D`'s key,
+and `substitution/parent` when there is none.
 
 **Comparing.** As any derived unit: on both sides, unequal is a
 `derived_changed` finding of the substitution unit. On one side only it
@@ -1003,6 +1074,28 @@ is no finding of its own (WP-153 §3.9): the match that one image made
 and the other did not changes the outcome, which a unit both images
 have holds. A failed match commits no key and has no unit (WP-153
 §3.10, design 231r row 9).
+
+So does a match one image makes for two partials while the other image
+makes none. Kiln commits a key per completed match, and an ambiguous
+probe completes both. WP-136's pairs
+`subst-failed-class-partial-ambiguity*` are therefore differ pairs that
+verify: their only difference is one-sided substitution units.
+
+**Limits.**
+- `substitution-rows-not-read-by-relocate`: relocate's class-A test
+  (`requalify/rows.rs` `is_adl`) reads `specs()` rows and not a key's
+  rows (`SubstRef`). A name found by argument-dependent lookup only in a
+  partial's matched arguments is not seen as ADL there, so relocate
+  plans no requalification for it. Verify still reads the substitution
+  unit: the outcome is a refusal, not a wrong answer. The follow-up is
+  for relocate to read keyed rows.
+- An equal pair cannot change the spelling of an operand inside a
+  partial's matched arguments. Operands are written in the unit (§2.4,
+  site 4), so `subst-partial-match-sugar-operand` is an order swap, not
+  the respelling WP-153 §8 proposed.
+
+The operand counters (§12, `digest.operands.*`) count a substitution
+unit's inline entries as they count an operand unit's.
 
 The counters are in §12.
 

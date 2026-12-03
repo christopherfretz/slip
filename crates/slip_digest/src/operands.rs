@@ -1309,6 +1309,7 @@ fn function_slots(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, d
         | Slot::Splice
         | Slot::Unkept(_)
         | Slot::Denotes(_)
+        | Slot::Names(..)
         | Slot::Plain(_) => {}
     });
     decl_dep
@@ -1436,7 +1437,9 @@ pub(crate) fn scan(w: &mut Walk<'_>, q: QualType, out: &mut Vec<Op>, depth: u32)
         return;
     }
     let (idx, cached) = cached_bits(w, q);
-    if (cached & SCAN_CLEAN) != 0 {
+    // A type clean of operands still has names: a substitution unit's
+    // root walk collecting them (`Walk::subst_names`) reads every node.
+    if (cached & SCAN_CLEAN) != 0 && w.subst_names.is_none() {
         #[cfg(debug_assertions)]
         check_clean_hit(w, "scan", |w, fresh| {
             let types = &w.ast.types;
@@ -1496,6 +1499,13 @@ fn consume(w: &mut Walk<'_>, q: Option<QualType>, s: Slot, out: &mut Vec<Op>, d:
             }
         }
         Slot::Bound(ExprOperand::Profile(_)) | Slot::Denotes(_) | Slot::Plain(_) => {}
+        // What a written name binds is the ledger's (L3); a substitution
+        // unit's root has no rows, so its walk collects them (`subst.rs`).
+        Slot::Names(_, x) => {
+            if let Some(names) = w.subst_names.as_mut() {
+                names.push(x);
+            }
+        }
         Slot::Args(l) => args(w, l, out, d),
         // B5: an alias specialisation's written arguments, then the
         // operands inside them. Instantiation-dependent: the list is the

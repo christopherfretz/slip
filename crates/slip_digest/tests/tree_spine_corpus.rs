@@ -78,8 +78,13 @@ fn with_side_parsed<R>(
     let snippet = Snippet { files: &refs, main: "main.cpp", include: &[""], std: &head.std };
     let args: Vec<&str> = head.args.iter().map(String::as_str).collect();
     let defines: Vec<&str> = head.defines.iter().map(String::as_str).collect();
-    let extra =
-        Extra { args: &args, target: head.target.as_deref(), defines: &defines, undefines: &[] };
+    let extra = Extra {
+        args: &args,
+        target: head.target.as_deref(),
+        defines: &defines,
+        undefines: &[],
+        subst_keys_off: false,
+    };
     let errors_ok = head.errors;
     let r = parse_with_tables(&snippet, &extra, |p| {
         if p.errors > 0 && !errors_ok {

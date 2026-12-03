@@ -21,7 +21,8 @@
 use std::collections::BTreeMap;
 
 use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, digest};
-use slip_kiln::kiln::ast::written_refs::SubstKind;
+use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::written_refs::{RootSlot, SubstKind, SubstOutcome, Unrecorded};
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
 use slip_model::digests::Group;
@@ -87,6 +88,11 @@ fn relocate_rule() -> RuleTable {
 struct Table {
     partial_keys: usize,
     keyed_rows: usize,
+    /// Committed keys of any other kind: 0 at the pin. A Kiln pin that
+    /// commits `Alias` or `DefaultArg` keys fails every translation unit
+    /// closed (`substitution/kind`, `spec/digest.md` §2.5; WP-267 review
+    /// N-1), and its pin move sees it here first.
+    other_keys: usize,
 }
 
 fn digest_cpp(src: &str, rules: &RuleTable, args: &[&str]) -> (Output, Table) {
@@ -102,6 +108,8 @@ fn digest_cpp(src: &str, rules: &RuleTable, args: &[&str]) -> (Output, Table) {
             if k.kind == SubstKind::PartialMatch {
                 t.partial_keys += 1;
                 t.keyed_rows += refs.subst_rows(id).len();
+            } else {
+                t.other_keys += 1;
             }
         }
         let ro_fn = |_f: slip_kiln::kiln::source::FileId| false;
@@ -182,6 +190,7 @@ fn case(name: &str, body: &str, units: usize, rows: usize) {
         "{name}"
     );
     assert_eq!(table.keyed_rows, rows, "{name}: {table:?}");
+    assert_eq!(table.other_keys, 0, "{name}: keys of another kind (§2.5, pin moves): {table:?}");
     let bad: Vec<_> = causes(&pre)
         .into_iter()
         .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
@@ -622,4 +631,430 @@ fn one_sided_units_verify() {
         let pair = compare(&pre, &post);
         assert_eq!(pair.kind, VerdictKind::Verified, "{tail}: {:?}", pair.findings);
     }
+}
+
+// ---- WP-267 fix round 1, WA-1: a name bound during the match lives only
+// in non-alias type sugar while the canonical type stays the same. The
+// root's names (`spec/digest.md` §2.5) read it: here `E<typename T::X>`
+// is the qualifier of a member typedef whose canonical type is `void` (or
+// `int`) on both sides, and only the qualifier's argument binds `T::X`.
+
+/// The reviewer's repro: the member typedef `E<…>::type` is the slot.
+#[test]
+fn wa1_member_typedef() {
+    case(
+        "wa1_member_typedef",
+        "template <class> struct E { using type = void; };\n\
+         template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, typename E<typename T::X>::type> { static constexpr int v = 1; };\n\
+         int u = PP<NS::S>::v;\n",
+        1,
+        2,
+    );
+}
+
+/// libc++'s `__common_type_impl` shape (`common_type.h:62`): the member
+/// typedef inside an alias's written arguments.
+#[test]
+fn wa1_alias_argument() {
+    case(
+        "wa1_alias_argument",
+        "template <class> struct E { using type = int; };\n\
+         template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, void_t<typename E<typename T::X>::type>> { static constexpr int v = 1; };\n\
+         int u = PP<NS::S>::v;\n",
+        1,
+        2,
+    );
+}
+
+/// The member typedef inside an expression root (`sizeof`).
+#[test]
+fn wa1_expression_root() {
+    case(
+        "wa1_expression_root",
+        "template <class> struct E { using type = int; };\n\
+         template <class T, int = 0> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, sizeof(typename E<typename T::X>::type) * 0> { static constexpr int v = 1; };\n\
+         int u = PP<NS::S>::v;\n",
+        1,
+        2,
+    );
+}
+
+/// Under a variadic primary.
+#[test]
+fn wa1_variadic_primary() {
+    case(
+        "wa1_variadic_primary",
+        "template <class> struct E { using type = void; };\n\
+         template <class... T> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, typename E<typename T::X>::type> { static constexpr int v = 1; };\n\
+         int u = PP<NS::S, void>::v;\n",
+        1,
+        2,
+    );
+}
+
+// ---- The implementer's variants of WA-1's class ----
+
+/// A chain of member typedefs: `E<E2<T::X>::type>::type`.
+#[test]
+fn wa1_variant_typedef_chain() {
+    case(
+        "wa1_variant_typedef_chain",
+        "template <class> struct E { using type = void; };\n\
+         template <class U> struct E2 { using type = U; };\n\
+         template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, typename E<typename E2<typename T::X>::type>::type> { static constexpr int v = 1; };\n\
+         int u = PP<NS::S>::v;\n",
+        1,
+        3,
+    );
+}
+
+/// The typedef is a base class's: `E<T::X>::type` names `B0::type` on
+/// both sides, and only the qualifier's argument differs.
+#[test]
+fn wa1_variant_typedef_of_base() {
+    case(
+        "wa1_variant_typedef_of_base",
+        "struct B0 { using type = void; };\n\
+         template <class> struct E : B0 {};\n\
+         template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, typename E<typename T::X>::type> { static constexpr int v = 1; };\n\
+         int u = PP<NS::S>::v;\n",
+        1,
+        2,
+    );
+}
+
+/// The typedef-name through a using-declaration (`Using` sugar): its
+/// shadow is `B0::type` on both sides.
+#[test]
+fn wa1_variant_using_declaration() {
+    case(
+        "wa1_variant_using_declaration",
+        "struct B0 { using type = void; };\n\
+         template <class> struct E : B0 { using B0::type; };\n\
+         template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, typename E<typename T::X>::type> { static constexpr int v = 1; };\n\
+         int u = PP<NS::S>::v;\n",
+        1,
+        2,
+    );
+}
+
+/// `decltype` of a static member of the specialisation.
+#[test]
+fn wa1_variant_decltype_member() {
+    case(
+        "wa1_variant_decltype_member",
+        "template <class> struct E { static constexpr int value = 0; };\n\
+         template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, decltype(void(E<typename T::X>::value))> { static constexpr int v = 1; };\n\
+         int u = PP<NS::S>::v;\n",
+        1,
+        2,
+    );
+}
+
+/// An enumerator of the specialisation in an expression root.
+#[test]
+fn wa1_variant_enumerator() {
+    case(
+        "wa1_variant_enumerator",
+        "template <class> struct E { enum K { value = 0 }; };\n\
+         template <class T, int = 0> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, E<typename T::X>::value * 0> { static constexpr int v = 1; };\n\
+         int u = PP<NS::S>::v;\n",
+        1,
+        3,
+    );
+}
+
+/// The member typedef inside an alias template `Id` that names its
+/// argument: the alias's written arguments hold the typedef.
+#[test]
+fn wa1_variant_typedef_to_builtin_through_alias_template() {
+    case(
+        "wa1_variant_typedef_to_builtin_through_alias_template",
+        "template <class> struct E { using type = void; };\n\
+         template <class U> using Id = U;\n\
+         template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, Id<typename E<typename T::X>::type>> { static constexpr int v = 1; };\n\
+         int u = PP<NS::S>::v;\n",
+        1,
+        2,
+    );
+}
+
+/// The member typedef as a pointer's pointee and a function type's
+/// parameter: the walk descends written types.
+#[test]
+fn wa1_variant_inside_compound_types() {
+    case(
+        "wa1_variant_inside_compound_types",
+        "template <class> struct E { using type = int; };\n\
+         template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, void (*)(typename E<typename T::X>::type *)> { static constexpr int v = 1; };\n\
+         int u = PP<NS::S, void (*)(int *)>::v;\n",
+        1,
+        2,
+    );
+}
+
+/// The member typedef in a second slot, the first slot plain.
+#[test]
+fn wa1_variant_second_slot() {
+    case(
+        "wa1_variant_second_slot",
+        "template <class> struct E { using type = void; };\n\
+         template <class T, class U, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, int, typename E<typename T::X>::type> { static constexpr int v = 1; };\n\
+         int u = PP<NS::S, int>::v;\n",
+        1,
+        2,
+    );
+}
+
+/// The names are what the sugar binds, not how it is qualified: a
+/// partial whose arguments relocate requalifies (`::m::vt<…>`,
+/// `typename ::m::E<…>::type`) verifies against the unqualified pre
+/// (`spec/digest.md` §2.5; p1 `render_wp221_libcxx_class_traits_has_xxx`
+/// found a namespace qualifier written as a name). The member renamed in
+/// the same image is still rejected.
+#[test]
+fn wa1_requalified_qualifier_is_the_same_match() {
+    let image = |ns: &str, q: &str, member: &str| {
+        format!(
+            "namespace {ns} {{\n\
+             template <class...> using vt = void;\n\
+             template <class> struct E {{ using type = void; }};\n\
+             struct B {{ struct X {{}}; }};\n\
+             struct S : B {{ struct {member} {{}}; }};\n\
+             template <class T, class = void, class = void> struct PP {{ static constexpr int v = 0; }};\n\
+             template <class T> struct PP<T, {q}vt<typename T::X>, typename {q}E<typename T::X>::type> {{ static constexpr int v = 1; }};\n\
+             }}\n\
+             int u = {ns}::PP<{ns}::S>::v;\n"
+        )
+    };
+    let empty = RuleTable::empty();
+    let (pre, _) = digest_cpp(&image("n", "", "X"), &empty, &[]);
+    assert_eq!(unit_names(&pre).len(), 1, "{:?}", unit_names(&pre));
+    let (post, _) = digest_cpp(&image("m", "::m::", "X"), &relocate_rule(), &[]);
+    let control = compare(&pre, &post);
+    assert_eq!(control.kind, VerdictKind::Verified, "requalified: {:?}", control.findings);
+    let (post, _) = digest_cpp(&image("n", "::n::", "X"), &empty, &[]);
+    let same = compare(&pre, &post);
+    assert_eq!(same.kind, VerdictKind::Verified, "qualified in place: {:?}", same.findings);
+    let (post, _) = digest_cpp(&image("n", "::n::", "h"), &rename_rule(), &[]);
+    let wrong = compare(&pre, &post);
+    assert!(
+        wrong
+            .findings
+            .iter()
+            .any(|(k, n)| *k == FindingKind::DerivedChanged && n.starts_with(UNIT_NAME)),
+        "renamed member, qualified: {:?}",
+        wrong.findings
+    );
+}
+
+// ---- WP-267 fix round 1, MF-1: every fail-closed path of §2.5 fires.
+// The V3 case's written-reference table is changed through Kiln's public
+// hooks before the digest (the reviewer's `zz_q2_sentinels_fire`).
+
+/// Digests the V3 case after `edit` changes its table: the causes of the
+/// substitution units and sentinels.
+fn fail_closed(
+    edit: &dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]),
+) -> Vec<(String, Cause)> {
+    let body = "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
+        template <class T> struct PS<T, void_t<typename T::X>> { static constexpr int v = 0; };\n\
+        int u = PS<NS::S>::v;\n";
+    let text = source(body, "n", "X");
+    let files = [("main.cpp", text.as_str())];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    let rules = RuleTable::empty();
+    let mut out = None;
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        let bytes = slip_kiln::kiln::snap::to_bytes(p.ast);
+        let mut ast: Ast = slip_kiln::kiln::snap::from_bytes(&bytes).expect("decode ast");
+        ast.written_refs = p.ast.written_refs.clone();
+        let files: Vec<_> = p.sm.file_ids().collect();
+        edit(&mut ast, &files);
+        let ro_fn = |_f: slip_kiln::kiln::source::FileId| false;
+        let path = |f: slip_kiln::kiln::source::FileId| p.sm.file_name(f).as_bytes().to_vec();
+        let input =
+            Input { ast: &ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        let opts = Options {
+            rules: &rules,
+            read_only: ReadOnly::new(&ro_fn),
+            existing: &[],
+            existing_local: &[],
+            existing_openings: &[],
+            detail: Detail::All,
+            names: true,
+            rule_use: false,
+            reach_net: false,
+            owned_lists: false,
+        };
+        out = Some(digest(&input, &opts));
+    })
+    .expect("snippet parses");
+    let o = out.expect("digested");
+    causes(&o)
+        .into_iter()
+        .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
+        .collect()
+}
+
+/// Whether `c` holds cause `word`.
+fn has(c: &[(String, Cause)], word: &'static str) -> bool {
+    c.iter().any(|(_, k)| *k == Cause::Unaccounted(word))
+}
+
+/// The first committed key of `a`.
+fn first_key(a: &Ast) -> slip_kiln::kiln::ast::written_refs::SubstKey {
+    a.written_refs.subst_keys().next().map(|(_, k)| *k).expect("a key")
+}
+
+#[test]
+fn fail_closed_none_unedited() {
+    let c = fail_closed(&|_, _| {});
+    assert!(c.is_empty(), "{c:?}");
+}
+
+#[test]
+fn fail_closed_prefix_keys() {
+    let c = fail_closed(&|a, _| {
+        a.written_refs.note_unrecorded_keys(Unrecorded::PrefixKeys { files: 1 });
+    });
+    assert!(has(&c, "substitution/prefix-keys"), "{c:?}");
+}
+
+#[test]
+fn fail_closed_module_keys() {
+    let c = fail_closed(&|a, files| {
+        a.written_refs.note_unrecorded_keys(Unrecorded::ModuleKeys {
+            module: "M".to_owned(),
+            files: files[..1].into(),
+        });
+    });
+    assert!(has(&c, "substitution/module-keys"), "{c:?}");
+}
+
+#[test]
+fn fail_closed_module_keys_left_out() {
+    let c = fail_closed(&|a, _| {
+        a.written_refs.note_unrecorded_keys(Unrecorded::ModuleKeysLeftOut {
+            module: "M".to_owned(),
+            keys: 1,
+            rows: 0,
+        });
+    });
+    assert!(has(&c, "substitution/module-keys-left-out"), "{c:?}");
+}
+
+/// A gap that is not the keys' own (`Prefix`): the keys are not whole.
+#[test]
+fn fail_closed_incomplete() {
+    let c = fail_closed(&|a, _| a.written_refs.note_unrecorded(Unrecorded::Prefix { files: 1 }));
+    assert!(has(&c, "substitution/incomplete"), "{c:?}");
+}
+
+/// A key of a kind this stage does not read (stage z, review N-1): any
+/// kind but `PartialMatch` fails the translation unit closed.
+#[test]
+fn fail_closed_kind() {
+    let c = fail_closed(&|a, _| {
+        let k = first_key(a);
+        a.written_refs
+            .commit_subst(
+                SubstKind::Satisfaction,
+                SubstOutcome::Substituted,
+                k.template,
+                k.args,
+                0,
+                &[],
+                &[],
+            )
+            .expect("committed");
+    });
+    assert!(has(&c, "substitution/kind"), "{c:?}");
+}
+
+/// Commits a `PartialMatch` key under another `D` (a class template, so
+/// another identity than the case's own key) without its deduced list,
+/// with slots `root`; with the case's deduced list when `deduced`.
+fn commit_under_primary(a: &mut Ast, root: &[RootSlot], deduced: bool) {
+    let k = first_key(a);
+    let other = a
+        .decls
+        .ids()
+        .find(|&d| {
+            d != k.template
+                && a.decls.get(d).kind() == slip_kiln::kiln::ast::decl::DeclKind::ClassTemplate
+        })
+        .expect("the primary");
+    a.written_refs
+        .commit_subst(
+            SubstKind::PartialMatch,
+            SubstOutcome::Substituted,
+            other,
+            k.args,
+            if deduced { k.extra } else { 0 },
+            &[],
+            root,
+        )
+        .expect("committed");
+}
+
+#[test]
+fn fail_closed_root_argument() {
+    let c = fail_closed(&|a, _| {
+        commit_under_primary(a, &[RootSlot::NOT_REACHED, RootSlot::FAILED], false);
+    });
+    assert!(has(&c, "substitution/root-argument"), "{c:?}");
+}
+
+/// A `PartialMatch` slot of a tag its slots never have (a type, an
+/// expression: Kiln §18.14.10 gives a partial's match `Args` slots).
+#[test]
+fn fail_closed_root_tag() {
+    let c = fail_closed(&|a, _| {
+        let ty =
+            a.decls.ids().find_map(|d| a.decls.get(d).ty()).expect("a declaration with a type");
+        commit_under_primary(a, &[RootSlot::ty(ty)], true);
+    });
+    assert!(has(&c, "substitution/root-tag"), "{c:?}");
+    let c = fail_closed(&|a, _| {
+        let last = u32::try_from(a.exprs.len() - 1).expect("few expressions");
+        let e = slip_kiln::kiln::ast::ExprId::new(last);
+        commit_under_primary(a, &[RootSlot::expr(e)], true);
+    });
+    assert!(has(&c, "substitution/root-tag"), "{c:?}");
+}
+
+/// A partial whose own key is out of reach (more than the walk's depth
+/// of 200 enclosing namespaces): its unit is still written, parented at
+/// the root, and fails closed for its key's cause (WP-153 §3.3); it is
+/// not read as no unit.
+#[test]
+fn no_key_partial_has_unit() {
+    let depth = 210;
+    let open: Vec<String> = (0..depth).map(|i| format!("d{i}")).collect();
+    let body = format!(
+        "namespace {} {{\n\
+         template <class T, class = void> struct PS {{ static constexpr int v = 0; }};\n\
+         template <class T> struct PS<T, ::void_t<typename T::X>> {{ static constexpr int v = 0; }};\n\
+         int u = PS<::NS::S>::v;\n\
+         }}\n",
+        open.join("::")
+    );
+    let (pre, table) = digest_cpp(&source(&body, "n", "X"), &RuleTable::empty(), &[]);
+    assert_eq!(table.partial_keys, 1, "{table:?}");
+    assert_eq!(unit_names(&pre).len(), 1, "{:?}", unit_names(&pre));
+    let c: Vec<_> = causes(&pre).into_iter().filter(|(n, _)| n.starts_with(UNIT_NAME)).collect();
+    assert_eq!(c.len(), 1, "the unit fails closed: {c:?}");
 }

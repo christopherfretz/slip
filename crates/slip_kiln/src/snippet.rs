@@ -288,6 +288,11 @@ pub struct Extra<'a> {
     /// Command-line `-U NAME`s (`PpOptions::undefines`), after
     /// [`Extra::defines`].
     pub undefines: &'a [&'a str],
+    /// Parses without Kiln's substitution keys, which every parse of
+    /// Slip's has with the written-reference table (WP-267). Only a test's
+    /// control: that keys add and remove no `specs()` row (Kiln §18.14.8;
+    /// WP-267 review N-4).
+    pub subst_keys_off: bool,
 }
 
 /// Parses `snippet` for x86-64 Linux and calls `f` when the AST is final
@@ -352,7 +357,9 @@ fn parse_on<R>(
     if let Some(bytes) = stack {
         lang.line.push(format!("-fkiln-stack-size={bytes}"));
     }
-    let done = on_front_end_thread(&lang, || front_end(snippet, &checked, &lang, tables))?;
+    let done = on_front_end_thread(&lang, || {
+        front_end(snippet, &checked, &lang, tables, !extra.subst_keys_off)
+    })?;
     let paths: HashMap<FileId, &str> =
         done.loaded.iter().map(|&(file, index)| (file, snippet.files[index].0)).collect();
     let parsed = Parsed {
@@ -1460,6 +1467,7 @@ fn front_end(
     checked: &Checked<'_>,
     lang: &Language,
     tables: bool,
+    keys: bool,
 ) -> Result<Done, String> {
     let sm = SourceManager::new();
     sm.set_macro_prefix_map(&lang.args.macro_prefix_map);
@@ -1471,7 +1479,7 @@ fn front_end(
     let mut popts = lang.parse_options();
     popts.written_refs = tables;
     // The substitution keys with the table, as `parse.rs` asks (WP-267).
-    popts.written_ref_keys = tables;
+    popts.written_ref_keys = tables && keys;
     popts.decl_extents = tables;
     let limits = lang.args.constexpr.limits();
     let features = lang.features()?;

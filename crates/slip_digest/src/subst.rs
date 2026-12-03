@@ -17,13 +17,20 @@
 //! stream := k: uv, form: uv (1 root), outcome: uv, deduced: list<ArgView>,
 //!           slots: list<Slot>
 //! Slot   := 0 not reached | 1 failed | 2 list<Root>
-//! Root   := 1 expression: child, operands
-//!         | 2 type: the type's digest, operands
+//! Root   := 1 expression: child, operands, names
+//!         | 2 type: the type's digest, operands, names
 //!         | 3 template: ArgView
 //!         | 4 value: ArgView
-//!         | 5 pack: list<Root>
+//!         | 5 pack: indeterminate (substitution/pack-root)
 //! operands := count, then each entry as an operand unit writes it (§3.7)
+//! names  := list<ref>: the declarations the names written in the root's
+//!           types bind (Layer S `Slot::Names`), in walk order
 //! ```
+//!
+//! A root has no ledger rows, so the names in its sugar are written here:
+//! a canonical type can stay the same while a name in its sugar binds
+//! another declaration (`typename E<typename T::X>::type`, whose
+//! qualifier's argument is that name; WP-267 review WA-1).
 //!
 //! `D` is the partial specialisation (its first declaration, Kiln's
 //! `SubstKey::template`); `disc` is the digest of the key's canonical
@@ -35,8 +42,8 @@
 //! (`substitution/off`), the gaps Kiln reports (`substitution/prefix-keys`,
 //! `/module-keys`, `/module-keys-left-out`, `/incomplete`), and a key of a
 //! kind this stage does not read (`substitution/kind`, one unit per kind:
-//! stages b to e are refusals, not silence). A key of a local `D` is
-//! counted and left out (§6.4).
+//! stages b to e are refusals, not silence). A key of a local `D` (§6.4;
+//! none is expected) is counted and fails closed (`substitution/local`).
 
 use slip_kiln::kiln::ast::types::{ArgView, TemplateArg};
 use slip_kiln::kiln::ast::written_refs::{
@@ -59,8 +66,6 @@ pub(crate) const PARTIAL_MATCH: u64 = 1;
 pub(crate) const SENTINEL: u64 = 7;
 /// `form` 1: the walk of the root (WP-153 §3.4).
 const FORM_ROOT: u64 = 1;
-/// The deepest pack a root nests (an AST is far shallower).
-const PACK_DEPTH: u32 = 64;
 
 /// An image without the table or its keys (WP-153 §6.2).
 pub(crate) const OFF: Cause = Cause::Unaccounted("substitution/off");
@@ -83,6 +88,17 @@ pub(crate) const ROOT_TAG: Cause = Cause::Unaccounted("substitution/root-tag");
 pub(crate) const ROOT_ARG: Cause = Cause::Unaccounted("substitution/root-argument");
 /// `D` has no key and is not local (WP-153 §3.3: it always has one).
 pub(crate) const NO_PARENT: Cause = Cause::Unaccounted("substitution/parent");
+/// A root element that is a pack (`ArgView::Pack`): Kiln writes a pack
+/// expansion's elements flat in the slot's list, so none is expected at
+/// the pin (WP-267 review N-5); one that appears is not read.
+pub(crate) const PACK_ROOT: Cause = Cause::Unaccounted("substitution/pack-root");
+/// A key of a local `D` (WP-153 §6.4): no partial specialisation is
+/// local, so none is expected (WP-267 review N-5); one that appears has
+/// no parent key and is not read.
+pub(crate) const LOCAL: Cause = Cause::Unaccounted("substitution/local");
+/// The sugar of a root's type nests deeper than the operand walk reads
+/// (`operands::MAX_DEPTH`): the names it binds are not all collected.
+pub(crate) const SUGAR_DEPTH: Cause = Cause::Unaccounted("substitution/sugar-depth");
 
 /// What a substitution unit is (`WrittenPart::substitution`), so that its
 /// key can be formed again (`demand::part_key`), its stream written again
@@ -198,6 +214,7 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     let keys: Vec<(SubstKeyId, SubstKind, DeclId)> =
         w.ast.written_refs.subst_keys().map(|(id, k)| (id, k.kind, k.template)).collect();
     let mut unread = [false; 5];
+    let mut local = false;
     for (id, kind, template) in keys {
         let i = slot_of(kind);
         w.subst_counts.keys[i] += 1;
@@ -207,13 +224,19 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
             unread[i] = true;
             continue;
         }
-        // §6.4: a local `D` has no key to be the parent; counted, left out.
+        // §6.4: a local `D` has no key to be the parent; counted, and the
+        // translation unit fails closed (one sentinel), since what its
+        // match bound is not read. Not expected: no partial is local.
         if w.is_local(template) {
             w.subst_counts.local += 1;
+            local = true;
             continue;
         }
         let u = partial_match(w, id);
         written.push(u);
+    }
+    if local {
+        written.push(sentinel(w, LOCAL, "local", &Subject::None, empty_file()));
     }
     for (i, &any) in unread.iter().enumerate() {
         if any {
@@ -414,7 +437,7 @@ pub(crate) fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId) -> bool {
             RootTag::Args => {
                 s.uv(2);
                 match slot.as_args() {
-                    Some(l) => roots(w, s, l, 0),
+                    Some(l) => roots(w, s, l),
                     None => {
                         s.count(0).indeterminate(ROOT_ARG);
                     }
@@ -429,29 +452,33 @@ pub(crate) fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId) -> bool {
 }
 
 /// `list<Root>` of the elements of argument list `l` as built.
-fn roots(w: &mut Walk<'_>, s: &mut Stream, l: ArgListId, depth: u32) {
+fn roots(w: &mut Walk<'_>, s: &mut Stream, l: ArgListId) {
     let views: Vec<ArgView> = w.ast.types.args(l).iter().map(TemplateArg::view).collect();
     s.count(views.len());
     for v in views {
-        root(w, s, v, depth);
+        root(w, s, v);
     }
 }
 
 /// One root: an element of a slot's list.
-fn root(w: &mut Walk<'_>, s: &mut Stream, v: ArgView, depth: u32) {
+fn root(w: &mut Walk<'_>, s: &mut Stream, v: ArgView) {
     match v {
         ArgView::Expr { expr, profile: None } => {
             s.uv(1);
+            let limited = begin_names(w);
             crate::expr::child(w, s, expr);
             let met = crate::operands::take_met(w);
             crate::operands::write_inline(w, met, s);
+            write_names(w, s, limited);
         }
         ArgView::Type(q) => {
             s.uv(2);
             w.write_type(s, q);
+            let limited = begin_names(w);
             let mut ops = crate::operands::take_met(w);
             ops.extend(crate::operands::of_type(w, q));
             crate::operands::write_inline(w, ops, s);
+            write_names(w, s, limited);
         }
         ArgView::Template(_) | ArgView::TemplateExpansion { .. } => {
             s.uv(3);
@@ -464,17 +491,45 @@ fn root(w: &mut Walk<'_>, s: &mut Stream, v: ArgView, depth: u32) {
             s.uv(4);
             w.write_arg(s, v);
         }
-        ArgView::Pack(l) => {
-            s.uv(5);
-            if depth >= PACK_DEPTH {
-                s.count(0).indeterminate(ROOT_ARG);
-            } else {
-                roots(w, s, l, depth + 1);
-            }
+        // Kiln writes a pack expansion's elements flat in the slot's list
+        // (WP-267 review N-5): a pack here is not read.
+        ArgView::Pack(_) => {
+            s.uv(5).indeterminate(PACK_ROOT);
         }
         ArgView::Null => {
             s.uv(4).indeterminate(ROOT_ARG);
         }
+    }
+}
+
+/// Starts collecting the declarations the names in a root's types bind
+/// (`Walk::subst_names`, filled by `operands::consume` from Layer S's
+/// `Slot::Names`): the root's own type, the types its expressions hold
+/// and, through them, every qualifier and argument list written in that
+/// sugar, stopping where `operands::scan` stops (a substituted
+/// parameter's replacement, a typedef's or alias's underlying type, a
+/// deduced type). The scan-depth flag before, which [`write_names`] puts
+/// back.
+fn begin_names(w: &mut Walk<'_>) -> bool {
+    w.subst_names = Some(Vec::new());
+    std::mem::replace(&mut w.op_scan_limited, false)
+}
+
+/// Writes what [`begin_names`] collected: `list<ref>`, in walk order (the
+/// names a root's sugar binds, `spec/digest.md` §2.5; a canonical type
+/// that stays the same while a name in its sugar binds another
+/// declaration, WP-267 review WA-1). A walk cut by the scan depth is
+/// indeterminate ([`SUGAR_DEPTH`]).
+fn write_names(w: &mut Walk<'_>, s: &mut Stream, limited: bool) {
+    let names = w.subst_names.take().unwrap_or_default();
+    let cut = std::mem::replace(&mut w.op_scan_limited, limited);
+    w.op_scan_limited |= cut;
+    s.count(names.len());
+    for d in names {
+        w.write_ref(s, d);
+    }
+    if cut {
+        s.indeterminate(SUGAR_DEPTH);
     }
 }
 

@@ -175,3 +175,60 @@ fn nope_twins_accepted_without_key() {
         assert_eq!(keys, 0, "{name}: a failed match commits no key");
     }
 }
+
+/// The WA-1 fixtures' bodies (`slip_digest/tests/subst_partial_match.rs`),
+/// for the keys on/off comparison below.
+const WA1: &[&str] = &[
+    "template <class T> struct E { typedef void type; };\n\
+     template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+     template <class T> struct PP<T, typename E<typename T::X>::type> { static constexpr int v = 1; };\n\
+     int u = PP<n::S>::v;\n",
+    "template <class T> struct E { typedef void type; };\n\
+     template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+     template <class T> struct PP<T, void_t<typename E<typename T::X>::type>> { static constexpr int v = 1; };\n\
+     int u = PP<n::S>::v;\n",
+    "template <class T> struct E { typedef int type; };\n\
+     template <class T, int = 0> struct PP { static constexpr int v = 0; };\n\
+     template <class T> struct PP<T, sizeof(typename E<typename T::X>::type) * 0> { static constexpr int v = 1; };\n\
+     int u = PP<n::S>::v;\n",
+    "template <class T> struct E { typedef void type; };\n\
+     template <class... T> struct PP { static constexpr int v = 0; };\n\
+     template <class T> struct PP<T, typename E<typename T::X>::type> { static constexpr int v = 1; };\n\
+     int u = PP<n::S, void>::v;\n",
+];
+
+/// Every live `specs()` row (§18.9), as text, and whether keys were on.
+fn specs(body: &str, keys_off: bool) -> (bool, Vec<String>) {
+    let src = format!("{HEAD}{body}");
+    let files = [("main.cpp", src.as_str())];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    let extra = Extra { subst_keys_off: keys_off, ..Extra::default() };
+    parse_with_tables(&snippet, &extra, |p| {
+        let refs = &p.ast.written_refs;
+        let rows = refs.specs().map(|(id, r)| format!("{id:?} {r:?}")).collect();
+        (refs.subst_keys_on(), rows)
+    })
+    .expect("snippet parses")
+}
+
+/// N-4 (review of WP-267): turning the substitution keys on changes no
+/// `specs()` row, so the digest's spec-reading paths (relocate's
+/// `is_adl`, §2.5 limit `substitution-rows-not-read-by-relocate`) see the
+/// same table either way. PCH is out of reach: an observer with a PCH is
+/// refused before any unit is made (`check.rs`).
+#[test]
+fn specs_equal_with_keys_on_and_off() {
+    let bodies = CASES
+        .iter()
+        .flat_map(|(_, b, _)| [b.replace('@', "X"), b.replace('@', "Nope")])
+        .chain(WA1.iter().map(ToString::to_string));
+    let mut seen = 0;
+    for body in bodies {
+        let (on, with) = specs(&body, false);
+        let (off_on, without) = specs(&body, true);
+        assert!(on && !off_on, "{body}");
+        assert_eq!(with, without, "{body}");
+        seen += with.len();
+    }
+    assert!(seen > 0, "the fixtures have specialization rows");
+}

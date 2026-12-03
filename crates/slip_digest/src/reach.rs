@@ -1201,6 +1201,7 @@ impl ExprOwnerMap {
             | Slot::Splice
             | Slot::Unkept(_)
             | Slot::Denotes(_)
+            | Slot::Names(..)
             | Slot::Plain(_) => {}
         }
     }

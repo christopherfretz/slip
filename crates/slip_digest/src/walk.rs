@@ -618,6 +618,10 @@ pub(crate) struct Walk<'a> {
     pub op_counts: crate::operands::Counts,
     /// The counters of substitution units (`subst::counters`).
     pub subst_counts: crate::subst::Counts,
+    /// While a substitution unit's root is walked (`subst::root`): the
+    /// declarations the names in its types' sugar bind, in walk order
+    /// (`operands::consume`, Layer S `Slot::Names`). `None` otherwise.
+    pub subst_names: Option<Vec<DeclId>>,
     /// The operand unit of the entity's unit `units::write` wrote last,
     /// taken by `run_kept`.
     pub pending_operands: Option<Hashed>,
@@ -1039,6 +1043,7 @@ impl<'a> Walk<'a> {
             op_refs: 0,
             op_counts: crate::operands::Counts::default(),
             subst_counts: crate::subst::Counts::default(),
+            subst_names: None,
             pending_operands: None,
             part_operands: Vec::new(),
             content_operands: FastMap::default(),
