@@ -502,6 +502,25 @@ pub fn plan_blocks<L: BasisPartLoader>(
     // opening lies in), memoised per unit.
     let mut bindings = super::ownership::Bindings::new(unit.pp_record());
 
+    // OWN-G3 / H-M (WP-254 T-B2, design 254r2 §2.3 and R4): one pass over exactly the
+    // units the ownership fact's enumerator gives every `RebuiltRoot` opening
+    // (`members::rebuilt_root_units`), before any opening is planned.
+    if let Some(ro) = rebuilt_ro.as_ref() {
+        let owned_keys = rebuilt_keys
+            .get_or_insert_with(|| Keys::with_read_only(&rebuilt_input, ReadOnly::files(ro)));
+        let roots = rebuilt_roots_h(
+            unit,
+            owned_keys,
+            &mut file_cache,
+            &mut ns_cache,
+            &mut bindings,
+            (rule, &ties),
+            basis,
+            &mut Vec::new(),
+        )?;
+        h_verdict(unit, &mut file_cache, &roots)?;
+    }
+
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
             continue;
@@ -530,37 +549,13 @@ pub fn plan_blocks<L: BasisPartLoader>(
         // OWN-G3 / H-M (`docs/design/notes/195ka-h-at-fold-names-macros.md` §2.4, §5;
         // design 254r2 §2.3): one opening class decides, the same the fact reads. A
         // `RebuiltRoot` (a rebuilt-spelled name token, or an opening that lies in a
-        // rebuilt file) is not edited (its placement side is S), so any owned member unit
-        // inside it that the stay set marks as moving (σ = M) violates H and fails the map
-        // closed. A `Foreign` opening is not planned. `Owned(·)` is the owned path.
+        // rebuilt file) is not edited (its placement side is S): H-M judged its units
+        // before the loop ([`rebuilt_roots_h`]). A `Foreign` opening is not planned.
+        // `Owned(·)` is the owned path.
         match bindings.opening_class(ast, sm, d, &mut ns_cache, &mut file_cache) {
             super::ownership::OpeningClass::Owned(_) => {}
-            super::ownership::OpeningClass::Foreign => continue,
-            super::ownership::OpeningClass::RebuiltRoot => {
-                let Some(file_path) = file_cache.path(open_file).map(<[u8]>::to_vec) else {
-                    continue;
-                };
-                let owned_keys = rebuilt_keys.get_or_insert_with(|| {
-                    let ro = rebuilt_ro
-                        .as_ref()
-                        .expect("a RebuiltRoot opening implies non-empty ownership.rebuilt");
-                    Keys::with_read_only(&rebuilt_input, ReadOnly::files(ro))
-                });
-                check_rebuilt_root_h(
-                    unit,
-                    d,
-                    open_file,
-                    &file_path,
-                    open_offset,
-                    owned_keys,
-                    &mut file_cache,
-                    &mut ns_cache,
-                    rule,
-                    &ties,
-                    basis,
-                )?;
-                continue;
-            }
+            super::ownership::OpeningClass::Foreign
+            | super::ownership::OpeningClass::RebuiltRoot => continue,
         }
         let Some(file_path) = file_cache.path(open_file).map(<[u8]>::to_vec) else {
             continue;
@@ -1249,48 +1244,134 @@ fn refusal_anchor(
     (main, 0, 0, None)
 }
 
-/// OWN-G3 / H-M (`docs/design/notes/195ka-h-at-fold-names-macros.md` §2.4, §5):
-/// verifies that an unedited root opening written in a `--rebuilt` file (side `S`)
-/// holds no owned member unit that the stay set marks as moving (`σ = M`).
+/// H-M's judgement of one rebuilt root opening (WP-254 T-B2): the opening, its moving
+/// units (σ = M) with their display names, and its units H-M cannot judge, with why.
+struct HRoot {
+    root: DeclId,
+    movers: BTreeMap<Digest, String>,
+    unjudged: Vec<String>,
+}
+
+/// OWN-G3 / H-M (`docs/design/notes/195ka-h-at-fold-names-macros.md` §2.4, §5; design
+/// 254r2 §2.3 and R4; WP-254 T-B2): judges every unit of every root `--from` opening of
+/// class `RebuiltRoot`, which is not edited (its placement side is S). The units are
+/// exactly [`super::members::rebuilt_root_units`]'s, the one enumerator the ownership
+/// fact records from (no second derivation of a rebuilt root's units); each is pushed to
+/// `iterated` as it is visited. A unit of a dependency (not owned) is excluded, as the
+/// fact excludes it (P1). An owned unit the stay set marks as moving (σ = M), or a
+/// friend-first entity tied to it that moves, is a mover; a unit the enumerator could not
+/// key (`unjudged`) is one H-M cannot judge. Returns the openings with either, in
+/// declaration order; [`h_verdict`] fails the map closed on the first.
 #[allow(clippy::too_many_arguments)]
-fn check_rebuilt_root_h<L: BasisPartLoader>(
+fn rebuilt_roots_h<L: BasisPartLoader>(
     unit: &Unit<'_>,
-    ns_decl: DeclId,
-    open_file: FileId,
-    file_path: &[u8],
-    open_offset: u64,
     owned_keys: &mut Keys<'_>,
     file_cache: &mut FileCache<'_>,
     ns_cache: &mut NsCache<'_>,
-    rule: &MigrateRule,
-    ties: &FriendTies,
+    bindings: &mut super::ownership::Bindings<'_>,
+    (rule, ties): (&MigrateRule, &FriendTies),
     basis: &mut BasisLookup<'_, L>,
-) -> Result<(), String> {
+    iterated: &mut Vec<DeclId>,
+) -> Result<Vec<HRoot>, String> {
     let ast = unit.ast();
     let sm = unit.sm();
-    let movers = collect_block_movers_filtered(
-        ast, sm, ns_decl, owned_keys, file_cache, ns_cache, rule, ties, basis, true,
-    )?;
-    if !movers.is_empty() {
-        let names: Vec<&str> = movers.values().map(String::as_str).collect();
+    let units =
+        super::members::rebuilt_root_units(ast, sm, owned_keys, ns_cache, file_cache, bindings);
+    let mut roots: BTreeMap<DeclId, HRoot> = BTreeMap::new();
+    let mut seen: BTreeSet<Digest> = BTreeSet::new();
+    for u in &units.units {
+        iterated.push(u.entity);
+        if !owned_keys.owned(u.entity) {
+            continue;
+        }
+        let k = match &u.local_file {
+            Some(f) => slip_model::migrate::local_unit_key(&u.raw, f),
+            None => u.raw,
+        };
+        let root = roots.entry(u.root).or_insert_with(|| HRoot {
+            root: u.root,
+            movers: BTreeMap::new(),
+            unjudged: Vec::new(),
+        });
+        if seen.insert(k) && !basis.is_stay(&k)? {
+            let disp = mover_display(ast, owned_keys, ns_cache, rule, u.entity, k);
+            root.movers.insert(k, disp);
+        }
+        // A friend-first entity tied to the unit (WB4 / U4), if it moves.
+        if let Some(friends) = ties.by_class.get(&k) {
+            for &fk in friends {
+                if seen.insert(fk) && !basis.is_stay(&fk)? {
+                    root.movers.entry(fk).or_insert_with(|| format!("{fk}"));
+                }
+            }
+        }
+    }
+    for u in &units.unjudged {
+        iterated.push(u.entity);
+        if !owned_keys.owned(u.entity) {
+            continue;
+        }
+        let mut disp = slip_digest::display_name(ast, u.entity);
+        if disp.is_empty() {
+            disp = "an unnamed unit".to_owned();
+        }
+        roots
+            .entry(u.root)
+            .or_insert_with(|| HRoot {
+                root: u.root,
+                movers: BTreeMap::new(),
+                unjudged: Vec::new(),
+            })
+            .unjudged
+            .push(format!("{disp} ({})", u.cause));
+    }
+    Ok(roots.into_values().filter(|r| !r.movers.is_empty() || !r.unjudged.is_empty()).collect())
+}
+
+/// H-M's verdict over [`rebuilt_roots_h`]'s openings: the first with a mover fails with
+/// `h_violation`, else the first with a unit H-M cannot judge fails with `h_unjudged`
+/// (`spec/migrate.md`, H-M), naming the opening's site.
+fn h_verdict(
+    unit: &Unit<'_>,
+    file_cache: &mut FileCache<'_>,
+    roots: &[HRoot],
+) -> Result<(), String> {
+    let site = |file_cache: &mut FileCache<'_>, root: DeclId| {
+        let ast = unit.ast();
+        let sm = unit.sm();
+        ast.decl_extents
+            .get(root)
+            .and_then(|ext| opening_start(sm, ext.full))
+            .and_then(|(f, off)| file_cache.path(f).map(|p| site_text(sm, f, p, off)))
+            .unwrap_or_else(|| "a site in no file".to_owned())
+    };
+    if let Some(r) = roots.iter().find(|r| !r.movers.is_empty()) {
+        let names: Vec<&str> = r.movers.values().map(String::as_str).collect();
         return Err(format!(
             "h_violation: broken plan: rebuilt root opening at {} is unedited (side S) but holds \
              {} moving unit(s): {}",
-            site_text(sm, open_file, file_path, open_offset),
+            site(file_cache, r.root),
             names.len(),
             names.join(", ")
+        ));
+    }
+    if let Some(r) = roots.first() {
+        return Err(format!(
+            "h_unjudged: broken plan: rebuilt root opening at {} is unedited (side S) but holds \
+             {} unit(s) H-M cannot judge: {}",
+            site(file_cache, r.root),
+            r.unjudged.len(),
+            r.unjudged.join(", ")
         ));
     }
     Ok(())
 }
 
-/// Design 254r2 §6, T-B2 (a test hook: no product path calls it). Over every root
-/// `--from` opening of class `RebuiltRoot` in `unit`, the unit ids H-M's walk
-/// ([`collect_block_movers_filtered`], owned only, as [`check_rebuilt_root_h`] calls it)
-/// returns as movers under `basis`, and the unit ids [`super::members::rebuilt_root_units`]
-/// (the fact's enumerator) gives, a TU-local one scoped by its file as `unit_key` scopes
-/// it. Under a basis where nothing stays the first is every owned keyed unit the walk
-/// visits; the two sets must be equal.
+/// Design 254r2 §6, T-B2 (a test hook: no product path calls it): what H-M visits
+/// ([`rebuilt_roots_h`]'s `iterated`, as `plan_blocks` runs it) and what the fact's
+/// enumerator ([`super::members::rebuilt_root_units`]) gives, both as the unit ids
+/// (a TU-local one scoped by its file) of the keyed units and the count of the units it
+/// cannot key. The two must be equal.
 #[doc(hidden)]
 pub fn rebuilt_root_unit_sets<L: BasisPartLoader>(
     unit: &Unit<'_>,
@@ -1298,7 +1379,7 @@ pub fn rebuilt_root_unit_sets<L: BasisPartLoader>(
     ownership: &Ownership,
     basis: &mut BasisLookup<'_, L>,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
-) -> Result<(BTreeSet<Digest>, BTreeSet<Digest>), String> {
+) -> Result<RebuiltRootUnitSets, String> {
     let ast = unit.ast();
     let sm = unit.sm();
     let mut ns_cache = NsCache::new(rule);
@@ -1309,54 +1390,97 @@ pub fn rebuilt_root_unit_sets<L: BasisPartLoader>(
     let ro = ReadOnlyFiles::new(Some(ownership), sm, subject_path);
     let mut owned_keys = Keys::with_read_only(&input, ReadOnly::files(&ro));
     let mut bindings = super::ownership::Bindings::new(unit.pp_record());
-    let mut walked = BTreeSet::new();
-    for d in ast.decls.ids() {
-        if ast.decls.get(d).kind() != DeclKind::Namespace
-            || is_synthetic_or_invalid(ast, d)
-            || !ns_cache.is_from_root(ast, d)
-            || bindings.opening_class(ast, sm, d, &mut ns_cache, &mut file_cache)
-                != super::ownership::OpeningClass::RebuiltRoot
-        {
-            continue;
-        }
-        walked.extend(
-            collect_block_movers_filtered(
-                ast,
-                sm,
-                d,
-                &mut owned_keys,
-                &mut file_cache,
-                &mut ns_cache,
-                rule,
-                &ties,
-                basis,
-                true,
-            )?
-            .into_keys(),
-        );
-    }
+    let mut iterated = Vec::new();
+    rebuilt_roots_h(
+        unit,
+        &mut owned_keys,
+        &mut file_cache,
+        &mut ns_cache,
+        &mut bindings,
+        (rule, &ties),
+        basis,
+        &mut iterated,
+    )?;
     let mut fact_keys = Keys::with_read_only(&input, ReadOnly::files(&ro));
-    let enumerated = super::members::rebuilt_root_units(
+    let mut bindings = super::ownership::Bindings::new(unit.pp_record());
+    let units = super::members::rebuilt_root_units(
         ast,
         sm,
         &mut fact_keys,
         &mut ns_cache,
         &mut file_cache,
         &mut bindings,
-    )
-    .into_iter()
-    .map(|u| match &u.local_file {
+    );
+    let key_of = |u: &super::members::RebuiltUnit| match &u.local_file {
         Some(f) => slip_model::migrate::local_unit_key(&u.raw, f),
         None => u.raw,
-    })
-    .collect();
-    Ok((walked, enumerated))
+    };
+    let by_entity: BTreeMap<DeclId, Digest> =
+        units.units.iter().map(|u| (u.entity, key_of(u))).collect();
+    let unjudged: BTreeSet<DeclId> = units.unjudged.iter().map(|u| u.entity).collect();
+    let mut out = RebuiltRootUnitSets {
+        enumerated: units.units.iter().map(key_of).collect(),
+        enumerated_unjudged: unjudged.len(),
+        ..RebuiltRootUnitSets::default()
+    };
+    for e in iterated {
+        if let Some(k) = by_entity.get(&e) {
+            out.h.insert(*k);
+        } else if unjudged.contains(&e) {
+            out.h_unjudged += 1;
+        } else {
+            return Err(format!("H-M visited {e:?}, a unit the enumerator does not give"));
+        }
+    }
+    Ok(out)
 }
 
-/// Recursively collects every **mover** unit inside namespace opening `ns_decl`
+/// [`rebuilt_root_unit_sets`]'s result (a test hook's).
+#[doc(hidden)]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RebuiltRootUnitSets {
+    /// The unit ids of the keyed units H-M visits.
+    pub h: BTreeSet<Digest>,
+    /// How many units H-M visits that the enumerator cannot key.
+    pub h_unjudged: usize,
+    /// The unit ids of the keyed units the enumerator gives.
+    pub enumerated: BTreeSet<Digest>,
+    /// How many units the enumerator cannot key.
+    pub enumerated_unjudged: usize,
+}
+
+/// A mover's display name: the name a `stay` names it by (N-B1, FR2), its unit id when
+/// it has no name.
+fn mover_display(
+    ast: &Ast,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    rule: &MigrateRule,
+    unit_ent: DeclId,
+    k: Digest,
+) -> String {
+    let disp = slip_digest::display_name(ast, unit_ent);
+    if disp.is_empty() {
+        return format!("{k}");
+    }
+    // N-B1 (FR2): the subject displays by the name a `stay` names it by, using structured
+    // `Designator` qualification when present (no double prefix on
+    // `inline namespace legacy { namespace { ... } }`).
+    if let Some(d) = keys.designator(unit_ent) {
+        return slip_model::designator::qualify_display_with_designator(&disp, &d);
+    }
+    let ns = ns_cache
+        .canonical_path(ast, unit_ent)
+        .unwrap_or_else(|| ns_cache.path_with_anon(ast, unit_ent));
+    let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+    policy_name(&disp, &ns)
+}
+
+/// Recursively collects every **mover** unit inside owned namespace opening `ns_decl`
 /// (including nested namespaces, unnamed namespaces, and `extern "C"` linkage
 /// blocks), consulting `basis.is_stay(&k)` for every unit so both positive and
-/// negative lookups are recorded and no stayer is ever returned.
+/// negative lookups are recorded and no stayer is ever returned. (A rebuilt root
+/// opening's units are H-M's, [`rebuilt_roots_h`].)
 #[allow(clippy::too_many_arguments)]
 fn collect_block_movers<L: BasisPartLoader>(
     ast: &Ast,
@@ -1368,24 +1492,6 @@ fn collect_block_movers<L: BasisPartLoader>(
     rule: &MigrateRule,
     ties: &FriendTies,
     basis: &mut BasisLookup<'_, L>,
-) -> Result<BTreeMap<Digest, String>, String> {
-    collect_block_movers_filtered(
-        ast, sm, ns_decl, keys, file_cache, ns_cache, rule, ties, basis, false,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn collect_block_movers_filtered<L: BasisPartLoader>(
-    ast: &Ast,
-    sm: &SourceManager,
-    ns_decl: DeclId,
-    keys: &mut Keys<'_>,
-    file_cache: &mut FileCache<'_>,
-    ns_cache: &mut NsCache,
-    rule: &MigrateRule,
-    ties: &FriendTies,
-    basis: &mut BasisLookup<'_, L>,
-    owned_only: bool,
 ) -> Result<BTreeMap<Digest, String>, String> {
     let mut movers: BTreeMap<Digest, String> = BTreeMap::new();
     let mut seen_units: BTreeSet<Digest> = BTreeSet::new();
@@ -1415,30 +1521,11 @@ fn collect_block_movers_filtered<L: BasisPartLoader>(
             }
 
             let unit_ent = namespace_scope_unit(ast, keys, member);
-            if owned_only && !keys.owned(unit_ent) {
-                continue;
-            }
             let Some(k) = unit_key(ast, sm, keys, file_cache, unit_ent) else {
                 continue;
             };
             if seen_units.insert(k) && !basis.is_stay(&k)? {
-                let mut disp = slip_digest::display_name(ast, unit_ent);
-                if disp.is_empty() {
-                    disp = format!("{k}");
-                } else {
-                    // N-B1 (FR2): the subject displays by the name a `stay` names it by,
-                    // using structured `Designator` qualification when present (no double
-                    // prefix on `inline namespace legacy { namespace { ... } }`).
-                    if let Some(d) = keys.designator(unit_ent) {
-                        disp = slip_model::designator::qualify_display_with_designator(&disp, &d);
-                    } else {
-                        let ns = ns_cache
-                            .canonical_path(ast, unit_ent)
-                            .unwrap_or_else(|| ns_cache.path_with_anon(ast, unit_ent));
-                        let ns = if ns.is_empty() { rule.from.clone() } else { ns };
-                        disp = policy_name(&disp, &ns);
-                    }
-                }
+                let disp = mover_display(ast, keys, ns_cache, rule, unit_ent, k);
                 movers.insert(k, disp);
             }
             // Include any friend-first entity tied to `unit_ent` (WB4 / U4) if it moves.

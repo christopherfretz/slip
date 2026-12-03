@@ -409,7 +409,10 @@ pub(super) fn collect(
 
     // Design 254r §3.2: the units of every root `--from` opening of class `RebuiltRoot`,
     // by the same enumerator as an owned opening's members (the first source).
-    let rebuilt_units = members::rebuilt_root_units(ast, sm, keys, ns_cache, file_cache, bindings);
+    // Its `unjudged` units (no key) are recorded nowhere: H-M fails closed on them
+    // (WP-254 T-B2, `h_unjudged`).
+    let rebuilt_units =
+        members::rebuilt_root_units(ast, sm, keys, ns_cache, file_cache, bindings).units;
     for u in &rebuilt_units {
         rebuilt_bound.insert(u.entity);
     }

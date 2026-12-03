@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use slip_digest::query::Keys;
+use slip_digest::query::{Keys, NoUnitId};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData, TemplLinkKind};
@@ -2353,45 +2353,61 @@ fn unnamed_key(raw: Digest, scoped: Option<Vec<u8>>, directive: u8) -> UnnamedKe
 }
 
 /// WP-232: raw pre-image `KeyId`s and flags of any anonymous-union unnamed `Var`
-/// object(s) written by `unit_ent`, with each object's entity and key kind. Keyless
-/// objects (`NoKey::Indeterminate` / `NotAUnit`) stay out.
+/// object(s) written by `unit_ent`, with each object's entity and key kind, into
+/// `units`. Keyless objects (`NoKey::Indeterminate` / `NotAUnit`) stay out of `units`
+/// and go to `unkeyed`, with why (WP-254 T-B2: H-M fails closed on them, `h_unjudged`).
 fn anon_union_object_units(
     keys: &mut Keys<'_>,
     anon_union_objects: &HashMap<DeclId, Vec<DeclId>>,
     unit_ent: DeclId,
-) -> Vec<(UnnamedKey, DeclId, KeyKind)> {
+    units: &mut Vec<(UnnamedKey, DeclId, KeyKind)>,
+    unkeyed: &mut Vec<(DeclId, String)>,
+) {
     let Some(objs) = anon_union_objects.get(&unit_ent) else {
-        return Vec::new();
+        return;
     };
-    objs.iter()
-        .filter_map(|&obj| {
-            let key = keys.key(obj).ok()?;
-            let raw = keys.key_id(obj).ok()?;
-            let (_, scoped) = keys.unit_id_and_file(obj).ok()?;
-            Some((unnamed_key(raw, scoped, 0), obj, key.kind))
-        })
-        .collect()
+    for &obj in objs {
+        let keyed = keys.key(obj).map_err(|e| format!("{e:?}")).and_then(|key| {
+            let raw = keys.key_id(obj).map_err(|e| format!("{e:?}"))?;
+            let (_, scoped) = keys.unit_id_and_file(obj).map_err(|e| format!("{e:?}"))?;
+            Ok((unnamed_key(raw, scoped, 0), obj, key.kind))
+        });
+        match keyed {
+            Ok(u) => units.push(u),
+            Err(why) => {
+                unkeyed.push((obj, format!("an anonymous union's object with no key: {why}")))
+            }
+        }
+    }
 }
 
 /// WP-232: raw pre-image `KeyId` and flags of a namespace-scope content-keyed unit whose
 /// bytes stay unchanged when its block or stayer run stays (`UsingDirective`,
 /// `StaticAssert`, `FileScopeAsm`, `ConstevalBlock`). `UsingEnum` is intentionally omitted
 /// here (out of scope per WP-232: its using-shadows require the policy binder). Returns
-/// `None` if keyless / indeterminate (`Keys::content_key_id`), never matching names. The
-/// using-directive flag is Kiln's declaration kind (design 232r §3.1). Returns the unit's
-/// key kind too.
+/// `Ok(None)` if no such unit (`Keys::keepable_unit_key`), never matching names, and
+/// `Err` with why when it is one whose key cannot be formed (WP-254 T-B2: H-M fails
+/// closed on it, `h_unjudged`). The using-directive flag is Kiln's declaration kind
+/// (design 232r §3.1). Returns the unit's key kind too.
 fn unnamed_content_unit(
     ast: &Ast,
     keys: &mut Keys<'_>,
     unit_ent: DeclId,
-) -> Option<(UnnamedKey, KeyKind)> {
+) -> Result<Option<(UnnamedKey, KeyKind)>, String> {
     let directive = match ast.decls.get(unit_ent).kind() {
         DeclKind::UsingDirective => UnnamedUnit::USING_DIRECTIVE,
         DeclKind::StaticAssert | DeclKind::FileScopeAsm | DeclKind::ConstevalBlock => 0,
-        _ => return None,
+        _ => return Ok(None),
     };
-    let ku = keys.keepable_unit_key(unit_ent).ok()??;
-    Some((unnamed_key(ku.id, ku.local_file, directive), ku.kind))
+    let Some(ku) = keys.keepable_unit_key(unit_ent).map_err(content_unkeyed)? else {
+        return Ok(None);
+    };
+    Ok(Some((unnamed_key(ku.id, ku.local_file, directive), ku.kind)))
+}
+
+/// Why a content-keyed unit has no key (`Keys::keepable_unit_key`'s `Err`).
+fn content_unkeyed(e: NoUnitId) -> String {
+    format!("a content-keyed unit with no key: {e:?}")
 }
 
 /// The units of an opening's subtree ([`collect_subtree_units`]): the one enumeration
@@ -2406,6 +2422,8 @@ pub(super) struct SubtreeUnits {
     /// WP-232 unnamed units (an anonymous union's object, a content-keyed unit): the
     /// key, the unit's entity and its key kind.
     pub(super) unnamed: Vec<(UnnamedKey, DeclId, KeyKind)>,
+    /// Unnamed units whose key cannot be formed ([`MemberUnits::unnamed_unkeyed`]).
+    pub(super) unnamed_unkeyed: Vec<(DeclId, String)>,
 }
 
 /// Whether [`collect_subtree_units`] writes a `using enum` as units: its using-shadows
@@ -2429,9 +2447,14 @@ pub(super) enum UsingEnumShadows {
 /// A `using enum`'s own content key (a unit verify counts under the namespace), for a
 /// rebuilt root only ([`UsingEnumShadows::Written`]; [`unnamed_content_unit`] omits it in
 /// an owned block, ledger row 73).
-fn using_enum_content_unit(keys: &mut Keys<'_>, unit_ent: DeclId) -> Option<(UnnamedKey, KeyKind)> {
-    let ku = keys.keepable_unit_key(unit_ent).ok()??;
-    Some((unnamed_key(ku.id, ku.local_file, 0), ku.kind))
+fn using_enum_content_unit(
+    keys: &mut Keys<'_>,
+    unit_ent: DeclId,
+) -> Result<Option<(UnnamedKey, KeyKind)>, String> {
+    let Some(ku) = keys.keepable_unit_key(unit_ent).map_err(content_unkeyed)? else {
+        return Ok(None);
+    };
+    Ok(Some((unnamed_key(ku.id, ku.local_file, 0), ku.kind)))
 }
 
 /// What the text of one member declaration writes as units (design 254r2 §3): the
@@ -2444,6 +2467,10 @@ pub(super) struct MemberUnits {
     /// WP-232 unnamed units: an anonymous union's objects (keyed unit), or the unit's
     /// content key (keyless unit), with each unit's entity and key kind.
     pub(super) unnamed: Vec<(UnnamedKey, DeclId, KeyKind)>,
+    /// Unnamed units (as `unnamed`) whose key cannot be formed, with why. An owned
+    /// block's walks do not read it (the unit's text moves with its block); H-M on a
+    /// rebuilt root fails closed on it (WP-254 T-B2, `h_unjudged`).
+    pub(super) unnamed_unkeyed: Vec<(DeclId, String)>,
     /// Keyed using-shadows the member writes ([`shadow_units`]).
     pub(super) shadows: Vec<(Digest, DeclId)>,
     /// Using-shadows with no key, with why.
@@ -2466,22 +2493,31 @@ fn member_units(
 ) -> MemberUnits {
     let unit = namespace_scope_unit(ast, keys, m);
     let key = unit_key_why(ast, sm, keys, file_cache, unit);
-    let mut unnamed = Vec::new();
+    let (mut unnamed, mut unnamed_unkeyed) = (Vec::new(), Vec::new());
     match &key {
-        Ok(_) => unnamed.extend(anon_union_object_units(keys, anon_union_objects, unit)),
-        Err(why) => {
-            if why.is_none()
-                && let Some(u) = unnamed_content_unit(ast, keys, unit)
-            {
-                unnamed.push((u.0, unit, u.1));
-            } else if why.is_none()
-                && using_enum == UsingEnumShadows::Written
-                && kind == DeclKind::UsingEnum
-                && let Some(u) = using_enum_content_unit(keys, unit)
-            {
-                unnamed.push((u.0, unit, u.1));
+        Ok(_) => anon_union_object_units(
+            keys,
+            anon_union_objects,
+            unit,
+            &mut unnamed,
+            &mut unnamed_unkeyed,
+        ),
+        Err(None) => {
+            let content = match unnamed_content_unit(ast, keys, unit) {
+                Ok(None)
+                    if using_enum == UsingEnumShadows::Written && kind == DeclKind::UsingEnum =>
+                {
+                    using_enum_content_unit(keys, unit)
+                }
+                other => other,
+            };
+            match content {
+                Ok(Some(u)) => unnamed.push((u.0, unit, u.1)),
+                Ok(None) => {}
+                Err(why) => unnamed_unkeyed.push((unit, why)),
             }
         }
+        Err(Some(_)) => {}
     }
     // WP-220 fix round 4: a using-declaration's shadows too; a `using enum`'s only where
     // the caller says so (ledger row 73).
@@ -2506,7 +2542,7 @@ fn member_units(
             &mut shadow_keyless,
         );
     }
-    MemberUnits { unit, key, unnamed, shadows, shadow_keyless }
+    MemberUnits { unit, key, unnamed, unnamed_unkeyed, shadows, shadow_keyless }
 }
 
 /// Recursively collects the namespace-scope unit keys of all declarations inside
@@ -2547,6 +2583,7 @@ fn collect_subtree_units(
                         Err(why) => sub.keyless.push((mu.unit, why)),
                     }
                     sub.unnamed.extend(mu.unnamed);
+                    sub.unnamed_unkeyed.extend(mu.unnamed_unkeyed);
                     sub.keys.extend(mu.shadows);
                     sub.keyless.extend(mu.shadow_keyless);
                 }
@@ -2556,19 +2593,43 @@ fn collect_subtree_units(
 }
 
 /// One unit of a rebuilt root opening (design 254r §3.2), keyed as the ownership fact
-/// records it: the raw pre-image key, its kind, and the file a TU-local key is scoped by.
+/// records it: the raw pre-image key, its kind, and the file a TU-local key is scoped by;
+/// with the root opening whose subtree first gave it (H-M names that opening, WP-254
+/// T-B2).
 pub(super) struct RebuiltUnit {
+    pub(super) root: DeclId,
     pub(super) entity: DeclId,
     pub(super) raw: Digest,
     pub(super) kind: KeyKind,
     pub(super) local_file: Option<Vec<u8>>,
 }
 
+/// A unit of a rebuilt root opening that [`rebuilt_root_units`] gives no key, with why
+/// (WP-254 T-B2): an indeterminate key, or an unnamed unit (an anonymous union's object,
+/// a content-keyed unit) or a using-shadow whose key cannot be formed. The fact records
+/// none of them; H-M fails closed on each (`h_unjudged`, `spec/migrate.md` H-M).
+pub(super) struct UnjudgedUnit {
+    pub(super) root: DeclId,
+    pub(super) entity: DeclId,
+    pub(super) cause: String,
+}
+
+/// The result of [`rebuilt_root_units`]: the units, and the units it cannot key.
+#[derive(Default)]
+pub(super) struct RebuiltRootUnits {
+    pub(super) units: Vec<RebuiltUnit>,
+    pub(super) unjudged: Vec<UnjudgedUnit>,
+}
+
 /// Design 254r §3.2 (one enumerator): the units of every root `--from` opening of class
 /// `RebuiltRoot` ([`super::ownership::Bindings::opening_class`], design 254r2 §2.3), from
 /// [`collect_subtree_units`] over the opening, with `using enum` shadows written
 /// ([`UsingEnumShadows::Written`]). Nothing here judges a key: every key the enumerator
-/// returns is the caller's to mark `rebuilt_opening`.
+/// returns is the caller's to mark `rebuilt_opening`, and H-M's to check against the
+/// stay set (WP-254 T-B2: both iterate this, so there is one derivation of a rebuilt
+/// root's units). A unit it cannot key is in `unjudged`, never dropped; one that is no
+/// unit keyed by name and has no content key ([`unit_key_why`]'s `Err(None)`) is text,
+/// not a unit.
 pub(super) fn rebuilt_root_units(
     ast: &Ast,
     sm: &SourceManager,
@@ -2576,7 +2637,7 @@ pub(super) fn rebuilt_root_units(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     bindings: &mut super::ownership::Bindings<'_>,
-) -> Vec<RebuiltUnit> {
+) -> RebuiltRootUnits {
     let mut roots: Vec<DeclId> = Vec::new();
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace
@@ -2592,12 +2653,13 @@ pub(super) fn rebuilt_root_units(
         }
     }
     if roots.is_empty() {
-        return Vec::new();
+        return RebuiltRootUnits::default();
     }
     let anon_union_objects = build_anon_union_objects(ast, keys, ns_cache);
     let mut ties = FriendTies::default();
-    let mut sub = SubtreeUnits::default();
+    let mut subs: Vec<(DeclId, SubtreeUnits)> = Vec::with_capacity(roots.len());
     for root in roots {
+        let mut sub = SubtreeUnits::default();
         collect_subtree_units(
             (ast, sm, keys, file_cache),
             (&mut ties, &[]),
@@ -2606,20 +2668,54 @@ pub(super) fn rebuilt_root_units(
             UsingEnumShadows::Written,
             &mut sub,
         );
+        subs.push((root, sub));
     }
     let mut seen: HashSet<DeclId> = HashSet::new();
-    let mut out = Vec::new();
-    for (_, ent) in sub.keys {
-        if !seen.insert(ent) {
-            continue;
+    let mut out = RebuiltRootUnits::default();
+    for (root, sub) in &mut subs {
+        let root = *root;
+        for (_, entity) in std::mem::take(&mut sub.keys) {
+            if !seen.insert(entity) {
+                continue;
+            }
+            let keyed = keys.key(entity).map_err(|e| format!("{e:?}")).and_then(|key| {
+                let (_, local_file) =
+                    keys.unit_id_and_file(entity).map_err(|e| format!("{e:?}"))?;
+                Ok((key, local_file))
+            });
+            match keyed {
+                Ok((key, local_file)) => out.units.push(RebuiltUnit {
+                    root,
+                    entity,
+                    raw: key.id(),
+                    kind: key.kind,
+                    local_file,
+                }),
+                Err(why) => out.unjudged.push(UnjudgedUnit {
+                    root,
+                    entity,
+                    cause: format!("a unit whose key cannot be formed: {why}"),
+                }),
+            }
         }
-        let Ok(key) = keys.key(ent) else { continue };
-        let Ok((_, local_file)) = keys.unit_id_and_file(ent) else { continue };
-        out.push(RebuiltUnit { entity: ent, raw: key.id(), kind: key.kind, local_file });
+        for (entity, why) in std::mem::take(&mut sub.keyless) {
+            if let Some(cause) = why
+                && seen.insert(entity)
+            {
+                out.unjudged.push(UnjudgedUnit { root, entity, cause });
+            }
+        }
+        for (entity, cause) in std::mem::take(&mut sub.unnamed_unkeyed) {
+            if seen.insert(entity) {
+                out.unjudged.push(UnjudgedUnit { root, entity, cause });
+            }
+        }
     }
-    for ((raw, _, scope), ent, kind) in sub.unnamed {
-        if seen.insert(ent) {
-            out.push(RebuiltUnit { entity: ent, raw, kind, local_file: scope });
+    for (root, sub) in subs {
+        for ((raw, _, scope), entity, kind) in sub.unnamed {
+            if seen.insert(entity) {
+                out.units.push(RebuiltUnit { root, entity, raw, kind, local_file: scope });
+            }
         }
     }
     out

@@ -2609,12 +2609,25 @@ lookup into shard section 41 (`consulted`):
   owned path, and a `RebuiltRoot` (a rebuilt-spelled name token, or an
   opening that lies in a rebuilt file; never edited, so its side is fixed to
   `S`) is checked, not planned. One class means an opening cannot be in the
-  plan's rebuilt set and outside the fact's. If any owned member
-  unit in that rebuilt root opening is not in the stay set (`!basis.is_stay`),
+  plan's rebuilt set and outside the fact's. The units H-M judges are
+  exactly the units the ownership fact records for a rebuilt root: one
+  enumerator (`rebuilt_root_units`, design 254r2 R4; WP-254 T-B2), never a
+  walk of its own. They include every kind that enumerator gives: a member's
+  namespace-scope unit, an anonymous union's object, a content-keyed unit (a
+  using-directive, `static_assert`, `asm`, a `consteval` block, a `using
+  enum`), and a using-declaration's or `using enum`'s using-shadows; plus a
+  friend-first entity tied to a judged unit. If any owned one of them is not in
+  the stay set (`!basis.is_stay`, a TU-local unit by its `local_unit_key`),
   the map fails closed with `h_violation: broken plan: rebuilt root opening …`
-  so a mover left in an unedited generated opening can never pass. Non-owned
-  declarations in a rebuilt file (such as `extern "C"` per `verify.md` §2.1)
-  are excluded.
+  so a mover left in an unedited generated opening can never pass. A unit of
+  a rebuilt root that the enumerator cannot key (an indeterminate key, or an
+  anonymous union's object, a content-keyed unit or a using-shadow whose key
+  cannot be formed) is one H-M cannot judge: it is never skipped, and when no
+  opening has a mover the map fails closed with `h_unjudged: broken plan:
+  rebuilt root opening … holds N unit(s) H-M cannot judge: <unit> (<cause>)`.
+  Text that is no unit keyed by name and has no content key is not a unit.
+  Non-owned declarations in a rebuilt file (such as `extern "C"` per
+  `verify.md` §2.1) are excluded, as the fact excludes them (P1).
 - **Refusals of a block name (`09` §9.1–§9.3, §11.2)**:
   - An owned macro body (`#define NSNAME legacy` in an owned file) votes
     (`replace` when `AllMovers`/`Mixed`, `keep` when `AllStayers`) at the macro

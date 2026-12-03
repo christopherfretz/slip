@@ -1888,37 +1888,31 @@ fn kept_matrix_more_placements() -> Vec<(&'static str, Differential)> {
     out
 }
 
-/// T-B2 (design 254r2 §3, §6): on the `c12` fixture as a rebuilt root, the units H-M's
-/// walk (`collect_block_movers_filtered`, at plan time) visits against the units the
-/// fact's enumerator (`rebuilt_root_units`) gives. The walk runs under the converged
-/// basis with its stay set emptied, so it returns every unit it visits.
-///
-/// **The two sets differ (a stop-rule finding of fix round 3, reported, not patched):**
-/// the walk visits no unit H could abort on that the fact does not hold (walk-only is
-/// empty, the direction `h_violation` depends on), but it never visits the units
-/// `member_units` adds beyond a member's own name key: the anonymous-union objects, the
-/// content-keyed units (the `using enum`, the using-directive) and the using-shadows. So
-/// H checks a subset of a rebuilt root's units. This test pins the difference by name
-/// until the walk is decided (design 254r2 §3 leaves it unrewritten this round).
-#[test]
-fn own_g_h_check_units_equal_rebuilt_root_units() {
-    let k = c12_text("namespace legacy {", "}");
-    let a = "#include \"gen/k.h\"\nnamespace legacy { int mv() { return $(kau|legacy::kau) + (int)$(KE|legacy::KE)::ka; } }\n\
-             int main() { return $(legacy::mv|legacy::mv)(); }\n";
-    let files = [("gen/k.h", k.as_str()), ("a.cpp", a)];
-    let r = converge("own_g_fr3_tb2", &files, &one("a.cpp"), "");
+/// `r`'s basis with every stay entry removed (`kept` and `local_kept` too, which
+/// `entries` must hold): under it, every unit H-M judges moves.
+fn emptied_stay(r: &Done) -> FoldOutput {
     let empty =
         slip_model::migrate::StaySetPart { entries: vec![], kept: vec![], local_kept: vec![] };
     let bytes = empty.to_bytes();
-    let mut root = r.out.basis.clone();
-    root.stay_set = slip_model::hash::content_digest(&bytes);
-    let mut parts = r.out.parts_bytes.clone();
-    parts.insert(root.stay_set, bytes);
+    let mut out = r.out.clone();
+    out.basis.stay_set = slip_model::hash::content_digest(&bytes);
+    out.parts_bytes.insert(out.basis.stay_set, bytes);
+    out
+}
 
-    let obs = r.fx.tree.observer("a.cpp", "c++20", &[]);
-    let own = r.fx.ownership.clone();
-    let rule = r.fx.rule.clone();
-    let (walked, enumerated) = std::thread::Builder::new()
+/// [`slip_refactor::relocate::blocks::rebuilt_root_unit_sets`] for `main` under `out`'s
+/// basis.
+fn unit_sets(
+    fx: &Fixture,
+    main: &str,
+    out: &FoldOutput,
+) -> slip_refactor::relocate::blocks::RebuiltRootUnitSets {
+    let obs = fx.tree.observer(main, "c++20", &[]);
+    let own = fx.ownership.clone();
+    let rule = fx.rule.clone();
+    let root = out.basis.clone();
+    let parts = out.parts_bytes.clone();
+    std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
         .spawn(move || {
             let mut opts = ParseOptions::default();
@@ -1938,26 +1932,153 @@ fn own_g_h_check_units_equal_rebuilt_root_units() {
         .expect("parse")
         .1
         .expect("unit callback")
-        .expect("unit sets");
-    let names = names_by_key(&r.fx);
-    let name = |k: &Digest| names.get(k).cloned().unwrap_or_else(|| "<no name>".to_owned());
-    let only_walked: Vec<String> = walked.difference(&enumerated).map(name).collect();
-    let mut only_enumerated: Vec<String> = enumerated.difference(&walked).map(name).collect();
-    only_enumerated.sort();
-    assert_eq!((walked.len(), enumerated.len()), (10, 18));
-    assert!(only_walked.is_empty(), "H-M walks units the fact does not hold: {only_walked:?}");
-    assert_eq!(
-        only_enumerated,
-        [
-            "<no name>",
-            "legacy::(anonymous namespace)::(unnamed)",
-            "legacy::(anonymous namespace)::(unnamed)",
-            "legacy::(anonymous namespace)::o",
-            "legacy::(unnamed)",
-            "legacy::KE",
-            "legacy::ka",
-            "legacy::kb",
-        ],
-        "the enumerator only"
-    );
+        .expect("unit sets")
+}
+
+/// T-B2 (design 254r2 §3, §6, R4; coordinator ruling on fix round 3): on the `c12`
+/// fixture as a rebuilt root, the units H-M visits at plan time are exactly the units the
+/// fact's enumerator (`rebuilt_root_units`) gives: one derivation. (Fix round 3 found
+/// H-M's own walk skipped the anonymous-union objects, the content-keyed units and the
+/// using-shadows: 10 of 18. H-M now iterates the enumerator.)
+#[test]
+fn own_g_h_check_units_equal_rebuilt_root_units() {
+    let k = c12_text("namespace legacy {", "}");
+    let a = "#include \"gen/k.h\"\nnamespace legacy { int mv() { return $(kau|legacy::kau) + (int)$(KE|legacy::KE)::ka; } }\n\
+             int main() { return $(legacy::mv|legacy::mv)(); }\n";
+    let files = [("gen/k.h", k.as_str()), ("a.cpp", a)];
+    let r = converge("own_g_fr3_tb2", &files, &one("a.cpp"), "");
+    let sets = unit_sets(&r.fx, "a.cpp", &emptied_stay(&r));
+    assert_eq!(sets.h, sets.enumerated, "H-M visits the enumerator's units");
+    assert_eq!(sets.h_unjudged, sets.enumerated_unjudged);
+    assert_eq!((sets.enumerated.len(), sets.enumerated_unjudged), (18, 0));
+    // The same under the converged basis (H-M's iteration does not depend on σ).
+    assert_eq!(unit_sets(&r.fx, "a.cpp", &r.out), sets);
+}
+
+/// The unit kinds H-M's own walk skipped before the T-B2 ruling (fix round 3), each
+/// alone in a rebuilt root: an anonymous union's object, a using-declaration's
+/// using-shadow (`o`), a `using enum`'s shadows (`ka`) and content key, a
+/// using-directive's content key.
+const H_KINDS: [(&str, &str); 4] = [
+    ("anon_union", "static union { int kau; };"),
+    ("using_shadow", "using ::other::o;"),
+    ("using_enum", "enum class KE { ka }; using enum KE;"),
+    ("using_directive", "using namespace ::other;"),
+];
+
+/// The placements of an `H_KINDS` body in the rebuilt root `gen/k.h` (and, for
+/// `include`, the file it includes): written directly, through an `#include` inside the
+/// opening, through a macro, nested one namespace deeper.
+fn h_placement(place: &str, body: &str) -> (String, Option<String>) {
+    let pre = "#pragma once\nnamespace other { int o; }\n";
+    match place {
+        "direct" => (format!("{pre}namespace legacy {{\n{body}\n}}\n"), None),
+        "include" => (
+            format!("{pre}namespace legacy {{\n#include \"gen/body.inc\"\n}}\n"),
+            Some(format!("{body}\n")),
+        ),
+        "macro" => (format!("{pre}#define UNITS {body}\nnamespace legacy {{\nUNITS\n}}\n"), None),
+        "nested" => (format!("{pre}namespace legacy {{ namespace inner {{\n{body}\n}} }}\n"), None),
+        _ => unreachable!("{place}"),
+    }
+}
+
+/// The mover list of an `h_violation` message (after "moving unit(s): ").
+fn h_movers(e: &str) -> Vec<String> {
+    let (_, list) = e.split_once("moving unit(s): ").unwrap_or(("", ""));
+    let mut v: Vec<String> = list.split(", ").map(str::to_owned).collect();
+    v.sort();
+    v
+}
+
+/// T-B2 (coordinator ruling on fix round 3, R4): each unit kind H-M's own walk skipped,
+/// alone in a rebuilt root, written directly, through an `#include`, through a macro and
+/// one namespace deeper. Converged, the plan holds (every unit is a kept stayer); under
+/// the same basis with nothing staying, the plan fails closed with `h_violation` naming
+/// every unit the enumerator gives (as many movers as units, each by name:
+/// [`h_kind_movers`]), never accepted. Before the ruling, the anonymous-union object, the shadows and the
+/// content keys raised none.
+#[test]
+fn own_g_h_violation_per_skipped_unit_kind() {
+    let a = "#include \"gen/k.h\"\nnamespace legacy { int mv() { return 0; } }\n\
+             int main() { return $(legacy::mv|legacy::mv)(); }\n";
+    for (kind, body) in H_KINDS {
+        for place in ["direct", "include", "macro", "nested"] {
+            let tag = format!("{kind}/{place}");
+            let (k, inc) = h_placement(place, body);
+            let mut files = vec![("gen/k.h", k.as_str()), ("a.cpp", a)];
+            if let Some(inc) = &inc {
+                files.push(("gen/body.inc", inc.as_str()));
+            }
+            let r = converge(&format!("own_g_tb2_{kind}_{place}"), &files, &one("a.cpp"), "");
+            assert_no_refusal(&r);
+            plan(&r.fx, "a.cpp", &[], &r.out).unwrap_or_else(|e| panic!("{tag}: {e}"));
+            let empty = emptied_stay(&r);
+            let sets = unit_sets(&r.fx, "a.cpp", &empty);
+            assert_eq!(sets.h, sets.enumerated, "{tag}");
+            assert_eq!((sets.h_unjudged, sets.enumerated_unjudged), (0, 0), "{tag}");
+            let e = plan(&r.fx, "a.cpp", &[], &empty).expect_err(&tag);
+            assert!(
+                e.starts_with("h_violation: broken plan: rebuilt root opening at ")
+                    && e.contains("/gen/k.h:"),
+                "{tag}: {e}"
+            );
+            let movers = h_movers(&e);
+            assert_eq!(movers.len(), sets.enumerated.len(), "{tag}: {e}");
+            let ns = if place == "nested" { "legacy::inner::" } else { "legacy::" };
+            let want: Vec<String> =
+                h_kind_movers(kind).iter().map(|m| format!("{ns}{m}")).collect();
+            assert_eq!(movers, want, "{tag}");
+        }
+    }
+}
+
+/// The units H-M names as moving for each `H_KINDS` body alone in a rebuilt root with
+/// nothing staying, relative to the enclosing namespace: the anonymous union's record
+/// and its object; the using-declaration and its using-shadow; the enum, the `using
+/// enum`'s content key and its using-shadow `ka`; the using-directive's content key.
+fn h_kind_movers(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "anon_union" => &["(anonymous union)", "(unnamed)"],
+        "using_shadow" => &["o", "o"],
+        "using_enum" => &["KE", "KE", "ka"],
+        "using_directive" => &["(unnamed)"],
+        _ => unreachable!("{kind}"),
+    }
+}
+
+/// T-B2 (coordinator ruling, step 2): a unit of a rebuilt root the enumerator cannot key
+/// (here an indeterminate key: a class template whose requires-clause has a lambda) is
+/// one H-M cannot judge. It is never skipped: the plan fails closed with `h_unjudged`
+/// naming it, under the converged basis and with nothing staying. Directly, through an
+/// `#include`, through a macro and one namespace deeper.
+#[test]
+fn own_g_h_unjudged_keyless_unit_in_rebuilt_root() {
+    let a = "#include \"gen/k.h\"\nnamespace legacy { int mv() { return 0; } }\n\
+             int main() { return $(legacy::mv|legacy::mv)(); }\n";
+    let body = "template <class T> requires ([] { return true; }()) struct KR {};";
+    for place in ["direct", "include", "macro", "nested"] {
+        let (k, inc) = h_placement(place, body);
+        let mut files = vec![("gen/k.h", k.as_str()), ("a.cpp", a)];
+        if let Some(inc) = &inc {
+            files.push(("gen/body.inc", inc.as_str()));
+        }
+        let r = converge(&format!("own_g_tb2_keyless_{place}"), &files, &one("a.cpp"), "");
+        let sets = unit_sets(&r.fx, "a.cpp", &r.out);
+        assert_eq!(sets.h, sets.enumerated, "{place}");
+        assert_eq!((sets.h_unjudged, sets.enumerated_unjudged), (1, 1), "{place}");
+        for out in [r.out.clone(), emptied_stay(&r)] {
+            let e = plan(&r.fx, "a.cpp", &[], &out).expect_err(place);
+            assert!(
+                e.starts_with("h_unjudged: broken plan: rebuilt root opening at ")
+                    && e.contains("/gen/k.h:")
+                    && e.contains(&format!(
+                        "holds 1 unit(s) H-M cannot judge: legacy::{}KR (indeterminate: \
+                         unaccounted key/cycle)",
+                        if place == "nested" { "inner::" } else { "" }
+                    )),
+                "{place}: {e}"
+            );
+        }
+    }
 }
