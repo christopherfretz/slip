@@ -104,6 +104,8 @@ pub struct MigrateClaimBuilder {
     /// WP-248 census only: `Some(n)` when basis refusals this package does not plan
     /// leave their block unclaimed instead of failing the run (n of them so far).
     unplanned_waived: Option<u64>,
+    /// zz inv-111 scratch: every waived refusal (and every renamed `Mixed` root), one TSV line each.
+    pub zz_log: Vec<String>,
 }
 
 impl MigrateClaimBuilder {
@@ -117,6 +119,7 @@ impl MigrateClaimBuilder {
             pins: BTreeMap::new(),
             counters: BTreeMap::new(),
             unplanned_waived: None,
+            zz_log: Vec::new(),
         }
     }
 
@@ -481,6 +484,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
     let mut renamed_roots: BTreeSet<DeclId> = BTreeSet::new();
     let mut nested_openings: Vec<DeclId> = Vec::new();
     let mut all_movers: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut zz_waived_roots: BTreeSet<DeclId> = BTreeSet::new();
 
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
@@ -584,6 +588,14 @@ pub fn plan_blocks<L: BasisPartLoader>(
         // — see `member_refusals` below. A refusal of a block that needs no rename
         // (every unit stays) is not one this package can read: fail closed too.
         if !needs_rename && let Some(rf) = decision.refusals.first() {
+            if builder.unplanned_waived.is_some() {
+                let root_site = site_text(sm, open_file, &file_path, open_offset);
+                for r in &decision.refusals {
+                    let line = zz_line("not_renamed", sm, open_file, &file_path, r, &root_site, decision.disposition, &movers);
+                    builder.zz_log.push(line);
+                }
+                zz_waived_roots.insert(d);
+            }
             if builder.waive() {
                 continue;
             }
@@ -707,12 +719,31 @@ pub fn plan_blocks<L: BasisPartLoader>(
             Located::At { file: name_file, lo, hi, tier: tiers::T0, macro_site: None } => {
                 if needs_rename && !keep_only {
                     if let Some(rf) = member_refusal {
+                        if builder.unplanned_waived.is_some() {
+                            let root_site = site_text(sm, open_file, &file_path, open_offset);
+                            for r in decision.refusals.iter().filter(|r| r.lo != open_offset) {
+                                let line = zz_line("member", sm, open_file, &file_path, r, &root_site, decision.disposition, &movers);
+                                builder.zz_log.push(line);
+                                let st = zz_stayers(ast, sm, keys, &mut file_cache, &decision, r, basis, open_file)?;
+                                builder.zz_log.push(st);
+                            }
+                            zz_waived_roots.insert(d);
+                        }
                         if builder.waive() {
                             continue;
                         }
                         return Err(unplanned_refusal(sm, open_file, &file_path, rf));
                     }
                     renamed_roots.insert(d);
+                    if builder.unplanned_waived.is_some() && decision.disposition == BlockDisposition::Mixed {
+                        builder.zz_log.push(format!(
+                            "renamed_mixed\t{}\tmovers={}\truns={}\tstayers={}",
+                            site_text(sm, open_file, &file_path, open_offset),
+                            mover_keys.len(),
+                            decision.runs.len(),
+                            decision.runs.iter().map(|r| r.keys.len()).sum::<usize>()
+                        ));
+                    }
                     builder.push_replace(
                         name_file,
                         lo,
@@ -853,7 +884,45 @@ pub fn plan_blocks<L: BasisPartLoader>(
             }
             cur = ast.decls.get(x).ctx();
         }
-        if !root.is_some_and(|r| renamed_roots.contains(&r)) {
+        if builder.unplanned_waived.is_some() {
+            // zz inv-111: the lexical root, against the semantic one used above.
+            let mut lcur = ast.decls.lexical_ctx(n);
+            let mut lroot = None;
+            for _ in 0..256 {
+                let Some(x) = lcur else { break };
+                if ast.decls.get(x).kind() == DeclKind::Namespace
+                    && ns_cache.path_with_anon(ast, x) == rule.from
+                {
+                    lroot = Some(x);
+                    break;
+                }
+                lcur = ast.decls.lexical_ctx(x);
+            }
+            if lroot != root
+                && let Some((_, nf, noff, np, dec)) =
+                    nested_opening_decision(ast, sm, n, &mut file_cache, basis)?
+            {
+                let site_of = |r: Option<DeclId>, fc: &mut FileCache<'_>| -> String {
+                    r.and_then(|r| ast.decl_extents.get(r))
+                        .and_then(|e| opening_start(sm, e.full))
+                        .map(|(f, o)| site_text(sm, f, &fc.path(f).map(<[u8]>::to_vec).unwrap_or_default(), o))
+                        .unwrap_or_else(|| "none".to_owned())
+                };
+                let sem = site_of(root, &mut file_cache);
+                let lex = site_of(lroot, &mut file_cache);
+                let sem_r = root.is_some_and(|r| renamed_roots.contains(&r));
+                let lex_r = lroot.is_some_and(|r| renamed_roots.contains(&r));
+                let nmember = dec.refusals.iter().filter(|r| r.lo != noff).count();
+                let nown = dec.refusals.iter().filter(|r| r.lo == noff).count();
+                builder.zz_log.push(format!(
+                    "rootdiff\t{}\tsem={sem}\tsem_renamed={sem_r}\tlex={lex}\tlex_renamed={lex_r}\tmember_refusals={nmember}\town_refusals={nown}",
+                    site_text(sm, nf, &np, noff)
+                ));
+            }
+        }
+        let zz_shadow = builder.unplanned_waived.is_some()
+            && root.is_some_and(|r| zz_waived_roots.contains(&r));
+        if !zz_shadow && !root.is_some_and(|r| renamed_roots.contains(&r)) {
             continue;
         }
         let Some((ext, n_file, n_offset, n_path, decision)) =
@@ -861,6 +930,27 @@ pub fn plan_blocks<L: BasisPartLoader>(
         else {
             continue;
         };
+        if builder.unplanned_waived.is_some() {
+            let root_site = root
+                .and_then(|r| ast.decl_extents.get(r))
+                .and_then(|e| opening_start(sm, e.full))
+                .map(|(f, o)| site_text(sm, f, &file_cache.path(f).map(<[u8]>::to_vec).unwrap_or_default(), o))
+                .unwrap_or_default();
+            let tag = if zz_shadow { "nested_in_waived_root" } else { "nested" };
+            for r in decision.refusals.iter().filter(|r| r.lo != n_offset) {
+                let line = zz_line(tag, sm, n_file, &n_path, r, &root_site, decision.disposition, &all_movers);
+                builder.zz_log.push(line);
+                let st = zz_stayers(ast, sm, keys, &mut file_cache, &decision, r, basis, n_file)?;
+                builder.zz_log.push(st);
+            }
+            if zz_shadow {
+                if !decision.refusals.iter().any(|r| r.lo != n_offset) {
+                    continue;
+                }
+                // Shadow only: logged, nothing claimed, nothing counted.
+                continue;
+            }
+        }
         if let Some(rf) = decision.refusals.iter().find(|r| r.lo != n_offset) {
             if builder.waive() {
                 continue;
@@ -995,6 +1085,134 @@ fn unplanned_refusal(
         site_text(sm, file, path, rf.lo),
         rf.kind.name(),
         rf.pins.len()
+    )
+}
+
+/// zz inv-111 scratch: the stayer runs overlapping a refusal, by name and stay reason,
+/// and every unit of the unit's AST recorded at the refusal's exact span.
+fn zz_stayers<L: BasisPartLoader>(
+    ast: &Ast,
+    sm: &SourceManager,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    decision: &BlockDecision,
+    rf: &slip_model::migrate::BlockRefusal,
+    basis: &mut BasisLookup<'_, L>,
+    file: FileId,
+) -> Result<String, String> {
+    let mut at = Vec::new();
+    let mut seen: BTreeSet<DeclId> = BTreeSet::new();
+    for d in ast.decls.ids() {
+        let Some(ext) = ast.decl_extents.get(d) else { continue };
+        let Some((f, o)) = opening_start(sm, ext.full) else { continue };
+        if f != file || o != rf.lo {
+            continue;
+        }
+        let ue = namespace_scope_unit(ast, keys, d);
+        if !seen.insert(ue) {
+            continue;
+        }
+        let k = super::unit_key_why(ast, sm, keys, file_cache, ue);
+        let (ks, why) = match &k {
+            Ok(k) => (format!("{}", &format!("{k}")[..8]), format!("{:?}", basis.stay_reasons(k)?)),
+            Err(e) => (format!("nokey({e:?})"), String::new()),
+        };
+        at.push(format!(
+            "{:?}:{}[{ks}]{why}",
+            ast.decls.get(d).kind(),
+            slip_digest::display_name(ast, ue)
+        ));
+        let mut nsh = 0;
+        for n in ast.using_named(d) {
+            nsh += 1;
+            if nsh > 6 {
+                continue;
+            }
+            let sk = super::unit_key_why(ast, sm, keys, file_cache, n.shadow);
+            let (ks, why) = match &sk {
+                Ok(k) => (format!("{}", &format!("{k}")[..8]), format!("{:?}", basis.stay_reasons(k)?)),
+                Err(e) => (format!("nokey({e:?})"), String::new()),
+            };
+            let ent = keys.entity(n.shadow);
+            at.push(format!(
+                "  shadow:{}[{ks}]{why} entity={}",
+                slip_digest::display_name(ast, n.shadow),
+                slip_digest::display_name(ast, ent)
+            ));
+        }
+        at.push(format!("  shadows={nsh}"));
+        if at.len() > 40 {
+            break;
+        }
+    }
+    let mut want: BTreeSet<Digest> = BTreeSet::new();
+    let mut runs = Vec::new();
+    for r in &decision.runs {
+        if r.lo < rf.hi && rf.lo < r.hi {
+            runs.push(format!("[{}..{})x{}", r.lo, r.hi, r.keys.len()));
+            want.extend(r.keys.iter().copied());
+        }
+    }
+    let mut names: BTreeMap<Digest, String> = BTreeMap::new();
+    if !want.is_empty() {
+        for d in ast.decls.ids() {
+            if names.len() == want.len() {
+                break;
+            }
+            let ue = namespace_scope_unit(ast, keys, d);
+            if let Some(k) = super::unit_key(ast, sm, keys, file_cache, ue)
+                && want.contains(&k)
+                && !names.contains_key(&k)
+            {
+                names.insert(k, slip_digest::display_name(ast, ue));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for k in want.iter().take(20) {
+        let why = basis.stay_reasons(k)?;
+        out.push(format!(
+            "{} {:?}",
+            names.get(k).cloned().unwrap_or_else(|| format!("{k}")),
+            why
+        ));
+    }
+    Ok(format!("stayers\truns={}\t{}\tat_span={}", runs.join(","), out.join(" ; "), at.join(" | ")))
+}
+
+/// zz inv-111 scratch: one TSV line per waived refusal.
+#[allow(clippy::too_many_arguments)]
+fn zz_line(
+    site: &str,
+    sm: &SourceManager,
+    file: FileId,
+    path: &[u8],
+    rf: &slip_model::migrate::BlockRefusal,
+    root_site: &str,
+    disp: BlockDisposition,
+    names: &BTreeMap<Digest, String>,
+) -> String {
+    let text = sm.text(file).as_bytes();
+    let lo = usize::try_from(rf.lo).unwrap_or(0).min(text.len());
+    let hi = usize::try_from(rf.hi).unwrap_or(0).min(text.len()).max(lo);
+    let ex: String = String::from_utf8_lossy(&text[lo..hi])
+        .chars()
+        .map(|c| if c == '\n' || c == '\t' { ' ' } else { c })
+        .take(160)
+        .collect();
+    let pins: Vec<String> = rf
+        .pins
+        .iter()
+        .take(12)
+        .map(|k| names.get(k).cloned().unwrap_or_else(|| format!("{k}")))
+        .collect();
+    format!(
+        "{site}\t{}\t{}\t{}\tlen={}\troot={root_site}\tdisp={disp:?}\tex={ex}\tpins={}",
+        site_text(sm, file, path, rf.lo),
+        rf.kind.name(),
+        rf.pins.len(),
+        rf.hi - rf.lo,
+        pins.join(" ; ")
     )
 }
 

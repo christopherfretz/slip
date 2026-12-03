@@ -1981,6 +1981,13 @@ fn fold_from_summary(
                                 .entry((lo, hi, BlockRefusalKind::MacroBody))
                                 .or_default()
                                 .extend(mvs.iter().copied());
+                            if std::env::var_os("ZZ_FOLD_LOG").is_some() {
+                                let nm = |k: &Digest| entities.get(k).map(|i| i.name.clone()).unwrap_or_else(|| format!("{k}"));
+                                let st: Vec<String> = direct_stayers[i].iter().filter(|s| (s.lo, s.hi) == (lo, hi)).map(|s| format!("{} {:?}", nm(&s.key), stay_set.get(&s.key))).collect();
+                                let mv: Vec<String> = direct_movers[i].iter().filter(|m| (m.lo, m.hi) == (lo, hi)).take(8).map(|m| nm(&m.key)).collect();
+                                let nmv = direct_movers[i].iter().filter(|m| (m.lo, m.hi) == (lo, hi)).count();
+                                eprintln!("ZZFOLD\t{}\t{}\t{:?}\tstayers={st:?}\tmovers({nmv})={mv:?}", "w2_macro_body", String::from_utf8_lossy(file), (lo, hi));
+                            }
                             refused_spans_all[i].insert((lo, hi));
                         }
                     }
@@ -2003,6 +2010,13 @@ fn fold_from_summary(
                                 .entry((mv.lo, mv.hi, BlockRefusalKind::IncludeSplit))
                                 .or_default()
                                 .insert(mv.key);
+                            if std::env::var_os("ZZ_FOLD_LOG").is_some() {
+                                let nm = |k: &Digest| entities.get(k).map(|i| i.name.clone()).unwrap_or_else(|| format!("{k}"));
+                                let st: Vec<String> = direct_stayers[i].iter().filter(|s| (s.lo, s.hi) == sp).map(|s| format!("{} {:?}", nm(&s.key), stay_set.get(&s.key))).collect();
+                                let mv: Vec<String> = direct_movers[i].iter().filter(|m| (m.lo, m.hi) == sp).take(8).map(|m| nm(&m.key)).collect();
+                                let nmv = direct_movers[i].iter().filter(|m| (m.lo, m.hi) == sp).count();
+                                eprintln!("ZZFOLD\t{}\t{}\t{:?}\tstayers={st:?}\tmovers({nmv})={mv:?}", "mf1_include_split", String::from_utf8_lossy(file), sp);
+                            }
                             refused_spans_all[i].insert(sp);
                         }
                     }

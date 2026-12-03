@@ -6335,3 +6335,140 @@ fn known_limit_wp243_map_refusal_round_reads_collision() {
         lp3.refusals
     );
 }
+
+// ---------------------------------------------------------------------------
+// zz inv-111 scratch probes (not for merge).
+
+fn zz_show(name: &str, policy: &str, files: &[(&str, &str)]) -> Loop {
+    let lp = pin_loop(name, &rule(), policy, files, None);
+    let posts: Vec<String> = match &lp.last {
+        Some(last) if lp.end == End::Converged => last
+            .actual_post
+            .iter()
+            .filter(|(k, _)| !k.starts_with("dep/"))
+            .map(|(k, v)| format!("{k}:\n{}", String::from_utf8_lossy(v)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let image: BTreeMap<String, Vec<u8>> = match (&lp.end, &lp.last) {
+        (End::Converged, Some(last)) => last.actual_post.clone(),
+        _ => files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect(),
+    };
+    let compiled = compile(name, &image, None);
+    eprintln!(
+        "ZZPROBE {name}: end={:?} rounds={} policy={:?} refusals={:?} clang={:?}\n{}",
+        lp.end, lp.rounds, lp.policy, lp.refusals, compiled, posts.join("")
+    );
+    lp
+}
+
+const ZZ_DEP: &str = "#pragma once\nnamespace dstd {\ntemplate <class T> T &&declval() noexcept;\n}\n";
+
+#[test]
+fn zz_a1_using_declaration_of_a_declared_only_dependency_function() {
+    // STLExtras.h:676 shape: `using std::declval;` in a nested opening.
+    let a = "#include \"dep/std.h\"\nnamespace legacy {\nnamespace detail {\nusing dstd::declval;\ntemplate <class T> struct Z { using type = decltype(declval<T>()); };\n}\ninline int f() { return 0; }\n}\n";
+    zz_show("zz-a1", "", &[("dep/std.h", ZZ_DEP), ("a.cpp", a)]);
+}
+
+#[test]
+fn zz_a2_using_declaration_at_root_level() {
+    let a = "#include \"dep/std.h\"\nnamespace legacy {\nusing dstd::declval;\ntemplate <class T> struct Z { using type = decltype(declval<T>()); };\ninline int f() { return 0; }\n}\n";
+    zz_show("zz-a2", "", &[("dep/std.h", ZZ_DEP), ("a.cpp", a)]);
+}
+
+#[test]
+fn zz_a3_using_declaration_of_a_defined_dependency_function() {
+    let dep = "#pragma once\nnamespace dstd {\ntemplate <class T> T &&declval() noexcept { throw 0; }\n}\n";
+    let a = "#include \"dep/std.h\"\nnamespace legacy {\nnamespace detail {\nusing dstd::declval;\ntemplate <class T> struct Z { using type = decltype(declval<T>()); };\n}\ninline int f() { return 0; }\n}\n";
+    zz_show("zz-a3", "", &[("dep/std.h", dep), ("a.cpp", a)]);
+}
+
+#[test]
+fn zz_b1_macro_member_of_using_declarations() {
+    // BitmaskEnum.h:189 shape.
+    let a = "#define EN() using ::legacy::D::operator~; using ::legacy::D::any\nnamespace legacy {\nnamespace D {\ntemplate <class E> E operator~(E e) { return e; }\nvoid any();\n}\nEN();\ninline int f() { return 0; }\n}\n";
+    zz_show("zz-b1", "", &[("a.cpp", a)]);
+}
+
+#[test]
+fn zz_d1_nested_member_refusal_under_a_later_opening_of_the_root() {
+    // Semantic vs lexical root: `sub`'s semantic context is the FIRST opening of
+    // `legacy` (kept: every unit stays); its lexical root is the second (renamed).
+    let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
+    let a = "namespace legacy {\ninline int k() { return 0; }\n}\nnamespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n";
+    zz_show("zz-d1", "stay legacy::k()\nstay legacy::sub::s()\n", &[("inc.h", inc), ("a.cpp", a)]);
+}
+
+#[test]
+fn zz_d1_control_single_opening() {
+    let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
+    let a = "namespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n";
+    zz_show("zz-d1c", "stay legacy::sub::s()\n", &[("inc.h", inc), ("a.cpp", a)]);
+}
+
+#[test]
+fn zz_d2_nested_member_refusal_in_a_reopened_nested_namespace() {
+    // `sub` is first declared in the first opening of `legacy` (kept: every unit
+    // stays); the second opening (renamed) reopens `sub` with a member-level
+    // `#include` that declares a stayer and a mover.
+    let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
+    let a = "namespace legacy {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\nnamespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n";
+    zz_show(
+        "zz-d2",
+        "stay legacy::k()\nstay legacy::sub::t()\nstay legacy::sub::s()\n",
+        &[("inc.h", inc), ("a.cpp", a)],
+    );
+}
+
+#[test]
+fn zz_d2_control_first_opening_renamed() {
+    let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
+    let a = "namespace legacy {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\nnamespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n";
+    zz_show("zz-d2c", "stay legacy::sub::s()\n", &[("inc.h", inc), ("a.cpp", a)]);
+}
+
+#[test]
+fn zz_s1_stlextras_using_declval_beside_a_staying_class() {
+    // STLExtras.h:676: `using std::declval;` in `llvm::detail`, where some class of
+    // `llvm::detail` stays (here by S2: a declared-only member used).
+    let a = "#include \"dep/std.h\"\nnamespace legacy {\nnamespace detail {\nusing dstd::declval;\nstruct K { int g(); };\nstruct M { int v; };\ninline int use(K &k) { return k.g(); }\n}\ninline int top() { return 0; }\n}\n";
+    zz_show("zz-s1", "", &[("dep/std.h", ZZ_DEP), ("a.cpp", a)]);
+}
+
+#[test]
+fn zz_s1_control_no_using_declaration() {
+    let a = "#include \"dep/std.h\"\nnamespace legacy {\nnamespace detail {\nstruct K { int g(); };\nstruct M { int v; };\ninline int use(K &k) { return k.g(); }\n}\ninline int top() { return 0; }\n}\n";
+    zz_show("zz-s1c", "", &[("dep/std.h", ZZ_DEP), ("a.cpp", a)]);
+}
+
+#[test]
+fn zz_s2_bitmask_macro_member_beside_a_staying_class() {
+    // BitmaskEnum.h:189: `LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE();` in `llvm`, where
+    // some class of `llvm` stays.
+    let a = "#define EN() using ::legacy::D::operator~; using ::legacy::D::any\nnamespace legacy {\nnamespace D {\ntemplate <class E> E operator~(E e) { return e; }\ninline bool any() { return true; }\n}\nEN();\nstruct K { int g(); };\nenum class F { a };\ninline int use(K &k) { return k.g(); }\n}\n";
+    zz_show("zz-s2", "", &[("a.cpp", a)]);
+}
+
+#[test]
+fn zz_s2_control_no_staying_class() {
+    let a = "#define EN() using ::legacy::D::operator~; using ::legacy::D::any\nnamespace legacy {\nnamespace D {\ntemplate <class E> E operator~(E e) { return e; }\ninline bool any() { return true; }\n}\nEN();\nstruct K { int g() { return 0; } };\nenum class F { a };\ninline int use(K &k) { return k.g(); }\n}\n";
+    zz_show("zz-s2c", "", &[("a.cpp", a)]);
+}
+
+#[test]
+fn zz_h1_mixed_block_renamed_whole_stays_moved() {
+    // ErrorHandling.h:19: forward declarations of staying classes in a block with
+    // movers; the block is `Mixed` and renamed whole (N-D2).
+    let a = "namespace legacy {\nclass K { public: int g(); };\ninline int use(K &k) { return k.g(); }\n}\nint main_use(legacy::K &k) { return legacy::use(k); }\n";
+    zz_show("zz-h1", "", &[("a.cpp", a)]);
+}
+
+#[test]
+fn zz_h2_all_stayer_block_mixed_for_a_skipped_group() {
+    // ABIBreak.cpp:12: the parsed member is a dependency's (S1, declared in a
+    // read-only header); the other alternative is a skipped group.
+    let dep = "#pragma once\nnamespace legacy {\nextern int Off;\n}\n";
+    let a = "#include \"dep/abi.h\"\nnamespace legacy {\n#if 0\nint On;\n#else\nint Off;\n#endif\n}\n";
+    zz_show("zz-h2", "", &[("dep/abi.h", dep), ("a.cpp", a)]);
+}

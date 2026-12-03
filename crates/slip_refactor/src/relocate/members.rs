@@ -162,6 +162,8 @@ pub(super) fn collect(
 ) -> Result<Collected, String> {
     let ast = unit.ast();
     let sm = unit.sm();
+    ZZ_ROWS.with(|r| r.borrow_mut().clear());
+    let zz_main: Vec<u8> = unit.main_file().and_then(|f| unit.real_path(f)).map(<[u8]>::to_vec).unwrap_or_default();
 
     // Pass 1: find all owned namespace openings under `--from` (including nested unnamed
     // namespaces, W3) and their `FileId`s.
@@ -398,7 +400,7 @@ pub(super) fn collect(
                             &mut sub_unnamed,
                         );
                         for key in sub_keys {
-                            st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                            { let zz_u = MemberUnit { lo: ilo, hi: ihi, key }; zz_note(&zz_u, 401); st.members_set.insert(zz_u); }
                         }
                         for u in sub_unnamed {
                             add_unnamed(st, ilo, ihi, u);
@@ -435,7 +437,7 @@ pub(super) fn collect(
                         &mut sub_unnamed,
                     );
                     for key in sub_keys {
-                        st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                        { let zz_u = MemberUnit { lo: mlo, hi: mhi, key }; zz_note(&zz_u, 438); st.members_set.insert(zz_u); }
                     }
                     for u in sub_unnamed {
                         add_unnamed(st, mlo, mhi, u);
@@ -506,7 +508,7 @@ pub(super) fn collect(
                     st.barriers_set.insert(MemberBarrier { lo: mlo, hi: mhi, kind });
                 }
                 for key in sub_keys {
-                    st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                    { let zz_u = MemberUnit { lo: mlo, hi: mhi, key }; zz_note(&zz_u, 509); st.members_set.insert(zz_u); }
                 }
                 for u in sub_unnamed {
                     add_unnamed(st, mlo, mhi, u);
@@ -531,7 +533,7 @@ pub(super) fn collect(
                         let unit_ent = namespace_scope_unit(ast, keys, m);
                         let using_key = match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                             Ok(key) => {
-                                st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                                { let zz_u = MemberUnit { lo: ilo, hi: ihi, key }; zz_note(&zz_u, 534); st.members_set.insert(zz_u); }
                                 for ukey in
                                     anon_union_object_keys(keys, &anon_union_objects, unit_ent)
                                 {
@@ -561,7 +563,7 @@ pub(super) fn collect(
                                 &mut sless,
                             );
                             for k in sk {
-                                st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key: k });
+                                { let zz_u = MemberUnit { lo: ilo, hi: ihi, key: k }; zz_note(&zz_u, 564); st.members_set.insert(zz_u); }
                             }
                             for (ent, why) in sless {
                                 st.record_keyless(ast, (ilo, ihi), false, ent, why);
@@ -581,7 +583,7 @@ pub(super) fn collect(
                 let unit_ent = namespace_scope_unit(ast, keys, m);
                 let using_key = match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                     Ok(key) => {
-                        st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                        { let zz_u = MemberUnit { lo: mlo, hi: mhi, key }; zz_note(&zz_u, 584); st.members_set.insert(zz_u); }
                         for ukey in anon_union_object_keys(keys, &anon_union_objects, unit_ent) {
                             add_unnamed(st, mlo, mhi, ukey);
                         }
@@ -639,7 +641,7 @@ pub(super) fn collect(
                         });
                     }
                     for k in sk {
-                        st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key: k });
+                        { let zz_u = MemberUnit { lo: mlo, hi: mhi, key: k }; zz_note(&zz_u, 642); st.members_set.insert(zz_u); }
                     }
                     for (ent, why) in sless {
                         st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
@@ -709,7 +711,7 @@ pub(super) fn collect(
                     if let Some(&(ci, lo, hi)) = foreign_home.get(&f) {
                         let using_key = match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                             Ok(key) => {
-                                states[ci].members_set.insert(MemberUnit { lo, hi, key });
+                                { let zz_u = MemberUnit { lo, hi, key }; zz_note(&zz_u, 712); states[ci].members_set.insert(zz_u); }
                                 for ukey in
                                     anon_union_object_keys(keys, &anon_union_objects, unit_ent)
                                 {
@@ -747,7 +749,7 @@ pub(super) fn collect(
                                 &mut sless,
                             );
                             for k in sk {
-                                states[ci].members_set.insert(MemberUnit { lo, hi, key: k });
+                                { let zz_u = MemberUnit { lo, hi, key: k }; zz_note(&zz_u, 750); states[ci].members_set.insert(zz_u); }
                             }
                             for (ent, why) in sless {
                                 states[ci].record_keyless(ast, (lo, hi), false, ent, why);
@@ -860,7 +862,7 @@ pub(super) fn collect(
                     st.note_macro_ends(sm, ext.full, (mlo, mhi));
                     match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                         Ok(key) => {
-                            st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                            { let zz_u = MemberUnit { lo: mlo, hi: mhi, key }; zz_note(&zz_u, 863); st.members_set.insert(zz_u); }
                             for ukey in anon_union_object_keys(keys, &anon_union_objects, unit_ent)
                             {
                                 add_unnamed(st, mlo, mhi, ukey);
@@ -894,11 +896,7 @@ pub(super) fn collect(
                 match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                     Ok(key) => {
                         for &(cand_idx, ilo, ihi) in inc_targets.iter() {
-                            states[cand_idx].members_set.insert(MemberUnit {
-                                lo: ilo,
-                                hi: ihi,
-                                key,
-                            });
+                            { let zz_u = MemberUnit { lo: ilo, hi: ihi, key }; zz_note(&zz_u, 897); states[cand_idx].members_set.insert(zz_u); }
                         }
                     }
                     Err(why) => {
@@ -948,7 +946,7 @@ pub(super) fn collect(
                 continue;
             }
             st.members_set.remove(&MemberUnit { lo, hi, key });
-            st.members_set.insert(MemberUnit { lo: olo, hi: ohi, key });
+            { let zz_u = MemberUnit { lo: olo, hi: ohi, key }; zz_note(&zz_u, 951); st.members_set.insert(zz_u); }
             for &k in at.get(&(olo, ohi)).map_or(&[][..], Vec::as_slice) {
                 if k != key {
                     ties.by_class.entry(k).or_default().insert(key);
@@ -1023,7 +1021,7 @@ pub(super) fn collect(
         if !ties.by_keyless_unit.is_empty() || !ties.unkeyed_by_text.is_empty() {
             for &(lo, hi, ent) in &st.keyless_ents {
                 for &key in ties.by_keyless_unit.get(&ent).into_iter().flatten() {
-                    st.members_set.insert(MemberUnit { lo, hi, key });
+                    { let zz_u = MemberUnit { lo, hi, key }; zz_note(&zz_u, 1026); st.members_set.insert(zz_u); }
                 }
                 if let Some(entries) = ties.unkeyed_by_text.get(&ent)
                     && lo < hi
@@ -1084,8 +1082,50 @@ pub(super) fn collect(
         // by `C`'s text: record it as a member at each of `C`'s spans. SF-I1 (FR9): to a
         // fixed point, so a tie of a tied entity (a hidden friend's block-scope
         // declaration: `C` writes `f`, `f` writes `x`) is recorded at `C`'s spans too.
+        let zz_target = |fp: &[u8], lo: u64| {
+            (fp.ends_with(b"ADT/STLExtras.h") && lo == 24358)
+                || (fp.ends_with(b"ADT/BitmaskEnum.h") && lo == 7170)
+        };
+        let zz_before: Vec<(u64, u64, usize)> = {
+            let mut m: BTreeMap<(u64, u64), usize> = BTreeMap::new();
+            for u in &st.members_set {
+                if zz_target(&cand.file_path, u.lo) {
+                    *m.entry((u.lo, u.hi)).or_default() += 1;
+                }
+            }
+            m.into_iter().map(|((a, b), c)| (a, b, c)).collect()
+        };
         if !ties.by_class.is_empty() {
             expand_ties(&mut st.members_set, &ties.by_class);
+        }
+        if std::env::var_os("ZZ_FOLD_LOG").is_some() {
+            let mut m: BTreeMap<(u64, u64), usize> = BTreeMap::new();
+            for u in &st.members_set {
+                if zz_target(&cand.file_path, u.lo) {
+                    *m.entry((u.lo, u.hi)).or_default() += 1;
+                }
+            }
+            if !m.is_empty() {
+                let lines = ZZ_ROWS.with(|r| {
+                    m.keys().map(|k| format!("{k:?}:{:?}", r.borrow().get(k))).collect::<Vec<_>>()
+                });
+                let main: Vec<u8> = zz_main.clone();
+                eprintln!(
+                    "ZZMEM\t{}\t{}\tbefore_ties={zz_before:?}\tafter_ties={m:?}\tsrc={lines:?}",
+                    String::from_utf8_lossy(&main),
+                    String::from_utf8_lossy(&cand.file_path)
+                );
+                // Which tie keys reach the target span.
+                let at: BTreeSet<Digest> = st.members_set.iter().filter(|u| zz_target(&cand.file_path, u.lo)).map(|u| u.key).collect();
+                let mut via = 0usize;
+                for (k, tied) in &ties.by_class {
+                    if at.contains(k) {
+                        via += 1;
+                        eprintln!("ZZTIE\t{}\tclass_key={}\ttied={}", String::from_utf8_lossy(&cand.file_path), &format!("{k}")[..8], tied.len());
+                    }
+                }
+                let _ = via;
+            }
         }
         if !ties.unkeyed_by_class.is_empty() {
             for m in &st.members_set {
@@ -2783,4 +2823,13 @@ mod tests {
         let inner = set(&[(40, 95, 1), (50, 60, 2), (55, 58, 3)]);
         assert!(check_member_spans(&inner, &foreign, b"/x.h", &ns).is_err());
     }
+}
+
+thread_local! {
+    /// zz inv-111 scratch: the source line of every member row written, by span.
+    pub(crate) static ZZ_ROWS: std::cell::RefCell<std::collections::BTreeMap<(u64, u64), std::collections::BTreeMap<u32, u32>>> = std::cell::RefCell::new(std::collections::BTreeMap::new());
+}
+
+fn zz_note(u: &MemberUnit, line: u32) {
+    ZZ_ROWS.with(|r| *r.borrow_mut().entry((u.lo, u.hi)).or_default().entry(line).or_default() += 1);
 }

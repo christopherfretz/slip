@@ -38,7 +38,8 @@ pub struct Survey {
     /// for [`ContestTally`].
     pub sites: Vec<SiteProposal>,
     /// `m4.rq.*`, sorted by name.
-    pub counters: Vec<Counter>,
+    pub counters: Vec<Counter>,    /// zz inv-111 scratch: the plan's waived refusals and renamed `Mixed` roots.
+    pub zz_log: Vec<String>,
 }
 
 /// P0's proposal at one claim site, as one observer sees it.
@@ -127,7 +128,7 @@ pub fn survey<L: BasisPartLoader>(
         .count();
     c.insert("m4.rq.names_namespace".to_owned(), names_namespace as u64);
     let counters = c.into_iter().map(|(name, value)| Counter { name, value }).collect();
-    Ok(Survey { rows, h_violations, token_less, sites, counters })
+    Ok(Survey { rows, h_violations, token_less, sites, counters, zz_log: Vec::new() })
 }
 
 /// [`survey`] after `plan_blocks` (the plan K2 will extend): the census of one
@@ -177,6 +178,7 @@ fn plan_and_survey<L: BasisPartLoader>(
     }
     plan_blocks(unit, rule, ownership, &mut keys, &mut basis, files, subject_path, &mut builder)?;
     let mut s = survey(unit, rule, ownership, &mut keys, &mut basis, &builder, subject_path)?;
+    s.zz_log = builder.zz_log.clone();
     if let Some(n) = builder.unplanned_waived() {
         s.counters.push(Counter { name: "m4.rq.unplanned_waived".to_owned(), value: n });
         s.counters.sort_by(|a, b| a.name.cmp(&b.name));
