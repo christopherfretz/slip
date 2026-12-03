@@ -22,6 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::query::Keys;
+use slip_digest::{ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
@@ -40,7 +41,7 @@ use slip_model::migrate::{
     BASIS_EXT_DESTINATION, BasisLookup, BasisPartLoader, BasisRoot, BlockDecision,
     BlockDisposition, BlockRefusalKind, Consulted, DestinationExtension, MigrateRule, policy_name,
 };
-use slip_model::transform::Ownership;
+use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Counter, Digest, FileRef};
 
 use super::{
@@ -461,8 +462,33 @@ pub fn plan_blocks<L: BasisPartLoader>(
         let Some((open_file, open_offset)) = opening_start(sm, ext.full) else {
             continue;
         };
-        if !file_cache.is_owned(open_file) {
-            continue;
+        match file_cache.class(open_file) {
+            FileClass::Owned => {}
+            FileClass::Rebuilt => {
+                // OWN-G3 / H-M (`docs/design/notes/195ka-h-at-fold-names-macros.md` §2.4, §5):
+                // a rebuilt root opening is not edited by Slip (its placement side is S), so
+                // any owned member unit inside it that the stay set marks as moving (σ = M)
+                // violates H and fails the map closed.
+                let Some(file_path) = file_cache.path(open_file).map(<[u8]>::to_vec) else {
+                    continue;
+                };
+                check_rebuilt_root_h(
+                    unit,
+                    d,
+                    open_file,
+                    &file_path,
+                    open_offset,
+                    ownership,
+                    &mut file_cache,
+                    &mut ns_cache,
+                    rule,
+                    &ties,
+                    basis,
+                    subject_path,
+                )?;
+                continue;
+            }
+            FileClass::ReadOnly => continue,
         }
         let Some(file_path) = file_cache.path(open_file).map(<[u8]>::to_vec) else {
             continue;
@@ -1137,6 +1163,54 @@ fn refusal_anchor(
     (main, 0, 0, None)
 }
 
+/// OWN-G3 / H-M (`docs/design/notes/195ka-h-at-fold-names-macros.md` §2.4, §5):
+/// verifies that an unedited root opening written in a `--rebuilt` file (side `S`)
+/// holds no owned member unit that the stay set marks as moving (`σ = M`).
+#[allow(clippy::too_many_arguments)]
+fn check_rebuilt_root_h<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    ns_decl: DeclId,
+    open_file: FileId,
+    file_path: &[u8],
+    open_offset: u64,
+    ownership: &Ownership,
+    file_cache: &mut FileCache<'_>,
+    ns_cache: &mut NsCache<'_>,
+    rule: &MigrateRule,
+    ties: &FriendTies,
+    basis: &mut BasisLookup<'_, L>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<(), String> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let ro = ReadOnlyFiles::new(Some(ownership), sm, subject_path);
+    let input = slip_digest::Input { ast, sm, subject_path, inclusions: unit.inclusions() };
+    let mut owned_keys = Keys::with_read_only(&input, ReadOnly::files(&ro));
+    let movers = collect_block_movers_filtered(
+        ast,
+        sm,
+        ns_decl,
+        &mut owned_keys,
+        file_cache,
+        ns_cache,
+        rule,
+        ties,
+        basis,
+        true,
+    )?;
+    if !movers.is_empty() {
+        let names: Vec<&str> = movers.values().map(String::as_str).collect();
+        return Err(format!(
+            "h_violation: broken plan: rebuilt root opening at {} is unedited (side S) but holds \
+             {} moving unit(s): {}",
+            site_text(sm, open_file, file_path, open_offset),
+            names.len(),
+            names.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 /// Recursively collects every **mover** unit inside namespace opening `ns_decl`
 /// (including nested namespaces, unnamed namespaces, and `extern "C"` linkage
 /// blocks), consulting `basis.is_stay(&k)` for every unit so both positive and
@@ -1152,6 +1226,24 @@ fn collect_block_movers<L: BasisPartLoader>(
     rule: &MigrateRule,
     ties: &FriendTies,
     basis: &mut BasisLookup<'_, L>,
+) -> Result<BTreeMap<Digest, String>, String> {
+    collect_block_movers_filtered(
+        ast, sm, ns_decl, keys, file_cache, ns_cache, rule, ties, basis, false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_block_movers_filtered<L: BasisPartLoader>(
+    ast: &Ast,
+    sm: &SourceManager,
+    ns_decl: DeclId,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    ns_cache: &mut NsCache,
+    rule: &MigrateRule,
+    ties: &FriendTies,
+    basis: &mut BasisLookup<'_, L>,
+    owned_only: bool,
 ) -> Result<BTreeMap<Digest, String>, String> {
     let mut movers: BTreeMap<Digest, String> = BTreeMap::new();
     let mut seen_units: BTreeSet<Digest> = BTreeSet::new();
@@ -1181,6 +1273,9 @@ fn collect_block_movers<L: BasisPartLoader>(
             }
 
             let unit_ent = namespace_scope_unit(ast, keys, member);
+            if owned_only && !keys.owned(unit_ent) {
+                continue;
+            }
             let Some(k) = unit_key(ast, sm, keys, file_cache, unit_ent) else {
                 continue;
             };

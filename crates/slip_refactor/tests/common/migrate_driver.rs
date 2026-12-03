@@ -42,7 +42,7 @@ use slip_model::migrate::{
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Command, Digest, EditSet, FileRef, Language, Observer, Origin, Phase, Shard};
 use slip_reduce::fold::{
-    BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, fold, verify_basis,
+    BasisCheckOutcome, BlobStore, Derived, FileSource, FoldError, FoldOptions, fold, verify_basis,
 };
 use slip_reduce::{Options as ReduceOptions, Shards, reduce};
 use slip_refactor::relocate::{
@@ -140,6 +140,7 @@ pub struct TestConfig {
     pub tus: Vec<String>,
     pub owned: Vec<String>,
     pub readonly: Vec<String>,
+    pub rebuilt: Vec<String>,
     pub policy: Option<String>,
     pub post_none: bool,
     pub xfail: Option<String>,
@@ -329,6 +330,7 @@ pub fn run_inline_case(
         tus: Vec::new(),
         owned: vec![".".to_owned()],
         readonly: if has_dep { vec!["dep".to_owned()] } else { Vec::new() },
+        rebuilt: Vec::new(),
         policy: None,
         post_none: expected_post_overrides.is_empty() && expected_state != "refused",
         xfail: None,
@@ -479,7 +481,10 @@ fn run_pipeline(
     let mut readonly: Vec<Vec<u8>> = cfg.readonly.iter().map(|s| resolve_rel(s)).collect();
     readonly.sort();
     readonly.dedup();
-    let ownership = Ownership { owned, readonly, rebuilt: Vec::new() };
+    let mut rebuilt: Vec<Vec<u8>> = cfg.rebuilt.iter().map(|s| resolve_rel(s)).collect();
+    rebuilt.sort();
+    rebuilt.dedup();
+    let ownership = Ownership { owned, readonly, rebuilt };
 
     let observers = build_observers(&tree, &root_str, cfg, pre_files, cdb_raw)?;
     let mut by_abs: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
@@ -614,7 +619,7 @@ fn run_pipeline(
     // Fold round-0 facts into the basis.
     let r0_table = MemShards { items: r0_shards };
     // WP-193 K2: every owned input of every shard must carry its readings.
-    let mut fold_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone());
+    let mut fold_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone(), Derived::Unwired);
     fold_opts.policy = policy.clone();
     let fold_out = match fold(&r0_table, &blob_store, &mem_files, &mut fold_opts) {
         Ok(o) => o,
@@ -627,6 +632,7 @@ fn run_pipeline(
                     | FoldError::ToNotNamespace { .. }
                     | FoldError::ToIsMacro { .. }
                     | FoldError::ToTail { .. }
+                    | FoldError::UnlistedDeclaringFiles { .. }
             );
             return Ok(CaseResult {
                 case: case_name.to_owned(),
@@ -751,7 +757,7 @@ fn run_pipeline(
 
     // Verify basis against round-1 shards (checks section 41 `consulted` too!).
     let r1_table = MemShards { items: r1_shards };
-    let mut verify_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone());
+    let mut verify_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone(), Derived::Unwired);
     verify_opts.policy = policy.clone();
     let verify_basis_observers = match verify_basis(
         &fold_out.basis,
@@ -1039,6 +1045,7 @@ fn parse_test_txt(path: &Path) -> Result<TestConfig, String> {
     let mut tus: Vec<String> = Vec::new();
     let mut owned: Vec<String> = Vec::new();
     let mut readonly: Vec<String> = Vec::new();
+    let mut rebuilt: Vec<String> = Vec::new();
     let mut policy: Option<String> = None;
     let mut post_none = false;
     let mut xfail: Option<String> = None;
@@ -1059,6 +1066,7 @@ fn parse_test_txt(path: &Path) -> Result<TestConfig, String> {
             "tu" => tus.push(v.to_owned()),
             "owned" => owned.push(v.to_owned()),
             "readonly" => readonly.push(v.to_owned()),
+            "rebuilt" => rebuilt.push(v.to_owned()),
             "policy" => policy = Some(v.to_owned()),
             "post" if v == "none" => post_none = true,
             "xfail" => xfail = Some(v.to_owned()),
@@ -1103,6 +1111,7 @@ fn parse_test_txt(path: &Path) -> Result<TestConfig, String> {
         tus,
         owned,
         readonly,
+        rebuilt,
         policy,
         post_none,
         xfail,

@@ -34,7 +34,7 @@ use slip_model::migrate::{
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Shard};
 use slip_reduce::Shards;
-use slip_reduce::fold::{FoldError, FoldOptions, FoldOutput, fold};
+use slip_reduce::fold::{Derived, FoldError, FoldOptions, FoldOutput, fold};
 use slip_refactor::relocate::{BlobSink, ObserverFacts, extract_facts, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -687,7 +687,7 @@ fn converge_fx(tag: &str, fx: Fixture, policy: &str) -> Done {
     let mut rounds = Vec::new();
     let mut last = None;
     for _ in 0..4 {
-        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone());
+        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Derived::Unwired);
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         let out = fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts)
@@ -2770,7 +2770,7 @@ fn fold_error(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy
         Ok(fx) => fx,
         Err(e) => return format!("extract: {e}"),
     };
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Derived::Unwired);
     opts.policy = Policy::parse(policy).unwrap();
     match fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts) {
         Ok(out) => panic!(
@@ -9590,7 +9590,7 @@ fn fold_rounds_std(
     let mut pins: Vec<Digest> = Vec::new();
     let mut rounds = Vec::new();
     for _ in 0..4 {
-        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone());
+        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Derived::Unwired);
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         match fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts) {

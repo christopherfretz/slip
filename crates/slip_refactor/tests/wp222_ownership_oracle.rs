@@ -25,7 +25,7 @@ use slip_model::keys::RuleTable;
 use slip_model::migrate::{BlockDisposition, MigrateRule, Policy};
 use slip_model::transform::Ownership;
 use slip_reduce::Shards;
-use slip_reduce::fold::{FoldOptions, FoldOutput, fold};
+use slip_reduce::fold::{Derived, FoldOptions, FoldOutput, fold};
 use slip_refactor::relocate::{
     BlobSink, ObserverFacts, digest_options, extract_facts_from_digest, publish_facts,
 };
@@ -181,7 +181,7 @@ fn run(
     for &(rel, src) in files {
         fm.insert(format!("{root}/{rel}").into_bytes(), src.as_bytes().to_vec());
     }
-    let mut opts = FoldOptions::new(rule, own);
+    let mut opts = FoldOptions::new(rule, own, Derived::Unwired);
     opts.policy = Policy::parse(policy).unwrap();
     let fold = fold(&VecShards(items), &store.0, &fm, &mut opts).map_err(|e| e.to_string());
     Case { fold, oracles }

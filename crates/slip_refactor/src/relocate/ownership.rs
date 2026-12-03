@@ -32,10 +32,16 @@ use super::{
     is_synthetic_or_invalid, namespace_scope_unit, unit_key,
 };
 
-/// `true` iff `d`'s lexical chain has an enclosing `--from` namespace opening
-/// in a `FileClass::Owned` file (e.g. a rebuilt fragment `#include`d inside an
-/// owned namespace block; WP-192, `09` §10).
-fn in_owned_from_opening(
+/// `true` iff `d` is a member of a root `--from` namespace opening written in a
+/// `FileClass::Rebuilt` file (or is a qualified file-scope declaration under
+/// `--from` written directly in a `FileClass::Rebuilt` file with no enclosing
+/// `--from` opening) (`docs/design/notes/195ka-h-at-fold-names-macros.md` §5,
+/// OWN-G3).
+///
+/// A fragment included inside an owned `--from` opening has its enclosing root
+/// opening in a `FileClass::Owned` file, so this returns `false` and the
+/// fragment's units still move with the enclosing owned block (`09` §10 row 1).
+fn in_rebuilt_from_opening(
     ast: &Ast,
     sm: &slip_kiln::kiln::source::SourceManager,
     d: DeclId,
@@ -43,18 +49,23 @@ fn in_owned_from_opening(
     file_cache: &mut FileCache<'_>,
 ) -> bool {
     let mut cur = ast.decls.lexical_ctx(d);
+    let mut saw_from_opening = false;
     for _ in 0..64 {
         let Some(p) = cur else { break };
         if ast.decls.get(p).kind() == DeclKind::Namespace && ns_cache.under_from(ast, p) {
-            let loc = ast.decls.get(p).loc();
-            let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
-            if let Some((_, class)) = file_cache.loc_file(sm, exp)
-                && class == FileClass::Owned
-            {
-                return true;
+            saw_from_opening = true;
+            if ns_cache.is_from_root(ast, p) {
+                let loc = ast.decls.get(p).loc();
+                return file_cache
+                    .loc_class(sm, loc)
+                    .is_some_and(|(_, class)| class == FileClass::Rebuilt);
             }
         }
         cur = ast.decls.lexical_ctx(p);
+    }
+    if !saw_from_opening {
+        let loc = ast.decls.get(d).loc();
+        return file_cache.loc_class(sm, loc).is_some_and(|(_, class)| class == FileClass::Rebuilt);
     }
     false
 }
@@ -86,16 +97,22 @@ pub(super) fn collect(
 
     // Single fast pass over AST declarations filtered in O(1) by `ns_cache.under_from`:
     // - Skip `Namespace` and non-entity decl kinds (MF2': avoids O(openings^2) re-keying).
-    // - Record per-entity `in_owned_opening` (OR over every declaration `d` of `e` under
-    //   `--from`; WP-192) before filtering to extras, so `made` entries in rebuilt files
-    //   distinguish `fragment` (`in_owned_opening == true`, owned) from `opens_root`
-    //   (`in_owned_opening == false`, dependency).
+    // - Record per-entity `in_rebuilt_opening` (OR over every declaration `d` of `e` under
+    //   `--from`; OWN-G3): `true` iff some declaration of `e` (or of a member whose unit is
+    //   `e`) lies in a root `--from` opening written in a `FileClass::Rebuilt` file (or a
+    //   file-scope declaration in a rebuilt file). A fragment included inside an owned
+    //   `--from` opening has `in_rebuilt_opening == false` and still moves.
+    // - Record `unlisted_decls` for any declaration under `--from` in a file covered by
+    //   none of `--owned`, `--readonly`, or `--rebuilt` (OWN-G2), so unlisted declaring
+    //   files are never hidden when another read-only file declared the same entity first.
     // - Collect candidate explicit/partial specialisations (SF1), written deduction
     //   guides (S1), internal-linkage namespace-scope entities (W3 & MF-B), and owned
     //   plain units (SF-D1) to merge after `made`/`fixed`.
-    let mut in_owned_opening: HashSet<DeclId> = HashSet::new();
+    let mut in_rebuilt_opening: HashSet<DeclId> = HashSet::new();
     let mut extra_candidates: Vec<(DeclId, DeclId, bool, Option<DeclId>)> = Vec::new();
     let mut seen_extra: HashSet<DeclId> = HashSet::new();
+    let mut unlisted_decls: Vec<(slip_kiln::kiln::source::FileId, DeclId, DeclId)> = Vec::new();
+    let mut seen_unlisted: HashSet<(slip_kiln::kiln::source::FileId, DeclId)> = HashSet::new();
 
     for d in ast.decls.ids() {
         let kind = ast.decls.get(d).kind();
@@ -122,9 +139,16 @@ pub(super) fn collect(
             continue;
         }
         let e = keys.entity(d);
-        if !in_owned_opening.contains(&e) && in_owned_from_opening(ast, sm, d, ns_cache, file_cache)
+        if in_rebuilt_from_opening(ast, sm, d, ns_cache, file_cache) {
+            in_rebuilt_opening.insert(e);
+            let u = namespace_scope_unit(ast, keys, d);
+            in_rebuilt_opening.insert(u);
+        }
+        if let Some((fid, FileClass::ReadOnly)) = file_cache.loc_class(sm, ast.decls.get(d).loc())
+            && !file_cache.is_listed(fid)
+            && seen_unlisted.insert((fid, e))
         {
-            in_owned_opening.insert(e);
+            unlisted_decls.push((fid, d, e));
         }
         let is_spec =
             ast.spec_info(d).is_some_and(|(_, si)| si.kind == SpecKind::ExplicitSpecialization)
@@ -201,18 +225,20 @@ pub(super) fn collect(
         let namespace_path = if ns.is_empty() { rule.from.clone() } else { ns };
         let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, e, e);
         let designator = keys.designator(e);
-        // A rebuilt file that opens `--from` itself (`opens_root`, `09` §10)
-        // cannot be edited by Slip and has no owned `MembersFact` opening;
-        // mark its entities non-owned (`dependency: true`) unless they sit
-        // inside an owned namespace opening (a `fragment` rebuilt file).
-        let rebuilt_outside_owned = file_cache.ownership.class(&file) == FileClass::Rebuilt
-            && !in_owned_opening.contains(&e);
+        // OWN-G3: an owned entity (`made`) with a declaration in a root opening
+        // written in a `--rebuilt` file is NOT a read-only dependency (`S1`):
+        // it is an owned entity carrying `rebuilt_opening: true`, which the fold
+        // holds as `S1g` while derived edits are unwired (and exports to `kept`
+        // so verify accepts and guard RB stays quiet). A rebuilt fragment
+        // included inside an owned block has `rebuilt_opening: false` and moves.
+        let rebuilt_opening = in_rebuilt_opening.contains(&e);
         let name = if m.name.is_empty() { format!("{pre_key}") } else { m.name.clone() };
         program_wide_keys.insert(pre_key);
         by_file.entry(file).or_default().entities.entry(pre_key).or_insert(OwnershipEntry {
             key: pre_key,
             kind,
-            dependency: rebuilt_outside_owned,
+            dependency: false,
+            rebuilt_opening,
             is_unit,
             unit: unit_of,
             designator,
@@ -262,6 +288,7 @@ pub(super) fn collect(
             .entry(pre_key)
             .and_modify(|cur| {
                 cur.dependency = true;
+                cur.rebuilt_opening = false;
                 if name < cur.name {
                     cur.name.clone_from(&name);
                     if designator.is_some() {
@@ -275,6 +302,7 @@ pub(super) fn collect(
                 key: pre_key,
                 kind,
                 dependency: true,
+                rebuilt_opening: false,
                 is_unit,
                 unit: unit_of,
                 designator,
@@ -306,6 +334,7 @@ pub(super) fn collect(
         };
         if let Some(file) = file {
             let dependency = !keys.owned(e) || guide_template.is_some_and(|t| !keys.owned(t));
+            let rebuilt_opening = !dependency && in_rebuilt_opening.contains(&e);
             let ns =
                 ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
             let ns = if ns.is_empty() { rule.from.clone() } else { ns };
@@ -319,6 +348,7 @@ pub(super) fn collect(
                 key: id,
                 kind: key_kind,
                 dependency,
+                rebuilt_opening,
                 is_unit,
                 unit: unit_of,
                 designator,
@@ -342,6 +372,8 @@ pub(super) fn collect(
             .entry(ent.key)
             .and_modify(|cur| {
                 cur.dependency |= ent.dependency;
+                cur.rebuilt_opening =
+                    !cur.dependency && (cur.rebuilt_opening || ent.rebuilt_opening);
                 cur.is_unit |= ent.is_unit;
                 cur.unit = if cur.is_unit { None } else { cur.unit.or(ent.unit) };
                 if ent.name < cur.name {
@@ -366,6 +398,8 @@ pub(super) fn collect(
             .entry(ent.key)
             .and_modify(|cur| {
                 cur.dependency |= ent.dependency;
+                cur.rebuilt_opening =
+                    !cur.dependency && (cur.rebuilt_opening || ent.rebuilt_opening);
                 cur.is_unit |= ent.is_unit;
                 cur.unit = if cur.is_unit { None } else { cur.unit.or(ent.unit) };
                 if ent.name < cur.name {
@@ -378,6 +412,46 @@ pub(super) fn collect(
                 }
             })
             .or_insert(ent);
+    }
+
+    // OWN-G2: ensure every unlisted file declaring a keyed entity under `--from` carries
+    // an `OwnershipFact` entry even when another read-only file declared the same entity
+    // earlier (`first_read_only` filed `fixed(M)` there) or the entity is not in `fixed(M)`
+    // (e.g. a namespace alias, using-declaration, or `extern "C"` function).
+    for (fid, d, e) in unlisted_decls {
+        let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec) else { continue };
+        let Ok(key) = keys.key(e) else { continue };
+        let (id, key_kind) = (key.id(), key.kind);
+        let Ok((_, local_file)) = keys.unit_id_and_file(e) else { continue };
+        let bucket = by_file.entry(file).or_default();
+        if bucket.entities.contains_key(&id) || bucket.local.contains_key(&id) {
+            continue;
+        }
+        let ns = ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
+        let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+        let mut name = slip_digest::display_name(ast, e);
+        if name.is_empty() {
+            name = format!("{id}");
+        }
+        let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
+        let designator = keys.designator(e);
+        let entry = OwnershipEntry {
+            key: id,
+            kind: key_kind,
+            dependency: true,
+            rebuilt_opening: false,
+            is_unit,
+            unit: unit_of,
+            designator,
+            designator_known: true,
+            name,
+            namespace_path: ns,
+        };
+        if local_file.is_some() {
+            bucket.local.insert(id, entry);
+        } else {
+            bucket.entities.insert(id, entry);
+        }
     }
 
     let mut result = BTreeMap::new();
@@ -444,10 +518,14 @@ pub(super) fn add_link_endpoints(
         }
         let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, e, e);
         let designator = keys.designator(e);
+        let dependency = !keys.owned(e);
+        let rebuilt_opening = !dependency
+            && ast.redecls_of(e).any(|d| in_rebuilt_from_opening(ast, sm, d, ns_cache, file_cache));
         let entry = OwnershipEntry {
             key: id,
             kind,
-            dependency: !keys.owned(e),
+            dependency,
+            rebuilt_opening,
             is_unit,
             unit: unit_of,
             designator,

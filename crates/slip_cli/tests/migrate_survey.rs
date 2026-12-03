@@ -215,3 +215,516 @@ fn assert_policy_errors(root: &Path, base_args: &[OsString]) {
         "stderr:\n{stderr4}"
     );
 }
+
+// ===========================================================================
+// WP-254 (195-Ka A3, OWN-G): CLI end-to-end tests, slip verify & guard RB
+// ===========================================================================
+
+fn clang_syntax_only(root: &Path, tu: &Path) {
+    let out = Command::new("clang++-19")
+        .arg("-std=c++20")
+        .arg("-fsyntax-only")
+        .arg(format!("-I{}", root.display()))
+        .arg(tu)
+        .output()
+        .expect("run clang++-19");
+    assert!(
+        out.status.success(),
+        "clang++-19 rejected {}:\n{}",
+        tu.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn read_basis_kept(store_dir: &Path) -> Vec<slip_model::Digest> {
+    let basis_bytes = fs::read(store_dir.join("basis.0")).expect("read basis.0");
+    let basis = BasisRoot::from_bytes(&basis_bytes).expect("parse basis.0");
+    let store = Store::open(store_dir, Access::Shared).expect("open store");
+    let part_bytes =
+        store.read_blob(&basis.stay_set).expect("read stay_set blob").expect("stay_set exists");
+    let stay =
+        slip_model::migrate::StaySetPart::from_bytes(&part_bytes).expect("parse StaySetPart");
+    stay.kept
+}
+
+fn run_parse_declare_verify(
+    root: &Path,
+    db: &Path,
+    pre: &Path,
+    post: &Path,
+    owned_dir: &Path,
+    rebuilt_dir: &Path,
+    decl_txt: &str,
+) -> (String, String, String) {
+    let verify_store = root.join("verify-store");
+    let decl_file = root.join("declared.txt");
+    fs::write(&decl_file, decl_txt).unwrap();
+
+    let (parse_code, parse_out, parse_err) = run_slip(&[
+        "parse".into(),
+        "--db".into(),
+        db.into(),
+        "--owned".into(),
+        owned_dir.into(),
+        "--rebuilt".into(),
+        rebuilt_dir.into(),
+        "--store".into(),
+        verify_store.clone().into(),
+    ]);
+    assert_eq!(parse_code, 0, "slip parse failed:\nstdout:\n{parse_out}\nstderr:\n{parse_err}");
+    let plan_id = parse_out.lines().next().unwrap().split_whitespace().last().unwrap().to_owned();
+
+    let decl_bin = root.join("declared.bin");
+    let (dc, dout, derr) = run_slip(&[
+        "declare".into(),
+        "--plan".into(),
+        plan_id.clone().into(),
+        "--from".into(),
+        decl_file.into(),
+        "--out".into(),
+        decl_bin.clone().into(),
+        "--owned".into(),
+        owned_dir.into(),
+        "--rebuilt".into(),
+        rebuilt_dir.into(),
+        "--store".into(),
+        verify_store.clone().into(),
+    ]);
+    assert_eq!(dc, 0, "slip declare failed:\nstdout:\n{dout}\nstderr:\n{derr}");
+
+    let report_json = root.join("verify-report.json");
+    let (vc, vout, verr) = run_slip(&[
+        "verify".into(),
+        "--plan".into(),
+        plan_id.into(),
+        "--declared".into(),
+        decl_bin.into(),
+        "--root".into(),
+        pre.into(),
+        "--post".into(),
+        post.into(),
+        "--report".into(),
+        report_json.clone().into(),
+        "--store".into(),
+        verify_store.into(),
+    ]);
+    assert_eq!(vc, 0, "slip verify failed:\nstdout:\n{vout}\nstderr:\n{verr}");
+    let vjson = fs::read_to_string(&report_json).expect("read verify report JSON");
+    (vjson, vout, verr)
+}
+
+/// Design 195-Ka §11 A3: unlisted file declaring under `--from` (including one sitting right
+/// inside the `compile_commands.json` database directory!) exits 3 naming the file.
+#[test]
+fn own_g_unlisted_file_declaring_under_root_is_input_error() {
+    let root = test_root("own-g-unlisted-err");
+    let src = root.join("src");
+    let db_dir = root.join("build");
+    let store_dir = root.join("store");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&db_dir).unwrap();
+
+    // Put the unlisted declaring header directly inside the compilation database's directory
+    // (`build/abi-breaking.h` alongside `build/compile_commands.json`) to kill the mutant
+    // "the check skips files under the database's directory".
+    let gen_h = db_dir.join("abi-breaking.h");
+    fs::write(&gen_h, "namespace legacy { extern int DisableABIBreakingChecks; }\n").unwrap();
+    let tu = src.join("ABIBreak.cpp");
+    fs::write(
+        &tu,
+        "#include \"build/abi-breaking.h\"\nnamespace legacy { int DisableABIBreakingChecks = 0; }\n",
+    )
+    .unwrap();
+
+    let db = db_dir.join("compile_commands.json");
+    fs::write(
+        &db,
+        format!(
+            "[\n  {{\"directory\": \"{}\", \"file\": \"{}\", \"arguments\": [\"c++\", \"-std=c++20\", \"-I{}\", \"-c\", \"{}\"]}}\n]\n",
+            db_dir.display(),
+            tu.display(),
+            root.display(),
+            tu.display(),
+        ),
+    )
+    .unwrap();
+
+    let args: Vec<OsString> = vec![
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        src.into(),
+        "--store".into(),
+        store_dir.into(),
+    ];
+    let (code, stdout, stderr) = run_slip(&args);
+    assert_eq!(code, 3, "expected input error exit 3\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(
+        stderr.contains(&gen_h.to_string_lossy().into_owned()),
+        "stderr must name the unlisted file {}:\n{stderr}",
+        gen_h.display()
+    );
+    assert!(stderr.contains("--unlisted-readonly"), "stderr:\n{stderr}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Design 195-Ka §11 A3: `--unlisted-readonly` restores the old default, exits 0, lists the
+/// file in section 6 and JSON `unlisted_root_files`, and makes its entities S1 stayers.
+#[test]
+fn own_g_unlisted_readonly_flag_restores() {
+    let root = test_root("own-g-unlisted-ro");
+    let src = root.join("src");
+    let build = root.join("build");
+    let store_dir = root.join("store");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&build).unwrap();
+
+    fs::write(
+        build.join("abi-breaking.h"),
+        "namespace legacy { extern int DisableABIBreakingChecks; }\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("ABIBreak.cpp"),
+        "#include \"build/abi-breaking.h\"\nnamespace legacy { int DisableABIBreakingChecks = 0; }\n",
+    )
+    .unwrap();
+    let db = write_cdb(&root, &["src/ABIBreak.cpp"]);
+
+    let base_args: Vec<OsString> = vec![
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        src.into(),
+        "--unlisted-readonly".into(),
+        "--store".into(),
+        store_dir.into(),
+        "--relative-to".into(),
+        root.clone().into(),
+    ];
+    let (code_txt, stdout_txt, stderr_txt) = run_slip(&base_args);
+    assert_eq!(code_txt, 0, "stderr:\n{stderr_txt}\nstdout:\n{stdout_txt}");
+    assert!(stdout_txt.contains("S1 dependency: 1"), "{stdout_txt}");
+    assert!(stdout_txt.contains("S1g generated: 0"), "{stdout_txt}");
+    assert!(stdout_txt.contains("unlisted files declaring under legacy: 1"), "{stdout_txt}");
+    assert!(stdout_txt.contains("build/abi-breaking.h"), "{stdout_txt}");
+
+    let mut json_args = base_args;
+    json_args.push("--format".into());
+    json_args.push("json".into());
+    let (code_j, stdout_j, stderr_j) = run_slip(&json_args);
+    assert_eq!(code_j, 0, "stderr:\n{stderr_j}");
+    let val = json::parse(stdout_j.as_bytes()).expect("valid JSON");
+    let ul = val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap();
+    assert_eq!(ul.len(), 1);
+    assert_eq!(ul[0].as_str(), Some("build/abi-breaking.h"));
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
+        Some(0)
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Design 195-Ka §11 A3: a file listed via `--readonly` declaring under `--from` exits 0 with
+/// `unlisted_root_files` empty and S1 dependency stay reasons (not S1g).
+#[test]
+fn own_g_listed_readonly_is_s1() {
+    let root = test_root("own-g-listed-ro");
+    let src = root.join("src");
+    let dep = root.join("dep");
+    let store_dir = root.join("store");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&dep).unwrap();
+
+    fs::write(dep.join("third.h"), "namespace legacy { extern int ThirdParty; }\n").unwrap();
+    fs::write(
+        src.join("a.cpp"),
+        "#include \"dep/third.h\"\nint f() { return legacy::ThirdParty; }\n",
+    )
+    .unwrap();
+    let db = write_cdb(&root, &["src/a.cpp"]);
+
+    let args: Vec<OsString> = vec![
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        src.into(),
+        "--readonly".into(),
+        dep.into(),
+        "--store".into(),
+        store_dir.into(),
+        "--format".into(),
+        "json".into(),
+    ];
+    let (code, stdout, stderr) = run_slip(&args);
+    assert_eq!(code, 0, "stderr:\n{stderr}");
+    let val = json::parse(stdout.as_bytes()).expect("valid JSON");
+    assert_eq!(val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap().len(), 0);
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
+        Some(0)
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Design 195-Ka §11 A3: the `abi-breaking.h` shape end-to-end through `slip migrate survey`,
+/// `clang++-19`, and `slip verify`: S1 == 0, S1g == 2, post-image unchanged, `slip verify`
+/// accepts with `verdict == "verified"`, and guard RB stays completely quiet (`left == 0`).
+#[test]
+fn own_g_rebuilt_opening_units_stay_s1g() {
+    let root = test_root("own-g-s1g-verify");
+    let pre = root.join("pre");
+    let post = root.join("post");
+    let store_dir = root.join("survey-store");
+
+    let abi_src = "namespace legacy {\n\
+extern int DisableABIBreakingChecks;\n\
+__attribute__((visibility(\"hidden\"))) inline int *VerifyDisableABIBreakingChecks = &DisableABIBreakingChecks;\n\
+}\n";
+    let cpp_src = "#include \"build/abi-breaking.h\"\n\
+namespace legacy {\n\
+int DisableABIBreakingChecks = 0;\n\
+}\n";
+
+    for tree in [&pre, &post] {
+        fs::create_dir_all(tree.join("src")).unwrap();
+        fs::create_dir_all(tree.join("build")).unwrap();
+        fs::write(tree.join("build/abi-breaking.h"), abi_src).unwrap();
+        fs::write(tree.join("src/ABIBreak.cpp"), cpp_src).unwrap();
+    }
+
+    clang_syntax_only(&pre, &pre.join("src/ABIBreak.cpp"));
+    clang_syntax_only(&post, &post.join("src/ABIBreak.cpp"));
+
+    let db = write_cdb(&pre, &["src/ABIBreak.cpp"]);
+    let survey_args: Vec<OsString> = vec![
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.clone().into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        pre.join("src").into(),
+        "--rebuilt".into(),
+        pre.join("build").into(),
+        "--store".into(),
+        store_dir.clone().into(),
+        "--relative-to".into(),
+        pre.clone().into(),
+    ];
+    let (code_t, out_t, err_t) = run_slip(&survey_args);
+    assert_eq!(code_t, 0, "stderr:\n{err_t}\nstdout:\n{out_t}");
+    assert!(out_t.contains("S1 dependency: 0"), "{out_t}");
+    assert!(out_t.contains("S1g generated: 2"), "{out_t}");
+    assert!(out_t.contains("held until derived edits (S1g): 2"), "{out_t}");
+    assert!(out_t.contains("legacy::DisableABIBreakingChecks"), "{out_t}");
+    assert!(out_t.contains("legacy::VerifyDisableABIBreakingChecks"), "{out_t}");
+    assert!(!out_t.contains("unlisted files declaring under"), "{out_t}");
+
+    let mut json_args = survey_args;
+    json_args.push("--format".into());
+    json_args.push("json".into());
+    let (code_j, out_j, err_j) = run_slip(&json_args);
+    assert_eq!(code_j, 0, "stderr:\n{err_j}");
+    let val = json::parse(out_j.as_bytes()).expect("valid JSON");
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
+        Some(0)
+    );
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
+        Some(2)
+    );
+    assert_eq!(val.get("generated_held").and_then(json::Value::as_array).unwrap().len(), 2);
+    assert_eq!(val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap().len(), 0);
+
+    // Build `declared.txt` from `basis.0`'s `StaySetPart.kept` and run `slip parse` + `declare` + `verify`.
+    let kept = read_basis_kept(&store_dir);
+    assert_eq!(kept.len(), 2, "both S1g units must be exported in StaySetPart.kept");
+    let mut decl_txt = String::from("relocate legacy => :: acme\n");
+    for k in &kept {
+        use std::fmt::Write as _;
+        writeln!(&mut decl_txt, "stayer @{k}").unwrap();
+    }
+    let (vjson, vout, verr) = run_parse_declare_verify(
+        &root,
+        &db,
+        &pre,
+        &post,
+        &pre.join("src"),
+        &pre.join("build"),
+        &decl_txt,
+    );
+    let vj = json::parse(vjson.as_bytes()).expect("verify JSON");
+    assert_eq!(vj.get("verdict").and_then(json::Value::as_str), Some("verified"), "{vjson}");
+    let declares = vj
+        .get("rebuilt")
+        .and_then(|r| r.get("declares"))
+        .and_then(json::Value::as_array)
+        .expect("rebuilt.declares array");
+    assert_eq!(declares.len(), 1, "{vjson}");
+    assert_eq!(declares[0].get("left").and_then(json::Value::as_u64), Some(0), "{vjson}");
+    assert_eq!(declares[0].get("left_kept").and_then(json::Value::as_u64), Some(3), "{vjson}");
+    assert!(!vout.contains("still declares"), "guard RB must stay quiet:\n{vout}");
+    assert!(!verr.contains("still declares"), "guard RB must stay quiet:\n{verr}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Design 195-Ka §11 A3: a rebuilt fragment included inside an owned block moves with the block;
+/// `clang++-19` and `slip verify` both accept the moved post-image with `--rebuilt gen`.
+#[test]
+fn own_g_rebuilt_fragment_in_owned_block_moves() {
+    let root = test_root("own-g-frag-verify");
+    let pre = root.join("pre");
+    let post = root.join("post");
+    let store_dir = root.join("survey-store");
+
+    let frag_src = "inline int frag_val() { return 42; }\n";
+    let pre_cpp = "namespace legacy {\n#include \"gen/frag.inc\"\n}\nint main() { return legacy::frag_val(); }\n";
+    let post_cpp =
+        "namespace acme {\n#include \"gen/frag.inc\"\n}\nint main() { return acme::frag_val(); }\n";
+
+    fs::create_dir_all(pre.join("src")).unwrap();
+    fs::create_dir_all(pre.join("gen")).unwrap();
+    fs::write(pre.join("gen/frag.inc"), frag_src).unwrap();
+    fs::write(pre.join("src/a.cpp"), pre_cpp).unwrap();
+
+    fs::create_dir_all(post.join("src")).unwrap();
+    fs::create_dir_all(post.join("gen")).unwrap();
+    fs::write(post.join("gen/frag.inc"), frag_src).unwrap();
+    fs::write(post.join("src/a.cpp"), post_cpp).unwrap();
+
+    clang_syntax_only(&pre, &pre.join("src/a.cpp"));
+    clang_syntax_only(&post, &post.join("src/a.cpp"));
+
+    let db = write_cdb(&pre, &["src/a.cpp"]);
+    let (sc, sout, serr) = run_slip(&[
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.clone().into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        pre.join("src").into(),
+        "--rebuilt".into(),
+        pre.join("gen").into(),
+        "--store".into(),
+        store_dir.into(),
+        "--format".into(),
+        "json".into(),
+    ]);
+    assert_eq!(sc, 0, "stderr:\n{serr}");
+    let val = json::parse(sout.as_bytes()).expect("valid JSON");
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
+        Some(0)
+    );
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
+        Some(0)
+    );
+    assert_eq!(val.get("generated_held").and_then(json::Value::as_array).unwrap().len(), 0);
+
+    let (vjson, _, _) = run_parse_declare_verify(
+        &root,
+        &db,
+        &pre,
+        &post,
+        &pre.join("src"),
+        &pre.join("gen"),
+        "relocate legacy => :: acme\n",
+    );
+    let vj = json::parse(vjson.as_bytes()).expect("verify JSON");
+    assert_eq!(vj.get("verdict").and_then(json::Value::as_str), Some("verified"), "{vjson}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Design 195-Ka §11 A3 + symlink canonicalization probe: `--owned src --rebuilt build
+/// --readonly <symlink-to-build/_deps>` resolves canonical paths cleanly and longest entry wins.
+#[test]
+fn own_g_longest_entry_readonly_inside_rebuilt() {
+    let root = test_root("own-g-longest-cli");
+    let src = root.join("src");
+    let build = root.join("build");
+    let deps = build.join("_deps");
+    let deps_link = root.join("deps_link");
+    let store_dir = root.join("store");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&deps).unwrap();
+    std::os::unix::fs::symlink(&deps, &deps_link).unwrap();
+
+    fs::write(build.join("gen.h"), "namespace legacy { extern int GenVal; }\n").unwrap();
+    fs::write(deps.join("third.h"), "namespace legacy { extern int DepVal; }\n").unwrap();
+    fs::write(
+        src.join("a.cpp"),
+        "#include \"build/gen.h\"\n#include \"build/_deps/third.h\"\nint f() { return legacy::GenVal + legacy::DepVal; }\n",
+    )
+    .unwrap();
+    let db = write_cdb(&root, &["src/a.cpp"]);
+
+    let (code, stdout, stderr) = run_slip(&[
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        src.into(),
+        "--rebuilt".into(),
+        build.into(),
+        "--readonly".into(),
+        deps_link.into(),
+        "--store".into(),
+        store_dir.into(),
+        "--format".into(),
+        "json".into(),
+    ]);
+    assert_eq!(code, 0, "stderr:\n{stderr}");
+    let val = json::parse(stdout.as_bytes()).expect("valid JSON");
+    assert_eq!(val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap().len(), 0);
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(val.get("generated_held").and_then(json::Value::as_array).unwrap().len(), 1);
+    let _ = fs::remove_dir_all(&root);
+}

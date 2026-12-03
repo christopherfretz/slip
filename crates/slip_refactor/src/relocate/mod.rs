@@ -595,6 +595,14 @@ impl<'a> NsCache<'a> {
         info.under_from && info.path_with_anon.len() > from_len
     }
 
+    /// O(1) amortised check: whether namespace `ns` has path equal to `rule.from`.
+    pub(super) fn is_from_root(&mut self, ast: &Ast, ns: DeclId) -> bool {
+        let from_len = self.rule.from.len();
+        let Some(n) = self.nearest_ns(ast, ns) else { return false };
+        let info = self.info_of_ns(ast, n);
+        info.under_from && info.path_with_anon.len() == from_len
+    }
+
     /// O(1) amortised check: whether `d` lies under `rule.to` (including inside
     /// an anonymous namespace beneath `rule.to`, for local residents).
     pub(super) fn under_to(&mut self, ast: &Ast, d: DeclId) -> bool {
@@ -617,11 +625,11 @@ impl<'a> NsCache<'a> {
     }
 }
 
-/// Memoises subject path and [`FileClass`] per [`FileId`] (MF2).
+/// Memoises subject path, [`FileClass`] and whether an ownership entry covers it per [`FileId`] (MF2).
 pub(super) struct FileCache<'a> {
     pub(super) ownership: &'a Ownership,
     subject_path: &'a dyn Fn(FileId) -> Vec<u8>,
-    entries: HashMap<FileId, (Option<Vec<u8>>, FileClass)>,
+    entries: HashMap<FileId, (Option<Vec<u8>>, FileClass, bool)>,
     steps: u64,
 }
 
@@ -637,15 +645,15 @@ impl<'a> FileCache<'a> {
         self.steps
     }
 
-    fn get(&mut self, file: FileId) -> &(Option<Vec<u8>>, FileClass) {
+    fn get(&mut self, file: FileId) -> &(Option<Vec<u8>>, FileClass, bool) {
         self.steps = self.steps.saturating_add(1);
         self.entries.entry(file).or_insert_with(|| {
             let path = (self.subject_path)(file);
             if is_file_path(&path) {
-                let class = self.ownership.class(&path);
-                (Some(path), class)
+                let (class, idx) = self.ownership.class_of(&path);
+                (Some(path), class, idx.is_some())
             } else {
-                (None, FileClass::ReadOnly)
+                (None, FileClass::ReadOnly, false)
             }
         })
     }
@@ -658,6 +666,11 @@ impl<'a> FileCache<'a> {
     /// Ownership [`FileClass`] of `file`.
     pub(super) fn class(&mut self, file: FileId) -> FileClass {
         self.get(file).1
+    }
+
+    /// Whether `file` is covered by an entry in `owned`, `readonly`, or `rebuilt` (OWN-G2).
+    pub(super) fn is_listed(&mut self, file: FileId) -> bool {
+        self.get(file).2
     }
 
     /// Whether `file` is owned (`FileClass::Owned`).
@@ -677,7 +690,7 @@ impl<'a> FileCache<'a> {
         }
         let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
         let (file, _) = sm.offset_of(exp)?;
-        let (path_opt, class) = self.get(file);
+        let (path_opt, class, _) = self.get(file);
         path_opt.as_ref()?;
         Some((file, *class))
     }
@@ -693,7 +706,7 @@ impl<'a> FileCache<'a> {
         }
         let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
         let (file, _) = sm.offset_of(exp)?;
-        let (path_opt, class) = self.get(file);
+        let (path_opt, class, _) = self.get(file);
         Some((path_opt.clone()?, *class))
     }
 }

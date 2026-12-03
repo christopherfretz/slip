@@ -61,8 +61,41 @@ fn parse_args_and_build_slip_args() {
     assert!(shown.windows(2).any(|w| w == ["--from", "llvm"]));
     assert!(shown.windows(2).any(|w| w == ["--to", "mason"]));
     assert!(shown.windows(2).any(|w| w == ["--format", "json"]));
+    assert!(shown.windows(2).any(|w| w == ["--readonly", "/corpus-root/llvm/src/llvm"]));
     assert!(shown.windows(2).any(|w| w == ["--owned", "/corpus-root/llvm/src/llvm/lib/ObjCopy"]));
+    assert!(shown.windows(2).any(|w| w == ["--rebuilt", "/corpus-root/llvm/build"]));
     assert!(!shown.iter().any(|s| s.contains("unittests/ObjCopy")));
+    assert!(!shown.iter().any(|s| s == "--unlisted-readonly"));
+}
+
+#[test]
+fn own_g1_llvm_owned_all_and_explicit_rebuilt_and_unlisted_readonly() {
+    let layout = Layout::new(Path::new("/corpus-root"), "llvm");
+    let (corpus, opts) = parse_args(&strs(&["llvm", "--owned", "llvm"])).unwrap();
+    let args = build_slip_args(&corpus, &layout, &opts).unwrap();
+    let shown: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert!(shown.windows(2).any(|w| w == ["--owned", "/corpus-root/llvm/src/llvm"]));
+    assert!(shown.windows(2).any(|w| w == ["--rebuilt", "/corpus-root/llvm/build"]));
+    assert!(!shown.windows(2).any(|w| w == ["--readonly", "/corpus-root/llvm/src/llvm"]));
+
+    let (corpus, opts) = parse_args(&strs(&[
+        "llvm",
+        "--owned",
+        "llvm",
+        "--rebuilt",
+        "build",
+        "--readonly",
+        "/corpus-root/llvm/build/_deps",
+        "--unlisted-readonly",
+    ]))
+    .unwrap();
+    assert!(opts.unlisted_readonly);
+    let args = build_slip_args(&corpus, &layout, &opts).unwrap();
+    let shown: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert!(shown.windows(2).any(|w| w == ["--owned", "/corpus-root/llvm/src/llvm"]));
+    assert!(shown.windows(2).any(|w| w == ["--rebuilt", "/corpus-root/llvm/build"]));
+    assert!(shown.windows(2).any(|w| w == ["--readonly", "/corpus-root/llvm/build/_deps"]));
+    assert!(shown.iter().any(|s| s == "--unlisted-readonly"));
 }
 
 #[test]

@@ -26,7 +26,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold};
+use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, fold};
 use slip_refactor::relocate::{BlobSink, MigratePlan, extract_facts, plan_unit, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -780,7 +780,7 @@ fn plan_observer_rules(
             .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut opts = FoldOptions::new(r.clone(), ownership.clone());
+    let mut opts = FoldOptions::new(r.clone(), ownership.clone(), Derived::Unwired);
     opts.policy = Policy::parse("").unwrap();
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
 

@@ -25,7 +25,7 @@ use std::process::{Command, ExitCode, Stdio};
 const USAGE: &str = "\
 usage: cargo xtask corpus survey <corpus> [--rung <n>] [--from <name>] [--to <name>]
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
-               [--policy <file>] [--only <substring>]… [--limit <n>]
+               [--unlisted-readonly] [--policy <file>] [--only <substring>]… [--limit <n>]
                [--format text|json] [-j <n>] [--slip <path>]";
 
 /// Rung 1 owned directories for the `llvm` corpus (`09` §13.1):
@@ -67,7 +67,9 @@ pub struct Options {
     /// Paths relative to `<corpus>/src` (or absolute). Empty => rung default.
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
+    /// Paths relative to `<corpus>` (or absolute). Empty => `<corpus>/build` (OWN-G1).
     pub rebuilt: Vec<PathBuf>,
+    pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
     pub only: Vec<String>,
     pub limit: Option<u64>,
@@ -85,6 +87,7 @@ impl Default for Options {
             owned: Vec::new(),
             readonly: Vec::new(),
             rebuilt: Vec::new(),
+            unlisted_readonly: false,
             policy: None,
             only: Vec::new(),
             limit: None,
@@ -124,6 +127,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--owned" => o.owned.push(PathBuf::from(value()?)),
             "--readonly" => o.readonly.push(PathBuf::from(value()?)),
             "--rebuilt" => o.rebuilt.push(PathBuf::from(value()?)),
+            "--unlisted-readonly" if !o.unlisted_readonly => o.unlisted_readonly = true,
             "--policy" if o.policy.is_none() => o.policy = Some(PathBuf::from(value()?)),
             "--only" => o.only.push(value()?),
             "--limit" if o.limit.is_none() => {
@@ -154,7 +158,14 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 o.jobs = Some(n);
             }
             "--slip" if o.slip.is_none() => o.slip = Some(PathBuf::from(value()?)),
-            "--rung" | "--from" | "--to" | "--policy" | "--limit" | "--format" | "-j"
+            "--rung"
+            | "--from"
+            | "--to"
+            | "--unlisted-readonly"
+            | "--policy"
+            | "--limit"
+            | "--format"
+            | "-j"
             | "--slip" => return Err(twice()),
             other => return Err(format!("unknown argument `{other}`")),
         }
@@ -232,20 +243,29 @@ pub fn build_slip_args(
         a.push("--owned".into());
         a.push(resolve_under(&layout.src, p).into());
     }
-    for p in &opts.readonly {
+    if opts.readonly.is_empty() && corpus == "llvm" && opts.rung == 1 && opts.owned.is_empty() {
+        // OWN-G2: on LLVM rung 1 (ObjCopy slice), the rest of `src/llvm` is an explicit
+        // read-only dependency while the longer `--owned` ObjCopy paths win by longest-match.
         a.push("--readonly".into());
-        a.push(resolve_under(&layout.src, p).into());
+        a.push(layout.src.join("llvm").into());
+    } else {
+        for p in &opts.readonly {
+            a.push("--readonly".into());
+            a.push(resolve_under(&layout.src, p).into());
+        }
     }
     if opts.rebuilt.is_empty() {
-        if layout.build.is_dir() {
-            a.push("--rebuilt".into());
-            a.push(layout.build.clone().into());
-        }
+        // OWN-G1: build-tree generated headers are always listed `--rebuilt build`.
+        a.push("--rebuilt".into());
+        a.push(layout.build.clone().into());
     } else {
         for p in &opts.rebuilt {
             a.push("--rebuilt".into());
-            a.push(resolve_under(&layout.src, p).into());
+            a.push(resolve_under(&layout.dir, p).into());
         }
+    }
+    if opts.unlisted_readonly {
+        a.push("--unlisted-readonly".into());
     }
     if let Some(policy) = &opts.policy {
         a.push("--policy".into());

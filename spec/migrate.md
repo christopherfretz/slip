@@ -123,7 +123,8 @@ OwnershipEntry := key:            digest           pre-image KeyId under `from`
                                                    bit 2 `has_unit`: 1 iff `unit` follows (only with bit 1);
                                                    bit 3 `has_designator`: 1 iff `designator` follows `unit`;
                                                    bit 4 `no_designator`: 1 iff the extractor determined the entity has no designator;
-                                                   bits 3 and 4 are mutually exclusive; bits 5..7 zero (malformed otherwise)
+                                                   bit 5 `rebuilt_opening`: 1 iff an owned entity has a declaration in a root `--from` opening written in a `--rebuilt` file (WP-254, OWN-G3; forbidden with bit 0);
+                                                   bits 3 and 4 are mutually exclusive; bits 6..7 zero (malformed otherwise)
                   unit:           digest           present iff bit 2: the unit id of the unit whose text writes the entity
                   designator:     Designator       present iff bit 3 (`slip_model::designator`, below)
                   name:           str              non-empty qualified display name
@@ -1538,15 +1539,30 @@ specialisation pins its template's family.
 `stay` and `moves` entry (`form` is `Key`, `Wildcard`, `Name`, or `Label`;
 `units` are the distinct bound unit ids in ascending order).
 
-### 4.3 Stay set fixed point (S1, S2, S3, S6, S7 + pluggable rules)
+### 4.3 Stay set fixed point (S1, S1g, S2, S3, S6, S7 + pluggable rules)
+
+`FoldOptions::derived: Derived` (`Derived::Unwired | Derived::Wired`, with no
+`Default`: every caller chooses explicitly; WP-254, OWN-G3) controls whether
+derived edits to `--rebuilt` files are wired.
 
 The stay set maps `KeyId -> non-empty sorted set of StayReason`:
 
 1. **S1 (`S1Dependency`)**: every entity with `ever_dependency == true` in any
    ownership fact stays.
-2. **S2 (`S2DeclaredOnly`)**:
+2. **S1g (`S1gGenerated`, WP-254 OWN-G3)**: under `Derived::Unwired`, every
+   owned entity (program-wide or TU-local) with `rebuilt_opening == true` in any
+   ownership fact — i.e. a unit with a declaration that is a member of a root
+   `--from` opening written in a `--rebuilt` file (or a file-scope declaration
+   in a rebuilt file) — stays with `StayReason::S1gGenerated` (never overridden
+   by policy `moves`), is counted in `m4.fold.generated_held`, and is exported
+   to `StaySetPart.kept` / `local_kept` so `slip verify` accepts the unchanged
+   rebuilt file and guard RB stays quiet. A rebuilt fragment included inside an
+   owned `--from` opening has `rebuilt_opening == false`, is not held by `S1g`,
+   and moves with its enclosing owned block (`09` §10 row 1). Under
+   `Derived::Wired`, `S1g` is not applied.
+3. **S2 (`S2DeclaredOnly`)**:
    - every namespace-scope entity in `union(declared_only) \ union(defined)`
-     not matched by policy `moves` stays (`moves` overrides S2 only; never S1);
+     not matched by policy `moves` stays (`moves` overrides S2 only; never S1 or S1g);
    - for every `DeclaredOnlyMember { member, unit, is_virtual }` whose `member`
      is not in `union(defined)`, its enclosing namespace-scope class or primary
      template `unit` stays iff `is_virtual == true`, `member` is in
@@ -2052,6 +2068,7 @@ StayEntry   := key:     digest
 
 StayReason  := s1_dependency = 1 | s2_declared_only = 2 | s3_policy = 3
              | s4_adl = 4 | s5_collision = 5 | s6_pin = 6 | s7_primary = 7
+             | s1g_generated = 8
 ```
 
 `StaySetPart.kept` (and `local_kept`) is the planner's single-source kept export
@@ -2488,6 +2505,14 @@ lookup into shard section 41 (`consulted`):
   (their qualifier is rewritten by R3 / M4-R1a). Directives, using-declarations,
   using-directives, namespace aliases, unnamed namespaces, and `extern "C"`
   linkage specifications inside a renamed opening move with it as bytes.
+- **H-M on rebuilt root openings (WP-254, OWN-G3)**: `plan_blocks` also
+  inspects every root `--from` opening written in a `FileClass::Rebuilt` file
+  (which Slip never edits, so its side is fixed to `S`). If any owned member
+  unit in that rebuilt root opening is not in the stay set (`!basis.is_stay`),
+  the map fails closed with `h_violation: broken plan: rebuilt root opening …`
+  so a mover left in an unedited generated opening can never pass. Non-owned
+  declarations in a rebuilt file (such as `extern "C"` per `verify.md` §2.1)
+  are excluded.
 - **Refusals of a block name (`09` §9.1–§9.3, §11.2)**:
   - An owned macro body (`#define NSNAME legacy` in an owned file) votes
     (`replace` when `AllMovers`/`Mixed`, `keep` when `AllStayers`) at the macro
@@ -2521,6 +2546,7 @@ here per `spec/model.md` §8):
 ```
 slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
      --owned <path>… [--readonly <path>…] [--rebuilt <path>…]
+     [--unlisted-readonly]
      --from <namespace> --to <namespace> [--policy <file>]
      [--store <dir>] [--relative-to <dir>] [--format text|json]
      [--only <substring>…] [--limit <n>] [-j <n>]
@@ -2546,10 +2572,16 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    - `m4.s0.directive_table_passes`: number of passes made to build the TU's
      directive table (always `1`).
 4. Streams round-0 shards to write `<store>/census.json` (`format: "slip.census.v1"`,
-   matching WP-166), folds raw facts with `SurveyCollector` into `<store>/basis.0`
-   (failing with status 3 and `slip: policy: <directive> <target> names no entity`
+   matching WP-166), folds raw facts with `SurveyCollector` (passing
+   `Derived::Unwired`) into `<store>/basis.0`
+   (failing with status 3 on any unlisted declaring file under `--from` — a
+   file in none of `--owned`, `--readonly`, or `--rebuilt` that declares an
+   entity under `--from`, unless `--unlisted-readonly` is given [WP-254,
+   OWN-G2] — or with `slip: policy: <directive> <target> names no entity`
    if any policy entry matches nothing), scans owned roots on disk for C/C++
-   files no observer read, and prints the 12-section report to stdout. A
+   files no observer read, and prints the 12-section report to stdout. The fold
+   records `m4.fold.generated_held` (count of `S1g` units) and
+   `m4.fold.unlisted_root_files` (count of unlisted declaring files). A
    non-clean census (indeterminate keys or unparsed observers) still prints the
    diagnostic report and exits 0 (N6).
 5. Content-key collisions (§2.2 kind 3, review 243 SF-2). When round 0 has no
@@ -2574,11 +2606,11 @@ The report prints 12 sections in fixed order and headings (`09` §11.1):
 | # | Heading | JSON key | Status in M4-S0 |
 |---|---|---|---|
 | 1 | `## 1. closure` | `closure` | complete (read-only users of movers + owned files entered only via read-only) |
-| 2 | `## 2. stay set` | `stay_set` | S1, S2, S3, S6, S7 complete; S4 prints `pending M4-R2` (JSON includes `s4_list`), S5 prints `pending WP-196` (JSON includes `s5_list`; SF4) |
+| 2 | `## 2. stay set` | `stay_set` | S1, S1g (`s1g_generated`, `s1g_list`), S2, S3, S6, S7 complete; S4 prints `pending M4-R2` (JSON includes `s4_list`), S5 prints `pending WP-196` (JSON includes `s5_list`; SF4) |
 | 3 | `## 3. declared, never defined` | `declared_never_defined` | complete (S2 functions/variables + unimplemented classes) |
 | 4 | `## 4. collisions` | `collisions` | `pending M4-R1b` |
 | 5 | `## 5. macro audit` | `macro_audit` | complete (owned macros with `estimated_vote` status in text and JSON — SF5, crossing macros, read-only macros naming owned entities) |
-| 6 | `## 6. generated` | `generated` | complete (`fragment`, `requalify`, `opens_root` for `--rebuilt` files) |
+| 6 | `## 6. generated` | `generated` | complete (`fragment`, `requalify`, `opens_root` for `--rebuilt` files; `held until derived edits (S1g)` list [JSON top-level `generated_held`]; and unlisted declaring files under `--from` when `--unlisted-readonly` is set [JSON top-level `unlisted_root_files`], WP-254) |
 | 7 | `## 7. uncovered` | `uncovered` | complete (per-file intersection across observers, directory byte/range totals, raw-token affected identifiers, unread owned files on disk) |
 | 8 | `## 8. strings, RTTI, symbols` | `strings_rtti_symbols` | complete (`string_literal`, `typeid_name`, `pretty_function`, `symbol_lookup`) |
 | 9 | `## 9. operator bridges` | `operator_bridges` | complete (owned `--from` enums used with staying dependency operators + suggested `using` bridge; lists both movers [`enum <name>: <ops>`, JSON `held_by_adl: false`] and enums whose **only** fold stay reason is `StayReason::S4Adl` [`enum <name> (held by ADL): <ops>`, JSON `held_by_adl: true`], since a pre-image bridge would let an `S4Adl`-only enum move, while enums with `S4Adl` plus any other stay reason are omitted because a bridge alone would not free them [WP-234 Ruling #3]; an operator use with a staying callee whose associated set is unknown, which may hold a moving enum, is listed once per operator and file as `operator, file: set unknown, check by hand` under `unknown: N uses`, JSON `unknown: [{operator, file}]`, never dropped: WP-192 re-check c, SF-c2) |

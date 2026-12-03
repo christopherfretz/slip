@@ -164,22 +164,16 @@ pub fn check(
     for (blob, _) in facts.blobs.values() {
         let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) else { continue };
         let fact = OwnershipFact::from_bytes(pl).unwrap();
-        let is_rebuilt = rebuilt_files.contains(&blob.file);
+        let _ = &rebuilt_files;
+        let _ = &in_owned_opening;
         for e in fact.entities.iter().chain(fact.local.iter()) {
             match real.get(&e.key) {
                 None => o.phantom.push(e.clone()),
                 Some(&(k, owned)) => {
-                    // WP-192 (`09` §10): a `made` entry in a `FileClass::Rebuilt` file is
-                    // marked `dependency: true` unless at least one declaration of the
-                    // entity sits inside an owned `--from` namespace opening.
-                    let expected_owned = if owned
-                        && is_rebuilt
-                        && made_listed.contains(&(blob.file.as_slice(), e.name.as_str()))
-                    {
-                        in_owned_opening.get(&e.key).copied().unwrap_or(false)
-                    } else {
-                        owned
-                    };
+                    // WP-254 (OWN-G3): `dependency` reflects true `slip_digest` ownership
+                    // (`!owned`); rebuilt root openings carry `rebuilt_opening: true`
+                    // rather than masquerading as `dependency: true`.
+                    let expected_owned = owned;
                     if k != e.kind || expected_owned == e.dependency {
                         o.wrong.push((e.clone(), k, expected_owned));
                     }
