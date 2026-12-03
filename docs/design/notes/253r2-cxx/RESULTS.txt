@@ -1,0 +1,39 @@
+a1_post_asis.cpp: ILL-FORMED: error: no namespace named 'L' in namespace 'legacy'; did you mean 'acme::L'?
+a1_post_direct.cpp: ok
+a1_post_keep.cpp: ILL-FORMED: error: no member named 'ga' in namespace 'acme::a'; did you mean 'legacy::a::ga'?
+a1_pre.cpp: ok
+a1b_post_direct.cpp: ok
+a1b_post_reroot.cpp: ILL-FORMED: error: no member named 'ga' in namespace 'acme::a'; did you mean 'legacy::a::ga'?
+a1b_post_reroot_asis.cpp: ILL-FORMED: error: no namespace named 'L' in namespace 'legacy'; did you mean simply 'L'?
+ag_post_direct.cpp: ok, exit 8
+ag_post_keep.cpp: ILL-FORMED: error: reference to 'L' is ambiguous
+ag_pre.cpp: ok, exit 8
+al_post_keep.cpp: ok, exit 1
+al_pre.cpp: ok, exit 1
+g3_post_direct.cpp: ok, exit 2
+g3_post_keep.cpp: ILL-FORMED: error: use of undeclared identifier 'v'; did you mean 'A2::v'?
+g3_pre.cpp: ok, exit 2
+g4_post_direct.cpp: ok, exit 2
+g4_post_keep.cpp: ILL-FORMED: error: use of undeclared identifier 'v'; did you mean 'A2::v'?
+g4_pre.cpp: ok, exit 2
+qp_post_direct.cpp: ok, exit 1
+qp_post_reroot.cpp: ILL-FORMED: error: reference to 'a' is ambiguous
+qp_pre.cpp: ok, exit 1
+sh_post_direct.cpp: ok, exit 2
+sh_post_keep.cpp: ok, exit 1
+sh_pre.cpp: ok, exit 2
+sv_post_direct.cpp: ok, exit 2
+sv_post_keep.cpp: ok, exit 1
+sv_pre.cpp: ok, exit 2
+t2_post_direct.cpp: ok, exit 1
+t2_post_keep.cpp: ILL-FORMED: error: reference to 'a' is ambiguous
+t2_pre.cpp: ok, exit 1
+un_post_direct.cpp: ok, exit 1
+un_post_keep.cpp: ILL-FORMED: error: use of undeclared identifier 'v'; did you mean 'legacy::v'?
+un_pre.cpp: ok, exit 1
+ck/m1.cpp SPELL=acme::a::f: ok
+ck/m2.cpp SPELL=acme::a::f: ILL-FORMED: error: no member named 'f' in namespace 'acme::a'; did you mean simply 'f'?
+ck/m1.cpp SPELL=acme::b::f: ILL-FORMED: error: no member named 'f' in namespace 'acme::b'; did you mean simply 'f'?
+ck/m2.cpp SPELL=acme::b::f: ok
+ck/m1.cpp SPELL=f: ok
+ck/m2.cpp SPELL=f: ok
