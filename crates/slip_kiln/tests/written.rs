@@ -2604,3 +2604,7 @@ fn wp241_row92_udir_path_on_rows_that_are_not_calls() {
         }
     });
 }
+
+// review-241b probe (not for merge).
+#[path = "zz_review-241b/probe.rs"]
+mod zz_review_241b;

@@ -1,0 +1,13 @@
+#!/bin/bash
+# usage: pending.sh <worktree> <tag> : run differ/equal/indeterminate with every `# pending` dropped.
+W=$1; T=$2; L=/Volumes/AgentWork/slip-helper/.build/review-241/b/logs
+cd "$W" || exit 1
+source /Volumes/AgentWork/slip-helper/scripts/env.sh
+D=crates/slip_digest/tests
+grep -rlx '# pending' --include=expect.txt $D/differ $D/equal $D/indeterminate | sort > $L/pending-$T.list
+while read -r f; do sed -i '/^# pending$/d' "$f"; done < $L/pending-$T.list
+SLIP_TEST_ROOT=/build/slip-helper/zz-review-241b cargo test -p slip_digest --no-fail-fast --test differ --test equal --test indeterminate > $L/pending-$T.log 2>&1
+echo "$T exit $?"
+git checkout -- $D/differ $D/equal $D/indeterminate
+git status --short $D | grep -v zz_review | head
+echo "$T DONE"

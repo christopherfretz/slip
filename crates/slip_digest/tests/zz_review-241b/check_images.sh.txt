@@ -1,0 +1,14 @@
+#!/bin/bash
+# usage: check_images.sh <images-root>
+for d in "$1"/*/; do
+  t=$(basename "$d")
+  for side in pre post; do
+    main=$(cd "$d/$side" && ls *.cpp)
+    if clang++-19 -std=c++20 -fsyntax-only -I"$d/$side" "$d/$side/$main" 2>/tmp/claude-0/-Volumes-AgentWork-slip-helper/8e88b238-831b-4b87-8be1-13432dea7854/scratchpad/err.txt; then r=ok; else r=FAIL; fi
+    echo "$t $side $main: $r"
+  done
+  # control: drop every friend declaration in the post image; the access must fail.
+  ctl=/tmp/claude-0/-Volumes-AgentWork-slip-helper/8e88b238-831b-4b87-8be1-13432dea7854/scratchpad/ctl/$t; rm -rf "$ctl"; mkdir -p "$ctl"; cp "$d"/post/* "$ctl"/
+  for h in "$ctl"/*.h; do sed -i -E 's/friend constexpr int [^;]*; //' "$h"; done
+  if clang++-19 -std=c++20 -fsyntax-only -I"$ctl" "$ctl/$main" 2>/dev/null; then echo "$t control (no friend): compiles (static_assert does not test friendship)"; else echo "$t control (no friend): rejected (friendship is tested)"; fi
+done

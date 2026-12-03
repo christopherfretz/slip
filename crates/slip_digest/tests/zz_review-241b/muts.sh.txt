@@ -1,0 +1,26 @@
+#!/bin/bash
+# review-241b mutants on slip_digest; one cargo command at a time.
+cd /Volumes/AgentWork/slip-helper/slip/.worktrees/review-241b || exit 1
+source /Volumes/AgentWork/slip-helper/scripts/env.sh
+F=crates/slip_digest/src/operands.rs
+L=/Volumes/AgentWork/slip-helper/.build/review-241/b/logs
+orig=$(sha256sum $F | cut -d' ' -f1)
+run() {
+  SLIP_TEST_ROOT=/build/slip-helper/zz-review-241b cargo test -p slip_digest --no-fail-fast --lib --test differ --test equal --test indeterminate --test operands --test ledger_facts > $L/mut-$1.log 2>&1
+  echo "$1 exit $? sha=$(sha256sum $F | cut -d' ' -f1)"
+  grep -E '^test result' $L/mut-$1.log | awk '{p+=$4; f+=$6} END {print "  passed",p,"failed",f}'
+  grep -E '^differ/|^equal/|^indeterminate/|^test .* FAILED|^    [a-z_:]+$' $L/mut-$1.log | sort -u | head -40
+}
+run base
+# M3: any Friend context counts.
+perl -0pi -e 's/ctx\(\)\.is_some_and\(\|f\| friend_specialisation\(ast, f\)\)/ctx().is_some_and(|f| ast.decls.get(f).kind() == DeclKind::Friend)/' $F
+grep -q 'kind() == DeclKind::Friend)' $F && run M3
+git checkout -- $F
+# M8: drop the ParmVar kind check.
+perl -0pi -e 's/ast\.decls\.get\(d\)\.kind\(\) == DeclKind::ParmVar\n        && ast\.decls\.get\(d\)\.ctx\(\)/ast.decls.get(d).ctx()/' $F
+grep -q 'fn friend_specialisation_param(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.get(d).ctx()' $F; grep -A1 'fn friend_specialisation_param' $F
+run M8
+git checkout -- $F
+echo "restored sha=$(sha256sum $F | cut -d' ' -f1) orig=$orig"
+echo ALLDONE
