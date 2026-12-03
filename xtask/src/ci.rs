@@ -1287,7 +1287,14 @@ fn run_test_step(
         .unwrap_or_else(|| root.join("target"));
     let times_path = target_dir.join(test_runner::TIMES_FILE);
 
-    let mut specs = test_runner::build_specs(&parsed, &meta, cargo, root);
+    let mut specs = match test_runner::build_specs(&parsed, &meta, cargo, root) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            let _ = out.flush();
+            return StepOutcome::failed();
+        }
+    };
     for spec in &mut specs {
         spec.args.push(OsString::from("--show-output"));
         spec.env.push((OsString::from(REQUIRE_ALL), OsString::from("1")));

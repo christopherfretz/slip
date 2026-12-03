@@ -4769,3 +4769,114 @@ fn wp256_residue_test_runner_diverges_from_cargo() {
         assert_ne!(gate_tag, Some(cargo_tag), "{case}: the residue is a divergence");
     }
 }
+
+/// The WP-246 FR3 real-cargo workspace plus `p` (a build script setting
+/// `PFEAT` from feature `extra`; a test that checks its runtime `OUT_DIR` and
+/// `PFEAT` against its own compile-time ones) and `q` (depends on `p`, and on
+/// `p` again as a build dependency, with `extra` when `extra_on_build_dep`).
+fn write_wp256_build_dep_workspace(repo: &Path, default_members: &str, extra_on_build_dep: bool) {
+    write_fr3_real_cargo_workspace(repo);
+    let repo_write = |rel: &str, text: &str| {
+        let p = repo.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, text).unwrap();
+    };
+    repo_write(
+        "Cargo.toml",
+        &format!(
+            "[workspace]\nmembers = [\"xtask\", \"tiny\", \"p\", \"q\"]\n\
+             default-members = [{default_members}]\nresolver = \"2\"\n"
+        ),
+    );
+    repo_write(
+        "p/Cargo.toml",
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         build = \"build.rs\"\n[features]\nextra = []\n",
+    );
+    repo_write(
+        "p/build.rs",
+        "fn main() {\n    println!(\"cargo:rustc-env=PFEAT={}\", \
+         std::env::var(\"CARGO_FEATURE_EXTRA\").is_ok());\n}\n",
+    );
+    repo_write(
+        "p/src/lib.rs",
+        "pub fn f() -> &'static str { env!(\"PFEAT\") }\n\
+         #[test]\nfn own_run() {\n    \
+         assert_eq!(std::env::var(\"OUT_DIR\").unwrap(), env!(\"OUT_DIR\"));\n    \
+         assert_eq!(std::env::var(\"PFEAT\").unwrap(), env!(\"PFEAT\"));\n}\n",
+    );
+    let features = if extra_on_build_dep { ", features = [\"extra\"]" } else { "" };
+    repo_write(
+        "q/Cargo.toml",
+        &format!(
+            "[package]\nname = \"q\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             build = \"build.rs\"\n[dependencies]\np = {{ path = \"../p\" }}\n\
+             [build-dependencies]\np = {{ path = \"../p\"{features} }}\n"
+        ),
+    );
+    repo_write("q/build.rs", "fn main() {\n    let _ = p::f();\n}\n");
+    repo_write(
+        "q/src/lib.rs",
+        "pub fn g() -> &'static str { p::f() }\n#[test]\nfn t() { assert!(!g().is_empty()); }\n",
+    );
+}
+
+/// WP-256 fix round 2, review 256r1 finding 1 (`spec/harness.md` §2 residue
+/// (7)), real cargo, every runner variable removed. A tested package whose
+/// build script cargo ran twice fails the `test` step with the refusal,
+/// whatever the order of cargo's messages (it varied run to run and the
+/// verdict flipped):
+/// - R7: `p` is also `q`'s build dependency with feature `extra`
+///   (resolver 2 runs `p`'s build script for each feature set);
+/// - S2: the same features, an explicit `build.target` of the host (the
+///   build script runs for host and for target).
+///
+/// And a doubled build script of a package whose tests are not run (`p`
+/// not a default member) gives `ci: ok`.
+#[test]
+fn wp256_real_cargo_two_build_script_runs_fail_the_test_step() {
+    let f = Fixture::empty("wp256-two-build-runs");
+    let outer = f.root().canonicalize().unwrap();
+    let target_dir = outer.join("target");
+    std::fs::create_dir_all(&target_dir).unwrap();
+    let triple = host_target_triple();
+    let refusal =
+        "ran its build script 2 times; cargo's messages do not say which run its tests belong to";
+    for (case, default_members, extra, build_target, refused) in [
+        ("R7", "\"tiny\", \"p\", \"q\"", true, false, true),
+        ("S2", "\"tiny\", \"p\", \"q\"", false, true, true),
+        ("untested-dep", "\"tiny\", \"q\"", true, false, false),
+    ] {
+        let dir = outer.join(case);
+        let repo = dir.join("repo");
+        let cargo_home = dir.join("cargo_home");
+        std::fs::create_dir_all(&cargo_home).unwrap();
+        std::fs::write(cargo_home.join("config.toml"), "").unwrap();
+        write_wp256_build_dep_workspace(&repo, default_members, extra);
+        if build_target {
+            let cfg = repo.join(".cargo/config.toml");
+            let text = format!(
+                "{}\n[build]\ntarget = \"{triple}\"\n",
+                std::fs::read_to_string(&cfg).unwrap()
+            );
+            std::fs::write(&cfg, text).unwrap();
+        }
+        let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &dir, &["test"], true);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if refused {
+            assert_eq!(out.status.code(), Some(1), "{case}:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+            let line = stdout
+                .lines()
+                .find(|l| l.starts_with("error: package `") && l.ends_with(refusal))
+                .unwrap_or_else(|| panic!("{case}: no refusal:\n{stdout}"));
+            assert!(line.contains("/p#0.1.0`"), "{case}: {line}");
+            assert!(stdout.contains("ci: FAILED (test)\n"), "{case}:\n{stdout}");
+            assert!(!stdout.contains("own_run"), "{case}: no test runs:\n{stdout}");
+        } else {
+            assert_eq!(out.status.code(), Some(0), "{case}:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+            assert!(stdout.contains("ci: ok\n"), "{case}:\n{stdout}");
+            assert!(!stdout.contains(refusal), "{case}:\n{stdout}");
+        }
+    }
+}

@@ -253,12 +253,18 @@ repository), a `cfg` predicate the gate does not evaluate
 (`debug_assertions`, `target_feature`: the gate runs none). The step's
 header names the gate's runner, and the binaries are still the ones
 cargo built (`docs/wp/WP-258.md`; pinned by
-`wp256_residue_test_runner_diverges_from_cargo`). (7) When cargo runs one
-package's build script twice (resolver 2: the package is also a build
-dependency with other features), the gate gives that package's tests
-the `OUT_DIR` of the run reported last and the build-script variables
-of both runs, which need not be the ones cargo gives them (pinned by
-`wp256_residue_two_build_script_runs_of_one_package_collapse`).
+`wp256_residue_test_runner_diverges_from_cargo`). (7) The gate does
+not guess which build-script run a test belongs to: when cargo runs the
+build script of a package whose tests the step runs more than once
+(resolver 2: the package is also a build dependency with
+other features; an explicit `build.target`: once for host and once for
+the target), cargo's messages do not say which run its tests belong to,
+and their order varies from run to run. The `test` step then fails with
+``error: package `<id>` ran its build script <n> times; cargo's messages
+do not say which run its tests belong to`` before any test runs; a
+dependency whose tests are not run may have several (pinned by
+`wp256_real_cargo_two_build_script_runs_fail_the_test_step` and
+`wp256_two_build_script_runs_of_a_tested_package_are_refused`).
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
