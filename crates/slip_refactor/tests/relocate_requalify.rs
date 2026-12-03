@@ -231,6 +231,25 @@ fn written_text(unit: &Unit<'_>, id: WrittenRefId) -> String {
 
 type Basis = (slip_model::migrate::BasisRoot, BTreeMap<Digest, Vec<u8>>);
 
+/// What a test sees of a unit whose survey fails (`Seen::survey_error`).
+fn failed_survey(e: String) -> Seen {
+    Seen {
+        rows: Vec::new(),
+        decls: Vec::new(),
+        h_violations: Vec::new(),
+        counters: BTreeMap::new(),
+        census: Err(e.clone()),
+        sites: Vec::new(),
+        body_sites: Vec::new(),
+        refused: false,
+        refused_roots: Vec::new(),
+        survey_error: Some(e),
+        insertion_build: Ok(()),
+        macro_roots: Vec::new(),
+        planted: Vec::new(),
+    }
+}
+
 fn observe(
     unit: &Unit<'_>,
     own: &Ownership,
@@ -243,23 +262,7 @@ fn observe(
     let fref = |f: FileId| sites.file_ref(f);
     let survey = match survey_unit(unit, r, own, &basis.0, &basis.1, &fref, &sp) {
         Ok(survey) => survey,
-        Err(e) => {
-            return Seen {
-                rows: Vec::new(),
-                decls: Vec::new(),
-                h_violations: Vec::new(),
-                counters: BTreeMap::new(),
-                census: Err(e.clone()),
-                sites: Vec::new(),
-                body_sites: Vec::new(),
-                refused: false,
-                refused_roots: Vec::new(),
-                survey_error: Some(e),
-                insertion_build: Ok(()),
-                macro_roots: Vec::new(),
-                planted: Vec::new(),
-            };
-        }
+        Err(e) => return failed_survey(e),
     };
     let census = census_unit(unit, r, own, &basis.0, &basis.1, &fref, &sp).map(|_| ());
 

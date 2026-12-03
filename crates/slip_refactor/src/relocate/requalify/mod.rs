@@ -519,44 +519,44 @@ impl ContestTally {
     pub fn add(&mut self, sites: &[SiteProposal]) {
         let mut mine: HashMap<(u32, u32, u32), u32> = HashMap::new();
         for s in sites {
-            let n = self.paths.len() as u32;
-            let p = *self.paths.entry(s.path.clone()).or_insert(n);
-            let n = self.proposals.len() as u32;
-            let q = *self.proposals.entry(s.proposal.clone()).or_insert(n);
-            let key = (p, s.lo, s.hi);
+            let next = self.paths.len() as u32;
+            let path = *self.paths.entry(s.path.clone()).or_insert(next);
+            let next = self.proposals.len() as u32;
+            let prop = *self.proposals.entry(s.proposal.clone()).or_insert(next);
+            let key = (path, s.lo, s.hi);
             let mut found = Vec::with_capacity(s.found.len());
             for &(entity, side) in &s.found {
-                let e = entity.map(|d| {
-                    let n = self.entities.len() as u32;
-                    *self.entities.entry(d).or_insert(n)
+                let entity = entity.map(|d| {
+                    let next = self.entities.len() as u32;
+                    *self.entities.entry(d).or_insert(next)
                 });
-                found.push((e, side_bit(side)));
+                found.push((entity, side_bit(side)));
             }
-            let e = self.sites.entry(key).or_insert_with(|| TallySite::new(q));
-            e.breaks_h |= s.found_breaks_h;
-            e.refused |= s.found_refused;
+            let site = self.sites.entry(key).or_insert_with(|| TallySite::new(prop));
+            site.breaks_h |= s.found_breaks_h;
+            site.refused |= s.found_refused;
             for (entity, bit) in found {
-                e.sides |= bit;
+                site.sides |= bit;
                 let Some(entity) = entity else { continue };
-                match e.entity_sides.iter_mut().find(|(x, _)| *x == entity) {
-                    Some((_, b)) => *b |= bit,
-                    None => e.entity_sides.push((entity, bit)),
+                match site.entity_sides.iter_mut().find(|(x, _)| *x == entity) {
+                    Some((_, bits)) => *bits |= bit,
+                    None => site.entity_sides.push((entity, bit)),
                 }
             }
             match mine.get(&key) {
                 // One observer, two proposals at one site: contested on its own.
-                Some(&prev) if prev != q => {
-                    e.contested = true;
+                Some(&prev) if prev != prop => {
+                    site.contested = true;
                     continue;
                 }
                 Some(_) => continue,
                 None => {
-                    mine.insert(key, q);
+                    mine.insert(key, prop);
                 }
             }
-            e.observers += 1;
-            if e.proposal != q {
-                e.contested = true;
+            site.observers += 1;
+            if site.proposal != prop {
+                site.contested = true;
             }
         }
     }
@@ -742,7 +742,9 @@ mod tests {
     #[test]
     fn rq_tally_contest_kinds() {
         use Side::{M, Out, S};
-        let cases: [(&[SiteProposal], &[SiteProposal], (u64, u64, u64, u64)); 7] = [
+        // Two observers' sites, and (contested, contested_h, side, split).
+        type Case<'a> = (&'a [SiteProposal], &'a [SiteProposal], (u64, u64, u64, u64));
+        let cases: [Case<'_>; 7] = [
             // The C-linkage shape: one entity, a declaration on each side.
             (
                 &[found_site(0, "spell_s legacy", &[(Some(1), S)])],
