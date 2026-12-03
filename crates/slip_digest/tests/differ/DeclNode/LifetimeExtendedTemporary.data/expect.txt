@@ -1,4 +1,2 @@
-# pending
-# needs: expr
-# the aggregate initialiser is Pending(Expr), as in LetData/mangling_index
+# WP-260 (WP-241 re-check b N): stale `# pending` dropped; passes cleanly.
 changed r
