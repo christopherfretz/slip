@@ -1,0 +1,4 @@
+exact derived
+removed n::X
+removed n::X::a
+derived-changed n::FO::<friend n::operator==<int (*)[4]>(int (*)[4], const n::FO &)>::<operands>

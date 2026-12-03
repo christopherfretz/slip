@@ -2584,8 +2584,11 @@ fn friend_specialisation_param(ast: &Ast, d: DeclId) -> bool {
 /// friend whose form is `Specialization`. Before Kiln WP-4018 (#1079)
 /// Kiln gave the parameters written in such a friend's declarator a
 /// `ParmVar` whose context is the class, so their entries were the class
-/// unit's; since it, only on error recovery
-/// ([`friend_specialisation_param`] takes the friend-owned ones).
+/// unit's; since it, only *qualified* friends adopt nested prototype
+/// parameters (Kiln `spec/ast.md` §18.3), so in an unqualified friend
+/// specialisation a nested prototype parameter stays with the class (as
+/// on error recovery; `operands-friend-spec-param-nested` proves it),
+/// while [`friend_specialisation_param`] takes the friend-owned ones.
 fn befriends_specialisation(w: &Walk<'_>, e: DeclId) -> bool {
     let ast = w.ast;
     ast.decls.record(e).is_some()

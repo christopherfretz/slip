@@ -556,8 +556,8 @@ mod tests {
 
     use slip_kiln::kiln::ast::ids::DeclId;
     use slip_kiln::kiln::ast::written_refs::{
-        FOUND_ADL, FoundDecl, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole,
-        Route, RouteKind, SpecRef, WrittenRef, WrittenRefs,
+        FOUND_ADL, FoundDecl, QualPath, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier,
+        RefRole, Route, RouteKind, SpecRef, WrittenRef, WrittenRefs,
     };
     use slip_kiln::kiln::source::{Loc, Span};
 
@@ -600,7 +600,7 @@ mod tests {
                 .iter()
                 .map(|&found| Route {
                     found,
-                    kind: RouteKind::Ordinary { scope: ENTITY, udir: None },
+                    kind: RouteKind::Ordinary { scope: ENTITY, udir: None, path: QualPath::EMPTY },
                 })
                 .collect();
             let rs = wr.intern_routes(&[], &routes, route_flags);

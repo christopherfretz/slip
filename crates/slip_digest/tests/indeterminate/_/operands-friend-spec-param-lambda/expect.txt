@@ -1,0 +1,4 @@
+# WP-260 (WP-241 re-check b SF; digest-kinds §10.4): a lambda in a friend
+# specialisation's prototype parameter; the friend's operand unit is
+# indeterminate (Unsupported("local/closure-owner")), not silently equal.
+indeterminate n::FL::<friend n::ftn<int (*)[4]>(int (*)[4])>::<operands>

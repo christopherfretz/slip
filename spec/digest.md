@@ -790,7 +790,7 @@ no location):
 | T2 | a declaration whose qualified declarator-id (`Redecl` entry) has a qualifier component that is not a namespace, a class that is no specialisation or an enumeration (a template-id, an alias or typedef, a `decltype`) | the declaration's entries through the last of its qualifier's |
 | T3 | the unit read a value Kiln folded (a `_BitInt` width, a vector's count, an address space) | every entry |
 | T4 | a declaration whose type a placeholder deduced, or a unit with a `new`, that holds a concept name | the declaration's entries through its last concept name (for `new`, every entry) |
-| T5 | a friend function template specialisation | every entry it holds or a prototype parameter it owns holds, and every entry of the befriending class's unit (a parameter written in the friend's declarator is a `ParmVar` linked to no function, KT1 2.9 (f); since Kiln WP-4018 the friend owns it, and the class only on error recovery) |
+| T5 | a friend function template specialisation | every entry it holds or a prototype parameter it owns holds, and every entry of the befriending class's unit (a parameter written in the friend's declarator is a `ParmVar` linked to no function, KT1 2.9 (f); since Kiln WP-4018 the friend owns its own prototype parameters, and only *qualified* friends adopt nested prototype parameters, Kiln `spec/ast.md` §18.3 — in an unqualified friend specialisation a nested prototype parameter stays with the class, as on error recovery; `operands-friend-spec-param-nested` proves it) |
 
 In a trigger's range a name of the unit is written by its entity, so
 a transform that changes which names are written there (a typedef
