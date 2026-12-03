@@ -1,0 +1,13 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+2:36-2:37  nns  'T' -> T@2:17 in=rf@2:59
+2:39-2:40  type  'X' -> (dependent) q=2:36 in=rf@2:59
+2:20-2:26  template  'void_t' -> void_t@head.h:9:27 in=rf@2:59
+2:62-2:63  type  'T' -> T@2:17 in=(anonymous)@2:63
+3:36-3:37  nns  'T' -> T@3:17 in=rf@3:49
+3:39-3:40  type  'X' -> (dependent) q=3:36 in=rf@3:49
+3:20-3:26  template  'void_t' -> void_t@head.h:9:27 in=rf@3:49
+3:52-3:53  type  'T' -> T@3:17 in=(anonymous)@3:53
+4:9-4:11  expr  'rf' -> rf<n::S, nullptr>@3:49 found=rf@3:49 in=u@4:5 how=both adl-ns=n@head.h:2:11,:: adl-cls=n::S@head.h:2:22,Base@head.h:1:8 adl-bring=n@head.h:2:11<-n::S@head.h:2:22;::<-Base@head.h:1:8 routes=ord(::->rf@3:49),adl-ns(::->rf@3:49)
+4:12-4:13  nns  'n' -> n@head.h:2:11 in=u@4:5 routes=ord(::->n@head.h:2:11)
+4:15-4:16  type  'S' -> n::S@head.h:2:22 q=4:12 in=u@4:5 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+token-less  2:46  builtin-conversion -> (builtin) in=rf@2:59 spec=rf<n::S, nullptr>@3:49 how=builtin

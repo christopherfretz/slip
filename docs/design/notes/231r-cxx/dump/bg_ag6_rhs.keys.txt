@@ -1,0 +1,10 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+2:46-2:48  type  'P2' -> P2@2:27 in=(anonymous)@2:48
+3:51-3:52  nns  'T' -> T@3:17 in=GA4@3:26
+3:54-3:55  type  'X' -> (dependent) q=3:51 in=GA4@3:26
+3:35-3:41  template  'void_t' -> void_t@head.h:9:27 in=GA4@3:26
+3:58-3:59  type  'T' -> T@3:17 in=GA4@3:26
+3:32-3:34  template  'G4' -> G4@2:38 in=GA4@3:26
+4:1-4:4  template  'GA4' -> GA4@3:26 in=g@4:5
+4:7-4:8  nns  'n' -> n@head.h:2:11 in=g@4:5 routes=ord(::->n@head.h:2:11)
+4:10-4:11  type  'S' -> n::S@head.h:2:22 q=4:7 in=g@4:5 routes=qual(n@head.h:2:11->n::S@head.h:2:22)

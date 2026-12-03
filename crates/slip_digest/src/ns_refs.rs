@@ -755,7 +755,8 @@ impl Walk<'_> {
             // implicitly-defined `std` (which clang accepts with a warning) or
             // a rule targets its key (`relocate std => …`, moving only owned
             // entities), an all-implicit namespace holds no owned entities and
-            // is never split, so references to it are `Plain` on both sides;
+            // is never split, so references to it are `Plain` in any image
+            // where it is all-implicit;
             // keeping it out of `info_of` and `E(k)` prevents it from
             // polluting `E(K_std)` for a separate written `namespace std`.
             // Once any written opening extends it, `all_implicit` is `false`

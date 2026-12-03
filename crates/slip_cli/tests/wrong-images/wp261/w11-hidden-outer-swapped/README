@@ -1,0 +1,2 @@
+Design 261 w11 (V8): the attribute is on the outer opening, the members in a nested
+namespace. clang++-19: in::mine HIDDEN -> DEFAULT, in::other DEFAULT -> HIDDEN.

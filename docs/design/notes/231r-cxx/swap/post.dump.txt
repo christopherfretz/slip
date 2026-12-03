@@ -1,0 +1,20 @@
+swap.h:12:20-12:21  type  'T' -> T@swap.h:12:17 in=mk@swap.h:12:22
+2:27-2:32  base  'Base0' -> Base0@swap.h:4:8 in=n1::B@2:23
+2:42-2:47  type  'Base0' -> Base0@swap.h:4:8 in=(anonymous)@2:47
+3:27-3:32  base  'Base0' -> Base0@swap.h:4:8 in=n2::A@3:23
+3:42-3:47  type  'Base0' -> Base0@swap.h:4:8 in=(anonymous)@3:47
+4:39-4:40  expr  'f' -> (dependent) in=R@4:26 def=0+adl
+4:39-4:40  expr  'f' -> n1::f@2:40 spec=R@4:26 how=adl adl-ns=n1@2:11,:: adl-cls=n1::B@2:23,Base0@swap.h:4:8 adl-bring=n1@2:11<-n1::B@2:23;::<-Base0@swap.h:4:8 routes=adl-ns(n1@2:11->n1::f@2:40)
+4:39-4:40  expr  'f' -> n2::f@3:40 spec=R@4:26 how=adl adl-ns=n2@3:11,:: adl-cls=n2::A@3:23,Base0@swap.h:4:8 adl-bring=n2@3:11<-n2::A@3:23;::<-Base0@swap.h:4:8 routes=adl-ns(n2@3:11->n2::f@3:40)
+4:44-4:45  type  'T' -> T@4:17 in=R@4:26
+4:41-4:43  expr  'mk' -> (dependent) in=R@4:26 def=1+adl
+4:41-4:43  expr  'mk' def=mk@swap.h:12:22
+4:41-4:43  expr  'mk' -> mk<n1::B>@swap.h:12:22 found=mk@swap.h:12:22 spec=R@4:26 adl-ns= routes=ord(::->mk@swap.h:12:22)
+4:41-4:43  expr  'mk' -> mk<n2::A>@swap.h:12:22 found=mk@swap.h:12:22 spec=R@4:26 adl-ns= routes=ord(::->mk@swap.h:12:22)
+5:3-5:5  nns  'n2' -> n2@3:11 in=a@5:10 routes=ord(::->n2@3:11)
+5:7-5:8  type  'A' -> n2::A@3:23 q=5:3 in=a@5:10 routes=qual(n2@3:11->n2::A@3:23)
+5:1-5:2  template  'R' -> R@4:26 in=a@5:10
+6:3-6:5  nns  'n1' -> n1@2:11 in=b@6:10 routes=ord(::->n1@2:11)
+6:7-6:8  type  'B' -> n1::B@2:23 q=6:3 in=b@6:10 routes=qual(n1@2:11->n1::B@2:23)
+6:1-6:2  template  'R' -> R@4:26 in=b@6:10
+token-less  4:41  builtin-conversion -> (builtin) in=R@4:26 spec=R@4:26 how=builtin
