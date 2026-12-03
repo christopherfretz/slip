@@ -1,0 +1,40 @@
+== P1 hermetic spawn prints the same list as a plain one
+P1 same
+#include <...> search starts here:
+ /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14
+ /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/aarch64-linux-gnu/c++/14
+ /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/backward
+ /usr/lib/llvm-19/lib/clang/19/include
+ /usr/local/include
+ /usr/include/aarch64-linux-gnu
+ /usr/include
+End of search list.
+== P2 the builtin slot is what -nobuiltininc removes, for both libraries
+[] removed by -nobuiltininc:
+<  /usr/lib/llvm-19/lib/clang/19/include
+[-stdlib=libc++] removed by -nobuiltininc:
+<  /usr/lib/llvm-19/lib/clang/19/include
+== P3 --no-default-config turns a default config file off
+with default config: rc=1 (1 = file read)
+--no-default-config: rc=0 (0 = not read)
+CLANG_NO_DEFAULT_CONFIG=1: rc=0
+== P4 the exact environment drops every include variable
+inherited CPATH=zz_rel: rc=0 (0 = wrong accept)
+exact environment: rc=1 (1 = right reject)
+== P5 identity: a wrapper is not the selected LLVM's clang++
+wrapper [-nobuiltininc]: refused (<probes>/work/wrap/clang++-19 is not /usr/lib/llvm-19/bin/clang)
+wrapper [-resource-dir <probes>/work/res]: refused (<probes>/work/wrap/clang++-19 is not /usr/lib/llvm-19/bin/clang)
+wrapper [-DX=1]: refused (<probes>/work/wrap/clang++-19 is not /usr/lib/llvm-19/bin/clang)
+wrapper [-include /dev/null]: refused (<probes>/work/wrap/clang++-19 is not /usr/lib/llvm-19/bin/clang)
+wrapper [-fms-extensions]: refused (<probes>/work/wrap/clang++-19 is not /usr/lib/llvm-19/bin/clang)
+env wrapper: <probes>/work/wrap/clang++-19 is not /usr/lib/llvm-19/bin/clang
+real: /usr/lib/llvm-19/bin/clang == /usr/lib/llvm-19/bin/clang
+symlink to the real one: /usr/lib/llvm-19/bin/clang
+== P6 what the hermetic spawn does not see without identity (why both are needed)
+wrapper -nobuiltininc: the slot is empty (the list comparison alone also fails it)
+wrapper -DZZ=1: lists equal; only identity refuses it
+== P7 cost of the four oracle spawns
+
+real	0m0.072s
+user	0m0.034s
+sys	0m0.036s
