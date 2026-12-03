@@ -1,2 +1,1 @@
-# pending
-# the payload of a static_assert (Area::DeclData)
+# WP-260 (WP-241 re-check b N): stale `# pending` dropped; passes cleanly.
