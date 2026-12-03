@@ -498,9 +498,10 @@ fn unit_id_explicit_fn_spec() {
         assert!(spec.name.starts_with("legacy::f<"), "{spec:?}");
         assert_eq!(spec.tu_local, tu_local, "{spec:?}");
         if tu_local {
-            // WP-3996 pin: the header's file, not a.cpp's.
-            assert_eq!(spec.unit_id, Some(local(&spec.id, "/s/h.h")), "{spec:?}");
-            assert_eq!(spec.unit_file.as_deref(), Some(&b"/s/h.h"[..]), "{spec:?}");
+            // The written file, a.cpp, since Kiln WP-3996 (#1072, `0225e8e62`) heads the
+            // chain with the explicit specialisation's own declaration (ledger row 74).
+            assert_eq!(spec.unit_id, Some(local(&spec.id, "/s/a.cpp")), "{spec:?}");
+            assert_eq!(spec.unit_file.as_deref(), Some(&b"/s/a.cpp"[..]), "{spec:?}");
         } else {
             assert_eq!((spec.unit_id, spec.unit_file.as_ref()), (Some(spec.id), None), "{spec:?}");
         }

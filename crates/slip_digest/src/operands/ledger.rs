@@ -806,7 +806,10 @@ fn holder_ranges(
                 && *slot == 0
             {
                 *slot = idx32 + 1;
-                if ast.decls.get(h).kind() == DeclKind::Friend && seen_cand.insert(h) {
+                if (ast.decls.get(h).kind() == DeclKind::Friend
+                    || super::friend_specialisation_param(ast, h))
+                    && seen_cand.insert(h)
+                {
                     candidates.push(h);
                 }
             }
@@ -849,8 +852,8 @@ fn holder_ranges(
     for h in candidates {
         let hi_idx = (h.raw() as usize).saturating_sub(1);
         let lo = first.get(hi_idx).copied().unwrap_or(0).saturating_sub(1);
-        // T5.
-        if super::friend_specialisation(ast, h) {
+        // T5: the friend, and the prototype parameters it owns (Kiln WP-4018).
+        if super::friend_specialisation(ast, h) || super::friend_specialisation_param(ast, h) {
             ranges.insert(h, Range { lo, hi: u32::MAX, which: Trigger::T5 });
             continue;
         }

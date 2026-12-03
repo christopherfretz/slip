@@ -1045,6 +1045,8 @@ mod tests {
                 qualifier: RefQualifier::NONE,
                 role,
                 flags: 0,
+                // Kiln WP-3933 (`would-be-dep`, #1090): none in these rows.
+                extra_flags: 0,
                 how,
             })
             .expect("push written ref");
@@ -1180,6 +1182,8 @@ mod tests {
                     qualifier: RefQualifier::NONE,
                     role: RefRole::Expr,
                     flags: 0,
+                    // Kiln WP-3933 (`would-be-dep`, #1090): none in these rows.
+                    extra_flags: 0,
                     how: RefLookup::Unqualified,
                 })
                 .expect("push written ref");
@@ -1293,6 +1297,8 @@ mod tests {
                 qualifier: RefQualifier::NONE,
                 role: RefRole::Operator,
                 flags: 0,
+                // Kiln WP-3933 (`would-be-dep`, #1090): none in these rows.
+                extra_flags: 0,
                 how: RefLookup::Unqualified,
             })
             .expect("push written ref");
