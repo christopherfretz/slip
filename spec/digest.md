@@ -798,22 +798,64 @@ constructor `explicit(expr)` specifiers, and deduced placeholder
 type-constraints (`C<typename T::X> auto v`, deduced return types, variable
 templates, dependent template names `T::template Z<int>`). WP-231 retires
 the old unrowed-entry heuristics (`kiln/placeholder-constraint-spec-rows`
-and `kiln/template-head-spec-rows`) and relies directly on Kiln's
-`WrittenRefs::specs()` table plus two narrow fail-closed guards:
-- `kiln/spec-row-miss`: Kiln's `WrittenRefs::spec_misses()` backstop
-  (Kiln `spec/ast.md` §18.9.1/§18.9.4), marking the unit of `miss.spec`
-  (or `<order>` when none holds it) indeterminate whenever a covered
-  substitution drops a per-specialisation row;
-- `kiln/alias-guide-explicit-spec-rows`: narrow guard for Kiln ledger
-  row 78 (`docs/requests/kiln-workarounds.md`), marking a synthesized
-  deduction guide (and its specialisations, or `<order>` for an implicit
-  guide) indeterminate when its source had a dependent `explicit(expr)`
-  that became non-dependent during `BuildingDeductionGuides` synthesis.
+and `kiln/template-head-spec-rows`) and reads Kiln's records directly
+(design 231r, `docs/design/notes/231r-head-coverage.md`).
 
-An entry with zero rows in `specs_of(entry)` (and no `spec_misses()` hit)
-means nothing in this translation unit substituted it, so it contributes
-nothing (unblocking unused alias templates such as libstdc++'s
-`std::aligned_storage_t`).
+**Coverage of substituted head entities.** The entities a template head
+resolves to after substitution are operands through Kiln's
+written-reference records, frame by frame:
+
+1. *Instantiation* (including the nested frames that default-argument
+   checking and template-template argument matching open): one `specs()`
+   row per substituted written name. Each row is an operand of the unit
+   that owns its key, or of `<order>` when no unit claims it.
+2. *A substitution Kiln could not record* is reported as a `SpecMiss`.
+   Every miss is consumed: by the unit its key maps to, as
+   `kiln/spec-row-miss`, or else by `<order>` with the same cause. No
+   miss is filtered.
+3. *Class template argument deduction through an alias template* is not
+   recorded. A translation unit that performs it is indeterminate at
+   `<order>` with cause `kiln/alias-ctad-deducibility` (ledger row 78).
+   The test is a deduced placeholder type naming an alias template, so
+   it fires in C++17 too when the code uses alias CTAD (Kiln accepts it
+   there as an extension, as clang does), and in a pattern never
+   instantiated.
+4. *A failed substitution* has no row. It contributes only its outcome,
+   which is an operand of the unit that observed it (the chosen
+   overload, partial specialisation or specialisation).
+5. *A redeclared head* contributes the rows of its first declaration;
+   redeclarations are bound to it by the redeclaration operand.
+
+Zero rows for an entry therefore means "no instantiation frame
+substituted it", not "nothing substituted it" (an unused alias template
+such as libstdc++'s `std::aligned_storage_t` contributes nothing). The
+cases not covered are named limits:
+
+- `partial-match-outcome-only`: the binding of a partial
+  specialisation's arguments during matching is read only as its
+  outcome (which partial was chosen). An image that changes an entity
+  named in a matched partial's argument list while the same partial
+  still matches verifies. Closed by the `substitution` unit (§2.3,
+  WP-153 stage a). Pinned by `head_coverage::v3_partial_match_pins`.
+- `spec-rows-set-semantics`: rows keyed by a template are compared as a
+  set over its specialisations. An image that permutes which
+  specialisation resolves to which entity, leaving the set equal,
+  verifies. Closed by per-specialisation alias keys (Kiln KR-F,
+  WP-3550). Pinned by
+  `head_coverage::lset_swap_pin_verifies_until_alias_keys`.
+- An instantiation-dependent construct that is not dependent (CWG 1558:
+  `void_t<typename T::X>` as a non-type parameter's type, in a
+  `noexcept` operand, in a constructor template's `explicit`) is never
+  substituted by Kiln, so no row and no miss exists for it, and an image
+  that changes what it names verifies (ledger row 100, Kiln WP-4191).
+  Pinned by `head_coverage::k7_pins_verify_until_kiln_wp4191`.
+
+**Trust boundary.** These records prove that every substitution Kiln
+performed is compared. They do not prove that Kiln performed every
+substitution the language requires; that is Kiln's conformance, held by
+differential tests against a reference compiler on each head position
+(the "Nope twin": the probed member replaced by an undeclared one must
+be rejected by both; `slip_kiln --test nope_twins`).
 
 **Conservation.** Every entry that takes part is decided by its
 unit's end (or its part's). After the walk, an entry no unit decided
@@ -828,7 +870,7 @@ the digest's tests (§13 item 9).
 
 **Named limits that fail closed:** `kiln/written-refs-not-recorded`
 (the table is off or not whole: `<order>`'s operand unit);
-`kiln/spec-row-miss` and `kiln/alias-guide-explicit-spec-rows` (above);
+`kiln/spec-row-miss` and `kiln/alias-ctad-deducibility` (above);
 `operands/unclaimed-name`; `kiln/friend-form-not-carried` (a friend
 read from a module image); `kiln/bit-int-width` (a pattern's
 `_BitInt(e)`, whose width Kiln keeps as a profile);
@@ -3041,13 +3083,13 @@ closes and keeps `scheme = 3`
   specialisation's `explicit(expr)` rows (K5) are reported
   `operator/unwalked-spec-row` (the walk has no instantiated specifier to
   check them against); `operator/explicit-spec-no-row` is gone (WP-218
-  fix round 1: it fired for no shape). **New gap, ledger row 78**: a
+  fix round 1: it fired for no shape). **Gap, ledger row 78**: a
   condition made non-dependent while Kiln synthesizes an alias template's
   guide has no row at all, so the walk has no entry (fails open; the walk is
-  unconsumed outside `slip_kiln`). In the digest the shape is
-  indeterminate only through the unrelated `kiln/template-head-spec-rows`
-  on the alias guide's operands (WP-218 review SF-2,
-  `indeterminate/_/wp218-r78-alias`): retiring that cause opens row 78.
+  unconsumed outside `slip_kiln`). In the digest every TU that deduces
+  through an alias template is indeterminate at `<order>`
+  (`kiln/alias-ctad-deducibility`, WP-231 fix round 1, design 231r G1;
+  `indeterminate/_/wp218-r78-alias`) until Kiln WP-4189.
 - **Non-type parameters (Kiln WP-3799):** a parameter's top-level cv is
   dropped (`[temp.param]/6`) with the sugar of a `const` type, so
   `decltype(K)` of a `constexpr` K writes K as a site-9 entry, not a site-1
