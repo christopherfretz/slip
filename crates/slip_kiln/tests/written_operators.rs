@@ -5790,7 +5790,10 @@ C3 c3 = lib::A{};
 /// same-result variant (the alias guide's `==` at 320 has its pattern
 /// entry only: no row, open in `operator_exprs`) and K-f1 in a class
 /// template (ledger row 79; 482: the dependent `==` of the constructor
-/// template's `explicit` fails closed on its specialization).
+/// template's `explicit` fails closed on its specialization). Since Kiln
+/// WP-3861 (#1028, pin `647e2d61f`, WP-241) the in-class specialization
+/// `template <> W(lib::A)` keeps the template's explicit-specifier, so 482
+/// has a spec row for it as well as for `W<int>`'s: both fail closed.
 #[test]
 fn wp218_fr1_r78_and_kf1_class_template_entries() {
     let src = r"namespace lib {
@@ -5815,7 +5818,10 @@ int v = f(lib::A{});
             (154, vec!["dep"]),
             (185, vec![]),
             (320, vec!["dep"]),
-            (482, vec!["dep", "spec:operator/unwalked-spec-row"]),
+            (
+                482,
+                vec!["dep", "spec:operator/unwalked-spec-row", "spec:operator/unwalked-spec-row"],
+            ),
         ];
         let want: Vec<(usize, Vec<String>)> = want
             .into_iter()

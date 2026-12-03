@@ -1,9 +1,12 @@
 # pending
-# needs: kiln
+# needs: spelling/specialisation-arguments
 # Ledger row 79 (Kiln K-f1 in a class template), the non-dependent
-# `explicit` form: clang 19 keeps `explicit` on the in-class explicit
-# specialization; Kiln `76435783a` makes it a plain constructor. See
-# `kf1-class-template-cwg727/expect.txt`; remove `# pending` with the Kiln
-# fix.
+# `explicit` form. Since Kiln WP-3861 (#1028, merged by #1086 `de3de541b`)
+# the in-class explicit specialization keeps `explicit`, so the digest sees
+# `changed v`. The pair waits on Slip's `spelling/specialisation-arguments`
+# (see `kf1-class-template-cwg727/expect.txt`). Measured at WP-241's pin
+# with `# pending` removed: exactly these lines.
 changed template <class> W::W<T>(type-parameter-1-0)
 changed v
+changed W::W<T><short>(short)
+changed W<int>::W<short>(short)

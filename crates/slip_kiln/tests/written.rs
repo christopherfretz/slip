@@ -2401,10 +2401,10 @@ fn explicit_spec_first_info(
 /// specialization written in `a.cpp` (for both a TU-local `(anonymous namespace)::X`
 /// argument and a public `struct Y` argument) must have `ast.first(spec)` in `a.cpp`
 /// (its written declaration as chain head, or any synthesized earlier decl marked
-/// `IMPLICIT`). At Kiln `7445c40de`, `ast.first(spec)` is a synthesized non-`IMPLICIT`
-/// `FunctionDecl` at the primary template's location in `h.h`.
+/// `IMPLICIT`). At Kiln `7445c40de`, `ast.first(spec)` was a synthesized non-`IMPLICIT`
+/// `FunctionDecl` at the primary template's location in `h.h`; since Kiln WP-3996
+/// (#1072, pin `647e2d61f`, WP-241) the written declaration begins its chain.
 #[test]
-#[ignore = "Kiln WP-3996: explicit function specialization ast.first is a synthesized non-IMPLICIT decl at primary template loc (h.h instead of a.cpp)"]
 fn wp233_row74_explicit_fn_spec_first_decl_is_in_written_file() {
     let h = "namespace legacy { template <class T> int f(T) { return 0; } }\n";
     for (tag, a) in [
@@ -2433,9 +2433,9 @@ fn wp233_row74_explicit_fn_spec_first_decl_is_in_written_file() {
 ///   `ast.first(spec)` in `a.cpp` and `Linkage::Internal` at `7445c40de` (WP-3899).
 /// - Function template explicit specializations (`legacy::f<X>` and `legacy::f<Y>`)
 ///   have the right linkage (`Internal` for `X`, `External` for `Y`; WP-3899) while
-///   `ast.first(spec)` currently sits non-`IMPLICIT` at `h.h` (Kiln WP-3996; flips
-///   when WP-3996 lands, at which point un-ignore
-///   `wp233_row74_explicit_fn_spec_first_decl_is_in_written_file`).
+///   `ast.first(spec)` sat non-`IMPLICIT` at `h.h` until Kiln WP-3996; at pin
+///   `647e2d61f` (WP-241) it is the written declaration in `a.cpp`, and
+///   `wp233_row74_explicit_fn_spec_first_decl_is_in_written_file` runs.
 #[test]
 fn wp233_row74_explicit_spec_first_decl_controls() {
     use slip_kiln::kiln::ast::linkage::Linkage;
@@ -2460,14 +2460,15 @@ fn wp233_row74_explicit_spec_first_decl_controls() {
     assert!(var_info[0].0.ends_with("a.cpp"), "var_spec first in a.cpp: {var_info:?}");
     assert_eq!(var_info[0].2, Linkage::Internal, "var_spec linkage (WP-3899): {var_info:?}");
 
-    // Pin the WP-3996 behavior on function template explicit specializations (TU-local
-    // and public) so WP-3996's landing flips this pin immediately.
+    // Function template explicit specializations (TU-local and public): since Kiln
+    // WP-3996 (#1072, pin `647e2d61f`, WP-241) the written declaration in `a.cpp`
+    // begins its chain, as for the class and variable forms above.
     let a_fn_local = "#include \"h.h\"\nnamespace { struct X {}; }\n\
                       template <> int legacy::f<X>(X) { return 10; }\n\
                       int ca() { return legacy::f(X{}); }\n";
     let fn_local = explicit_spec_first_info(h, a_fn_local, DeclKind::Function, "f");
     assert_eq!(fn_local.len(), 1, "fn_spec_local: {fn_local:?}");
-    assert!(fn_local[0].0.ends_with("h.h") && !fn_local[0].1, "WP-3996 pin: {fn_local:?}");
+    assert!(fn_local[0].0.ends_with("a.cpp") && !fn_local[0].1, "WP-3996: {fn_local:?}");
     assert_eq!(fn_local[0].2, Linkage::Internal, "fn_spec_local linkage (WP-3899): {fn_local:?}");
 
     let a_fn_pub = "#include \"h.h\"\nstruct Y {};\n\
@@ -2475,6 +2476,6 @@ fn wp233_row74_explicit_spec_first_decl_controls() {
                     int ca() { return legacy::f(Y{}); }\n";
     let fn_pub = explicit_spec_first_info(h, a_fn_pub, DeclKind::Function, "f");
     assert_eq!(fn_pub.len(), 1, "fn_spec_pub: {fn_pub:?}");
-    assert!(fn_pub[0].0.ends_with("h.h") && !fn_pub[0].1, "WP-3996 pin (public): {fn_pub:?}");
+    assert!(fn_pub[0].0.ends_with("a.cpp") && !fn_pub[0].1, "WP-3996 (public): {fn_pub:?}");
     assert_eq!(fn_pub[0].2, Linkage::External, "fn_spec_pub linkage: {fn_pub:?}");
 }

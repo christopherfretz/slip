@@ -5926,10 +5926,9 @@ fn fold_wp224_spec_pin_same_stay_set_as_template_pin() {
         // Kiln WP-3899 (pin 7445c40de): `Ast::linkage` now reports `Internal`
         // for an explicit specialization on TU-local `(anonymous namespace)::X`,
         // so `ownership::collect` records it in `OwnershipFact::local` rather
-        // than `entities`. Both TUs still hash under `h.h` because of Kiln
-        // WP-3996 (`ast.first` of an explicit function specialization is a
-        // synthesized non-`IMPLICIT` decl at the primary template's loc in `h.h`,
-        // ledger row 74).
+        // than `entities`. Since Kiln WP-3996 (#1072, `0225e8e62`, ledger row 74)
+        // `ast.first` of an explicit function specialization is its own written
+        // declaration, so each TU hashes it under its own file.
         let all_f_local: Vec<(Digest, String)> = fx
             .extracted
             .iter()
@@ -5991,8 +5990,9 @@ fn fold_wp224_spec_pin_same_stay_set_as_template_pin() {
 /// PR #83 FR1 item 1 (ledger row 74, Kiln WP-3996): for a TU-local explicit function
 /// template specialization (`legacy::f<X>` in `a.cpp` and `b.cpp`), the fold's extract
 /// input (the `OwnershipFact::local` rows' blob file + `local_unit_key`) and the fold's
-/// unit id (`stay_set` and `bindings`, by name, `@<key>` and label) agree today (both
-/// hash under `h.h` because Kiln WP-3996 puts `ast.first(spec)` at `h.h`). This reads
+/// unit id (`stay_set` and `bindings`, by name, `@<key>` and label) agree: since Kiln
+/// WP-3996 (#1072, `0225e8e62`) `ast.first(spec)` is the written declaration, so a.cpp's
+/// and b.cpp's specialisations are two unit ids, each under its own file. This reads
 /// only the fold's side; the records' side (`Record::unit_id`, `slip units`) is
 /// `slip_digest --test records` `unit_id_explicit_fn_spec` and `slip_cli --test
 /// relocate_render_verify` `units_name_parity_explicit_fn_spec` (PR #83 re-check b).
@@ -6013,7 +6013,7 @@ fn fold_wp233_row74_tu_local_fn_spec_fold_and_records_unit_ids_agree() {
         ],
         &[("a.cpp", &[]), ("b.cpp", &[])],
     );
-    let h_path = fx.path("h.h");
+    let (a_path, b_path) = (fx.path("a.cpp"), fx.path("b.cpp"));
     let mut record_entries: Vec<(Vec<u8>, Digest, String)> = Vec::new();
     for obs in &fx.extracted {
         for (blob, _) in obs.blobs.values() {
@@ -6031,15 +6031,16 @@ fn fold_wp233_row74_tu_local_fn_spec_fold_and_records_unit_ids_agree() {
         }
     }
     assert_eq!(record_entries.len(), 2, "one OwnershipFact::local row per TU: {record_entries:?}");
-    for (file, _, _) in &record_entries {
-        assert_eq!(file, &h_path, "WP-3996: both TUs record under h.h");
-    }
+    record_entries.sort();
+    let files: Vec<&Vec<u8>> = record_entries.iter().map(|(f, _, _)| f).collect();
+    assert_eq!(files, [&a_path, &b_path], "WP-3996: each TU records under its own file");
     let rec_key = record_entries[0].1;
-    assert_eq!(rec_key, record_entries[1].1, "both TUs hash to the same h.h unit id");
+    let other_key = record_entries[1].1;
+    assert_ne!(rec_key, other_key, "a.cpp's and b.cpp's specialisations are two unit ids");
     let spec_label = &record_entries[0].2;
 
-    // Fold via name (`stay legacy::f`), via `@<rec_key>`, and via `<spec_label>`:
-    // every path resolves to the exact same `rec_key` in `stay_set` and `bindings`.
+    // Fold via name (`stay legacy::f`) and via `@<rec_key>`: each binds the record
+    // unit ids in `stay_set` and `bindings`.
     let run = |pol: &str| {
         let mut opts = fx.opts();
         opts.policy = Policy::parse(pol).unwrap();
@@ -6047,23 +6048,29 @@ fn fold_wp233_row74_tu_local_fn_spec_fold_and_records_unit_ids_agree() {
     };
     let by_name = run("stay legacy::f\n");
     let by_key = run(&format!("stay @{rec_key}\n"));
-    let by_label = run(&format!("stay {spec_label}\n"));
     assert!(by_name.stay_set.contains(&rec_key), "fold stay_set holds record unit id");
+    assert!(by_name.stay_set.contains(&other_key), "fold stay_set holds b.cpp's unit id");
     assert!(by_key.stay_set.contains(&rec_key), "stay @<rec_key> binds the fold unit");
     assert_eq!(by_key.bindings[0].units, vec![rec_key], "binding unit matches record unit id");
-    assert_eq!(by_label.bindings[0].units, vec![rec_key], "label binding matches record unit id");
-    let keys = |out: &FoldOutput| out.stay_set.entries.iter().map(|e| e.key).collect::<Vec<_>>();
-    assert_eq!(keys(&by_key), keys(&by_name), "fold stay_set agrees across @key and name");
-    assert_eq!(keys(&by_label), keys(&by_name), "fold stay_set agrees across label and name");
+    // The label is now two units' (a.cpp's and b.cpp's), so a label `stay` is refused
+    // as ambiguous, naming both record unit ids (the WP-224 guard).
+    let mut opts = fx.opts();
+    opts.policy = Policy::parse(&format!("stay {spec_label}\n")).unwrap();
+    let err = fx.fold_with(&mut opts).unwrap_err();
+    assert!(
+        matches!(err, FoldError::PolicyAmbiguous { ref matches, .. } if matches.len() == 2),
+        "{err}"
+    );
+    for k in [rec_key, other_key] {
+        assert!(err.to_string().contains(&format!("(@{k})")), "{err}");
+    }
 }
 
-/// F3 identity test (`224r` §4, ledger row 74): Kiln WP-3899 (pin `7445c40de`) now
+/// F3 identity test (`224r` §4, ledger row 74): Kiln WP-3899 (pin `7445c40de`)
 /// gives `legacy::f<X>` `Linkage::Internal` (moving it into `OwnershipFact::local`),
-/// but Kiln WP-3996 still puts `ast.first(spec)` at a synthesized non-`IMPLICIT` decl
-/// at the primary template's loc in `h.h`, collapsing `a.cpp` and `b.cpp` to one
-/// `local_unit_key` until WP-3996 lands.
+/// and Kiln WP-3996 (#1072, `0225e8e62`, un-ignored by WP-241) heads its chain with
+/// the written declaration, so `a.cpp` and `b.cpp` are two `local_unit_key`s.
 #[test]
-#[ignore = "Kiln WP-3996 (ledger row 74): explicit function specialization ast.first is a synthesized non-IMPLICIT decl at primary template loc (h.h instead of a.cpp/b.cpp)"]
 fn fold_tu_local_spec_on_unnamed_arg_two_tus_two_units() {
     let fx = Fixture::build(
         "wp224_f3_tu_local_spec_identity",

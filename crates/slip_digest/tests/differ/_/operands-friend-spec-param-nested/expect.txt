@@ -1,0 +1,5 @@
+# WP-241 (Kiln WP-4018 variant of operands-unread-t5-parameter): the nested function type's prototype `ParmVar` keeps the class as its context (only the friend's own parameters are adopted), so the befriending class's unit writes the entry (T5).
+exact derived
+removed n::X
+removed n::X::a
+derived-changed n::FN::<operands>

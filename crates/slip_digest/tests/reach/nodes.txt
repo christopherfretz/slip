@@ -42,6 +42,8 @@ instantiation_copy pattern_copy_same_loc differ/_/operands-spec-new-bound (B) ma
 instantiation_copy pattern_copy_same_loc differ/_/operands-spec-param-bound (A) main.cpp:12:51 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/operands-spec-param-bound (B) main.cpp:12:51 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/operands-spec-variable-template (A) main.cpp:12:36 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/operands-spec-variable-template (A) main.cpp:12:36 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/operands-spec-variable-template (B) main.cpp:12:36 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/operands-spec-variable-template (B) main.cpp:12:36 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/operands-spec-vector-size (A) main.cpp:12:80 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/operands-spec-vector-size (B) main.cpp:12:80 UnresolvedLookupExpr
@@ -187,6 +189,8 @@ instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/FnParam.0 (B) m
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/FnParam.1 (A) meta.h:34:63 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/FnParam.1 (B) meta.h:34:63 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc indeterminate/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
+instantiation_copy pattern_copy_same_loc indeterminate/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
+instantiation_copy pattern_copy_same_loc indeterminate/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
 instantiation_copy pattern_copy_same_loc indeterminate/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
 instantiation_copy pattern_copy_same_loc indeterminate/_/wp218-r78-alias (A) main.cpp:16:61 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc rules/owned/n06-good (A) dep.h:4:20 UnresolvedLookupExpr
@@ -2112,6 +2116,8 @@ read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (A) main.cpp
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (A) meta.h:33:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (B) main.cpp:6:31 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (B) meta.h:33:69 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/kf1-class-template-cwg727 (A) main.cpp:17:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/kf1-class-template-cwg727 (B) main.cpp:17:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/local-class-reflected (A) meta.h:33:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/local-class-reflected (B) meta.h:33:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-spec-a3-bitint-macro (A) main.cpp:14:11 UnresolvedLookupExpr

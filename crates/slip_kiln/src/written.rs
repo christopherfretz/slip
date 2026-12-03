@@ -1269,6 +1269,8 @@ mod tests {
             qualifier,
             role,
             flags: if entity.is_some() { 0 } else { REF_DEPENDENT },
+            // Kiln WP-3933 (`would-be-dep`, #1090 `98d29b8f3`): none in these rows.
+            extra_flags: 0,
             // Kiln WP-2130 (lookup provenance): what the other fields imply.
             how: RefLookup::None,
         };

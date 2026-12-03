@@ -910,7 +910,10 @@ const SAMPLES: &[(&str, &str)] = &[
     ("CXXOperatorCallExpr", "template<class T> auto f(T t) -> decltype(t + (S() + 1));"),
     ("CXXRewrittenBinaryOperator", "template<class T> auto f(T t) -> decltype(t + (S() != S()));"),
     ("BinaryConditionalOperator", "template<class T> auto f(T t) -> decltype(t ?: 1);"),
-    ("ParenListExpr", "template<class T> auto f(T t) -> decltype(new (t) S());"),
+    // A type-dependent initializer: since Kiln WP-3902 (#1073 `0225e8e62`) a
+    // non-dependent allocated type builds a non-dependent `()` initializer in the
+    // pattern, so `new (t) S()` no longer keeps a `ParenListExpr`.
+    ("ParenListExpr", "template<class T> auto f(T t) -> decltype(new (t) S(t));"),
     ("InitListExpr", "template<class T> auto f(T t) -> decltype(T{t, 1});"),
     (
         "DesignatedInitExpr",

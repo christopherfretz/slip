@@ -2566,11 +2566,23 @@ fn friend_specialisation(ast: &Ast, d: DeclId) -> bool {
         && matches!(ast.friend_form(d), FriendFormAnswer::Row(v) if v.kind() == FriendFormKind::Specialization)
 }
 
+/// T5 ([`Triggers`]), the friend's parameters: whether `d` is a prototype
+/// `ParmVar` written in the declarator of a friend whose form is
+/// `Specialization`. Since Kiln WP-4018 (#1079) the `Friend` declaration
+/// owns such a parameter (its context), linked to no function (the
+/// friend's function has substituted parameters of its own): its entries
+/// are the friend's unit's, and T5 takes each of them as the friend's own.
+fn friend_specialisation_param(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.get(d).kind() == DeclKind::ParmVar
+        && ast.decls.get(d).ctx().is_some_and(|f| friend_specialisation(ast, f))
+}
+
 /// T5 ([`Triggers`]), the friend's holder: whether class `e` has a
-/// friend whose form is `Specialization`. Kiln gives the parameters
-/// written in such a friend's declarator a `ParmVar` whose context is the
-/// class, linked to no function (the friend's function has substituted
-/// parameters of its own), so their entries are the class unit's.
+/// friend whose form is `Specialization`. Before Kiln WP-4018 (#1079)
+/// Kiln gave the parameters written in such a friend's declarator a
+/// `ParmVar` whose context is the class, so their entries were the class
+/// unit's; since it, only on error recovery
+/// ([`friend_specialisation_param`] takes the friend-owned ones).
 fn befriends_specialisation(w: &Walk<'_>, e: DeclId) -> bool {
     let ast = w.ast;
     ast.decls.record(e).is_some()
