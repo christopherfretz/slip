@@ -2258,3 +2258,112 @@ fn wp258_n2_build_dylib_path_and_linked_paths() {
     let bad_elem = r#"{"reason":"build-script-executed","package_id":"p#0","linked_paths":[123]}"#;
     assert!(test_runner::parse_cargo_messages(bad_elem).is_err());
 }
+
+// ---------------------------------------------------------------------------
+// Review-258 probes (independent review of WP-258; not for merge).
+// ---------------------------------------------------------------------------
+
+/// Shapes cargo 1.95 honours as a target runner: the scanner must never say
+/// `Ok(None)` (a wrong `ok`).
+#[test]
+fn zz_review258_scanner_never_misses_a_runner() {
+    for s in [
+        "\"\\u0074arget\".x.runner = \"r\"\n",
+        "[ target . \"aarch64-unknown-linux-gnu\" ] # c\nrunner = [\n \"a\", # c\n \"b\",\n]\n",
+        "target = {\n  x = { runner = \"r\" },\n}\n",
+        "[target]\nx = { runner = [\"a\", \"b\"] }\n",
+        "[target.x]\nrunner\t=\t'r'\n",
+        "[target.\"cfg(all())\"]\r\nrunner = \"r\"\r\n",
+        "[target.'cfg(unix)'.runner]\n",
+        "[target]\n\"cfg(unix)\".\"runner\" = 'r'\n",
+        "\u{feff}[target.x]\nrunner = \"r\"\n",
+        "[build]\njobs = 2\n[target.x]\nrunner = \"\"\"r\"\"\"\n",
+        "target.x.runner = '''r'''\n",
+    ] {
+        let got = test_runner::config_has_target_runner(s);
+        eprintln!("{s:?} -> {got:?}");
+        assert_ne!(got, Ok(None), "missed runner: {s:?}");
+    }
+}
+
+/// Valid TOML cargo 1.95 accepts and that holds no runner: the scanner should
+/// say `Ok(None)`. An `Err` is a wrong FAIL (spec §2 names "cannot be parsed
+/// as TOML", not "valid TOML the scanner rejects").
+#[test]
+fn zz_review258_scanner_wrong_fail_on_valid_toml() {
+    let mut wrong = Vec::new();
+    for s in [
+        "[build]\njobs = 1_000\n",
+        "a = 1979-05-27T07:32:00Z\n",
+        "a = 1979-05-27 07:32:00Z\n",
+        "a = 07:32:00\n",
+        "a = 07:32\n",
+        "a = 1979-05-27T07:32\n",
+        "a = 0x1F\n",
+        "a = 1e10\n",
+        "a = -0.0\n",
+        "a = [ ]\n",
+        "a.b = { }\n",
+        "a = { b = 1, }\n",
+        "a = { b = 1,\n c = 2 }\n",
+        "\u{feff}[build]\njobs = 1\n",
+        "[profile.dev]\nopt-level = 's'\n",
+        "a = \"\\x41\"\n",
+        "[[a.b]]\nc = 1\n",
+        "a = \"tab\there\"\n",
+        "include = [\"extra.toml\"]\n",
+        "include = [{ path = \"extra.toml\", optional = true }]\n",
+    ] {
+        let got = test_runner::config_has_target_runner(s);
+        eprintln!("{s:?} -> {got:?}");
+        if got != Ok(None) {
+            wrong.push(format!("{s:?} -> {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "valid TOML refused:\n{}", wrong.join("\n"));
+}
+
+/// R258-1 (unit form): `include` names a file cargo reads; the gate does not
+/// read it, so a runner there is missed (`Ok(None)`).
+#[test]
+fn zz_review258_resolve_runner_follows_include() {
+    let f = Fixture::new("zz-r258-incl-unit");
+    let root = f.root().canonicalize().unwrap();
+    f.write(".cargo/config.toml", "include = [\"extra.toml\"]\n");
+    f.write(".cargo/extra.toml", "[target.'cfg(all())']\nrunner = \"/bin/true\"\n");
+    let env = vec![
+        (OsString::from("PATH"), std::env::var_os("PATH").unwrap()),
+        (OsString::from("RUSTUP_HOME"), std::env::var_os("RUSTUP_HOME").unwrap_or_default()),
+        (OsString::from("RUSTUP_TOOLCHAIN"), std::env::var_os("RUSTUP_TOOLCHAIN").unwrap_or_default()),
+    ];
+    let home = root.join("empty-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let got = test_runner::resolve_runner(&root, Some(&home), &env);
+    assert!(got.is_err(), "cargo reads .cargo/extra.toml via include; got {got:?}");
+}
+
+/// R258-4 (named residue, unit form): `[build] target` in a config file
+/// selects another triple; the host triple's exported runner is used and the
+/// config's runner for the build target is never looked at.
+#[test]
+fn zz_review258_resolve_runner_build_target_in_config() {
+    let f = Fixture::new("zz-r258-buildtarget");
+    let root = f.root().canonicalize().unwrap();
+    f.write(
+        ".cargo/config.toml",
+        "[build]\ntarget = \"x86_64-unknown-linux-musl\"\n\
+         [target.x86_64-unknown-linux-musl]\nrunner = \"/bin/false\"\n",
+    );
+    let mut env: Vec<(OsString, OsString)> = ["PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN"]
+        .iter()
+        .filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v)))
+        .collect();
+    let triple = test_runner::target_triple_with_env(&env).unwrap();
+    let var = format!("CARGO_TARGET_{}_RUNNER", triple.to_uppercase().replace(['-', '.'], "_"));
+    env.push((OsString::from(var), OsString::from("/bin/true")));
+    let home = root.join("empty-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let got = test_runner::resolve_runner(&root, Some(&home), &env);
+    eprintln!("{got:?}");
+    assert!(got.is_err(), "cargo would build for musl and run /bin/false; gate: {got:?}");
+}
