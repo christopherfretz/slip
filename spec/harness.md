@@ -99,8 +99,9 @@ nothing runs.
   followed, whenever a selected step queries or runs Kiln (`preflight`,
   `kiln` or `transform`), by the toolchain Kiln selected for the host
   (queried via `cargo run --quiet --package slip_cli --bin slip -- toolchain --json`
-  in the gate environment, `spec/exec.md` §8.15):
-  `; kiln.llvm_dir=<path>; kiln.llvm_major=<major>; kiln.libcxx=<path>; kiln.gcc=<path>; kiln.resource_dir=<path>`.
+  in the gate environment, `spec/exec.md` §8.15; `kiln=<pin>` is then
+  taken directly from the built `slip`'s `kiln_pin`):
+  `; kiln.clang_compat=<major>; kiln.llvm_dir=<path>; kiln.llvm_major=<major>; kiln.libcxx=<path>; kiln.gcc=<path>; kiln.resource_dir=<path>`.
   `<ver>` is the first line of `--version`; `<path>` is the first
   executable of that name on `PATH`, with its directory made canonical
   and its file name kept. An absent tool or failed Kiln toolchain query
@@ -141,15 +142,22 @@ nothing runs.
   `clang++-19` and `clang-19` on `PATH`, Kiln's own host toolchain
   reported by `slip toolchain --json` in the gate environment (whenever
   Kiln selected an LLVM installation, its major must match the
-  `clang++-19` oracle's major 19; its libc++ include base must exist,
-  contain `<ranges>`, and match `clang++-19`'s own libc++ include base
-  queried from `clang++-19 -stdlib=libc++ -E -x c++ - -v` vs
-  `-nostdinc++`; its GCC installation and libstdc++ headers must exist
-  and match `clang++-19`'s `Selected GCC installation:` when reported;
-  its resource directory must be non-empty; a failing or malformed
-  `slip toolchain --json` query fails closed), and `patch`, `df`, `git`, `python3`, `cmake`, and
-  `make` on `PATH`. Each missing or mismatched prerequisite fails the
-  step with an actionable message naming both selections on a mismatch
+  `clang++-19` oracle's major 19; Kiln's default C++ standard library
+  include directory list must match `clang++-19`'s default invocation
+  with no `-stdlib=` flag, queried via `clang++-19 -E -x c++ - -v`
+  diffed against `-nostdinc++`, failing closed if extra include
+  directories are injected before the C++ standard library; Kiln's
+  whole ordered `-stdlib=libc++` include directory list, including any
+  per-target directory, must exist, contain `<ranges>`, and match
+  `clang++-19 -stdlib=libc++ -E -x c++ - -v` diffed against
+  `-nostdinc++`; Kiln's GCC installation and libstdc++ headers must
+  exist and match `clang++-19`'s `Selected GCC installation:`, failing
+  closed when either side has a GCC installation and the other reports
+  none; its resource directory must be non-empty; a failing, non-zero,
+  or malformed `slip toolchain --json` query fails closed), and `patch`,
+  `df`, `git`, `python3`, `cmake`, and `make` on `PATH`. Each missing or
+  mismatched prerequisite fails the step with an actionable message
+  naming both selections (and remediation guidance on LLVM mismatch)
   or the apt package(s) to install (`clang-19`, `libc++-19-dev`,
   `libc++abi-19-dev`, `lld-19`, `build-essential`, `patch`, `coreutils`,
   `git`, `python3`, `cmake`, `make`, `scripts/provision.sh --full`).
@@ -236,7 +244,11 @@ places the build elsewhere (`build.target-dir`,
 `CARGO_BUILD_TARGET_DIR`, `build.target` / `CARGO_BUILD_TARGET`) can
 leave `transform` running a stale binary at the derived path
 (`docs/wp/WP-256.md`, pinned by
-`wp246_residue_transform_slip_path_is_derived`).
+`wp246_residue_transform_slip_path_is_derived`). (6) The clang oracle is
+`clang++-19` while Kiln parses at its default `-fclang-compat` level
+(recorded on `host:` as `kiln.clang_compat=22`), so `__clang_major__`
+and clang-22 compatibility predefines/extensions differ between Slip and
+the oracle; a later package decides whether to align them.
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.

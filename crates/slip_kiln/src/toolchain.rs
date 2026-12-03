@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use kiln_driver::args::DEFAULT_CLANG_COMPAT;
 use kiln_driver::env::Environment;
 use kiln_driver::toolchain::{StdLib, SystemIncludes, Target, Toolchain};
 
@@ -25,19 +26,32 @@ pub struct GccInstallInfo {
 pub struct HostToolchain {
     /// Normalized host target triple (e.g. `aarch64-unknown-linux-gnu`).
     pub target: String,
+    /// The 9-hex-digit commit pin of the `kiln` submodule linked into this
+    /// `slip` build (`crate::kiln_pin()`).
+    pub kiln_pin: String,
+    /// Kiln's default `-fclang-compat` major version (`DEFAULT_CLANG_COMPAT`).
+    pub clang_compat: u32,
+    /// Kiln's default C++ standard library (`StdLib::default()`): `"libstdc++"`
+    /// or `"libc++"`.
+    pub default_stdlib: String,
     /// Selected LLVM installation prefix (`Toolchain::llvm_dir()`), if found.
     pub llvm_dir: Option<String>,
     /// Selected LLVM installation's major version (`Toolchain::llvm_major()`),
     /// present only when `llvm_dir` is `Some`.
     pub llvm_major: Option<u32>,
-    /// Selected libc++ include directory from `Toolchain::system_include_specs`
+    /// Selected libc++ include base from `Toolchain::system_include_specs`
     /// with `StdLib::LibCxx` (canonicalized when present on disk), or `None`
     /// when Kiln found no libc++ headers.
     pub libcxx_include_base: Option<String>,
+    /// Whole ordered list of existing libc++ include directories from
+    /// `Toolchain::system_include_specs` with `StdLib::LibCxx` (including any
+    /// per-target directory before `<base>/c++/v1`, canonicalized).
+    pub libcxx_include_dirs: Vec<String>,
     /// Selected GCC installation (`Toolchain::gcc`), if found.
     pub gcc: Option<GccInstallInfo>,
-    /// Selected libstdc++ include directories from `Toolchain::system_include_specs`
-    /// with `StdLib::LibStdCxx` (canonicalized when present on disk).
+    /// Whole ordered list of existing libstdc++ include directories from
+    /// `Toolchain::system_include_specs` with `StdLib::LibStdCxx`
+    /// (canonicalized).
     pub libstdcxx_include_dirs: Vec<String>,
     /// Selected resource directory (`Toolchain::resource_dir`).
     pub resource_dir: String,
@@ -60,18 +74,33 @@ fn normalize_dir(path: &str) -> String {
         .map_or_else(|_| path.to_owned(), |p| p.to_string_lossy().into_owned())
 }
 
+fn stdlib_name(stdlib: StdLib) -> &'static str {
+    match stdlib {
+        StdLib::LibStdCxx => "libstdc++",
+        StdLib::LibCxx => "libc++",
+    }
+}
+
 fn from_kiln_toolchain(tc: &Toolchain) -> HostToolchain {
     let llvm_dir = tc.llvm_dir().map(|p| p.to_string_lossy().into_owned());
     let llvm_major = llvm_dir.as_ref().map(|_| tc.llvm_major());
+    let clang_compat = DEFAULT_CLANG_COMPAT.major();
+    let default_stdlib = stdlib_name(StdLib::default()).to_owned();
 
-    let clang_major = tc.llvm_major();
+    // Ledger row 94 (`docs/requests/kiln-workarounds.md`): Kiln's
+    // `Toolchain::libcxx_include_base`, `libcxx_dirs`, and `libstdcxx_dirs` are
+    // private, so we slice the leading C++ standard library entries of
+    // `system_include_specs` by comparing `nostdincxx: false` against
+    // `nostdincxx: true`. Keep only directories that exist on disk so the
+    // ordered list matches clang's `-v` search list (which drops nonexistent
+    // candidate directories).
     let base_opts = SystemIncludes {
         nostdinc: false,
         nostdincxx: true,
         nostdlibinc: false,
         nobuiltininc: false,
         stdlib: StdLib::LibStdCxx,
-        clang_major,
+        clang_major: clang_compat,
     };
     let non_cxx_count = tc.system_include_specs(&base_opts, true).len();
 
@@ -80,18 +109,27 @@ fn from_kiln_toolchain(tc: &Toolchain) -> HostToolchain {
         true,
     );
     let libcxx_count = libcxx_all.len().saturating_sub(non_cxx_count);
+    let libcxx_include_dirs: Vec<String> = libcxx_all
+        .into_iter()
+        .take(libcxx_count)
+        .filter(|d| Path::new(&d.path).is_dir())
+        .map(|d| normalize_dir(&d.path))
+        .collect();
     // `Toolchain::libcxx_dirs` pushes optional `<base>/<triple>/c++/v1` first
     // and `<base>/c++/v1` last; the last entry is the libc++ include base.
-    let libcxx_include_base =
-        libcxx_all.into_iter().take(libcxx_count).next_back().map(|d| normalize_dir(&d.path));
+    let libcxx_include_base = libcxx_include_dirs.last().cloned();
 
     let libstdcxx_all = tc.system_include_specs(
         &SystemIncludes { nostdincxx: false, stdlib: StdLib::LibStdCxx, ..base_opts },
         true,
     );
     let libstdcxx_count = libstdcxx_all.len().saturating_sub(non_cxx_count);
-    let libstdcxx_include_dirs: Vec<String> =
-        libstdcxx_all.into_iter().take(libstdcxx_count).map(|d| normalize_dir(&d.path)).collect();
+    let libstdcxx_include_dirs: Vec<String> = libstdcxx_all
+        .into_iter()
+        .take(libstdcxx_count)
+        .filter(|d| Path::new(&d.path).is_dir())
+        .map(|d| normalize_dir(&d.path))
+        .collect();
 
     let gcc = tc.gcc.as_ref().map(|g| GccInstallInfo {
         path: g.path.clone(),
@@ -101,9 +139,13 @@ fn from_kiln_toolchain(tc: &Toolchain) -> HostToolchain {
 
     HostToolchain {
         target: tc.target.triple.to_owned(),
+        kiln_pin: crate::kiln_pin().to_owned(),
+        clang_compat,
+        default_stdlib,
         llvm_dir,
         llvm_major,
         libcxx_include_base,
+        libcxx_include_dirs,
         gcc,
         libstdcxx_include_dirs,
         resource_dir: tc.resource_dir.clone(),
@@ -147,9 +189,12 @@ mod tests {
     fn host_toolchain_reflects_kiln_resource_dir_and_kiln_llvm_dir() {
         let tmp = TempDir::new("llvm22");
         let fake_llvm = tmp.0.join("llvm-22");
+        let target = Target::host();
+        let per_target = fake_llvm.join("include").join(target.triple).join("c++/v1");
         std::fs::create_dir_all(fake_llvm.join("bin")).unwrap();
         std::fs::create_dir_all(fake_llvm.join("lib/clang/22")).unwrap();
         std::fs::create_dir_all(fake_llvm.join("include/c++/v1")).unwrap();
+        std::fs::create_dir_all(&per_target).unwrap();
         for tool in ["opt", "llc", "clang++"] {
             let p = fake_llvm.join("bin").join(tool);
             std::fs::write(&p, "").unwrap();
@@ -164,11 +209,22 @@ mod tests {
         ]);
 
         let info = host_toolchain_in(&env);
+        assert_eq!(info.kiln_pin, crate::kiln_pin());
+        assert_eq!(info.clang_compat, DEFAULT_CLANG_COMPAT.major());
+        assert_eq!(info.default_stdlib, stdlib_name(StdLib::default()));
         assert_eq!(info.llvm_dir.as_deref(), Some(fake_llvm.to_str().unwrap()));
         assert_eq!(info.llvm_major, Some(22));
         assert_eq!(
             info.libcxx_include_base.as_deref(),
             Some(fake_llvm.join("include/c++/v1").to_str().unwrap())
+        );
+        // Both per-target and base libc++ directories are reported in order (N-2).
+        assert_eq!(
+            info.libcxx_include_dirs,
+            vec![
+                per_target.to_str().unwrap().to_owned(),
+                fake_llvm.join("include/c++/v1").to_str().unwrap().to_owned(),
+            ]
         );
         assert_eq!(info.resource_dir, custom_res.to_str().unwrap());
     }
@@ -177,6 +233,9 @@ mod tests {
     fn host_toolchain_default_matches_kiln_driver() {
         let info = host_toolchain();
         assert!(!info.target.is_empty());
+        assert_eq!(info.kiln_pin, crate::kiln_pin());
+        assert_eq!(info.clang_compat, DEFAULT_CLANG_COMPAT.major());
+        assert_eq!(info.default_stdlib, stdlib_name(StdLib::default()));
         assert!(!info.resource_dir.is_empty());
         let direct = Toolchain::new(Target::host(), None, None, None);
         assert_eq!(info.llvm_dir, direct.llvm_dir().map(|p| p.to_string_lossy().into_owned()));

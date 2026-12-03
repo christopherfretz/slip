@@ -603,6 +603,9 @@ fn print_toolchain(as_json: bool, out: &mut dyn Write) -> Result<u8> {
         let _ = writeln!(out, "{text}");
     } else {
         let _ = writeln!(out, "target {}", tc.target);
+        let _ = writeln!(out, "kiln_pin {}", tc.kiln_pin);
+        let _ = writeln!(out, "clang_compat {}", tc.clang_compat);
+        let _ = writeln!(out, "default_stdlib {}", tc.default_stdlib);
         let _ = writeln!(out, "llvm_dir {}", tc.llvm_dir.as_deref().unwrap_or("missing"));
         match tc.llvm_major {
             Some(m) => {
@@ -636,17 +639,23 @@ fn toolchain_to_json(tc: &HostToolchain) -> json::Value {
         ]),
         None => json::Value::Null,
     };
+    let libcxx_dirs =
+        json::Value::Array(tc.libcxx_include_dirs.iter().cloned().map(json::Value::Str).collect());
     let libstdcxx_dirs = json::Value::Array(
         tc.libstdcxx_include_dirs.iter().cloned().map(json::Value::Str).collect(),
     );
     json::Value::Object(vec![
         ("target".to_owned(), json::Value::Str(tc.target.clone())),
+        ("kiln_pin".to_owned(), json::Value::Str(tc.kiln_pin.clone())),
+        ("clang_compat".to_owned(), json::Value::Int(i128::from(tc.clang_compat))),
+        ("default_stdlib".to_owned(), json::Value::Str(tc.default_stdlib.clone())),
         ("llvm_dir".to_owned(), opt_str(tc.llvm_dir.as_deref())),
         (
             "llvm_major".to_owned(),
             tc.llvm_major.map_or(json::Value::Null, |m| json::Value::Int(i128::from(m))),
         ),
         ("libcxx_include_base".to_owned(), opt_str(tc.libcxx_include_base.as_deref())),
+        ("libcxx_include_dirs".to_owned(), libcxx_dirs),
         ("gcc".to_owned(), gcc),
         ("libstdcxx_include_dirs".to_owned(), libstdcxx_dirs),
         ("resource_dir".to_owned(), json::Value::Str(tc.resource_dir.clone())),

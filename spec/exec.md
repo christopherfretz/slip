@@ -2024,15 +2024,20 @@ environment: `PATH`, `KILN_LLVM_DIR`, `KILN_RESOURCE_DIR`) and prints it
 to standard output, exiting with status 0.
 
 - With `--json`, standard output is one JSON object with keys: `target`
-  (string), `llvm_dir` (string or null), `llvm_major` (integer or null),
-  `libcxx_include_base` (string or null; the canonicalized libc++ include
-  directory from `system_include_specs`), `gcc` (null or object with
-  `path`, `triple`, `version`), `libstdcxx_include_dirs` (array of
-  canonicalized strings from `system_include_specs`), and `resource_dir`
-  (string).
+  (string), `kiln_pin` (9-hex-digit string compiled into `slip`),
+  `clang_compat` (integer: Kiln's default `-fclang-compat` major),
+  `default_stdlib` (`"libstdc++"` or `"libc++"`), `llvm_dir` (string or
+  null), `llvm_major` (integer or null), `libcxx_include_base` (string
+  or null; the canonicalized libc++ include base from
+  `system_include_specs`), `libcxx_include_dirs` (ordered array of
+  canonicalized existing libc++ include directories, including any
+  per-target directory), `gcc` (null or object with `path`, `triple`,
+  `version`), `libstdcxx_include_dirs` (ordered array of canonicalized
+  existing libstdc++ include directories), and `resource_dir` (string).
 - Without `--json`, standard output is one `<key> <value>` line per
-  field (`target`, `llvm_dir`, `llvm_major`, `libcxx_include_base`,
-  `gcc`, `resource_dir`), using `missing` when absent.
+  field (`target`, `kiln_pin`, `clang_compat`, `default_stdlib`,
+  `llvm_dir`, `llvm_major`, `libcxx_include_base`, `gcc`,
+  `resource_dir`), using `missing` when absent.
 - Any unknown option, repeated `--json`, or positional argument is a
   usage error (status 2).
 

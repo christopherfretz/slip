@@ -881,8 +881,15 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     assert_eq!(out_json.code(), Some(0), "{out_json:?}");
     let val = json::parse(out_json.stdout.as_bytes()).expect("valid JSON");
     let target = val.get("target").and_then(json::Value::as_str).expect("target");
+    let kiln_pin = val.get("kiln_pin").and_then(json::Value::as_str).expect("kiln_pin");
+    let clang_compat = val.get("clang_compat").and_then(json::Value::as_u64).expect("clang_compat");
+    let default_stdlib =
+        val.get("default_stdlib").and_then(json::Value::as_str).expect("default_stdlib");
     let res_dir = val.get("resource_dir").and_then(json::Value::as_str).expect("resource_dir");
     assert!(!target.is_empty());
+    assert_eq!(kiln_pin.len(), 9);
+    assert!(clang_compat >= 19);
+    assert!(matches!(default_stdlib, "libstdc++" | "libc++"));
     assert!(!res_dir.is_empty());
 
     let mut cmd_text = Command::new(SLIP);
@@ -890,6 +897,9 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     let out_text = run_bounded(cmd_text);
     assert_eq!(out_text.code(), Some(0), "{out_text:?}");
     assert_eq!(out_text.value("target"), Some(target));
+    assert_eq!(out_text.value("kiln_pin"), Some(kiln_pin));
+    assert_eq!(out_text.value("clang_compat"), Some(clang_compat.to_string().as_str()));
+    assert_eq!(out_text.value("default_stdlib"), Some(default_stdlib));
     assert_eq!(out_text.value("resource_dir"), Some(res_dir));
 
     // 2. Direct `KILN_RESOURCE_DIR` + fake LLVM 22 prefix first on `PATH` are
