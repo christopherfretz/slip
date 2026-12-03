@@ -135,7 +135,7 @@ Rules 2–4 compare Kiln's fields with each other; they decide nothing about C++
 | `inline_root`, `enclosing_namespace` (main; ledger row 42, a `kiln-emulation` lint site) | **deleted**; the lint allowance goes with them | Kiln A2 inside `bringers` |
 | `is_implicit_adl_name`, I-c (PR #81) | never merged | token-less rows with routes |
 | `tie_ordinary_holders`, `tie_using_partner`, `pin_using_decl` (PR #81) | never merged | 2.4 |
-| `adl_using_ties`, `tie_with_using` (main; WP-221 coarse tie, ledger row 45) | **deleted** | 2.3 `h_ent`, 2.4 |
+| `adl_using_ties` (main; WP-221 coarse tie, ledger row 45); `tie_with_using` | `adl_using_ties` **deleted**; `tie_with_using` moved into `macro_using_ties` (a unit-model tie) | 2.3 `h_ent`, 2.4 |
 | WJ2 (`use_ties`/`use_tie`): the ADL-partner block, and the holder tie for a use whose row has a route set | **deleted** | the row's hold (`found: pinned`); a keyless found declaration found by ADL holds one bringer, not every partner |
 | WJ2: the rest (non-function names, relative qualifiers, alias ties WK2, the directive tie for rows without routes) | kept | — |
 | `member_namespace`, `at_namespace_scope`, `unit_holding`, `holder_of` | kept (unit model) | — |
@@ -185,7 +185,7 @@ The operator ruled on 2026-12-01 17:44 that Slip follows Kiln main, not release 
 | P2 | **Token-less ordinary routes** (2.6 rule 5 becomes the holder read), at a pin holding WP-3957 and the K-D1 fix (the daily pin moves bring them). **The only package that waits for WP-3957.** | neon; Opus review | when the pin holds both | as P1 |
 | P3 | **LLVM measure**, lib/Support then lib/IR. | coordinator (the corpus is here) | after P1 for a first reading; the reading of record after P2 | — |
 | P4 | **Arrivals** (F1 §4: G-res, H3) on Kiln WP-3886 part E and §18.13.10's search records. A Fable note first: F1 §4 predates the search records. | Kiln, then neon | after P2 | — |
-| P5 | *Precision, only if P3 asks for it:* credit U1's pairing for `ord_udir` with a `fixed` directive; mirror a using-declaration on both sides (F1 package 8). | design note first | after P3 | — |
+| P5 | *Precision, only if P3 asks for it:* credit U1's pairing for `ord_udir` with a `fixed` directive; mirror a using-declaration on both sides (F1 package 8); note also that P3's `ord_udir` counter cannot see §2.4 design row 6 (a `fixed` found declaration through a `fixed` TU-scope directive, which writes `ord_ns(fixed)` rather than `ord_udir`; pinned by `adl_hold_tu_directive_fixed_found_stays`). | design note first | after P3 | — |
 
 **P1 tests** (permanent, non-`zz`; `relocate_render`, each render + `slip_digest` verify + clang 19 pre and post, plus one **fact-level golden** per fixture asserting the exact `HoldRow`s, so a missing row is seen without a wrong image):
 
@@ -201,7 +201,7 @@ The operator ruled on 2026-12-01 17:44 that Slip follows Kiln main, not release 
 |---|---|
 | `found` read from `entity` (shadow stripped) | `f1`, `r16` |
 | bringers taken from the whole set, not `bringers(ns)` | `enclosing_no_bringer`, PR #81's `multi_ns` fixture |
-| `SpecRef` rows skipped | `spec_row`, `r9`, `r20` |
+| `SpecRef` rows skipped | `spec_row`, `r9` |
 | token-less rows skipped | `r1`, `r3` |
 | the directive dropped (`ord_udir` written as `ord_ns`) | `r8` fact golden, `directive_ordinary` |
 | the bold test replaced by "a `fixed` found is always alive" | `v6n` |
@@ -227,7 +227,7 @@ The operator ruled on 2026-12-01 17:44 that Slip follows Kiln main, not release 
 | stay set, lib/Support, no policy | 484 (the review's no-tie baseline) plus `S4Adl` stayers, each listed with its witness | above 520, or an `S4Adl` stayer whose witness clang does not confirm |
 | pins, no policy | 0 from holds (no `MacroBody` over `BitmaskEnum.h`, no `IncludeSplit` over `ADL.h`) | any pin on a unit that is no bringer and no found declaration of a violated row |
 | `stay llvm::FPClassTest` | the using-declarations `FPClassTest`'s operators use, and the other bitmask enumerations that use the same ones (F1 §6: at most 4 in Support's reach); `MacroBody` pins on those only | more than 12 over the no-policy set |
-| `ord_udir` rows with a `fixed` directive that forced a stay | about 0 | above 25: P5's U1 credit is designed before lib/IR |
+| `ord_udir` rows with a `fixed` directive that forced a stay (note: cannot see §2.4 design row 6, which writes `ord_ns(fixed)` for a `fixed` found + `fixed` TU-scope directive) | about 0 | above 25: P5's U1 credit is designed before lib/IR |
 | hold rows per blob, fact bytes, fold time | bytes within +10 %, fold within +20 % of main (F1 package 6) | beyond either |
 | rounds, wall, peak RSS | rounds ≤ 2; wall and RSS within 10 % of the review's head row (20.2 s, 974 MB) | — |
 | verified / mismatch | reported if the end-to-end verify path runs this extract at LLVM scale; the review found it does not today. Then it is reported as "not available", and the fixture tests are the proof. Do not build a second path for it in P3. | — |

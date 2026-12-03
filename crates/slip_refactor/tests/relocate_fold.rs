@@ -4803,10 +4803,14 @@ fn fold_fr3_wa5_hidden_friends_all_shapes() {
             "expected {must_stay} to stay via S2DeclaredOnly"
         );
     }
-    // FR4 WB4 (`09` §7 U4 as amended): `hf_ns` is first declared as an unqualified friend of
-    // `NsRedecl`, so the two are tied even though `hf_ns` is redeclared at namespace scope.
+    // FR4 WB4 (`09` §7 U4 as amended) + WP-234 (S4Adl): `hf_ns` is first declared as an
+    // unqualified friend of `NsRedecl` (S7Primary) and called by ADL on `NsRedecl` (S4Adl).
     let k = fx.key_named("legacy::NsRedecl");
-    assert_eq!(out.stay_set.get(&k), Some(&[StayReason::S7Primary][..]), "NsRedecl tied to hf_ns");
+    assert_eq!(
+        out.stay_set.get(&k),
+        Some(&[StayReason::S4Adl, StayReason::S7Primary][..]),
+        "NsRedecl held by S4Adl and tied to hf_ns"
+    );
     // Unused, defined, internal-linkage anon class, and Mover MUST move!
     for must_move in ["legacy::UnusedHF", "legacy::DefinedHF", "legacy::Mover"] {
         let k = fx.key_named(must_move);
