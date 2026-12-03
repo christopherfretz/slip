@@ -1,0 +1,25 @@
+# probes
+S2: cargo test exit 0 | gate exit 1 ci: FAILED (test) | error: package `path+file:///build/slip-helper/zz-review-256r2/p/S2/repo/p#0.1.0` ran its build script 2 times; cargo's messages do not say which run its tests belong to
+R7: cargo test exit 0 | gate exit 1 ci: FAILED (test) | error: package `path+file:///build/slip-helper/zz-review-256r2/p/R7/repo/p#0.1.0` ran its build script 2 times; cargo's messages do not say which run its tests belong to
+D1: cargo test exit 0 | gate exit 0 ci: ok | 
+D2: cargo test exit 0 | gate exit 0 ci: ok | 
+D3: cargo test exit 0 | gate exit 1 ci: FAILED (test) | error: test `m` exited with status 127
+D3T: cargo test exit 101 | gate exit 1 ci: FAILED (test) | error: package `path+file:///build/slip-helper/zz-review-256r2/p/D3T/repo/m#0.1.0` ran its build script 2 times; cargo's messages do not say which run its tests belong to
+L1: cargo test exit 0 | gate exit 1 ci: FAILED (test) | error: test `p` exited with status 127
+R7 run 1: ci: FAILED (test) | error: package `path+file:///build/slip-helper/zz-review-256r2/p/R7/repo/p#0.1.0` ran its build script 2 times; cargo's messages do not say which run its tests 
+R7 run 2: ci: FAILED (test) | error: package `path+file:///build/slip-helper/zz-review-256r2/p/R7/repo/p#0.1.0` ran its build script 2 times; cargo's messages do not say which run its tests 
+R7 run 3: ci: FAILED (test) | error: package `path+file:///build/slip-helper/zz-review-256r2/p/R7/repo/p#0.1.0` ran its build script 2 times; cargo's messages do not say which run its tests 
+R7 run 4: ci: FAILED (test) | error: package `path+file:///build/slip-helper/zz-review-256r2/p/R7/repo/p#0.1.0` ran its build script 2 times; cargo's messages do not say which run its tests 
+R7 run 5: ci: FAILED (test) | error: package `path+file:///build/slip-helper/zz-review-256r2/p/R7/repo/p#0.1.0` ran its build script 2 times; cargo's messages do not say which run its tests 
+R7 run 6: ci: FAILED (test) | error: package `path+file:///build/slip-helper/zz-review-256r2/p/R7/repo/p#0.1.0` ran its build script 2 times; cargo's messages do not say which run its tests 
+exit=0
+# this repo: cargo xtask ci --step test
+ci: note: not in the gate environment: SLIP_BUILD_ROOT, SLIP_CARGO_SLOT, SLIP_CARGO_SLOTS, SLIP_CORPUS_DIR, SLIP_TARGET_AUTO, SLIP_WORKSPACE_ROOT
+test: running 95 binaries (N=4, ci_jobs=4, mem_cap=8, jobserver=fifo:/run/slip/jobserver.fifo, runner=/Volumes/AgentWork/slip-helper/scripts/capped-run.sh)
+test: ok (104.4s; 95 binaries, longest read_only_cuts_spec_checker 43.6s)
+ci: ok
+exit=0
+# mutants
+ME xtask/src/test_runner.rs 90f6df83f7762bd5 -> 637deb40ed36977b exit=101 killed_by=[wp256_real_cargo_two_build_script_runs_fail_the_test_step]
+done
+# cargo test -p xtask unfiltered: runner set exit=0 347 ok; unset exit=0 runners=0 347 ok
