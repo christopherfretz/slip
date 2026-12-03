@@ -17,8 +17,8 @@
 mod cases;
 
 use cases::{
-    ALIAS_CONTROLS, ALIAS_CTAD, ALIAS_CTAD_SITES, Case, FRAMES, HEAD, K7, K7_CONTROLS, K7_PARTIAL,
-    MISSES, Nope, PARTIAL,
+    ALIAS_CONTROLS, ALIAS_CTAD, ALIAS_CTAD_SITES, ALIAS_DEFAULT, ALIAS_DEFAULT_CONTROLS, Case,
+    FRAMES, HEAD, K7, K7_CONTROLS, K7_PARTIAL, MISSES, Nope, PARTIAL,
 };
 use slip_kiln::snippet::{Extra, Snippet, parse_with};
 
@@ -54,7 +54,8 @@ fn every_fixture_twin_matches_clang_or_names_its_request() {
         .chain(K7_CONTROLS)
         .chain(K7_PARTIAL)
         .chain(PARTIAL)
-        .chain(FRAMES);
+        .chain(FRAMES)
+        .chain(ALIAS_DEFAULT_CONTROLS);
     let mut wrong = Vec::new();
     let mut n = 0;
     for c in all {
@@ -73,6 +74,25 @@ fn every_fixture_twin_matches_clang_or_names_its_request() {
     assert!(n >= 70, "{n} fixtures");
 }
 
+/// Fix round 3 (re-check d, F1): the twins of [`ALIAS_DEFAULT`] (K7
+/// through an alias template's dependent default; d16, d26, d27, d28,
+/// d31). clang 19 rejects each, and so does Kiln `d3d1d6964`; Kiln
+/// `89a60edbe` (this branch's pin) accepts them. Ignored until WP-270's
+/// pin move, which un-ignores it.
+#[test]
+#[ignore = "needs Kiln d3d1d6964 (WP-270 pin)"]
+fn alias_default_twins_rejected() {
+    let mut wrong = Vec::new();
+    for c in ALIAS_DEFAULT {
+        assert_eq!(c.nope, Nope::Rejects, "{}", c.name);
+        let (errors, diags) = twin(c);
+        if errors == 0 {
+            wrong.push(format!("{}: Kiln accepts the twin\n{diags}", c.name));
+        }
+    }
+    assert!(wrong.is_empty(), "Kiln accepts twins clang rejects:\n{wrong:#?}");
+}
+
 /// The images themselves parse without error in Kiln (the twin's
 /// verdict is meaningful only beside a well-formed original).
 #[test]
@@ -86,7 +106,9 @@ fn every_fixture_parses() {
         .chain(K7_CONTROLS)
         .chain(K7_PARTIAL)
         .chain(PARTIAL)
-        .chain(FRAMES);
+        .chain(FRAMES)
+        .chain(ALIAS_DEFAULT)
+        .chain(ALIAS_DEFAULT_CONTROLS);
     for c in all {
         let main = format!("#include \"head.h\"\n{}", c.body);
         let (errors, diags) = kiln_errors(&main, c.files, c.std);

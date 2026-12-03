@@ -850,12 +850,17 @@ cases not covered are named limits:
 - An instantiation-dependent construct that is not dependent (CWG 1558:
   `void_t<typename T::X>` as a non-type parameter's type, in a
   `noexcept` operand, in a constructor template's `explicit`, in a
-  partial specialisation's head) is never
+  partial specialisation's head; and the same positions reached through
+  an alias template whose default argument holds such a construct,
+  `AD<T>` with `class U = void_t<typename T::X>`) is never
   substituted by Kiln, so no row and no miss exists for it, and an image
   that changes what it names verifies (ledger row 100, Kiln WP-4191;
   partial heads WP-4210). Pinned by
   `head_coverage::k7_pins_verify_until_kiln_wp4191` and
-  `k7_partial_pins_verify_until_kiln_wp4210`.
+  `k7_partial_pins_verify_until_kiln_wp4210`. The alias-default form is
+  rowed by Kiln `d3d1d6964` (a row keyed to the alias specialisation);
+  `head_coverage::alias_default_k7_mismatch_by_row` holds it from the
+  pin move that brings that Kiln.
 
 **Trust boundary.** These records prove that every substitution Kiln
 performed is compared. They do not prove that Kiln performed every

@@ -455,6 +455,75 @@ pub const K7_CONTROLS: &[Case<'static>] = &[
     ),
 ];
 
+/// Fix round 3 (re-check d, F1): the K7 shape reached only through an
+/// alias template's dependent default (`AD<T>`, whose default argument
+/// `void_t<typename T::X>` the rename re-binds), in positions the
+/// written `void_t` form of K7 shares: `noexcept` of a function template
+/// (d16) and of a class template's member (d26), `explicit(...)` of a
+/// constructor template (d27), an NTTP type (d28) and the `noexcept`
+/// operator on such a member (d31). clang 19 rejects every Nope twin.
+/// Kiln `d3d1d6964` rejects them too and keys a row `X -> n::S::X` to
+/// the alias specialisation `AD<n::S>`; Kiln `89a60edbe` (this branch's
+/// pin) accepts them and records nothing, so the wrong image verifies.
+/// The tests over this set are ignored until the pin move that WP-270
+/// carries (`docs/wp/WP-231.md`, "Merge order").
+pub const ALIAS_DEFAULT: &[Case<'static>] = &[
+    Case::new(
+        "d16_noexcept",
+        "fr1/d16_noexcept.cpp",
+        Rejects,
+        "template <class T, class U = void_t<typename T::X>> using AD = int;\ntemplate <class T> void h() noexcept(sizeof(AD<T>) > 0) {}\nvoid k() { h<n::S>(); }\n",
+    ),
+    Case::new(
+        "d26_noexcept_member",
+        "fr1/d26_noexcept_member.cpp",
+        Rejects,
+        "template <class T, class U = void_t<typename T::X>> using AD = int;\ntemplate <class T> struct W { int m() noexcept(sizeof(AD<T>) > 0) { return 0; } };\nint u = W<n::S>{}.m();\n",
+    ),
+    Case::new(
+        "d27_explicit_ctor_tmpl",
+        "fr1/d27_explicit_ctor_tmpl.cpp",
+        Rejects,
+        "template <class T, class U = void_t<typename T::X>> using AD = int;\nstruct W { template <class T> explicit(sizeof(AD<T>) > 0) W(T) {} };\nW w{n::S{}};\n",
+    ),
+    Case::new(
+        "d28_nttp_type",
+        "fr1/d28_nttp_type.cpp",
+        Rejects,
+        "template <class T, class U = void_t<typename T::X>> using AD = int;\ntemplate <class T, AD<T> *P = nullptr> struct DN {};\nDN<n::S> x;\n",
+    ),
+    Case::new(
+        "d31_noexcept_operator",
+        "fr1/d31_noexcept_operator.cpp",
+        Rejects,
+        "template <class T, class U = void_t<typename T::X>> using AD = int;\ntemplate <class T> struct O { void f() noexcept(sizeof(AD<T>) > 0) {} };\nbool b = noexcept(O<n::S>{}.f());\n",
+    ),
+];
+
+/// [`ALIAS_DEFAULT`]'s controls: the same alias in positions Kiln
+/// substitutes at every pin (a `sizeof` in a function body, d29; a return
+/// type, d30; a local variable's type, d06). Mismatch by row.
+pub const ALIAS_DEFAULT_CONTROLS: &[Case<'static>] = &[
+    Case::new(
+        "d29_body_sizeof",
+        "fr1/d29_body_sizeof.cpp",
+        Rejects,
+        "template <class T, class U = void_t<typename T::X>> using AD = int;\ntemplate <class T> int f() { return sizeof(AD<T>); }\nint u = f<n::S>();\n",
+    ),
+    Case::new(
+        "d30_return_type",
+        "fr1/d30_return_type.cpp",
+        Rejects,
+        "template <class T, class U = void_t<typename T::X>> using AD = int;\ntemplate <class T> AD<T> f() { return 0; }\nint u = f<n::S>();\n",
+    ),
+    Case::new(
+        "d06_fn_pattern",
+        "fr1/d06_fn_pattern.cpp",
+        Rejects,
+        "template <class T, class U = void_t<typename T::X>> using AD = int;\ntemplate <class T> int f() { AD<T> v = 0; return v; }\nint u = f<n::S>();\n",
+    ),
+];
+
 /// §10 item 5 (V3, class C4): partial-specialisation matching binds
 /// `T::X` and nothing reads it. Expected-wrong pins naming limit
 /// `partial-match-outcome-only` (WP-153 stage a, WP-267). The Nope twins

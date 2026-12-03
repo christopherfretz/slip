@@ -54,6 +54,14 @@ k7_partial_var                   c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-
 dc_nttp_default_raw              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
 redecl_fn_head_raw               c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
 ne5                              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+d16_noexcept                     c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+d26_noexcept_member              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+d27_explicit_ctor_tmpl           c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+d28_nttp_type                    c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+d31_noexcept_operator            c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+d29_body_sizeof                  c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+d30_return_type                  c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
+d06_fn_pattern                   c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
 p_partial_spec_args              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
 p_var_partial_spec_args          c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
 c2_member_partial                c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts

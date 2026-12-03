@@ -26,8 +26,9 @@ mod cases;
 mod head231r;
 
 use cases::{
-    ALIAS_CONTROLS, ALIAS_CTAD as ALIAS_CTAD_CASES, ALIAS_CTAD_SITES, Case, FRAMES, K7,
-    K7_CONTROLS, K7_PARTIAL, MISSES, PARTIAL, SWAP_H, SWAP_POST, SWAP_PRE, written_times,
+    ALIAS_CONTROLS, ALIAS_CTAD as ALIAS_CTAD_CASES, ALIAS_CTAD_SITES, ALIAS_DEFAULT,
+    ALIAS_DEFAULT_CONTROLS, Case, FRAMES, K7, K7_CONTROLS, K7_PARTIAL, MISSES, PARTIAL, SWAP_H,
+    SWAP_POST, SWAP_PRE, written_times,
 };
 use head231r::{ALIAS_CTAD, ORDER_OPERANDS, Pair, SPEC_MISS, compare, order_traced, pair, run};
 use slip_digest::digest;
@@ -241,6 +242,34 @@ fn k7_raw_controls_mismatch_by_row() {
         assert!(p.facts.x_rows >= 1, "{}: Kiln records the row: {p:#?}", c.name);
         assert_eq!(p.verdict, VerdictKind::Mismatch, "{}: rejected: {p:#?}", c.name);
         assert!(p.pre_causes.is_empty(), "{}: decided by the row: {p:#?}", c.name);
+    }
+}
+
+/// Fix round 3 (re-check d, F1: d16, d26, d27, d28, d31): K7 reached
+/// through an alias template's dependent default. Kiln `d3d1d6964` keys
+/// a row `X -> n::S::X` to `AD<n::S>`, so each wrong image is a Mismatch
+/// by that row. At this branch's pin (`89a60edbe`) Kiln records nothing
+/// and the pair verifies: ignored until WP-270's pin move, which
+/// un-ignores it (`docs/wp/WP-231.md`, "Merge order").
+#[test]
+#[ignore = "needs Kiln d3d1d6964 (WP-270 pin)"]
+fn alias_default_k7_mismatch_by_row() {
+    for c in ALIAS_DEFAULT {
+        let p = pair(c);
+        assert!(p.facts.x_rows >= 1, "{}: Kiln records the row: {p:#?}", c.name);
+        assert_eq!(p.verdict, VerdictKind::Mismatch, "{}: a wrong image verifies: {p:#?}", c.name);
+    }
+}
+
+/// [`ALIAS_DEFAULT`]'s controls (d29, d30, d06): the same alias in a
+/// function body, a return type and a local's type. Kiln substitutes
+/// these at every pin: Mismatch by row.
+#[test]
+fn alias_default_controls_mismatch_by_row() {
+    for c in ALIAS_DEFAULT_CONTROLS {
+        let p = pair(c);
+        assert!(p.facts.x_rows >= 1, "{}: Kiln records the row: {p:#?}", c.name);
+        assert_eq!(p.verdict, VerdictKind::Mismatch, "{}: rejected: {p:#?}", c.name);
     }
 }
 
