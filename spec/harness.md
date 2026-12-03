@@ -349,6 +349,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `api-tests` | Every directory under `crates/slip_script/tests/api/` with a `transform.cpp` has `t.cpp` and `expect.txt`, lies in no other, and its `// spec:` line names a heading of `spec/api.md`; no other file lies there (`spec/api.md` §11). |
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
+| `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed: `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) keep their module, read none of its guarded fields outside it, implement no borrowing trait for a metered list and define no `as_slice` (WP-235). |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -472,6 +473,25 @@ in both places.
   and `.ok()`, `.unwrap_or_default()`, `.unwrap_or(...)`, `.is_ok()`, or
   a discarding `.unwrap_or_else(|_| ...)` / `.unwrap_or_else(|...| ())`
   on the call or tracked binding.
+
+- **`metered`.** For each file in the table of `xtask/src/lint/metered.rs`
+  (the three of §3), lexed with the textual Rust tokeniser: the file must
+  have `mod <module> {` (else one violation without a line, ``has no `mod
+  <module>`, which holds its metered views (WP-235 FR2 FU-3)``); outside
+  that module's braces, a `.` followed by one of the module's guarded field
+  names (`items`, `visits` in `units.rs`; `buf`, `visits`, `inner` in
+  `walk.rs`; `inner`, `slice`, `steps` in `inclusions.rs`) and not by `(`
+  is a field read past the meter (``reads `.<field>` outside `mod
+  <module>`: read the record through its metered view``); anywhere in the
+  file, `fn as_slice` or `fn as_mut_slice` (``defines `<fn>`: a metered
+  list is read only through its metered iterator``), and an `impl` header
+  (to its `{` or `;`) naming `Deref`, `DerefMut`, `Index`, `IndexMut`,
+  `AsRef`, `AsMut`, `Borrow` or `BorrowMut` before its `for` and one of the
+  file's metered lists (`ChainList`; `WorkStack`, `WorkIter`;
+  `MeteredRecord`) after it (``implements `<trait>` for `<list>`: a
+  metered list is read only through its metered iterator``). A file not
+  listed in the repository, or naming none of its metered lists, is
+  skipped.
 
 ## 4. Work packages
 

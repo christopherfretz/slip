@@ -8,9 +8,8 @@
 mod common;
 
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
 
-use slip_digest::{Cause, Detail, Input, Options, Output};
+use slip_digest::{Cause, Detail, DigestWork, Input, Options, Output};
 use slip_model::keys::RuleTable;
 
 /// `auto l0 = [] { … }; auto l1 = [&] { return l0() + 1; }; …` in one
@@ -39,9 +38,9 @@ fn nested(n: usize) -> String {
     format!("int f() {{ return {}0{}; }}\n", "[] { return ".repeat(n), "; }()".repeat(n))
 }
 
-/// The output of digesting `src`, the fastest of three walks' time, and
-/// `digest.bytes`.
-fn digest(src: &str) -> (Output, Duration, u64) {
+/// The output of digesting `src`, its exact [`DigestWork`], and `digest.bytes`
+/// (WP-235: no wall-clock timing).
+fn digest(src: &str) -> (Output, DigestWork, u64) {
     let files = [("main.cpp", src)];
     let snippet = slip_kiln::snippet::Snippet {
         files: &files,
@@ -68,18 +67,10 @@ fn digest(src: &str) -> (Output, Duration, u64) {
                 reach_net: false,
                 owned_lists: false,
             };
-            let mut best = Duration::MAX;
-            let mut out = None;
-            for _ in 0..3 {
-                let t = Instant::now();
-                let o = slip_digest::digest(&input, &options);
-                best = best.min(t.elapsed());
-                out = Some(o);
-            }
-            let out = out.expect("three walks");
+            let (out, work) = slip_digest::digest_counted(&input, &options);
             let bytes =
                 out.counters.iter().find(|c| c.name == "digest.bytes").map_or(0, |c| c.value);
-            (out, best, bytes)
+            (out, work, bytes)
         })
     })
     .expect("parses")
@@ -92,21 +83,33 @@ fn hard(o: &Output) -> Vec<Cause> {
 
 /// As `tests/expr_chains.rs`: the chain of `small_n` and of
 /// `small_n * factor` links, determinate; the bytes grow by `factor`
-/// (within one either way), the time by at most `2.5 * factor` with 20 ms
-/// of slack.
+/// (within one either way), and the exact walk work grows linearly
+/// (at most `2.5 * factor`, well under `factor²`).
 fn linear(make: fn(usize) -> String, small_n: usize, factor: u64) {
     let large_n = small_n * usize::try_from(factor).expect("a small factor");
-    let (small, t_small, b_small) = digest(&make(small_n));
-    let (large, t_large, b_large) = digest(&make(large_n));
+    let (small, w_small, b_small) = digest(&make(small_n));
+    let (large, w_large, b_large) = digest(&make(large_n));
     assert!(hard(&small).is_empty(), "indeterminate: {:?}", hard(&small));
     assert!(hard(&large).is_empty(), "indeterminate: {:?}", hard(&large));
     assert!(
         b_large >= b_small * (factor - 1) && b_large <= b_small * (factor + 1),
         "digest.bytes {b_small} -> {b_large}"
     );
-    let limit = t_small * u32::try_from(factor * 5 / 2).expect("a small factor")
-        + Duration::from_millis(20);
-    assert!(t_large <= limit, "time {t_small:?} -> {t_large:?}");
+    assert!(w_small.total() > 0 && w_small.local_steps > 0);
+    let max_total = w_small.total() * (factor * 5 / 2);
+    assert!(
+        w_large.total() <= max_total,
+        "total work {} -> {} (limit <= {max_total}; small={w_small:?}, large={w_large:?})",
+        w_small.total(),
+        w_large.total(),
+    );
+    let max_local = w_small.local_steps * (factor * 5 / 2);
+    assert!(
+        w_large.local_steps <= max_local,
+        "local_steps {} -> {} (limit <= {max_local})",
+        w_small.local_steps,
+        w_large.local_steps,
+    );
 }
 
 #[test]

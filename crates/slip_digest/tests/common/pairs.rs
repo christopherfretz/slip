@@ -330,12 +330,19 @@ pub fn lines_read(
 /// derived, that only one side has makes them differ. `expect.txt` has
 /// no line (comments and `# pending` only).
 pub fn equal(dir: &Path) -> Result<(), String> {
+    equal_counted(dir).map(|_| ())
+}
+
+/// As [`equal`], returning both sides' exact [`slip_digest::DigestWork`] (WP-235).
+pub fn equal_counted(
+    dir: &Path,
+) -> Result<(slip_digest::DigestWork, slip_digest::DigestWork), String> {
     let lines = lines_read(dir, "an equal test", Expect::is_names)?;
     let a = digest_side(dir, Side::A)?;
     let b = digest_side(dir, Side::B)?;
     let mut problems: Vec<String> = judge_equal(&a, &b).err().into_iter().collect();
     problems.extend(judge_names(&lines, &a, &b, true));
-    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+    if problems.is_empty() { Ok((a.work, b.work)) } else { Err(problems.join("\n")) }
 }
 
 /// The lines of `all` but the `names-changed` lines.

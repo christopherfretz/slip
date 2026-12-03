@@ -557,7 +557,7 @@ fn opaque_values_are_numbered() {
         assert_ne!(source(&w, ovs[0]), source(&w, ovs[1]));
         let (first, other) = (ovs[0], ovs[1]);
         let mut got = Stream::new();
-        let mut stack = Vec::new();
+        let mut stack = crate::walk::WorkStack::empty();
         opaque(&mut w, &mut got, first, &mut stack);
         opaque(&mut w, &mut got, first, &mut stack);
         opaque(&mut w, &mut got, other, &mut stack);
@@ -572,7 +572,7 @@ fn opaque_values_are_numbered() {
         super::walk_items(&mut w, &mut s, Item::OpaqueSource(src));
         assert!(s.as_bytes().is_empty(), "numbering writes nothing");
         let mut got = Stream::new();
-        let mut stack = Vec::new();
+        let mut stack = crate::walk::WorkStack::empty();
         opaque(&mut w, &mut got, other, &mut stack);
         let mut want = Stream::new();
         want.uv(0).opt(false);
