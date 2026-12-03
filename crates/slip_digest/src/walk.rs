@@ -768,6 +768,7 @@ impl<T> WorkStack<T> {
     #[inline]
     pub(crate) fn clear(&mut self) {
         self.buf.clear();
+        self.visits.set(0);
     }
 
     #[inline]

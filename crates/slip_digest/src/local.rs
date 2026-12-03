@@ -1053,6 +1053,7 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     w.in_constant = in_constant;
     if named {
         w.unit.local.scopes.pop();
+        w.bump_local_steps(w.unit.local.scopes.take_visits());
     }
 }
 
