@@ -658,3 +658,100 @@ fn zz_q2_sentinels_fire() {
     eprintln!("root-argument {c:?}");
     assert!(has(&c, "substitution/root-argument"), "{c:?}");
 }
+
+// ---- WA: a name in non-alias type sugar (a member typedef of a class
+// template specialisation) with the canonical type unchanged ----
+// (Kiln writes one `Args` slot per written argument of the partial, a
+// pack expansion as its elements: no root at the pin holds
+// `ArgView::Pack`, so the mutant `pack-skipped` is equivalent there.)
+
+/// A variadic primary; the binding `T::X` is under `E<...>::type`.
+#[test]
+fn zz_variadic_primary_member_typedef() {
+    must_reject(
+        "variadic_primary_member_typedef",
+        "template <class> struct E { using type = void; };\n\
+         template <class... T> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, typename E<typename T::X>::type> { static constexpr int v = 1; };\n\
+         int u = PP<n::S, void>::v;\n",
+    );
+}
+
+/// Control for the class above: a non-type pack primary whose slot is the
+/// expression `int(T::k)` (caught).
+#[test]
+fn zz_variadic_primary_value() {
+    must_reject(
+        "variadic_primary_value",
+        "template <class T, int... V> struct PQ { static constexpr int v = 0; };\n\
+         template <class T> struct PQ<T, int(T::k)> { static constexpr int v = 1; };\n\
+         int u = PQ<n::S, 0>::v;\n",
+    );
+}
+
+
+/// The same binding through a class template's member typedef, with a
+/// primary of two parameters (no pack anywhere).
+#[test]
+fn zz_member_typedef_of_specialisation() {
+    must_reject(
+        "member_typedef_of_specialisation",
+        "template <class> struct E { using type = void; };\n\
+         template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, typename E<typename T::X>::type> { static constexpr int v = 1; };\n\
+         int u = PP<n::S>::v;\n",
+    );
+}
+
+/// As above through an alias template whose target is a member typedef.
+#[test]
+fn zz_alias_to_member_typedef() {
+    must_reject(
+        "alias_to_member_typedef",
+        "template <class> struct E { using type = void; };\n\
+         template <class U> using E_t = typename E<U>::type;\n\
+         template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, E_t<typename T::X>> { static constexpr int v = 1; };\n\
+         int u = PP<n::S>::v;\n",
+    );
+}
+
+/// `std::enable_if_t`-like: a member typedef of a specialisation whose
+/// argument is a value naming `T::k`.
+#[test]
+fn zz_enable_if_on_member_value() {
+    must_reject(
+        "enable_if_on_member_value",
+        "template <bool, class R = void> struct EI {};\n\
+         template <class R> struct EI<true, R> { using type = R; };\n\
+         template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, typename EI<T::k == 0>::type> { static constexpr int v = 1; };\n\
+         int u = PP<n::S>::v;\n",
+    );
+}
+
+/// libc++'s `__common_type_impl` shape: a member typedef of a class
+/// template specialisation inside an alias's written arguments.
+#[test]
+fn zz_alias_arg_member_typedef() {
+    must_reject(
+        "alias_arg_member_typedef",
+        "template <class> struct E { using type = int; };\n\
+         template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, void_t<typename E<typename T::X>::type>> { static constexpr int v = 1; };\n\
+         int u = PP<n::S>::v;\n",
+    );
+}
+
+/// The member typedef inside an expression root (`sizeof`).
+#[test]
+fn zz_expr_root_member_typedef() {
+    must_reject(
+        "expr_root_member_typedef",
+        "template <class> struct E { using type = int; };\n\
+         template <class T, int = 0> struct PP { static constexpr int v = 0; };\n\
+         template <class T> struct PP<T, sizeof(typename E<typename T::X>::type) * 0> { static constexpr int v = 1; };\n\
+         int u = PP<n::S>::v;\n",
+    );
+}
+
