@@ -1041,6 +1041,7 @@ fn f6_inline_namespace_split_refuses_and_cures() {
 // Small findings: the shared offset after an `#include` (09 §5.4), p08 / p08b.
 
 #[test]
+#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn include_trailing_half_and_next_leading_half_share_an_offset() {
     // `p08`: the trailing half after the read-only include and the next stayer's
     // leading half... here the include is a stayer run and the mover follows.

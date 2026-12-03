@@ -37,10 +37,12 @@ use std::path::Path;
 use common::migrate_driver::{run_inline_case, run_inline_case_wraps};
 use common::wraps_driver::{Variant, clang_check, cure_loop_with, f, f_if, run_variant};
 use slip_kiln::ParseOptions;
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::source::FileId;
+use slip_kiln::openings::PlacementReason;
 use slip_kiln::sites::Sites;
 use slip_kiln::tree::Tree;
-use slip_model::edits::Stance;
+use slip_model::edits::{Reason, Stance};
 use slip_model::editset::SetState;
 use slip_model::hash::content_digest;
 use slip_model::migrate::{MigrateRule, Policy};
@@ -48,7 +50,11 @@ use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
 use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
-use slip_refactor::relocate::{BlobSink, MigratePlan, extract_facts, plan_unit, publish_facts};
+use slip_refactor::relocate::{
+    BlobSink, ChainOpening, EmptyBlocks, FileCondMap, MigratePlan, NameComponent, OpeningWriter,
+    WrapPlan, WrapTarget, check_placement_admissible, extract_facts, map_placement_reason,
+    plan_unit, plan_wrap, publish_facts,
+};
 
 fn rule() -> MigrateRule {
     MigrateRule::parse("legacy", "acme").unwrap()
@@ -535,9 +541,42 @@ fn wired_over_stay_include_split_refuses_5_3_with_no_stay_not_honoured_and_ra() 
     assert!(count_refusals(&plan) >= 1, "expected §5.3 refusal claim");
     assert_eq!(h_violation_counter(&plan), 0, "H-M holds on refused root");
 
-    // Full cure loop: round 1 refuses ONLY `include_split` (`stay_not_honoured` absent),
-    // round 2 wraps both `s1` and `#include "inc.h"` in `legacy`, moves `m0`/`m2`/`m3`, compiles!
+    // Round 1 of the cure loop refuses ONLY `include_split` (`stay_not_honoured` absent);
+    // round 2's `#include` wrap convergence is split out into
+    // `wired_over_stay_include_split_round2_wraps_include` until Kiln WP-4223 (ledger row 96).
     let (rounds, _) = cure_loop_with(&rule(), "fr6-wired-inc-loop", policy, FILES, None);
+    assert_eq!(
+        rounds[0].rendered_refusals,
+        BTreeSet::from(["refuse(include_split) a.cpp:5:1 pin legacy::m1()".to_owned()])
+    );
+}
+
+#[test]
+#[ignore = "Kiln WP-4223: placement at a directive boundary"]
+fn wired_over_stay_include_split_round2_wraps_include() {
+    const FILES: &[(&str, &str)] = &[
+        (
+            "dep/u.h",
+            "#pragma once\ninline int use_stayers() { return legacy::s1() + legacy::s2(); }\n",
+        ),
+        ("inc.h", "inline int s2() { return 2; }\ninline int m1() { return 10; }\n"),
+        (
+            "a.cpp",
+            concat!(
+                "namespace legacy {\n",
+                "inline int m0() { return 0; }\n",
+                "inline int s1() { return 1; }\n",
+                "inline int m2() { return 20; }\n",
+                "#include \"inc.h\"\n",
+                "inline int m3() { return 30; }\n",
+                "}\n",
+                "#include \"dep/u.h\"\n",
+                "int main_check() { return use_stayers(); }\n",
+            ),
+        ),
+    ];
+    let policy = "stay legacy::s1()\nstay legacy::s2()\n";
+    let (rounds, _) = cure_loop_with(&rule(), "fr6-wired-inc-r2", policy, FILES, None);
     assert_eq!(
         rounds[0].rendered_refusals,
         BTreeSet::from(["refuse(include_split) a.cpp:5:1 pin legacy::m1()".to_owned()])
@@ -982,17 +1021,6 @@ fn h_m_holds_on_every_wrap_case() {
                 "namespace legacy {\nextern \"C++\" {\nint s() { return 1; }\n}\nint m() { return 2; }\n}\n",
             )],
         ),
-        (
-            "member-include-stayer",
-            "stay legacy::s()\n",
-            &[
-                ("inc.h", "inline int s() { return 1; }\n"),
-                (
-                    "a.cpp",
-                    "namespace legacy {\ninline int m1() { return 0; }\n#include \"inc.h\"\ninline int m2() { return 2; }\n}\n",
-                ),
-            ],
-        ),
     ];
 
     for &(name, policy, files) in shapes {
@@ -1064,4 +1092,597 @@ fn wraps_enum_has_only_wired_variant() {
         Wraps::Wired => true,
     };
     assert!(is_wired);
+}
+
+#[test]
+#[ignore = "Kiln WP-4223: placement at a directive boundary"]
+fn h_m_holds_on_member_include_stayer() {
+    let files: &[(&str, &str)] = &[
+        ("inc.h", "inline int s() { return 1; }\n"),
+        (
+            "a.cpp",
+            "namespace legacy {\ninline int m1() { return 0; }\n#include \"inc.h\"\ninline int m2() { return 2; }\n}\n",
+        ),
+    ];
+    let (plan, _) = plan_raw_observer(
+        "fr6-hm-member-include-stayer",
+        &rule(),
+        "stay legacy::s()\n",
+        files,
+        None,
+        "a.cpp",
+    )
+    .unwrap_or_else(|e| panic!("member-include-stayer: plan_unit failed H-M: {e}"));
+    assert_eq!(h_violation_counter(&plan), 0, "member-include-stayer: H-M violation");
+    assert!(
+        !plan.edits.insertions.is_empty(),
+        "member-include-stayer: expected wrap insertions from plan_blocks_and_wraps"
+    );
+    let res = run_inline_case_wraps(
+        "fr6-hm-run-member-include-stayer",
+        rule(),
+        "stay legacy::s()\n",
+        files,
+        &[],
+        "verified",
+        &[],
+        None,
+        Wraps::Wired,
+    )
+    .unwrap();
+    assert_eq!(res.edit_set.as_ref().map(|e| e.state), Some(SetState::Accepted));
+}
+
+// ===========================================================================
+// 7. Kiln WP-4223 (KR-K6a-1, `docs/requests/kiln-workarounds.md` row 96)
+//    permanent live pins: fail loudly when Kiln fixes `placement.rs:274-278`.
+// ===========================================================================
+
+/// Kiln WP-4223 (KR-K6a-1, ledger row 96) pin: a single member-level `#include`
+/// wrap's `lead_at` lands on `#`, where `kiln_driver::placement_admissible`
+/// returns `Err(PlacementReason::InsideDirective)`. Slip refuses `directive`
+/// (`cause placement:inside_directive`), RA withholds the root rename, and the
+/// cure loop converges in 2 rounds (compiling cleanly). Delete this pin and
+/// un-ignore the 13 `Kiln WP-4223` tests when WP-4223 lands on the pin.
+#[test]
+fn k6a_member_include_refuses_inside_directive_until_kiln_fix() {
+    let files: &[(&str, &str)] = &[
+        ("inc.h", "inline int s() { return 1; }\n"),
+        (
+            "a.cpp",
+            "namespace legacy {\ninline int m1() { return 0; }\n#include \"inc.h\"\ninline int m2() { return 2; }\n}\n",
+        ),
+    ];
+    let (plan, _) = plan_raw_observer(
+        "fr6-wp4223-single-inc-raw",
+        &rule(),
+        "stay legacy::s()\n",
+        files,
+        None,
+        "a.cpp",
+    )
+    .unwrap();
+    assert_eq!(count_replaces(&plan), 0, "RA must withhold root rename on InsideDirective refusal");
+    assert!(plan.edits.insertions.is_empty(), "RA must withhold wrap insertions");
+    let refuse = plan
+        .edits
+        .claims
+        .iter()
+        .find(|c| c.stance == Stance::Refuse)
+        .expect("expected directive refusal from placement_admissible");
+    assert_eq!(refuse.reason, Reason::Directive);
+    assert!(
+        refuse.notes.iter().any(|n| n
+            .windows(b"placement:inside_directive".len())
+            .any(|w| w == b"placement:inside_directive")),
+        "expected `placement:inside_directive` note, got {:?}",
+        refuse.notes.iter().map(|n| String::from_utf8_lossy(n).into_owned()).collect::<Vec<_>>()
+    );
+
+    let (rounds, _) =
+        cure_loop_with(&rule(), "fr6-wp4223-single-inc-loop", "stay legacy::s()\n", files, None);
+    assert_eq!(
+        rounds[0].rendered_refusals,
+        BTreeSet::from(["refuse(directive) a.cpp:3:1 pin legacy::m1(), legacy::m2()".to_owned()])
+    );
+    assert_eq!(rounds.len(), 2);
+    assert_eq!(
+        clang_check(
+            "fr6-wp4223-single-inc-post",
+            &rounds[1].actual_post,
+            &[],
+            "#include \"a.cpp\"\n"
+        ),
+        "ok"
+    );
+}
+
+/// Kiln WP-4223 (KR-K6a-1, ledger row 96) pin: in the V12/V13 adjacent-`#include`
+/// shape, `kiln/crates/kiln_driver/src/placement.rs:274-278` rejects closed
+/// `[start, end]` on both directives (`end_1 + 1 == start_2`), so EVERY byte
+/// offset from `#` of line 1 through `#` of line 2 returns
+/// `Err(PlacementReason::InsideDirective)`. Delete when Kiln WP-4223 lands.
+#[test]
+fn k6a_adjacent_includes_have_no_admissible_offset_until_kiln_fix() {
+    let src = concat!(
+        "namespace legacy {\n",
+        "#include \"dep/s1.def\"\n",
+        "#include \"movers.def\"\n",
+        "inline int s2() { return 3; }\n",
+        "}\n",
+    );
+    let tree = Tree::new(
+        &common::work_root(),
+        "fr6-wp4223-adj-inc",
+        &[
+            ("dep/s1.def", b"inline int s1() { return 1; }\n"),
+            ("movers.def", b"inline int mv() { return 2; }\n"),
+            ("a.cpp", src.as_bytes()),
+        ],
+    )
+    .unwrap();
+    let obs = tree.observer("a.cpp", "c++20", &[]);
+    let mut opts = ParseOptions::default();
+    opts.pp_record = true;
+    opts.written = true;
+    let inc1_hash = src.find("#include \"dep/s1.def\"").unwrap() as u32;
+    let inc2_hash = src.find("#include \"movers.def\"").unwrap() as u32;
+    let (_, res) = slip_kiln::parse_observer_with(&obs, Phase::Map, 0, opts, |u| {
+        let main = u.main_file().unwrap();
+        let mut results = Vec::new();
+        for off in inc1_hash..=inc2_hash {
+            results.push((off, u.placement_admissible(main, off)));
+        }
+        results
+    })
+    .unwrap();
+    let results = res.unwrap();
+    assert!(!results.is_empty());
+    for (off, r) in results {
+        assert_eq!(
+            r,
+            Err(PlacementReason::InsideDirective),
+            "Kiln WP-4223 (ledger row 96): expected InsideDirective at byte {off} (range {inc1_hash}..={inc2_hash})"
+        );
+    }
+}
+
+/// Kiln WP-4223 (KR-K6a-1, ledger row 96) pin: in the WP-250 reopened nested
+/// `#include` shape, round 1 refuses `include_split` (`stay_not_honoured` absent),
+/// round 2 refuses `directive` (`placement:inside_directive`) pinning `legacy::m2()`,
+/// and round 3 converges cleanly and compiles. Delete when Kiln WP-4223 lands.
+#[test]
+fn k6a_wp250_nested_include_refuses_inside_directive_and_converges_r3_until_kiln_fix() {
+    const FILES: &[(&str, &str)] = &[
+        ("inc.h", "inline int s() { return 0; }\ninline int m() { return 1; }\n"),
+        (
+            "a.cpp",
+            "namespace legacy {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\n\
+             namespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n",
+        ),
+    ];
+    let policy = "stay legacy::k()\nstay legacy::sub::t()\nstay legacy::sub::s()\n";
+    let (rounds, _) = cure_loop_with(&rule(), "fr6-wp4223-wp250-pin", policy, FILES, None);
+    assert_eq!(
+        rounds.len(),
+        3,
+        "Kiln WP-4223 (ledger row 96): expected 3-round convergence while InsideDirective fires in r2: {:?}",
+        rounds.iter().map(|r| &r.rendered_refusals).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        rounds[0].rendered_refusals,
+        BTreeSet::from(["refuse(include_split) a.cpp:7:1 pin legacy::sub::m()".to_owned()])
+    );
+    assert_eq!(
+        rounds[1].rendered_refusals,
+        BTreeSet::from(["refuse(directive) a.cpp:7:1 pin legacy::m2()".to_owned()])
+    );
+    assert!(rounds[2].rendered_refusals.is_empty());
+    assert_eq!(
+        clang_check(
+            "fr6-wp4223-wp250-pin-post",
+            &rounds[2].actual_post,
+            &[],
+            "#include \"a.cpp\"\n"
+        ),
+        "ok"
+    );
+}
+
+// ===========================================================================
+// 8. Design 195-Ka K6a `placement_admissible` tests (`rq_placement_<reason>`):
+//    every `PlacementReason` variant + `opening_mismatch` + end-to-end wrap
+//    refusals killing mutant `M-placement`.
+// ===========================================================================
+
+fn nm(s: &[u8]) -> Vec<NameComponent> {
+    vec![NameComponent { text: s.to_vec(), key: None }]
+}
+
+fn find_ns_decl(u: &slip_kiln::Unit<'_>, display: &str) -> slip_kiln::kiln::ast::ids::DeclId {
+    let ast = u.ast();
+    ast.decls
+        .ids()
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::Namespace
+                && slip_digest::display_name(ast, d) == display
+        })
+        .unwrap_or_else(|| panic!("missing namespace `{display}`"))
+}
+
+fn chain_for_ns(
+    u: &slip_kiln::Unit<'_>,
+    file: FileId,
+    ns: slip_kiln::kiln::ast::ids::DeclId,
+) -> Vec<ChainOpening> {
+    let ext = u.ast().decl_extents.get(ns).expect("DeclExtent");
+    let (_, open_lo, open_hi) = u.sm().editable_file_range(ext.full).expect("full range");
+    let (_, body_lo, body_hi) = u.sm().editable_file_range(ext.body).expect("body range");
+    vec![ChainOpening {
+        decl: ns,
+        root_name_decl: Some(ns),
+        file,
+        open_offset: u64::from(open_lo),
+        body_lo: u64::from(body_lo) + 1,
+        body_hi: u64::from(body_hi) - 1,
+        close_offset: u64::from(open_hi),
+        writer: OpeningWriter::File,
+    }]
+}
+
+#[test]
+fn rq_placement_inside_linkage_or_export() {
+    // End-to-end K6a test that ONLY `check_placement_admissible` catches (kills `M-placement`!):
+    // `extern "C"` wraps `namespace legacy` from OUTSIDE the root opening, so `plan_wrap`'s
+    // internal chain walk does not see it, while Kiln's `placement_admissible` refuses
+    // `InsideLinkageOrExport` (Kiln spec/ast.md §4.3.1 step 4).
+    let files: &[(&str, &str)] = &[(
+        "a.cpp",
+        "extern \"C\" {\nnamespace legacy {\ninline int m() { return 1; }\ninline int s() { return 2; }\n}\n}\n",
+    )];
+    let (plan, _) = plan_raw_observer(
+        "fr6-placement-linkage-raw",
+        &rule(),
+        "stay legacy::s()\n",
+        files,
+        None,
+        "a.cpp",
+    )
+    .unwrap();
+    assert_eq!(count_replaces(&plan), 0, "RA must withhold root rename on InsideLinkageOrExport");
+    assert!(plan.edits.insertions.is_empty(), "RA must withhold wrap insertions");
+    let refuse = plan
+        .edits
+        .claims
+        .iter()
+        .find(|c| c.stance == Stance::Refuse)
+        .expect("expected LinkageBlock refusal from placement_admissible");
+    assert_eq!(refuse.reason, Reason::LinkageBlock);
+    assert!(
+        refuse.notes.iter().any(|n| {
+            n.windows(b"placement:inside_linkage_or_export".len())
+                .any(|w| w == b"placement:inside_linkage_or_export")
+        }),
+        "expected `placement:inside_linkage_or_export` note, got {:?}",
+        refuse.notes.iter().map(|n| String::from_utf8_lossy(n).into_owned()).collect::<Vec<_>>()
+    );
+    let (rounds, _) =
+        cure_loop_with(&rule(), "fr6-placement-linkage-loop", "stay legacy::s()\n", files, None);
+    assert_eq!(rounds.len(), 2);
+    assert_eq!(
+        rounds[0].rendered_refusals,
+        BTreeSet::from(["refuse(linkage_block) a.cpp:4:1 pin legacy::m()".to_owned()])
+    );
+    assert!(rounds[1].rendered_refusals.is_empty());
+    assert_eq!(
+        clang_check(
+            "fr6-placement-linkage-post",
+            &rounds[1].actual_post,
+            &[],
+            "#include \"a.cpp\"\n"
+        ),
+        "ok"
+    );
+}
+
+#[test]
+fn rq_placement_multiple_instances() {
+    // Un-guarded header included twice: `plan_wrap` calls `check_placement_admissible` ->
+    // Kiln returns `MultipleInstances` -> `Reason::IncludeSplit`, cause `placement:multiple_instances`
+    // (also kills `M-placement`!).
+    let h = "namespace legacy {\ninline int m() { return 1; }\ninline int s() { return 2; }\n}\n";
+    let main = "#include \"h.h\"\n#include \"h.h\"\n";
+    let tree = Tree::new(
+        &common::work_root(),
+        "fr6-placement-multi-inst",
+        &[("h.h", h.as_bytes()), ("a.cpp", main.as_bytes())],
+    )
+    .unwrap();
+    let obs = tree.observer("a.cpp", "c++20", &[]);
+    let mut opts = ParseOptions::default();
+    opts.pp_record = true;
+    opts.written = true;
+    let (_, res) = slip_kiln::parse_observer_with(&obs, Phase::Map, 0, opts, |u| {
+        let h_file = u.sm().file_ids().find(|&f| u.sm().file_name(f).ends_with("h.h")).unwrap();
+        let ns = find_ns_decl(u, "legacy");
+        let chain = chain_for_ns(u, h_file, ns);
+        let lo = h.find("inline int s()").unwrap() as u64;
+        let hi = lo + "inline int s() { return 2; }".len() as u64;
+        let target = WrapTarget { lo, hi, is_include: false, subjects: vec![Digest([1; 32])] };
+        let cond = FileCondMap::build(u, h_file);
+        assert_eq!(
+            u.placement_admissible(h_file, lo as u32),
+            Err(PlacementReason::MultipleInstances)
+        );
+        plan_wrap(u, &chain, &target, &nm(b"acme"), &nm(b"legacy"), EmptyBlocks::RootOnly, &cond)
+    })
+    .unwrap();
+    match res.unwrap().unwrap() {
+        WrapPlan::Refuse { reason, cause, .. } => {
+            assert_eq!(reason, Reason::IncludeSplit);
+            assert_eq!(cause, Some("placement:multiple_instances"));
+        }
+        other @ WrapPlan::Wrap { .. } => {
+            panic!("expected MultipleInstances refusal, got {other:?}")
+        }
+    }
+}
+
+#[test]
+fn rq_placement_outside_include_guard() {
+    // Header included twice with `#ifdef FIRST` (not a recognized include guard):
+    // `plan_wrap` calls `check_placement_admissible` -> Kiln returns `OutsideIncludeGuard`
+    // -> `Reason::IncludeSplit`, cause `placement:outside_include_guard` (also kills `M-placement`!).
+    let h = "#ifdef FIRST\nnamespace legacy {\ninline int m() { return 1; }\ninline int s() { return 2; }\n}\n#endif\n";
+    let main = "#define FIRST\n#include \"h.h\"\n#undef FIRST\n#include \"h.h\"\n";
+    let tree = Tree::new(
+        &common::work_root(),
+        "fr6-placement-outside-guard",
+        &[("h.h", h.as_bytes()), ("a.cpp", main.as_bytes())],
+    )
+    .unwrap();
+    let obs = tree.observer("a.cpp", "c++20", &[]);
+    let mut opts = ParseOptions::default();
+    opts.pp_record = true;
+    opts.written = true;
+    let (_, res) = slip_kiln::parse_observer_with(&obs, Phase::Map, 0, opts, |u| {
+        let h_file = u.sm().file_ids().find(|&f| u.sm().file_name(f).ends_with("h.h")).unwrap();
+        let ns = find_ns_decl(u, "legacy");
+        let chain = chain_for_ns(u, h_file, ns);
+        let lo = h.find("inline int s()").unwrap() as u64;
+        let hi = lo + "inline int s() { return 2; }".len() as u64;
+        let target = WrapTarget { lo, hi, is_include: false, subjects: vec![Digest([2; 32])] };
+        let cond = FileCondMap::build(u, h_file);
+        assert_eq!(
+            u.placement_admissible(h_file, lo as u32),
+            Err(PlacementReason::OutsideIncludeGuard)
+        );
+        plan_wrap(u, &chain, &target, &nm(b"acme"), &nm(b"legacy"), EmptyBlocks::RootOnly, &cond)
+    })
+    .unwrap();
+    match res.unwrap().unwrap() {
+        WrapPlan::Refuse { reason, cause, .. } => {
+            assert_eq!(reason, Reason::IncludeSplit);
+            assert_eq!(cause, Some("placement:outside_include_guard"));
+        }
+        other @ WrapPlan::Wrap { .. } => {
+            panic!("expected OutsideIncludeGuard refusal, got {other:?}")
+        }
+    }
+}
+
+#[test]
+fn rq_placement_no_record() {
+    // Unit parsed without `pp_record`: `Unit::placement_admissible` fails closed with
+    // `PlacementReason::NoRecord`, and `check_placement_admissible` maps it to
+    // `(Reason::NotPlain, "placement:no_record")`.
+    let src = "namespace legacy {\nint m() { return 1; }\nint s() { return 2; }\n}\n";
+    let tree =
+        Tree::new(&common::work_root(), "fr6-placement-no-rec", &[("a.cpp", src.as_bytes())])
+            .unwrap();
+    let obs = tree.observer("a.cpp", "c++20", &[]);
+    let mut opts = ParseOptions::default();
+    opts.pp_record = false;
+    opts.written = true;
+    let _ = slip_kiln::parse_observer_with(&obs, Phase::Map, 0, opts, |u| {
+        let main = u.main_file().unwrap();
+        let ns = find_ns_decl(u, "legacy");
+        let lo = src.find("int s()").unwrap() as u64;
+        assert_eq!(u.placement_admissible(main, lo as u32), Err(PlacementReason::NoRecord));
+        assert_eq!(
+            check_placement_admissible(u, main, lo, ns),
+            Some((Reason::NotPlain, "placement:no_record"))
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn rq_placement_not_in_unit_and_not_editable() {
+    let src = "#include \"h.h\"\nint main_x;\n";
+    let tree = Tree::new(
+        &common::work_root(),
+        "fr6-placement-not-in-unit",
+        &[("h.h", b"namespace legacy { int x; }\n"), ("a.cpp", src.as_bytes())],
+    )
+    .unwrap();
+    let obs = tree.observer("a.cpp", "c++20", &[]);
+    let mut opts = ParseOptions::default();
+    opts.pp_record = true;
+    opts.written = true;
+    let _ = slip_kiln::parse_observer_with(&obs, Phase::Map, 0, opts, |u| {
+        let ns = find_ns_decl(u, "legacy");
+        // NotInUnit: virtual buffer never entered by the preprocessor.
+        let outside = u.sm().add_virtual("never-entered.h", String::new()).unwrap();
+        assert_eq!(u.placement_admissible(outside, 0), Err(PlacementReason::NotInUnit));
+        assert_eq!(
+            check_placement_admissible(u, outside, 0, ns),
+            Some((Reason::NotAFile, "placement:not_in_unit"))
+        );
+
+        // NotEditable: mark entered header entry partial (as precompiled image entries are).
+        let h_file = u.sm().file_ids().find(|&f| u.sm().file_name(f).ends_with("h.h")).unwrap();
+        let pp = u.pp_record().unwrap();
+        let inst = pp.instances_of(h_file).next().unwrap();
+        let slip_kiln::kiln::pp::IncOutcome::Entered { base } = pp.inc(inst).outcome else {
+            panic!("expected entered instance");
+        };
+        u.sm().mark_partial_entries(&[base]);
+        assert_eq!(u.placement_admissible(h_file, 0), Err(PlacementReason::NotEditable));
+        assert_eq!(
+            check_placement_admissible(u, h_file, 0, ns),
+            Some((Reason::NotOwned, "placement:not_editable"))
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn rq_placement_skipped_macro_directive_comment_boundary_unknown_and_mismatch() {
+    let src = concat!(
+        "#define WRAP(x) x\n",
+        "namespace legacy {\n",
+        "int before;\n",
+        "/* block comment */\n",
+        "// line comment\n",
+        "#pragma clang diagnostic push\n",
+        "#if 0\n",
+        "int dead;\n",
+        "#endif\n",
+        "WRAP(int a; int b;)\n",
+        "int after = 1;\n",
+        "}\n",
+        "namespace other { int o; }\n",
+    );
+    let tree =
+        Tree::new(&common::work_root(), "fr6-placement-reasons", &[("a.cpp", src.as_bytes())])
+            .unwrap();
+    let obs = tree.observer("a.cpp", "c++20", &[]);
+    let mut opts = ParseOptions::default();
+    opts.pp_record = true;
+    opts.written = true;
+    let _ = slip_kiln::parse_observer_with(&obs, Phase::Map, 0, opts, |u| {
+        let main = u.main_file().unwrap();
+        let legacy = find_ns_decl(u, "legacy");
+
+        // SkippedGroup
+        let skip_off = src.find("int dead;").unwrap() as u64;
+        assert_eq!(
+            check_placement_admissible(u, main, skip_off, legacy),
+            Some((Reason::ConditionalSplit, "placement:skipped_group"))
+        );
+
+        // InsideMacroInvocation
+        let macro_off = (src.find("int b;").unwrap() + 1) as u64;
+        assert_eq!(
+            check_placement_admissible(u, main, macro_off, legacy),
+            Some((Reason::MacroBody, "placement:inside_macro_invocation"))
+        );
+
+        // InsideDirective
+        let dir_off = src.find("#pragma").unwrap() as u64;
+        assert_eq!(
+            check_placement_admissible(u, main, dir_off, legacy),
+            Some((Reason::Directive, "placement:inside_directive"))
+        );
+
+        // InsideComment (block comment interior + line comment newline)
+        let cmt_off = (src.find("block comment").unwrap() + 2) as u64;
+        assert_eq!(
+            check_placement_admissible(u, main, cmt_off, legacy),
+            Some((Reason::Crossing, "placement:inside_comment"))
+        );
+        let lcmt_nl = (src.find("// line comment").unwrap() + "// line comment".len()) as u64;
+        assert_eq!(
+            check_placement_admissible(u, main, lcmt_nl, legacy),
+            Some((Reason::Crossing, "placement:inside_comment"))
+        );
+
+        // NotMemberBoundary (strictly inside `int after = 1;`)
+        let mid_off = src.find("= 1;").unwrap() as u64;
+        assert_eq!(
+            check_placement_admissible(u, main, mid_off, legacy),
+            Some((Reason::Crossing, "placement:not_member_boundary"))
+        );
+
+        // UnknownText (past file end)
+        let oob_off = (src.len() + 10) as u64;
+        assert_eq!(
+            check_placement_admissible(u, main, oob_off, legacy),
+            Some((Reason::NotPlain, "placement:unknown_text"))
+        );
+
+        // Opening mismatch (`ok` placement inside `namespace other`, expected `legacy`)
+        let other_off = src.find("int o;").unwrap() as u64;
+        assert_eq!(
+            check_placement_admissible(u, main, other_off, legacy),
+            Some((Reason::Crossing, "placement:opening_mismatch"))
+        );
+
+        // Positive control: valid boundary inside `legacy` passes (`None`)
+        let ok_off = src.find("int after").unwrap() as u64;
+        assert_eq!(check_placement_admissible(u, main, ok_off, legacy), None);
+    })
+    .unwrap();
+}
+
+#[test]
+fn rq_placement_opening_spans_files() {
+    let part = "int inside_part;\n";
+    let main = "namespace legacy {\n#include \"part.h\"\n}\n";
+    let tree = Tree::new(
+        &common::work_root(),
+        "fr6-placement-spans-files",
+        &[("part.h", part.as_bytes()), ("a.cpp", main.as_bytes())],
+    )
+    .unwrap();
+    let obs = tree.observer("a.cpp", "c++20", &[]);
+    let mut opts = ParseOptions::default();
+    opts.pp_record = true;
+    opts.written = true;
+    let _ = slip_kiln::parse_observer_with(&obs, Phase::Map, 0, opts, |u| {
+        let part_file =
+            u.sm().file_ids().find(|&f| u.sm().file_name(f).ends_with("part.h")).unwrap();
+        let legacy = find_ns_decl(u, "legacy");
+        assert_eq!(u.placement_admissible(part_file, 0), Err(PlacementReason::OpeningSpansFiles));
+        assert_eq!(
+            check_placement_admissible(u, part_file, 0, legacy),
+            Some((Reason::IncludeSplit, "placement:opening_spans_files"))
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn rq_placement_reason_table_covers_every_variant() {
+    let all = [
+        (PlacementReason::NotInUnit, Reason::NotAFile, "placement:not_in_unit"),
+        (PlacementReason::NotEditable, Reason::NotOwned, "placement:not_editable"),
+        (PlacementReason::MultipleInstances, Reason::IncludeSplit, "placement:multiple_instances"),
+        (
+            PlacementReason::OutsideIncludeGuard,
+            Reason::IncludeSplit,
+            "placement:outside_include_guard",
+        ),
+        (PlacementReason::SkippedGroup, Reason::ConditionalSplit, "placement:skipped_group"),
+        (
+            PlacementReason::InsideMacroInvocation,
+            Reason::MacroBody,
+            "placement:inside_macro_invocation",
+        ),
+        (PlacementReason::InsideDirective, Reason::Directive, "placement:inside_directive"),
+        (PlacementReason::InsideComment, Reason::Crossing, "placement:inside_comment"),
+        (PlacementReason::NotMemberBoundary, Reason::Crossing, "placement:not_member_boundary"),
+        (
+            PlacementReason::InsideLinkageOrExport,
+            Reason::LinkageBlock,
+            "placement:inside_linkage_or_export",
+        ),
+        (PlacementReason::OpeningSpansFiles, Reason::IncludeSplit, "placement:opening_spans_files"),
+        (PlacementReason::UnknownText, Reason::NotPlain, "placement:unknown_text"),
+        (PlacementReason::NoRecord, Reason::NotPlain, "placement:no_record"),
+    ];
+    for (pr, want_reason, want_cause) in all {
+        assert_eq!(map_placement_reason(pr), (want_reason, want_cause));
+    }
 }

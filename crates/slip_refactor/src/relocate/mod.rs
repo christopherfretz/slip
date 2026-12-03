@@ -31,8 +31,8 @@ pub use blocks::{
 pub use opening::OpeningWriter;
 pub use wrap::{
     ChainOpening, EmptyBlocks, FileCondMap, NameComponent, WRAP_CLOSE_RANK, WRAP_REOPEN_RANK,
-    WrapHalf, WrapPlan, WrapTarget, build_header_copy_pieces, plan_wrap, plan_wrap_member,
-    plan_wraps,
+    WrapHalf, WrapPlan, WrapTarget, build_header_copy_pieces, check_placement_admissible,
+    map_placement_reason, plan_wrap, plan_wrap_member, plan_wraps,
 };
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

@@ -19,7 +19,27 @@
 use kiln_ast::Ast;
 use kiln_ast::ids::DeclId;
 use kiln_pp::{PpRecord, RecordFlags};
-use kiln_source::Loc;
+use kiln_source::{FileId, Loc, SourceManager};
+
+pub use kiln_driver::{Placement, PlacementReason};
+
+/// Whether namespace closing/reopening text can be pasted at decoded byte
+/// `offset` of `file` (`kiln_driver::placement_admissible`, Kiln WP-4046 /
+/// WP-4063).
+///
+/// Returns `Err(PlacementReason::NoRecord)` when `pp` is `None`.
+pub fn placement_admissible(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: Option<&PpRecord>,
+    file: FileId,
+    offset: u32,
+) -> Result<Placement, PlacementReason> {
+    let Some(pp) = pp else {
+        return Err(PlacementReason::NoRecord);
+    };
+    kiln_driver::placement_admissible(ast, sm, pp, file, offset)
+}
 
 /// The cause of an opening whose written `inline` Kiln does not record:
 /// Kiln WP-3850's per-opening bit.

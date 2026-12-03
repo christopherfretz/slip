@@ -1137,13 +1137,14 @@ pub fn plan_wrap(
         }
     }
 
-    // Placement admissibility at each insertion point (Design 195-Ka §2.4, §6;
-    // WP-194 FR6). Blocked on moving the workspace Kiln pin to `>= 572883569`;
-    // `check_placement_admissible` is wired directly here with zero emulation.
+    // Placement admissibility at each insertion point (Design 195-K §2.7,
+    // Design 195-Ka §2.4 & §6; WP-194 FR6). Calls Kiln's `placement_admissible`
+    // directly with zero emulation.
     for (levels, at, tok) in [(lead_levels, lead_at, lead_tok), (trail_levels, trail_at, trail_tok)]
     {
         if levels > 0
-            && let Some((reason, cause)) = check_placement_admissible(unit, file, at)
+            && let Some((reason, cause)) =
+                check_placement_admissible(unit, file, at, chain[levels - 1].decl)
         {
             return Ok(WrapPlan::Refuse {
                 file,
@@ -1203,18 +1204,54 @@ pub fn plan_wrap(
     Ok(WrapPlan::Wrap { leading, trailing, m4_keeps_root_header: lead_levels == 0 })
 }
 
-/// Hook for Kiln's `placement_admissible` query (Design 195-Ka §2.4, §6; WP-194 FR6).
+/// Checks Kiln's `placement_admissible` query directly at insertion offset `at`
+/// in `file`, expecting the enclosing opening `expected_opening` (Design 195-K
+/// §2.7, Design 195-Ka §2.4 & §6; WP-194 FR6).
 ///
-/// Blocked on moving the workspace Kiln pin to `>= 572883569` (currently pinned at
-/// `ad39b2f43`, which predates `placement_admissible`). Do NOT emulate this query in
-/// Slip; call Kiln's `placement_admissible` directly here once the pin move lands.
-#[inline]
-fn check_placement_admissible(
-    _unit: &Unit<'_>,
-    _file: FileId,
-    _at: u64,
+/// Calls `Unit::placement_admissible` (`kiln_driver::placement_admissible`)
+/// directly with zero emulation or re-derivation in Slip.
+pub fn check_placement_admissible(
+    unit: &Unit<'_>,
+    file: FileId,
+    at: u64,
+    expected_opening: DeclId,
 ) -> Option<(Reason, &'static str)> {
-    None
+    let Ok(offset) = u32::try_from(at) else {
+        return Some((Reason::NotPlain, "placement:unknown_text"));
+    };
+    match unit.placement_admissible(file, offset) {
+        Ok(p) => {
+            if p.opening == expected_opening {
+                None
+            } else {
+                Some((Reason::Crossing, "placement:opening_mismatch"))
+            }
+        }
+        Err(why) => Some(map_placement_reason(why)),
+    }
+}
+
+/// Maps every [`slip_kiln::openings::PlacementReason`] returned by Kiln's
+/// `placement_admissible` to a `(Reason, cause)` pair (`placement:<reason>`).
+pub const fn map_placement_reason(
+    why: slip_kiln::openings::PlacementReason,
+) -> (Reason, &'static str) {
+    use slip_kiln::openings::PlacementReason as R;
+    match why {
+        R::NotInUnit => (Reason::NotAFile, "placement:not_in_unit"),
+        R::NotEditable => (Reason::NotOwned, "placement:not_editable"),
+        R::MultipleInstances => (Reason::IncludeSplit, "placement:multiple_instances"),
+        R::OutsideIncludeGuard => (Reason::IncludeSplit, "placement:outside_include_guard"),
+        R::SkippedGroup => (Reason::ConditionalSplit, "placement:skipped_group"),
+        R::InsideMacroInvocation => (Reason::MacroBody, "placement:inside_macro_invocation"),
+        R::InsideDirective => (Reason::Directive, "placement:inside_directive"),
+        R::InsideComment => (Reason::Crossing, "placement:inside_comment"),
+        R::NotMemberBoundary => (Reason::Crossing, "placement:not_member_boundary"),
+        R::InsideLinkageOrExport => (Reason::LinkageBlock, "placement:inside_linkage_or_export"),
+        R::OpeningSpansFiles => (Reason::IncludeSplit, "placement:opening_spans_files"),
+        R::UnknownText => (Reason::NotPlain, "placement:unknown_text"),
+        R::NoRecord => (Reason::NotPlain, "placement:no_record"),
+    }
 }
 
 /// Entry point for `08` §4.9 `reopen(member, namespace_name)`: builds the opening
@@ -2363,7 +2400,7 @@ fn plan_wraps_inner<L: BasisPartLoader>(
                         files,
                     )?;
                     if let Some(q) = cause {
-                        builder.note_last_claim(opening_header_tokens_note(q));
+                        builder.note_last_claim(refusal_cause_note(q));
                     }
                     refused += 1;
                 }
@@ -2682,6 +2719,18 @@ fn moverless_opening_pins<L: BasisPartLoader>(
 /// not plain bytes and no macro writes (a digraph brace, a spliced name): the
 /// header's tokens with their extents (WP-194 fix round 5, N-E3).
 pub(super) const OPENING_HEADER_TOKENS_QUERY: &str = "kiln/opening-header-tokens";
+
+/// The note of a wrap refusal carrying a `cause` tag (`kiln/...` or `placement:...`).
+pub(super) fn refusal_cause_note(query: &str) -> Vec<u8> {
+    if query == OPENING_HEADER_TOKENS_QUERY {
+        opening_header_tokens_note(query)
+    } else if query.starts_with("placement:") {
+        format!("cause {query}: Kiln placement_admissible refused this wrap insertion offset")
+            .into_bytes()
+    } else {
+        format!("cause {query}").into_bytes()
+    }
+}
 
 /// The note of a wrap refusal whose header is not plain bytes and no macro
 /// writes ([`OPENING_HEADER_TOKENS_QUERY`]).
