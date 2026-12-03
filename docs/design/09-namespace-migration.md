@@ -351,7 +351,7 @@ header's parts as file ranges.
 | | Rule | Claim | Refused when |
 |---|---|---|---|
 | M1 | **No stayer in `B` in any observer** (the fold of the members fact): the root's name token is renamed. For `namespace legacy {` and for `namespace legacy::a::b {` that is the token `legacy`. An opening of a nested namespace written inside a renamed block (`namespace a {` inside `namespace legacy {`) needs no edit. | `replace` of the name token by `identifier("acme")` | the token is not tier 0 or agreed tier 2 (§9): `macro_body` or `crossing`, pin set = every mover in `B` |
-| M2 | **Every unit in `B` is a stayer in every observer, and `B` has no uncovered range at member level:** nothing. | none | never |
+| M2 | **Every unit in `B` is a stayer in every observer** (parsed members only; a skipped group no observer parsed goes with the block, D-skip, WP-252): nothing. | none | never |
 | M3 | **Mixed:** M1's rename, and each **run** of stayers is wrapped. A run is a maximal sequence of stayers with nothing but white space and comments between them *in the file's bytes* (so every observer that sees one sees all of it); a directive, an `#include` included, ends a run. The wrap closes **every opening** from the member's innermost one up to the root's, one `}` per opening as written (`namespace legacy::a::b {` is one opening and one brace; `namespace legacy { namespace a {` is two), and reopens each by a copy of its header with the root's token replaced; then the reverse after the run. | two `insert` claims, one group, `indivisible` | below |
 | M4 | **No empty root block.** Applies only to a run whose innermost opening **is the root's opening** (a member directly in `namespace legacy {` or in a nested-form opening). First thing after the opening brace: the opening keeps its name and only the trailing half is inserted (`} namespace acme {`). Last thing before the closing brace: only the leading half. "First" and "last" are read **on the file's bytes**, as runs are: nothing but white space and comments between the brace and the run. A directive between them (a skipped group's `#if … #endif` included) means that side is not first or last, and gets its half as M3 writes it (coordinator's ruling, WP-177). An opening that is one run: M2. For a run deeper than the root's opening the full wrap is always written; it can leave an empty inner block (`namespace acme { namespace a { } }`), which declares nothing (`spec/verify.md` §2.1: an empty opening is no view). | one `insert` | as M3 |
 | M5 | **An out-of-line definition or redeclaration at another scope** (`void legacy::C::f() {}` at global scope; `struct legacy::C::Inner {};`): the qualifier of the declarator is a written reference and is respelled by R3. Nothing is wrapped. | by R3 | by R3 |
@@ -387,13 +387,16 @@ its attribute would be a finding.
   sees a stayer in still renames the header, and the other observer
   writes the wrap. An observer that sees *only stayers* in a block the
   fold calls mixed writes the M3 claims for what it sees.
-- M2's second condition exists for the same reason: a block with a
-  skipped group at member level may hold a mover no observer parsed.
-  It is then treated as mixed: renamed, with its visible stayers
-  wrapped. (The skipped group is reported as uncovered either way.)
-  A group that some observer parsed (a unit of the merged block lies in
-  its span) holds no such mover and does not count (WP-193 fix round 4,
-  OPEN-2; `spec/migrate.md` §4.4).
+- **D-skip** (195r §2.2, design 195-Ka §2.3, WP-252): dispositions are
+  computed from parsed members only. 0 stayers: M1; stayers and 0
+  movers: M2, skipped group or not; both: M3. An unread skipped group
+  goes where the bytes around it go and is reported as uncovered with
+  the block's disposition. Nothing in an M2 block changes, so no
+  observer can be broken; the usual shape is `#if A` / a definition /
+  `#else` / the other definition of the same entity, which must stay
+  together. (Until WP-252 M2 had a second condition, "no uncovered
+  range at member level", and a block with an unread group was treated
+  as mixed: renamed, its visible stayers with it, `ABIBreak.cpp:12`.)
 
 ### 5.3 Refusals of a wrap
 

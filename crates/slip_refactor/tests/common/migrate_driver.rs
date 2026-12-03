@@ -42,7 +42,7 @@ use slip_model::migrate::{
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Command, Digest, EditSet, FileRef, Language, Observer, Origin, Phase, Shard};
 use slip_reduce::fold::{
-    BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, fold, verify_basis,
+    BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, Wraps, fold, verify_basis,
 };
 use slip_reduce::{Options as ReduceOptions, Shards, reduce};
 use slip_refactor::relocate::{
@@ -614,7 +614,7 @@ fn run_pipeline(
     // Fold round-0 facts into the basis.
     let r0_table = MemShards { items: r0_shards };
     // WP-193 K2: every owned input of every shard must carry its readings.
-    let mut fold_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone());
+    let mut fold_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone(), Wraps::Unwired);
     fold_opts.policy = policy.clone();
     let fold_out = match fold(&r0_table, &blob_store, &mem_files, &mut fold_opts) {
         Ok(o) => o,
@@ -751,7 +751,7 @@ fn run_pipeline(
 
     // Verify basis against round-1 shards (checks section 41 `consulted` too!).
     let r1_table = MemShards { items: r1_shards };
-    let mut verify_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone());
+    let mut verify_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone(), Wraps::Unwired);
     verify_opts.policy = policy.clone();
     let verify_basis_observers = match verify_basis(
         &fold_out.basis,
