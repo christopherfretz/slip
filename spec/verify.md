@@ -907,9 +907,14 @@ came from, and nothing about the rest:
   owned opening that adds `[[deprecated]]`, or a dependency's `inline`
   that the pre-image's namespace did not have, is a difference
   (`views/deprecated-owned-opening`, `deprecated-dependency-opening`,
-  `inline-reopened-plain`); so is an attribute that applies to its own
-  opening only (`visibility`), which fails closed
-  (`views/visibility-owned-opening`). **A view of a namespace exists iff
+  `inline-reopened-plain`). An attribute that applies to the
+  declarations of its own opening only (`visibility`,
+  `type_visibility`) is not the namespace's: each such declaration's
+  unit holds it, so a split that keeps it for each declaration is equal
+  and one that changes it is a difference of those declarations
+  (`spec/digest-kinds.md` §10.1, "A namespace"; WP-261;
+  `views/visibility-owned-opening`, `visibility-readonly-opening`,
+  `visibility-swapped-openings`). **A view of a namespace exists iff
   a member of that view exists in it**, where a member is (a) an
   entity whose semantic parent is the namespace, declared by the source
   or made by the compiler (an entity with C language linkage counts in

@@ -1,0 +1,3 @@
+Design 261 w08 (V5): under #pragma GCC visibility push(hidden), the moved opening gains
+visibility("default"), which suspends the pragma. clang++-19: mine HIDDEN -> DEFAULT.
+Before WP-261 also 'added legacy'; after, changed legacy::mine() only.

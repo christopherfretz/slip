@@ -1,0 +1,4 @@
+# WP-261 w03: abi_tag moves from a reopening of the inline namespace b::v1 to its first opening
+# (clang++-19: _ZN1b2v11fB2T1Ev -> _ZN1b2v11fEv). Equal before WP-261; the first-opening bit rejects.
+changed b::v1
+use 1 via 1 direct 0
