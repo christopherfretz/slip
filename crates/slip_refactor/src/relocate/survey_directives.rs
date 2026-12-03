@@ -279,7 +279,7 @@ pub(super) fn collect(
                 if let Some(target) = ast.using_target(d)
                     && ast.decls.get(target).kind() == DeclKind::Namespace
                     && ns_cache.under_from(ast, target)
-                    && let Some((file, class)) = file_cache.loc_file(sm, node.loc())
+                    && let Some((file, class)) = file_cache.expansion_file(sm, node.loc())
                     && class == FileClass::Owned
                 {
                     let exp = if node.loc().is_macro() {
@@ -299,7 +299,7 @@ pub(super) fn collect(
                 let resolved = ast.resolve_alias(d);
                 if ast.decls.get(resolved).kind() == DeclKind::Namespace
                     && ns_cache.under_from(ast, resolved)
-                    && let Some((file, class)) = file_cache.loc_file(sm, node.loc())
+                    && let Some((file, class)) = file_cache.expansion_file(sm, node.loc())
                     && class == FileClass::Owned
                 {
                     alias_decls.push((d, ast.primary_context(resolved), file));
@@ -849,7 +849,7 @@ fn classify_token_tier(
         Origin::Body { exp, .. } => {
             let def_ix = pp.exp(exp).def;
             let def_loc = pp.def(def_ix).hash;
-            match file_cache.loc_file(sm, def_loc) {
+            match file_cache.expansion_file(sm, def_loc) {
                 Some((_, FileClass::Owned)) => TokenTier::Tier2Owned,
                 _ => TokenTier::Tier2ReadOnly,
             }

@@ -5,6 +5,7 @@
 //! ```text
 //! cargo xtask corpus survey <corpus> [--rung <n>] [--from <name>] [--to <name>]
 //!         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+//!         [--unlisted-readonly]
 //!         [--policy <file>] [--only <substring>]… [--limit <n>]
 //!         [--format text|json] [-j <n>] [--slip <path>]
 //! ```
@@ -12,29 +13,39 @@
 //! For `llvm` at `--rung 1` (the default), the owned set is `09` §13.1's rung-1
 //! directories with `llvm/unittests/ObjCopy` explicitly left out until M4-V3:
 //!
-//! - `llvm/include/llvm/ObjCopy`
-//! - `llvm/lib/ObjCopy`
-//! - `llvm/tools/llvm-objcopy`
-//! - `llvm/tools/llvm-dwarfutil`
+//! - `src/llvm/include/llvm/ObjCopy`
+//! - `src/llvm/lib/ObjCopy`
+//! - `src/llvm/tools/llvm-objcopy`
+//! - `src/llvm/tools/llvm-dwarfutil`
+//!
+//! Relative paths given to `--owned`, `--readonly`, and `--rebuilt` all resolve
+//! under `<corpus>` (`layout.dir`, containing `src/` and `build/`); absolute
+//! paths are used as-is. When `--rebuilt` is omitted, `<corpus>/build` is added
+//! iff it exists on disk.
 
 use crate::corpus::{self, Layout, rows};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-const USAGE: &str = "\
+pub const USAGE: &str = "\
 usage: cargo xtask corpus survey <corpus> [--rung <n>] [--from <name>] [--to <name>]
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
-               [--policy <file>] [--only <substring>]… [--limit <n>]
-               [--format text|json] [-j <n>] [--slip <path>]";
+               [--unlisted-readonly] [--policy <file>] [--only <substring>]… [--limit <n>]
+               [--format text|json] [-j <n>] [--slip <path>]
 
-/// Rung 1 owned directories for the `llvm` corpus (`09` §13.1):
-/// `llvm/unittests/ObjCopy` is intentionally excluded until M4-V3.
+Relative paths given to --owned, --readonly, and --rebuilt all resolve under
+the corpus directory (<corpus>, containing src/ and build/); absolute paths
+are used as-is. When --rebuilt is omitted, <corpus>/build is added iff it
+exists on disk.";
+
+/// Rung 1 owned directories for the `llvm` corpus (`09` §13.1), relative to
+/// `<corpus>`: `src/llvm/unittests/ObjCopy` is intentionally excluded until M4-V3.
 pub const LLVM_RUNG1_OWNED: [&str; 4] = [
-    "llvm/include/llvm/ObjCopy",
-    "llvm/lib/ObjCopy",
-    "llvm/tools/llvm-objcopy",
-    "llvm/tools/llvm-dwarfutil",
+    "src/llvm/include/llvm/ObjCopy",
+    "src/llvm/lib/ObjCopy",
+    "src/llvm/tools/llvm-objcopy",
+    "src/llvm/tools/llvm-dwarfutil",
 ];
 
 /// Default `--from` / `--to` namespaces for the `llvm` corpus migration survey.
@@ -64,10 +75,13 @@ pub struct Options {
     pub rung: u32,
     pub from: Option<String>,
     pub to: Option<String>,
-    /// Paths relative to `<corpus>/src` (or absolute). Empty => rung default.
+    /// Paths relative to `<corpus>` (or absolute). Empty => rung default.
     pub owned: Vec<PathBuf>,
+    /// Paths relative to `<corpus>` (or absolute).
     pub readonly: Vec<PathBuf>,
+    /// Paths relative to `<corpus>` (or absolute). Empty => `<corpus>/build` if it exists (OWN-G1).
     pub rebuilt: Vec<PathBuf>,
+    pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
     pub only: Vec<String>,
     pub limit: Option<u64>,
@@ -85,6 +99,7 @@ impl Default for Options {
             owned: Vec::new(),
             readonly: Vec::new(),
             rebuilt: Vec::new(),
+            unlisted_readonly: false,
             policy: None,
             only: Vec::new(),
             limit: None,
@@ -124,6 +139,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--owned" => o.owned.push(PathBuf::from(value()?)),
             "--readonly" => o.readonly.push(PathBuf::from(value()?)),
             "--rebuilt" => o.rebuilt.push(PathBuf::from(value()?)),
+            "--unlisted-readonly" if !o.unlisted_readonly => o.unlisted_readonly = true,
             "--policy" if o.policy.is_none() => o.policy = Some(PathBuf::from(value()?)),
             "--only" => o.only.push(value()?),
             "--limit" if o.limit.is_none() => {
@@ -154,7 +170,14 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 o.jobs = Some(n);
             }
             "--slip" if o.slip.is_none() => o.slip = Some(PathBuf::from(value()?)),
-            "--rung" | "--from" | "--to" | "--policy" | "--limit" | "--format" | "-j"
+            "--rung"
+            | "--from"
+            | "--to"
+            | "--unlisted-readonly"
+            | "--policy"
+            | "--limit"
+            | "--format"
+            | "-j"
             | "--slip" => return Err(twice()),
             other => return Err(format!("unknown argument `{other}`")),
         }
@@ -162,7 +185,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     Ok((corpus, o))
 }
 
-/// Resolves the default owned directories (relative to `<corpus>/src`) and
+/// Resolves the default owned directories (relative to `<corpus>`) and
 /// `(from, to)` namespaces for `(corpus, options)`.
 pub fn resolve_defaults(
     corpus: &str,
@@ -230,13 +253,22 @@ pub fn build_slip_args(
     ];
     for p in &owned_rel {
         a.push("--owned".into());
-        a.push(resolve_under(&layout.src, p).into());
+        a.push(resolve_under(&layout.dir, p).into());
     }
-    for p in &opts.readonly {
+    if opts.readonly.is_empty() && corpus == "llvm" && opts.rung == 1 && opts.owned.is_empty() {
+        // OWN-G2: on LLVM rung 1 (ObjCopy slice), the rest of `src/llvm` is an explicit
+        // read-only dependency while the longer `--owned` ObjCopy paths win by longest-match.
         a.push("--readonly".into());
-        a.push(resolve_under(&layout.src, p).into());
+        a.push(layout.src.join("llvm").into());
+    } else {
+        for p in &opts.readonly {
+            a.push("--readonly".into());
+            a.push(resolve_under(&layout.dir, p).into());
+        }
     }
     if opts.rebuilt.is_empty() {
+        // OWN-G1 / SF4: list `<corpus>/build` as `--rebuilt` only when it exists on disk
+        // (passing a nonexistent directory to `slip` is an input error).
         if layout.build.is_dir() {
             a.push("--rebuilt".into());
             a.push(layout.build.clone().into());
@@ -244,8 +276,11 @@ pub fn build_slip_args(
     } else {
         for p in &opts.rebuilt {
             a.push("--rebuilt".into());
-            a.push(resolve_under(&layout.src, p).into());
+            a.push(resolve_under(&layout.dir, p).into());
         }
+    }
+    if opts.unlisted_readonly {
+        a.push("--unlisted-readonly".into());
     }
     if let Some(policy) = &opts.policy {
         a.push("--policy".into());
@@ -268,6 +303,10 @@ pub fn build_slip_args(
 
 /// Entry point for `cargo xtask corpus survey ...`.
 pub fn main(repo: &Path, args: &[String]) -> ExitCode {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     let (name, opts) = match parse_args(args) {
         Ok(pair) => pair,
         Err(e) => {

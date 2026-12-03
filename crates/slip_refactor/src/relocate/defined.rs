@@ -81,7 +81,7 @@ pub(super) fn collect(
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
         if node.has(DeclFlags::INVALID) {
-            if let Some((_, class)) = file_cache.loc_file(sm, node.loc())
+            if let Some((_, class)) = file_cache.expansion_file(sm, node.loc())
                 && class != FileClass::ReadOnly
             {
                 any_invalid_owned_decl = true;
@@ -132,7 +132,7 @@ pub(super) fn collect(
             continue;
         }
         // SF1: record ONLY declarations in owned (non-read-only) files.
-        let Some((file, class)) = file_cache.loc_file(sm, node.loc()) else { continue };
+        let Some((file, class)) = file_cache.expansion_file(sm, node.loc()) else { continue };
         if class == FileClass::ReadOnly {
             continue;
         }
@@ -163,6 +163,11 @@ pub(super) fn collect(
         }
 
         let e = keys.entity(d);
+        if class == FileClass::Rebuilt && !keys.owned(e) {
+            // `spec/verify.md` §2.1 (R2.2): C-linkage entities in a rebuilt file are read-only,
+            // not owned, so they are skipped just like declarations in `FileClass::ReadOnly`.
+            continue;
+        }
         let Ok(key_id) = keys.key_id(e) else { continue };
 
         let is_def =
@@ -272,7 +277,7 @@ pub(super) fn collect(
                           loc: slip_kiln::kiln::source::Loc,
                           key: Digest,
                           fc: &mut FileCache<'_>| {
-            let file = fc.loc_file(sm, loc).map(|(p, _)| p).or_else(|| main_file.clone());
+            let file = fc.expansion_file(sm, loc).map(|(p, _)| p).or_else(|| main_file.clone());
             if let Some(f) = file {
                 used_by_file.entry(f).or_default().used.insert(key);
             }
@@ -354,7 +359,7 @@ pub(super) fn collect(
                 }
                 ExprKind::UnresolvedMemberExpr => {
                     // Unsupported/unresolved member access in owned code -> incomplete use record.
-                    if let Some((f, class)) = file_cache.loc_file(sm, loc)
+                    if let Some((f, class)) = file_cache.expansion_file(sm, loc)
                         && class != FileClass::ReadOnly
                     {
                         used_by_file.entry(f).or_default().incomplete = true;
@@ -363,7 +368,7 @@ pub(super) fn collect(
                 ExprKind::CXXDependentScopeMemberExpr => {
                     // Dependent member access in owned code: if its name matches a declared-only
                     // member, conservatively count that member as used.
-                    if let Some((f, class)) = file_cache.loc_file(sm, loc)
+                    if let Some((f, class)) = file_cache.expansion_file(sm, loc)
                         && class != FileClass::ReadOnly
                         && let Some(raw_name) = DeclName::from_raw(en.b())
                     {

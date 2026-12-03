@@ -23,7 +23,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
+use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_refactor::relocate::blocks::{MigrateClaimBuilder, plan_blocks};
 use slip_refactor::relocate::requalify::{
     ContestTally, Proposal, RowClass, Side, World, census_unit, survey_unit,
@@ -487,7 +487,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
             .map(|&(k, v)| (format!("{root}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut opts = FoldOptions::new(rule_from(&from), ownership.clone(), c.wraps);
+    let mut opts = FoldOptions::new(rule_from(&from), ownership.clone(), c.wraps, Derived::Unwired);
     opts.policy = policy;
     let folded = fold(&TestShards(r0), &store, &mem_files, &mut opts).unwrap();
     let mut root_part = folded.basis.clone();
