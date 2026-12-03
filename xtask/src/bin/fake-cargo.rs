@@ -174,6 +174,7 @@ struct Config {
     dump_env_cargo_dir: Option<PathBuf>,
     dump_env_by_arg1: Vec<(PathBuf, String, String)>,
     dump_env_default: Option<(PathBuf, String)>,
+    dump_env_seq: Option<(PathBuf, String)>,
     exec_path: Option<PathBuf>,
     exec_argv: bool,
     extra_env: Vec<(String, String)>,
@@ -218,6 +219,11 @@ impl Config {
                         cfg.dump_env_default = Some((PathBuf::from(dir), name.to_owned()));
                     }
                 }
+                "dump_env_seq" => {
+                    if let Some((dir, prefix)) = v.split_once('|') {
+                        cfg.dump_env_seq = Some((PathBuf::from(dir), prefix.to_owned()));
+                    }
+                }
                 "exec" => cfg.exec_path = Some(PathBuf::from(v)),
                 "exec_argv" => cfg.exec_argv = v == "1",
                 other if other.starts_with("env.") => {
@@ -253,6 +259,33 @@ fn maybe_dump_envs(cfg: &Config, str_args: &[String]) -> Result<(), String> {
             .or_else(|| cfg.dump_env_default.as_ref().map(|(dir, name)| dir.join(name)));
         if let Some(p) = target {
             dump_env_to(&p)?;
+        }
+    }
+    if let Some((ref dir, ref prefix)) = cfg.dump_env_seq {
+        let mut idx = 0usize;
+        loop {
+            let env_path = dir.join(format!("{prefix}-{idx}.env"));
+            match std::fs::OpenOptions::new().create_new(true).write(true).open(&env_path) {
+                Ok(mut f) => {
+                    write_nul_env(&mut f).map_err(|e| {
+                        format!("fake-cargo: cannot write {}: {e}", env_path.display())
+                    })?;
+                    let args_path = dir.join(format!("{prefix}-{idx}.args"));
+                    let mut af = std::fs::File::create(&args_path).map_err(|e| {
+                        format!("fake-cargo: cannot create {}: {e}", args_path.display())
+                    })?;
+                    for a in str_args {
+                        af.write_all(a.as_bytes()).and_then(|()| af.write_all(b"\0")).map_err(
+                            |e| format!("fake-cargo: cannot write {}: {e}", args_path.display()),
+                        )?;
+                    }
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => idx += 1,
+                Err(e) => {
+                    return Err(format!("fake-cargo: cannot create {}: {e}", env_path.display()));
+                }
+            }
         }
     }
     Ok(())

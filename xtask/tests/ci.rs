@@ -58,13 +58,48 @@ fn host_target_triple() -> String {
     .expect("host rustc -vV triple")
 }
 
+/// Creates a new executable shell script at `rel` inside `f` using
+/// `OpenOptions::create_new(true)` (Design 257r §0 / §6 item 9): refuses to
+/// overwrite an existing file or follow a symlink, so a test can never open a
+/// symlink to the host compiler for writing.
 fn write_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
+    use std::io::Write as _;
     let full = format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}");
-    f.write(rel, &full);
     let path = f.path(rel);
+    assert!(
+        std::fs::symlink_metadata(&path).is_err(),
+        "write_script refuses to overwrite existing path or symlink (§0 test hygiene): {}",
+        path.display()
+    );
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&path)
+        .unwrap_or_else(|e| panic!("create_new {}: {e}", path.display()));
+    file.write_all(full.as_bytes()).unwrap();
+    drop(file);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     common::wait_executable(&path);
     path
+}
+
+/// Replaces an existing regular (non-symlink) stub script inside `f` by
+/// asserting it is not a symlink, unlinking it, and creating a fresh script via
+/// `write_script` (`create_new`).
+fn replace_fixture_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
+    let path = f.path(rel);
+    if let Ok(meta) = std::fs::symlink_metadata(&path) {
+        assert!(
+            !meta.file_type().is_symlink(),
+            "replace_fixture_script refuses to replace a symlink (§0 test hygiene): {}",
+            path.display()
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
+    write_script(f, rel, body)
 }
 
 /// Creates a symlink at `rel` to the compiled `fake-cargo` fixture binary and
@@ -106,29 +141,26 @@ fn repo_root() -> &'static Path {
 }
 
 /// Queries the real `slip toolchain --json` once in the host's clean gate env
-/// so `FakeEnv` tests can serve a matching toolchain JSON without hardcoding
-/// host architecture or paths.
+/// so `FakeEnv` and real-host tests can read the host toolchain without
+/// hardcoding host architecture or paths.
 fn host_slip_toolchain_json() -> &'static str {
     static CACHED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     CACHED.get_or_init(|| {
         let env = ci::StepEnv::from_process();
         let cargo = env.cargo();
         let mut cmd = test_runner::command_with_env(&cargo, &env.gate_env);
-        // Set a portable resource dir so writing this fixture file into a
-        // non-git fake workspace never trips the `local-paths` lint.
-        cmd.env("KILN_RESOURCE_DIR", "/opt/fake-kiln/resource")
-            .args([
-                "run",
-                "--quiet",
-                "--package",
-                "slip_cli",
-                "--bin",
-                "slip",
-                "--",
-                "toolchain",
-                "--json",
-            ])
-            .current_dir(repo_root());
+        cmd.args([
+            "run",
+            "--quiet",
+            "--package",
+            "slip_cli",
+            "--bin",
+            "slip",
+            "--",
+            "toolchain",
+            "--json",
+        ])
+        .current_dir(repo_root());
         let out = cmd.output().expect("run real slip toolchain --json");
         assert!(
             out.status.success(),
@@ -139,6 +171,14 @@ fn host_slip_toolchain_json() -> &'static str {
         );
         String::from_utf8(out.stdout).expect("UTF-8 slip toolchain JSON")
     })
+}
+
+/// Returns Kiln's own selected `clangxx` driver path on the real host from
+/// `slip toolchain --json` (never hardcoded).
+fn host_kiln_clangxx() -> PathBuf {
+    let tc = ci::parse_kiln_toolchain_json(host_slip_toolchain_json().as_bytes())
+        .expect("parse host slip toolchain JSON");
+    tc.clangxx.expect("host Kiln must select an LLVM installation with clang++")
 }
 
 struct FakeEnv {
@@ -255,7 +295,13 @@ impl FakeEnv {
         f.write("test.jsonl", &(test_lines.join("\n") + "\n"));
         f.write("kiln.jsonl", &(kiln_lines.join("\n") + "\n"));
         let toolchain_json = target_dir.join("toolchain.json");
-        std::fs::write(&toolchain_json, host_slip_toolchain_json()).unwrap();
+        // Replace the repo's local resource_dir path with a portable path so
+        // `FakeEnv` tests running `lint` (`local-paths`) on a non-git dir pass.
+        let portable_tc = host_slip_toolchain_json().replace(
+            &repo_root().join("kiln/resource").to_string_lossy().into_owned(),
+            "/opt/fake-kiln/resource",
+        );
+        std::fs::write(&toolchain_json, portable_tc).unwrap();
 
         let meta = f.path("meta.json");
         let test_json = f.path("test.jsonl");
@@ -344,7 +390,7 @@ impl FakeEnv {
 
     fn fake_xtask(&self, fail: &str) -> PathBuf {
         let clang_line = host_clang_oracle_line().replace('\'', "'\\''");
-        write_script(
+        replace_fixture_script(
             &self.f,
             "bin/fake-xtask",
             &format!(
@@ -922,7 +968,7 @@ fn wp206_m13_pair_test_vars_stripped_from_test_binaries() {
         done\n";
     let env = FakeEnv::new("m13-strip", &[("check_env", check_stripped)]);
     // Also overwrite kiln_check binary so kiln step verifies stripping too.
-    let _ = write_script(
+    let _ = replace_fixture_script(
         &env.f,
         "bins/kiln_check",
         &format!(": > \"{}/kiln_check\"\n{check_stripped}", env.markers.display()),
@@ -952,7 +998,7 @@ fn wp206_m13_pair_test_vars_stripped_from_test_binaries() {
 #[test]
 fn wp206_sf5_build_script_env_propagates_and_extra_cargo_vars_absent() {
     let env = FakeEnv::new("sf5-e2e", &[("alpha", "echo ok")]);
-    let _ = write_script(
+    let _ = replace_fixture_script(
         &env.f,
         "bins/kiln_check",
         &format!(
@@ -1102,80 +1148,142 @@ fn wp220_not_in_gate_drops_relocate_render_only() {
 // `--require-no-skips`.
 // ---------------------------------------------------------------------------
 
+fn fake_search_json(
+    def_cxx: &[&Path],
+    lc_cxx: &[&Path],
+    builtins: &[&Path],
+    sys: &[&Path],
+) -> String {
+    let arr = |dirs: &[&Path]| -> String {
+        dirs.iter()
+            .map(|d| format!("\"{}\"", json_escape(&d.to_string_lossy())))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut def_with: Vec<&Path> = def_cxx.to_vec();
+    def_with.extend_from_slice(builtins);
+    def_with.extend_from_slice(sys);
+    let mut def_without: Vec<&Path> = def_cxx.to_vec();
+    def_without.extend_from_slice(sys);
+    let mut lc_with: Vec<&Path> = lc_cxx.to_vec();
+    lc_with.extend_from_slice(builtins);
+    lc_with.extend_from_slice(sys);
+    let mut lc_without: Vec<&Path> = lc_cxx.to_vec();
+    lc_without.extend_from_slice(sys);
+    format!(
+        r#"[{{"flags":[],"quote":[],"angled":[{dw}]}},{{"flags":["-nobuiltininc"],"quote":[],"angled":[{dwo}]}},{{"flags":["-stdlib=libc++"],"quote":[],"angled":[{lw}]}},{{"flags":["-stdlib=libc++","-nobuiltininc"],"quote":[],"angled":[{lwo}]}}]"#,
+        dw = arr(&def_with),
+        dwo = arr(&def_without),
+        lw = arr(&lc_with),
+        lwo = arr(&lc_without),
+    )
+}
+
 /// Hermetic fake host (`fake_bin/` + `fake_root/` + `kiln/.git/HEAD`) for
 /// testing `preflight` and the `host:` banner without depending on the real
 /// host's toolchains.
 struct FakeHost {
     f: Fixture,
     bin_dir: PathBuf,
+    clangxx_path: PathBuf,
     llvm_dir: PathBuf,
     libcxx_dir: PathBuf,
     gcc_dir: PathBuf,
     libstdcxx_dir: PathBuf,
     resource_dir: PathBuf,
+    kiln_builtin_22: PathBuf,
+    kiln_builtin: PathBuf,
+    sys_dir: PathBuf,
     toolchain_json: PathBuf,
     fake_cargo: PathBuf,
 }
 
 impl FakeHost {
+    #[allow(clippy::too_many_lines, reason = "constructs complete hermetic fake toolchain fixture")]
     fn complete(tag: &str) -> Self {
         let f = Fixture::new(tag);
         let bin_dir = f.path("fake_bin");
         let llvm_dir = f.path("fake_llvm_19");
         let libcxx_dir = llvm_dir.join("include/c++/v1");
+        let oracle_builtin = llvm_dir.join("lib/clang/19/include");
         let gcc_dir = f.path("fake_gcc/aarch64-linux-gnu/14");
         let libstdcxx_dir = f.path("fake_include/c++/14");
         let resource_dir = f.path("fake_resource");
-        std::fs::create_dir_all(&bin_dir).unwrap();
-        std::fs::create_dir_all(&libcxx_dir).unwrap();
-        std::fs::create_dir_all(&gcc_dir).unwrap();
-        std::fs::create_dir_all(&libstdcxx_dir).unwrap();
-        std::fs::create_dir_all(&resource_dir).unwrap();
+        let kiln_builtin_22 = resource_dir.join("include-clang22");
+        let kiln_builtin = resource_dir.join("include");
+        let sys_dir = f.path("fake_usr_include");
+        for d in [
+            &bin_dir,
+            &libcxx_dir,
+            &oracle_builtin,
+            &gcc_dir,
+            &libstdcxx_dir,
+            &kiln_builtin_22,
+            &kiln_builtin,
+            &sys_dir,
+        ] {
+            std::fs::create_dir_all(d).unwrap();
+        }
         std::fs::write(libcxx_dir.join("ranges"), "// ranges\n").unwrap();
         std::fs::write(libstdcxx_dir.join("cstddef"), "// cstddef\n").unwrap();
 
         let llvm_dir = llvm_dir.canonicalize().unwrap();
         let libcxx_dir = libcxx_dir.canonicalize().unwrap();
+        let oracle_builtin = oracle_builtin.canonicalize().unwrap();
         let gcc_dir = gcc_dir.canonicalize().unwrap();
         let libstdcxx_dir = libstdcxx_dir.canonicalize().unwrap();
         let resource_dir = resource_dir.canonicalize().unwrap();
+        let kiln_builtin_22 = kiln_builtin_22.canonicalize().unwrap();
+        let kiln_builtin = kiln_builtin.canonicalize().unwrap();
+        let sys_dir = sys_dir.canonicalize().unwrap();
 
         let stub = |rel: &str, out: &str| {
             let _ = write_script(&f, rel, &format!("echo '{out}'\nexit 0\n"));
         };
         stub("fake_bin/rustc", "rustc 1.95.0 (fake12345 2026-04-14)");
         // Distinct outputs, so the `host:` line shows each field comes from
-        // its own probe (WP-240 N-F). Also answers default `-E -x c++ - -v`,
-        // `-stdlib=libc++`, and `-nostdinc++` probes for WP-257.
-        let _ = write_script(
+        // its own probe (WP-240 N-F). Uses only POSIX shell builtins so it runs
+        // under `oracles::clang_command`'s `env_clear()` (no `PATH`).
+        let clangxx_path = write_script(
             &f,
             "fake_bin/clang++-19",
             &format!(
-                "if [ \"$1\" = --version ]; then\n\
-                   echo 'Debian clang version 19.1.7 (fake clang++-19)'\n\
+                "is_libcxx=0; no_builtin=0; is_ver=0\n\
+                 for a in \"$@\"; do\n\
+                   case \"$a\" in\n\
+                     --version) is_ver=1 ;;\n\
+                     -stdlib=libc++) is_libcxx=1 ;;\n\
+                     -nobuiltininc) no_builtin=1 ;;\n\
+                   esac\n\
+                 done\n\
+                 if [ \"$is_ver\" = 1 ]; then\n\
+                   printf 'Debian clang version 19.1.7 (fake clang++-19)\\n'\n\
                    exit 0\n\
                  fi\n\
-                 if [ \"$1\" = -stdlib=libc++ ]; then\n\
-                   printf 'Selected GCC installation: %s\\n' '{}' >&2\n\
-                   printf '#include <...> search starts here:\\n %s\\n /usr/include\\nEnd of search list.\\n' '{}' >&2\n\
-                   exit 0\n\
+                 printf 'Debian clang version 19.1.7 (fake clang++-19)\\n' >&2\n\
+                 printf 'Selected GCC installation: %s\\n' '{gcc}' >&2\n\
+                 printf '#include \"...\" search starts here:\\n' >&2\n\
+                 printf '#include <...> search starts here:\\n' >&2\n\
+                 if [ \"$is_libcxx\" = 1 ]; then\n\
+                   printf ' %s\\n' '{lc}' >&2\n\
+                 else\n\
+                   printf ' %s\\n' '{lstd}' >&2\n\
                  fi\n\
-                 if [ \"$1\" = -nostdinc++ ]; then\n\
-                   printf '#include <...> search starts here:\\n /usr/include\\nEnd of search list.\\n' >&2\n\
-                   exit 0\n\
+                 if [ \"$no_builtin\" = 0 ]; then\n\
+                   printf ' %s\\n' '{ob}' >&2\n\
                  fi\n\
-                 if [ \"$1\" = -E ]; then\n\
-                   printf 'Selected GCC installation: %s\\n' '{}' >&2\n\
-                   printf '#include <...> search starts here:\\n %s\\n /usr/include\\nEnd of search list.\\n' '{}' >&2\n\
-                   exit 0\n\
-                 fi\n\
+                 printf ' %s\\n' '{sys}' >&2\n\
+                 printf 'End of search list.\\n' >&2\n\
                  exit 0\n",
-                gcc_dir.display(),
-                libcxx_dir.display(),
-                gcc_dir.display(),
-                libstdcxx_dir.display(),
+                gcc = gcc_dir.display(),
+                lc = libcxx_dir.display(),
+                lstd = libstdcxx_dir.display(),
+                ob = oracle_builtin.display(),
+                sys = sys_dir.display(),
             ),
-        );
+        )
+        .canonicalize()
+        .unwrap();
         stub("fake_bin/clang-19", "Debian clang version 19.1.7 (fake clang-19)");
         stub("fake_bin/patch", "GNU patch 2.7.6");
         stub("fake_bin/df", "df (GNU coreutils) 9.4");
@@ -1186,14 +1294,22 @@ impl FakeHost {
 
         f.write("kiln/.git/HEAD", "7445c40de03c917f23084128f8ce0601d7d8dfc2\n");
 
+        let search_json = fake_search_json(
+            &[libstdcxx_dir.as_path()],
+            &[libcxx_dir.as_path()],
+            &[kiln_builtin_22.as_path(), kiln_builtin.as_path()],
+            &[sys_dir.as_path()],
+        );
         let tc_json_text = format!(
-            r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"system_include_dirs":["/usr/include"],"resource_dir":"{}"}}"#,
+            r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
             json_escape(&llvm_dir.to_string_lossy()),
+            json_escape(&clangxx_path.to_string_lossy()),
             json_escape(&libcxx_dir.to_string_lossy()),
             json_escape(&libcxx_dir.to_string_lossy()),
             json_escape(&gcc_dir.to_string_lossy()),
             json_escape(&libstdcxx_dir.to_string_lossy()),
             json_escape(&resource_dir.to_string_lossy()),
+            search_json,
         );
         f.write("toolchain.json", &tc_json_text);
         let toolchain_json = f.path("toolchain.json");
@@ -1210,14 +1326,27 @@ impl FakeHost {
         Self {
             f,
             bin_dir,
+            clangxx_path,
             llvm_dir,
             libcxx_dir,
             gcc_dir,
             libstdcxx_dir,
             resource_dir,
+            kiln_builtin_22,
+            kiln_builtin,
+            sys_dir,
             toolchain_json,
             fake_cargo,
         }
+    }
+
+    fn default_search_json(&self) -> String {
+        fake_search_json(
+            &[self.libstdcxx_dir.as_path()],
+            &[self.libcxx_dir.as_path()],
+            &[self.kiln_builtin_22.as_path(), self.kiln_builtin.as_path()],
+            &[self.sys_dir.as_path()],
+        )
     }
 
     fn write_toolchain_json(&self, json: &str) {
@@ -1263,13 +1392,15 @@ fn wp240_host_line_and_complete_preflight_pass() {
          kiln.llvm_major=19; \
          kiln.libcxx={}; \
          kiln.gcc={}; \
-         kiln.resource_dir={}",
+         kiln.resource_dir={}; \
+         kiln.clangxx={}",
         bin_canon.join("clang++-19").display(),
         bin_canon.join("clang-19").display(),
         host.llvm_dir.display(),
         host.libcxx_dir.display(),
         host.gcc_dir.display(),
         host.resource_dir.display(),
+        host.clangxx_path.display(),
     );
     assert_eq!(first, expected, "unexpected host line:\n{text}");
     assert!(text.contains("==> preflight\n"), "{text}");
@@ -1334,20 +1465,24 @@ fn wp240_preflight_fails_for_each_missing_prerequisite() {
             DropItem::File(rel) => std::fs::remove_file(host.f.path(rel)).unwrap(),
             DropItem::NoLibcxx => {
                 host.write_toolchain_json(&format!(
-                    r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"system_include_dirs":["/usr/include"],"resource_dir":"{}"}}"#,
+                    r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
                     json_escape(&host.llvm_dir.to_string_lossy()),
+                    json_escape(&host.clangxx_path.to_string_lossy()),
                     json_escape(&host.gcc_dir.to_string_lossy()),
                     json_escape(&host.libstdcxx_dir.to_string_lossy()),
                     json_escape(&host.resource_dir.to_string_lossy()),
+                    host.default_search_json(),
                 ));
             }
             DropItem::NoGcc => {
                 host.write_toolchain_json(&format!(
-                    r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":null,"libstdcxx_include_dirs":[],"system_include_dirs":["/usr/include"],"resource_dir":"{}"}}"#,
+                    r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"{}","search":{}}}"#,
                     json_escape(&host.llvm_dir.to_string_lossy()),
+                    json_escape(&host.clangxx_path.to_string_lossy()),
                     json_escape(&host.libcxx_dir.to_string_lossy()),
                     json_escape(&host.libcxx_dir.to_string_lossy()),
                     json_escape(&host.resource_dir.to_string_lossy()),
+                    host.default_search_json(),
                 ));
             }
         }
@@ -1383,7 +1518,7 @@ fn wp240_preflight_requires_clang_pp_19_on_path() {
     // p1: only `clang-19` on PATH (no `clang++-19`) -> MUST fail preflight.
     let host1 = FakeHost::complete("wp240-sf1-p1");
     std::fs::remove_file(host1.f.path("fake_bin/clang++-19")).unwrap();
-    let _ = write_script(
+    let _ = replace_fixture_script(
         &host1.f,
         "fake_bin/clang-19",
         "echo 'Debian clang version 19.1.7 (c-only)'\nexit 0\n",
@@ -1442,9 +1577,9 @@ fn wp240_preflight_requires_clang_pp_19_on_path() {
 /// prerequisites reported together.
 #[test]
 fn wp240_preflight_and_host_line_variants() {
-    // 1a. Broken clang++-19 (non-zero `--version`) fails preflight.
+    // 1a. Broken clang++-19 (non-zero probe) fails preflight.
     let host3 = FakeHost::complete("wp240-bad-clang");
-    let _ = write_script(&host3.f, "fake_bin/clang++-19", "exit 1\n");
+    let _ = replace_fixture_script(&host3.f, "fake_bin/clang++-19", "exit 1\n");
     let step_env3 = host3.step_env();
     let info3 = ci::probe_host_with_cargo(host3.f.root(), host3.fake_cargo.as_os_str(), &step_env3);
     assert_eq!(info3.clang_pp_19, None);
@@ -1456,7 +1591,7 @@ fn wp240_preflight_and_host_line_variants() {
 
     // 1b. Broken clang-19 (non-zero `--version`) also fails preflight (N-B).
     let host3b = FakeHost::complete("wp240-bad-clang-c");
-    let _ = write_script(&host3b.f, "fake_bin/clang-19", "exit 1\n");
+    let _ = replace_fixture_script(&host3b.f, "fake_bin/clang-19", "exit 1\n");
     let step_env3b = host3b.step_env();
     let info3b =
         ci::probe_host_with_cargo(host3b.f.root(), host3b.fake_cargo.as_os_str(), &step_env3b);
@@ -1497,20 +1632,22 @@ fn wp240_preflight_and_host_line_variants() {
     let host6 = FakeHost::complete("wp240-multi-missing");
     let empty_bin = host6.f.path("empty_bin");
     std::fs::create_dir_all(&empty_bin).unwrap();
-    host6.write_toolchain_json(
-        r#"{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":null,"llvm_major":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"system_include_dirs":["/usr/include"],"resource_dir":"/res"}"#,
-    );
+    host6.write_toolchain_json(&format!(
+        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":null,"llvm_major":null,"clangxx":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res","search":{}}}"#,
+        host6.default_search_json(),
+    ));
     let step_env6 = ci::StepEnv::isolated(Some(empty_bin.into_os_string()));
     let info6 = ci::probe_host_with_cargo(host6.f.root(), host6.fake_cargo.as_os_str(), &step_env6);
     let failures = ci::check_preflight(&info6, &step_env6);
-    assert_eq!(failures.len(), 10, "all 10 prerequisites missing: {failures:#?}");
+    assert_eq!(failures.len(), 11, "all 11 prerequisites missing: {failures:#?}");
     let line = ci::format_host_line(&info6);
     assert!(
         line.contains("rustc=missing")
             && line.contains("; clang++-19=missing; clang++-19.path=missing;")
             && line.contains("; clang-19=missing; clang-19.path=missing;")
             && line.contains(
-                "; kiln.llvm_dir=none; kiln.llvm_major=none; kiln.libcxx=none; kiln.gcc=none;"
+                "; kiln.llvm_dir=none; kiln.llvm_major=none; kiln.libcxx=none; kiln.gcc=none; \
+                 kiln.resource_dir=/res; kiln.clangxx=none"
             ),
         "{line}"
     );
@@ -1612,7 +1749,7 @@ echo "other_test: skipped: uid can list chmod 0311" >&2
 "#;
     let env = FakeEnv::new("wp240-skips", &[("alpha", alpha_body), ("beta", beta_body)]);
     // Also emit a skip from the `kiln` step binary to test cross-step aggregation.
-    let _ = write_script(
+    let _ = replace_fixture_script(
         &env.f,
         "bins/kiln_check",
         &format!(
@@ -1868,7 +2005,7 @@ fn wp240_test_and_kiln_steps_set_slip_require_all() {
           echo \"MISSING SLIP_REQUIRE_ALL=${SLIP_REQUIRE_ALL-}\" >&2; exit 43; \
         fi\n";
     let env = FakeEnv::new("wp240-req-all", &[("check_req", check_req)]);
-    let _ = write_script(
+    let _ = replace_fixture_script(
         &env.f,
         "bins/kiln_check",
         &format!(": > \"{}/kiln_check\"\n{check_req}", env.markers.display()),
@@ -2024,7 +2161,7 @@ fn wp240_show_output_and_transform_env_contract() {
         echo '---- t stdout ----'\n\
         echo 'skipped: host volume does not fold case'\n";
     let env_show = FakeEnv::new("wp240-show-output", &[("alpha", require_show_output)]);
-    let _ = write_script(
+    let _ = replace_fixture_script(
         &env_show.f,
         "bins/kiln_check",
         &format!(": > \"{}/kiln_check\"\n{require_show_output}", env_show.markers.display()),
@@ -2338,7 +2475,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
         [("non-empty", WP246_NON_EMPTY_OVERRIDES), ("empty", WP246_EMPTY_OVERRIDES)]
     {
         let env = FakeEnv::new(&format!("wp246-all-{tag}"), &[("alpha", check_unset)]);
-        let _ = write_script(
+        let _ = replace_fixture_script(
             &env.f,
             "bins/kiln_check",
             &format!(": > \"{}/kiln_check\"\n{check_unset}", env.markers.display()),
@@ -2477,35 +2614,33 @@ fn wp246_only_the_gate_environment_reaches_children() {
     let fake_bin = env.f.path("fake_bin");
     let fake_llvm = env.f.path("fake_llvm_19");
     let fake_libcxx = fake_llvm.join("include/c++/v1");
+    let fake_oracle_builtin = fake_llvm.join("lib/clang/19/include");
     let fake_gcc = env.f.path("fake_gcc/aarch64-linux-gnu/14");
     let fake_libstdcxx = env.f.path("fake_include/c++/14");
     let fake_res = env.f.path("fake_resource");
-    std::fs::create_dir_all(&fake_bin).unwrap();
-    std::fs::create_dir_all(&fake_libcxx).unwrap();
-    std::fs::create_dir_all(&fake_gcc).unwrap();
-    std::fs::create_dir_all(&fake_libstdcxx).unwrap();
-    std::fs::create_dir_all(&fake_res).unwrap();
+    let fake_kiln_builtin = fake_res.join("include");
+    let fake_sys = env.f.path("fake_usr_include");
+    for d in [
+        &fake_bin,
+        &fake_libcxx,
+        &fake_oracle_builtin,
+        &fake_gcc,
+        &fake_libstdcxx,
+        &fake_kiln_builtin,
+        &fake_sys,
+    ] {
+        std::fs::create_dir_all(d).unwrap();
+    }
     std::fs::write(fake_libcxx.join("ranges"), "// ranges\n").unwrap();
     std::fs::write(fake_libstdcxx.join("cstddef"), "// cstddef\n").unwrap();
     let fake_llvm = fake_llvm.canonicalize().unwrap();
     let fake_libcxx = fake_libcxx.canonicalize().unwrap();
+    let fake_oracle_builtin = fake_oracle_builtin.canonicalize().unwrap();
     let fake_gcc = fake_gcc.canonicalize().unwrap();
     let fake_libstdcxx = fake_libstdcxx.canonicalize().unwrap();
     let fake_res = fake_res.canonicalize().unwrap();
-    env.f.write(
-        "fake_toolchain.json",
-        &format!(
-            r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"system_include_dirs":["/usr/include"],"resource_dir":"{}"}}"#,
-            json_escape(&fake_llvm.to_string_lossy()),
-            json_escape(&fake_libcxx.to_string_lossy()),
-            json_escape(&fake_libcxx.to_string_lossy()),
-            json_escape(&fake_gcc.to_string_lossy()),
-            json_escape(&fake_libstdcxx.to_string_lossy()),
-            json_escape(&fake_res.to_string_lossy()),
-        ),
-    );
-    let fake_tc_json = env.f.path("fake_toolchain.json");
-    // No `kiln/.git` directory: `preflight` takes `kiln=` from `slip toolchain --json`.
+    let fake_kiln_builtin = fake_kiln_builtin.canonicalize().unwrap();
+    let fake_sys = fake_sys.canonicalize().unwrap();
 
     // Fake `rustc`, `clang++-19`, `clang-19`, `git`, test binaries, and `cargo`:
     // each is fronted by the compiled `fake-cargo` binary, which dumps its own
@@ -2532,19 +2667,35 @@ fn wp246_only_the_gate_environment_reaches_children() {
         &env.f,
         "fake_bin/clang++-19.sh",
         &format!(
-            "if [ \"$1\" = --version ]; then\n  echo 'Debian clang version 19.1.7 (fake-pp)'\n  exit 0\nfi\n\
-             if [ \"$1\" = -stdlib=libc++ ]; then\n\
-               printf 'Selected GCC installation: %s\\n' '{}' >&2\n\
-               printf '#include <...> search starts here:\\n %s\\n /usr/include\\nEnd of search list.\\n' '{}' >&2\n\
+            "PATH=/usr/bin:/bin\n\
+             is_ver=0; is_v=0; is_libcxx=0; no_builtin=0\n\
+             for a in \"$@\"; do\n\
+               case \"$a\" in\n\
+                 --version) is_ver=1 ;;\n\
+                 -v) is_v=1 ;;\n\
+                 -stdlib=libc++) is_libcxx=1 ;;\n\
+                 -nobuiltininc) no_builtin=1 ;;\n\
+               esac\n\
+             done\n\
+             if [ \"$is_ver\" = 1 ]; then\n\
+               printf 'Debian clang version 19.1.7 (fake-pp)\\n'\n\
                exit 0\n\
              fi\n\
-             if [ \"$1\" = -nostdinc++ ]; then\n\
-               printf '#include <...> search starts here:\\n /usr/include\\nEnd of search list.\\n' >&2\n\
-               exit 0\n\
-             fi\n\
-             if [ \"$1\" = -E ]; then\n\
-               printf 'Selected GCC installation: %s\\n' '{}' >&2\n\
-               printf '#include <...> search starts here:\\n %s\\n /usr/include\\nEnd of search list.\\n' '{}' >&2\n\
+             if [ \"$is_v\" = 1 ]; then\n\
+               printf 'Debian clang version 19.1.7 (fake-pp)\\n' >&2\n\
+               printf 'Selected GCC installation: %s\\n' '{gcc}' >&2\n\
+               printf '#include \"...\" search starts here:\\n' >&2\n\
+               printf '#include <...> search starts here:\\n' >&2\n\
+               if [ \"$is_libcxx\" = 1 ]; then\n\
+                 printf ' %s\\n' '{lc}' >&2\n\
+               else\n\
+                 printf ' %s\\n' '{lstd}' >&2\n\
+               fi\n\
+               if [ \"$no_builtin\" = 0 ]; then\n\
+                 printf ' %s\\n' '{ob}' >&2\n\
+               fi\n\
+               printf ' %s\\n' '{sys}' >&2\n\
+               printf 'End of search list.\\n' >&2\n\
                exit 0\n\
              fi\n\
              prev=; mf=; f=\n\
@@ -2552,26 +2703,46 @@ fn wp246_only_the_gate_environment_reaches_children() {
              if [ -n \"$f\" ] && grep -q '\"not an int\"' \"$f\" 2>/dev/null; then exit 1; fi\n\
              [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
              exit 0\n",
-            fake_gcc.display(),
-            fake_libcxx.display(),
-            fake_gcc.display(),
-            fake_libstdcxx.display(),
+            gcc = fake_gcc.display(),
+            lc = fake_libcxx.display(),
+            lstd = fake_libstdcxx.display(),
+            ob = fake_oracle_builtin.display(),
+            sys = fake_sys.display(),
         ),
     );
-    let _ = write_fake_cargo(
+    let fake_clangpp = write_fake_cargo(
         &env.f,
         "fake_bin/clang++-19",
         &format!(
-            "dump_env_by_arg1={d}|--version|probe-clangpp-ver.env\n\
-             dump_env_by_arg1={d}|-E|probe-clangpp-default.env\n\
-             dump_env_by_arg1={d}|-stdlib=libc++|probe-clangpp-libcxx.env\n\
-             dump_env_by_arg1={d}|-nostdinc++|probe-clangpp-nostdincxx.env\n\
-             dump_env_default={d}|xtask-clangpp-compile.env\n\
+            "dump_env_seq={d}|clangpp\n\
              exec={}\n",
             clangpp_sh.display(),
             d = dumps.display(),
         ),
     );
+    let fake_clangpp_real = fake_clangpp.canonicalize().unwrap();
+    let search_json = fake_search_json(
+        &[fake_libstdcxx.as_path()],
+        &[fake_libcxx.as_path()],
+        &[fake_kiln_builtin.as_path()],
+        &[fake_sys.as_path()],
+    );
+    env.f.write(
+        "fake_toolchain.json",
+        &format!(
+            r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
+            json_escape(&fake_llvm.to_string_lossy()),
+            json_escape(&fake_clangpp_real.to_string_lossy()),
+            json_escape(&fake_libcxx.to_string_lossy()),
+            json_escape(&fake_libcxx.to_string_lossy()),
+            json_escape(&fake_gcc.to_string_lossy()),
+            json_escape(&fake_libstdcxx.to_string_lossy()),
+            json_escape(&fake_res.to_string_lossy()),
+            search_json,
+        ),
+    );
+    let fake_tc_json = env.f.path("fake_toolchain.json");
+    // No `kiln/.git` directory: `preflight` takes `kiln=` from `slip toolchain --json`.
     let clangc_sh = write_script(
         &env.f,
         "fake_bin/clang-19.sh",
@@ -2775,10 +2946,6 @@ fn wp246_only_the_gate_environment_reaches_children() {
     let expected_dumps = [
         "probe-rustc-ver.env",
         "probe-rustc-vV.env",
-        "probe-clangpp-ver.env",
-        "probe-clangpp-default.env",
-        "probe-clangpp-libcxx.env",
-        "probe-clangpp-nostdincxx.env",
         "probe-clangc-ver.env",
         "probe-slip-toolchain.env",
         "cargo-fmt---all.env",
@@ -2792,7 +2959,6 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "cargo-check---workspace.env",
         "bin-alpha.env",
         "bin-kiln.env",
-        "xtask-clangpp-compile.env",
     ];
     for file in expected_dumps {
         let p = dumps.join(file);
@@ -2801,13 +2967,11 @@ fn wp246_only_the_gate_environment_reaches_children() {
         let seen = ci::parse_nul_env(&raw).unwrap_or_else(|e| panic!("{file}: {e}"));
         let is_test_bin = file.starts_with("bin-");
         let is_doc_test = file.contains("---doc");
-        let is_clang_compile = file == "xtask-clangpp-compile.env";
 
         for k in seen.keys() {
             let ks = k.to_string_lossy();
             let gate_set = (is_test_bin && (ks == "SLIP_REQUIRE_ALL" || ks == "OUT_DIR"))
-                || (is_doc_test && ks == "SLIP_REQUIRE_ALL")
-                || (is_clang_compile && ks == "TMPDIR");
+                || (is_doc_test && ks == "SLIP_REQUIRE_ALL");
             assert!(
                 ci::is_gate_env_var(k) || gate_set,
                 "{file}: unlisted variable `{ks}` leaked into child environment! seen={seen:?}"
@@ -2827,6 +2991,54 @@ fn wp246_only_the_gate_environment_reaches_children() {
             );
         }
     }
+
+    // Check every `clang++-19` invocation: preflight's 4 `-v` probes + `clang-lint`
+    // canary & compiles go through `oracles::clang_command` (ONLY `TMPDIR`), while
+    // `clang-lint`'s `--version` query receives `gate_env`.
+    let mut clangpp_oracle_runs = 0usize;
+    let mut clangpp_version_runs = 0usize;
+    for idx in 0.. {
+        let ep = dumps.join(format!("clangpp-{idx}.env"));
+        if !ep.is_file() {
+            break;
+        }
+        let ap = dumps.join(format!("clangpp-{idx}.args"));
+        let raw_env = std::fs::read(&ep).unwrap();
+        let seen = ci::parse_nul_env(&raw_env).unwrap();
+        let raw_args = std::fs::read(&ap).unwrap();
+        let argv: Vec<String> = raw_args
+            .split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect();
+        if argv.as_slice() == ["--version"] {
+            clangpp_version_runs += 1;
+            for k in seen.keys() {
+                assert!(ci::is_gate_env_var(k), "clangpp --version leaked {k:?}");
+            }
+            for &(unlisted_k, _) in unlisted {
+                assert!(!seen.contains_key(std::ffi::OsStr::new(unlisted_k)));
+            }
+        } else {
+            clangpp_oracle_runs += 1;
+            assert_eq!(
+                argv.first().map(String::as_str),
+                Some("--no-default-config"),
+                "clangpp-{idx} must start with --no-default-config: {argv:?}"
+            );
+            assert_eq!(
+                seen.len(),
+                1,
+                "clangpp-{idx} via clang_command must see ONLY TMPDIR, got {seen:?} (argv={argv:?})"
+            );
+            assert!(seen.contains_key(std::ffi::OsStr::new("TMPDIR")));
+        }
+    }
+    assert!(
+        clangpp_oracle_runs >= 7,
+        "expected >= 4 preflight + 3 canary/compile clangpp runs, got {clangpp_oracle_runs}"
+    );
+    assert!(clangpp_version_runs >= 1, "expected clang-lint --version run");
 }
 
 /// WP-246 FR2 (Design 246r §2.2 & §4, kills M-D1): `transform` and `clang-lint`
@@ -3493,7 +3705,7 @@ fn wp246_g5_seeds_never_reach_test_binaries() {
         done\n";
     for (tag, val) in [("non-empty", "7"), ("empty", "")] {
         let env = FakeEnv::new(&format!("wp246-g5-{tag}"), &[("alpha", check_seeds)]);
-        let _ = write_script(
+        let _ = replace_fixture_script(
             &env.f,
             "bins/kiln_check",
             &format!(": > '{}/kiln_check'\n{check_seeds}", env.markers.display()),
@@ -3526,6 +3738,7 @@ fn wp246_g5_seeds_never_reach_test_binaries() {
 /// or non-UTF-8 bytes are quoted as Rust debug strings, keep `host:` on a
 /// single line, and round-trip cleanly through `ci::parse_host_line`.
 #[test]
+#[allow(clippy::too_many_lines, reason = "tests quoting round-trips across all 13 host: fields")]
 fn wp246_host_line_values_are_quoted_and_parse_back() {
     use std::os::unix::ffi::OsStringExt as _;
 
@@ -3535,17 +3748,16 @@ fn wp246_host_line_values_are_quoted_and_parse_back() {
         clang_pp_19_path: Some(PathBuf::from("/usr/bin/clang++-19")),
         clang_19: Some("Debian clang version 19.1.7 (3+b1)".into()),
         clang_19_path: Some(PathBuf::from("/usr/bin/clang-19")),
-        oracle_default_cxx_dirs: Some(vec![PathBuf::from("/usr/include/c++/14")]),
-        oracle_libcxx_dirs: Some(vec![PathBuf::from("/usr/lib/llvm-19/include/c++/v1")]),
+        oracle_search: None,
         oracle_gcc: Some(PathBuf::from("/usr/lib/gcc/aarch64-linux-gnu/14")),
         kiln_pin: Some("ad39b2f43".into()),
         kiln_toolchain: ci::KilnToolchainProbe::Ok(Box::new(ci::KilnToolchain {
             target: "aarch64-unknown-linux-gnu".into(),
             kiln_pin: "ad39b2f43".into(),
             clang_compat: 22,
-            default_stdlib: "libstdc++".into(),
             llvm_dir: Some(PathBuf::from("/usr/lib/llvm-19")),
             llvm_major: Some(19),
+            clangxx: Some(PathBuf::from("/usr/lib/llvm-19/bin/clang++")),
             libcxx_include_base: Some(PathBuf::from("/usr/lib/llvm-19/include/c++/v1")),
             libcxx_include_dirs: vec![PathBuf::from("/usr/lib/llvm-19/include/c++/v1")],
             gcc: Some(ci::KilnGccInstall {
@@ -3554,8 +3766,8 @@ fn wp246_host_line_values_are_quoted_and_parse_back() {
                 version: "14".into(),
             }),
             libstdcxx_include_dirs: vec![PathBuf::from("/usr/include/c++/14")],
-            system_include_dirs: vec![PathBuf::from("/usr/include")],
             resource_dir: PathBuf::from("/opt/kiln/resource"),
+            search: Vec::new(),
         })),
         ..ci::HostInfo::default()
     };
@@ -3581,19 +3793,30 @@ fn wp246_host_line_values_are_quoted_and_parse_back() {
         let line = ci::format_host_line(&info);
         assert_eq!(line.lines().count(), 1, "{tag}: host line must stay a single line: {line:?}");
         assert!(!line.contains('\n') && !line.contains('\r'), "{tag}: raw newline in {line:?}");
-        let tail = line.rsplit_once("; kiln.resource_dir=").expect("kiln.resource_dir field").1;
+        let res_field = line
+            .rsplit_once("; kiln.resource_dir=")
+            .expect("kiln.resource_dir field")
+            .1
+            .split_once("; kiln.clangxx=")
+            .expect("kiln.clangxx field")
+            .0;
         assert_eq!(
-            tail.starts_with('"') && tail.ends_with('"'),
+            res_field.starts_with('"') && res_field.ends_with('"'),
             must_quote,
-            "{tag}: quoting mismatch on `{tail}` in {line}"
+            "{tag}: quoting mismatch on `{res_field}` in {line}"
         );
         let parsed = ci::parse_host_line(&line)
             .unwrap_or_else(|e| panic!("{tag}: parse_host_line failed on `{line}`: {e}"));
-        assert_eq!(parsed.len(), 12, "{tag}: expected 12 fields, got {parsed:?}");
+        assert_eq!(parsed.len(), 13, "{tag}: expected 13 fields, got {parsed:?}");
         assert_eq!(
             parsed[11],
             ("kiln.resource_dir".to_owned(), expected_val),
             "{tag}: round-trip mismatch"
+        );
+        assert_eq!(
+            parsed[12],
+            ("kiln.clangxx".to_owned(), "/usr/lib/llvm-19/bin/clang++".to_owned()),
+            "{tag}: kiln.clangxx mismatch"
         );
         assert_eq!(parsed[0], ("rustc".to_owned(), base_info.rustc.clone().unwrap()));
         assert_eq!(parsed[2], ("clang++-19.path".to_owned(), "/usr/bin/clang++-19".to_owned()));
@@ -3649,7 +3872,7 @@ fn wp246_f1_verdict_and_narrowing_vars_never_reach_test_binaries() {
         done\n";
     for value in ["1", ""] {
         let env = FakeEnv::new(&format!("wp246-f1-{value}"), &[("alpha", check_absent)]);
-        let _ = write_script(
+        let _ = replace_fixture_script(
             &env.f,
             "bins/kiln_check",
             &format!(": > '{}/kiln_check'\n{check_absent}", env.markers.display()),
@@ -4658,6 +4881,11 @@ fn wp246_residue_host_libcxx_is_probed() {
         Some(fake_libcxx.to_str().unwrap()),
         "{first}"
     );
+    assert_eq!(
+        parsed.get("kiln.clangxx").map(String::as_str),
+        Some(fake_llvm22.join("bin/clang++").to_str().unwrap()),
+        "{first}"
+    );
 
     // Failure names BOTH Kiln's LLVM 22 selection AND the clang++-19 oracle's
     // LLVM 19 selection, and tells the user what to do (N-4).
@@ -4674,21 +4902,23 @@ fn wp246_residue_host_libcxx_is_probed() {
         "preflight must name Kiln's libc++ include base:\n{text}"
     );
 
-    // Pure major-only variant (kills M2 even when libc++ include base matches):
-    // FakeHost where `libcxx_include_base` and `gcc` match the oracle, ONLY
-    // `llvm_major` is 22 instead of 19 -> preflight MUST STILL FAIL!
+    // Pure major-only variant (kills M2 even when libc++ include base and
+    // identity match): FakeHost where search lists, identity, and gcc match
+    // the oracle, ONLY `llvm_major` is 22 instead of 19 -> MUST STILL FAIL!
     let host_m2 = FakeHost::complete("wp257-major-only-mismatch");
     let fake_llvm22_dir = host_m2.f.path("fake_llvm_22");
     std::fs::create_dir_all(&fake_llvm22_dir).unwrap();
     let fake_llvm22_dir = fake_llvm22_dir.canonicalize().unwrap();
     host_m2.write_toolchain_json(&format!(
-        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"{}","llvm_major":22,"libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"system_include_dirs":["/usr/include"],"resource_dir":"{}"}}"#,
+        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":22,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
         json_escape(&fake_llvm22_dir.to_string_lossy()),
+        json_escape(&host_m2.clangxx_path.to_string_lossy()),
         json_escape(&host_m2.libcxx_dir.to_string_lossy()),
         json_escape(&host_m2.libcxx_dir.to_string_lossy()),
         json_escape(&host_m2.gcc_dir.to_string_lossy()),
         json_escape(&host_m2.libstdcxx_dir.to_string_lossy()),
         json_escape(&host_m2.resource_dir.to_string_lossy()),
+        host_m2.default_search_json(),
     ));
     let env_m2 = host_m2.step_env();
     let info_m2 =
@@ -4767,13 +4997,21 @@ fn wp257_host_line_matches_slip_toolchain_verbatim() {
         Some(tc.gcc.as_ref().and_then(|g| g.path.to_str()).unwrap_or("none"))
     );
     assert_eq!(parsed.get("kiln.resource_dir").map(String::as_str), tc.resource_dir.to_str());
+    assert_eq!(
+        parsed.get("kiln.clangxx").map(String::as_str),
+        Some(tc.clangxx.as_deref().and_then(Path::to_str).unwrap_or("none"))
+    );
+    assert!(
+        tc.llvm_dir.is_some() && tc.llvm_major == Some(19) && tc.clangxx.is_some(),
+        "real host must select LLVM 19 with clang++: {tc:?}"
+    );
 }
 
 /// WP-257 variant (same major 19, DIFFERENT libc++ include base; kills M3):
 /// a fake LLVM 19 prefix first on `PATH` with its own `include/c++/v1` gives
 /// `llvm_major = 19` (matching `clang++-19`), yet preflight MUST STILL FAIL
-/// because Kiln's libc++ include base differs from `clang++-19`'s own libc++
-/// include base, naming BOTH bases.
+/// because Kiln's `-stdlib=libc++` search list differs from `clang++-19`'s
+/// (and identity also fires unless `bin/clang++` links to the real driver).
 #[test]
 fn wp257_fake_llvm19_different_libcxx_base_fails_preflight() {
     let f = Fixture::empty("wp257-fake-llvm19-libcxx");
@@ -4812,15 +5050,21 @@ fn wp257_fake_llvm19_different_libcxx_base_fails_preflight() {
         Some(fake_libcxx.to_str().unwrap()),
         "{first}"
     );
+    assert_eq!(
+        parsed.get("kiln.clangxx").map(String::as_str),
+        Some(fake_llvm19.join("bin/clang++").to_str().unwrap()),
+        "{first}"
+    );
 
-    // Must NOT complain about LLVM major mismatch (both are 19), MUST name both libc++ bases.
-    assert!(!text.contains("differs from") || text.contains("libc++ include base"), "{text}");
+    // Must NOT complain about LLVM major mismatch (both are 19), MUST report
+    // both the identity mismatch and the `-stdlib=libc++` search-list mismatch.
+    assert!(!text.contains("selected LLVM 19") || !text.contains("expected 19"), "{text}");
     assert!(
-        text.contains("Kiln libc++ include base")
+        text.contains("is not the clang++ of Kiln's selected LLVM")
+            && text.contains("Kiln -stdlib=libc++ search list")
             && text.contains(&fake_libcxx.display().to_string())
-            && text.contains("oracle")
             && text.contains("/include/c++/v1"),
-        "preflight must name both libc++ include bases:\n{text}"
+        "preflight must report identity and -stdlib=libc++ search list mismatch:\n{text}"
     );
 }
 
@@ -4828,13 +5072,19 @@ fn wp257_fake_llvm19_different_libcxx_base_fails_preflight() {
 /// - When exported in the caller's environment, `StepEnv::from_vars` strips it
 ///   (noting it in `ci: note:`), so it does NOT alter `kiln.resource_dir` on
 ///   the `host:` line.
-/// - When passed directly to `slip toolchain --json`, it IS reflected verbatim
-///   in `resource_dir` (never silently ignored).
+/// - When passed directly to `slip toolchain --json`, a valid resource dir IS
+///   reflected verbatim in `resource_dir`, while an empty dir fails closed.
 #[test]
 fn wp257_kiln_resource_dir_stripped_in_gate_but_reflected_directly() {
     let f = Fixture::empty("wp257-res-dir");
+    let real_tc = ci::parse_kiln_toolchain_json(host_slip_toolchain_json().as_bytes())
+        .expect("host toolchain json");
     let custom_res = f.path("custom-kiln-res");
     std::fs::create_dir_all(&custom_res).unwrap();
+    for entry in std::fs::read_dir(&real_tc.resource_dir).unwrap() {
+        let entry = entry.unwrap();
+        std::os::unix::fs::symlink(entry.path(), custom_res.join(entry.file_name())).unwrap();
+    }
     let custom_res = custom_res.canonicalize().unwrap();
 
     // 1. Caller exports `KILN_RESOURCE_DIR` -> gate strips it & notes it.
@@ -4919,12 +5169,14 @@ fn wp257_gcc_and_libstdcxx_variants() {
     // 2. GCC present, but `libstdcxx_include_dirs` is empty -> preflight fails.
     let host_empty_stdcxx = FakeHost::complete("wp257-empty-libstdcxx");
     host_empty_stdcxx.write_toolchain_json(&format!(
-        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":[],"system_include_dirs":["/usr/include"],"resource_dir":"{}"}}"#,
+        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":[],"resource_dir":"{}","search":{}}}"#,
         json_escape(&host_empty_stdcxx.llvm_dir.to_string_lossy()),
+        json_escape(&host_empty_stdcxx.clangxx_path.to_string_lossy()),
         json_escape(&host_empty_stdcxx.libcxx_dir.to_string_lossy()),
         json_escape(&host_empty_stdcxx.libcxx_dir.to_string_lossy()),
         json_escape(&host_empty_stdcxx.gcc_dir.to_string_lossy()),
         json_escape(&host_empty_stdcxx.resource_dir.to_string_lossy()),
+        host_empty_stdcxx.default_search_json(),
     ));
     let env1 = host_empty_stdcxx.step_env();
     let info1 = ci::probe_host_with_cargo(
@@ -4944,13 +5196,15 @@ fn wp257_gcc_and_libstdcxx_variants() {
     std::fs::create_dir_all(&other_gcc).unwrap();
     let other_gcc = other_gcc.canonicalize().unwrap();
     host_mismatch.write_toolchain_json(&format!(
-        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"13"}},"libstdcxx_include_dirs":["{}"],"system_include_dirs":["/usr/include"],"resource_dir":"{}"}}"#,
+        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"13"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
         json_escape(&host_mismatch.llvm_dir.to_string_lossy()),
+        json_escape(&host_mismatch.clangxx_path.to_string_lossy()),
         json_escape(&host_mismatch.libcxx_dir.to_string_lossy()),
         json_escape(&host_mismatch.libcxx_dir.to_string_lossy()),
         json_escape(&other_gcc.to_string_lossy()),
         json_escape(&host_mismatch.libstdcxx_dir.to_string_lossy()),
         json_escape(&host_mismatch.resource_dir.to_string_lossy()),
+        host_mismatch.default_search_json(),
     ));
     let env2 = host_mismatch.step_env();
     let info2 = ci::probe_host_with_cargo(
@@ -4982,47 +5236,47 @@ fn wp257_slip_toolchain_failures_fail_closed() {
         ("array", "[]"),
         (
             "missing-kiln-pin",
-            r#"{"target":"x86_64-unknown-linux-gnu","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":null,"llvm_major":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"system_include_dirs":[],"resource_dir":"/res"}"#,
+            r#"{"target":"x86_64-unknown-linux-gnu","clang_compat":22,"llvm_dir":null,"llvm_major":null,"clangxx":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res","search":[]}"#,
         ),
         (
             "bad-kiln-pin",
-            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"nothex!","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":null,"llvm_major":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"system_include_dirs":[],"resource_dir":"/res"}"#,
+            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"nothex!","clang_compat":22,"llvm_dir":null,"llvm_major":null,"clangxx":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res","search":[]}"#,
         ),
         (
             "zero-clang-compat",
-            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":0,"default_stdlib":"libstdc++","llvm_dir":null,"llvm_major":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"system_include_dirs":[],"resource_dir":"/res"}"#,
+            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":0,"llvm_dir":null,"llvm_major":null,"clangxx":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res","search":[]}"#,
         ),
         (
-            "bad-default-stdlib",
-            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"default_stdlib":"msvc","llvm_dir":null,"llvm_major":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"system_include_dirs":[],"resource_dir":"/res"}"#,
+            "missing-clangxx",
+            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":null,"llvm_major":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res","search":[]}"#,
         ),
         (
             "missing-libcxx",
-            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"/usr/lib/llvm-19","llvm_major":19,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"system_include_dirs":[],"resource_dir":"/res"}"#,
+            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":"/usr/lib/llvm-19","llvm_major":19,"clangxx":"/usr/lib/llvm-19/bin/clang++","libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res","search":[]}"#,
         ),
         (
             "libcxx-base-without-dirs",
-            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":null,"llvm_major":null,"libcxx_include_base":"/usr/include/c++/v1","libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"system_include_dirs":[],"resource_dir":"/res"}"#,
+            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":null,"llvm_major":null,"clangxx":null,"libcxx_include_base":"/usr/include/c++/v1","libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res","search":[]}"#,
         ),
         (
-            "missing-system-include-dirs",
-            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":null,"llvm_major":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res"}"#,
+            "missing-search",
+            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":null,"llvm_major":null,"clangxx":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res"}"#,
         ),
         (
             "missing-resource-dir",
-            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"/usr/lib/llvm-19","llvm_major":19,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"system_include_dirs":[]}"#,
+            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":"/usr/lib/llvm-19","llvm_major":19,"clangxx":"/usr/lib/llvm-19/bin/clang++","libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"search":[]}"#,
         ),
         (
             "empty-resource-dir",
-            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"/usr/lib/llvm-19","llvm_major":19,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"system_include_dirs":[],"resource_dir":""}"#,
+            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":"/usr/lib/llvm-19","llvm_major":19,"clangxx":"/usr/lib/llvm-19/bin/clang++","libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"","search":[]}"#,
         ),
         (
             "dir-without-major",
-            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"/usr/lib/llvm-19","llvm_major":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"system_include_dirs":[],"resource_dir":"/res"}"#,
+            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":"/usr/lib/llvm-19","llvm_major":null,"clangxx":"/usr/lib/llvm-19/bin/clang++","libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res","search":[]}"#,
         ),
         (
             "major-without-dir",
-            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":null,"llvm_major":19,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"system_include_dirs":[],"resource_dir":"/res"}"#,
+            r#"{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":null,"llvm_major":19,"clangxx":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res","search":[]}"#,
         ),
     ] {
         assert!(
@@ -5106,16 +5360,16 @@ fn run_real_preflight(env: &ci::StepEnv) -> (bool, String) {
     (ok, String::from_utf8(out).unwrap())
 }
 
-/// WP-257 FR1 V-1 (probe R1, kills M7): the `transform` / `clang-lint` oracle
+/// WP-257 FR1 V-1 (probe R1, kills MR1): the `transform` / `clang-lint` oracle
 /// runs `clang++-19` with no `-stdlib=` flag, so it uses clang's default C++
 /// library; Kiln's default is libstdc++. A `clang++-19` wrapper that injects
-/// `-stdlib=libc++` MUST fail preflight, naming BOTH C++ include directory
-/// lists.
+/// `-stdlib=libc++` MUST fail preflight with BOTH the identity message AND the
+/// default search-list difference naming both C++ include directory lists.
 #[test]
 fn wp257_oracle_default_stdlib_differs_from_kiln_fails_preflight() {
     let f = Fixture::empty("wp257-v1-default-stdlib");
     let mut env = real_host_step_env();
-    let real = find_on_path_var(&gate_lookup_var(&env, "PATH").unwrap(), "clang++-19");
+    let real = host_kiln_clangxx();
     let _ = write_script(
         &f,
         "bin/clang++-19",
@@ -5128,24 +5382,26 @@ fn wp257_oracle_default_stdlib_differs_from_kiln_fails_preflight() {
         "oracle clang++-19 defaulting to libc++ while Kiln defaults to libstdc++ MUST fail:\n{text}"
     );
     assert!(
-        text.contains("Kiln default C++ library (libstdc++)")
-            && text.contains("differ from the clang oracle")
+        text.contains("is not the clang++ of Kiln's selected LLVM")
+            && text.contains("Kiln default search list")
+            && text.contains("differs from clang oracle")
             && text.contains("/include/c++/v1")
             && text.contains("/include/c++/"),
-        "preflight must name both default C++ library directory lists:\n{text}"
+        "preflight must report identity and both default search lists:\n{text}"
     );
 }
 
 /// WP-257 FR1 V-2 (probe R2, kills M8): when Kiln selects a GCC installation
 /// and the `clang++-19` oracle reports none (`--gcc-toolchain=<empty dir>`),
-/// preflight MUST fail closed naming both sides.
+/// preflight MUST fail closed with BOTH the identity message AND the GCC
+/// mismatch message naming both sides.
 #[test]
 fn wp257_oracle_without_gcc_fails_preflight() {
     let f = Fixture::empty("wp257-v2-no-gcc");
     let nogcc = f.path("nogcc");
     std::fs::create_dir_all(&nogcc).unwrap();
     let mut env = real_host_step_env();
-    let real = find_on_path_var(&gate_lookup_var(&env, "PATH").unwrap(), "clang++-19");
+    let real = host_kiln_clangxx();
     let _ = write_script(
         &f,
         "bin/clang++-19",
@@ -5158,9 +5414,10 @@ fn wp257_oracle_without_gcc_fails_preflight() {
         "Kiln having a GCC installation while oracle reports none MUST fail preflight:\n{text}"
     );
     assert!(
-        text.contains("Kiln selected GCC installation")
+        text.contains("is not the clang++ of Kiln's selected LLVM")
+            && text.contains("Kiln selected GCC installation")
             && text.contains("reported no GCC installation"),
-        "preflight must name both Kiln's GCC and the oracle reporting none:\n{text}"
+        "preflight must report identity and GCC mismatch:\n{text}"
     );
 }
 
@@ -5247,7 +5504,7 @@ fn wp257_host_line_names_what_the_transform_slip_selects() {
         &f2,
         "custom-target/nested/slip",
         r#"cat <<'EOF'
-{"target":"x86_64-unknown-linux-gnu","kiln_pin":"abcdef012","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"/opt/custom-llvm-19","llvm_major":19,"libcxx_include_base":"/opt/custom-llvm-19/include/c++/v1","libcxx_include_dirs":["/opt/custom-llvm-19/include/c++/v1"],"gcc":{"path":"/opt/gcc/14","triple":"x86_64-linux-gnu","version":"14"},"libstdcxx_include_dirs":["/opt/gcc/14/include"],"system_include_dirs":["/usr/include"],"resource_dir":"/opt/custom-res"}
+{"target":"x86_64-unknown-linux-gnu","kiln_pin":"abcdef012","clang_compat":22,"llvm_dir":"/opt/custom-llvm-19","llvm_major":19,"clangxx":"/opt/custom-llvm-19/bin/clang++","libcxx_include_base":"/opt/custom-llvm-19/include/c++/v1","libcxx_include_dirs":["/opt/custom-llvm-19/include/c++/v1"],"gcc":{"path":"/opt/gcc/14","triple":"x86_64-linux-gnu","version":"14"},"libstdcxx_include_dirs":["/opt/gcc/14/include"],"resource_dir":"/opt/custom-res","search":[]}
 EOF
 "#,
     );
@@ -5363,24 +5620,33 @@ fn wp257_per_target_libcxx_dir_mismatch_fails_preflight() {
     let per_target = host.llvm_dir.join("include/aarch64-unknown-linux-gnu/c++/v1");
     std::fs::create_dir_all(&per_target).unwrap();
     let per_target = per_target.canonicalize().unwrap();
-    // Kiln reports `[per_target, base]` while FakeHost's `clang++-19` reports
-    // only `[base]` -> same `libcxx_include_base`, different full list -> FAIL!
+    // Kiln reports `[per_target, base]` in its `-stdlib=libc++` search list
+    // while FakeHost's `clang++-19` reports only `[base]` -> same `libcxx_include_base`
+    // and identity satisfied, different full list -> FAIL!
+    let search_json = fake_search_json(
+        &[host.libstdcxx_dir.as_path()],
+        &[per_target.as_path(), host.libcxx_dir.as_path()],
+        &[host.kiln_builtin_22.as_path(), host.kiln_builtin.as_path()],
+        &[host.sys_dir.as_path()],
+    );
     host.write_toolchain_json(&format!(
-        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":"{}","libcxx_include_dirs":["{}","{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"system_include_dirs":["/usr/include"],"resource_dir":"{}"}}"#,
+        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}","{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
         json_escape(&host.llvm_dir.to_string_lossy()),
+        json_escape(&host.clangxx_path.to_string_lossy()),
         json_escape(&host.libcxx_dir.to_string_lossy()),
         json_escape(&per_target.to_string_lossy()),
         json_escape(&host.libcxx_dir.to_string_lossy()),
         json_escape(&host.gcc_dir.to_string_lossy()),
         json_escape(&host.libstdcxx_dir.to_string_lossy()),
         json_escape(&host.resource_dir.to_string_lossy()),
+        search_json,
     ));
     let env = host.step_env();
     let info = ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
     let failures = ci::check_preflight(&info, &env);
     assert!(
         failures.iter().any(|m| {
-            m.contains("Kiln libc++ include base")
+            m.contains("Kiln -stdlib=libc++ search list")
                 && m.contains(&per_target.display().to_string())
                 && m.contains(&host.libcxx_dir.display().to_string())
         }),
@@ -5419,10 +5685,9 @@ fn wp257_kiln_pin_and_clang_compat_come_from_built_slip() {
 #[test]
 #[allow(clippy::too_many_lines, reason = "covers all 5 FR1 bug-class variant axes in one matrix")]
 fn wp257_bug_class_variant_probes() {
-    let base_env = real_host_step_env();
-    let real_clang = find_on_path_var(&gate_lookup_var(&base_env, "PATH").unwrap(), "clang++-19");
+    let real_clang = host_kiln_clangxx();
 
-    // 1a. `--config` file setting `-stdlib=libc++` -> fails preflight (V-1).
+    // 1a. `--config` file setting `-stdlib=libc++` -> fails preflight (identity + default list).
     {
         let f = Fixture::empty("wp257-var-cfg-libcxx");
         let cfg = f.path("clang++.cfg");
@@ -5436,10 +5701,14 @@ fn wp257_bug_class_variant_probes() {
         prepend_gate_path(&mut env, &f.path("bin"));
         let (ok, text) = run_real_preflight(&env);
         assert!(!ok, "--config -stdlib=libc++ must fail preflight:\n{text}");
-        assert!(text.contains("Kiln default C++ library"), "{text}");
+        assert!(
+            text.contains("is not the clang++ of Kiln's selected LLVM")
+                && text.contains("Kiln default search list"),
+            "{text}"
+        );
     }
 
-    // 1b. `--config` file injecting `-isystem <extra>` -> fails closed (V-1).
+    // 1b. `--config` file injecting `-isystem <extra>` -> fails closed (identity + list).
     {
         let f = Fixture::empty("wp257-var-cfg-isystem");
         let extra = f.path("extra_inc");
@@ -5455,11 +5724,15 @@ fn wp257_bug_class_variant_probes() {
         prepend_gate_path(&mut env, &f.path("bin"));
         let (ok, text) = run_real_preflight(&env);
         assert!(!ok, "--config -isystem must fail preflight closed:\n{text}");
-        assert!(text.contains("default C++ include search list"), "{text}");
+        assert!(
+            text.contains("is not the clang++ of Kiln's selected LLVM")
+                && text.contains("Kiln default search list"),
+            "{text}"
+        );
     }
 
     // 2. `CLANG_DEFAULT_CXX_STDLIB=libc++`-style wrapper (only injects `-stdlib=libc++`
-    //    when no `-stdlib=` and no `-nostdinc++` is on the command line) -> fails (V-1).
+    //    when no `-stdlib=` and no `-nostdinc++` is on the command line) -> fails (identity + list).
     {
         let f = Fixture::empty("wp257-var-default-stdlib-only");
         let _ = write_script(
@@ -5482,7 +5755,11 @@ fn wp257_bug_class_variant_probes() {
         prepend_gate_path(&mut env, &f.path("bin"));
         let (ok, text) = run_real_preflight(&env);
         assert!(!ok, "default-only libc++ override must fail preflight:\n{text}");
-        assert!(text.contains("Kiln default C++ library"), "{text}");
+        assert!(
+            text.contains("is not the clang++ of Kiln's selected LLVM")
+                && text.contains("Kiln default search list"),
+            "{text}"
+        );
     }
 
     // 3a. `CPLUS_INCLUDE_PATH` in caller env -> stripped by gate env, preflight passes.
@@ -5503,7 +5780,7 @@ fn wp257_bug_class_variant_probes() {
         assert!(ok, "caller CPLUS_INCLUDE_PATH must be stripped by gate env:\n{text}");
     }
 
-    // 3b. `CPLUS_INCLUDE_PATH` injected inside wrapper `clang++-19` -> fails closed!
+    // 3b. `CPLUS_INCLUDE_PATH` injected inside wrapper `clang++-19` -> fails closed (identity + list)!
     {
         let f = Fixture::empty("wp257-var-cplus-wrapper");
         let extra = f.path("wrapper_inc");
@@ -5521,7 +5798,11 @@ fn wp257_bug_class_variant_probes() {
         prepend_gate_path(&mut env, &f.path("bin"));
         let (ok, text) = run_real_preflight(&env);
         assert!(!ok, "wrapper-injected CPLUS_INCLUDE_PATH must fail preflight closed:\n{text}");
-        assert!(text.contains("default C++ include search list"), "{text}");
+        assert!(
+            text.contains("is not the clang++ of Kiln's selected LLVM")
+                && text.contains("Kiln default search list"),
+            "{text}"
+        );
     }
 
     // 4. `[env]` in cargo config (`KILN_LLVM_DIR`, `KILN_DEFAULT_GCC`) on
@@ -5550,7 +5831,7 @@ fn wp257_bug_class_variant_probes() {
         );
     }
 
-    // 5. `--sysroot=<empty>` in wrapper `clang++-19` -> fails preflight (V-1 + V-2).
+    // 5. `--sysroot=<empty>` in wrapper `clang++-19` -> fails preflight (identity + list + GCC).
     {
         let f = Fixture::empty("wp257-var-sysroot");
         let empty_sysroot = f.path("empty_sysroot");
@@ -5569,16 +5850,19 @@ fn wp257_bug_class_variant_probes() {
         let (ok, text) = run_real_preflight(&env);
         assert!(!ok, "wrapper --sysroot=<empty> must fail preflight:\n{text}");
         assert!(
-            text.contains("Kiln default C++ library")
+            text.contains("is not the clang++ of Kiln's selected LLVM")
+                && text.contains("Kiln default search list")
                 && text.contains("reported no GCC installation"),
-            "wrapper --sysroot=<empty> must trip both V-1 and V-2:\n{text}"
+            "wrapper --sysroot=<empty> must trip identity, search list, and GCC:\n{text}"
         );
     }
 }
 
-/// Builds a fake host whose `clang++-19` prints `default` + `oracle_sys` for
-/// default `-v` and `oracle_lc` + `oracle_lc_sys` for `-stdlib=libc++`, while
-/// Kiln reports `kiln_libstdcxx`, `kiln_lc`, and `kiln_sys`.
+/// Builds a fake host (identity satisfied, builtin slot present) whose
+/// `clang++-19` prints `default` + `oracle_builtin` + `oracle_sys` for default
+/// `-v` and `oracle_lc` + `oracle_builtin` + `oracle_sys` for `-stdlib=libc++`,
+/// while Kiln reports `kiln_libstdcxx` + `kiln_builtin` + `kiln_sys` and
+/// `kiln_lc` + `kiln_builtin` + `kiln_sys`.
 #[allow(clippy::too_many_arguments, reason = "explicit fake-host include list fixture")]
 fn wp257_fake_include_list_failures(
     tag: &str,
@@ -5591,17 +5875,25 @@ fn wp257_fake_include_list_failures(
 ) -> Vec<String> {
     let f = Fixture::empty(tag);
     let bin = f.path("bin");
-    std::fs::create_dir_all(&bin).unwrap();
+    let llvm = f.path("llvm");
+    let libcxx = llvm.join("include/c++/v1");
+    let oracle_builtin = llvm.join("lib/clang/19/include");
     let gcc = f.path("gcc/aarch64-linux-gnu/14");
-    std::fs::create_dir_all(&gcc).unwrap();
-    let gcc = gcc.canonicalize().unwrap();
-    let libcxx = f.path("llvm/include/c++/v1");
-    std::fs::create_dir_all(&libcxx).unwrap();
+    let res = f.path("res");
+    let kiln_builtin = res.join("include");
+    let usr_inc = f.path("usr_inc");
+    for d in [&bin, &libcxx, &oracle_builtin, &gcc, &kiln_builtin, &usr_inc] {
+        std::fs::create_dir_all(d).unwrap();
+    }
     std::fs::write(libcxx.join("ranges"), "//\n").unwrap();
+    let llvm = llvm.canonicalize().unwrap();
     let libcxx = libcxx.canonicalize().unwrap();
-    let usr_inc = PathBuf::from("/usr/include")
-        .canonicalize()
-        .unwrap_or_else(|_| PathBuf::from("/usr/include"));
+    let oracle_builtin = oracle_builtin.canonicalize().unwrap();
+    let gcc = gcc.canonicalize().unwrap();
+    let res = res.canonicalize().unwrap();
+    let kiln_builtin = kiln_builtin.canonicalize().unwrap();
+    let usr_inc = usr_inc.canonicalize().unwrap();
+
     let list = |dirs: &[&Path]| {
         let mut s = String::new();
         for d in dirs {
@@ -5622,36 +5914,41 @@ fn wp257_fake_include_list_failures(
     let one_sys: [&Path; 1] = [usr_inc.as_path()];
     let (oracle_sys, kiln_sys) = sys_lists.unwrap_or((&one_sys, &one_sys));
     let kiln_base = kiln_lc.last().unwrap();
-    let _ = write_script(
+    let clangxx = write_script(
         &f,
         "bin/clang++-19",
         &format!(
-            "if [ \"$1\" = --version ]; then echo 'Debian clang version 19.1.7 (fake)'; exit 0; fi\n\
-             if [ \"$1\" = -stdlib=libc++ ]; then\n\
-               printf 'Selected GCC installation: {g}\\n#include \"...\" search starts here:\\n{q}#include <...> search starts here:\\n{olc}{osys}End of search list.\\n' >&2; exit 0\n\
-             fi\n\
-             if [ \"$1\" = -nostdinc++ ]; then\n\
-               printf '#include \"...\" search starts here:\\n#include <...> search starts here:\\n{osys}End of search list.\\n' >&2; exit 0\n\
-             fi\n\
-             printf 'Selected GCC installation: {g}\\n#include \"...\" search starts here:\\n{q}#include <...> search starts here:\\n{d}{osys}End of search list.\\n' >&2\n\
+            "is_lc=0; no_b=0\n\
+             for a in \"$@\"; do\n\
+               case \"$a\" in -stdlib=libc++) is_lc=1 ;; -nobuiltininc) no_b=1 ;; esac\n\
+             done\n\
+             printf 'Debian clang version 19.1.7 (fake)\\nSelected GCC installation: {g}\\n#include \"...\" search starts here:\\n{q}#include <...> search starts here:\\n' >&2\n\
+             if [ \"$is_lc\" = 1 ]; then printf '{olc}' >&2; else printf '{d}' >&2; fi\n\
+             if [ \"$no_b\" = 0 ]; then printf ' {ob}\\n' >&2; fi\n\
+             printf '{osys}End of search list.\\n' >&2\n\
              exit 0\n",
             g = gcc.display(),
             q = list(quote_dirs),
             olc = list(oracle_lc),
-            osys = list(oracle_sys),
             d = list(default),
+            ob = oracle_builtin.display(),
+            osys = list(oracle_sys),
         ),
-    );
-    let res = f.path("res");
-    std::fs::create_dir_all(&res).unwrap();
+    )
+    .canonicalize()
+    .unwrap();
+    let search_json =
+        fake_search_json(kiln_libstdcxx, kiln_lc, &[kiln_builtin.as_path()], kiln_sys);
     let json = format!(
-        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":null,"llvm_major":null,"libcxx_include_base":"{lc}","libcxx_include_dirs":[{klc}],"gcc":{{"path":"{g}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":[{k}],"system_include_dirs":[{ksys}],"resource_dir":"{r}"}}"#,
+        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{llvm}","llvm_major":19,"clangxx":"{cxx}","libcxx_include_base":"{lc}","libcxx_include_dirs":[{klc}],"gcc":{{"path":"{g}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":[{k}],"resource_dir":"{r}","search":{search}}}"#,
+        llvm = json_escape(&llvm.to_string_lossy()),
+        cxx = json_escape(&clangxx.to_string_lossy()),
         lc = json_escape(&kiln_base.to_string_lossy()),
         klc = arr(kiln_lc),
         g = json_escape(&gcc.to_string_lossy()),
         k = arr(kiln_libstdcxx),
-        ksys = arr(kiln_sys),
         r = json_escape(&res.to_string_lossy()),
+        search = search_json,
     );
     f.write("tc.json", &json);
     let cargo = write_fake_cargo(
@@ -5680,7 +5977,15 @@ fn wp257_default_cxx_list_is_compared_whole_and_in_order() {
     let (a, b, c) =
         (a.canonicalize().unwrap(), b.canonicalize().unwrap(), c.canonicalize().unwrap());
     let run = |tag: &str, oracle: &[&Path], kiln: &[&Path]| {
-        wp257_fake_include_list_failures(tag, oracle, kiln, None, None, &[], "default C++")
+        wp257_fake_include_list_failures(
+            tag,
+            oracle,
+            kiln,
+            None,
+            None,
+            &[],
+            "Kiln default search list",
+        )
     };
     let same = run("wp257-sf2-same", &[&a, &b, &c], &[&a, &b, &c]);
     assert!(same.is_empty(), "control: same default list must pass: {same:?}");
@@ -5714,7 +6019,7 @@ fn wp257_libcxx_list_is_compared_in_order() {
         Some((&kiln, &kiln)),
         None,
         &[],
-        "Kiln libc++ include base",
+        "Kiln -stdlib=libc++ search list",
     );
     assert!(same.is_empty(), "control: same libc++ list must pass: {same:?}");
     let swapped: [&Path; 2] = [&base, &pt];
@@ -5725,14 +6030,15 @@ fn wp257_libcxx_list_is_compared_in_order() {
         Some((&swapped, &kiln)),
         None,
         &[],
-        "Kiln libc++ include base",
+        "Kiln -stdlib=libc++ search list",
     );
     assert!(!got.is_empty(), "swapped libc++ dir order must fail preflight");
 }
 
 /// WP-257 FR2 SF-3 (kills ME): a `clang++-19` wrapper adding `-idirafter <dir>`
 /// appends a directory to `<...>` AFTER the C++ standard library that Kiln does
-/// not search; preflight MUST fail naming both full system include lists.
+/// not search; preflight MUST fail with BOTH the identity message AND the
+/// default search-list difference naming the extra directory.
 #[test]
 fn wp257_oracle_idirafter_fails_preflight() {
     let f = Fixture::empty("wp257-sf3-idirafter");
@@ -5741,7 +6047,7 @@ fn wp257_oracle_idirafter_fails_preflight() {
     let extra = extra.canonicalize().unwrap();
     std::fs::write(extra.join("only_in_oracle.h"), "int only_in_oracle;\n").unwrap();
     let mut env = real_host_step_env();
-    let real = find_on_path_var(&gate_lookup_var(&env, "PATH").unwrap(), "clang++-19");
+    let real = host_kiln_clangxx();
     let wrapper = write_script(
         &f,
         "bin/clang++-19",
@@ -5749,15 +6055,13 @@ fn wp257_oracle_idirafter_fails_preflight() {
     );
     // Confirm the wrapper actually changes the oracle's verdict.
     f.write("t.cpp", "#include <only_in_oracle.h>\nint main() { return only_in_oracle; }\n");
-    let ran = Command::new(&wrapper)
-        .args(["-fsyntax-only", "t.cpp"])
-        .current_dir(f.root())
+    let tmp = f.path("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let ran = xtask::transform::oracles::clang_command(&wrapper, &["t.cpp"], f.root(), &tmp, None)
         .output()
         .unwrap();
     assert!(ran.status.success(), "wrapper oracle accepts the TU: {ran:?}");
-    let plain = Command::new(&real)
-        .args(["-fsyntax-only", "t.cpp"])
-        .current_dir(f.root())
+    let plain = xtask::transform::oracles::clang_command(&real, &["t.cpp"], f.root(), &tmp, None)
         .output()
         .unwrap();
     assert!(!plain.status.success(), "plain clang rejects it");
@@ -5766,15 +6070,17 @@ fn wp257_oracle_idirafter_fails_preflight() {
     let (ok, text) = run_real_preflight(&env);
     assert!(!ok, "oracle `-idirafter` directory not in Kiln must fail preflight:\n{text}");
     assert!(
-        text.contains("Kiln default system include directories")
+        text.contains("is not the clang++ of Kiln's selected LLVM")
+            && text.contains("Kiln default search list")
             && text.contains(&extra.display().to_string()),
-        "preflight must name both system include directory lists and the extra dir:\n{text}"
+        "preflight must report identity, search list diff, and the extra dir:\n{text}"
     );
 }
 
 /// WP-257 FR2 SF-3 (kills MF): a `clang++-19` wrapper adding `-iquote <dir>`
 /// populates `#include "..."` search directories that Kiln does not search;
-/// preflight MUST fail naming the quote directory.
+/// preflight MUST fail with BOTH the identity message AND the quote-directory
+/// message naming the directory.
 #[test]
 fn wp257_oracle_iquote_fails_preflight() {
     let f = Fixture::empty("wp257-sf3-iquote");
@@ -5783,7 +6089,7 @@ fn wp257_oracle_iquote_fails_preflight() {
     let extra = extra.canonicalize().unwrap();
     std::fs::write(extra.join("q.h"), "int q;\n").unwrap();
     let mut env = real_host_step_env();
-    let real = find_on_path_var(&gate_lookup_var(&env, "PATH").unwrap(), "clang++-19");
+    let real = host_kiln_clangxx();
     let _ = write_script(
         &f,
         "bin/clang++-19",
@@ -5793,8 +6099,10 @@ fn wp257_oracle_iquote_fails_preflight() {
     let (ok, text) = run_real_preflight(&env);
     assert!(!ok, "oracle `-iquote` directory not in Kiln must fail preflight:\n{text}");
     assert!(
-        text.contains("quote directories") && text.contains(&extra.display().to_string()),
-        "preflight must name the non-empty quote search directory:\n{text}"
+        text.contains("is not the clang++ of Kiln's selected LLVM")
+            && text.contains("quote directories")
+            && text.contains(&extra.display().to_string()),
+        "preflight must report identity and the non-empty quote search directory:\n{text}"
     );
 }
 
@@ -5884,31 +6192,32 @@ fn wp257_fr2_bug_class_variant_probes() {
             None,
             Some((oracle_sys, &[p1, p2])),
             &[],
-            "system include directories",
+            "Kiln default search list",
         );
         assert!(!fails.is_empty(), "{tag}: mismatched system include dirs must fail preflight");
     }
 
-    // 4. Real-host wrapper variants: `-I`, `-isystem`, `CPATH`, and libc++-only `-idirafter`/`-iquote`.
-    let base_env = real_host_step_env();
-    let real_clang = find_on_path_var(&gate_lookup_var(&base_env, "PATH").unwrap(), "clang++-19");
+    // 4. Real-host wrapper variants: `-I`, `-isystem`, `CPATH`, `C_INCLUDE_PATH`,
+    //    and libc++-only `-idirafter`/`-iquote` all fail preflight (D3 identity +
+    //    search-list comparison where lists differ).
+    let real_clang = host_kiln_clangxx();
     let extra = base.path("extra_hdr");
     std::fs::create_dir_all(&extra).unwrap();
-    for (tag, body, should_pass) in [
+    for (tag, body, expect_list_needle) in [
         (
             "dash-I",
             format!("exec '{}' -I '{}' \"$@\"\n", real_clang.display(), extra.display()),
-            false,
+            Some("Kiln default search list"),
         ),
         (
             "dash-isystem",
             format!("exec '{}' -isystem '{}' \"$@\"\n", real_clang.display(), extra.display()),
-            false,
+            Some("Kiln default search list"),
         ),
         (
             "cpath",
             format!("CPATH='{}' exec '{}' \"$@\"\n", extra.display(), real_clang.display()),
-            false,
+            Some("Kiln default search list"),
         ),
         (
             "c-include-path",
@@ -5917,7 +6226,7 @@ fn wp257_fr2_bug_class_variant_probes() {
                 extra.display(),
                 real_clang.display()
             ),
-            true,
+            None,
         ),
         (
             "libcxx-only-idirafter",
@@ -5927,7 +6236,7 @@ fn wp257_fr2_bug_class_variant_probes() {
                 extra.display(),
                 real_clang.display()
             ),
-            false,
+            Some("Kiln -stdlib=libc++ search list"),
         ),
         (
             "libcxx-only-iquote",
@@ -5937,7 +6246,7 @@ fn wp257_fr2_bug_class_variant_probes() {
                 extra.display(),
                 real_clang.display()
             ),
-            false,
+            Some("quote directories"),
         ),
     ] {
         let vf = Fixture::empty(&format!("wp257-fr2-{tag}"));
@@ -5945,7 +6254,14 @@ fn wp257_fr2_bug_class_variant_probes() {
         let mut env = real_host_step_env();
         prepend_gate_path(&mut env, &vf.path("bin"));
         let (ok, text) = run_real_preflight(&env);
-        assert_eq!(ok, should_pass, "{tag}: unexpected preflight result:\n{text}");
+        assert!(!ok, "{tag}: wrapper must fail preflight:\n{text}");
+        assert!(
+            text.contains("is not the clang++ of Kiln's selected LLVM"),
+            "{tag}: identity check must fire:\n{text}"
+        );
+        if let Some(needle) = expect_list_needle {
+            assert!(text.contains(needle), "{tag}: expected `{needle}` in:\n{text}");
+        }
     }
 }
 
@@ -6457,6 +6773,1118 @@ fn wp256_real_cargo_two_build_script_runs_fail_the_test_step() {
             assert_eq!(out.status.code(), Some(0), "{case}:\nstdout:\n{stdout}\nstderr:\n{stderr}");
             assert!(stdout.contains("ci: ok\n"), "{case}:\n{stdout}");
             assert!(!stdout.contains(refusal), "{case}:\n{stdout}");
+        }
+    }
+}
+
+/// WP-257 FR3 (Design 257r §6, kills M-SLOT): a `clang++-19` wrapper adding
+/// `-nobuiltininc` changes the oracle's verdict on `#include <stddef.h>`
+/// (wrapper rejects, real accepts) and MUST fail preflight with BOTH the
+/// identity message AND the builtin-slot message.
+#[test]
+fn wp257_oracle_nobuiltininc_fails_preflight() {
+    let f = Fixture::empty("wp257-257r-nobuiltininc");
+    let real = host_kiln_clangxx();
+    let wrapper = write_script(
+        &f,
+        "bin/clang++-19",
+        &format!("exec '{}' -nobuiltininc \"$@\"\n", real.display()),
+    );
+    f.write("t.cpp", "#include <stddef.h>\nint x = sizeof(size_t);\n");
+    let tmp = f.path("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let real_out =
+        xtask::transform::oracles::clang_command(&real, &["t.cpp"], f.root(), &tmp, None)
+            .output()
+            .unwrap();
+    assert!(real_out.status.success(), "real clang++ accepts <stddef.h>: {real_out:?}");
+    let wrap_out =
+        xtask::transform::oracles::clang_command(&wrapper, &["t.cpp"], f.root(), &tmp, None)
+            .output()
+            .unwrap();
+    assert!(!wrap_out.status.success(), "nobuiltininc wrapper must reject <stddef.h>");
+
+    let mut env = real_host_step_env();
+    prepend_gate_path(&mut env, &f.path("bin"));
+    let (ok, text) = run_real_preflight(&env);
+    assert!(!ok, "wrapper adding -nobuiltininc must fail preflight:\n{text}");
+    assert!(
+        text.contains("is not the clang++ of Kiln's selected LLVM")
+            && text.contains("empty builtin slot"),
+        "preflight must report BOTH identity and empty builtin slot:\n{text}"
+    );
+}
+
+/// WP-257 FR3 (Design 257r §6, kills M-ID): a `clang++-19` wrapper adding
+/// `-resource-dir D` (with `D/include/only_in_res.h`) changes the oracle's
+/// verdict (wrapper accepts `#include <only_in_res.h>`, real rejects), while
+/// both sides' marked search lists still compare EQUAL (the moved resource
+/// include dir sits in the single builtin slot). Preflight MUST fail with the
+/// identity message ONLY.
+#[test]
+fn wp257_oracle_moved_resource_dir_fails_preflight() {
+    let f = Fixture::empty("wp257-257r-moved-resdir");
+    let real = host_kiln_clangxx();
+    let fake_res = f.path("moved-res");
+    let fake_res_inc = fake_res.join("include");
+    std::fs::create_dir_all(&fake_res_inc).unwrap();
+    std::fs::write(fake_res_inc.join("only_in_res.h"), "int from_moved_res = 7;\n").unwrap();
+    let wrapper = write_script(
+        &f,
+        "bin/clang++-19",
+        &format!("exec '{}' -resource-dir '{}' \"$@\"\n", real.display(), fake_res.display()),
+    );
+    f.write("t.cpp", "#include <only_in_res.h>\nint main() { return from_moved_res; }\n");
+    let tmp = f.path("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let wrap_out =
+        xtask::transform::oracles::clang_command(&wrapper, &["t.cpp"], f.root(), &tmp, None)
+            .output()
+            .unwrap();
+    assert!(wrap_out.status.success(), "moved -resource-dir wrapper accepts: {wrap_out:?}");
+    let real_out =
+        xtask::transform::oracles::clang_command(&real, &["t.cpp"], f.root(), &tmp, None)
+            .output()
+            .unwrap();
+    assert!(!real_out.status.success(), "real clang++ rejects <only_in_res.h>");
+
+    let mut env = real_host_step_env();
+    prepend_gate_path(&mut env, &f.path("bin"));
+    let (ok, text) = run_real_preflight(&env);
+    assert!(!ok, "moved -resource-dir wrapper must fail preflight:\n{text}");
+    assert!(
+        text.contains("is not the clang++ of Kiln's selected LLVM"),
+        "identity check must fire:\n{text}"
+    );
+    // The marked search lists compare EQUAL because the moved `<D>/include` is
+    // removed by `-nobuiltininc` at the exact same slot; identity is the ONLY
+    // check catching this wrapper (kills M-ID).
+    assert!(
+        !text.contains("differs from clang oracle")
+            && !text.contains("empty builtin slot")
+            && !text.contains("quote directories")
+            && !text.contains("search lists could not be probed"),
+        "search lists must compare equal so identity is the sole check firing:\n{text}"
+    );
+}
+
+/// WP-257 FR3 (Design 257r §6): a `clang++-19` wrapper setting a relative
+/// `CPATH=zz_rel` (`zz_rel` absent from the repo root, present in a transform
+/// test tree) changes the oracle's verdict in the test tree while changing no
+/// search list at the repo root. Preflight MUST fail with the identity message.
+#[test]
+fn wp257_relative_cpath_entry_fails_preflight() {
+    let f = Fixture::empty("wp257-257r-rel-cpath");
+    let real = host_kiln_clangxx();
+    let wrapper = write_script(
+        &f,
+        "bin/clang++-19",
+        &format!("CPATH=zz_rel exec '{}' \"$@\"\n", real.display()),
+    );
+    let tree = f.path("tree");
+    std::fs::create_dir_all(tree.join("zz_rel")).unwrap();
+    std::fs::write(tree.join("zz_rel/only_rel.h"), "int from_rel = 1;\n").unwrap();
+    std::fs::write(tree.join("t.cpp"), "#include <only_rel.h>\nint main() { return from_rel; }\n")
+        .unwrap();
+    let tmp = f.path("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let wrap_out =
+        xtask::transform::oracles::clang_command(&wrapper, &["t.cpp"], &tree, &tmp, None)
+            .output()
+            .unwrap();
+    assert!(wrap_out.status.success(), "CPATH=zz_rel wrapper accepts in tree: {wrap_out:?}");
+    let real_out = xtask::transform::oracles::clang_command(&real, &["t.cpp"], &tree, &tmp, None)
+        .output()
+        .unwrap();
+    assert!(!real_out.status.success(), "real clang++ rejects <only_rel.h>");
+
+    let mut env = real_host_step_env();
+    prepend_gate_path(&mut env, &f.path("bin"));
+    let (ok, text) = run_real_preflight(&env);
+    assert!(!ok, "wrapper exporting relative CPATH=zz_rel must fail preflight:\n{text}");
+    assert!(
+        text.contains("is not the clang++ of Kiln's selected LLVM"),
+        "identity check must catch relative CPATH wrapper:\n{text}"
+    );
+}
+
+/// WP-257 FR3 (Design 257r §6, kills M-ENV & M-CFG): with no wrapper and
+/// `CPATH`, `CPLUS_INCLUDE_PATH`, `CCC_OVERRIDE_OPTIONS` exported in the
+/// caller:
+/// (a) a stand-in started by `oracles::clang_command` sees `TMPDIR` and
+///     nothing else, and `--no-default-config` as its first argument;
+/// (b) the real `clang++-19` through `clang_command` (and via direct `xtask
+///     transform --clang-lint` with those variables exported in the caller)
+///     rejects `#include <only_rel.h>` with `CPATH=zz_rel` and `zz_rel` present;
+/// (c) with `--config-user-dir=<dir>` holding `clang++.cfg` defining a macro,
+///     `clang_command`'s `--no-default-config` prevents the macro from being
+///     defined (while omitting `--no-default-config` defines it).
+#[test]
+#[allow(clippy::too_many_lines, reason = "verifies D1 parts (a), (b), and (c) end-to-end")]
+fn wp257_oracle_spawn_has_exact_environment() {
+    let f = Fixture::empty("wp257-257r-exact-env");
+    let real = host_kiln_clangxx();
+    let tmp = f.path("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    // (a) Compiled stand-in started by `oracles::clang_command` sees ONLY `TMPDIR`
+    //     and `--no-default-config` first (kills M-ENV & M-CFG).
+    let dumps = f.path("dumps");
+    std::fs::create_dir_all(&dumps).unwrap();
+    let standin = write_fake_cargo(
+        &f,
+        "standin-clang",
+        &format!("dump_env_seq={}|standin\n", dumps.display()),
+    );
+    let out_a =
+        xtask::transform::oracles::clang_command(&standin, &["t.cpp"], f.root(), &tmp, None)
+            .output()
+            .unwrap();
+    assert!(out_a.status.success(), "{out_a:?}");
+    let seen_a = ci::parse_nul_env(&std::fs::read(dumps.join("standin-0.env")).unwrap()).unwrap();
+    assert_eq!(
+        seen_a.len(),
+        1,
+        "clang_command must clear caller env leaving ONLY TMPDIR, got: {seen_a:?}"
+    );
+    assert_eq!(
+        seen_a.get(std::ffi::OsStr::new("TMPDIR")).map(PathBuf::from).as_deref(),
+        Some(tmp.as_path()),
+        "TMPDIR must be set to tmp: {seen_a:?}"
+    );
+    let raw_args = std::fs::read(dumps.join("standin-0.args")).unwrap();
+    let argv: Vec<String> = raw_args
+        .split(|&b| b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect();
+    assert_eq!(
+        argv.first().map(String::as_str),
+        Some("--no-default-config"),
+        "first arg of clang_command must be --no-default-config: {argv:?}"
+    );
+
+    // (b) Real `clang++-19` via direct `xtask transform --clang-lint` with
+    //     `CPATH=zz_rel`, `CPLUS_INCLUDE_PATH=<abs>`, `C_INCLUDE_PATH=<abs>`,
+    //     `CCC_OVERRIDE_OPTIONS="# +-E"` exported in the caller's environment
+    //     still rejects `#include <only_rel.h>` even when `zz_rel/only_rel.h`
+    //     exists inside the test tree!
+    let ws = f.path("direct_ws");
+    let area = ws.join("tests/transform/migrate/cpath_probe");
+    std::fs::create_dir_all(area.join("pre/zz_rel")).unwrap();
+    std::fs::create_dir_all(area.join("post/zz_rel")).unwrap();
+    let abs_inc = f.path("abs_inc");
+    std::fs::create_dir_all(&abs_inc).unwrap();
+    std::fs::write(abs_inc.join("only_abs.h"), "int from_abs = 2;\n").unwrap();
+    std::fs::write(area.join("pre/zz_rel/only_rel.h"), "int from_rel = 1;\n").unwrap();
+    std::fs::write(area.join("post/zz_rel/only_rel.h"), "int from_rel = 1;\n").unwrap();
+    std::fs::write(
+        area.join("test.txt"),
+        "spec: namespace-migration §5.1\nrun: migrate --from a --to b\nstate: verified\n",
+    )
+    .unwrap();
+    std::fs::write(area.join("why.md"), "D1 env probe.\n").unwrap();
+    std::fs::write(area.join("expect.txt"), "state verified\n").unwrap();
+    std::fs::write(
+        area.join("pre/a.cpp"),
+        "#include <only_rel.h>\nnamespace a { int f() { return from_rel; } }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        area.join("post/a.cpp"),
+        "#include <only_rel.h>\nnamespace b { int f() { return from_rel; } }\n",
+    )
+    .unwrap();
+    // Control: raw `clang++` WITH `CPATH=zz_rel` accepts `pre/a.cpp`.
+    let ctrl_b = Command::new(&real)
+        .args(["-fsyntax-only", "a.cpp"])
+        .current_dir(area.join("pre"))
+        .env("CPATH", "zz_rel")
+        .output()
+        .unwrap();
+    assert!(ctrl_b.status.success(), "control: raw clang++ with CPATH=zz_rel accepts");
+    // Direct `xtask transform --clang-lint` with CPATH/CPLUS_INCLUDE_PATH/C_INCLUDE_PATH/CCC_OVERRIDE_OPTIONS
+    // MUST reject `pre/a.cpp` (cannot see `only_rel.h`, and `CCC_OVERRIDE_OPTIONS` does not turn off checking).
+    let out_b = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["transform", "--clang-lint"])
+        .current_dir(&ws)
+        .env("CARGO_MANIFEST_DIR", ws.join("xtask"))
+        .env("SLIP_CLANG", &real)
+        .env("SLIP_TEST_ROOT", f.root())
+        .env("CPATH", "zz_rel")
+        .env("CPLUS_INCLUDE_PATH", &abs_inc)
+        .env("C_INCLUDE_PATH", &abs_inc)
+        .env("CCC_OVERRIDE_OPTIONS", "# +-E")
+        .output()
+        .unwrap();
+    assert!(
+        !out_b.status.success(),
+        "direct xtask transform must reject <only_rel.h> despite caller CPATH/CCC_OVERRIDE_OPTIONS:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out_b.stdout),
+        String::from_utf8_lossy(&out_b.stderr)
+    );
+    let out_b_text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out_b.stdout),
+        String::from_utf8_lossy(&out_b.stderr)
+    );
+    assert!(
+        out_b_text.contains("only_rel.h"),
+        "expected missing header error for only_rel.h:\n{out_b_text}"
+    );
+
+    // (c) `--config-user-dir=<dir>` holding `clang++.cfg` defining `ZZ_CFG_MACRO`:
+    //     with `clang_command` (`--no-default-config` first), the macro is NOT
+    //     defined; without `--no-default-config` (control), it IS defined!
+    let cfg_dir = f.path("user_cfg");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    std::fs::write(cfg_dir.join("clang++.cfg"), "-DZZ_CFG_MACRO=1\n").unwrap();
+    let cfg_src = f.path("cfg_check.cpp");
+    std::fs::write(
+        &cfg_src,
+        "#ifdef ZZ_CFG_MACRO\n#error config file was read\n#endif\nint ok = 0;\n",
+    )
+    .unwrap();
+    let cfg_flag = format!("--config-user-dir={}", cfg_dir.display());
+    // Control: without `--no-default-config`, clang reads `clang++.cfg` and errors.
+    let ctrl_c = Command::new(&real)
+        .args([cfg_flag.as_str(), "-fsyntax-only", "cfg_check.cpp"])
+        .current_dir(f.root())
+        .output()
+        .unwrap();
+    assert!(
+        !ctrl_c.status.success(),
+        "control: clang++ without --no-default-config must read clang++.cfg"
+    );
+    // Through `clang_command`: `--no-default-config` comes first, so `ZZ_CFG_MACRO` is NOT defined!
+    let out_c = xtask::transform::oracles::clang_command(
+        &real,
+        &[cfg_flag.as_str(), "cfg_check.cpp"],
+        f.root(),
+        &tmp,
+        None,
+    )
+    .output()
+    .unwrap();
+    assert!(
+        out_c.status.success(),
+        "clang_command must suppress clang++.cfg via --no-default-config:\nstderr: {}",
+        String::from_utf8_lossy(&out_c.stderr)
+    );
+}
+
+/// WP-257 FR3 (Design 257r §6, kills M-SHAPE): a stand-in `clang++-19` records
+/// EVERY preflight run; every single invocation MUST have `--no-default-config`
+/// first, `-fsyntax-only`, and ONLY `TMPDIR` in its environment.
+#[test]
+fn wp257_preflight_probes_use_the_oracle_spawn() {
+    let host = FakeHost::complete("wp257-257r-probe-shape");
+    let dumps = host.f.path("probe_dumps");
+    std::fs::create_dir_all(&dumps).unwrap();
+    // Move original stub to `fake_bin/clang++-19.sh` and front `fake_bin/clang++-19`
+    // with compiled `fake-cargo` recording exact pre-shell env + argv for every run!
+    let orig_script = std::fs::read_to_string(host.f.path("fake_bin/clang++-19")).unwrap();
+    std::fs::remove_file(host.f.path("fake_bin/clang++-19")).unwrap();
+    let inner_body = orig_script
+        .strip_prefix("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n")
+        .expect("stub header");
+    let inner = write_script(&host.f, "fake_bin/clang++-19.sh", inner_body);
+    let standin = write_fake_cargo(
+        &host.f,
+        "fake_bin/clang++-19",
+        &format!("dump_env_seq={}|preflight-oracle\nexec={}\n", dumps.display(), inner.display()),
+    );
+    let standin_real = standin.canonicalize().unwrap();
+    host.write_toolchain_json(&format!(
+        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
+        json_escape(&host.llvm_dir.to_string_lossy()),
+        json_escape(&standin_real.to_string_lossy()),
+        json_escape(&host.libcxx_dir.to_string_lossy()),
+        json_escape(&host.libcxx_dir.to_string_lossy()),
+        json_escape(&host.gcc_dir.to_string_lossy()),
+        json_escape(&host.libstdcxx_dir.to_string_lossy()),
+        json_escape(&host.resource_dir.to_string_lossy()),
+        host.default_search_json(),
+    ));
+    let mut env = host.step_env();
+    env.set_gate_var("TERM", "xterm-must-not-reach-oracle");
+    let info = ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
+    let failures = ci::check_preflight(&info, &env);
+    assert!(failures.is_empty(), "stand-in preflight must pass: {failures:?}");
+
+    let mut count = 0usize;
+    for idx in 0.. {
+        let ep = dumps.join(format!("preflight-oracle-{idx}.env"));
+        if !ep.is_file() {
+            break;
+        }
+        count += 1;
+        let ap = dumps.join(format!("preflight-oracle-{idx}.args"));
+        let seen = ci::parse_nul_env(&std::fs::read(&ep).unwrap()).unwrap();
+        let raw_args = std::fs::read(&ap).unwrap();
+        let argv: Vec<String> = raw_args
+            .split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect();
+        assert_eq!(
+            argv.first().map(String::as_str),
+            Some("--no-default-config"),
+            "probe {idx} must pass --no-default-config first: {argv:?}"
+        );
+        assert!(
+            argv.iter().any(|a| a == "-fsyntax-only"),
+            "probe {idx} must pass -fsyntax-only: {argv:?}"
+        );
+        assert_eq!(
+            seen.len(),
+            1,
+            "probe {idx} must receive ONLY TMPDIR in env, got {seen:?} (argv={argv:?})"
+        );
+        assert!(seen.contains_key(std::ffi::OsStr::new("TMPDIR")));
+    }
+    assert_eq!(count, 4, "preflight must run clang++-19 exactly 4 times (all via clang_command)");
+}
+
+/// WP-257 FR3 (Design 257r §6, kills M-SLOT, M-SLOT2, M-PURE): fake host with
+/// identity satisfied tests every builtin-slot edge case:
+/// - oracle has no builtin entry -> fail
+/// - Kiln has no builtin entry -> fail
+/// - slot before C++ directories -> fail
+/// - slot after `/usr/local/include` -> fail
+/// - slot last (after `/usr/include`) -> fail
+/// - two separate builtin runs on one side -> fail
+/// - `-nobuiltininc` list is a reordering (not a pure removal) -> fail
+/// - Kiln's run of 2 vs oracle's run of 1 at the exact same slot -> pass!
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers all 8 Design 257r §6 builtin-slot cases")]
+fn wp257_builtin_slot_is_compared() {
+    let f = Fixture::empty("wp257-257r-slot");
+    let mk = |rel: &str| {
+        let p = f.path(rel);
+        std::fs::create_dir_all(&p).unwrap();
+        p.canonicalize().unwrap()
+    };
+    let cxx = mk("inc/c++/14");
+    let lc = mk("llvm/include/c++/v1");
+    std::fs::write(lc.join("ranges"), "//\n").unwrap();
+    let kb1 = mk("res/include-clang22");
+    let kb2 = mk("res/include");
+    let ob1 = mk("llvm/lib/clang/19/include");
+    let ob2 = mk("llvm/lib/clang/19/extra-builtin");
+    let local = mk("usr_local_inc");
+    let usr = mk("usr_inc");
+
+    let run_case = |tag: &str,
+                    oracle_def_with: &[&Path],
+                    oracle_def_without: &[&Path],
+                    kiln_def_with: &[&Path],
+                    kiln_def_without: &[&Path]|
+     -> Vec<String> {
+        let host = FakeHost::complete(tag);
+        let fmt_lines = |dirs: &[&Path]| -> String {
+            use std::fmt::Write as _;
+            let mut s = String::new();
+            for d in dirs {
+                let _ = write!(s, " {}\\n", d.display());
+            }
+            s
+        };
+        let fmt_json = |dirs: &[&Path]| -> String {
+            dirs.iter()
+                .map(|d| format!("\"{}\"", json_escape(&d.to_string_lossy())))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let clangxx = replace_fixture_script(
+            &host.f,
+            "fake_bin/clang++-19",
+            &format!(
+                "is_lc=0; no_b=0\n\
+                 for a in \"$@\"; do\n\
+                   case \"$a\" in -stdlib=libc++) is_lc=1 ;; -nobuiltininc) no_b=1 ;; esac\n\
+                 done\n\
+                 printf 'Debian clang version 19.1.7 (fake)\\nSelected GCC installation: {g}\\n#include \"...\" search starts here:\\n#include <...> search starts here:\\n' >&2\n\
+                 if [ \"$is_lc\" = 1 ]; then\n\
+                   printf ' {lc}\\n' >&2\n\
+                   if [ \"$no_b\" = 0 ]; then printf ' {ob1}\\n' >&2; fi\n\
+                   printf ' {local}\\n {usr}\\n' >&2\n\
+                 elif [ \"$no_b\" = 0 ]; then\n\
+                   printf '{odw}' >&2\n\
+                 else\n\
+                   printf '{odwo}' >&2\n\
+                 fi\n\
+                 printf 'End of search list.\\n' >&2\n\
+                 exit 0\n",
+                g = host.gcc_dir.display(),
+                lc = lc.display(),
+                ob1 = ob1.display(),
+                local = local.display(),
+                usr = usr.display(),
+                odw = fmt_lines(oracle_def_with),
+                odwo = fmt_lines(oracle_def_without),
+            ),
+        )
+        .canonicalize()
+        .unwrap();
+        let search_json = format!(
+            r#"[{{"flags":[],"quote":[],"angled":[{kdw}]}},{{"flags":["-nobuiltininc"],"quote":[],"angled":[{kdwo}]}},{{"flags":["-stdlib=libc++"],"quote":[],"angled":["{lc}","{kb1}","{kb2}","{local}","{usr}"]}},{{"flags":["-stdlib=libc++","-nobuiltininc"],"quote":[],"angled":["{lc}","{local}","{usr}"]}}]"#,
+            kdw = fmt_json(kiln_def_with),
+            kdwo = fmt_json(kiln_def_without),
+            lc = json_escape(&lc.to_string_lossy()),
+            kb1 = json_escape(&kb1.to_string_lossy()),
+            kb2 = json_escape(&kb2.to_string_lossy()),
+            local = json_escape(&local.to_string_lossy()),
+            usr = json_escape(&usr.to_string_lossy()),
+        );
+        host.write_toolchain_json(&format!(
+            r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
+            json_escape(&host.llvm_dir.to_string_lossy()),
+            json_escape(&clangxx.to_string_lossy()),
+            json_escape(&lc.to_string_lossy()),
+            json_escape(&lc.to_string_lossy()),
+            json_escape(&host.gcc_dir.to_string_lossy()),
+            json_escape(&cxx.to_string_lossy()),
+            json_escape(&host.resource_dir.to_string_lossy()),
+            search_json,
+        ));
+        let env = host.step_env();
+        let info = ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
+        ci::check_preflight(&info, &env)
+    };
+
+    let (cxx, kb1, kb2, ob1, ob2, local, usr) = (
+        cxx.as_path(),
+        kb1.as_path(),
+        kb2.as_path(),
+        ob1.as_path(),
+        ob2.as_path(),
+        local.as_path(),
+        usr.as_path(),
+    );
+
+    // Passing case: Kiln's run of 2 vs oracle's run of 1 at the exact same slot!
+    let pass = run_case(
+        "wp257-slot-pass",
+        &[cxx, ob1, local, usr],
+        &[cxx, local, usr],
+        &[cxx, kb1, kb2, local, usr],
+        &[cxx, local, usr],
+    );
+    assert!(pass.is_empty(), "Kiln 2-entry vs oracle 1-entry at same slot must pass: {pass:?}");
+
+    // 1. Oracle has no builtin entry.
+    let f1 = run_case(
+        "wp257-slot-no-oracle",
+        &[cxx, local, usr],
+        &[cxx, local, usr],
+        &[cxx, kb1, kb2, local, usr],
+        &[cxx, local, usr],
+    );
+    assert!(f1.iter().any(|m| m.contains("empty builtin slot")), "{f1:?}");
+
+    // 2. Kiln has no builtin entry.
+    let f2 = run_case(
+        "wp257-slot-no-kiln",
+        &[cxx, ob1, local, usr],
+        &[cxx, local, usr],
+        &[cxx, local, usr],
+        &[cxx, local, usr],
+    );
+    assert!(f2.iter().any(|m| m.contains("empty builtin slot")), "{f2:?}");
+
+    // 3. Slot before C++ directories (kills M-SLOT2).
+    let f3 = run_case(
+        "wp257-slot-before-cxx",
+        &[ob1, cxx, local, usr],
+        &[cxx, local, usr],
+        &[cxx, kb1, kb2, local, usr],
+        &[cxx, local, usr],
+    );
+    assert!(f3.iter().any(|m| m.contains("Kiln default search list")), "{f3:?}");
+
+    // 4. Slot after `/usr/local/include` (kills M-SLOT2).
+    let f4 = run_case(
+        "wp257-slot-after-local",
+        &[cxx, local, ob1, usr],
+        &[cxx, local, usr],
+        &[cxx, kb1, kb2, local, usr],
+        &[cxx, local, usr],
+    );
+    assert!(f4.iter().any(|m| m.contains("Kiln default search list")), "{f4:?}");
+
+    // 5. Slot last (after `/usr/include`, kills M-SLOT2).
+    let f5 = run_case(
+        "wp257-slot-last",
+        &[cxx, local, usr, ob1],
+        &[cxx, local, usr],
+        &[cxx, kb1, kb2, local, usr],
+        &[cxx, local, usr],
+    );
+    assert!(f5.iter().any(|m| m.contains("Kiln default search list")), "{f5:?}");
+
+    // 6. Two separate builtin runs on one side.
+    let f6 = run_case(
+        "wp257-slot-two-runs",
+        &[cxx, ob1, local, ob2, usr],
+        &[cxx, local, usr],
+        &[cxx, kb1, kb2, local, usr],
+        &[cxx, local, usr],
+    );
+    assert!(f6.iter().any(|m| m.contains("single contiguous run")), "{f6:?}");
+
+    // 7. `-nobuiltininc` list is a reordering and not a pure removal (kills M-PURE).
+    let f7 = run_case(
+        "wp257-slot-reordered",
+        &[cxx, ob1, local, usr],
+        &[cxx, usr, local],
+        &[cxx, kb1, kb2, local, usr],
+        &[cxx, local, usr],
+    );
+    assert!(f7.iter().any(|m| m.contains("not a pure removal")), "{f7:?}");
+}
+
+/// WP-257 FR3 (Design 257r §6, kills M-TABLE): fake host with identity
+/// satisfied checks that `search` must hold the exact 4 probe flag sets in
+/// order, `quote` must be empty on Kiln's side, and `clangxx: null` fails closed.
+#[test]
+fn wp257_search_table_is_exact() {
+    let run_with = |tag: &str, clangxx_json: Option<String>, search_json: String| -> Vec<String> {
+        let host = FakeHost::complete(tag);
+        let cxx_field = clangxx_json.unwrap_or_else(|| {
+            format!("\"{}\"", json_escape(&host.clangxx_path.to_string_lossy()))
+        });
+        host.write_toolchain_json(&format!(
+            r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":{cxx_field},"libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{search_json}}}"#,
+            json_escape(&host.llvm_dir.to_string_lossy()),
+            json_escape(&host.libcxx_dir.to_string_lossy()),
+            json_escape(&host.libcxx_dir.to_string_lossy()),
+            json_escape(&host.gcc_dir.to_string_lossy()),
+            json_escape(&host.libstdcxx_dir.to_string_lossy()),
+            json_escape(&host.resource_dir.to_string_lossy()),
+        ));
+        let env = host.step_env();
+        let info = ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
+        ci::check_preflight(&info, &env)
+    };
+
+    let base_host = FakeHost::complete("wp257-table-base");
+    let e0 = format!(
+        r#"{{"flags":[],"quote":[],"angled":["{}","{}","{}"]}}"#,
+        json_escape(&base_host.libstdcxx_dir.to_string_lossy()),
+        json_escape(&base_host.kiln_builtin.to_string_lossy()),
+        json_escape(&base_host.sys_dir.to_string_lossy()),
+    );
+    let e1 = format!(
+        r#"{{"flags":["-nobuiltininc"],"quote":[],"angled":["{}","{}"]}}"#,
+        json_escape(&base_host.libstdcxx_dir.to_string_lossy()),
+        json_escape(&base_host.sys_dir.to_string_lossy()),
+    );
+    let e2 = format!(
+        r#"{{"flags":["-stdlib=libc++"],"quote":[],"angled":["{}","{}","{}"]}}"#,
+        json_escape(&base_host.libcxx_dir.to_string_lossy()),
+        json_escape(&base_host.kiln_builtin.to_string_lossy()),
+        json_escape(&base_host.sys_dir.to_string_lossy()),
+    );
+    let e3 = format!(
+        r#"{{"flags":["-stdlib=libc++","-nobuiltininc"],"quote":[],"angled":["{}","{}"]}}"#,
+        json_escape(&base_host.libcxx_dir.to_string_lossy()),
+        json_escape(&base_host.sys_dir.to_string_lossy()),
+    );
+    let extra = format!(
+        r#"{{"flags":["-nostdinc"],"quote":[],"angled":["{}"]}}"#,
+        json_escape(&base_host.sys_dir.to_string_lossy()),
+    );
+
+    // 1. Missing a flag set (only 3 entries).
+    let f1 = run_with("wp257-table-missing", None, format!("[{e0},{e1},{e2}]"));
+    assert!(f1.iter().any(|m| m.contains("Kiln search table")), "{f1:?}");
+
+    // 2. One extra flag set (5 entries).
+    let f2 = run_with("wp257-table-extra", None, format!("[{e0},{e1},{e2},{e3},{extra}]"));
+    assert!(f2.iter().any(|m| m.contains("Kiln search table")), "{f2:?}");
+
+    // 3. Wrong order (swapped entries 0 and 1).
+    let f3 = run_with("wp257-table-order", None, format!("[{e1},{e0},{e2},{e3}]"));
+    assert!(f3.iter().any(|m| m.contains("Kiln search table")), "{f3:?}");
+
+    // 4. Non-empty `quote` on Kiln's side.
+    let e0_quote = format!(
+        r#"{{"flags":[],"quote":["/opt/kiln-quote"],"angled":["{}","{}","{}"]}}"#,
+        json_escape(&base_host.libstdcxx_dir.to_string_lossy()),
+        json_escape(&base_host.kiln_builtin.to_string_lossy()),
+        json_escape(&base_host.sys_dir.to_string_lossy()),
+    );
+    let f4 = run_with("wp257-table-quote", None, format!("[{e0_quote},{e1},{e2},{e3}]"));
+    assert!(f4.iter().any(|m| m.contains("quote directories")), "{f4:?}");
+
+    // 5. `clangxx: null` fails closed.
+    let f5 = run_with(
+        "wp257-table-null-clangxx",
+        Some("null".to_owned()),
+        format!("[{e0},{e1},{e2},{e3}]"),
+    );
+    assert!(f5.iter().any(|m| m.contains("selected no LLVM installation")), "{f5:?}");
+}
+
+/// WP-257 FR3 (Design 257r §6): fake host verifies host-label membership —
+/// a `libcxx_include_dirs` entry absent from Kiln's `-stdlib=libc++` search
+/// list fails preflight, and a `libstdcxx_include_dirs` entry absent from
+/// Kiln's default search list fails preflight.
+#[test]
+fn wp257_host_labels_are_in_the_compared_lists() {
+    // 1. `libcxx_include_dirs` entry absent from `-stdlib=libc++` search list.
+    let host1 = FakeHost::complete("wp257-label-libcxx");
+    let ghost_lc = host1.f.path("ghost_libcxx");
+    std::fs::create_dir_all(&ghost_lc).unwrap();
+    let ghost_lc = ghost_lc.canonicalize().unwrap();
+    host1.write_toolchain_json(&format!(
+        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}","{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
+        json_escape(&host1.llvm_dir.to_string_lossy()),
+        json_escape(&host1.clangxx_path.to_string_lossy()),
+        json_escape(&host1.libcxx_dir.to_string_lossy()),
+        json_escape(&ghost_lc.to_string_lossy()),
+        json_escape(&host1.libcxx_dir.to_string_lossy()),
+        json_escape(&host1.gcc_dir.to_string_lossy()),
+        json_escape(&host1.libstdcxx_dir.to_string_lossy()),
+        json_escape(&host1.resource_dir.to_string_lossy()),
+        host1.default_search_json(),
+    ));
+    let env1 = host1.step_env();
+    let info1 = ci::probe_host_with_cargo(host1.f.root(), host1.fake_cargo.as_os_str(), &env1);
+    let f1 = ci::check_preflight(&info1, &env1);
+    assert!(
+        f1.iter().any(|m| {
+            m.contains("`libcxx_include_dirs` label") && m.contains(&ghost_lc.display().to_string())
+        }),
+        "missing libcxx label must fail preflight: {f1:?}"
+    );
+
+    // 2. `libstdcxx_include_dirs` entry absent from default search list.
+    let host2 = FakeHost::complete("wp257-label-libstdcxx");
+    let ghost_std = host2.f.path("ghost_libstdcxx");
+    std::fs::create_dir_all(&ghost_std).unwrap();
+    let ghost_std = ghost_std.canonicalize().unwrap();
+    host2.write_toolchain_json(&format!(
+        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}","{}"],"resource_dir":"{}","search":{}}}"#,
+        json_escape(&host2.llvm_dir.to_string_lossy()),
+        json_escape(&host2.clangxx_path.to_string_lossy()),
+        json_escape(&host2.libcxx_dir.to_string_lossy()),
+        json_escape(&host2.libcxx_dir.to_string_lossy()),
+        json_escape(&host2.gcc_dir.to_string_lossy()),
+        json_escape(&ghost_std.to_string_lossy()),
+        json_escape(&host2.libstdcxx_dir.to_string_lossy()),
+        json_escape(&host2.resource_dir.to_string_lossy()),
+        host2.default_search_json(),
+    ));
+    let env2 = host2.step_env();
+    let info2 = ci::probe_host_with_cargo(host2.f.root(), host2.fake_cargo.as_os_str(), &env2);
+    let f2 = ci::check_preflight(&info2, &env2);
+    assert!(
+        f2.iter().any(|m| {
+            m.contains("`libstdcxx_include_dirs` label")
+                && m.contains(&ghost_std.display().to_string())
+        }),
+        "missing libstdcxx label must fail preflight: {f2:?}"
+    );
+}
+
+/// WP-257 FR3 (Option A ruling): when an LLVM prefix on `PATH` lacks `opt`,
+/// real Kiln selects no LLVM (`llvm_dir: null`, `llvm_major: null`,
+/// `clangxx: null`) and preflight fails naming what Kiln looked for
+/// (`opt`, `llc`, `clang++`) and how to fix it (`llvm-19`).
+#[test]
+fn wp257_no_selected_llvm_fails_preflight_naming_the_tools() {
+    let f = Fixture::empty("wp257-no-opt-llvm");
+    let no_opt_llvm = f.path("llvm-19-no-opt");
+    std::fs::create_dir_all(no_opt_llvm.join("lib/clang/19")).unwrap();
+    std::fs::create_dir_all(no_opt_llvm.join("include/c++/v1")).unwrap();
+    std::fs::write(no_opt_llvm.join("include/c++/v1/ranges"), "// fake\n").unwrap();
+    let no_opt_llvm = no_opt_llvm.canonicalize().unwrap();
+    // Has `llc`, `clang++`, `llvm-config`, but intentionally NO `opt`!
+    for tool in ["llc", "clang++"] {
+        let _ = write_script(&f, &format!("llvm-19-no-opt/bin/{tool}"), "exit 0\n");
+    }
+    let _ = write_script(
+        &f,
+        "llvm-19-no-opt/bin/llvm-config",
+        &format!(
+            "case \"$1\" in --version) echo 19.1.7;; --prefix) echo '{}';; *) exit 0;; esac\n",
+            no_opt_llvm.display()
+        ),
+    );
+
+    // 1. Real `slip toolchain --json` pointed at an `opt`-less LLVM prefix
+    //    via `KILN_LLVM_DIR` fails closed naming the missing `bin/opt`.
+    let real_env = real_host_step_env();
+    let cargo = real_env.cargo();
+    let built = test_runner::command_with_env(&cargo, &real_env.gate_env)
+        .args(xtask::transform::BUILD_SLIP_ARGS)
+        .current_dir(repo_root())
+        .output()
+        .expect("build slip");
+    assert!(built.status.success(), "{built:?}");
+    let slip_exe =
+        xtask::transform::slip_from_cargo_messages(&String::from_utf8(built.stdout).unwrap())
+            .expect("slip executable");
+    let out = test_runner::command_with_env(&slip_exe, &real_env.gate_env)
+        .env("KILN_LLVM_DIR", &no_opt_llvm)
+        .env("PATH", no_opt_llvm.join("bin"))
+        .args(["toolchain", "--json"])
+        .current_dir(repo_root())
+        .output()
+        .expect("run slip toolchain --json");
+    assert!(!out.status.success(), "explicit opt-less KILN_LLVM_DIR must fail closed: {out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("bin/opt"), "expected missing bin/opt in stderr:\n{stderr}");
+
+    // 2. When Kiln selects no LLVM (`llvm_dir: null`, `llvm_major: null`,
+    //    `clangxx: null`, as on a host whose PATH LLVM lacks `opt` and has no
+    //    `/usr/lib/llvm-19/bin/opt`), preflight fails naming `opt`, `llc`,
+    //    `clang++`, and `llvm-19`.
+    let host = FakeHost::complete("wp257-no-opt-preflight");
+    host.write_toolchain_json(&format!(
+        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":null,"llvm_major":null,"clangxx":null,"libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
+        json_escape(&host.libcxx_dir.to_string_lossy()),
+        json_escape(&host.libcxx_dir.to_string_lossy()),
+        json_escape(&host.gcc_dir.to_string_lossy()),
+        json_escape(&host.libstdcxx_dir.to_string_lossy()),
+        json_escape(&host.resource_dir.to_string_lossy()),
+        host.default_search_json(),
+    ));
+    let env = host.step_env();
+    let info = ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
+    let failures = ci::check_preflight(&info, &env);
+    assert!(
+        failures.iter().any(|m| {
+            m.contains("selected no LLVM installation")
+                && m.contains("opt")
+                && m.contains("llc")
+                && m.contains("clang++")
+                && m.contains("llvm-19")
+        }),
+        "missing selected LLVM must name opt, llc, clang++, and llvm-19: {failures:#?}"
+    );
+}
+
+/// WP-257 FR3 (Design 257r §6 variant probes): exercises every variant class
+/// listed in Design 257r §6:
+/// 1. Wrappers adding flags: `-nobuiltininc`, `-resource-dir`, `-D`, `-U`,
+///    `-std=`, `-include`, `-imacros`, `-fms-extensions`, `--sysroot`,
+///    `-isysroot`, `-ivfsoverlay`, `-working-directory`, `--config=<file>`.
+/// 2. Wrappers setting env vars: relative `CPATH`, absolute `CPLUS_INCLUDE_PATH`,
+///    `CCC_OVERRIDE_OPTIONS`.
+/// 3. File identity: copy of real driver, hard link (on same fs), symlink to
+///    another program (`clang-19`) -> ALL refused by identity; symlink to real
+///    driver in another directory -> PASSES with unchanged verdicts!
+/// 4. Kiln's side (`slip toolchain --json` direct): `KILN_RESOURCE_DIR` empty
+///    dir (fails closed) and `predefines`-only dir (empty builtin run); fake
+///    LLVM 19 prefix whose `bin/clang++` symlinks to real driver with different
+///    `include/c++/v1` (identity passes, list fails) vs symlinked `include`
+///    (passes!).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers the full Design 257r §6 variant probe matrix")]
+fn wp257_fr3_design_257r_variant_probes() {
+    let f = Fixture::empty("wp257-257r-variants");
+    let real = host_kiln_clangxx();
+    let real_tc = ci::parse_kiln_toolchain_json(host_slip_toolchain_json().as_bytes())
+        .expect("host toolchain json");
+    let real_llvm = real_tc.llvm_dir.as_ref().expect("host llvm_dir");
+
+    // Helper files for flag wrappers.
+    let hdr = f.path("inc.h");
+    std::fs::write(&hdr, "#define ZZ_INC 1\n").unwrap();
+    let cfg = f.path("extra.cfg");
+    std::fs::write(&cfg, "-DZZ_CFG=1\n").unwrap();
+    let res_d = f.path("res_d");
+    std::fs::create_dir_all(res_d.join("include")).unwrap();
+    let sr = f.path("empty_sr");
+    std::fs::create_dir_all(&sr).unwrap();
+    let wd = f.path("other_wd");
+    std::fs::create_dir_all(&wd).unwrap();
+    let vfs = f.path("vfs.yaml");
+    std::fs::write(&vfs, "version: 0\nroots: []\n").unwrap();
+    let abs_inc = f.path("abs_inc");
+    std::fs::create_dir_all(&abs_inc).unwrap();
+
+    // 1 & 2. Flag wrappers & env wrappers: EVERY ONE fails identity; list-changing
+    //        ones ALSO fail list/builtin checks; non-list ones fail identity ONLY.
+    let wrapper_cases: Vec<(&str, String, bool)> = vec![
+        ("flag-nobuiltininc", format!("exec '{}' -nobuiltininc \"$@\"\n", real.display()), true),
+        (
+            "flag-resource-dir",
+            format!("exec '{}' -resource-dir '{}' \"$@\"\n", real.display(), res_d.display()),
+            false,
+        ),
+        ("flag-D", format!("exec '{}' -DZZ_D=1 \"$@\"\n", real.display()), false),
+        ("flag-U", format!("exec '{}' -U__STDC__ \"$@\"\n", real.display()), false),
+        ("flag-std", format!("exec '{}' -std=c++23 \"$@\"\n", real.display()), false),
+        (
+            "flag-include",
+            format!("exec '{}' -include '{}' \"$@\"\n", real.display(), hdr.display()),
+            false,
+        ),
+        (
+            "flag-imacros",
+            format!("exec '{}' -imacros '{}' \"$@\"\n", real.display(), hdr.display()),
+            false,
+        ),
+        (
+            "flag-fms-extensions",
+            format!("exec '{}' -fms-extensions \"$@\"\n", real.display()),
+            false,
+        ),
+        (
+            "flag-sysroot",
+            format!("exec '{}' --sysroot='{}' \"$@\"\n", real.display(), sr.display()),
+            true,
+        ),
+        (
+            "flag-isysroot",
+            format!("exec '{}' -isysroot '{}' \"$@\"\n", real.display(), sr.display()),
+            false,
+        ),
+        (
+            "flag-ivfsoverlay",
+            format!("exec '{}' -ivfsoverlay '{}' \"$@\"\n", real.display(), vfs.display()),
+            false,
+        ),
+        (
+            "flag-working-dir",
+            format!("exec '{}' -working-directory '{}' \"$@\"\n", real.display(), wd.display()),
+            false,
+        ),
+        (
+            "flag-config",
+            format!("exec '{}' --config='{}' \"$@\"\n", real.display(), cfg.display()),
+            false,
+        ),
+        ("env-rel-cpath", format!("CPATH=zz_rel exec '{}' \"$@\"\n", real.display()), false),
+        (
+            "env-abs-cplus",
+            format!(
+                "CPLUS_INCLUDE_PATH='{}' exec '{}' \"$@\"\n",
+                abs_inc.display(),
+                real.display()
+            ),
+            true,
+        ),
+        (
+            "env-ccc-override",
+            format!("CCC_OVERRIDE_OPTIONS='# +-DZZ_CCC=1' exec '{}' \"$@\"\n", real.display()),
+            false,
+        ),
+    ];
+
+    for (tag, body, lists_also_fire) in wrapper_cases {
+        let vf = Fixture::empty(&format!("wp257-v257r-{tag}"));
+        let _ = write_script(&vf, "bin/clang++-19", &body);
+        let mut env = real_host_step_env();
+        prepend_gate_path(&mut env, &vf.path("bin"));
+        let (ok, text) = run_real_preflight(&env);
+        assert!(!ok, "{tag}: wrapper must fail preflight:\n{text}");
+        assert!(
+            text.contains("is not the clang++ of Kiln's selected LLVM"),
+            "{tag}: identity must fire:\n{text}"
+        );
+        let list_fired = text.contains("differs from clang oracle")
+            || text.contains("empty builtin slot")
+            || text.contains("quote directories")
+            || text.contains("search lists could not be probed");
+        assert_eq!(
+            list_fired, lists_also_fire,
+            "{tag}: expected lists_also_fire={lists_also_fire}, got {list_fired}:\n{text}"
+        );
+    }
+
+    // 3a. Copy of the real driver -> fails identity (different real path).
+    {
+        let vf = Fixture::empty("wp257-v257r-copy");
+        let bin = vf.path("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let real_target = std::fs::canonicalize(&real).unwrap();
+        std::fs::copy(&real_target, bin.join("clang++-19")).unwrap();
+        let mut env = real_host_step_env();
+        prepend_gate_path(&mut env, &bin);
+        let (ok, text) = run_real_preflight(&env);
+        assert!(!ok, "copy of real driver must fail preflight:\n{text}");
+        assert!(
+            text.contains("is not the clang++ of Kiln's selected LLVM"),
+            "copy must fail identity:\n{text}"
+        );
+    }
+
+    // 3b. Hard link on same filesystem (using FakeHost so link is always same-fs) -> fails identity.
+    {
+        let host = FakeHost::complete("wp257-v257r-hardlink");
+        let hl_dir = host.f.path("hl_bin");
+        std::fs::create_dir_all(&hl_dir).unwrap();
+        std::fs::hard_link(&host.clangxx_path, hl_dir.join("clang++-19")).unwrap();
+        let mut env = host.step_env();
+        prepend_gate_path(&mut env, &hl_dir);
+        let info = ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
+        let failures = ci::check_preflight(&info, &env);
+        assert!(
+            failures.iter().any(|m| m.contains("is not the clang++ of Kiln's selected LLVM")),
+            "hard link to driver in another dir must fail identity: {failures:?}"
+        );
+    }
+
+    // 3c. Symlink to another program (`/usr/bin/true`) -> fails preflight (missing / broken probe).
+    {
+        let vf = Fixture::empty("wp257-v257r-other-prog");
+        let bin = vf.path("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let other = write_script(
+            &vf,
+            "other_prog",
+            "printf 'Debian clang version 19.1.7 (other)\\n' >&2\nexit 0\n",
+        );
+        std::os::unix::fs::symlink(&other, bin.join("clang++-19")).unwrap();
+        let mut env = real_host_step_env();
+        prepend_gate_path(&mut env, &bin);
+        let (ok, text) = run_real_preflight(&env);
+        assert!(!ok, "symlink to another program must fail preflight:\n{text}");
+        assert!(text.contains("is not the clang++ of Kiln's selected LLVM"), "{text}");
+    }
+
+    // 3d. Symlink to the REAL driver in another directory -> PASSES preflight with unchanged verdicts!
+    //     (Fresh directory `sym_bin`, NEVER opened for writing — §0 hygiene!)
+    {
+        let vf = Fixture::empty("wp257-v257r-real-symlink");
+        let sym_bin = vf.path("sym_bin");
+        std::fs::create_dir_all(&sym_bin).unwrap();
+        let sym_pp = sym_bin.join("clang++-19");
+        std::os::unix::fs::symlink(&real, &sym_pp).unwrap();
+        let mut env = real_host_step_env();
+        prepend_gate_path(&mut env, &sym_bin);
+        let (ok, text) = run_real_preflight(&env);
+        assert!(ok, "symlink to real driver in another dir must PASS preflight:\n{text}");
+        // Unchanged verdicts through `clang_command`:
+        let tmp = vf.path("tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        vf.write("ok.cpp", "#include <stddef.h>\nint x = sizeof(size_t);\n");
+        vf.write("bad.cpp", "int x = \"bad\";\n");
+        assert!(
+            xtask::transform::oracles::clang_command(&sym_pp, &["ok.cpp"], vf.root(), &tmp, None)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(
+            !xtask::transform::oracles::clang_command(&sym_pp, &["bad.cpp"], vf.root(), &tmp, None)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+
+    // 4a. Kiln's side: `KILN_RESOURCE_DIR` empty dir -> `slip toolchain --json` fails closed;
+    //     `predefines`-only dir (no `include/` or `include-clang22/`) -> empty builtin run!
+    {
+        let real_env = real_host_step_env();
+        let cargo = real_env.cargo();
+        let empty_res = f.path("empty_kiln_res");
+        std::fs::create_dir_all(&empty_res).unwrap();
+        let out_empty = test_runner::command_with_env(&cargo, &real_env.gate_env)
+            .env("KILN_RESOURCE_DIR", &empty_res)
+            .args([
+                "run",
+                "--quiet",
+                "--package",
+                "slip_cli",
+                "--bin",
+                "slip",
+                "--",
+                "toolchain",
+                "--json",
+            ])
+            .current_dir(repo_root())
+            .output()
+            .unwrap();
+        assert!(
+            !out_empty.status.success(),
+            "empty KILN_RESOURCE_DIR (missing predefines) must fail closed: {out_empty:?}"
+        );
+
+        let predef_only = f.path("predef_only_res");
+        std::fs::create_dir_all(&predef_only).unwrap();
+        std::os::unix::fs::symlink(
+            real_tc.resource_dir.join("predefines"),
+            predef_only.join("predefines"),
+        )
+        .unwrap();
+        let out_predef = test_runner::command_with_env(&cargo, &real_env.gate_env)
+            .env("KILN_RESOURCE_DIR", &predef_only)
+            .args([
+                "run",
+                "--quiet",
+                "--package",
+                "slip_cli",
+                "--bin",
+                "slip",
+                "--",
+                "toolchain",
+                "--json",
+            ])
+            .current_dir(repo_root())
+            .output()
+            .unwrap();
+        assert!(out_predef.status.success(), "predefines-only resource dir runs: {out_predef:?}");
+        let tc_predef = ci::parse_kiln_toolchain_json(&out_predef.stdout).expect("parse JSON");
+        assert_eq!(
+            tc_predef.search[0].angled, tc_predef.search[1].angled,
+            "predefines-only KILN_RESOURCE_DIR must report empty builtin run: {:?}",
+            tc_predef.search
+        );
+    }
+
+    // 4b. Kiln's side: fake LLVM 19 prefix whose `bin/clang++` symlinks to the
+    //     real driver (`host_kiln_clangxx()`):
+    //     - with a DIFFERENT `include/c++/v1`: identity PASSES, list comparison FAILS!
+    //     - with `include` symlinked to the real LLVM 19's `include`: preflight PASSES!
+    for (tag, link_real_include) in [("alt-libcxx", false), ("real-libcxx-link", true)] {
+        let vf = Fixture::empty(&format!("wp257-v257r-kiln-llvm19-{tag}"));
+        let prefix = vf.path("llvm19");
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        std::fs::create_dir_all(prefix.join("lib/clang/19")).unwrap();
+        if link_real_include {
+            std::os::unix::fs::symlink(real_llvm.join("include"), prefix.join("include")).unwrap();
+        } else {
+            std::fs::create_dir_all(prefix.join("include/c++/v1")).unwrap();
+            std::fs::write(prefix.join("include/c++/v1/ranges"), "// fake\n").unwrap();
+        }
+        let prefix = prefix.canonicalize().unwrap();
+        for tool in ["opt", "llc"] {
+            let _ = write_script(&vf, &format!("llvm19/bin/{tool}"), "exit 0\n");
+        }
+        // Symlink `bin/clang++` to real driver (fresh path, never written through!).
+        std::os::unix::fs::symlink(&real, prefix.join("bin/clang++")).unwrap();
+        let _ = write_script(
+            &vf,
+            "llvm19/bin/llvm-config",
+            &format!(
+                "case \"$1\" in --version) echo 19.1.7;; --prefix) echo '{}';; *) exit 0;; esac\n",
+                prefix.display()
+            ),
+        );
+        let mut env = real_host_step_env();
+        prepend_gate_path(&mut env, &prefix.join("bin"));
+        let (ok, text) = run_real_preflight(&env);
+        if link_real_include {
+            assert!(
+                ok,
+                "{tag}: fake LLVM 19 linking real clang++ & real include must PASS:\n{text}"
+            );
+        } else {
+            assert!(!ok, "{tag}: different include/c++/v1 must FAIL list comparison:\n{text}");
+            assert!(
+                !text.contains("is not the clang++ of Kiln's selected LLVM")
+                    && text.contains("Kiln -stdlib=libc++ search list"),
+                "{tag}: identity must PASS and -stdlib=libc++ list comparison must FAIL:\n{text}"
+            );
         }
     }
 }

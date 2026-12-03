@@ -2026,21 +2026,24 @@ to standard output, exiting with status 0.
 - With `--json`, standard output is one JSON object with keys: `target`
   (string), `kiln_pin` (9-hex-digit string compiled into `slip`),
   `clang_compat` (integer: Kiln's default `-fclang-compat` major),
-  `default_stdlib` (`"libstdc++"` or `"libc++"`), `llvm_dir` (string or
-  null), `llvm_major` (integer or null), `libcxx_include_base` (string
-  or null; the canonicalized libc++ include base from
-  `system_include_specs`), `libcxx_include_dirs` (ordered array of
-  canonicalized existing libc++ include directories, including any
-  per-target directory), `gcc` (null or object with `path`, `triple`,
-  `version`), `libstdcxx_include_dirs` (ordered array of canonicalized
-  existing libstdc++ include directories), `system_include_dirs`
-  (ordered array of canonicalized existing non-C++, non-builtin system
-  include directories from `system_include_specs`), and `resource_dir`
-  (string).
+  `llvm_dir` (string or null), `llvm_major` (integer or null), `clangxx`
+  (string or null: `clang++` of Kiln's selected LLVM installation),
+  `libcxx_include_base` (string or null; the canonicalized libc++
+  include base from `system_include_specs`), `libcxx_include_dirs`
+  (ordered array of canonicalized existing libc++ include directories,
+  including any per-target directory), `gcc` (null or object with
+  `path`, `triple`, `version`), `libstdcxx_include_dirs` (ordered array
+  of canonicalized existing libstdc++ include directories),
+  `resource_dir` (string), and `search` (ordered array of four objects
+  `{"flags":[...],"quote":[...],"angled":[...]}` for the probe flag sets
+  `[]`, `["-nobuiltininc"]`, `["-stdlib=libc++"]`, and
+  `["-stdlib=libc++","-nobuiltininc"]`, taken verbatim from Kiln's
+  lookup log for an empty C++ file parsed through the transform's parse
+  entry).
 - Without `--json`, standard output is one `<key> <value>` line per
-  field (`target`, `kiln_pin`, `clang_compat`, `default_stdlib`,
-  `llvm_dir`, `llvm_major`, `libcxx_include_base`, `gcc`,
-  `resource_dir`), using `missing` when absent.
+  field (`target`, `kiln_pin`, `clang_compat`, `llvm_dir`, `llvm_major`,
+  `clangxx`, `libcxx_include_base`, `gcc`, `resource_dir`), using
+  `missing` when absent.
 - Any unknown option, repeated `--json`, or positional argument is a
   usage error (status 2).
 

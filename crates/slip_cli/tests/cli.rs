@@ -853,6 +853,10 @@ fn model_s8_5_parse_diagnosed_shard_has_no_digests() {
 // resolved host toolchain, reflecting `KILN_RESOURCE_DIR` and `PATH` LLVM
 // selection (`llvm-config` for LLVM 22 ahead of `/usr/lib/llvm-19`).
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests both host JSON/text output and fake LLVM 22 override"
+)]
 fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -883,13 +887,19 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     let target = val.get("target").and_then(json::Value::as_str).expect("target");
     let kiln_pin = val.get("kiln_pin").and_then(json::Value::as_str).expect("kiln_pin");
     let clang_compat = val.get("clang_compat").and_then(json::Value::as_u64).expect("clang_compat");
-    let default_stdlib =
-        val.get("default_stdlib").and_then(json::Value::as_str).expect("default_stdlib");
+    let clangxx = val.get("clangxx").and_then(json::Value::as_str).expect("clangxx on real host");
     let res_dir = val.get("resource_dir").and_then(json::Value::as_str).expect("resource_dir");
-    let sys_dirs = val.get("system_include_dirs").and_then(json::Value::as_array).expect("sys");
+    let search = val.get("search").and_then(json::Value::as_array).expect("search array");
     assert!(!target.is_empty() && kiln_pin.len() == 9 && clang_compat >= 19 && !res_dir.is_empty());
-    assert!(matches!(default_stdlib, "libstdc++" | "libc++"));
-    assert!(sys_dirs.iter().any(|v| v.as_str().is_some_and(|s| s.ends_with("/include"))));
+    assert!(Path::new(clangxx).is_file(), "clangxx must exist: {clangxx}");
+    assert_eq!(search.len(), 4, "expected 4 search entries: {search:?}");
+    let angled_len = |idx: usize| -> usize {
+        let obj = &search[idx];
+        assert!(obj.get("quote").and_then(json::Value::as_array).unwrap().is_empty());
+        obj.get("angled").and_then(json::Value::as_array).unwrap().len()
+    };
+    assert!(angled_len(0) > angled_len(1), "default builtin run must be non-empty");
+    assert!(angled_len(2) > angled_len(3), "libc++ builtin run must be non-empty");
 
     let mut cmd_text = Command::new(SLIP);
     cmd_text.args(["toolchain"]).current_dir(&root);
@@ -898,7 +908,7 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     assert_eq!(out_text.value("target"), Some(target));
     assert_eq!(out_text.value("kiln_pin"), Some(kiln_pin));
     assert_eq!(out_text.value("clang_compat"), Some(clang_compat.to_string().as_str()));
-    assert_eq!(out_text.value("default_stdlib"), Some(default_stdlib));
+    assert_eq!(out_text.value("clangxx"), Some(clangxx));
     assert_eq!(out_text.value("resource_dir"), Some(res_dir));
 
     // 2. Direct `KILN_RESOURCE_DIR` + fake LLVM 22 prefix first on `PATH` are
@@ -927,8 +937,17 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     std::fs::set_permissions(&llvm_cfg, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(slip_exec::process::wait_executable(&llvm_cfg).unwrap().success());
 
+    let real_res = Path::new(
+        val.get("resource_dir")
+            .and_then(json::Value::as_str)
+            .expect("resource_dir from host slip toolchain --json"),
+    );
     let custom_res = root.join("custom-resource");
     std::fs::create_dir_all(&custom_res).unwrap();
+    for entry in std::fs::read_dir(real_res).unwrap() {
+        let entry = entry.unwrap();
+        std::os::unix::fs::symlink(entry.path(), custom_res.join(entry.file_name())).unwrap();
+    }
 
     let mut path_entries = vec![fake_llvm22.join("bin")];
     if let Some(existing) = std::env::var_os("PATH") {
@@ -951,6 +970,10 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
         Some(fake_llvm22.to_str().unwrap())
     );
     assert_eq!(val_fake.get("llvm_major").and_then(json::Value::as_u64), Some(22));
+    assert_eq!(
+        val_fake.get("clangxx").and_then(json::Value::as_str),
+        Some(fake_llvm22.join("bin/clang++").to_str().unwrap())
+    );
     assert_eq!(
         val_fake.get("libcxx_include_base").and_then(json::Value::as_str),
         Some(fake_llvm22.join("include/c++/v1").to_str().unwrap())

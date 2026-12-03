@@ -96,7 +96,7 @@ mod written_ops;
 pub use check::KilnCheck;
 pub use lookups::Lookups;
 pub use parse::{ParseOptions, Tokens, Unit, parse_observer, parse_observer_with};
-pub use toolchain::{GccInstallInfo, HostToolchain, host_toolchain};
+pub use toolchain::{GccInstallInfo, HostToolchain, PROBE_FLAG_SETS, SearchProbe, host_toolchain};
 
 /// The 9-hex-digit commit pin of the `kiln` submodule this build of Slip
 /// links (`SLIP_KILN_PIN`, validated and set by `build.rs`, which fails the
