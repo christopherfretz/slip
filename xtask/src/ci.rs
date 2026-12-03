@@ -325,7 +325,6 @@ pub struct StepEnv {
     pub probe_runner: Option<PathBuf>,
 }
 
-
 /// Parses [`REQUIRE_NO_SKIPS_ENV`] (`;`- or newline-separated reason substrings).
 pub fn parse_require_no_skips_env(raw: Option<&str>) -> Vec<String> {
     let Some(raw) = raw else {
@@ -1349,23 +1348,14 @@ pub fn parse_kiln_toolchain_json(bytes: &[u8]) -> Result<KilnToolchain, String> 
     })
 }
 
-/// Runs `<cargo> run --quiet --package slip_cli --bin slip -- toolchain --json`
-/// in `env.gate_env` and parses Kiln's resolved host toolchain (WP-257).
-fn probe_kiln_toolchain(cargo: &OsStr, root: &Path, env: &StepEnv) -> KilnToolchainProbe {
-    let args =
-        ["run", "--quiet", "--package", "slip_cli", "--bin", "slip", "--", "toolchain", "--json"];
-    let cmd = cargo_command(cargo, root, &args, env);
+/// Spawns `cmd`, drains stdout and stderr concurrently, and waits for exit.
+fn run_cmd_capture(
+    cmd: &Command,
+    desc: &str,
+) -> Result<(Vec<u8>, Vec<u8>, std::process::ExitStatus), String> {
     let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
-    let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
-        Ok(c) => c,
-        Err(e) => {
-            return KilnToolchainProbe::Failed(format!(
-                "cannot run `{} {}`: {e}",
-                cargo.to_string_lossy(),
-                args.join(" ")
-            ));
-        }
-    };
+    let mut child = Child::spawn(cmd, io, &Limits::default())
+        .map_err(|e| format!("cannot run `{desc}`: {e}"))?;
     let mut out_pipe = child.take_stdout();
     let mut err_pipe = child.take_stderr();
     let (out_res, err_res) = std::thread::scope(|s| {
@@ -1392,36 +1382,52 @@ fn probe_kiln_toolchain(cargo: &OsStr, root: &Path, env: &StepEnv) -> KilnToolch
                 .unwrap_or_else(|_| Err(std::io::Error::other("stderr reader thread panicked"))),
         )
     });
-    let status = match child.wait() {
-        Ok(s) => s,
-        Err(e) => {
-            return KilnToolchainProbe::Failed(format!(
-                "cannot wait for `{} {}`: {e}",
-                cargo.to_string_lossy(),
-                args.join(" ")
-            ));
-        }
-    };
-    let stdout = match out_res {
-        Ok(b) => b,
-        Err(e) => {
-            return KilnToolchainProbe::Failed(format!(
-                "error reading stdout from `{} {}`: {e}",
-                cargo.to_string_lossy(),
-                args.join(" ")
-            ));
-        }
-    };
-    let stderr_bytes = err_res.unwrap_or_default();
+    let status = child.wait().map_err(|e| format!("cannot wait for `{desc}`: {e}"))?;
+    let stdout = out_res.map_err(|e| format!("error reading stdout from `{desc}`: {e}"))?;
+    let stderr = err_res.unwrap_or_default();
+    Ok((stdout, stderr, status))
+}
+
+/// Builds `slip` with the exact [`crate::transform::BUILD_SLIP_ARGS`] command
+/// `xtask transform` uses and returns the `slip` executable path Cargo reports
+/// via [`crate::transform::slip_from_cargo_messages`] (WP-256 / WP-257 MF-1).
+fn build_slip_for_probe(cargo: &OsStr, root: &Path, env: &StepEnv) -> Result<PathBuf, String> {
+    let args = crate::transform::BUILD_SLIP_ARGS;
+    let desc = format!("{} {}", cargo.to_string_lossy(), args.join(" "));
+    let cmd = cargo_command(cargo, root, &args, env);
+    let (stdout, stderr_bytes, status) = run_cmd_capture(&cmd, &desc)?;
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr_bytes);
         let detail =
             if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
-        return KilnToolchainProbe::Failed(format!(
-            "`{} {}` failed ({status}){detail}",
-            cargo.to_string_lossy(),
-            args.join(" ")
-        ));
+        return Err(format!("`{desc}` failed ({status}){detail}"));
+    }
+    let stream =
+        String::from_utf8(stdout).map_err(|_| format!("`{desc}`: standard output is not UTF-8"))?;
+    crate::transform::slip_from_cargo_messages(&stream)
+}
+
+/// Builds `slip` with [`crate::transform::BUILD_SLIP_ARGS`] and spawns the
+/// reported executable directly in `env.gate_env` (no `cargo run`, no target
+/// runner — matching how `transform` spawns `slip`, WP-257 MF-1) with
+/// `toolchain --json`, parsing Kiln's resolved host toolchain.
+fn probe_kiln_toolchain(cargo: &OsStr, root: &Path, env: &StepEnv) -> KilnToolchainProbe {
+    let slip_exe = match build_slip_for_probe(cargo, root, env) {
+        Ok(p) => p,
+        Err(e) => return KilnToolchainProbe::Failed(e),
+    };
+    let desc = format!("{} toolchain --json", slip_exe.display());
+    let mut cmd = test_runner::command_with_env(&slip_exe, &env.gate_env);
+    cmd.args(["toolchain", "--json"]).current_dir(root);
+    let (stdout, stderr_bytes, status) = match run_cmd_capture(&cmd, &desc) {
+        Ok(res) => res,
+        Err(e) => return KilnToolchainProbe::Failed(e),
+    };
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
+        let detail =
+            if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
+        return KilnToolchainProbe::Failed(format!("`{desc}` failed ({status}){detail}"));
     }
     match parse_kiln_toolchain_json(&stdout) {
         Ok(tc) => KilnToolchainProbe::Ok(Box::new(tc)),

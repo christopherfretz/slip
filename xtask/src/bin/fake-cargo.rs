@@ -10,7 +10,14 @@
 //!   (through any `CARGO_TARGET_*_RUNNER` env var if set, just like real cargo).
 //! - `ci_env_exit=<code>`: exit `ci-env` with `<code>` (after optional `ci_env_stdout`).
 //! - `ci_env_stdout=<escaped>`: emit exact bytes (`\0`, `\n`, `\\` unescaped) for `ci-env`.
-//! - `slip_toolchain_json=<path>`: emit file contents for `slip toolchain --json`.
+//! - `slip_bin=<path>`: executable path reported in `compiler-artifact` JSON for
+//!   `build -p slip_cli --message-format=json-render-diagnostics`.
+//! - `slip_build_stdout=<escaped>`: emit exact bytes for `build -p slip_cli`.
+//! - `slip_build_exit=<code>`: exit `build -p slip_cli` with `<code>`.
+//! - `dump_env_slip_build=<path>`: write NUL-terminated env for `build -p slip_cli`.
+//! - `slip_toolchain_json=<path>`: emit file contents for `slip toolchain --json`
+//!   (also causes `build -p slip_cli` to report `<argv[0]>` as `slip` when
+//!   `slip_bin` is unset).
 //! - `slip_toolchain_stdout=<escaped>`: emit exact bytes for `slip toolchain --json`.
 //! - `slip_toolchain_exit=<code>`: exit `slip toolchain --json` with `<code>`.
 //! - `dump_env_slip_toolchain=<path>`: write NUL-terminated env for `slip toolchain --json`.
@@ -155,6 +162,10 @@ struct Config {
     ci_env_exit: Option<u8>,
     ci_env_stdout: Option<String>,
     ci_env_print_own_env: bool,
+    slip_bin: Option<PathBuf>,
+    slip_build_stdout: Option<String>,
+    slip_build_exit: Option<u8>,
+    dump_env_slip_build: Option<PathBuf>,
     slip_toolchain_json: Option<PathBuf>,
     slip_toolchain_stdout: Option<String>,
     slip_toolchain_exit: Option<u8>,
@@ -180,6 +191,10 @@ impl Config {
                 "ci_env_exit" => cfg.ci_env_exit = v.parse().ok(),
                 "ci_env_stdout" => cfg.ci_env_stdout = Some(v.to_owned()),
                 "ci_env_print_own_env" => cfg.ci_env_print_own_env = v == "1",
+                "slip_bin" => cfg.slip_bin = Some(PathBuf::from(v)),
+                "slip_build_stdout" => cfg.slip_build_stdout = Some(v.to_owned()),
+                "slip_build_exit" => cfg.slip_build_exit = v.parse().ok(),
+                "dump_env_slip_build" => cfg.dump_env_slip_build = Some(PathBuf::from(v)),
                 "slip_toolchain_json" => cfg.slip_toolchain_json = Some(PathBuf::from(v)),
                 "slip_toolchain_stdout" => cfg.slip_toolchain_stdout = Some(v.to_owned()),
                 "slip_toolchain_exit" => cfg.slip_toolchain_exit = v.parse().ok(),
@@ -258,6 +273,107 @@ fn spawn_with_env(prog: &Path, args: &[OsString], extra_env: &[(String, String)]
     }
 }
 
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn run_slip_build(cfg: &Config, argv0: &OsString) -> ExitCode {
+    if let Some(ref p) = cfg.dump_env_slip_build
+        && let Err(e) = dump_env_to(p)
+    {
+        eprintln!("{e}");
+        return ExitCode::from(1);
+    }
+    if let Some(ref raw) = cfg.slip_build_stdout {
+        let bytes = unescape_bytes(raw);
+        let stdout = std::io::stdout();
+        let mut handle = stdout.lock();
+        if handle.write_all(&bytes).is_err() || handle.flush().is_err() {
+            return ExitCode::from(1);
+        }
+        return ExitCode::from(cfg.slip_build_exit.unwrap_or(0));
+    }
+    if let Some(code) = cfg.slip_build_exit
+        && code != 0
+    {
+        return ExitCode::from(code);
+    }
+    let exe = if let Some(ref p) = cfg.slip_bin {
+        p.clone()
+    } else if cfg.slip_toolchain_json.is_some()
+        || cfg.slip_toolchain_stdout.is_some()
+        || cfg.slip_toolchain_exit.is_some()
+        || cfg.dump_env_slip_toolchain.is_some()
+    {
+        PathBuf::from(argv0)
+    } else {
+        eprintln!("fake-cargo: build -p slip_cli not configured");
+        return ExitCode::from(1);
+    };
+    let exe_escaped = json_escape(&exe.to_string_lossy());
+    let stream = format!(
+        "{{\"reason\":\"compiler-artifact\",\"package_id\":\"path+file:///fake/crates/slip_cli#0.0.0\",\"manifest_path\":\"/fake/crates/slip_cli/Cargo.toml\",\"target\":{{\"kind\":[\"bin\"],\"name\":\"slip\",\"src_path\":\"/fake/crates/slip_cli/src/main.rs\"}},\"profile\":{{\"test\":false}},\"executable\":\"{exe_escaped}\",\"fresh\":true}}\n{{\"reason\":\"build-finished\",\"success\":true}}\n"
+    );
+    let stdout = std::io::stdout();
+    let mut handle = stdout.lock();
+    if handle.write_all(stream.as_bytes()).is_err() || handle.flush().is_err() {
+        return ExitCode::from(1);
+    }
+    ExitCode::from(cfg.slip_build_exit.unwrap_or(0))
+}
+
+fn run_slip_toolchain(cfg: &Config) -> ExitCode {
+    if let Some(ref p) = cfg.dump_env_slip_toolchain
+        && let Err(e) = dump_env_to(p)
+    {
+        eprintln!("{e}");
+        return ExitCode::from(1);
+    }
+    if let Some(ref raw) = cfg.slip_toolchain_stdout {
+        let bytes = unescape_bytes(raw);
+        let stdout = std::io::stdout();
+        let mut handle = stdout.lock();
+        if handle.write_all(&bytes).is_err() || handle.flush().is_err() {
+            return ExitCode::from(1);
+        }
+        return ExitCode::from(cfg.slip_toolchain_exit.unwrap_or(0));
+    }
+    if let Some(ref json_path) = cfg.slip_toolchain_json {
+        let bytes = match std::fs::read(json_path) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!(
+                    "fake-cargo: cannot read slip_toolchain_json {}: {e}",
+                    json_path.display()
+                );
+                return ExitCode::from(1);
+            }
+        };
+        let stdout = std::io::stdout();
+        let mut handle = stdout.lock();
+        if handle.write_all(&bytes).is_err() || handle.flush().is_err() {
+            return ExitCode::from(1);
+        }
+        return ExitCode::from(cfg.slip_toolchain_exit.unwrap_or(0));
+    }
+    if let Some(code) = cfg.slip_toolchain_exit {
+        return ExitCode::from(code);
+    }
+    eprintln!("fake-cargo: slip toolchain --json not configured");
+    ExitCode::from(1)
+}
+
 fn main() -> ExitCode {
     let mut args_iter = std::env::args_os();
     let Some(argv0) = args_iter.next() else {
@@ -268,7 +384,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let mut cfg_path = argv0;
+    let mut cfg_path = argv0.clone();
     cfg_path.push(".cfg");
     let cfg_text = match std::fs::read_to_string(&cfg_path) {
         Ok(t) => t,
@@ -296,55 +412,29 @@ fn main() -> ExitCode {
         );
     }
 
-    let is_slip_toolchain = str_args.len() == 9
-        && str_args[0] == "run"
-        && str_args[1] == "--quiet"
-        && str_args[2] == "--package"
-        && str_args[3] == "slip_cli"
-        && str_args[4] == "--bin"
-        && str_args[5] == "slip"
-        && str_args[6] == "--"
-        && str_args[7] == "toolchain"
-        && str_args[8] == "--json";
+    let is_slip_build = str_args.len() == 4
+        && str_args[0] == "build"
+        && str_args[1] == "-p"
+        && str_args[2] == "slip_cli"
+        && str_args[3] == "--message-format=json-render-diagnostics";
+    if is_slip_build {
+        return run_slip_build(&cfg, &argv0);
+    }
+
+    let is_slip_toolchain =
+        (str_args.len() == 2 && str_args[0] == "toolchain" && str_args[1] == "--json")
+            || (str_args.len() == 9
+                && str_args[0] == "run"
+                && str_args[1] == "--quiet"
+                && str_args[2] == "--package"
+                && str_args[3] == "slip_cli"
+                && str_args[4] == "--bin"
+                && str_args[5] == "slip"
+                && str_args[6] == "--"
+                && str_args[7] == "toolchain"
+                && str_args[8] == "--json");
     if is_slip_toolchain {
-        if let Some(ref p) = cfg.dump_env_slip_toolchain
-            && let Err(e) = dump_env_to(p)
-        {
-            eprintln!("{e}");
-            return ExitCode::from(1);
-        }
-        if let Some(ref raw) = cfg.slip_toolchain_stdout {
-            let bytes = unescape_bytes(raw);
-            let stdout = std::io::stdout();
-            let mut handle = stdout.lock();
-            if handle.write_all(&bytes).is_err() || handle.flush().is_err() {
-                return ExitCode::from(1);
-            }
-            return ExitCode::from(cfg.slip_toolchain_exit.unwrap_or(0));
-        }
-        if let Some(ref json_path) = cfg.slip_toolchain_json {
-            let bytes = match std::fs::read(json_path) {
-                Ok(b) => b,
-                Err(e) => {
-                    eprintln!(
-                        "fake-cargo: cannot read slip_toolchain_json {}: {e}",
-                        json_path.display()
-                    );
-                    return ExitCode::from(1);
-                }
-            };
-            let stdout = std::io::stdout();
-            let mut handle = stdout.lock();
-            if handle.write_all(&bytes).is_err() || handle.flush().is_err() {
-                return ExitCode::from(1);
-            }
-            return ExitCode::from(cfg.slip_toolchain_exit.unwrap_or(0));
-        }
-        if let Some(code) = cfg.slip_toolchain_exit {
-            return ExitCode::from(code);
-        }
-        eprintln!("fake-cargo: slip toolchain --json not configured");
-        return ExitCode::from(1);
+        return run_slip_toolchain(&cfg);
     }
 
     if let Err(e) = maybe_dump_envs(&cfg, &str_args) {

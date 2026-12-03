@@ -145,7 +145,11 @@ nothing runs.
   for each, then `ci: FAILED (cargo-env)`, and no step runs.
 - `preflight` checks every gate prerequisite before `lint` on full runs:
   `clang++-19` and `clang-19` on `PATH`, Kiln's own host toolchain
-  reported by `slip toolchain --json` in the gate environment (whenever
+  reported by building `slip` with
+  `cargo build -p slip_cli --message-format=json-render-diagnostics`
+  and spawning the reported `slip` executable directly (no `cargo run`,
+  no target runner, matching how `transform` runs `slip`) with
+  `toolchain --json` in the gate environment (whenever
   Kiln selected an LLVM installation, its major must match the
   `clang++-19` oracle's major 19; Kiln's default C++ standard library
   include directory list must match `clang++-19`'s default invocation

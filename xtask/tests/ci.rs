@@ -4576,6 +4576,7 @@ fn real_host_step_env() -> ci::StepEnv {
     let mut env = ci::StepEnv::from_process();
     env.bless = None;
     env.require_no_skips.clear();
+    env.probe_runner = Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask")));
     env
 }
 
@@ -5024,49 +5025,47 @@ fn wp257_slip_toolchain_failures_fail_closed() {
         );
     }
 
-    // 2. Non-zero exit from `slip toolchain --json` fails preflight closed.
-    let host_exit = FakeHost::complete("wp257-tc-exit1");
-    let bad_cargo = write_fake_cargo(
-        &host_exit.f,
-        "bad_cargo_exit",
-        &format!("real_xtask={}\nslip_toolchain_exit=1\n", env!("CARGO_BIN_EXE_xtask")),
-    );
-    let env_exit = host_exit.step_env();
+    // 2, 3, 5, 6. Non-zero `slip toolchain`, malformed JSON, non-zero
+    //             `cargo build -p slip_cli`, and missing `slip` bin artifact
+    //             all fail preflight closed.
     let opts = Options { steps: vec!["preflight"], keep_going: false, ..Options::default() };
-    let mut out_exit = Vec::new();
-    let ok_exit = ci::run(
-        &opts,
-        host_exit.f.root(),
-        bad_cargo.as_os_str(),
-        Path::new("/nonexistent/xtask"),
-        &env_exit,
-        &mut out_exit,
-    );
-    let text_exit = String::from_utf8(out_exit).unwrap();
-    assert!(!ok_exit, "non-zero slip toolchain exit must fail preflight:\n{text_exit}");
-    assert!(text_exit.contains("failed to query Kiln toolchain"), "{text_exit}");
-    assert!(text_exit.contains("kiln.llvm_dir=missing"), "{text_exit}");
-
-    // 3. Malformed stdout from `slip toolchain --json` fails preflight closed.
-    let host_bad = FakeHost::complete("wp257-tc-badjson");
-    host_bad.write_toolchain_json("not json at all\n");
-    let env_bad = host_bad.step_env();
-    let mut out_bad = Vec::new();
-    let ok_bad = ci::run(
-        &opts,
-        host_bad.f.root(),
-        host_bad.fake_cargo.as_os_str(),
-        Path::new("/nonexistent/xtask"),
-        &env_bad,
-        &mut out_bad,
-    );
-    let text_bad = String::from_utf8(out_bad).unwrap();
-    assert!(!ok_bad, "malformed slip toolchain JSON must fail preflight:\n{text_bad}");
-    assert!(text_bad.contains("malformed toolchain JSON"), "{text_bad}");
+    for (tag, extra_cfg, expect) in [
+        ("exit1", "slip_toolchain_exit=1", "failed to query Kiln toolchain"),
+        ("badjson", "slip_toolchain_stdout=not json at all\\n", "malformed toolchain JSON"),
+        ("build-exit1", "slip_build_exit=1", "failed to query Kiln toolchain"),
+        (
+            "no-slip-bin",
+            r#"slip_build_stdout={"reason":"build-finished","success":true}\n"#,
+            "reported no `slip` executable",
+        ),
+    ] {
+        let host = FakeHost::complete(&format!("wp257-tc-{tag}"));
+        let cargo = write_fake_cargo(
+            &host.f,
+            &format!("bad_cargo_{tag}"),
+            &format!("real_xtask={}\n{extra_cfg}\n", env!("CARGO_BIN_EXE_xtask")),
+        );
+        let env = host.step_env();
+        let mut out = Vec::new();
+        let ok = ci::run(
+            &opts,
+            host.f.root(),
+            cargo.as_os_str(),
+            Path::new("/nonexistent/xtask"),
+            &env,
+            &mut out,
+        );
+        let text = String::from_utf8(out).unwrap();
+        assert!(!ok, "{tag}: must fail preflight closed:\n{text}");
+        assert!(text.contains(expect), "{tag}: expected `{expect}` in:\n{text}");
+        assert!(text.contains("kiln.llvm_dir=missing"), "{tag}: {text}");
+    }
 
     // 4. `NotQueried` passed directly to `check_preflight` fails closed.
-    let info_not_queried = ci::probe_host(host_bad.f.root(), &env_bad);
-    let failures_nq = ci::check_preflight(&info_not_queried, &env_bad);
+    let host_nq = FakeHost::complete("wp257-tc-notqueried");
+    let env_nq = host_nq.step_env();
+    let info_not_queried = ci::probe_host(host_nq.f.root(), &env_nq);
+    let failures_nq = ci::check_preflight(&info_not_queried, &env_nq);
     assert!(
         failures_nq.iter().any(|m| m.contains("was not queried")),
         "NotQueried must fail preflight closed: {failures_nq:?}"
@@ -5156,6 +5155,113 @@ fn wp257_oracle_without_gcc_fails_preflight() {
         text.contains("Kiln selected GCC installation")
             && text.contains("reported no GCC installation"),
         "preflight must name both Kiln's GCC and the oracle reporting none:\n{text}"
+    );
+}
+
+/// WP-257 FR1 MF-1 (probe R3, kills M9): `slip toolchain --json` MUST run the
+/// exact `slip` executable `transform` builds (from `cargo build -p slip_cli
+/// --message-format=json-render-diagnostics` via `slip_from_cargo_messages`),
+/// spawned directly in `gate_env` with NO `cargo run` and NO target runner.
+///
+/// 1. With fake LLVM 22 first on `PATH` and `CARGO_TARGET_<triple>_RUNNER`
+///    exporting `KILN_LLVM_DIR=<real-llvm-19>`, `host:` MUST still report the
+///    LLVM 22 that the directly-spawned `transform` `slip` selects and
+///    preflight MUST fail naming both LLVM 22 and LLVM 19.
+/// 2. When cargo reports `slip` at a custom artifact path (e.g.
+///    `build.target-dir` / `build.target`), `probe_host_with_cargo` runs that
+///    exact reported executable directly (not `$CARGO_TARGET_DIR/debug/slip`
+///    and never through any configured target runner).
+#[test]
+fn wp257_host_line_names_what_the_transform_slip_selects() {
+    // 1. Real host + fake LLVM 22 on PATH + runner pinning KILN_LLVM_DIR=real LLVM 19.
+    let f = Fixture::empty("wp257-mf1-runner");
+    let mut env = real_host_step_env();
+    let path = gate_lookup_var(&env, "PATH").unwrap();
+    let real_clang = std::fs::canonicalize(find_on_path_var(&path, "clang++-19")).unwrap();
+    // `/usr/lib/llvm-19/bin/clang` -> `/usr/lib/llvm-19`.
+    let real_llvm = real_clang.parent().and_then(Path::parent).unwrap().to_path_buf();
+
+    let prefix = make_fake_llvm_prefix(&f, "llvm-22", 22, "22.1.0");
+    prepend_gate_path(&mut env, &prefix.join("bin"));
+
+    let runner = write_script(
+        &f,
+        "runner.sh",
+        &format!("KILN_LLVM_DIR='{}'; export KILN_LLVM_DIR; exec \"$@\"\n", real_llvm.display()),
+    );
+    let triple = test_runner::target_triple_with_env(&env.gate_env).expect("triple");
+    env.set_gate_var(test_runner::runner_env_var(&triple), runner.as_os_str());
+
+    let (ok, text) = run_real_preflight(&env);
+    assert!(!ok, "runner pinning KILN_LLVM_DIR=19 must not hide LLVM 22 from preflight:\n{text}");
+    assert!(
+        text.contains("LLVM 22") && text.contains("LLVM 19"),
+        "preflight must report LLVM 22 vs LLVM 19:\n{text}"
+    );
+    let first = text.lines().next().unwrap_or("");
+    let parsed: BTreeMap<String, String> =
+        ci::parse_host_line(first).expect("host line").into_iter().collect();
+
+    // Build `slip` with the exact BUILD_SLIP_ARGS `transform` uses and spawn it directly.
+    let cargo = env.cargo();
+    let built = test_runner::command_with_env(&cargo, &env.gate_env)
+        .args(xtask::transform::BUILD_SLIP_ARGS)
+        .current_dir(repo_root())
+        .output()
+        .expect("build slip");
+    assert!(built.status.success(), "{built:?}");
+    let slip_exe =
+        xtask::transform::slip_from_cargo_messages(&String::from_utf8(built.stdout).unwrap())
+            .expect("slip artifact");
+    let direct = test_runner::command_with_env(&slip_exe, &env.gate_env)
+        .args(["toolchain", "--json"])
+        .current_dir(repo_root())
+        .output()
+        .expect("run slip directly");
+    assert!(direct.status.success(), "{direct:?}");
+    let tc = ci::parse_kiln_toolchain_json(&direct.stdout).expect("json");
+    assert_eq!(tc.llvm_dir.as_deref(), Some(prefix.as_path()), "direct slip sees fake LLVM 22");
+    assert_eq!(
+        parsed.get("kiln.llvm_dir").map(PathBuf::from).as_deref(),
+        tc.llvm_dir.as_deref(),
+        "host: line must name the LLVM the directly-spawned transform slip selects:\n{text}"
+    );
+    assert_eq!(parsed.get("kiln.llvm_major").map(String::as_str), Some("22"), "{text}");
+
+    // 2. Custom artifact path reported by Cargo JSON (never derived from target dir)
+    //    and a poisoning runner that must NEVER execute.
+    let f2 = Fixture::empty("wp257-mf1-custom-artifact");
+    let runner_marker = f2.path("runner-must-not-run");
+    let poison_runner = write_script(
+        &f2,
+        "poison-runner.sh",
+        &format!("echo ran > '{}'; exit 99\n", runner_marker.display()),
+    );
+    let custom_slip = write_script(
+        &f2,
+        "custom-target/nested/slip",
+        r#"cat <<'EOF'
+{"target":"x86_64-unknown-linux-gnu","kiln_pin":"abcdef012","clang_compat":22,"default_stdlib":"libstdc++","llvm_dir":"/opt/custom-llvm-19","llvm_major":19,"libcxx_include_base":"/opt/custom-llvm-19/include/c++/v1","libcxx_include_dirs":["/opt/custom-llvm-19/include/c++/v1"],"gcc":{"path":"/opt/gcc/14","triple":"x86_64-linux-gnu","version":"14"},"libstdcxx_include_dirs":["/opt/gcc/14/include"],"resource_dir":"/opt/custom-res"}
+EOF
+"#,
+    );
+    let fake_cargo =
+        write_fake_cargo(&f2, "cargo", &format!("slip_bin={}\n", custom_slip.display()));
+    let mut env2 = real_host_step_env();
+    env2.set_gate_var(test_runner::runner_env_var(&triple), poison_runner.as_os_str());
+    let info2 = ci::probe_host_with_cargo(f2.root(), fake_cargo.as_os_str(), &env2);
+    assert!(
+        !runner_marker.exists(),
+        "target runner must NEVER execute for `slip toolchain --json`"
+    );
+    let line2 = ci::format_host_line(&info2);
+    let fields2: BTreeMap<String, String> =
+        ci::parse_host_line(&line2).expect("host line").into_iter().collect();
+    assert_eq!(fields2.get("kiln").map(String::as_str), Some("abcdef012"), "{line2}");
+    assert_eq!(
+        fields2.get("kiln.llvm_dir").map(String::as_str),
+        Some("/opt/custom-llvm-19"),
+        "{line2}"
     );
 }
 
