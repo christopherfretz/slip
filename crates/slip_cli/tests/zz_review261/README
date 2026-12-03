@@ -1,0 +1,22 @@
+Review of WP-261 (independent, 2026-12-03). Probes: `run.sh <dir>` (rule `relocate legacy => :: acme`,
+SLIP=target-review-261 debug at 7890de171; EXTRA=<flags> adds compile flags); `clang.sh <dir>` = clang++-19 symbols.
+
+p1 extern "C" fn in a hidden owned opening, hidden dropped: clang cf HIDDEN->DEFAULT; slip `changed legacy::cf()` (main: + `changed legacy`).
+p2 typedef-named unnamed struct, hidden dropped: clang _ZN..1T1fEv HIDDEN->DEFAULT; slip `changed legacy::(anonymous struct for T)`, `changed legacy::T`.
+p3 namespace-scope structured binding, hidden dropped: clang _ZN..DC1r1tEE HIDDEN->DEFAULT; slip `changed legacy::[r, t]`, `legacy::r`, `legacy::t`.
+p4 [[deprecated]] moved from first to second owned opening (no split): clang 0 -> 1 warning (latest opening at the use);
+   slip verified (main too: empty lists were already left out); with EXTRA=-Werror=deprecated-declarations: not_parsed.
+p5 unavailable moved the same way: clang post does not compile; slip not_parsed.
+p6 availability(macos, ...) on the moved opening, dropped, Linux target: no effect in clang; slip verified (Kiln keeps no node).
+p7 undefined fn in visibility("default") opening -> plain, -fvisibility=hidden: clang UND DEFAULT both; slip verified.
+   With `-Xclang -fapply-global-visibility-to-externs` (clang: DEFAULT->HIDDEN) slip refuses the compile command (0 observers): fails closed.
+p10 tagged inline ns first opening owned, dep reopening later: post moves the tagged opening; clang legacy::v1::dep gains B2T1;
+   slip `added legacy::v1`.
+cxx/e1 class explicit spec takes the template's opening, fn template explicit spec its own; e2 namespace deprecation is read from
+   the latest opening at the use; e3 extern "C"/typedef struct/binding symbols; e5 visibility not supported by #pragma clang attribute;
+   e6 availability on a namespace warns on a darwin target; e7a/b -fapply-global-visibility-to-externs.
+p11 type_visibility("default") on the read-only opening (libc++'s _LIBCPP_TYPE_VISIBILITY_DEFAULT shape): slip verified
+   (main: `added legacy`). p12 type_visibility kept on the moved opening: verified. Neither is a permanent test today:
+   mutant M6 (TYPE_VISIBILITY out of OPENING_SCOPED) fails these two at the CLI but only unit tests and w10 kill it in the suite.
+rules/views/zz-review261-type-visibility-{readonly,owned-kept} (slip_digest): the same two shapes as digest fixtures: equal.
+Mutant table: .build/review-261/mut-M{1,3,5,6}.log in the coordinator workspace.

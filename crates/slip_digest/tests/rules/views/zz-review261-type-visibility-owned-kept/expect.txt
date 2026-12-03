@@ -1,0 +1,2 @@
+# zz review-261: type_visibility on the moved opening, kept
+use 1 via 1 direct 0
