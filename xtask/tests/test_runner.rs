@@ -2019,7 +2019,7 @@ fn wp256_two_build_script_runs_of_a_tested_package_are_refused() {
     let test_art = format!(
         r#"{{"reason":"compiler-artifact","package_id":"{id}","manifest_path":"/w/p/Cargo.toml","target":{{"kind":["lib"],"name":"p","src_path":"/w/p/src/lib.rs"}},"profile":{{"test":true}},"executable":"/t/debug/deps/p-dae6","fresh":false}}"#
     );
-    let meta = test_runner::WorkspaceMeta::default();
+    let meta = WorkspaceMeta::default();
     let (a, b) = (run("aaaa", "false"), run("bbbb", "true"));
     let want = format!(
         "package `{id}` ran its build script 2 times; cargo's messages do not say which run its tests belong to"
@@ -2081,7 +2081,8 @@ fn wp256_two_build_script_runs_do_not_depend_on_message_order() {
     assert_eq!(as_set(&one), as_set(&two));
     assert_eq!(as_set(&one).len(), 2);
     let seen = |p: &test_runner::ParsedBuild| {
-        test_runner::tested_build_run(p, "path+file:///w/p#0.1.0").map(|r| r.cloned())
+        test_runner::tested_build_run(p, "path+file:///w/p#0.1.0")
+            .map(Option::<&test_runner::BuildScriptRun>::cloned)
     };
     assert_eq!(seen(&one), seen(&two));
     assert!(seen(&one).is_err());

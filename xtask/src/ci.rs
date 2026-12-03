@@ -1243,6 +1243,13 @@ fn run_step(
     }
 }
 
+/// Prints `error: <e>` and fails the step.
+fn step_error(out: &mut dyn Write, e: &str) -> StepOutcome {
+    let _ = writeln!(out, "error: {e}");
+    let _ = out.flush();
+    StepOutcome::failed()
+}
+
 /// Builds the test binaries with `cargo test --no-run --message-format=json-render-diagnostics`,
 /// verifies them against `cargo metadata`, runs the collected executables
 /// concurrently, writes `<target>/slip-ci-times.json`, and runs doc tests via
@@ -1264,20 +1271,12 @@ fn run_test_step(
 
     let parsed = match test_runner::parse_cargo_messages(&json_stdout) {
         Ok(p) => p,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
+        Err(e) => return step_error(out, &e),
     };
 
     let meta = match query_metadata(cargo, root, env) {
         Ok(m) => m,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
+        Err(e) => return step_error(out, &e),
     };
 
     let target_dir = meta
@@ -1289,11 +1288,7 @@ fn run_test_step(
 
     let mut specs = match test_runner::build_specs(&parsed, &meta, cargo, root) {
         Ok(s) => s,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
+        Err(e) => return step_error(out, &e),
     };
     for spec in &mut specs {
         spec.args.push(OsString::from("--show-output"));
