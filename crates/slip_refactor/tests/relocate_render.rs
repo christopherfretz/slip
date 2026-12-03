@@ -1061,7 +1061,7 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // prototype `ParmVar`s of a qualified friend with a non-enclosing namespace qualifier,
         // so no `<qualifier>::<operands>` is `derived_changed` and all 3 right images verify.
         // Kiln's record is pinned by `slip_digest --test ledger_facts`
-        // `wp238_kiln_wp4018_friend_prototype_parmvar_holder`.)
+        // `wp241_kiln_wp4018_friend_prototype_parmvar_holder_is_the_friend`.)
         // (`friend_requalified` (2 pins) and `render_edits_readonly` (2 pins) were retired
         // by WP-232: the reference render edits owned files only. `c2v_friend_spec_readonly`
         // and `wp220_r1` verify; the friend images are `requalified_dependent_friend`.)

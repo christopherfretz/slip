@@ -22,9 +22,9 @@ Units:
   the same move with none of these, and it must be accepted.
 - wp232: dependent friend function template specialization (`requalified_dependent_friend`
   gap, WP-232): `-right` is the valid post-image (`::acme::fsp<>`, clang++-19 accepts);
-  under WP-238 (FD-1) its friend-form findings are gone and only `derived_changed
-  acme::<operands>` remains due to Kiln WP-4018 (live fail-closed pin that flips loudly
-  when Kiln WP-4018 lands); `-captured-by-global` is a well-formed wrong post-image
+  under WP-238 (FD-1) its friend-form findings are gone, and since Kiln WP-4018 (WP-241's
+  pin) the `derived_changed acme::<operands>` of the qualifier-owned prototype `ParmVar`
+  is gone too: it is accepted; `-captured-by-global` is a well-formed wrong post-image
   (clang++-19 accepts both pre and post, unchanged `FriendForm.qualifier = None`, but
   unqualified `fsp<>` is captured by global `::fsp` instead of `acme::fsp`) that stays
   rejected as a live control (`states mismatch`, not `not_parsed`).
