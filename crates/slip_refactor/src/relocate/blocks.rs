@@ -293,6 +293,13 @@ impl MigrateClaimBuilder {
             .collect()
     }
 
+    /// The sites `(file, lo, hi)` of every `replace` claim recorded so far, in the
+    /// order they were recorded (WP-248: the requalification world checks that each
+    /// one renames a root opening it can place, `spec/migrate.md` §11.2).
+    pub fn replace_sites(&self) -> impl Iterator<Item = (FileId, u64, u64)> + '_ {
+        self.claims.iter().filter(|c| c.stance == Stance::Replace).map(|c| (c.file, c.lo, c.hi))
+    }
+
     /// Whether any insertion claim (a wrap, WP-194) has been recorded.
     pub fn has_insertions(&self) -> bool {
         !self.insertions.is_empty()

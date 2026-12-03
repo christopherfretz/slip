@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use slip_digest::query::Keys;
 use slip_kiln::ParseOptions;
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::written_refs::WrittenRefId;
+use slip_kiln::kiln::ast::written_refs::{REF_DEPENDENT, WrittenRefId};
 use slip_kiln::kiln::source::{FileId, Loc};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Sites};
@@ -30,8 +30,11 @@ use slip_refactor::relocate::requalify::{
 };
 use slip_refactor::relocate::{BlobSink, extract_facts, publish_facts};
 
-fn rule() -> MigrateRule {
-    MigrateRule::parse("legacy", "acme").unwrap()
+/// The rule `<from> ⇒ <parent of from>::acme`.
+fn rule_from(from: &str) -> MigrateRule {
+    let to =
+        from.rsplit_once("::").map_or_else(|| "acme".to_owned(), |(p, _)| format!("{p}::acme"));
+    MigrateRule::parse(from, &to).unwrap()
 }
 
 #[derive(Default)]
@@ -87,6 +90,11 @@ struct RowView {
     proposal: Proposal,
     /// `spell_<side> <namespace>` for a spell.
     proposal_text: String,
+    /// The target view of a spell (its namespace's display name), else empty.
+    view: String,
+    /// Kiln's facts P0 reads: dependence, route state and found declarations,
+    /// the definition's found set, `found` and `entity`.
+    facts: String,
 }
 
 /// One declaration's π as a test sees it.
@@ -110,6 +118,8 @@ struct Seen {
     insertion_build: Result<(), String>,
     /// Every root opening whose name is not a tier-0 file token (F8).
     macro_roots: Vec<MacroRoot>,
+    /// `World::build` on the plan plus each of the case's planted `replace`s.
+    planted: Vec<Result<(), String>>,
 }
 
 /// A root opening whose name is not a tier-0 file token, as the plan and the world
@@ -164,6 +174,13 @@ struct Case<'a> {
     /// A change to `a.cpp`'s basis part after the fold (a refusal the fold does not
     /// make from these files).
     patch_a: Option<fn(&mut FileBasisPart)>,
+    /// The rule's `--from` (`legacy` unless a test says otherwise).
+    from: &'a str,
+    /// A subdirectory of rebuilt files (`Ownership::rebuilt`), if any.
+    rebuilt: Option<&'a str>,
+    /// `replace` claims to plant in the main file, each alone on the waived plan:
+    /// at the first `sub` inside the first `needle` (FR2 R1).
+    plants: &'a [(&'a str, &'a str)],
 }
 
 fn line_of(unit: &Unit<'_>, loc: Loc) -> (String, u32) {
@@ -198,20 +215,38 @@ fn written_text(unit: &Unit<'_>, id: WrittenRefId) -> String {
 
 type Basis = (slip_model::migrate::BasisRoot, BTreeMap<Digest, Vec<u8>>);
 
-fn observe(unit: &Unit<'_>, own: &Ownership, basis: &Basis) -> Seen {
-    let r = rule();
+fn observe(
+    unit: &Unit<'_>,
+    own: &Ownership,
+    basis: &Basis,
+    r: &MigrateRule,
+    plants: &[(String, String)],
+) -> Seen {
     let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
     let sites = Sites::new(unit, own);
     let fref = |f: FileId| sites.file_ref(f);
-    let survey = survey_unit(unit, &r, own, &basis.0, &basis.1, &fref, &sp).unwrap();
-    let census = census_unit(unit, &r, own, &basis.0, &basis.1, &fref, &sp).map(|_| ());
+    let survey = survey_unit(unit, r, own, &basis.0, &basis.1, &fref, &sp).unwrap();
+    let census = census_unit(unit, r, own, &basis.0, &basis.1, &fref, &sp).map(|_| ());
 
     // π of every declaration with an extent, through the public world.
-    let builder = plan(unit, own, basis, &fref, &sp, true);
-    let mut world = World::build(unit, &r, own, &builder).unwrap();
+    let builder = plan(unit, own, basis, r, &fref, &sp, true);
+    let mut world = World::build(unit, r, own, &builder).unwrap();
     let ast = unit.ast();
-    let insertion_build = insertion_build(unit, own, &fref);
-    let macro_roots = macro_roots(unit, own, basis, &fref, &sp);
+    let insertion_build = insertion_build(unit, own, r, &fref);
+    let macro_roots = macro_roots(unit, own, basis, r, &fref, &sp);
+    let planted = plants
+        .iter()
+        .map(|(needle, sub)| {
+            let main = unit.main_file().unwrap();
+            let text = unit.sm().text(main);
+            let at = text.find(needle.as_str()).expect("the needle is in the main file");
+            let lo = (at + needle.find(sub.as_str()).expect("sub is in the needle")) as u64;
+            let hi = lo + sub.len() as u64;
+            let mut b = plan(unit, own, basis, r, &fref, &sp, true);
+            b.push_replace(main, lo, hi, Vec::new(), Vec::new(), tiers::T0, None, &fref).unwrap();
+            World::build(unit, r, own, &b).map(|_| ())
+        })
+        .collect();
     let mut decls = Vec::new();
     for d in ast.decls.ids() {
         let Some(ext) = ast.decl_extents.get(d) else { continue };
@@ -238,6 +273,11 @@ fn observe(unit: &Unit<'_>, own: &Ownership, basis: &Basis) -> Seen {
                 class: row.class,
                 proposal: row.proposal,
                 proposal_text,
+                view: match row.proposal {
+                    Proposal::Spell { view, .. } => slip_digest::display_name(ast, view),
+                    Proposal::Keep | Proposal::Split | Proposal::None => String::new(),
+                },
+                facts: facts(unit, row.id),
             }
         })
         .collect();
@@ -250,6 +290,7 @@ fn observe(unit: &Unit<'_>, own: &Ownership, basis: &Basis) -> Seen {
         sites: survey.sites.clone(),
         insertion_build,
         macro_roots,
+        planted,
     }
 }
 
@@ -260,6 +301,7 @@ fn plan(
     unit: &Unit<'_>,
     own: &Ownership,
     basis: &Basis,
+    r: &MigrateRule,
     fref: &FileRefs<'_>,
     sp: &dyn Fn(FileId) -> Vec<u8>,
     waive: bool,
@@ -276,12 +318,17 @@ fn plan(
     if waive {
         builder.waive_unplanned();
     }
-    plan_blocks(unit, &rule(), own, &mut keys, &mut lookup, fref, sp, &mut builder).unwrap();
+    plan_blocks(unit, r, own, &mut keys, &mut lookup, fref, sp, &mut builder).unwrap();
     builder
 }
 
 /// `World::build` on a builder holding one insertion claim (F2).
-fn insertion_build(unit: &Unit<'_>, own: &Ownership, fref: &FileRefs<'_>) -> Result<(), String> {
+fn insertion_build(
+    unit: &Unit<'_>,
+    own: &Ownership,
+    r: &MigrateRule,
+    fref: &FileRefs<'_>,
+) -> Result<(), String> {
     let mut b = MigrateClaimBuilder::new();
     let claim = slip_model::edits::InsertClaim {
         file: 0,
@@ -299,7 +346,7 @@ fn insertion_build(unit: &Unit<'_>, own: &Ownership, fref: &FileRefs<'_>) -> Res
         notes: Vec::new(),
     };
     b.push_insertion(unit.main_file().unwrap(), claim, None, fref).unwrap();
-    World::build(unit, &rule(), own, &b).map(|_| ())
+    World::build(unit, r, own, &b).map(|_| ())
 }
 
 /// Every root opening whose name is not a tier-0 file token (F8).
@@ -307,20 +354,24 @@ fn macro_roots(
     unit: &Unit<'_>,
     own: &Ownership,
     basis: &Basis,
+    r: &MigrateRule,
     fref: &FileRefs<'_>,
     sp: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Vec<MacroRoot> {
     let ast = unit.ast();
     let sites = Sites::new(unit, own);
+    let from: Vec<String> =
+        r.from.iter().map(|c| String::from_utf8_lossy(c).into_owned()).collect();
+    let from = from.join("::");
     let mut out = Vec::new();
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != slip_kiln::kiln::ast::decl::DeclKind::Namespace
-            || slip_digest::display_name(ast, d) != "legacy"
+            || slip_digest::display_name(ast, d) != from
         {
             continue;
         }
         let Some(ext) = ast.decl_extents.get(d) else { continue };
-        let located = sites.name_token(ext.name, b"legacy");
+        let located = sites.name_token(ext.name, r.from.last().unwrap());
         let (plant, tier) = match located {
             Located::At { tier: tiers::T0, macro_site: None, .. } => continue,
             Located::At { file, lo, hi, tier, .. } => (Some((file, lo, hi)), tier),
@@ -331,15 +382,38 @@ fn macro_roots(
             }
         };
         let (pf, plo, phi) = plant.expect("a site to plant a replace at");
-        let mut planted = plan(unit, own, basis, fref, sp, true);
+        let mut planted = plan(unit, own, basis, r, fref, sp, true);
         planted.push_replace(pf, plo, phi, Vec::new(), Vec::new(), tier, None, fref).unwrap();
-        let planted = World::build(unit, &rule(), own, &planted).map(|_| ());
+        let planted = World::build(unit, r, own, &planted).map(|_| ());
         // The plan as written (these fixtures hold one root opening).
-        let (edits, _, _) = plan(unit, own, basis, fref, sp, false).finish(content_digest(b"rq"));
+        let (edits, _, _) =
+            plan(unit, own, basis, r, fref, sp, false).finish(content_digest(b"rq"));
         let claims = edits.claims.iter().map(|c| (c.stance, c.reason)).collect();
         out.push(MacroRoot { located, claims, planted });
     }
     out
+}
+
+/// Kiln's facts P0 reads for one row, for dumps and the `found()` order tests.
+fn facts(unit: &Unit<'_>, id: WrittenRefId) -> String {
+    let ast = unit.ast();
+    let wr = &ast.written_refs;
+    let r = wr.get(id);
+    let name = |d: Option<slip_kiln::kiln::ast::ids::DeclId>| {
+        d.map_or_else(|| "-".to_owned(), |d| slip_digest::display_name(ast, d))
+    };
+    let routes: Vec<String> = wr.routes(id).iter().map(|rt| name(Some(rt.found))).collect();
+    let def: Vec<String> = wr
+        .found_at_definition(id)
+        .map(|set| set.decls.iter().map(|f| name(Some(f.found))).collect())
+        .unwrap_or_default();
+    format!(
+        "dep={} routes={:?}{routes:?} def={def:?} found={} entity={}",
+        r.flags & REF_DEPENDENT != 0,
+        wr.route_state(id),
+        name(r.found),
+        name(r.entity)
+    )
 }
 
 /// Folds the case (round 0) and runs K1 on every main file (round 1).
@@ -350,8 +424,11 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
     let ownership = Ownership {
         owned: vec![root.as_bytes().to_vec()],
         readonly: c.readonly.map(|d| vec![format!("{root}/{d}").into_bytes()]).unwrap_or_default(),
-        rebuilt: Vec::new(),
+        rebuilt: c.rebuilt.map(|d| vec![format!("{root}/{d}").into_bytes()]).unwrap_or_default(),
     };
+    let from = c.from.to_owned();
+    let plants: Vec<(String, String)> =
+        c.plants.iter().map(|&(n, s)| (n.to_owned(), s.to_owned())).collect();
     let inc = format!("-I{root}");
     let observers: Vec<_> = c.mains.iter().map(|m| tree.observer(m, "c++20", &[&inc])).collect();
     let policy = Policy::parse(c.policy).unwrap();
@@ -361,6 +438,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
     for obs in &observers {
         let obs_c = obs.clone();
         let own_c = ownership.clone();
+        let from_c = from.clone();
         let (mut shard, facts) = std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
@@ -369,7 +447,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
                 opts.written = true;
                 slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
                     let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
-                    extract_facts(unit, &rule(), &own_c, &sp)
+                    extract_facts(unit, &rule_from(&from_c), &own_c, &sp)
                 })
             })
             .unwrap()
@@ -385,7 +463,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
             .map(|&(k, v)| (format!("{root}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut opts = FoldOptions::new(rule(), ownership.clone());
+    let mut opts = FoldOptions::new(rule_from(&from), ownership.clone());
     opts.policy = policy;
     let folded = fold(&TestShards(r0), &store, &mem_files, &mut opts).unwrap();
     let mut root_part = folded.basis.clone();
@@ -406,6 +484,8 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
         let obs_c = obs.clone();
         let own_c = ownership.clone();
         let basis_c = basis.clone();
+        let from_c = from.clone();
+        let plants_c = plants.clone();
         let (_, seen) = std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
@@ -413,7 +493,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
                 opts.pp_record = true;
                 opts.written = true;
                 slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
-                    observe(unit, &own_c, &basis_c)
+                    observe(unit, &own_c, &basis_c, &rule_from(&from_c), &plants_c)
                 })
             })
             .unwrap()
@@ -427,7 +507,74 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
 
 fn one(name: &str, files: &[(&str, &str)], readonly: Option<&str>, policy: &str) -> Seen {
     let main = files[files.len() - 1].0;
-    run(&Case { name, files, readonly, policy, mains: &[main], patch_a: None }).pop().unwrap()
+    run(&Case {
+        name,
+        files,
+        readonly,
+        policy,
+        mains: &[main],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
+    })
+    .pop()
+    .unwrap()
+}
+
+/// Runs the case on several observers with the default rule.
+fn many(
+    name: &str,
+    files: &[(&str, &str)],
+    readonly: Option<&str>,
+    policy: &str,
+    mains: &[&str],
+) -> Vec<Seen> {
+    run(&Case {
+        name,
+        files,
+        readonly,
+        policy,
+        mains,
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
+    })
+}
+
+/// The contest tally over observers.
+fn tally(seen: &[Seen]) -> ContestTally {
+    let mut t = ContestTally::default();
+    for s in seen {
+        t.add(&s.sites);
+    }
+    t
+}
+
+fn site_dump(s: &Seen) -> String {
+    let mut out = String::new();
+    for x in &s.sites {
+        let path = String::from_utf8_lossy(&x.path);
+        let _ = writeln!(
+            out,
+            "  {}:{}..{} {} breaks_h={}",
+            path.rsplit('/').next().unwrap_or(""),
+            x.lo,
+            x.hi,
+            x.proposal,
+            x.found_breaks_h
+        );
+    }
+    out
+}
+
+/// Every observer's rows and sites.
+fn dumps(seen: &[Seen]) -> String {
+    seen.iter().fold(String::new(), |mut out, s| {
+        let _ = write!(out, "{}{}", dump(s), site_dump(s));
+        out
+    })
 }
 
 fn dump(s: &Seen) -> String {
@@ -435,8 +582,8 @@ fn dump(s: &Seen) -> String {
     for r in &s.rows {
         let _ = writeln!(
             out,
-            "  {}:{} `{}` role={} class={:?} p0={}",
-            r.file, r.line, r.text, r.role, r.class, r.proposal_text
+            "  {}:{} `{}` role={} class={:?} p0={} view={} {}",
+            r.file, r.line, r.text, r.role, r.class, r.proposal_text, r.view, r.facts
         );
     }
     out
@@ -757,7 +904,9 @@ fn rq_row_class_c_linkage_found_decl_side() {
     // `195k-cxx/c1_pre`: an extern "C" function declared in the old root by a
     // read-only dependency, called unqualified from moved code. The found
     // declaration is the dependency's (S), the holder moves (M): P0 spells it toward
-    // the S view.
+    // the S view. Since WP-234 the call holds `g` (σ S); the block also holds a
+    // mover `m`, so on `main` (no wrap) it is renamed whole and `g` is placed `M`
+    // all the same (an H break the census counts), which is the shape P0 judges.
     let c1 = one(
         "rq-c1",
         &[
@@ -767,18 +916,21 @@ fn rq_row_class_c_linkage_found_decl_side() {
             ),
             (
                 "a.cpp",
-                "#include \"dep/dep.h\"\nint cf(long) { return 2; }\nnamespace legacy { int g() { return cf(1); } }\nint main() { return legacy::g(); }\n",
+                "#include \"dep/dep.h\"\nint cf(long) { return 2; }\nnamespace legacy { int g() { return cf(1); } int m() { return 1; } }\nint main() { return legacy::g() + legacy::m(); }\n",
             ),
         ],
         Some("dep"),
         "",
     );
     let d = dump(&c1);
+    assert_eq!(c1.side("legacy::g()", 3), Side::M, "{d}");
+    assert_eq!(c1.h_violations, ["legacy::g()"], "{d}");
     let r = c1.row(3, "cf");
     assert_eq!(r.class, RowClass::N, "{d}");
     assert_eq!(r.proposal_text, "spell_s legacy", "{d}");
     // `c1b`: the same C entity is also declared by an owned block that moves, and
-    // lookup finds that declaration (M): kept. The entity (the dependency's first
+    // lookup finds that declaration (M): kept (`g`'s block holds a mover too, as
+    // in `c1`). The entity (the dependency's first
     // declaration, S) would spell it (RQ-4).
     let c1b = one(
         "rq-c1b",
@@ -786,13 +938,14 @@ fn rq_row_class_c_linkage_found_decl_side() {
             ("dep/dep.h", "namespace legacy { extern \"C\" int cf(int); }\n"),
             (
                 "a.cpp",
-                "#include \"dep/dep.h\"\nnamespace legacy { extern \"C\" { inline int cf(int) { return 0; } } }\nint cf(long) { return 2; }\nnamespace legacy { int g() { return cf(1); } }\nint main() { return legacy::g(); }\n",
+                "#include \"dep/dep.h\"\nnamespace legacy { extern \"C\" { inline int cf(int) { return 0; } } }\nint cf(long) { return 2; }\nnamespace legacy { int g() { return cf(1); } int m() { return 1; } }\nint main() { return legacy::g() + legacy::m(); }\n",
             ),
         ],
         Some("dep"),
         "",
     );
     let d = dump(&c1b);
+    assert_eq!(c1b.side("legacy::g()", 4), Side::M, "{d}");
     let r = c1b.row(4, "cf");
     assert_eq!(r.class, RowClass::N, "{d}");
     assert_eq!(r.proposal, Proposal::Keep, "{d}");
@@ -846,6 +999,9 @@ fn rq_survey_waives_unplanned_refusal_census_does_not() {
         policy: "",
         mains: &["a.cpp"],
         patch_a: Some(member_macro_body),
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
     })
     .pop()
     .unwrap();
@@ -881,6 +1037,9 @@ fn rq_counters_and_shared_header_tally() {
         policy: "",
         mains: &["a.cpp", "b.cpp"],
         patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
     });
     let mut tally = ContestTally::default();
     for s in &seen {
@@ -990,7 +1149,9 @@ fn rq_row_side_text_lexical_holder() {
 /// sides its P0 depends on include order: the `legacy` qualifier in the shared
 /// header is `keep` in one observer and `spell_m` in the other. Pinned as today's
 /// contest until design 195-K defines π for such a row. The contest is not an H
-/// break. Control: with every opening owned, there is no contest.
+/// break. Control: with the dependency's opening owned, both openings are renamed,
+/// so no opening is kept and there is no contest; owned code is not safe as such
+/// (`rq_row_names_namespace_owned_kept_and_renamed`).
 #[test]
 fn rq_row_names_namespace_include_order() {
     let files = [
@@ -1014,6 +1175,9 @@ fn rq_row_names_namespace_include_order() {
             policy: "",
             mains: &["a.cpp", "b.cpp"],
             patch_a: None,
+            from: "legacy",
+            rebuilt: None,
+            plants: &[],
         });
         let mut tally = ContestTally::default();
         for s in &seen {
@@ -1070,6 +1234,9 @@ fn rq_contest_from_h_violating_forward_decl() {
             policy: "stay legacy::S\n",
             mains: &["a.cpp", "b.cpp"],
             patch_a: None,
+            from: "legacy",
+            rebuilt: None,
+            plants: &[],
         });
         let mut tally = ContestTally::default();
         for s in &seen {
@@ -1124,6 +1291,360 @@ fn rq_world_macro_opening_fails_closed() {
         );
         assert!(m.claims.iter().all(|&(st, _)| st != Stance::Replace), "{name}: {m:?}");
         let e = m.planted.as_ref().expect_err("a planted replace fails the world");
-        assert!(e.contains("not a tier-0 file token"), "{name}: {e}");
+        assert!(e.contains("renames no root opening"), "{name}: {e}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Fix round 2: guards and rules over every site and input they claim
+
+/// FR2 R1: every `replace` in the plan must rename a root opening at its tier-0
+/// name token; `World::build` fails closed on any other, whatever the anchor. The
+/// review's case: a `replace` at the macro invocation of a macro-spelled opening
+/// name (`namespace NSNAME {`), where `plan_blocks` anchors its `macro_body`
+/// refusal (the body token is F8's case). Variants: a written qualifier, a nested
+/// opening's own name, part of the root's name token, a function's name. Control:
+/// a second `replace` at the root's own name token is placed.
+#[test]
+fn rq_world_unplaced_replace_fails_closed() {
+    let s = run(&Case {
+        name: "rq-unplaced-inv",
+        files: &[(
+            "a.cpp",
+            "#define NSNAME legacy\nnamespace NSNAME {\ninline int f() { return 1; }\n}\nint u() { return legacy::f(); }\n",
+        )],
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[("namespace NSNAME {", "NSNAME")],
+    })
+    .pop()
+    .unwrap();
+    assert_eq!(s.side("legacy::f()", 3), Side::S, "{}", dump(&s));
+    let e = s.planted[0].as_ref().expect_err("a replace at the invocation fails the world");
+    assert!(e.contains("renames no root opening"), "{e}");
+
+    let s = run(&Case {
+        name: "rq-unplaced-variants",
+        files: &[(
+            "a.cpp",
+            "namespace legacy {\nnamespace inner { inline int f() { return 1; } }\n}\nint u() { return legacy::inner::f(); }\n",
+        )],
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[
+            ("return legacy::inner", "legacy"),
+            ("namespace inner", "inner"),
+            ("namespace legacy {", "legac"),
+            ("int u()", "u"),
+            ("namespace legacy {", "legacy"),
+        ],
+    })
+    .pop()
+    .unwrap();
+    assert_eq!(s.side("legacy::inner::f()", 2), Side::M, "{}", dump(&s));
+    for (i, what) in ["a qualifier", "a nested opening", "part of the token", "a function"]
+        .into_iter()
+        .enumerate()
+    {
+        let e = s.planted[i].as_ref().expect_err(what);
+        assert!(e.contains("renames no root opening"), "{what}: {e}");
+    }
+    assert!(s.planted[4].is_ok(), "the root's own token: {:?}", s.planted[4]);
+}
+
+/// FR2 R1 controls (review Q2): the `namespace` keyword from a macro with the name
+/// a file token, and a nested opening whose inner name is macro-spelled, both
+/// rename the root at a tier-0 name token: π is `M` and the world builds.
+#[test]
+fn rq_world_tier0_root_name_with_macros_nearby() {
+    for (name, text, f, line) in [
+        (
+            "rq-kw-macro",
+            "#define NAMESPACE namespace\nNAMESPACE legacy {\ninline int f() { return 1; }\n}\nint u() { return legacy::f(); }\n",
+            "legacy::f()",
+            3,
+        ),
+        (
+            "rq-inner-macro",
+            "#define IN inner\nnamespace legacy::IN {\ninline int f() { return 1; }\n}\nint u() { return legacy::inner::f(); }\n",
+            "legacy::inner::f()",
+            3,
+        ),
+    ] {
+        let s = one(name, &[("a.cpp", text)], None, "");
+        assert!(s.census.is_ok(), "{name}: {:?}", s.census);
+        assert_eq!(s.side(f, line), Side::M, "{name}: {}", dump(&s));
+        assert!(s.macro_roots.is_empty(), "{name}: {:?}", s.macro_roots);
+    }
+}
+
+/// FR2 R2 (§11.3 OPEN, F4): the include-order contest of a row naming the
+/// namespace needs a kept opening and a renamed one, not a read-only dependency:
+/// an owned opening whose units all stay is kept, and with an owned mover's
+/// opening the shared header's `legacy` qualifier is `keep` in one observer and
+/// `spell_m` in the other. Not an H break.
+#[test]
+fn rq_row_names_namespace_owned_kept_and_renamed() {
+    let files = [
+        ("kept.h", "#pragma once\nnamespace legacy { inline int k() { return 0; } }\n"),
+        ("own.h", "#pragma once\nnamespace legacy { inline int g() { return 1; } }\n"),
+        ("s.h", "#pragma once\ninline int u() { return legacy::g(); }\n"),
+        (
+            "a.cpp",
+            "#include \"kept.h\"\n#include \"own.h\"\n#include \"s.h\"\nint a() { return u(); }\n",
+        ),
+        (
+            "b.cpp",
+            "#include \"own.h\"\n#include \"kept.h\"\n#include \"s.h\"\nint b() { return u(); }\n",
+        ),
+    ];
+    let seen = many("rq-ns-owned-kept", &files, None, "stay legacy::k()\n", &["a.cpp", "b.cpp"]);
+    let d = dumps(&seen);
+    for s in &seen {
+        assert_eq!(s.side("legacy::k()", 2), Side::S, "{d}");
+        assert_eq!(s.side("legacy::g()", 2), Side::M, "{d}");
+        assert!(s.h_violations.is_empty(), "{d}");
+    }
+    let t = tally(&seen);
+    assert_eq!(t.contested(), 1, "{d}");
+    assert_eq!(t.contested_h(), 0, "{d}");
+}
+
+/// FR2 R3: `contested_h` counts a contested site where some observer's found
+/// declaration breaks H; it does not establish that the contest comes from the
+/// break. `f(1)` in a shared header: b sees only the owned `f(long)` (keep), c the
+/// dependency's `f(int)` (`spell_s`): contested, no H break. a also finds `f(int)`,
+/// through its redeclaration in a renamed opening (π M, σ S), and says keep like
+/// b: the b/c contest is now counted `contested_h` too.
+#[test]
+fn rq_contested_h_is_any_observer() {
+    let files = [
+        ("dep/d.h", "#pragma once\nnamespace legacy { inline int f(int) { return 0; } }\n"),
+        ("fwd.h", "#pragma once\nnamespace legacy { int f(int); inline int mm() { return 1; } }\n"),
+        ("own.h", "#pragma once\nnamespace legacy { inline int f(long) { return 1; } }\n"),
+        ("use.h", "#pragma once\nnamespace legacy { inline int t() { return f(1); } }\n"),
+        (
+            "a.cpp",
+            "#include \"dep/d.h\"\n#include \"fwd.h\"\n#include \"own.h\"\n#include \"use.h\"\nint a() { return legacy::t(); }\n",
+        ),
+        ("b.cpp", "#include \"own.h\"\n#include \"use.h\"\nint b() { return legacy::t(); }\n"),
+        (
+            "c.cpp",
+            "#include \"dep/d.h\"\n#include \"own.h\"\n#include \"use.h\"\nint c() { return legacy::t(); }\n",
+        ),
+    ];
+    let seen = many("rq-ch-bc", &files, Some("dep"), "", &["b.cpp", "c.cpp"]);
+    let d = dumps(&seen);
+    let t = tally(&seen);
+    assert_eq!((t.contested(), t.contested_h()), (1, 0), "{d}");
+    let seen = many("rq-ch-abc", &files, Some("dep"), "", &["a.cpp", "b.cpp", "c.cpp"]);
+    let d = dumps(&seen);
+    assert!(!seen[0].h_violations.is_empty(), "a breaks H: {d}");
+    let t = tally(&seen);
+    assert_eq!((t.contested(), t.contested_h()), (1, 1), "{d}");
+}
+
+/// FR2 R4 (M17): `::f` starts at the global namespace, so `side_text` is `S`
+/// whatever the chain's leader is; a global using-directive makes `::f` find
+/// `legacy::f` (M) from inside a moving opening: `spell_m`. Variant: `::legacy::f`.
+#[test]
+fn rq_side_text_global_qualifier() {
+    let s = one(
+        "rq-global-qual",
+        &[(
+            "a.cpp",
+            "namespace legacy { inline int f() { return 1; } }\nusing namespace legacy;\nnamespace legacy { inline int g() { return ::f() + ::legacy::f(); } }\n",
+        )],
+        None,
+        "",
+    );
+    let d = dump(&s);
+    assert_eq!(s.row(3, "::f").proposal_text, "spell_m legacy", "{d}");
+    assert_eq!(s.row(3, "::legacy::f").proposal_text, "spell_m legacy", "{d}");
+}
+
+/// FR2 R4 (M18): class L reads the found declaration before the entity: a
+/// block-scope using-declaration's shadow is what `f` finds, bound in a block
+/// scope, so the row is L though its entity is a namespace member.
+#[test]
+fn rq_row_class_l_found_before_entity() {
+    let s = one(
+        "rq-l-found",
+        &[(
+            "a.cpp",
+            "namespace legacy { inline int f() { return 1; } }\nint g() { using legacy::f; return f(); }\n",
+        )],
+        None,
+        "",
+    );
+    assert_eq!(s.row(2, "f").class, RowClass::L, "{}", dump(&s));
+}
+
+/// FR2 R4 (M19): P0 keeps when the found side is `Out`, before `side_text` is
+/// asked: a global function called from a moving opening, unqualified or `::`.
+#[test]
+fn rq_p0_out_found_keeps() {
+    let s = one(
+        "rq-out-keeps",
+        &[("a.cpp", "int gf();\nnamespace legacy { inline int h() { return gf() + ::gf(); } }\n")],
+        None,
+        "",
+    );
+    let d = dump(&s);
+    assert_eq!(s.row(2, "gf").proposal_text, "keep", "{d}");
+    assert_eq!(s.row(2, "::gf").proposal_text, "keep", "{d}");
+}
+
+/// FR2 R4 (M27): `found_breaks_h` is per found declaration (its π differs from
+/// its σ), not per unit. In the F6 shape the observer whose lookup finds the
+/// definition (π S = σ) is not flagged; the one that finds the forward
+/// declaration in the renamed opening (π M) is. Variant: a found using-shadow in a
+/// moving opening is no member H checks and is not flagged.
+#[test]
+fn rq_found_breaks_h_per_observer() {
+    let files = [
+        ("s.h", "#pragma once\nnamespace legacy { struct S { char b[4]; }; }\n"),
+        ("fwd.h", "#pragma once\nnamespace legacy { struct S; inline int m() { return 1; } }\n"),
+        (
+            "use.h",
+            "#pragma once\nnamespace legacy { inline int t() { S x; return sizeof x + m(); } }\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"s.h\"\n#include \"fwd.h\"\n#include \"use.h\"\nint a() { return legacy::t(); }\n",
+        ),
+        (
+            "b.cpp",
+            "#include \"fwd.h\"\n#include \"s.h\"\n#include \"use.h\"\nint b() { return legacy::t(); }\n",
+        ),
+    ];
+    let seen = many("rq-breaks-h-obs", &files, None, "stay legacy::S\n", &["a.cpp", "b.cpp"]);
+    let d = dumps(&seen);
+    // The `S` of `S x;` in use.h.
+    let flags: Vec<bool> = seen
+        .iter()
+        .flat_map(|s| s.sites.iter())
+        .filter(|x| String::from_utf8_lossy(&x.path).ends_with("use.h") && x.lo == 49)
+        .map(|x| x.found_breaks_h)
+        .collect();
+    assert_eq!(flags.len(), 2, "{d}");
+    assert_eq!(flags.iter().filter(|&&f| f).count(), 1, "{flags:?}\n{d}");
+
+    let s = one(
+        "rq-breaks-h-shadow",
+        &[
+            ("s.h", "#pragma once\nnamespace legacy { struct S { char b[4]; }; }\n"),
+            (
+                "fwd.h",
+                "#pragma once\nnamespace legacy { struct S; inline int m() { return 1; } }\n",
+            ),
+            (
+                "sh.h",
+                "#pragma once\nnamespace legacy { namespace inner { using legacy::S; } inline int m2() { return 2; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"s.h\"\n#include \"fwd.h\"\n#include \"sh.h\"\nint a() { legacy::inner::S y; return sizeof y; }\n",
+            ),
+        ],
+        None,
+        "stay legacy::S\n",
+    );
+    let d = format!("{}{}", dump(&s), site_dump(&s));
+    let r = s.row(4, "legacy::inner::S");
+    assert_eq!(r.class, RowClass::N, "{d}");
+    let site = s
+        .sites
+        .iter()
+        .find(|x| {
+            x.proposal == r.proposal_text && String::from_utf8_lossy(&x.path).ends_with("a.cpp")
+        })
+        .expect("the row's site");
+    assert!(!site.found_breaks_h, "{d}");
+}
+
+/// FR2 R4 (M28): `side_text` is `S` when the written name's leader is the root or a
+/// namespace above it, as with the two-component rule `outer::legacy ⇒
+/// outer::acme` (§2.5): `outer::legacy::f`, `legacy::f` and `::outer::legacy::f`
+/// from a moving opening all spell `M`.
+#[test]
+fn rq_side_text_two_component_rule() {
+    let s = run(&Case {
+        name: "rq-two-comp",
+        files: &[(
+            "a.cpp",
+            "namespace outer::legacy {\ninline int f() { return 1; }\n}\nnamespace outer::legacy {\ninline int g() { return outer::legacy::f() + legacy::f() + ::outer::legacy::f(); }\n}\nint u() { return outer::legacy::g(); }\n",
+        )],
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "outer::legacy",
+        rebuilt: None,
+        plants: &[],
+    })
+    .pop()
+    .unwrap();
+    let d = dump(&s);
+    assert_eq!(s.side("outer::legacy::f()", 2), Side::M, "{d}");
+    for text in ["outer::legacy::f", "legacy::f", "::outer::legacy::f"] {
+        assert_eq!(s.row(5, text).proposal_text, "spell_m outer::legacy", "{text}: {d}");
+    }
+}
+
+/// FR2 R4 (M25): a rebuilt file is not owned: its rows are class X (§11.3), like a
+/// read-only file's.
+#[test]
+fn rq_row_class_rebuilt_file() {
+    let s = run(&Case {
+        name: "rq-rebuilt",
+        files: &[
+            ("gen/g.h", "#pragma once\ninline int q() { return legacy::f(); }\n"),
+            (
+                "a.cpp",
+                "namespace legacy {\ninline int f() { return 1; }\n}\n#include \"gen/g.h\"\nint u() { return q(); }\n",
+            ),
+        ],
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: Some("gen"),
+        plants: &[],
+    })
+    .pop()
+    .unwrap();
+    let d = dump(&s);
+    let r = s.row(2, "legacy::f");
+    assert_eq!(r.file, "g.h", "{d}");
+    assert_eq!(r.class, RowClass::X, "{d}");
+}
+
+/// FR2 R4 (M21): a spell's view is the namespace holding the first found
+/// declaration, in Kiln's order (innermost scope first, newest first). A dependent
+/// call's definition set holds `legacy::b::f(long)` then `legacy::a::f(int)`.
+#[test]
+fn rq_spell_view_from_first_found() {
+    let s = one(
+        "rq-view-first",
+        &[(
+            "a.cpp",
+            "namespace legacy::a { inline int f(int) { return 1; } }\nnamespace legacy::b { inline int f(long) { return 2; } }\nusing namespace legacy::a;\nusing namespace legacy::b;\ntemplate <class T> int w(T x) { return f(x); }\nint u() { return w(1); }\n",
+        )],
+        None,
+        "",
+    );
+    let d = dump(&s);
+    let r = s.row(5, "f");
+    assert!(r.facts.contains(r#"def=["legacy::b::f(long)", "legacy::a::f(int)"]"#), "{d}");
+    assert_eq!(r.view, "legacy::b", "{d}");
 }

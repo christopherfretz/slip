@@ -21,6 +21,7 @@ use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, RefLookup, RefRole, RouteState, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
@@ -303,24 +304,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         id: WrittenRefId,
         r: &WrittenRef,
     ) -> Option<Vec<DeclId>> {
-        let wr = &self.ast.written_refs;
-        match wr.route_state(id) {
-            RouteState::Complete => {
-                let routes = wr.routes(id);
-                if !routes.is_empty() {
-                    return Some(routes.iter().map(|rt| rt.found).collect());
-                }
-            }
-            RouteState::Incomplete => return None,
-            RouteState::NotInScope => {}
-        }
-        if r.flags & REF_DEPENDENT != 0
-            && let Some(set) = wr.found_at_definition(id)
-            && !set.decls.is_empty()
-        {
-            return Some(set.decls.iter().map(|f| f.found).collect());
-        }
-        r.found.or(r.entity).map(|d| vec![d])
+        found_decls(&self.ast.written_refs, id, r)
     }
 
     /// P0 (`spec/migrate.md` §11.3; design §2.5).
@@ -452,4 +436,119 @@ fn holding_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
         }
     }
     None
+}
+
+/// [`Classifier::found`] over Kiln's table alone, so the order of its sources
+/// can be pinned on hand-built rows (`spec/migrate.md` §11.3).
+fn found_decls(wr: &WrittenRefs, id: WrittenRefId, r: &WrittenRef) -> Option<Vec<DeclId>> {
+    match wr.route_state(id) {
+        RouteState::Complete => {
+            let routes = wr.routes(id);
+            if !routes.is_empty() {
+                return Some(routes.iter().map(|rt| rt.found).collect());
+            }
+        }
+        RouteState::Incomplete => return None,
+        RouteState::NotInScope => {}
+    }
+    // Kiln gives a definition set to a dependent row only (§18.12).
+    if let Some(set) = wr.found_at_definition(id)
+        && !set.decls.is_empty()
+    {
+        return Some(set.decls.iter().map(|f| f.found).collect());
+    }
+    r.found.or(r.entity).map(|d| vec![d])
+}
+
+#[cfg(test)]
+mod tests {
+    //! The order of `found`'s sources (§11.3) on hand-built rows. Through the
+    //! pipeline a dependent pattern row never carries a route set (its
+    //! definition-time routes are kept per candidate, Kiln spec/ast.md §18.16),
+    //! and a row with an incomplete one fails the extract before the survey
+    //! (spec/migrate.md §2.2, kind 7), so neither order is observable there.
+
+    use slip_kiln::kiln::ast::ids::DeclId;
+    use slip_kiln::kiln::ast::written_refs::{
+        FoundDecl, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, Route,
+        RouteKind, WrittenRef, WrittenRefs,
+    };
+    use slip_kiln::kiln::source::{Loc, Span};
+
+    use super::found_decls;
+
+    const ROUTED: DeclId = DeclId::new(10);
+    const DEFINED: DeclId = DeclId::new(20);
+    const RECORDED: DeclId = DeclId::new(30);
+    const ENTITY: DeclId = DeclId::new(40);
+
+    /// A call row of `flags` recording `RECORDED`/`ENTITY`, with a definition set
+    /// `{DEFINED}` and, when given, a route set of `routes` (flags, founds).
+    fn row(flags: u8, routes: Option<(u8, &[DeclId])>) -> Option<Vec<DeclId>> {
+        let mut wr = WrittenRefs::default();
+        wr.set_on(true);
+        let r = WrittenRef {
+            range: Span::new(Loc::INVALID, Loc::INVALID),
+            entity: Some(ENTITY),
+            found: Some(RECORDED),
+            enclosing: None,
+            qualifier: RefQualifier::NONE,
+            role: RefRole::Expr,
+            flags,
+            how: RefLookup::Unqualified,
+        };
+        let id = wr.push(r).expect("push written ref");
+        let set = wr.intern_found(
+            &[FoundDecl { decl: DEFINED, found: DEFINED }],
+            RefLookup::Unqualified,
+            0,
+        );
+        wr.set_found(id, set);
+        if let Some((route_flags, founds)) = routes {
+            let routes: Vec<Route> = founds
+                .iter()
+                .map(|&found| Route {
+                    found,
+                    kind: RouteKind::Ordinary { scope: ENTITY, udir: None },
+                })
+                .collect();
+            let rs = wr.intern_routes(&[], &routes, route_flags);
+            wr.set_routes(id, rs);
+        }
+        found_decls(&wr, id, &r)
+    }
+
+    fn dependent_row(route_flags: Option<u8>) -> Option<Vec<DeclId>> {
+        row(REF_DEPENDENT, route_flags.map(|f| (f, &[ROUTED][..])))
+    }
+
+    #[test]
+    fn rq_found_complete_routes_before_definition_set() {
+        assert_eq!(dependent_row(Some(ROUTES_COMPLETE)), Some(vec![ROUTED]));
+    }
+
+    #[test]
+    fn rq_found_incomplete_routes_are_unknown() {
+        assert_eq!(dependent_row(Some(0)), None);
+    }
+
+    #[test]
+    fn rq_found_definition_set_before_record() {
+        assert_eq!(dependent_row(None), Some(vec![DEFINED]));
+    }
+
+    /// Complete routes that are empty (a member or built-in winner, Kiln §18.16)
+    /// say nothing: the next source answers.
+    #[test]
+    fn rq_found_empty_complete_routes_fall_through() {
+        assert_eq!(row(REF_DEPENDENT, Some((ROUTES_COMPLETE, &[]))), Some(vec![DEFINED]));
+        assert_eq!(row(0, Some((ROUTES_COMPLETE, &[]))), Some(vec![RECORDED]));
+    }
+
+    /// Kiln gives the definition set of a dependent row only; any other row gives
+    /// its recorded found declaration before its entity.
+    #[test]
+    fn rq_found_record_found_before_entity() {
+        assert_eq!(row(0, None), Some(vec![RECORDED]));
+    }
 }

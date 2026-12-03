@@ -13,7 +13,7 @@
 //! renames or keeps, and a unit that breaks it is a broken basis
 //! ([`World::h_violations`]; the map fails, [`super::census_unit`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
@@ -107,8 +107,8 @@ impl<'u> World<'u> {
     /// When `builder` holds an insertion claim: a wrap run is placed `S` inside a
     /// renamed opening, which this world does not read yet (WP-194 and package K6
     /// wire it); failing closed is the only honest answer until then. Likewise
-    /// when the plan renames a root opening whose name is not a tier-0 file token
-    /// (a `replace` in a macro body or at a macro argument).
+    /// when the plan holds a `replace` anywhere but at the tier-0 name token of a
+    /// root opening (a macro body or argument, a macro invocation).
     pub fn build(
         unit: &Unit<'u>,
         rule: &MigrateRule,
@@ -127,17 +127,20 @@ impl<'u> World<'u> {
         let sites = Sites::new(unit, ownership);
         let mut ns_cache = NsCache::new(rule);
         let mut roots = HashMap::new();
+        let mut placed = HashSet::new();
         for d in ast.decls.ids() {
             if ast.decls.get(d).kind() != DeclKind::Namespace
                 || ns_cache.path_with_anon(ast, d) != rule.from
             {
                 continue;
             }
+            let mut renamed_at = None;
             let planned = match ast.decl_extents.get(d) {
                 Some(ext) => match sites.name_token(ext.name, old_ident) {
                     Located::At { file, lo, hi, tier: tiers::T0, macro_site: None } => {
                         let stances = builder.stances_at(file, lo, hi);
                         if stances.contains(&Stance::Replace) {
+                            renamed_at = Some((file, lo, hi));
                             Planned::Renamed
                         } else if stances.contains(&Stance::Keep) {
                             Planned::Kept
@@ -146,34 +149,27 @@ impl<'u> World<'u> {
                         }
                     }
                     // Not a tier-0 file token: on `main` the plan never renames such an
-                    // opening (it is refused, `macro_body` or `crossing`,
-                    // `spec/migrate.md` §9), so π is `S`. A `replace` at its site (the
-                    // token's file range; for a refused token Kiln's `at`, which for
-                    // `macro_body` is the token as spelled in the macro body, where
-                    // 193-G2 will put a tier-2 `replace`) is a rename π cannot place
-                    // yet: fail closed (WP-248 FR1, F8).
-                    other => {
-                        let site = match other {
-                            Located::At { file, lo, hi, .. } => Some((file, lo, hi)),
-                            Located::Refused { at, .. } => at,
-                        };
-                        if site.is_some_and(|(f, lo, hi)| {
-                            builder.stances_at(f, lo, hi).contains(&Stance::Replace)
-                        }) {
-                            return Err(format!(
-                                "requalify world: the plan renames the root opening `{}` at a \
-                                 site that is not a tier-0 file token (a macro body or \
-                                 argument); π of its members is not read before that rename \
-                                 is wired",
-                                slip_digest::display_name(ast, d)
-                            ));
-                        }
-                        Planned::Other
-                    }
+                    // opening (it is refused, `macro_body` or `crossing`, §9), so π is
+                    // `S`; a `replace` written for it is caught below.
+                    Located::At { .. } | Located::Refused { .. } => Planned::Other,
                 },
                 None => Planned::Other,
             };
+            if planned == Planned::Renamed {
+                placed.insert(renamed_at.take().expect("a renamed root has its name token"));
+            }
             roots.insert(d, planned);
+        }
+        // Every `replace` must rename a root opening at its tier-0 name token, the
+        // only rename π reads; any other (a macro body or argument, a macro
+        // invocation, an opening without an extent, any future anchor) is a rename π
+        // cannot place yet: fail closed (WP-248 FR1 F8, FR2 R1).
+        if let Some((file, lo, hi)) = builder.replace_sites().find(|s| !placed.contains(s)) {
+            return Err(format!(
+                "requalify world: the plan holds a `replace` at {}+{lo}..{hi} that renames no \
+                 root opening at a tier-0 name token; π of what it renames is not read",
+                unit.sm().file_name(file)
+            ));
         }
         Ok(World { ast, roots, memo: HashMap::new() })
     }
