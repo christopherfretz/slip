@@ -65,7 +65,7 @@ pub struct HostToolchain {
     /// present only when `llvm_dir` is `Some`.
     pub llvm_major: Option<u32>,
     /// `clang++` driver of Kiln's selected LLVM installation
-    /// (`Toolchain::find_tool(Tool::Linker)`, ledger row 96), or `None` when
+    /// (`Toolchain::find_tool(Tool::Linker)`, ledger row 101), or `None` when
     /// Kiln selected no LLVM installation.
     pub clangxx: Option<String>,
     /// Selected libc++ include base from `Toolchain::system_include_specs`
@@ -85,7 +85,7 @@ pub struct HostToolchain {
     /// Selected resource directory (`Toolchain::resource_dir`).
     pub resource_dir: String,
     /// Realized lookup-log search lists for [`PROBE_FLAG_SETS`], in table order,
-    /// parsed through [`parse_observer_with`] (Design 257r §3; ledger row 95).
+    /// parsed through [`parse_observer_with`] (Design 257r §3; ledger row 94).
     pub search: Vec<SearchProbe>,
 }
 
@@ -199,7 +199,7 @@ fn normalize_dir(path: &str) -> String {
 fn from_kiln_toolchain(tc: &Toolchain, search: Vec<SearchProbe>) -> HostToolchain {
     let llvm_dir = tc.llvm_dir().map(|p| p.to_string_lossy().into_owned());
     let llvm_major = llvm_dir.as_ref().map(|_| tc.llvm_major());
-    // Ledger row 95 (`docs/requests/kiln-workarounds.md`): `Tool::Linker` is
+    // Ledger row 101 (`docs/requests/kiln-workarounds.md`): `Tool::Linker` is
     // `<llvm>/bin/clang++` today; replace once Kiln KR-2 (`clang_driver()`) lands.
     let clangxx = tc.find_tool(Tool::Linker).map(|p| p.to_string_lossy().into_owned());
     let clang_compat = DEFAULT_CLANG_COMPAT.major();

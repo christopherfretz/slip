@@ -345,7 +345,7 @@ pub(crate) fn map(w: &mut Walk<'_>, e: DeclId, key: Key, rank: u32, keyed: bool)
 /// not a class member, not a specialisation or friend keyed under its
 /// template or class, not a local entity, not `c_linkage` or `builtin`).
 /// Structural: no key is computed. Not asked of a namespace.
-fn fit(w: &Walk<'_>, e: DeclId, key: &Key) -> bool {
+pub(crate) fn fit(w: &Walk<'_>, e: DeclId, key: &Key) -> bool {
     match key.parent {
         Parent::Root => true,
         Parent::CLinkage | Parent::Builtin => false,

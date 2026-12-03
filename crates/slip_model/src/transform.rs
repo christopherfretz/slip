@@ -118,6 +118,12 @@ impl Ownership {
     pub fn is_owned(&self, real_path: &[u8]) -> bool {
         self.class(real_path) == FileClass::Owned
     }
+
+    /// `true` iff at least one entry in `owned`, `readonly` or `rebuilt`
+    /// covers `real_path` (`spec/edits.md` §2.1, OWN-G2).
+    pub fn is_listed(&self, real_path: &[u8]) -> bool {
+        self.class_of(real_path).1.is_some()
+    }
 }
 
 /// What the request asks for (`spec/edits.md` §3).

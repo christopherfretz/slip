@@ -1502,8 +1502,18 @@ cargo xtask corpus fetch <name>
 cargo xtask corpus configure <name>
 cargo xtask corpus status <name>
 cargo xtask corpus path <name> [--db]
-cargo xtask corpus survey <name> [--rung <n>] [--from <ns>] [--to <ns>] [--owned <path>]… [--format text|json] [-j <n>] [--slip <path>]
+cargo xtask corpus survey <name> [--rung <n>] [--from <ns>] [--to <ns>] [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]… [--unlisted-readonly] [--policy <file>] [--only <substring>]… [--limit <n>] [--format text|json] [-j <n>] [--slip <path>]
 ```
+
+`corpus survey` runs `slip migrate survey` (`spec/migrate.md` §10) over the
+corpus's database. Relative paths given to `--owned`, `--readonly` and
+`--rebuilt` resolve under the corpus directory `<corpus>` (§8.2: the
+directory holding `src/` and `build/`), not under `<corpus>/src` as before
+WP-254: the `llvm` rung-1 owned set is `src/llvm/…`, and a path written for
+the old base (`--owned llvm`) names a directory that does not exist, which
+fails the run as an input error. Absolute paths are used as they are. When
+`--rebuilt` is omitted, `<corpus>/build` is added if it exists;
+`--unlisted-readonly` is passed through (`spec/edits.md` §2.1, OWN-G2).
 
 ### 8.1 `bench/corpora.toml`
 

@@ -300,6 +300,48 @@ impl<'a> Keys<'a> {
         unit_id_of(&self.w, e, raw).ok_or(NoUnitId::NoFile)
     }
 
+    /// The raw pre-image key (`id`, `kind`, and optional TU-local `local_file`) of a
+    /// unit `d` that verify's `kept` list (`spec/verify.md` §9.2, R7.3) can exempt —
+    /// covering both named entity units (`Role::Entity`, including `UsingShadow` and
+    /// `ConstructorUsingShadow`) and content-keyed units (`Role::Content`:
+    /// `UsingDirective`, `StaticAssert`, `FileScopeAsm`, `ConstevalBlock`,
+    /// `UsingEnum`) through the `units::unit_class` + `Walk::key` +
+    /// `unit_id_of` derivation that verify itself runs (WP-254 FR1, SF1: one
+    /// derivation of one key). Whether a kept key is fit is decided by
+    /// `cover()` and verify (`rule_use::fit`), not here (design 254r §3.2).
+    ///
+    /// Returns `Ok(None)` when `d`'s entity is not a keepable unit of the digest
+    /// walk (e.g. a namespace, a class member whose key parent is a class, a
+    /// hidden using-shadow, a `c_linkage` unit, an on-demand implicit declaration,
+    /// a template pattern, or a non-unit declaration); returns `Err(NoUnitId)` when
+    /// `d` is a digest unit whose key or TU-local declaring file cannot be formed.
+    pub fn keepable_unit_key(&mut self, d: DeclId) -> Result<Option<KeepableUnitKey>, NoUnitId> {
+        self.w.count_work(1);
+        let e = self.w.entity(d);
+        let kind = match info(self.w.ast.decls.get(e).kind()).role {
+            Role::Entity(k) | Role::Content(k) if k != KeyKind::Namespace => k,
+            _ => return Ok(None),
+        };
+        if !matches!(
+            crate::units::unit_class(&self.w, e),
+            Some(crate::units::UnitClass::Declared | crate::units::UnitClass::Derived)
+        ) {
+            return Ok(None);
+        }
+        let raw = self.key_id_raw(e).map_err(NoUnitId::Key)?;
+        let Some(key) = self.w.key_bytes(e).and_then(|b| Key::from_bytes(&b).ok()) else {
+            return Ok(None);
+        };
+        // Design 254r §3.2: no fitness check here. Fitness has one home,
+        // `cover()` and verify (`rule_use::fit`); mutant M13 showed a call
+        // here was pinned by nothing, so it was deleted.
+        if key.id() != raw {
+            return Ok(None);
+        }
+        let (_, local_file) = unit_id_of(&self.w, e, raw).ok_or(NoUnitId::NoFile)?;
+        Ok(Some(KeepableUnitKey { id: raw, kind, local_file }))
+    }
+
     fn key_id_raw(&mut self, e: DeclId) -> Result<Digest, NoKey> {
         self.w.ensure_ns_table();
         match self.w.key(e) {
@@ -843,6 +885,16 @@ pub struct WalkUnit {
 pub fn is_tu_local(ast: &slip_kiln::kiln::ast::Ast, e: DeclId) -> bool {
     ast.in_anonymous_namespace(e)
         || ast.linkage(e) == slip_kiln::kiln::ast::linkage::Linkage::Internal
+}
+
+/// A digest unit's pre-image key returned by [`Keys::keepable_unit_key`]:
+/// its raw `KeyId`, `KeyKind`, and (for TU-local units) the declaring file that
+/// `unit_id_of` hashes into `local_unit_key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeepableUnitKey {
+    pub id: Digest,
+    pub kind: KeyKind,
+    pub local_file: Option<Vec<u8>>,
 }
 
 /// Why a unit has no unit id ([`Keys::unit_id`]).
