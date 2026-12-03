@@ -178,6 +178,7 @@ fn variant(s: &mut Stream, row: Row, name: &'static str) {
 /// One value in place: `enum ValueKind`, then `record Scalar` or `record
 /// ByteImage` (`ConstValue` `Scalar.0`, `Aggregate.0`).
 fn write_value(w: &mut Walk<'_>, s: &mut Stream, v: ConstValueId, cx: &mut Ctx) {
+    w.bump_value_steps(1);
     if !spend(s, cx, 1) {
         s.uv(PLACEHOLDER);
         return;
@@ -1148,6 +1149,7 @@ fn has_const_abort(w: &Walk<'_>, i: u32, d_outer: u32) -> bool {
 /// walk's memo, from this call's, or computed with every constant it
 /// reaches ([`compute`]).
 fn const_digest(w: &mut Walk<'_>, cx: &mut Ctx, c: ConstValueId) -> Hashed {
+    w.bump_value_steps(1);
     let i = c.index();
     if cx.computing {
         if let Some(&h) = cx.local.get(&i) {
