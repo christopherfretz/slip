@@ -578,7 +578,9 @@ fn collect_adl_specs(
         });
         let missing_op_adl = is_op_role
             && kset_opt.is_none()
-            && file_cache.expansion_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly);
+            && file_cache
+                .expansion_class(sm, e.range.lo)
+                .is_some_and(|(_, c)| c != FileClass::ReadOnly);
         if !callee_under_from && !assoc_under_from && !missing_op_adl {
             continue;
         }

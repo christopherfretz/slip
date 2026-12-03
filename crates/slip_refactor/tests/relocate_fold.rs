@@ -7576,6 +7576,49 @@ fn own_g_rebuilt_macro_spelled_qualified_definition_stays_s1g() {
     assert_eq!(own_g_reasons(&out, &k_q), None, "Wired releases legacy::q()");
 }
 
+/// Design 254r §1.4, §7.1 (class A, c11): an opening whose name token is spelled in a
+/// rebuilt macro body (`GEN_DECLS`, expanded in owned `a.h`) is a rebuilt root for
+/// `plan_blocks`' H-M check as for the ownership fact (one binding function). Under
+/// `Unwired` `g` is `S1g` and the plan passes; under `Wired` nothing holds `g`, so the
+/// unedited rebuilt root holds a mover and the plan fails closed with `h_violation`
+/// naming the rebuilt root opening. (Reading the opening's expansion location, which is
+/// owned, would let that mover pass.)
+#[test]
+fn own_g_rebuilt_macro_spelled_opening_h_check_sees_root() {
+    let fx = Fixture::build_with_ownership(
+        "own_g_c11_h",
+        &[
+            (
+                "gen/m.h",
+                "#pragma once\n#define GEN_DECLS namespace legacy { inline int g() { return 1; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"gen/m.h\"\nGEN_DECLS\n\
+                 namespace legacy { int mv() { return g(); } }\n\
+                 int main() { return legacy::mv(); }\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+        &["."],
+        &[],
+        &["gen"],
+    );
+    let out = fx.fold_default();
+    let k_g = fx.key_named("legacy::g()");
+    assert_eq!(own_g_reasons(&out, &k_g), Some(&[StayReason::S1gGenerated][..]));
+    fx.plan_observer("a.cpp", &[], &out.basis, &out.parts_bytes).expect("S1g satisfies H-M");
+
+    let mut wired = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Wired);
+    let out = fx.fold_with(&mut wired).expect("fold under Derived::Wired");
+    assert_eq!(own_g_reasons(&out, &k_g), None, "Wired must not hold g");
+    let err = fx.plan_observer("a.cpp", &[], &out.basis, &out.parts_bytes).unwrap_err();
+    assert!(
+        err.contains("h_violation") && err.contains("rebuilt root opening"),
+        "expected H-M h_violation on the macro-spelled rebuilt root, got: {err}"
+    );
+}
+
 /// WP-254 FR1 (N4): a declaration under `--from` in an unlisted file that cannot be keyed
 /// (here a constrained template with a lambda in its `requires` clause, which is keyless /
 /// indeterminate) is counted in `ObserverFacts.unlisted_unkeyed` rather than silently dropped.

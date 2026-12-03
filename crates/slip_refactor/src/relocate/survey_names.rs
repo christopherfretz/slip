@@ -253,7 +253,8 @@ pub(super) fn collect(
                     .unwrap_or_else(|| ns_cache.path_with_anon(ast, child_p));
                 if !to_path.is_empty()
                     && to_path != from_path
-                    && let Some((file, _)) = file_cache.expansion_file(sm, ast.decls.get(child).loc())
+                    && let Some((file, _)) =
+                        file_cache.expansion_file(sm, ast.decls.get(child).loc())
                 {
                     names_by_file
                         .entry(file)

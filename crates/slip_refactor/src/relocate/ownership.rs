@@ -170,6 +170,13 @@ impl<'u> Bindings<'u> {
             m
         });
         let ent = keys.entity(d);
+        // The target of an explicit specialization or instantiation's `SpecTarget` row is
+        // the primary template (Kiln `RefRole::SpecTarget`), not the specialization.
+        let target = ast
+            .spec_info(d)
+            .map(|(_, si)| si.template)
+            .or_else(|| ast.partial_spec_info(d).map(|(_, pi)| pi.template))
+            .map(|t| keys.entity(t));
         let mut holders = vec![d];
         if let Some(p) = ast.template_info(d).and_then(|i| i.pattern) {
             holders.push(p);
@@ -177,14 +184,19 @@ impl<'u> Bindings<'u> {
         if let Some(t) = ast.described_template(d) {
             holders.push(t);
         }
-        if let Some(f) = ast.decls.lexical_ctx(d).filter(|&f| ast.decls.get(f).kind() == DeclKind::Friend) {
+        if let Some(f) =
+            ast.decls.lexical_ctx(d).filter(|&f| ast.decls.get(f).kind() == DeclKind::Friend)
+        {
             holders.push(f);
         }
         let mut out: Vec<Option<Loc>> = Vec::new();
         for h in holders {
             for &id in rows.get(&h).map_or(&[][..], Vec::as_slice) {
                 let r = refs.get(id);
-                if r.entity.is_none_or(|e| keys.entity(e) != ent) {
+                if r.entity.is_none_or(|e| {
+                    let e = keys.entity(e);
+                    e != ent && (r.role != RefRole::SpecTarget || Some(e) != target)
+                }) {
                     continue;
                 }
                 let mut link = r.qualifier.link();
@@ -194,8 +206,8 @@ impl<'u> Bindings<'u> {
                     if let Some(ns) = qr.entity
                         && ns_cache.on_from_chain(ast, ns)
                     {
-                        let exact = qr.flags & REF_INEXACT == 0
-                            && range_fault(sm, qr.range).is_none();
+                        let exact =
+                            qr.flags & REF_INEXACT == 0 && range_fault(sm, qr.range).is_none();
                         out.push(exact.then_some(qr.range.lo));
                     }
                     link = qr.qualifier.link();
@@ -334,7 +346,8 @@ pub(super) fn collect(
             let u = namespace_scope_unit(ast, keys, d);
             in_rebuilt_opening.insert(u);
         }
-        if let Some((fid, FileClass::ReadOnly)) = file_cache.expansion_class(sm, ast.decls.get(d).loc())
+        if let Some((fid, FileClass::ReadOnly)) =
+            file_cache.expansion_class(sm, ast.decls.get(d).loc())
             && !file_cache.is_listed(fid)
             && seen_unlisted.insert((fid, e))
         {
@@ -755,7 +768,9 @@ pub(super) fn add_link_endpoints(
         if id != tie_key {
             continue;
         }
-        let Some((file, _)) = file_cache.expansion_file(sm, ast.decls.get(e).loc()) else { continue };
+        let Some((file, _)) = file_cache.expansion_file(sm, ast.decls.get(e).loc()) else {
+            continue;
+        };
         let ns = ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
         let ns = if ns.is_empty() { rule.from.clone() } else { ns };
         let mut name = slip_digest::display_name(ast, e);

@@ -333,7 +333,8 @@ fn collect_survey_rows(
     });
     let all_refs = slip_kiln::written::all_written_refs_where(unit, |id, e| {
         let Some(referent) = e.entity else { return false };
-        if file_cache.expansion_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly) {
+        if file_cache.expansion_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly)
+        {
             return true;
         }
         if ns_cache.under_from(ast, referent) {

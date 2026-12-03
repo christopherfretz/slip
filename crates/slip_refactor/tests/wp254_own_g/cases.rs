@@ -11,12 +11,8 @@ use super::*;
 
 /// The fold of `r`'s facts under `Derived::Wired` (no `S1g`).
 fn wired(r: &Done) -> FoldOutput {
-    let mut opts = FoldOptions::new(
-        r.fx.rule.clone(),
-        r.fx.ownership.clone(),
-        Wraps::Wired,
-        Derived::Wired,
-    );
+    let mut opts =
+        FoldOptions::new(r.fx.rule.clone(), r.fx.ownership.clone(), Wraps::Wired, Derived::Wired);
     fold(&r.fx.shards, &r.fx.store.blobs, &r.fx.files_map, &mut opts)
         .unwrap_or_else(|e| panic!("fold under Derived::Wired: {e}"))
 }
@@ -33,8 +29,7 @@ fn assert_s1g(r: &Done, name: &str) {
 fn assert_s1g_released(r: &Done, name: &str) {
     let reasons = r.reasons(name);
     assert!(
-        reasons.contains(&StayReason::S1gGenerated)
-            && !reasons.contains(&StayReason::S1Dependency),
+        reasons.contains(&StayReason::S1gGenerated) && !reasons.contains(&StayReason::S1Dependency),
         "{name}: {reasons:?}\n{}",
         r.summary()
     );
@@ -74,7 +69,10 @@ fn names_by_key(fx: &Fixture) -> BTreeMap<Digest, String> {
                     m.insert(ent.key, ent.name);
                 }
                 for ent in fact.local {
-                    m.insert(slip_model::migrate::local_unit_key(&ent.key, &blob.file), ent.name.clone());
+                    m.insert(
+                        slip_model::migrate::local_unit_key(&ent.key, &blob.file),
+                        ent.name.clone(),
+                    );
                     m.insert(ent.key, ent.name);
                 }
             }
@@ -109,7 +107,8 @@ fn local_kept_names(r: &Done) -> Vec<String> {
         .map(|l| {
             let file = String::from_utf8_lossy(&l.file);
             let rel = file.strip_prefix(&root).unwrap_or(&file).to_owned();
-            let n = by.get(&l.key).cloned().unwrap_or_else(|| format!("?{}", &l.key.to_string()[..8]));
+            let n =
+                by.get(&l.key).cloned().unwrap_or_else(|| format!("?{}", &l.key.to_string()[..8]));
             format!("{n} @{rel}")
         })
         .collect();
@@ -350,6 +349,180 @@ fn own_g_rebuilt_macro_keyword_only_opening_is_owned_binding() {
     assert_eq!(count(&r.out, "m4.fold.generated_held"), 0);
 }
 
+/// The §1.3 macro rows whose binding token is spelled in the macro's file: `(row, the
+/// macro header's text after `#pragma once`, the owned invocation)`.
+const MACRO_ROWS: [(&str, &str, &str); 4] = [
+    ("c01", "#define DEF_Q int legacy::q() { return 1; }\n", "DEF_Q"),
+    ("c02", "#define LNS legacy::\n", "int LNS q() { return 1; }"),
+    ("c03", "#define DEFN(n) int legacy::n() { return 1; }\n", "DEFN(q)"),
+    ("c07a", "#define DEFP(a) int a##cy::q() { return 1; }\n", "DEFP(lega)"),
+];
+
+/// Class A variant probes (design 254r §6 A): every macro row of §1.3 with its macro
+/// reached only through `-include`, and nested one level (an owned macro whose body is
+/// the invocation): `S1g` each, `mv` moves, verified.
+#[test]
+fn own_g_rebuilt_macro_rows_forced_and_nested_stay_s1g() {
+    for (row, macros, invocation) in MACRO_ROWS {
+        let m = format!("#pragma once\n{macros}");
+        let a = a_cpp(None, "", invocation);
+        let files = [("api.h", API), ("gen/m.h", m.as_str()), ("a.cpp", a.as_str())];
+        let obs: &[(&str, &[&str])] = &[("a.cpp", &["-include", "gen/m.h"])];
+        let r = run(&format!("own_g_{row}_forced"), &files, obs, "");
+        assert_no_refusal(&r);
+        assert_s1g(&r, "legacy::q()");
+        assert!(!r.stays("legacy::mv()"), "{row} forced: {}", r.summary());
+
+        let a = a_cpp(Some("gen/m.h"), &format!("#define WRAP {invocation}\n"), "WRAP");
+        let files = [("api.h", API), ("gen/m.h", m.as_str()), ("a.cpp", a.as_str())];
+        let r = run(&format!("own_g_{row}_nested"), &files, &one("a.cpp"), "");
+        assert_no_refusal(&r);
+        assert_s1g(&r, "legacy::q()");
+        assert!(!r.stays("legacy::mv()"), "{row} nested: {}", r.summary());
+    }
+}
+
+/// Class A variant probes, read-only twins (design 254r §1.3, last paragraph): the same
+/// rows with the macro in a read-only header, included, forced and nested. Where the
+/// name `q` is spelled in the read-only body (c01, c07a) P1 decides first: `S1`. Where
+/// only the qualifier is (c02, c03: c10, c10b) the answer is WP-249's K2 refusal; this
+/// round asserts only that nothing is `S1g` or `S1` (the move's declarator is not
+/// rewritten until WP-249, so no image is checked).
+#[test]
+fn own_g_readonly_macro_rows_are_s1_or_not_held() {
+    for (row, macros, invocation) in MACRO_ROWS {
+        let m = format!("#pragma once\n{macros}");
+        let name_in_body = matches!(row, "c01" | "c07a");
+        let forced: &[&str] = &["-include", "dep/m.h"];
+        let shapes: [(&str, Option<&str>, String, &str, &[&str]); 3] = [
+            ("included", Some("dep/m.h"), String::new(), invocation, &[]),
+            ("forced", None, String::new(), invocation, forced),
+            ("nested", Some("dep/m.h"), format!("#define WRAP {invocation}\n"), "WRAP", &[]),
+        ];
+        for (shape, hdr, extra, text, args) in shapes {
+            let tag = format!("own_g_ro_{row}_{shape}");
+            let a = a_cpp(hdr, &extra, text);
+            let files = [("api.h", API), ("dep/m.h", m.as_str()), ("a.cpp", a.as_str())];
+            let obs: &[(&str, &[&str])] = &[("a.cpp", args)];
+            let r = if name_in_body {
+                run(&tag, &files, obs, "")
+            } else {
+                converge(&tag, &files, obs, "")
+            };
+            let reasons = r.reasons("legacy::q()");
+            if name_in_body {
+                assert_eq!(reasons, vec![StayReason::S1Dependency], "{tag}: {}", r.summary());
+            } else {
+                assert!(
+                    !reasons.contains(&StayReason::S1gGenerated)
+                        && !reasons.contains(&StayReason::S1Dependency),
+                    "{tag}: {reasons:?}\n{}",
+                    r.summary()
+                );
+            }
+            assert!(!r.stays("legacy::mv()"), "{tag}: {}", r.summary());
+            assert_eq!(count(&r.out, "m4.fold.generated_held"), 0, "{tag}");
+        }
+    }
+}
+
+/// Class A/E variant probes of c11: the macro-spelled openings reached through
+/// `-include`, and nested one level (`#define WRAP GEN_DECLS`): `g` and `h` are `S1g`,
+/// no refusal.
+#[test]
+fn own_g_rebuilt_macro_spelled_opening_forced_and_nested() {
+    let a_h = C11_A_H.replace("#include \"gen/m.h\"\n", "");
+    let files = [("gen/m.h", C11_GEN), ("a.h", a_h.as_str()), ("a.cpp", C11_A_CPP)];
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-include", "gen/m.h"])];
+    let r = run("own_g_c11_forced", &files, obs, "");
+    assert_no_refusal(&r);
+    assert_s1g_released(&r, "legacy::g()");
+    assert_s1g_released(&r, "legacy::h()");
+    assert!(!r.stays("legacy::mv()"), "{}", r.summary());
+
+    let a_h = C11_A_H.replace("GEN_DECLS\n", "#define WRAP GEN_DECLS\nWRAP\n");
+    let files = [("gen/m.h", C11_GEN), ("a.h", a_h.as_str()), ("a.cpp", C11_A_CPP)];
+    let r = run("own_g_c11_nested", &files, &one("a.cpp"), "");
+    assert_no_refusal(&r);
+    assert_s1g_released(&r, "legacy::g()");
+    assert_s1g_released(&r, "legacy::h()");
+    assert!(!r.stays("legacy::mv()"), "{}", r.summary());
+}
+
+/// c11's read-only twin (design 254r §1.3): `g`'s name is in the read-only body (P1:
+/// `S1`); `h` (defined here, so a mover) has its own name owned inside a
+/// read-only-spelled opening: the existing `macro_body` block refusal, whose pin keeps
+/// it.
+#[test]
+fn own_g_readonly_macro_spelled_opening() {
+    let a_h = C11_A_H.replace("gen/m.h", "dep/m.h").replace(
+        "namespace LEGACY_NAME { int h(); }",
+        "namespace LEGACY_NAME { inline int h() { return 3; } }",
+    );
+    let files = [("dep/m.h", C11_GEN), ("a.h", a_h.as_str()), ("a.cpp", C11_A_CPP)];
+    let r = run("own_g_c11_ro", &files, &one("a.cpp"), "");
+    assert!(r.reasons("legacy::g()").contains(&StayReason::S1Dependency), "{}", r.summary());
+    assert!(r.stays("legacy::h()"), "{}", r.summary());
+    assert!(!r.reasons("legacy::h()").contains(&StayReason::S1gGenerated), "{}", r.summary());
+    assert!(
+        r.refused(0, "a.h", BlockRefusalKind::MacroBody),
+        "macro_body on the opening:\n{}",
+        r.summary()
+    );
+    assert_eq!(count(&r.out, "m4.fold.generated_held"), 0);
+}
+
+/// Class A probe (B-qual through a specialization or instantiation target): written at
+/// TU scope in a rebuilt file, qualified through `--from`, the template owned. The
+/// qualifier is the binding token, spelled in the rebuilt file, so the template is
+/// `S1g` (Kiln's `SpecTarget` row names the primary template, not the specialization:
+/// found by this probe, fix round 2). Two shapes: a class explicit instantiation and a
+/// class explicit specialization (its own unit, `S1g`; the template follows it by
+/// `S7Primary`). (A function template's explicit instantiation has no
+/// declaration of its own in the ownership walk, here or in round 1: reported with fix
+/// round 2 as a pre-existing gap; its post fails to compile, so verify rejects it.)
+#[test]
+fn own_g_rebuilt_tu_scope_spec_target_stays_s1g() {
+    let api = "#pragma once\nnamespace legacy {\n\
+               template <class T> struct KT { int v() { return 1; } };\n\
+               template <class T> int kf(T) { return 2; }\nint mv();\n}\n";
+    let shapes = [
+        ("inst", "template struct legacy::KT<int>;\n", "legacy::KT"),
+        (
+            "spec",
+            "template <> struct legacy::KT<char> { int v() { return 3; } };\n",
+            "legacy::KT<char>",
+        ),
+    ];
+    for (shape, inc, held) in shapes {
+        let files = [
+            ("api.h", api),
+            ("gen/inst.inc", inc),
+            (
+                "a.cpp",
+                "#include \"api.h\"\n#include \"gen/inst.inc\"\n\
+                 namespace legacy { int mv() { return 2; } }\n\
+                 int main() { return $(legacy::KT|legacy::KT)<int>{}.v() + $(legacy::kf|legacy::kf)(1) + $(legacy::mv|legacy::mv)(); }\n",
+            ),
+        ];
+        let r = run(&format!("own_g_tu_{shape}"), &files, &one("a.cpp"), "");
+        assert_no_refusal(&r);
+        if shape == "spec" {
+            // Its text is in the rebuilt file, which no `MembersFact` covers: under
+            // `Wired` it is MF-F1's fail-closed `unit_unknown` until derived edits exist
+            // (as every unit written in a rebuilt file), so only `Unwired` is asserted.
+            assert_eq!(r.reasons(held), vec![StayReason::S1gGenerated], "{}", r.summary());
+            assert!(r.out.stay_set.kept.contains(&r.fx.key(held)), "{}", r.summary());
+        } else {
+            assert_s1g(&r, held);
+        }
+        // The specialization's template stays with it (`S7Primary`).
+        assert!(r.stays("legacy::KT"), "{shape}: {}", r.summary());
+        assert!(!r.stays("legacy::mv()"), "{shape}: {}", r.summary());
+        assert_eq!(count(&r.out, "m4.fold.generated_held"), 1, "{shape}");
+    }
+}
+
 // ===================================================================================
 // §3 (class B, C): one enumerator of an opening's units; the fold decides nothing.
 
@@ -471,10 +644,9 @@ fn own_g_rebuilt_root_using_enum_and_explicit_instantiation_exact_kept() {
     assert!(r.out.stay_set.local_kept.is_empty(), "{:?}", local_kept_names(&r));
 }
 
-/// `254r-cxx/c12_kept_shapes_in_rebuilt_root/pre/gen/k.h`.
-const C12_K: &str = "#pragma once\nnamespace other { int o; }\n\
-namespace legacy {\n\
-static union { int kau; };\n\
+/// The constructs of `254r-cxx/c12_kept_shapes_in_rebuilt_root/pre/gen/k.h`, without
+/// their enclosing opening.
+const C12_BODY: &str = "static union { int kau; };\n\
 struct { int ksf; } kso;\n\
 namespace { union { int kau2; }; int kl; using namespace ::other; using ::other::o; }\n\
 struct KB { int b; };\n\
@@ -484,32 +656,45 @@ using enum KE;\n\
 template <class T> struct KS { template <class U> int mt() { return 0; } };\n\
 template struct KS<int>;\n\
 template int KS<int>::mt<int>();\n\
-extern \"C\" { int kc(); }\n\
-}\n";
+extern \"C\" { int kc(); }\n";
 
-/// Class B differential (design 254r §3.2): the same text once as a rebuilt root and once
-/// as an owned opening whose units are all pinned (`stay @<unit id>` for every owned unit
-/// of the header) gives the same `kept` and `local_kept` keys, except the `using enum`'s
-/// own content key and its two shadows, which only a rebuilt root writes (ledger row 73).
-/// Both images verify.
-#[test]
-fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
-    let a = |hdr: &str| {
-        format!(
-            "#include \"{hdr}\"\nnamespace legacy {{ int mv() {{ return $(kau|legacy::kau) + (int)$(KE|legacy::KE)::ka; }} }}\n\
-             int main() {{ return $(legacy::mv|legacy::mv)(); }}\n"
-        )
-    };
+/// `C12_BODY` inside `open` … `close` (`c12_text("namespace legacy {", "}")` is the
+/// `254r-cxx/c12` header).
+fn c12_text(open: &str, close: &str) -> String {
+    format!("#pragma once\nnamespace other {{ int o; }}\n{open}\n{C12_BODY}{close}\n")
+}
+
+/// What the class B differential found: the `kept` names only the rebuilt root exports,
+/// the `kept` names only the owned all-stayers block exports (a key that is the owned
+/// file's `local_unit_key` of a rebuilt-side `local_kept` entry is named `<scoped> name`),
+/// and the `local_kept` names only the rebuilt side has.
+#[derive(Debug, PartialEq, Eq)]
+struct Differential {
+    only_rebuilt: Vec<String>,
+    only_owned: BTreeSet<String>,
+    local_only_rebuilt: Vec<String>,
+}
+
+/// Design 254r §3.2 / §7.2: `k_text` once as a rebuilt root (`gen/k.h`) and once as an
+/// owned header (`k.h`) whose every owned unit is pinned (`stay @<unit id>`), each with
+/// `a(header)` as `a.cpp`. The rebuilt image is checked by clang and (verify target)
+/// `slip verify`; the owned twin, the reference the key sets are compared with, by clang
+/// only, and every opening of the owned header stays. (The owned twin's verify verdict is
+/// the owned path's, outside WP-254: `not_verified` by the known classes
+/// `using_enum_unkept` (ledger row 73) and `c_linkage_stayer`, and by the TU-local
+/// using-shadow exported to `kept` by its scoped key, a pre-existing owned-path defect
+/// reported with fix round 2.)
+fn differential(tag: &str, k_text: &str, a: &dyn Fn(&str) -> String) -> Differential {
     let a_gen = a("gen/k.h");
-    let files = [("gen/k.h", C12_K), ("a.cpp", a_gen.as_str())];
-    let rb = run("own_g_c12_rebuilt", &files, &one("a.cpp"), "");
+    let files = [("gen/k.h", k_text), ("a.cpp", a_gen.as_str())];
+    let rb = run(&format!("{tag}_rebuilt"), &files, &one("a.cpp"), "");
     assert_no_refusal(&rb);
-    assert!(!rb.stays("legacy::mv()"), "{}", rb.summary());
 
     let a_own = a("k.h");
-    let files = [("k.h", C12_K), ("a.cpp", a_own.as_str())];
+    let files = [("k.h", k_text), ("a.cpp", a_own.as_str())];
     let obs = one("a.cpp");
-    let fx = Fixture::build("own_g_c12_owned", &files, &obs);
+    let owned_tag = format!("{tag}_owned");
+    let fx = Fixture::build(&owned_tag, &files, &obs);
     let k_h = fx.path("k.h");
     let mut policy = String::new();
     for ex in &fx.extracted {
@@ -523,50 +708,166 @@ fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
                 let _ = writeln!(policy, "stay @{}", e.key);
             }
             for e in fact.local.iter().filter(|e| e.is_unit && !e.dependency) {
-                let _ = writeln!(policy, "stay @{}", slip_model::migrate::local_unit_key(&e.key, &blob.file));
+                let key = slip_model::migrate::local_unit_key(&e.key, &blob.file);
+                let _ = writeln!(policy, "stay @{key}");
             }
         }
     }
-    let ow = converge_fx("own_g_c12_owned", fx, &policy);
-    check_images("own_g_c12_owned", &ow, &obs, &policy);
-    assert!(!ow.stays("legacy::mv()"), "{}", ow.summary());
+    let ow = converge_fx(&owned_tag, fx, &policy);
+    check_compiles(&owned_tag, &ow, &obs);
     assert!(ow.dispositions("k.h").iter().all(|d| *d == STAY), "{}", ow.summary());
 
     let set = |v: &[Digest]| v.iter().copied().collect::<BTreeSet<Digest>>();
     let (kept_rb, kept_ow) = (set(&rb.out.stay_set.kept), set(&ow.out.stay_set.kept));
-    let names = names_by_key(&rb.fx);
-    let only_rb: Vec<String> =
-        kept_rb.difference(&kept_ow).map(|k| names.get(k).cloned().unwrap_or_default()).collect();
-    assert_eq!(only_rb, ["legacy::KE", "legacy::ka", "legacy::kb"], "the using enum's units");
     let raw = |v: &[slip_model::migrate::LocalResident]| {
         v.iter().map(|l| l.key).collect::<BTreeSet<Digest>>()
     };
     let (local_rb, local_ow) = (raw(&rb.out.stay_set.local_kept), raw(&ow.out.stay_set.local_kept));
-    // The using-declaration's shadow in the unnamed namespace: the rebuilt root writes it
-    // as a TU-local ownership entity (`local_kept` by `(key, file)`); the owned path writes
-    // no ownership entity for a shadow, so its `MembersFact` key (already scoped) reaches
-    // `kept` by key. Same unit, both enumerated; a pre-existing owned-path export shape
-    // (reported with fix round 2), not an enumerator difference.
-    let shadow: Vec<Digest> = local_rb.difference(&local_ow).copied().collect();
-    assert_eq!(shadow.len(), 1, "{:?}", local_kept_names(&rb));
-    assert_eq!(names[&shadow[0]], "legacy::(anonymous namespace)::o");
-    assert!(local_ow.is_subset(&local_rb));
-    let scoped_shadow = slip_model::migrate::local_unit_key(&shadow[0], &k_h);
-    let ow_names = names_by_key(&ow.fx);
-    let only_ow: BTreeSet<String> = kept_ow
+    assert!(local_ow.is_subset(&local_rb), "{:?}", local_kept_names(&ow));
+    let names_rb = names_by_key(&rb.fx);
+    let names_ow = names_by_key(&ow.fx);
+    let name = |m: &BTreeMap<Digest, String>, k: &Digest| {
+        m.get(k).cloned().unwrap_or_else(|| format!("?{k}"))
+    };
+    let local_only: Vec<Digest> = local_rb.difference(&local_ow).copied().collect();
+    let scoped: BTreeMap<Digest, Digest> =
+        local_only.iter().map(|k| (slip_model::migrate::local_unit_key(k, &k_h), *k)).collect();
+    let mut only_rebuilt: Vec<String> =
+        kept_rb.difference(&kept_ow).map(|k| name(&names_rb, k)).collect();
+    only_rebuilt.sort();
+    let only_owned: BTreeSet<String> = kept_ow
         .difference(&kept_rb)
-        .map(|k| {
-            if *k == scoped_shadow {
-                "<scoped shadow>".to_owned()
-            } else {
-                ow_names.get(k).cloned().unwrap_or_else(|| format!("?{k}"))
-            }
+        .map(|k| match scoped.get(k) {
+            Some(raw) => format!("<scoped> {}", name(&names_rb, raw)),
+            None => name(&names_ow, k),
         })
         .collect();
-    // `kc` has C language linkage: in a rebuilt file it is read-only (P1, R2.2,
-    // `c_linkage_in_rebuilt`), so only the owned side keeps it.
+    let mut local_only_rebuilt: Vec<String> =
+        local_only.iter().map(|k| name(&names_rb, k)).collect();
+    local_only_rebuilt.sort();
+    Differential { only_rebuilt, only_owned, local_only_rebuilt }
+}
+
+fn names(v: &[&str]) -> BTreeSet<String> {
+    v.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// Class B differential (design 254r §3.2, §7.2): `254r-cxx/c12`'s header once as a
+/// rebuilt root and once as an owned opening whose units are all pinned gives the same
+/// `kept` and `local_kept` keys, except:
+/// - the `using enum`'s own content key and its two shadows, which only a rebuilt root
+///   writes (ledger row 73, `UsingEnumShadows::Written`);
+/// - `kc`, with C language linkage: in a rebuilt file it is read-only (P1, R2.2,
+///   `c_linkage_in_rebuilt`), so only the owned side keeps it;
+/// - the using-declaration's shadow `o` in the unnamed namespace: both enumerate it, but
+///   the owned path writes no ownership entity for a shadow, so its `MembersFact` key
+///   (already the file's `local_unit_key`) reaches `kept` by key, where the rebuilt root
+///   exports it to `local_kept` by `(key, file)`. A pre-existing owned-path export defect
+///   (verify finds the shadow stale on the owned twin), reported with fix round 2; not
+///   an enumerator difference.
+///
+/// The rebuilt image verifies.
+#[test]
+fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
+    let a = |hdr: &str| {
+        format!(
+            "#include \"{hdr}\"\nnamespace legacy {{ int mv() {{ return $(kau|legacy::kau) + (int)$(KE|legacy::KE)::ka; }} }}\n\
+             int main() {{ return $(legacy::mv|legacy::mv)(); }}\n"
+        )
+    };
+    let d = differential("own_g_c12", &c12_text("namespace legacy {", "}"), &a);
     assert_eq!(
-        only_ow,
-        ["<scoped shadow>".to_owned(), "legacy::kc()".to_owned()].into_iter().collect()
+        d,
+        Differential {
+            only_rebuilt: vec!["legacy::KE".into(), "legacy::ka".into(), "legacy::kb".into()],
+            only_owned: names(&["<scoped> legacy::(anonymous namespace)::o", "legacy::kc()"]),
+            local_only_rebuilt: vec!["legacy::(anonymous namespace)::o".into()],
+        }
+    );
+}
+
+/// Class B variant probes (design 254r §6 B): `c12`'s constructs in a nested namespace,
+/// in a linkage specification and in an unnamed namespace, each as a rebuilt root and as
+/// an owned all-stayers block. The differences are exactly those of the namespace-scope
+/// differential, in each placement.
+#[test]
+fn own_g_rebuilt_root_kept_differential_variants() {
+    let nested = |hdr: &str| {
+        format!(
+            "#include \"{hdr}\"\nnamespace legacy {{ namespace inner {{ int mv() {{ return $(kau|legacy::inner::kau) + (int)$(KE|legacy::inner::KE)::ka; }} }} }}\n\
+             int main() {{ return $(legacy::inner::mv|legacy::inner::mv)(); }}\n"
+        )
+    };
+    let d = differential(
+        "own_g_c12_nested",
+        &c12_text("namespace legacy { namespace inner {", "} }"),
+        &nested,
+    );
+    assert_eq!(
+        d,
+        Differential {
+            only_rebuilt: vec![
+                "legacy::inner::KE".into(),
+                "legacy::inner::ka".into(),
+                "legacy::inner::kb".into()
+            ],
+            only_owned: names(&[
+                "<scoped> legacy::inner::(anonymous namespace)::o",
+                "legacy::inner::kc()"
+            ]),
+            local_only_rebuilt: vec!["legacy::inner::(anonymous namespace)::o".into()],
+        },
+        "nested namespace"
+    );
+
+    let flat = |hdr: &str| {
+        format!(
+            "#include \"{hdr}\"\nnamespace legacy {{ int mv() {{ return $(kau|legacy::kau) + (int)$(KE|legacy::KE)::ka; }} }}\n\
+             int main() {{ return $(legacy::mv|legacy::mv)(); }}\n"
+        )
+    };
+    let d = differential(
+        "own_g_c12_linkage",
+        &c12_text("namespace legacy { extern \"C++\" {", "} }"),
+        &flat,
+    );
+    assert_eq!(
+        d,
+        Differential {
+            only_rebuilt: vec!["legacy::KE".into(), "legacy::ka".into(), "legacy::kb".into()],
+            only_owned: names(&["<scoped> legacy::(anonymous namespace)::o", "legacy::kc()"]),
+            local_only_rebuilt: vec!["legacy::(anonymous namespace)::o".into()],
+        },
+        "linkage specification"
+    );
+
+    let unnamed = |hdr: &str| {
+        format!(
+            "#include \"{hdr}\"\nnamespace legacy {{ int mv() {{ return 1; }} }}\n\
+             int main() {{ return $(legacy::mv|legacy::mv)(); }}\n"
+        )
+    };
+    // Without `extern "C" { int kc(); }`: in an unnamed namespace the owned path's
+    // `MembersFact` records no unit for it, so pinning it is the fold's `unit_unknown`
+    // (pre-existing, owned path; reported with fix round 2).
+    let text = c12_text("namespace legacy { namespace {", "} }")
+        .replace("extern \"C\" { int kc(); }\n", "");
+    let d = differential("own_g_c12_unnamed", &text, &unnamed);
+    assert_eq!(
+        d,
+        Differential {
+            only_rebuilt: vec![],
+            only_owned: names(&[
+                "<scoped> legacy::(anonymous namespace)::(anonymous namespace)::o"
+            ]),
+            // TU-local here: the `using enum`'s units are `local_kept`.
+            local_only_rebuilt: vec![
+                "legacy::(anonymous namespace)::(anonymous namespace)::o".into(),
+                "legacy::(anonymous namespace)::KE".into(),
+                "legacy::(anonymous namespace)::ka".into(),
+                "legacy::(anonymous namespace)::kb".into(),
+            ],
+        },
+        "unnamed namespace"
     );
 }

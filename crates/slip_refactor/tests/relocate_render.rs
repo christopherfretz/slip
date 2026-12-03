@@ -761,6 +761,17 @@ fn converge_fx(tag: &str, fx: Fixture, policy: &str) -> Done {
 }
 
 fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str) {
+    let posts = check_compiles(tag, done, obs);
+    if !verify_target() {
+        return;
+    }
+    check_verifies(tag, done, obs, policy, &posts);
+}
+
+/// The clang half of [`check_images`]: renders the pre and post images under the
+/// fixture's `zz_pre` / `zz_post` and has clang accept both, with no `slip verify`.
+/// Returns each post image as `--- <rel>` and its text, for a failure's message.
+fn check_compiles(tag: &str, done: &Done, obs: &[(&str, &[&str])]) -> Vec<String> {
     let root = done.fx.tree.root();
     let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
     let mut posts = Vec::new();
@@ -784,9 +795,14 @@ fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str) {
             done.summary()
         );
     }
-    if !verify_target() {
-        return;
-    }
+    posts
+}
+
+/// The `slip verify` half of [`check_images`] (verify target only), over the images
+/// [`check_compiles`] wrote.
+fn check_verifies(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str, posts: &[String]) {
+    let root = done.fx.tree.root();
+    let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
     // WP-220 part 2: the converged image must verify (else a pinned class).
     // The rule, and a `kept` line per key of the plan's `kept` lists (`09` §4: the stay
     // set less the entities that are a dependency's in every observer), and per `stay`

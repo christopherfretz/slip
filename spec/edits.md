@@ -90,7 +90,14 @@ about.
   `is_owned` is false, apply refuses it (`not_owned`), the native
   rename's claim in it is a refusal with the reason `rebuilt` (§4.2),
   and a script's `replace` there throws `not_editable`. For the rules it
-  counts as an owned file, with one exception (`verify.md` §2.1). It is
+  counts as an owned file, with one exception (`verify.md` §2.1). A
+  **rebuilt root** is a root `--from` opening whose name token is spelled
+  in a rebuilt file (a file token there, a token of a macro body defined
+  there, or a token pasted by a macro defined there), wherever the opening
+  is expanded; its units stay until derived edits exist (`migrate.md` §4.3
+  S1g). An opening whose name token is an owned file token is no rebuilt
+  root, even inside a rebuilt fragment or with its `namespace` keyword
+  from a rebuilt macro (WP-254 FR2, design 254r §1.2). It is
   the user's statement about a path, as the other two lists are:
   **nothing is detected and nothing is rebuilt by default**, the
   compilation database's directories included (they may hold fetched or
