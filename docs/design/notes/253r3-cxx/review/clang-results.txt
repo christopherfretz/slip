@@ -1,0 +1,41 @@
+c1_post_direct: exit 2
+c1_post_keep: ILL-FORMED: error: use of undeclared identifier 'v'; did you mean 'A2::v'?
+c1_pre: exit 2
+c2b_post_keep: ILL-FORMED: error: use of undeclared identifier 'v'; did you mean 'm::v'?
+c2b_pre: exit 2
+c3_post_direct: exit 3
+c3_post_keep: ILL-FORMED: error: use of undeclared identifier 'v'; did you mean 'legacy::v'?
+c3_pre: exit 3
+c4b_post_keep: exit 4
+c4b_pre: exit 4
+c5_post_keep: ILL-FORMED: error: use of undeclared identifier 'v'; did you mean 'A2::v'?
+c5_pre: exit 5
+e1_post_direct: exit 1
+e1_post_keep: exit 2
+e1_pre: exit 1
+e2_post_direct: exit 1
+e2_post_keep: exit 2
+e2_pre: exit 1
+e3_post_keep: exit 2
+e3_pre: exit 1
+e5_post_keep: exit 2
+e5_pre: exit 1
+h1_post_direct: ILL-FORMED: error: reference to 'a' is ambiguous
+h1_post_keep: ILL-FORMED: error: reference to 'a' is ambiguous
+h1_post_retarget: exit 2
+h1_pre: exit 2
+h1b_post_slip: exit 2
+h1b_pre: exit 2
+h2_post_direct: exit 2
+h2_post_keep: exit 1
+h2_pre: exit 2
+h5_post_keep: ILL-FORMED: error: use of undeclared identifier 'uv'; did you mean 'legacy::uv'?
+h5_post_slip: exit 1
+h5_pre: exit 1
+h6_post_keep: ILL-FORMED: error: use of undeclared identifier 'legacy'
+h6_pre: exit 2
+h6b_post_keep: ILL-FORMED: error: use of undeclared identifier 'legacy'
+h7_post_slip: exit 12
+h7_pre: exit 12
+h8_post_keep: ILL-FORMED: error: no member named 'q' in namespace 'legacy'; did you mean 'acme::q'?
+h8_pre: exit 1
