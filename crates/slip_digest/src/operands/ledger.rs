@@ -234,7 +234,7 @@ impl UnitSlice {
 /// The index of the translation unit, built once ([`build`]): its rows
 /// sorted by unit, then entry (table order); an O(1) per-unit slice index;
 /// L4's ranges per holder; the units that fail closed, with their cause
-/// ([`super::PLACEHOLDER_CONSTRAINT`], [`super::TEMPLATE_HEAD`]).
+/// ([`super::SPEC_MISS`], [`super::ALIAS_GUIDE_EXPLICIT`]).
 #[derive(Debug, Default)]
 pub(crate) struct Ledger {
     pub rows: Vec<Row>,
@@ -249,12 +249,17 @@ pub(crate) struct Ledger {
     /// table, so that a specialisation's own row is decided on its pattern
     /// entry's holder (WP-156 fix round 5, the coordinator's ruling 2).
     pub ranges: FastMap<DeclId, Range>,
-    /// The units of the declarations instantiated from a gap holder of
-    /// [`holder_ranges`] (a pattern whose placeholder's type-constraint,
-    /// template-head or explicit-specifier names a dependent type or
-    /// template that has no per-specialisation row): each fails closed,
-    /// for the cause given.
+    /// The units that fail closed because Kiln recorded a
+    /// [`WrittenRefs::spec_misses`] entry for them ([`super::SPEC_MISS`])
+    /// or because they are a synthesized deduction guide whose dependent
+    /// `explicit(expr)` became non-dependent during synthesis
+    /// ([`super::ALIAS_GUIDE_EXPLICIT`], ledger row 78).
     pub gaps: FastMap<DeclId, Cause>,
+    /// Fail-closed cause for `<order>`'s operand unit when a `spec_misses()`
+    /// entry or a row-78 synthesized guide belongs to no written unit (for
+    /// instance, an implicit synthesized guide filtered by
+    /// [`synthesized_guide`]).
+    pub order_gap: Option<Cause>,
 }
 
 /// L4 trigger tag (1 byte; WP-210).
@@ -510,12 +515,7 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     // Drop `friends` before building spec rows and `holder_ranges` to lower
     // peak memory (WP-210).
     drop(friends);
-    let mut with_rows = vec![0u64; refs.len().div_ceil(64)];
     for (sid, s) in refs.specs() {
-        let wi = s.entry.index();
-        if let Some(word) = with_rows.get_mut(wi >> 6) {
-            *word |= 1u64 << (wi & 63);
-        }
         let Some(entity) = spec_takes_part(ast, s) else { continue };
         let pattern = refs.get(s.entry);
         // A row that names nothing is decided as a joined entry is: met
@@ -544,33 +544,74 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     first_of_each(&mut rows);
     rows.shrink_to_fit();
     let (order_end, by_unit) = index_units(&rows);
-    let (ranges, gap, head_gap) = holder_ranges(ast, &with_rows);
-    drop(with_rows);
+    let ranges = holder_ranges(ast);
     let mut gaps = FastMap::default();
-    if !gap.is_empty() || !head_gap.is_empty() {
-        let (gap_insts, head_insts) = instances_pair(ast, &gap, &head_gap);
-        for d in gap_insts {
-            if let Some(u) = unit_of(w, d) {
-                gaps.entry(u).or_insert(super::PLACEHOLDER_CONSTRAINT);
+    let mut order_gap = None;
+    for miss in refs.spec_misses() {
+        match unit_of(w, miss.spec).filter(|&u| !synthesized_guide(ast, u)) {
+            Some(u) => {
+                gaps.entry(u).or_insert(super::SPEC_MISS);
             }
-        }
-        for d in head_insts {
-            if let Some(u) = unit_of(w, d) {
-                gaps.entry(u).or_insert(super::TEMPLATE_HEAD);
+            None => {
+                order_gap.get_or_insert(super::SPEC_MISS);
             }
         }
     }
-    // An alias template has no instances (its uses are substituted): its
-    // own unit, where the rows of its uses are written, fails closed.
-    for &h in &head_gap {
-        let alias = |d: DeclId| ast.decls.get(d).kind() == DeclKind::TypeAliasTemplate;
-        if (alias(h) || ast.described_template(h).is_some_and(alias))
-            && let Some(u) = unit_of(w, h)
-        {
-            gaps.entry(u).or_insert(super::TEMPLATE_HEAD);
+    record_alias_guide_explicit_gaps(ast, &mut |decl| unit_of(w, decl), &mut gaps, &mut order_gap);
+    Ledger { rows, order_end, by_unit, ranges, gaps, order_gap }
+}
+
+/// Narrow fail-closed guard for Kiln ledger row 78
+/// (`docs/requests/kiln-workarounds.md` row 78): when Kiln synthesizes a
+/// deduction guide (e.g. for an alias template) under
+/// `BuildingDeductionGuides`, its `written_spec_key()` is `None`, so a
+/// source dependent `explicit(expr)` that becomes non-dependent during
+/// synthesis gets no `SpecRef` row (and `explicit_expr` is dropped when
+/// it evaluates to `false`). Skips the declaration scan completely when
+/// the TU has no dependent `explicit(expr)`.
+fn record_alias_guide_explicit_gaps(
+    ast: &Ast,
+    unit_of: &mut impl FnMut(DeclId) -> Option<DeclId>,
+    gaps: &mut FastMap<DeclId, Cause>,
+    order_gap: &mut Option<Cause>,
+) {
+    if !ast.decls.cold.explicit_expr.iter().any(|(_, &e)| is_dependent_explicit(ast, e)) {
+        return;
+    }
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() != DeclKind::CXXDeductionGuide || ast.spec_info(d).is_some() {
+            continue;
+        }
+        let Some(src) = ast.instantiated_from(d) else { continue };
+        let Some(&src_e) = ast.decls.cold.explicit_expr.get(src) else { continue };
+        if !is_dependent_explicit(ast, src_e) {
+            continue;
+        }
+        if ast.decls.cold.explicit_expr.get(d).is_some_and(|&e| is_dependent_explicit(ast, e)) {
+            continue;
+        }
+        let mut mark = |decl: DeclId| match unit_of(decl).filter(|&u| !synthesized_guide(ast, u)) {
+            Some(u) => {
+                gaps.entry(u).or_insert(super::ALIAS_GUIDE_EXPLICIT);
+            }
+            None => {
+                order_gap.get_or_insert(super::ALIAS_GUIDE_EXPLICIT);
+            }
+        };
+        mark(d);
+        if let Some(t) = ast.described_template(d) {
+            for &s in ast.templates.specs_of(t) {
+                mark(s);
+            }
         }
     }
-    Ledger { rows, order_end, by_unit, ranges, gaps }
+}
+
+/// Whether `explicit(e)` is still dependent (`ctad_guide_explicit`, Kiln
+/// `kiln_sema/src/templ/ctad.rs`).
+fn is_dependent_explicit(ast: &Ast, e: ExprId) -> bool {
+    let x = ast.exprs.get(e);
+    x.is_value_dependent() || x.is_type_dependent()
 }
 
 /// Builds the O(1) per-unit slice index over sorted `rows` (WP-210).
@@ -759,30 +800,8 @@ fn friend_head_entries(ast: &Ast, r: DeclId) -> FastMap<WrittenRefId, DeclId> {
 
 /// L4's ranges T2, T4 and T5 ([`super::Triggers`]) per holder, over every
 /// entry of the main table, with the per-holder index (its first entry,
-/// its last `Concept` entry, its first `Redecl` entry) built in one pass;
-/// and the gap holders: a holder whose type a placeholder deduced with,
-/// in its T4 range, an entry that is `DEPENDENT` and has no
-/// per-specialisation row. Kiln records none for a dependent type or
-/// template named in a placeholder's type-constraint (`C<typename T::X>
-/// auto v`, a deduced return type, a variable template, `T::template
-/// Z<int>`; WP-156 fix round 5, WA-B): what it binds to in a
-/// specialisation is kept only in the declaration's type as written
-/// (`DeclArena::written_decl_type`, KT1 2.1), which a later package
-/// reads. Until then the declarations instantiated from a gap holder
-/// fail closed ([`super::PLACEHOLDER_CONSTRAINT`]).
-///
-/// And the head-gap holders, deduced or not (WP-156 fix round 7, the
-/// coordinator's ruling on WA-1): a holder with an entry that is
-/// `DEPENDENT` and has no per-specialisation row in its own
-/// template-head (a non-type parameter's type, its placeholder's
-/// type-constraint: [`head_spans`]) or, for a deduction guide, in its
-/// explicit-specifier (before its name). Kiln records no row for those
-/// either; the declarations instantiated from such a holder fail closed
-/// ([`super::TEMPLATE_HEAD`]).
-fn holder_ranges(
-    ast: &Ast,
-    with_rows: &[u64],
-) -> (FastMap<DeclId, Range>, FastSet<DeclId>, FastSet<DeclId>) {
+/// its last `Concept` entry, its first `Redecl` entry) built in one pass.
+fn holder_ranges(ast: &Ast) -> FastMap<DeclId, Range> {
     let refs = &ast.written_refs;
     // Dense array indexed by `DeclId`: `0` = unseen, else `first_entry_index + 1`.
     let mut first: Vec<u32> = vec![0; ast.decls.len()];
@@ -790,15 +809,8 @@ fn holder_ranges(
     let mut seen_cand: FastSet<DeclId> = FastSet::default();
     let mut concepts: FastMap<DeclId, u32> = FastMap::default();
     let mut redecls: FastMap<DeclId, WrittenRefId> = FastMap::default();
-    // A deduced holder's `DEPENDENT` entries with no per-specialisation
-    // row.
-    let mut bare: FastMap<DeclId, Vec<u32>> = FastMap::default();
-    let mut spans: FastMap<DeclId, Vec<(Loc, Loc)>> = FastMap::default();
-    let mut head_gap: FastSet<DeclId> = FastSet::default();
     for (id, r) in refs.iter() {
         let idx = id.index();
-        let has_spec = with_rows.get(idx >> 6).is_some_and(|w| (w & (1u64 << (idx & 63))) != 0);
-        let unrowed = r.flags & REF_DEPENDENT != 0 && !has_spec;
         let idx32 = u32::try_from(idx).expect("written_refs index fits in u32");
         for &h in refs.holders(id) {
             let hi = (h.raw() as usize).saturating_sub(1);
@@ -808,23 +820,6 @@ fn holder_ranges(
                 *slot = idx32 + 1;
                 if ast.decls.get(h).kind() == DeclKind::Friend && seen_cand.insert(h) {
                     candidates.push(h);
-                }
-            }
-            if unrowed && deduced_holder(ast, h) {
-                bare.entry(h).or_default().push(idx32);
-            }
-            if unrowed && !head_gap.contains(&h) {
-                let lo = r.range.lo;
-                let guide = ast.decls.get(h).kind() == DeclKind::CXXDeductionGuide
-                    && lo < ast.decls.get(h).loc();
-                if guide
-                    || spans
-                        .entry(h)
-                        .or_insert_with(|| head_spans(ast, h))
-                        .iter()
-                        .any(|&(a, b)| a <= lo && lo <= b)
-                {
-                    head_gap.insert(h);
                 }
             }
             match r.role {
@@ -845,7 +840,6 @@ fn holder_ranges(
         }
     }
     let mut ranges: FastMap<DeclId, Range> = FastMap::default();
-    let mut gap: FastSet<DeclId> = FastSet::default();
     for h in candidates {
         let hi_idx = (h.raw() as usize).saturating_sub(1);
         let lo = first.get(hi_idx).copied().unwrap_or(0).saturating_sub(1);
@@ -869,128 +863,19 @@ fn holder_ranges(
                 which = Trigger::T4;
             }
             hi = Some(hi.map_or(c, |x| x.max(c)));
-            if bare.get(&h).is_some_and(|v| v.iter().any(|&i| lo <= i && i <= c)) {
-                gap.insert(h);
-            }
         }
         if let Some(hi) = hi {
             ranges.insert(h, Range { lo, hi, which });
         }
     }
     ranges.shrink_to_fit();
-    (ranges, gap, head_gap)
-}
-
-/// The spans, `<` through `>`, of the template-heads of declaration `h`:
-/// the head of the template it is the pattern of, of the template it is,
-/// or of the partial specialisation it is.
-fn head_spans(ast: &Ast, h: DeclId) -> Vec<(Loc, Loc)> {
-    let mut lists = Vec::new();
-    for t in [Some(h), ast.described_template(h)].into_iter().flatten() {
-        if let Some(i) = ast.template_info(t) {
-            lists.push(i.params);
-        }
-    }
-    if let Some((_, pi)) = ast.partial_spec_info(h) {
-        lists.push(pi.params);
-    }
-    lists
-        .into_iter()
-        .map(|l| {
-            let l = ast.templates.param_list(l);
-            (l.l_angle, l.r_angle)
-        })
-        .collect()
+    ranges
 }
 
 /// Whether a placeholder deduced the type of declaration `h` (L4's T4).
 fn deduced_holder(ast: &Ast, h: DeclId) -> bool {
     ast.decls.var(h).is_some_and(|v| v.spec.placeholder() != VarPlaceholder::None)
         || ast.decls.function(h).is_some_and(|f| f.spec.return_deduced())
-}
-
-/// The declarations instantiated from the patterns `gap` or from a
-/// context of one up to its class or namespace (a local's function, which
-/// Kiln instantiates with no `instantiated_from` of the local's own; a
-/// lambda's closure type and its function), through any number of
-/// enclosing instantiations: a
-/// specialisation of the template such a pattern describes, and a
-/// declaration whose pattern (Kiln `instantiated_from`: a specialisation,
-/// a member of a class specialisation, a parameter) is one of them. One
-/// pass over the declarations, none when `gap` is empty.
-/// Expands a gap set with its enclosing non-class/non-namespace contexts.
-fn expand_gap(ast: &Ast, gap: &FastSet<DeclId>) -> FastSet<DeclId> {
-    let mut of: FastSet<DeclId> = FastSet::default();
-    for &h in gap {
-        of.insert(h);
-        let mut x = ast.decls.get(h).ctx();
-        for _ in 0..crate::operands::MAX_DEPTH {
-            let Some(c) = x else { break };
-            let class = ast.decls.record(c).is_some() && ast.closure_lambda(c).is_none();
-            if class
-                || matches!(
-                    ast.decls.get(c).kind(),
-                    DeclKind::Namespace
-                        | DeclKind::TranslationUnit
-                        | DeclKind::LinkageSpec
-                        | DeclKind::Export
-                )
-            {
-                break;
-            }
-            of.insert(c);
-            x = ast.decls.get(c).ctx();
-        }
-    }
-    of
-}
-
-/// Computes `instances` for both `gap` and `head_gap` in a single pass over
-/// `ast.decls.ids()` (WP-210).
-fn instances_pair(
-    ast: &Ast,
-    gap: &FastSet<DeclId>,
-    head_gap: &FastSet<DeclId>,
-) -> (Vec<DeclId>, Vec<DeclId>) {
-    let mut of_a = expand_gap(ast, gap);
-    let mut of_b = expand_gap(ast, head_gap);
-    let mut out_a = Vec::new();
-    let mut out_b = Vec::new();
-    if !of_a.is_empty() || !of_b.is_empty() {
-        for d in ast.decls.ids() {
-            let mut x = d;
-            let mut hit_a = false;
-            let mut hit_b = false;
-            for _ in 0..crate::operands::MAX_DEPTH {
-                let Some(p) = ast.instantiated_from(x) else { break };
-                if !hit_a && of_a.contains(&p) {
-                    out_a.push(d);
-                    hit_a = true;
-                }
-                if !hit_b && of_b.contains(&p) {
-                    out_b.push(d);
-                    hit_b = true;
-                }
-                if (hit_a || of_a.is_empty()) && (hit_b || of_b.is_empty()) {
-                    break;
-                }
-                x = p;
-            }
-        }
-        of_a.extend(out_a.iter().copied());
-        for &p in &of_a {
-            if let Some(t) = ast.described_template(p) {
-                out_a.extend(ast.templates.specs_of(t).iter().copied());
-            }
-        }
-        of_b.extend(out_b.iter().copied());
-        for &p in &of_b {
-            if let Some(t) = ast.described_template(p) {
-                out_b.extend(ast.templates.specs_of(t).iter().copied());
-            }
-        }
-    }
-    (out_a, out_b)
 }
 
 /// The declaration of class specialisation `spec` that holds what the

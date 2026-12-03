@@ -5,11 +5,11 @@
 // operator== that ADL prefers in the alias guide's explicit-specifier; the
 // result is the same (false) but clang 19 calls lib::operator==(A, A) on
 // side B and the template's specialization on side A (-ast-dump). Before
-// WP-218 the TU was refused (walk::refuse_k6_tu). Side A is indeterminate
-// only through the unrelated cause `kiln/template-head-spec-rows`
-// (`operands::TEMPLATE_HEAD`): if that cause is retired while row 78 is
-// open, this test turns red, and the alias guide's operand unit must not
-// become equal-able before Kiln records the row.
+// WP-218 the TU was refused (walk::refuse_k6_tu). Since WP-231 retired
+// `kiln/template-head-spec-rows`, side A is fail-closed directly through
+// the narrow row-78 guard `kiln/alias-guide-explicit-spec-rows`
+// (`operands::ALIAS_GUIDE_EXPLICIT`): the alias guide's operand unit must
+// not become equal-able before Kiln records the row.
 namespace lib {
 struct A {};
 template <class T> constexpr int pick(T) { return 1; }

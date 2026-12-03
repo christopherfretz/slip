@@ -790,29 +790,30 @@ or class template, is in no trigger's range). It is counted under the trigger wh
 of one of its pattern entry's holders holds the pattern entry (fix
 round 5, the coordinator's ruling 2), else as `unjoined`.
 
-Kiln WP-3743 (pin `fba458ceb`) and Kiln WP-3919 / WP-3920 (pin
-`ad39b2f43`, PR #1049) now record per-specialisation `SpecRef` rows for
-dependent names in template-heads (including 2-level member function
-template non-type parameter types such as `M2<int>::g<n::S, 0>`),
-deduction-guide and constructor `explicit(expr)` specifiers, and
-placeholder type-constraints (`C<typename T::X> auto v`, deduced return
-types, variable templates, dependent template names `T::template
-Z<int>`), making `tests/differ/_/operands-placeholder-constraint-*` (6
-pairs), `tests/differ/_/operands-template-head-*` (including
-`operands-template-head-member-enable-if`), `operands-explicit-specialisation`,
-pitfall R27 (`bad` / `bad-2`), and pitfall R29 determinate. Because `PLACEHOLDER_CONSTRAINT` and
-`TEMPLATE_HEAD` in `operands/ledger.rs` are gated on
-`!with_rows.contains(&id)`, both remain in place as fail-closed guards
-for any holder with an unrowed `DEPENDENT` entry (until a follow-up
-replaces them with Kiln's `WrittenRefs::spec_misses()` backstop):
-- `kiln/placeholder-constraint-spec-rows` for an unrowed `DEPENDENT`
-  entry in T4's range of a deduced holder;
-- `kiln/template-head-spec-rows` for an unrowed `DEPENDENT` entry within
-  one of a holder's own template-heads (`<` through `>`) or, for a
-  deduction guide, before its name (cause test
-  `tests/differ/_/operands-template-head-cause`, control
-  `tests/differ/_/operands-template-head-not-dependent-control`). A unit
-  that is a gap of both kinds takes the placeholder's cause.
+Kiln WP-3743 (pin `fba458ceb`), WP-3794, and WP-3919 / WP-3920 (pin
+`ad39b2f43`, PR #1049) record per-specialisation `SpecRef` rows for
+dependent names in template-heads (including member templates at any depth,
+alias templates, and default template arguments), deduction-guide and
+constructor `explicit(expr)` specifiers, and deduced placeholder
+type-constraints (`C<typename T::X> auto v`, deduced return types, variable
+templates, dependent template names `T::template Z<int>`). WP-231 retires
+the old unrowed-entry heuristics (`kiln/placeholder-constraint-spec-rows`
+and `kiln/template-head-spec-rows`) and relies directly on Kiln's
+`WrittenRefs::specs()` table plus two narrow fail-closed guards:
+- `kiln/spec-row-miss`: Kiln's `WrittenRefs::spec_misses()` backstop
+  (Kiln `spec/ast.md` §18.9.1/§18.9.4), marking the unit of `miss.spec`
+  (or `<order>` when none holds it) indeterminate whenever a covered
+  substitution drops a per-specialisation row;
+- `kiln/alias-guide-explicit-spec-rows`: narrow guard for Kiln ledger
+  row 78 (`docs/requests/kiln-workarounds.md`), marking a synthesized
+  deduction guide (and its specialisations, or `<order>` for an implicit
+  guide) indeterminate when its source had a dependent `explicit(expr)`
+  that became non-dependent during `BuildingDeductionGuides` synthesis.
+
+An entry with zero rows in `specs_of(entry)` (and no `spec_misses()` hit)
+means nothing in this translation unit substituted it, so it contributes
+nothing (unblocking unused alias templates such as libstdc++'s
+`std::aligned_storage_t`).
 
 **Conservation.** Every entry that takes part is decided by its
 unit's end (or its part's). After the walk, an entry no unit decided
@@ -827,8 +828,7 @@ the digest's tests (§13 item 9).
 
 **Named limits that fail closed:** `kiln/written-refs-not-recorded`
 (the table is off or not whole: `<order>`'s operand unit);
-`kiln/placeholder-constraint-spec-rows` and
-`kiln/template-head-spec-rows` (above);
+`kiln/spec-row-miss` and `kiln/alias-guide-explicit-spec-rows` (above);
 `operands/unclaimed-name`; `kiln/friend-form-not-carried` (a friend
 read from a module image); `kiln/bit-int-width` (a pattern's
 `_BitInt(e)`, whose width Kiln keeps as a profile);
