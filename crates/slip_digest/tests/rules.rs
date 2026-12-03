@@ -7445,7 +7445,9 @@ fn wp180_fr3_counted(root: &Path, main_rel: &str) -> (u64, slip_digest::DigestWo
 fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
     use std::fmt::Write as _;
     // G2: n #define / #undef pairs of one macro, then n skipped #ifdef of
-    // it; at n = 4000 and n = 12000 (3x size -> ~3.3x O(n log n), vs 9x O(n^2)).
+    // it (including a skipped `#include` so `macro_walk::run` runs over the
+    // full PpStream and `macro_steps > 0`; WP-235 N-8); at n = 4000 and
+    // n = 12000 (3x size -> ~3.3x O(n log n), vs 9x O(n^2)).
     let mut g2_steps = Vec::new();
     for n in [4000usize, 12000] {
         let mut g = String::new();
@@ -7455,25 +7457,36 @@ fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
         for i in 0..n {
             let _ = write!(g, "#ifdef ZZX\nint zz_{i};\n#endif\n");
         }
+        g += "#ifdef ZZX\n#include \"dep/empty.h\"\n#endif\n";
         let root = wp180_fr3_case(
             &format!("wp180-fr3-g2-{n}"),
-            &[("dep/gen.h", &g), ("main.cpp", "#include \"dep/gen.h\"\nint main() {}\n")],
+            &[
+                ("dep/empty.h", ""),
+                ("dep/gen.h", &g),
+                ("main.cpp", "#include \"dep/gen.h\"\nint main() {}\n"),
+            ],
         );
         let (from_steps, digest_work) = wp180_fr3_counted(&root, "main.cpp");
         eprintln!("G2 n={n}: from_record={from_steps} steps, digest={digest_work:?}");
         let n64 = n as u64;
         assert!(
-            from_steps > 0 && from_steps <= n64 * 128,
+            from_steps > 0 && from_steps <= n64 * 256,
             "G2 n={n}: from_record={from_steps} exceeded O(n log n) budget <= {}",
-            n64 * 128
+            n64 * 256
         );
         assert!(
-            digest_work.total() <= n64 * 64,
+            digest_work.macro_steps >= n64 * 3,
+            "G2 n={n}: macro_walk must run over the full PpStream (macro_steps={}, expected >= {})",
+            digest_work.macro_steps,
+            n64 * 3
+        );
+        assert!(
+            digest_work.total() <= n64 * 32,
             "G2 n={n}: digest work {} exceeded linear budget <= {} ({digest_work:?})",
             digest_work.total(),
-            n64 * 64
+            n64 * 32
         );
-        g2_steps.push((from_steps, digest_work.total()));
+        g2_steps.push((from_steps, digest_work.total(), digest_work.macro_steps));
     }
     assert!(
         g2_steps[1].0 <= g2_steps[0].0 * 5,
@@ -7486,6 +7499,12 @@ fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
         "G2 digest 4000->12000 grew super-linearly: {} -> {} (expected <= 5x)",
         g2_steps[0].1,
         g2_steps[1].1,
+    );
+    assert!(
+        g2_steps[1].2 <= g2_steps[0].2 * 5,
+        "G2 macro_steps 4000->12000 grew super-linearly: {} -> {} (expected <= 5x)",
+        g2_steps[0].2,
+        g2_steps[1].2,
     );
 
     // G3: an X-macro .def included 1000 times, alternately with an
@@ -7509,12 +7528,12 @@ fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
     let (from_steps, digest_work) = wp180_fr3_counted(&root, "main.cpp");
     eprintln!("G3 {incs} inclusions: from_record={from_steps} steps, digest={digest_work:?}");
     assert!(
-        from_steps > 0 && from_steps <= 200_000,
-        "G3: from_record={from_steps} exceeded budget <= 200,000"
+        from_steps > 0 && from_steps <= 250_000,
+        "G3: from_record={from_steps} exceeded budget <= 250,000"
     );
     assert!(
-        digest_work.total() <= 200_000,
-        "G3: digest work {} exceeded budget <= 200,000 ({digest_work:?})",
+        digest_work.total() <= 100_000,
+        "G3: digest work {} exceeded budget <= 100,000 ({digest_work:?})",
         digest_work.total()
     );
 }

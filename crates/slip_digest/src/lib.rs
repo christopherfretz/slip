@@ -667,7 +667,7 @@ pub use walk::DigestWork;
 /// (test and diagnostic use only, WP-235).
 #[doc(hidden)]
 pub fn digest_counted(input: &Input<'_>, options: &Options<'_>) -> (Output, DigestWork) {
-    walk::run_kept(input, options, &[], |w, _, o| (o, w.digest_work.get()))
+    walk::run_kept(input, options, &[], |w, _, o| (o, w.digest_work.snapshot()))
 }
 
 /// [`digest`], counting rule use (when `options.rule_use`) with

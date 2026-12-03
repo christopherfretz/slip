@@ -745,7 +745,10 @@ mod tests {
         });
         let (tx, rx) = std::sync::mpsc::channel();
         thread::spawn(move || {
-            let _ = tx.send(T.shutdown(Duration::from_mins(1)));
+            // Grace (~10 min) is far above the 60 s hang backstop so a broken
+            // early-exit condition fails deterministically instead of racing
+            // the backstop (WP-235 N-5).
+            let _ = tx.send(T.shutdown(Duration::from_mins(10)));
         });
         let killed = rx
             .recv_timeout(Duration::from_mins(1))

@@ -721,6 +721,96 @@ fn basis_stale_preprocessing_incomplete() {
     assert_eq!(res_stale(res), BasisStale::PreprocessingIncomplete { observer: d(0x10) });
 }
 
+/// WP-235 N-6 permanent regression test: `verify_basis_with_prior` opens every
+/// shard in pass 1 and must report `work.shard_opens == n` on `Fresh` (never 0).
+#[test]
+fn verify_basis_fresh_reports_exact_shard_opens() {
+    let mut store: BTreeMap<Digest, Vec<u8>> = BTreeMap::new();
+    let b1 = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/a.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![OwnershipEntry {
+                        key: d(1),
+                        kind: KeyKind::Class,
+                        dependency: true,
+                        is_unit: true,
+                        unit: None,
+                        designator: None,
+                        designator_known: true,
+                        name: "legacy::A".to_owned(),
+                        namespace_path: vec![b"legacy".to_vec()],
+                    }],
+                    local: Vec::new(),
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let b2 = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/b.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![OwnershipEntry {
+                        key: d(2),
+                        kind: KeyKind::Class,
+                        dependency: true,
+                        is_unit: true,
+                        unit: None,
+                        designator: None,
+                        designator_known: true,
+                        name: "legacy::B".to_owned(),
+                        namespace_path: vec![b"legacy".to_vec()],
+                    }],
+                    local: Vec::new(),
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let n = 3usize;
+    let obs_ids = [d(0x21), d(0x22), d(0x23)];
+    let shards_r0 = VecShards {
+        items: obs_ids.iter().map(|&id| (id, Some(make_shard(id, true, vec![b1, b2])))).collect(),
+    };
+    let out0 = fold(&shards_r0, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned()))
+        .expect("initial fold succeeds");
+    assert_eq!(out0.work.shard_opens, n as u64);
+
+    let shards_r1 = VecShards {
+        items: obs_ids
+            .iter()
+            .map(|&id| {
+                (id, Some(make_shard_consulted(id, true, vec![b1, b2], out0.root_digest, vec![])))
+            })
+            .collect(),
+    };
+    let outcome = verify_basis(
+        &out0.basis,
+        &out0.parts_bytes,
+        &shards_r1,
+        &store,
+        &NoFiles,
+        &mut FoldOptions::new(rule(), no_owned()),
+    )
+    .expect("verify_basis succeeds");
+    match outcome {
+        BasisCheckOutcome::Fresh(fresh) => {
+            assert_eq!(
+                fresh.work.shard_opens, n as u64,
+                "verify_basis_with_prior must count all {n} opened shards"
+            );
+            assert_eq!(fresh.work.blob_decodes, 2, "2 distinct blobs decoded once each");
+            assert!(fresh.work.row_visits > 0);
+        }
+        BasisCheckOutcome::Stale(s) => panic!("expected Fresh, got Stale({s:?})"),
+    }
+}
+
 fn res_stale(outcome: BasisCheckOutcome) -> BasisStale {
     match outcome {
         BasisCheckOutcome::Stale(s) => s,
@@ -990,11 +1080,11 @@ fn peak_rss_kib() -> Option<u64> {
     None
 }
 
-/// Process on-CPU ticks (`utime + stime`) from `/proc/self/stat` (Linux,
+/// Thread on-CPU ticks (`utime + stime`) from `/proc/thread-self/stat` (Linux,
 /// `CLK_TCK = 100` Hz -> 10 ms/tick; zero `unsafe`). Immune to wall-clock
-/// host preemption (WP-235).
-fn process_cpu_ticks() -> Option<u64> {
-    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+/// host preemption and sibling test threads (WP-235 MF-3).
+fn thread_cpu_ticks() -> Option<u64> {
+    let stat = std::fs::read_to_string("/proc/thread-self/stat").ok()?;
     let rest = stat.rsplit_once(") ")?.1;
     let mut fields = rest.split_whitespace();
     let utime: u64 = fields.nth(11)?.parse().ok()?;
@@ -1073,10 +1163,10 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
 
     let shards = SyntheticShards { blob_ids };
     let syn_files = CountingSyntheticFiles { reads: std::sync::atomic::AtomicUsize::new(0) };
-    let cpu0 = process_cpu_ticks();
+    let cpu0 = thread_cpu_ticks();
     let mut opts = FoldOptions::new(rule(), no_owned());
     let out = fold(&shards, &store, &syn_files, &mut opts).unwrap();
-    let cpu_ticks = cpu0.zip(process_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
+    let cpu_ticks = cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
 
     assert_eq!(out.basis.observers.len(), COST_NUM_SHARDS);
     assert_eq!(out.distinct_blobs, COST_NUM_BLOBS as u64);
@@ -1101,12 +1191,13 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
         "fixed-point took {} steps (expected <= 10)",
         out.fixed_point_steps
     );
-    // Process on-CPU backstop (6,000 ticks = 60s CPU at 100 Hz; unloaded is
-    // ~20-80 ticks, giving > 75x margin and zero dependence on host preemption).
+    // Thread on-CPU backstop (6,000 ticks = 60s CPU at 100 Hz; unloaded is
+    // ~20-80 ticks, giving > 75x margin and zero dependence on host preemption
+    // or sibling threads).
     if let Some(ticks) = cpu_ticks {
         assert!(
             ticks < 6_000,
-            "cost guide violated: fold consumed {ticks} on-CPU ticks (~{}.{:02}s CPU >= 60s)",
+            "cost guide violated: fold consumed {ticks} thread on-CPU ticks (~{}.{:02}s CPU >= 60s)",
             ticks / 100,
             ticks % 100
         );

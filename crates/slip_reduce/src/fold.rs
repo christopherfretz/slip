@@ -501,6 +501,7 @@ impl fmt::Display for FoldError {
 impl std::error::Error for FoldError {}
 
 /// Exact work counters recorded during [`fold`] (test and diagnostic use only, WP-235).
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FoldWork {
     /// Number of `Shards::open` calls.
@@ -3703,12 +3704,14 @@ pub fn verify_basis_with_prior(
     let mut errored_observers: Vec<ObserverError> = Vec::new();
     let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
+    let mut shard_opens: u64 = 0;
     let mut consulted_missing: Option<Digest> = None;
     let mut consulted_mismatch: Option<(Digest, Digest)> = None;
     let mut prior_diff_cache: HashMap<Digest, BTreeSet<Digest>> = HashMap::new();
 
     for i in 0..shards.len() {
         let obs = shards.observer(i);
+        shard_opens += 1;
         let raw = shards.open(i).map_err(|detail| FoldError::BadShard { observer: obs, detail })?;
         let Some(bytes) = raw else {
             if expected.observers.binary_search(&obs).is_ok() {
@@ -3859,7 +3862,7 @@ pub fn verify_basis_with_prior(
         observer_ids,
         owned_inputs,
         total_blob_refs,
-        shard_opens: 0,
+        shard_opens,
     };
     let folded = fold_from_summary(summary, blobs, files, options)?;
 

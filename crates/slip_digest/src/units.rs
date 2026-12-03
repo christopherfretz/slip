@@ -1772,7 +1772,21 @@ impl Walk<'_> {
             return SmallDecls::one(e);
         }
         let mut out = SmallDecls::new();
+        let mut iterated = false;
         for d in ast.redecls_of(start) {
+            iterated = true;
+            self.count_work(1);
+            self.bump_chain_steps(1);
+            #[cfg(test)]
+            if tests::CHAIN_RESCAN.with(std::cell::Cell::get) {
+                for &prev in &out {
+                    self.count_work(1);
+                    self.bump_chain_steps(1);
+                    if prev == d {
+                        break;
+                    }
+                }
+            }
             let d = if template {
                 match ast.described_template(d) {
                     Some(t) => t,
@@ -1789,10 +1803,12 @@ impl Walk<'_> {
             out.push(d);
         }
         if out.is_empty() {
+            if !iterated {
+                self.count_work(1);
+                self.bump_chain_steps(1);
+            }
             out.push(e);
         }
-        self.count_work(out.len() as u64);
-        self.bump_chain_steps(out.len() as u64);
         out
     }
 
@@ -1930,6 +1946,48 @@ mod tests {
         /// The candidates `canonical_decl` has keyed, and those whose
         /// stream it has read to break a tie.
         static CANDIDATES: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+        /// Test-only seam for WP-235 MF-2: exercises an O(n^2) scan inside
+        /// `Walk::chain`'s loop to verify `chain_steps` counts inside the loop
+        /// rather than bulk `out.len()`.
+        pub(super) static CHAIN_RESCAN: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
+
+    /// WP-235 MF-2 permanent regression test: `Walk::chain` counts inside its
+    /// redeclaration loop (never bulk `out.len()`), so an inner quadratic scan
+    /// over `out` blows up `chain_steps` instead of hiding behind `out.len()`.
+    #[test]
+    fn wp235_mf2_chain_counts_inside_loop() {
+        let measure = |n: usize, rescan: bool| -> u64 {
+            struct Reset;
+            impl Drop for Reset {
+                fn drop(&mut self) {
+                    CHAIN_RESCAN.with(|c| c.set(false));
+                }
+            }
+            let src = format!("{}int x = 1;\n", "extern int x;\n".repeat(n));
+            with_walk(&src, |w| {
+                let x = w.entity(named(w, "x", DeclKind::Var)[0]);
+                w.digest_work.reset();
+                CHAIN_RESCAN.with(|c| c.set(rescan));
+                let _guard = Reset;
+                let chain = w.chain(x);
+                assert_eq!(chain.len(), n + 1);
+                w.digest_work.snapshot().chain_steps
+            })
+        };
+
+        let clean_small = measure(50, false);
+        let clean_large = measure(500, false);
+        assert_eq!(clean_small, 51);
+        assert_eq!(clean_large, 501);
+
+        let quad_small = measure(50, true);
+        let quad_large = measure(500, true);
+        assert!(
+            quad_large > quad_small * 20,
+            "inner rescan in chain() must exceed 20x linear ratio: {quad_small} -> {quad_large}"
+        );
     }
 
     /// Counts one candidate `canonical_decl` keys, or (`read`) reads.

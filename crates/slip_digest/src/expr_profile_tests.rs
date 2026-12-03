@@ -618,7 +618,9 @@ fn chain(n: usize) -> String {
 /// the ones deeper than `DEPTH_LIMIT` are too deep.
 #[test]
 fn a_chain_at_the_depth_limit_is_linear() {
-    for (n, deep) in [(190, false), (205, true), (400, true)] {
+    // Tightened to ~2.4-3.3x over measured type_steps (n=190: 955, n=205: 4590,
+    // n=400: 82785; WP-235 N-8).
+    for (n, deep, budget) in [(190, false, 3_000u64), (205, true, 15_000), (400, true, 200_000)] {
         let src = chain(n);
         // On a thread of its own with a 60 s hang backstop, so an exponential
         // regression fails cleanly instead of hanging the test binary.
@@ -640,10 +642,10 @@ fn a_chain_at_the_depth_limit_is_linear() {
             .unwrap_or_else(|_| panic!("n = {n}: hung (not done in 60 s)"));
         assert_eq!(f.len(), 1, "n = {n}");
         assert_eq!(f[0].1.contains(&crate::walk::TOO_DEEP), deep, "n = {n}: {:?}", f[0].1);
-        let budget = (n as u64) * 512;
+        eprintln!("expr_profile n={n}: type_steps={} work={work:?}", work.type_steps);
         assert!(
             work.type_steps > 0 && work.type_steps <= budget,
-            "n = {n}: type_steps={} exceeded linear budget <= {budget} ({work:?})",
+            "n = {n}: type_steps={} exceeded budget <= {budget} ({work:?})",
             work.type_steps
         );
     }

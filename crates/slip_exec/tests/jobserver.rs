@@ -55,9 +55,10 @@ fn idle(f: &TestFifo) -> usize {
     jobserver::status(&f.path).unwrap()
 }
 
-/// Polls `cond` for up to 10 s.
+/// Hang backstop for liveness and synchronisation waits (60 s).
 const HANG_BACKSTOP: Duration = Duration::from_mins(1);
 
+/// Polls `cond` until it holds, panicking as hung if [`HANG_BACKSTOP`] elapses.
 fn eventually(what: &str, mut cond: impl FnMut() -> bool) {
     let t = Instant::now();
     while !cond() {

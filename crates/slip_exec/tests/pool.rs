@@ -994,11 +994,11 @@ fn s6_budget_zero_never_kills() {
     let gate = dir.join("release.gate");
     let wait_arg = format!("wait:{}", gate.display());
     let obs = observers(&[&wait_arg, &wait_arg, &wait_arg]);
-    let sampler = FakeSampler::new(Mode::ReleaseAfterSamples {
-        gates: vec![gate],
-        rss: Some(1 << 50),
-        want_worker_exec: true,
-    });
+    // Hold workers until at least two overlap under `rss = 1 << 50` across
+    // multiple sample rounds so a regression in `budget == 0` pressure
+    // disabling (mutant X5) deterministically triggers a kill (WP-235 N-9).
+    let sampler =
+        FakeSampler::new(Mode::ReleaseAfterPressure { rss: 1 << 50, gate, max_overlap_samples: 6 });
     let r = run_bounded(
         open(&dir),
         &obs,
@@ -1010,6 +1010,8 @@ fn s6_budget_zero_never_kills() {
     let s = r.result.unwrap();
     check_run(&s, &r.store, &obs, 3);
     assert_eq!(s.statuses, [3, 0, 0, 0]);
+    assert_eq!(s.ends, [3, 0, 0, 0, 0], "budget 0 must never kill any worker: {:?}", s.ends);
+    assert_eq!(s.run.jobs.len(), 3, "budget 0 must not requeue any worker");
     // No address-space cap either: the worker has this process's limit.
     let address_space = |limits: &str| -> String {
         limits.lines().find(|l| l.starts_with("Max address space")).unwrap().to_owned()

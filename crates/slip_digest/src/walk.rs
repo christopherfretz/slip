@@ -667,17 +667,181 @@ pub(crate) struct Walk<'a> {
     /// steps, WP-229): load-independent scaling metric for callers of [`Keys`].
     pub work_steps: std::cell::Cell<u64>,
     /// Per-subsystem deterministic work counters for `digest_counted` (WP-235).
-    pub(crate) digest_work: std::cell::Cell<DigestWork>,
+    /// Each field is its own `Cell<u64>` so bumps mutate one counter in place
+    /// without copying the whole struct (WP-235 N-7).
+    pub(crate) digest_work: DigestWorkCells,
+}
+
+/// Per-field `Cell<u64>` storage backing [`Walk::digest_work`] (WP-235 N-7).
+#[derive(Default)]
+pub(crate) struct DigestWorkCells {
+    expr: std::cell::Cell<u64>,
+    stmt: std::cell::Cell<u64>,
+    local: std::cell::Cell<u64>,
+    type_: std::cell::Cell<u64>,
+    value: std::cell::Cell<u64>,
+    chain: std::cell::Cell<u64>,
+    order: std::cell::Cell<u64>,
+    unit: std::cell::Cell<u64>,
+    macro_: std::cell::Cell<u64>,
+}
+
+impl DigestWorkCells {
+    #[inline]
+    pub(crate) fn snapshot(&self) -> DigestWork {
+        DigestWork {
+            expr_steps: self.expr.get(),
+            stmt_steps: self.stmt.get(),
+            local_steps: self.local.get(),
+            type_steps: self.type_.get(),
+            value_steps: self.value.get(),
+            chain_steps: self.chain.get(),
+            order_steps: self.order.get(),
+            unit_steps: self.unit.get(),
+            macro_steps: self.macro_.get(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset(&self) {
+        self.expr.set(0);
+        self.stmt.set(0);
+        self.local.set(0);
+        self.type_.set(0);
+        self.value.set(0);
+        self.chain.set(0);
+        self.order.set(0);
+        self.unit.set(0);
+        self.macro_.set(0);
+    }
+}
+
+/// Metered work stack / vector (WP-235 MF-1): counts every `pop` and every
+/// element visited by `.iter()` (including `.iter().any(...)`, `.find(...)`,
+/// `for x in &stack`) so any per-item rescan over the stack is observed by
+/// the walk's deterministic work counters.
+#[derive(Debug)]
+pub(crate) struct WorkStack<T> {
+    buf: Vec<T>,
+    visits: std::cell::Cell<u64>,
+}
+
+impl<T> Default for WorkStack<T> {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl<T> WorkStack<T> {
+    #[inline]
+    pub(crate) fn empty() -> Self {
+        Self { buf: Vec::new(), visits: std::cell::Cell::new(0) }
+    }
+
+    #[inline]
+    pub(crate) fn with_capacity(cap: usize) -> Self {
+        Self { buf: Vec::with_capacity(cap), visits: std::cell::Cell::new(0) }
+    }
+
+    #[inline]
+    pub(crate) fn new(first: T) -> Self {
+        Self { buf: vec![first], visits: std::cell::Cell::new(0) }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, item: T) {
+        self.buf.push(item);
+    }
+
+    #[inline]
+    pub(crate) fn pop(&mut self) -> Option<T> {
+        let item = self.buf.pop()?;
+        self.visits.set(self.visits.get().saturating_add(1));
+        Some(item)
+    }
+
+    #[inline]
+    pub(crate) fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
+        self.buf.extend(iter);
+    }
+
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.buf.clear();
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.buf.len()
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn capacity(&self) -> usize {
+        self.buf.capacity()
+    }
+
+    #[inline]
+    pub(crate) fn iter(&self) -> WorkIter<'_, T> {
+        WorkIter { inner: self.buf.iter(), visits: &self.visits }
+    }
+
+    #[inline]
+    pub(crate) fn take_visits(&self) -> u64 {
+        self.visits.replace(0)
+    }
+
+    #[inline]
+    pub(crate) fn into_vec(self) -> Vec<T> {
+        self.buf
+    }
+}
+
+/// Metered iterator returned by [`WorkStack::iter`]: implements only `next` so
+/// every iterator combinator (`.any`, `.find`, `.count`, `for` loops) counts
+/// every visited element.
+pub(crate) struct WorkIter<'a, T> {
+    inner: std::slice::Iter<'a, T>,
+    visits: &'a std::cell::Cell<u64>,
+}
+
+impl<'a, T> Iterator for WorkIter<'a, T> {
+    type Item = &'a T;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let item = self.inner.next()?;
+        self.visits.set(self.visits.get().saturating_add(1));
+        Some(item)
+    }
+}
+
+impl<'a, T> IntoIterator for &'a WorkStack<T> {
+    type Item = &'a T;
+    type IntoIter = WorkIter<'a, T>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
 }
 
 /// Exact per-subsystem work counters recorded during a digest walk
 /// (test and diagnostic use only, WP-235).
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DigestWork {
-    /// Expression item pops (`expr.rs::walk_items`).
+    /// Expression item pops and stack visits (`expr.rs::walk_items`).
     pub expr_steps: u64,
-    /// Statement node visits (`stmt.rs::child`).
+    /// Statement node and child-list visits (`stmt.rs`).
     pub stmt_steps: u64,
+    /// Local-entity numbering and scope/type visits (`local.rs`).
+    pub local_steps: u64,
     /// Type digest calls (`types.rs::type_digest`).
     pub type_steps: u64,
     /// Constant value visits (`value.rs::write_value` / `const_digest`).
@@ -697,6 +861,7 @@ impl DigestWork {
     pub fn total(self) -> u64 {
         self.expr_steps
             .saturating_add(self.stmt_steps)
+            .saturating_add(self.local_steps)
             .saturating_add(self.type_steps)
             .saturating_add(self.value_steps)
             .saturating_add(self.chain_steps)
@@ -863,7 +1028,7 @@ impl<'a> Walk<'a> {
             relax: None,
             content_relaxed: FastMap::default(),
             work_steps: std::cell::Cell::new(0),
-            digest_work: std::cell::Cell::new(DigestWork::default()),
+            digest_work: DigestWorkCells::default(),
         }
     }
 
@@ -874,59 +1039,53 @@ impl<'a> Walk<'a> {
     }
 
     #[inline]
+    fn bump_cell(c: &std::cell::Cell<u64>, n: u64) {
+        c.set(c.get().saturating_add(n));
+    }
+
+    #[inline]
     pub(crate) fn bump_expr_steps(&self, n: u64) {
-        let mut w = self.digest_work.get();
-        w.expr_steps = w.expr_steps.saturating_add(n);
-        self.digest_work.set(w);
+        Self::bump_cell(&self.digest_work.expr, n);
     }
 
     #[inline]
     pub(crate) fn bump_stmt_steps(&self, n: u64) {
-        let mut w = self.digest_work.get();
-        w.stmt_steps = w.stmt_steps.saturating_add(n);
-        self.digest_work.set(w);
+        Self::bump_cell(&self.digest_work.stmt, n);
+    }
+
+    #[inline]
+    pub(crate) fn bump_local_steps(&self, n: u64) {
+        Self::bump_cell(&self.digest_work.local, n);
     }
 
     #[inline]
     pub(crate) fn bump_type_steps(&self, n: u64) {
-        let mut w = self.digest_work.get();
-        w.type_steps = w.type_steps.saturating_add(n);
-        self.digest_work.set(w);
+        Self::bump_cell(&self.digest_work.type_, n);
     }
 
     #[inline]
     pub(crate) fn bump_value_steps(&self, n: u64) {
-        let mut w = self.digest_work.get();
-        w.value_steps = w.value_steps.saturating_add(n);
-        self.digest_work.set(w);
+        Self::bump_cell(&self.digest_work.value, n);
     }
 
     #[inline]
     pub(crate) fn bump_chain_steps(&self, n: u64) {
-        let mut w = self.digest_work.get();
-        w.chain_steps = w.chain_steps.saturating_add(n);
-        self.digest_work.set(w);
+        Self::bump_cell(&self.digest_work.chain, n);
     }
 
     #[inline]
     pub(crate) fn bump_order_steps(&self, n: u64) {
-        let mut w = self.digest_work.get();
-        w.order_steps = w.order_steps.saturating_add(n);
-        self.digest_work.set(w);
+        Self::bump_cell(&self.digest_work.order, n);
     }
 
     #[inline]
     pub(crate) fn bump_unit_steps(&self, n: u64) {
-        let mut w = self.digest_work.get();
-        w.unit_steps = w.unit_steps.saturating_add(n);
-        self.digest_work.set(w);
+        Self::bump_cell(&self.digest_work.unit, n);
     }
 
     #[inline]
     pub(crate) fn bump_macro_steps(&self, n: u64) {
-        let mut w = self.digest_work.get();
-        w.macro_steps = w.macro_steps.saturating_add(n);
-        self.digest_work.set(w);
+        Self::bump_cell(&self.digest_work.macro_, n);
     }
 
     /// Encodes `key` once into a reused scratch buffer, adds its byte length

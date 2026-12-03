@@ -6896,9 +6896,14 @@ fn fr13_many_angles_in_a_directive_cost_linear_time() {
     let path: &[u8] = b"/src/a.cc";
     let lt_many = format!("#if 1{} > 0\nint a = 1;\n#endif\nint z = 0;\n", "<1".repeat(20_000));
     let lt_quotes = format!("#define X {}>\nint a = 1;\nint z = 0;\n", "<'\"".repeat(13_334));
-    for (name, pre, expect_zero_header_chars) in
-        [("lt-many", lt_many, false), ("lt-quotes", lt_quotes, true)]
-    {
+    for (name, pre, max_pops_mult, max_hdr_mult) in [
+        // Measured: lt-many len=40039 -> directive_pops=160036 (~4*len),
+        // header_name_chars=160004 (~4*len); tighten to ~2.5x measured (WP-235 N-8).
+        ("lt-many", lt_many, 10u64, Some(10u64)),
+        // Measured: lt-quotes len=40036 -> directive_pops=53356 (~1.33*len),
+        // header_name_chars=0; tighten to ~3x measured (WP-235 N-8).
+        ("lt-quotes", lt_quotes, 4u64, None),
+    ] {
         let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
         let z = fr3_find(&pre, "int z");
         let ie = ins(z, Side::Before, 0, (z, z + 3), lit("int INSM = 7;"));
@@ -6907,27 +6912,31 @@ fn fr13_many_angles_in_a_directive_cost_linear_time() {
         let work = slip_apply::take_directive_scan_work();
         assert!(r.is_ok(), "{name}: {:?}", r.err());
         let len = pre.len() as u64;
+        eprintln!(
+            "fr13 {name}: len={len} directive_pops={} header_name_chars={}",
+            work.directive_pops, work.header_name_chars
+        );
         // `compose::scan` evaluates each file under the fixed set of readings
         // (<= 8 dialects), so linear work is bounded by a small constant * len.
+        let pop_budget = len * max_pops_mult;
         assert!(
-            work.directive_pops > 0 && work.directive_pops <= len * 16,
-            "{name}: directive_pops={} exceeds linear budget <= {} (len={len})",
+            work.directive_pops > 0 && work.directive_pops <= pop_budget,
+            "{name}: directive_pops={} exceeds linear budget <= {pop_budget} (len={len})",
             work.directive_pops,
-            len * 16,
         );
-        if expect_zero_header_chars {
+        if let Some(hdr_mult) = max_hdr_mult {
+            let hdr_budget = len * hdr_mult;
+            assert!(
+                work.header_name_chars > 0 && work.header_name_chars <= hdr_budget,
+                "{name}: header_name_chars={} exceeds linear budget <= {hdr_budget} (len={len}; \
+                 unshared scan is quadratic ~len^2/4)",
+                work.header_name_chars,
+            );
+        } else {
             assert_eq!(
                 work.header_name_chars, 0,
                 "{name}: #define must not scan header names, got {}",
                 work.header_name_chars,
-            );
-        } else {
-            assert!(
-                work.header_name_chars > 0 && work.header_name_chars <= len * 16,
-                "{name}: header_name_chars={} exceeds linear budget <= {} (len={len}; \
-                 unshared scan is quadratic ~len^2/4)",
-                work.header_name_chars,
-                len * 16,
             );
         }
     }

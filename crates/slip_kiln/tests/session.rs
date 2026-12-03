@@ -904,11 +904,16 @@ fn f7_an_entry_of_another_session_is_refused() {
     assert_eq!((foreign.result, foreign.steps), (Err(RunFailure::ForeignEntry), 0));
 }
 
-// WP-080 fix round, S5 (spec/api.md §2.5 rule 4): another thread cancels a
-// run under way; a run given the same token is cancelled too; after
-// `Cancel::reset` a run completes.
-#[test]
-fn s5_cancel_from_another_thread() {
+/// Runs `entry` on `s` while a second thread waits for `host(1, 0)` and then
+/// cancels `cancel`. Drops the handler (closing the channel) inside the thread
+/// scope right after `s.run` returns, and bounds the canceller with a 60 s
+/// hang backstop so an early exit of `entry` never hangs the test (WP-235 MF-4).
+fn run_with_canceller(
+    s: &mut Session<'_>,
+    entry: slip_kiln::session::Entry,
+    budget: Budget,
+    cancel: &Cancel,
+) -> RunReport {
     struct SignalOnCall(Option<mpsc::Sender<()>>);
     impl Handler for SignalOnCall {
         fn call(&mut self, op: u32, _: &[u64], _: &[u8], _: &mut dyn Out) -> Result<u64, String> {
@@ -920,6 +925,35 @@ fn s5_cancel_from_another_thread() {
         }
     }
 
+    const HANDSHAKE_BACKSTOP: std::time::Duration = std::time::Duration::from_mins(1);
+    let (tx, rx) = mpsc::channel();
+    std::thread::scope(|t| {
+        let other = cancel.clone();
+        t.spawn(move || {
+            // Wait until the entry signals us via `host(1, 0)` (WP-235: no
+            // ordering sleep). Closing `tx` on early exit unblocks immediately;
+            // `recv_timeout` is a 60 s hang backstop.
+            match rx.recv_timeout(HANDSHAKE_BACKSTOP) {
+                Ok(()) => other.cancel(),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    other.cancel();
+                    panic!("s5 canceller handshake hung (60s backstop)");
+                }
+            }
+        });
+        let mut handler = SignalOnCall(Some(tx));
+        let report = s.run(entry, &mut handler, budget, cancel);
+        drop(handler);
+        report
+    })
+}
+
+// WP-080 fix round, S5 (spec/api.md §2.5 rule 4): another thread cancels a
+// run under way; a run given the same token is cancelled too; after
+// `Cancel::reset` a run completes.
+#[test]
+fn s5_cancel_from_another_thread() {
     let cmd = transform(
         "s5",
         "consteval void forever() {
@@ -934,19 +968,7 @@ fn s5_cancel_from_another_thread() {
         let fine = s.entry("fine").unwrap();
         let cancel = Cancel::new();
         let budget = Budget { steps: u64::MAX, ..BUDGET };
-        let (tx, rx) = mpsc::channel();
-        let mut handler = SignalOnCall(Some(tx));
-        let during = std::thread::scope(|t| {
-            let other = cancel.clone();
-            t.spawn(move || {
-                // Wait until `forever` has run > 1000 steps and signalled us
-                // from inside the interpreter (WP-235: no ordering sleep).
-                if rx.recv().is_ok() {
-                    other.cancel();
-                }
-            });
-            s.run(forever, &mut handler, budget, &cancel)
-        });
+        let during = run_with_canceller(s, forever, budget, &cancel);
         let again = s.run(fine, &mut Failing, BUDGET, &cancel);
         cancel.reset();
         let reset = s.run(fine, &mut Failing, BUDGET, &cancel);
@@ -956,6 +978,45 @@ fn s5_cancel_from_another_thread() {
     assert!(during.steps > 1000, "cancelled under way: {} steps", during.steps);
     assert_eq!(again.result, Err(RunFailure::Cancelled));
     assert_eq!(reset.result, Ok(()), "{}", reset.rendered);
+}
+
+// WP-235 MF-4 permanent regression test (inverted review-235 s5 probe): if the
+// run ends before calling `host(1, 0)`, the canceller handshake closes its
+// sender inside the scope and returns cleanly without hanging or cancelling.
+#[test]
+fn s5_cancel_handshake_returns_when_run_ends_early() {
+    let cmd = transform(
+        "s5_early",
+        "consteval void early() {
+           for (u64 i = 0; i < 2000; ++i) {}
+           return;
+           host(1, 0);
+         }
+         consteval void fine() {}",
+    );
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let res = with(&cmd, |s| {
+            let early = s.entry("early").unwrap();
+            let fine = s.entry("fine").unwrap();
+            let cancel = Cancel::new();
+            let budget = Budget { steps: u64::MAX, ..BUDGET };
+            let during = run_with_canceller(s, early, budget, &cancel);
+            let after = s.run(fine, &mut Failing, BUDGET, &cancel);
+            (during, after)
+        });
+        let _ = done_tx.send(res);
+    });
+    let (during, after) = done_rx
+        .recv_timeout(std::time::Duration::from_mins(1))
+        .expect("s5 handshake hung when the run ended before host(1, 0)");
+    assert_eq!(during.result, Ok(()), "{}", during.rendered);
+    assert_eq!(
+        after.result,
+        Ok(()),
+        "canceller must not fire after early exit: {}",
+        after.rendered
+    );
 }
 
 // WP-080 fix round, F1: a transform that may use `#embed` or `__has_embed`,

@@ -95,13 +95,20 @@ fn linear(make: fn(usize) -> String, small_n: usize, factor: u64) {
         b_large >= b_small * (factor - 1) && b_large <= b_small * (factor + 1),
         "digest.bytes {b_small} -> {b_large}"
     );
-    assert!(w_small.total() > 0);
+    assert!(w_small.total() > 0 && w_small.local_steps > 0);
     let max_total = w_small.total() * (factor * 5 / 2);
     assert!(
         w_large.total() <= max_total,
         "total work {} -> {} (limit <= {max_total}; small={w_small:?}, large={w_large:?})",
         w_small.total(),
         w_large.total(),
+    );
+    let max_local = w_small.local_steps * (factor * 5 / 2);
+    assert!(
+        w_large.local_steps <= max_local,
+        "local_steps {} -> {} (limit <= {max_local})",
+        w_small.local_steps,
+        w_large.local_steps,
     );
 }
 

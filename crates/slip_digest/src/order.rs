@@ -357,12 +357,12 @@ mod tests {
         fn work(n: usize) -> u64 {
             let src = format!("{}int x = 1;\n", "extern int x;\n".repeat(n));
             with_walk(&src, |w| {
-                w.digest_work.set(crate::walk::DigestWork::default());
+                w.digest_work.reset();
                 let mut out = Vec::new();
                 let mut s = Stream::new();
                 super::collect(w, &mut s, w.ast.tu, 0, &mut out);
                 assert_eq!(out.len(), 1);
-                let dw = w.digest_work.get();
+                let dw = w.digest_work.snapshot();
                 dw.order_steps.saturating_add(dw.chain_steps)
             })
         }

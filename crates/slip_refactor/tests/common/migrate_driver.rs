@@ -154,6 +154,18 @@ pub struct FileDiff {
 }
 
 /// Outcome of running one case through the in-process driver.
+/// Reads calling-thread on-CPU `utime + stime` ticks from `/proc/thread-self/stat`
+/// (1 tick = 10 ms at Linux `USER_HZ = 100`; zero `unsafe`, immune to sibling
+/// threads and host preemption; WP-235 MF-3).
+fn thread_cpu_ticks() -> Option<u64> {
+    let text = fs::read_to_string("/proc/thread-self/stat").ok()?;
+    let rest = text.rsplit_once(')')?.1;
+    let mut fields = rest.split_whitespace().skip(11);
+    let utime: u64 = fields.next()?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    Some(utime.saturating_add(stime))
+}
+
 #[derive(Clone, Debug)]
 pub struct CaseResult {
     pub case: String,
@@ -168,9 +180,14 @@ pub struct CaseResult {
     pub rendered_refusals: BTreeSet<String>,
     pub expected_refusals: BTreeSet<String>,
     pub elapsed: Duration,
+    /// Per-thread on-CPU ticks summed across the coordinator thread and the
+    /// case's own spawned worker threads (`/proc/thread-self/stat`; WP-235 MF-3).
+    pub thread_cpu_ticks: Option<u64>,
     /// Load-independent work counter summed across round-0 and round-1
     /// `extract_facts_from_digest` calls (WP-229).
     pub extract_work: u64,
+    /// Deterministic fold work summed across `fold` and `verify_basis` (WP-235 MF-3).
+    pub fold_work: slip_reduce::fold::FoldWork,
     /// Exact number of observer parses executed for this case (WP-229).
     pub parse_runs: u64,
     /// Number of round-1 observers verified by `verify_basis`
@@ -260,7 +277,9 @@ fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, S
                 rendered_refusals: BTreeSet::new(),
                 expected_refusals: BTreeSet::new(),
                 elapsed: t0.elapsed(),
+                thread_cpu_ticks: None,
                 extract_work: 0,
+                fold_work: slip_reduce::fold::FoldWork::default(),
                 parse_runs: 0,
                 verify_basis_observers: 0,
                 reduce_edts_bytes: 0,
@@ -493,9 +512,18 @@ fn run_pipeline(
     let mut entity_first_decl: BTreeMap<Digest, (String, u64)> = BTreeMap::new();
 
     // Round 0: parse each observer and extract raw facts.
+    let coord_cpu0 = thread_cpu_ticks();
+    let mut worker_cpu_ticks: Option<u64> = Some(0);
+    let mut add_worker_ticks = |dt: Option<u64>| {
+        worker_cpu_ticks = match (worker_cpu_ticks, dt) {
+            (Some(a), Some(b)) => Some(a.saturating_add(b)),
+            _ => None,
+        };
+    };
     let mut blob_store = MemStore::default();
     let mut r0_shards: Vec<(Digest, Vec<u8>, String)> = Vec::with_capacity(observers.len());
     let mut extract_work = 0u64;
+    let mut fold_work = slip_reduce::fold::FoldWork::default();
     let mut parse_runs = 0u64;
     for (obs, tu_rel) in &observers {
         parse_runs += 1;
@@ -503,13 +531,14 @@ fn run_pipeline(
         let rule_c = cfg.rule.clone();
         let own_c = ownership.clone();
         let root_pref = root_prefix.clone();
-        let (mut shard, round0_res) = std::thread::Builder::new()
+        let (worker_dt, parsed_r0) = std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
+                let wt0 = thread_cpu_ticks();
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
                 opts.written = true;
-                slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
+                let res = slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
                     let subject_path = |f: FileId| -> Vec<u8> {
                         unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
                     };
@@ -536,16 +565,22 @@ fn run_pipeline(
                     let decl_positions =
                         collect_first_decl_positions(unit, &subject_path, &root_pref);
                     Ok::<_, String>((obs_facts, decl_positions))
-                })
+                });
+                let dt = wt0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
+                (dt, res)
             })
             .map_err(|e| format!("spawn round 0: {e}"))?
             .join()
-            .map_err(|_| "round 0 thread panicked".to_owned())?
-            .map_err(|e| format!("parse observer {tu_rel}: {e}"))?;
+            .map_err(|_| "round 0 thread panicked".to_owned())?;
+        add_worker_ticks(worker_dt);
+        let (mut shard, round0_res) =
+            parsed_r0.map_err(|e| format!("parse observer {tu_rel}: {e}"))?;
 
         let (obs_facts, decl_positions) = match round0_res {
             Some(Ok(v)) => v,
             Some(Err(e)) => {
+                let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
+                let total_cpu = coord_dt.zip(worker_cpu_ticks).map(|(a, b)| a.saturating_add(b));
                 return Ok(CaseResult {
                     case: case_name.to_owned(),
                     passed: cfg.state == "input",
@@ -559,7 +594,9 @@ fn run_pipeline(
                     rendered_refusals: BTreeSet::new(),
                     expected_refusals: expected_refusals.clone(),
                     elapsed: t0.elapsed(),
+                    thread_cpu_ticks: total_cpu,
                     extract_work,
+                    fold_work,
                     parse_runs,
                     verify_basis_observers: 0,
                     reduce_edts_bytes: 0,
@@ -628,6 +665,8 @@ fn run_pipeline(
                     | FoldError::ToIsMacro { .. }
                     | FoldError::ToTail { .. }
             );
+            let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
+            let total_cpu = coord_dt.zip(worker_cpu_ticks).map(|(a, b)| a.saturating_add(b));
             return Ok(CaseResult {
                 case: case_name.to_owned(),
                 passed: cfg.state == "input" && is_input,
@@ -641,7 +680,9 @@ fn run_pipeline(
                 rendered_refusals: BTreeSet::new(),
                 expected_refusals: expected_refusals.clone(),
                 elapsed: t0.elapsed(),
+                thread_cpu_ticks: total_cpu,
                 extract_work,
+                fold_work,
                 parse_runs,
                 verify_basis_observers: 0,
                 reduce_edts_bytes: 0,
@@ -649,6 +690,9 @@ fn run_pipeline(
             });
         }
     };
+    fold_work.shard_opens = fold_work.shard_opens.saturating_add(fold_out.work.shard_opens);
+    fold_work.blob_decodes = fold_work.blob_decodes.saturating_add(fold_out.work.blob_decodes);
+    fold_work.row_visits = fold_work.row_visits.saturating_add(fold_out.work.row_visits);
     let mut part_store = MemStore::default();
     for (id, bytes) in &fold_out.parts_bytes {
         part_store.blobs.insert(*id, bytes.clone());
@@ -680,13 +724,14 @@ fn run_pipeline(
         let own_c = ownership.clone();
         let basis_root = fold_out.basis.clone();
         let parts_map = part_store.blobs.clone();
-        let (mut shard, r1_res) = std::thread::Builder::new()
+        let (worker_dt, parsed_r1) = std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
+                let wt0 = thread_cpu_ticks();
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
                 opts.written = true;
-                slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+                let res = slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
                     let subject_path = |f: FileId| -> Vec<u8> {
                         unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
                     };
@@ -723,12 +768,16 @@ fn run_pipeline(
                         &subject_path,
                     )?;
                     Ok::<_, String>((obs_facts, plan))
-                })
+                });
+                let dt = wt0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
+                (dt, res)
             })
             .map_err(|e| format!("spawn round 1: {e}"))?
             .join()
-            .map_err(|_| "round 1 thread panicked".to_owned())?
-            .map_err(|e| format!("parse observer {tu_rel} round 1: {e}"))?;
+            .map_err(|_| "round 1 thread panicked".to_owned())?;
+        add_worker_ticks(worker_dt);
+        let (mut shard, r1_res) =
+            parsed_r1.map_err(|e| format!("parse observer {tu_rel} round 1: {e}"))?;
 
         let (obs_facts, plan) = r1_res.ok_or_else(|| format!("observer {tu_rel} no unit"))??;
         parse_runs += 1;
@@ -763,7 +812,13 @@ fn run_pipeline(
     )
     .map_err(|e| format!("verify_basis: {e}"))?
     {
-        BasisCheckOutcome::Fresh(verified) => verified.basis.observers.len() as u64,
+        BasisCheckOutcome::Fresh(verified) => {
+            fold_work.shard_opens = fold_work.shard_opens.saturating_add(verified.work.shard_opens);
+            fold_work.blob_decodes =
+                fold_work.blob_decodes.saturating_add(verified.work.blob_decodes);
+            fold_work.row_visits = fold_work.row_visits.saturating_add(verified.work.row_visits);
+            verified.basis.observers.len() as u64
+        }
         BasisCheckOutcome::Stale(reason) => {
             return Err(format!("basis_stale on round 1: {reason}"));
         }
@@ -852,6 +907,8 @@ fn run_pipeline(
             && file_diffs.is_empty()
     };
 
+    let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
+    let total_cpu = coord_dt.zip(worker_cpu_ticks).map(|(a, b)| a.saturating_add(b));
     Ok(CaseResult {
         case: case_name.to_owned(),
         passed,
@@ -865,7 +922,9 @@ fn run_pipeline(
         rendered_refusals,
         expected_refusals: expected_refusals.clone(),
         elapsed: t0.elapsed(),
+        thread_cpu_ticks: total_cpu,
         extract_work,
+        fold_work,
         parse_runs,
         verify_basis_observers,
         reduce_edts_bytes: edit_set_bytes.len() as u64,

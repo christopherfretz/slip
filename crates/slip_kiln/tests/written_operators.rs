@@ -2161,9 +2161,9 @@ fn assoc_set_nested_function_types_memoised() {
         assert_eq!(set.classes, vec![rec_l]);
         assert!(set.enums.is_empty());
         assert!(
-            work_steps <= 256,
+            work_steps <= 220,
             "nested function type F25 took {work_steps} expand_type_cached visits \
-             (memoisation regression; expected linear <= 256, unmemoised is > 2^25)"
+             (memoisation regression; expected linear <= 220, measured ~102, unmemoised is > 2^25)"
         );
     });
 }

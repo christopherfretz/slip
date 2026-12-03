@@ -22,14 +22,15 @@ fn wp126_fr3_fpow_22_is_fast() {
     eprintln!("wp126_fr3_fpow_22 work: side_a={wa:?}, side_b={wb:?}");
     for (side, w) in [("A", wa), ("B", wb)] {
         assert!(
-            w.type_steps > 0 && w.type_steps <= 10_000,
-            "side {side}: fpow(22) type_steps={} exceeded linear budget <= 10,000 \
-             (unmemoised is > 2^22)",
+            w.type_steps > 0 && w.type_steps <= 450,
+            "side {side}: fpow(22) type_steps={} exceeded linear budget <= 450 \
+             (measured ~142; unmemoised is > 2^22)",
             w.type_steps
         );
         assert!(
-            w.total() <= 50_000,
-            "side {side}: fpow(22) total work {} exceeded budget <= 50,000 ({w:?})",
+            w.total() <= 5_000,
+            "side {side}: fpow(22) total work {} exceeded budget <= 5,000 \
+             (measured ~1,583; {w:?})",
             w.total()
         );
     }

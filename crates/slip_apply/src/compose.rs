@@ -2362,6 +2362,7 @@ fn directive_word(bytes: &[u8], p: usize, rd: Reading) -> Option<(Vec<u8>, usize
 /// walked as a set of element ends, each read once; [`header_name_end`]'s
 /// scans are shared, so the walk is linear in the directive's length.
 /// Exact work counters for directive scanning (test and diagnostic use only, WP-235).
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DirectiveScanWork {
     /// Element-end pops in [`directive_paths`].
@@ -2371,32 +2372,27 @@ pub struct DirectiveScanWork {
 }
 
 thread_local! {
-    static DIRECTIVE_SCAN_WORK: std::cell::Cell<DirectiveScanWork> =
-        const { std::cell::Cell::new(DirectiveScanWork { directive_pops: 0, header_name_chars: 0 }) };
+    static DIRECTIVE_POPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static HEADER_NAME_CHARS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Resets and returns the calling thread's accumulated [`DirectiveScanWork`].
 #[doc(hidden)]
 pub fn take_directive_scan_work() -> DirectiveScanWork {
-    DIRECTIVE_SCAN_WORK.with(|c| c.replace(DirectiveScanWork::default()))
+    DirectiveScanWork {
+        directive_pops: DIRECTIVE_POPS.with(|c| c.replace(0)),
+        header_name_chars: HEADER_NAME_CHARS.with(|c| c.replace(0)),
+    }
 }
 
 #[inline]
 fn count_directive_pop() {
-    DIRECTIVE_SCAN_WORK.with(|c| {
-        let mut w = c.get();
-        w.directive_pops = w.directive_pops.saturating_add(1);
-        c.set(w);
-    });
+    DIRECTIVE_POPS.with(|c| c.set(c.get().saturating_add(1)));
 }
 
 #[inline]
 fn count_header_name_char() {
-    DIRECTIVE_SCAN_WORK.with(|c| {
-        let mut w = c.get();
-        w.header_name_chars = w.header_name_chars.saturating_add(1);
-        c.set(w);
-    });
+    HEADER_NAME_CHARS.with(|c| c.set(c.get().saturating_add(1)));
 }
 
 fn directive_paths(bytes: &[u8], i: usize, rd: Reading, out: &mut Vec<(usize, usize)>) {

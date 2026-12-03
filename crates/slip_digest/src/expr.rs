@@ -61,7 +61,7 @@ use slip_kiln::kiln::ast::{
 use crate::Cause;
 use crate::stream::{FlagWord, Stream};
 use crate::tables::{Row, expr_kind, fp_round, object_kind, value_category, walk_row};
-use crate::walk::{NodeRef, TOO_DEEP, Walk};
+use crate::walk::{NodeRef, TOO_DEEP, Walk, WorkStack};
 
 /// The function that writes the rows of one kind (`expr_init.rs`,
 /// `expr_dep.rs`, `expr_misc.rs`): the rows of that kind only, in table
@@ -293,13 +293,18 @@ fn walk_items(w: &mut Walk<'_>, s: &mut Stream, first: Item) {
         s.uv(0).indeterminate(TOO_DEEP);
         return;
     }
-    let mut stack: Vec<Item> = vec![first];
+    let mut stack: WorkStack<Item> = WorkStack::new(first);
     let mut items: Vec<Item> = Vec::new();
     while let Some(item) = stack.pop() {
-        w.bump_expr_steps(1);
         match item {
             Item::Node(e, keep) => {
                 write_node(w, s, e, keep, false, &mut items);
+                #[cfg(test)]
+                if tests::RESCAN_STACK.with(std::cell::Cell::get) {
+                    std::hint::black_box(
+                        stack.iter().any(|i| matches!(i, Item::Node(x, _) if *x == e)),
+                    );
+                }
                 stack.extend(items.drain(..).rev());
             }
             Item::Decayed(e) => {
@@ -359,6 +364,7 @@ fn walk_items(w: &mut Walk<'_>, s: &mut Stream, first: Item) {
                 s.raw(&ZEROS[..usize::from(n)]);
             }
         }
+        w.bump_expr_steps(stack.take_visits());
     }
     w.leave_node();
 }
@@ -377,7 +383,7 @@ fn base_path(w: &mut Walk<'_>, s: &mut Stream, l: Option<ListId>) {
 /// `OpaqueValueExpr.a` (§7 "Opaque values"): `uv` the number of the
 /// source, then `child?`: the source the first time the walk reaches it,
 /// absent after; a node without a source takes the next number.
-fn opaque(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<Item>) {
+fn opaque(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut WorkStack<Item>) {
     let source = ExprId::try_new(w.ast.exprs.get(e).a());
     let unit = &mut w.unit.expr;
     let (n, first) = if let Some(n) = source.and_then(|src| unit.opaques.get(&src).copied()) {
@@ -1040,6 +1046,9 @@ mod tests {
         /// While set, every node the walk writes ends with an
         /// `Item::Exec` of [`nest`], as a kind of another file does.
         pub(super) static NEST: Cell<bool> = const { Cell::new(false) };
+        /// Test-only seam for WP-235 MF-1 (mutant X2): scans `stack.iter()`
+        /// per `Item::Node` in `walk_items`.
+        pub(super) static RESCAN_STACK: Cell<bool> = const { Cell::new(false) };
     }
 
     /// A kind's function that recurses through `child` as a kind of
@@ -1226,6 +1235,83 @@ mod tests {
             assert_eq!((w.unit.expr.next_opaque, w.unit.expr.dependent), (3, 1), "put back");
             assert_eq!(w.unit.expr.opaques.len(), 1, "put back");
         });
+    }
+
+    /// WP-235 MF-1 permanent kill test (mutant X2): scanning `stack.iter()` per
+    /// `Item::Node` in `walk_items` must be metered by `WorkStack` so `expr_steps`
+    /// grows quadratically (~100x at 10x chain length) and fails the linear bound.
+    #[test]
+    fn wp235_mf1_expr_stack_rescan_is_killed_by_counter() {
+        let make = |n: usize| {
+            let mut s = String::from("int a;\nint v = a");
+            for _ in 0..n {
+                s.push_str(" + a");
+            }
+            s.push_str(";\n");
+            s
+        };
+        let measure = |n: usize, rescan: bool| -> crate::DigestWork {
+            struct Reset;
+            impl Drop for Reset {
+                fn drop(&mut self) {
+                    RESCAN_STACK.with(|c| c.set(false));
+                }
+            }
+            let src = make(n);
+            let files = [("main.cpp", src.as_str())];
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &files,
+                main: "main.cpp",
+                include: &[""],
+                std: "c++20",
+            };
+            slip_kiln::snippet::parse_with_tables(
+                &snippet,
+                &slip_kiln::snippet::Extra::default(),
+                |p| {
+                    assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                    let path = |_| Vec::new();
+                    let input =
+                        Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: None };
+                    let rules = RuleTable::empty();
+                    let opts = Options {
+                        rules: &rules,
+                        read_only: crate::ReadOnly::NO_FILE,
+                        existing: &[],
+                        existing_local: &[],
+                        existing_openings: &[],
+                        detail: Detail::All,
+                        names: true,
+                        rule_use: false,
+                        reach_net: false,
+                        owned_lists: false,
+                    };
+                    RESCAN_STACK.with(|c| c.set(rescan));
+                    let _guard = Reset;
+                    crate::digest_counted(&input, &opts).1
+                },
+            )
+            .expect("parses")
+        };
+
+        let clean_small = measure(100, false);
+        let clean_large = measure(1_000, false);
+        assert!(clean_small.expr_steps > 0);
+        assert!(
+            clean_large.expr_steps <= clean_small.expr_steps * 25,
+            "clean expr_steps must be linear: {} -> {}",
+            clean_small.expr_steps,
+            clean_large.expr_steps,
+        );
+
+        let x2_small = measure(100, true);
+        let x2_large = measure(1_000, true);
+        assert!(
+            x2_large.expr_steps > x2_small.expr_steps * 25,
+            "X2 stack rescan must exceed 25x linear ratio: {} -> {}",
+            x2_small.expr_steps,
+            x2_large.expr_steps,
+        );
     }
 
     /// Prints Kiln's dump of the file `$SLIP_EXPR_DUMP` (`// std:` on its

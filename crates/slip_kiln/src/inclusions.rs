@@ -2,12 +2,15 @@
 //! extracted as a `Send + Sync` value without `Rc`s so the digest walk can
 //! read them across threads (`spec/verify.md` §2.1, WP-180).
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::ops::Index;
 
 use crate::kiln::lex::{Interner, Symbol};
 use crate::kiln::pp::{
-    Builtin, CondIx, CondKind, CondOutcome, DefEnd, DefIx, DefSource, Definition, IncContext,
-    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags,
+    Builtin, CondIx, CondKind, CondOutcome, Conditional, DefEnd, DefIx, DefSource, Definition,
+    ImageUnit, IncContext, IncIx, IncKind, IncOutcome, Inclusion, PpRecord, Provenance, Read,
+    ReadKind, ReadOwner, RecordFlags, SkippedInclusion, StackEvent, Undef,
 };
 use crate::kiln::source::{FileId, Loc, SourceManager};
 
@@ -363,6 +366,186 @@ impl DefOrigin {
     }
 }
 
+/// Metered slice view over a [`PpRecord`] slice: every element visited by
+/// iteration or indexed access increments `steps` inside the loop (WP-235
+/// MF-2: counters never add output `.len()` in bulk, and any rescan over
+/// `record.undefs()`, `record.defs()`, `record.reads()`, etc. is counted).
+#[derive(Clone, Copy)]
+struct MeteredSlice<'a, T> {
+    slice: &'a [T],
+    steps: &'a Cell<u64>,
+}
+
+impl<'a, T> MeteredSlice<'a, T> {
+    #[inline]
+    fn bump(&self, n: u64) {
+        self.steps.set(self.steps.get().saturating_add(n));
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.slice.len()
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.slice.is_empty()
+    }
+
+    #[inline]
+    fn get(&self, index: usize) -> Option<&'a T> {
+        self.bump(1);
+        self.slice.get(index)
+    }
+
+    #[inline]
+    fn iter(&self) -> MeteredIter<'a, T> {
+        MeteredIter { inner: self.slice.iter(), steps: self.steps }
+    }
+}
+
+impl<T> Index<usize> for MeteredSlice<'_, T> {
+    type Output = T;
+
+    #[inline]
+    fn index(&self, index: usize) -> &Self::Output {
+        self.bump(1);
+        &self.slice[index]
+    }
+}
+
+/// Iterator returned by [`MeteredSlice::iter`]: implements only `next` so
+/// every combinator (`.filter`, `.any`, `.count`, `for` loops) meters each
+/// visited element.
+struct MeteredIter<'a, T> {
+    inner: std::slice::Iter<'a, T>,
+    steps: &'a Cell<u64>,
+}
+
+impl<'a, T> Iterator for MeteredIter<'a, T> {
+    type Item = &'a T;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let item = self.inner.next()?;
+        self.steps.set(self.steps.get().saturating_add(1));
+        Some(item)
+    }
+}
+
+impl<'a, T> IntoIterator for MeteredSlice<'a, T> {
+    type Item = &'a T;
+    type IntoIter = MeteredIter<'a, T>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a, T> IntoIterator for &MeteredSlice<'a, T> {
+    type Item = &'a T;
+    type IntoIter = MeteredIter<'a, T>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+/// Metered view over `&PpRecord` used throughout `Inclusions::from_record_counted`.
+#[derive(Clone, Copy)]
+struct MeteredRecord<'a> {
+    inner: &'a PpRecord,
+    steps: &'a Cell<u64>,
+}
+
+impl<'a> MeteredRecord<'a> {
+    #[inline]
+    fn new(inner: &'a PpRecord, steps: &'a Cell<u64>) -> Self {
+        Self { inner, steps }
+    }
+
+    #[inline]
+    fn bump(&self, n: u64) {
+        self.steps.set(self.steps.get().saturating_add(n));
+    }
+
+    #[inline]
+    fn slice<T>(&self, slice: &'a [T]) -> MeteredSlice<'a, T> {
+        MeteredSlice { slice, steps: self.steps }
+    }
+
+    #[inline]
+    fn incs(&self) -> MeteredSlice<'a, Inclusion> {
+        self.slice(self.inner.incs())
+    }
+
+    #[inline]
+    fn conds(&self) -> MeteredSlice<'a, Conditional> {
+        self.slice(self.inner.conds())
+    }
+
+    #[inline]
+    fn defs(&self) -> MeteredSlice<'a, Definition> {
+        self.slice(self.inner.defs())
+    }
+
+    #[inline]
+    fn undefs(&self) -> MeteredSlice<'a, Undef> {
+        self.slice(self.inner.undefs())
+    }
+
+    #[inline]
+    fn stack_events(&self) -> MeteredSlice<'a, StackEvent> {
+        self.slice(self.inner.stack_events())
+    }
+
+    #[inline]
+    fn onces(&self) -> MeteredSlice<'a, Loc> {
+        self.slice(self.inner.onces())
+    }
+
+    #[inline]
+    fn images(&self) -> MeteredSlice<'a, ImageUnit> {
+        self.slice(self.inner.images())
+    }
+
+    #[inline]
+    fn skipped_inclusions(&self) -> MeteredSlice<'a, SkippedInclusion> {
+        self.slice(self.inner.skipped_inclusions())
+    }
+
+    #[inline]
+    fn reads(&self, owner: impl Into<ReadOwner>) -> MeteredSlice<'a, Read> {
+        self.slice(self.inner.reads(owner))
+    }
+
+    #[inline]
+    fn def(&self, d: DefIx) -> &'a Definition {
+        self.bump(1);
+        self.inner.def(d)
+    }
+
+    #[inline]
+    fn cond(&self, c: CondIx) -> &'a Conditional {
+        self.bump(1);
+        self.inner.cond(c)
+    }
+
+    #[inline]
+    fn inclusion_of(&self, sm: &SourceManager, loc: Loc) -> IncContext {
+        self.bump(1);
+        self.inner.inclusion_of(sm, loc)
+    }
+
+    #[inline]
+    fn enclosing(&self, c: CondIx) -> Option<CondIx> {
+        self.bump(1);
+        self.inner.enclosing(c)
+    }
+}
+
 impl Inclusions {
     /// Extracts the inclusion rows, per-instance skipped-group metadata and
     /// the directive stream of `record`, with `main_file` as the root file
@@ -388,19 +571,18 @@ impl Inclusions {
         interner: &Interner,
         main_file: Option<FileId>,
     ) -> (Inclusions, u64) {
-        let mut work_steps = 0u64;
-        let mut rows = inclusion_rows(record);
-        work_steps += rows.len() as u64;
+        let steps = Cell::new(0u64);
+        let mrec = MeteredRecord::new(record, &steps);
+        let mut rows = inclusion_rows(&mrec);
 
-        let (names, name_strs) = read_names(record, interner, &mut work_steps);
-        let def_origin = collect_def_origins(record, sm, main_file, &rows, &names, &mut work_steps);
+        let (names, name_strs) = read_names(&mrec, interner);
+        let def_origin = collect_def_origins(&mrec, sm, main_file, &rows, &names);
 
         let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
-            skipped_conds(record, sm, &mut rows, &def_origin, &mut work_steps);
+            skipped_conds(&mrec, sm, &mut rows, &def_origin);
 
         let tracked = Tracked { names: &names, name_strs, state: state_builtins(interner) };
-        let stream =
-            build_stream(record, sm, main_file, &rows, tracked, &def_origin, &mut work_steps);
+        let stream = build_stream(&mrec, sm, main_file, &rows, tracked, &def_origin);
         // WP-180's `macro_walk` needs macro definitions, `#undef`s, push/pop
         // events, and condition reads, which `PpRecordScope::Structure` omits
         // (Kiln #976 / WP-3729): fail closed (`incomplete`) if a record was
@@ -417,7 +599,7 @@ impl Inclusions {
             stream,
             cond_lines: crate::ranges::CondLines::of_record(record, sm),
         };
-        (inc, work_steps)
+        (inc, steps.get())
     }
 }
 
@@ -425,9 +607,8 @@ impl Inclusions {
 /// inclusion skipped by its guard (design 180r3 G4), with a dense index and
 /// its spelling.
 fn read_names(
-    record: &PpRecord,
+    record: &MeteredRecord<'_>,
     interner: &Interner,
-    work_steps: &mut u64,
 ) -> (HashMap<Symbol, u32>, Vec<Box<str>>) {
     let mut names: HashMap<Symbol, u32> = HashMap::new();
     let mut name_strs: Vec<Box<str>> = Vec::new();
@@ -439,14 +620,12 @@ fn read_names(
         }
     };
     for c in 0..record.conds().len() {
-        *work_steps += 1;
+        record.bump(1);
         for r in record.reads(CondIx::from_index(c)) {
-            *work_steps += 1;
             add(r.name);
         }
     }
     for inc in record.incs() {
-        *work_steps += 1;
         if let IncOutcome::SkippedGuard { def: Some(d) } = inc.outcome {
             add(record.def(d).def.name());
         }
@@ -497,16 +676,14 @@ fn is_state_def(def: &Definition, state: &StateNames) -> bool {
 /// earlier instance of the same file) and macros defined in non-read-only
 /// files (WP-180 WA1–WA3). `None` for every other definition.
 fn collect_def_origins(
-    record: &PpRecord,
+    record: &MeteredRecord<'_>,
     sm: &SourceManager,
     main_file: Option<FileId>,
     rows: &[InclusionRow],
     names: &HashMap<Symbol, u32>,
-    work_steps: &mut u64,
 ) -> Vec<Option<DefOrigin>> {
     let mut def_origin: Vec<Option<DefOrigin>> = Vec::with_capacity(record.defs().len());
     for def in record.defs() {
-        *work_steps += 1;
         if !def.hash.is_valid() || !names.contains_key(&def.def.name()) {
             def_origin.push(None);
             continue;
@@ -604,7 +781,7 @@ impl Slots {
 }
 
 /// One row per `#include` / `import` of `record`, in record order.
-fn inclusion_rows(record: &PpRecord) -> Vec<InclusionRow> {
+fn inclusion_rows(record: &MeteredRecord<'_>) -> Vec<InclusionRow> {
     record
         .incs()
         .iter()
@@ -638,10 +815,10 @@ fn inclusion_rows(record: &PpRecord) -> Vec<InclusionRow> {
 /// Kiln WP-3728: marks every conditional whose skipped group (directly or in a
 /// nested conditional) contains a skipped inclusion directive, in O(N) total.
 /// Returns `(cond_has_skipped_inc, unplaced_skipped_inc)`.
-fn skipped_inc_cond_flags(record: &PpRecord) -> (Vec<bool>, bool) {
+fn skipped_inc_cond_flags(record: &MeteredRecord<'_>) -> (Vec<bool>, bool) {
     cond_flags_of(
         record.conds().len(),
-        record.skipped_inclusions().iter().map(crate::kiln::pp::SkippedInclusion::cond),
+        record.skipped_inclusions().iter().map(SkippedInclusion::cond),
         |c| record.enclosing(c),
     )
 }
@@ -693,11 +870,10 @@ fn record_incomplete(gaps: RecordFlags, full_scope: bool, unplaced_skipped_inc: 
 /// and `read_def_files`: those in the main file and in imported images
 /// are returned, those in an inclusion instance go to its row.
 fn skipped_conds(
-    record: &PpRecord,
+    record: &MeteredRecord<'_>,
     sm: &SourceManager,
     rows: &mut [InclusionRow],
     def_origin: &[Option<DefOrigin>],
-    work_steps: &mut u64,
 ) -> (Vec<SkippedCond>, Vec<ImportedSkippedCond>, bool) {
     // `reads_earlier_self` of every branch so far, by opener: an
     // earlier branch's read counts for every later branch.
@@ -706,7 +882,6 @@ fn skipped_conds(
     let mut main_skipped_conds: Vec<SkippedCond> = Vec::new();
     let mut imported_skipped_conds: Vec<ImportedSkippedCond> = Vec::new();
     for (c_idx, cond) in record.conds().iter().enumerate() {
-        *work_steps += 1;
         let c = CondIx::from_index(c_idx);
         let skipped = matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated);
         let ctx = record.inclusion_of(sm, cond.hash);
@@ -793,7 +968,7 @@ const NO_DEF: u32 = u32::MAX;
 /// The compact definitions (of the names some condition reads), with the
 /// map from record definitions to them ([`NO_DEF`] for the others).
 fn compact_defs(
-    record: &PpRecord,
+    record: &MeteredRecord<'_>,
     names: &HashMap<Symbol, u32>,
     def_origin: &[Option<DefOrigin>],
 ) -> (Vec<u32>, Vec<PpDef>) {
@@ -826,7 +1001,7 @@ fn compact_defs(
 /// Every condition read of a name in `names`, in conditional order, with
 /// each conditional's first read index (and one past the last).
 fn compact_reads(
-    record: &PpRecord,
+    record: &MeteredRecord<'_>,
     names: &HashMap<Symbol, u32>,
     compact: &dyn Fn(Option<DefIx>) -> Option<u32>,
     state: &StateNames,
@@ -834,9 +1009,14 @@ fn compact_reads(
     let mut reads: Vec<PpRead> = Vec::new();
     let mut read_lo: Vec<u32> = Vec::with_capacity(record.conds().len() + 1);
     for c in 0..record.conds().len() {
+        record.bump(1);
         read_lo.push(reads.len() as u32);
         for r in record.reads(CondIx::from_index(c)) {
             let Some(&name) = names.get(&r.name) else { continue };
+            #[cfg(test)]
+            if fr4_tests::TEST_X1_UNDEF_SCAN.with(Cell::get) {
+                std::hint::black_box(record.undefs().iter().filter(|u| u.name == r.name).count());
+            }
             let state = matches!(r.kind(), ReadKind::Expanded(_))
                 && r.def().is_some_and(|d| is_state_def(record.def(d), state));
             reads.push(PpRead { name, def: compact(r.def()), state });
@@ -849,18 +1029,17 @@ fn compact_reads(
 /// Every item of the stream by context slot, with its location and record
 /// sequence, each slot sorted by location.
 fn place_items(
-    record: &PpRecord,
+    record: &MeteredRecord<'_>,
     sm: &SourceManager,
     rows: &[InclusionRow],
     names: &HashMap<Symbol, u32>,
     def_map: &[u32],
     slots: Slots,
-    work_steps: &mut u64,
 ) -> Vec<Vec<(u32, u32, Item)>> {
     let mut per: Vec<Vec<(u32, u32, Item)>> = (0..slots.len()).map(|_| Vec::new()).collect();
     let mut seq: u32 = 0;
     let mut place = |per: &mut Vec<Vec<(u32, u32, Item)>>, loc: Loc, item: Item| {
-        *work_steps += 1;
+        record.bump(1);
         let at = sm.expansion_loc(loc);
         let slot =
             if at.is_valid() { slots.of(record.inclusion_of(sm, at)) } else { slots.unknown() };
@@ -896,7 +1075,7 @@ fn place_items(
     }
     for v in &mut per {
         v.sort_unstable_by(|a, b| {
-            *work_steps += 1;
+            record.bump(1);
             (a.0, a.1).cmp(&(b.0, b.1))
         });
     }
@@ -918,7 +1097,7 @@ struct EventCtx<'a> {
 }
 
 /// The stream event of a placed directive (`None` for an instance marker).
-fn event_kind(record: &PpRecord, cx: &EventCtx<'_>, item: Item) -> Option<PpEventKind> {
+fn event_kind(record: &MeteredRecord<'_>, cx: &EventCtx<'_>, item: Item) -> Option<PpEventKind> {
     let compact = |d: Option<DefIx>| -> Option<u32> {
         d.and_then(|d| cx.def_map.get(d.index()).copied()).filter(|&x| x != NO_DEF)
     };
@@ -962,27 +1141,24 @@ fn event_kind(record: &PpRecord, cx: &EventCtx<'_>, item: Item) -> Option<PpEven
     reason = "one pass building the stream; WP-216's `has_predefined` takes it one past the limit"
 )]
 fn build_stream(
-    record: &PpRecord,
+    record: &MeteredRecord<'_>,
     sm: &SourceManager,
     main_file: Option<FileId>,
     rows: &[InclusionRow],
     tracked: Tracked<'_>,
     def_origin: &[Option<DefOrigin>],
-    work_steps: &mut u64,
 ) -> PpStream {
     const NONE: u32 = NO_DEF;
     let Tracked { names, name_strs, state } = tracked;
     let (def_map, defs) = compact_defs(record, names, def_origin);
-    *work_steps += record.defs().len() as u64;
     let compact = |d: Option<DefIx>| -> Option<u32> {
         d.and_then(|d| def_map.get(d.index()).copied()).filter(|&x| x != NONE)
     };
 
     let (reads, read_lo) = compact_reads(record, names, &compact, &state);
-    *work_steps += reads.len() as u64;
 
     let slots = Slots { rows: rows.len(), images: record.images().len() };
-    let per = place_items(record, sm, rows, names, &def_map, slots, work_steps);
+    let per = place_items(record, sm, rows, names, &def_map, slots);
     let cx = EventCtx { names, def_map: &def_map, read_lo: &read_lo };
 
     let file_of = |slot: usize, at: u32| -> Option<FileId> {
@@ -1020,6 +1196,7 @@ fn build_stream(
         visited[root] = true;
         let mut stack: Vec<(usize, usize)> = vec![(root, 0)];
         while let Some(top) = stack.last_mut() {
+            record.bump(1);
             let (slot, pos) = *top;
             let Some(&(at, _, item)) = per[slot].get(pos) else {
                 stack.pop();
@@ -1087,7 +1264,7 @@ fn build_stream(
 /// index: where the directive lies, the file it names, whether its operand
 /// was computed, and its guard. Nothing about its place in the order.
 fn inc_facts(
-    record: &PpRecord,
+    record: &MeteredRecord<'_>,
     sm: &SourceManager,
     names: &HashMap<Symbol, u32>,
     slots: Slots,
@@ -1162,7 +1339,7 @@ fn rest_unordered(slot: usize, items: &[(u32, u32, Item)], unknown: usize) -> bo
 /// (\[cpp.replace.general\]); clang accepts them (`-Wembedded-directive`).
 /// An invocation range that cannot be found counts as one that does.
 fn directive_in_invocation_with_cond(
-    record: &PpRecord,
+    record: &MeteredRecord<'_>,
     sm: &SourceManager,
     names: &HashMap<Symbol, u32>,
     def_map: &[u32],
@@ -1232,7 +1409,80 @@ mod wp216_tests {
 
 #[cfg(test)]
 mod fr4_tests {
+    use std::cell::Cell;
+
     use super::{Item, any_within, rest_unordered};
+
+    thread_local! {
+        /// Test-only seam for WP-235 MF-2 (mutant X1 shape): enables an O(n)
+        /// scan of `record.undefs()` inside `compact_reads` per condition read.
+        pub(super) static TEST_X1_UNDEF_SCAN: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// WP-235 MF-2 permanent regression test (kills mutant X1's shape):
+    /// `Inclusions::from_record_counted` counts inside `compact_reads` /
+    /// `compact_defs` via `MeteredRecord`, so re-introducing WP-180 FR3's
+    /// per-read scan of `record.undefs()` blows up `work_steps` quadratically
+    /// instead of hiding behind `reads.len()`.
+    #[test]
+    fn wp235_mf2_compact_reads_undef_scan_is_killed_by_counter() {
+        use std::fmt::Write as _;
+
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_lex::{Interner, Std, TokKind};
+        use kiln_pp::{PpOptions, PpRecordScope, Preprocessor};
+        use kiln_source::SourceManager;
+
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                TEST_X1_UNDEF_SCAN.with(|c| c.set(false));
+            }
+        }
+
+        let measure = |n: usize, rescan: bool| -> u64 {
+            let mut src = String::new();
+            for _ in 0..n {
+                src += "#define ZZX 1\n#undef ZZX\n";
+            }
+            for i in 0..n {
+                let _ = write!(src, "#ifdef ZZX\nint zz_{i};\n#endif\n");
+            }
+            let interner = Interner::new();
+            let sm = SourceManager::new();
+            let fid = sm.add_virtual("g2.cpp", src).unwrap();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut opts = PpOptions::new(Std::Cxx20);
+            opts.pp_record = true;
+            opts.pp_record_scope = PpRecordScope::Full;
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+            pp.enter_main_file(fid);
+            while pp.next().kind != TokKind::Eof {}
+            let rec = pp.record().expect("record enabled");
+            TEST_X1_UNDEF_SCAN.with(|c| c.set(rescan));
+            let _guard = Reset;
+            super::Inclusions::from_record_counted(rec, &sm, &interner, Some(fid)).1
+        };
+
+        let clean_small = measure(200, false);
+        let clean_large = measure(600, false);
+        assert!(
+            clean_large <= clean_small * 5,
+            "clean from_record must grow O(n log n): {clean_small} -> {clean_large}"
+        );
+
+        let x1_small = measure(200, true);
+        let x1_large = measure(600, true);
+        assert!(
+            x1_large > x1_small * 5,
+            "X1 undef scan in compact_reads must exceed the 5x linear/O(n log n) ratio: \
+             {x1_small} -> {x1_large}"
+        );
+        assert!(
+            x1_large > 600 * 128,
+            "X1 undef scan at n=600 must exceed n*128 budget: {x1_large}"
+        );
+    }
 
     /// SF-D5 (WP-180 fix round 4): the unknown slot's `push_macro`,
     /// `pop_macro`, `#undef` and (WP-247) `#pragma once` make the stream
