@@ -388,13 +388,17 @@ fn own_g_rebuilt_macro_rows_forced_and_nested_stay_s1g() {
 /// only the qualifier is (c02, c03: c10, c10b) the answer is WP-249's K2 refusal; this
 /// round asserts only that nothing is `S1g` or `S1` (the move's declarator is not
 /// rewritten until WP-249, so no image is checked).
+/// One include shape of a row: name, header to include, extra macro text,
+/// invocation and observer arguments.
+type Shape<'a> = (&'a str, Option<&'a str>, String, &'a str, &'a [&'a str]);
+
 #[test]
 fn own_g_readonly_macro_rows_are_s1_or_not_held() {
     for (row, macros, invocation) in MACRO_ROWS {
         let m = format!("#pragma once\n{macros}");
         let name_in_body = matches!(row, "c01" | "c07a");
         let forced: &[&str] = &["-include", "dep/m.h"];
-        let shapes: [(&str, Option<&str>, String, &str, &[&str]); 3] = [
+        let shapes: [Shape<'_>; 3] = [
             ("included", Some("dep/m.h"), String::new(), invocation, &[]),
             ("forced", None, String::new(), invocation, forced),
             ("nested", Some("dep/m.h"), format!("#define WRAP {invocation}\n"), "WRAP", &[]),

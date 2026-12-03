@@ -5,6 +5,7 @@
 //! ```text
 //! cargo xtask corpus survey <corpus> [--rung <n>] [--from <name>] [--to <name>]
 //!         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+//!         [--unlisted-readonly]
 //!         [--policy <file>] [--only <substring>]… [--limit <n>]
 //!         [--format text|json] [-j <n>] [--slip <path>]
 //! ```

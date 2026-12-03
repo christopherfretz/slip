@@ -305,9 +305,10 @@ impl<'a> Keys<'a> {
     /// covering both named entity units (`Role::Entity`, including `UsingShadow` and
     /// `ConstructorUsingShadow`) and content-keyed units (`Role::Content`:
     /// `UsingDirective`, `StaticAssert`, `FileScopeAsm`, `ConstevalBlock`,
-    /// `UsingEnum`) through the exact `units::unit_class` + `Walk::key` +
-    /// `rule_use::fit` + `unit_id_of` derivation that verify itself runs
-    /// (WP-254 FR1, SF1: one derivation of one key).
+    /// `UsingEnum`) through the `units::unit_class` + `Walk::key` +
+    /// `unit_id_of` derivation that verify itself runs (WP-254 FR1, SF1: one
+    /// derivation of one key). Whether a kept key is fit is decided by
+    /// `cover()` and verify (`rule_use::fit`), not here (design 254r §3.2).
     ///
     /// Returns `Ok(None)` when `d`'s entity is not a keepable unit of the digest
     /// walk (e.g. a namespace, a class member whose key parent is a class, a
@@ -331,7 +332,10 @@ impl<'a> Keys<'a> {
         let Some(key) = self.w.key_bytes(e).and_then(|b| Key::from_bytes(&b).ok()) else {
             return Ok(None);
         };
-        if key.id() != raw || !crate::rule_use::fit(&self.w, e, &key) {
+        // Design 254r §3.2: no fitness check here. Fitness has one home,
+        // `cover()` and verify (`rule_use::fit`); mutant M13 showed a call
+        // here was pinned by nothing, so it was deleted.
+        if key.id() != raw {
             return Ok(None);
         }
         let (_, local_file) = unit_id_of(&self.w, e, raw).ok_or(NoUnitId::NoFile)?;

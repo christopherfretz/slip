@@ -7419,8 +7419,8 @@ fn own_g_probe_sites_classifies_rebuilt_reference_file() {
 }
 
 /// WP-254 FR1 (MF2 / kills M9): a qualified TU-scope definition written directly in a
-/// `--rebuilt` file (no enclosing `--from` opening, exercising the `!saw_from_opening` arm
-/// of `in_rebuilt_from_opening`) must stay as `S1gGenerated` and be exported in `kept`,
+/// `--rebuilt` file (no enclosing `--from` opening: the binding is the qualifier tokens,
+/// design 254r B-qual, `Bindings::qualifier_tokens`) must stay as `S1gGenerated` and be exported in `kept`,
 /// while unrelated owned entities still move.
 #[test]
 fn own_g_rebuilt_qualified_definition_at_tu_scope_stays_s1g() {

@@ -277,7 +277,8 @@ impl SurveyMeta {
             self.fact_epoch
         );
         if let Some(d) = &self.tool_digest {
-            text.push_str(&format!("tool_digest={d}\n"));
+            use std::fmt::Write as _;
+            let _ = writeln!(text, "tool_digest={d}");
         }
         text
     }

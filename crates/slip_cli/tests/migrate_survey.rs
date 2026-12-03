@@ -836,7 +836,7 @@ impl SeededStore {
         SeededStore { root, args, store_dir, meta_path, orig_meta }
     }
 
-    /// Corrupts the stored OwnershipFact blobs to have bit 5 = 0 and bit 0 = 1 (a
+    /// Corrupts the stored `OwnershipFact` blobs to have bit 5 = 0 and bit 0 = 1 (a
     /// pre-WP-254 extractor's output: the rebuilt root's entities read as dependencies),
     /// points the round-0 shards at those stale blobs, and writes `meta_text` into
     /// `survey.<plan>.meta`. A run that reuses round 0 then reports `S1 == 2`; one that
@@ -893,13 +893,13 @@ impl SeededStore {
 
     /// Re-runs the survey; returns `(S1, S1g)` from its JSON report.
     fn rerun(&self) -> (u64, u64) {
-        let (c, o, e) = run_slip(&self.args);
-        assert_eq!(c, 0, "stderr:\n{e}");
-        let v = json::parse(o.as_bytes()).expect("valid JSON");
-        let n = |k: &str| {
-            v.get("stay_set").and_then(|s| s.get(k)).and_then(json::Value::as_u64).unwrap()
+        let (code, out, err) = run_slip(&self.args);
+        assert_eq!(code, 0, "stderr:\n{err}");
+        let report = json::parse(out.as_bytes()).expect("valid JSON");
+        let count = |k: &str| {
+            report.get("stay_set").and_then(|s| s.get(k)).and_then(json::Value::as_u64).unwrap()
         };
-        (n("s1_dependency"), n("s1g_generated"))
+        (count("s1_dependency"), count("s1g_generated"))
     }
 
     /// `orig_meta` with the `key=` line replaced by `line` (or dropped when `None`).
