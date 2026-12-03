@@ -381,9 +381,11 @@ fn use_tie(
         let redecls = redecls.get_or_insert_with(|| AliasRedecls::build(ast));
         alias_ties(ast, sm, keys, ns_cache, file_cache, params, redecls, out, r, e.qualifier)?;
     }
-    // Design 227r §2.7: uses whose Kiln row carries a lookup-route set are held by
-    // `holds.rs` (fact kind 7, `found: pinned`), not tied here.
-    if u.has_routes {
+    // Design 227r §2.7: uses whose Kiln row carries an unqualified/ADL
+    // lookup-route set are held by `holds.rs` (fact kind 7, `found: pinned`),
+    // not tied here. Qualified namespace routes (Kiln WP-4142) are outside
+    // `holds.rs` and keep WJ2's `relative_qualifier` holder tie below.
+    if u.has_routes && u.how != RefLookup::Qualified && e.qualifier == RefQualifier::NONE {
         return Ok(());
     }
     let holder_tie = match u.how {

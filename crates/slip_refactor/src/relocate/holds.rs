@@ -15,7 +15,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
-    AdlSet, REF_BUILTIN, REF_GROUP, RefLookup, RefRole, Route as KilnRoute,
+    AdlSet, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
     RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
@@ -46,6 +46,7 @@ enum RowSource {
 struct RawRow<'a> {
     source: RowSource,
     role: Option<RefRole>,
+    qualified: bool,
     entity: Option<DeclId>,
     how: RefLookup,
     adl: Option<&'a AdlSet>,
@@ -134,6 +135,7 @@ fn collect_from_refs(
         let row = RawRow {
             source: RowSource::Entry,
             role: Some(e.role),
+            qualified: e.qualifier != RefQualifier::NONE,
             entity,
             how,
             adl: refs.adl_set(id),
@@ -175,6 +177,7 @@ fn collect_from_refs(
         let row = RawRow {
             source: RowSource::Spec,
             role: Some(e.role),
+            qualified: e.qualifier != RefQualifier::NONE,
             entity,
             how,
             adl: refs.spec_adl_set(spec_row),
@@ -220,6 +223,7 @@ fn collect_from_refs(
             let row = RawRow {
                 source: RowSource::Subst,
                 role: Some(e.role),
+                qualified: e.qualifier != RefQualifier::NONE,
                 entity,
                 how,
                 adl: refs.subst_adl_set(subst_row),
@@ -253,6 +257,7 @@ fn collect_from_refs(
         let row = RawRow {
             source: RowSource::TokenLess,
             role: None,
+            qualified: false,
             entity: tl.entity,
             how: tl.how,
             adl: refs.token_less_adl_set(tl),
@@ -309,6 +314,22 @@ fn process_row(
     row: &RawRow<'_>,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
 ) -> Result<(), String> {
+    // Design 227r kind 7 holds cover unqualified / ADL function, operator,
+    // literal-operator, and token-less selections only. Skip the two new
+    // Kiln route-set families added at `89a60edbe`:
+    // - Kiln WP-4142: namespace-qualified rows (`qualified` or `how == Qualified`),
+    //   including entity-less/dependent qualified rows whose `how` is `None`;
+    // - Kiln WP-4163: unqualified namespace and namespace-alias rows
+    //   (`Nns`, `UsingDirective`, `NamespaceAlias`).
+    if row.qualified
+        || row.how == RefLookup::Qualified
+        || matches!(
+            row.role,
+            Some(RefRole::Nns | RefRole::UsingDirective | RefRole::NamespaceAlias)
+        )
+    {
+        return Ok(());
+    }
     // Design 227r §2.6 rules 1–4.
     let routes = match row.route_state {
         // Rule 1: a route set that is present and not `ROUTES_COMPLETE`.
@@ -422,7 +443,11 @@ fn process_row(
                 }
                 adl_routes.push(HoldRoute { found: f, kind: ModelRouteKind::AdlNs { bringers } });
             }
-            KilnRouteKind::Ordinary { scope, udir: _ } => {
+            KilnRouteKind::Qualified { .. } => {
+                // Qualified namespace lookup route (Kiln WP-4142): outside Design 227r kind 7.
+                return Ok(());
+            }
+            KilnRouteKind::Ordinary { scope, udir: _, path: _ } => {
                 // WP-3961 (`refs.route_udirs(route)`): collect explicit using-directives on
                 // the path. Implicit unnamed-namespace directives (`DeclFlags::IMPLICIT`,
                 // `[namespace.unnamed]/1`) have no separate declaration and move with the
@@ -1000,9 +1025,7 @@ mod tests {
     use slip_kiln::kiln::ast::ids::{QualType, TypeId};
     use slip_kiln::kiln::ast::names::DeclName;
     use slip_kiln::kiln::ast::types::{ExcSpec, FuncInfo, TypeContext};
-    use slip_kiln::kiln::ast::written_refs::{
-        ROUTES_COMPLETE, RefQualifier, WrittenRef, WrittenRefId,
-    };
+    use slip_kiln::kiln::ast::written_refs::{QualPath, ROUTES_COMPLETE, WrittenRef, WrittenRefId};
     use slip_kiln::kiln::source::symbol::Interner;
     use slip_kiln::kiln::source::{FileId, Overlay, SourceManager, Span};
     use slip_model::transform::Ownership;
@@ -1190,7 +1213,11 @@ mod tests {
             let rs = refs.intern_routes(
                 &[],
                 &[KilnRoute {
-                    kind: KilnRouteKind::Ordinary { scope: legacy_ns, udir: None },
+                    kind: KilnRouteKind::Ordinary {
+                        scope: legacy_ns,
+                        udir: None,
+                        path: QualPath::EMPTY,
+                    },
                     found: found_decl,
                 }],
                 ROUTES_COMPLETE,
@@ -1305,7 +1332,11 @@ mod tests {
         let rs = refs.intern_routes(
             &[],
             &[KilnRoute {
-                kind: KilnRouteKind::Ordinary { scope: legacy_ns, udir: None },
+                kind: KilnRouteKind::Ordinary {
+                    scope: legacy_ns,
+                    udir: None,
+                    path: QualPath::EMPTY,
+                },
                 found: f_decl,
             }],
             ROUTES_COMPLETE,
