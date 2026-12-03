@@ -1197,9 +1197,10 @@ a unit in the **other** view too when that view exists. **A view of a
 namespace exists iff a member of that view exists in it**, where a member
 is (a) an entity whose semantic parent is the namespace, declared by the
 source or made by the compiler inside a written namespace (the implicit
-`std::align_val_t` when `std` is opened in source; a compiler-implicit
-hidden namespace such as `AArch64`'s `std` around `std::__va_list` is
-omitted from `ns_table` and `E(k)` below, WP-251); an entity with C language linkage, which is keyed
+`std::align_val_t` when `std` is opened in source; a namespace whose every
+opening is compiler-implicit, such as `AArch64`'s hidden `std` around
+`std::__va_list`, has no owned entities and is omitted from namespace
+views and `E(k)` below, WP-251); an entity with C language linkage, which is keyed
 under `c_linkage`, is a member of every namespace one of its declarations
 is in, through linkage specifications, as lookup finds it there (WP-141
 second review F1; mapped iff the declaration is in an owned file and the
@@ -1299,11 +1300,15 @@ exists, by the definition of the paragraph above (the same predicate). An
 owned opening with nothing in it holds nothing (it enters no `E(k)` and
 writes no view unit), yet gives the namespace its mapped view key for
 references (WP-143 F3). `E(k)` is the set of namespaces of the image that
-hold something under `k`, omitting compiler-implicit hidden namespaces
-whose every declaration carries `DeclFlags::IMPLICIT` (Kiln's
-unregistered naming context for `AArch64`'s `std::__va_list`, or an
-unextended implicit `std` for `std::align_val_t`: invisible to lookup,
-never opened in source, and `UnitClass::OnDemand`, WP-251). The reference is **whole for `k`** if every
+hold something under `k`, omitting any namespace whose every opening is
+compiler-implicit (such as `AArch64`'s implicit `std` around
+`std::__va_list`, or an unextended implicit `std` for `std::align_val_t`,
+which are derived on demand in §2.2). Even when a directive nominates an
+implicitly-defined `std` or a rule targets `std` (affecting only owned
+entities), an all-implicit namespace holds no owned entities and is never
+split, so any reference to it is plain on both sides; once a written
+opening extends it, it is no longer all-implicit and remains in `E(k)`
+(WP-251). The reference is **whole for `k`** if every
 namespace of `E(k)` is named: by this alias; or, for a using-directive,
 by the using-directives of the same enclosing namespace **entity** in the
 same file, taken together (never by those of another namespace that has

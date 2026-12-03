@@ -523,12 +523,9 @@ fn wp223_m7_existing_opening_sets_holds0_for_surplus_and_ek() {
     .expect("snippet parses");
 }
 
-fn digest_aarch64(dep: &str, main: &str) -> Output {
-    let rules = table();
-    let extra = slip_kiln::snippet::Extra {
-        target: Some("aarch64-unknown-linux-gnu"),
-        ..slip_kiln::snippet::Extra::default()
-    };
+fn digest_target(target: &'static str, rules: &RuleTable, dep: &str, main: &str) -> Output {
+    let extra =
+        slip_kiln::snippet::Extra { target: Some(target), ..slip_kiln::snippet::Extra::default() };
     let files = [("main.cpp", main), ("dep.h", dep)];
     let snippet = slip_kiln::snippet::Snippet {
         files: &files,
@@ -555,10 +552,10 @@ fn digest_aarch64(dep: &str, main: &str) -> Output {
             if p.is_empty() { p } else { [format!("{ROOT}/").as_bytes(), &p].concat() }
         };
         let ro = ReadOnlyFiles::new(Some(&o), input.sm, &subject);
-        slip_digest::records::key_agreement(&input, &rules, ReadOnly::files(&ro), &[], &[], &[])
-            .expect("aarch64 std passes key_agreement");
+        slip_digest::records::key_agreement(&input, rules, ReadOnly::files(&ro), &[], &[], &[])
+            .expect("target snippet passes key_agreement");
         let options = Options {
-            rules: &rules,
+            rules,
             read_only: ReadOnly::files(&ro),
             existing: &[],
             existing_local: &[],
@@ -574,17 +571,31 @@ fn digest_aarch64(dep: &str, main: &str) -> Output {
     .unwrap_or_else(|e| panic!("does not parse: {e}"))
 }
 
+fn std_to_acme_table() -> RuleTable {
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"std".to_vec()),
+    };
+    RuleTable::new(vec![rule]).expect("one rule")
+}
+
 /// WP-251: Kiln's `AArch64` `hidden_namespace(tu, "std")` (around `std::__va_list`,
-/// `DeclFlags::IMPLICIT`, unregistered, invisible to lookup) is omitted from
-/// `ns_table` and `E(k)` so it does not falsely split `std` under an unrelated
-/// namespace relocation rule. Runs with an explicit `AArch64` target so it kills
-/// M1 on every host architecture, while real split namespaces (`legacy` / `acme`)
-/// still receive `Ref::part` and `part_name`.
+/// every declaration implicit) is omitted from `ns_table` and `E(k)` so it does not
+/// falsely split `std` under an unrelated namespace relocation rule. Runs with an
+/// explicit `AArch64` target so it kills M1 on every host architecture, while real
+/// split namespaces (`legacy` / `acme`) still receive `Ref::part` and `part_name`.
 #[test]
 fn wp251_aarch64_hidden_std_namespace_does_not_split_std() {
+    let rules = table();
     // 1. Unsplit `std` (read-only header + TU-scope directive + alias + directive inside `acme`):
     //    no part label and no `NamespacePart` note.
-    let out = digest_aarch64(
+    let out = digest_target(
+        "aarch64-unknown-linux-gnu",
+        &rules,
         "namespace std { int abs(int); }\n",
         "#include \"dep.h\"\n\
          using namespace std;\n\
@@ -603,7 +614,9 @@ fn wp251_aarch64_hidden_std_namespace_does_not_split_std() {
     );
 
     // 2. Real split `legacy` beside `std`: `std` stays plain while `legacy` STILL gets `part`.
-    let split = digest_aarch64(
+    let split = digest_target(
+        "aarch64-unknown-linux-gnu",
+        &rules,
         "namespace std { int abs(int); }\nnamespace legacy { struct Old {}; }\n",
         "#include \"dep.h\"\n\
          using namespace std;\n\
@@ -625,7 +638,9 @@ fn wp251_aarch64_hidden_std_namespace_does_not_split_std() {
 
     // 3. `new int` before owned `namespace std`: implicit_std is extended by the written `std`,
     //    while AArch64's hidden `__va_list` `std` is skipped, so `std` still has no part.
-    let new_before = digest_aarch64(
+    let new_before = digest_target(
+        "aarch64-unknown-linux-gnu",
+        &rules,
         "namespace unrelated { int u(); }\n",
         "#include \"dep.h\"\n\
          int *p = new int;\n\
@@ -637,4 +652,76 @@ fn wp251_aarch64_hidden_std_namespace_does_not_split_std() {
     assert_eq!(nb_dirs.len(), 1, "{nb_dirs:?}");
     assert_eq!(nb_dirs[0].0, "<using_directive std>");
     assert!(new_before.namespace_parts.is_empty(), "{:?}", new_before.namespace_parts);
+}
+
+/// WP-251 FR1 F2: explicit `x86_64` counterpart — `std` stays plain and real split
+/// `legacy` still receives `(the part the rule leaves)` on `x86_64-unknown-linux-gnu`.
+#[test]
+fn wp251_x86_64_std_plain() {
+    let rules = table();
+    let out = digest_target(
+        "x86_64-unknown-linux-gnu",
+        &rules,
+        "namespace std { int abs(int); }\n",
+        "#include \"dep.h\"\n\
+         using namespace std;\n\
+         namespace s = std;\n\
+         namespace acme { using namespace std; int g() { return abs(-1) + s::abs(-2); } }\n",
+    );
+    let dirs = directives(&out);
+    assert_eq!(dirs.len(), 2, "two directives: {dirs:?}");
+    for (name, _) in &dirs {
+        assert!(!name.contains("the part the rule"), "std must not get a part: {name}");
+    }
+    assert!(out.namespace_parts.is_empty(), "{:?}", out.namespace_parts);
+
+    let split = digest_target(
+        "x86_64-unknown-linux-gnu",
+        &rules,
+        "namespace std { int abs(int); }\nnamespace legacy { struct Old {}; }\n",
+        "#include \"dep.h\"\n\
+         using namespace std;\n\
+         using namespace legacy;\n\
+         namespace acme { int g() { return abs(-1); } }\n",
+    );
+    let split_dirs = directives(&split);
+    assert!(
+        split_dirs.iter().any(|(n, _)| n == "<using_directive std>"),
+        "std stays plain: {split_dirs:?}"
+    );
+    assert!(
+        split_dirs.iter().any(|(n, _)| n == "<using_directive legacy (the part the rule leaves)>"),
+        "split legacy keeps part label: {split_dirs:?}"
+    );
+    assert_eq!(split.namespace_parts.len(), 1, "{:?}", split.namespace_parts);
+    assert_eq!(split.namespace_parts[0].missing[0].0, "acme");
+}
+
+/// WP-251 FR1 F1 (kills M3 on both `AArch64` and `x86_64`): when `int *p = new int;`
+/// creates `implicit_std` BEFORE a read-only `dep.h` opens `namespace std`, the written
+/// opening extends `implicit_std`, so `std` is NOT all-implicit and MUST stay in `E(K_std)`.
+/// Under `relocate std => ::acme`, an untouched `using namespace std;` (without
+/// `using namespace acme;`) must still be labeled `(the part the rule leaves)` missing `acme`.
+#[test]
+fn wp251_implicit_std_extended_by_written_std_stays_in_e_k() {
+    let rules = std_to_acme_table();
+    for target in ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"] {
+        let out = digest_target(
+            target,
+            &rules,
+            "namespace std { int abs2(int); int f(long); }\n",
+            "int *p = new int;\n\
+             #include \"dep.h\"\n\
+             namespace acme { int mine(); int f(int); }\n\
+             using namespace std;\n\
+             int u() { return acme::mine() + abs2(1) + acme::f(1); }\n",
+        );
+        let dirs = directives(&out);
+        assert!(
+            dirs.iter().any(|(n, _)| n == "<using_directive std (the part the rule leaves)>"),
+            "{target}: extended implicit_std must stay in E(K_std) (kills M3): {dirs:?}"
+        );
+        assert_eq!(out.namespace_parts.len(), 1, "{target}: {:?}", out.namespace_parts);
+        assert_eq!(out.namespace_parts[0].missing[0].0, "acme", "{target}");
+    }
 }
