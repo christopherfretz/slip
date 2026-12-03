@@ -38,9 +38,14 @@
 //! `CARGO_MANIFEST_DIR=<root>/xtask` on the directly spawned `xtask` for
 //! `transform` and `clang-lint` (started directly, not through cargo). Before
 //! the first step that runs cargo, `ci` runs
-//! `cargo run --quiet --package xtask -- ci-env` in the gate environment and
-//! fails with `ci: FAILED (cargo-env)` if cargo injects any variable outside
-//! [`CARGO_ENV_EXEMPT_EXACT`] / [`CARGO_ENV_EXEMPT_PREFIXES`]. `transform`
+//! `cargo run --quiet --package xtask -- ci-env` in the gate environment with
+//! `CARGO_TARGET_<TRIPLE>_RUNNER` overridden for that one command to a
+//! pass-through executable (`/usr/bin/env --`) so no configured target runner
+//! alters the environment, and fails with `ci: FAILED (cargo-env)` if the
+//! probe exits non-zero, produces malformed/empty output, or cargo injects any
+//! variable outside [`CARGO_ENV_EXEMPT_EXACT`] / [`CARGO_ENV_EXEMPT_PREFIXES`]
+//! (with `PATH` allowing only rustup's leading `$CARGO_HOME/bin` or
+//! `$RUSTUP_HOME/toolchains/…` entries). `transform`
 //! and `clang-lint` still print `clang: <abs-path> (<version>)`, verified
 //! against the `host:` line's `clang++-19.path` and `clang++-19` fields.
 //! With `SLIP_BLESS` set (even empty), no step runs and the gate fails.
@@ -1487,11 +1492,20 @@ pub fn print_env_main(args: &[String]) -> ExitCode {
 }
 
 /// Parses NUL-terminated `NAME=VALUE\0` records emitted by `xtask ci-env`.
+///
+/// Fails closed on any non-empty stream that is not NUL-terminated, contains
+/// an empty record, lacks `=`, or has an empty variable name.
 pub fn parse_nul_env(bytes: &[u8]) -> Result<BTreeMap<OsString, OsString>, String> {
     let mut out = BTreeMap::new();
-    for record in bytes.split(|&b| b == 0) {
+    if bytes.is_empty() {
+        return Ok(out);
+    }
+    if !bytes.ends_with(&[0]) {
+        return Err("malformed ci-env output (missing trailing NUL terminator)".into());
+    }
+    for record in bytes[..bytes.len() - 1].split(|&b| b == 0) {
         if record.is_empty() {
-            continue;
+            return Err("malformed ci-env record (empty record)".into());
         }
         let Some(eq) = record.iter().position(|&b| b == b'=') else {
             return Err(format!(
@@ -1520,9 +1534,54 @@ pub fn parse_nul_env(bytes: &[u8]) -> Result<BTreeMap<OsString, OsString>, Strin
     Ok(out)
 }
 
+/// Design 246r §2.3 `PATH` allowance: when `$CARGO_HOME/bin` is not already
+/// first on `PATH`, rustup prepends `$CARGO_HOME/bin` (and/or a toolchain bin
+/// directory under `$RUSTUP_HOME/toolchains/`). No other `PATH` mutation is
+/// permitted.
+fn is_allowed_rustup_path_prepend(
+    gate_map: &BTreeMap<&OsStr, &OsStr>,
+    gate_path: Option<&OsStr>,
+    child_path: &OsStr,
+) -> bool {
+    let gate_entries: Vec<PathBuf> =
+        gate_path.map_or_else(Vec::new, |p| std::env::split_paths(p).collect());
+    let child_entries: Vec<PathBuf> = std::env::split_paths(child_path).collect();
+    if child_entries.len() <= gate_entries.len() {
+        return false;
+    }
+    let prefix_len = child_entries.len() - gate_entries.len();
+    if child_entries[prefix_len..] != gate_entries[..] {
+        return false;
+    }
+
+    let lookup_nonempty = |name: &str| -> Option<PathBuf> {
+        gate_map.get(OsStr::new(name)).filter(|v| !v.is_empty()).map(PathBuf::from)
+    };
+    let home = lookup_nonempty("HOME");
+    let cargo_home_bin = lookup_nonempty("CARGO_HOME")
+        .or_else(|| home.as_ref().map(|h| h.join(".cargo")))
+        .map(|ch| ch.join("bin"));
+    let rustup_toolchains = lookup_nonempty("RUSTUP_HOME")
+        .or_else(|| home.as_ref().map(|h| h.join(".rustup")))
+        .map(|rh| rh.join("toolchains"));
+
+    child_entries[..prefix_len].iter().all(|entry| {
+        if entry.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return false;
+        }
+        let matches_cargo_bin = cargo_home_bin.as_deref().is_some_and(|cb| entry == cb);
+        let under_toolchains = rustup_toolchains
+            .as_deref()
+            .is_some_and(|tc| entry.starts_with(tc) && entry.as_path() != tc);
+        matches_cargo_bin || under_toolchains
+    })
+}
+
 /// Computes the sorted list of variable names that `cargo` added or modified
 /// relative to `gate_env`, excluding only variables cargo/rustup sets itself
-/// ([`is_cargo_runtime_env_var`]).
+/// ([`is_cargo_runtime_env_var`]) and Design 246r §2.3's `PATH` allowance
+/// (leading `$CARGO_HOME/bin` or `$RUSTUP_HOME/toolchains/…` entries prepended
+/// by rustup).
 pub fn find_cargo_env_injections(
     gate_env: &[(OsString, OsString)],
     child_env: &BTreeMap<OsString, OsString>,
@@ -1536,6 +1595,9 @@ pub fn find_cargo_env_injections(
         }
         match gate_map.get(k.as_os_str()) {
             Some(&gate_v) if gate_v == v.as_os_str() => {}
+            gate_opt
+                if k == OsStr::new("PATH")
+                    && is_allowed_rustup_path_prepend(&gate_map, gate_opt.copied(), v) => {}
             _ => injected.push(k.to_string_lossy().into_owned()),
         }
     }
@@ -1544,12 +1606,62 @@ pub fn find_cargo_env_injections(
     injected
 }
 
-/// Entry probe (`spec/harness.md` §2, Design 246r §2.3): runs
-/// `$CARGO run --quiet --package xtask -- ci-env` in `root` with `env.gate_env`
-/// and fails if cargo adds or changes any non-exempt variable (from `[env]`).
+/// Pass-through executable that cannot alter the child environment, used to
+/// override `CARGO_TARGET_<TRIPLE>_RUNNER` for the `ci-env` probe command only
+/// so configured target runners (such as bash wrappers) neither add `PWD`/
+/// `SHLVL` nor strip `[env]` injections (`spec/harness.md` §2, WP-246 FR3 H1).
+fn ci_env_passthrough_runner(path_env: Option<&OsStr>) -> OsString {
+    for candidate in ["/usr/bin/env", "/bin/env"] {
+        if test_runner::is_executable_file(Path::new(candidate)) {
+            return OsString::from(format!("{candidate} --"));
+        }
+    }
+    if let Some(found) = find_on_path("env", path_env)
+        && let Some(s) = found.to_str()
+        && !s.chars().any(|c| c.is_ascii_whitespace())
+    {
+        return OsString::from(format!("{s} --"));
+    }
+    OsString::from("env --")
+}
+
+/// Builds the environment for the `ci-env` entry probe: `env.gate_env` with
+/// `CARGO_TARGET_<TRIPLE>_RUNNER` (and any existing `CARGO_TARGET_*_RUNNER`)
+/// overridden to [`ci_env_passthrough_runner`] for that single command.
+fn ci_env_probe_env(env: &StepEnv) -> Vec<(OsString, OsString)> {
+    let passthrough = ci_env_passthrough_runner(env.lookup_env("PATH").as_deref());
+    let mut probe_env: Vec<(OsString, OsString)> = env
+        .gate_env
+        .iter()
+        .map(|(k, v)| {
+            if let Some(ks) = k.to_str()
+                && ks.starts_with("CARGO_TARGET_")
+                && ks.ends_with("_RUNNER")
+            {
+                (k.clone(), passthrough.clone())
+            } else {
+                (k.clone(), v.clone())
+            }
+        })
+        .collect();
+    if let Some(triple) = test_runner::target_triple_with_env(&env.gate_env) {
+        let runner_var = OsString::from(test_runner::runner_env_var(&triple));
+        probe_env.retain(|(k, _)| *k != runner_var);
+        probe_env.push((runner_var, passthrough));
+    }
+    probe_env
+}
+
+/// Entry probe (`spec/harness.md` §2, Design 246r §2.3, WP-246 FR3 H1/MF1/SF1):
+/// runs `$CARGO run --quiet --package xtask -- ci-env` in `root` with
+/// `env.gate_env` and a pass-through runner (bypassing any configured target
+/// runner), failing closed on non-zero exit, malformed/empty output, or any
+/// added/modified non-exempt variable (from `[env]`).
 fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Write) -> bool {
     let args = ["run", "--quiet", "--package", "xtask", "--", "ci-env"];
-    let cmd = cargo_command(cargo, root, &args, env);
+    let probe_env = ci_env_probe_env(env);
+    let mut cmd = test_runner::command_with_env(cargo, &probe_env);
+    cmd.args(args).current_dir(root);
     let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
     let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
         Ok(c) => c,
@@ -1629,7 +1741,11 @@ fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Writ
             return false;
         }
     };
-    let injections = find_cargo_env_injections(&env.gate_env, &child_env);
+    if child_env.is_empty() {
+        let _ = writeln!(out, "ci: malformed ci-env output (empty environment)");
+        return false;
+    }
+    let injections = find_cargo_env_injections(&probe_env, &child_env);
     if !injections.is_empty() {
         for name in &injections {
             let _ = writeln!(

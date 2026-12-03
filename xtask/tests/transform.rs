@@ -5286,3 +5286,174 @@ fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
         );
     }
 }
+
+/// WP-246 FR3 N1 (kills mutant N1-M): a clang wrapper that injects
+/// `-fdelayed-template-parsing` passes the well-formed canary AND still
+/// rejects the top-level ill-formed canary, but accepts uninstantiated
+/// template bodies — caught by the template-body canary in both `transform`
+/// and `transform --clang-lint` before any test is judged.
+#[test]
+fn wp246_fr3_n1_template_body_canary_catches_delayed_template_parsing() {
+    let clang = require_clang("wp246_fr3_n1_template_body_canary_catches_delayed_template_parsing");
+    let resolved = xtask::transform::resolve_clang_path(
+        &clang,
+        Path::new("/"),
+        std::env::var_os("PATH").as_deref(),
+    );
+
+    let (c, _) = standard("wp246-n1-tpl-run", TEST_TXT, |g| g);
+    let _mig = make_migrate_case(
+        &c.root,
+        "one",
+        "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
+         state: verified\nxfail: fixture only\n",
+        "state verified\n",
+        &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")],
+        &[("a.cpp", "namespace acme { int f() { return 1; } }\n")],
+    );
+
+    let delayed_wrap = c.root.join("delayed-clang++");
+    std::fs::write(
+        &delayed_wrap,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexec '{}' -fdelayed-template-parsing \"$@\"\n",
+            resolved.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&delayed_wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&delayed_wrap);
+
+    for (step, args, summary_prefix) in [
+        ("transform", &["--slip", FAKE][..], "transform: "),
+        ("clang-lint", &["--clang-lint"][..], "clang-lint: "),
+    ] {
+        let (code, out, err) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", delayed_wrap.to_str().unwrap())]);
+        assert_eq!(
+            code,
+            Some(1),
+            "{step}: -fdelayed-template-parsing must fail:\nout={out}\nerr={err}"
+        );
+        let want = format!(
+            "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed template body",
+            delayed_wrap.display()
+        );
+        assert!(out.contains(&want), "{step}: missing `{want}` in:\n{out}");
+        assert!(
+            !out.contains(&format!("{summary_prefix}0 passed"))
+                && !out.contains(&format!("{summary_prefix}1 passed")),
+            "{step}: no test may be judged:\n{out}"
+        );
+    }
+}
+
+/// WP-246 FR3 residue pin for H3 (`docs/wp/WP-256.md`, `spec/harness.md` §2 (5)):
+/// pins today's derived-path behaviour: when cargo config sets
+/// `[build] target-dir = "<other>"` and `CARGO_TARGET_DIR` is unset,
+/// `xtask transform` builds `slip_cli` into `<other>/debug/slip` yet runs the
+/// stale `<root>/target/debug/slip` instead. WP-256 flips this pin.
+#[test]
+fn wp246_residue_transform_slip_path_is_derived() {
+    let f = Fixture::empty("wp246-residue-stale-slip");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let other_target = outer.join("other-target");
+    let cargo_home = outer.join("cargo-home");
+    std::fs::create_dir_all(repo.join("crates/slip_cli/src")).unwrap();
+    std::fs::create_dir_all(repo.join("target/debug")).unwrap();
+    std::fs::create_dir_all(&other_target).unwrap();
+    std::fs::create_dir_all(&cargo_home).unwrap();
+
+    std::fs::write(
+        repo.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/slip_cli\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("crates/slip_cli/Cargo.toml"),
+        "[package]\nname = \"slip_cli\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+         [[bin]]\nname = \"slip\"\npath = \"src/main.rs\"\n",
+    )
+    .unwrap();
+    let real_marker = outer.join("real-slip.ran");
+    let real_marker_esc = real_marker.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    std::fs::write(
+        repo.join("crates/slip_cli/src/main.rs"),
+        format!(
+            "fn main() {{\n\
+                 let _ = std::fs::write(\"{real_marker_esc}\", \"real\");\n\
+                 std::process::exit(99);\n\
+             }}\n"
+        ),
+    )
+    .unwrap();
+
+    // Minimal `state: usage` transform test (expects exit 2, no store/writes).
+    let case_dir = repo.join("tests/transform/rename/one");
+    std::fs::create_dir_all(case_dir.join("pre")).unwrap();
+    std::fs::write(
+        case_dir.join("test.txt"),
+        "spec: harness §6.2\nrun: rename --from a::f --to g\nstate: usage\nexit: 2\n",
+    )
+    .unwrap();
+    std::fs::write(case_dir.join("pre/a.cpp"), "namespace a { int f() { return 1; } }\n").unwrap();
+    std::fs::write(case_dir.join("expect.txt"), "").unwrap();
+
+    // Cargo config redirects build output to `other_target`.
+    let other_esc = other_target.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    std::fs::write(
+        cargo_home.join("config.toml"),
+        format!("[build]\ntarget-dir = \"{other_esc}\"\n"),
+    )
+    .unwrap();
+
+    // Plant a stale `<root>/target/debug/slip` that satisfies `state: usage`.
+    let stale_log = outer.join("stale.log");
+    let stale_slip = repo.join("target/debug/slip");
+    std::fs::write(
+        &stale_slip,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"$*\" >> '{}'\nexit 2\n",
+            stale_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stale_slip, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&stale_slip);
+
+    let real_cargo = xtask::ci::cargo();
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["transform", "--no-clang"])
+        .current_dir(&repo)
+        .env("CARGO", &real_cargo)
+        .env("CARGO_MANIFEST_DIR", repo.join("xtask"))
+        .env("CARGO_HOME", &cargo_home)
+        .env("SLIP_TEST_ROOT", &outer)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove("MAKEFLAGS")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "residue pin expects today's derived-path run to pass via stale slip:\n\
+         stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        other_target.join("debug/slip").is_file(),
+        "cargo must have built slip_cli into [build] target-dir"
+    );
+    assert!(
+        stale_log.is_file(),
+        "residue pin: today's xtask transform ran stale <root>/target/debug/slip (WP-256 will flip)"
+    );
+    assert!(
+        !real_marker.exists(),
+        "residue pin: today's xtask transform did not run [build] target-dir's slip (WP-256 will flip)"
+    );
+}

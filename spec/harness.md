@@ -108,13 +108,26 @@ nothing runs.
   `ci: note: not in the gate environment: <names>`, sorted.
 - Before the first step that runs cargo, the gate runs
   `cargo run --quiet --package xtask -- ci-env` in the gate environment
-  and compares the environment that command reports with the gate
-  environment. A variable that is new or changed, and is not one cargo
-  or rustup sets itself (`CARGO`, `CARGO_HOME`, `CARGO_MAKEFLAGS`,
-  `RUSTUP_HOME`, `LD_LIBRARY_PATH`, `RUST_RECURSION_COUNT`,
-  `SSL_CERT_DIR`, `SSL_CERT_FILE`, and the prefixes `CARGO_PKG_`,
-  `CARGO_MANIFEST_`, `RUSTUP_`), comes from an `[env]` entry of a cargo configuration
-  file. The gate then prints
+  with `CARGO_TARGET_<TRIPLE>_RUNNER` (and any other
+  `CARGO_TARGET_*_RUNNER` in the gate environment) overridden for that
+  one command to a pass-through executable (`/usr/bin/env --`, or
+  `env --`) that cannot alter the environment, so a configured target
+  runner (such as a shell wrapper) neither injects variables like `PWD`
+  or `SHLVL` nor strips `[env]` injections before `ci-env` runs. The
+  gate compares the environment that command reports with the probe
+  environment. If the command fails to run, exits non-zero, or emits
+  malformed or empty output, the gate fails with
+  `ci: FAILED (cargo-env)` and no step runs. A variable that is new or
+  changed, and is not one cargo or rustup sets itself (`CARGO`,
+  `CARGO_HOME`, `CARGO_MAKEFLAGS`, `RUSTUP_HOME`, `LD_LIBRARY_PATH`,
+  `RUST_RECURSION_COUNT`, `SSL_CERT_DIR`, `SSL_CERT_FILE`, and the
+  prefixes `CARGO_PKG_`, `CARGO_MANIFEST_`, `RUSTUP_`), comes from an
+  `[env]` entry of a cargo configuration file. `PATH` is not exempt; the
+  only allowed difference in `PATH` is leading entries equal to
+  `$CARGO_HOME/bin` (else `$HOME/.cargo/bin`) or strictly under
+  `$RUSTUP_HOME/toolchains/` (else `$HOME/.rustup/toolchains/`, with no
+  `..` components), which rustup prepends when `$CARGO_HOME/bin` is not
+  already first on `PATH`. The gate then prints
   `ci: cargo adds <NAME> to what it runs (an [env] entry of a cargo configuration file); the gate runs only in its own environment: remove the entry`
   for each, then `ci: FAILED (cargo-env)`, and no step runs.
 - `preflight` checks every gate prerequisite before `lint` on full runs:
@@ -191,14 +204,33 @@ configuration a host happens to have, not against one made to fool it.
 (1) It records the path of `clang++-19` and `clang-19`; it does not
 show that the program there is the real compiler (a wrapper earlier on
 `PATH` is recorded, not refused). (2) It builds as cargo is configured:
+`build.rustc` / `CARGO_BUILD_RUSTC`, the target directory
+(`build.target-dir` / `CARGO_BUILD_TARGET_DIR` / `CARGO_TARGET_DIR`),
 rustflags, wrappers, profiles, patches and the test runner, from a
 configuration file or from `CARGO_*`/`RUSTFLAGS` variables, are not on
-the `host:` line (the runner is in each step's header). (3) An `[env]`
+the `host:` line (the runner is in each step's header); the `host:`
+line's `rustc=` field names `$RUSTC` or the `rustc` on `PATH`, not
+necessarily the compiler cargo uses. (3) An `[env]`
 entry named like a variable cargo or rustup sets itself is not seen by
 the entry check. (4) Files are not environment: the contents of the
 named tools, files under `$HOME`, and the versions of `patch`, `git`,
 `python3`, `cmake`, `make` and `df` are not recorded; for clang, the
-canary of §6.4 fails an oracle that cannot reject.
+canary of §6.4 fails an oracle that cannot reject. (5) `xtask transform`
+builds `slip_cli` with cargo and then runs
+`$CARGO_TARGET_DIR/debug/slip` (else `<root>/target/debug/slip`) rather
+than the artifact path cargo reports, so a cargo configuration that
+places the build elsewhere (`build.target-dir`,
+`CARGO_BUILD_TARGET_DIR`, `build.target` / `CARGO_BUILD_TARGET`) can
+leave `transform` running a stale binary at the derived path
+(`docs/wp/WP-256.md`, pinned by
+`wp246_residue_transform_slip_path_is_derived`). (6) The `host:` line's
+`libc++=` and `libstdc++=` fields come from fixed-path probes of
+`/usr/lib/llvm-19/include/c++/v1` and `/usr/include/c++/<version>`
+rather than Kiln's own toolchain selection (`llvm-config` on `PATH` and
+`/usr/lib/llvm-22` before `/usr/lib/llvm-19`), so `slip` can parse
+against a different libc++ than both the `host:` line and the
+`clang++-19` oracle (`docs/wp/WP-257.md`, pinned by
+`wp246_residue_host_libcxx_is_probed`).
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
@@ -776,11 +808,13 @@ rename is refused `name_taken`), a test turns the oracle off with
 (normal runs and `--clang-lint`) prints
 `clang: <resolved-abs-path> (<--version>)`, the path resolved as on the
 gate's `host:` line (§2). Before the first oracle compile it runs the
-compiler, exactly as the oracle will, on two sources of its own:
-`int slip_canary = 0;` must be accepted and
-`int slip_canary = "not an int";` must be rejected. If the second is
-accepted the run fails with
-`<step>: ERROR the clang oracle is not checking: <compiler> accepted an ill-formed program`;
+compiler, exactly as the oracle will, on three sources of its own:
+`int slip_canary = 0;` must be accepted, and both
+`int slip_canary = "not an int";` and
+`template <class T> void slip_canary_tpl() { int slip_canary = "not an int"; }`
+must be rejected (catching softeners such as `-fdelayed-template-parsing`).
+If either ill-formed source is accepted the run fails with
+`<step>: ERROR the clang oracle is not checking: <compiler> accepted an ill-formed …`;
 if the first is rejected, with
 `<step>: ERROR the clang oracle cannot run: <compiler> rejected …`;
 no test is judged either way. In the gate, `SLIP_CLANG` is not part of
