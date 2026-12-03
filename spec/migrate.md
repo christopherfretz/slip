@@ -1719,35 +1719,35 @@ closed first, for units of every kind.
 ### 4.4 Block dispositions (M1–M3), refusals and file-byte runs
 
 For each owned namespace opening `(file, open_offset)` merged across all
-observers (union of `members`, union of `barriers`, union of `unkeyed`,
-whether some observer flags a skipped group without a `skipped_group`
-barrier, and the set of distinct `(namespace_path, in_included_root)` views),
-stayers, movers and **unread** skipped groups of nested openings in the same
-file are counted by offset containment (`parent.body_lo <= child.open_offset &&
-child.close_offset <= parent.body_hi`):
+observers (union of `members`, union of `barriers`, union of `unkeyed`, and
+the set of distinct `(namespace_path, in_included_root)` views), the stayers
+and movers of nested openings in the same file are counted by offset
+containment (`parent.body_lo <= child.open_offset && child.close_offset <=
+parent.body_hi`). Dispositions come from **parsed members only** (D-skip,
+WP-252, design 195-Ka §2.3, 195r §2.2):
 
 - **M1 (`AllMovers`)**: zero total stayers in this opening and its nested
   openings (`runs` is empty).
-- **M2 (`AllStayers`)**: at least one total stayer, zero total movers, no
-  unread skipped group in this opening or any nested opening, and not enclosed by a
-  `Mixed` opening (`runs` is empty); and every opening of a root kept whole
-  under "Empty pin sets" below.
-- **M3 (`Mixed`)**: otherwise — including when every visible member is a stayer
-  and the opening has an unread skipped group (`09` §5.2), or when a nested opening holding
-  stayers sits inside a `Mixed` outer opening (so its stayers are wrapped at
-  the innermost level up to the root).
+- **M2 (`AllStayers`)**: at least one total stayer, zero total movers,
+  **skipped group or not**, and not enclosed by a `Mixed` opening (`runs` is
+  empty); and every opening of a root kept whole under "Empty pin sets" below.
+- **M3 (`Mixed`)**: otherwise: the subtree holds a parsed stayer and a parsed
+  mover, or a nested opening holding stayers sits inside a `Mixed` outer
+  opening (so its stayers are wrapped at the innermost level up to the root).
 
-A skipped group is **unread** (WP-193 fix round 4, OPEN-2) when no observer
-parsed it: a `skipped_group` barrier whose span `[lo, hi)` contains no
-member's or `unkeyed` entry's span of the merged opening, or an observer's
-`has_skipped_group` with no such barrier (its span unknown). A group one
-observer skips and another reads holds nothing a reading did not see, so it
-does not make the block mixed (`09` §5.2's reason, a mover no observer
-parsed, is absent); until fix round 4 every flagged group did, OR-ed over
-the observers, and an all-stayer block read one way under `#ifdef` and
-skipped the other was renamed half-way (the rename half of M3 on one
-reading, contested by the other reading's `keep`, `pin none`). A group that
-holds no declaration at all is unread in every reading and still counts.
+**D-skip.** A skipped group at member level that no reading parsed (an
+`#if 0`, the other alternative of an `#if`/`#else`) decides no disposition:
+it goes where the bytes around it go, and the survey reports it `uncovered`
+(kind 25, §10) with the block. Nothing in an `AllStayers` block changes, so
+no observer of the plan can be broken by keeping the group with it; the
+usual shape is `#if A` / one definition / `#else` / the other definition of
+the same entity, where moving the unread alternative away from a staying one
+is wrong whenever that configuration is built. Until WP-252 an **unread**
+group (WP-193 fix round 4, OPEN-2: no observer parsed it) made the block
+`Mixed` (`09` §5.2's old reason: a mover no observer parsed may hide there),
+so an all-stayer block was renamed whole with its stayers (`ABIBreak.cpp:12`
+of LLVM `lib/Support`, 195r P2-1). The fold no longer reads skipped groups
+for a disposition.
 
 Block and member-level refusals (`BlockRefusal`):
 
@@ -1870,7 +1870,7 @@ included inside another namespace) is not a block of the migration and has no
   qualified use is tied to it and stays with it, by tie, never by a
   respelling. When the root's
   subtree holds no mover (every unit already stays, or the opening holds the
-  unit alone, or a skipped group makes it `Mixed` with no mover) no refusal
+  unit alone) no refusal
   is recorded and the root is kept whole, as under "Empty pin sets". This is
   per root block, whatever its disposition (`AllMovers` or `Mixed`): the
   extract does not fail, and the other units of the block follow the
@@ -1890,12 +1890,43 @@ included inside another namespace) is not a block of the migration and has no
   fix round 5; for example a block whose views disagree and that holds no
   mover, or a flagged root whose movers are pinned). So every refusal pins at
   least one key.
+- **Rule H-F, `stay_not_honoured`** (WP-252, design 195-Ka §2.2; **RQ-13**:
+  every stayer of a root that is not kept lies in a run, or the root refuses
+  `stay_not_honoured` with its subtree movers). Placement honesty H: every
+  member declaration under a root opening the plan writes lands on the side
+  the stay set gives its unit. The fold decides it, after the dispositions and
+  every other refusal above, and before the runs are recorded. For every root
+  opening `R` that is not `AllStayers` (the plan would rename it), every
+  opening `B` of `R`'s subtree and every direct member `m` of `B` (the members
+  fact merged over every observer and reading) whose unit stays: `m` is
+  **covered** iff `FoldOptions::wraps` is `Wired`, `B` is not refused, and a
+  stayer run of `B` itself holds `m`'s extent (`run.lo <= m.lo && m.hi <=
+  run.hi`). If some such `m` is not covered, `R` refuses `stay_not_honoured`
+  (`BlockRefusalKind` 7) at `(open_offset, close_offset)`, pinning `R`'s
+  subtree movers across every view (read from the members fact, never from
+  one observer's parse), and no block of `R`'s subtree has runs. The pins are
+  never empty (after D-skip a root with a stayer and no mover is
+  `AllStayers`), and staying them makes `R` `AllStayers` next round, so the
+  refusal cures in one round. It is recorded beside any other refusal of `R`
+  (a site refused for two reasons says both). `wraps` has no default: every
+  caller names `Unwired` or `Wired`, and production (`slip migrate`, the
+  survey) passes `Unwired` until the map writes wraps (WP-194, K6a). Under
+  `Unwired` no run is computed and no stayer is covered, so the rule reduces
+  to **every `Mixed` root refuses `stay_not_honoured`**. Under `Wired` it
+  refuses a root with a stayer in a refused member span, in a refused block,
+  or between runs. Counters (`FoldOutput::counters`):
+  `m4.fold.stay_not_honoured` (roots refused by H-F) and
+  `m4.fold.mixed_roots` (root openings whose disposition is `Mixed`; equal
+  under `Unwired`). (195r S2 designed this rule and it was not built; until
+  WP-252 the map renamed every `Mixed` root whole, its stayers with it.)
 
 Pre-image file bytes are read **only** for files containing at least one `Mixed`
 block, and are mandatory for every such file (missing file bytes fail closed
-with `FoldError::FileRead`). For each `Mixed` opening, its direct stayers
-sorted by `(lo, hi, key)` are grouped into maximal `StayerRun`s in
-`O((S + M + B) log(M + B))`. Two consecutive stayers merge into one run iff:
+with `FoldError::FileRead`). Under `Wraps::Wired`, for each `Mixed` opening
+that is not refused, its direct stayers outside refused member spans,
+sorted by `(lo, hi, key)`, are grouped into maximal `StayerRun`s in
+`O((S + M + B) log(M + B))`; under `Unwired` no run is recorded. Two
+consecutive stayers merge into one run iff:
 
 1. No direct mover lies in `[cur_hi, next_lo)`,
 2. No barrier or nested opening span lies in `[cur_hi, next_lo)`, and
@@ -2101,7 +2132,8 @@ BlockDecision    := open_offset: uv
                     body_hi:     uv
                     close_offset: uv
                     disposition: BlockDisposition
-                    runs:        list<StayerRun>     empty unless disposition == mixed
+                    runs:        list<StayerRun>     empty unless disposition == mixed, wraps are
+                                                     `Wired` and no refusal of the root holds (§4.4)
                     refusals:    list<BlockRefusal>  strictly ascending by (lo, hi, kind)
 
 BlockDisposition := all_movers = 1 | all_stayers = 2 | mixed = 3
@@ -2109,7 +2141,7 @@ BlockDisposition := all_movers = 1 | all_stayers = 2 | mixed = 3
 BlockRefusal     := lo: uv, hi: uv, kind: BlockRefusalKind, pins: list<digest>
                     open_offset <= lo < hi <= close_offset; pins strictly ascending
 BlockRefusalKind := include_split = 1 | macro_body = 2 | unkeyed_unit = 3 | nested_opening = 4
-                  | to_ambiguous = 5
+                  | to_ambiguous = 5 | stay_not_honoured = 7 (WP-252, rule H-F, §4.4)
                     6 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
 
 StayerRun        := lo: uv, hi: uv, keys: list<digest>
@@ -2245,7 +2277,10 @@ of `spec/edits.md` §4.2, encoded as its `uv` code. A `contested` site's
 refusal is no `refuse` claim and has no reason (its cause, `contested`, is
 the set's, `spec/edits.md` §6), so its entry's `reasons` is empty
 (EDTS 3 only; section 46 holds no contested site). (Sections 46 and EDTS 3 are
-WP-193's and had no reader before this field.)
+WP-193's and had no reader before this field.) From WP-252 a root opening
+refused by rule H-F (§4.4) writes `stay_not_honoured` (31), and beside the
+fold's other refusal of the same root both reasons are in the entry; the pin
+set is the root's subtree movers either way.
 
 Ordering on `PinSite`: `Range(file, lo, hi)` sorts before `Insert(file, at, side, rank)`;
 within each variant, lexicographically by all fields.
@@ -2374,8 +2409,10 @@ lookup into shard section 41 (`consulted`):
 - **Basis block-level refusals (`decision.refusals`)**: when `needs_rename` is
   true (`AllMovers` or `Mixed`), every block-level refusal recorded by the fold
   (`lo == open_offset`) is emitted as `refuse(include_split)`,
-  `refuse(macro_body)`, or `refuse(unkeyed_unit)` (`Reason::UnkeyedUnit = 26`)
-  at the opening's anchor with its basis pins (every pin registered in
+  `refuse(macro_body)`, `refuse(unkeyed_unit)` (`Reason::UnkeyedUnit = 26`)
+  or `refuse(stay_not_honoured)` (`Reason::StayNotHonoured = 31`, rule H-F,
+  §4.4; WP-252: 30 is reserved, so the reason is 31, not the 30 design
+  195-Ka named) at the opening's anchor with its basis pins (every pin registered in
   `edits.subjects`). If every block-level refusal of the opening has an empty
   pin set, the basis is broken (§4.4: a refusal pins something) and the map
   fails (WP-193 fix round 2, SF-B3).
@@ -2453,9 +2490,12 @@ lookup into shard section 41 (`consulted`):
   `static_assert`, an access specifier and an empty declaration are not
   units, and `using enum` has no unit key: none is ever pinned.
 - **No CLI caller before WP-194 (N-D2):** `plan_unit` must not get a CLI
-  caller until WP-194's wraps land. Today a `Mixed` block is renamed whole
-  (the rename half of M3), which moves a closure holder WP-175 ties to a
-  stayer (`d6-closure-holder`: the image does not compile).
+  caller until WP-194's wraps land. Until WP-252 a `Mixed` block was renamed
+  whole (the rename half of M3), which moved a closure holder WP-175 ties to a
+  stayer (`d6-closure-holder`: the image did not compile). From WP-252 the
+  fold folds with `Wraps::Unwired` and rule H-F (§4.4) refuses every `Mixed`
+  root `stay_not_honoured` with its subtree movers, so the map writes that
+  refusal by the basis rule above and never renames a `Mixed` root.
 - **Basis refusals this package does not plan (`unplanned_refusal`, SF-B2)**:
   dropping a refusal would move what it protects (a user's `stay` among them).
   So the map fails closed, with the error
@@ -2470,7 +2510,15 @@ lookup into shard section 41 (`consulted`):
   two paths) is planned instead, at the nested opening's anchor with its basis
   pins, the claim an observer reading the opening as a root writes too. Inside
   a root that is refused or kept, nothing moves in the round and nothing is
-  checked. M4-M1b (WP-194) consumes (a) and (b) when it writes wraps.
+  checked. M4-M1b (WP-194) consumes (a) and (b) when it writes wraps. Under
+  `Wraps::Unwired` (WP-252) (a) and (b) are unreachable for a member-level
+  refusal over one stayer of the root: the root is `Mixed`, which rule H-F
+  refuses at the root. They stay reachable for a member-level refusal that
+  disagrees across views (`include_split` of a header whose nested opening one
+  observer reads under the root and another under a different path, so the
+  unit is a stayer in neither of this root's views): that root is `AllMovers`
+  and renamed, and the run fails closed (WP-252 handback, deviation 3;
+  `sf_b2_nested_opening_read_under_two_views_fails_closed`).
 - **M1 (`BlockDisposition::AllMovers`)**: emits `replace` at the root opening's
   name token (`ext.name`) with structured name pieces and `subjects` equal to
   the sorted mover keys in the opening's subtree (never naming any stayer).
@@ -2487,7 +2535,8 @@ lookup into shard section 41 (`consulted`):
   `keep` vote at the root name token (`09` §3.4).
 - **M3 rename half (`BlockDisposition::Mixed`)**: renames the root opening's
   name token exactly as M1; stayer wraps are planned separately by M4-M1b
-  (WP-194).
+  (WP-194). Under `Wraps::Unwired` (WP-252) every `Mixed` root carries the
+  fold's `stay_not_honoured` refusal, so it is refused, never renamed.
 - **M5 and M6**: out-of-line declarations at another scope (`void
   legacy::C::f() {}` at global scope) receive no block wrap or block rename
   (their qualifier is rewritten by R3 / M4-R1a). Directives, using-declarations,
@@ -2596,6 +2645,237 @@ The report prints 12 sections in fixed order and headings (`09` §11.1):
 keys above. Both text and JSON outputs are byte-for-byte deterministic across `-j 1`
 and `-j N`.
 
+## 11. Requalification (design 195-K)
+
+The requalification engine (`slip_refactor::relocate::requalify`; design
+`docs/design/notes/195k-requalify-propose-then-judge.md`) decides, for every
+written name of a translation unit, whether a migration leaves it as written or
+respells it, and proposes the respelling that a parse of the edited unit then
+judges. Package K1 (WP-248) specifies §11.1–§11.3 and computes them; it writes
+no claim. K2 adds §11.4–§11.5 and §11.8–§11.11, K3 §11.6–§11.7.
+
+Normative rules of this section:
+
+- **RQ-1** π is read from the plan's claims; a unit with σ ≠ π fails the map.
+- **RQ-2** Every row is in exactly one class of 11.3; there is no default.
+- **RQ-3** P0 reads placements and Kiln's `found` only. It never reads a scope, a directive, a hiding relation or an overload.
+- **RQ-4** A side is taken from the found declaration, not from its entity.
+
+### 11.1 Terms
+
+- **Row.** One entry of Kiln's written-reference table (`WrittenRefs`, Kiln
+  `spec/ast.md` §18): a name as written, with the declaration it denotes
+  (`entity`), what lookup found when that differs (`found`), the declaration
+  that holds it (`enclosing`, Kiln §18.3), the component to its left
+  (`qualifier`), its syntactic role and how lookup found it (`how`). Rows are
+  taken in `WrittenRefId` order. Kiln's token-less selections (§18.15) are not
+  rows; they are counted (`m4.rq.token_less`).
+- **Written name.** A row's text from the start of its qualifier (`::` when
+  written) to the end of its last token (Kiln `qualified_lo` to `range.hi`).
+  An edit of a row covers its whole written name (R12).
+- **Leader.** The first component of a written name: the row reached from a
+  row by following `qualifier` entry links; a `::` link (global) or a
+  decltype/specifier link ends the walk.
+- **Lexical unit, holder.** The declaration that holds a row is its
+  `enclosing`. A declaration's lexical placement is its lexical context chain
+  (Kiln `lexical_ctx`), not its semantic one: an out-of-line member definition
+  is in the opening it is written in, a hidden friend in its carrier class.
+- **Root opening.** A `Namespace` declaration whose path (unnamed components
+  included) is `--from`.
+- **Side.** `M` (under the root, in an opening the plan renames: it moves to
+  `--to`), `S` (under the root otherwise: it stays), `Out` (not under the
+  root). **π** is the side the plan gives a declaration (§11.2); **σ** the side
+  the stay set gives a unit (`StaySetPart`, §5.2).
+- **Found declarations** of a row: the `found` declarations of its lookup
+  routes (Kiln §18.16) when Kiln records them complete; for a dependent row
+  without routes, the `found` members of its definition's found set (§18.12);
+  otherwise the declaration the row records (`found`, else `entity`). A
+  using-shadow counts as itself. Routes Kiln marks incomplete give none.
+- **Namespace view.** The namespace that holds a declaration semantically (its
+  first `Namespace` context), seen from one side: the `M` view of a namespace
+  under the root is spelled under `--to`, the `S` view under `--from`.
+
+### 11.2 The world π and placement honesty H
+
+π is defined for every declaration of the unit:
+
+1. A root opening's side is `M` if the plan holds a `replace` claim at its name
+   token (`plan_blocks`, §9), and it is in no wrap run that a wrap claim is
+   emitted for; otherwise `S`. (No wrap claim is emitted on `main` before
+   WP-194: a mixed block is renamed whole, so all of its members are `M`. A
+   plan that holds an insertion claim fails the census closed until package K6
+   reads wrap runs. So does a plan holding a `replace` that is not at the
+   tier-0 name token of a root opening of the unit: every `replace` must rename
+   a root opening π reads as `M`. A rename in a macro body (tier 2, 193-G2), at
+   a macro argument (tier 1) or at a macro invocation fails closed; on `main`
+   such an opening is refused (`macro_body`, `crossing`, §9) before any is
+   written.)
+2. Any other `Namespace` declaration takes the side of the first root opening
+   on its lexical context chain, and is `Out` if there is none.
+3. Any other declaration takes the side of the first `Namespace` declaration on
+   its lexical context chain, passing through linkage specifications, `export`
+   blocks, classes, functions and enumerations; it is `Out` if the chain reaches
+   the translation unit first (a qualified definition written outside every
+   opening, `int legacy::f() {}` at file scope, is `Out`).
+
+π is read from the plan's claims, never from the stay set (RQ-1).
+
+**H (placement honesty)** holds for a unit when, for every root opening in an
+owned file at which the plan holds a `replace` or a `keep`, every member of the
+opening (recursively through nested openings, linkage specifications and
+`export` blocks; the units of §9 M1), whose unit key exists, has σ(unit) =
+π(member). σ is read through `BasisLookup::is_stay`, which records the
+consulted entry. A unit with σ ≠ π fails the map as a broken basis (RQ-1),
+with the error `h_violation: broken basis (RQ-1): <unit> (π <side>, σ
+<side>), …`. On `main`, where the fold does not yet refuse a mixed block
+(195r §2) and no wrap is emitted, every stayer of a renamed mixed block breaks
+H: the census counts it (`m4.rq.h_violation`) and the checked entry point
+fails.
+
+**Entry points.** `requalify::survey_unit` (the census) runs `plan_blocks` and
+then §11.2–§11.3, and counts H without enforcing it. A basis refusal
+`plan_blocks` does not plan (`unplanned_refusal`, §9 SF-B2; WP-194 consumes them)
+does not fail the census: its block (or nested opening) is left without a claim,
+so π reads it `S` (it is not applied this round), and it is counted
+(`m4.rq.unplanned_waived`). `requalify::census_unit` waives nothing and fails on
+an unplanned refusal as `plan_unit` does, and on a break of H (RQ-1).
+
+### 11.3 Row classes and P0
+
+Every row is in exactly one class, the first of this table it matches (RQ-2).
+The role match is closed: no default arm; a row that fits no class stops the
+work with `unclassified row (RQ-2): role <role> at <file>+<offset>`.
+
+| Class | Matches | Kiln facts read |
+|---|---|---|
+| L local | the row's `found` (else `entity`) is a template parameter, a function parameter or a label, or its semantic context (a structured binding's included: one at namespace scope is a member of the namespace and not local, `rq_row_class_l_transparent_contexts`), past linkage specifications, `export` blocks and unscoped enumerations, is neither a namespace nor the translation unit (a block, class or scoped enumeration scope); a row with no `found` or `entity` of its own (a dependent row) whose found declarations (§11.1, the sources P0 reads) include one that is local by the same test (a dependent `legacy::C::sm(t)` whose definition set is `C::sm(int)`, `C::sm(long)`: lookup stops in the one scope it finds the name in, so the set is that scope's; `rq_row_class_l_dependent_class_member_set`); a row that found nothing and whose role is `member`, `designator` or `label` | `found`/`entity`, else the found declarations; the declaration's kind and context (Kiln `is_transparent`) |
+| X read-only / uneditable | the whole written name has no tier-0 file range in an owned file: either end is a macro location, Kiln marks the range inexact (`REF_INEXACT`), the range is refused, it is a macro argument's, or its file is not owned | file class; the tier of the tokens (R8, R12) |
+| O operators, literal suffixes | role `operator` or `ud-suffix` (token-less selections are class O too, and are not rows) | `RefRole` |
+| A ADL | `how == Adl`; a dependent row whose definition's found set allows ADL; a row with a `SpecRef` whose `how == Adl` | `how`, found set flags, specialisation rows |
+| T declaring tags | role `elaborated` that is not a friend declarator (`struct S;` naming an existing `S`, an opaque enumeration redeclaration). Kiln's `ElaboratedOutcome` (`Found(E)` where every declaration of `E` is a moved elaborated use) is not readable yet: such a row is role `type` and is classed N (WP-248 handback) | `RefRole`, `enclosing` |
+| D declarative | roles `using-directive`, `ns-alias`, `using-decl`, `redecl` (qualified declarator-ids), `base`, `spec-target`; role `elaborated` held by the class granting friendship (Kiln §18.3) or by a friend declaration | `RefRole`, `enclosing` |
+| N named references | roles `expr`, `member`, `type`, `template`, `nns`, `mem-init`, `concept` | `RefRole` |
+
+A `designator` or `label` row that is not class L fits no class.
+
+Class A's third source adds nothing to its second on a parsed unit: Kiln
+§18.12.4 states, for a specialisation's row `r` of an entry with found set `S`,
+"`r.how == Adl` implies `S` has `ADL`" (the whole sentence: "For a row `r` of
+an entry with set `S`, in a specialization without errors: `r.how == Adl`
+implies `S` has `ADL` and `r` is not from `S`"; a unit with errors fails its
+parse, `ObserverErrors`, before any survey); a `SpecRef` is recorded only for
+a `DEPENDENT` entry or a member qualifier's component (§18.9.1), whose lookup
+is not argument-dependent; and every dependent call whose lookup may be
+argument-dependent has a set, flagged `ADL` (§18.12.2: an unqualified
+dependent call, "`ADL`: argument-dependent lookup at each instantiation adds to
+it"; the same with nothing visible, "empty: lookup ran and found nothing" and
+"`ADL`: only argument-dependent lookup can resolve it"; a dependent operator,
+"`ADL`"), so the second source already holds for any entry the third could. It
+is kept as the record Kiln gives and pinned on hand-built rows (`rq_class_a_sources`). Keyed substitution rows (`SubstRef`,
+§18.14) are not a source: they are recorded only under
+`ParseOptions::written_ref_keys` ("opt-in under the table"), which Slip never
+sets, and `slip_kiln` refuses `-fkiln-written-ref-keys` in a compilation
+command.
+
+**P0**, computed for every row and counted, never written by K1:
+
+- `side_found(r)`: the common π of the row's found declarations; `Split` if
+  they differ; none if the row has none.
+- `side_text(r)`: `S` if the leader is `::`, or names a namespace whose path is
+  a prefix of `--from` or `--from` itself (`::legacy::…`, `legacy::…`,
+  `outer::legacy::…`); else π of the row's holder. A row with no holder has no
+  `side_text`, and when P0 needs it the census fails closed (`requalify: row
+  … has no holder`), never reading a side: Kiln §18.2 gives `enclosing`
+  "`None` only when the table was filled without a TU", so no parsed row
+  reaches that arm (`rq_holder_side_none_fails_closed` pins it on hand-built
+  rows). Only the leader decides: a leader after `decltype(…)::` is the row
+  itself; a namespace alias of the root, or a namespace below it (`a::f` with
+  `a` = `legacy::a`), is not the root's text, and the holder decides
+  (`rq_side_text_leader_rules`).
+- `view(r)`: the namespace holding a found declaration semantically is Kiln's
+  `Ast::enclosing_namespace` (the innermost enclosing namespace's first
+  declaration, so every opening of one namespace is one view). A found
+  declaration that is a namespace is its own view (`legacy::a` in `using
+  namespace legacy::a;` and in `legacy::a::C` spells toward `legacy::a`;
+  `rq_spell_view_namespace_row`); superseded by 195-Ka §3.1 (WP-253):
+  namespace rows become `Prefix`. The view of a row is defined only when one
+  namespace holds every found declaration, and is read after every found
+  declaration's view: Kiln does not specify the order of a found set ("clients
+  treat them as a set", §18.12.3), so no rule may read a "first" one
+  (`rq_spell_view_order_independent`).
+- The outcome: `None` without found declarations; `Split` if `side_found` is
+  `Split`; `Keep` if `side_found` is `Out` or equals `side_text`; otherwise,
+  over every found declaration's view: `None` when any found declaration is
+  held by no namespace (the global namespace has no view to spell toward),
+  whatever the other views are and whatever their order; else
+  `Spell(side_found, view)` when one namespace holds them all, and `ViewSplit`
+  when two differ (a closed set spanning `legacy::a` and `legacy::b`, where a
+  spell toward either would drop the other's candidates;
+  `rq_spell_view_split_across_namespaces`). `ViewSplit` proposes nothing; K2
+  (WP-249) refuses or holds such a row. Kiln's contracts do not make the
+  `None` arm unreachable: π is lexical and the view semantic, so a declaration
+  written inside a root opening but held by the global namespace (a friend
+  redeclaration `friend int ::gf();`) has a side `M` or `S` and no view.
+  Review-248 d found no parsed row that reaches it (each such shape also finds
+  an `Out` declaration and is `Split` first); the arm is pinned on hand-built
+  views.
+
+P0 keys on the found declaration's placement (RQ-3, RQ-4): an `extern "C"`
+function declared in the old root by a read-only dependency and called
+unqualified from moved code is `Spell(S)` (`195k-cxx/c1_pre`); when lookup finds
+a moving owned declaration of the same C entity, `Keep` (`c1b`); a using-shadow
+in a moving opening found through `legacy::x` is `Spell(M)` although its entity
+is `Out`.
+
+Since WP-234 holds the caller of a read-only dependency's declaration in the
+old root, `c1` and `c1b` as written above (no other declaration in `g`'s
+opening) plan `g` as staying: `c1` keeps (found `S`, holder `S`) and `c1b`
+spells toward the `M` view (found `M`, holder `S`), both in a basis the census
+accepts (`rq_row_class_c_linkage_held_caller`). The outcomes above are reached
+only when the opening also holds a mover, so that it is renamed whole and `g`
+breaks H (a broken basis; `rq_row_class_c_linkage_found_decl_side`). Their
+fixtures need that mover to stay reachable after WP-234 until a basis exists in
+which `g` moves and the found declaration stays.
+
+**OPEN (F4, WP-248 fix round 1; escalated to design 195-K).** A row whose found
+declaration is a namespace takes the side of the opening Kiln records as found
+(the unit's first opening of that namespace); `m4.rq.names_namespace` counts
+these rows. π of a row naming a namespace that has openings on both sides (any
+kept opening and any renamed one, whether read-only or owned: an owned opening
+whose units all stay is kept) is undefined in 195-K (§2.2 and §2.5 define π for
+declarations, not for a namespace): today's answer depends on include order, so
+two observers can propose differently at one site in a shared header
+(`rq_row_names_namespace_include_order` and
+`rq_row_names_namespace_owned_kept_and_renamed` pin today's contest as a known
+limit). On LLVM `lib/Support` these are 349 of the 357 contests.
+
+RQ-4 holds except for dependent rows: their found declarations come from the
+definition's found set, whose `found` is the entity's first declaration when no
+using-shadow is involved (pending a Kiln request to record the visible
+redeclaration there, as routes do).
+
+**Counters** (`m4.rq.*`, registered here per `spec/model.md` §8; K1 reports them
+from the census entry points, a shard does not carry them yet):
+
+| Counter | Definition |
+|---|---|
+| `m4.rq.rows` | Rows of the unit |
+| `m4.rq.rows.<class>` | Rows of class `l`, `x`, `o`, `a`, `t`, `d`, `n` (all seven always present) |
+| `m4.rq.p0.<class>.<outcome>` | Rows of a class by P0 outcome `keep`, `spell_m`, `spell_s`, `split`, `view_split`, `none` (present when non-zero) |
+| `m4.rq.view_split` | Rows whose P0 outcome is `ViewSplit` (no one namespace holds their found declarations) |
+| `m4.rq.token_less` | Kiln's token-less selections |
+| `m4.rq.h_violation` | Members breaking H (§11.2) |
+| `m4.rq.sites` | Class D and N rows with a claim site (tier 0, owned) |
+| `m4.rq.names_namespace` | Rows whose found declaration is a namespace |
+| `m4.rq.unplanned_waived` | `survey_unit` only: unplanned basis refusals left unclaimed (§11.2) |
+| `m4.rq.shared_sites` | Across observers: claim sites two or more observers propose at |
+| `m4.rq.contested` | Across observers: shared sites where their P0 proposals differ |
+| `m4.rq.contested_h` | Across observers: contested sites where some observer's found declaration breaks H (its π is not its unit's σ). It does not establish that the contest comes from the break: an observer that agrees with another may be the one that finds the H-breaking declaration |
+
+The last three are the census tool's (`ContestTally`), fed one observer at a time
+and independent of their order; K1 writes no claim, so `reduce` has nothing of
+them to compare until package K5 designs a wire form (design §2.9).
+
 ## Tests
 
 - `crates/slip_model/tests/migrate.rs` — reader guards and round trips for
@@ -2643,6 +2923,24 @@ and `-j N`.
   read-only macro body votes/refusals, crossing refusals, two-observer identical
   claims, consulted negative-lookup remapping, and the in-process migration case
   driver (`tests/common/migrate_driver.rs`).
+- `crates/slip_refactor/tests/relocate_requalify.rs` — §11: the world
+  (`rq_world_*`: all movers, an unwired mixed run, linkage blocks, nested
+  openings, out-of-line members and hidden friends, H failing the map, an
+  insertion claim, a macro-written opening and a `replace` at any site but a
+  root's tier-0 name token failing the world closed), one `rq_row_class_*` per
+  class of §11.3 (a rebuilt file's rows included) with P0 outcomes (`c1`,
+  `c1b`, a using-shadow), the class order, the lexical holder of `side_text`
+  and its leader rules (`::`, a two-component rule), an `Out` found side,
+  `Split`, the spell's view (`ViewSplit` across namespaces, one namespace over
+  two openings), the X, L and A rules on a macro-spelled qualifier, an
+  unresolved member and a definition set alone, a `keep` beside the root's
+  `replace`, the `c1` shapes without a mover, counters, the shared-header contest tally, contests from
+  include order (OPEN, F4; owned openings included) and from a forward
+  declaration breaking H, and `contested_h` as any observer's break. The order
+  of `found()`'s sources (complete routes, the definition's set, the row's
+  record; incomplete routes unknown), class A's three sources, the holder rule
+  and the view rule are pinned on hand-built rows in `requalify/rows.rs`, since
+  no parsed row isolates them.
 
 ## Open questions
 

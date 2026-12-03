@@ -42,7 +42,7 @@ use slip_model::migrate::{
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Command, Digest, EditSet, FileRef, Language, Observer, Origin, Phase, Shard};
 use slip_reduce::fold::{
-    BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, fold, verify_basis,
+    BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, Wraps, fold, verify_basis,
 };
 use slip_reduce::{Options as ReduceOptions, Shards, reduce};
 use slip_refactor::relocate::{
@@ -143,6 +143,10 @@ pub struct TestConfig {
     pub policy: Option<String>,
     pub post_none: bool,
     pub xfail: Option<String>,
+    /// The fold's wraps mode (design 195-Ka §2.2). Production, and every fixture,
+    /// folds [`Wraps::Unwired`]; a test pinning the member-refusal path WP-194 (K6a)
+    /// reopens runs [`Wraps::Wired`] through [`run_inline_case_wraps`].
+    pub wraps: Wraps,
 }
 
 /// Difference on one file between actual applied post-image and expected post-image.
@@ -300,7 +304,8 @@ fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, S
 }
 
 /// Runs a self-contained inline case (for unit/integration tests that do not
-/// live under `tests/transform/migrate/`).
+/// live under `tests/transform/migrate/`), folding [`Wraps::Unwired`] as
+/// production does.
 #[allow(clippy::too_many_arguments)]
 pub fn run_inline_case(
     name: &str,
@@ -311,6 +316,34 @@ pub fn run_inline_case(
     expected_state: &str,
     expected_refusals: &[&str],
     observers: Option<&[(&str, &[&str])]>,
+) -> Result<CaseResult, String> {
+    run_inline_case_wraps(
+        name,
+        rule,
+        policy_text,
+        pre_files,
+        expected_post_overrides,
+        expected_state,
+        expected_refusals,
+        observers,
+        Wraps::Unwired,
+    )
+}
+
+/// [`run_inline_case`] folding (and verifying the basis) under `wraps`. Under
+/// [`Wraps::Wired`] the map still writes no wrap (WP-194, K6a): what such a run
+/// shows is the fold's answer and the map's refusal paths, never a right image.
+#[allow(clippy::too_many_arguments)]
+pub fn run_inline_case_wraps(
+    name: &str,
+    rule: MigrateRule,
+    policy_text: &str,
+    pre_files: &[(&str, &str)],
+    expected_post_overrides: &[(&str, &str)],
+    expected_state: &str,
+    expected_refusals: &[&str],
+    observers: Option<&[(&str, &[&str])]>,
+    wraps: Wraps,
 ) -> Result<CaseResult, String> {
     let t0 = Instant::now();
     let policy = Policy::parse(policy_text).map_err(|e| e.to_string())?;
@@ -332,6 +365,7 @@ pub fn run_inline_case(
         policy: None,
         post_none: expected_post_overrides.is_empty() && expected_state != "refused",
         xfail: None,
+        wraps,
     };
     let exp_ref: BTreeSet<String> = expected_refusals.iter().map(|s| (*s).to_owned()).collect();
 
@@ -614,7 +648,7 @@ fn run_pipeline(
     // Fold round-0 facts into the basis.
     let r0_table = MemShards { items: r0_shards };
     // WP-193 K2: every owned input of every shard must carry its readings.
-    let mut fold_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone());
+    let mut fold_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone(), cfg.wraps);
     fold_opts.policy = policy.clone();
     let fold_out = match fold(&r0_table, &blob_store, &mem_files, &mut fold_opts) {
         Ok(o) => o,
@@ -751,7 +785,7 @@ fn run_pipeline(
 
     // Verify basis against round-1 shards (checks section 41 `consulted` too!).
     let r1_table = MemShards { items: r1_shards };
-    let mut verify_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone());
+    let mut verify_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone(), cfg.wraps);
     verify_opts.policy = policy.clone();
     let verify_basis_observers = match verify_basis(
         &fold_out.basis,
@@ -1106,6 +1140,7 @@ fn parse_test_txt(path: &Path) -> Result<TestConfig, String> {
         policy,
         post_none,
         xfail,
+        wraps: Wraps::Unwired,
     })
 }
 

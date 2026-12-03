@@ -1248,6 +1248,8 @@ fn edits_reason_values() {
         (Reason::InlineMismatch, 27, "inline_mismatch"),
         (Reason::ToAmbiguous, 28, "to_ambiguous"),
         (Reason::InlineUnknown, 29, "inline_unknown"),
+        // WP-252: 30 is reserved (`content_key_split`), so `stay_not_honoured` is 31.
+        (Reason::StayNotHonoured, 31, "stay_not_honoured"),
     ];
     for (reason, n, name) in all {
         assert_eq!(reason as u64, n, "{name}");
