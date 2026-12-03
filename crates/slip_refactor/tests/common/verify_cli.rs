@@ -668,10 +668,15 @@ fn parse_pre(
         .map_err(|e| e.to_string())?;
     let dep = pre.join("dep");
     let dep_s = utf8(&dep)?;
+    let gen_dir = pre.join("gen");
+    let gen_s = utf8(&gen_dir)?;
     let mut parse_args =
         vec!["parse", "--db", "cdb.json", "--store", "store", "-j", "1", "--owned", pre_s];
     if dep.is_dir() {
         parse_args.extend(["--readonly", dep_s]);
+    }
+    if gen_dir.is_dir() {
+        parse_args.extend(["--rebuilt", gen_s]);
     }
     let out = run(bin, work, &parse_args)?;
     if out.status.code() != Some(0) {
@@ -705,6 +710,8 @@ pub fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, S
     let (pre_s, post_s) = (utf8(&pre)?, utf8(&post)?);
     let dep = pre.join("dep");
     let dep_s = utf8(&dep)?;
+    let gen_dir = pre.join("gen");
+    let gen_s = utf8(&gen_dir)?;
     let image = ["--root", pre_s, "--post", post_s];
     // The user's lines (no target), then the harness's.
     let mut lines: Vec<(String, Option<String>)> =
@@ -739,6 +746,9 @@ pub fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, S
         args.extend(["--out", "d.decl", "--owned", pre_s]);
         if dep.is_dir() {
             args.extend(["--readonly", dep_s]);
+        }
+        if gen_dir.is_dir() {
+            args.extend(["--rebuilt", gen_s]);
         }
         args.extend(image);
         let out = run(bin, work, &args)?;

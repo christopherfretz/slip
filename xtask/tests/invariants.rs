@@ -139,6 +139,7 @@ fn shard(observer: Digest, status: Status, digest: u8) -> Shard {
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
+        made_by: None,
     }
 }
 

@@ -176,7 +176,7 @@ fn collect_macro_names(
         if !body_mentions_root && !has_refs {
             continue;
         }
-        let Some((file, class)) = file_cache.loc_file(sm, def.hash) else { continue };
+        let Some((file, class)) = file_cache.expansion_file(sm, def.hash) else { continue };
         let params: HashSet<_> = def.def.params().iter().copied().collect();
 
         // Scan the macro's body tokens for `from_root` / `from_leaf` and crossing `<from>::<param>`.
@@ -319,7 +319,7 @@ fn collect_uncovered(
         {
             saw_any_inc.insert(target_path.clone());
             let includer_class =
-                file_cache.loc_file(sm, inc.hash).map_or(FileClass::Owned, |(_, c)| c);
+                file_cache.expansion_file(sm, inc.hash).map_or(FileClass::Owned, |(_, c)| c);
             if includer_class != FileClass::ReadOnly {
                 saw_non_ro_includer.insert(target_path);
             }
@@ -346,7 +346,7 @@ fn collect_uncovered(
         if !matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated) {
             continue;
         }
-        if !matches!(file_cache.loc_class(sm, cond.hash), Some((_, FileClass::Owned))) {
+        if !matches!(file_cache.expansion_class(sm, cond.hash), Some((_, FileClass::Owned))) {
             continue;
         }
         let cix = CondIx::from_index(idx);
@@ -369,7 +369,7 @@ fn collect_uncovered(
         if !def.source.is_file() || !def.hash.is_valid() || def.def.body().len() == 0 {
             continue;
         }
-        if !matches!(file_cache.loc_class(sm, def.hash), Some((_, FileClass::Owned))) {
+        if !matches!(file_cache.expansion_class(sm, def.hash), Some((_, FileClass::Owned))) {
             continue;
         }
         let Some(def_ix) = pp.def_of(&def.def) else { continue };
@@ -475,7 +475,7 @@ fn collect_unsubstituted_args(
     // read-only macros invoked from owned code).
     let mut owned_exps: Vec<ExpIx> = Vec::new();
     for (idx, exp) in pp.exps().iter().enumerate() {
-        if matches!(file_cache.loc_class(sm, exp.name), Some((_, FileClass::Owned))) {
+        if matches!(file_cache.expansion_class(sm, exp.name), Some((_, FileClass::Owned))) {
             owned_exps.push(ExpIx::from_index(idx));
         }
     }
@@ -739,7 +739,7 @@ fn collect_strings_rtti(
             continue;
         }
         let loc = node.loc();
-        let Some((fid, class)) = file_cache.loc_class(sm, loc) else { continue };
+        let Some((fid, class)) = file_cache.expansion_class(sm, loc) else { continue };
         if class != FileClass::Owned {
             continue;
         }

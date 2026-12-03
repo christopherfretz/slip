@@ -50,7 +50,7 @@ usage: cargo xtask corpus list
                [-j <n>] [--slip <path>]
        cargo xtask corpus survey <name> [--rung <n>] [--from <name>] [--to <name>]
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
-               [--policy <file>] [--only <substring>]… [--limit <n>]
+               [--unlisted-readonly] [--policy <file>] [--only <substring>]… [--limit <n>]
                [--format text|json] [-j <n>] [--slip <path>]";
 
 /// What a missing tool's message tells the user to run.
