@@ -1,0 +1,7 @@
+changed al
+changed legacy::C
+changed legacy::S
+added legacy::C::<friend other::g<legacy::C>(legacy::C)>
+added legacy::S::<friend int (legacy::S<type-parameter-0-0>)>
+removed legacy::C::<friend acme::g<legacy::C>(legacy::C)>
+removed legacy::S::<friend int (legacy::S<type-parameter-0-0>)>

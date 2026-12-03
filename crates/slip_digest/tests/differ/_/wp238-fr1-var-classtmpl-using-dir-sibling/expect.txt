@@ -1,0 +1,4 @@
+changed legacy::C
+added legacy::C::<friend acme::XT>
+removed legacy::C::<friend legacy::XT>
+removed legacy::XT

@@ -1,0 +1,3 @@
+changed legacy::S
+added legacy::S::<friend outer::other::h(type-parameter-0-0)>
+removed legacy::S::<friend outer::inner::h(type-parameter-0-0)>

@@ -1,0 +1,4 @@
+Design 232r proof a2 (wrong image): requalified ::acme::g<>(C) deduces against a more
+constrained arrival acme::g in dependency.
+clang++-19 -std=c++20: pre exits 1; post_respell exits 5 (constrained arrival wins).
+slip verify must reject via FD-1's target and found set.
