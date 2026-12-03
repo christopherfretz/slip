@@ -11750,3 +11750,7 @@ mod pb224_review_cases;
 /// WP-234 (Design 227r P1): lookup holds extracted from Kiln's lookup-route records.
 #[path = "wp234_holds/cases.rs"]
 mod wp234_holds;
+
+/// Review-254 probes (local, not for merge).
+#[path = "zz_review-254/probes.rs"]
+mod zz_review_254;
