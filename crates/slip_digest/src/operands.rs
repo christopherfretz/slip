@@ -2470,8 +2470,9 @@ enum Keyed {
 ///   whose walk met a `new` and that holds a `Concept` entry: every
 ///   entry. Until the pin moves to Kiln WP-3640.
 /// - **T5**: a friend whose form is `Specialization`: every entry it
-///   holds (its own unit), and every entry of its holder, the
-///   befriending class ([`befriends_specialisation`]).
+///   holds (its own unit) or a prototype parameter it owns holds
+///   ([`friend_specialisation_param`], Kiln WP-4018), and every entry of
+///   its holder, the befriending class ([`befriends_specialisation`]).
 ///
 /// T2, T4 and T5's ranges are a holder's, built once over the whole table
 /// (`ledger::Ledger::ranges`). A specialisation's own row (Kiln §18.9) is
@@ -3213,9 +3214,14 @@ mod tests {
     // indeterminate at the pin (`spelling/friend-name`), so no `differ`
     // pair reaches the decision with a determinate unit: it is pinned on
     // the counters. The friend's `G *` (role `type`; `typename T::X` is
-    // `elaborated`) has a row per
-    // specialisation too, in no trigger's range: since fix round 6 it is
-    // written as `unjoined` (ruling 1, option (b)).
+    // `elaborated`) has a row per specialisation too. Until Kiln WP-4018
+    // its pattern entry's holder was a `ParmVar` of the class, in no
+    // trigger's range, so it was written as `unjoined` (fix round 6,
+    // ruling 1, option (b)); since WP-4018 (#1079, pin `647e2d61f`,
+    // WP-241) the friend owns that parameter, whose entries are in T5's
+    // range ([`friend_specialisation_param`]): all 4 rows are T5's, none
+    // is unjoined (`unjoined` keeps its `differ` pairs, e.g.
+    // `operands-unjoined-requires-clause`).
     #[test]
     fn a_specialisation_row_is_decided_on_its_pattern_entrys_holder() {
         let cs = counters_of(
@@ -3228,8 +3234,8 @@ G<n::R> gr;
 ",
         );
         assert_eq!(counter(&cs, "digest.operands.names.spec"), 4, "{cs:?}");
-        assert!(counter(&cs, "digest.operands.names.trigger.t5") >= 2, "{cs:?}");
-        assert_eq!(counter(&cs, "digest.operands.names.unjoined.type.none"), 2, "{cs:?}");
+        assert_eq!(counter(&cs, "digest.operands.names.trigger.t5"), 6, "{cs:?}");
+        assert_eq!(counter(&cs, "digest.operands.names.unjoined.type.none"), 0, "{cs:?}");
     }
 
     /// WP-210 deliverable 4: regression bound on operand-unit structure sizes
@@ -3657,8 +3663,10 @@ G<n::R> gr;
 int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
 "
                 .to_owned(),
-                "eb0d1c339b02760a9944d6d90f37f10a6269ebd98ff29bdb776fa1a05079191f",
-                "92cf7eaf6a07b3a90356f0000a227a7ea258d6559e84dcf8ad44216ff6015a00",
+                // WP-241 (Kiln WP-4018): the friend's `G *` rows are T5's, no
+                // longer `unjoined` (see the test above).
+                "d067284a4219fb068bd70bd1b4ae01dabfb3b6693a50a465cd5c603b48e1b620",
+                "ff4ec3172ef7d59077ad816fc17a55cafa683eebf9155c858c1ad8fc17640f91",
             ),
         ];
         let mut got = String::new();

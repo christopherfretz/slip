@@ -6508,13 +6508,18 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                 assert!(decl_within_owner(w, g, s));
             },
         );
+    }
 
-        // Case 5 (WP-241 item 8, re-check 237b N1): an explicit specialization
-        // followed by an explicit instantiation that has no effect
-        // ([temp.expl.spec]/7, [temp.explicit]/12), both the definition and the
-        // `extern` form. Kiln lists the no-effect directive in
-        // `explicit_inst_qualifiers`, so `f` counts as its own explicit
-        // instantiation, deliberately (see `is_own_explicit_instantiation`).
+    /// WP-241 item 8 (re-check 237b N1; case 5 of
+    /// `wp237_fr1_own_explicit_instantiation_and_decl_within_owner`, split out
+    /// for length — kills O1): an explicit specialization followed by an
+    /// explicit instantiation that has no effect ([temp.expl.spec]/7,
+    /// [temp.explicit]/12), both the definition and the `extern` form. Kiln
+    /// lists the no-effect directive in `explicit_inst_qualifiers`, so `f`
+    /// counts as its own explicit instantiation, deliberately (see
+    /// `is_own_explicit_instantiation`).
+    #[test]
+    fn wp241_n1_no_effect_explicit_inst_of_explicit_spec_is_own() {
         for inst in ["template void S<int>::f();", "extern template void S<int>::f();"] {
             wp237_check_reach(
                 &format!(

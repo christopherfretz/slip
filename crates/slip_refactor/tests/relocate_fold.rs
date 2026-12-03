@@ -5883,11 +5883,13 @@ fn fold_wp224_targs_only_target_ambiguous_via_label_index() {
     assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
 }
 
-/// F3 passing invariant (`224r` §4, over p7 and p7b): until Kiln WP-3899 lands, two TUs'
-/// explicit specialisations on TU-local `(anonymous namespace)::X` merge to one key, but S7
-/// and `check_ties` keep the primary template and specialisation strictly on the same side:
-/// `stay @<merged>`, `stay legacy::f`, and `stay <label>` produce the exact same stay set,
-/// and `moves @<merged>` alone never splits the specialisation from a staying template.
+/// F3 passing invariant (`224r` §4, over p7 and p7b): two TUs' explicit specialisations on
+/// TU-local `(anonymous namespace)::X`, which merged to one key until Kiln WP-3899 and
+/// WP-3996 and are now one TU-local unit per TU. S7 and `check_ties` keep the primary
+/// template and the specialisations strictly on the same side: `stay @<spec>` and
+/// `stay legacy::f` produce the exact same stay set (both TUs' specialisations stay),
+/// `stay <label>` names the two units and is refused as ambiguous (WP-241), and
+/// `moves @<spec>` alone never splits a specialisation from a staying template.
 #[test]
 fn fold_wp224_spec_pin_same_stay_set_as_template_pin() {
     for (tag, a_src, b_src) in [
@@ -5968,10 +5970,29 @@ fn fold_wp224_spec_pin_same_stay_set_as_template_pin() {
         };
         let out_by_key = run(&format!("stay @{k_spec}\n"));
         let out_by_name = run("stay legacy::f\n");
-        let out_by_label = run(&format!("stay {spec_label}\n"));
         assert_eq!(stay_keys(&out_by_key), stay_keys(&out_by_name), "{tag}: @key vs name");
-        assert_eq!(stay_keys(&out_by_label), stay_keys(&out_by_name), "{tag}: label vs name");
         assert!(out_by_key.stay_set.contains(&k_tpl) && out_by_key.stay_set.contains(&k_spec));
+        // Since Kiln WP-3996 (WP-241) each TU's specialisation is its own TU-local
+        // unit (a.cpp's and b.cpp's, one name): S7 keeps both with the template, and
+        // the label names two units, so a label stay is refused as ambiguous (WP-224)
+        // where before it named the one merged unit.
+        let specs: Vec<Digest> = all_f_local
+            .iter()
+            .filter(|(_, n)| n.contains("anonymous namespace"))
+            .map(|(k, _)| *k)
+            .collect();
+        assert_eq!(specs.len(), 2, "{tag}: one TU-local spec per TU: {all_f_local:?}");
+        assert!(specs.iter().all(|k| out_by_key.stay_set.contains(k)), "{tag}: {specs:?}");
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse(&format!("stay {spec_label}\n")).unwrap();
+        let err = fx.fold_with(&mut opts).unwrap_err();
+        assert!(
+            matches!(err, FoldError::PolicyAmbiguous { ref matches, .. } if matches.len() == 2),
+            "{tag}: {err}"
+        );
+        for k in &specs {
+            assert!(err.to_string().contains(&format!("(@{k})")), "{tag}: {err}");
+        }
 
         // `moves @<merged>` alone when primary template stays (`stay @<k_tpl>`) never splits them:
         // S7 holds both on the stay side, and `check_ties` rejects any split directly.
