@@ -30,7 +30,7 @@ use slip_model::formats::content_id;
 use slip_model::json::{self, Value};
 use slip_model::transform::Ownership;
 use slip_model::verdict::{FindingKind, VerdictKind};
-use slip_model::{Digest, Plan, RunRecord, Shard, Status};
+use slip_model::{Digest, End, Plan, RunRecord, Shard, Status};
 
 const SLIP: &str = env!("CARGO_BIN_EXE_slip");
 
@@ -473,7 +473,7 @@ fn s7_unverifiable_without_a_map_shard() {
 // address-space cap on spawn and finishes faster than the 50 ms RSS sampler.
 // Give `post/u1.cpp` a macro expansion (`S5` = 2^32 statements) that can never
 // fit in the cap, so verify's worker is deterministically killed by the 1 MiB
-// RSS cap (or `RLIMIT_AS`) while `f.parse()` still succeeds on `s/u1.cpp`.
+// RSS cap (`End::KilledMemory`) while `f.parse()` still succeeds on `s/u1.cpp`.
 #[test]
 fn s7_failed_by_the_memory_cap() {
     let f = two_units("failed");
@@ -510,6 +510,11 @@ fn s7_failed_by_the_memory_cap() {
     assert_eq!(shard.outcome.status, Status::Failed);
     let last = Fixture::run_record(&out).jobs.into_iter().rfind(|j| j.observer == o1).unwrap();
     assert_eq!(last.shard, Some(id), "the failed shard is this run's");
+    assert_eq!(
+        last.end,
+        End::KilledMemory,
+        "WP-269 N-1: job must be killed by the memory cap, not a crash or AS abort: {last:?}"
+    );
 }
 
 // spec/exec.md §8.7: a run over an empty selection is incomplete, with the

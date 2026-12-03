@@ -1408,3 +1408,108 @@ fn dependent_coawait_oper_lookups_not_duplicated_in_own_spelling() {
         assert!(saw_coawait_with_oper > 0, "expected DependentCoawaitExpr with oper_lookups entry");
     });
 }
+
+/// WP-269 N-2 (WP-260 follow-up): at Kiln `89a60edbe` (WP-4058), qualified
+/// dependent `Function` friend rows carry `DEPENDENT | FOUND_COMPLETE` and a
+/// populated `found` set (`spec/ast.md` §23.3), and `write_unresolved_friend_form`
+/// writes those `found` refs into the stream (`write_refs_sorted`).
+///
+/// Pins that on `namespace legacy { void f(int); void f(long); template <class T>
+/// struct S { friend void legacy::f(T); }; }`:
+/// - Kiln records `DEPENDENT | FOUND_COMPLETE` and 2 `found` candidates;
+/// - adding a 3rd overload (`void f(double);`) or dropping an overload changes
+///   `legacy::S`'s digest (and the content-keyed friend unit);
+/// - reordering `void f(long); void f(int);` leaves `legacy::S`'s digest identical;
+/// - adding an unrelated declaration (`void other(int);`) leaves `legacy::S`'s
+///   digest identical.
+#[test]
+fn wp269_qualified_dependent_friend_found_set_in_digest() {
+    use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormFlags, FriendFormKind};
+
+    let base = "namespace legacy {\n\
+                void f(int);\n\
+                void f(long);\n\
+                template <class T> struct S { friend void legacy::f(T); };\n\
+                }\n";
+    let reordered = "namespace legacy {\n\
+                     void f(long);\n\
+                     void f(int);\n\
+                     template <class T> struct S { friend void legacy::f(T); };\n\
+                     }\n";
+    let added_overload = "namespace legacy {\n\
+                          void f(int);\n\
+                          void f(long);\n\
+                          void f(double);\n\
+                          template <class T> struct S { friend void legacy::f(T); };\n\
+                          }\n";
+    let one_overload = "namespace legacy {\n\
+                        void f(int);\n\
+                        template <class T> struct S { friend void legacy::f(T); };\n\
+                        }\n";
+    let unrelated = "namespace legacy {\n\
+                     void f(int);\n\
+                     void f(long);\n\
+                     void other(int);\n\
+                     template <class T> struct S { friend void legacy::f(T); };\n\
+                     }\n";
+
+    // Precondition: Kiln records DEPENDENT | FOUND_COMPLETE and 2 found candidates on `base`.
+    crate::decl_func::tests::with_walk(base, |w| {
+        let mut saw_friend = 0usize;
+        for d in w.ast.decls.ids() {
+            if w.ast.decls.get(d).kind() != DeclKind::Friend {
+                continue;
+            }
+            saw_friend += 1;
+            let FriendFormAnswer::Row(v) = w.ast.friend_form(d) else {
+                panic!("expected FriendFormAnswer::Row on qualified dependent friend");
+            };
+            assert_eq!(v.kind(), FriendFormKind::Function);
+            assert!(
+                v.form()
+                    .flags
+                    .contains(FriendFormFlags::DEPENDENT | FriendFormFlags::FOUND_COMPLETE),
+                "expected DEPENDENT | FOUND_COMPLETE, got {:?}",
+                v.form().flags
+            );
+            assert!(v.form().qualifier.is_some());
+            assert!(v.form().entity.is_none());
+            assert_eq!(v.found().len(), 2, "expected 2 found candidates (f(int), f(long))");
+        }
+        assert_eq!(saw_friend, 1);
+    });
+
+    let u_base = units(base);
+    let u_reordered = units(reordered);
+    let u_added = units(added_overload);
+    let u_one = units(one_overload);
+    let u_unrelated = units(unrelated);
+
+    for (label, map) in [
+        ("base", &u_base),
+        ("reordered", &u_reordered),
+        ("added", &u_added),
+        ("one", &u_one),
+        ("unrelated", &u_unrelated),
+    ] {
+        let s = map.get("legacy::S").unwrap_or_else(|| panic!("{label}: missing legacy::S"));
+        assert!(s.causes.is_empty(), "{label}: unexpected causes on legacy::S: {:?}", s.causes);
+    }
+
+    assert_eq!(
+        u_base["legacy::S"].digest, u_reordered["legacy::S"].digest,
+        "overload declaration order must not change legacy::S digest (write_refs_sorted)"
+    );
+    assert_eq!(
+        u_base["legacy::S"].digest, u_unrelated["legacy::S"].digest,
+        "unrelated declaration must not change legacy::S digest"
+    );
+    assert_ne!(
+        u_base["legacy::S"].digest, u_added["legacy::S"].digest,
+        "adding a 3rd overload to found must change legacy::S digest"
+    );
+    assert_ne!(
+        u_base["legacy::S"].digest, u_one["legacy::S"].digest,
+        "dropping an overload from found must change legacy::S digest"
+    );
+}

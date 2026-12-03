@@ -2731,3 +2731,120 @@ fn wp260_friend_context_holds_only_parm_vars() {
         });
     }
 }
+
+/// WP-269 N-4 (ledger row-10 follow-up pin): at Kiln `89a60edbe` (WP-4058,
+/// `spec/ast.md` §23.3):
+/// 1. The ledger row-10 repro with an added `f(long)` overload —
+///    `friend void legacy::f(int);` inside a class template — is NO LONGER
+///    `DEPENDENT`: `flags == 0`, empty `found`, `FriendFormView::entity()`
+///    resolves directly to `f(int)` (and NOT `f(long)`), and the written-ref
+///    row carries `RouteState::Complete` targeting `f(int)`. The code
+///    replacing `functions_by_name` ties only that matched target (`f(int)`).
+/// 2. In contrast, a dependent signature `friend void legacy::f(T);` carries
+///    `DEPENDENT | FOUND_COMPLETE`, `entity == None`, and `found == [f(int), f(long)]`,
+///    so `found` is consulted only for `DEPENDENT | FOUND_COMPLETE` rows.
+#[test]
+fn wp269_row10_non_dependent_friend_target_vs_dependent_found() {
+    use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormFlags, FriendFormKind};
+    use slip_kiln::kiln::ast::ids::TypeId;
+    use slip_kiln::kiln::ast::types::TypeView;
+    use slip_kiln::kiln::ast::written_refs::{RefQualifier, RouteState};
+
+    let find_overloads_and_friend = |u: &Unit<'_>| -> (DeclId, DeclId, DeclId) {
+        let ast = u.ast();
+        let (mut f_int, mut f_long, mut friend_decl) = (None, None, None);
+        for d in ast.decls.ids() {
+            match ast.decls.get(d).kind() {
+                DeclKind::Function
+                    if ident_of(u, d).as_deref() == Some("f") && d == ast.first(d) =>
+                {
+                    let ty = ast.decls.get(d).ty().expect("fn type");
+                    let TypeView::Function(p) = ast.types.view(ty.ty()) else { continue };
+                    match ast.types.params(&p).first().map(|qt| qt.ty()) {
+                        Some(TypeId::INT) => f_int = Some(d),
+                        Some(TypeId::LONG) => f_long = Some(d),
+                        _ => {}
+                    }
+                }
+                DeclKind::Friend => {
+                    assert!(friend_decl.is_none(), "expected single Friend decl");
+                    friend_decl = Some(d);
+                }
+                _ => {}
+            }
+        }
+        (f_int.expect("f(int)"), f_long.expect("f(long)"), friend_decl.expect("friend decl"))
+    };
+
+    // 1. Non-dependent row-10 repro with added `f(long)` overload.
+    let non_dep = "\
+        namespace legacy {\n\
+        void f(int);\n\
+        void f(long);\n\
+        template <class T> struct S { friend void legacy::f(int); };\n\
+        }\n";
+    with_unit("wp269_row10_non_dep", non_dep, |u| {
+        let ast = u.ast();
+        let (f_int, f_long, friend_decl) = find_overloads_and_friend(u);
+
+        let FriendFormAnswer::Row(v) = ast.friend_form(friend_decl) else {
+            panic!("expected FriendFormAnswer::Row for non-dependent qualified friend");
+        };
+        assert_eq!(v.kind(), FriendFormKind::Function);
+        assert_eq!(
+            v.form().flags.bits(),
+            0,
+            "non-dependent friend must have flags == 0, got {:?}",
+            v.form().flags
+        );
+        assert!(!v.found_complete(), "FOUND_COMPLETE applies only to dependent rows");
+        assert_eq!(v.found().len(), 0, "non-dependent row must have empty found");
+        let ent = v.entity().expect("non-dependent friend must resolve to matched target");
+        assert_eq!(ast.first(ent), ast.first(f_int), "must target f(int)");
+        assert_ne!(ast.first(ent), ast.first(f_long), "must NOT target f(long)");
+
+        // Written-ref row for `legacy::f` in the friend is qualified, Complete, targeting `f(int)`.
+        let refs = &ast.written_refs;
+        let friend_refs: Vec<_> = refs
+            .iter()
+            .filter(|(_, e)| {
+                e.qualifier != RefQualifier::NONE
+                    && e.entity.is_some_and(|x| ast.first(x) == ast.first(f_int))
+            })
+            .collect();
+        assert_eq!(friend_refs.len(), 1, "expected 1 qualified written-ref row targeting f(int)");
+        assert_eq!(
+            refs.route_state(friend_refs[0].0),
+            RouteState::Complete,
+            "written-ref route_state must be Complete"
+        );
+    });
+
+    // 2. Dependent overload repro: `DEPENDENT | FOUND_COMPLETE` with both `f(int)` and `f(long)`.
+    let dep = "\
+        namespace legacy {\n\
+        void f(int);\n\
+        void f(long);\n\
+        template <class T> struct S { friend void legacy::f(T); };\n\
+        }\n";
+    with_unit("wp269_row10_dep", dep, |u| {
+        let ast = u.ast();
+        let (f_int, f_long, friend_decl) = find_overloads_and_friend(u);
+
+        let FriendFormAnswer::Row(v) = ast.friend_form(friend_decl) else {
+            panic!("expected FriendFormAnswer::Row for dependent qualified friend");
+        };
+        assert_eq!(v.kind(), FriendFormKind::Function);
+        assert!(
+            v.form().flags.contains(FriendFormFlags::DEPENDENT | FriendFormFlags::FOUND_COMPLETE),
+            "dependent friend must have DEPENDENT | FOUND_COMPLETE, got {:?}",
+            v.form().flags
+        );
+        assert!(v.found_complete());
+        assert!(v.entity().is_none(), "dependent friend must not resolve to a single entity");
+        let found: Vec<DeclId> = v.found().map(|d| ast.first(d)).collect();
+        assert_eq!(found.len(), 2, "expected 2 found candidates, got {found:?}");
+        assert!(found.contains(&ast.first(f_int)), "found must contain f(int)");
+        assert!(found.contains(&ast.first(f_long)), "found must contain f(long)");
+    });
+}

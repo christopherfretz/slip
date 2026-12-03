@@ -2840,3 +2840,126 @@ fn adl_hold_rv_p8_p9_p11_p13_no_overstay() {
     assert_hold_golden("adl_hold_rv_p13", &r13, &[]);
     assert!(!stays_either(&r13, "legacy::g"), "g over-stays:\n{}", r13.summary());
 }
+
+/// WP-269 SF (review-260 repro + boundary variants): a dependent qualified call
+/// `legacy::f(t)` (with overloaded `f(int)` / `f(long)` so the pattern row has
+/// `entity == None`, `how == RefLookup::None`, and `qualifier != NONE`) carries a Kiln
+/// WP-4142 `RouteKind::Qualified` route and MUST be skipped by `row.qualified` at the top
+/// of `holds.rs::process_row` (not reach the fail-closed `Qualified` arm). Narrowing the
+/// outer skip to `row.how == RefLookup::Qualified` (mutant M1) fails this test with
+/// `lookup_unknown:`.
+///
+/// Variant probes covered:
+/// - `uninst`: exact review repro (uninstantiated `g(T t)` calling `legacy::f(t)`);
+/// - `inst_global`: instantiated `g(T t)` calling both `legacy::f(t)` and `::legacy::f(t)`;
+/// - `nondep`: non-dependent qualified call `legacy::f(0)` (`how == RefLookup::Qualified`);
+/// - `global_new`: global-qualified `::new`, `::delete`, `::operator new`, `::operator delete`;
+/// - `qual_adl`: qualified `::legacy::f(s)` / `legacy::f(s)` alongside unqualified ADL `f(s)`.
+#[test]
+fn wp269_qualified_dependent_call_and_variants() {
+    // 1. Exact review-260 repro (uninstantiated template pattern with dependent `legacy::f(t)`).
+    let uninst_x = "#pragma once\n\
+                    namespace legacy {\n\
+                    int f(int);\n\
+                    int f(long);\n\
+                    template <class T> int g(T t) { return $(legacy::f|legacy::f(int))(t); }\n\
+                    }\n";
+    let uninst_m = "#include \"x.h\"\nint main() { return 0; }\n";
+    let r_uninst = run_full(
+        "wp269_qual_dep_uninst",
+        &[("x.h", uninst_x), ("m.cpp", uninst_m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden("wp269_qual_dep_uninst", &r_uninst, &[]);
+    assert!(!stays_either(&r_uninst, "legacy::g"), "g over-stays:\n{}", r_uninst.summary());
+
+    // 2. Instantiated dependent qualified + global-qualified calls (`legacy::f(t)` + `::legacy::f(t)`).
+    let inst_x = "#pragma once\n\
+                  namespace legacy {\n\
+                  inline int f(int) { return 1; }\n\
+                  inline int f(long) { return 2; }\n\
+                  template <class T> int g(T t) {\n\
+                      return $(legacy::f|legacy::f(int))(t) + $(::legacy::f|legacy::f(int))(t);\n\
+                  }\n\
+                  }\n";
+    let inst_m = "#include \"x.h\"\n\
+                  int main() { return ($(legacy::g)(0) + $(legacy::g)(0L) == 6) ? 0 : 1; }\n";
+    let r_inst = run_full(
+        "wp269_qual_dep_inst",
+        &[("x.h", inst_x), ("m.cpp", inst_m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden("wp269_qual_dep_inst", &r_inst, &[]);
+    assert!(!stays_either(&r_inst, "legacy::g"), "g over-stays:\n{}", r_inst.summary());
+
+    // 3. Non-dependent qualified call (`how == RefLookup::Qualified`).
+    let nondep_x = "#pragma once\n\
+                    namespace legacy {\n\
+                    inline int f(int) { return 1; }\n\
+                    inline int f(long) { return 2; }\n\
+                    inline int h() { return $(legacy::f|legacy::f(int))(0) + $(legacy::f|legacy::f(long))(0L); }\n\
+                    }\n";
+    let nondep_m = "#include \"x.h\"\n\
+                    int main() { return $(legacy::h)() == 3 ? 0 : 1; }\n";
+    let r_nondep = run_full(
+        "wp269_qual_nondep",
+        &[("x.h", nondep_x), ("m.cpp", nondep_m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden("wp269_qual_nondep", &r_nondep, &[]);
+    assert!(!stays_either(&r_nondep, "legacy::h"), "h over-stays:\n{}", r_nondep.summary());
+
+    // 4. Global-qualified `::new`, `::delete`, `::operator new`, `::operator delete`.
+    let new_x = "#pragma once\n\
+                 namespace legacy {\n\
+                 struct S { int v = 4; };\n\
+                 inline int h() {\n\
+                     S *p = ::new S;\n\
+                     int *q = static_cast<int *>(::operator new(sizeof(int)));\n\
+                     *q = p->v;\n\
+                     int r = *q;\n\
+                     ::operator delete(q);\n\
+                     ::delete p;\n\
+                     return r;\n\
+                 }\n\
+                 }\n";
+    let new_m = "#include \"x.h\"\n\
+                 int main() { return $(legacy::h)() == 4 ? 0 : 1; }\n";
+    let r_new = run_full(
+        "wp269_qual_global_new",
+        &[("x.h", new_x), ("m.cpp", new_m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden("wp269_qual_global_new", &r_new, &[]);
+    assert!(!stays_either(&r_new, "legacy::h"), "h over-stays:\n{}", r_new.summary());
+
+    // 5. Qualified calls (`::legacy::f(s)`, `legacy::f(s)`) alongside unqualified ADL `f(s)`.
+    let adl_x = "#pragma once\n\
+                 namespace legacy {\n\
+                 struct S {};\n\
+                 inline int f(S) { return 1; }\n\
+                 inline int u() {\n\
+                     S s;\n\
+                     return $(::legacy::f|legacy::f)(s) + $(legacy::f|legacy::f)(s) + $(f|legacy::f)(s);\n\
+                 }\n\
+                 }\n";
+    let adl_m = "#include \"x.h\"\n\
+                 int main() { return $(legacy::u)() == 3 ? 0 : 1; }\n";
+    let r_adl = run_full(
+        "wp269_qual_and_adl",
+        &[("x.h", adl_x), ("m.cpp", adl_m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden("wp269_qual_and_adl", &r_adl, &[]);
+    assert!(!stays_either(&r_adl, "legacy::u"), "u over-stays:\n{}", r_adl.summary());
+}

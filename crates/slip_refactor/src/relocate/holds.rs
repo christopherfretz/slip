@@ -404,11 +404,20 @@ fn process_row(
 
     for route in routes {
         match route.kind {
-            KilnRouteKind::AdlFriend { .. } | KilnRouteKind::Qualified { .. } => {
-                // AdlFriend: always alive (the class is associated wherever it is, and the
-                // friend's text is the class's).
-                // Qualified (Kiln WP-4142): outside Design 227r kind 7.
+            KilnRouteKind::AdlFriend { .. } => {
+                // Always alive (the class is associated wherever it is, and the friend's text
+                // is the class's).
                 return Ok(());
+            }
+            KilnRouteKind::Qualified { .. } => {
+                // Kiln WP-4142 qualified routes are outside Design 227r kind 7; every
+                // qualified row is skipped at the top of `process_row`. Fail closed if an
+                // unqualified row ever carries one (WP-269 SF).
+                return Err(format!(
+                    "lookup_unknown: {} carries an unexpected Qualified route outside Design \
+                     227r kind 7 (`spec/migrate.md` §2.2, kind 7)",
+                    row_label(ast, row),
+                ));
             }
             KilnRouteKind::AdlNamespace { ns } => {
                 let f =
@@ -1375,5 +1384,186 @@ mod tests {
             fact.rows[0].routes[0]
         );
         assert_eq!(fact.rows[0].routes[0].kind, ModelRouteKind::OrdNs);
+    }
+
+    /// WP-269 SF: `KilnRouteKind::Qualified` in `process_row`'s route loop MUST fail closed
+    /// with `lookup_unknown:` instead of returning `Ok(())` (which would silently drop holds).
+    /// Covers:
+    /// - unqualified row carrying `[Qualified]` -> `lookup_unknown:`;
+    /// - unqualified row carrying `[AdlNamespace, Qualified]` (keyed `found` and distinct keyed
+    ///   bringer so `AdlNamespace` does not short-circuit) -> `lookup_unknown:`;
+    /// - unqualified row carrying `[Ordinary, Qualified]` -> `lookup_unknown:`;
+    /// - control: unqualified row carrying `[AdlFriend]` -> still `Ok` (always-alive);
+    /// - control: qualified row (`qualifier != NONE`, `how = None`, `entity = None`) carrying
+    ///   `[Qualified]` -> skipped by outer `row.qualified` check, returns `Ok`.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "hand-built synthetic AST and SourceManager fixture")]
+    fn wp269_unqualified_row_with_qualified_route_fails_closed() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("synthetic_wp269_qual_route.cpp");
+        let path_bytes = path.as_os_str().as_encoded_bytes().to_vec();
+        let mut ov = Overlay::new();
+        ov.create(&path, Arc::from(b"namespace legacy { void f(); void b(); }\n".as_slice()))
+            .unwrap();
+        let sm = SourceManager::new();
+        sm.set_overlay(Arc::new(ov));
+        let fid = sm.load_regular_file(&path).unwrap();
+        let loc = sm.loc(fid, 0);
+
+        let interner = Arc::new(Interner::new());
+        let leg_sym = interner.intern("legacy");
+        let f_sym = interner.intern("f");
+        let b_sym = interner.intern("b");
+        let mut ast = Ast::new(interner, TypeContext::default());
+        let tu = ast.tu;
+        let fn_ty = ast.types.function(
+            QualType::unqual(TypeId::VOID),
+            &[],
+            FuncInfo::default(),
+            ExcSpec::None,
+        );
+        let legacy_ns = AstBuilder::new(&mut ast).namespace(
+            DeclHead::new(tu, DeclName::ident(leg_sym), loc),
+            false,
+            None,
+        );
+        let f_decl = AstBuilder::new(&mut ast).function(
+            DeclHead::new(legacy_ns, DeclName::ident(f_sym), loc),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::default(),
+            None,
+        );
+        let b_decl = AstBuilder::new(&mut ast).function(
+            DeclHead::new(legacy_ns, DeclName::ident(b_sym), loc),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::default(),
+            None,
+        );
+
+        let run_case = |qualifier: RefQualifier,
+                        entity: Option<DeclId>,
+                        how: RefLookup,
+                        with_adl: bool,
+                        routes: &[KilnRoute]| {
+            let mut refs = WrittenRefs::default();
+            refs.set_on(true);
+            let id = refs
+                .push(WrittenRef {
+                    range: Span::new(loc, loc),
+                    entity,
+                    found: entity,
+                    enclosing: Some(b_decl),
+                    qualifier,
+                    role: RefRole::Operator,
+                    flags: 0,
+                    extra_flags: 0,
+                    how,
+                })
+                .expect("push written ref");
+            if with_adl {
+                refs.set_adl(id, AdlSet::with_bringers(&[legacy_ns], &[], &[], &[&[b_decl]]));
+            }
+            let rs = refs.intern_routes(&[], routes, ROUTES_COMPLETE);
+            refs.set_routes(id, rs);
+
+            let pb = path_bytes.clone();
+            let sp = move |f: FileId| if f == fid { pb.clone() } else { Vec::new() };
+            let ownership = Ownership {
+                owned: vec![path_bytes.clone()],
+                readonly: Vec::new(),
+                rebuilt: Vec::new(),
+            };
+            let ro_files = slip_digest::ReadOnlyFiles::new(Some(&ownership), &sm, &sp);
+            let input =
+                slip_digest::Input { ast: &ast, sm: &sm, subject_path: &sp, inclusions: None };
+            let mut keys = Keys::with_read_only(&input, slip_digest::ReadOnly::files(&ro_files));
+            let migrate_rule = MigrateRule::parse("legacy", "acme").unwrap();
+            let (mut ns_cache, mut file_cache, mut ties) = (
+                NsCache::new(&migrate_rule),
+                FileCache::new(&ownership, &sp),
+                FriendTies::default(),
+            );
+            collect_from_refs(
+                &ast,
+                &sm,
+                &refs,
+                Some(&path_bytes),
+                &migrate_rule,
+                &mut keys,
+                &mut ns_cache,
+                &mut file_cache,
+                &mut ties,
+            )
+        };
+
+        let qual_route = KilnRoute {
+            kind: KilnRouteKind::Qualified { ns: legacy_ns, path: QualPath::EMPTY },
+            found: f_decl,
+        };
+        let adl_ns_route =
+            KilnRoute { kind: KilnRouteKind::AdlNamespace { ns: legacy_ns }, found: f_decl };
+        let ord_route = KilnRoute {
+            kind: KilnRouteKind::Ordinary { scope: legacy_ns, udir: None, path: QualPath::EMPTY },
+            found: f_decl,
+        };
+        let adl_friend_route =
+            KilnRoute { kind: KilnRouteKind::AdlFriend { class: b_decl }, found: f_decl };
+
+        // 1. Unqualified row with [Qualified] -> fails closed.
+        let err = run_case(
+            RefQualifier::NONE,
+            Some(f_decl),
+            RefLookup::Unqualified,
+            false,
+            &[qual_route],
+        )
+        .expect_err("unqualified row with Qualified route must fail closed");
+        assert!(
+            err.starts_with("lookup_unknown:") && err.contains("unexpected Qualified route"),
+            "unexpected error for [Qualified]: {err}"
+        );
+
+        // 2. Unqualified row with [AdlNamespace, Qualified] -> fails closed (never drops ADL hold).
+        let err_adl = run_case(
+            RefQualifier::NONE,
+            Some(f_decl),
+            RefLookup::Adl,
+            true,
+            &[adl_ns_route, qual_route],
+        )
+        .expect_err("unqualified row with [AdlNamespace, Qualified] must fail closed");
+        assert!(
+            err_adl.starts_with("lookup_unknown:")
+                && err_adl.contains("unexpected Qualified route"),
+            "unexpected error for [AdlNamespace, Qualified]: {err_adl}"
+        );
+
+        // 3. Unqualified row with [Ordinary, Qualified] -> fails closed.
+        let err_ord = run_case(
+            RefQualifier::NONE,
+            Some(f_decl),
+            RefLookup::Unqualified,
+            false,
+            &[ord_route, qual_route],
+        )
+        .expect_err("unqualified row with [Ordinary, Qualified] must fail closed");
+        assert!(
+            err_ord.starts_with("lookup_unknown:")
+                && err_ord.contains("unexpected Qualified route"),
+            "unexpected error for [Ordinary, Qualified]: {err_ord}"
+        );
+
+        // 4. Control: [AdlFriend] remains always-alive (`Ok`, no hold).
+        let ok_friend =
+            run_case(RefQualifier::NONE, Some(f_decl), RefLookup::Adl, true, &[adl_friend_route])
+                .expect("AdlFriend must remain always-alive");
+        assert!(ok_friend.is_empty(), "AdlFriend should produce no hold: {ok_friend:?}");
+
+        // 5. Control: qualified row with `how == None` and `entity == None` is skipped by
+        //    `row.qualified` at the top of `process_row` (`Ok`, no hold).
+        let ok_qual = run_case(RefQualifier::GLOBAL, None, RefLookup::None, false, &[qual_route])
+            .expect("qualified row must be skipped by outer row.qualified guard");
+        assert!(ok_qual.is_empty(), "skipped qualified row should produce no hold: {ok_qual:?}");
     }
 }
