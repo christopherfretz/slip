@@ -1,0 +1,4 @@
+# WP-231 fix round 1 (design 231r G1): `Alias a{1}` deduces through an alias
+# template, so `<order>` is indeterminate (`kiln/alias-ctad-deducibility`,
+# ledger row 78) on both sides until Kiln WP-4189.
+indeterminate <order>::<operands>

@@ -799,6 +799,9 @@ pub enum Expect {
     /// Side A only is flagged indeterminate (used in `differ` when side A
     /// triggers a Kiln `spec-row-miss` that side B does not).
     IndeterminateA(String),
+    /// Side B only is flagged indeterminate (a `differ` test whose side B
+    /// alone deduces through an alias template: design 231r G1).
+    IndeterminateB(String),
     /// The derived units under a key of the name differ in any way,
     /// presence included; under `exact derived` (and in
     /// [`derived_differences`]), both sides have one and they differ.
@@ -821,6 +824,7 @@ impl Expect {
             | Self::Removed(n)
             | Self::Indeterminate(n)
             | Self::IndeterminateA(n)
+            | Self::IndeterminateB(n)
             | Self::DerivedChanged(n)
             | Self::DerivedAdded(n)
             | Self::DerivedRemoved(n)
@@ -836,6 +840,7 @@ impl Expect {
             Self::Removed(_) => "removed",
             Self::Indeterminate(_) => "indeterminate",
             Self::IndeterminateA(_) => "indeterminate-a",
+            Self::IndeterminateB(_) => "indeterminate-b",
             Self::DerivedChanged(_) => "derived-changed",
             Self::DerivedAdded(_) => "derived-added",
             Self::DerivedRemoved(_) => "derived-removed",
@@ -886,6 +891,7 @@ fn read_expect(dir: &Path) -> Result<(BTreeSet<Expect>, bool), String> {
             "removed" => Expect::Removed(name),
             "indeterminate" => Expect::Indeterminate(name),
             "indeterminate-a" => Expect::IndeterminateA(name),
+            "indeterminate-b" => Expect::IndeterminateB(name),
             "derived-changed" => Expect::DerivedChanged(name),
             "derived-added" => Expect::DerivedAdded(name),
             "derived-removed" => Expect::DerivedRemoved(name),
@@ -937,6 +943,7 @@ pub fn expect_text(text: &str, own: impl Fn(&str) -> bool) -> Result<ExpectText,
             "removed" => Expect::Removed(name),
             "indeterminate" => Expect::Indeterminate(name),
             "indeterminate-a" => Expect::IndeterminateA(name),
+            "indeterminate-b" => Expect::IndeterminateB(name),
             "derived-changed" => Expect::DerivedChanged(name),
             "derived-added" => Expect::DerivedAdded(name),
             "derived-removed" => Expect::DerivedRemoved(name),

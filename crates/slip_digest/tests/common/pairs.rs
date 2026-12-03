@@ -64,7 +64,8 @@ fn hard(a: &Digested, b: &Digested) -> Vec<String> {
 /// rule 3, WP-124): every unit of either side flagged for a cause other
 /// than `Pending` must be named by one, as `<name>` or as `<name>
 /// (<cause>)`, and every line must name such a unit on both sides (on
-/// side B, by name or by the key the line named on side A). The
+/// side B, by name or by the key the line named on side A;
+/// `indeterminate-a` and `indeterminate-b` lines on that side only). The
 /// keys of the units the lines name are left out of the comparison (an
 /// indeterminate unit equals nothing). Returns the problems and those keys.
 fn held_indeterminate(
@@ -83,13 +84,20 @@ fn held_indeterminate(
             _ => None,
         })
         .collect();
+    let lines_b: BTreeSet<&str> = expect
+        .iter()
+        .filter_map(|e| match e {
+            Expect::Indeterminate(n) | Expect::IndeterminateB(n) => Some(n.as_str()),
+            _ => None,
+        })
+        .collect();
     let mut problems = Vec::new();
     let mut held = BTreeSet::new();
     // The keys side A's `indeterminate` lines named: on side B a line also
     // names the unit of such a key, which a rename of the relocation spells
     // otherwise (`f()::<operands>` on A is `start()::<operands>` on B).
     let mut by_key: BTreeMap<Digest, &str> = BTreeMap::new();
-    for (side, d, lines) in [("A", a, &lines_a), ("B", b, &lines_both)] {
+    for (side, d, lines) in [("A", a, &lines_a), ("B", b, &lines_b)] {
         let mut named = BTreeSet::new();
         for (k, v) in &d.units {
             for u in v {
@@ -135,7 +143,7 @@ fn held_indeterminate(
 pub fn differ(dir: &Path) -> Result<Vec<String>, String> {
     let expect = expect(dir)?;
     let exact = exact_derived(dir)?;
-    if expect.iter().all(|e| matches!(e, Expect::Indeterminate(_) | Expect::IndeterminateA(_))) {
+    if expect.iter().all(|e| matches!(e, Expect::Indeterminate(_) | Expect::IndeterminateA(_) | Expect::IndeterminateB(_))) {
         return Err(if exact {
             "a differ test needs at least one line in expect.txt besides `exact derived` and `indeterminate`".into()
         } else {
@@ -185,7 +193,7 @@ pub fn judge_differ(
     }
     let want: BTreeSet<Expect> = expect
         .iter()
-        .filter(|e| !matches!(e, Expect::Indeterminate(_) | Expect::IndeterminateA(_)))
+        .filter(|e| !matches!(e, Expect::Indeterminate(_) | Expect::IndeterminateA(_) | Expect::IndeterminateB(_)))
         .cloned()
         .collect();
     if got != want {

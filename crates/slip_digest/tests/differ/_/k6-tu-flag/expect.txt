@@ -8,3 +8,7 @@ derived-changed <deduction guide for GA><X>(X)
 derived-changed flag::<value>
 derived-added G<long>
 derived-removed G<X>
+# WP-231 fix round 1 (design 231r G1): the TU deduces class template
+# arguments through an alias template, so `<order>` is indeterminate
+# (`kiln/alias-ctad-deducibility`, ledger row 78) until Kiln WP-4189.
+indeterminate <order>::<operands> (unsupported kiln/alias-ctad-deducibility)

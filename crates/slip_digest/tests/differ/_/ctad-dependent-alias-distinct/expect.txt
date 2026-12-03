@@ -3,3 +3,7 @@ removed template <class> decltype(S(t)) f(type-parameter-0-0)
 changed template <class> void g(type-parameter-0-0)
 added template <class> decltype(AS(t)) k(type-parameter-0-0)
 removed template <class> decltype(S(t)) k(type-parameter-0-0)
+# WP-231 fix round 1 (design 231r G1): side B deduces class template
+# arguments through an alias template, so `<order>` is indeterminate
+# (`kiln/alias-ctad-deducibility`, ledger row 78) until Kiln WP-4189.
+indeterminate-b <order>::<operands> (unsupported kiln/alias-ctad-deducibility)
