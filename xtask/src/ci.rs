@@ -40,8 +40,9 @@
 //! the first step that runs cargo, `ci` runs
 //! `cargo run --quiet --package xtask -- ci-env` in the gate environment with
 //! `CARGO_TARGET_<TRIPLE>_RUNNER` overridden for that one command to a
-//! pass-through executable (`/usr/bin/env --`) so no configured target runner
-//! alters the environment, and fails with `ci: FAILED (cargo-env)` if the
+//! pass-through that parses no arguments (this `xtask`, `ci-env-exec`:
+//! [`ci_env_passthrough_runner`], [`crate::ci_env_exec`]) so no configured target runner alters the
+//! environment, and fails with `ci: FAILED (cargo-env)` if the
 //! probe exits non-zero, produces malformed/empty output, or cargo injects any
 //! variable outside [`CARGO_ENV_EXEMPT_EXACT`] / [`CARGO_ENV_EXEMPT_PREFIXES`]
 //! (with `PATH` allowing only rustup's leading `$CARGO_HOME/bin` or
@@ -325,6 +326,11 @@ pub struct StepEnv {
     pub host_root: PathBuf,
     /// Skip reason substrings forbidden via [`REQUIRE_NO_SKIPS_ENV`].
     pub require_no_skips: Vec<String>,
+    /// The `xtask` executable whose `ci-env-exec` command is the entry
+    /// probe's target runner ([`ci_env_passthrough_runner`]); `ci`'s own
+    /// executable in [`main`], `None` in tests that drive [`run`] with a
+    /// fake `xtask`.
+    pub probe_runner: Option<PathBuf>,
 }
 
 impl Default for StepEnv {
@@ -344,6 +350,7 @@ impl Default for StepEnv {
             dropped_slip_kiln_vars: Vec::new(),
             host_root: PathBuf::from("/"),
             require_no_skips: Vec::new(),
+            probe_runner: None,
         }
     }
 }
@@ -416,6 +423,7 @@ impl StepEnv {
             dropped_slip_kiln_vars: dropped.into_iter().collect(),
             host_root,
             require_no_skips,
+            probe_runner: None,
         }
     }
 
@@ -1011,11 +1019,16 @@ pub fn run(
     let _ = out.flush();
 
     let needs_cargo_probe = opts.steps.iter().any(|&s| !matches!(s, "preflight" | "lint"));
-    if needs_cargo_probe && !probe_cargo_env(cargo, root, env, out) {
-        let _ = writeln!(out, "ci: FAILED (cargo-env)");
-        let _ = out.flush();
-        return false;
-    }
+    let cargo_dylib_path = if needs_cargo_probe {
+        let Ok(dylib) = probe_cargo_env(cargo, root, env, out) else {
+            let _ = writeln!(out, "ci: FAILED (cargo-env)");
+            let _ = out.flush();
+            return false;
+        };
+        dylib
+    } else {
+        None
+    };
 
     let needs_test_runner = opts.steps.iter().any(|&s| matches!(s, "test" | "kiln"));
     let resolved_runner = if needs_test_runner {
@@ -1045,30 +1058,14 @@ pub fn run(
             xtask,
             env,
             resolved_runner.as_deref(),
+            cargo_dylib_path.as_deref(),
             &host_info,
             &host_line,
             out,
         );
         all_skips.extend(outcome.skips);
         if outcome.ok {
-            let secs = start.elapsed().as_secs_f64();
-            match outcome.test_stats {
-                Some((count, Some((longest_name, longest_dur)))) => {
-                    let word = if count == 1 { "binary" } else { "binaries" };
-                    let _ = writeln!(
-                        out,
-                        "{name}: ok ({secs:.1}s; {count} {word}, longest {longest_name} {:.1}s)",
-                        longest_dur.as_secs_f64()
-                    );
-                }
-                Some((count, None)) => {
-                    let word = if count == 1 { "binary" } else { "binaries" };
-                    let _ = writeln!(out, "{name}: ok ({secs:.1}s; {count} {word})");
-                }
-                None => {
-                    let _ = writeln!(out, "{name}: ok ({secs:.1}s)");
-                }
-            }
+            write_step_ok(name, start, outcome.test_stats, out);
         } else {
             let _ = writeln!(out, "{name}: FAILED");
             failed.push(name);
@@ -1097,6 +1094,32 @@ pub fn run(
     }
     let _ = out.flush();
     failed.is_empty()
+}
+
+fn write_step_ok(
+    name: &str,
+    start: Instant,
+    test_stats: Option<(usize, Option<(String, Duration)>)>,
+    out: &mut dyn Write,
+) {
+    let secs = start.elapsed().as_secs_f64();
+    match test_stats {
+        Some((count, Some((longest_name, longest_dur)))) => {
+            let word = if count == 1 { "binary" } else { "binaries" };
+            let _ = writeln!(
+                out,
+                "{name}: ok ({secs:.1}s; {count} {word}, longest {longest_name} {:.1}s)",
+                longest_dur.as_secs_f64()
+            );
+        }
+        Some((count, None)) => {
+            let word = if count == 1 { "binary" } else { "binaries" };
+            let _ = writeln!(out, "{name}: ok ({secs:.1}s; {count} {word})");
+        }
+        None => {
+            let _ = writeln!(out, "{name}: ok ({secs:.1}s)");
+        }
+    }
 }
 
 fn write_skips_summary(skips: &[test_runner::SkipEvent], out: &mut dyn Write) {
@@ -1169,6 +1192,7 @@ fn run_step(
     xtask: &Path,
     env: &StepEnv,
     runner: Option<&[OsString]>,
+    cargo_dylib_path: Option<&OsStr>,
     host_info: &HostInfo,
     host_line: &str,
     out: &mut dyn Write,
@@ -1206,13 +1230,13 @@ fn run_step(
             env,
             out,
         )),
-        "test" => run_test_step("test", root, cargo, &[], env, runner, out),
+        "test" => run_test_step("test", root, cargo, &[], env, runner, cargo_dylib_path, out),
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
             if !cargo_ok(cargo, root, &clippy, env, out) {
                 return StepOutcome::failed();
             }
-            run_test_step("kiln", root, cargo, KILN_CRATES, env, runner, out)
+            run_test_step("kiln", root, cargo, KILN_CRATES, env, runner, cargo_dylib_path, out)
         }
         // spec/harness.md §2: direct spawn of `<xtask> transform` over the
         // tests of `tests/transform/`, and today's line while there are none.
@@ -1261,10 +1285,18 @@ fn run_step(
     }
 }
 
+/// Prints `error: <e>` and fails the step.
+fn step_error(out: &mut dyn Write, e: &str) -> StepOutcome {
+    let _ = writeln!(out, "error: {e}");
+    let _ = out.flush();
+    StepOutcome::failed()
+}
+
 /// Builds the test binaries with `cargo test --no-run --message-format=json-render-diagnostics`,
 /// verifies them against `cargo metadata`, runs the collected executables
 /// concurrently, writes `<target>/slip-ci-times.json`, and runs doc tests via
 /// `cargo test --doc`.
+#[allow(clippy::too_many_arguments, reason = "explicit step inputs including cargo dylib path")]
 fn run_test_step(
     step_name: &str,
     root: &Path,
@@ -1272,6 +1304,7 @@ fn run_test_step(
     selected_packages: &[&str],
     env: &StepEnv,
     runner: Option<&[OsString]>,
+    cargo_dylib_path: Option<&OsStr>,
     out: &mut dyn Write,
 ) -> StepOutcome {
     let pkg_args: Vec<&str> = selected_packages.iter().flat_map(|c| ["-p", c]).collect();
@@ -1283,20 +1316,12 @@ fn run_test_step(
 
     let parsed = match test_runner::parse_cargo_messages(&json_stdout) {
         Ok(p) => p,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
+        Err(e) => return step_error(out, &e),
     };
 
     let meta = match query_metadata(cargo, root, env) {
         Ok(m) => m,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
+        Err(e) => return step_error(out, &e),
     };
 
     let target_dir = meta
@@ -1306,10 +1331,18 @@ fn run_test_step(
         .unwrap_or_else(|| root.join("target"));
     let times_path = target_dir.join(test_runner::TIMES_FILE);
 
-    let mut specs = test_runner::build_specs(&parsed, &meta, cargo, root);
+    let mut specs = match test_runner::build_specs(&parsed, &meta, cargo, root) {
+        Ok(s) => s,
+        Err(e) => return step_error(out, &e),
+    };
+    let dylib_path = test_runner::build_dylib_path(&parsed, cargo_dylib_path);
+    let dylib_var = test_runner::dylib_path_envvar();
     for spec in &mut specs {
         spec.args.push(OsString::from("--show-output"));
         spec.env.push((OsString::from(REQUIRE_ALL), OsString::from("1")));
+        if let Some(ref lp) = dylib_path {
+            spec.env.push((OsString::from(dylib_var), lp.clone()));
+        }
     }
     let prev_times = test_runner::load_times(&times_path);
     test_runner::order_longest_first(&mut specs, &prev_times);
@@ -1636,11 +1669,30 @@ pub fn find_cargo_env_injections(
     injected
 }
 
-/// Pass-through executable that cannot alter the child environment, used to
-/// override `CARGO_TARGET_<TRIPLE>_RUNNER` for the `ci-env` probe command only
-/// so configured target runners (such as bash wrappers) neither add `PWD`/
-/// `SHLVL` nor strip `[env]` injections (`spec/harness.md` §2, WP-246 FR3 H1).
-fn ci_env_passthrough_runner(path_env: Option<&OsStr>) -> OsString {
+/// The hidden command that is the entry probe's target runner
+/// (`spec/harness.md` §2, WP-256 N-a).
+pub const CI_ENV_EXEC: &str = "ci-env-exec";
+
+/// The target runner of the `ci-env` entry probe, as the value of
+/// `CARGO_TARGET_<TRIPLE>_RUNNER` (cargo splits it at whitespace): a
+/// pass-through that neither alters the environment nor parses the
+/// arguments cargo gives it, so configured target runners (such as bash
+/// wrappers) neither add `PWD`/`SHLVL` nor strip `[env]` injections
+/// (WP-246 FR3 H1).
+///
+/// It is `<xtask> ci-env-exec` ([`crate::ci_env_exec::main`]) when `xtask` is given and its
+/// path is UTF-8 without whitespace. `env` is not used then because it reads
+/// every leading `NAME=VALUE` operand as an assignment, so a target directory
+/// holding `=` turned the probed binary's path into one (WP-256 N-a). Without
+/// a usable `xtask` it is `/usr/bin/env --` (or `/bin/env`, or `env` on
+/// `PATH`), which works unless that path holds `=`.
+pub fn ci_env_passthrough_runner(xtask: Option<&Path>, path_env: Option<&OsStr>) -> OsString {
+    if let Some(s) = xtask.and_then(Path::to_str)
+        && !s.is_empty()
+        && !s.chars().any(char::is_whitespace)
+    {
+        return OsString::from(format!("{s} {CI_ENV_EXEC}"));
+    }
     for candidate in ["/usr/bin/env", "/bin/env"] {
         if test_runner::is_executable_file(Path::new(candidate)) {
             return OsString::from(format!("{candidate} --"));
@@ -1659,7 +1711,8 @@ fn ci_env_passthrough_runner(path_env: Option<&OsStr>) -> OsString {
 /// `CARGO_TARGET_<TRIPLE>_RUNNER` (and any existing `CARGO_TARGET_*_RUNNER`)
 /// overridden to [`ci_env_passthrough_runner`] for that single command.
 fn ci_env_probe_env(env: &StepEnv) -> Vec<(OsString, OsString)> {
-    let passthrough = ci_env_passthrough_runner(env.lookup_env("PATH").as_deref());
+    let passthrough =
+        ci_env_passthrough_runner(env.probe_runner.as_deref(), env.lookup_env("PATH").as_deref());
     let mut probe_env: Vec<(OsString, OsString)> = env
         .gate_env
         .iter()
@@ -1686,8 +1739,15 @@ fn ci_env_probe_env(env: &StepEnv) -> Vec<(OsString, OsString)> {
 /// runs `$CARGO run --quiet --package xtask -- ci-env` in `root` with
 /// `env.gate_env` and a pass-through runner (bypassing any configured target
 /// runner), failing closed on non-zero exit, malformed/empty output, or any
-/// added/modified non-exempt variable (from `[env]`).
-fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Write) -> bool {
+/// added/modified non-exempt variable (from `[env]`). On success, returns
+/// Cargo's own dynamic library search path (`LD_LIBRARY_PATH` /
+/// `DYLD_FALLBACK_LIBRARY_PATH`) from `child_env` (`docs/wp/WP-258.md` N2).
+fn probe_cargo_env(
+    cargo: &OsStr,
+    root: &Path,
+    env: &StepEnv,
+    out: &mut dyn Write,
+) -> Result<Option<OsString>, ()> {
     let args = ["run", "--quiet", "--package", "xtask", "--", "ci-env"];
     let probe_env = ci_env_probe_env(env);
     let mut cmd = test_runner::command_with_env(cargo, &probe_env);
@@ -1698,7 +1758,7 @@ fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Writ
         Err(e) => {
             let _ =
                 writeln!(out, "cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" "));
-            return false;
+            return Err(());
         }
     };
     let mut out_pipe = child.take_stdout();
@@ -1736,7 +1796,7 @@ fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Writ
                 cargo.to_string_lossy(),
                 args.join(" ")
             );
-            return false;
+            return Err(());
         }
     };
     let stdout = match out_res {
@@ -1748,7 +1808,7 @@ fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Writ
                 cargo.to_string_lossy(),
                 args.join(" ")
             );
-            return false;
+            return Err(());
         }
     };
     let stderr_bytes = err_res.unwrap_or_default();
@@ -1762,18 +1822,18 @@ fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Writ
             cargo.to_string_lossy(),
             args.join(" ")
         );
-        return false;
+        return Err(());
     }
     let child_env = match parse_nul_env(&stdout) {
         Ok(m) => m,
         Err(e) => {
             let _ = writeln!(out, "ci: {e}");
-            return false;
+            return Err(());
         }
     };
     if child_env.is_empty() {
         let _ = writeln!(out, "ci: malformed ci-env output (empty environment)");
-        return false;
+        return Err(());
     }
     let injections = find_cargo_env_injections(&probe_env, &child_env);
     if !injections.is_empty() {
@@ -1784,9 +1844,10 @@ fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Writ
                  configuration file); the gate runs only in its own environment: remove the entry"
             );
         }
-        return false;
+        return Err(());
     }
-    true
+    let dylib_var = OsStr::new(test_runner::dylib_path_envvar());
+    Ok(child_env.get(dylib_var).filter(|v| !v.is_empty()).cloned())
 }
 
 fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str], env: &StepEnv) -> Command {
@@ -2046,9 +2107,10 @@ pub fn main(root: &Path, args: &[String]) -> ExitCode {
             return signals::finish(ExitCode::from(2));
         }
     };
-    let env = StepEnv::from_process();
+    let mut env = StepEnv::from_process();
     let cargo = env.cargo();
     let xtask = std::env::current_exe().unwrap_or_default();
+    env.probe_runner = Some(xtask.clone()).filter(|x| !x.as_os_str().is_empty());
     let mut stdout = std::io::stdout();
     let code = if run(&opts, root, &cargo, &xtask, &env, &mut stdout) {
         ExitCode::SUCCESS

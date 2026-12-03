@@ -5348,112 +5348,229 @@ fn wp246_fr3_n1_template_body_canary_catches_delayed_template_parsing() {
     }
 }
 
-/// WP-246 FR3 residue pin for H3 (`docs/wp/WP-256.md`, `spec/harness.md` §2 (5)):
-/// pins today's derived-path behaviour: when cargo config sets
-/// `[build] target-dir = "<other>"` and `CARGO_TARGET_DIR` is unset,
-/// `xtask transform` builds `slip_cli` into `<other>/debug/slip` yet runs the
-/// stale `<root>/target/debug/slip` instead. WP-256 flips this pin.
+/// The host triple, from `rustc -vV` with the test's own environment.
+fn host_triple() -> String {
+    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    xtask::test_runner::target_triple_with_env(&env).expect("rustc -vV names the host triple")
+}
+
+/// WP-256 Scope 1 and 2 (`spec/landed/harness/WP-256.md`; flips WP-246's
+/// residue pin `wp246_residue_transform_slip_path_is_derived`): with real
+/// cargo and a planted `<root>/target/debug/slip` that exits 99, every cargo
+/// configuration that builds `slip_cli` somewhere else makes `xtask
+/// transform` run the `slip` cargo reports, never the planted one:
+/// `[build] target-dir`, `CARGO_BUILD_TARGET_DIR`, `[build] target` and
+/// `CARGO_BUILD_TARGET` (a triple subdirectory of `<root>/target`).
+/// `CARGO_TARGET_DIR` is unset in every case, so the old derivation
+/// (`$CARGO_TARGET_DIR`, else `<root>/target`, then `debug/slip`) names the
+/// planted binary each time. Kills the mutant that derives the path again.
 #[test]
-fn wp246_residue_transform_slip_path_is_derived() {
-    let f = Fixture::empty("wp246-residue-stale-slip");
+fn wp256_transform_runs_the_slip_cargo_reports() {
+    // (tag, cargo config text, extra env, where cargo puts `slip`).
+    type Variant = (&'static str, String, Vec<(&'static str, String)>, PathBuf);
+    let triple = host_triple();
+    let f = Fixture::empty("wp256-slip-from-cargo");
     let outer = f.root().canonicalize().unwrap();
-    let repo = outer.join("repo");
-    let other_target = outer.join("other-target");
-    let cargo_home = outer.join("cargo-home");
-    std::fs::create_dir_all(repo.join("crates/slip_cli/src")).unwrap();
-    std::fs::create_dir_all(repo.join("target/debug")).unwrap();
-    std::fs::create_dir_all(&other_target).unwrap();
-    std::fs::create_dir_all(&cargo_home).unwrap();
+    let toml_esc = |p: &Path| p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let mut variants: Vec<Variant> = Vec::new();
+    for tag in
+        ["config-target-dir", "env-build-target-dir", "config-build-target", "env-build-target"]
+    {
+        let v = outer.join(tag);
+        let other = v.join("other-target");
+        let (cfg, env, built) = match tag {
+            "config-target-dir" => (
+                format!("[build]\ntarget-dir = \"{}\"\n", toml_esc(&other)),
+                vec![],
+                other.join("debug/slip"),
+            ),
+            "env-build-target-dir" => (
+                String::new(),
+                vec![("CARGO_BUILD_TARGET_DIR", other.to_string_lossy().into_owned())],
+                other.join("debug/slip"),
+            ),
+            "config-build-target" => (
+                format!("[build]\ntarget = \"{triple}\"\n"),
+                vec![],
+                v.join("repo/target").join(&triple).join("debug/slip"),
+            ),
+            _ => (
+                String::new(),
+                vec![("CARGO_BUILD_TARGET", triple.clone())],
+                v.join("repo/target").join(&triple).join("debug/slip"),
+            ),
+        };
+        variants.push((tag, cfg, env, built));
+    }
 
-    std::fs::write(
-        repo.join("Cargo.toml"),
-        "[workspace]\nmembers = [\"crates/slip_cli\"]\nresolver = \"2\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        repo.join("crates/slip_cli/Cargo.toml"),
-        "[package]\nname = \"slip_cli\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-         [[bin]]\nname = \"slip\"\npath = \"src/main.rs\"\n",
-    )
-    .unwrap();
-    let real_marker = outer.join("real-slip.ran");
-    let real_marker_esc = real_marker.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
-    std::fs::write(
-        repo.join("crates/slip_cli/src/main.rs"),
-        format!(
-            "fn main() {{\n\
-                 let _ = std::fs::write(\"{real_marker_esc}\", \"real\");\n\
-                 std::process::exit(99);\n\
-             }}\n"
-        ),
-    )
-    .unwrap();
-
-    // Minimal `state: usage` transform test (expects exit 2, no store/writes).
-    let case_dir = repo.join("tests/transform/rename/one");
-    std::fs::create_dir_all(case_dir.join("pre")).unwrap();
-    std::fs::write(
-        case_dir.join("test.txt"),
-        "spec: harness §6.2\nrun: rename --from a::f --to g\nstate: usage\nexit: 2\n",
-    )
-    .unwrap();
-    std::fs::write(case_dir.join("pre/a.cpp"), "namespace a { int f() { return 1; } }\n").unwrap();
-    std::fs::write(case_dir.join("expect.txt"), "").unwrap();
-
-    // Cargo config redirects build output to `other_target`.
-    let other_esc = other_target.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
-    std::fs::write(
-        cargo_home.join("config.toml"),
-        format!("[build]\ntarget-dir = \"{other_esc}\"\n"),
-    )
-    .unwrap();
-
-    // Plant a stale `<root>/target/debug/slip` that satisfies `state: usage`.
-    let stale_log = outer.join("stale.log");
-    let stale_slip = repo.join("target/debug/slip");
-    std::fs::write(
-        &stale_slip,
-        format!(
-            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"$*\" >> '{}'\nexit 2\n",
-            stale_log.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&stale_slip, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&stale_slip);
-
-    let real_cargo = xtask::ci::cargo();
-    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["transform", "--no-clang"])
-        .current_dir(&repo)
-        .env("CARGO", &real_cargo)
-        .env("CARGO_MANIFEST_DIR", repo.join("xtask"))
-        .env("CARGO_HOME", &cargo_home)
-        .env("SLIP_TEST_ROOT", &outer)
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("CARGO_BUILD_TARGET_DIR")
-        .env_remove("CARGO_BUILD_TARGET")
-        .env_remove("MAKEFLAGS")
-        .output()
+    for (tag, cfg, extra_env, built) in variants {
+        let v = outer.join(tag);
+        let repo = v.join("repo");
+        let cargo_home = v.join("cargo-home");
+        std::fs::create_dir_all(repo.join("crates/slip_cli/src")).unwrap();
+        std::fs::create_dir_all(repo.join("target/debug")).unwrap();
+        std::fs::create_dir_all(&cargo_home).unwrap();
+        std::fs::write(cargo_home.join("config.toml"), &cfg).unwrap();
+        std::fs::write(
+            repo.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/slip_cli\"]\nresolver = \"2\"\n",
+        )
         .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
+        std::fs::write(
+            repo.join("crates/slip_cli/Cargo.toml"),
+            "[package]\nname = \"slip_cli\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [[bin]]\nname = \"slip\"\npath = \"src/main.rs\"\n",
+        )
+        .unwrap();
+        // The real `slip`: satisfies the `state: usage` test (exit 2, no
+        // output) and leaves a marker.
+        let real_marker = v.join("real-slip.ran");
+        std::fs::write(
+            repo.join("crates/slip_cli/src/main.rs"),
+            format!(
+                "fn main() {{\n\
+                     if std::env::args().nth(1).as_deref() == Some(\"--probe\") {{ return; }}\n\
+                     let _ = std::fs::write(\"{}\", \"real\");\n\
+                     std::process::exit(2);\n\
+                 }}\n",
+                toml_esc(&real_marker)
+            ),
+        )
+        .unwrap();
+        let case_dir = repo.join("tests/transform/rename/one");
+        std::fs::create_dir_all(case_dir.join("pre")).unwrap();
+        std::fs::write(
+            case_dir.join("test.txt"),
+            "spec: harness §6.2\nrun: rename --from a::f --to g\nstate: usage\nexit: 2\n",
+        )
+        .unwrap();
+        std::fs::write(case_dir.join("pre/a.cpp"), "namespace a { int f() { return 1; } }\n")
+            .unwrap();
+        std::fs::write(case_dir.join("expect.txt"), "").unwrap();
+
+        // The planted `slip` at the derived path: logs and exits 99.
+        let stale_log = v.join("stale.log");
+        let stale_slip = repo.join("target/debug/slip");
+        std::fs::write(
+            &stale_slip,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"$*\" >> '{}'\nexit 99\n",
+                stale_log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stale_slip, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::wait_executable(&stale_slip);
+
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
+        cmd.args(["transform", "--no-clang"])
+            .current_dir(&repo)
+            .env("CARGO", xtask::ci::cargo())
+            .env("CARGO_MANIFEST_DIR", repo.join("xtask"))
+            .env("CARGO_HOME", &cargo_home)
+            .env("SLIP_TEST_ROOT", &v)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET")
+            .env_remove("MAKEFLAGS");
+        for (k, val) in &extra_env {
+            cmd.env(k, val);
+        }
+        let out = cmd.output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(built.is_file(), "{tag}: cargo must have built {}:\n{stderr}", built.display());
+        assert_ne!(built, stale_slip, "{tag}: the variant must build away from the derived path");
+        assert!(
+            !stale_log.exists(),
+            "{tag}: the planted <root>/target/debug/slip ran:\n{stdout}\n{stderr}"
+        );
+        assert!(real_marker.is_file(), "{tag}: the slip cargo built never ran:\n{stdout}");
+        assert_eq!(out.status.code(), Some(0), "{tag}:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        assert!(stdout.contains("transform: 1 passed"), "{tag}:\n{stdout}");
+    }
+}
+
+/// WP-256 Scope 1 (`spec/landed/harness/WP-256.md` item 2 and 3): the `slip`
+/// is the `executable` of the one `bin` artifact named `slip` in cargo's
+/// messages; no such artifact, two, a failed build or a malformed stream is
+/// an error, and a fresh artifact counts like a built one.
+#[test]
+fn wp256_slip_from_cargo_messages_takes_the_reported_executable() {
+    use xtask::transform::slip_from_cargo_messages;
+    let art = |name: &str, kind: &str, exe: &str, fresh: bool| {
+        format!(
+            r#"{{"reason":"compiler-artifact","package_id":"path+file:///w/crates/{name}#0.1.0","manifest_path":"/w/crates/{name}/Cargo.toml","target":{{"kind":["{kind}"],"name":"{name}","src_path":"/w/src/main.rs"}},"profile":{{"test":false}},"executable":{exe},"fresh":{fresh}}}"#
+        )
+    };
+    let lib = art("slip_model", "lib", "null", true);
+    let slip = art("slip", "bin", r#""/elsewhere/x86/debug/slip""#, true);
+    let other_bin = art("other", "bin", r#""/elsewhere/debug/other""#, false);
+    let done = r#"{"reason":"build-finished","success":true}"#;
+    let stream = format!("{lib}\n{other_bin}\n{slip}\n{done}\n");
+    assert_eq!(slip_from_cargo_messages(&stream), Ok(PathBuf::from("/elsewhere/x86/debug/slip")));
+
+    let none = format!("{lib}\n{other_bin}\n{done}\n");
+    let e = slip_from_cargo_messages(&none).unwrap_err();
+    assert!(e.contains("reported no `slip` executable"), "{e}");
+
+    let slip2 = art("slip", "bin", r#""/other/debug/slip""#, false)
+        .replace("crates/slip\"", "crates/slip2\"")
+        .replace("crates/slip#", "crates/slip2#");
+    let two = format!("{slip}\n{slip2}\n{done}\n");
+    let e = slip_from_cargo_messages(&two).unwrap_err();
+    assert!(e.contains("more than one `slip` executable"), "{e}");
+
+    let failed = format!("{slip}\n{{\"reason\":\"build-finished\",\"success\":false}}\n");
+    assert!(slip_from_cargo_messages(&failed).is_err());
+    assert!(slip_from_cargo_messages("not json\n").is_err());
+    // A `slip` library (no executable) is not the executable.
+    let slip_lib = art("slip", "lib", "null", false);
+    assert!(slip_from_cargo_messages(&format!("{slip_lib}\n{done}\n")).is_err());
+    // A `slip` example has an executable but is not the `bin` (review 256
+    // N): alone it is "no `slip`", beside the bin the bin is taken.
+    let slip_example = art("slip", "example", r#""/elsewhere/debug/examples/slip""#, false);
+    let e = slip_from_cargo_messages(&format!("{slip_example}\n{done}\n")).unwrap_err();
+    assert!(e.contains("reported no `slip` executable"), "{e}");
+    for stream in
+        [format!("{slip_example}\n{slip}\n{done}\n"), format!("{slip}\n{slip_example}\n{done}\n")]
+    {
+        assert_eq!(
+            slip_from_cargo_messages(&stream),
+            Ok(PathBuf::from("/elsewhere/x86/debug/slip")),
+            "{stream}"
+        );
+    }
+}
+
+/// WP-256 fix round 1, review 256 SF (`spec/landed/harness/WP-256.md`, "The
+/// build of `slip`" item 3): two `bin` artifacts named `slip` of ONE package
+/// (cargo's shape for `build.target = [a, b]`) are "more than one", an
+/// error, not collapsed onto the last by the parser's map. Bug class:
+/// uniqueness counted over a de-duplicated map.
+#[test]
+fn wp256_slip_from_cargo_messages_refuses_two_slips_of_one_package() {
+    use xtask::transform::slip_from_cargo_messages;
+    let art = |exe: &str| {
+        format!(
+            r#"{{"reason":"compiler-artifact","package_id":"path+file:///w/crates/slip_cli#0.1.0","manifest_path":"/w/crates/slip_cli/Cargo.toml","target":{{"kind":["bin"],"name":"slip","src_path":"/w/src/main.rs"}},"profile":{{"test":false}},"executable":"{exe}","fresh":true}}"#
+        )
+    };
+    let done = r#"{"reason":"build-finished","success":true}"#;
+    let a = art("/t/x86_64-unknown-linux-gnu/debug/slip");
+    let b = art("/t/aarch64-unknown-linux-gnu/debug/slip");
+    // Different executables, either order, and the same one twice: each is
+    // two artifacts.
+    for stream in [
+        format!("{a}\n{b}\n{done}\n"),
+        format!("{b}\n{a}\n{done}\n"),
+        format!("{a}\n{a}\n{done}\n"),
+    ] {
+        let e = slip_from_cargo_messages(&stream).unwrap_err();
+        assert!(e.contains("a second `bin` artifact `slip` of package"), "{e}");
+    }
     assert_eq!(
-        out.status.code(),
-        Some(0),
-        "residue pin expects today's derived-path run to pass via stale slip:\n\
-         stdout:\n{stdout}\nstderr:\n{stderr}"
-    );
-    assert!(
-        other_target.join("debug/slip").is_file(),
-        "cargo must have built slip_cli into [build] target-dir"
-    );
-    assert!(
-        stale_log.is_file(),
-        "residue pin: today's xtask transform ran stale <root>/target/debug/slip (WP-256 will flip)"
-    );
-    assert!(
-        !real_marker.exists(),
-        "residue pin: today's xtask transform did not run [build] target-dir's slip (WP-256 will flip)"
+        slip_from_cargo_messages(&format!("{a}\n{done}\n")),
+        Ok(PathBuf::from("/t/x86_64-unknown-linux-gnu/debug/slip"))
     );
 }

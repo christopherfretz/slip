@@ -180,12 +180,24 @@ impl TestArtifact {
 pub struct ParsedBuild {
     pub tests: Vec<TestArtifact>,
     /// `(package_id, bin_name) -> executable`, used to populate
-    /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package.
+    /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package. A
+    /// second artifact for one key is an error of [`parse_cargo_messages`].
     pub bin_exes: BTreeMap<(String, String), PathBuf>,
-    /// `package_id -> out_dir` from `build-script-executed` messages.
-    pub out_dirs: BTreeMap<String, PathBuf>,
-    /// `package_id -> [(key, value)]` from `build-script-executed` `env` entries.
-    pub build_env: BTreeMap<String, Vec<(String, String)>>,
+    /// `package_id -> runs` from `build-script-executed` messages, every
+    /// run in message order. Cargo runs one package's build script more
+    /// than once (for host and target, or with other features) and its
+    /// messages do not say which run a test belongs to, so [`build_specs`]
+    /// refuses a tested package with more than one distinct run.
+    pub build_runs: BTreeMap<String, Vec<BuildScriptRun>>,
+}
+
+/// One `build-script-executed` message: its `out_dir`, its `env` entries, and
+/// its native library search directories (`linked_paths`, `docs/wp/WP-258.md` N2).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuildScriptRun {
+    pub out_dir: Option<PathBuf>,
+    pub env: Vec<(String, String)>,
+    pub linked_paths: Vec<PathBuf>,
 }
 
 /// Target metadata extracted from `cargo metadata --no-deps --format-version 1`.
@@ -424,8 +436,33 @@ fn parse_build_script_message(
             "cargo JSON stream line {lineno}: build-script-executed missing `package_id`"
         ));
     };
-    if let Some(out_dir) = value.get("out_dir").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        parsed.out_dirs.insert(pkg_id.to_owned(), PathBuf::from(out_dir));
+    let mut run = BuildScriptRun {
+        out_dir: value
+            .get("out_dir")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
+        env: Vec::new(),
+        linked_paths: Vec::new(),
+    };
+    if let Some(paths_val) = value.get("linked_paths") {
+        let Some(entries) = paths_val.as_array() else {
+            return Err(format!(
+                "cargo JSON stream line {lineno}: build-script-executed `linked_paths` is not an array"
+            ));
+        };
+        let mut paths = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let Some(raw) = entry.as_str() else {
+                return Err(format!(
+                    "cargo JSON stream line {lineno}: build-script-executed `linked_paths` entry must be a string"
+                ));
+            };
+            if let Some(path) = strip_link_search_kind(raw) {
+                paths.push(PathBuf::from(path));
+            }
+        }
+        run.linked_paths = paths;
     }
     if let Some(env_val) = value.get("env") {
         let Some(entries) = env_val.as_array() else {
@@ -452,11 +489,91 @@ fn parse_build_script_message(
             };
             pairs.push((k.to_owned(), v.to_owned()));
         }
-        if !pairs.is_empty() {
-            parsed.build_env.entry(pkg_id.to_owned()).or_default().extend(pairs);
+        run.env = pairs;
+    }
+    parsed.build_runs.entry(pkg_id.to_owned()).or_default().push(run);
+    Ok(())
+}
+
+/// Strips Cargo's optional `rustc-link-search` kind prefix (`native=`,
+/// `dependency=`, `crate=`, `all=`) from a `build-script-executed`
+/// `linked_paths` entry without mangling `=` inside directory names. Skips
+/// `framework=` entries (not dynamic-linker library search paths).
+fn strip_link_search_kind(raw: &str) -> Option<&str> {
+    if raw.starts_with("framework=") {
+        return None;
+    }
+    let path = raw
+        .strip_prefix("native=")
+        .or_else(|| raw.strip_prefix("dependency="))
+        .or_else(|| raw.strip_prefix("crate="))
+        .or_else(|| raw.strip_prefix("all="))
+        .unwrap_or(raw);
+    (!path.is_empty()).then_some(path)
+}
+
+/// Platform dynamic-linker library search path variable set by Cargo
+/// (`LD_LIBRARY_PATH` on Linux/Unix, `DYLD_FALLBACK_LIBRARY_PATH` on macOS).
+pub fn dylib_path_envvar() -> &'static str {
+    if cfg!(target_os = "macos") { "DYLD_FALLBACK_LIBRARY_PATH" } else { "LD_LIBRARY_PATH" }
+}
+
+/// Builds Cargo's dynamic library search path for test binaries by prepending
+/// every `build-script-executed` `linked_paths` directory ahead of Cargo's own
+/// base search path reported by the `ci-env` probe (`docs/wp/WP-258.md` N2).
+/// Returns `None` when both are empty.
+pub fn build_dylib_path(
+    parsed: &ParsedBuild,
+    cargo_dylib_path: Option<&OsStr>,
+) -> Option<OsString> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !p.as_os_str().is_empty() && !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    };
+    for runs in parsed.build_runs.values() {
+        for run in runs {
+            for p in &run.linked_paths {
+                push_unique(p.clone());
+            }
         }
     }
-    Ok(())
+    if let Some(base) = cargo_dylib_path {
+        for p in std::env::split_paths(base) {
+            push_unique(p);
+        }
+    }
+    if dirs.is_empty() {
+        return None;
+    }
+    std::env::join_paths(&dirs).ok()
+}
+
+/// The one build-script run of `package_id` its tests see, if it has one
+/// (`spec/harness.md` §2 residue (7)): runs that are equal count once; two
+/// distinct runs are an error, whatever their order in cargo's messages.
+pub fn tested_build_run<'a>(
+    parsed: &'a ParsedBuild,
+    package_id: &str,
+) -> Result<Option<&'a BuildScriptRun>, String> {
+    let Some(runs) = parsed.build_runs.get(package_id) else {
+        return Ok(None);
+    };
+    let mut distinct: Vec<&BuildScriptRun> = Vec::new();
+    for run in runs {
+        if !distinct.contains(&run) {
+            distinct.push(run);
+        }
+    }
+    match distinct.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        many => Err(format!(
+            "package `{package_id}` ran its build script {} times; cargo's messages do not say which run its tests belong to",
+            many.len()
+        )),
+    }
 }
 
 fn parse_compiler_artifact_message(
@@ -534,7 +651,17 @@ fn parse_compiler_artifact_message(
     } else if let Some(exe) = exe
         && target_kind.iter().any(|k| k == "bin")
     {
-        parsed.bin_exes.insert((package_id.to_owned(), target_name.to_owned()), PathBuf::from(exe));
+        // A second `bin` artifact of one package and name (cargo's shape for
+        // a build for two targets) is refused, not collapsed onto the last:
+        // which executable is meant is not the parser's to pick
+        // (`spec/landed/harness/WP-256.md`, "The build of `slip`" item 3).
+        let key = (package_id.to_owned(), target_name.to_owned());
+        if parsed.bin_exes.contains_key(&key) {
+            return Err(format!(
+                "cargo JSON stream line {lineno}: a second `bin` artifact `{target_name}` of package `{package_id}`"
+            ));
+        }
+        parsed.bin_exes.insert(key, PathBuf::from(exe));
     }
     Ok(())
 }
@@ -985,13 +1112,21 @@ pub fn verify_results_match_expected(
 /// `OUT_DIR`, build-script `cargo:rustc-env` entries, and `CARGO_BIN_EXE_*`
 /// (on integration tests only). Does not set compile-time-only variables
 /// (`CARGO_CRATE_NAME`, `CARGO_TARGET_TMPDIR`).
+///
+/// A package with a test binary whose build script ran more than once
+/// ([`tested_build_run`]) is an error: the first such package in
+/// `package_id` order, whatever the order of cargo's messages.
 pub fn build_specs(
     parsed: &ParsedBuild,
     meta: &WorkspaceMeta,
     cargo: &OsStr,
     root: &Path,
-) -> Vec<BinarySpec> {
-    parsed
+) -> Result<Vec<BinarySpec>, String> {
+    let tested: BTreeSet<&str> = parsed.tests.iter().map(|art| art.package_id.as_str()).collect();
+    for package_id in tested {
+        tested_build_run(parsed, package_id)?;
+    }
+    Ok(parsed
         .tests
         .iter()
         .map(|art| {
@@ -1024,48 +1159,17 @@ pub fn build_specs(
             env.push(("CARGO_MANIFEST_PATH".into(), art.manifest_path.as_os_str().to_os_string()));
 
             if let Some(p) = pkg {
-                env.push(("CARGO_PKG_NAME".into(), p.name.clone().into()));
-                env.push(("CARGO_PKG_VERSION".into(), p.version.clone().into()));
-                let (major, minor, patch, pre) = split_semver(&p.version);
-                env.push(("CARGO_PKG_VERSION_MAJOR".into(), major.into()));
-                env.push(("CARGO_PKG_VERSION_MINOR".into(), minor.into()));
-                env.push(("CARGO_PKG_VERSION_PATCH".into(), patch.into()));
-                env.push(("CARGO_PKG_VERSION_PRE".into(), pre.into()));
-                env.push(("CARGO_PKG_AUTHORS".into(), p.authors.join(":").into()));
-                env.push((
-                    "CARGO_PKG_DESCRIPTION".into(),
-                    p.description.clone().unwrap_or_default().into(),
-                ));
-                env.push((
-                    "CARGO_PKG_HOMEPAGE".into(),
-                    p.homepage.clone().unwrap_or_default().into(),
-                ));
-                env.push((
-                    "CARGO_PKG_REPOSITORY".into(),
-                    p.repository.clone().unwrap_or_default().into(),
-                ));
-                env.push((
-                    "CARGO_PKG_LICENSE".into(),
-                    p.license.clone().unwrap_or_default().into(),
-                ));
-                env.push((
-                    "CARGO_PKG_LICENSE_FILE".into(),
-                    p.license_file.clone().unwrap_or_default().into(),
-                ));
-                env.push(("CARGO_PKG_README".into(), p.readme.clone().unwrap_or_default().into()));
-                env.push((
-                    "CARGO_PKG_RUST_VERSION".into(),
-                    p.rust_version.clone().unwrap_or_default().into(),
-                ));
+                push_package_env(&mut env, p);
             } else {
                 env.push(("CARGO_PKG_NAME".into(), pkg_name.into()));
             }
 
-            if let Some(out_dir) = parsed.out_dirs.get(&art.package_id) {
-                env.push(("OUT_DIR".into(), out_dir.as_os_str().to_os_string()));
-            }
-            if let Some(build_vars) = parsed.build_env.get(&art.package_id) {
-                for (k, v) in build_vars {
+            // Checked above: at most one distinct run.
+            if let Ok(Some(run)) = tested_build_run(parsed, &art.package_id) {
+                if let Some(out_dir) = &run.out_dir {
+                    env.push(("OUT_DIR".into(), out_dir.as_os_str().to_os_string()));
+                }
+                for (k, v) in &run.env {
                     env.push((OsString::from(k), OsString::from(v)));
                 }
             }
@@ -1093,7 +1197,25 @@ pub fn build_specs(
                 env,
             }
         })
-        .collect()
+        .collect())
+}
+
+fn push_package_env(env: &mut Vec<(OsString, OsString)>, p: &PackageMeta) {
+    env.push(("CARGO_PKG_NAME".into(), p.name.clone().into()));
+    env.push(("CARGO_PKG_VERSION".into(), p.version.clone().into()));
+    let (major, minor, patch, pre) = split_semver(&p.version);
+    env.push(("CARGO_PKG_VERSION_MAJOR".into(), major.into()));
+    env.push(("CARGO_PKG_VERSION_MINOR".into(), minor.into()));
+    env.push(("CARGO_PKG_VERSION_PATCH".into(), patch.into()));
+    env.push(("CARGO_PKG_VERSION_PRE".into(), pre.into()));
+    env.push(("CARGO_PKG_AUTHORS".into(), p.authors.join(":").into()));
+    env.push(("CARGO_PKG_DESCRIPTION".into(), p.description.clone().unwrap_or_default().into()));
+    env.push(("CARGO_PKG_HOMEPAGE".into(), p.homepage.clone().unwrap_or_default().into()));
+    env.push(("CARGO_PKG_REPOSITORY".into(), p.repository.clone().unwrap_or_default().into()));
+    env.push(("CARGO_PKG_LICENSE".into(), p.license.clone().unwrap_or_default().into()));
+    env.push(("CARGO_PKG_LICENSE_FILE".into(), p.license_file.clone().unwrap_or_default().into()));
+    env.push(("CARGO_PKG_README".into(), p.readme.clone().unwrap_or_default().into()));
+    env.push(("CARGO_PKG_RUST_VERSION".into(), p.rust_version.clone().unwrap_or_default().into()));
 }
 
 /// Splits a semver string (`major.minor.patch[-pre][+build]`) into Cargo's

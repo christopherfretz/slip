@@ -182,12 +182,12 @@ fn wp206_artifact_parser_picks_exact_test_executables() {
     );
     assert_eq!(parsed.bin_exes.len(), 1, "example binaries are not bin_exes");
     assert_eq!(
-        parsed.out_dirs.get("path+file:///workspace/slip/crates/slip_kiln#0.0.0"),
-        Some(&PathBuf::from("/build/target/debug/build/slip_kiln-2222/out"))
-    );
-    assert_eq!(
-        parsed.build_env.get("path+file:///workspace/slip/crates/slip_kiln#0.0.0"),
-        Some(&vec![("SLIP_KILN_PIN".to_owned(), "040bc36bf".to_owned())])
+        parsed.build_runs.get("path+file:///workspace/slip/crates/slip_kiln#0.0.0"),
+        Some(&vec![test_runner::BuildScriptRun {
+            out_dir: Some(PathBuf::from("/build/target/debug/build/slip_kiln-2222/out")),
+            env: vec![("SLIP_KILN_PIN".to_owned(), "040bc36bf".to_owned())],
+            linked_paths: Vec::new(),
+        }])
     );
 
     let (meta, _) = fixture_workspace_meta();
@@ -197,7 +197,8 @@ fn wp206_artifact_parser_picks_exact_test_executables() {
         &meta,
         OsStr::new("/usr/bin/cargo"),
         Path::new("/workspace/slip"),
-    );
+    )
+    .unwrap();
     assert_eq!(specs.len(), 4);
 
     // SF5: check exact Cargo runtime environment.
@@ -264,7 +265,8 @@ fn wp206_metadata_cross_check_rejects_missing_duplicate_and_extra() {
         &meta,
         OsStr::new("/usr/bin/cargo"),
         Path::new("/workspace/slip"),
-    );
+    )
+    .unwrap();
 
     let expected = test_runner::verify_specs_match_metadata(&specs, &meta, &[]).unwrap();
     assert_eq!(expected.expected.len(), 4);
@@ -2077,4 +2079,182 @@ fn wp229_f1_sigint_mkdir_vs_registration_leaves_no_scratch() {
         p.is_dir()
             && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("xtask-ci-out-"))
     });
+}
+
+/// WP-256 fix round 1, review 256 SF, its variant for the `test` step
+/// (`spec/landed/harness/WP-256.md`, "The build of `slip`" item 3): a second
+/// `bin` artifact of one package and name is refused by the parser, so the
+/// `test` step's `CARGO_BIN_EXE_<name>` is never the last of two. Other
+/// packages' bins of the same name and `example` artifacts stay apart.
+#[test]
+fn wp256_parser_refuses_a_second_bin_artifact_of_one_package() {
+    let art = |pkg: &str, kind: &str, exe: &str| {
+        format!(
+            r#"{{"reason":"compiler-artifact","package_id":"path+file:///w/{pkg}#0.1.0","manifest_path":"/w/{pkg}/Cargo.toml","target":{{"kind":["{kind}"],"name":"tool","src_path":"/w/src/main.rs"}},"profile":{{"test":false}},"executable":"{exe}","fresh":false}}"#
+        )
+    };
+    let a = art("p", "bin", "/t/a/debug/tool");
+    let b = art("p", "bin", "/t/b/debug/tool");
+    let e = test_runner::parse_cargo_messages(&format!("{a}\n{b}\n")).unwrap_err();
+    assert_eq!(
+        e,
+        "cargo JSON stream line 2: a second `bin` artifact `tool` of package `path+file:///w/p#0.1.0`"
+    );
+    assert!(test_runner::parse_cargo_messages(&format!("{a}\n{a}\n")).is_err());
+
+    let other = art("q", "bin", "/t/q/debug/tool");
+    let example = art("p", "example", "/t/a/debug/examples/tool");
+    let parsed = test_runner::parse_cargo_messages(&format!("{a}\n{other}\n{example}\n")).unwrap();
+    assert_eq!(parsed.bin_exes.len(), 2);
+    assert_eq!(
+        parsed.bin_exes.get(&("path+file:///w/p#0.1.0".to_owned(), "tool".to_owned())),
+        Some(&PathBuf::from("/t/a/debug/tool"))
+    );
+}
+
+/// WP-256 fix round 2, review 256r1 finding 1 (`spec/harness.md` §2
+/// residue (7)). Bug class: uniqueness counted over a de-duplicated map.
+/// Cargo runs one package's build script twice when that package is also a
+/// build dependency with other features (resolver 2), or for host and target
+/// under an explicit build target, and its messages do not say which run a
+/// test belongs to; their order varies run to run. The parser keeps every
+/// run, in message order, and the step (`build_specs`) refuses a tested
+/// package with two distinct runs, with the same error in either order. Was
+/// the residue pin `wp256_residue_two_build_script_runs_of_one_package_collapse`.
+#[test]
+fn wp256_two_build_script_runs_of_a_tested_package_are_refused() {
+    let id = "path+file:///w/p#0.1.0";
+    let run = |hash: &str, feat: &str| {
+        format!(
+            r#"{{"reason":"build-script-executed","package_id":"{id}","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["PFEAT","{feat}"]],"out_dir":"/t/debug/build/p-{hash}/out"}}"#
+        )
+    };
+    let test_art = format!(
+        r#"{{"reason":"compiler-artifact","package_id":"{id}","manifest_path":"/w/p/Cargo.toml","target":{{"kind":["lib"],"name":"p","src_path":"/w/p/src/lib.rs"}},"profile":{{"test":true}},"executable":"/t/debug/deps/p-dae6","fresh":false}}"#
+    );
+    let meta = WorkspaceMeta::default();
+    let (a, b) = (run("aaaa", "false"), run("bbbb", "true"));
+    let want = format!(
+        "package `{id}` ran its build script 2 times; cargo's messages do not say which run its tests belong to"
+    );
+    for stream in [format!("{a}\n{b}\n{test_art}\n"), format!("{b}\n{test_art}\n{a}\n")] {
+        let parsed = test_runner::parse_cargo_messages(&stream).unwrap();
+        assert_eq!(parsed.build_runs.get(id).map(Vec::len), Some(2), "every run is kept");
+        let got = test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w"));
+        assert_eq!(got.map(|s| s.len()), Err(want.clone()), "{stream}");
+    }
+    // WP-258 N1 (kills mutant ME): same env, different `OUT_DIR`s -> refused
+    // in either message order.
+    let same_env_other_out = run("bbbb", "false");
+    for stream in [
+        format!("{a}\n{same_env_other_out}\n{test_art}\n"),
+        format!("{same_env_other_out}\n{test_art}\n{a}\n"),
+    ] {
+        let parsed = test_runner::parse_cargo_messages(&stream).unwrap();
+        assert_eq!(parsed.build_runs.get(id).map(Vec::len), Some(2));
+        let got = test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w"));
+        assert_eq!(
+            got.map(|s| s.len()),
+            Err(want.clone()),
+            "same env, different out_dir:\n{stream}"
+        );
+    }
+    // The same run reported twice is one run: its OUT_DIR and variables.
+    let parsed = test_runner::parse_cargo_messages(&format!("{a}\n{a}\n{test_art}\n")).unwrap();
+    let specs =
+        test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w")).unwrap();
+    let env: BTreeMap<OsString, OsString> = specs[0].env.iter().cloned().collect();
+    assert_eq!(env.get(OsStr::new("OUT_DIR")), Some(&OsString::from("/t/debug/build/p-aaaa/out")));
+    assert_eq!(env.get(OsStr::new("PFEAT")), Some(&OsString::from("false")));
+    // A dependency (no test of its own) whose build script ran twice: not
+    // refused, and the tested package sees none of its runs.
+    let dep = |hash: &str| {
+        format!(
+            r#"{{"reason":"build-script-executed","package_id":"path+file:///w/d#0.1.0","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["DFEAT","{hash}"]],"out_dir":"/t/debug/build/d-{hash}/out"}}"#
+        )
+    };
+    let parsed = test_runner::parse_cargo_messages(&format!(
+        "{}\n{}\n{test_art}\n",
+        dep("cccc"),
+        dep("dddd")
+    ))
+    .unwrap();
+    let specs =
+        test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w")).unwrap();
+    let env: BTreeMap<OsString, OsString> = specs[0].env.iter().cloned().collect();
+    assert!(!env.contains_key(OsStr::new("OUT_DIR")), "{env:?}");
+    assert!(!env.contains_key(OsStr::new("DFEAT")), "{env:?}");
+}
+
+/// WP-256 fix round 2, review 256r1's order-dependence probe
+/// (`zz_review_256r1_two_build_script_runs_are_order_dependent`), landed:
+/// the parser's result for one package's two build-script runs is the same
+/// set of runs in either message order, and the run a test would see is the
+/// same answer (a refusal) in either order.
+#[test]
+fn wp256_two_build_script_runs_do_not_depend_on_message_order() {
+    let run = |hash: &str, feat: &str| {
+        format!(
+            r#"{{"reason":"build-script-executed","package_id":"path+file:///w/p#0.1.0","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["PFEAT","{feat}"]],"out_dir":"/t/debug/build/p-{hash}/out"}}"#
+        )
+    };
+    let test_art = r#"{"reason":"compiler-artifact","package_id":"path+file:///w/p#0.1.0","manifest_path":"/w/p/Cargo.toml","target":{"kind":["lib"],"name":"p","src_path":"/w/p/src/lib.rs"},"profile":{"test":true},"executable":"/t/debug/deps/p-dae6","fresh":false}"#;
+    let (a, b) = (run("aaaa", "false"), run("bbbb", "true"));
+    let one = test_runner::parse_cargo_messages(&format!("{a}\n{b}\n{test_art}\n")).unwrap();
+    let two = test_runner::parse_cargo_messages(&format!("{b}\n{a}\n{test_art}\n")).unwrap();
+    let as_set = |p: &test_runner::ParsedBuild| {
+        let mut runs = p.build_runs.get("path+file:///w/p#0.1.0").cloned().unwrap_or_default();
+        runs.sort_by(|x, y| x.out_dir.cmp(&y.out_dir));
+        runs
+    };
+    assert_eq!(as_set(&one), as_set(&two));
+    assert_eq!(as_set(&one).len(), 2);
+    let seen = |p: &test_runner::ParsedBuild| {
+        test_runner::tested_build_run(p, "path+file:///w/p#0.1.0")
+            .map(Option::<&test_runner::BuildScriptRun>::cloned)
+    };
+    assert_eq!(seen(&one), seen(&two));
+    assert!(seen(&one).is_err());
+}
+
+/// WP-258 N2: `build_dylib_path` parses `linked_paths` from `build-script-executed`
+/// (stripping Cargo's kind prefix without mangling `=` in paths, skipping
+/// `framework=`, failing closed on malformed `linked_paths`) and prepends them
+/// ahead of Cargo's base dynamic library search path.
+#[test]
+fn wp258_n2_build_dylib_path_and_linked_paths() {
+    let stream = concat!(
+        r#"{"reason":"build-script-executed","package_id":"path+file:///w/a#0.1.0","linked_paths":["native=/w/tgt=1/out","dependency=/w/dep","framework=/System/Library","all=/w/all","/w/bare=dir"],"env":[],"out_dir":"/w/tgt=1/out"}"#,
+        "\n",
+    );
+    let parsed = test_runner::parse_cargo_messages(stream).unwrap();
+    let base = std::env::join_paths([
+        PathBuf::from("/w/tgt=1/debug"),
+        PathBuf::from("/w/tgt=1/out"),
+        PathBuf::from("/sysroot/lib"),
+    ])
+    .unwrap();
+    let joined = test_runner::build_dylib_path(&parsed, Some(&base)).unwrap();
+    let dirs: Vec<PathBuf> = std::env::split_paths(&joined).collect();
+    assert_eq!(
+        dirs,
+        vec![
+            PathBuf::from("/w/tgt=1/out"),
+            PathBuf::from("/w/dep"),
+            PathBuf::from("/w/all"),
+            PathBuf::from("/w/bare=dir"),
+            PathBuf::from("/w/tgt=1/debug"),
+            PathBuf::from("/sysroot/lib"),
+        ]
+    );
+
+    // Neither linked_paths nor base -> None.
+    assert_eq!(test_runner::build_dylib_path(&test_runner::ParsedBuild::default(), None), None);
+
+    // Malformed `linked_paths` fails closed.
+    let bad =
+        r#"{"reason":"build-script-executed","package_id":"p#0","linked_paths":"not-an-array"}"#;
+    assert!(test_runner::parse_cargo_messages(bad).is_err());
+    let bad_elem = r#"{"reason":"build-script-executed","package_id":"p#0","linked_paths":[123]}"#;
+    assert!(test_runner::parse_cargo_messages(bad_elem).is_err());
 }

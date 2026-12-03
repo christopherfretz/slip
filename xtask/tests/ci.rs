@@ -4077,18 +4077,49 @@ fn wp246_fr3_h1_target_runner_bypassed_for_cargo_env_probe() {
 /// - Malformed or empty `ci-env` stdout (missing `=`, missing trailing NUL,
 ///   empty variable name, empty record, empty stdout) likewise fails with
 ///   `ci: FAILED (cargo-env)` and runs NO step.
+/// - WP-256 MF-a (kills OM6, the mutant that drops `parse_nul_env`'s
+///   trailing-NUL check): each case fails for its own reason, so the line
+///   naming that reason is asserted; without the check the
+///   `malformed-no-trailing-nul` case would still fail, but as "cargo adds
+///   PATH".
 #[test]
 fn wp246_fr3_mf1_ci_env_nonzero_or_malformed_fails_cargo_env() {
-    let cases: &[(&str, &str)] = &[
-        ("exit-1-empty", "ci_env_exit=1\n"),
-        ("exit-1-matching-env", "ci_env_print_own_env=1\nci_env_exit=1\n"),
-        ("malformed-no-eq", "ci_env_stdout=GARBAGE_WITHOUT_EQUALS\\0\n"),
-        ("malformed-no-trailing-nul", "ci_env_stdout=PATH=/usr/bin\n"),
-        ("malformed-empty-name", "ci_env_stdout==value\\0\n"),
-        ("malformed-empty-record", "ci_env_stdout=PATH=/usr/bin\\0\\0\n"),
-        ("malformed-empty-stdout", "ci_env_stdout=\n"),
+    let cases: &[(&str, &str, &str)] = &[
+        ("exit-1-empty", "ci_env_exit=1\n", "ci-env` failed ("),
+        ("exit-1-matching-env", "ci_env_print_own_env=1\nci_env_exit=1\n", "ci-env` failed ("),
+        (
+            "malformed-no-eq",
+            "ci_env_stdout=GARBAGE_WITHOUT_EQUALS\\0\n",
+            "ci: malformed ci-env record (missing `=`): `GARBAGE_WITHOUT_EQUALS`\n",
+        ),
+        (
+            "malformed-no-trailing-nul",
+            "ci_env_stdout=PATH=/usr/bin\n",
+            "ci: malformed ci-env output (missing trailing NUL terminator)\n",
+        ),
+        (
+            "malformed-empty-name",
+            "ci_env_stdout==value\\0\n",
+            "ci: malformed ci-env record (empty variable name)\n",
+        ),
+        (
+            "malformed-empty-record",
+            "ci_env_stdout=PATH=/usr/bin\\0\\0\n",
+            "ci: malformed ci-env record (empty record)\n",
+        ),
+        (
+            "malformed-empty-stdout",
+            "ci_env_stdout=\n",
+            "ci: malformed ci-env output (empty environment)\n",
+        ),
     ];
-    for &(tag, cfg_extra) in cases {
+    // The parser itself, for the trailing NUL: a record cut short is refused,
+    // whatever the cut form would compare as.
+    let e = ci::parse_nul_env(b"PATH=/usr/bin").unwrap_err();
+    assert!(e.contains("missing trailing NUL terminator"), "{e}");
+    let e = ci::parse_nul_env(b"A=1\0B=2").unwrap_err();
+    assert!(e.contains("missing trailing NUL terminator"), "{e}");
+    for &(tag, cfg_extra, want) in cases {
         let env = FakeEnv::new(&format!("wp246-mf1-{tag}"), &[("alpha", "echo alpha-ok")]);
         let bad_cargo = write_fake_cargo(
             &env.f,
@@ -4112,6 +4143,8 @@ fn wp246_fr3_mf1_ci_env_nonzero_or_malformed_fails_cargo_env() {
             stdout.contains("ci: FAILED (cargo-env)\n"),
             "{tag}: must print FAILED (cargo-env):\n{stdout}"
         );
+        assert!(stdout.contains(want), "{tag}: must fail for its own reason `{want}`:\n{stdout}");
+        assert!(!stdout.contains("ci: cargo adds "), "{tag}: not an injection:\n{stdout}");
         assert!(!stdout.contains("==> "), "{tag}: no step may run:\n{stdout}");
         assert!(
             !env.log.exists() || std::fs::read_to_string(&env.log).unwrap_or_default().is_empty(),
@@ -4357,71 +4390,35 @@ fn wp246_residue_host_libcxx_is_probed() {
     assert!(line.contains("libc++=19.1.7"), "expected fixed-path probe on host line: {line}");
 }
 
-/// WP-258 Items 1–2 (kills mutants M1, M2, M3): real-cargo tests proving R1, R2,
-/// and R3 all fail closed with `ci: FAILED (runner)`, naming the config file
-/// and telling the user to export `CARGO_TARGET_<T>_RUNNER`, while setting
-/// `CARGO_TARGET_<T>_RUNNER` beats every config file (`ci: ok`, header names
-/// the variable's runner). Passes whether caller's runner env var is set or
-/// unset.
-#[test]
-#[allow(clippy::too_many_lines, reason = "real-cargo R1/R2/R3 and env-beats-config matrix")]
-fn wp258_runner_config_r1_r2_r3_fail_closed_and_env_beats_config() {
-    let f = Fixture::empty("wp258-r123");
-    let outer = f.root().canonicalize().unwrap();
-    let repo = outer.join("repo");
-    let target_dir = outer.join("target");
-    let cargo_home = outer.join("cargo_home");
-    let empty_home = outer.join("empty_home");
-    std::fs::create_dir_all(&repo).unwrap();
-    std::fs::create_dir_all(&target_dir).unwrap();
-    std::fs::create_dir_all(&cargo_home).unwrap();
-    std::fs::create_dir_all(&empty_home).unwrap();
-    write_fr3_real_cargo_workspace(&repo);
-
-    let triple = host_target_triple();
-    let runner_var = test_runner::runner_env_var(&triple);
+/// `cargo xtask ci --step <steps>…` (real cargo) in the WP-246 FR3 real-cargo
+/// workspace `repo`, with a scratch `CARGO_HOME`, the given target directory,
+/// and every caller `CARGO_TARGET_*_RUNNER` removed when `no_runner`.
+fn wp256_real_cargo_ci(
+    repo: &Path,
+    cargo_home: &Path,
+    target_dir: &Path,
+    test_root: &Path,
+    steps: &[&str],
+    no_runner: bool,
+) -> std::process::Output {
     let real_cargo = ci::cargo();
-
-    let make_runner = |rel: &str, tag: &str| -> (PathBuf, PathBuf) {
-        let log = outer.join(format!("{tag}.log"));
-        let path = outer.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(
-            &path,
-            format!(
-                "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"{tag}:$*\" >> '{}'\nexec \"$@\"\n",
-                log.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        common::wait_executable(&path);
-        (path, log)
-    };
-
-    let (run_a, log_a) = make_runner("bin/runA", "A");
-    let (run_b, log_b) = make_runner("bin/runB", "B");
-    let (run_w, log_w) = make_runner("bin/runW", "W");
-    let (run_rel, log_rel) = make_runner("rel/runA", "REL");
-    let (run_env, log_env) = make_runner("bin/runEnv", "ENV");
-    let _ = &run_rel;
-
-    let run_ci = |env_runner: Option<&Path>| {
-        let mut cmd = Command::new(&real_cargo);
-        cmd.args(["xtask", "ci", "--step", "test"])
-            .current_dir(&repo)
-            .env("CARGO", &real_cargo)
-            .env("CARGO_HOME", &cargo_home)
-            .env("HOME", &empty_home)
-            .env("CARGO_TARGET_DIR", &target_dir)
-            .env("SLIP_TEST_ROOT", &outer)
-            .env_remove("CARGO_BUILD_TARGET")
-            .env_remove("SLIP_BLESS")
-            .env_remove("SLIP_CI_HOST_ROOT")
-            .env_remove("SLIP_CI_REQUIRE_NO_SKIPS")
-            .env_remove("MAKEFLAGS");
+    let mut cmd = Command::new(&real_cargo);
+    cmd.arg("xtask").arg("ci");
+    for s in steps {
+        cmd.args(["--step", s]);
+    }
+    cmd.current_dir(repo)
+        .env("CARGO", &real_cargo)
+        .env("CARGO_HOME", cargo_home)
+        .env("CARGO_TARGET_DIR", target_dir)
+        .env("SLIP_TEST_ROOT", test_root)
+        .env_remove("SLIP_BLESS")
+        .env_remove("SLIP_CI_HOST_ROOT")
+        .env_remove("SLIP_CI_REQUIRE_NO_SKIPS")
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .env_remove("MAKEFLAGS");
+    if no_runner {
         for (k, _) in std::env::vars_os() {
             if let Some(ks) = k.to_str()
                 && ks.starts_with("CARGO_TARGET_")
@@ -4430,163 +4427,564 @@ fn wp258_runner_config_r1_r2_r3_fail_closed_and_env_beats_config() {
                 cmd.env_remove(&k);
             }
         }
-        if let Some(r) = env_runner {
-            cmd.env(&runner_var, r);
-        }
-        cmd.output().unwrap()
-    };
+    }
+    cmd.output().unwrap()
+}
 
-    let alias_hdr = "[alias]\nxtask = \"run --quiet --package xtask --\"\n";
-    let parent_cfg = outer.join(".cargo/config.toml");
-    let repo_cfg = repo.join(".cargo/config.toml");
-    let home_cfg = cargo_home.join("config.toml");
-    let reset_configs = || {
-        let _ = std::fs::remove_file(&parent_cfg);
-        let _ = std::fs::remove_file(&home_cfg);
-        for log in [&log_a, &log_b, &log_w, &log_rel, &log_env] {
-            let _ = std::fs::remove_file(log);
-        }
-        std::fs::write(&repo_cfg, alias_hdr).unwrap();
-    };
-    let ran_test_binary =
-        |log: &Path| std::fs::read_to_string(log).unwrap_or_default().contains("tiny");
+/// WP-256 N-a (`spec/harness.md` §2, `spec/landed/harness/WP-256.md`; the
+/// probe's case W7): a target directory whose path holds `=` passes the
+/// entry probe with real cargo, `ci: ok`. With `/usr/bin/env --` as the
+/// probe's runner, `env` read `<target>/debug/xtask` as `NAME=VALUE` and the
+/// gate failed with `ci: FAILED (cargo-env)`. Runs with the caller's runner
+/// (`scripts/env.sh`'s, when set) and with none.
+#[test]
+fn wp256_na_target_dir_with_equals_passes_the_probe() {
+    let f = Fixture::empty("wp256-na-equals");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("tgt=1");
+    let cargo_home = outer.join("cargo_home");
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    std::fs::write(cargo_home.join("config.toml"), "").unwrap();
+    write_fr3_real_cargo_workspace(&repo);
+    for no_runner in [false, true] {
+        let out = wp256_real_cargo_ci(
+            &repo,
+            &cargo_home,
+            &target_dir,
+            &outer,
+            &["clang-lint"],
+            no_runner,
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "no_runner={no_runner}: `=` in the target directory must pass:\n\
+             stdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(stdout.contains("ci: ok\n"), "{stdout}");
+        assert!(!stdout.contains("cargo-env"), "{stdout}");
+    }
+}
 
-    // R1: home `[target.<triple>] runner = A`, repo `[target.'cfg(all())'] runner = B`
-    // -> `ci: FAILED (runner)`, names the config file, advises exporting variable.
-    reset_configs();
+/// WP-256 N-a (`spec/landed/harness/WP-256.md`, "The entry probe's runner"
+/// item 1): the probe's runner is `<xtask> ci-env-exec` when the gate's own
+/// executable is known and its path is a single word for cargo; otherwise
+/// the `env --` pass-through.
+#[test]
+fn wp256_na_probe_runner_choice() {
+    let path = std::env::var_os("PATH");
+    let r = ci::ci_env_passthrough_runner(Some(Path::new("/w/tgt=1/debug/xtask")), path.as_deref());
+    assert_eq!(r, OsString::from("/w/tgt=1/debug/xtask ci-env-exec"));
+    for xtask in [None, Some(Path::new("/w/a b/debug/xtask")), Some(Path::new(""))] {
+        let r = ci::ci_env_passthrough_runner(xtask, path.as_deref());
+        let r = r.to_string_lossy();
+        assert!(r.ends_with("env --"), "{xtask:?}: {r}");
+        assert!(!r.contains(ci::CI_ENV_EXEC), "{xtask:?}: {r}");
+    }
+}
+
+/// WP-256 N-a (`spec/landed/harness/WP-256.md`, "The entry probe's runner"
+/// item 2): `xtask ci-env-exec` starts its program with every argument
+/// unchanged (`NAME=VALUE`-shaped, `--`, option-shaped, not UTF-8) and with
+/// exactly its own environment; status 2 without a program, 127 when it
+/// cannot start one.
+#[test]
+fn wp256_na_ci_env_exec_passes_arguments_and_environment_unchanged() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let xtask = env!("CARGO_BIN_EXE_xtask");
+    // The environment: exactly what was given, nothing added or removed.
+    let out = Command::new(xtask)
+        .args(["ci-env-exec", xtask, "ci-env"])
+        .env_clear()
+        .env("ZZ_A", "1")
+        .env("ZZ_EQ", "has=eq")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let got = ci::parse_nul_env(&out.stdout).unwrap();
+    let want: BTreeMap<OsString, OsString> = [
+        (OsString::from("ZZ_A"), OsString::from("1")),
+        (OsString::from("ZZ_EQ"), OsString::from("has=eq")),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(got, want);
+
+    // The arguments: unchanged, none read.
+    let odd = OsString::from(std::ffi::OsStr::from_bytes(b"/w/\xff=1/debug/xtask"));
+    let out = Command::new(xtask)
+        .arg("ci-env-exec")
+        .args(["/bin/sh", "-c", "printf '%s|' \"$@\"", "sh", "X=1", "--", "--help"])
+        .arg("/w/tgt=1/debug/xtask")
+        .arg(&odd)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let mut want = b"X=1|--|--help|/w/tgt=1/debug/xtask|".to_vec();
+    want.extend_from_slice(odd.as_bytes());
+    want.push(b'|');
+    assert_eq!(out.stdout, want);
+
+    let out = Command::new(xtask).arg("ci-env-exec").output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let out = Command::new(xtask).args(["ci-env-exec", "/nonexistent/zz-prog"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(127));
+}
+
+/// WP-256 N-b (`spec/harness.md` §2 residue (3), the probe's case W3): the
+/// entry probe sets `CARGO_TARGET_<TRIPLE>_RUNNER` itself for its one
+/// command, so a plain (not forced) `[env]` entry of that name, with no
+/// runner exported, is not seen: `ci: ok` on `clang-lint`, which reads no
+/// runner. A residue pin; the forced entry is seen and fails the gate.
+#[test]
+fn wp256_nb_plain_env_runner_entry_is_not_seen() {
+    let f = Fixture::empty("wp256-nb-env-runner");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    write_fr3_real_cargo_workspace(&repo);
+    let runner_var = test_runner::runner_env_var(&host_target_triple());
+
     std::fs::write(
-        &home_cfg,
-        format!("[target.{triple}]\nrunner = \"{}\"\n", json_escape(&run_a.to_string_lossy())),
+        cargo_home.join("config.toml"),
+        format!("[env]\n{runner_var} = \"/zz-not-a-runner\"\n"),
     )
     .unwrap();
+    let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &outer, &["clang-lint"], true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "plain:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stdout.contains("ci: ok\n"), "{stdout}");
+
     std::fs::write(
-        &repo_cfg,
+        cargo_home.join("config.toml"),
+        format!("[env]\n{runner_var} = {{ value = \"/zz-not-a-runner\", force = true }}\n"),
+    )
+    .unwrap();
+    let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &outer, &["clang-lint"], true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "forced:\n{stdout}");
+    assert!(stdout.contains(&format!("ci: cargo adds {runner_var} ")), "{stdout}");
+    assert!(stdout.contains("ci: FAILED (cargo-env)\n"), "{stdout}");
+    assert!(!stdout.contains("==> "), "{stdout}");
+}
+
+/// WP-256 N-c (`spec/harness.md` §2 residue (1), the probe's case W6, which is
+/// 246c's case C): the `PATH` cargo's children see is recorded nowhere. With
+/// `[env] PATH = { value = "<evil>:<PATH>", force = true }` and a logging
+/// `cc` in `<evil>`, `cargo xtask ci --step test` is `ci: ok`, the gate's own
+/// `cargo test --no-run` links `tiny`'s test with that `cc`, and the `host:`
+/// line does not name `<evil>`. A residue pin.
+#[test]
+fn wp256_nc_path_cargo_children_see_is_not_recorded() {
+    let f = Fixture::empty("wp256-nc-path");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    let evil = outer.join("evil");
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    std::fs::create_dir_all(&evil).unwrap();
+    write_fr3_real_cargo_workspace(&repo);
+    let sys_path = std::env::var_os("PATH").unwrap_or_default();
+    let real_cc = std::env::split_paths(&sys_path)
+        .map(|d| d.join("cc"))
+        .find(|p| p.is_file())
+        .expect("cc on PATH (rustc's linker)");
+    let evil_log = outer.join("evil.log");
+    let evil_cc = evil.join("cc");
+    std::fs::write(
+        &evil_cc,
         format!(
-            "{alias_hdr}[target.'cfg(all())']\nrunner = \"{}\"\n",
-            json_escape(&run_b.to_string_lossy())
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"cc $*\" >> '{}'\nexec '{}' \"$@\"\n",
+            evil_log.display(),
+            real_cc.display()
         ),
     )
     .unwrap();
-    let out_r1 = run_ci(None);
-    let stdout_r1 = String::from_utf8_lossy(&out_r1.stdout);
-    assert_eq!(out_r1.status.code(), Some(1), "R1 must fail:\n{stdout_r1}");
-    assert!(stdout_r1.contains("ci: FAILED (runner)\n"), "R1:\n{stdout_r1}");
-    assert!(
-        stdout_r1.contains(&repo_cfg.display().to_string())
-            || stdout_r1.contains(&home_cfg.display().to_string()),
-        "R1 must name the config file:\n{stdout_r1}"
-    );
-    assert!(stdout_r1.contains(&runner_var), "R1 must name env var:\n{stdout_r1}");
-    assert!(!stdout_r1.contains("==> test"), "R1 must not run test step:\n{stdout_r1}");
-    assert!(
-        !ran_test_binary(&log_a) && !ran_test_binary(&log_b),
-        "R1: neither config runner may execute test binaries"
-    );
-
-    // R2: home `[target.'cfg(target_pointer_width = "64")'] runner = W`
-    // -> `ci: FAILED (runner)`, names `$CARGO_HOME/config.toml`.
-    reset_configs();
+    std::fs::set_permissions(&evil_cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&evil_cc);
+    let forced =
+        std::env::join_paths(std::iter::once(evil.clone()).chain(std::env::split_paths(&sys_path)))
+            .unwrap();
     std::fs::write(
-        &home_cfg,
+        cargo_home.join("config.toml"),
         format!(
-            "[target.'cfg(target_pointer_width = \"64\")']\nrunner = \"{}\"\n",
-            json_escape(&run_w.to_string_lossy())
+            "[env]\nPATH = {{ value = \"{}\", force = true }}\n",
+            json_escape(&forced.to_string_lossy())
         ),
     )
     .unwrap();
-    let out_r2 = run_ci(None);
-    let stdout_r2 = String::from_utf8_lossy(&out_r2.stdout);
-    assert_eq!(out_r2.status.code(), Some(1), "R2 must fail:\n{stdout_r2}");
-    assert!(stdout_r2.contains("ci: FAILED (runner)\n"), "R2:\n{stdout_r2}");
+    let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &outer, &["test"], false);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stdout.contains("ci: ok\n"), "{stdout}");
+    let logged = std::fs::read_to_string(&evil_log).unwrap_or_default();
     assert!(
-        stdout_r2.contains(&home_cfg.display().to_string()),
-        "R2 must name home config:\n{stdout_r2}"
+        logged.lines().any(|l| l.contains("tiny")),
+        "the gate's build of `tiny` must link with <evil>/cc:\n{logged}"
     );
-    assert!(stdout_r2.contains(&runner_var), "R2 must name env var:\n{stdout_r2}");
-    assert!(!stdout_r2.contains("==> test"), "R2 must not run test step:\n{stdout_r2}");
-    assert!(!ran_test_binary(&log_w), "R2: home cfg runner must not execute test binaries");
+    let host = stdout.lines().find(|l| l.starts_with("host: ")).expect("host: line");
+    assert!(!host.contains(&*evil.to_string_lossy()), "the host: line names <evil>: {host}");
+}
 
-    // R3: parent-directory `.cargo/config.toml` with relative `runner = "rel/runA"`
-    // -> `ci: FAILED (runner)`, names parent `.cargo/config.toml`.
-    reset_configs();
-    std::fs::create_dir_all(outer.join(".cargo")).unwrap();
-    std::fs::write(&parent_cfg, format!("[target.{triple}]\nrunner = \"rel/runA\"\n")).unwrap();
-    let out_r3 = run_ci(None);
-    let stdout_r3 = String::from_utf8_lossy(&out_r3.stdout);
-    assert_eq!(out_r3.status.code(), Some(1), "R3 must fail:\n{stdout_r3}");
-    assert!(stdout_r3.contains("ci: FAILED (runner)\n"), "R3:\n{stdout_r3}");
-    assert!(
-        stdout_r3.contains(&parent_cfg.display().to_string()),
-        "R3 must name parent config:\n{stdout_r3}"
+/// The WP-246 FR3 real-cargo workspace plus `p` (a build script setting
+/// `PFEAT` from feature `extra`; a test that checks its runtime `OUT_DIR` and
+/// `PFEAT` against its own compile-time ones) and `q` (depends on `p`, and on
+/// `p` again as a build dependency, with `extra` when `extra_on_build_dep`).
+fn write_wp256_build_dep_workspace(repo: &Path, default_members: &str, extra_on_build_dep: bool) {
+    write_fr3_real_cargo_workspace(repo);
+    let repo_write = |rel: &str, text: &str| {
+        let p = repo.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, text).unwrap();
+    };
+    repo_write(
+        "Cargo.toml",
+        &format!(
+            "[workspace]\nmembers = [\"xtask\", \"tiny\", \"p\", \"q\"]\n\
+             default-members = [{default_members}]\nresolver = \"2\"\n"
+        ),
     );
-    assert!(stdout_r3.contains(&runner_var), "R3 must name env var:\n{stdout_r3}");
-    assert!(!stdout_r3.contains("==> test"), "R3 must not run test step:\n{stdout_r3}");
-    assert!(
-        !ran_test_binary(&log_rel),
-        "R3: parent relative runner must not execute test binaries"
+    repo_write(
+        "p/Cargo.toml",
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         build = \"build.rs\"\n[features]\nextra = []\n",
     );
+    repo_write(
+        "p/build.rs",
+        "fn main() {\n    println!(\"cargo:rustc-env=PFEAT={}\", \
+         std::env::var(\"CARGO_FEATURE_EXTRA\").is_ok());\n}\n",
+    );
+    repo_write(
+        "p/src/lib.rs",
+        "pub fn f() -> &'static str { env!(\"PFEAT\") }\n\
+         #[test]\nfn own_run() {\n    \
+         assert_eq!(std::env::var(\"OUT_DIR\").unwrap(), env!(\"OUT_DIR\"));\n    \
+         assert_eq!(std::env::var(\"PFEAT\").unwrap(), env!(\"PFEAT\"));\n}\n",
+    );
+    let features = if extra_on_build_dep { ", features = [\"extra\"]" } else { "" };
+    repo_write(
+        "q/Cargo.toml",
+        &format!(
+            "[package]\nname = \"q\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             build = \"build.rs\"\n[dependencies]\np = {{ path = \"../p\" }}\n\
+             [build-dependencies]\np = {{ path = \"../p\"{features} }}\n"
+        ),
+    );
+    repo_write("q/build.rs", "fn main() {\n    let _ = p::f();\n}\n");
+    repo_write(
+        "q/src/lib.rs",
+        "pub fn g() -> &'static str { p::f() }\n#[test]\nfn t() { assert!(!g().is_empty()); }\n",
+    );
+}
 
-    // R4 (carried from WP-256 FR1): home `[target.'cfg(debug_assertions)'] runner`
-    // and `[target.'cfg(target_feature = "neon")'] runner` -> `ci: FAILED (runner)`.
-    for (tag, cfg_expr) in [
-        ("R4-debug_assertions", "cfg(debug_assertions)"),
-        ("R4-neon", "cfg(target_feature = \"neon\")"),
+/// WP-256 fix round 2, review 256r1 finding 1 (`spec/harness.md` §2 residue
+/// (7)), real cargo, every runner variable removed. A tested package whose
+/// build script cargo ran twice fails the `test` step with the refusal,
+/// whatever the order of cargo's messages (it varied run to run and the
+/// verdict flipped):
+/// - R7: `p` is also `q`'s build dependency with feature `extra`
+///   (resolver 2 runs `p`'s build script for each feature set);
+/// - S2: the same features, an explicit `build.target` of the host (the
+///   build script runs for host and for target).
+///
+/// And a doubled build script of a package with no test binary (`p`
+/// not a default member) gives `ci: ok`.
+#[test]
+fn wp256_real_cargo_two_build_script_runs_fail_the_test_step() {
+    let f = Fixture::empty("wp256-two-build-runs");
+    let outer = f.root().canonicalize().unwrap();
+    let target_dir = outer.join("target");
+    std::fs::create_dir_all(&target_dir).unwrap();
+    let triple = host_target_triple();
+    let refusal =
+        "ran its build script 2 times; cargo's messages do not say which run its tests belong to";
+    for (case, default_members, extra, build_target, refused) in [
+        ("R7", "\"tiny\", \"p\", \"q\"", true, false, true),
+        ("S2", "\"tiny\", \"p\", \"q\"", false, true, true),
+        ("untested-dep", "\"tiny\", \"q\"", true, false, false),
     ] {
-        reset_configs();
+        let dir = outer.join(case);
+        let repo = dir.join("repo");
+        let cargo_home = dir.join("cargo_home");
+        std::fs::create_dir_all(&cargo_home).unwrap();
+        std::fs::write(cargo_home.join("config.toml"), "").unwrap();
+        write_wp256_build_dep_workspace(&repo, default_members, extra);
+        if build_target {
+            let cfg = repo.join(".cargo/config.toml");
+            let text = format!(
+                "{}\n[build]\ntarget = \"{triple}\"\n",
+                std::fs::read_to_string(&cfg).unwrap()
+            );
+            std::fs::write(&cfg, text).unwrap();
+        }
+        let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &dir, &["test"], true);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if refused {
+            assert_eq!(out.status.code(), Some(1), "{case}:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+            let line = stdout
+                .lines()
+                .find(|l| l.starts_with("error: package `") && l.ends_with(refusal))
+                .unwrap_or_else(|| panic!("{case}: no refusal:\n{stdout}"));
+            assert!(line.contains("/p#0.1.0`"), "{case}: {line}");
+            assert!(stdout.contains("ci: FAILED (test)\n"), "{case}:\n{stdout}");
+            assert!(!stdout.contains("own_run"), "{case}: no test runs:\n{stdout}");
+        } else {
+            assert_eq!(out.status.code(), Some(0), "{case}:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+            assert!(stdout.contains("ci: ok\n"), "{case}: {stdout}");
+            assert!(!stdout.contains(refusal), "{case}:\n{stdout}");
+        }
+    }
+}
+
+/// WP-258 Scope 1–2 (kills mutants M1, M2, M3; flipped from the WP-256 residue
+/// pin `wp256_residue_test_runner_diverges_from_cargo`): real cargo, every
+/// `CARGO_TARGET_*_RUNNER` removed for R1–R4:
+/// - R1: home `[target.<triple>] runner = A`, repo `cfg(all())` runner B;
+/// - R2: home `cfg(target_pointer_width = "64")` runner W;
+/// - R3: parent-directory `[target.<triple>] runner = "rel/runA"`;
+/// - R4: home `cfg(debug_assertions)` runner D (and `cfg(target_feature = "neon")`).
+///
+/// Cargo picks its runner for R1–R4, while the gate fails closed with
+/// `ci: FAILED (runner)`, naming the config file and advising export of
+/// `CARGO_TARGET_<T>_RUNNER`, running zero test binaries. When
+/// `CARGO_TARGET_<T>_RUNNER` IS exported alongside config-file runners, it
+/// beats every config file (`ci: ok`, header names the variable's runner).
+#[test]
+#[allow(clippy::too_many_lines, reason = "real-cargo R1–R4 and env-beats-config matrix")]
+fn wp258_test_runner_refuses_cargo_config_runners() {
+    let f = Fixture::empty("wp258-runner-refusal");
+    let outer = f.root().canonicalize().unwrap();
+    let target_dir = outer.join("target");
+    let empty_home = outer.join("empty_home");
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::create_dir_all(&empty_home).unwrap();
+    let triple = host_target_triple();
+    let runner_var = test_runner::runner_env_var(&triple);
+    let real_cargo = ci::cargo();
+
+    let runner = |path: &Path, tag: &str, log: &Path| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
-            &home_cfg,
+            path,
             format!(
-                "[target.'{cfg_expr}']\nrunner = \"{}\"\n",
-                json_escape(&run_w.to_string_lossy())
+                "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"{tag} $*\" >> '{}'\nexec \"$@\"\n",
+                log.display()
             ),
         )
         .unwrap();
-        let out_r4 = run_ci(None);
-        let stdout_r4 = String::from_utf8_lossy(&out_r4.stdout);
-        assert_eq!(out_r4.status.code(), Some(1), "{tag} must fail:\n{stdout_r4}");
-        assert!(stdout_r4.contains("ci: FAILED (runner)\n"), "{tag}:\n{stdout_r4}");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::wait_executable(path);
+    };
+    let tiny_tags = |log: &Path| -> Vec<String> {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.contains("/deps/tiny-"))
+            .map(|l| l.split(' ').next().unwrap_or_default().to_owned())
+            .collect()
+    };
+
+    for case in ["R1", "R2", "R3", "R4", "R4-neon"] {
+        let dir = outer.join(case);
+        let repo = dir.join("repo");
+        let cargo_home = dir.join("cargo_home");
+        let log = dir.join("runner.log");
+        std::fs::create_dir_all(&cargo_home).unwrap();
+        write_fr3_real_cargo_workspace(&repo);
+        let (cargo_tag, named_cfg): (Option<&str>, PathBuf) = match case {
+            "R1" => {
+                let (a, b) = (dir.join("runA"), dir.join("runB"));
+                runner(&a, "A", &log);
+                runner(&b, "B", &log);
+                std::fs::write(
+                    cargo_home.join("config.toml"),
+                    format!("[target.{triple}]\nrunner = \"{}\"\n", a.display()),
+                )
+                .unwrap();
+                let cfg = repo.join(".cargo/config.toml");
+                let text = format!(
+                    "{}\n[target.'cfg(all())']\nrunner = \"{}\"\n",
+                    std::fs::read_to_string(&cfg).unwrap(),
+                    b.display()
+                );
+                std::fs::write(&cfg, text).unwrap();
+                (Some("A"), cfg)
+            }
+            "R2" => {
+                let w = dir.join("runW");
+                runner(&w, "W", &log);
+                let home_cfg = cargo_home.join("config.toml");
+                std::fs::write(
+                    &home_cfg,
+                    format!(
+                        "[target.'cfg(target_pointer_width = \"64\")']\nrunner = \"{}\"\n",
+                        w.display()
+                    ),
+                )
+                .unwrap();
+                (Some("W"), home_cfg)
+            }
+            "R4" => {
+                let d = dir.join("runD");
+                runner(&d, "D", &log);
+                let home_cfg = cargo_home.join("config.toml");
+                std::fs::write(
+                    &home_cfg,
+                    format!("[target.'cfg(debug_assertions)']\nrunner = \"{}\"\n", d.display()),
+                )
+                .unwrap();
+                (Some("D"), home_cfg)
+            }
+            "R4-neon" => {
+                let n = dir.join("runN");
+                runner(&n, "N", &log);
+                let home_cfg = cargo_home.join("config.toml");
+                std::fs::write(
+                    &home_cfg,
+                    format!(
+                        "[target.'cfg(target_feature = \"neon\")']\nrunner = \"{}\"\n",
+                        n.display()
+                    ),
+                )
+                .unwrap();
+                (None, home_cfg)
+            }
+            _ => {
+                std::fs::write(cargo_home.join("config.toml"), "").unwrap();
+                runner(&dir.join("rel/runA"), "A-parent", &log);
+                runner(&repo.join("rel/runA"), "A-repo", &log);
+                std::fs::create_dir_all(dir.join(".cargo")).unwrap();
+                let parent_cfg = dir.join(".cargo/config.toml");
+                std::fs::write(&parent_cfg, format!("[target.{triple}]\nrunner = \"rel/runA\"\n"))
+                    .unwrap();
+                (Some("A-parent"), parent_cfg)
+            }
+        };
+
+        // Confirm Cargo's own choice on R1–R4.
+        if let Some(want_tag) = cargo_tag {
+            let _ = std::fs::remove_file(&log);
+            let mut cmd = Command::new(&real_cargo);
+            cmd.args(["test", "-q", "-p", "tiny"])
+                .current_dir(&repo)
+                .env("CARGO_HOME", &cargo_home)
+                .env("HOME", &empty_home)
+                .env("CARGO_TARGET_DIR", &target_dir)
+                .env_remove("CARGO_BUILD_TARGET")
+                .env_remove("CARGO_BUILD_TARGET_DIR")
+                .env_remove("MAKEFLAGS");
+            for (k, _) in std::env::vars_os() {
+                if let Some(ks) = k.to_str()
+                    && ks.starts_with("CARGO_TARGET_")
+                    && ks.ends_with("_RUNNER")
+                {
+                    cmd.env_remove(&k);
+                }
+            }
+            let out = cmd.output().unwrap();
+            assert!(
+                out.status.success(),
+                "{case}: cargo test:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(tiny_tags(&log), [want_tag], "{case}: cargo's runner");
+        }
+
+        // The gate fails closed with `ci: FAILED (runner)` before any step runs.
+        let _ = std::fs::remove_file(&log);
+        let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &dir, &["test"], true);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{case} must fail closed:\n{stdout}");
+        assert!(stdout.contains("ci: FAILED (runner)\n"), "{case}:\n{stdout}");
         assert!(
-            stdout_r4.contains(&home_cfg.display().to_string()),
-            "{tag} must name home config:\n{stdout_r4}"
+            stdout.contains(&named_cfg.display().to_string()),
+            "{case}: must name config file {}:\n{stdout}",
+            named_cfg.display()
         );
-        assert!(stdout_r4.contains(&runner_var), "{tag} must name env var:\n{stdout_r4}");
-        assert!(!stdout_r4.contains("==> test"), "{tag} must not run test step:\n{stdout_r4}");
-        assert!(!ran_test_binary(&log_w), "{tag}: home cfg runner must not execute test binaries");
+        assert!(stdout.contains(&runner_var), "{case}: must advise {runner_var}:\n{stdout}");
+        assert!(!stdout.contains("==> test"), "{case}: test step must not run:\n{stdout}");
+        assert!(tiny_tags(&log).is_empty(), "{case}: no test binary may execute");
     }
 
-    // Env beats config: with ALL config files defining runners, setting
-    // `CARGO_TARGET_<T>_RUNNER` gives `ci: ok` and the header names the env runner.
-    reset_configs();
-    std::fs::create_dir_all(outer.join(".cargo")).unwrap();
-    std::fs::write(&parent_cfg, format!("[target.{triple}]\nrunner = \"rel/runA\"\n")).unwrap();
+    // Env beats config: with R1 + R3 config runners present simultaneously,
+    // exporting `CARGO_TARGET_<T>_RUNNER` gives `ci: ok`, the header names the
+    // variable's runner, and only the variable's runner wraps test binaries.
+    let dir = outer.join("env-beats-config");
+    let repo = dir.join("repo");
+    let cargo_home = dir.join("cargo_home");
+    let log = dir.join("runner.log");
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    write_fr3_real_cargo_workspace(&repo);
+    let (a, b, env_r) = (dir.join("runA"), dir.join("runB"), dir.join("runEnv"));
+    runner(&a, "A", &log);
+    runner(&b, "B", &log);
+    runner(&dir.join("rel/runA"), "REL", &log);
+    runner(&env_r, "ENV", &log);
+    std::fs::create_dir_all(dir.join(".cargo")).unwrap();
     std::fs::write(
-        &home_cfg,
-        format!("[target.{triple}]\nrunner = \"{}\"\n", json_escape(&run_a.to_string_lossy())),
+        dir.join(".cargo/config.toml"),
+        format!("[target.{triple}]\nrunner = \"rel/runA\"\n"),
     )
     .unwrap();
     std::fs::write(
-        &repo_cfg,
-        format!(
-            "{alias_hdr}[target.'cfg(all())']\nrunner = \"{}\"\n",
-            json_escape(&run_b.to_string_lossy())
-        ),
+        cargo_home.join("config.toml"),
+        format!("[target.{triple}]\nrunner = \"{}\"\n", a.display()),
     )
     .unwrap();
-    let out_env = run_ci(Some(&run_env));
-    let stdout_env = String::from_utf8_lossy(&out_env.stdout);
-    let stderr_env = String::from_utf8_lossy(&out_env.stderr);
+    let repo_cfg = repo.join(".cargo/config.toml");
+    let repo_text = format!(
+        "{}\n[target.'cfg(all())']\nrunner = \"{}\"\n",
+        std::fs::read_to_string(&repo_cfg).unwrap(),
+        b.display()
+    );
+    std::fs::write(&repo_cfg, repo_text).unwrap();
+
+    let mut cmd = Command::new(&real_cargo);
+    cmd.args(["xtask", "ci", "--step", "test"])
+        .current_dir(&repo)
+        .env("CARGO", &real_cargo)
+        .env("CARGO_HOME", &cargo_home)
+        .env("HOME", &empty_home)
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .env("SLIP_TEST_ROOT", &dir)
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .env_remove("SLIP_BLESS")
+        .env_remove("SLIP_CI_HOST_ROOT")
+        .env_remove("SLIP_CI_REQUIRE_NO_SKIPS")
+        .env_remove("MAKEFLAGS");
+    for (k, _) in std::env::vars_os() {
+        if let Some(ks) = k.to_str()
+            && ks.starts_with("CARGO_TARGET_")
+            && ks.ends_with("_RUNNER")
+        {
+            cmd.env_remove(&k);
+        }
+    }
+    cmd.env(&runner_var, &env_r);
+    let out = cmd.output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(
-        out_env.status.code(),
+        out.status.code(),
         Some(0),
-        "env runner must beat config runners:\nstdout:\n{stdout_env}\nstderr:\n{stderr_env}"
+        "env runner must beat config runners:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
-    assert!(stdout_env.contains("ci: ok\n"), "env beats config:\n{stdout_env}");
-    assert!(
-        stdout_env.contains(&format!("runner={}", run_env.display())),
-        "step header must name env runner:\n{stdout_env}"
-    );
-    assert!(ran_test_binary(&log_env), "env runner must wrap test binaries");
-    assert!(!log_a.exists() && !log_b.exists() && !log_rel.exists(), "no config runner may run");
+    assert!(stdout.contains("ci: ok\n"), "{stdout}");
+    assert!(stdout.contains(&format!("runner={})", env_r.display())), "{stdout}");
+    assert_eq!(tiny_tags(&log), ["ENV"], "only env runner may wrap test binaries");
 }
 
 /// WP-258 Item 4 (kills mutant M4): real-cargo variant probes for the bug class
@@ -4851,7 +5249,7 @@ fn wp258_vpa_cargo_pkg_metadata_and_no_xtask_leak() {
          }\n",
     );
     // Package `q` has NO rust-version, readme, or license-file: must see `""`
-    // (matching `env!`), NEVER `xtask`'s `"1.80"` / `"XTASK_README.md"` / `"XTASK_LICENSE"`.
+    // (matching `env!`), NEVER `xtask`'s `"1.86"` / `"XTASK_README.md"` / `"XTASK_LICENSE"`.
     repo_write(
         "q/Cargo.toml",
         "[package]\nname = \"q\"\nversion = \"0.2.0\"\nedition = \"2024\"\n",
@@ -5037,4 +5435,117 @@ fn wp258_doc_tests_skipped_when_no_lib_target() {
     assert_eq!(out3.status.code(), Some(1), "failing doctest in lib member must fail:\n{stdout3}");
     assert!(stdout3.contains("ci: FAILED (test)\n"), "{stdout3}");
     assert!(stdout3.contains("doc tests failed"), "{stdout3}");
+}
+
+/// WP-258 carried N2 (kills mutants M8a/M8b): the gate sets Cargo's dynamic
+/// library search path (`LD_LIBRARY_PATH` / `DYLD_FALLBACK_LIBRARY_PATH`) from
+/// `build-script-executed` `linked_paths` plus the `ci-env` probe's library
+/// path so BOTH shapes pass with real cargo (`ci: ok`):
+/// - (a) `nativep`'s build script builds `libpl.so` into `OUT_DIR` (even under
+///   a target dir containing `=`) and links it dynamically (`dylib=pl`);
+/// - (b) proc-macro member `pm` with lib `#[test]`s linking `libstd-*.so`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "real-cargo N2(a) native dylib and N2(b) proc-macro tests"
+)]
+fn wp258_n2_library_search_path_native_dylib_and_proc_macro() {
+    let f = Fixture::empty("wp258-n2-dylib");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    // Include `=` in the target dir to verify `linked_paths` kind-prefix
+    // stripping never mangles `=` in directory names.
+    let target_dir = outer.join("tgt=n2");
+    let cargo_home = outer.join("cargo_home");
+    let empty_home = outer.join("empty_home");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&target_dir).unwrap();
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    std::fs::create_dir_all(&empty_home).unwrap();
+    std::fs::write(cargo_home.join("config.toml"), "").unwrap();
+
+    let repo_write = |rel: &str, text: &str| {
+        let p = repo.join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&p, text).unwrap();
+    };
+    repo_write(".cargo/config.toml", "[alias]\nxtask = \"run --quiet --package xtask --\"\n");
+    repo_write(
+        "xtask/Cargo.toml",
+        "[package]\nname = \"xtask\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    let real_xtask = env!("CARGO_BIN_EXE_xtask").replace('\\', "\\\\").replace('"', "\\\"");
+    repo_write(
+        "xtask/src/main.rs",
+        &format!(
+            "fn main() {{\n\
+                 let status = std::process::Command::new(\"{real_xtask}\")\n\
+                     .args(std::env::args_os().skip(1))\n\
+                     .status()\n\
+                     .expect(\"spawn real xtask\");\n\
+                 std::process::exit(status.code().unwrap_or(1));\n\
+             }}\n"
+        ),
+    );
+
+    // N2(a): build script compiles `libpl.so` into `OUT_DIR` and links it.
+    repo_write(
+        "nativep/Cargo.toml",
+        "[package]\nname = \"nativep\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    repo_write(
+        "nativep/build.rs",
+        "use std::process::Command;\n\
+         fn main() {\n\
+             let out = std::env::var(\"OUT_DIR\").unwrap();\n\
+             let c = format!(\"{out}/pl.c\");\n\
+             std::fs::write(&c, \"int pl_val(void) { return 42; }\\n\").unwrap();\n\
+             let so = format!(\"{out}/libpl.so\");\n\
+             assert!(Command::new(\"cc\").args([\"-shared\", \"-fPIC\", \"-o\", &so, &c]).status().unwrap().success());\n\
+             println!(\"cargo:rustc-link-search=native={out}\");\n\
+             println!(\"cargo:rustc-link-lib=dylib=pl\");\n\
+         }\n",
+    );
+    repo_write(
+        "nativep/src/lib.rs",
+        "unsafe extern \"C\" { fn pl_val() -> i32; }\n\
+         #[test]\nfn links_native_so_from_out_dir() {\n\
+             assert_eq!(unsafe { pl_val() }, 42);\n\
+         }\n",
+    );
+
+    // N2(b): proc-macro crate with lib `#[test]`s (links `libstd-*.so`).
+    repo_write(
+        "pm/Cargo.toml",
+        "[package]\nname = \"pm\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         [lib]\nproc-macro = true\n",
+    );
+    repo_write(
+        "pm/src/lib.rs",
+        "extern crate proc_macro;\n\
+         #[test]\nfn proc_macro_unit_test_finds_libstd() {\n\
+             assert_eq!(2 + 2, 4);\n\
+         }\n",
+    );
+
+    for (tag, members) in [("N2a-native-dylib", "\"nativep\""), ("N2b-proc-macro", "\"pm\"")] {
+        repo_write(
+            "Cargo.toml",
+            &format!(
+                "[workspace]\nmembers = [\"xtask\", \"nativep\", \"pm\"]\n\
+                 default-members = [{members}]\nresolver = \"2\"\n"
+            ),
+        );
+        let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &outer, &["test"], true);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{tag}: gate must pass with ci: ok:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(stdout.contains("ci: ok\n"), "{tag}:\n{stdout}");
+    }
 }
