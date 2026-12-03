@@ -695,3 +695,7 @@ mod tests {
         assert_eq!(spell_toward(Side::M, []), Proposal::None);
     }
 }
+
+#[cfg(test)]
+#[path = "zz_review-248d_unit.rs"]
+mod zz_review_248d_unit;
