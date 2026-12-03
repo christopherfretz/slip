@@ -995,7 +995,7 @@ pub(crate) fn pattern_friend(w: &Walk<'_>, d: DeclId) -> bool {
 }
 
 /// Every declaration of the entity is implicit.
-fn all_implicit(w: &Walk<'_>, e: DeclId) -> bool {
+pub(crate) fn all_implicit(w: &Walk<'_>, e: DeclId) -> bool {
     w.redecls(e).iter().all(|&d| w.ast.decls.get(d).has(DeclFlags::IMPLICIT))
 }
 

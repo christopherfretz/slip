@@ -3439,3 +3439,522 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
         out.stdout
     );
 }
+
+// ----- WP-251: unsplit namespace view / AArch64 hidden `std` --------------------
+
+/// Runs `slip parse`, `slip declare --owned s [--readonly dep]`, and
+/// `slip verify` over a pre/post pair of `m.cpp` (with an optional read-only
+/// `dep/d.h` and optional extra compiler flags) under `rule`.
+fn wp251_run_flags(
+    name: &str,
+    pre: &str,
+    post: &str,
+    rule: &str,
+    dep: Option<&str>,
+    extra_flags: &str,
+) -> (Out, Value) {
+    let f = Fixture::new(name);
+    f.write("s/m.cpp", pre);
+    f.write("post/m.cpp", post);
+    let dir = Fixture::text(&f.path("s"));
+    let mut ro_flag: Option<String> = None;
+    let inc_flag = if let Some(dep_src) = dep {
+        f.write("dep/d.h", dep_src);
+        let dep_dir = Fixture::text(&f.path("dep"));
+        ro_flag = Some(dep_dir.clone());
+        format!("-I{dep_dir} ")
+    } else {
+        String::new()
+    };
+    let flags = if extra_flags.is_empty() { String::new() } else { format!("{extra_flags} ") };
+    f.write(
+        "cdb.json",
+        &format!(
+            "[{{\"directory\": \"{dir}\", \"file\": \"m.cpp\", \"command\": \"clang++ \
+             -std=c++20 {flags}{inc_flag}-c m.cpp\"}}]\n"
+        ),
+    );
+    let plan = f.parse();
+    f.write("reloc.txt", &format!("{rule}\n"));
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut dargs = vec![
+        "declare",
+        "--plan",
+        &plan,
+        "--store",
+        "store",
+        "--from",
+        "reloc.txt",
+        "--out",
+        "d.decl",
+        "--owned",
+        "s",
+    ];
+    if let Some(ref ro) = ro_flag {
+        dargs.extend(["--readonly", ro.as_str()]);
+    }
+    dargs.extend(img.iter().copied());
+    let decl_out = f.slip(&dargs);
+    assert_eq!(decl_out.code(), Some(0), "declare failed for {name}: {decl_out:?}");
+
+    let mut vargs = img;
+    vargs.extend(["--declared", "d.decl"]);
+    f.verify_report(&plan, &vargs)
+}
+
+fn wp251_run(name: &str, pre: &str, post: &str, rule: &str, dep: Option<&str>) -> (Out, Value) {
+    wp251_run_flags(name, pre, post, rule, dep, "")
+}
+
+/// WP-251 base repro (review-234 F9 / probe `p12`): `#include <cstdlib>`,
+/// TU-scope `using namespace std;`, and `abs(-1)` in `legacy::g` under
+/// `relocate legacy => ::acme` must verify (kills M1).
+#[test]
+fn wp251_tu_scope_using_namespace_std_verifies() {
+    let pre = "#include <cstdlib>\nusing namespace std;\nnamespace legacy { int g() { return abs(-1); } }\n";
+    let post = "#include <cstdlib>\nusing namespace std;\nnamespace acme { int g() { return abs(-1); } }\n";
+    let (out, report) = wp251_run("wp251-base", pre, post, "relocate legacy => :: acme", None);
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: nested `std` namespaces (`std::chrono`, `std::ranges`, inline `std::__1`).
+#[test]
+fn wp251_nested_std_namespaces_verify() {
+    let dep = "namespace std {\n  inline namespace __1 {\n    int v();\n    namespace chrono { int secs(); }\n    namespace ranges { int r(); }\n  }\n}\n";
+    let pre = "#include \"d.h\"\nusing namespace std::chrono;\nusing namespace std::ranges;\nusing namespace std::__1;\nnamespace legacy { int g() { return secs() + r() + v(); } }\n";
+    let post = "#include \"d.h\"\nusing namespace std::chrono;\nusing namespace std::ranges;\nusing namespace std::__1;\nnamespace acme { int g() { return secs() + r() + v(); } }\n";
+    let (out, report) =
+        wp251_run("wp251-nested-std", pre, post, "relocate legacy => :: acme", Some(dep));
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: `using namespace std;` inside the moved namespace.
+#[test]
+fn wp251_using_namespace_std_inside_moved_namespace_verifies() {
+    let pre = "#include <cstdlib>\nnamespace legacy { using namespace std; int g() { return abs(-1); } }\n";
+    let post =
+        "#include <cstdlib>\nnamespace acme { using namespace std; int g() { return abs(-1); } }\n";
+    let (out, report) = wp251_run("wp251-in-legacy", pre, post, "relocate legacy => :: acme", None);
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: using-directive naming a non-`std` dependency namespace
+/// containing an inline namespace and `extern "C"` declaration.
+#[test]
+fn wp251_using_namespace_non_std_dependency_verifies() {
+    let dep = "namespace ext { inline namespace v1 { extern \"C\" int c_fn(); int h(); } }\n";
+    let pre = "#include \"d.h\"\nusing namespace ext;\nnamespace legacy { int g() { return h() + c_fn(); } }\n";
+    let post = "#include \"d.h\"\nusing namespace ext;\nnamespace acme { int g() { return h() + c_fn(); } }\n";
+    let (out, report) =
+        wp251_run("wp251-dep-ext", pre, post, "relocate legacy => :: acme", Some(dep));
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: `using namespace ::std;`.
+#[test]
+fn wp251_using_namespace_global_std_verifies() {
+    let pre = "#include <cstdlib>\nusing namespace ::std;\nnamespace legacy { int g() { return abs(-1); } }\n";
+    let post = "#include <cstdlib>\nusing namespace ::std;\nnamespace acme { int g() { return abs(-1); } }\n";
+    let (out, report) =
+        wp251_run("wp251-global-std", pre, post, "relocate legacy => :: acme", None);
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: namespace aliases to `std` and `::std` at TU scope and inside `legacy`.
+#[test]
+fn wp251_namespace_alias_to_std_verifies() {
+    let pre = "#include <cstdlib>\nnamespace s1 = std;\nnamespace s2 = ::std;\nnamespace legacy { namespace s3 = ::std; int g() { return s1::abs(-1) + s2::abs(-2) + s3::abs(-3); } }\n";
+    let post = "#include <cstdlib>\nnamespace s1 = std;\nnamespace s2 = ::std;\nnamespace acme { namespace s3 = ::std; int g() { return s1::abs(-1) + s2::abs(-2) + s3::abs(-3); } }\n";
+    let (out, report) = wp251_run("wp251-alias-std", pre, post, "relocate legacy => :: acme", None);
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: using-declaration `using std::abs;` at TU scope and inside `legacy`.
+#[test]
+fn wp251_using_declaration_std_abs_verifies() {
+    let pre = "#include <cstdlib>\nusing std::abs;\nnamespace legacy { using std::labs; long g() { return abs(-1) + labs(-2L); } }\n";
+    let post = "#include <cstdlib>\nusing std::abs;\nnamespace acme { using std::labs; long g() { return abs(-1) + labs(-2L); } }\n";
+    let (out, report) = wp251_run("wp251-udecl-std", pre, post, "relocate legacy => :: acme", None);
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: all shapes under a nested relocation rule (`relocate legacy => legacy :: sub`
+/// produces 0 findings and `observer verified == 1`; `relocate legacy::sub => :: acme` produces
+/// full `verdict verified`).
+#[test]
+fn wp251_nested_relocation_rule_variants() {
+    let dep = "namespace ext { inline namespace v1 { extern \"C\" int c_fn(); int h(); } }\n\
+               namespace std { namespace chrono { int secs(); } }\n";
+    let pre = "#include <cstdlib>\n#include \"d.h\"\n\
+               using namespace std;\nusing namespace ::std;\nusing namespace std::chrono;\nusing namespace ext;\n\
+               namespace s1 = std;\nusing std::abs;\n\
+               namespace legacy {\n\
+                 using namespace std;\n\
+                 namespace s2 = ::std;\n\
+                 using std::labs;\n\
+                 long g() { return abs(-1) + s1::abs(-2) + s2::abs(-3) + labs(-4L) + h() + c_fn() + secs(); }\n\
+               }\n";
+    let post = "#include <cstdlib>\n#include \"d.h\"\n\
+                using namespace std;\nusing namespace ::std;\nusing namespace std::chrono;\nusing namespace ext;\n\
+                namespace s1 = std;\nusing std::abs;\n\
+                namespace legacy { namespace sub {\n\
+                  using namespace std;\n\
+                  namespace s2 = ::std;\n\
+                  using std::labs;\n\
+                  long g() { return abs(-1) + s1::abs(-2) + s2::abs(-3) + labs(-4L) + h() + c_fn() + secs(); }\n\
+                } }\n";
+    let (out, report) = wp251_run(
+        "wp251-nested-into-sub",
+        pre,
+        post,
+        "relocate legacy => legacy :: sub",
+        Some(dep),
+    );
+    // Digest comparison has 0 findings (`observer verified == 1`): none of `std`, `std::chrono`,
+    // `ext`, or the aliases/using-declarations receive a spurious part. (Agreement's `stale`
+    // separately flags outer `legacy` enclosing `legacy::sub`.)
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0], "{out:?}");
+    assert!(groups(&report).is_empty(), "{out:?}");
+
+    // Moving a nested namespace out (`relocate legacy::sub => :: acme`) verifies end-to-end.
+    let pre2 = "#include <cstdlib>\n#include \"d.h\"\n\
+                using namespace std;\nusing namespace ext;\nnamespace s1 = std;\n\
+                namespace legacy { int keep(); namespace sub { using namespace std; int g() { return abs(-1) + s1::abs(-2) + h(); } } }\n";
+    let post2 = "#include <cstdlib>\n#include \"d.h\"\n\
+                 using namespace std;\nusing namespace ext;\nnamespace s1 = std;\n\
+                 namespace legacy { int keep(); }\n\
+                 namespace acme { using namespace std; int g() { return abs(-1) + s1::abs(-2) + h(); } }\n";
+    let (out2, report2) = wp251_run(
+        "wp251-nested-out-of-sub",
+        pre2,
+        post2,
+        "relocate legacy::sub => :: acme",
+        Some(dep),
+    );
+    assert_verdict(&out2, &report2, "verified");
+    assert!(groups(&report2).is_empty(), "{out2:?}");
+}
+
+/// WP-251 adversarial variants: `va_list` (`<cstdarg>`, referencing `AArch64`'s `std::__va_list`)
+/// alongside `using namespace std;`, and `new int` (creating `implicit_std`) before an owned
+/// `namespace std`.
+#[test]
+fn wp251_va_list_and_new_before_owned_std_verify() {
+    let pre_va = "#include <cstdlib>\n#include <cstdarg>\nusing namespace std;\nnamespace legacy { int g(va_list ap) { (void)ap; return abs(-1); } }\n";
+    let post_va = "#include <cstdlib>\n#include <cstdarg>\nusing namespace std;\nnamespace acme { int g(va_list ap) { (void)ap; return abs(-1); } }\n";
+    let (out_va, report_va) =
+        wp251_run("wp251-va-list", pre_va, post_va, "relocate legacy => :: acme", None);
+    assert_verdict(&out_va, &report_va, "verified");
+    assert!(groups(&report_va).is_empty(), "{out_va:?}");
+
+    let pre_new = "int *p = new int;\nnamespace std { int f(); }\nusing namespace std;\nnamespace legacy { int g() { return f(); } }\n";
+    let post_new = "int *p = new int;\nnamespace std { int f(); }\nusing namespace std;\nnamespace acme { int g() { return f(); } }\n";
+    let (out_new, report_new) =
+        wp251_run("wp251-new-std", pre_new, post_new, "relocate legacy => :: acme", None);
+    assert_verdict(&out_new, &report_new, "verified");
+    assert!(groups(&report_new).is_empty(), "{out_new:?}");
+}
+
+/// WP-251 soundness regression: a real split namespace (`legacy` opened in a read-only header
+/// and moved to `acme` or `legacy::sub`) MUST still be rejected with `(the part the rule leaves)`
+/// even when `using namespace std;` is in the same file, while `std` itself has no finding.
+#[test]
+fn wp251_real_split_namespace_still_rejects() {
+    let dep = "namespace legacy { int old(); }\n";
+    let pre = "#include \"d.h\"\n#include <cstdlib>\nusing namespace std;\nusing namespace legacy;\nnamespace legacy { int g() { return abs(-1); } }\n";
+    let post_acme = "#include \"d.h\"\n#include <cstdlib>\nusing namespace std;\nusing namespace legacy;\nnamespace acme { int g() { return abs(-1); } }\n";
+    let (out1, report1) =
+        wp251_run("wp251-split-acme", pre, post_acme, "relocate legacy => :: acme", Some(dep));
+    assert_verdict(&out1, &report1, "not_verified");
+    let g1 = groups(&report1);
+    assert!(
+        g1.iter().any(
+            |(k, n)| k == "added" && n == "<using_directive legacy (the part the rule leaves)>"
+        ),
+        "real split must keep part label: {g1:?}"
+    );
+    assert!(g1.iter().all(|(_, n)| !n.contains("std")), "unsplit std must have no finding: {g1:?}");
+
+    let post_sub = "#include \"d.h\"\n#include <cstdlib>\nusing namespace std;\nusing namespace legacy;\nnamespace legacy { namespace sub { int g() { return abs(-1); } } }\n";
+    let (out2, report2) =
+        wp251_run("wp251-split-sub", pre, post_sub, "relocate legacy => legacy :: sub", Some(dep));
+    assert_verdict(&out2, &report2, "not_verified");
+    let g2 = groups(&report2);
+    assert!(
+        g2.iter().any(
+            |(k, n)| k == "added" && n == "<using_directive legacy (the part the rule leaves)>"
+        ),
+        "nested real split must keep part label: {g2:?}"
+    );
+    assert!(g2.iter().all(|(_, n)| !n.contains("std")), "unsplit std must have no finding: {g2:?}");
+}
+
+/// WP-251 FR1 F1 (review-251 `p10w`/`p10`/`p10v`, kills M3): an early `new int`
+/// creates `implicit_std`, which later written `namespace std {` openings extend.
+/// Because `std` is NOT all-implicit, it MUST stay in `E(K_std)`: under
+/// `relocate std => :: acme`, the wrong post-image `p10w` (omitting
+/// `using namespace acme;`) must be rejected (`not_verified`), the right
+/// post-image `p10` (adding `using namespace acme;`) must verify, and `p10v`
+/// (silent overload hijack to `std::f(long)`) must be rejected.
+#[test]
+fn wp251_implicit_std_extended_by_written_std_still_splits() {
+    let dep = "namespace std { int abs2(int); int f(long); }\n";
+    let pre = "int *p = new int;\n#include \"d.h\"\n\
+               namespace std { int mine(); int f(int); }\n\
+               using namespace std;\n\
+               int u() { return mine() + abs2(1) + f(1); }\n";
+    let post_wrong = "int *p = new int;\n#include \"d.h\"\n\
+                      namespace acme { int mine(); int f(int); }\n\
+                      using namespace std;\n\
+                      int u() { return acme::mine() + abs2(1) + acme::f(1); }\n";
+    let post_right = "int *p = new int;\n#include \"d.h\"\n\
+                      namespace acme { int mine(); int f(int); }\n\
+                      using namespace std;\n\
+                      using namespace acme;\n\
+                      int u() { return mine() + abs2(1) + f(1); }\n";
+    let post_hijack = "int *p = new int;\n#include \"d.h\"\n\
+                       namespace acme { int mine(); int f(int); }\n\
+                       using namespace std;\n\
+                       int u() { return acme::mine() + abs2(1) + f(1); }\n";
+
+    let (out_w, rep_w) =
+        wp251_run("wp251-p10w", pre, post_wrong, "relocate std => :: acme", Some(dep));
+    assert_verdict(&out_w, &rep_w, "not_verified");
+    let gw = groups(&rep_w);
+    assert!(
+        gw.iter()
+            .any(|(k, n)| k == "added" && n == "<using_directive std (the part the rule leaves)>"),
+        "p10w must reject missing acme part (kills M3): {gw:?}"
+    );
+
+    let (out_ok, rep_ok) =
+        wp251_run("wp251-p10", pre, post_right, "relocate std => :: acme", Some(dep));
+    assert_verdict(&out_ok, &rep_ok, "verified");
+    assert!(groups(&rep_ok).is_empty(), "{out_ok:?}");
+
+    let (out_v, rep_v) =
+        wp251_run("wp251-p10v", pre, post_hijack, "relocate std => :: acme", Some(dep));
+    assert_verdict(&out_v, &rep_v, "not_verified");
+    let gv = groups(&rep_v);
+    assert!(
+        gv.iter()
+            .any(|(k, n)| k == "added" && n == "<using_directive std (the part the rule leaves)>"),
+        "p10v must reject missing acme part: {gv:?}"
+    );
+    assert!(gv.iter().any(|(k, n)| k == "changed" && n == "u()"), "p10v must catch hijack: {gv:?}");
+}
+
+/// WP-251 FR1 F1 own variants: other compiler triggers of `implicit_std` before a
+/// written `namespace std` (`__builtin_operator_new`, `delete p`, and a global
+/// `operator new` declaration) must all keep `std` in `E(K_std)` and reject wrong splits.
+#[test]
+fn wp251_implicit_std_other_triggers_still_split() {
+    let dep = "namespace std { int abs2(int); }\n";
+    let triggers = [
+        ("builtin-op-new", "void *p = __builtin_operator_new(4);\n"),
+        ("delete-expr", "void drop(int *p) { delete p; }\n"),
+        ("global-op-new-decl", "void *operator new(decltype(sizeof(0)));\n"),
+    ];
+    for (tag, lead) in triggers {
+        let pre = format!(
+            "{lead}#include \"d.h\"\n\
+             namespace std {{ int mine(); }}\n\
+             using namespace std;\n\
+             int u() {{ return mine() + abs2(1); }}\n"
+        );
+        let post_wrong = format!(
+            "{lead}#include \"d.h\"\n\
+             namespace acme {{ int mine(); }}\n\
+             using namespace std;\n\
+             int u() {{ return acme::mine() + abs2(1); }}\n"
+        );
+        let post_right = format!(
+            "{lead}#include \"d.h\"\n\
+             namespace acme {{ int mine(); }}\n\
+             using namespace std;\n\
+             using namespace acme;\n\
+             int u() {{ return mine() + abs2(1); }}\n"
+        );
+        let (out_w, rep_w) = wp251_run(
+            &format!("wp251-f1-{tag}-wrong"),
+            &pre,
+            &post_wrong,
+            "relocate std => :: acme",
+            Some(dep),
+        );
+        assert_verdict(&out_w, &rep_w, "not_verified");
+        let gw = groups(&rep_w);
+        assert!(
+            gw.iter()
+                .any(|(k, n)| k == "added"
+                    && n == "<using_directive std (the part the rule leaves)>"),
+            "{tag} wrong post must reject: {gw:?}"
+        );
+
+        let (out_ok, rep_ok) = wp251_run(
+            &format!("wp251-f1-{tag}-right"),
+            &pre,
+            &post_right,
+            "relocate std => :: acme",
+            Some(dep),
+        );
+        assert_verdict(&out_ok, &rep_ok, "verified");
+        assert!(groups(&rep_ok).is_empty(), "{tag}: {out_ok:?}");
+    }
+}
+
+/// WP-251 FR1 F1 own variants: nested namespace inside implicit-then-written `std`,
+/// reversed order (written `std` first, then `new int`), and namespace alias `namespace s = std;`
+/// under `relocate std => :: acme`.
+#[test]
+fn wp251_implicit_std_nested_and_alias_variants() {
+    let dep = "namespace std { int abs2(int); int f(long); namespace inner { int old(); } }\n";
+
+    // 1. Nested namespace inside implicit-then-written `std` (`relocate std::inner => :: acme`).
+    {
+        let pre = "int *p = new int;\n#include \"d.h\"\n\
+                   namespace std { namespace inner { int mine(); } }\n\
+                   using namespace std::inner;\n\
+                   int u() { return mine() + old(); }\n";
+        let post_wrong = "int *p = new int;\n#include \"d.h\"\n\
+                          namespace acme { int mine(); }\n\
+                          using namespace std::inner;\n\
+                          int u() { return acme::mine() + old(); }\n";
+        let post_right = "int *p = new int;\n#include \"d.h\"\n\
+                          namespace acme { int mine(); }\n\
+                          using namespace std::inner;\n\
+                          using namespace acme;\n\
+                          int u() { return mine() + old(); }\n";
+        let (out_wrong, rep_wrong) = wp251_run(
+            "wp251-f1-nested-w",
+            pre,
+            post_wrong,
+            "relocate std::inner => :: acme",
+            Some(dep),
+        );
+        assert_verdict(&out_wrong, &rep_wrong, "not_verified");
+        assert!(
+            groups(&rep_wrong).iter().any(|(k, n)| k == "added"
+                && n == "<using_directive std::inner (the part the rule leaves)>"),
+            "{:?}",
+            groups(&rep_wrong)
+        );
+        let (out_ok, rep_ok) = wp251_run(
+            "wp251-f1-nested-ok",
+            pre,
+            post_right,
+            "relocate std::inner => :: acme",
+            Some(dep),
+        );
+        assert_verdict(&out_ok, &rep_ok, "verified");
+    }
+
+    // 2. Reversed order (written `std` first, then `new int`) + `namespace s = std;`.
+    {
+        let pre = "#include \"d.h\"\nnamespace std { int mine(); int f(int); }\n\
+                   int *p = new int;\nusing namespace std;\nnamespace s = std;\n\
+                   int u() { return mine() + s::abs2(1) + f(1); }\n";
+        let post_wrong = "#include \"d.h\"\nnamespace acme { int mine(); int f(int); }\n\
+                          int *p = new int;\nusing namespace std;\nnamespace s = std;\n\
+                          int u() { return acme::mine() + s::abs2(1) + acme::f(1); }\n";
+        let (out, report) = wp251_run(
+            "wp251-f1-rev-alias-w",
+            pre,
+            post_wrong,
+            "relocate std => :: acme",
+            Some(dep),
+        );
+        assert_verdict(&out, &report, "not_verified");
+        let gs = groups(&report);
+        assert!(
+            gs.iter()
+                .any(|(k, n)| k == "added"
+                    && n == "<using_directive std (the part the rule leaves)>"),
+            "{gs:?}"
+        );
+        assert!(gs.iter().any(|(k, n)| k == "changed" && n == "s"), "{gs:?}");
+    }
+
+    // 3. Implicit `new int` before written `std` with `namespace s = std;` alias alone (kills M3 for aliases).
+    {
+        let pre = "int *p = new int;\n#include \"d.h\"\nnamespace std { int mine(); }\n\
+                   namespace s = std;\nint u() { return s::mine() + s::abs2(1); }\n";
+        let post_wrong = "int *p = new int;\n#include \"d.h\"\nnamespace acme { int mine(); }\n\
+                          namespace s = std;\nint u() { return acme::mine() + s::abs2(1); }\n";
+        let (out, report) =
+            wp251_run("wp251-f1-alias-w", pre, post_wrong, "relocate std => :: acme", Some(dep));
+        assert_verdict(&out, &report, "not_verified");
+        assert!(
+            groups(&report).iter().any(|(k, n)| k == "changed" && n == "s"),
+            "alias s must reject missing acme part: {:?}",
+            groups(&report)
+        );
+    }
+}
+
+/// WP-251 FR1 F2 (review-251 `p08a`): host-independent `AArch64` CLI verify test using
+/// explicit `--target=aarch64-unknown-linux-gnu` and a self-contained read-only `dep/d.h`
+/// (no `<cstdlib>`), pinning `sizeof(__builtin_va_list) == 32`. Kills M1 on every host arch.
+#[test]
+fn wp251_host_independent_aarch64_using_namespace_std_verifies() {
+    let dep = "namespace std { int abs(int); }\n";
+    let pre = "#include \"d.h\"\n\
+               static_assert(sizeof(__builtin_va_list) == 32);\n\
+               using namespace std;\n\
+               namespace s = std;\n\
+               namespace legacy { int g() { return abs(-1) + s::abs(1); } }\n";
+    let post = "#include \"d.h\"\n\
+                static_assert(sizeof(__builtin_va_list) == 32);\n\
+                using namespace std;\n\
+                namespace s = std;\n\
+                namespace acme { int g() { return abs(-1) + s::abs(1); } }\n";
+    let (out, report) = wp251_run_flags(
+        "wp251-p08a-aarch64",
+        pre,
+        post,
+        "relocate legacy => :: acme",
+        Some(dep),
+        "--target=aarch64-unknown-linux-gnu",
+    );
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 FR1 F2 (review-251 `p08x`): host-independent `x86_64` CLI verify test using
+/// explicit `--target=x86_64-unknown-linux-gnu` and a self-contained read-only `dep/d.h`,
+/// pinning `sizeof(__builtin_va_list) == 24`.
+#[test]
+fn wp251_host_independent_x86_64_using_namespace_std_verifies() {
+    let dep = "namespace std { int abs(int); }\n";
+    let pre = "#include \"d.h\"\n\
+               static_assert(sizeof(__builtin_va_list) == 24);\n\
+               using namespace std;\n\
+               namespace s = std;\n\
+               namespace legacy { int g() { return abs(-1) + s::abs(1); } }\n";
+    let post = "#include \"d.h\"\n\
+                static_assert(sizeof(__builtin_va_list) == 24);\n\
+                using namespace std;\n\
+                namespace s = std;\n\
+                namespace acme { int g() { return abs(-1) + s::abs(1); } }\n";
+    let (out, report) = wp251_run_flags(
+        "wp251-p08x-x86_64",
+        pre,
+        post,
+        "relocate legacy => :: acme",
+        Some(dep),
+        "--target=x86_64-unknown-linux-gnu",
+    );
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    assert!(groups(&report).is_empty(), "{out:?}");
+}

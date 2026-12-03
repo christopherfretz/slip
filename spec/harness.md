@@ -110,8 +110,13 @@ nothing runs.
   `cargo run --quiet --package xtask -- ci-env` in the gate environment
   with `CARGO_TARGET_<TRIPLE>_RUNNER` (and any other
   `CARGO_TARGET_*_RUNNER` in the gate environment) overridden for that
-  one command to a pass-through executable (`/usr/bin/env --`, or
-  `env --`) that cannot alter the environment, so a configured target
+  one command to a pass-through that cannot alter the environment and
+  parses none of the arguments cargo gives it: `<xtask> ci-env-exec`,
+  where `<xtask>` is the gate's own executable, which starts its first
+  argument with the others, unchanged (`/usr/bin/env --`, `/bin/env --`
+  or `env --` when that path is not UTF-8 or holds whitespace; `env`
+  reads a leading `NAME=VALUE` argument as an assignment, so it fails
+  when cargo's target directory holds `=`). So a configured target
   runner (such as a shell wrapper) neither injects variables like `PWD`
   or `SHLVL` nor strips `[env]` injections before `ci-env` runs. The
   gate compares the environment that command reports with the probe
@@ -203,7 +208,13 @@ POSIX locale. Cargo is `$CARGO` if set and non-empty, else `cargo` on
 configuration a host happens to have, not against one made to fool it.
 (1) It records the path of `clang++-19` and `clang-19`; it does not
 show that the program there is the real compiler (a wrapper earlier on
-`PATH` is recorded, not refused). (2) It builds as cargo is configured:
+`PATH` is recorded, not refused). Nor does it record what else the
+`PATH` that cargo's children see selects: the linker (`cc`) rustc runs
+and the programs a build script runs (`git`, a compiler) are found on
+that `PATH`, whether it is the caller's, a forced `[env] PATH` (which
+`cargo xtask` gives `ci` itself, so it is the gate's value), or one with
+the leading entries rustup adds (above); pinned by
+`wp256_nc_path_cargo_children_see_is_not_recorded`. (2) It builds as cargo is configured:
 `build.rustc` / `CARGO_BUILD_RUSTC`, the target directory
 (`build.target-dir` / `CARGO_BUILD_TARGET_DIR` / `CARGO_TARGET_DIR`),
 rustflags, wrappers, profiles, patches and the test runner, from a
@@ -212,25 +223,48 @@ the `host:` line (the runner is in each step's header); the `host:`
 line's `rustc=` field names `$RUSTC` or the `rustc` on `PATH`, not
 necessarily the compiler cargo uses. (3) An `[env]`
 entry named like a variable cargo or rustup sets itself is not seen by
-the entry check. (4) Files are not environment: the contents of the
+the entry check, and neither is a plain (not forced) `[env]` entry
+`CARGO_TARGET_<TRIPLE>_RUNNER`, because the check sets that variable
+itself for its one command. Cargo chooses its runner from its own
+configuration, not from `[env]`, and no program the gate starts reads
+the variable; when `cargo xtask` gives it to `ci` itself (the caller has
+none), it is the gate's value, which the `test` and `kiln` steps name in
+their header (pinned by `wp256_nb_plain_env_runner_entry_is_not_seen`; a
+forced entry is seen and fails the gate). (4) Files are not environment: the contents of the
 named tools, files under `$HOME`, and the versions of `patch`, `git`,
 `python3`, `cmake`, `make` and `df` are not recorded; for clang, the
-canary of §6.4 fails an oracle that cannot reject. (5) `xtask transform`
-builds `slip_cli` with cargo and then runs
-`$CARGO_TARGET_DIR/debug/slip` (else `<root>/target/debug/slip`) rather
-than the artifact path cargo reports, so a cargo configuration that
-places the build elsewhere (`build.target-dir`,
-`CARGO_BUILD_TARGET_DIR`, `build.target` / `CARGO_BUILD_TARGET`) can
-leave `transform` running a stale binary at the derived path
-(`docs/wp/WP-256.md`, pinned by
-`wp246_residue_transform_slip_path_is_derived`). (6) The `host:` line's
+canary of §6.4 fails an oracle that cannot reject. (5) The `host:` line's
 `libc++=` and `libstdc++=` fields come from fixed-path probes of
 `/usr/lib/llvm-19/include/c++/v1` and `/usr/include/c++/<version>`
 rather than Kiln's own toolchain selection (`llvm-config` on `PATH` and
 `/usr/lib/llvm-22` before `/usr/lib/llvm-19`), so `slip` can parse
 against a different libc++ than both the `host:` line and the
 `clang++-19` oracle (`docs/wp/WP-257.md`, pinned by
-`wp246_residue_host_libcxx_is_probed`).
+`wp246_residue_host_libcxx_is_probed`). (6) Unless the target triple's
+`CARGO_TARGET_<TRIPLE>_RUNNER` is set, the `test` step's runner is
+resolved from cargo's configuration files by xtask itself, not asked of
+cargo, and can differ from the one cargo uses: a home
+`[target.<triple>]` runner against the repository's
+`[target.'cfg(all())']` one (cargo takes the first, the gate the
+second), a `cfg(target_pointer_width = …)` runner (the gate runs
+none), a relative runner path in a parent directory's configuration
+(cargo resolves it against that directory, the gate against the
+repository), a `cfg` predicate the gate does not evaluate
+(`debug_assertions`, `target_feature`: the gate runs none). The step's
+header names the gate's runner, and the binaries are still the ones
+cargo built (`docs/wp/WP-258.md`; pinned by
+`wp256_residue_test_runner_diverges_from_cargo`). (7) The gate does
+not guess which build-script run a test belongs to: when cargo runs the
+build script of a package whose tests the step runs more than once
+(resolver 2: the package is also a build dependency with
+other features; an explicit `build.target`: once for host and once for
+the target), cargo's messages do not say which run its tests belong to,
+and their order varies from run to run. The `test` step then fails with
+``error: package `<id>` ran its build script <n> times; cargo's messages
+do not say which run its tests belong to`` before any test runs; a
+dependency whose tests are not run may have several (pinned by
+`wp256_real_cargo_two_build_script_runs_fail_the_test_step` and
+`wp256_two_build_script_runs_of_a_tested_package_are_refused`).
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
