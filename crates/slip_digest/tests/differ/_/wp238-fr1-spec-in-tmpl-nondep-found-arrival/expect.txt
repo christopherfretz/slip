@@ -1,0 +1,4 @@
+changed acme::S
+added template <class> requires false int acme::g(type-parameter-0-0)
+added acme::S::<friend int (int)>
+removed acme::S::<friend int (int)>

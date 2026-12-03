@@ -1,0 +1,3 @@
+Control of design 232r proof a6: `friend ::acme::X;` requalified.
+clang++-19 -std=c++20: pre exits 1; post_respell exits 1.
+slip verify must accept.

@@ -1,0 +1,2 @@
+review-238b Q2c (two-view): as two-view-fn-dep-split, the post keeps ::legacy::h(T): S<double>
+no longer befriends the moved h(double) (clang 19: no matching legacy::h(double), ill-formed at S<double>).
